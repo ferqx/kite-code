@@ -107,6 +107,16 @@ async function settleOwnedCall(change: Change) {
                 },
                 async send(request) {
                   if (!('method' in request) || !('id' in request)) return;
+                  if (request.method === 'server/discover') {
+                    queueMicrotask(() =>
+                      transport.onmessage?.({
+                        jsonrpc: '2.0',
+                        id: request.id,
+                        error: { code: -32601, message: 'Method not found' },
+                      }),
+                    );
+                    return;
+                  }
                   if (request.method === 'tools/call') {
                     expect(request.params).toEqual({ name: descriptor.name, arguments: {} });
                     calls++;

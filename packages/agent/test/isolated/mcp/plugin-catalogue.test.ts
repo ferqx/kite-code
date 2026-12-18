@@ -32,7 +32,15 @@ function fixture(
   limits?: Parameters<typeof createMcpAdapter>[0]['limits'],
   legacyVersion = '2025-11-25',
 ) {
-  const state = { body: source, changed: false, dynamic: false, paged: false };
+  const state = {
+    body: source,
+    changed: false,
+    dynamic: false,
+    paged: false,
+    invalidate: false,
+    duplicate: false,
+    disconnect: false,
+  };
   const methods: string[] = [];
   const wire: { name: string; metadata: unknown; version: string | null; method: string | null }[] =
     [];
@@ -101,10 +109,13 @@ function fixture(
           expect(rpc.params.name).toBe('tool_0');
           expect(rpc.params.arguments).toEqual({ projectId: 'original' });
           return success({ content: [{ type: 'text', text: 'ok' }] });
+        case 'resources/list':
+          return success({ resources: [] });
         case 'skills/list':
           if (state.paged && !rpc.params?.cursor) {
+            if (state.invalidate) adapter.invalidateCatalogue();
             return success({
-              skills: [{ uri: 'skill://docs/incomplete/SKILL.md' }],
+              skills: state.duplicate ? [entry()] : [{ uri: 'skill://docs/incomplete/SKILL.md' }],
               nextCursor: 'more',
             });
           }
@@ -117,6 +128,7 @@ function fixture(
               : entry(),
           });
         case 'resources/read':
+          if (state.disconnect) throw Error('connection lost');
           return success({ contents: [{ uri, mimeType: 'text/markdown', text: state.body }] });
         default:
           throw Error(`unrequested RPC ${rpc.method}`);
@@ -402,5 +414,73 @@ test('a silent older STDIO server gets one legacy handshake on the same channel'
   } finally {
     await scope.release();
     await adapter.close();
+  }
+});
+
+test.each([
+  'invalidate',
+  'limit',
+  'duplicate',
+  'credential',
+] as const)('Run Skills check each page before continuing (%s)', async (mode) => {
+  const f = fixture('skills-only', { maxItems: mode === 'limit' ? 1 : 4 });
+  try {
+    await f.open();
+    f.state.paged = true;
+    f.state.invalidate = mode === 'invalidate';
+    f.state.duplicate = mode === 'duplicate';
+    const reader = f.adapter.captureSkillReader()!;
+    const result = reader.list(AbortSignal.timeout(3000), {
+      attempted: false,
+      unconfirmed: false,
+      async assertFresh() {
+        if (mode === 'credential' && f.methods.includes('skills/list'))
+          throw Error('credential_expired');
+      },
+    });
+    if (mode === 'duplicate') expect(await result).toEqual([]);
+    else
+      await expect(result).rejects.toThrow(
+        mode === 'invalidate'
+          ? 'mcp_catalogue_stale'
+          : mode === 'limit'
+            ? 'mcp_catalogue_limit'
+            : 'credential_expired',
+      );
+    expect(f.methods.filter((m) => m === 'skills/list')).toHaveLength(mode === 'duplicate' ? 2 : 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an empty resource directory does not hide paged Skills and a lost file reply remains unconfirmed', async () => {
+  const f = fixture('skills-only');
+  try {
+    await f.open();
+    expect(await f.scope.listResources()).toEqual([]);
+    f.state.paged = true;
+    const reader = f.adapter.captureSkillReader()!;
+    const attempt = { attempted: false, unconfirmed: false, async assertFresh() {} };
+    const signal = AbortSignal.timeout(3000);
+    const [skill] = await reader.list(signal, attempt);
+    expect(skill?.uri).toBe(uri);
+    const loaded = await reader.read({ skill: skill! }, signal, attempt);
+    expect(loaded.verified).toBe(true);
+    expect(attempt.unconfirmed).toBe(false);
+    f.state.disconnect = true;
+    await expect(reader.read({ skill: skill! }, signal, attempt)).rejects.toThrow();
+    expect(attempt.unconfirmed).toBe(true);
+    expect(f.methods).toEqual([
+      'server/discover',
+      'resources/list',
+      'skills/list',
+      'skills/list',
+      'skills/get',
+      'resources/read',
+      'skills/get',
+      'resources/read',
+    ]);
+  } finally {
+    await f.close();
   }
 });

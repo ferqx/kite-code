@@ -136,6 +136,16 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         return;
       }
       let result: unknown;
+      if (rpc.method === 'server/discover') {
+        response.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            error: { code: -32601, message: 'Method not found' },
+          }),
+        );
+        return;
+      }
       if (rpc.method === 'initialize')
         result = {
           protocolVersion: '2024-11-05',

@@ -21,16 +21,19 @@ import { McpAdapterError } from './errors';
 import { createPluginCatalogue, type PluginCatalogueQuery } from './plugin-catalogue';
 import { mcpToolResultContent, mcpUnconfirmedContent } from './result-feedback';
 import { createMcpSchemaValidation } from './schema-validation';
+import { captureSkillReader } from './skill-reader';
 import { createTaskBinding } from './tasks';
 import { mcpToolTitle } from './tool-title';
 import { BoundedStdioTransport, boundedFetch } from './transport';
 
+export { type McpSkillSource, UnconfirmedSkillRead } from './lifecycle/skill-actions';
 export type {
   PluginCatalogueQuery,
   PluginCatalogueResult,
   PluginCatalogueScope,
 } from './plugin-catalogue';
 export { describePluginTool } from './plugin-catalogue';
+export type { RemoteSkill, RemoteSkillFile, SkillRead } from './skill-reader';
 
 export type McpTransportConfiguration =
   | {
@@ -75,8 +78,10 @@ export interface McpAdapterOptions {
   createTransport?: () => Promise<Transport>;
   /** Trusted STDIO initialization budget. Later RPCs keep their regular timeout. */
   initializeTimeoutMs?: number;
-  /** Managed plugins negotiate modern servers without changing unrelated sources. */
+  /** Only managed plugin previews use the desktop catalogue path. */
   pluginDiscovery?: boolean;
+  /** Run-owned connections negotiate the Skills extension on their original transport. */
+  skillDiscovery?: boolean;
   limits?: {
     maxFrameBytes?: number;
     maxItems?: number;
@@ -374,18 +379,19 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       const client = new Client(info, {
         capabilities: {},
         listMaxPages: pages,
-        versionNegotiation: options.pluginDiscovery
-          ? {
-              mode: 'auto',
-              probe: {
-                maxRetries: 0,
-                timeoutMs: Math.min(
-                  initializeTimeout,
-                  configuration.type === 'stdio' ? 1500 : 10000,
-                ),
-              },
-            }
-          : { mode: 'legacy' },
+        versionNegotiation:
+          options.pluginDiscovery || options.skillDiscovery
+            ? {
+                mode: 'auto',
+                probe: {
+                  maxRetries: 0,
+                  timeoutMs: Math.min(
+                    initializeTimeout,
+                    configuration.type === 'stdio' ? 1500 : 10000,
+                  ),
+                },
+              }
+            : { mode: 'legacy' },
       });
       current = client;
       client.onclose = () => {
@@ -413,7 +419,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 },
               });
         const channel =
-          options.pluginDiscovery && configuration.type === 'stdio'
+          (options.pluginDiscovery || options.skillDiscovery) && configuration.type === 'stdio'
             ? managedStdioChannel(transport)
             : transport;
         await client.connect(channel, { timeout: initializeTimeout });
@@ -487,6 +493,27 @@ export function createMcpAdapter(options: McpAdapterOptions) {
   return {
     invalidateCatalogue,
     getToolsMetadata,
+    captureSkillReader() {
+      const captured = cache;
+      if (!captured) return;
+      return captureSkillReader(captured.client, {
+        items,
+        maximum,
+        timeout,
+        request,
+        check() {
+          if (
+            closed ||
+            dead ||
+            cache !== captured ||
+            current !== captured.client ||
+            captured.connectionGeneration !== generation
+          )
+            throw new McpAdapterError('mcp_catalogue_stale');
+          options.assertFresh?.();
+        },
+      });
+    },
     async readPluginCatalogue(
       query: PluginCatalogueQuery,
       identity: string,

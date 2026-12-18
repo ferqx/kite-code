@@ -281,6 +281,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
           initializeTimeoutMs: startupTimeout,
           tasks: true,
           pluginDiscovery: !!source?.managedPublicationSource,
+          skillDiscovery: true,
           ...(source?.loginAfterToolFailure
             ? {
                 onAuthFailure: (

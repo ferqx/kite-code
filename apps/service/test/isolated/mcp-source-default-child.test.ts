@@ -122,6 +122,12 @@ async function fixture(scenario: Scenario) {
       if (body.id === undefined) return new Response(null, { status: 202 });
       rpc.push(body.method);
       let result: unknown;
+      if (body.method === 'server/discover')
+        return Response.json({
+          jsonrpc: '2.0',
+          id: body.id,
+          error: { code: -32601, message: 'Method not found' },
+        });
       if (body.method === 'initialize') {
         opens++;
         result = {

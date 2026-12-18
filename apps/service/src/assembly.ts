@@ -127,6 +127,7 @@ export async function createWorkspaceAssembly(options: {
   systemSkills?: import('./system-skills').SystemSkills;
   toolConfigurations?: readonly JsonObject[];
   skills?: readonly JsonObject[];
+  remoteSkills?: import('./mcp-skills').McpSkills;
   installedUserSkills?: readonly InstalledUserSkill[];
   /** Original per-Run selectors from the configured catalogue; never a path or capability. */
   selectedSkills?: readonly string[];
@@ -539,6 +540,7 @@ export async function createWorkspaceAssembly(options: {
               };
             }),
         async (id) => options.skillRefusal?.(id),
+        options.remoteSkills,
       ),
       {
         id: 'skills.load',
@@ -571,6 +573,12 @@ export async function createWorkspaceAssembly(options: {
             if (typeof value.id !== 'string') throw new AgentError('skill_input_invalid');
             const refusal = await options.skillRefusal?.(value.id);
             if (refusal) return refusal;
+            if (
+              options.remoteSkills &&
+              !selectedIds.has(value.id) &&
+              /^mcp-(skill|file)\.[a-f0-9]{64}$/.test(value.id)
+            )
+              return options.remoteSkills.load(value.id, context, options.skillRefusal);
             const selected = await body(
               value.id,
               typeof value.version === 'string' ? value.version : undefined,

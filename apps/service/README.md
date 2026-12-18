@@ -1112,6 +1112,10 @@ Service 校验 PDF helper 的摘要，并通过 `KITE_DOCUMENTS_HELPER` 和 `KIT
 
 Native 全局设置使用同一 source 的独立 `listUser(context)` 与 `user_skill_catalogue` capability。`GET /v1/config/user/skills?storeId=&afterId=&revision=&limit=&byteLimit=` 返回闭合 `UserSkillCataloguePage`：固定 `scope:user`，不含 Session／Workspace 身份或 Workflow 投影，`source.scope` 也只接受 user。它合并 defaults、同一用户配置适配器与可信宿主 explicit，读取用户配置文件所在根及已有 Profile `skills` root 中明确配置的位置，并纳入下述专用安装目录；不读取项目 JSONC、Workspace、trust 或项目指令，不扫描 home，也不创建隐藏 Session／Workspace。相对路径按用户配置目录解析，越界或 symlink 目标局部不可用。缺少配置且无用户 Skill 项时仍返回全局内置元数据，不创建目录；坏用户 JSONC 继续明确 unavailable。Workspace API 保留其工作区信任门禁。
 
+[会话 MCP 技能](src/mcp-skills.ts)随已选中的活动 MCP 连接按需发现。默认 Run 的 `search_tools(type=skill)` 合并本地与远端摘要，返回 `source=mcp`、服务名、动态标志和按服务 ID 与 URI 产生的 `mcp-skill.` 标识。仅登记通过查询、启停和分页筛选且实际返回的远端 ID。无效游标不会产生新选择，同一 Run 内并发搜索保留各自返回的有效项。成功刷新后撤回已移除或变更的条目。服务明确拒绝时保留其他匹配并报告不完整，远端结果未知时沿用原有未知结果处理。显式技能选择、继承的技能快照和只读子任务不自动扩展。连接标识、清单摘要和读取选择只在当前 Run 内生效，新的 Run 需要重新搜索。
+
+`load_skill` 按本次目录读取入口，固定清单中的配套文件返回 `mcp-file.` 标识，可用同一工具读取文本。两类读取均通过[独立 MCP 资源授权](../../packages/agent/src/mcp/README.md)，不把 URI 交给本机文件工具。服务内容只进入普通工具结果，重新构建上下文不拉取远端内容，也不向系统消息、工具定义或安装目录发布远端条目。
+
 [用户技能发现](src/installed-user-skills.ts)扫描用户配置文件所在目录的 `skills`，条目 ID 为 `user-skill.<slug>`，来源为 `user/.kite-code`。默认宿主显式提供 `~/.agents`，同时扫描其 `skills` 子目录，条目 ID 为 `agents-skill.<slug>`，来源为 `user/.agents`。使用自定义配置文件的宿主仅在显式提供 `agentsRoot` 时扫描该来源。两个来源独立启停，子任务和恢复按原 ID 与摘要绑定。Service 只接纳直接子目录中的普通 `SKILL.md`，跳过暂存、未发布入口和链接。显式配置优先保留原配置 ID 或原位置。对安装项的可信读取根限于该技能目录。用户目录、正文和可信 Workspace 目录共用现有 reader 与 revision 校验。
 
 默认 Run 自动发现的个人技能在运行中失效时，搜索和被动上下文采集跳过该项。按 ID 加载或读取资料仍校验原绑定，显式选择、继承和恢复保持严格校验。新 Run 重新发现可用版本。个人技能更新不会重写会话已发送的消息、工具定义和内置目录前缀。

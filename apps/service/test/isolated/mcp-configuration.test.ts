@@ -62,6 +62,12 @@ async function fixture(
       const rpc = (await req.json()) as { id?: string | number; method: string };
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       let result: unknown;
+      if (rpc.method === 'server/discover')
+        return Response.json({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          error: { code: -32601, message: 'Method not found' },
+        });
       if (rpc.method === 'initialize') {
         connections++;
         result = {

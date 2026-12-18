@@ -103,6 +103,16 @@ async function fixture() {
       lastUpdatedAt: '2026-01-01T00:00:00Z',
       pollInterval: 1000000,
     });
+    if (rpc.method === 'server/discover') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          error: { code: -32601, message: 'Method not found' },
+        }),
+      );
+      return;
+    }
     if (rpc.method === 'initialize')
       result = {
         protocolVersion: '2025-11-25',

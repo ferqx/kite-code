@@ -25,6 +25,7 @@ import {
   scopeKey,
   type Ticket,
 } from './shared';
+import { createSkillActions } from './skill-actions';
 
 export function createRegistry(options: McpLifecycleOptions) {
   // Object identity binds review text to the exact selected Tool, not a namesake or stale id.
@@ -520,6 +521,7 @@ export function createRegistry(options: McpLifecycleOptions) {
     }
   }
   return {
+    skillActions: createSkillActions(),
     get closed() {
       return closed;
     },

@@ -37,6 +37,7 @@ export function createLifecycle(
   return {
     extension,
     reserveManagedPublication,
+    invokeSkillAction: registryState.skillActions.invoke,
     async readPluginCatalogue(
       input: PluginCatalogueScope,
       signal: AbortSignal,
@@ -106,6 +107,7 @@ export function createLifecycle(
         scope: NonNullable<import('./shared').Entry['scope']>;
         assertFresh(): void;
       }[];
+      collectSkillSource?: (source: import('./skill-actions').McpSkillSource) => void;
       stableDiscovery?: boolean;
       selectedServerIds?: readonly string[];
       selectedSources?: ReadonlyMap<string, { rawEntryDigest: string; configDigest: string }>;
@@ -163,6 +165,10 @@ export function createLifecycle(
             label: entry.source?.label ?? entry.serverId,
             adapter: entry.adapter,
             scope: entry.scope,
+            assertSkillCredential() {
+              const failure = registryState.credentialFailure(entry);
+              if (failure) throw new McpAdapterError(failure);
+            },
             async assertFresh() {
               await confirmPublication(entry);
               wireFresh(entry);
@@ -202,7 +208,9 @@ export function createLifecycle(
         project(app, { profileConnectionId: app.identity });
       }
       function project(
-        entry: Omit<NonNullable<typeof input.profileApps>[number], 'identity'>,
+        entry: Omit<NonNullable<typeof input.profileApps>[number], 'identity'> & {
+          assertSkillCredential?(): void;
+        },
         origin: Record<string, Json>,
       ) {
         included.add(entry.serverId);
@@ -230,7 +238,7 @@ export function createLifecycle(
           const title = mcpToolTitle(descriptor);
           if (title) titles.set(definitionId, title);
         }
-        searchSources.push({
+        const search: McpSearchSource = {
           titles,
           names: new Map(
             descriptors.map((metadata) => [metadata.definitionId, metadata.descriptor.name]),
@@ -249,7 +257,30 @@ export function createLifecycle(
               throw new McpAdapterError('mcp_search_catalogue_changed');
             if (registryState.closed) throw new McpAdapterError('mcp_search_source_changed');
           },
-        });
+        };
+        searchSources.push(search);
+        const reader = input.collectSkillSource && entry.adapter.captureSkillReader();
+        if (reader && input.run && input.selectedServerIds?.includes(entry.serverId)) {
+          input.collectSkillSource?.({
+            serverId: entry.serverId,
+            label: entry.label,
+            reader,
+            identity: digest([
+              entry.serverId,
+              origin,
+              catalogue.configDigest,
+              catalogue.generation,
+            ]),
+            configDigest: catalogue.configDigest,
+            generation: catalogue.generation,
+            async assertFresh() {
+              await search.assertFresh();
+              if (!entry.adapter.getCatalogue().available)
+                throw new McpAdapterError('mcp_catalogue_stale');
+              entry.assertSkillCredential?.();
+            },
+          });
+        }
         extensions.push({
           id: `builtin.mcp.remote.${entry.serverId}`,
           version: String(catalogue.generation),

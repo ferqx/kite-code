@@ -595,17 +595,30 @@ test('implicit real 401 permits approved Login; only a fresh approved Run calls 
       const body = object(await request.json());
       f.remote.expectRedacted([body, request.headers.get('authorization')]);
       const step = ++modelSteps;
-      const tool = (body.tools as Json[])
-        .map(object)
-        .find((tool) => typeof tool.name === 'string' && tool.name.includes('_owned_effect_'));
-      if (step > 2 || typeof tool?.name !== 'string') throw Error('unexpected_oauth_model_step');
+      const names = (body.tools as Json[]).map(object).map((t) => t.name);
+      expect(names).toContain('search_tools');
+      const name = JSON.stringify(body.input).match(
+        /mcp_mcp_[a-z0-9_]+_owned_effect_[a-f0-9]{8}/,
+      )?.[0];
+      if (step > 3 || (step === 2 && !name)) throw Error('unexpected_oauth_model_step');
       const turn =
         step === 1
           ? {
               id: 'first',
-              calls: [{ id: 'effect', name: tool.name, arguments: '{"value":"exact"}' }],
+              calls: [
+                {
+                  id: 'search',
+                  name: 'search_tools',
+                  arguments: '{"type":"tool","query":"owned_effect"}',
+                },
+              ],
             }
-          : { id: 'second', text: ['Done'] };
+          : step === 2
+            ? {
+                id: 'second',
+                calls: [{ id: 'effect', name: name!, arguments: '{"value":"exact"}' }],
+              }
+            : { id: 'third', text: ['Done'] };
       return new Response(encodeFrames(responseFrames(turn, body)), {
         headers: { 'content-type': 'text/event-stream' },
       });
@@ -777,7 +790,7 @@ test('implicit real 401 permits approved Login; only a fresh approved Run calls 
       (row) => row.runId === run.id && row.definitionId?.startsWith('mcp.mcp-'),
     )!;
     expect(tool.status).toBe('succeeded');
-    expect(modelSteps).toBe(2);
+    expect(modelSteps).toBe(3);
     expect(f.remote.counts()).toMatchObject({
       toolRequests: 1,
       authenticatedExactToolRequests: 1,

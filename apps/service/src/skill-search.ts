@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { ToolDefinition } from '@kite-ai/agent/extensions';
+import { UnconfirmedSkillRead } from '@kite-ai/agent/mcp';
 
 interface Entry {
   id: string;
   name: string;
   description: string;
-  source: 'plugin' | 'project' | 'user';
+  source: 'plugin' | 'project' | 'user' | 'mcp';
+  server?: string;
+  dynamic?: boolean;
   version: string;
   directory?: string;
   requiredCapabilities?: readonly string[];
@@ -14,6 +17,7 @@ interface Entry {
 export function skillSearch(
   catalogue: () => Promise<readonly Entry[]>,
   unavailable: (id: string) => Promise<unknown>,
+  remote?: import('./mcp-skills').McpSkills,
 ): ToolDefinition {
   return {
     id: 'skills.search',
@@ -37,9 +41,22 @@ export function skillSearch(
         cursor,
       } = input as { query?: string; limit?: number; cursor?: string };
       const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      const matches = (await catalogue())
-        .filter(({ id, name, description }) => {
-          const text = [id, name, description].join(' ').toLowerCase();
+      const local = await catalogue();
+      let shared: Awaited<ReturnType<NonNullable<typeof remote>['list']>> | undefined;
+      try {
+        shared = await remote?.list(context);
+      } catch (error) {
+        if (error instanceof UnconfirmedSkillRead) return error.result;
+        if (context.signal.aborted)
+          return { outcome: 'cancelled', content: 'cancelled_skill_search' };
+        throw error;
+      }
+      const matches: Entry[] = [
+        ...local,
+        ...(shared?.entries ?? []).filter((item) => !local.some((entry) => entry.id === item.id)),
+      ]
+        .filter(({ id, name, description, server }) => {
+          const text = [id, name, description, server].join(' ').toLowerCase();
           return words.every((word) => text.includes(word));
         })
         .sort((a, b) => a.id.localeCompare(b.id));
@@ -62,7 +79,8 @@ export function skillSearch(
       for (let index = offset; index < matches.length; index++) {
         if (context.signal.aborted)
           return { outcome: 'cancelled', content: 'cancelled_skill_search' };
-        const { id, name, description, source, directory, requiredCapabilities } = matches[index]!;
+        const { id, name, description, source, server, dynamic, directory, requiredCapabilities } =
+          matches[index]!;
         if (await unavailable(id)) continue;
         if (items.length === limit) {
           nextCursor = key + '.' + index;
@@ -70,6 +88,8 @@ export function skillSearch(
         }
         items.push({
           skill_id: id,
+          server,
+          dynamic,
           name,
           description,
           source,
@@ -77,6 +97,13 @@ export function skillSearch(
           required_capabilities: requiredCapabilities,
         });
       }
+      if (context.signal.aborted)
+        return { outcome: 'cancelled', content: 'cancelled_skill_search' };
+      if (
+        shared &&
+        !shared.publish(items.filter((item) => item.source === 'mcp').map((item) => item.skill_id))
+      )
+        return { outcome: 'failed', content: 'mcp_skill_listing_changed' };
       const guide = context.mcpSearch?.type === 'skill';
       return {
         outcome: 'succeeded',
@@ -84,6 +111,9 @@ export function skillSearch(
           ...(guide ? { source: 'skill_guides', query } : {}),
           items,
           next_cursor: nextCursor,
+          ...(shared?.unavailable.length
+            ? { complete: false, unavailable_servers: shared.unavailable }
+            : {}),
           ...(guide
             ? {
                 deferred_builtin_functions: context.discovery?.local

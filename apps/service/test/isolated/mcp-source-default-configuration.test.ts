@@ -72,6 +72,12 @@ async function fixture(
       if (body.id === undefined) return new Response(null, { status: 202 });
       rpc.push(body.method);
       let result: unknown;
+      if (body.method === 'server/discover')
+        return Response.json({
+          jsonrpc: '2.0',
+          id: body.id,
+          error: { code: -32601, message: 'Method not found' },
+        });
       if (body.method === 'initialize')
         result = {
           protocolVersion: '2024-11-05',
@@ -572,7 +578,7 @@ test('default raw user MCP selection reaches actual Model and independently appr
     const remote = await f.pending();
     expect(remote.definitionId).not.toBe(connect.definitionId);
     expect(remote.request).toMatchObject({ policy: { effects: ['unknown'] } });
-    expect(f.rpc).toEqual(['initialize', 'tools/list']);
+    expect(f.rpc).toEqual(['server/discover', 'initialize', 'tools/list']);
     expect(f.effects).toBe(0);
     await f.approve(remote);
     const run = await f.done();
@@ -861,7 +867,9 @@ test('bad optional raw source and explicit resolved empty MCP selection preserve
       });
       expect(f.stdioRpc()).toEqual(rpcBeforeRead);
       expect(f.stdioRpc().map((row) => row.method)).toEqual([
+        'server/discover',
         'initialize',
+        'server/discover',
         'initialize',
         'tools/list',
       ]);
@@ -1251,7 +1259,7 @@ test('server_name lists tools on first connection and filters the cached catalog
         }),
       }),
     );
-    expect(f.rpc).toEqual(['initialize', 'tools/list']);
+    expect(f.rpc).toEqual(['server/discover', 'initialize', 'tools/list']);
     expect(f.effects).toBe(0);
   } finally {
     await f.close();

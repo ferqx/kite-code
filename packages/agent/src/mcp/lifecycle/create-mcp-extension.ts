@@ -62,6 +62,10 @@ export function createMcpExtension(
       ![id, `${mcpLifecycleExtensionId}/${id}`].includes(own.definitionId ?? '')
     )
       return reject('operation_unverifiable');
+    if (id === 'mcp.resources.list' || id === 'mcp.resources.read') {
+      const result = await registryState.skillActions.execute(id, request, own, context.signal);
+      if (result) return result;
+    }
     const entry = live.get(
       scopeKey(own.originStoreId, context.sessionId, String(request.serverId)),
     );

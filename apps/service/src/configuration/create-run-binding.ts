@@ -944,6 +944,19 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ) === true
         );
       };
+      const remoteSkills =
+        instructionRuntime &&
+        !workspaceUnavailable &&
+        !selection?.readOnlyTask &&
+        !inheritedSkills &&
+        skillSelection === undefined &&
+        mcpResourceModelToolIds.every(
+          (id) =>
+            !effective.tools?.some((tool) => tool.id === id && tool.enabled === false) &&
+            (!selection?.toolIds || selection.toolIds.includes(id)),
+        )
+          ? selectedMcp.skills
+          : undefined;
       const makeAssembly = (
         workspaceRoot: string,
         scopedShell: typeof shell,
@@ -996,6 +1009,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           toolConfigurations: effective.tools,
           skills: modelSkills,
           installedUserSkills,
+          remoteSkills,
           selectedSkills: skillSelection,
           inheritedSkillIds,
           inheritedInstalledSkills: inheritedSkills?.installed,
@@ -1571,6 +1585,17 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               ...input,
               ...(saved ? { originalSnapshot: saved.catalogue } : {}),
             });
+            if (instructionRuntime)
+              remoteSkills?.bind(
+                {
+                  runtime: instructionRuntime,
+                  sessionId: input.session.id,
+                  storeId: input.command.originStoreId,
+                  runId: input.run.id,
+                  subjectId: input.command.subjectId,
+                },
+                selectedMcp.skillSources,
+              );
             const mcpResourceSource = createMcpResourceModelSource({
               storeId: input.command.originStoreId,
               sessionId: input.session.id,

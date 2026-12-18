@@ -51,6 +51,12 @@ async function fixture(
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       wire.push(rpc.method);
       let result: unknown;
+      if (rpc.method === 'server/discover')
+        return Response.json({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          error: { code: -32601, message: 'Method not found' },
+        });
       if (rpc.method === 'initialize') {
         opens++;
         result = {
@@ -486,7 +492,7 @@ test(
         await f.run();
         expect(f.opens).toBe(1);
         expect(f.effects).toBe(0);
-        expect(f.wire).toEqual(['initialize', 'tools/list']);
+        expect(f.wire).toEqual(['server/discover', 'initialize', 'tools/list']);
       } finally {
         await f.close();
       }

@@ -55,7 +55,7 @@ export function missingPluginCatalogue(): PluginCatalogueResult {
   return { kind: 'tools', snapshot: null, supportsSkills: false, total: 0, tools: [], next: null };
 }
 
-function digest(value: unknown) {
+export function skillManifestDigest(value: unknown) {
   return createHash('sha256')
     .update(
       JSON.stringify(value, (_, item) =>
@@ -135,8 +135,8 @@ export function createPluginCatalogue(maxItems: number) {
         const entries = new Map<string, Selection>();
         const rows = result.skills.map((skill) => {
           const { name, description } = skill.frontmatter;
-          const fingerprint = digest(skill);
-          const id = digest([snapshot, skill.uri, fingerprint]);
+          const fingerprint = skillManifestDigest(skill);
+          const id = skillManifestDigest([snapshot, skill.uri, fingerprint]);
           entries.set(id, { uri: skill.uri, digest: fingerprint, snapshot });
           return { id, name, description, dynamic: skill.resources === 'dynamic' };
         });
@@ -149,7 +149,7 @@ export function createPluginCatalogue(maxItems: number) {
       // manifest, a free-form resource URI or any supporting files.
       const { skill } = await skills.get(selected.uri, request);
       assertCurrent();
-      if (listing.get(query.skillId) !== selected || digest(skill) !== selected.digest)
+      if (listing.get(query.skillId) !== selected || skillManifestDigest(skill) !== selected.digest)
         throw new McpAdapterError('mcp_plugin_skill_changed');
       const file = await skills.read(skill, undefined, request);
       assertCurrent();

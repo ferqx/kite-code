@@ -4,9 +4,11 @@ import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
 import {
   createMcpLifecycle,
   type McpLifecycleOptions,
+  type McpSkillSource,
   mcpSourceConnectionJobId,
 } from '@kite-ai/agent/mcp';
 import { type CapabilityDescription, createUntrustedMcpTool } from '@kite-ai/agent/permissions';
+import { createMcpSkills } from './mcp-skills';
 
 const key = (kind: string, id: string, version: string) => JSON.stringify([kind, id, version]);
 const object = (value: Json): Record<string, Json> =>
@@ -135,6 +137,8 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       typeof import('./plugin-authorization-handler').createPluginAuthorization
     >['connections'],
   ) {
+    const skills = lifecycle ? createMcpSkills(lifecycle.invokeSkillAction) : undefined;
+    let skillSources = new Map<string, McpSkillSource>();
     const selected = new Map<string, { configDigest: string }>();
     for (const configuration of configurations) {
       if (
@@ -209,10 +213,15 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                 ),
             );
       const selectedServerIds = servers.map((server) => server.id);
+      const nextSkills = new Map<string, McpSkillSource>();
       const cached = lifecycle
         ? await lifecycle.readStepCapabilities({
             ...input,
             selectedServerIds,
+            collectSkillSource: (source) => {
+              if (selected.get(source.serverId)?.configDigest === source.configDigest)
+                nextSkills.set(source.serverId, source);
+            },
             stableDiscovery:
               selectedServerIds.length > 0 ||
               toolIds.includes('mcp.sources.list') ||
@@ -227,6 +236,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
             ),
           })
         : { extensions: [], toolIds: [], snapshot: { mcp: [] } };
+      skillSources = nextSkills;
       const facts = cached.snapshot as { mcp: Json[] };
       const toolMetadata = new Map<string, ReturnType<typeof createUntrustedMcpTool>>();
       registeredNames.clear();
@@ -325,6 +335,10 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
     };
     return {
       snapshot,
+      skills,
+      get skillSources() {
+        return skillSources;
+      },
       listCapabilities(): readonly CapabilityDescription[] {
         return Object.freeze([
           ...listCapabilities().filter(
