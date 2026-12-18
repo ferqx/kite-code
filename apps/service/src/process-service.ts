@@ -842,7 +842,12 @@ async function packagedShellAssets(
       ...((macosGui || windowsDesktop) && skillCli?.desktopCli
         ? {
             desktopCli: skillCli.desktopCli,
-            ...(windowsDesktop ? { desktopCliDigest: skillCli.desktopCliDigest } : {}),
+            ...(windowsDesktop
+              ? {
+                  desktopCliDigest: skillCli.desktopCliDigest,
+                  desktopDisclosureDigest: skillCli.desktopDisclosureDigest,
+                }
+              : {}),
           }
         : {}),
       temporaryRoot: prepareOutputStaging(join(profile.coordinationPath, 'shell-staging')),

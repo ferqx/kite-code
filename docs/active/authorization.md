@@ -384,7 +384,7 @@ authorization.check 请求在 Runtime 封存前加入其合同的独立 system �
 
 ## 内置桌面应用操作
 
-Windows x64 桌面端按 `computer.execute` 工具调用审核目标应用和完整脚本，沿用工作区信任、模式与工具许可。不会使用 macOS 的 Shell Job 委托或复用其应用授权。旧环境变量命令和直接调用随包桌面程序的命令在请求与派发时拒绝。[Windows 适配器](../../packages/agent/src/tools/windows-computer.ts)在每步校验程序身份，仅允许在指定应用内使用当前脚本最近一次观察取得的控件。原生程序未确认交付时停止，不自动重复操作。[服务回归](../../apps/service/test/isolated/windows-computer-execute.test.ts)
+Windows x64 桌面端按 `computer.execute` 工具调用审核目标应用和完整脚本，沿用工作区信任、模式与工具许可。不会使用 macOS 的 Shell Job 委托或复用其应用授权。旧环境变量命令和直接调用随包桌面程序的命令在请求与派发时拒绝。[Windows 适配器](../../packages/agent/src/tools/windows-computer.ts)在每步校验程序身份，仅允许在指定应用内使用当前脚本最近一次观察取得的控件。[内联面板](../../apps/service/native/windows-disclosure.cc)仅处理最新观察中的已折叠按钮。派发前核对进程实例、窗口、唯一名称、Chromium 角色和无弹窗标志，独占桌面操作锁，关闭自动聚焦。只调用一次语义展开，核对展开状态和前台窗口。没有前台或物理输入回退。原生程序未确认交付时停止，不自动重复操作。计算器按键已送达但效果未核实时，只读回原窗口的显示值或算式，无法确认则报告结果未知。[服务回归](../../apps/service/test/isolated/windows-computer-execute.test.ts)
 
 `computer.execute` 只调度已允许的 GUI Job。每次调用限定一个应用，展示说明不参与授权。文件参数接受相对路径或带当前工作区精确前缀的绝对路径，去除前缀后仍按原相对路径规则核对组件和符号链接。脚本无权指定命令、执行范围或程序。宿主按顺序把受限动作和参数转换为 `computer_execute` 前缀的内部请求，按封闭语法核对。内部 `--text-json` 仅接受有界 JSON 字符串，派发前检查解码内容与脚本传入文本一致。Shell 入口沿用原有 `--text` 转义规则。点击、赋值和保存必须带窗口与状态。缺少应用派发证明时拒绝，不能退回通用 Shell。原生回执未确认效果时停止后续动作，不自动重放。[脚本授权回归](../../apps/service/test/isolated/computer-execute.test.ts)
 

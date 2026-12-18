@@ -34,7 +34,7 @@ export function skillCliRuntime(
   if (process.platform === 'darwin') names.push('agent-desktop-macos-helper');
   if (process.platform === 'linux') names.push('agent-desktop-linux-clipboard-owner');
   // Optional desktop assets must not take down the skill installer or Service.
-  const verified = names.every((name) => {
+  const matches = (name: string) => {
     try {
       const path = join(root, name);
       return (
@@ -45,9 +45,14 @@ export function skillCliRuntime(
     } catch {
       return false;
     }
-  });
+  };
+  const verified = names.every(matches);
+  const disclosure = 'kite-disclosure.exe';
   return {
     root,
+    ...(verified && process.platform === 'win32' && process.arch === 'x64' && matches(disclosure)
+      ? { desktopDisclosureDigest: manifest.desktop[disclosure] as string }
+      : {}),
     installer: {
       launcher,
       runtime: process.execPath,

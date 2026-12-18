@@ -1,18 +1,20 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Json, ToolDefinition, ToolResult } from '../extensions';
 import { launchIdentity, verifyLaunchIdentities } from '../jobs/launch-identity';
 import type { BrowserCodeExecutor } from './browser/execute';
+import { calculatorDisplay, verifiedCalculatorKey, windowsCalculator } from './windows-calculator';
+import { windowsComputerError } from './windows-computer-error';
 
 // Detect explicit legacy invocations, without blocking searches for the package name.
 export function invokesWindowsDesktop(command: string) {
-  return /(?:^|[;&|(\r\n])\s*(?:call\s+|start-process\s+)?(?:["'](?:[^"'\r\n]*[\\/])?|[^\s"';&|()]*[\\/])?agent-desktop(?:\.exe)?["']?(?=\s|$|[;&|)])/i.test(
+  return /(?:^|[;&|(\r\n])\s*(?:call\s+|start-process\s+)?(?:["'](?:[^"'\r\n]*[\\/])?|[^\s"';&|()]*[\\/])?(?:agent-desktop|kite-disclosure)(?:\.exe)?["']?(?=\s|$|[;&|)])/i.test(
     command,
   );
 }
 
-type Control = { name: string; ref: string; action: string };
+type Control = { name: string; ref: string; action: string; expanded?: boolean };
 type View = { window: string; state: string; controls: Control[]; text: string[] };
 
 function check(condition: unknown, reason = 'invalid_computer_arguments'): asserts condition {
@@ -63,7 +65,16 @@ export function windowsView(data: Json, id: string): View {
             ),
         )
       )
-        controls.push({ name, ref, action: 'click' });
+        controls.push({
+          name,
+          ref,
+          action: 'click',
+          ...(node.role === 'menubutton' &&
+          node.available_actions.includes('Expand') &&
+          (states.includes('collapsed') || states.includes('expanded'))
+            ? { expanded: states.includes('expanded') }
+            : {}),
+        });
       if (
         node.available_actions.includes('SetValue') &&
         !states.includes('readonly') &&
@@ -110,6 +121,7 @@ export function createWindowsComputerTool(
   controls: { desktopEnabled?: () => boolean; desktopAccess?: () => Promise<boolean> },
   program: string,
   digest: string,
+  disclosureDigest?: string,
 ): ToolDefinition {
   // Bind once, but an optional asset disappearing must not prevent unrelated tools loading.
   let identity: ReturnType<typeof launchIdentity> | undefined;
@@ -119,6 +131,15 @@ export function createWindowsComputerTool(
     // Fail closed on use. Recovery requires a new, verified binding.
   }
   const bound = identity;
+  let disclosure: ReturnType<typeof launchIdentity> | undefined;
+  if (disclosureDigest && bound) {
+    try {
+      const helper = launchIdentity(join(dirname(bound.canonical), 'kite-disclosure.exe'), true);
+      if (helper.digest === disclosureDigest) disclosure = helper;
+    } catch {
+      /* Other desktop actions remain available. */
+    }
+  }
   return {
     id: 'computer.execute',
     version: '1',
@@ -144,8 +165,13 @@ export function createWindowsComputerTool(
       const { app, code } = input as { app: string; code: string };
       const { signal } = context;
       const session = randomUUID();
+      const calculator = windowsCalculator(app);
+      const processName = calculator?.process ?? app;
+      let display: ReturnType<typeof calculatorDisplay> | undefined;
+      let launchedInstance: Json | undefined;
       let executor: BrowserCodeExecutor | undefined,
         view: View | undefined,
+        owner: { pid: Json | undefined; instance: Json | undefined } | undefined,
         pending: Promise<Json> | undefined;
       let uncertain = false,
         count = 0,
@@ -156,6 +182,7 @@ export function createWindowsComputerTool(
           ? {
               outcome: 'outcome_unknown',
               content:
+                (message.startsWith('computer_native_') ? message + ' ' : '') +
                 'Computer action or cleanup unconfirmed. Inspect before continuing. Do not replay.',
             }
           : {
@@ -176,13 +203,15 @@ export function createWindowsComputerTool(
       async function run(command: string, args: string[], text?: string): Promise<Json> {
         await allowed();
         check(bound, 'computer_program_changed');
-        verifyLaunchIdentities([bound]);
+        const native = command === 'expand' ? disclosure : bound;
+        check(native, 'computer_disclosure_unavailable');
+        verifyLaunchIdentities([native]);
         signal.throwIfAborted();
-        const changes = ['launch', 'click', 'set-value'].includes(command);
+        const changes = ['launch', 'click', 'set-value', 'expand'].includes(command);
         const result = await new Promise<Json>((resolve, reject) => {
           const child = execFile(
-            bound.canonical,
-            [command, '--session', session, ...args],
+            native.canonical,
+            command === 'expand' ? args : [command, '--session', session, ...args],
             {
               cwd: dirname(bound.canonical),
               shell: false,
@@ -205,14 +234,16 @@ export function createWindowsComputerTool(
                 check(response.command === command);
                 if (response.ok === false) {
                   const reason = record(response.error);
-                  if (record(reason.disposition).delivery === 'not_delivered') uncertain = false;
-                  check(
-                    false,
-                    'computer_native_' +
-                      (typeof reason.code === 'string' && /^[A-Z_]+$/.test(reason.code)
-                        ? reason.code
-                        : 'failed'),
-                  );
+                  const disposition = reason.disposition;
+                  if (
+                    changes &&
+                    disposition &&
+                    typeof disposition === 'object' &&
+                    !Array.isArray(disposition) &&
+                    disposition.delivery === 'not_delivered'
+                  )
+                    uncertain = false;
+                  throw Error(windowsComputerError(reason));
                 }
                 check(
                   !error && response.ok === true && response.data != null,
@@ -224,7 +255,7 @@ export function createWindowsComputerTool(
               }
             },
           );
-          uncertain = changes;
+          if (changes) uncertain = true;
           const abort = () => {
             child.kill();
           };
@@ -234,24 +265,48 @@ export function createWindowsComputerTool(
           });
           child.stdin?.end(text);
         });
-        if (command === 'click' || command === 'set-value')
+        if (
+          command === 'click' &&
+          calculator &&
+          record(record(result).disposition).delivery === 'delivered_unverified'
+        )
+          return result;
+        if (command === 'click' || command === 'set-value' || command === 'expand')
           check(
             record(record(result).disposition).delivery === 'delivered_verified',
             'computer_delivery_unconfirmed',
           );
-        uncertain = false;
+        if (changes) uncertain = false;
         return result;
       }
-      async function dispatch(method: string, raw: Json): Promise<Json> {
+      async function dispatch(method: string, raw: Json, readback = false): Promise<Json> {
         const args = record(raw);
         const previous = view;
         view = undefined;
-        check(++count <= 32, 'computer_action_limit');
+        if (!readback) check(++count <= 32, 'computer_action_limit');
         if (method === 'status' || method === 'launch') {
           check(!Object.keys(args).length);
-          const data = await run(method, method === 'launch' ? ['--app', app] : []);
+          const data = await run(
+            method,
+            method === 'launch' ? ['--app', calculator?.launch ?? app] : [],
+          );
           if (count === 1 || method === 'launch') computerAction = { kind: method, target: app };
-          if (method === 'launch') return { launched: true };
+          if (method === 'launch') {
+            if (calculator) {
+              const receipt = record(data);
+              launchedInstance = receipt.process_instance;
+              check(
+                typeof launchedInstance === 'string' && receipt.window,
+                'computer_window_unavailable',
+              );
+              return {
+                launched: true,
+                window: record(receipt.window).id ?? null,
+                delivery: record(receipt.disposition).delivery ?? null,
+              };
+            }
+            return { launched: true };
+          }
           return {
             accessibility:
               record(record(record(data).permissions).accessibility).state ?? 'unknown',
@@ -259,7 +314,7 @@ export function createWindowsComputerTool(
         }
         if (method === 'snapshot') {
           check(Object.keys(args).every((k) => k === 'windowId'));
-          const list = await run('list-windows', ['--app', app]);
+          const list = await run('list-windows', ['--app', processName]);
           check(Array.isArray(list), 'computer_windows_unavailable');
           const windows = list.map((item) => {
             const { id, title } = record(item);
@@ -271,9 +326,16 @@ export function createWindowsComputerTool(
           if (args.windowId === undefined && windows.length !== 1) return { windows };
           const win = windows.find((w) => args.windowId === undefined || w.id === args.windowId);
           check(win, 'computer_target_unavailable');
+          const nativeWindow = record(list[windows.indexOf(win)]);
+          if (launchedInstance)
+            check(
+              nativeWindow.process_instance === launchedInstance,
+              'computer_target_unavailable',
+            );
+          owner = { pid: nativeWindow.pid, instance: nativeWindow.process_instance };
           const data = await run('snapshot', [
             '--app',
-            app,
+            processName,
             '--window-id',
             win.id,
             '--compact',
@@ -281,11 +343,47 @@ export function createWindowsComputerTool(
             '25',
           ]);
           view = windowsView(data, win.id);
+          if (calculator) display = calculatorDisplay(record(data).tree!);
           return structuredClone(view);
         }
         const target = windowsTarget(previous, method, args);
-        if (method === 'click') await run('click', [target.ref]);
-        else await run('set-value', [target.ref, '--stdin'], args.text as string);
+        if (method === 'click' && target.expanded === false && disclosure) {
+          check(
+            previous &&
+              /^w-[0-9]+$/.test(previous.window) &&
+              owner &&
+              typeof owner.pid === 'number' &&
+              Number.isSafeInteger(owner.pid) &&
+              owner.pid > 0 &&
+              typeof owner.instance === 'string' &&
+              /^windows-proc-v1:\d+:\d+$/.test(owner.instance) &&
+              !/\p{Cc}/u.test(target.name) &&
+              Buffer.byteLength(target.name) <= 4096 &&
+              previous.controls.filter((c) => c.action === 'click' && c.name === target.name)
+                .length === 1,
+            'computer_target_unavailable',
+          );
+          await run(
+            'expand',
+            [previous.window.slice(2), String(owner.pid), owner.instance],
+            target.name,
+          );
+        } else if (method === 'click') {
+          await run('click', [target.ref]);
+          if (uncertain && calculator && previous && display && owner) {
+            const before = display;
+            const instance = owner.instance;
+            check(typeof instance === 'string', 'computer_target_unavailable');
+            const observed = await dispatch('snapshot', { windowId: previous.window }, true);
+            check(
+              owner.instance === instance && verifiedCalculatorKey(before, target.ref, display),
+              'computer_delivery_unconfirmed',
+            );
+            uncertain = false;
+            computerAction = { kind: method, target: target.name };
+            return { delivery: 'delivered_verified', view: observed };
+          }
+        } else await run('set-value', [target.ref, '--stdin'], args.text as string);
         computerAction = { kind: method, target: target.name };
         return { delivery: 'delivered_verified' };
       }

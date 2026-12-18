@@ -116,6 +116,7 @@ export interface ShellConfigurationOptions {
     readonly macosGui?: true;
     readonly desktopCli?: string;
     readonly desktopCliDigest?: string;
+    readonly desktopDisclosureDigest?: string;
     readonly temporaryRoot?: string;
     /** Exact executable files, never a directory-wide executable or write grant. */
     readonly trustedExecutables?: readonly string[];
@@ -1188,6 +1189,7 @@ export async function createShellConfiguration(input: {
                 input,
                 host.desktopCli,
                 host.desktopCliDigest,
+                host.desktopDisclosureDigest,
               ),
             }
           : macosGui

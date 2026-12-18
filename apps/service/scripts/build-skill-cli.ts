@@ -1,6 +1,46 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+
+import { initializeDesktopBuildEnvironment } from '../../../scripts/development/windows-desktop-environment';
+
+function buildWindowsDisclosure(service: string, directory: string) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !['LINK', '_LINK_', 'CL', '_CL_'].includes(key.toUpperCase()),
+    ),
+  );
+  initializeDesktopBuildEnvironment({ env });
+  const object = join(directory, 'windows-disclosure.obj');
+  const executable = join(directory, 'kite-disclosure.exe');
+  try {
+    const result = Bun.spawnSync(
+      [
+        env.KITE_WINDOWS_MSVC!,
+        '/nologo',
+        '/MT',
+        '/std:c++17',
+        '/utf-8',
+        '/EHsc',
+        '/O2',
+        `/Fo${object}`,
+        `/Fe${executable}`,
+        join(service, 'native', 'windows-disclosure.cc'),
+        '/link',
+        'user32.lib',
+        'ole32.lib',
+        'oleaut32.lib',
+        'uiautomationcore.lib',
+        '/Brepro',
+      ],
+      { env, stdout: 'inherit', stderr: 'inherit' },
+    );
+    if (result.exitCode !== 0) throw Error('windows_disclosure_build_failed');
+    return executable;
+  } finally {
+    rmSync(object, { force: true });
+  }
+}
 
 export const skillInstallerScripts = 'packages/agent/assets/skills/skill-installer/scripts';
 
@@ -94,6 +134,8 @@ exec "$runtime" --no-global-search-paths "$script" "$@"
     ['x64', 'arm64'].includes(process.arch)
   ) {
     const bin = desktopBin(service);
+    if (windows && process.arch === 'x64')
+      desktop['kite-disclosure.exe'] = digest(buildWindowsDisclosure(service, directory));
     const suffix = `-${process.platform}-${process.arch}`;
     const names = ['agent-desktop'];
     if (process.platform === 'darwin') names.push('agent-desktop-macos-helper');

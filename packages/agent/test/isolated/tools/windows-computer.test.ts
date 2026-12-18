@@ -106,3 +106,30 @@ test('Windows blocks helper invocation without blocking searches for its name', 
   ])
     expect(invokesWindowsDesktop(cmd)).toBe(false);
 });
+
+test('only a collapsed menu button with expand support is a disclosure candidate', () => {
+  const node = {
+    name: 'Details',
+    role: 'menubutton',
+    states: ['collapsed'],
+    available_actions: ['Expand', 'Click'],
+    ref_id: '@s:e1',
+  };
+  const snapshot = {
+    window: { id: 'w-1' },
+    complete: true,
+    tree: {
+      children: [
+        node,
+        { ...node, role: 'button', ref_id: '@s:e2' },
+        { ...node, states: ['expanded'], ref_id: '@s:e3' },
+      ],
+    },
+  };
+  expect(windowsView(snapshot, 'w-1').controls.map((c) => c.expanded)).toEqual([
+    false,
+    undefined,
+    true,
+  ]);
+  expect(invokesWindowsDesktop('& "C:\\Tools\\kite-disclosure.exe"')).toBe(true);
+});

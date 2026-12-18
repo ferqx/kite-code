@@ -16,6 +16,8 @@ Use the same application and script contract on Windows x64. Run each script in 
 - Enabling the Darwin executor on Windows would require its unavailable process isolation and cleanup primitives.
 - Treating an accepted click as successful would hide uncertain effects. The Windows accessibility provider can report unverified delivery even when a button label changes.
 
+- Enabling foreground mode to expand an inline panel would also permit focus changes. The dedicated Windows helper checks the live Chromium button, excludes popup semantics, disables automatic focus and verifies the expanded state. It is selected before dispatch and never retries a denied action.
+
 ## Consequences
 
 The Windows adapter stops on unconfirmed delivery and never automatically repeats a click. A new observation can resolve the effect. Windows does not inherit macOS document saving or session grants. See the [authorization boundary](../../../../docs/active/authorization.md#内置桌面应用操作) and [service tests](../../../../apps/service/test/isolated/windows-computer-execute.test.ts).

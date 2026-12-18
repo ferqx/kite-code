@@ -122,6 +122,18 @@ test('packaged desktop CLI and platform helpers are checked before host discover
     expect(skillCliRuntime(entry)!.desktopCliDigest).toBe(
       createHash('sha256').update(readFileSync(executable)).digest('hex'),
     );
+    if (process.platform === 'win32' && process.arch === 'x64') {
+      const disclosure = join(dirname(executable), 'kite-disclosure.exe');
+      expect(skillCliRuntime(entry)?.desktopDisclosureDigest).toBe(
+        createHash('sha256').update(readFileSync(disclosure)).digest('hex'),
+      );
+      renameSync(disclosure, `${disclosure}.original`);
+      expect(skillCliRuntime(entry)?.desktopDisclosureDigest).toBeUndefined();
+      expect(skillCliRuntime(entry)?.desktopCli).toBe(executable);
+      writeFileSync(disclosure, 'changed');
+      expect(skillCliRuntime(entry)?.desktopDisclosureDigest).toBeUndefined();
+      expect(skillCliRuntime(entry)?.desktopCli).toBe(executable);
+    }
     const version = Bun.spawnSync([executable, '--version']);
     expect(version.exitCode).toBe(0);
     expect(version.stdout.toString().trim()).toBe('agent-desktop 1.4.1');
