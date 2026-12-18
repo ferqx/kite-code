@@ -2,7 +2,7 @@
 
 产品内置技能统一维护在 [`assets/skills`](../../assets/skills/)。`browser-use`、`computer-use`、`skill-creator` 和 `skill-installer` 的 Markdown 随 Agent 模块构建，`office/` 内的办公技能和资源按 `office-manifest.json` 随包复制。
 
-[Service 系统技能初始化](../../../../apps/service/src/system-skills.ts)从内置来源提取标准目录和声明的资料，连同 Office 许可说明按内容发布到用户的 `skills/.system/`。随宿主变化的安装器命令在加载时附加。复用既有内置 ID、能力门禁与版本核验，用户目录不作为内置身份来源。模型目录和实际正文均提供本次发布的绝对目录。
+[Service 系统技能初始化](../../../../apps/service/src/system-skills.ts)从内置来源提取标准目录和声明的资料，连同 Office 许可说明在安装包首次启动、开发版技能内容变化或校验失败时全量替换用户的 `skills/.system/`，技能目录直接按名称排列。随宿主变化的安装器命令在加载时附加。复用既有内置 ID、能力门禁与版本核验，用户目录不作为内置身份来源。模型目录和实际正文均提供本次发布的绝对目录。
 
 [createSkillSource](index.ts) 只提供可加载知识，不创建执行器或授予权限。import/factory 无 I/O；宿主显式选择绝对 `trustedRoots` 与 `locations`（Skill 目录或 SKILL.md），不自动查找 home、工作区、旧配置或旧数据。默认不会把全部正文送入模型。
 

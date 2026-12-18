@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   lstatSync,
   mkdirSync,
@@ -7,8 +6,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
-  rmdirSync,
-  unlinkSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -20,6 +18,8 @@ import {
   officeSkillNotices,
   SkillError,
 } from '@kite-ai/agent/skills';
+import { Database } from '@kite-ai/agent/sqlite-database';
+import { initializeDefaultSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 
 type Files = ReadonlyMap<string, string>;
 type Entry = { name: string; version: string; files: Files };
@@ -41,7 +41,7 @@ function ensureDirectory(path: string) {
 }
 
 // Verify the exact file set. Unexpected helpers could otherwise affect a script's imports.
-function verify(root: string, files: Files, requested?: string) {
+function verify(root: string, files: Files, requested?: string, ignoreBuild = false) {
   let content: string | undefined;
   checkDirectory(root);
   const children = new Map<string, Set<string>>();
@@ -57,7 +57,12 @@ function verify(root: string, files: Files, requested?: string) {
   }
   for (const [directory, names] of children) {
     checkDirectory(directory);
-    const actual = readdirSync(directory);
+    const actual = readdirSync(directory, { withFileTypes: true })
+      .filter((entry) => {
+        if (!ignoreBuild || directory !== root || entry.name !== '.installed-build') return true;
+        return !entry.isFile();
+      })
+      .map((entry) => entry.name);
     if (actual.length !== names.size || actual.some((name) => !names.has(name)))
       throw new SkillError('skill_version_changed');
   }
@@ -73,69 +78,70 @@ function verify(root: string, files: Files, requested?: string) {
   return content;
 }
 
-function matches(root: string, files: Files) {
+function cleanup(work: string) {
   try {
-    verify(root, files);
-    return true;
-  } catch {
-    return false;
+    checkDirectory(work);
+    rmSync(work, { recursive: true, force: true, maxRetries: 2 });
+  } catch (error) {
+    process.emitWarning('System skill cleanup deferred', {
+      code: (error as NodeJS.ErrnoException).code ?? 'skill_cleanup_failed',
+    });
   }
 }
 
-// A release is published by one same-volume rename. Never overwrite a user's
-// changes or an older client's active paths. Concurrent initializers converge.
-function publish(root: string, files: Files) {
-  const digest = createHash('sha256')
-    .update(JSON.stringify([...files]))
-    .digest('hex');
-  const existing = readdirSync(root).filter(
-    (name) =>
-      name === digest ||
-      (name.startsWith(`${digest}-`) && /^\d+$/.test(name.slice(digest.length + 1))),
-  );
-  for (const name of existing.sort()) {
-    const path = join(root, name);
-    if (matches(path, files)) return path;
-  }
-  const stage = mkdtempSync(join(root, '.pending-'));
-  const created: string[] = [];
-  const directories = new Set<string>();
+function publish(root: string, files: Files, state: string) {
+  const work = mkdtempSync(join(state, 'work-'));
+  const stage = join(work, 'next');
+  const previous = join(work, 'previous');
+  let preserveBackup = false;
   try {
     for (const [path, text] of files) {
       const target = join(stage, path);
-      let dir = dirname(target);
-      while (dir !== stage) {
-        directories.add(dir);
-        dir = dirname(dir);
-      }
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
       writeFileSync(target, text, { flag: 'wx', mode: 0o600 });
-      created.push(target);
     }
     verify(stage, files);
-    for (let n = 0; n <= existing.length + 1; n++) {
-      const target = join(root, n ? `${digest}-${n}` : digest);
-      if (!lstatSync(target, { throwIfNoEntry: false })) {
-        try {
-          renameSync(stage, target);
-          return target;
-        } catch (error) {
-          if (!lstatSync(target, { throwIfNoEntry: false })) throw error;
-        }
-      }
-      if (matches(target, files)) return target;
+    if (lstatSync(root, { throwIfNoEntry: false })) {
+      checkDirectory(root);
+      renameSync(root, previous);
     }
-    throw new SkillError('skill_unavailable');
+    try {
+      renameSync(stage, root);
+    } catch (error) {
+      if (lstatSync(previous, { throwIfNoEntry: false })) {
+        preserveBackup = true;
+        renameSync(previous, root);
+        preserveBackup = false;
+      }
+      throw error;
+    }
   } finally {
-    if (lstatSync(stage, { throwIfNoEntry: false })) {
-      checkDirectory(stage);
-      for (const path of created) {
-        checkDirectory(dirname(path));
-        unlinkSync(path);
-      }
-      for (const dir of [...directories].sort((a, b) => b.length - a.length)) rmdirSync(dir);
-      rmdirSync(stage);
+    if (!preserveBackup) cleanup(work);
+  }
+}
+
+// An empty SQLite file supplies a process-scoped writer lock, including crash release.
+// Do not write a table or journal on ordinary startup.
+function synchronize(userRoot: string, root: string, files: Files, development: boolean) {
+  const state = join(userRoot, '.system-skill-sync');
+  ensureDirectory(state);
+  const path = join(state, 'lock.sqlite');
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new SkillError('skill_path_denied');
+  initializeDefaultSqliteEngine();
+  const db = new Database(path, { create: true });
+  try {
+    db.exec('PRAGMA busy_timeout=10000; BEGIN IMMEDIATE');
+    const pending = readdirSync(state).filter((name) => /^work-[a-zA-Z0-9]{6}$/.test(name));
+    try {
+      verify(root, files, undefined, development);
+    } catch {
+      publish(root, files, state);
     }
+    // Only discard abandoned backups once a complete live tree is available.
+    for (const name of pending) cleanup(join(state, name));
+  } finally {
+    db.close();
   }
 }
 
@@ -151,6 +157,7 @@ export type SystemSkills = {
 export async function initializeSystemSkills(
   userRoot: string,
   installer?: InstallerResource,
+  buildId?: string,
 ): Promise<SystemSkills> {
   const registry = createBuiltinSkillSources(installer);
   const entries = new Map<string, Entry>();
@@ -191,8 +198,11 @@ export async function initializeSystemSkills(
   const skills = join(userRoot, 'skills');
   ensureDirectory(skills);
   const root = join(skills, '.system');
-  ensureDirectory(root);
-  const generation = publish(root, files);
+  // Development builds change on unrelated edits. Compare only the shipped skills
+  // and leave an identical installed client's receipt intact.
+  const development = !buildId || buildId.startsWith('development-');
+  if (!development) files.set('.installed-build', buildId);
+  synchronize(userRoot, root, files, development);
   const get = (id: string, version: string) => {
     const entry = entries.get(id);
     if (!entry || entry.version !== version) throw new SkillError('skill_version_changed');
@@ -202,19 +212,19 @@ export async function initializeSystemSkills(
   // SKILL.md, installer implementation files and other releases are not grants.
   const resources = new Map(
     declared.map((target) => [
-      join(generation, get(target.id, target.version).name, target.path),
+      join(root, get(target.id, target.version).name, target.path),
       Object.freeze(target),
     ]),
   );
   return {
     resource: (path) => resources.get(path),
     directory(id, version) {
-      return join(generation, get(id, version).name);
+      return join(root, get(id, version).name);
     },
     verify(id, version, requested) {
       const entry = get(id, version);
       try {
-        return verify(join(generation, entry.name), entry.files, requested);
+        return verify(join(root, entry.name), entry.files, requested);
       } catch {
         throw new SkillError('skill_version_changed');
       }

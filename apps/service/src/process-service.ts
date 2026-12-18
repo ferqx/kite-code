@@ -304,6 +304,7 @@ export async function assembleProcessService(
             systemSkills: await initializeSystemSkills(
               dirname(userConfigurationPath(homedir())),
               skillCliRuntime()?.installer,
+              startup.buildId,
             ),
             computerAccess:
               process.platform === 'darwin' && isDesktopPairedStartup(startup)
