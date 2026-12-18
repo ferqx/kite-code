@@ -81,7 +81,6 @@ test('new app credentials remain bound to their own documented HTTPS MCP endpoin
     ['zhihu', 'https://developer.zhihu.com/api/mcp/v1', '知乎 Access Secret', 'research'],
     ['tavily', 'https://mcp.tavily.com/mcp/', 'Tavily API Key', 'research'],
     ['perplexity', 'https://api.perplexity.ai/mcp', 'API Key', 'research'],
-    ['context7', 'https://mcp.context7.com/mcp', 'Context7 API Key', 'development'],
     ['exa', 'https://mcp.exa.ai/mcp', 'Exa API Key', 'research'],
     [
       'zread',
@@ -120,6 +119,7 @@ test('Todoist is a fixed browser OAuth preset, not a personal-token setup', () =
 
 test('office presets use declared OAuth endpoints without requesting personal tokens', () => {
   for (const [id, category, endpoint] of [
+    ['context7', 'development', 'https://mcp.context7.com/mcp/oauth'],
     ['gitbook', 'knowledge', 'https://mcp.gitbook.com/mcp'],
     ['pandadoc', 'knowledge', 'https://mcp.pandadoc.com/v1/mcp'],
     ['buffer', 'design', 'https://mcp.buffer.com/mcp'],
@@ -133,6 +133,16 @@ test('office presets use declared OAuth endpoints without requesting personal to
     expect(resolveMarketplaceApp(entryId).mcp[0]).toMatchObject({ endpoint });
     expect(resolveMarketplaceApp(entryId).mcp[0]?.registryCredential).toBeUndefined();
   }
+});
+
+test('Context7 keeps its historical token release separate from browser OAuth', () => {
+  const entryId = 'kite-apps:context7';
+  expect(bundledAppVersions[entryId]).toBe('0.2.0');
+  expect(resolveMarketplaceApp(entryId, '0.1.0').mcp[0]).toMatchObject({
+    endpoint: 'https://mcp.context7.com/mcp',
+    registryCredential: 'authorization',
+  });
+  expect(apps.find((item) => item.entryId === entryId)?.personalToken).toBeUndefined();
 });
 
 test('retired Yunxiao preserves exactly the former installation declaration', () => {

@@ -1144,7 +1144,7 @@ test('MCP excludes application entries from the list and search while preserving
   }
 });
 for (const [slug, name, grant] of [
-  ['context7', 'Context7', 'fixture-token'],
+  ['hugging-face', 'Hugging Face', 'fixture-token'],
   ['obsidian', 'Obsidian', 'https://127.0.0.1:27124/mcp/|fixture-token'],
   ['zotero', 'Zotero', 'http://127.0.0.1:23120/mcp|'],
   ['memos', 'Memos', 'https://notes.example.org/mcp|fixture-token'],

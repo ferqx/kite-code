@@ -16,13 +16,17 @@ export type McpConnectionConfig =
       endpoint: string;
       authentication: McpAuthMode;
       address?: { defaultUrl?: string };
+      authorizationRoute?: 'login-query';
     };
 // The registry's legacy bearer flag identifies a vault slot, not necessarily
 // a Bearer header on the wire. Keep that compatibility detail out of presets.
 export function hasAppCredential(app: StandardMcpApp) {
   return app.authentication !== 'auto' && app.authentication !== 'oauth';
 }
-type Release = MarketplaceAppRelease;
+type Release = MarketplaceAppRelease & {
+  authentication?: 'oauth' | 'bearer';
+  authorizationRoute?: 'login-query';
+};
 type StandardMcpApp = Pick<Extract<McpConnectionConfig, { type: 'http' }>, 'authentication'> & {
   id: string;
   /** The release identifies the installation. Users confirm the wire endpoint in the app. */
@@ -64,18 +68,17 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   },
   {
     id: 'context7',
-    authentication: 'bearer',
-    releases: [{ version: '0.1.0', endpoint: 'https://mcp.context7.com/mcp' }],
+    authentication: 'oauth',
+    releases: [
+      { version: '0.2.0', endpoint: 'https://mcp.context7.com/mcp/oauth' },
+      { version: '0.1.0', endpoint: 'https://mcp.context7.com/mcp', authentication: 'bearer' },
+    ],
     display: {
       name: 'Context7',
       category: 'development',
       ecosystem: 'global',
-      description: '按库和版本查找开发文档及代码示例。此预设使用你的 Context7 API Key。',
+      description: '通过浏览器授权 Context7 后，按库和版本查找开发文档及代码示例。',
       examples: [{ icon: 'Search', text: '查找当前版本的框架文档，核对这个 API 的参数。' }],
-      credentialGuide: {
-        label: 'Context7 API Key',
-        url: 'https://context7.com/docs/installation',
-      },
     },
   },
   {
@@ -257,7 +260,13 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'hugging-face',
     authentication: 'bearer',
-    releases: [{ version: '0.1.0', endpoint: 'https://huggingface.co/mcp' }],
+    releases: [
+      {
+        version: '0.1.0',
+        endpoint: 'https://huggingface.co/mcp',
+        authorizationRoute: 'login-query',
+      },
+    ],
     display: {
       name: 'Hugging Face',
       category: 'development',
@@ -779,16 +788,16 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
 ];
 export function appConnectionConfig(entryId?: string, endpoint?: string) {
   const app = standardMcpApps.find((item) => 'kite-apps:' + item.id === entryId);
-  if (!app || (endpoint !== undefined && !app.releases.some((item) => item.endpoint === endpoint)))
-    return;
-
-  const { authentication } = app;
-  const url = endpoint ?? app.releases[0].endpoint;
-  if (!url) return;
+  if (!app) return;
+  const release = endpoint
+    ? app.releases.find((item) => item.endpoint === endpoint)
+    : app.releases.find((item) => !item.deferred);
+  if (!release?.endpoint) return;
   return {
     type: 'http',
-    endpoint: url,
-    authentication,
+    endpoint: release.endpoint,
+    authentication: release.authentication ?? app.authentication,
     ...(app.address && { address: app.address }),
+    ...(release.authorizationRoute && { authorizationRoute: release.authorizationRoute }),
   } satisfies McpConnectionConfig;
 }

@@ -208,6 +208,8 @@ export function openAppCatalogueTransport(
   );
 }
 type ProfileAppTransportOptions = Omit<McpHttpPortOptions<ProfileAppBinding>, 'servers'> & {
+  // Selected by the bundled release, never by a user URL, SDK, or remote server.
+  authorizationRoute?: 'login-query';
   server: { anonymous?: true } & Pick<
     McpHttpPortOptions<ProfileAppBinding>['servers'][number],
     'id' | 'url' | 'managementCredential' | 'registryCredential' | 'onUnauthorized'
@@ -222,7 +224,7 @@ export function openProfileAppTransport(
   scope: ProfileAppScope,
   signal: AbortSignal,
 ) {
-  const { server, ...rest } = options;
+  const { server, authorizationRoute, ...rest } = options;
   if (
     server.anonymous
       ? server.managementCredential || server.registryCredential
@@ -235,6 +237,9 @@ export function openProfileAppTransport(
   return createHostMcpHttpTransportPort<ProfileAppBinding>(
     { ...rest, servers: [server] },
     'profile-app',
+    undefined,
+    undefined,
+    authorizationRoute,
   ).open(
     { ...scope, owner: 'profile-app', serverId: server.id, configDigest, configuration },
     { signal },
@@ -247,7 +252,13 @@ export function openProfileAppCredentialControl(
   scope: ProfileAppScope,
   signal: AbortSignal,
 ) {
-  const { server, onAccessDenied, onMetadataResult: _onMetadataResult, ...rest } = options;
+  const {
+    server,
+    authorizationRoute,
+    onAccessDenied,
+    onMetadataResult: _onMetadataResult,
+    ...rest
+  } = options;
   const registry = server.registryCredential;
   const mode = registry?.appMode;
   if (
@@ -278,6 +289,7 @@ export function openProfileAppCredentialControl(
       if (method) onAccessDenied?.(method);
     },
     { local },
+    authorizationRoute,
   ).open(
     { ...scope, owner: 'profile-app', serverId: server.id, configDigest, configuration },
     { signal },
@@ -288,6 +300,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
   owner: 'session' | 'user' | 'app-catalogue' | 'profile-app',
   publicAccessDenied?: (rpcMethod?: string) => void,
   credentialControl?: { local: boolean },
+  authorizationRoute?: ProfileAppTransportOptions['authorizationRoute'],
 ): HttpPort<B> {
   const assertFresh = options.assertFresh;
   const requestLimit = options.limits?.requestBytes ?? 1024 * 1024,
@@ -319,7 +332,11 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         (credentialControl?.local || !!server.registryCredential?.appMode) &&
         localAppAddress(url);
       const joplinQueryAuth = server.registryCredential?.appMode === 'joplinToken';
-      if (joplinQueryAuth && (!local || !joplinMcpEndpoint(url)))
+      if (
+        (authorizationRoute &&
+          (owner !== 'profile-app' || local || joplinQueryAuth || url.protocol !== 'https:')) ||
+        (joplinQueryAuth && (!local || !joplinMcpEndpoint(url)))
+      )
         throw new McpHttpPortError('mcp_http_configuration_invalid');
       if (
         !/^[A-Za-z0-9_-]{1,128}$/.test(server.id) ||
@@ -761,9 +778,11 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               destination,
               {
                 agent: proxyAgent ?? agent,
-                ...(queryToken === undefined
-                  ? {}
-                  : { path: `/mcp?${new URLSearchParams({ token: queryToken })}` }),
+                ...(queryToken !== undefined
+                  ? { path: `/mcp?${new URLSearchParams({ token: queryToken })}` }
+                  : authorizationRoute === 'login-query'
+                    ? { path: `${destination.pathname}?login` }
+                    : {}),
                 method: init?.method ?? 'GET',
                 headers: Object.fromEntries(headers),
                 servername: isIP(hostname) ? undefined : hostname,

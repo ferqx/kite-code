@@ -99,6 +99,10 @@ export function createProfileAppConnections(
       Boolean(connection.server.managementCredential) ||
       (!!connection.server.registryCredential &&
         connection.server.registryCredential.appMode !== 'none');
+    const authorizationRoute =
+      config?.type === 'http' && !config.address && config.endpoint === connection.server.url
+        ? config.authorizationRoute
+        : undefined;
     const acceptedMethods = new Set<string>();
     const identity = randomUUID();
     let failure: string | undefined;
@@ -115,6 +119,7 @@ export function createProfileAppConnections(
           {
             ...options.http,
             server: connection.server,
+            authorizationRoute,
             onPostResult: (code) => {
               if (!slot.active) failure = code;
             },
@@ -157,6 +162,7 @@ export function createProfileAppConnections(
         {
           ...options.http,
           server: connection.server,
+          authorizationRoute,
           admit: async () => assertFresh(),
           assertFresh,
         },

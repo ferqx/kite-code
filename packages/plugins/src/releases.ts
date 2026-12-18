@@ -1,4 +1,4 @@
-import { appConnectionConfig, hasAppCredential, standardMcpApps } from './catalogue/standard-mcp';
+import { appConnectionConfig, standardMcpApps } from './catalogue/standard-mcp';
 export type MarketplaceAppRelease = {
   version: string;
   // A candidate is addressable for exact tests, not eligible for marketplace install/update.
@@ -25,8 +25,13 @@ type MarketplaceApp = {
 
 // Versions identify Kite's connection declarations. Keep earlier releases for installed records.
 export const pluginApps: readonly MarketplaceApp[] = standardMcpApps.map((app): MarketplaceApp => {
-  const release = (item: MarketplaceAppRelease): MarketplaceAppRelease =>
-    item.npm || !hasAppCredential(app) ? item : { ...item, bearer: true };
+  const release = (item: (typeof app.releases)[number]): MarketplaceAppRelease => {
+    const { authentication: specified, authorizationRoute: _route, ...original } = item;
+    const authentication = specified ?? app.authentication;
+    return original.npm || authentication === 'auto' || authentication === 'oauth'
+      ? original
+      : { ...original, bearer: true };
+  };
   return {
     id: app.id,
     releases: [release(app.releases[0]), ...app.releases.slice(1).map(release)],
