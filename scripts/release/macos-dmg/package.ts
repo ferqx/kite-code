@@ -190,18 +190,7 @@ export async function buildMacosDmgCandidate(
       })),
     ]);
     writeFileSync(join(contents, 'Info.plist'), bundlePlist(version, minimumSystemVersion));
-    await run(
-      [
-        '/usr/bin/sips',
-        '-s',
-        'format',
-        'icns',
-        join(root, 'apps/desktop/app-icon.ico'),
-        '--out',
-        join(resources, 'KiteDesktop.icns'),
-      ],
-      'macos_dmg_icon_build_failed',
-    );
+    cpSync(join(root, 'apps/desktop/app-icon.icns'), join(resources, 'KiteDesktop.icns'));
     await run(
       ['/usr/bin/python3', join(import.meta.dir, 'finder-layout.py'), volume],
       'macos_dmg_finder_layout_failed',

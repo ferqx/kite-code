@@ -10,7 +10,7 @@
 
 [Main](../electron/main.ts)在 Windows 启动时设置固定应用身份 `dev.kite-code.native`，使用 [Kite 原生图标](../app-icon.ico)创建窗口和唯一托盘。双击托盘或选择“打开 Kite”恢复最小化的原窗口并显示、聚焦；普通关窗仍只隐藏。托盘“退出”调用原 `app.quit()`，先沿[草稿保存屏障](../electron/native-draft-flush.ts)最多等待5秒。保存确认后才移除托盘、隐藏窗口并进入原最多4秒的清理；清理未完成就终止自有Service并退出。保存失败或超时则取消这次退出，保留窗口并显示错误，不误报草稿已保存。SIGINT／SIGTERM与launcher控制连接终止仍沿原有限清理，不提供正常退出的最新草稿保证。
 
-白底 [ICO](../app-icon.ico)包含 16、20、24、32、40、48、64、256px 图像，由 Windows 窗口、托盘、安装构建与 Web 标签页复用。[构建入口](../scripts/build-native.ts)在开发热更新与固定 renderer 两条路径共用的阶段复制图标，正式 Native 的现有完整文件清单自动包含该资源。托盘生命周期与安全退出回归沿用 [Main 夹具](../test/isolated/native-main-scheduling-lifecycle.test.ts)；它验证主进程接线，不代替真实 Windows 通知区域操作。
+圆角黑底 [ICO](../app-icon.ico)包含 16、20、24、32、40、48、64、256px 图像，由 Windows 窗口、托盘、安装构建与 Web 标签页复用。macOS 打包时将同款 [ICNS](../app-icon.icns) 复制为 KiteDesktop.icns，包含最高 1024px 的图像。[构建入口](../scripts/build-native.ts)在开发热更新与固定 renderer 两条路径共用的阶段复制图标，正式 Native 的现有完整文件清单自动包含该资源。托盘生命周期与安全退出回归沿用 [Main 夹具](../test/isolated/native-main-scheduling-lifecycle.test.ts)；它验证主进程接线，不代替真实 Windows 通知区域操作。
 
 2026-10-24，Windows x64（10.0.26300）／Electron44.3.0／Bun1.4.3：Main 回归30项352断言、Desktop typecheck、定向Biome与文档检查通过。普通 Main／生产 renderer 构建在独立 Profile、真实配套 Service 下正常启动并退出；随后仅在隔离测试制品加入私有观察端口，逐步观察关窗隐藏且托盘保留、投递 Tray 双击事件恢复并聚焦同一窗口、最小化后恢复，以及点击托盘原生菜单“退出”。最终 Main 退出0，准确所属 Service PID 已消失；双击事件与菜单展开由该测试端口触发，原生菜单退出由实际 Windows UI 点击；没有取得通知区域物理双击／右键或完整安装包资格，不将该端口加入普通开发或正式客户端。本机原始证据已缺失。
 
