@@ -230,9 +230,15 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       <header className="sidebar-header" onMouseDown={handleHeaderMouseDown}>
         <strong className="brand">
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="var(--primary)">
-            <path fill="var(--kite-wing)" d="M0 0h10L0 14Z" />
-            <path d="M17 0h7L14 14H7ZM0 14h7L0 24Z" />
-            <path fill="var(--kite-fold)" d="M10 14h8l6 9h-8Z" />
+            <path
+              fill="var(--kite-wing)"
+              d="M0 0.68Q0 0 0.68 0L9.32 0Q10 0 9.605 0.553L0.395 13.447Q0 14 0 13.32Z"
+            />
+            <path d="M16.605 0.553Q17 0 17.68 0L23.32 0Q24 0 23.605 0.553L14.395 13.447Q14 14 13.32 14L7.68 14Q7 14 7.395 13.447ZM0 14.68Q0 14 0.68 14L6.32 14Q7 14 6.61 14.557L0.39 23.443Q0 24 0 23.32Z" />
+            <path
+              fill="var(--kite-fold)"
+              d="M10.377 14.566Q10 14 10.68 14L17.32 14Q18 14 18.377 14.566L23.623 22.434Q24 23 23.32 23L16.68 23Q16 23 15.623 22.434Z"
+            />
           </svg>
           Kite
         </strong>

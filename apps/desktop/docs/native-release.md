@@ -188,7 +188,7 @@ bun run release:build --product native --desktop-only true --directory <native-d
 
 首次安装依次显示欢迎、安装位置、快捷方式、确认安装、进度和结果。确认安装页显示路径、快捷方式和安装范围，确认后开始写入。在选项页之间返回时保留路径与勾选状态，目录使用失败时返回安装位置。目录页的应用文件大小来自候选归档，可用空间取自目标目录或最近的现有上级目录。更新直接显示确认页，以文本展示检测到的安装目录。已核实的同一新格式安装沿原目录更新，首轮支持范围见 [Windows 桌面发行制品方案](../../../docs/plans/windows-desktop-packaging.md)。更新仅调整仍存在的 Kite 桌面快捷方式，已移除的快捷方式保持缺失。暂存回收开始后，进度页更新当前操作并保留已经达到的总进度。安装和更新完成后，只有勾选「立即打开 Kite」并点击「完成」才启动桌面应用。
 
-安装、更新和卸载共用[向导显示代码](../../../scripts/release/windows-setup/location-dialog.cc)。确认和进度页在标题区显示圆角黑底 Kite 图标，欢迎和完成页将同一[图标](../app-icon.ico)放大并放在左侧。安装程序和维护启动器使用相同的 Windows 图标资源。
+安装、更新和卸载共用[向导显示代码](../../../scripts/release/windows-setup/location-dialog.cc)。确认和进度页在标题区显示磨砂黑底圆角 Kite 图标，欢迎和完成页将同一[图标](../app-icon.ico)放大并放在左侧。安装程序和维护启动器使用相同的 Windows 图标资源。
 
 Windows 桌面候选在生成文件清单前，将窗口使用的同一份 ICO 嵌入桌面启动器和桌面 Electron 副本的主图标资源。首次安装会将带图标的启动器复制到稳定的 `bin/kite-desktop.exe`。就地更新保留首次安装的启动器，只随候选切换 Electron 子进程的图标。构建输入中的 Electron 与独立 Terminal 运行时保持各自的图标资源。[图标写入](../../../scripts/release/windows-executable-icon.ts)
 

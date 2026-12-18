@@ -48,7 +48,7 @@ DOM 测试共用私有 [global descriptor 夹具](test/globals.fixture.ts)安装
 
 2026-11-26 在 Windows x64／Bun 1.4.4／Chrome 158 使用[现有 SQLite 和 Cookie Gateway 预览夹具](../../tests/fixtures/unified-agent/web-preview.ts)加载生产资产。浏览器实际收到的 `/app.js` 从 11,408,302 降至 4,932,994 字节。逐步将视口从 1024 缩到 320 px，再放大，页面宽度始终等于视口，420 px 偏好恢复。375 px 下 Tab 保持在可见控件，Escape 返回目录按钮，A → B → A 恢复 A 的阅读位置。模拟连接中断后原四条消息保留，刷新恢复。身份不匹配时 Chrome 无障碍树包含错误，浅色对比度为 6.98:1，Enter 执行 Reload page 后恢复原地址和历史。此证据覆盖本机 Web 开发资产，Terminal 安装资格归发行 owner。
 
-Web 开发构建与 Terminal 制品共用的[资产生成器](src/assets.ts)将[桌面圆角黑底 ICO](../desktop/app-icon.ico)嵌入 `/index.html` 的标签页图标声明，随页面一起校验。现有[资产构建测试](test/isolated/assets.test.ts)核对图标字节与桌面源文件一致。
+Web 开发构建与 Terminal 制品共用的[资产生成器](src/assets.ts)将[桌面磨砂黑底圆角 ICO](../desktop/app-icon.ico)嵌入 `/index.html` 的标签页图标声明，随页面一起校验。现有[资产构建测试](test/isolated/assets.test.ts)核对图标字节与桌面源文件一致。
 
 [制品测试](test/isolated/assets.test.ts)实际执行完整 build，将 assets module 复制到没有源码的临时目录后动态 import，按 manifest 核对固定路径、hash、metadata，并拒绝额外路径、内容损坏及重复项。构建不连接 Provider，不携带 cookie、Native token 或配置路径。Service library 不必依赖 Web runtime；Root 的显式开发入口决定何时 build/load 和装配。
 
