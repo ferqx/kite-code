@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -130,6 +131,16 @@ async function buildNativeApp(
   await buildOfficePreviews(outdir);
   const imageDisplayAsset = await buildImageDisplay(outdir);
   await writeFile(join(outdir, 'app-icon.ico'), await readFile(join(root, 'app-icon.ico')));
+  if (process.platform === 'darwin') {
+    execFileSync('/usr/bin/sips', [
+      '-s',
+      'format',
+      'png',
+      join(root, 'app-icon.icns'),
+      '--out',
+      join(outdir, 'app-icon.png'),
+    ]);
+  }
   const windowsAccessAsset = process.platform === 'win32' ? await buildWindowsAccess(outdir) : null;
   const macosAddressAsset =
     process.platform === 'darwin' ? buildMacosAddressPopup(outdir, macosSignCode) : null;

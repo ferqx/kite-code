@@ -225,7 +225,10 @@ const windowsAsset =
     : undefined);
 app.setName('kite-native');
 if (process.platform === 'win32') app.setAppUserModelId('dev.kite-code.native');
-if (process.platform === 'darwin') registerMacTextMenus();
+if (process.platform === 'darwin') {
+  app.dock?.setIcon(join(app.getAppPath(), 'app-icon.png'));
+  registerMacTextMenus();
+}
 const desktopApplicationHelpers = new NativeProcessOwner();
 let previewApplicationIcons: ReturnType<typeof readPreviewApplicationIcons> | undefined;
 async function openDesktopExternal(url: string): Promise<void> {

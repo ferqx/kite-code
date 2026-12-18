@@ -7,6 +7,17 @@ import type { NativeState } from '../../src/native-bridge';
 import { memoryPrivateData } from '../private-data.fixture';
 import { deferred, mainFixture, replacement } from './native-main-scheduling-lifecycle.fixture';
 
+test.skipIf(process.platform !== 'darwin')('Main sets the Kite Dock icon on startup', async () => {
+  const fixture = await mainFixture('none');
+  try {
+    expect(fixture.trace.filter((event) => event.startsWith('dock:icon:'))).toEqual([
+      'dock:icon:/app-icon.png',
+    ]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Main opens only web links from its current renderer and keeps app navigation closed', async () => {
   const fixture = await mainFixture('none');
   const drain = () => new Promise<void>((resolve) => setImmediate(resolve));

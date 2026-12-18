@@ -154,6 +154,7 @@ export async function mainFixture(
   if (!address || typeof address === 'string') throw Error('fixture_control_unavailable');
   const app = Object.assign(new EventEmitter(), {
     setName: () => {},
+    getLocale: () => 'zh-CN',
     setAppUserModelId: (id: string) => appUserModelIds.push(id),
     requestSingleInstanceLock: () => {
       instanceLocks++;
@@ -171,6 +172,7 @@ export async function mainFixture(
       if (presentationFailures.has('app')) throw Error('fixture_app_hide_failed');
     },
     dock: {
+      setIcon: (path: string) => trace.push(`dock:icon:${path.slice(root.length)}`),
       hide: () => {
         dockHides += 1;
         if (presentationFailures.has('dock')) throw Error('fixture_dock_hide_failed');
@@ -565,6 +567,9 @@ export async function mainFixture(
         'session',
         'Menu',
         'nativeTheme',
+        'nativeImage',
+        'ClipboardItem',
+        'BaseWindow',
         'shell',
         'Tray',
       ],
@@ -572,7 +577,7 @@ export async function mainFixture(
     ),
     '@kite-ai/agent/profile': exports(['selectProfile']),
     '@kite-ai/service/paired':
-      exports(['launchPairedService']) +
+      exports(['launchPairedService', 'skipMcpCertificateVerification']) +
       '\nexport class PairedServiceError extends Error {}\nexport const formatServiceStartupReport = () => null;',
     './native-assets':
       exports(['parseNativeAssets', 'verifyNativeAsset']) +
