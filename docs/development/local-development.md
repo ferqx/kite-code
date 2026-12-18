@@ -2,7 +2,7 @@
 
 [Agent 能力与 CI 验证矩阵](../../tests/agent-ci-coverage.md)列出默认分片、平台、发布检查与本地真模型验证的范围和证据。
 
-Desktop 开发入口在每个独立 Service 版本内准备 Agent Browser 的当前 guardian 与隔离代码 worker 资产；源码 locator 的拒绝规则保持，具体接线和验证范围见 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。锁定 CLI 运行组件及系统 Chrome／Chromium 仍须先准备；开发构建不自动下载浏览器、不导入现有 Profile，只读观察也不会启动 Browser Job。
+Windows 桌面开发构建在当前 Service 目录生成计算机控制所需的 QuickJS 运行文件，无需预先构建 Service 的 dist 或开启追踪。Desktop 开发入口在每个独立 Service 版本内准备 Agent Browser 的当前 guardian 与隔离代码 worker 资产；源码 locator 的拒绝规则保持，具体接线和验证范围见 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。锁定 CLI 运行组件及系统 Chrome／Chromium 仍须先准备；开发构建不自动下载浏览器、不导入现有 Profile，只读观察也不会启动 Browser Job。
 
 Electron 模式将 Registry 固定启动器生成在当前 Service 版本的 Agent MCP 模块旁，由相同版本的模块定位。开发和制品构建均通过该位置装配受管本地环境配置。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 

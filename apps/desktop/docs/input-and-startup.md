@@ -319,6 +319,8 @@ Windows 开发启动还会先运行 [Electron 权限预检](../../../scripts/dev
 
 ## 开发热更新与服务重载
 
+Windows 开发客户端为每个配套 Service 版本独立构建计算机控制使用的 QuickJS WASM 和校验清单。首次启动与热重载都从当前版本读取，缺失时不会回退到 Shell。[构建回归](../../../tests/isolated/unified-agent/development-desktop-browser.test.ts)
+
 开发窗口的配套 Service 与 POSIX Profile helper 复用该窗口的 Electron Node。Bun 在同一个 Service 版本目录编译当前 workspace 导出和 SQLite Worker，并复制对应的迁移文件。Node Worker 通过当前版本随附的预加载器加载依赖。Main 先确认旧 Service 退出，再准入新版本。父宿主确认新 Service 握手及窗口重载后清理旧版本目录。macOS arm64 实测连续两次切换均只保留当前 Service 版本，保存相同内容沿用同一进程，退出后清理该次应用目录。 [本地开发](../../../docs/development/local-development.md) · [实际 PDF Worker 回归](../../../tests/e2e/electron-node-runtime.test.ts)
 
 `desktop:dev` 在选定既有 Service 资产后，对实际 `~/.kite-code/development` 复用 Store 的只读格式预检，再准备 Electron、Vite 与新 Service。按用户要求，`store_incompatible` 由开发入口提示确认后自动解决：[准备函数](../../../scripts/development/unified-desktop.ts)取得原 Profile 的 EX 使用锁，重新核对后，在交互终端展示准确备份位置、旧历史隔离及全局模型配置保留说明。只有明确输入 `y`／`yes`（忽略大小写）才将整个原目录原子改名为同一数据根下的 `development-backup-<时间戳>-<随机标识>`，再继续原启动流程，由 Service 初始化新 Profile。回车、其他输入、Ctrl+C 和 EOF 均取消并释放锁；非交互环境返回 `development_profile_confirmation_required`，不能通过管道自动接受。完整旧目录、附件、sidecar 与权限保留；不把旧授权事实转换成新版合同，不删除备份。新环境不显示备份中的历史，全局模型配置保持原位。兼容 Profile 直接复用且不询问；活跃 SH／EX 使用者、待处理 restore journal、权限／I/O／关闭未知或改名备份失败仍停止，不抢占资源或先清空目录。此处使用仓库内 Profile 锁与同步预检实现，不扩展公开 Store／维护 API，也不改变其他开发入口和正式客户端的格式拒绝。预检不代替 Service 启动时的正式准入，help、无效参数和缺失选定资产仍不触碰 Profile。

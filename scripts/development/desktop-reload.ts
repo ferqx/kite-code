@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type { DevelopmentServiceReload } from '../../apps/desktop/electron/development';
 import { buildSkillCli } from '../../apps/service/scripts/build-skill-cli';
+import { buildTraceEngineAssets } from '../../apps/service/src/trace-extensions/engine/build-assets';
 import { copySkillAssets } from '../../packages/agent/scripts/copy-skill-assets';
 import { buildShellSupervisor } from '../../packages/agent/src/jobs/build-shell-supervisor';
 import { buildWindowsStartupWorktreeGuardian } from '../../packages/agent/src/jobs/build-windows-startup-worktree-guardian';
@@ -387,6 +388,7 @@ async function buildDevelopmentServiceGeneration(
       }
     : {};
   const browserConfiguration = join(root, 'apps/service/src/browser-configuration.ts');
+  const computerExecutor = join(root, 'apps/service/src/windows-computer-executor.ts');
   if (existsSync(browserConfiguration)) {
     // Both locators are compiled into this exact Service entry. Its guardian and
     // executor worker must share the same current sources on first load and reload.
@@ -446,7 +448,8 @@ async function buildDevelopmentServiceGeneration(
               return { path: join(root, 'packages/agent/src/mcp/stdio-port.ts'), external: false };
             });
             build.onResolve({ filter: /^@kite-ai\/agent\/browser\/executor$/ }, (args) => {
-              if (args.importer !== browserConfiguration) return;
+              if (args.importer !== browserConfiguration && args.importer !== computerExecutor)
+                return;
               return {
                 path: join(root, 'packages/agent/src/tools/browser/executor/index.ts'),
                 external: false,
@@ -476,6 +479,8 @@ async function buildDevelopmentServiceGeneration(
   // Minimal watcher fixtures omit the actual Service workspace.
   if (existsSync(join(root, 'apps/service/src/skill-cli-runtime.ts')))
     await buildSkillCli(directory, join(root, 'apps/service'));
+  if (process.platform === 'win32' && existsSync(computerExecutor))
+    await buildTraceEngineAssets(join(directory, 'trace-extensions/engine/runtime'));
   if (electron) {
     const resolver = pathToFileURL(
       join(root, 'dist/node-development/node-workspace-resolution.js'),

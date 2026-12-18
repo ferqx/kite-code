@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { windowsComputerExecutor } from '../../../apps/service/src/windows-computer-executor';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { mcpStdioGuardianAsset } from '../../../packages/agent/src/mcp/stdio-port';
 import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
@@ -117,11 +118,16 @@ test('development Browser guardian and executor assets share the fresh Service c
 });
 
 test('desktop Service bundles the script worker beside its locator without legacy vendor assets', async () => {
-  const output = realpathSync(mkdtempSync(join(repository, '.cache/development-browser-worker-')));
+  const root = realpathSync(mkdtempSync(join(repository, '.cache/development-browser-worker-')));
+  const output = join(root, 'service');
   try {
     const built = await buildDevelopmentService(repository, output);
     const directory = join(output, 'services', built.id),
       worker = join(directory, 'tools/browser/executor/worker.js');
+    if (process.platform === 'win32')
+      expect(
+        windowsComputerExecutor(join(directory, 'trace-extensions/engine/runtime')),
+      ).toBeDefined();
     expect(readFileSync(worker).length).toBeGreaterThan(1000);
     expect(readFileSync(worker, 'utf8').includes('BABEL_PARSER_SYNTAX_ERROR')).toBe(true);
     // Independent same-source compilation proves this version did not copy the
@@ -143,7 +149,7 @@ test('desktop Service bundles the script worker beside its locator without legac
     expect(main).not.toMatch(/from ["']@kite-ai\/agent\/browser\/executor["']/);
     expect(existsSync(join(directory, 'agent-browser'))).toBe(false);
   } finally {
-    rmSync(output, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }, 30000);
 
