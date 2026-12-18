@@ -277,7 +277,10 @@ export function toolTitle(message: Message): string {
 }
 
 function toolActionTitle(message: Message): string {
-  if (message.toolName === 'computer_execute') return TOOL_LABELS.computer_execute!;
+  if (message.toolName === 'computer_execute')
+    return message.status === 'unknown'
+      ? [TOOL_LABELS.computer_execute, displayText('activity', 'outcomeUnknown')].join(' · ')
+      : TOOL_LABELS.computer_execute!;
   if (
     message.toolName &&
     [
@@ -500,6 +503,12 @@ export function completedBrowserTrace(tools: readonly Message[]) {
   );
 }
 
+export function computerTargetLabel(target: string | undefined) {
+  return target?.toLowerCase() === 'default-browser'
+    ? displayText('activity', 'computerDefaultBrowser')
+    : target;
+}
+
 export function toolTarget(message: Message): string | undefined {
   if (
     message.toolName === 'computer_execute' &&
@@ -507,6 +516,7 @@ export function toolTarget(message: Message): string | undefined {
     message.status !== 'failed'
   )
     return message.computerDescription.trim();
+  if (message.toolName === 'computer_execute') return computerTargetLabel(message.target);
   if (message.toolName === 'follow_up_agent') return undefined;
   if (isShellMessage(message)) {
     const operation = shellOperation(message);

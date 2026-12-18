@@ -4,6 +4,7 @@ export default {
   'computerAccess': 'アクセシビリティ権限を確認',
   'computerOperation': 'コンピューター操作',
   'computerOperationFailed': 'コンピューター操作に失敗しました',
+  'computerDefaultBrowser': '既定のブラウザー',
   'computerIntent': '目的：{0}',
   'computerNone': 'デスクトップ操作なし',
   'computerSet': '「{0}」に入力',

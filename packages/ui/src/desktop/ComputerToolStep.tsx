@@ -11,7 +11,7 @@ import {
 } from './components/ui/trace';
 import { DeferredProcessContent } from './DeferredProcessContent';
 import { useTranslation } from './i18n';
-import { approvalLabel, ToolApproval, toolIcon } from './tool-activity-labels';
+import { approvalLabel, computerTargetLabel, ToolApproval, toolIcon } from './tool-activity-labels';
 import type { Message } from './types';
 
 function completedResult(step: Message) {
@@ -44,7 +44,11 @@ export function ComputerToolStep({
   const action = result && step.computerAction;
   function observed() {
     if (!action) return undefined;
-    const { kind, target } = action;
+    const { kind } = action;
+    const target =
+      kind === 'launch' || kind === 'snapshot'
+        ? computerTargetLabel(action.target)!
+        : action.target;
     switch (kind) {
       case 'none':
         return t('computerNone');
@@ -69,7 +73,8 @@ export function ComputerToolStep({
   const fact = observed();
   const intent = step.computerDescription?.trim();
   const approval = approvalLabel(step);
-  const description = action?.kind === 'none' ? fact : intent || fact || step.target;
+  const description =
+    action?.kind === 'none' ? fact : intent || fact || computerTargetLabel(step.target);
   const panelId = useId();
   const expanded = !!result && open;
   const heading = (

@@ -4,6 +4,7 @@ export default {
   'computerAccess': 'Check accessibility access',
   'computerOperation': 'Computer action',
   'computerOperationFailed': 'Computer action failed',
+  'computerDefaultBrowser': 'Default browser',
   'computerIntent': 'Intent: {0}',
   'computerNone': 'No desktop action',
   'computerSet': 'Fill “{0}”',

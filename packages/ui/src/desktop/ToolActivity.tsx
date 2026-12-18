@@ -41,6 +41,7 @@ import {
   activityLabel,
   approvalLabel,
   automaticChecking,
+  computerTargetLabel,
   confirmedToolSuccess,
   confirmedUserRejection,
   describeShellOutput,
@@ -994,7 +995,7 @@ export function ToolActivity({
                     message.computerScript && (
                       <div className="computer-tool-step">
                         {uiText('computerOperation')}{' '}
-                        {message.computerDescription ?? message.target}
+                        {message.computerDescription ?? computerTargetLabel(message.target)}
                       </div>
                     )}
                   {ownSummaryTitle && !ask && !edit && !shell && !webFetchBatch && (

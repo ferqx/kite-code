@@ -4,6 +4,7 @@ export default {
   'computerAccess': '检查辅助功能权限',
   'computerOperation': '电脑操作',
   'computerOperationFailed': '电脑操作失败',
+  'computerDefaultBrowser': '默认浏览器',
   'computerIntent': '意图：{0}',
   'computerNone': '未执行桌面操作',
   'computerSet': '填写「{0}」',

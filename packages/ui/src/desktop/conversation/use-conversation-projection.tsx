@@ -23,7 +23,11 @@ import { useTranslation } from '../i18n';
 import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
 import { completedToolActions, ToolActivity, toolTraceTitle } from '../ToolActivity';
-import { completedBrowserTrace, usedBrowserLabel } from '../tool-activity-labels';
+import {
+  completedBrowserTrace,
+  computerTargetLabel,
+  usedBrowserLabel,
+} from '../tool-activity-labels';
 import type { Message } from '../types';
 import {
   AgentMailNotice,
@@ -1314,7 +1318,7 @@ export function useConversationProjection(
               : !hasBrowserTask && !activeReasoning && completedBrowserTrace(tools));
           const computer = isComputerStep(first);
           const summary = computer
-            ? [commonText('computerControl'), first.target].join(' · ')
+            ? [commonText('computerControl'), computerTargetLabel(first.target)].join(' · ')
             : (mcpLoginTraceOutcome(tools, interaction) ??
               (headingTool
                 ? toolTraceTitle(headingTool)

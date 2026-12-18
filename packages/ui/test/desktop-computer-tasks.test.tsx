@@ -331,6 +331,19 @@ test('computer actions stay separate from skill loading across Auto review and r
     expect(host.querySelectorAll('.computer-tool-trigger')).toHaveLength(3);
     expect(host.textContent).not.toContain('computer_execute');
     expect(host.textContent).toContain('电脑操作 读取窗口');
+    await draw(
+      { ...step, target: 'default-browser', computerDescription: '打开知乎热榜' },
+      {
+        ...step,
+        id: 'unknown',
+        target: 'default-browser',
+        status: 'unknown',
+        computerDescription: '检查登录提示',
+      },
+    );
+    expect(host.textContent).toContain('电脑操控 · 默认浏览器');
+    expect(host.textContent).toContain('电脑操作 · 结果未知');
+    expect(host.textContent).not.toContain('default-browser');
     expect(isComputerStep({ ...step, approval: { source: 'user', state: 'awaiting_user' } })).toBe(
       false,
     );

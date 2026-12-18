@@ -30,6 +30,8 @@ export const isPlanReviewDocument = (message: Message) =>
 export const isStandaloneTraceTool = (message: Message) =>
   message.role === 'tool' &&
   (message.presentation === 'standalone' ||
+    (message.toolName === 'computer_execute' &&
+      (message.status === 'unknown' || message.status === 'failed')) ||
     isPlanReviewDocument(message) ||
     isImageViewTool(message) ||
     isImageGenerationTool(message) ||
