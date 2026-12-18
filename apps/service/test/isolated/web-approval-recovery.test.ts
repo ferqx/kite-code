@@ -37,6 +37,8 @@ async function resumeWebApproval(
   privateDirectory(profile.profilePath);
   const visits: string[] = [];
   const searchRequests: unknown[] = [];
+  // A credential-shaped synthetic query requires independent confirmation, including in Auto.
+  const query = mode === 'auto' ? 'token=synthetic-fixture-only' : 'original fixture query';
   const search = tool === 'web.search';
   const web = Bun.serve({
     hostname: '127.0.0.1',
@@ -82,9 +84,7 @@ async function resumeWebApproval(
                 type: 'function',
                 function: {
                   name: functionName,
-                  arguments: JSON.stringify(
-                    search ? { query: 'original fixture query' } : { url: target },
-                  ),
+                  arguments: JSON.stringify(search ? { query } : { url: target }),
                 },
               },
               ...(mixed
@@ -374,7 +374,7 @@ async function resumeWebApproval(
     expect(visits).toEqual(expectedVisits);
     if (replaceDirectoryWithFile)
       expect(await Bun.file(workspace).text()).toBe('leave this file unchanged');
-    if (search) expect(searchRequests).toMatchObject([{ query: 'original fixture query' }]);
+    if (search) expect(searchRequests).toMatchObject([{ query }]);
     expect(modelRequests).toHaveLength(2);
     const recoveredTools = modelRequests[1]?.tools?.map(({ function: fn }) => fn.name);
     if (initiallyMissing) expect(recoveredTools).toEqual(originalTools);

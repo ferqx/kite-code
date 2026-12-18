@@ -4,6 +4,8 @@ import {
   ModelContextOverflowError,
   type ModelEvent,
   type ModelRequest,
+  ModelRequestPreparationError,
+  prepareModelRequest,
 } from '@kite-ai/ai';
 import {
   createCompatibleModelBinding,
@@ -960,4 +962,109 @@ test('actual HTTP stream closure preserves partial text, withholds calls, and cl
   } finally {
     await data.close();
   }
+});
+
+for (const protocol of ['responses', 'chat-completions'] as const) {
+  test(`tagged local failures survive SDK wrapping without leaking the body: ${protocol}`, async () => {
+    let sends = 0;
+    const model = createCompatibleModelBinding({
+      baseURL: 'https://fixture.invalid/v1',
+      protocol,
+      modelId: 'fixture',
+      apiKey: 'fixture-secret',
+      fetch: Object.assign(
+        async () => {
+          prepareModelRequest('decode', () => JSON.parse('private content'));
+          sends++;
+          return new Response('');
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    const result = await collect(createSdkModelAdapter({ models: new Map([['bound', model]]) }));
+    expect(sends).toBe(0);
+    expect(ModelRequestPreparationError.isInstance(result.error)).toBe(true);
+    expect(result.error).toMatchObject({
+      code: 'model_request_decode_failed',
+      stage: 'decode',
+      requestSent: false,
+    });
+    expect(JSON.stringify(result.error)).not.toMatch(/private|fixture-secret/);
+  });
+}
+test('an unclassified transport SyntaxError still reconnects', async () => {
+  const model = createCompatibleModelBinding({
+    baseURL: 'https://fixture.invalid/v1',
+    modelId: 'fixture',
+    apiKey: 'fixture-secret',
+    fetch: Object.assign(
+      async () => {
+        throw new SyntaxError('remote failure');
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  });
+  const result = await collect(createSdkModelAdapter({ models: new Map([['bound', model]]) }));
+  expect(ModelAttemptError.isInstance(result.error)).toBe(true);
+});
+
+for (const protocol of ['responses', 'chat-completions'] as const) {
+  for (const stage of ['construct', 'serialize'] as const)
+    test(`${protocol} detects a real ${stage} failure before invoking fetch`, async () => {
+      let calls = 0;
+      const model = createCompatibleModelBinding({
+        baseURL: 'https://fixture.invalid/v1',
+        protocol,
+        modelId: 'fixture',
+        apiKey: stage === 'construct' ? 'private\ninvalid' : 'synthetic',
+        fetch: Object.assign(
+          async () => {
+            calls++;
+            throw Error('transport');
+          },
+          { preconnect: fetch.preconnect },
+        ),
+      });
+      const input = structuredClone(request);
+      if (stage === 'serialize') Object.assign(input.tools[0]!.inputSchema, { invalid: 1n });
+      const result = await collect(
+        createSdkModelAdapter({ models: new Map([['bound', model]]) }),
+        undefined,
+        input,
+      );
+      expect(calls).toBe(0);
+      expect(result.error).toMatchObject({ stage, requestSent: false });
+      expect(JSON.stringify(result.error)).not.toContain('private');
+    });
+}
+
+test('concurrent requests on one binding distinguish serialization from an in-flight connection failure', async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const model = createCompatibleModelBinding({
+    baseURL: 'https://fixture.invalid/v1',
+    protocol: 'responses',
+    modelId: 'fixture',
+    apiKey: 'synthetic',
+    fetch: Object.assign(
+      async () => {
+        entered.resolve();
+        await release.promise;
+        throw new TypeError('socket lost');
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  });
+  const adapter = createSdkModelAdapter({ models: new Map([['bound', model]]) });
+  const first = collect(adapter);
+  await entered.promise;
+  try {
+    const malformed = structuredClone(request);
+    Object.assign(malformed.tools[0]!.inputSchema, { invalid: 1n });
+    const second = await collect(adapter, undefined, malformed);
+    expect(second.error).toMatchObject({ stage: 'serialize', requestSent: false });
+  } finally {
+    release.resolve();
+  }
+  expect(ModelAttemptError.isInstance((await first).error)).toBe(true);
 });

@@ -148,6 +148,14 @@ export default {
   'kiteServiceExited': 'Kite 服務已退出',
   'theTurnStoppedWhenTheKiteService':
     'Kite 服務退出時停止了本輪執行。請先核對已儲存的回復和工具執行結果，再決定是否重新傳送。',
+  'modelRequestFormatRejected': '模型服務拒絕請求格式',
+  'modelIdentityFormatRejected':
+    '服務拒絕了未壓縮的請求（HTTP 415）。已停止重送，請檢查模型介面支援的請求格式。',
+  'modelRequestPreparationFailed': '模型請求準備失敗',
+  'modelRequestConstructionFailed':
+    'Kite 無法在本機建立模型請求，請求未送出。請檢查模型設定和輸入。',
+  'modelRequestSerializationFailed': 'Kite 無法將模型請求編碼為 JSON，請求未送出。',
+  'modelRequestDecodeFailed': 'Kite 無法在本機解析模型請求內容，請求未送出。',
   'modelServiceAuthenticationFailed': '模型服務認證失敗',
   'theModelServiceRejectedThisConnectionS':
     '模型服務拒絕了目前連線的認證資料。請檢查或更新模型連線的認證資料後重新傳送。已儲存的工具執行結果仍可核對。',

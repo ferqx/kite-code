@@ -4,11 +4,10 @@ import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { createFixedModel } from '@kite-ai/ai';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 
-const [dataRoot, recover, mode, searchEndpoint] = process.argv.slice(2);
+const [dataRoot, recover, , searchEndpoint] = process.argv.slice(2);
 if (!dataRoot) throw Error('test_profile_required');
 const profile = selectProfile({ dataRoot, profile: 'owned' });
 const store = await openSqliteStore(profile);
@@ -23,24 +22,6 @@ const host = createDefaultProcessConfiguration({
   ordinaryHostTools: true,
   localCodex: false,
   credentialBackend,
-  ...(mode === 'auto'
-    ? {
-        authorizationCheck: {
-          id: 'fixture-reviewer',
-          version: '1',
-          modelId: 'fixture-reviewer',
-          model: createFixedModel([
-            [
-              {
-                type: 'text_delta',
-                text: '{"decision":"ask_user","reason":"Approve the original query"}',
-              },
-              { type: 'finish', reason: 'stop', usage: { inputTokens: null, outputTokens: null } },
-            ],
-          ]),
-        },
-      }
-    : {}),
   ...(searchEndpoint
     ? {
         webSearchFetch: (async (request, init) => {

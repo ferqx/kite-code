@@ -269,13 +269,19 @@ for (const scenario of ['approve_once', 'ask_user', 'unavailable', 'corrupt-chec
         runId: string;
         targetId: string;
         checkId: string;
-        decision: 'approve_once' | 'ask_user' | 'unavailable';
+        decision: 'approve_once' | 'reject' | 'unavailable';
       };
       clearTimeout(timer);
       child.kill('SIGKILL');
       expect(await child.exited).toBe(137);
       expect(child.signalCode).toBe('SIGKILL');
-      expect(ready.decision).toBe(scenario === 'corrupt-check' ? 'approve_once' : scenario);
+      expect(ready.decision).toBe(
+        scenario === 'corrupt-check'
+          ? 'approve_once'
+          : scenario === 'ask_user'
+            ? 'reject'
+            : scenario,
+      );
       assertPrivate();
       writeFileSync(targetPath, replacement);
       f = await openFixture(root, false);

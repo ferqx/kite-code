@@ -62,7 +62,7 @@ for (const shape of ['inline', 'artifact', 'artifact-ask'] as const)
         {
           type: 'text_delta',
           text: JSON.stringify({
-            decision: asksUser ? 'ask_user' : 'approve_once',
+            decision: 'approve_once',
             reason: 'exact harmless operation',
           }),
         },
@@ -84,7 +84,11 @@ for (const shape of ['inline', 'artifact', 'artifact-ask'] as const)
       permissions: {
         async authorize(request) {
           return request.definitionId === 'fixture.effect'
-            ? { allowed: false, revision: 'p1', check: { request: checkRequest } }
+            ? {
+                allowed: false,
+                revision: 'p1',
+                check: { request: checkRequest, requireApproval: asksUser },
+              }
             : { allowed: true, revision: 'p1' };
         },
       },

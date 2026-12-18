@@ -1225,34 +1225,57 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ? undefined
           : resolveModelRoleTarget(effective.modelRoles, 'autoApproval');
         let autoApprovalModel = selected;
+        let checkModel = resolved.checkModel;
+        let checkOptions = primaryCheckOptions;
         if (autoApprovalRole) {
           const candidate = effective.models?.find((model) => model.id === autoApprovalRole.model);
           if (
-            !candidate ||
-            candidate.enabled === false ||
-            !isSupportedModelProvider(candidate.provider) ||
-            !candidate.baseURL ||
-            !candidate.model
-          )
-            throw new ConfigurationError('model_role_unavailable');
-          autoApprovalModel = candidate;
+            candidate &&
+            candidate.enabled !== false &&
+            isSupportedModelProvider(candidate.provider) &&
+            candidate.baseURL &&
+            candidate.model &&
+            (candidate.id !== selected.id || autoApprovalRole.reasoningEffort !== undefined)
+          ) {
+            try {
+              const roleResolved = await resolveModel(
+                candidate,
+                modelTransport,
+                session.id,
+                effective.models,
+                autoApprovalRole.reasoningEffort,
+              );
+              autoApprovalModel = candidate;
+              checkModel = roleResolved.checkModel;
+              checkOptions = roleResolved.checkOptions;
+            } catch (error) {
+              signal?.throwIfAborted();
+              if (
+                candidate.id === selected.id ||
+                !(error instanceof ConfigurationError || error instanceof AgentError) ||
+                ![
+                  'credential_unavailable',
+                  'codex_auth_required',
+                  'codex_auth_unavailable',
+                  'codex_auth_expired',
+                  'codex_auth_invalid',
+                ].includes(error.code)
+              )
+                throw error;
+            }
+          }
         }
-        let checkModel = resolved.checkModel;
-        let checkOptions = primaryCheckOptions;
-        if (
+        // Legacy Runs never authorized a second review destination.
+        const sessionFallback =
           autoApprovalRole &&
-          (autoApprovalModel.id !== selected.id || autoApprovalRole.reasoningEffort !== undefined)
-        ) {
-          const roleResolved = await resolveModel(
-            autoApprovalModel,
-            modelTransport,
-            session.id,
-            effective.models,
-            autoApprovalRole.reasoningEffort,
-          );
-          checkModel = roleResolved.checkModel;
-          checkOptions = roleResolved.checkOptions;
-        }
+          autoApprovalRole.model !== selected.id &&
+          (!recovery || recovery.authorizationCheckPreset.sessionFallback)
+            ? {
+                modelId: selected.id,
+                bindingDigest: modelBindingDigest(selected),
+                options: primaryCheckOptions,
+              }
+            : undefined;
         const authorizationCheck = {
           ...(options.authorizationCheck ?? {
             id: 'builtin.auto',
@@ -1265,6 +1288,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   baseURL: autoApprovalModel.baseURL,
                   credentialRef: autoApprovalModel.credentialRef ?? null,
                   options: checkOptions,
+                  ...(sessionFallback ? { sessionFallback } : {}),
                   ...(defaultAutoReview
                     ? { defaultAutoReview, defaultAutoReviewDigest: shellRiskReviewContractDigest }
                     : {}),
@@ -1273,6 +1297,15 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               .digest('hex'),
             modelId: autoApprovalModel.id,
             model: checkModel,
+            ...(sessionFallback
+              ? {
+                  sessionFallback: {
+                    modelId: selected.id,
+                    model: resolved.checkModel,
+                    reasoningEffort: primaryCheckOptions.reasoningEffort,
+                  },
+                }
+              : {}),
           }),
           timeoutMs:
             options.authorizationCheck?.timeoutMs ??
@@ -1286,6 +1319,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             modelId: authorizationCheck.modelId,
           },
           options: options.authorizationCheck ? null : checkOptions,
+          ...(sessionFallback ? { sessionFallback } : {}),
           timeoutMs: authorizationCheck.timeoutMs,
         };
         if (

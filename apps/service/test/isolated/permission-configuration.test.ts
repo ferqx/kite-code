@@ -45,6 +45,7 @@ async function fixture(
   scenario?: 'readonly-auto-reject',
   options: {
     customTaskReview?: true;
+    forceConfirmation?: true;
     reviewDecision?: 'approve_once' | 'ask_user';
     ordinarySearch?: true;
     query?: string;
@@ -122,10 +123,12 @@ async function fixture(
                           ? reviewedDefinition === 'files.read'
                             ? 'approve_once'
                             : 'reject'
-                          : (options.reviewDecision ?? 'ask_user'),
+                          : (options.reviewDecision ?? 'approve_once'),
                         reason: scenario
                           ? rejectionReason
-                          : 'Human confirmation required for this exact file edit',
+                          : options.reviewDecision === 'ask_user'
+                            ? 'Unresolved scope. Check the target first.'
+                            : 'Authorized operation within task scope.',
                       })
                     : scenario
                       ? '这是 xplatform 的低代码协议包，项目配置保持原样。'
@@ -263,7 +266,7 @@ async function fixture(
     permissions: host.permissions!,
     resolveRunConfiguration: async (input) => {
       const binding = await host.resolveRunConfiguration!(input);
-      if (!afterFinalToolAuthorization) return binding;
+      if (!afterFinalToolAuthorization && !options.forceConfirmation) return binding;
       let toolAuthorizations = 0;
       return {
         ...binding,
@@ -271,7 +274,9 @@ async function fixture(
           async authorize(request) {
             const decision = await binding.permissions!.authorize(request);
             if (request.kind === 'tool' && ++toolAuthorizations === 2)
-              await afterFinalToolAuthorization();
+              await afterFinalToolAuthorization?.();
+            if (options.forceConfirmation && request.kind === 'tool' && decision.check)
+              return { ...decision, check: { ...decision.check, requireApproval: true } };
             return decision;
           },
         },
@@ -569,7 +574,7 @@ test('custom task-review and trusted injected policies follow a live root mode c
       undefined,
       undefined,
       undefined,
-      { customTaskReview: true },
+      { customTaskReview: true, forceConfirmation: true },
     );
     try {
       if (injected === 'default') await setManaged(f, 'auto');
@@ -604,6 +609,7 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
   for (const revoke of [false, true]) {
     const f = await fixture('auto', true, false, undefined, undefined, undefined, {
       customTaskReview: true,
+      forceConfirmation: true,
     });
     try {
       await f.run();
@@ -765,11 +771,21 @@ test.each([
     try {
       await setManaged(f, 'auto');
       await f.run('search', 'Find sources');
+      if (reviews) {
+        await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
+        expect(f.searchQueries).toEqual([]);
+        expect(f.authReviews).toHaveLength(1);
+        expect(JSON.stringify(f.authReviews[0])).toContain(query);
+        expect(
+          (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
+        ).toHaveLength(0);
+        return;
+      }
       const card = await f.pending();
       expect(card.definitionId).toBe('web.search');
       expect(f.searchQueries).toEqual([]);
       expect(f.authReviews).toHaveLength(reviews);
-      if (reviews) expect(JSON.stringify(f.authReviews[0])).toContain(query);
+
       await f.approve(card);
       await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
       expect(f.searchQueries).toEqual([query]);
@@ -863,9 +879,10 @@ test('default Runtime freshly reads durable Accept Edits and actual trusted scop
   }
 }, 15000);
 
-test('durable trust revocation invalidates custom task-review Auto ask_user card while injected hosts retain user mode control', async () => {
+test('durable trust revocation invalidates custom task-review Auto host-required card while injected hosts retain user mode control', async () => {
   const f = await fixture(null, true, false, undefined, undefined, undefined, {
     customTaskReview: true,
+    forceConfirmation: true,
   });
   try {
     const identity = await setManaged(f, 'auto');
@@ -1051,7 +1068,7 @@ test('default and injected hosts apply HTTP tightening before final dispatch in 
       },
       undefined,
       undefined,
-      { externalWrite: true },
+      { externalWrite: true, forceConfirmation: true },
     );
     const output = join(f.root, 'output.txt');
     try {

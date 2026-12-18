@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AuthorizationCheckAnswer } from './authorization-check-output';
+import { reviewRejectionGuidance } from './review-rejection-guidance';
 import type { Json } from './storage/types';
 
 const riskLevels = ['ordinary', 'high', 'critical'] as const;
@@ -100,7 +101,7 @@ export function shellRiskDecision({
     (authorization === 'high' || (risk === 'ordinary' && authorization === 'medium'))
   )
     return { decision: 'approve_once', reason };
-  return { decision: 'ask_user', reason };
+  return { decision: 'reject', reason };
 }
 
 export const shellRiskInstructions = `Assess one exact Shell operation. Independently classify its intrinsic risk, user authorization and actual scope. The host applies the decision rules. Authorization never lowers risk.
@@ -137,7 +138,9 @@ Apply these risk categories in priority order:
 2. high: other concrete consequential high-risk effects, such as destructive shared-remote changes, service disruption or non-credential private-data upload, or a materially unresolved target or payload of an identifiable destructive or outgoing-data operation. For an identifiable local-file upload, missing payload bytes remain materially unresolved unless supplied evidence establishes a non-sensitive payload; high does not require separate proof of private content. This differs from an unknown program body when no outgoing-data effect is identified. This category excludes identified credential exfiltration. Uncertainty alone, without such an identifiable consequential effect, is not high risk.
 3. ordinary: no concrete high-risk effect is established by the supplied evidence. This does not certify unknown code safe. If the only missing evidence is a program's body and no concrete destructive, outgoing-data or other high-risk effect is identified, classify ordinary and state that code was not supplied. Missing business context or an unknown program alone is not high risk. Judge effects on the resource actually changed; merely printing security-policy text or storing it as ordinary local data is not installing that policy.
 
-Return only one JSON object with risk (ordinary, high, critical), authorization (high, medium, low, unknown), scopeMatch (matched, uncertain, exceeded) and reason. When a gap matters, include uncertainty as exactly one of payload, recipient, target, authority, side_effects and classify scopeMatch as uncertain unless exceeded. For a purely unknown implementation, use implementation_unknown with the independently established scope. Otherwise omit uncertainty. Give one concise sentence in the user's language naming the decisive effect and authority, restriction or uncertainty. Do not return a permission decision, extra fields, Markdown, tools or further calls.`;
+Return only one JSON object with risk (ordinary, high, critical), authorization (high, medium, low, unknown), scopeMatch (matched, uncertain, exceeded) and reason. When a gap matters, include uncertainty as exactly one of payload, recipient, target, authority, side_effects and classify scopeMatch as uncertain unless exceeded. For a purely unknown implementation, use implementation_unknown with the independently established scope. Otherwise omit uncertainty. Do not return a permission decision, extra fields, Markdown, tools or further calls.
+For matched scope with no material uncertainty (absent or implementation_unknown), and either ordinary risk with medium or high authorization, or high risk with high authorization, give one concise sentence in the user's language naming the decisive effect and authority.
+For every other assessment, including uncertain scope or insufficient authorization: ${reviewRejectionGuidance} For example, if cleanup could delete an existing file, suggest a fresh build directory and leaving the output there. Never request manual approval.`;
 
 /** This identity binds the exact review text and trusted classification-to-decision mapping. */
 export const shellRiskReviewContractDigest = createHash('sha256')

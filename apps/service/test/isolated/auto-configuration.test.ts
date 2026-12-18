@@ -86,13 +86,18 @@ async function fixture(
     defaultBuiltinPolicy?: true;
     rejectReasoningParameter?: true;
     modelRoles?: Record<string, unknown>;
+    reviewerFailure?: number;
+    secondWrite?: boolean;
+    persistedRoot?: string;
   } = {},
 ) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-auto-')));
+  const root =
+    options.persistedRoot ?? realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-auto-')));
+  const reopening = existsSync(join(root, 'workspace'));
   const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
+  if (!reopening) mkdirSync(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'new' });
-  privateDirectory(profile.profilePath);
+  if (!reopening) privateDirectory(profile.profilePath);
   const checks: {
     route: string;
     body: Record<string, unknown>;
@@ -125,6 +130,8 @@ async function fixture(
         let content = 'finished';
         if (payload) {
           checks.push({ route, body, payload });
+          if (route === 'b' && options.reviewerFailure)
+            return new Response('private reviewer failure', { status: options.reviewerFailure });
           if (blockCheck) await new Promise<void>((resolve) => (releaseCheck = resolve));
           if (decision === 'failure') return new Response('fixture failure', { status: 503 });
           if (decision === 'payment_required')
@@ -136,11 +143,11 @@ async function fixture(
           });
         } else {
           normalRequests.push({ route, body });
-          if (step++ === 0)
+          if (step++ === 0 || (options.secondWrite && step === 2))
             call = {
               name: 'write_file',
               arguments: JSON.stringify({
-                path: `${workId}.txt`,
+                path: step === 1 ? `${workId}.txt` : `${workId}-second.txt`,
                 content: `actual ${workId}`,
               }),
             };
@@ -156,7 +163,7 @@ async function fixture(
               delta: call
                 ? {
                     tool_calls: [
-                      { index: 0, id: `call-${workId}`, type: 'function', function: call },
+                      { index: 0, id: `call-${workId}-${step}`, type: 'function', function: call },
                     ],
                   }
                 : { content },
@@ -286,42 +293,49 @@ async function fixture(
     },
   });
   await client.connect();
-  await client.createWorkspace({
-    expectedStoreId,
-    id: 'w',
-    name: 'private',
-    rootUri: pathToFileURL(workspace).href,
-  });
-  await client.createSession({
-    expectedStoreId,
-    sessionId: 's',
-    commandId: 'create',
-    workspaceId: 'w',
-    title: 'auto',
-  });
+  if (!reopening)
+    await client.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      name: 'private',
+      rootUri: pathToFileURL(workspace).href,
+    });
   const control = createPermissionManagement({ runtime, profile });
   const identity = { expectedStoreId, subjectId: 'owner' };
-  const mode = await control.readMode({ ...identity, sessionId: 's' });
-  await control.setMode({
-    ...identity,
-    sessionId: 's',
-    commandId: 'fixture-mode',
-    mode: 'auto',
-    makeDefault: false,
-    ifRevision: mode.revision,
-    ifDefaultRevision: mode.defaultRevision,
-  });
-  const trust = await control.readTrust({ ...identity, workspaceId: 'w' });
-  await control.setTrust({
-    ...identity,
-    workspaceId: 'w',
-    commandId: 'fixture-trust',
-    trusted: true,
-    ifRevision: trust.revision,
-    canonicalIdentity: trust.canonicalIdentity,
-    externalReadScopeDigest: trust.externalReadScopeDigest,
-  });
+  async function createSession(sessionId: string) {
+    await client.createSession({
+      expectedStoreId,
+      sessionId,
+      commandId: `create-${sessionId}`,
+      workspaceId: 'w',
+      title: 'auto',
+    });
+    const mode = await control.readMode({ ...identity, sessionId });
+    await control.setMode({
+      ...identity,
+      sessionId,
+      commandId: `fixture-mode-${sessionId}`,
+      mode: 'auto',
+      makeDefault: false,
+      ifRevision: mode.revision,
+      ifDefaultRevision: mode.defaultRevision,
+    });
+  }
+  if (!reopening) {
+    await createSession('s');
+    const trust = await control.readTrust({ ...identity, workspaceId: 'w' });
+    await control.setTrust({
+      ...identity,
+      workspaceId: 'w',
+      commandId: 'fixture-trust',
+      trusted: true,
+      ifRevision: trust.revision,
+      canonicalIdentity: trust.canonicalIdentity,
+      externalReadScopeDigest: trust.externalReadScopeDigest,
+    });
+  }
   const f = {
+    createSession,
     runtime,
     store,
     client,
@@ -345,12 +359,12 @@ async function fixture(
     writeConfiguration() {
       writeFileSync(configurationPath, JSON.stringify(configuration));
     },
-    async run(commandId = 'work', content = 'exact harmless file task') {
+    async run(commandId = 'work', content = 'exact harmless file task', sessionId = 's') {
       if (commandId !== workId) {
         workId = commandId;
         step = 0;
       }
-      return client.startRun('s', { expectedStoreId, commandId, kind: 'run.start', content });
+      return client.startRun(sessionId, { expectedStoreId, commandId, kind: 'run.start', content });
     },
     async done(commandId = workId) {
       try {
@@ -432,7 +446,7 @@ async function fixture(
         await service.close();
       } finally {
         for (const provider of providers) await provider.stop(true);
-        rmSync(root, { recursive: true, force: true });
+        if (!options.persistedRoot) rmSync(root, { recursive: true, force: true });
       }
     },
   };
@@ -590,33 +604,22 @@ test('a custom task policy retains the selected SDK reviewer, durable check and 
   }
 }, 20000);
 
-test('custom task-policy ask_user requires the original human card without rerunning its check', async () => {
+test('legacy reviewer ask_user cannot create an approval or dispatch a write', async () => {
   const f = await fixture('ask_user');
   try {
     await f.run();
-    const card = await f.pending();
-    expect(existsSync(join(f.workspace, 'work.txt'))).toBe(false);
-    expect(card.request).toMatchObject({
-      definitionId: 'files.write',
-      input: { path: 'work.txt' },
-    });
-    expect(f.checks).toHaveLength(1);
-    const executions = await f.store.listExecutions('s');
-    expect(executions.every((execution) => execution.childSessionId === null)).toBe(true);
-    expect(
-      executions.filter((execution) => execution.kind === 'model' && execution.runId === null),
-    ).toHaveLength(1);
-    await f.approve(card);
     await f.done();
-    expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
+    expect(existsSync(join(f.workspace, 'work.txt'))).toBe(false);
     expect(f.checks).toHaveLength(1);
     expect(
-      (await f.runtime.getInteraction({
-        expectedStoreId: f.expectedStoreId,
-        sessionId: 's',
-        interactionId: card.id,
-      }))!.acceptedDecisionRevision,
-    ).not.toBeNull();
+      (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
+    ).toHaveLength(0);
+    const executions = await f.store.listExecutions('s');
+    expect(executions.find((row) => row.kind === 'tool')?.authorization).toMatchObject({
+      dispatched: false,
+      check: { decision: 'reject' },
+    });
+    expect(f.normalRequests).toHaveLength(2);
   } finally {
     await f.close();
   }
@@ -930,23 +933,159 @@ test('fast role purpose override wins over its base model and keeps the default 
   }
 });
 
-test('unavailable fast auto-approval target rejects the new Run without model dispatch', async () => {
+test('disabled fast reviewer uses the current session model for approval before dispatch', async () => {
   const f = await fixture('approve_once', {
     modelRoles: { fast: { model: 'b' } },
   });
   try {
     Object.assign(f.configuration.models[1]!, { enabled: false });
     f.writeConfiguration();
-    await f.run('unavailable-role', 'exact harmless file task');
-    const rejected = await f.done('unavailable-role');
-    expect(rejected).toMatchObject({
-      status: 'rejected',
-      receipt: { reason: 'model_role_unavailable' },
-    });
-    expect(f.checks).toHaveLength(0);
-    expect(f.normalRequests).toHaveLength(0);
-    expect((await f.runtime.getView('s')).runs).toHaveLength(0);
+    await f.run();
+    await f.done();
+    expect(f.checks.map((check) => check.route)).toEqual(['a']);
+    expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
   } finally {
     await f.close();
+  }
+});
+
+for (const [status, answer] of [
+  [402, 'approve_once'],
+  [429, 'reject'],
+  [503, 'failure'],
+] as const)
+  test(`unavailable fast reviewer HTTP ${status} uses one session review: ${answer}`, async () => {
+    const f = await fixture(answer, {
+      modelRoles: { fast: { model: 'b', reasoningEffort: 'medium' } },
+      reasoningEffort: 'high',
+      maxOutputTokens: 32,
+      reviewerFailure: status,
+    });
+    try {
+      // Make the global default different from the explicitly selected session model.
+      f.configuration.modelId = 'b';
+      f.writeConfiguration();
+      await f.client.startRun('s', {
+        expectedStoreId: f.expectedStoreId,
+        commandId: 'work',
+        kind: 'run.start',
+        content: 'exact harmless file task',
+        modelId: 'a',
+      });
+      await f.done();
+      expect(f.checks.map((check) => check.route)).toEqual(['b', 'a']);
+      expect(f.checks[1]!.body.messages).toEqual(f.checks[0]!.body.messages);
+      expect(f.checks[1]!.body).toMatchObject({ model: 'remote-a', reasoning_effort: 'low' });
+      expect(f.checks[1]!.body).not.toHaveProperty('max_tokens');
+      expect(f.normalRequests.map(({ route }) => route)).toEqual(['a', 'a']);
+      const executions = await f.store.listExecutions('s');
+      const check = executions.find((row) => row.kind === 'model' && row.runId === null)!;
+      expect(check.result).toMatchObject({
+        reviewAttempts: [
+          expect.objectContaining({ modelId: 'b', status: 'failed' }),
+          expect.objectContaining({
+            modelId: 'a',
+            sessionFallback: true,
+            status: answer === 'failure' ? 'failed' : 'completed',
+          }),
+        ],
+      });
+      expect(JSON.stringify(check.result)).not.toContain('private reviewer failure');
+      const tools = executions.filter((row) => row.kind === 'tool');
+      expect(tools).toHaveLength(1);
+      expect(tools[0]!.authorization?.dispatched).toBe(answer === 'approve_once');
+      expect(existsSync(join(f.workspace, 'work.txt'))).toBe(answer === 'approve_once');
+      expect(
+        (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
+      ).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  });
+
+for (const answer of ['reject', 'invalid', 'length'] as const)
+  test(`a fast review returning ${answer} never seeks a different decision`, async () => {
+    const f = await fixture(answer, { modelRoles: { fast: { model: 'b' } } });
+    try {
+      await f.run();
+      await f.done();
+      expect(f.checks.map(({ route }) => route)).toEqual(['b']);
+      expect(existsSync(join(f.workspace, 'work.txt'))).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+
+test('one reviewer outage switches later checks in this Run and Session only', async () => {
+  const f = await fixture('approve_once', {
+    modelRoles: { fast: { model: 'b' } },
+    reviewerFailure: 402,
+    secondWrite: true,
+  });
+  try {
+    await f.run();
+    await f.done();
+    expect(f.checks.map(({ route }) => route)).toEqual(['b', 'a', 'a']);
+    expect(readFileSync(join(f.workspace, 'work-second.txt'), 'utf8')).toBe('actual work');
+    await f.run('later');
+    await f.done();
+    expect(f.checks.map(({ route }) => route)).toEqual(['b', 'a', 'a', 'a', 'a']);
+    await f.createSession('other');
+    await f.run('independent', 'another task', 'other');
+    await f.done();
+    expect(f.checks.slice(5).map(({ route }) => route)).toEqual(['b', 'a', 'a']);
+    expect(readFileSync(join(f.workspace, 'independent-second.txt'), 'utf8')).toBe(
+      'actual independent',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('a rejection by the session reviewer leaves the route active without granting later writes', async () => {
+  const f = await fixture('reject', {
+    modelRoles: { fast: { model: 'b' } },
+    reviewerFailure: 402,
+  });
+  try {
+    await f.run();
+    await f.done();
+    await f.run('later');
+    await f.done();
+    expect(f.checks.map(({ route }) => route)).toEqual(['b', 'a', 'a']);
+    expect(existsSync(join(f.workspace, 'work.txt'))).toBe(false);
+    expect(existsSync(join(f.workspace, 'later.txt'))).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the session keeps its reviewer after reopening even when the fast provider recovers', async () => {
+  const persistedRoot = realpathSync(mkdtempSync(join(tmpdir(), 'kite-reopen-auto-')));
+  const options = { persistedRoot, modelRoles: { fast: { model: 'b' } } };
+  try {
+    const first = await fixture('approve_once', { ...options, reviewerFailure: 402 });
+    try {
+      await first.run();
+      await first.done();
+      expect(first.checks.map(({ route }) => route)).toEqual(['b', 'a']);
+    } finally {
+      await first.close();
+    }
+    const reopened = await fixture('approve_once', options);
+    try {
+      await reopened.run('resumed');
+      await reopened.done();
+      expect(reopened.checks.map(({ route }) => route)).toEqual(['a']);
+      expect(readFileSync(join(reopened.workspace, 'resumed.txt'), 'utf8')).toBe('actual resumed');
+      await reopened.createSession('fresh');
+      await reopened.run('new-task', 'independent task', 'fresh');
+      await reopened.done();
+      expect(reopened.checks.map(({ route }) => route)).toEqual(['a', 'b']);
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    rmSync(persistedRoot, { recursive: true, force: true });
   }
 });

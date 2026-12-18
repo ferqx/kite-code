@@ -11,6 +11,25 @@ import { openSqliteStore } from '../../../src/sqlite';
 import { AgentError } from '../../../src/storage/types';
 import { toolFailurePresentation } from '../../../src/tool-failure-presentation';
 
+test('terse review rejections retain the refusal and get an operation-specific safe alternative', () => {
+  for (const [reviewOperation, advice] of [
+    ['shell', 'omit unrelated writes'],
+    ['file-write', 'proposed diff'],
+    ['file-read', 'without accessing'],
+    ['search', 'public facts'],
+  ] as const) {
+    const feedback = toolFailurePresentation({
+      notDispatched: true,
+      reviewRejection: 'Not authorized.',
+      reviewOperation,
+      result: { outcome: 'failed', content: 'permission_denied' },
+    });
+    expect(feedback).toContain('Not authorized.');
+    expect(feedback).toContain(advice);
+    expect(feedback).toContain('Do not follow suggestions to seek manual approval');
+  }
+});
+
 test('model receives scoped recovery advice for Windows and approval failures', () => {
   for (const content of ['permission_grant_changed', 'authorization_refresh_required']) {
     expect(toolFailurePresentation({ result: { outcome: 'failed', content } })).toContain(
@@ -36,6 +55,47 @@ test('model receives scoped recovery advice for Windows and approval failures', 
   expect(feedback).toContain('automatic approval check timed out');
   expect(feedback).toContain(timeout.content);
   expect(toolFailurePresentation({ result: timeout })).not.toContain('not executed');
+});
+
+test('verified denials identify the affected resource without exposing unrecognized reasons', () => {
+  const result = { outcome: 'failed', content: 'permission_denied' };
+  for (const [reason, phrase] of [
+    ['shell_workdir_unavailable', 'workdir is unavailable'],
+    ['shell_powershell_delegation_unsupported', 'process delegation'],
+    ['shell_network_permission_required', 'network scope'],
+    ['shell_filesystem_permission_required', 'filesystem scope'],
+    ['worktree_read_only_task', 'read-only task'],
+    ['worktree_asset_changed', 'worktree operation'],
+    ['computer_target_unavailable', 'desktop control target'],
+    ['file_preparation_changed', 'current target'],
+    ['ELOOP', 'symbolic link'],
+    ['browser_native_sandbox_unknown', 'browser sandbox'],
+    ['mcp_server_not_selected', 'MCP server'],
+    ['permission_policy_invalid', 'permission policy'],
+    ['constructor', 'current permissions do not allow'],
+    ['__proto__', 'current permissions do not allow'],
+  ] as const) {
+    const feedback = toolFailurePresentation({ result, reason, notDispatched: true });
+    expect(feedback).toContain(phrase);
+    expect(feedback).toContain('not executed');
+    expect(feedback).not.toContain(reason);
+  }
+});
+
+test('workdir guidance requires a verified reason and never overrides a refusal or unknown outcome', () => {
+  const reason = 'shell_workdir_unavailable';
+  const result = { outcome: 'failed', content: reason };
+  const input = { result, reason, notDispatched: true };
+  for (const entry of [
+    { result },
+    { ...input, notDispatched: false },
+    { ...input, humanDenied: true },
+    { ...input, reviewRejection: 'review refused' },
+    { ...input, result: { ...result, outcome: 'outcome_unknown' } },
+  ]) {
+    expect(toolFailurePresentation(entry)).not.toContain('Omit workdir');
+  }
+  expect(toolFailurePresentation({ result })).toContain(reason);
 });
 
 const finish: ModelEvent = {

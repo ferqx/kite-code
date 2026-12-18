@@ -5,7 +5,9 @@ import {
   ModelAttemptError,
   ModelContextOverflowError,
   type ModelRequest,
+  ModelRequestFormatError,
   ModelRequestLimitError,
+  ModelRequestPreparationError,
 } from '@kite-ai/ai';
 import { canonicalJson, semanticDigest } from '../../json';
 import { canRetryRejectedImageRequest } from '../../model-attempt';
@@ -581,6 +583,10 @@ export async function performModel(
     if (!scope.signal.aborted) await output?.flush().catch(() => {});
     const desktopParentLost =
       (scope.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost';
+    const requestFailure =
+      ModelRequestFormatError.isInstance(error) || ModelRequestPreparationError.isInstance(error)
+        ? error
+        : undefined;
     const attemptFailure = ModelAttemptError.isInstance(error) ? error : undefined;
     const nativeFailure = !nativeSent
       ? 'safe'
@@ -651,9 +657,7 @@ export async function performModel(
                     ? imageFailure
                     : error instanceof AgentError || error instanceof ModelAccessError
                       ? error.code
-                      : attemptFailure
-                        ? attemptFailure.message
-                        : 'model_failed',
+                      : (requestFailure?.code ?? attemptFailure?.message ?? 'model_failed'),
           incomplete: true,
           ...((windowScope || scope.imageAvailabilityProjection) && !modelInvoked
             ? { dispatchCommitted: false }
@@ -685,6 +689,7 @@ export async function performModel(
         modelInvoked ? 'image_window_outcome_unknown' : 'image_window_not_dispatched',
       );
     if (imageFailure) throw new AgentError(imageFailure);
+    if (requestFailure) throw new AgentError(requestFailure.code);
     if (error instanceof ModelAccessError) throw new AgentError(error.code);
     throw error;
   } finally {

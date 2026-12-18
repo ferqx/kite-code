@@ -10,6 +10,11 @@ import { shellRiskInstructions } from '../../../src/shell-risk-review';
 test('Shell review retains independent risk assessment and in-scope project reads', () => {
   expect(shellRiskInstructions.startsWith('Assess one exact Shell operation.')).toBe(true);
   expect(shellRiskInstructions).toContain('Authorization never lowers risk.');
+  expect(shellRiskInstructions).toContain(
+    'including uncertain scope or insufficient authorization: You must write reason in two short sentences',
+  );
+  expect(shellRiskInstructions).toContain('suggest one practical way');
+  expect(shellRiskInstructions).toContain('Do not return a permission decision');
   expect(shellRiskInstructions).toContain('inside the active workspace or selected worktree');
 });
 

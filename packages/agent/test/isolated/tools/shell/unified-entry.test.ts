@@ -875,10 +875,15 @@ test('default foreground execution waits for one original Job and preserves its 
     expect(shell.description).not.toContain(
       'Prefer rg for text search and rg --files for file discovery',
     );
-    expect(shell.description).toStartWith('Run one supervised command; wait up to wait_ms');
+    expect(shell.description).toStartWith(
+      'Run one supervised shell command. Always pass the complete command in `cmd`',
+    );
+    expect(shell.description).toContain('{"cmd":"git status --short"}');
+    expect(shell.inputSchema.required).toEqual(['cmd']);
     expect(shell.description).not.toContain('execution_timeout_ms');
     expect(shell.description).not.toContain('commands required by the active skill');
     expect(shell.inputSchema.properties).toMatchObject({
+      cmd: { description: 'Required shell command.', minLength: 1 },
       background: {
         description: expect.stringContaining('a long-running task'),
       },

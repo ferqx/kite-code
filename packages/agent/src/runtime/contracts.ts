@@ -216,6 +216,12 @@ export type StepCapabilitiesReader = (input: {
 }) => Promise<StepCapabilities>;
 
 export interface AuthorizationCheckBinding extends AuthorizationCheckIdentity {
+  /** Built-in reviewer only. Frozen with the Run and included in the checker version. */
+  readonly sessionFallback?: {
+    readonly modelId: string;
+    readonly model: ModelAdapter;
+    readonly reasoningEffort?: string;
+  };
   readonly model: ModelAdapter;
   readonly timeoutMs?: number;
 }
@@ -229,7 +235,14 @@ export function sealAuthorizationCheck(
     binding.version.length > 128 ||
     !binding.modelId ||
     binding.modelId.length > 256 ||
-    !binding.model?.stream
+    !binding.model?.stream ||
+    (binding.sessionFallback &&
+      (binding.id !== 'builtin.auto' ||
+        !binding.sessionFallback.model?.stream ||
+        !binding.sessionFallback.modelId ||
+        (binding.sessionFallback.modelId === binding.modelId &&
+          binding.sessionFallback.model !== binding.model) ||
+        binding.sessionFallback.modelId.length > 256))
   )
     throw new AgentError('authorization_check_binding_invalid');
   if (
@@ -244,6 +257,9 @@ export function sealAuthorizationCheck(
     version: binding.version,
     modelId: binding.modelId,
     model: binding.model,
+    ...(binding.sessionFallback
+      ? { sessionFallback: Object.freeze({ ...binding.sessionFallback }) }
+      : {}),
     timeoutMs: binding.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
   });
 }

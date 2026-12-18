@@ -16,6 +16,8 @@ Kite Code 是 provider-neutral 系统。当前默认 Service 的手动模型来�
 
 当前 SDK 适配器在 transport 边界将 namespaced Tool ID 转为符合 compatible 函数名语法的无碰撞名称，并用同一请求映射还原返回调用。Core ID、权限和持久历史不重命名，实际转换版本与严格端点证据归[AI owner](../../packages/ai/README.md)；下文旧 Model Surface 的序列化身份不因当前 SDK 编码变化而改写。
 
+本机请求构造、序列化和请求体解析错误由 [AI 层](../../packages/ai/src/model-request-preparation.ts)在已知发送前边界标记，跨 Worker 只交换固定阶段，Core 保留对应终态，不进入网络重连。普通传输失败仍按当前 [Runtime 恢复规则](../handbook/features/recovery.md)持续重连。官方 Responses 的[编码回退](../../apps/service/src/model-request-compression.ts)只在本地压缩失败或明确拒绝编码后使用原文，不依据传输错误猜测是否执行。原文回退仍收到 HTTP 415 时结算请求格式拒绝，不能对同一请求持续重连。
+
 提供商明确返回 HTTP 402 时，SDK 交付固定计费失败原因。业务模型直接结算原失败，自动审核只结算本次未派发调用。判定只取真实 HTTP 状态，公开反馈只含固定分类。传输暂态失败继续按原条件判断重连。[AI owner](../../packages/ai/README.md)
 
 桌面服务商预设只填充普通连接字段，不是新的 Provider family、计费凭据来源或目录准入。需要随会话发送的 OpenCode Go 标识由 [Service 的准确地址绑定](../../apps/service/README.md)派生，不接受客户端自定义请求头，不随重定向离开订阅地址。桌面套餐选择、旧 OpenCode Go 路由及发布 smoke 的资格各自核对，取舍见[预设与套餐 Note](../../.agents/notes/implemented/architecture/2026-11-13-provider-presets-and-plan-routes.md)。

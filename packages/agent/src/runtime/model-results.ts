@@ -470,6 +470,17 @@ export async function formatModelResult(
         ...(execution.authorization?.dispatched === false && typeof details?.reason === 'string'
           ? { reason: details.reason }
           : {}),
+        reviewOperation:
+          owner === 'builtin.shell'
+            ? 'shell'
+            : owner === 'builtin.files' && execution.definitionId === 'files.read'
+              ? 'file-read'
+              : owner === 'builtin.files' &&
+                  ['files.write', 'files.edit'].includes(execution.definitionId)
+                ? 'file-write'
+                : owner === 'builtin.web-search' && execution.definitionId === 'web.search'
+                  ? 'search'
+                  : undefined,
         builtinFileRead: owner === 'builtin.files' && execution.definitionId === 'files.read',
         builtinFiles:
           owner === 'builtin.files' &&

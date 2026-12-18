@@ -36,3 +36,24 @@ export class ModelContextOverflowError extends Error {
     );
   }
 }
+
+/** A confirmed HTTP rejection of the uncompressed retry. No provider payload is retained. */
+const formatMarker = Symbol.for('@kite-ai/ai.ModelRequestFormatError.v1');
+export class ModelRequestFormatError extends Error {
+  readonly code = 'model_request_format_rejected' as const;
+  readonly status = 415 as const;
+  constructor() {
+    super('model_request_format_rejected');
+    this.name = 'ModelRequestFormatError';
+    Object.defineProperty(this, formatMarker, { value: true });
+  }
+  static isInstance(error: unknown): error is ModelRequestFormatError {
+    const value = error as ModelRequestFormatError & { [formatMarker]?: boolean };
+    return (
+      error instanceof Error &&
+      value[formatMarker] === true &&
+      value.code === 'model_request_format_rejected' &&
+      value.status === 415
+    );
+  }
+}

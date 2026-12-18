@@ -878,6 +878,39 @@ export function registerStreamingTests() {
     });
   });
 
+  for (const [reason, detail] of [
+    ['model_request_construction_failed', '构建'],
+    ['model_request_serialization_failed', '编码'],
+    ['model_request_decode_failed', '解析'],
+  ] as const)
+    test('local request preparation reports one unsent failure for ' + reason, () => {
+      const transcript = desktopTranscript({
+        messages: [message('u', 'user', '1', '工作')],
+        runs: [{ ...run(), status: 'failed', reason }],
+        tools: [],
+        storeId: 'store',
+        sessionId: 's',
+      });
+      const failed = transcript.messages.filter((m) => m.systemKind === 'turn_failure');
+      expect(failed).toHaveLength(1);
+      expect(failed[0]!.failure?.summary).toBe('模型请求准备失败');
+      expect(failed[0]!.text).toContain(detail);
+      expect(failed[0]!.text).toContain('请求未发送');
+    });
+
+  test('format rejection after identity retry is not presented as an unsent request', () => {
+    const view = desktopTranscript({
+      messages: [message('u', 'user', '1', 'hello')],
+      runs: [{ ...run(), status: 'failed', reason: 'model_request_format_rejected' }],
+      tools: [],
+      storeId: 'store',
+      sessionId: 's',
+    });
+    const rows = view.messages.filter((m) => m.systemKind === 'turn_failure');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.text).toContain('HTTP 415');
+    expect(rows[0]!.text).not.toContain('未发送');
+  });
   test('ordinary model request limits explain the rejection without claiming an image failed', () => {
     const transcript = desktopTranscript({
       messages: [message('u', 'user', '1', '纯文字长任务')],

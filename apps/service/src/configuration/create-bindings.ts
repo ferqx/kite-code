@@ -67,7 +67,7 @@ import {
 } from '../mcp-source-configuration';
 import { parseModelPreset } from '../model-options';
 import { modelProtocol, providerConnectionId, providerModelFetch } from '../model-providers';
-import { modelRequestCompression } from '../model-request-compression';
+import { createCompressionSessions, modelRequestCompression } from '../model-request-compression';
 import type { resolveModelTransport } from '../model-transport';
 import { readDesktopNetworkPolicy } from '../network-policy';
 import { createDefaultPermissionConfiguration } from '../permission-configuration';
@@ -602,7 +602,9 @@ export function createBindings(
         : {}),
       explicit: () => explicitConfiguration(explicit),
     });
+  const compressionSession = createCompressionSessions();
   const search = createSearchBindings({
+    compressionSession,
     runtime: runtimeForSearch,
     modelVault,
     profileAccessKey: options.profile.profileAccessKey,
@@ -769,6 +771,10 @@ export function createBindings(
       apiKey,
       ...(selected.provider === 'deepseek' ? { accountId: providerConnectionId(selected) } : {}),
     };
+    const compressionState =
+      selected.provider === 'openai' && selected.protocol === 'responses'
+        ? compressionSession(sessionId)
+        : undefined;
     const binding = createCompatibleModelBinding({
       ...provider,
       fetch: modelRequestCompression(
@@ -786,6 +792,7 @@ export function createBindings(
             ? (options.openAIResponsesFetch ?? transport.fetch)
             : transport.fetch,
         ),
+        compressionState,
       ),
     });
     const preset = parseModelPreset(selected.options);
@@ -805,6 +812,7 @@ export function createBindings(
       )
     )
       rememberDesktopModelBinding(adapters.model, {
+        compressionState,
         provider,
         preset,
         transport: transport.workerBinding,

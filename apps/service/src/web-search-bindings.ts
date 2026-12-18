@@ -14,7 +14,7 @@ import { openAIWebSearchModelCapability, runOpenAIWebSearch } from '@kite-ai/ai/
 import { CODEX_BASE_URL, type createCodexLocalSource } from './codex-auth';
 import { parseModelPreset } from './model-options';
 import { providerModelFetch, safeProviderEndpoint } from './model-providers';
-import { modelRequestCompression } from './model-request-compression';
+import { type CompressionSession, modelRequestCompression } from './model-request-compression';
 import { resolveModelTransport } from './model-transport';
 import {
   automaticWebSearchConfiguration,
@@ -51,6 +51,7 @@ const usesResponses = (model: ModelConfiguration) =>
 /** Only the user layer can assign a paid connection. The unchanged resolver owns its credential. */
 export function createSearchBindings(
   options: Vaults & {
+    compressionSession?: (id: string) => CompressionSession;
     runtime(): AgentRuntime;
     fetch?: typeof fetch;
     localCodex?: ReturnType<typeof createCodexLocalSource>;
@@ -241,6 +242,7 @@ export function createSearchBindings(
             fetch: modelRequestCompression(
               { provider, protocol: 'responses', baseURL },
               providerModelFetch(baseURL, scope.sessionId, options.fetch ?? modelFetch),
+              options.compressionSession?.(scope.sessionId),
             ),
           }),
       ),
@@ -470,6 +472,7 @@ export function createSearchBindings(
                       fetch: modelRequestCompression(
                         { provider: 'openai', protocol: 'responses', baseURL: request.baseURL },
                         options.fetch ?? transport.fetch,
+                        options.compressionSession?.(scope.sessionId),
                       ),
                     });
                   } finally {

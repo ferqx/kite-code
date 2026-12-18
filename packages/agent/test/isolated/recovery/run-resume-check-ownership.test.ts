@@ -88,7 +88,7 @@ async function seed(root: string, failed: boolean) {
           if (failed) throw Error('explicit_review_provider_failure');
           yield {
             type: 'text_delta' as const,
-            text: '{"decision":"ask_user","reason":"Confirm exact cold operation"}',
+            text: '{"decision":"approve_once","reason":"Confirm exact cold operation"}',
           };
           yield finish;
         },
@@ -100,7 +100,10 @@ async function seed(root: string, failed: boolean) {
           ? {
               allowed: false,
               revision: 'p1',
-              check: { request: { definitionId: 'effect', input: { value: 'exact' } } },
+              check: {
+                requireApproval: true,
+                request: { definitionId: 'effect', input: { value: 'exact' } },
+              },
             }
           : { allowed: true, revision: 'trusted' };
       },
@@ -310,14 +313,14 @@ async function fixture(failed: boolean) {
 }
 
 for (const failed of [false, true])
-  test(`cold resume transfers only settled ${failed ? 'failed/unavailable' : 'ask_user'} permission-check ownership without rewriting proof`, async () => {
+  test(`cold resume transfers only settled ${failed ? 'failed/unavailable' : 'approve_once'} permission-check ownership without rewriting proof`, async () => {
     const f = await fixture(failed);
     try {
       expect(f.target.state).toBe('planned');
       expect(f.target.dispatched).toBe(0);
       expect(f.carrier.state).toBe(failed ? 'failed' : 'succeeded');
       expect(f.model.state).toBe(failed ? 'failed' : 'succeeded');
-      expect((await f.proof()).decision).toBe(failed ? 'unavailable' : 'ask_user');
+      expect((await f.proof()).decision).toBe(failed ? 'unavailable' : 'approve_once');
       const unchanged = () => ({
         executions: f.db
           .query<Record<string, unknown>, []>('SELECT * FROM execution ORDER BY id')
@@ -340,7 +343,7 @@ for (const failed of [false, true])
           .map((id) => ({ id, owner_generation: Number(f.lease.generation) })),
       );
       expect(f.lease.generation).not.toBe(String(f.target.owner_generation));
-      expect((await f.proof()).decision).toBe(failed ? 'unavailable' : 'ask_user');
+      expect((await f.proof()).decision).toBe(failed ? 'unavailable' : 'approve_once');
       const cards = (
         await f.store.listInteractions({
           expectedStoreId: f.expectedStoreId,
@@ -351,7 +354,7 @@ for (const failed of [false, true])
       const authorization = (await f.store.getExecution(f.target.id))!.authorization;
       expect(authorization).toMatchObject({
         dispatched: false,
-        check: { decision: failed ? 'unavailable' : 'ask_user' },
+        check: { decision: failed ? 'unavailable' : 'approve_once' },
       });
       if (failed) {
         expect(cards).toEqual([]);

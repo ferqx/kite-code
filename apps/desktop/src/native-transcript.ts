@@ -445,6 +445,26 @@ function nativeRunFailure(reason: string | null, interrupted: boolean) {
         summary: displayText('activity', 'kiteServiceExited'),
         text: displayText('activity', 'theTurnStoppedWhenTheKiteService'),
       };
+    case 'model_request_format_rejected':
+      return {
+        summary: displayText('activity', 'modelRequestFormatRejected'),
+        text: displayText('activity', 'modelIdentityFormatRejected'),
+      };
+    case 'model_request_construction_failed':
+      return {
+        summary: displayText('activity', 'modelRequestPreparationFailed'),
+        text: displayText('activity', 'modelRequestConstructionFailed'),
+      };
+    case 'model_request_serialization_failed':
+      return {
+        summary: displayText('activity', 'modelRequestPreparationFailed'),
+        text: displayText('activity', 'modelRequestSerializationFailed'),
+      };
+    case 'model_request_decode_failed':
+      return {
+        summary: displayText('activity', 'modelRequestPreparationFailed'),
+        text: displayText('activity', 'modelRequestDecodeFailed'),
+      };
     case 'model_authentication_failed':
       return {
         summary: displayText('activity', 'modelServiceAuthenticationFailed'),

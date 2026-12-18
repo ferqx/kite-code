@@ -4,6 +4,7 @@ import type { ModelAdapter, ModelRequest, ModelToolCall, ModelUsage } from '@kit
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { createUserConfiguration, parseModelPreset } from '@kite-ai/service/configuration';
 import { createPhysicalObserver } from './live-physical-stream-observer';
+import { liveRequestBody } from './live-request-body';
 
 function check(condition: unknown, code: string): asserts condition {
   if (!condition) throw Error(`live_model_${code}`);
@@ -107,7 +108,7 @@ export async function createLiveLoadModelFixture(options: {
     async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       check(wire.length < options.requestLimit, 'request_budget_exhausted');
       deadline.throwIfAborted();
-      const body = JSON.parse(String(init?.body)) as {
+      const body = liveRequestBody(init).parsed as {
         tools?: { type: string; name?: string; function?: { name: string } }[];
       };
       const tools = (body.tools ?? []).map((tool) => tool.function?.name ?? tool.name ?? '');

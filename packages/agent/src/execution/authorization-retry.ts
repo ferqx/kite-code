@@ -5,14 +5,19 @@ import {
   ModelContextOverflowError,
   type ModelEvent,
   type ModelRequest,
+  ModelRequestFormatError,
   ModelRequestLimitError,
+  ModelRequestPreparationError,
   type ModelStreamOptions,
 } from '@kite-ai/ai';
+import type { AuthorizationCheckBinding } from '../runtime/contracts';
 import { AgentError, type Json } from '../storage/types';
 import { maximumAuthorizationCheckAttempts } from './authorization-timing';
 
 export function authorizationModelFailureCode(error: unknown): string {
   if (
+    ModelRequestFormatError.isInstance(error) ||
+    ModelRequestPreparationError.isInstance(error) ||
     error instanceof AgentError ||
     (error instanceof ModelAccessError && error.code === 'model_payment_required')
   )
@@ -35,9 +40,21 @@ export function retryableReviewFailure(error: unknown): boolean {
   );
 }
 
+function reviewerUnavailable(error: unknown): boolean {
+  if (error instanceof ModelAccessError)
+    return error.code === 'model_payment_required' || error.code === 'model_authentication_failed';
+  return (
+    ModelAttemptError.isInstance(error) &&
+    error.reason === 'provider_unavailable' &&
+    (error.detail === 'rate_limited' || error.detail === 'service_unavailable')
+  );
+}
+
 /** A single durable check owns these attempts. Cold/recovered checks never call this helper. */
 export async function* approvalModelAttempts(options: {
   model: ModelAdapter;
+  sessionFallback?: AuthorizationCheckBinding['sessionFallback'];
+  sessionReviewerActive?: boolean;
   request: ModelRequest;
   signal: AbortSignal;
   session?: ModelStreamOptions['session'];
@@ -50,7 +67,23 @@ export async function* approvalModelAttempts(options: {
     options.signal.throwIfAborted();
     await options.checkpoint();
     options.signal.throwIfAborted();
+    // A disabled or unbound role starts directly on the session reviewer.
+    const fallback =
+      options.sessionReviewerActive ||
+      attempt === 2 ||
+      options.sessionFallback?.modelId === options.request.modelId
+        ? options.sessionFallback
+        : undefined;
+    const modelId = fallback?.modelId ?? options.request.modelId;
     const startedAt = Date.now();
+    const audit = {
+      attempt,
+      startedAt,
+      modelId,
+      ...(fallback
+        ? { sessionFallback: true, reasoningEffort: fallback.reasoningEffort ?? null }
+        : {}),
+    };
     const controller = new AbortController();
     const abort = () => controller.abort(options.signal.reason);
     options.signal.addEventListener('abort', abort, { once: true });
@@ -79,10 +112,10 @@ export async function* approvalModelAttempts(options: {
     let failure: unknown;
     let failed = false;
     try {
-      await options.record({ attempt, startedAt, status: 'running' });
+      await options.record({ ...audit, status: 'running' });
       checkDeadline();
-      iterator = options.model
-        .stream(structuredClone(options.request), {
+      iterator = (fallback?.model ?? options.model)
+        .stream(structuredClone({ ...options.request, modelId }), {
           signal: controller.signal,
           session: options.session,
         })
@@ -99,7 +132,7 @@ export async function* approvalModelAttempts(options: {
         if (size > 1024 * 1024) throw new AgentError('authorization_check_output_too_large');
         if (event.type === 'usage' || event.type === 'finish') {
           usage = structuredClone(event.usage) as unknown as Json;
-          await options.record({ attempt, startedAt, status: 'running', usage });
+          await options.record({ ...audit, status: 'running', usage });
         }
         if (event.type === 'tool_call' || (event.type === 'finish' && event.reason !== 'stop'))
           throw new AgentError(
@@ -143,8 +176,7 @@ export async function* approvalModelAttempts(options: {
       // wait for persistence. The owning check's terminal result also retains it.
       void options
         .record({
-          attempt,
-          startedAt,
+          ...audit,
           finishedAt: Date.now(),
           usage,
           status:
@@ -157,8 +189,7 @@ export async function* approvalModelAttempts(options: {
       options.signal.throwIfAborted();
     }
     await options.record({
-      attempt,
-      startedAt,
+      ...audit,
       finishedAt: Date.now(),
       status: failed ? 'failed' : 'completed',
       usage,
@@ -166,7 +197,9 @@ export async function* approvalModelAttempts(options: {
         ? {
             code: ModelAttemptError.isInstance(failure)
               ? failure.reason
-              : authorizationModelFailureCode(failure),
+              : failure instanceof ModelAccessError
+                ? failure.code
+                : authorizationModelFailureCode(failure),
             ...(ModelAttemptError.isInstance(failure) && failure.detail
               ? { detail: failure.detail }
               : {}),
@@ -177,7 +210,8 @@ export async function* approvalModelAttempts(options: {
       if (
         !finished &&
         attempt < maximumAuthorizationCheckAttempts &&
-        retryableReviewFailure(failure)
+        (retryableReviewFailure(failure) ||
+          (!fallback && options.sessionFallback && reviewerUnavailable(failure)))
       )
         continue;
       throw failure;

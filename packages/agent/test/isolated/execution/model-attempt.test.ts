@@ -3,7 +3,13 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type ModelAdapter, ModelAttemptError, ModelRequestLimitError } from '@kite-ai/ai';
+import {
+  type ModelAdapter,
+  ModelAttemptError,
+  ModelRequestFormatError,
+  ModelRequestLimitError,
+  ModelRequestPreparationError,
+} from '@kite-ai/ai';
 import { waitForModelRetry } from '../../../src/model-attempt';
 import { openAgentLoopThread } from '../../../src/run-loop-thread';
 import { createRuntime, type RuntimeOptions } from '../../../src/runtime';
@@ -152,6 +158,62 @@ for (const end of ['failed', 'cancelled'] as const) {
   });
 }
 
+test.each([
+  'construct',
+  'serialize',
+  'decode',
+] as const)('local %s failure settles once with the exact reason', async (stage) => {
+  const failure = new ModelRequestPreparationError(stage);
+  let calls = 0;
+  const f = await fixture({
+    stream() {
+      calls++;
+      throw failure;
+    },
+  });
+  try {
+    await f.runtime.submitCommand({
+      ...f.input,
+      commandId: 'local',
+      request: { kind: 'run.start', content: 'local failure' },
+    });
+    await f.runtime.waitForCommand('local', { timeoutMs: 2000 });
+    const view = await f.runtime.getView('session');
+    expect(calls).toBe(1);
+    expect(view.runs[0]).toMatchObject({ status: 'failed', reason: failure.code, isActive: false });
+    expect(view.executions.filter((x) => x.kind === 'model')).toMatchObject([
+      { status: 'failed', result: { code: failure.code } },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a rejected identity fallback ends the run without a network retry', async () => {
+  const f = await fixture({
+    stream() {
+      throw new ModelRequestFormatError();
+    },
+  });
+  try {
+    await f.runtime.submitCommand({
+      ...f.input,
+      commandId: 'format',
+      request: { kind: 'run.start', content: 'request format' },
+    });
+    await f.runtime.waitForCommand('format', { timeoutMs: 2000 });
+    const view = await f.runtime.getView('session');
+    expect(view.runs[0]).toMatchObject({
+      status: 'failed',
+      reason: 'model_request_format_rejected',
+    });
+    expect(view.executions.filter((e) => e.kind === 'model')).toMatchObject([
+      { status: 'failed', result: { code: 'model_request_format_rejected' } },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
 test('an explicit 413 without an image window preserves the Run reason and does not resend', async () => {
   let attempts = 0;
   const f = await fixture({

@@ -48,6 +48,7 @@ export async function runInternalModelCall(options: {
   input: Json;
   modelMetadata: Json;
   timing?: AuthorizationTimingState;
+  sessionFallback?: Parameters<typeof approvalModelAttempts>[0]['sessionFallback'];
   transientRetryTimeoutMs?: number;
   checkRetryFreshness?(): Promise<void>;
   retainReviewCleanup?(pending: Promise<void>): void;
@@ -119,9 +120,15 @@ export async function runInternalModelCall(options: {
     const shutdown = options.dispatchAdmission?.(signal);
     if (shutdown) await shutdown;
     signal.throwIfAborted();
-    if (permissionCheck)
-      await store.dispatchAuthorizationCheck({ ...base, controlReads: options.controlReads });
-    else await store.dispatchInternalModel({ ...base, authorization: authorization! });
+    let sessionReviewerActive = false;
+    if (permissionCheck) {
+      const check = await store.dispatchAuthorizationCheck({
+        ...base,
+        controlReads: options.controlReads,
+        readSessionReviewer: !!options.sessionFallback,
+      });
+      sessionReviewerActive = check.sessionReviewerActive === true;
+    } else await store.dispatchInternalModel({ ...base, authorization: authorization! });
     dispatched = true;
     const command = await store.getCommand(execution.originCommandId);
     if (!command) throw new AgentError('authorization_check_unverifiable');
@@ -168,6 +175,8 @@ export async function runInternalModelCall(options: {
         ? approvalModelAttempts({
             model: options.model,
             request: neutralRequest,
+            sessionFallback: options.sessionFallback,
+            sessionReviewerActive,
             signal,
             session,
             timeoutMs: options.transientRetryTimeoutMs,
@@ -276,7 +285,16 @@ export async function runInternalModelCall(options: {
         ...(options.review.materialFingerprint
           ? { materialFingerprint: options.review.materialFingerprint }
           : {}),
-        answer: assessment.answer,
+        // Historical receipts keep their original decision. A new model response
+        // cannot request an approval card, even from an older custom adapter.
+        answer:
+          assessment.answer.decision === 'ask_user'
+            ? {
+                decision: 'reject',
+                reason:
+                  'The reviewer requested a manual handoff instead of authorizing this operation. Auto review cannot grant permission through that handoff.',
+              }
+            : assessment.answer,
         ...(assessment.evidence !== undefined ? { evidence: assessment.evidence } : {}),
       };
       if (descriptor) await options.publishReceipt!(receipt, signal);

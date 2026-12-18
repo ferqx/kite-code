@@ -272,25 +272,14 @@ server.stop(true);
               if (cards.has(item.id)) continue;
               cards.add(item.id);
               answered++;
-              if (mode === 'auto') expect(risk).toBe('high');
+              expect(mode).toBe('accept_edits');
               expect(item.definitionId).toBe('shell.command');
-              if (mode === 'auto')
-                expect(item.request).toMatchObject({
-                  approvalPresentation: 'reviewer_handoff',
-                  input: { command },
-                });
+
               const [choiceView, sessionOption] = readApprovalOptions(item.request);
-              if (mode === 'auto')
-                expect(sessionOption).toMatchObject({
-                  kind: 'scope',
-                  presentation: { label: '本会话内允许此命令' },
-                });
-              else expect(sessionOption).toBeUndefined();
+              expect(sessionOption).toBeUndefined();
+
               expect(choiceView?.kind).toBe('once');
-              if (mode === 'auto')
-                expect(choiceView?.presentation.details).toContain(
-                  '请确认命令实际操作的目标和范围。',
-                );
+
               if (fullAccess || mode === 'accept_edits')
                 expect(structuredClone(item.request)).toMatchObject({
                   input: { command },
@@ -306,7 +295,6 @@ server.stop(true);
                         details: expect.arrayContaining([expect.stringContaining('不限于工作区')]),
                       },
                     },
-                    ...(mode === 'auto' ? [expect.objectContaining({ kind: 'scope' })] : []),
                   ],
                 });
               expect(actual()).toBe(before);
@@ -369,7 +357,7 @@ server.stop(true);
             await Bun.sleep(30);
           }
           expect(settled).toBe(true);
-          expect(answered).toBe(mode === 'accept_edits' || risk === 'high' ? 1 : 0);
+          expect(answered).toBe(mode === 'accept_edits' ? 1 : 0);
           expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
           if (mode === 'auto') expect(checks - startChecks).toBe(1);
           if (fullAccess) {

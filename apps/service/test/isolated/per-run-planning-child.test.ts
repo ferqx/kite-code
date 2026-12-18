@@ -114,7 +114,10 @@ async function fixture(
                 }
               : {
                   content: review
-                    ? JSON.stringify({ decision: 'ask_user', reason: 'independent original call' })
+                    ? JSON.stringify({
+                        decision: 'approve_once',
+                        reason: 'independent original call',
+                      })
                     : 'finished',
                 },
             finish_reason: null,
@@ -170,7 +173,13 @@ async function fixture(
     ...(customTaskReview
       ? {
           permissions: {
-            async authorize() {
+            async authorize(request) {
+              if (request.definitionId === 'files.write')
+                return {
+                  allowed: false,
+                  revision: 'host-confirm-write',
+                  approval: { request: { target: request.input } },
+                };
               return { allowed: true, revision: 'fixture-legacy-child-task-review' };
             },
           },
@@ -679,6 +688,7 @@ test('business plan approval under current Full permits ordinary child read/writ
     const baseSourceIds = [
       'agent:child-role',
       'agent:contract',
+      'agent:environment',
       `${planningExtensionId}:runtime:${child.id}`,
       'skills.catalogue.builtin',
     ];

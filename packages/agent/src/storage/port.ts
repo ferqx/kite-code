@@ -378,6 +378,7 @@ export interface PrepareAuthorizationCheckInput extends OwnedWrite {
   modelMetadata?: Json;
 }
 export interface DispatchAuthorizationCheckInput extends OwnedWrite {
+  readSessionReviewer?: boolean;
   executionId: string;
   controlReads?: readonly PermissionControlRead[];
 }
@@ -1226,7 +1227,12 @@ export interface Store {
     input: ExecutionEvidenceStoreInput,
   ): Promise<import('../business/execution-evidence').ExecutionEvidencePage>;
   prepareAuthorizationCheck(input: PrepareAuthorizationCheckInput): Promise<ExecutionRecord>;
-  dispatchAuthorizationCheck(input: DispatchAuthorizationCheckInput): Promise<ExecutionRecord>;
+  dispatchAuthorizationCheck(input: DispatchAuthorizationCheckInput): Promise<
+    ExecutionRecord & {
+      /** Route selection only. Never an authorization decision. */
+      sessionReviewerActive?: boolean;
+    }
+  >;
   persistAuthorizationCheckPartial(input: PersistAuthorizationCheckPartialInput): Promise<void>;
   finishAuthorizationCheck(input: Omit<FinishExecutionInput, 'message'>): Promise<ExecutionRecord>;
   getAuthorizationCheck(input: ReadAuthorizationCheckInput): Promise<AuthorizationCheckResult>;

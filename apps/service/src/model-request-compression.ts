@@ -1,9 +1,42 @@
 import { constants, zstdCompress } from 'node:zlib';
+import { ModelRequestFormatError, prepareModelRequest } from '@kite-ai/ai';
 
-/** Host-selected, exact official route only. No protocol fallback and no network retries. */
+export type CompressionSession = {
+  readonly identityOnly: boolean;
+  rejectCompression(): void;
+};
+
+// Keep only confirmed rejections. A normal binding leaves no entry after disposal.
+export function createCompressionSessions() {
+  const declined = new Set<string>();
+  return (sessionId: string): CompressionSession => ({
+    get identityOnly() {
+      return declined.has(sessionId);
+    },
+    rejectCompression() {
+      declined.add(sessionId);
+    },
+  });
+}
+
+function compressJSON(body: string) {
+  return new Promise<Buffer>((resolve, reject) => {
+    zstdCompress(
+      Buffer.from(body),
+      {
+        params: { [constants.ZSTD_c_compressionLevel]: 3, [constants.ZSTD_c_windowLog]: 25 },
+      },
+      (error, result) => (error ? reject(error) : resolve(result)),
+    );
+  });
+}
+
+/** Only a local encoder failure or an explicit HTTP coding rejection permits identity fallback. */
 export function modelRequestCompression(
   binding: { provider: string; protocol: string; baseURL: string },
   transport: typeof fetch,
+  session: CompressionSession = createCompressionSessions()('local'),
+  compress: (body: string) => Promise<Uint8Array> = compressJSON,
 ): typeof fetch {
   if (
     binding.provider !== 'openai' ||
@@ -21,24 +54,41 @@ export function modelRequestCompression(
         Buffer.byteLength(init.body) < 256 * 1024
       )
         return transport(input, init);
-      const headers = new Headers(init.headers);
+      init.signal?.throwIfAborted();
+      const headers = prepareModelRequest('construct', () => new Headers(init.headers));
       if (headers.has('content-encoding')) return transport(input, init);
+      const sendIdentity = async () => {
+        init.signal?.throwIfAborted();
+        const response = await transport(input, init);
+        if (response.status !== 415 || response.redirected) return response;
+        await response.body?.cancel().catch(() => {});
+        init.signal?.throwIfAborted();
+        throw new ModelRequestFormatError();
+      };
+      if (session.identityOnly) return sendIdentity();
+      let body: Uint8Array;
+      try {
+        body = await compress(init.body);
+      } catch {
+        init.signal?.throwIfAborted();
+        return transport(input, init);
+      }
       init.signal?.throwIfAborted();
-      const body = await new Promise<Buffer>((resolve, reject) => {
-        zstdCompress(
-          Buffer.from(init.body as string),
-          {
-            params: { [constants.ZSTD_c_compressionLevel]: 3, [constants.ZSTD_c_windowLog]: 25 },
-          },
-          (error, result) => (error ? reject(error) : resolve(result)),
-        );
-      });
-      init.signal?.throwIfAborted();
-      // Small or high-entropy payloads keep identity. Compression never changes pixels.
       if (body.byteLength >= Buffer.byteLength(init.body)) return transport(input, init);
       headers.set('content-encoding', 'zstd');
       headers.delete('content-length');
-      return transport(input, { ...init, headers, body: new Uint8Array(body) });
+      const response = await transport(input, { ...init, headers, body: new Uint8Array(body) });
+      // An unqualified 415 can concern the media type. Never infer rejection from error text.
+      if (
+        response.status !== 415 ||
+        response.redirected ||
+        response.headers.get('accept-encoding')?.trim().toLowerCase() !== 'identity'
+      )
+        return response;
+      session.rejectCompression();
+      await response.body?.cancel().catch(() => {});
+      init.signal?.throwIfAborted();
+      return sendIdentity();
     },
     { preconnect: transport.preconnect },
   ) as typeof fetch;

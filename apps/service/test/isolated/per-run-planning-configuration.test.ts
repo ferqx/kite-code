@@ -59,7 +59,6 @@ async function fixture(
   let mode: PermissionMode = 'full';
   let trusted = true;
   let revision = 0;
-  let reviewDecision: 'approve_once' | 'ask_user' = 'approve_once';
   let credentialReads = 0;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -98,7 +97,7 @@ async function fixture(
                 }
               : {
                   content: review
-                    ? JSON.stringify({ decision: reviewDecision, reason: 'exact fixture call' })
+                    ? JSON.stringify({ decision: 'approve_once', reason: 'exact fixture call' })
                     : 'finished',
                 },
             finish_reason: null,
@@ -149,7 +148,13 @@ async function fixture(
     ...(customTaskReview
       ? {
           permissions: {
-            async authorize() {
+            async authorize(request) {
+              if (mode === 'auto' && request.definitionId === 'files.write')
+                return {
+                  allowed: false,
+                  revision: 'host-confirm-write',
+                  approval: { request: { target: request.input } },
+                };
               return { allowed: true, revision: 'fixture-legacy-task-review' };
             },
           },
@@ -255,9 +260,7 @@ async function fixture(
     get credentialReads() {
       return credentialReads;
     },
-    reviewDecision(next: 'approve_once' | 'ask_user') {
-      reviewDecision = next;
-    },
+
     async policy(nextMode: PermissionMode, nextTrust = true) {
       mode = nextMode;
       trusted = nextTrust;
@@ -1014,7 +1017,6 @@ test('plan approval never overrides newly current Auto human decision or trust d
     await f.submit();
     await f.approvePlan();
     await until(async () => (entered ? true : null));
-    f.reviewDecision('ask_user');
     await f.policy('auto');
     release();
     const card = await f.card('approval');

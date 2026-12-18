@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import { zstdDecompressSync } from 'node:zlib';
-import { modelRequestCompression } from '../../src/model-request-compression';
+import {
+  createCompressionSessions,
+  modelRequestCompression,
+} from '../../src/model-request-compression';
 
 const body = JSON.stringify({
   input: [{ image_url: 'data:image/png;base64,' + 'a'.repeat(300000) }],
@@ -80,4 +83,103 @@ test('cancellation during async compression never reaches transport', async () =
   control.abort();
   await expect(promise).rejects.toThrow();
   expect(calls).toBe(0);
+});
+
+const official = {
+  provider: 'openai',
+  protocol: 'responses',
+  baseURL: 'https://api.openai.com/v1',
+};
+const url = official.baseURL + '/responses';
+const init = {
+  method: 'POST',
+  body,
+  headers: { 'content-type': 'application/json', 'content-length': String(body.length) },
+};
+function record(handler: (count: number) => Response) {
+  const requests: RequestInit[] = [];
+  const transport = Object.assign(
+    async (_: unknown, req?: RequestInit) => {
+      requests.push(req!);
+      return handler(requests.length);
+    },
+    { preconnect: () => {} },
+  ) as typeof fetch;
+  return { transport, requests };
+}
+test('local compression failure sends only the original request and leaves the next request eligible', async () => {
+  const { requests, transport } = record(() => new Response('ok'));
+  let attempts = 0;
+  const send = modelRequestCompression(official, transport, undefined, async () => {
+    if (++attempts === 1) throw Error('encoder unavailable');
+    return new Uint8Array([1, 2]);
+  });
+  await send(url, init);
+  expect(requests).toEqual([init]);
+  await send(url, init);
+  expect(attempts).toBe(2);
+  expect(requests[1]!.body).toBeInstanceOf(Uint8Array);
+});
+test('cancellation during encoder failure prevents the identity send', async () => {
+  const control = new AbortController();
+  const { requests, transport } = record(() => new Response('unexpected'));
+  const send = modelRequestCompression(official, transport, undefined, async () => {
+    control.abort(Error('cancelled'));
+    throw Error('encoder failed');
+  });
+  await expect(send(url, { ...init, signal: control.signal })).rejects.toThrow('cancelled');
+  expect(requests).toHaveLength(0);
+});
+const rejected = () =>
+  new Response('unsupported', { status: 415, headers: { 'accept-encoding': 'identity' } });
+test('explicit rejection retries once and shares identity only in this session, across bindings', async () => {
+  const session = createCompressionSessions();
+  const { requests, transport } = record((n) => (n === 1 ? rejected() : new Response('ok')));
+  const response = await modelRequestCompression(official, transport, session('a'))(url, init);
+  expect(response.status).toBe(200);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toBe(init);
+  expect(new Headers(requests[0]!.headers).has('content-length')).toBe(false);
+  await modelRequestCompression(official, transport, session('a'))(url, init);
+  await modelRequestCompression(official, transport, session('b'))(url, init);
+  expect(requests.map((x) => new Headers(x.headers).get('content-encoding'))).toEqual([
+    'zstd',
+    null,
+    null,
+    'zstd',
+  ]);
+});
+test('a second rejection is returned without another replay', async () => {
+  const { requests, transport } = record(rejected);
+  const send = modelRequestCompression(official, transport);
+  await expect(send(url, init)).rejects.toMatchObject({ code: 'model_request_format_rejected' });
+  expect(requests).toHaveLength(2);
+  await expect(send(url, init)).rejects.toMatchObject({ code: 'model_request_format_rejected' });
+  expect(requests).toHaveLength(3);
+});
+test('abort at the rejection boundary prevents resending', async () => {
+  const control = new AbortController();
+  const { requests, transport } = record(() => {
+    control.abort();
+    return rejected();
+  });
+  await expect(
+    modelRequestCompression(official, transport)(url, { ...init, signal: control.signal }),
+  ).rejects.toThrow();
+  expect(requests).toHaveLength(1);
+});
+test('unknown network outcomes, ambiguous 415 and other statuses never trigger identity replay', async () => {
+  const { requests, transport } = record((n) => {
+    if (n === 1) throw new TypeError('connection closed');
+    if (n === 2) return new Response('unsupported zstd', { status: 415 });
+    return new Response(null, { status: 503, headers: { 'accept-encoding': 'identity' } });
+  });
+  const send = modelRequestCompression(official, transport);
+  await expect(send(url, init)).rejects.toThrow('connection closed');
+  expect((await send(url, init)).status).toBe(415);
+  expect((await send(url, init)).status).toBe(503);
+  expect(requests).toHaveLength(3);
+  expect(requests.every((x) => new Headers(x.headers).get('content-encoding') === 'zstd')).toBe(
+    true,
+  );
 });

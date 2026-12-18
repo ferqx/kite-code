@@ -2,6 +2,8 @@
 
 Status: implemented
 
+审核转人工及其授权复用部分由 [Auto 二选一审核](2026-12-18-auto-review-binary-decisions.md) 替代。
+
 ## Problem
 
 项目素材外发已由用户指定服务，但一条递归取首张图片的命令无法说明实际文件。原审核既看不到任务，也无法把具体疑问交还用户。

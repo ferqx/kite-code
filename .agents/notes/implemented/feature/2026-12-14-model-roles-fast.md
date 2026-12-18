@@ -10,7 +10,7 @@ Kite 原先一次 Run 只绑定一个主模型，会话自动标题和默认自�
 
 - 用户配置增加闭合的 `modelRoles.fast`：只接受 `fast` 角色的 `model`、可选 `reasoningEffort` 以及可选 `purposes.sessionTitle`／`purposes.autoApproval` 覆盖；Provider 形式使用现有 `别名:模型名` 或 `{ provider, name }` 引用，装配形式填写模型 ID。配置读取时归一化为模型 ID，引用、字段或档位（含连接已启用档位规则）无效时按坏配置拒绝并保留原文件字节；`~/.kite-code/kite-code.jsonc` 仍是唯一来源，项目配置剔除 `modelRoles`。
 - 快照投影冻结归一化的闭合 `modelRoles` 并纳入原 digest；字段缺省或为空时不写入该键，旧配置 digest 保持不变。Run 启动时用生效配置解析主模型与 `fast` 的默认自动审核目标，把后者作为默认自动审核的适配器、审核 preset、checker 身份与模型 ID；未配置或使用显式自定义审核器时保持原有业务模型与连接行为。
-- 默认自动审核在角色或用途覆盖显式设置 `reasoningEffort` 时使用该档位，否则保留现有规则（adapter 支持时 `low`，否则省略）；仍省略 `maxOutputTokens`，期限、重试、拒绝和技术失败不执行的语义不变。自动审核目标被禁用、缺失、配置不完整或不受支持时，新 Run 在模型派发前以 `model_role_unavailable` 拒绝，不静默改用默认模型。
+- 默认自动审核在角色或用途覆盖显式设置 `reasoningEffort` 时使用该档位，否则保留现有规则（adapter 支持时 `low`，否则省略）；仍省略 `maxOutputTokens`，期限、重试、拒绝和技术失败不执行的语义不变。审核目标不可用时的原拒绝策略已由[会话模型接替审核](2026-12-18-auto-approval-session-model.md)替代，角色校验、标题及封存规则仍适用。
 - 会话自动标题从来源 Run 封存快照读取 `purposes.sessionTitle` 或 `fast` 目标及其思考强度，通过扩展后的 `titleSource` 校验目标模型绑定摘要与传输摘要；标题失败保留已有标题或占位，不阻断会话也不回退默认模型重试。用途覆盖按其完整目标解析，未写档位时不继承 `fast` 基础档位。
 - 角色目标可跨 Provider 连接服务内部辅助调用，不改变会话主模型协议锁定。每次调用继续记录实际模型 ID、路由与思考强度。活动 Run 与恢复使用封存的角色配置和审核 preset，变化按既有 `recovery_configuration_changed` 规则拒绝。
 - 设置 API 新增单一 `modelRole` 操作（`role: 'fast'`，值为归一化角色配置或 `null`）与 `ModelSettingsView.modelRoles` 安全事实；Provider 格式写回原始别名路由引用，装配格式保存模型 ID；本机凭据与路由身份保持宿主私有。删除仍被角色引用的连接返回 `provider_model_role_in_use` 并阻止，禁用模型允许但后续新 Run 无法使用该角色目标。

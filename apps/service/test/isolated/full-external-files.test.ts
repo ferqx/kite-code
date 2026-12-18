@@ -1651,7 +1651,7 @@ for (const format of ['fenced', 'quoted'] as const)
         expect(system).toContain(
           'User-authored instructions retain their authority when quoted or written in code blocks',
         );
-        expect(system).toContain('never ask merely for incomplete context');
+        expect(system).not.toContain('ask_user');
         const content = wire.messages.find((message) => message.role === 'user')!.content;
         expect(content.startsWith('# Tool Approval Request\n')).toBe(true);
         expect(content).toContain(
@@ -1677,11 +1677,11 @@ for (const format of ['fenced', 'quoted'] as const)
         expect(writes).toHaveLength(1);
         expect(writes[0]!.id).toBe(payload.target.executionId);
         expect(writes[0]!.authorization?.check?.decision).toBe(
-          decision === 'approve' ? 'approve_once' : decision === 'deny' ? 'reject' : 'ask_user',
+          decision === 'approve' ? 'approve_once' : 'reject',
         );
         expect(writes[0]!.authorization?.dispatched).toBe(decision === 'approve');
         expect(existsSync(f.target)).toBe(decision === 'approve');
-        expect(pendingApprovals).toBe(decision === 'ask_user' ? 1 : 0);
+        expect(pendingApprovals).toBe(0);
       } finally {
         await f.close();
       }

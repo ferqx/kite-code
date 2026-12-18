@@ -2,7 +2,12 @@ import type { ModelAdapterSnapshot } from './request-snapshot';
 
 export { ModelAccessError } from './model-access';
 export { ModelAttemptError } from './model-attempt';
-export { ModelContextOverflowError, ModelRequestLimitError } from './model-request-limit';
+export {
+  ModelContextOverflowError,
+  ModelRequestFormatError,
+  ModelRequestLimitError,
+} from './model-request-limit';
+export { ModelRequestPreparationError, prepareModelRequest } from './model-request-preparation';
 
 export {
   type ModelAdapterSnapshot,

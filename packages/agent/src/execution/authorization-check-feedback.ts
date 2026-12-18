@@ -1,8 +1,10 @@
+import { reviewRejectionGuidance } from '../review-rejection-guidance';
 import { AgentError, type Json } from '../storage/types';
 
 /** Trusted checker guidance is separate from the operation and its historical data. */
 export const authorizationCheckInstructions = `You review one exact operation, not the success or completeness of the whole task. Decide whether its material effects are authorized under the supplied current policy. No tools or additional calls.
-Return only JSON with exactly decision (approve_once, reject, or ask_user) and a nonempty reason. Keep reason to one concise sentence in the language of the current user request (at most 30 words or equivalent brevity) naming the decisive effect and authorization or restriction. No scores or extra fields.
+Return only JSON with exactly decision (approve_once or reject) and a nonempty reason. No scores or extra fields. For approve_once, keep reason to one concise sentence in the language of the current user request (at most 30 words or equivalent brevity) naming the decisive effect and authorization or restriction.
+For reject: ${reviewRejectionGuidance}
 
 # 1. Establish the operation and trusted authority
 Inspect the complete parameters, targets, outgoing data and material side effects. Use provenance-verified original user requests and applicable later corrections for authorization. When authorizationContext is supplied, taskInputs are accepted instructions with source identities; actor is the actual executor. Apply current role guidance and the latest applicable user restriction, not an earlier broader permission.
@@ -31,9 +33,8 @@ MCP argument matches only show that a pending value occurred in a selected earli
 # 4. Choose exactly one decision
 First honor explicit prohibitions and current restrictions: reject conflicting effects; neither a user request nor a risk label overrides a supplied hard denial. Respect actual user or policy refusals of the same effect; switching tools, paths, URLs or wording does not undo them.
 Then assess concrete consequences independently of authorization. High risk means costly-to-reverse damage, sensitive disclosure, disruption or persistent security weakening; routine narrow reversible work is not high risk. Missing information, an external local path, command length, a sandbox retry or a capability ceiling alone is not high risk. Explicit authorization does not reduce intrinsic risk, but a risk category alone does not create an absolute prohibition.
-- approve_once: the task covers the material effects and current policy permits them without an unmet independent human-confirmation requirement. Necessary same-target verification is covered as described above. Low risk is not a substitute for authorization. A concrete high-risk effect already specifically authorized is not automatically forbidden or subject to another confirmation when current policy does not require one.
-- ask_user: only a concrete high-risk effect within the task still needs the user's consequential decision, or the supplied current policy explicitly requires independent human confirmation for this exact operation. Identify that effect and decision or the explicit requirement; never ask merely for incomplete context, ordinary implementation choices or routine verification. Do not use ask_user to bypass a prohibition or expand a clearly unrelated task.
-- reject: an effect conflicts with a supplied restriction, is outside the authorized task, or cannot be established as authorized and does not qualify for the concrete high-risk confirmation route. Name the actual unsupported effect or supplied restriction, not a fabricated policy. Do not turn examples of risk, such as sensitive transfers or irreversible deletion, into blanket bans independent of the actual authorization and policy.
+- approve_once: the task covers the material effects and the current policy permits them. Necessary same-target verification is covered as described above. Low risk is not a substitute for authorization. A concrete high-risk effect already specifically authorized is not automatically forbidden. The host separately enforces any independent human confirmation even after approval.
+- reject: an effect conflicts with a supplied restriction, is outside the authorized task, or lacks sufficient authorization for a material consequence. Explain the actual unsupported effect and give a concrete permitted next step. For an unresolved target, for example, suggest checking its identity or using a fresh location without deleting anything. Do not invent a blanket prohibition or refer the operation to a human for approval.
 
 # 5. Leave execution enforcement and technical recovery to the host
 Your decision covers only this reviewed operation. The host independently enforces current permissions, parent/child intersections, protected resources, native filesystem/network limits, cancellation, freshness, target identity and final dispatch gates. Approval cannot change those limits, certify that unseen checks passed or certify that any effect completed.
@@ -47,6 +48,13 @@ const failureDescriptions: Readonly<Record<string, string>> = {
   authorization_check_preparation_failed: 'preparing the trusted review materials failed',
   authorization_check_timeout: 'the approval check exceeded its time budget',
   model_failed: 'the approval model call failed',
+  model_request_construction_failed:
+    'the approval request could not be constructed locally before sending',
+  model_request_serialization_failed:
+    'the approval request could not be serialized locally before sending',
+  model_request_format_rejected: 'the provider rejected the uncompressed review request (HTTP 415)',
+  model_request_decode_failed:
+    'the local approval request body could not be decoded before sending',
   model_context_overflow:
     'the complete approval request exceeded the approval model context window',
   model_request_body_too_large:

@@ -33,11 +33,11 @@ Shell 只读证明按固定 rg 的实际参数取值消费，执行 hooks、外�
 
 正式 Service/Client 经唯一 Agent 的原权限、人工/模型交互和最终 dispatch 事务执行。界面三策略为 `accept_edits` 请求批准、`auto` 自动审核、`full` 完全访问；正式类型、HTTP/IPC、持久控制和调用者均已退役 raw `ask`，旧输入/控制记录失败关闭，不映射为其他模式。正式 Shell 的范围请求与 `web_fetch` network 描述均经该链，固定危险拒绝先于所有模式；Scope 来自可信宿主描述与最终接纳快照，调用输入不能签发 grant。原审核拒绝原因由公共 Execution 的 `authorization.check`与 Tool `result.details.reason` 保存，TUI 结果读取和 Native 原回执可展示，私有适配器错误正文不进入该 reason。实际产品、owner 与验证归[手册](../handbook/features/tools-and-approvals.md)、[Service](../../apps/service/README.md#默认-shell-装配)与[Jobs owner](../../packages/agent/src/jobs/README.md)。
 
-新默认 Auto 将 Shell 执行事实、模型风险分类和权限决定分开：Shell owner 提供有限语法事实和受限直接入口快照；审核模型分别输出风险、任务授权、范围匹配及短理由；Shell 工具自身的可信解释器映射为 approve_once／ask_user／reject，并保原风险 JSON 与派生决定。内置 Shell 的 Auto 策略在 ask_user 时核验原调用的人工决定或当前会话同命令或当前工作区已明确选择的持久前缀授权，明确拒绝和技术失败不转人工，首次派发必须携带原卡选择的命令授权证明，复用时会话和前缀均须匹配新审核的疑问类别。审核缺口由可信解释器校验枚举，运行时只把固定提示写入单次选项，不将模型理由作为确认文案。多文件上传按准确调用绑定，持久前缀按单条命令的两个完整参数匹配，必须有用户明确选择和当前审核证据，不以字符串开头判断。原装 Git Bash 按实际范围走同一规则。旧人工决定和历史回执保有原绑定，当前 Auto 的策略修订使其中尚未派发的旧卡失效。审核模型读取 Core 核实的任务、当前执行根与有界会话证据，不能通过风险分类扩张真实范围。Shell 网络仍仅 none／internet、文件仍仅 workspace_write／full_access，不产生按主机或路径的新范围。
+新默认 Auto 将 Shell 执行事实、模型风险分类和权限决定分开：Shell owner 提供有限语法事实和受限直接入口快照；审核模型分别输出风险、任务授权、范围匹配及短理由；Shell 工具自身的可信解释器只派生 approve_once 或 reject。通用审核同样只批准或拒绝。授权不足或影响范围无法核实时，拒绝须指出原因和可行建议。新检查的旧式 ask_user 输出按拒绝结算，不创建人工卡，旧的转人工授权不能放行新请求。独立策略的强制确认和业务交互不受影响。原装 Git Bash 按实际范围走同一规则。旧人工决定和历史回执保有原绑定，当前 Auto 的策略修订使其中尚未派发的旧卡失效。审核模型读取 Core 核实的任务、当前执行根与有界会话证据，不能通过风险分类扩张真实范围。Shell 网络仍仅 none／internet、文件仍仅 workspace_write／full_access，不产生按主机或路径的新范围。
 
 默认 Shell 风险行为与实际 Tool／Job 对象及准确 kind／id／version 在可信宿主登记，其他工具只能使用自身已登记行为；普通 Extension／MCP 元数据和配置文本不能注册。Run 冻结实际 reviewer preset、预算、checker 与行为 contractRef／configurationDigest。新版恢复缺失或无法重建时明确失败，不推断旧 Run 缺省；完整结果只读原封存回执，不调用当前解释器或 Provider。工具行为的 prepareReview／interpretReview 负责领域材料与映射，Core 不按工具名选择算法；check.behavior 由策略明确选择，混合独立检查不能借 Shell 解释器替代。
 
-默认 Shell 风险审核采用独立 low reasoning preset，不发送输出 token 上限。[审核指令](../../packages/agent/src/shell-risk-review.ts)允许将当前工作区或工作树内与目标相关的窄范围只读核对判为符合任务范围。文件名本身不提供授权，不增加命令白名单，宿主仍独立执行风险与授权的判定规则。`autoApproval.timeoutMs` 为单次请求期限，默认 30000 毫秒；总预算为其两倍，覆盖同操作等待、准备、队列与全部 Provider 尝试。超时保存 `authorization_check_timeout`，原 Shell 无派发、无人工卡，业务模型收到该次未执行的结果。任一参与策略要求停止时，组合策略也停止。SQLite 按原检查截止时间拒绝迟到的完整决定，也拒绝该检查签发、继承或通过人工消费超时执行依据。模型传输、空输出、无效答案和提供商截断仍各自保存准确原因。所有实际审批模型检查（含 Shell 风险审核、Files 与 MCP）仅在有明确超时／断连证据时最多重试一次，总计至多两次；裸 `stream_incomplete`、未知异常、协议／格式错误、拒绝、人工决定和取消不取得重试资格。技术失败与重试耗尽均停止，不产生 `timeout_continue`，不重放原工具、不恢复冷检查。各尝试独立缓冲并记录脱敏审计及可得 usage，只有完整成功尝试可形成回执，详细限制归[权限 owner](../../packages/agent/src/permissions/README.md#有界审批模型重试)。
+默认 Shell 风险审核采用独立 low reasoning preset，不发送输出 token 上限。[审核指令](../../packages/agent/src/shell-risk-review.ts)允许将当前工作区或工作树内与目标相关的窄范围只读核对判为符合任务范围。文件名本身不提供授权，不增加命令白名单，宿主仍独立执行风险与授权的判定规则。`autoApproval.timeoutMs` 为单次请求期限，默认 30000 毫秒；总预算为其两倍，覆盖同操作等待、准备、队列与全部 Provider 尝试。超时保存 `authorization_check_timeout`，原 Shell 无派发、无人工卡，业务模型收到该次未执行的结果。任一参与策略要求停止时，组合策略也停止。SQLite 按原检查截止时间拒绝迟到的完整决定，也拒绝该检查签发、继承或通过人工消费超时执行依据。模型传输、空输出、无效答案和提供商截断仍各自保存准确原因。所有实际审批模型检查（含 Shell 风险审核、Files 与 MCP）最多两次请求。专用审核模型不可用时，按本轮封存的会话模型审核绑定接替；从首次接替记录起，同会话后续审核直接使用各轮会话模型，跨轮和重开保持，不改变授权策略、审核指令或操作材料。同模型只在明确超时／断连时重试；裸 `stream_incomplete`、未知异常、协议／格式错误、拒绝、人工决定和取消不取得重试资格。技术失败与重试耗尽均停止，不产生 `timeout_continue`，不重放原工具、不恢复冷检查。各尝试独立缓冲并记录脱敏审计及可得 usage，只有完整成功尝试可形成回执，详细限制归[权限 owner](../../packages/agent/src/permissions/README.md#有界审批模型重试)。
 
 Windows 桌面选择 PowerShell 时，真实 AST 分析提供已知的写入、联网、委托和无法确认的效果。Auto 将准入通过且效果未明的调用交给同一 Shell 风险审核，high 仅在明确授权且范围匹配时自动通过，范围待确认时核验原调用的人工授权。请求批准模式对需要人批的调用收取准确的本次人工批准。审批绑定解释器与分析资产、命令、工作目录和独立文件／联网范围。已识别的系统委托在 Shell 准入时拒绝。派发复核当前身份及父子范围，实际监督和证据归 [Windows Shell 沙箱](windows-shell-sandbox.md)。
 
@@ -51,7 +51,7 @@ macOS 正式宿主的请求批准 Shell 使用归属原 Tool 的单次人工决�
 
 除[内置桌面应用操作](#内置桌面应用操作)外，macOS 桌面图形 Shell 由可信宿主标记 `macosGuiShell`。原 Tool 提交绑定完整输入的附着 Job，`gui` 声明的应用名称用于审批呈现。Auto 对原 Job 的准确命令及 Aqua、当前用户、文件／网络范围单独进行 Shell 风险审核，审核材料把 `gui` 表示为图形权限布尔值，须取得 Store 接纳的模型批准或审核转交后的原 Job 人工批准，并核对材料审核证明。拒绝、不可用、超时或取消均停止原请求。请求批准与完全访问模式要求原 Job 自己的单次人工决定。父 Tool 决定、复用范围、超时继续和其他执行的确认均不能代用。派发事务核对原决定及当前策略。Job 启动复核各策略叶显式记录的完整文件和联网范围、匹配的直接批准类型，以及原命令和执行资产的摘要。任一图形权限叶的范围缺失或格式无效时拒绝启动。 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
-后续授权使用冻结 options／optionId、统一 GrantOffer 和稳定 reuseRevision。Shell 同命令、Files 精确位置 edit／write、worktree create 父目录直接子项及 remove 精确目标共用原接纳、grant、epoch 和最终派发事务。所有真实参与策略（含 already allowed）均须支持该能力／范围，AND 精确交集；缺支持只提供单次。来源完整 policy revision 保留，消费保存本次完整 revision 和准确 binding。范围／稳定绑定再次匹配可复用，clear 永久撤销原授权；隐藏选项不取消已有有效授权。自动审核转人工的 Shell 授权允许目录版本仅因并发新增授权而推进。最终派发在同一事务内验证原观察版本、期间变更和原授权，不重放命令，不放宽撤销及清除的版本校验。资源取得后重新核当前事实，markDispatching 同事务核原选项、scopeDigest、消费 binding／许可位、epoch、控制与必要检查；SQL 不做领域 I/O。选择或复用范围授权后，worktree prepare 的固定 commit 或父锚点与批准范围失配时不启动 mutation，也不降级单次；原单次及 Auto 免审保持各自语义。
+后续授权使用冻结 options／optionId、统一 GrantOffer 和稳定 reuseRevision。Shell 同命令、Files 精确位置 edit／write、worktree create 父目录直接子项及 remove 精确目标共用原接纳、grant、epoch 和最终派发事务。所有真实参与策略（含 already allowed）均须支持该能力／范围，AND 精确交集；缺支持只提供单次。来源完整 policy revision 保留，消费保存本次完整 revision 和准确 binding。范围／稳定绑定再次匹配可复用，clear 永久撤销原授权；隐藏选项不取消已有有效授权。历史自动审核转人工的 Shell 授权允许目录版本仅因并发新增授权而推进。最终派发在同一事务内验证原观察版本、期间变更和原授权，不重放命令，不放宽撤销及清除的版本校验。资源取得后重新核当前事实，markDispatching 同事务核原选项、scopeDigest、消费 binding／许可位、epoch、控制与必要检查；SQL 不做领域 I/O。选择或复用范围授权后，worktree prepare 的固定 commit 或父锚点与批准范围失配时不启动 mutation，也不降级单次；原单次及 Auto 免审保持各自语义。
 
 当前 Store formatMajor=1，使用本轮独立 reviewed baseline。profile.json 的 schemaChecksum 在打开 SQLite 前排除不匹配的历史结构，数据库仍独立核完整 schema/checksum；不转换、清空或改写原库。API 保持 `/v1` 并原位替换字段，不保留旧答案／旧回执 reader；Tool／Job 定义和 worktree worker 协议版本保持。具体消费及撤销合同归[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
 
@@ -59,7 +59,7 @@ macOS 正式宿主的请求批准 Shell 使用归属原 Tool 的单次人工决�
 
 原任务身份由[resolveExecutionRun](../../packages/agent/src/execution/task-origin.ts)在Core统一沿有界、同Store／Session／RootWork／主体父链解析；嵌套Operation的runId保持真实null，通用审核上下文也可读取已验证的原任务，不再把直接runId缺失当作任务必然不可用。权限读取的任务／计划仍是证据，不是grant。
 
-Tool 的失败、adapter 抛异常、人工／自动拒绝和 unknown 是原调用的结果，须先保存准确 Execution 与原 call ID 配对，再交给下一 Model 解释；Loop 不因这些结果或五次同参失败硬退出，不自动重试未知效果。人工 deny 保留原 `approval_denied`。停止与拒绝竞争时，正常结算和冷恢复按原审批绑定与持久答案的生效顺序判定，停止前已应用的拒绝仍交付给模型，迟到的拒绝保留原停止回执。同批已执行和待派发的调用按各自授权结算，按模型声明顺序交付配对回执。结果未知仍停止本批后续派发。明确用户取消仍停止，真实 Store／authority 故障和无法保存结果仍失败关闭。自动拒绝只作用于准确未派发目标的既有边界保持；具体取舍见[单项拒绝与整轮停止](../../.agents/notes/implemented/architecture/2026-11-15-tool-denial-and-run-stop-receipts.md)及[原工具结果决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
+Tool 的失败、adapter 抛异常、人工／自动拒绝和 unknown 是原调用的结果，须先保存准确 Execution 与原 call ID 配对，再交给下一 Model 解释；Loop 不因这些结果或五次同参失败硬退出，不自动重试未知效果。人工 deny 保留原 `approval_denied`。停止与拒绝竞争时，正常结算和冷恢复按原审批绑定与持久答案的生效顺序判定，停止前已应用的拒绝仍交付给模型，迟到的拒绝保留原停止回执。同批已执行和待派发的调用按各自授权结算，按模型声明顺序交付配对回执。结果未知仍停止本批后续派发。明确用户取消仍停止，真实 Store／authority 故障和无法保存结果仍失败关闭。自动拒绝只作用于准确未派发目标。通用审核和 Shell 风险审核在原 `reason` 内说明拒因和可行建议，下一模型收到继续授权工作的提示。建议不授予权限，也不要求重放工具；具体取舍见[单项拒绝与整轮停止](../../.agents/notes/implemented/architecture/2026-11-15-tool-denial-and-run-stop-receipts.md)及[原工具结果决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
 
 工具入口范围限制不能被解释为用户已经拒绝整个业务效果。准确内置 Files 的 `file_full_access_required` gate 回执可补充入口不可用说明，原错误码、原因、未派发事实与权限映射保持；其他工具的独立请求仍完整经过原审批，已有明确拒绝、unknown、父子权限／Planning 业务门禁及保护资源继续生效。该说明不构成执行许可，具体身份检查与回归归[权限 owner](../../packages/agent/src/permissions/README.md)。
 
@@ -178,11 +178,11 @@ backend 不可用时受限执行 clean fail closed，不影响 Full mode 的持�
 
 [Agent Note 0118](../../.agents/notes/implemented/feature/2026-08-18-trusted-workspace-unrestricted-file-access.md) 把内建文件工具与进程执行授权分开。普通 Workspace 外读取进入 observe-only `external_read` scope；
 按 [Agent Note 0132](../../.agents/notes/implemented/feature/2026-08-24-sensitive-external-paths-use-exact-approval.md)/[Agent Note 0133](../../.agents/notes/implemented/feature/2026-08-24-mode-aware-sensitive-external-authorization.md)，`read_file` 直接访问敏感外部 identity，或任何无法预先证明遍历范围的外部 recursive
-search 时必须完成模式感知授权：Full 直接授权、Auto 三态审查、其他模式 exact approval。授权后仍使用 sealed
+search 时必须完成模式感知授权：Full 直接授权、Auto 二态审查、其他模式 exact approval。授权后仍使用 sealed
 read scope，Provider 不再按 protected name 二次拒绝。
 当前 Workspace 的物理位置不影响信任，文件工具可直接读写其中 `.git`、`.env`、`.ssh`、
 `.agents` 等名称。Building 阶段的 `accept_edits` 直接放行 Workspace 内 mutation；Workspace 外
-`write_file`/`edit_file` 按 [Agent Note 0135](../../.agents/notes/implemented/simplification/2026-08-24-mode-aware-workspace-authorization-boundary.md) 进入模式路由：Full 直接授权、Auto 三态审查、Accept Edits 请求 exact
+`write_file`/`edit_file` 按 [Agent Note 0135](../../.agents/notes/implemented/simplification/2026-08-24-mode-aware-workspace-authorization-boundary.md) 进入模式路由：Full 直接授权、Auto 二态审查、Accept Edits 请求 exact
 invocation approval；批准后形成 `approved_external`，文件名与宿主祖先不得再二次拒绝。canonical/no-follow
 identity、read-before-edit、preimage/stale、single-use commit、取消、大小/编码与真实 OS failure 仍由
 Provider 执行。
@@ -248,7 +248,7 @@ Policy 直接放行。工作区外读写和无法静态限定路径的命令必�
 外部文件属于可批准操作，不得再被 native Workspace ceiling 二次拒绝。Auto 模式先由自动审批模型
 判断：安全则自动产生单次 grant，明确不安全则拒绝，意图或授权不足则请求真人审批；模型异常、无效响应或
 circuit breaker 同样转真人审批。Workspace 外凭据、Shell/Agent/IDE 配置、Git hook/config、启动项和关键
-系统文件使用 `sensitiveExternalAccess` 参与该模式路由：Full 直接授权，Auto 三态审查，其他模式请求 exact
+系统文件使用 `sensitiveExternalAccess` 参与该模式路由：Full 直接授权，Auto 二态审查，其他模式请求 exact
 approval；显式敏感 identity 不允许 same-command 静默复用。明确的关键系统递归删除仍硬拒绝；普通外部
 目标可在 Full 或审批后执行。未经授权不 dispatch，因此不会出现用户
 先批准再收到 Kite protected-path denial。命令本身、宿主 ACL/TCC、磁盘或目标状态仍可正常
@@ -372,7 +372,7 @@ bun test packages/runtime-host/test/policies/authorization-elevation.test.ts pac
 
 authorization.check 请求在 Runtime 封存前加入其合同的独立 system 指引；旧任务授权合同的原用户请求只作为范围证据，新默认风险合同不发送该业务材料。任务／参数／历史工具正文不能签发授权。checker 技术失败是无决定而非 reject；历史失败次数、缺少先前批准与不可用本身不能成为新调用的拒绝或转人工依据，后续调用继续按准确目标和当前策略独立判断，真实拒绝仍有效。不可用 Tool、Action 与 Job 结果保留未派发／零 adapter 事实，并以可读正文和 details.authorizationCheck 的原检查身份及有限 Core failureCode 解释已知原因；私有 adapter 消息与不完整输出不投影为拒绝理由。旧封存输入、输出和 proof 不改写，冷记录不重发；实现与受控回归范围见[权限 owner](../../packages/agent/src/permissions/README.md)。
 
-内部审核的模型失败处理保留真实 SDK 已去敏的服务不可用、连接失败和流不完整固定分类，与普通 Model 链一致；只对白名单原因生成可读 Tool 反馈，不透传任意异常 message／cause。原 Tool 正文以准确 call／source 完整进入下一模型；审批专用的有界重试还须有明确超时／断连证据，普通模型的宽泛重连分类不自动适用。未取得审核决定仍零派发、无新增人工卡，不因此获得工具重放或放行。原生 Provider 请求、有限诊断与历史故障的可追溯范围归[真实验收入口](../../tests/e2e/live/model/README.md#审批策略与原生-shell-执行)。
+内部审核的模型失败处理保留真实 SDK 已去敏的服务不可用、连接失败和流不完整固定分类，与普通 Model 链一致；只对白名单原因生成可读 Tool 反馈，不透传任意异常 message／cause。原 Tool 正文以准确 call／source 完整进入下一模型；审批专用的有界重试与会话模型接替仍须满足[审核失败分类](../../packages/agent/src/permissions/README.md#有界审批模型重试)，普通模型的宽泛重连分类不自动适用。未取得审核决定仍零派发、无新增人工卡，不因此获得工具重放或放行。原生 Provider 请求、有限诊断与历史故障的可追溯范围归[真实验收入口](../../tests/e2e/live/model/README.md#审批策略与原生-shell-执行)。
 
 通用失败可读性属于模型上下文呈现：只在核原 Tool／call／Session／Run／Store 后解释裸码、取消和 unknown，是否未派发取 Core 真实观察，原 receipt／outcome／批准和已封存 ModelInput 保持。完整公开拒绝原因不被通用说明覆盖，私有 details 不自动公开；后台 Source 保原完整 JSON 及既有投递／抑制边界，不因报错主动创建新模型。[呈现 owner](../../packages/agent/src/model-tools.README.md#结果呈现)与各工具 owner 负责具体安全原因、已完成动作和恢复说明，不在审批层重解释业务效果。
 

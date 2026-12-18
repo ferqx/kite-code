@@ -10,7 +10,9 @@ import {
   ModelContextOverflowError,
   type ModelEvent,
   type ModelRequest,
+  ModelRequestFormatError,
   ModelRequestLimitError,
+  ModelRequestPreparationError,
 } from '@kite-ai/ai';
 import {
   createCompatibleModelBinding,
@@ -18,25 +20,31 @@ import {
   type SdkModelPreset,
 } from '@kite-ai/ai/sdk';
 import { providerModelFetch } from './model-providers';
-import { modelRequestCompression } from './model-request-compression';
+import { type CompressionSession, modelRequestCompression } from './model-request-compression';
 import { resolveModelTransport } from './model-transport';
 
 type PortableBinding = {
+  identityOnly?: boolean;
   provider: Omit<Parameters<typeof createCompatibleModelBinding>[0], 'fetch'>;
   preset: SdkModelPreset;
   transport: Awaited<ReturnType<typeof resolveModelTransport>>['workerBinding'];
 };
-const bindings = new WeakMap<ModelAdapter, PortableBinding>();
+type HostBinding = Omit<PortableBinding, 'identityOnly'> & {
+  compressionState?: CompressionSession;
+};
+const bindings = new WeakMap<ModelAdapter, HostBinding>();
 
-export function rememberDesktopModelBinding(model: ModelAdapter, binding: PortableBinding) {
+export function rememberDesktopModelBinding(model: ModelAdapter, binding: HostBinding) {
   if (process.platform === 'win32' && !process.versions.bun) bindings.set(model, binding);
 }
 
 type Fault =
+  | { kind: 'preparation'; stage: ModelRequestPreparationError['stage'] }
   | { kind: 'attempt'; args: ConstructorParameters<typeof ModelAttemptError> }
   | { kind: 'access'; status: 401 | 402 | 403 }
-  | { kind: 'overflow' | 'too-large' | 'failed' };
+  | { kind: 'overflow' | 'too-large' | 'format' | 'failed' };
 type Delivery =
+  | { kind: 'compression-rejected' }
   | { kind: 'event'; id: number; event: ModelEvent }
   | { kind: 'ready' | 'local-partials' | 'end' }
   | { kind: 'failure'; fault: Fault };
@@ -50,6 +58,9 @@ export type DesktopModelWorkerData = {
 };
 
 function encodeFault(error: unknown): Fault {
+  if (ModelRequestFormatError.isInstance(error)) return { kind: 'format' };
+  if (ModelRequestPreparationError.isInstance(error))
+    return { kind: 'preparation', stage: error.stage };
   if (ModelAttemptError.isInstance(error))
     return {
       kind: 'attempt',
@@ -72,6 +83,10 @@ function encodeFault(error: unknown): Fault {
 
 function decodeFault(fault: Fault) {
   switch (fault.kind) {
+    case 'format':
+      return new ModelRequestFormatError();
+    case 'preparation':
+      return new ModelRequestPreparationError(fault.stage);
     case 'attempt':
       return new ModelAttemptError(...fault.args);
     case 'access':
@@ -106,7 +121,12 @@ export function desktopModelHost(
       signal.throwIfAborted();
       const data: DesktopModelWorkerData = {
         kind: 'desktop-model-stream',
-        binding,
+        binding: {
+          provider: binding.provider,
+          preset: binding.preset,
+          transport: binding.transport,
+          identityOnly: binding.compressionState?.identityOnly,
+        },
         request,
         lane,
         session: { storeId: identity.expectedStoreId, sessionId: identity.sessionId },
@@ -140,6 +160,10 @@ export function desktopModelHost(
       wake.resolve();
     };
     worker.on('message', (value: Delivery) => {
+      if (value.kind === 'compression-rejected') {
+        binding.compressionState?.rejectCompression();
+        return;
+      }
       if (value.kind === 'ready') startup.resolve(true);
       else {
         if (value.kind === 'failure') startup.resolve(false);
@@ -291,6 +315,15 @@ export async function streamDesktopModel(port: MessagePort, data: DesktopModelWo
                 baseURL: provider.baseURL,
               },
               providerModelFetch(provider.baseURL, session.sessionId, transport.fetch),
+              {
+                get identityOnly() {
+                  return binding.identityOnly === true;
+                },
+                rejectCompression() {
+                  binding.identityOnly = true;
+                  port.postMessage({ kind: 'compression-rejected' } satisfies Delivery);
+                },
+              },
             ),
           }),
         ],

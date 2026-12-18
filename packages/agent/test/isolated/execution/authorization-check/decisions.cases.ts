@@ -1055,49 +1055,36 @@ export function registerDecisionsTests() {
     }
   });
 
-  test('a valid ask_user checker decision still requires actual human approval', async () => {
+  test('a legacy ask_user response denies the operation without a new human card', async () => {
     let reviews = 0;
     const f = await fixture({
       async *stream() {
         reviews++;
         yield {
           type: 'text_delta',
-          text: '{"decision":"ask_user","reason":"A material choice needs the user"}',
+          text: '{"decision":"ask_user","reason":"Ask the user for approval."}',
         };
         yield finish;
       },
     });
     try {
-      const interaction = await eventually(
-        async () =>
-          (
-            await f.runtime.listInteractions({
-              expectedStoreId: f.expectedStoreId,
-              sessionId: 's',
-              state: 'pending',
-            })
-          ).interactions[0] ?? null,
-      );
-      expect(interaction.request).toMatchObject({ approvalPresentation: 'reviewer_handoff' });
-      expect(reviews).toBe(1);
+      await f.runtime.waitForCommand('work', { timeoutMs: 4000 });
       expect(f.effects()).toBe(0);
-      const checker = (await f.store.listExecutions('s')).find(
-        (entry) => entry.kind === 'model' && entry.runId === null,
-      )!;
-      expect(checker).toMatchObject({ status: 'succeeded' });
-      expect(f.model.requests).toHaveLength(1);
-      await f.runtime.answerInteraction({
-        expectedStoreId: f.expectedStoreId,
-        commandId: 'answer',
-        presentationSessionId: 's',
-        interactionId: interaction.id,
-        expectedRevision: interaction.revision,
-        subjectId: 'owner',
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-      });
-      await f.runtime.waitForCommand('work');
-      expect(f.effects()).toBe(1);
       expect(reviews).toBe(1);
+      expect(
+        (await f.store.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 's' }))
+          .interactions,
+      ).toHaveLength(0);
+      const target = (await f.store.listExecutions('s')).find((row) => row.kind === 'tool')!;
+      expect(target.authorization).toMatchObject({
+        dispatched: false,
+        check: { decision: 'reject' },
+      });
+      const feedback = f.model.requests[1]!.messages.find((m) => m.role === 'tool')!.content;
+      expect(feedback).not.toContain('Ask the user for approval.');
+      expect(feedback).toContain('manual handoff');
+      expect(feedback).toContain('independent parts');
+      expect(feedback).toContain('different authorized approach');
     } finally {
       await f.close();
     }
@@ -1231,6 +1218,9 @@ export function registerDecisionsTests() {
       expect(feedback?.content).toContain('Automatic approval rejected this request');
       expect(feedback?.content).toContain('It was not executed');
       expect(feedback?.content).toContain('bounded check rejects');
+      expect(feedback?.content).toContain('different authorized approach');
+      expect(feedback?.content).toContain('continue any independent work');
+      expect(feedback?.content).toContain('grants no permission');
       expect(feedback?.content).toContain(
         'Do not bypass this refusal through another tool or path',
       );

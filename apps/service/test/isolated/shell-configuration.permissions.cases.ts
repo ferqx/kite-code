@@ -21,6 +21,45 @@ import {
 } from './shell-configuration.fixture';
 
 export function registerPermissionsTests() {
+  nativeTest(
+    'unavailable workdir reaches the next model without starting a Shell Job',
+    async () => {
+      const f = await fixture({ mode: 'accept_edits', hostBoundary: true });
+      try {
+        f.a.workdir('missing-directory');
+        f.a.command('printf once >> effect');
+        await f.submit();
+        await f.done();
+        const executions = await f.store.listExecutions('s');
+        const tool = executions.find((row) => row.definitionId === 'shell.execute')!;
+        expect(tool.authorization?.dispatched).toBe(false);
+        expect(tool.result).toMatchObject({
+          outcome: 'failed',
+          details: {
+            code: 'permission_denied',
+            reason: 'shell_workdir_unavailable',
+            adapterAttempted: false,
+          },
+        });
+        expect(executions.some((row) => row.definitionId === 'shell.command')).toBe(false);
+        expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
+        const feedback = f.a.requests
+          .flatMap(
+            (row) => row.messages as { role: string; content: string; tool_call_id?: string }[],
+          )
+          .find((message) => message.role === 'tool' && message.tool_call_id === tool.callId);
+        expect(feedback?.content).toContain('workdir is unavailable');
+        expect(feedback?.content).toContain('Omit workdir only if');
+        expect(feedback?.content).toContain('This request was not executed');
+        expect(feedback?.content).not.toContain('refusal');
+        expect(feedback?.content).not.toContain('shell_workdir_unavailable');
+      } finally {
+        await f.close();
+      }
+    },
+    15000,
+  );
+
   for (const scenario of ['root', 'child', 'settled-child'] as const) {
     const child = scenario !== 'root';
     nativeTest(
@@ -1261,7 +1300,7 @@ export function registerPermissionsTests() {
   );
   for (const [scenario, review, decision] of [
     ['rejects', 'reject', 'reject'],
-    ['flags high risk', 'ask_user', 'ask_user'],
+    ['flags high risk', 'ask_user', 'reject'],
     ['times out', 'approve_once', 'unavailable'],
   ] as const)
     nativeTest(
@@ -1285,18 +1324,6 @@ export function registerPermissionsTests() {
         try {
           f.a.permissions(permissions);
           await f.submit();
-          if (decision === 'ask_user') {
-            const card = await f.card('shell.command');
-            expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
-            await f.runtime.answerInteraction({
-              ...f.base,
-              presentationSessionId: 's',
-              commandId: 'deny-gui',
-              interactionId: card.id,
-              expectedRevision: card.revision,
-              answer: { kind: 'approval', decision: 'deny' },
-            });
-          }
           await f.done();
           const executions = await f.store.listExecutions('s');
           const [job] = executions.filter((row) => row.definitionId === 'shell.command');
@@ -1337,11 +1364,7 @@ export function registerPermissionsTests() {
             },
           });
           const history = (await f.store.listInteractions(f.base)).interactions;
-          if (decision === 'ask_user')
-            expect(history).toMatchObject([
-              { state: 'answered', answer: { kind: 'approval', decision: 'deny' } },
-            ]);
-          else expect(history).toHaveLength(0);
+          expect(history).toHaveLength(0);
           expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
         } finally {
           await f.close();

@@ -666,7 +666,7 @@ for (const reviewSide of ['parent', 'child'] as const) {
         Array.from({ length: 2 }, () => [
           {
             type: 'text_delta' as const,
-            text: JSON.stringify({ decision: 'ask_user', reason: 'human decision needed' }),
+            text: JSON.stringify({ decision: 'approve_once', reason: 'Within task scope' }),
           },
           finish,
         ]),
@@ -780,13 +780,13 @@ for (const reviewSide of ['parent', 'child'] as const) {
           (first.request as { options: { kind: string }[] }).options.map((option) => option.kind),
         ).toEqual(mandatory ? ['once'] : ['once', 'scope']);
         await answer(first);
-        {
+        if (mandatory) {
           const second = await pending();
           expect(effects).toBe(1);
           expect(second.id).not.toBe(first.id);
           expect(review.requests).toHaveLength(2);
-          if (mandatory) expect(second.request).not.toHaveProperty('approvalPresentation');
-          else expect(second.request).toHaveProperty('approvalPresentation', 'reviewer_handoff');
+          expect(second.request).not.toHaveProperty('approvalPresentation');
+
           expect((second.request as { options: { kind: string }[] }).options[0]!.kind).toBe('once');
           await answer(second);
         }
@@ -1003,35 +1003,7 @@ for (const mode of [
       },
     );
     let proofChecks = 0;
-    let answeredCard: InteractionRecord | undefined;
-    const fallbackDispatches: Parameters<typeof f.store.markDispatching>[0][] = [];
-    if (mode === 'ask_review_fallback') {
-      const dispatch = f.store.markDispatching.bind(f.store);
-      f.store.markDispatching = async (input) => {
-        const execution = await f.store.getExecution(input.executionId);
-        if (execution?.definitionId === 'extra.effect') {
-          expect(input.authorization.checkExecutionId).toBeUndefined();
-          expect(input.authorization.interactionId).toBeString();
-          fallbackDispatches.push(structuredClone(input));
-          const before = (await f.store.getMetadata()).lastChangeCursor;
-          const {
-            interactionId: _interaction,
-            decisionRevision: _revision,
-            ...withoutHuman
-          } = input.authorization;
-          await dispatch({ ...input, authorization: withoutHuman }).then(
-            () => {
-              throw Error('ask_user without its actual human grant admitted');
-            },
-            (error) => {
-              expect(error).toBeInstanceOf(AgentError);
-            },
-          );
-          expect((await f.store.getMetadata()).lastChangeCursor).toBe(before);
-        }
-        return dispatch(input);
-      };
-    }
+
     if (mode === 'ask_review') {
       const dispatch = f.store.markDispatching.bind(f.store);
       f.store.markDispatching = async (input) => {
@@ -1068,12 +1040,7 @@ for (const mode of [
     }
     try {
       await f.submit();
-      if (
-        mode === 'ask' ||
-        mode === 'dual_ask' ||
-        mode === 'ask_review' ||
-        mode === 'ask_review_fallback'
-      ) {
+      if (mode === 'ask' || mode === 'dual_ask' || mode === 'ask_review') {
         const card = await fact(
           async () =>
             (
@@ -1084,7 +1051,7 @@ for (const mode of [
               })
             ).interactions[0],
         );
-        answeredCard = card;
+
         expect(effects).toBe(0);
         expect(held).toBe(0);
         expect(card.presentationSessionId).toBe('s');
@@ -1092,17 +1059,12 @@ for (const mode of [
           expect(JSON.stringify(card.request)).toContain('parent human');
           expect(JSON.stringify(card.request)).toContain('child human');
         }
-        if (mode === 'ask_review' || mode === 'ask_review_fallback')
+        if (mode === 'ask_review')
           expect(
             (card.request as { options: { kind: string }[] }).options.map((option) => option.kind),
           ).toEqual(['once']);
-        if (mode === 'ask_review_fallback') {
-          expect(JSON.stringify(card.request)).toContain('parent human');
-          expect(JSON.stringify(review.requests[0]!.messages)).toContain('child reviewer');
-        }
-        expect(review.requests).toHaveLength(
-          mode === 'ask_review' || mode === 'ask_review_fallback' ? 1 : 0,
-        );
+
+        expect(review.requests).toHaveLength(mode === 'ask_review' ? 1 : 0);
         await f.runtime.answerInteraction({
           expectedStoreId: f.expectedStoreId,
           commandId: 'answer',
@@ -1114,7 +1076,7 @@ for (const mode of [
         });
       }
       await f.done();
-      expect(effects).toBe(mode === 'deny' ? 0 : 1);
+      expect(effects).toBe(mode === 'deny' || mode === 'ask_review_fallback' ? 0 : 1);
       expect(held).toBe(0);
       expect(review.requests).toHaveLength(
         mode === 'dual_review' || mode === 'ask_review' || mode === 'ask_review_fallback' ? 1 : 0,
@@ -1123,31 +1085,14 @@ for (const mode of [
       const effect = (await f.store.listExecutions(childSession)).find(
         (e) => e.definitionId === 'extra.effect',
       )!;
-      expect(effect.status).toBe(mode === 'deny' ? 'failed' : 'succeeded');
+      expect(effect.status).toBe(
+        mode === 'deny' || mode === 'ask_review_fallback' ? 'failed' : 'succeeded',
+      );
       if (mode === 'ask_review_fallback') {
-        expect(fallbackDispatches).toHaveLength(1);
-        const authorization = fallbackDispatches[0]!.authorization;
-        expect(authorization.interactionId).toBe(answeredCard!.id);
-        expect(authorization.checkExecutionId).toBeUndefined();
+        expect(effect.interactionBinding).toBeNull();
         expect(effect.authorization).toMatchObject({
-          dispatched: true,
-          check: { status: 'succeeded', decision: 'ask_user', requireApproval: true },
-          human: {
-            interactionId: answeredCard!.id,
-            accepted: true,
-            decision: 'approve',
-            acceptedDecisionRevision: authorization.decisionRevision,
-          },
-        });
-        expect(
-          await f.store.getInteraction({
-            expectedStoreId: f.expectedStoreId,
-            sessionId: 's',
-            interactionId: answeredCard!.id,
-          }),
-        ).toMatchObject({
-          state: 'answered',
-          acceptedDecisionRevision: authorization.decisionRevision,
+          dispatched: false,
+          check: { decision: 'reject' },
         });
       }
       if (mode === 'dual_review') {

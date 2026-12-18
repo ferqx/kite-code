@@ -577,6 +577,7 @@ export async function performAuthorizationCheck(
             }
           },
           timing: timing.state,
+          sessionFallback: checker.sessionFallback,
           transientRetryTimeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
           retainReviewCleanup: (pending) => {
             void this.trackInternalModelTask(pending, scope.bindings?.retain()).catch(() => {});

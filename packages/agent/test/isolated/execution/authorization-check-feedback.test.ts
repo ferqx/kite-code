@@ -32,18 +32,18 @@ const guidanceCases = [
     [
       'Separate missing evidence from contrary evidence',
       'do not default to approval',
-      'never ask merely for incomplete context',
+      'ordinary task-aligned work needs no extra human confirmation',
     ],
   ],
   [
     'high-risk confirmation and hard prohibitions',
     [
-      'only a concrete high-risk effect',
+      'lacks sufficient authorization for a material consequence',
       'supplied current policy explicitly binds it to this operation',
       'including an explicit requireApproval requirement',
       'risk category alone does not create an absolute prohibition',
       'A concrete high-risk effect already specifically authorized is not automatically forbidden',
-      'Do not use ask_user to bypass a prohibition',
+      'Do not invent a blanket prohibition',
       'Low risk is not a substitute for authorization',
     ],
   ],
@@ -148,7 +148,15 @@ test('reviewer keeps a single ordered decision flow and the existing output prot
   expect(
     authorizationCheckAnswer({ decision: 'timeout_continue', reason: 'No decision.' }),
   ).toBeNull();
+  expect(authorizationCheckInstructions).not.toContain('ask_user');
+  expect(authorizationCheckInstructions).toContain('decision (approve_once or reject)');
   expect(authorizationCheckInstructions).toContain('at most 30 words');
+  expect(authorizationCheckInstructions).toContain(
+    'For reject: You must write reason in two short sentences',
+  );
+  expect(authorizationCheckInstructions).toContain('specific effect and target');
+  expect(authorizationCheckInstructions).toContain('suggest one practical way');
+  expect(authorizationCheckInstructions).toContain('specific missing fact or decision');
 });
 
 test('unavailable checker feedback exposes only known failure codes, never private adapter data', () => {

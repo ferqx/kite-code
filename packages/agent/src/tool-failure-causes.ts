@@ -123,3 +123,70 @@ export const additionalFailureExplanations: Readonly<Record<string, string>> = {
   extension_record_format_unavailable:
     'The saved data format is not supported by the current tool. Preserve the original data and report the incompatibility.',
 };
+
+// Only verified pre-dispatch reasons qualify. A tool can return identical text as ordinary data.
+export const denialExplanations: Readonly<Record<string, string>> = {
+  shell_workdir_unavailable:
+    'The requested workdir is unavailable. Check that it exists, is a directory, and is accessible. Omit workdir only if the session default directory is the intended location.',
+  shell_network_permission_required:
+    'The PowerShell command needs network access outside the requested network scope.',
+  shell_filesystem_permission_required:
+    'The PowerShell command would write outside the requested filesystem scope.',
+  shell_powershell_delegation_unsupported:
+    'This form of process delegation is unsupported in the managed PowerShell session.',
+  unsupported_shell_configuration: 'The configured shell is unsupported for this operation.',
+  windows_native_detached_authorization_unavailable:
+    'Authorization for a detached Windows command is unavailable in the current mode.',
+  computer_target_unavailable: 'The requested desktop control target could not be verified.',
+  macos_gui_shell_unavailable: 'Desktop access through the macOS shell is unavailable.',
+  worktree_read_only_task: 'This read-only task permits listing worktrees but not changing them.',
+  worktree_execution_root_unavailable: 'The worktree execution directory could not be verified.',
+  invalid_worktree_arguments:
+    'Check the worktree action and its arguments against the tool schema.',
+  worktree_permission_denied: 'The requested worktree operation is outside the permitted scope.',
+  worktree_asset_changed: 'The resources needed for this worktree operation could not be verified.',
+  worktree_worker_unavailable: 'The worktree worker is unavailable on this host.',
+  git_not_found: 'No usable Git executable was found for this operation.',
+  ELOOP: 'The path could not be resolved because of a symbolic link. Check the authorized path.',
+  file_changed: 'The file changed during inspection. Verify the current file before continuing.',
+  file_preparation_changed: 'The prepared file operation no longer matches the current target.',
+  file_target_unavailable: 'The requested file target is unavailable.',
+  file_dispatch_scope_unavailable:
+    'The authorized scope for this file operation could not be verified.',
+  file_read_failed: 'The file could not be read. Check its path and accessibility.',
+  file_io_failed: 'The filesystem could not complete the requested file operation.',
+  image_read_failed: 'The image could not be read. Check its path and accessibility.',
+  permission_policy_invalid: 'The permission policy could not be validated.',
+  capability_metadata_invalid: 'The requested capability could not be validated.',
+  capability_unavailable: 'The requested capability is unavailable in this environment.',
+  permission_control_changed: 'The permission settings changed during authorization.',
+  invalid_permission_control_reads: 'The current permission settings could not be verified.',
+  parent_child_permission_denied:
+    'The operation exceeds the permissions shared by the parent and child agents.',
+  approval_required: 'The operation requires approval under the current policy.',
+  auto_check_required: 'The operation requires an automatic approval check.',
+  auto_check_unavailable: 'The automatic approval check is unavailable.',
+  browser_disabled_by_host: 'Browser control is disabled by the host.',
+  browser_executor_unavailable: 'The browser code executor is unavailable.',
+  browser_runtime_unavailable: 'The browser runtime is unavailable.',
+  browser_executable_unavailable: 'The browser executable is unavailable.',
+  browser_process_boundary_unavailable: 'The required browser process isolation is unavailable.',
+  browser_native_platform_unavailable: 'The native browser is unsupported on this platform.',
+  browser_private_directory_unavailable: 'The browser private directory is unavailable.',
+  browser_native_sandbox_unavailable: 'The required native browser sandbox is unavailable.',
+  browser_native_sandbox_unknown: 'The native browser sandbox could not be verified.',
+  mcp_source_scope_invalid: 'The MCP source could not be verified for this task.',
+  mcp_server_not_selected: 'The MCP server is not selected for this task.',
+  mcp_connection_client_managed: 'The client manages this MCP connection.',
+  mcp_registry_package_config_required: 'The MCP package requires configuration before use.',
+  mcp_source_host_unbound: 'The MCP source is not bound to the current host.',
+  mcp_definition_version_unavailable: 'The requested MCP definition version is unavailable.',
+  mcp_definition_not_selected: 'The requested MCP definition is not selected for this task.',
+  mcp_source_selection_unavailable: 'The requested MCP source selection is unavailable.',
+  mcp_reference_unavailable: 'The original MCP reference is unavailable.',
+  tool_reference_invalid:
+    'The tool reference is invalid. Use the exact reference from the original result.',
+  tool_reference_scope_denied: 'The tool reference is outside the current scope.',
+  tool_reference_unavailable: 'The original tool reference is unavailable.',
+  execution_scope_unavailable: 'The execution scope could not be verified.',
+};

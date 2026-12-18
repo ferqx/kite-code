@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import { type ModelAdapter, ModelAttemptError, type ModelEvent } from '@kite-ai/ai';
+import {
+  ModelAccessError,
+  type ModelAdapter,
+  ModelAttemptError,
+  type ModelEvent,
+  ModelRequestPreparationError,
+} from '@kite-ai/ai';
 import { approvalModelAttempts } from '../../../src/execution/authorization-retry';
 import { AgentError, type Json } from '../../../src/storage/types';
 
@@ -14,7 +20,12 @@ const answer = (decision = 'approve_once'): ModelEvent => ({
 });
 async function execute(
   model: ModelAdapter,
-  options: { signal?: AbortSignal; checkpoint?: () => Promise<void>; timeoutMs?: number } = {},
+  options: {
+    sessionModel?: ModelAdapter;
+    signal?: AbortSignal;
+    checkpoint?: () => Promise<void>;
+    timeoutMs?: number;
+  } = {},
 ) {
   const attempts: Json[] = [];
   const events: ModelEvent[] = [];
@@ -22,6 +33,9 @@ async function execute(
   try {
     for await (const event of approvalModelAttempts({
       model,
+      sessionFallback: options.sessionModel
+        ? { modelId: 'session', model: options.sessionModel }
+        : undefined,
       request: { modelId: 'review', requestId: 'same-check', messages: [], tools: [] },
       signal: options.signal ?? new AbortController().signal,
       timeoutMs: options.timeoutMs ?? 100,
@@ -299,4 +313,71 @@ test('synchronous provider delay cannot evade a per-attempt deadline before the 
   expect(
     result.attempts.filter((entry) => (entry as { detail?: string }).detail === 'request_timeout'),
   ).toHaveLength(1);
+});
+
+for (const failure of [
+  new ModelAttemptError('stream_incomplete', 'connection_interrupted'),
+  new ModelAttemptError('provider_unavailable', 'request_timeout'),
+  new ModelAccessError(401),
+  new ModelAccessError(402),
+])
+  test(`session reviewer replaces the second attempt for ${failure.message}`, async () => {
+    const routes: string[] = [];
+    const result = await execute(
+      {
+        async *stream(request) {
+          routes.push(request.modelId);
+          yield { type: 'text_delta', text: 'partial' };
+          throw failure;
+        },
+      },
+      {
+        sessionModel: {
+          async *stream(request) {
+            routes.push(request.modelId);
+            yield answer('reject');
+            yield finish;
+          },
+        },
+      },
+    );
+    expect(routes).toEqual(['review', 'session']);
+    expect(result.events).toEqual([answer('reject'), finish]);
+  });
+
+for (const failure of [
+  new ModelAccessError(403),
+  new ModelAttemptError('stream_incomplete'),
+  new AgentError('authorization_check_output_invalid'),
+  new Error('HTTP 402'),
+])
+  test(`no second reviewer on ${failure.message}`, async () => {
+    let calls = 0;
+    const model: ModelAdapter = {
+      async *stream() {
+        calls++;
+        yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 0 } };
+        throw failure;
+      },
+    };
+    const result = await execute(model, { sessionModel: model });
+    expect(calls).toBe(1);
+    expect(result.error).toBe(failure);
+  });
+
+test('local request failure neither retries the checker nor switches to the session model', async () => {
+  let calls = 0;
+  const model: ModelAdapter = {
+    stream() {
+      calls++;
+      throw new ModelRequestPreparationError('serialize');
+    },
+  };
+  const result = await execute(model, { sessionModel: model });
+  expect(calls).toBe(1);
+  expect(result.attempts.at(-1)).toMatchObject({
+    status: 'failed',
+    code: 'model_request_serialization_failed',
+  });
+  expect(result.error).toBeInstanceOf(ModelRequestPreparationError);
 });

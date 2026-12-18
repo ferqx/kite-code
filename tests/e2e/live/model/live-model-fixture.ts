@@ -18,6 +18,7 @@ import {
 import { createUserConfiguration, parseModelPreset } from '@kite-ai/service/configuration';
 import { CODEX_BASE_URL, createCodexLocalSource } from '../../../../apps/service/src/codex-auth';
 import { resolveModelTransport } from '../../../../apps/service/src/model-transport';
+import { liveRequestBody } from './live-request-body';
 
 function check(condition: unknown, code: string): asserts condition {
   if (!condition) throw Error(`live_model_${code}`);
@@ -241,7 +242,8 @@ export async function createLiveModelFixture(options: {
         'request_budget_exhausted',
       );
       deadline.throwIfAborted();
-      const body = JSON.parse(String(init?.body)) as {
+      const observed = liveRequestBody(init);
+      const body = observed.parsed as {
         tools?: { type: string; name?: string; function?: { name: string } }[];
       };
       const tools = (body.tools ?? []).map((tool) => tool.function?.name ?? tool.name ?? '');
@@ -264,14 +266,14 @@ export async function createLiveModelFixture(options: {
       options.beforeWireRequest?.({
         physicalIndex,
         requestId: requestContext.getStore() ?? null,
-        body: String(init?.body),
+        body: observed.text,
       });
       if (options.captureWireRequests)
         wireRequests.push({
           physicalIndex,
           requestId: requestContext.getStore() ?? null,
-          body: String(init?.body),
-          bytes: Buffer.byteLength(String(init?.body)),
+          body: observed.text,
+          bytes: observed.bytes,
         });
       wire.push(observation);
       observe('http_dispatch_intent');

@@ -23,6 +23,7 @@ import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai
 import { createUserConfiguration, parseModelPreset } from '@kite-ai/service/configuration';
 import { liveCodeEvidence } from './live-code-evidence';
 import { summarizeLiveToolCalls } from './live-model-fixture';
+import { liveRequestBody } from './live-request-body';
 
 // This runner is deliberately excluded from default test discovery. Only synthetic
 // fixture content reaches the selected Provider; request bodies and keys stay in memory.
@@ -124,7 +125,7 @@ async function main() {
     async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       check(wire.length < 20, 'request_budget_exhausted');
       deadline.throwIfAborted();
-      const body = JSON.parse(String(init?.body)) as {
+      const body = liveRequestBody(init).parsed as {
         tools?: { type: string; name?: string; function?: { name: string } }[];
       };
       const tools = (body.tools ?? []).map((tool) => tool.function?.name ?? tool.name ?? '');

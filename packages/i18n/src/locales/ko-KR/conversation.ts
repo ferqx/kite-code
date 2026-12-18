@@ -144,6 +144,15 @@ export default {
   'kiteServiceExited': 'Kite 서비스 종료',
   'theTurnStoppedWhenTheKiteService':
     'Kite 서비스가 종료되면서 현재 턴이 중지되었습니다. 저장된 답변과 도구 결과를 확인한 후 다시 보낼지 결정하세요.',
+  'modelRequestFormatRejected': '모델 서비스가 요청 형식을 거부했습니다',
+  'modelIdentityFormatRejected':
+    '압축하지 않은 요청이 거부되어 재전송을 중지했습니다(HTTP 415). 지원되는 요청 형식을 확인하세요.',
+  'modelRequestPreparationFailed': '모델 요청 준비 실패',
+  'modelRequestConstructionFailed':
+    'Kite에서 요청을 생성할 수 없어 전송하지 않았습니다. 모델 설정과 입력을 확인하세요.',
+  'modelRequestSerializationFailed':
+    'Kite에서 모델 요청을 JSON으로 변환할 수 없어 전송하지 않았습니다.',
+  'modelRequestDecodeFailed': 'Kite에서 요청 본문을 로컬에서 해석할 수 없어 전송하지 않았습니다.',
   'modelServiceAuthenticationFailed': '모델 서비스 인증 실패',
   'theModelServiceRejectedThisConnectionS':
     '모델 서비스가 현재 연결의 자격 증명을 거부했습니다. 확인하거나 업데이트한 후 다시 보내세요. 저장된 도구 결과는 계속 볼 수 있습니다.',

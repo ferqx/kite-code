@@ -389,8 +389,11 @@ test('Auto Shell binds user intent to an explicitly authorized high-risk upload 
   }
 });
 
-test('Auto Shell ends a critical check without dispatch or a human card', async () => {
-  const f = await fixture({ risk: 'critical', shellPolicy: true, calls: 1 });
+test.each([
+  'critical',
+  'high',
+] as const)('Auto Shell ends an unresolved %s check without dispatch or a human card', async (risk) => {
+  const f = await fixture({ risk, shellPolicy: true, calls: 1 });
   try {
     const work = f.run();
     const outcome = await Promise.race([work, Bun.sleep(4000).then(() => null)]);
@@ -410,44 +413,44 @@ test('Auto Shell ends a critical check without dispatch or a human card', async 
   }
 });
 
-for (const mode of ['auto', 'accept_edits'] as const)
-  test(`${mode} human approval retains its original exact call and does not add a second review`, async () => {
-    const f = await fixture({ risk: 'high', mode, shellPolicy: true, calls: 1 });
-    try {
-      const work = f.run();
-      void work.catch(() => {});
-      let card:
-        | Awaited<ReturnType<typeof f.runtime.listInteractions>>['interactions'][number]
-        | undefined;
-      const deadline = Date.now() + 5000;
-      while (!card && Date.now() < deadline) {
-        card = (
-          await f.runtime.listInteractions({
-            expectedStoreId: f.expectedStoreId,
-            sessionId: 's',
-            state: 'pending',
-          })
-        ).interactions[0];
-        if (!card) await Bun.sleep(10);
-      }
-      expect(card).toBeDefined();
-      expect(f.counts().effects).toBe(0);
-      await f.runtime.answerInteraction({
-        expectedStoreId: f.expectedStoreId,
-        commandId: 'answer',
-        presentationSessionId: card!.presentationSessionId,
-        interactionId: card!.id,
-        expectedRevision: card!.revision,
-        subjectId: 'owner',
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-      });
-      expect((await work).status).toBe('completed');
-      expect(f.counts()).toMatchObject({ effects: 1, reviews: mode === 'auto' ? 1 : 0 });
-      expect(f.reviewedExecutions).toEqual([mode === 'auto']);
-    } finally {
-      await f.close();
+test('Accept Edits retains its original exact call without review', async () => {
+  const mode = 'accept_edits';
+  const f = await fixture({ risk: 'high', mode, shellPolicy: true, calls: 1 });
+  try {
+    const work = f.run();
+    void work.catch(() => {});
+    let card:
+      | Awaited<ReturnType<typeof f.runtime.listInteractions>>['interactions'][number]
+      | undefined;
+    const deadline = Date.now() + 5000;
+    while (!card && Date.now() < deadline) {
+      card = (
+        await f.runtime.listInteractions({
+          expectedStoreId: f.expectedStoreId,
+          sessionId: 's',
+          state: 'pending',
+        })
+      ).interactions[0];
+      if (!card) await Bun.sleep(10);
     }
-  });
+    expect(card).toBeDefined();
+    expect(f.counts().effects).toBe(0);
+    await f.runtime.answerInteraction({
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'answer',
+      presentationSessionId: card!.presentationSessionId,
+      interactionId: card!.id,
+      expectedRevision: card!.revision,
+      subjectId: 'owner',
+      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
+    expect((await work).status).toBe('completed');
+    expect(f.counts()).toMatchObject({ effects: 1, reviews: 0 });
+    expect(f.reviewedExecutions).toEqual([false]);
+  } finally {
+    await f.close();
+  }
+});
 
 test('preparation failures remain readable technical failures rather than approval or refusal', async () => {
   const f = await fixture({ preparationFails: true, calls: 1 });

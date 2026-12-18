@@ -76,7 +76,10 @@ for (const mode of ['accept_edits', 'auto'] as const) {
             reviews.push(request);
             yield {
               type: 'text_delta',
-              text: JSON.stringify({ decision: 'ask_user', reason: 'Owned continuation review' }),
+              text: JSON.stringify({
+                decision: 'approve_once',
+                reason: 'Owned continuation review',
+              }),
             };
             yield finish('stop');
           },
@@ -256,30 +259,33 @@ for (const mode of ['accept_edits', 'auto'] as const) {
         'The new statement is ready. Continue the review.',
         call('follow_up_agent', { target, message: 'Review the new statement.' }),
       );
-      const approval = await until('explicit-follow-up-approval', async () =>
-        (
-          await store.listInteractions({
-            expectedStoreId: identity.expectedStoreId,
-            sessionId: identity.sessionId,
-            state: 'pending',
-          })
-        ).interactions.find(({ definitionId }) => definitionId === 'task.follow_up'),
-      );
-      expect((await store.getExecution(approval.executionId))?.authorization?.dispatched).toBe(
-        false,
-      );
-      expect(childRequests).toHaveLength(childCalls);
+      if (mode !== 'auto') {
+        const approval = await until('explicit-follow-up-approval', async () =>
+          (
+            await store.listInteractions({
+              expectedStoreId: identity.expectedStoreId,
+              sessionId: identity.sessionId,
+              state: 'pending',
+            })
+          ).interactions.find(({ definitionId }) => definitionId === 'task.follow_up'),
+        );
+        expect((await store.getExecution(approval.executionId))?.authorization?.dispatched).toBe(
+          false,
+        );
+        expect(childRequests).toHaveLength(childCalls);
+        await runtime.answerInteraction({
+          ...identity,
+          commandId: 'approve-follow',
+          presentationSessionId: identity.sessionId,
+          interactionId: approval.id,
+          expectedRevision: approval.revision,
+          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        });
+      }
+      await settled('follow');
       expect(reviews).toHaveLength(mode === 'auto' ? 1 : 0);
       if (mode === 'auto') expect(JSON.stringify(reviews[0])).toContain('task.follow_up');
-      await runtime.answerInteraction({
-        ...identity,
-        commandId: 'approve-follow',
-        presentationSessionId: identity.sessionId,
-        interactionId: approval.id,
-        expectedRevision: approval.revision,
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-      });
-      await settled('follow');
+
       const received = await until('child-received', async () =>
         (await mailTo(childIdentity)).find(({ state }) => state === 'received'),
       );

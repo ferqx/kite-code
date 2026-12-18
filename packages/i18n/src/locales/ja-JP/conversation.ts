@@ -152,6 +152,14 @@ export default {
   'kiteServiceExited': 'Kite サービスが終了しました',
   'theTurnStoppedWhenTheKiteService':
     'Kite サービスの終了時にターンが停止しました。保存済みの返信とツール結果を確認してから再送するか決めてください。',
+  'modelRequestFormatRejected': 'モデルサービスがリクエスト形式を拒否しました',
+  'modelIdentityFormatRejected':
+    '非圧縮のリクエストが拒否されたため、再送を停止しました（HTTP 415）。対応するリクエスト形式を確認してください。',
+  'modelRequestPreparationFailed': 'モデルリクエストの準備に失敗しました',
+  'modelRequestConstructionFailed':
+    'Kite はリクエストを作成できず、送信していません。モデルの設定と入力を確認してください。',
+  'modelRequestSerializationFailed': 'Kite はリクエストを JSON に変換できず、送信していません。',
+  'modelRequestDecodeFailed': 'Kite はリクエスト本文をローカルで解析できず、送信していません。',
   'modelServiceAuthenticationFailed': 'モデルサービスの認証に失敗しました',
   'theModelServiceRejectedThisConnectionS':
     'モデルサービスが接続の認証情報を拒否しました。確認または更新してから再送してください。保存済みのツール結果は確認できます。',

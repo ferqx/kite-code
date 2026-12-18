@@ -342,6 +342,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         },
         command: {
           type: 'string',
+          ...(foreground ? { description: 'Required shell command.' } : {}),
           minLength: 1,
           maxLength: 262144,
         },
@@ -523,7 +524,8 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         },
         version: '1',
         description: [
-          `Run one supervised command; wait up to wait_ms milliseconds (default ${defaultExecWaitMs}). Zero skips waiting, not execution. The command can keep running after the wait.${scopeGuidance}`,
+          'Run one supervised shell command. Always pass the complete command in `cmd`, e.g. {"cmd":"git status --short"}. All other arguments are optional.',
+          `Wait up to wait_ms milliseconds (default ${defaultExecWaitMs}). Zero skips waiting, not execution. The command can keep running after the wait.${scopeGuidance}`,
           'Use background:true only for a long-running task or a persistent process. For short commands, omit it. Wait is independent of background.',
           'Use poll_command with the numeric session_id to check a command with terminal:false, verify service readiness, or read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
           'Use terminate_session with the same session_id to stop an active command. A poll continues the original command; a new exec_command starts separate work. Use execution_id as planning evidence. Commands follow parent cancellation.',

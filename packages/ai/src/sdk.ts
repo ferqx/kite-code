@@ -5,6 +5,8 @@ import {
 } from '@ai-sdk/openai-compatible';
 import {
   APICallError,
+  InvalidArgumentError,
+  InvalidPromptError,
   jsonSchema,
   type LanguageModel,
   type ModelMessage as SdkMessage,
@@ -12,6 +14,7 @@ import {
   streamText,
   type ToolSet,
   tool,
+  UnsupportedFunctionalityError,
   wrapLanguageModel,
 } from 'ai';
 import { DeepSeekHistory, DeepSeekReasoning } from './deepseek-continuation';
@@ -26,7 +29,12 @@ import type {
 import { isModelImage } from './index';
 import { ModelAccessError } from './model-access';
 import { ModelAttemptError, modelConnectionDetail } from './model-attempt';
-import { ModelContextOverflowError, ModelRequestLimitError } from './model-request-limit';
+import {
+  ModelContextOverflowError,
+  ModelRequestFormatError,
+  ModelRequestLimitError,
+} from './model-request-limit';
+import { ModelRequestPreparationError, prepareModelRequest } from './model-request-preparation';
 import { providerDeclaredContextOverflow, providerFailureMessage } from './provider-failure';
 import {
   type ModelAdapterSnapshot,
@@ -42,6 +50,8 @@ export { type ReasoningEffort, reasoningEffortLevels, reasoningEfforts } from '.
 // Only this trusted factory knows the non-secret Provider identity. Arbitrary SDK
 // LanguageModel properties are opaque and must never be interpreted as safe metadata.
 type Protocol = 'chat-completions' | 'responses';
+// Isolate dispatch evidence per stream, including concurrent streams on the same binding.
+const attemptModels = new WeakMap<object, (markTransport: () => void) => LanguageModel>();
 const compatibleSnapshots = new WeakMap<
   object,
   { family: string; modelId: string; protocol: Protocol }
@@ -657,6 +667,8 @@ export function createSdkModelAdapter(options: {
         await deepSeek?.restore(request),
         discovery,
       );
+      const bindAttempt = attemptModels.get(model as object);
+      let reachedTransport = false;
       try {
         const { reasoningEffort, ...settings } = presets.get(request.modelId) ?? {};
         const codexBinding = codexSessionBindings.get(model as object);
@@ -665,7 +677,11 @@ export function createSdkModelAdapter(options: {
         let continuation: Json | undefined;
         let oversizedNativeHistory = false;
         const response = streamText({
-          model,
+          model: bindAttempt
+            ? bindAttempt(() => {
+                reachedTransport = true;
+              })
+            : model,
           ...settings,
           ...(sessionId ? { headers: { 'session-id': sessionId } } : {}),
           ...(binding
@@ -935,6 +951,28 @@ export function createSdkModelAdapter(options: {
       } catch (error) {
         signal.throwIfAborted();
         if (ModelContextOverflowError.isInstance(error)) throw error;
+        // The AI SDK can wrap fetch preparation failures in an APICallError.
+        if (!receivedOutput) {
+          const original =
+            APICallError.isInstance(error) && error.statusCode === undefined ? error.cause : error;
+          if (
+            ModelRequestFormatError.isInstance(original) ||
+            ModelRequestPreparationError.isInstance(original)
+          )
+            throw original;
+          if (bindAttempt && !reachedTransport && !ModelAttemptError.isInstance(error)) {
+            // Only repeat serialization for diagnosis on a known pre-transport failure.
+            prepareModelRequest('serialize', () => JSON.stringify([request.tools, history]));
+            throw new ModelRequestPreparationError('construct');
+          }
+          if (
+            !bindAttempt &&
+            (InvalidPromptError.isInstance(error) ||
+              InvalidArgumentError.isInstance(error) ||
+              UnsupportedFunctionalityError.isInstance(error))
+          )
+            throw new ModelRequestPreparationError('construct');
+        }
         const retrySafety = search ? (search.seenSearch() ? 'unsafe' : 'unknown') : 'safe';
         if (ModelAttemptError.isInstance(error)) {
           if (search) throw new ModelAttemptError(error.reason, error.detail, retrySafety);
@@ -1052,6 +1090,7 @@ export function createCompatibleModelBinding(options: {
       !/^[a-f0-9]{64}$/.test(identity.value))
   )
     throw new Error('model_continuation_identity_unsupported');
+  options = { ...options, headers: options.headers ? { ...options.headers } : undefined };
   const transportFetch = options.fetch ?? globalThis.fetch;
   const omitAuthorization =
     !options.apiKey &&
@@ -1084,7 +1123,7 @@ export function createCompatibleModelBinding(options: {
     ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'].includes(options.modelId) &&
     !!options.apiKey?.trim() &&
     Object.keys(options.headers ?? {}).length === 0;
-  const model =
+  const build = (send: typeof transportFetch) =>
     protocol === 'responses'
       ? wrapLanguageModel({
           model: createOpenAI({
@@ -1095,18 +1134,21 @@ export function createCompatibleModelBinding(options: {
             fetch: Object.assign(
               async (...args: Parameters<typeof fetch>) => {
                 const [input, init] = args;
-                const headers = new Headers(init?.headers);
+                const headers = prepareModelRequest('construct', () => new Headers(init?.headers));
                 if (omitAuthorization) headers.delete('authorization');
                 if ((official || querySearch) && typeof init?.body === 'string') {
-                  const body = JSON.parse(init.body);
+                  const json = init.body;
+                  const body = prepareModelRequest('decode', () => JSON.parse(json));
                   const searchTool =
                     Array.isArray(body.tools) &&
                     body.tools.find((t: { type: string }) => t.type === 'web_search');
                   if (searchTool) {
                     if (codexSearch) searchTool.external_web_access = true;
-                    const response = await transportFetch(input, {
+                    const response = await send(input, {
                       ...init,
-                      ...(codexSearch ? { body: JSON.stringify(body) } : {}),
+                      ...(codexSearch
+                        ? { body: prepareModelRequest('serialize', () => JSON.stringify(body)) }
+                        : {}),
                       headers,
                       redirect: 'error',
                       credentials: 'omit',
@@ -1117,7 +1159,7 @@ export function createCompatibleModelBinding(options: {
                     );
                   }
                 }
-                return transportFetch(input, { ...init, headers });
+                return send(input, { ...init, headers });
               },
               { preconnect: globalThis.fetch.preconnect },
             ),
@@ -1159,10 +1201,10 @@ export function createCompatibleModelBinding(options: {
           fetch: officialDeepSeek
             ? Object.assign(
                 (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-                  transportFetch(input, { ...init, redirect: 'error' }),
+                  send(input, { ...init, redirect: 'error' }),
                 { preconnect: globalThis.fetch.preconnect },
               )
-            : options.fetch,
+            : send,
           includeUsage: true,
           // The SDK compatible default fills missing fields in a partial usage object
           // with zero. Preserve absent Provider measurements as unknown instead.
@@ -1189,6 +1231,18 @@ export function createCompatibleModelBinding(options: {
             };
           },
         }).chatModel(options.modelId);
+  const model = build(transportFetch);
+  attemptModels.set(model, (markTransport) =>
+    build(
+      Object.assign(
+        (...args: Parameters<typeof transportFetch>) => {
+          markTransport();
+          return transportFetch(...args);
+        },
+        { preconnect: globalThis.fetch.preconnect },
+      ),
+    ),
+  );
   if (officialDeepSeek)
     deepSeekBindings.set(
       model,

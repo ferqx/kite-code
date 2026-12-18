@@ -153,6 +153,15 @@ export default {
   'kiteServiceExited': 'Kite service exited',
   'theTurnStoppedWhenTheKiteService':
     'The turn stopped when the Kite service exited. Check saved replies and tool results before deciding whether to resend.',
+  'modelRequestFormatRejected': 'Model service rejected the request format',
+  'modelIdentityFormatRejected':
+    'The service rejected the uncompressed request (HTTP 415). Retries stopped. Check which request formats the endpoint supports.',
+  'modelRequestPreparationFailed': 'Model request preparation failed',
+  'modelRequestConstructionFailed':
+    'Kite could not build the request locally. Nothing was sent. Check the model settings and input.',
+  'modelRequestSerializationFailed':
+    'Kite could not encode the model request as JSON. Nothing was sent.',
+  'modelRequestDecodeFailed': 'Kite could not decode the request body locally. Nothing was sent.',
   'modelServiceAuthenticationFailed': 'Model service authentication failed',
   'theModelServiceRejectedThisConnectionS':
     'The model service rejected this connection’s credentials. Check or update them before resending. Saved tool results remain available.',

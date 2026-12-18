@@ -340,7 +340,7 @@ export function formatShellResult(input: {
         operation.authorization?.check?.status === 'succeeded' &&
         operation.authorization.check.decision === 'reject' &&
         operation.authorization.check.reason === originalDetails?.reason
-          ? { reviewRejection: operation.authorization.check.reason }
+          ? { reviewRejection: operation.authorization.check.reason, reviewOperation: 'shell' }
           : {}),
       });
       if (explanation) lines.push(explanation);

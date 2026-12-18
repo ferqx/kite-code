@@ -608,9 +608,6 @@ export class InteractionGate {
         await this.refresh(scope, original, decision);
     }
     const previous = scope.previousPolicy as AcceptedAuthorization | undefined;
-    // A Shell handoff grant can replace only a repeated manual handoff, never a fresh risk check.
-    const handoffOffers =
-      decision.grantOffers?.filter((o) => isShellHandoffContract(o.contractId)) ?? [];
     const ordinaryOffers = decision.grantOffers?.filter(
       (o) => !isShellHandoffContract(o.contractId),
     );
@@ -906,36 +903,15 @@ export class InteractionGate {
             ...(decision.controlReads === undefined ? {} : { controlReads: decision.controlReads }),
             ...(decision.snapshot === undefined ? {} : { snapshot: decision.snapshot }),
           } satisfies AcceptedAuthorization;
-        reviewerHandoff = checked.decision === 'ask_user' && !decision.check?.requireApproval;
-        if (reviewerHandoff) handoff = handoffDetail(checked.handoffReason);
-        if (
-          reviewerHandoff &&
-          materialReviewed &&
-          !execution.interactionBinding &&
-          !decision.check?.modelOnly &&
-          decision.check?.behavior?.contractRef === 'builtin.shell.risk-and-command' &&
-          handoffOffers.length
-        ) {
-          const grant = await this.store.getPermissionGrant({
-            expectedStoreId: scope.expectedStoreId,
-            executionId: scope.executionId,
-            offers: handoffOffers,
-          });
-          if (grant)
-            return {
-              ...decision,
-              allowed: true,
-              grant,
-              checkExecutionId: checked.checkExecutionId,
-              materialReviewed: true as const,
-            };
+        if (checked.decision === 'reject') throw publicDenial(checked.reason, true);
+        if (checked.decision === 'ask_user') {
+          // Only an already-bound historical card can resume its original handoff.
+          if (!execution.interactionBinding || decision.check?.modelOnly)
+            throw publicDenial(checked.reason, true);
+          reviewerHandoff = !decision.check?.requireApproval;
+          if (reviewerHandoff) handoff = handoffDetail(checked.handoffReason);
         }
         if (checked.decision === 'approve_once') checkedGrant = checked.checkExecutionId;
-        if (
-          checked.decision === 'reject' ||
-          (checked.decision === 'ask_user' && decision.check?.modelOnly)
-        )
-          throw publicDenial(checked.reason, true);
         if (scope.final && !checkedGrant && !execution.interactionBinding)
           throw new AgentError('authorization_refresh_required');
       }

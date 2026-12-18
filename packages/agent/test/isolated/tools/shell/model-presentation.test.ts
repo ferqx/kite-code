@@ -567,6 +567,8 @@ test('an original command rejection preserves its verified review reason without
   f.observed.result = f.operation.result;
   const body = render(f)!;
   expect(body).toContain('Automatic approval rejected this request.');
+  expect(body).toContain('avoids the denied effect');
+  expect(body).toContain('continue any independent work');
   expect(body).toContain(reason);
   expect(body).toContain('It was not executed.');
   expect(body).not.toContain('hidden-wrapper');

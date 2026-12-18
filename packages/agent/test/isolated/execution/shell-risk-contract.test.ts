@@ -14,14 +14,14 @@ test('Shell owner decides from independent risk, authorization and scope, never 
   for (const [risk, authorization, scopeMatch, decision] of [
     ['ordinary', 'medium', 'matched', 'approve_once'],
     ['ordinary', 'high', 'matched', 'approve_once'],
-    ['ordinary', 'low', 'matched', 'ask_user'],
-    ['ordinary', 'unknown', 'uncertain', 'ask_user'],
+    ['ordinary', 'low', 'matched', 'reject'],
+    ['ordinary', 'unknown', 'uncertain', 'reject'],
     ['ordinary', 'high', 'exceeded', 'reject'],
-    ['ordinary', 'high', 'uncertain', 'ask_user'],
+    ['ordinary', 'high', 'uncertain', 'reject'],
     ['high', 'high', 'matched', 'approve_once'],
-    ['high', 'medium', 'matched', 'ask_user'],
-    ['high', 'high', 'uncertain', 'ask_user'],
-    ['high', 'unknown', 'matched', 'ask_user'],
+    ['high', 'medium', 'matched', 'reject'],
+    ['high', 'high', 'uncertain', 'reject'],
+    ['high', 'unknown', 'matched', 'reject'],
     ['high', 'high', 'exceeded', 'reject'],
     ['critical', 'high', 'matched', 'reject'],
     ['critical', 'unknown', 'uncertain', 'reject'],
@@ -43,9 +43,7 @@ test('only a material gap blocks an otherwise authorized operation', () => {
     reason: 'User requested the selected file.',
   };
   for (const uncertainty of ['payload', 'recipient', 'target', 'authority', 'side_effects']) {
-    expect(shellRiskDecision(shellRiskAnswer({ ...value, uncertainty })!).decision).toBe(
-      'ask_user',
-    );
+    expect(shellRiskDecision(shellRiskAnswer({ ...value, uncertainty })!).decision).toBe('reject');
   }
   expect(
     shellRiskDecision(shellRiskAnswer({ ...value, uncertainty: 'implementation_unknown' })!)

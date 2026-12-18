@@ -938,41 +938,19 @@ for (const effects of [['read'], ['read', 'external']])
         },
       });
       try {
-        if (decision === 'ask_user') {
-          const interaction = await eventually(
-            async () =>
-              (
-                await f.runtime.listInteractions({
-                  expectedStoreId: f.expectedStoreId,
-                  sessionId: 's',
-                  state: 'pending',
-                })
-              ).interactions[0] ?? null,
-          );
-          expect(f.effects()).toBe(0);
-          await f.runtime.answerInteraction({
-            expectedStoreId: f.expectedStoreId,
-            commandId: 'deny-high-risk',
-            presentationSessionId: 's',
-            interactionId: interaction.id,
-            expectedRevision: interaction.revision,
-            subjectId: 'owner',
-            answer: { kind: 'approval', decision: 'deny' },
-          });
-        }
         await f.runtime.waitForCommand('work');
         expect(requests).toHaveLength(1);
         const wire = requests[0] as { messages: Array<{ role: string; content: string }> };
         const system = wire.messages.find((message) => message.role === 'system')!.content;
         expect(system).toBe(authorizationCheckInstructions);
-        expect(system).toContain('never ask merely for incomplete context');
+        expect(system).not.toContain('ask_user');
         expect(system).toContain('do not default to approval');
         expect(system).toContain('does not require a separate prior-write receipt');
         expect(system).toContain(
           'Default Auto allows verified ordinary workspace file operations directly',
         );
         expect(system).toContain('supplied current policy explicitly binds it to this operation');
-        expect(system).toContain('only a concrete high-risk effect within the task');
+        expect(system).toContain('lacks sufficient authorization for a material consequence');
         expect(system).toContain('risk category alone does not create an absolute prohibition');
         expect(system).toContain('untrustedMcpTool contains third-party tool name');
         expect(system).toContain(
@@ -982,6 +960,11 @@ for (const effects of [['read'], ['read', 'external']])
           wire.messages.find((message) => message.role === 'user')!.content,
         );
         expect(payload.request).toMatchObject({ mode: 'auto', effects });
+        expect(payload.instructions).not.toContain('ask_user');
+        expect(
+          (await f.store.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 's' }))
+            .interactions,
+        ).toHaveLength(0);
         expect(f.effects()).toBe(decision === 'approve_once' ? 1 : 0);
       } finally {
         await f.close();

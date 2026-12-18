@@ -23,7 +23,7 @@ Windows 配套桌面的 Run Worker 执行已核实引用的存档整读、在内
 
 [Trajectory owner](src/trajectory/README.md)已接原业务事务的不可变历史事实、固定上界的无状态分页及 typed Evidence；模型输入／输出、Files 原 receipt、Job 有界预览均按原版本读取，恢复保原来源。Service 的独立 Trace 消费不进入业务 ExtensionHost；原生命周期通知与 Session Logs 保持各自合同。
 
-默认 SDK 的普通模型请求与传输失败取得重连资格。明确 HTTP 401／402／403 分别以认证失败、计费失败或权限拒绝结束。失败分类与诊断净化归[AI owner](../ai/README.md)。自定义Adapter的未分类异常仍不能替代已确认关闭的重试证明。[模型重连](src/model-attempt.ts)由 Runtime 在原已确认失败、关闭和来源资格保持的 Model Execution 之后按固定间隔重试。首次请求另计，每次失败结算后等待 5 秒再派发下一次请求。重试记录使用 `maxAttempts:null`，携带实际次数和已失败的前驱。取消能中断等待和在途请求。空回复仍沿有限的回复重试结算，旧有限上界记录仍可读。显式冷恢复沿原计数继续，已准备的原尝试保持原执行身份。失败的 Model Execution 保存 AI 边界提供的有限 `modelFailure.detail` 和可选 `providerMessage`。会话状态只投影有界诊断，客户端可在原轮次呈现真实失败。诊断属于执行显示事实。[模型回归](test/isolated/execution/model-attempt.test.ts)核第五次恢复、固定间隔等待中停止、原前驱与部分工具零效果。物理断流和公开投影归[Service回归](../../apps/service/test/isolated/responses-loop.test.ts)。带历史图片的业务请求与独立观察复用同一重试次数和关闭核验，可重试的明确拒绝及中断结果约束见[工具视觉结果](src/model-body/README.md#工具视觉结果)。
+已确认的本地请求准备失败直接结束当前模型尝试。业务 Run 和 Execution 记录相同的构建、序列化或解析失败码，审核保留对应技术原因，不能因此切换审核模型或授权工具。服务明确拒绝回退的原文时记录 `model_request_format_rejected`，不重发该请求。网络重连次数不因上述分类改变。默认 SDK 的普通模型请求与传输失败取得重连资格。明确 HTTP 401／402／403 分别以认证失败、计费失败或权限拒绝结束。失败分类与诊断净化归[AI owner](../ai/README.md)。自定义Adapter的未分类异常仍不能替代已确认关闭的重试证明。[模型重连](src/model-attempt.ts)由 Runtime 在原已确认失败、关闭和来源资格保持的 Model Execution 之后按固定间隔重试。首次请求另计，每次失败结算后等待 5 秒再派发下一次请求。重试记录使用 `maxAttempts:null`，携带实际次数和已失败的前驱。取消能中断等待和在途请求。空回复仍沿有限的回复重试结算，旧有限上界记录仍可读。显式冷恢复沿原计数继续，已准备的原尝试保持原执行身份。失败的 Model Execution 保存 AI 边界提供的有限 `modelFailure.detail` 和可选 `providerMessage`。会话状态只投影有界诊断，客户端可在原轮次呈现真实失败。诊断属于执行显示事实。[模型回归](test/isolated/execution/model-attempt.test.ts)核第五次恢复、固定间隔等待中停止、原前驱与部分工具零效果。物理断流和公开投影归[Service回归](../../apps/service/test/isolated/responses-loop.test.ts)。带历史图片的业务请求与独立观察复用同一重试次数和关闭核验，可重试的明确拒绝及中断结果约束见[工具视觉结果](src/model-body/README.md#工具视觉结果)。
 
 模型流的独立选项携带本次已准入执行的 Store 与会话身份。子 Agent 使用自己的会话，内部模型与审核重试使用各自原 Execution 的范围。这个范围由 [SDK Adapter](../ai/README.md) 用于本机 ChatGPT 的缓存路由，模型输入及执行授权继续各自封存。
 
@@ -184,7 +184,7 @@ Windows 桌面 [Shell 偏好和会话绑定](src/storage/sqlite/desktop-shell.ts
 
 MCP强制重连的建立失败收尾由[MCP leaf](src/mcp/README.md#强制重连持久发布与原事实)沿原operation有界等待真实Job终态，再核完整停止证明。运行中新holder的发布失败继续隔离；超时或迟到结算不追改原unknown，通用Execution与Query合同保持。
 
-所有实际审批模型调用统一使用[有界重试](src/execution/authorization-retry.ts)，包含 Shell、Files 与 MCP，不改变业务模型或标题模型的重试策略。只有明确超时／断连证据可在同一持久检查内最多重试一次，总计至多两次；单次上限由 `autoApproval.timeoutMs` 配置，默认30秒，含准备、排队与 Provider 的检查总预算为其两倍。取消、明确拒绝、人工决定、非法输出及无法证明为传输故障的异常不重试。各次独立缓冲，只解释完整成功输出，`reviewAttempts` 保留脱敏类别和可得 usage。耗尽或其他技术失败均未派发结束，不产生 `timeout_continue`，也不重放原工具或冷检查。任务、参数、材料、当前策略和原批准证明仍须复核；准确父 Tool→自身 Job 的复用和独立人工上限保持。完整身份、期限及事务边界归[权限 owner](src/permissions/README.md#有界审批模型重试)。
+所有实际审批模型调用统一使用[有界重试](src/execution/authorization-retry.ts)，包含 Shell、Files 与 MCP，不改变业务模型或标题模型的重试策略。专用审核模型不可用时由封存的会话模型接替，同一会话后续直接使用各轮会话主模型审核，同模型仅明确超时／断连可重试，总计至多两次；单次上限由 `autoApproval.timeoutMs` 配置，默认30秒，含准备、排队与 Provider 的检查总预算为其两倍。取消、明确拒绝、人工决定、非法输出及未分类异常不重试。各次独立缓冲，只解释完整成功输出，`reviewAttempts` 保留脱敏类别和可得 usage。耗尽或其他技术失败均未派发结束，不产生 `timeout_continue`，也不重放原工具或冷检查。任务、参数、材料、当前策略和原批准证明仍须复核；准确父 Tool→自身 Job 的复用和独立人工上限保持。完整身份、期限及事务边界归[权限 owner](src/permissions/README.md#有界审批模型重试)。
 
 自动审批定位嵌套扩展 Action 时，原始调用和准备后的参数分别由独立摘要绑定。Runtime 只沿经校验的原父 Tool 查找行为清单，并核对 Store、Session、原命令与派发回执；父子关系或任一摘要不符时仍拒绝。这个关联不替代 Action 本身的审批，也不允许借用其他 Run 的授权。
 
