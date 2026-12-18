@@ -4,6 +4,7 @@ import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP, type Socket } from 'node:net';
 import { openProxyTunnel } from '@kite-ai/agent/web-fetch';
 import type { FetchLike } from '@modelcontextprotocol/client';
+import { recoverMcpDns } from './mcp-dns';
 import { mcpTestCertificate } from './mcp-test-certificate';
 import { type NetworkPolicy, proxyForNetworkPolicy } from './network-policy';
 
@@ -205,6 +206,13 @@ export function createMcpOAuthNetwork(options: McpOAuthNetworkOptions): {
       ]);
       signal.throwIfAborted();
       options.assertFresh();
+      const loadPolicy = async () => {
+        if (!options.networkPolicy) return;
+        policy ??= options.networkPolicy();
+        return bounded(policy, signal).catch(() => {
+          throw fail('network_policy_unavailable');
+        });
+      };
       let addresses: readonly { address: string; family: number }[];
       try {
         addresses = isIP(hostname)
@@ -213,8 +221,10 @@ export function createMcpOAuthNetwork(options: McpOAuthNetworkOptions): {
               (options.resolveAddresses ?? ((h) => lookup(h, { all: true })))(hostname),
               signal,
             );
-      } catch {
+        if (!testHTTP) addresses = await recoverMcpDns(hostname, addresses, signal, loadPolicy);
+      } catch (error) {
         if (signal.aborted) throw fail('request_aborted');
+        if (error instanceof McpOAuthNetworkError) throw error;
         throw fail('dns_unavailable');
       }
       signal.throwIfAborted();
@@ -241,10 +251,7 @@ export function createMcpOAuthNetwork(options: McpOAuthNetworkOptions): {
       agents.add(agent);
       const activeAgent = agent;
       if (options.networkPolicy) {
-        policy ??= options.networkPolicy();
-        const route = await bounded(policy, signal).catch(() => {
-          throw fail('network_policy_unavailable');
-        });
+        const route = await loadPolicy();
         const gateway = url.protocol === 'https:' ? proxyForNetworkPolicy(route, url) : undefined;
         if (gateway) {
           signal.throwIfAborted();

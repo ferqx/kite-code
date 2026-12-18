@@ -151,6 +151,73 @@ async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
+export function isFakeIpAnswer(
+  hostname: string,
+  addresses: readonly { address: string; family: number }[],
+) {
+  return (
+    !isIP(hostname) &&
+    addresses.length > 0 &&
+    addresses.length <= 64 &&
+    addresses.every(
+      ({ address, family }) =>
+        !address.includes('%') && isIP(address) === family && fakeIp(address),
+    )
+  );
+}
+
+export function resolveDefaultWebDns(
+  hostname: string,
+  signal: AbortSignal,
+  proxy?: WebProxySettings,
+) {
+  return queryPinnedDns(hostname, signal, defaultWebDns, proxy);
+}
+
+async function queryPinnedDns(
+  hostname: string,
+  signal: AbortSignal,
+  dns: WebDnsSettings,
+  proxy?: WebProxySettings,
+  ca?: string,
+) {
+  const dnsUrl = webUrl(dns.url);
+  return await resolveWebDns(hostname, async (body) => {
+    const response = await requestPinned(dnsUrl, dns.addresses[0]!, signal, proxy, ca, {
+      method: 'POST',
+      headers: {
+        accept: 'application/dns-message',
+        'content-type': 'application/dns-message',
+        'content-length': String(body.byteLength),
+      },
+      body,
+    });
+    if (
+      response.status !== 200 ||
+      response.contentType.split(';')[0]!.trim().toLowerCase() !== 'application/dns-message'
+    ) {
+      await response.body.cancel();
+      throw new WebFetchError('web_dns_unavailable');
+    }
+    const reader = response.body.getReader(),
+      chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        size += next.value.byteLength;
+        if (size > 65535) throw new WebFetchError('web_dns_unavailable');
+        chunks.push(next.value);
+      }
+      return Buffer.concat(chunks);
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  });
+}
+
 /** One owned connection per hop; exits are explicit host selections, never ambient here. */
 export function createPinnedWebNetworkPort(options: PinnedWebNetworkOptions): WebNetworkPort {
   options = {
@@ -228,54 +295,20 @@ export function createPinnedWebNetworkPort(options: PinnedWebNetworkOptions): We
     if (
       !literalFamily &&
       (options.dnsOverHttps ||
-        (options.recoverFakeIp && validSystemAnswer && addresses.every((x) => fakeIp(x.address))) ||
+        (options.recoverFakeIp && isFakeIpAnswer(hostname, addresses)) ||
         (gateway &&
           selectedProxy(options.proxy, dnsUrl) === gateway &&
           addresses.some((x) => isTeredoAddress(x.address)) &&
           addresses.every((x) => isTeredoAddress(x.address) || publicAddress(x.address, false))))
     ) {
       onStage?.('https_dns');
-      addresses = await resolveWebDns(hostname, async (body) => {
-        const response = await requestPinned(
-          dnsUrl,
-          dns.addresses[0]!,
-          signal,
-          options.proxy,
-          options.certificateAuthority,
-          {
-            method: 'POST',
-            headers: {
-              accept: 'application/dns-message',
-              'content-type': 'application/dns-message',
-              'content-length': String(body.byteLength),
-            },
-            body,
-          },
-        );
-        if (
-          response.status !== 200 ||
-          response.contentType.split(';')[0]!.trim().toLowerCase() !== 'application/dns-message'
-        ) {
-          await response.body.cancel();
-          throw new WebFetchError('web_dns_unavailable');
-        }
-        const reader = response.body.getReader(),
-          chunks: Uint8Array[] = [];
-        let size = 0;
-        try {
-          for (;;) {
-            const next = await reader.read();
-            if (next.done) break;
-            size += next.value.byteLength;
-            if (size > 65535) throw new WebFetchError('web_dns_unavailable');
-            chunks.push(next.value);
-          }
-          return Buffer.concat(chunks);
-        } finally {
-          await reader.cancel().catch(() => {});
-          reader.releaseLock();
-        }
-      });
+      addresses = await queryPinnedDns(
+        hostname,
+        signal,
+        dns,
+        options.proxy,
+        options.certificateAuthority,
+      );
     }
     onStage?.('destination_check');
     if (

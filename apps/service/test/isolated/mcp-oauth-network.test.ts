@@ -12,10 +12,69 @@ import {
   registerClient,
 } from '@modelcontextprotocol/client';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { recoverMcpDns } from '../../src/mcp-dns';
 import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
 import { createMcpOAuthNetwork } from '../../src/mcp-oauth-network';
 import { checkMcpOAuthIssuer, mcpOAuthCodeFieldsAllowed } from '../../src/mcp-oauth-session';
 import { resolveNetworkPolicy } from '../../src/network-policy';
+
+test('MCP rechecks only complete Fake-IP answers over the selected DNS route', async () => {
+  const signal = new AbortController().signal;
+  const fake = [
+    { address: '198.18.0.125', family: 4 },
+    { address: '2001:2::76', family: 6 },
+  ];
+  const proxy = 'http://127.0.0.1:7890';
+  const policy = () =>
+    resolveNetworkPolicy('system', async () => ({ https: proxy, noProxy: 'mcp.notion.com' }));
+  const host = 'mcp.notion.com';
+  const real = [{ address: '1.1.1.1', family: 4 as const }];
+  let queries = 0;
+  expect(
+    await recoverMcpDns(host, fake, signal, policy, async (name, abort, route) => {
+      queries++;
+      expect([name, abort, route]).toEqual([host, signal, { https: proxy }]);
+      return real;
+    }),
+  ).toEqual(real);
+  for (const candidates of [
+    [],
+    real,
+    [...fake, { address: '10.0.0.1', family: 4 }],
+    [...fake, ...real],
+    [{ address: '198.18.1.2', family: 6 }],
+    Array(65).fill(fake[0]),
+  ]) {
+    expect(
+      await recoverMcpDns(host, candidates, signal, policy, async () => {
+        queries++;
+        return real;
+      }),
+    ).toBe(candidates);
+  }
+  expect(
+    await recoverMcpDns('198.18.0.125', fake, signal, policy, async () => {
+      queries++;
+      return real;
+    }),
+  ).toBe(fake);
+  expect(queries).toBe(1);
+  await expect(
+    recoverMcpDns(
+      host,
+      fake,
+      signal,
+      () => resolveNetworkPolicy('direct'),
+      async (_, __, route) => {
+        expect(route).toBeUndefined();
+        throw Error('dns offline');
+      },
+    ),
+  ).rejects.toThrow('dns offline');
+  await expect(
+    recoverMcpDns(host, fake, AbortSignal.abort(Error('cancelled')), policy, async () => real),
+  ).rejects.toThrow('cancelled');
+});
 
 function opensslExecutable() {
   const available = Bun.which('openssl');

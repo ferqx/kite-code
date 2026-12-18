@@ -40,6 +40,8 @@ Catalog snapshot 是不可变、版本化的。`list_changed`、disable/remove�
 
 ## HTTP transport
 
+远程 MCP HTTP 和 OAuth 仅在域名的 1 至 64 个系统 DNS 候选全部属于 `198.18.0.0/15` 或 `2001:2::/48` 且地址族匹配时，使用 [共享解析逻辑](../../apps/service/src/mcp-dns.ts)向固定的 Cloudflare HTTPS 解析服务查询 A 和 AAAA。仅发送域名，沿用操作的网络策略，独立验证解析服务证书。字面 IP 和混合结果不触发复核。复核后仍须通过全部候选检查，失败或取消不得使用原虚拟地址连接。
+
 Remote HTTP connect、discovery、resource、Tool 与 OAuth operation 使用逐 operation admission，绑定 canonical Workspace、execution/network boundary、canonical endpoint/revision 与 invocation/tool-call identity。Custom fetch 每个 redirect hop 都重验 DNS、private destination、exact host allowlist 与 pinned address，不继承 ambient proxy credential。
 
 HTTP Tool dispatch 对最终 arguments 只执行一次深冻结 JSON-safe bounded snapshot。schema validation、secret inspection、argument digest 与 SDK wire 都消费同一 snapshot；accessor、custom `toJSON`、symbol、sparse/extended array、cycle、unsupported prototype、超 depth/node/character 或 credential-shaped content 在 transport 前拒绝。此检查用于阻止 secret 泄漏和 TOCTOU，不签发 DataOrigin、EgressAuthority、permit、receipt 或 nonce ledger。

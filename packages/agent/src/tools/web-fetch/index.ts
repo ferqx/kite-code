@@ -15,6 +15,7 @@ import { parseRobots, robotsAllows } from './robots';
 
 export { createWebFetchToolBehavior } from './approval';
 export { webFetchBatchLimits } from './batch';
+export { defaultWebDns } from './dns';
 export {
   createPassiveWebExtractor,
   type WebExtractor,
@@ -23,7 +24,9 @@ export {
 } from './extraction';
 export {
   createPinnedWebNetworkPort,
+  isFakeIpAnswer,
   type PinnedWebNetworkOptions,
+  resolveDefaultWebDns,
   WebFetchError,
   type WebHop,
   type WebNetworkPolicy,

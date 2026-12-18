@@ -29,6 +29,7 @@ import {
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
 import { skipMcpCertificateVerification } from './mcp-certificate-trust';
+import { recoverMcpDns } from './mcp-dns';
 import { McpOAuthGrantRejected } from './mcp-oauth-session';
 import { allowedMcpDestinationAddress } from './mcp-public-address';
 import {
@@ -570,12 +571,32 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       const destinationFailure = (
         code: 'mcp_http_dns_unavailable' | 'mcp_http_destination_denied',
       ) => (owner === 'session' ? new McpHttpPreWireError(code) : new McpHttpPortError(code));
+      let pendingPolicy: Promise<NetworkPolicy> | undefined;
+      const loadPolicy = async () => {
+        if (server.local || !options.networkPolicy) return;
+        pendingPolicy ??= bounded(options.networkPolicy, signal).catch(() => {
+          throw new McpHttpPortError('mcp_http_network_policy_unavailable');
+        });
+        return pendingPolicy;
+      };
       let addresses: readonly { address: string; family: 4 | 6 }[];
       try {
         addresses = isIP(hostname)
           ? [{ address: hostname, family: isIP(hostname) as 4 | 6 }]
           : await bounded(() => resolveAddresses(hostname), signal);
-      } catch {
+        if (!server.local)
+          addresses = await recoverMcpDns(
+            hostname,
+            addresses,
+            AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+            loadPolicy,
+          );
+      } catch (error) {
+        if (
+          error instanceof McpHttpPortError &&
+          error.code === 'mcp_http_network_policy_unavailable'
+        )
+          throw error;
         if (owner === 'session' && signal.aborted)
           throw new McpHttpPortError('mcp_http_request_aborted');
         throw destinationFailure('mcp_http_dns_unavailable');
@@ -594,12 +615,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         )
       )
         throw destinationFailure('mcp_http_destination_denied');
-      const policy =
-        !server.local && options.networkPolicy
-          ? await bounded(options.networkPolicy, signal).catch(() => {
-              throw new McpHttpPortError('mcp_http_network_policy_unavailable');
-            })
-          : undefined;
+      const policy = await loadPolicy();
       assertFresh?.(binding, { signal });
       const gateway = server.local ? undefined : proxyForNetworkPolicy(policy, destination);
       if (gateway && destination.protocol !== 'https:')

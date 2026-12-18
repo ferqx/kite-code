@@ -431,7 +431,10 @@ test('whole DNS candidate set, mapped IPv6/literal metadata and exact configurat
         { address: '10.0.0.1', family: 4 as const },
       ],
       [{ address: '::ffff:127.0.0.1', family: 6 as const }],
-      [{ address: '198.18.42.33', family: 4 as const }],
+      [
+        { address: '198.18.42.33', family: 4 as const },
+        { address: '10.0.0.1', family: 4 as const },
+      ],
     ]) {
       const port = createMcpHttpTransportPort({
         servers: [{ id: 'local', url: n.url }],
