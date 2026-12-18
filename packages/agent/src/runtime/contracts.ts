@@ -312,11 +312,15 @@ export function sealSources(sources: ContextSources | undefined): ContextSources
   return Object.freeze({
     ...(sources.freezeSessionSystem ? { freezeSessionSystem: true as const } : {}),
     capture,
+    ...(sources.modelEnvironment
+      ? { modelEnvironment: sources.modelEnvironment.bind(sources) }
+      : {}),
     ...(sources.captureBatch ? { captureBatch: sources.captureBatch.bind(sources) } : {}),
   });
 }
 
 export interface RunHistorySnapshot extends CompressionHistory {
+  workspaceActivity?: ExecutionRecord;
   archiveImages?: true;
   currentRunCompacted?: true;
   skillReads?: Awaited<ReturnType<typeof readSkillReceipts>>;

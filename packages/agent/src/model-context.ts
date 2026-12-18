@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ModelMessage } from '@kite-ai/ai';
 import {
+  disabledPlanObservation,
+  disabledPlanRequirement,
+} from './business/planning/runtime-guidance';
+import {
   type ContextSource,
   isSystemContextSource,
   skillCatalogueSourceIds,
@@ -15,7 +19,7 @@ import agentContractMarkdown from './prompts/agent-contract.md' with { type: 'te
 import childAgentMarkdown from './prompts/child-agent.md' with { type: 'text' };
 import childNamingMarkdown from './prompts/child-agent-naming.md' with { type: 'text' };
 import { AgentError, type AgentMessageSender } from './storage/types';
-import { renderWorkingEnvironment, type WorkingEnvironment } from './working-environment';
+import { shellGuidance, type WorkingEnvironment } from './working-environment';
 
 export type { WorkingEnvironment } from './working-environment';
 
@@ -59,24 +63,14 @@ export function childAgentNamingSource(sessionId: string): ContextSource {
   };
 }
 
-interface AgentContractPolicy {
-  readonly collaboration?: boolean;
-  readonly shellSearch?: boolean;
-}
-
 /** Pure trusted-host contract. These instructions never grant dispatch permission. */
 export function agentContractSource(
   workspaceRoot: string,
   environment?: WorkingEnvironment,
-  policy?: AgentContractPolicy,
 ): ContextSource {
-  let instructions = agentInstructions;
-  if (policy?.collaboration === false)
-    instructions = instructions.replace(/^# Collaboration\n[\s\S]*?(?=^# |(?![\s\S]))/m, '');
-  if (policy?.shellSearch === false)
-    instructions = instructions.replace(/^- When using Shell to search, [^\n]+\n/m, '');
-  const workingEnvironment = renderWorkingEnvironment(workspaceRoot, environment);
-  const content = `${instructions}\n\n${workingEnvironment}`;
+  const content = [agentInstructions, shellGuidance(environment?.shell)]
+    .filter(Boolean)
+    .join('\n\n');
   return {
     id: 'agent:contract',
     kind: 'agent_contract',
@@ -198,7 +192,9 @@ function projectRuntimeState(source: ContextSource): ModelMessage {
     if (runId && source.content.slice(0, firstLineEnd) === `run: ${runId}` && firstLineEnd >= 0)
       return runtimeStateMessage(
         source,
-        `run: current host-bound Run${source.content.slice(firstLineEnd)}`,
+        source.content.slice(firstLineEnd + 1) === disabledPlanObservation
+          ? disabledPlanRequirement
+          : `run: current host-bound Run${source.content.slice(firstLineEnd)}`,
       );
   }
   return runtimeStateMessage(source);

@@ -6,7 +6,7 @@ import type {
   NativeWorkspaceChangePage,
   NativeWorkspaceChangeRequest,
   NativeWorkspaceChangeScope,
-  NativeWorkspaceChangeSide,
+  NativeWorkspaceChangeTarget,
   NativeWorkspaceGitStatus,
 } from '../src/workspace-changes-bridge';
 import type { BranchListing, BranchSnapshot } from './git';
@@ -49,7 +49,7 @@ export type GitWorkerOutput =
       kind: 'executionRoot';
       id: number;
       scope: NativeWorkspaceChangeScope;
-      side?: NativeWorkspaceChangeSide;
+      side?: NativeWorkspaceChangeTarget;
     }
   | { kind: 'cancelExecutionRoot'; id: number }
   | { kind: 'event'; event: NativeWorkspaceChangeEvent }

@@ -117,12 +117,13 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
       { id: 'beta', path: 'beta' },
     ],
   };
-  const userRoot = join(root, 'user');
+  const userRoot = join(root, '.kite-code');
   privateDirectory(userRoot);
   const configPath = join(userRoot, 'config.jsonc');
   writeFileSync(configPath, JSON.stringify(config));
   const host = createDefaultProcessConfiguration({
     userConfigurationPath: configPath,
+    agentsRoot: join(root, '.agents'),
     desktopVisuals,
     profile,
     knownToolIds: ['fixture.delegate'],
@@ -421,69 +422,76 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
   }
 }, 15000);
 
-test('managed user Skills are selected and inherited, and recovery binds the original installed version', async () => {
-  const f = await fixture();
-  const install = (slug: string, name: string) => {
-    const directory = join(f.userRoot, 'skills', slug);
-    mkdirSync(directory, { recursive: true });
-    const document = join(directory, 'SKILL.md');
-    writeFileSync(
-      document,
-      `---\nname: ${name}\ndescription: installed guidance\n---\nPrivate installed body`,
-    );
-    return document;
-  };
-  try {
-    const path = install('market-guide', 'Market Guide');
-    await f.runtime.submitCommand({
-      ...f.base,
-      commandId: 'installed-work',
-      request: { kind: 'run.start', content: 'delegate root', selectedSkills: ['Market Guide'] },
-    });
-    const command = await f.runtime.waitForCommand('installed-work');
-    expect(command.status).toBe('applied');
-    const children = await until(
-      async () => Promise.all(f.children.map((id) => f.store.getView(id))),
-      (views) => views.length === 1 && views[0]!.runs.some((run) => run.status === 'completed'),
-    );
-    const root = (await f.store.getView('s')).runs[0]!;
-    const original = readSkillSelection(root.configuration);
-    expect(original).toMatchObject({
-      requested: ['Market Guide'],
-      resolvedIds: ['user-skill.market-guide'],
-    });
-    expect(original.installed?.get('user-skill.market-guide')).toMatch(/^[a-f0-9]{64}$/);
-    expect(readSkillSelection(children[0]!.runs[0]!.configuration)).toEqual(original);
-    expect(
-      f.records
-        .filter(({ model }) => model === 'child')
-        .every(({ messages }) => !JSON.stringify(messages).includes('user-skill.market-guide')),
-    ).toBe(true);
-
-    install('later', 'Later Skill');
-    const recovery = {
-      run: root,
-      command: (await f.store.getCommand(root.originCommandId))!,
-      session: (await f.store.getSession(root.sessionId))!,
-      workspace: (await f.store.getWorkspace('w'))!,
-      signal: AbortSignal.timeout(5000),
+test.each([
+  ['.kite-code', 'user-skill.market-guide'],
+  ['.agents', 'agents-skill.market-guide'],
+] as const)(
+  '%s Skills are selected and inherited, and recovery binds the original installed version',
+  async (origin, id) => {
+    const f = await fixture();
+    const install = (slug: string, name: string) => {
+      const directory = join(f.userRoot, '..', origin, 'skills', slug);
+      mkdirSync(directory, { recursive: true });
+      const document = join(directory, 'SKILL.md');
+      writeFileSync(
+        document,
+        `---\nname: ${name}\ndescription: installed guidance\n---\nPrivate installed body`,
+      );
+      return document;
     };
-    const reopened = await f.host.resolveRecoveryRunConfiguration!(recovery);
     try {
-      expect(readSkillSelection({ snapshot: reopened.snapshot ?? null })).toEqual(original);
+      const path = install('market-guide', 'Market Guide');
+      await f.runtime.submitCommand({
+        ...f.base,
+        commandId: 'installed-work',
+        request: { kind: 'run.start', content: 'delegate root', selectedSkills: ['Market Guide'] },
+      });
+      const command = await f.runtime.waitForCommand('installed-work');
+      expect(command.status).toBe('applied');
+      const children = await until(
+        async () => Promise.all(f.children.map((id) => f.store.getView(id))),
+        (views) => views.length === 1 && views[0]!.runs.some((run) => run.status === 'completed'),
+      );
+      const root = (await f.store.getView('s')).runs[0]!;
+      const original = readSkillSelection(root.configuration);
+      expect(original).toMatchObject({
+        requested: ['Market Guide'],
+        resolvedIds: [id],
+      });
+      expect(original.installed?.get(id)).toMatch(/^[a-f0-9]{64}$/);
+      expect(readSkillSelection(children[0]!.runs[0]!.configuration)).toEqual(original);
+      expect(
+        f.records
+          .filter(({ model }) => model === 'child')
+          .every(({ messages }) => !JSON.stringify(messages).includes(id)),
+      ).toBe(true);
+
+      install('later', 'Later Skill');
+      const recovery = {
+        run: root,
+        command: (await f.store.getCommand(root.originCommandId))!,
+        session: (await f.store.getSession(root.sessionId))!,
+        workspace: (await f.store.getWorkspace('w'))!,
+        signal: AbortSignal.timeout(5000),
+      };
+      const reopened = await f.host.resolveRecoveryRunConfiguration!(recovery);
+      try {
+        expect(readSkillSelection({ snapshot: reopened.snapshot ?? null })).toEqual(original);
+      } finally {
+        await reopened.dispose?.();
+      }
+      const before = f.counts();
+      writeFileSync(path, 'different installed bytes');
+      await expect(f.host.resolveRecoveryRunConfiguration!(recovery)).rejects.toMatchObject({
+        code: 'skill_version_changed',
+      });
+      expect(f.counts()).toEqual(before);
     } finally {
-      await reopened.dispose?.();
+      await f.close();
     }
-    const before = f.counts();
-    writeFileSync(path, 'different installed bytes');
-    await expect(f.host.resolveRecoveryRunConfiguration!(recovery)).rejects.toMatchObject({
-      code: 'skill_version_changed',
-    });
-    expect(f.counts()).toEqual(before);
-  } finally {
-    await f.close();
-  }
-}, 15000);
+  },
+  15000,
+);
 
 test('empty and unavailable selectors persist original facts before credentials or Provider; startup selection is rejected', async () => {
   const f = await fixture();
@@ -1172,6 +1180,15 @@ test('search_tools type skill discovers new user Skills and withdraws disabled o
       JSON.stringify({ ...f.config, disabledSkillIds: ['user-skill.calendar'] }),
     );
     expect((await search({ query: 'calendar' })).items).toEqual([]);
+    const shared = join(f.userRoot, '..', '.agents', 'skills', 'calendar');
+    mkdirSync(shared, { recursive: true });
+    writeFileSync(
+      join(shared, 'SKILL.md'),
+      '---\nname: calendar\ndescription: Shared calendar\n---\nSECRET_SKILL_BODY',
+    );
+    expect((await search({ query: 'calendar' })).items).toMatchObject([
+      { skill_id: 'agents-skill.calendar', name: 'calendar', source: 'user' },
+    ]);
     let previous: unknown[] = [];
     for (const record of f.records) {
       expect(record.tools).toEqual(f.records[0]!.tools);
@@ -1188,3 +1205,43 @@ test('search_tools type skill discovers new user Skills and withdraws disabled o
     await f.close();
   }
 }, 20000);
+
+test('shared Skill changes during a model turn preserve prior messages, tool results and definitions', async () => {
+  const f = await fixture();
+  try {
+    const shared = join(f.userRoot, '..', '.agents', 'skills', 'guide');
+    mkdirSync(shared, { recursive: true });
+    const file = join(shared, 'SKILL.md');
+    const write = (marker: string) =>
+      writeFileSync(file, `---\nname: guide\ndescription: Synthetic guide\n---\n${marker}`);
+    const id = 'agents-skill.guide';
+    let n = 0;
+    const load = async (skill: string, beforeReply?: () => void) => {
+      const commandId = `prefix-${++n}`;
+      const start = f.records.length;
+      f.load(skill, beforeReply);
+      await f.runtime.submitCommand({
+        ...f.base,
+        commandId,
+        request: { kind: 'run.start', content: 'Read guidance.' },
+      });
+      const command = await f.runtime.waitForCommand(commandId);
+      expect(command.status).toBe('applied');
+      expect(f.records.length).toBe(start + 2);
+      return JSON.stringify(f.records.at(-1)!.messages.slice(f.records[start]!.messages.length));
+    };
+    write('SHARED_ORIGINAL');
+    expect(await load(id)).toContain('SHARED_ORIGINAL');
+    expect(await load('beta', () => write('SHARED_REVISED'))).not.toContain('SHARED_REVISED');
+    expect(await load(id)).toContain('SHARED_REVISED');
+    await load('beta', () => rmSync(file));
+    let previous: unknown[] = [];
+    for (const record of f.records) {
+      expect(record.tools).toEqual(f.records[0]!.tools);
+      expect(record.messages.slice(0, previous.length)).toEqual(previous);
+      previous = record.messages;
+    }
+  } finally {
+    await f.close();
+  }
+}, 15000);

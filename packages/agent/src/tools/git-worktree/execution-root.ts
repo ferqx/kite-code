@@ -233,3 +233,33 @@ export function linkedGitWrites(project: string | undefined, cwd: string) {
     return;
   }
 }
+
+/** Read-only model context. No Git command or execution-root change. */
+export function inspectGitCheckout(project: string, directory: string) {
+  try {
+    const origin = inspectWorktreeSource(project);
+    if (origin.kind === 'bare') return null;
+    let path = canonicalDirectory(directory);
+    while (!samePath(path, origin.root) && !exists(join(path, '.git'))) {
+      if (path === dirname(path)) return null;
+      path = dirname(path);
+    }
+    const target = samePath(path, origin.root) ? origin : checkout(path);
+    if (target !== origin) inspectWorktreeExecutionRoot(project, path);
+    const head = utf8(readOrdinaryFile(join(target.gitDir, 'HEAD'), 4096)).replace(/\r?\n$/, '');
+    const branch = head.startsWith('ref: refs/heads/')
+      ? head.slice('ref: refs/heads/'.length)
+      : null;
+    if (
+      branch === null
+        ? !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
+        : !branch || Buffer.byteLength(branch) > 384 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(branch)
+    )
+      return null;
+    if (!sameWorktreeRepositoryAnchor(target, checkout(path))) return null;
+    return { directory: target.root, branch };
+  } catch {
+    // Git is optional. Missing, unrelated and replaced checkouts provide no path.
+    return null;
+  }
+}

@@ -6,7 +6,7 @@ import {
   type NativeWorkspaceChange,
   type NativeWorkspaceChangeLineStats,
   type NativeWorkspaceChangePage,
-  type NativeWorkspaceChangeSide,
+  type NativeWorkspaceChangeTarget,
   type NativeWorkspaceReviewRequest,
   WORKSPACE_CHANGE_LIMIT,
 } from '../../src/workspace-changes-bridge';
@@ -33,7 +33,7 @@ export async function list(
     readId: string;
     knownReadId?: string;
     review?: NativeWorkspaceReviewRequest;
-    side?: NativeWorkspaceChangeSide;
+    side?: NativeWorkspaceChangeTarget;
   },
   deferLargeStats = false,
 ): Promise<NativeWorkspaceChangePage> {

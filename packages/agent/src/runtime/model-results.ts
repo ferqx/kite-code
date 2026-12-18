@@ -377,7 +377,17 @@ export async function formatModelResult(
                 execution_id: modelExecutionId(starter.id),
                 status: execution.status,
                 terminal: true,
-                guidance: 'Use poll_command with this session_id for remaining retained output.',
+                ...(startedDetails.terminal === true &&
+                startedDetails.status === execution.status &&
+                typeof startedDetails.has_more === 'boolean'
+                  ? { has_more: startedDetails.has_more }
+                  : {}),
+                ...(startedDetails.terminal === true && startedDetails.has_more === false
+                  ? {}
+                  : {
+                      guidance:
+                        'Use poll_command with this session_id only if you need unread output.',
+                    }),
               });
             const details: Record<string, Json> = {
               ref: ref!,

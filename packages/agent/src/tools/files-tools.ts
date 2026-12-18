@@ -28,7 +28,7 @@ const path = {
   type: 'string',
   maxLength: 4096,
   description:
-    'Workspace-relative or absolute file path. Omit .. segments and use paths allowed by the current file scope.',
+    'Workspace-relative or absolute file path. For a different checkout use its absolute file path, even after Shell ran there. Omit .. segments and use paths allowed by the current file scope.',
 };
 const referenceSchema = { type: 'string', minLength: 1, maxLength: 4096 };
 const fileDefinitions = { 'files.read': ['4', '5'], 'files.write': ['3'], 'files.edit': ['2'] };

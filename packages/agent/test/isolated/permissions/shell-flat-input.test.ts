@@ -82,7 +82,7 @@ async function fixture() {
 }
 
 test.skipIf(process.platform !== 'darwin')(
-  'literal search && chains bypass Auto review only in the original workspace offline scope',
+  'verified literal query chains bypass Auto review only in the original workspace offline scope',
   async () => {
     const f = await fixture();
     let reviewContexts = 0;
@@ -102,9 +102,12 @@ test.skipIf(process.platform !== 'darwin')(
         ['pwd && ls && rg needle .', {}, true],
         ['pwd && ls', { filesystem: 'full_access' }, false],
         ['pwd && ls', { network: 'internet' }, false],
-        ['pwd || ls', {}, false],
-        ['pwd; ls', {}, false],
-        ['pwd && printf changed', {}, false],
+        ['pwd || ls', {}, true],
+        ['pwd; ls', {}, true],
+        ['pwd && printf changed', {}, true],
+        ['pwd && printf changed > output', {}, false],
+        ['printf changed', { network: 'internet' }, false],
+        ['printf changed', { filesystem: 'full_access' }, false],
         ['pwd && rg --pre=helper needle .', {}, false],
       ] as const) {
         const request = f.request({ key: 'one', command, ...scope });
@@ -159,7 +162,7 @@ test.skipIf(process.platform !== 'darwin')(
           { filesystem: 'full_access', network: 'internet' },
         ],
       ] as const) {
-        const request = f.request({ key: 'one', command: 'printf original', ...fields });
+        const request = f.request({ key: 'one', command: 'printf original > output', ...fields });
         const described = await f.configuration.describeRequest(request);
         expect(described?.executionScope).toEqual(scope);
         for (const mode of ['accept_edits', 'auto', 'full'] as const) {
@@ -210,9 +213,12 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
   async () => {
     const f = await fixture();
     try {
+      // Keep this fixture on the reviewed path so the digest and risk material
+      // cover the original command, without a verified read rewrite.
+      const command = 'printf original > output';
       const assets = await inspectShellAssets(f.options);
       for (const definitionId of ['shell.execute', 'shell.launch']) {
-        const original = f.request({ key: 'one', command: 'printf original' }, definitionId);
+        const original = f.request({ key: 'one', command }, definitionId);
         const expectedDigest = createHash('sha256')
           .update(
             JSON.stringify({
@@ -222,7 +228,7 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
               definitionId,
               definitionVersion: '1',
               configurationId: f.options.configurationId,
-              command: 'printf original',
+              command,
               workdir: null,
               cancellation: 'attached',
               timeoutMs: null,
@@ -243,15 +249,15 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
           .digest('hex');
         expect(await f.configuration.commandDigest(original)).toBe(expectedDigest);
       }
-      const baseline = f.request({ key: 'one', command: 'printf original' });
+      const baseline = f.request({ key: 'one', command });
       const digest = await f.configuration.commandDigest(baseline);
       const originalDescription = await f.configuration.describeRequest(baseline);
       const originalReview = await f.configuration.prepareRiskReview(baseline);
       for (const input of [
-        { key: 'other', command: 'printf original', description: 'Check current files' },
+        { key: 'other', command, description: 'Check current files' },
         {
           key: 'other',
-          command: 'printf original',
+          command,
           description: 'Another purpose, not authorization',
           background: false,
           filesystem: 'workspace_write',
@@ -259,7 +265,7 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
         },
         {
           key: 'other',
-          command: 'printf original',
+          command,
           permissions: { filesystem: 'workspace_write', network: 'none' },
         },
       ]) {
@@ -283,21 +289,15 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
         { workdir: 'another-directory' },
       ])
         expect(
-          await f.configuration.commandDigest(
-            f.request({ key: 'one', command: 'printf original', ...fields }),
-          ),
+          await f.configuration.commandDigest(f.request({ key: 'one', command, ...fields })),
         ).not.toBe(digest);
       expect(
-        await f.configuration.commandDigest(
-          f.request({ command: 'printf original', execution_timeout_ms: 1000 }),
-        ),
+        await f.configuration.commandDigest(f.request({ command, execution_timeout_ms: 1000 })),
       ).toBe(
-        await f.configuration.commandDigest(
-          f.request({ key: 'legacy', command: 'printf original', timeoutMs: 1000 }),
-        ),
+        await f.configuration.commandDigest(f.request({ key: 'legacy', command, timeoutMs: 1000 })),
       );
       for (const fields of [{ filesystem: 'full_access' }, { network: 'internet' }]) {
-        const changed = f.request({ key: 'one', command: 'printf original', ...fields });
+        const changed = f.request({ key: 'one', command, ...fields });
         expect((await f.configuration.describeRequest(changed))?.autoReviewKey).not.toBe(
           originalDescription?.autoReviewKey,
         );

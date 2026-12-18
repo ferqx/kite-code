@@ -1,11 +1,18 @@
+import { createHash } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inspectGitCheckout, inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
+import type {
+  ActivityCheckout,
+  NativeWorkspaceChangeScope,
+} from '../../src/workspace-changes-bridge';
+import { type ExecutionRoot, gitScopeKey } from '../git-thread-protocol';
 import type { NativeProcessOwner } from '../native-processes';
 import { canonicalProtectedPath } from '../protected-path';
-import { inside, managedWorktreeName } from './contracts';
+import { checkoutIdentity, inside, managedWorktreeName } from './contracts';
 import { git } from './git';
 
 /** A checkout found in the registered project's Git metadata, never in Shell stdout. */
@@ -35,13 +42,13 @@ export function shellWorktreeBranch(cwd: string, porcelain: string) {
   return nearest;
 }
 
-export async function readShellEnvironmentBranch(
+export async function readActivityCheckout(
   processes: NativeProcessOwner,
   protectedRoots: readonly string[],
   rootUri: string,
   cwd: string,
   signal: AbortSignal,
-): Promise<string | null | undefined> {
+): Promise<{ directory: string; branch: string | null } | undefined> {
   const root = await realpath(fileURLToPath(rootUri));
   const protectedPaths = protectedRoots.map(canonicalProtectedPath);
   const privateData = canonicalProtectedPath(join(homedir(), '.kite-code'));
@@ -85,35 +92,63 @@ export async function readShellEnvironmentBranch(
       normalize(top.text.replace(/\r?\n$/, '')) !== found.directory
     )
       return;
-    const source = await git.call(host, read, root, ['rev-parse', '--show-toplevel'], 4096);
-    if (source.code !== 0 || source.truncated) return;
-    if (!managed && normalize(source.text.replace(/\r?\n$/, '')) !== found.directory)
-      inspectWorktreeExecutionRoot(root, found.directory);
-    // Read the branch of the proven checkout, not an old branch listed before a checkout.
-    const branch = await git.call(
-      host,
-      read,
-      cwd,
-      ['symbolic-ref', '--quiet', '--short', 'HEAD'],
-      4096,
-    );
-    if (branch.truncated) return;
-    if (branch.code === 1 && !branch.text) {
+    const checkout = inspectGitCheckout(root, cwd);
+    if (!checkout || checkout.directory !== found.directory) return;
+    if (checkout.branch === null) {
       const head = await git.call(host, read, cwd, ['rev-parse', '--verify', 'HEAD'], 128);
-      return head.code === 0 &&
-        !head.truncated &&
-        /^(?:[a-f0-9]{40}|[a-f0-9]{64})\r?\n$/.test(head.text)
-        ? null
-        : undefined;
+      if (
+        head.code !== 0 ||
+        head.truncated ||
+        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})\r?\n$/.test(head.text)
+      )
+        return;
     }
-    const label = branch.text.replace(/\r?\n$/, '');
-    return branch.code === 0 &&
-      label &&
-      Buffer.byteLength(label) <= 384 &&
-      !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)
-      ? label
-      : undefined;
+    return checkout;
   } finally {
     signal.removeEventListener('abort', cancel);
+  }
+}
+
+// Only a verified receipt can populate this window-local table. A renderer
+// passes back a revision, never a directory or a Git administrative path.
+export class ActivityCheckouts {
+  private readonly roots = new Map<string, { project: string; path: string }>();
+
+  private inspect(scope: NativeWorkspaceChangeScope, project: string, path: string) {
+    const verified = inspectWorktreeExecutionRoot(fileURLToPath(project), path);
+    const commonDir = verified.commonDirectory.path;
+    const checkout = {
+      identity: checkoutIdentity(lstatSync(path, { bigint: true })),
+      commonDir,
+      commonIdentity: checkoutIdentity(lstatSync(commonDir, { bigint: true })),
+    };
+    const digest = createHash('sha256')
+      .update(
+        JSON.stringify([gitScopeKey(scope), project, path, verified.repositoryRevision, checkout]),
+      )
+      .digest('hex');
+    const revision: ActivityCheckout = `activity-${digest}`;
+    return { revision, rootUri: pathToFileURL(path).href, checkout };
+  }
+
+  register(scope: NativeWorkspaceChangeScope, project: string, path: string) {
+    const root = this.inspect(scope, project, path);
+    this.roots.delete(root.revision);
+    this.roots.set(root.revision, { project, path });
+    if (this.roots.size > 64) this.roots.delete(this.roots.keys().next().value!);
+    return root;
+  }
+
+  resolve(
+    scope: NativeWorkspaceChangeScope,
+    project: string | undefined,
+    revision: string,
+  ): ExecutionRoot {
+    const held = this.roots.get(revision);
+    if (held && project === held.project) {
+      const root = this.inspect(scope, project, held.path);
+      if (root.revision === revision) return root;
+    }
+    throw Error('workspace_changes_related_changed');
   }
 }

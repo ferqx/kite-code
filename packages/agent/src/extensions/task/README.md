@@ -63,7 +63,7 @@ child Run 结束后，carrier 仍须等待该 child 范围的 Model、Tool 和 a
 
 spawn 和 idle follow-up 封存 `agent_completion` 订阅。默认 Service 的 `AfterTurnPolicy` 在派发时核验并封存报告的自动续轮许可。合格报告沿准确原派发使用该许可，续轮工具按当前权限独立授权。历史许可和未声明复用派发许可的可信策略继续执行各自的交付核验。无空闲续轮许可的报告由符合资格的活动轮在安全检查点接收。未知结果、停止和选择变化沿原恢复边界核验。[Service 批次回归](../../../../../apps/service/test/isolated/task-configuration.test.ts)
 
-[基础协作指引](../../prompts/agent-contract.md#collaboration)和派发受理回执要求父 Agent 继续独立工作，在只差子结果时简短回复进度并结束本轮。新常规轮的空闲续跑由原批次终态驱动，已封存逐份策略的轮次继续按原规则接续。模型用 `list_agents` 寻找已知子 Agent 或回答具体状态问题。向准确子目标成功发信时，模型投影在 `accepted` 和 `delivery` 之外说明邮件只入队。若原用户要求实际工作，模型可对同一目标提交单独的 `follow_up_agent`。发信仍核当前权限，已保存的原回执与封存模型输入继续按原身份读取。等待期间不轮询、催收尾或追读子会话日志。完成通知由宿主发出，不能代替用户回答或批准。续跑资格仍由宿主和原结果记录判定。
+派发受理回执要求父 Agent 继续独立工作，在只差子结果时简短回复进度并结束本轮。新常规轮的空闲续跑由原批次终态驱动，已封存逐份策略的轮次继续按原规则接续。模型用 `list_agents` 寻找已知子 Agent 或回答具体状态问题。向准确子目标成功发信时，模型投影在 `accepted` 和 `delivery` 之外说明邮件只入队。若原用户要求实际工作，模型可对同一目标提交单独的 `follow_up_agent`。发信仍核当前权限，已保存的原回执与封存模型输入继续按原身份读取。等待期间不轮询、催收尾或追读子会话日志。完成通知由宿主发出，不能代替用户回答或批准。续跑资格仍由宿主和原结果记录判定。
 
 新创建的成功回执标出尚待报告，指导主 Agent 在报告齐备前只给进展，并让余下派工对准用户要求的工作。组内结果接纳把原派发、已核实的任务和相关引导随 Source 封存。接纳时从同一批派发状态计算尚待接纳的结果数和是否仍需等待，包括可接纳的已确认取消。模型按各 Source 接纳时保存的事实解读报告，汇总的显示位置与报告范围独立。 [接纳范围回归](../../../test/isolated/business/task/collaboration-notifications.test.ts)
 
@@ -95,4 +95,4 @@ spawn 和 idle follow-up 封存 `agent_completion` 订阅。默认 Service 的 `
 
 根临时 effort 与子配置的实际跨轮边界及普通 Desktop 的失败修复、续作、取消恢复观察归[Service owner](../../../../../apps/service/README.md)。受控回归不代替真实模型任务质量或其他平台发布资格。
 
-`general` 的模型指导要求工作树创建只走 git_worktree，不以 Shell 或脚本兜底；省略 path 使用持久默认根，创建不迁移 cwd，也不新增编辑权限。`explore` 可使用该工具的 list；Service 在实际授权入口拒绝其 create/remove。
+`general` 可以用 `git_worktree create` 进入新工作树，或用 Shell 创建持久工作树，核实目录后逐次传入 `workdir` 和绝对文件路径。通知不迁移接收者的 cwd，也不新增编辑权限。`explore` 可使用该工具的 list；Service 在实际授权入口拒绝其 create/remove。

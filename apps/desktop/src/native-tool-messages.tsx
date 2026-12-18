@@ -941,6 +941,11 @@ export function useNativeToolMessages({
         inWindow.status !== 'outcome_unknown' &&
         (inWindow.label ||
           !/^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(inWindow.definitionId)) &&
+        // A saved window has no current checkout binding. Reverify writes on reopen.
+        !(
+          inWindow.status === 'succeeded' &&
+          ['files.write', 'files.edit'].includes(inWindow.definitionId)
+        ) &&
         !inWindow.shellJobExecutionId &&
         (!inWindow.shellInput?.commandNextOffset || !!message.deferredText)
       ) {

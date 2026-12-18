@@ -85,7 +85,8 @@ test('an installed plugin exposes its declared shared files from the original ve
           resources: [{ path: linked }, { path: shared }],
         },
       });
-      expect(loaded.content.startsWith(body)).toBe(true);
+      expect(loaded.content).toStartWith(`Skill directory: ${JSON.stringify(binding.path)}\n`);
+      expect(loaded.content).toEndWith(body);
       const read = async (path: string) => {
         try {
           const resource = await assembly.readSkillFile(
@@ -189,7 +190,7 @@ test('an installed plugin exposes its declared shared files from the original ve
       appendFileSync(snapshot.manifestPath, ' ');
       expect(await load.execute({ id }, context)).toMatchObject({
         outcome: 'succeeded',
-        content: body,
+        content: loaded.content,
         details: { resources: [] },
       });
       expect(await read(shared)).toMatchObject({
@@ -223,7 +224,7 @@ test('an installed plugin exposes its declared shared files from the original ve
       unlinkSync(snapshot.manifestPath);
       expect(await load.execute({ id }, context)).toMatchObject({
         outcome: 'succeeded',
-        content: body,
+        content: loaded.content,
       });
       expect(await read(shared)).toMatchObject({
         outcome: 'failed',
@@ -327,7 +328,9 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
         ({ kind }) => kind === 'skill' || kind === 'skill_catalogue',
       );
       expect(originalKnowledge).toHaveLength(1);
-      expect(originalKnowledge.find(({ kind }) => kind === 'skill')?.content).toBe(oldText);
+      const originalBody = originalKnowledge[0]!.content;
+      expect(originalBody).toStartWith(`Skill directory: ${JSON.stringify(binding.path)}\n`);
+      expect(originalBody).toEndWith(oldText);
 
       const legacy = { ...saved, path: binding.path };
       expect(store.recoverSkills([legacy])[0]?.pluginSnapshotPath).toBeUndefined();
@@ -373,8 +376,18 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
         const knowledge = (await restored.sources.capture(request, select)).filter(
           ({ kind }) => kind === 'skill' || kind === 'skill_catalogue',
         );
-        expect(knowledge).toEqual(originalKnowledge);
         const restoredDirectory = installedUserSkills[0]!.path;
+        const restoredBody = originalBody.replace(
+          JSON.stringify(binding.path),
+          JSON.stringify(restoredDirectory),
+        );
+        expect(knowledge).toEqual([
+          {
+            ...originalKnowledge[0]!,
+            content: restoredBody,
+            digest: createHash('sha256').update(restoredBody).digest('hex'),
+          },
+        ]);
         const auxiliary = join(restoredDirectory, 'data.md');
         const resourceCapture = () => restored.sources.capture(request, select);
         const readAuxiliary = () =>
@@ -384,7 +397,7 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
         await expect(readAuxiliary()).rejects.toThrow();
         expect(
           (await resourceCapture()).some(
-            ({ kind, content }) => kind === 'skill' && content === oldText,
+            ({ kind, content }) => kind === 'skill' && content === restoredBody,
           ),
         ).toBe(true);
         writeFileSync(auxiliary, 'Replaced auxiliary bytes');

@@ -88,6 +88,12 @@ test('runtime workspace exports are checked before publishing a development Serv
     writeFileSync(plugin, 'export const revision = 2;');
     expect(isDevelopmentServiceSourceEvent(root, 'change', plugin)).toBe(true);
     expect(developmentSourceSha256(root)).not.toBe(firstPluginRevision);
+    const reference = join(root, 'packages/agent/assets/skills/office/pdf/FORMS.md');
+    mkdirSync(dirname(reference), { recursive: true });
+    const beforeSkill = developmentSourceSha256(root);
+    writeFileSync(reference, 'Current form workflow.');
+    expect(isDevelopmentServiceSourceEvent(root, 'change', reference)).toBe(true);
+    expect(developmentSourceSha256(root)).not.toBe(beforeSkill);
     const installer = join(root, 'packages/agent/assets/skills/skill-installer/scripts/main.ts');
     mkdirSync(dirname(installer), { recursive: true });
     const beforeInstaller = developmentSourceSha256(root);

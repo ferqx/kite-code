@@ -11,7 +11,8 @@ import {
   SkillError,
 } from '@kite-ai/agent/skills';
 
-const prefix = 'user-skill.';
+const kitePrefix = 'user-skill.';
+const agentsPrefix = 'agents-skill.';
 const pluginResourceManifestMaxBytes = 16 * 1024 * 1024;
 export const isManagedPluginSkillId = (id: string) => /^plugin-skill-[a-f0-9]{64}$/.test(id);
 export type SealedPluginSkill = {
@@ -50,6 +51,7 @@ export interface InstalledUserSkill {
   readonly path: string;
   readonly root: string;
   readonly digest?: string;
+  readonly origin?: '.agents';
   readonly plugin?: true;
   readonly pluginSnapshotPath?: string;
   readonly pluginResourceSnapshot?: { root: string; manifestPath: string; content: string };
@@ -163,12 +165,24 @@ export async function verifyInstalledUserSkillResource(skill: InstalledUserSkill
   }
 }
 
-/** Only the host's fixed user directory can supply these rows. A saved selection reads only its IDs. */
+/** A custom configuration directory must not cause scans of arbitrary sibling directories. */
 export async function discoverInstalledUserSkills(
   userRoot: string,
+  agentsRoot?: string,
   inherited?: ReadonlyMap<string, string>,
 ): Promise<InstalledUserSkill[]> {
   if (inherited?.size === 0) return [];
+  const kite = discoverRoot(userRoot, kitePrefix, inherited);
+  if (!agentsRoot) return kite;
+  const agents = discoverRoot(agentsRoot, agentsPrefix, inherited);
+  return (await Promise.all([kite, agents])).flat();
+}
+
+async function discoverRoot(
+  userRoot: string,
+  prefix: typeof kitePrefix | typeof agentsPrefix,
+  inherited?: ReadonlyMap<string, string>,
+): Promise<InstalledUserSkill[]> {
   let root: string;
   let names: string[];
   try {
@@ -191,7 +205,13 @@ export async function discoverInstalledUserSkills(
     .sort()
     .map((name) => {
       const id = `${prefix}${name}`;
-      return { id, path: join(root, name), root, digest: inherited?.get(id) };
+      return {
+        id,
+        path: join(root, name),
+        root,
+        digest: inherited?.get(id),
+        ...(prefix === agentsPrefix ? { origin: '.agents' as const } : {}),
+      };
     });
 }
 
@@ -217,7 +237,9 @@ export function readInstalledUserSkillBindings(configuration: Json | undefined) 
       typeof id !== 'string' ||
       (options.managedPluginSkill === true
         ? !isManagedPluginSkillId(id)
-        : !id.startsWith(prefix) || !validDirectory(id.slice(prefix.length))) ||
+        : ![kitePrefix, agentsPrefix].some(
+            (prefix) => id.startsWith(prefix) && validDirectory(id.slice(prefix.length)),
+          )) ||
       typeof digest !== 'string' ||
       !/^[a-f0-9]{64}$/.test(digest) ||
       bindings.has(id)

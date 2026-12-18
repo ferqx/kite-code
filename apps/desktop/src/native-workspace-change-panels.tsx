@@ -45,7 +45,7 @@ import type {
   NativeWorkspaceChangeDetail,
   NativeWorkspaceChangePage,
   NativeWorkspaceChangeRoot,
-  NativeWorkspaceChangeSide,
+  NativeWorkspaceChangeTarget,
   NativeWorkspaceComparison,
   NativeWorkspaceLineCounts,
   NativeWorkspaceReview,
@@ -146,7 +146,7 @@ function WorkspaceChangeDetail({
   layout: 'split' | 'unified';
   observationId: string;
   observationBinding?: true;
-  side?: NativeWorkspaceChangeSide;
+  side?: NativeWorkspaceChangeTarget;
   retainedReadId?: string;
   detailCache?: WorkspaceDetailCache;
   comparison?: NativeWorkspaceComparison;

@@ -276,7 +276,10 @@ export function createConfiguredSkillSource(
           const enabled = !disabled.has(skill.id);
           const state: ConfiguredSkillState = {
             id: skill.id,
-            source: { scope: 'user', origin: skill.plugin ? 'configured' : '.kite-code' },
+            source: {
+              scope: 'user',
+              origin: skill.plugin ? 'configured' : (skill.origin ?? '.kite-code'),
+            },
             name: null,
             description: null,
             version: null,

@@ -124,8 +124,13 @@ export type NativeToolMessageFact = Pick<
   /** Allowlisted action or timeout from the original execution, for the failure title. */
   failureOperation?: string;
   worktreeAction?: 'list' | 'create' | 'remove' | 'observe' | 'use' | 'exit';
-  /** Display only; tied to the exact native Shell Job, never Shell text. */
-  shellExecutionEnvironment?: { cwd: string; branch?: string | null };
+  /** Derived from a native Shell Job or settled file mutation. No renderer path grants. */
+  shellExecutionEnvironment?: {
+    cwd: string;
+    branch?: string | null;
+    checkout?: import('./workspace-changes-bridge').ActivityCheckout;
+    rootUri?: string;
+  };
   /** A settled native Shell supersedes older observations, but its path is not displayable. */
   shellExecutionEnvironmentReset?: true;
   /** Display-only fields projected from a verified successful worktree receipt. */

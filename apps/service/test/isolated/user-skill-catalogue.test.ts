@@ -29,9 +29,9 @@ const officeEntries = [
   missingCapabilities: [],
 }));
 
-function fixture() {
+function fixture(userDirectory = 'user') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-user-skills-')));
-  const userRoot = join(root, 'user');
+  const userRoot = join(root, userDirectory);
   privateDirectory(userRoot);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
@@ -61,10 +61,11 @@ function fixture() {
   };
   let explicit: JsonObject = {},
     defaults: JsonObject | undefined;
-  const source = (computerAccess?: () => Promise<boolean>) =>
+  const source = (computerAccess?: () => Promise<boolean>, agentsRoot?: string) =>
     createDefaultSkillCatalogueSource({
       profile,
       userConfiguration: createUserConfiguration(path),
+      agentsRoot,
       explicit: () => explicit,
       defaults,
       computerAccess,
@@ -495,7 +496,7 @@ test('global user source lists builtins without creating a missing configuration
       skillVersion: first.entries[0]!.version!,
       revision: first.revision,
     });
-    expect(document.body).toContain('controlled');
+    expect(document.body).toContain('# Browser use');
     expect(document.skillId).toBe('browser-use');
     expect('resources' in document).toBe(false);
     expect((await source.listUser!(f.context)).entries[0]!.missingCapabilities).toEqual([
@@ -619,6 +620,91 @@ test('macOS computer use requires confirmed access and never persists a transien
     expect(await enabled()).toBe(false);
   } finally {
     await source.dispose?.();
+    f.close();
+  }
+});
+
+test('shared .agents skills are independently identified, previewed and disabled alongside Kite skills', async () => {
+  const f = fixture('.kite-code');
+  const source = f.source(undefined, join(f.root, '.agents'));
+  try {
+    f.configure({});
+    const shared = join(f.root, '.agents', 'skills', 'notes');
+    f.skill(shared, 'notes');
+    f.skill(join(f.userRoot, 'skills', 'notes'), 'notes');
+    const page = await source.listUser!(f.context);
+    expect(page.entries.filter((e) => e.name === 'notes')).toMatchObject([
+      {
+        id: 'agents-skill.notes',
+        source: { scope: 'user', origin: '.agents' },
+        state: 'available',
+      },
+      {
+        id: 'user-skill.notes',
+        source: { scope: 'user', origin: '.kite-code' },
+        state: 'available',
+      },
+    ]);
+    const sharedEntry = page.entries.find((e) => e.id === 'agents-skill.notes')!;
+    expect(
+      (
+        await source.readUserDocument!({
+          ...f.context,
+          skillId: sharedEntry.id,
+          skillVersion: sharedEntry.version!,
+          revision: page.revision,
+        })
+      ).body,
+    ).toContain('PRIVATE_SKILL_BODY');
+    await source.setUserEnabled!({
+      ...f.context,
+      skillId: sharedEntry.id,
+      enabled: false,
+      revision: page.revision,
+    });
+    const changed = await source.listUser!(f.context);
+    expect(changed.entries.find((e) => e.id === sharedEntry.id)?.state).toBe('disabled');
+    expect(changed.entries.find((e) => e.id === 'user-skill.notes')?.state).toBe('available');
+    await source.setUserEnabled!({
+      ...f.context,
+      skillId: sharedEntry.id,
+      enabled: true,
+      revision: changed.revision,
+    });
+    expect(
+      (await source.listUser!(f.context)).entries.find((e) => e.id === sharedEntry.id)?.state,
+    ).toBe('available');
+    // Custom hosts do not opt in by naming their directory .kite-code.
+    const isolated = f.source();
+    try {
+      expect(
+        (await isolated.listUser!(f.context)).entries
+          .filter((e) => e.name === 'notes')
+          .map((e) => e.id),
+      ).toEqual(['user-skill.notes']);
+    } finally {
+      await isolated.dispose!();
+    }
+    expect(existsSync(join(shared, 'SKILL.md'))).toBe(true);
+  } finally {
+    await source.dispose!();
+    f.close();
+  }
+});
+
+test('a linked .agents root cannot import arbitrary Skills', async () => {
+  const f = fixture('.kite-code');
+  try {
+    f.skill(join(f.userRoot, 'skills', 'mine'), 'mine');
+    symlinkSync(
+      f.userRoot,
+      join(f.root, '.agents'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    expect(
+      (await discoverInstalledUserSkills(f.userRoot, join(f.root, '.agents'))).map((e) => e.id),
+    ).toEqual(['user-skill.mine']);
+  } finally {
     f.close();
   }
 });

@@ -184,6 +184,8 @@ export interface ExecutionScope {
   contextRefreshOf?: string;
   overflowRecovery?: import('../../compression-window').ContextOverflowRecovery;
   compressionId?: string;
+  /** Original receipt to recheck when the summary replaces its history. */
+  workspaceActivityId?: string;
   /** Core-owned state at the boundary before this replaceable Model attempt. */
   continuation?: Json;
   run: RunRecord;

@@ -2,6 +2,8 @@
 
 状态：active
 
+当内置计划来源仅报告关闭状态及标准说明时，模型侧的 runtime-state 只保留 `plan_requirement: {"status":"disabled"}`。原来源仍保留 Run 身份及完整说明。其他状态和额外观察不裁剪。
+
 读取时机：修改模型消息顺序、Runtime context、Plan/Mode/Authorization 提醒、上下文压缩或 prompt cache 布局时。
 
 验证：当前通用基线执行 `bun test packages/agent/test/isolated/context/model-context.test.ts packages/agent/test/isolated/context/sources.test.ts packages/agent/test/isolated/context/compression.test.ts packages/agent/test/isolated/business/planning.test.ts`、原生产 [Prompt 真实终端旅程](../../tests/tui-system/scenarios/prompt-contract-v2-production.test.ts)与 `bun run typecheck`；旧 Runtime 专项仍由各历史 owner 的原测试解释，不代替当前基线证据。

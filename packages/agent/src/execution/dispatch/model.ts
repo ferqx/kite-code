@@ -175,6 +175,9 @@ export async function performModel(
         ...(scope.compressionId
           ? {
               compressionId: scope.compressionId,
+              ...(scope.workspaceActivityId
+                ? { workspaceActivityId: scope.workspaceActivityId }
+                : {}),
               ...(scope.imageArchiveDirectory ? { imageArchiveDirectory: true } : {}),
             }
           : {}),

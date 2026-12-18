@@ -1019,7 +1019,8 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     method.startsWith('workspaceChanges.') &&
     input.side !== undefined &&
     input.side !== 'source' &&
-    input.side !== 'worktree'
+    input.side !== 'worktree' &&
+    !(typeof input.side === 'string' && /^activity-[a-f0-9]{64}$/.test(input.side))
   )
     throw Error('invalid_native_request');
   if (

@@ -1,6 +1,6 @@
 # Git Worktree 工具
 
-`builtin.shell` 注册 `git.worktree@1`，模型名为 `git_worktree`，提供 `list/create/remove/observe/use/exit`。外层工具不持有进程槽或串行资源；Git 调用由现有 `shell.command@1` 的受管 worker 以独立 argv 执行。Electron Node 宿主使用当前 Electron 的 Node 模式运行 worker。创建返回路径，保留来源 checkout 和 Session cwd；只有明确 `use/exit` 改当前会话执行根，不维护第二份 Git 工作树库存。
+`builtin.shell` 注册 `git.worktree@1`，模型名为 `git_worktree`，公开 `create/exit`，保留内部兼容动作。外层工具不持有进程槽或串行资源；Git 调用由现有 `shell.command@1` 的受管 worker 以独立 argv 执行。Electron Node 宿主使用当前 Electron 的 Node 模式运行 worker。公开 create 确认进入后切换当前会话执行根，exit 返回原根。普通 Shell 创建只产生 Git 工作树，不维护第二份 Git 工作树库存。
 
 ## 输入与产品边界
 
@@ -26,13 +26,13 @@ create 可省略 path，可信默认根为 `~/.kite-code/worktrees/`，最终目
 
 Auto 下准确 `builtin.shell/git.worktree@1` Tool 不调用 generic check 或人工审批，封闭内部 Job 只继承经 Store 完整核实的原 Auto 免审来源；普通 Shell 即使命令相同也不取得该例外。手动模式的一次创建／删除批准仍覆盖原 Tool 的两个封闭步骤，正常外部范围各一张业务卡。prepare 仍按所属变更分类，不改 safeRead，也不免除 Job 派发检查。[准确资产描述](../../permissions/shell.ts)在核验实际 worker 后封存配置身份；[授权边界](../../storage/sqlite/worktree-authorization.ts)核实际 builtin.shell 注册、同 Store／Session／root work／owner、原记录和步骤、权限、期限及原 prepare 的完整输出。mutation 必须使用其实际成功 prepared frame 的原 plan/digest。原来源、当前父子／Planning 策略、控制读集与撤销在最终派发事务再验；自定义独立人工上限不被吸收。普通 Shell 同命令统一范围与准确父链沿各自行为核验，不借用 Worktree 特例。
 
-`use` 只接收原生绝对 `path`，Host 只读核同一 Git commonDir、linked checkout 双向指针及真实目录身份；`exit` 不接收路径，只回原 Workspace 根。二者必须是原 Model 响应唯一 Tool，Tool 回执与 Session 执行根 epoch 在 Store 同事务提交。创建／通知、任意 Shell `cd/workdir` 和客户端阅读选择都不触发切换；退出不删除目录、登记、分支或文件。只读角色及 Planning 等原权限上限继续生效。
+`use` 只接收原生绝对 `path`，Host 只读核同一 Git commonDir、linked checkout 双向指针及真实目录身份；`exit` 不接收路径，只回原 Workspace 根。二者必须是原 Model 响应唯一 Tool，Tool 回执与 Session 执行根 epoch 在 Store 同事务提交。普通 Shell 创建、工作树通知、任意 Shell `cd/workdir` 和客户端阅读选择都不触发切换；退出不删除目录、登记、分支或文件。只读角色及 Planning 等原权限上限继续生效。
 
 [Host 根解析](../../../../../apps/service/src/session-execution-root.ts)在审批前冻结来源／目标物理身份，目标身份进入原命令摘要，执行前重验；同路径替换拒绝。下一 Model step 将 Files、Shell 默认 cwd、权限修订、项目指令与检查点一起绑定同一根。逻辑 Workspace 和 Session 身份不变，不改其他会话或既有 child；新 child／Fork 继承准确来源根。已派发 Job 持原 scope 和 Run lease，旧资源不因切根释放。失败／取消没有成功切换，冷恢复读取原 epoch，不能用当前目录补造原执行。完整 Store 和 Runtime 边界见[持久层](../../storage/README.md)和[Agent owner](../../../README.md)。
 
 [通知 helper](notification.ts)只在原创建 owner 已保存稳定成功后，沿现有 sendStableAgentMessage 向 parent 排队确定正文；用实际执行组根关系区分根与子会话，不以 quiescent 作为通知门槛。原 owner 合法恢复可续接同一正文和持久消息身份，新 Execution 历史回执不另发。单次 Tool 回执的 parentNotification 区分 queued/accepted:true、预检或稳定记录保存失败的 failed/accepted:false，以及入队受理不可核实的 outcome_unknown/accepted:null；只表示消息情况，Git outcome 保持。稳定操作记录保存原 Git 回执，消息受理继续由原邮箱 command 持久化；没有队列确认不能宣称父已收到。
 
-父通过现有消息转发给相关直接 child，idle child 需明确 follow-up 才开启新轮。[Task owner](../../extensions/task/README.md)维护投递、接收和完成通知的区别；本工具不广播、不建立目录使用租约，也不新增编辑独占或并行限制。两个可写 child 可共享或分别使用目录；创建与通知均不迁移 cwd，不把路径消息变成编辑授权。
+父通过现有消息转发给相关直接 child，idle child 需明确 follow-up 才开启新轮。[Task owner](../../extensions/task/README.md)维护投递、接收和完成通知的区别；本工具不广播、不建立目录使用租约，也不新增编辑独占或并行限制。两个可写 child 可共享或分别使用目录；接收路径通知不会迁移 cwd，不把路径消息变成编辑授权。
 
 list、create 准备和 use 共用经过验证的 Git 来源。工作区本身必须是实际检出，或当前目录能在已授权边界内找到真实检出根。来源没有可核实的 Git 元数据时返回 `not_git_repository`。Git 查找使用已验证检出根的父目录作为边界，并继续执行 Git 自身的仓库安全校验。独立选中的 bare 仓库可读取登记，不能创建或切换。
 
@@ -60,7 +60,7 @@ use 对缺失或未登记目标返回 `not_linked_worktree`，对其他仓库返
 
 [错误分类](errors.ts)只给新观察到的失败增加可选 `details.failure`，工具和协议仍为1。`process_start` 来自实际 spawn 失败，`git_permission_denied/permission_denied` 来自明确文件访问拒绝，`git_command` 来自已启动 Git 的非零退出码；其余检查为 `verification`。保留有限 errno、退出码与原业务 code，不从 stderr 文本或旧 `git_operation_failed` 推测审批拒绝。新回执不发布 Git 原始 stderr，避免其中的路径、URL 或凭据进入诊断。外层 Runtime 的权限拒绝继续使用原事实，不伪造 worker 帧。清理失败保留主因及 `cleanupUnconfirmed`，mutation 和原 Job 不降级为未执行。
 
-[模型回执](../git-worktree.ts)根据已记录的失败原因和变更状态附上下一步指引，稳定失败回读沿相同的呈现逻辑。没有分类的旧失败按原事实说明，部分作用、未知结果或清理未确认时引导模型通过原 `operation_ref` 观察原操作。通用[系统提示](../../model-context.ts)保留工作树的工具选择规则。创建路径、切换执行根和删除的要求由 `git_worktree` 的工具声明说明。
+[模型回执](../git-worktree.ts)根据已记录的失败原因和变更状态附上下一步指引，稳定失败回读沿相同的呈现逻辑。没有分类的旧失败按原事实说明，部分作用、未知结果或清理未确认时引导模型通过原 `operation_ref` 观察原操作。工具声明区分专用创建并进入与[普通 Shell 按路径操作](../shell.README.md)。普通命令不写入受管回执，不授予额外权限。
 
 ## 删除保护
 

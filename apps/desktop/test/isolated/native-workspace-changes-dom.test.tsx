@@ -114,7 +114,10 @@ async function fixture(
         if (state.legacyHost && input.knownReadId) throw Error('invalid_native_request');
         if (state.listMode === 'failure') throw Error('git_read_failed');
         if (state.listMode === 'filters') throw Error('workspace_changes_filters_unsupported');
-        const checkout = input.side && state.worktreePair?.[input.side];
+        const checkout =
+          input.side === 'source' || input.side === 'worktree'
+            ? state.worktreePair?.[input.side]
+            : undefined;
         const entries = input.side === 'source' ? state.sourceEntries : state.entries;
         const result: NativeResult = {
           kind: 'workspaceChanges.page',

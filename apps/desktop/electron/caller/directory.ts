@@ -189,6 +189,20 @@ export function workspaceFolderPath(
   )
     throw new ClientError('workspace_folder_unavailable');
   const workspace = observed.workspaces.find(({ id }) => id === snapshot.view.session.workspaceId);
+  if (workspace && request.executionRootRevision?.startsWith('activity-')) {
+    const root = this.activityCheckouts.resolve(
+      {
+        generation: request.generation,
+        viewSelection: request.viewSelection,
+        storeId: observed.storeId,
+        sessionId: snapshot.view.session.id,
+        workspaceId: workspace.id,
+      },
+      workspace.rootUri,
+      request.executionRootRevision,
+    );
+    return fileURLToPath(root.rootUri);
+  }
   const status = this.workspaceChanges.selectedOverview();
   if (
     !workspace ||

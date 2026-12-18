@@ -241,17 +241,29 @@ native(
       ['read_file', { path: join(target, 'native-write.txt') }],
     ] as const;
     let reviews = 0;
+    let searched = false;
     const provider = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
       async fetch(request) {
         const body = (await request.json()) as {
-          tools?: unknown[];
+          tools?: { function: { name: string } }[];
           messages: { role: string; content: unknown }[];
         };
         const reviewing = !body.tools?.length;
         if (reviewing) reviews++;
-        const call = reviewing ? undefined : calls[requests.push(body) - 1];
+        const discover =
+          !reviewing &&
+          !searched &&
+          !requests.length &&
+          body.tools?.some((t) => t.function.name === 'search_tools') &&
+          !body.tools.some((t) => t.function.name === 'git_worktree');
+        if (discover) searched = true;
+        const call = reviewing
+          ? undefined
+          : discover
+            ? ['search_tools', { name: 'git_worktree' }]
+            : calls[requests.push(body) - 1];
         const delta = reviewing
           ? {
               content: JSON.stringify({
@@ -373,6 +385,11 @@ native(
       }
       const rows = await f.store.listExecutions('s');
       const tools = rows.filter((row) => row.kind === 'tool');
+      if (searched)
+        expect(tools.shift()?.result).toMatchObject({
+          outcome: 'succeeded',
+          content: expect.stringContaining('selected_tools'),
+        });
       expect(
         tools.map((row) => row.status),
         JSON.stringify(tools.map((row) => row.result)),
@@ -407,7 +424,9 @@ native(
       expect(tools[5]?.input).toMatchObject({ path: join(target, 'native-write.txt') });
       expect(JSON.stringify(tools[5]?.result)).toContain('RECOVERY_UNCOMMITTED_ONLY');
       expect((await f.runtime.getExecution(ready.modelId))?.result).toEqual(original?.result);
-      expect(rows.filter((row) => row.kind === 'model' && row.runId)).toHaveLength(7);
+      expect(rows.filter((row) => row.kind === 'model' && row.runId)).toHaveLength(
+        searched ? 8 : 7,
+      );
       expect(requests).toHaveLength(7);
       expect(new Set(rows.filter((row) => row.runId).map((row) => row.runId)).size).toBe(1);
       expect(await f.runtime.getSessionExecutionRoot({ sessionId: 's' })).toMatchObject({
@@ -424,10 +443,17 @@ native(
           .reverse()
           .find(
             (message) =>
-              message.role === 'user' && String(message.content).includes('current_workspace_root'),
+              message.role === 'user' &&
+              String(message.content).includes('current_project_instructions'),
           );
         const active = JSON.parse(String(update?.content));
-        expect(active.current_workspace_root).toBe(index < 4 ? target : source);
+        expect(active.current_workspace_root).toBeUndefined();
+        const environment = request.messages
+          .filter((m) => m.role === 'user' && String(m.content).startsWith('<environment_context>'))
+          .at(-1)?.content;
+        expect(environment).toContain(`<project_root>${source}</project_root>`);
+        if (index < 4) expect(environment).toContain(`<cwd>${target}</cwd>`);
+        else expect(environment).not.toContain('<cwd>');
         const instructions = JSON.stringify(active.current_project_instructions);
         expect(instructions).toContain(
           index < 4 ? 'RECOVERY_TARGET_PROJECT_MARKER' : 'RECOVERY_SOURCE_PROJECT_MARKER',

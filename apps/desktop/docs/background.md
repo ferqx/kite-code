@@ -110,6 +110,10 @@ Shell 终态专项复测在实窗见到最后一段受控回复后继续等待 S
 
 2026-12-05，在 macOS 普通 Electron 窗口冷开此前的合成工作树会话，摘要显示准确路径和分离 HEAD。外部新增、移除一个文件后，摘要从一个变更文件更新为两个，再恢复为一个。变更列表使用同一工作树，返回会话后摘要恢复，采样未发现来源目录闪现，全程零新增模型请求。[真实 Git 回归](../test/isolated/workspace-changes-execution-root.test.ts)另核详情范围和退出后旧读取失效。
 
+普通本机会话按[工具记录顺序](../src/desktop/session-execution-environment.ts)选择最近可核实的 Shell 启动目录或成功的内置 Files 写入／编辑目录。Main 从实际 Job 或原执行输入和发布回执获取路径，重开时重新读取，按 [Git 登记](../electron/workspace-changes/shell-environment.ts)限制候选目录，与模型环境共用[检出根、双向指针与分支核验](../../../packages/agent/src/tools/git-worktree/execution-root.ts)。桌面仍独立执行受保护路径和本机读取检查。后台轮询按原启动位置归并，显式进入、退出和相对路径写入回到执行根展示。首发配对保留独立双侧观察。
+
+[会话摘要](../src/desktop/use-conversation-summary.tsx)以同一检出提供目录、分支、统计、差异和打开入口。缓存只恢复展示。Main 按连接、选择代次、Store、项目、会话和物理目录身份签发只读标识，Git Worker 在独立观察中读取，打开文件夹前再次核实。Renderer 不能传入目录。标识失效时不从原项目拼接统计或详情。见[原生检出回归](../test/isolated/activity-checkout.test.ts)和[面板切换回归](../test/isolated/native-shell-environment-dom.test.tsx)。
+
 摘要的目录行在当前本机会话核实后提供「在文件管理器中打开」，行尾以常显图标提示整行可点击。[Native IPC](../electron/native-ipc.ts) 接收当前会话选择代次及可用的执行根修订。Main 从本机项目登记或当前已核实的执行工作树解析路径，核对目录和选择后，通过 Electron 的 `shell.openPath` 交给系统文件管理器。切换期间保留目录行，启用操作前核实目标会话与目录。打开失败使用原操作 Toast。[主进程回归](../test/native-caller.test.ts)覆盖目录绑定、修订过期和路径被替换。[界面回归](../test/isolated/native-session-shell-dom.test.tsx)覆盖同一会话刷新、切换及失败后重试。macOS Electron 44.3.0 的隔离窗口中，核对键盘焦点、目录缺失时的提示与草稿保留、重试和切换后的鼠标操作，两次有效操作均由系统接收了显示的目录。
 
 [NativeDesktop](../src/native.tsx) 从目标会话的目录记录立即建立环境区。目录与 Git 展示按连接、Store、会话和登记项目范围缓存，独立于输入区的准备和历史分页。同一会话回访及同一执行根重新核实时可沿用上次核实的目录和分支。新执行根到达后接管原位展示，迟到回包沿原选择资格处理。目录尚未核实时沿用同一个禁用的文件夹按钮。[变更摘要](../src/native-workspace-changes.tsx)在确认 Git 仓库后向「上下文」下方的「变更」区提供当前分支和变更统计。当前分支或「分离 HEAD」显示在变更行左侧。有变更时统计在同行右侧原位更新。普通目录省略整个变更区。已核实的后台列表仍按同一连接和历史代次恢复，Shell 停止和子 Agent 详情读取等当前选择准入。[会话切换回归](../test/isolated/native-session-shell-dom.test.tsx)挂起选择、模型、历史和 Git 资料，覆盖普通目录、分支先于统计、执行根更换及后台列表归属。

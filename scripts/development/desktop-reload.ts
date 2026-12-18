@@ -15,7 +15,8 @@ import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type { DevelopmentServiceReload } from '../../apps/desktop/electron/development';
-import { buildSkillCli, skillInstallerScripts } from '../../apps/service/scripts/build-skill-cli';
+import { buildSkillCli } from '../../apps/service/scripts/build-skill-cli';
+import { copySkillAssets } from '../../packages/agent/scripts/copy-skill-assets';
 import { buildShellSupervisor } from '../../packages/agent/src/jobs/build-shell-supervisor';
 import { buildWindowsStartupWorktreeGuardian } from '../../packages/agent/src/jobs/build-windows-startup-worktree-guardian';
 import { buildStorageAssets } from '../../packages/agent/src/storage/worker/build-assets';
@@ -161,7 +162,7 @@ const serviceWorkspaces = [
 ];
 const serviceSources = [
   ...serviceWorkspaces.map((workspace) => `${workspace}/src`),
-  skillInstallerScripts,
+  'packages/agent/assets/skills',
 ];
 export function developmentServiceSourceRoots(root: string): string[] {
   return serviceSources.map((source) => join(root, source));
@@ -177,7 +178,7 @@ export function developmentSourceSha256(root: string): string {
     )) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) visit(path);
-      else if (entry.isFile() && sourceFile.test(entry.name)) {
+      else if (entry.isFile() && isDevelopmentServiceSource(root, path)) {
         const bytes = readFileSync(path);
         hash
           .update(relative(root, path).replaceAll('\\', '/'))
@@ -211,6 +212,8 @@ async function buildDevelopmentWorkspaceGeneration(
     const agent = manifest.name === '@kite-ai/agent';
     const generatedAssets = agent
       ? new Set([
+          join(dist, 'skills/office'),
+          join(dist, 'skills/skill-installer'),
           join(dist, 'tools/git-worktree'),
           join(dist, 'platform/process/shell-supervisor.js'),
           join(dist, 'platform/process/windows-startup-worktree-guardian.js'),
@@ -235,6 +238,7 @@ async function buildDevelopmentWorkspaceGeneration(
     });
     if (!built.success) throw new AggregateError(built.logs, 'development_workspace_build_failed');
     if (agent) {
+      copySkillAssets(join(packageRoot, 'assets/skills'), join(destination, 'skills'));
       await prepareDesktopSqliteEngine(destination, join(root, '.cache/desktop-sqlite'));
       await buildShellSupervisor(destination);
       await buildStorageAssets(destination);
@@ -503,6 +507,7 @@ if (import.meta.main) await runServiceProcess();
 
 export function isDevelopmentServiceSource(root: string, file: string): boolean {
   const path = relative(root, file).replaceAll('\\', '/');
+  if (path.startsWith('packages/agent/assets/skills/')) return true;
   return serviceSources.some((source) => path.startsWith(`${source}/`)) && sourceFile.test(path);
 }
 

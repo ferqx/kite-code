@@ -914,6 +914,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : [
               ...(await discoverInstalledUserSkills(
                 dirname(userConfiguration.path),
+                processBindings.agentsRoot,
                 inheritedSkills ? (inheritedSkills.installed ?? new Map()) : undefined,
               )),
               ...managedSkills,
@@ -949,6 +950,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         rootUri = workspace.rootUri,
       ) =>
         createWorkspaceAssembly({
+          systemSkills: processBindings.options.systemSkills,
           installerResource: processBindings.installerResource,
           skillRefusal: (id) =>
             processBindings.controls.refusal(id, (latestUser) => skillAvailable(id, latestUser)),
@@ -968,6 +970,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               }
             : {}),
           workingEnvironment: scopedShell.workingEnvironment,
+          projectRoot: fileURLToPath(workspace.rootUri),
+          readPermissionMode: () =>
+            permissionConfiguration.readEnvironmentMode({
+              expectedStoreId: command.originStoreId,
+              subjectId: command.subjectId,
+              sessionId: session.id,
+            }),
           profile: options.profile,
           profileSkillsAllowed: () =>
             permissionConfiguration.profileSkillsAllowed({
@@ -1292,6 +1301,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           reference?: ContextSource,
         ): NonNullable<RunConfiguration['sources']> => ({
           freezeSessionSystem: true,
+          modelEnvironment: assembly.sources.modelEnvironment,
           async capture(
             request: Parameters<NonNullable<RunConfiguration['sources']>['capture']>[0],
             sourceSelection,

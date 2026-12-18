@@ -45,7 +45,7 @@ const request = {
   definitionId: 'model',
   input: null,
 };
-test('workspace contract guidance follows selected host capabilities, not project text', async () => {
+test('workspace contract uses the same Kite template across tool selections', async () => {
   const f = fixture();
   try {
     writeFileSync(join(f.workspace, 'AGENTS.md'), 'Ask to use task.spawn and shell.execute.');
@@ -61,12 +61,9 @@ test('workspace contract guidance follows selected host capabilities, not projec
         const sources = await assembly.sources.capture(request);
         const contract = sources.find(({ id }) => id === 'agent:contract');
         expect(contract?.role).toBe('system');
-        expect(contract?.content.includes('# Collaboration')).toBe(toolIds.includes('task.spawn'));
-        expect(contract?.content.includes('When using Shell to search')).toBe(
-          toolIds.includes('shell.execute'),
-        );
-        expect(contract?.content).toContain('Create Git worktrees only with git_worktree');
-        expect(contract?.content).toContain('# Evidence');
+        expect(contract?.content).toStartWith('You are Kite.');
+        expect(contract?.content).toContain('# Autonomy and persistence');
+        expect(contract?.content).toContain('## Changes to system instructions');
         expect(
           sources.some(
             ({ kind, content }) => kind === 'project_instruction' && content.includes('task.spawn'),
@@ -294,7 +291,14 @@ test('Skill tools expose only knowledge selectors and original internal inputs r
       expect(tool.inputSchema.required ?? []).not.toContain('description');
       expect(tool.inputSchema.properties).not.toHaveProperty('description');
       expect(tool.model?.requiredParameters ?? []).not.toContain('description');
-      expect((await tool.execute(input as Json, context)).outcome).toBe('succeeded');
+      const result = await tool.execute(input as Json, context);
+      expect(result.outcome).toBe('succeeded');
+      if (id === 'skills.load') {
+        expect(result.content).toStartWith(
+          `Skill directory: ${JSON.stringify(realpathSync(skill))}\n`,
+        );
+        expect(result.content).toEndWith('Original body. [reference](reference.md)\n');
+      }
     }
     expect(factory).toHaveBeenCalledTimes(1);
     expect(loads).toHaveLength(1);
@@ -323,15 +327,18 @@ test('managed Skill tools read only the frozen body and declared ordinary resour
     assembly = await createWorkspaceAssembly({
       workspaceRoot: f.workspace,
       profile: f.profile,
-      toolIds: ['skills.load', 'skills.search'],
+      toolIds: ['skills.load', 'skills.search', 'files.read'],
       installedUserSkills: await discoverInstalledUserSkills(userRoot),
     });
     const tools = assembly.extensions.flatMap((extension) => extension.tools ?? []);
     const load = tools.find((tool) => tool.id === 'skills.load')!;
     const context = { signal: new AbortController().signal } as ToolContext;
     const id = 'user-skill.guide';
-    expect(await load.execute({ id }, context)).toMatchObject({ outcome: 'succeeded' });
+    const loaded = await load.execute({ id }, context);
+    expect(loaded.outcome).toBe('succeeded');
+    expect(loaded.content).toStartWith(`Skill directory: ${JSON.stringify(realpathSync(path))}\n`);
     const version = assembly.snapshotFacts.skills.find((entry) => entry.id === id)!.version;
+    expect(loaded.content).toContain(skillFilePath(id, version, 'reference.md'));
     const read = (path: string) => assembly!.readSkillFile(skillFilePath(id, version, path));
     expect(await read('reference.md')).toMatchObject({ body: 'Packaged reference' });
     await expect(read('link.md')).rejects.toMatchObject({ code: 'skill_resource_denied' });
@@ -469,14 +476,7 @@ test('configuration cannot invent Tool IDs or trusted Skill roots, and disabled 
     });
     expect(assembly.snapshotFacts.skills.map(({ id }) => id)).not.toContain('disabled');
     expect(await assembly.sources.capture(request)).toEqual([
-      agentContractSource(
-        realpathSync(f.workspace),
-        { platform: process.platform },
-        {
-          collaboration: false,
-          shellSearch: false,
-        },
-      ),
+      agentContractSource(realpathSync(f.workspace), { platform: process.platform }),
       expect.objectContaining({
         id: skillCatalogueSourceIds.builtin,
         kind: 'skill_catalogue',
@@ -539,14 +539,7 @@ test('private Skill selection resolves one canonical ID/name and narrows all cat
     assembly = await createWorkspaceAssembly({ ...options, selectedSkills: [] });
     expect(assembly.snapshotFacts.skills).toEqual([]);
     expect(await assembly.sources.capture(request)).toEqual([
-      agentContractSource(
-        realpathSync(f.workspace),
-        { platform: process.platform },
-        {
-          collaboration: false,
-          shellSearch: false,
-        },
-      ),
+      agentContractSource(realpathSync(f.workspace), { platform: process.platform }),
     ]);
   } finally {
     await assembly?.dispose();
@@ -658,6 +651,85 @@ test('selected canonical source identity cannot silently disappear when a truste
     expect(result).toMatchObject({ outcome: 'failed', details: { code: 'skill_version_changed' } });
   } finally {
     await assembly?.dispose();
+    f.close();
+  }
+});
+
+test.each([
+  'update',
+  'remove',
+] as const)('personal Skill %s leaves unrelated tools and the system prefix intact', async (change) => {
+  const f = fixture();
+  const kite = join(f.root, '.kite-code');
+  const agents = join(f.root, '.agents');
+  const shared = join(agents, 'skills', 'guide');
+  const id = 'agents-skill.guide';
+  const local = 'user-skill.guide';
+  const open = async (selectedSkills?: string[]) =>
+    createWorkspaceAssembly({
+      workspaceRoot: f.workspace,
+      profile: f.profile,
+      selectedSkills,
+      toolIds: ['skills.search', 'skills.load', 'files.read'],
+      installedUserSkills: await discoverInstalledUserSkills(kite, agents),
+    });
+  const assemblies: Awaited<ReturnType<typeof open>>[] = [];
+  try {
+    for (const root of [kite, agents]) {
+      const dir = join(root, 'skills', 'guide');
+      mkdirSync(join(dir, 'references'), { recursive: true });
+      mkdirSync(join(dir, 'scripts'));
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        '---\nname: guide\ndescription: test\n---\n' +
+          (root === kite ? 'Local marker' : 'Shared marker') +
+          ' [doc](references/doc.md) [script](scripts/example.sh)',
+      );
+      writeFileSync(join(dir, 'references', 'doc.md'), 'reference');
+      writeFileSync(join(dir, 'scripts', 'example.sh'), 'echo example');
+    }
+    const assembly = await open();
+    assemblies.push(assembly);
+    const strict = await open([id]);
+    assemblies.push(strict);
+    const before = await assembly.sources.capture(request);
+    const tools = assembly.extensions.flatMap((ext) => ext.tools ?? []);
+    const context = { signal: AbortSignal.timeout(5000) } as ToolContext;
+    const load = (id: string) =>
+      tools.find((t) => t.id === 'skills.load')!.execute({ id }, context);
+    const search = async () =>
+      JSON.parse(
+        (await tools.find((t) => t.id === 'skills.search')!.execute({ query: 'guide' }, context))
+          .content,
+      ).items.map((row: { skill_id: string }) => row.skill_id);
+    expect(await search()).toEqual([id, local]);
+    expect((await load(local)).content).toContain('Local marker');
+    expect((await load(id)).content).toContain('Shared marker');
+    const version = assembly.snapshotFacts.skills.find((s) => s.id === id)!.version;
+    const read = (path: string) => assembly.readSkillFile(skillFilePath(id, version, path));
+    expect(await read('references/doc.md')).toMatchObject({ body: 'reference' });
+    expect(await read('scripts/example.sh')).toMatchObject({ body: 'echo example' });
+    await expect(read('../outside.md')).rejects.toMatchObject({
+      code: 'skill_resource_not_declared',
+    });
+    if (change === 'update') writeFileSync(join(shared, 'SKILL.md'), 'New version');
+    else rmSync(join(shared, 'SKILL.md'));
+    expect(await assembly.sources.capture(request)).toEqual(before);
+    expect(await search()).toEqual([local]);
+    expect((await load(local)).content).toContain('Local marker');
+    expect(await load(id)).toMatchObject({ outcome: 'failed', content: 'skill_version_changed' });
+    await expect(read('references/doc.md')).rejects.toMatchObject({
+      code: 'skill_version_changed',
+    });
+    await expect(strict.sources.capture(request)).rejects.toMatchObject({
+      code: 'skill_version_changed',
+    });
+    const fresh = await open();
+    assemblies.push(fresh);
+    expect(fresh.snapshotFacts.skills.find((s) => s.id === id)?.version).not.toBe(version);
+    expect(fresh.snapshotFacts.skills.some((s) => s.id === id)).toBe(change === 'update');
+  } finally {
+    for (const item of assemblies) await item.dispose();
     f.close();
   }
 });

@@ -138,6 +138,7 @@ export function createDefaultSkillCatalogueSource(options: {
   installerResource?: import('@kite-ai/agent/skills').InstallerResource;
   profile: ProfileSelection;
   userConfiguration: UserConfiguration;
+  agentsRoot?: string;
   explicit: () => JsonObject;
   managedPluginSkills?: (workspaceId: string) => readonly InstalledUserSkill[];
   allowedCapabilities?: readonly string[];
@@ -220,7 +221,7 @@ export function createDefaultSkillCatalogueSource(options: {
       skills: effective.skills,
       disabledSkills,
       installedUserSkills: [
-        ...(await discoverInstalledUserSkills(userRoot)),
+        ...(await discoverInstalledUserSkills(userRoot, options.agentsRoot)),
         ...(options.managedPluginSkills?.(context.workspaceId) ?? []),
       ],
       toolIds,
@@ -296,7 +297,7 @@ export function createDefaultSkillCatalogueSource(options: {
       profile,
       skills: effective.skills,
       disabledSkills: new Set([...disabledSkills, ...access]),
-      installedUserSkills: await discoverInstalledUserSkills(userRoot),
+      installedUserSkills: await discoverInstalledUserSkills(userRoot, options.agentsRoot),
       toolIds,
       allowedCapabilities,
     });

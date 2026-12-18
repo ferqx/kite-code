@@ -60,6 +60,7 @@ import {
   type SealedModelSources,
 } from './contracts';
 import type { AgentRuntime } from './core';
+import { environmentId, environmentSource } from './environment-context';
 import { createLoopContext } from './loop-context';
 import { settleCancelledHandoff } from './recovery';
 import { SessionPrefix } from './session-prefix';
@@ -589,6 +590,7 @@ export async function executeRunWithThread(
     let capturedRequests = new Map<string, SourceRequest>();
     let sourceSelection: ContextSourceSelection | undefined;
     let childNaming: ContextSource | null = null;
+    let environment: ContextSource | undefined;
     const restoredPlanProgressId = `builtin.planning:restored_progress:${run.id}`;
     const capture = async (
       requests: Iterable<SourceRequest> = sourceRequests.values(),
@@ -629,7 +631,7 @@ export async function executeRunWithThread(
           requests: requestList,
         }),
       );
-      for (const source of [childRole, childNaming, continuationSource]) {
+      for (const source of [childRole, childNaming, continuationSource, environment]) {
         if (!source) continue;
         if (sources.has(source.id)) throw new AgentError('context_source_namespace_collision');
         sources.set(source.id, source);
@@ -683,7 +685,7 @@ export async function executeRunWithThread(
             // Preserve the sealed system prefix. The latest root update carries only
             // this checkout's instructions, including an empty set after a switch.
             const content = JSON.stringify({
-              current_workspace_root: currentRoot,
+              ...(environment?.id !== environmentId && { current_workspace_root: currentRoot }),
               current_project_instructions: [...sources.values()]
                 .filter(
                   (source) => source.kind === 'project_instruction' && source.scope === currentRoot,
@@ -851,6 +853,13 @@ export async function executeRunWithThread(
         });
       // A Model decision depends on its own request set. Later sibling targets are
       // retained for the next Model, but cannot widen an unrelated Tool's check.
+      environment = sealed
+        ? sealed.sources.find(({ id }) => id === environmentId || id === 'agent:workspace-paths')
+        : await environmentSource(
+            this.options.store,
+            scope.bindings,
+            historySnapshot.workspaceActivity,
+          );
       capturedRequests = projection.requests;
       sourceSelection = projection.selection;
       const spawn = scope.bindings.tools.get('task.spawn');

@@ -117,8 +117,8 @@
       "files": [
         {
           "path": "SKILL.md",
-          "bytes": 35494,
-          "sha256": "799450bbcd2414234a727f2cbdbc6f22b89b8a423bc89cfbdadc8bb02f4d9f63"
+          "bytes": 35511,
+          "sha256": "adda4ef05bc5e1aaa37459f17bc7085a0fd58dd9b39ea000adbdbf1bf9c461ab"
         },
         {
           "path": "verify-sum.ts",

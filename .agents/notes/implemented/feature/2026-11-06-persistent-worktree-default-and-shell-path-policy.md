@@ -12,7 +12,7 @@ create 可省略 path，可信 Host 从 homedir() 捕获默认根，按来源／
 
 普通 Service 不再自动注入 Profile、配置、认证、Browser、controlBase 和整运行目录的路径遮挡，风险材料读取也不按这些位置额外拒绝。已有批准范围、系统危险命令兜底、执行资产身份、Linux 原生启动必要的准确 binary RO、进程监管、取消和 unknown 保持。自定义宿主显式权限和 confined 合同没有由普通默认行为变更覆盖；Files／Native 文件保护不变。
 
-模型合同、Shell 描述与可写子角色指导要求只用 git_worktree 创建，工具不可用时不以 Shell／脚本兜底；不新增 Shell AST 命令拒绝或宣称能拦截任意程序间接调用。当前完整规则归[Worktree owner](../../../../packages/agent/src/tools/git-worktree/README.md)、[Shell owner](../../../../packages/agent/src/tools/shell.README.md)、[Jobs owner](../../../../packages/agent/src/jobs/README.md)和[工具手册](../../../../docs/handbook/features/tools-and-approvals.md)。
+2026-12-18 更新：为允许同一会话跨工作树执行，原先只用 git_worktree 创建的指导已取消。需要自动进入时用专用工具；保留执行根时可经普通 Shell 创建持久工作树，核实后逐次传 workdir 和绝对文件路径。调用方需持续指定目标，外部文件不进入原工作区检查点。原持久路径要求和审批边界保留，禁止绕过拒绝或重复未知操作。不新增 Shell AST 命令拒绝或宣称能拦截任意程序间接调用。当前完整规则归[Worktree owner](../../../../packages/agent/src/tools/git-worktree/README.md)、[Shell owner](../../../../packages/agent/src/tools/shell.README.md)、[Jobs owner](../../../../packages/agent/src/jobs/README.md)和[工具手册](../../../../docs/handbook/features/tools-and-approvals.md)。
 
 该决定部分调整[原 Worktree 决定](2026-11-06-git-worktree-tool.md)的显式创建路径边界，并补充[业务批准与通知决定](2026-11-06-worktree-business-authorization-and-notification.md)的默认目标证明。原重叠拒绝、删除保护、业务批准复用、消息、原 owner 恢复及平台资格继续适用；工具与协议版本没有升级。
 

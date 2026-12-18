@@ -23,6 +23,19 @@ export function bundledOfficeSkillDirectory(): string | undefined {
   return undefined;
 }
 
+export async function officeSkillNotices() {
+  const root = bundledOfficeSkillDirectory();
+  if (!root) throw new SkillError('skill_unavailable');
+  const notices = new Map<string, string>();
+  for (const file of upstream.sharedFiles) {
+    const bytes = await readFile(join(root, file.path));
+    if (bytes.length !== file.bytes || hash(bytes) !== file.sha256)
+      throw new SkillError('skill_version_changed');
+    notices.set(file.path, bytes.toString('utf8'));
+  }
+  return notices;
+}
+
 function createOfficeSkillSource(key: OfficeSkill) {
   const { name, directory, description, files } = upstream.skills[key];
   const textFiles = files.filter((file) => !('binary' in file && file.binary));

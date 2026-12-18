@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -74,6 +75,7 @@ import {
 import { skillCliRuntime } from './skill-cli-runtime';
 import { encodeServiceStartupDiagnostic } from './startup-diagnostic';
 import { measureServiceStartup } from './startup-timing';
+import { initializeSystemSkills } from './system-skills';
 import {
   createProfileTraceRuntime,
   type ProfileTraceRuntime,
@@ -81,6 +83,7 @@ import {
   TraceRuntimeCleanupError,
 } from './trace-runtime';
 import { createTrajectorySource } from './trajectory';
+import { userConfigurationPath } from './user-configuration-path';
 import {
   borrowWindowsPairedArtifact,
   retainWindowsPairedArtifact,
@@ -298,6 +301,10 @@ export async function assembleProcessService(
         ? await configure(startup, hostContext)
         : createDefaultProcessConfiguration({
             ordinaryHostTools: true,
+            systemSkills: await initializeSystemSkills(
+              dirname(userConfigurationPath(homedir())),
+              skillCliRuntime()?.installer,
+            ),
             computerAccess:
               process.platform === 'darwin' && isDesktopPairedStartup(startup)
                 ? () => macComputerAccess(shell?.env.KITE_AGENT_DESKTOP)

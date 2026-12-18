@@ -66,6 +66,8 @@ Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发�
 
 ## 会话执行工作树
 
+[模型请求装配](src/configuration/create-run-binding.ts)从登记 Workspace 取得项目路径，[工作区装配](src/assembly.ts)按当前会话执行根和已确认的操作目录核对 Git 工作树。模型与桌面共用[同仓检出及 HEAD 核验](../../packages/agent/src/tools/git-worktree/execution-root.ts)。Shell 信息取自当前装配，权限模式由会话已有的只读入口提供。外部权限接管或查询失败时省略模式。环境快照不替代任何授权检查。子目录向上定位最近的 Git 检出，其他检出需与项目共用 Git 元数据且指针双向一致。没有有效候选时使用默认执行目录所属检出，非 Git 目录的内部核验结果为 null，模型上下文省略工作树字段。见[同轮真实 Git 与请求回归](test/isolated/session-execution-root.test.ts)。
+
 [执行上下文](src/session-execution-root.ts)统一解析登记项目根、会话选择和目录可用性。Shell 复用切换时的 Git 登记解析。项目指令只由可用的原项目目录初始化主根快照，关联工作树独立读取。清理保留已登记的位置，即使其他项目的原目录已被替换，也按本次删除目标检查占用。继续委派给原子会话时，沿用该子会话自己的当前目录，复核原工具、Shell 安装及权限配置。已派发任务的恢复仍核对原始执行上下文。目录不可用时，权限配置从 Store 读取会话执行根版本以保持派发一致性，无需读取物理目录，也不据此授予项目文件访问权。
 
 支持受管 Git 进程生命周期的 Native 配套 Service 暴露私有 `desktop_startup_worktree` 能力。收到首次发送时，预留事务创建并发布会话，同时保存该会话的用户消息。提交原输入会补齐附件引用、冻结起始提交并预留独占目标。Service 从已登记、可信的来源项目创建分离 HEAD 工作树，核对实际 Git 登记与物理目录，再将候选根交给附件准备和首轮受理。SQLite 在同一写事务裁决取消、执行根移交与首条 `run.start` 受理。Runtime 创建首轮时沿用原用户消息 ID 并将消息绑定到该轮。工作树移交后，已受理的输入或轮次沿普通停止路径处理。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
@@ -1056,7 +1058,11 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 ## 同源 Skill 知识目录
 
-新 Run 通过 `load_skill` 取得技能正文，参考资料由模型用 `read_file` 按需读取。项目技能摘要提供已核实的技能目录。内置和位于工作区外的技能由 [Skill 文件读取](src/skill-file-reads.ts)解析 `load_skill` 提供的只读地址，沿本次 Run 的技能绑定和版本读取声明资料。资料内容摘要进入本次文件读取授权，实际执行前重新核对。文件读取支持行范围和分页。[设计取舍](../../.agents/notes/implemented/simplification/2026-12-07-read-skill-files-with-read-file.md)
+开发和生产客户端的默认进程在 [Service 初始化](src/process-service.ts)时通过[系统技能发布器](src/system-skills.ts)从应用注册表及已核验 Office 资源构造内容快照，发布到用户配置文件旁的 `skills/.system/<sha256>/`，不从该目录发现技能。先在同卷临时目录写入并校验完整文件集，再改名发布。相同版本优先复用，异常副本保留并用带编号的完整目录恢复。拒绝使用链接目录。安装器启动命令随当前宿主装配，不进入落盘版本。由于历史会话和旧进程仍可能引用旧目录，不在启动时删除旧版。程序化注入的自定义宿主仍自行选择是否提供系统目录。
+
+内置目录中的 `directory` 只与当次服务绑定的技能 ID 和版本配对。加载时复核磁盘上的正文、配套文本和脚本。已有受管资料地址继续按原来源校验，Shell 使用已核验的安装器和 Office 程序入口。见[安装、升级和恢复测试](test/isolated/system-skills.test.ts)。
+
+新 Run 通过 `load_skill` 取得技能正文，参考资料由模型用 `read_file` 按需读取。项目技能摘要提供已核实的技能目录。加载本地技能时，正文前的 `Skill directory` 给出本次已核实的 SKILL.md 所在绝对目录，供解析相对引用。迁移后按本次绑定重新生成，技能版本仍取自原始正文。只有逻辑标识的内置技能省略此行。内置技能仅提供实际目录和正文。系统技能发布时按当前版本登记声明资料的绝对路径；[文件授权与读取](src/skill-file-reads.ts)按准确路径核对本 Run 的选择、能力及版本，复核整份技能后返回本次已校验的磁盘内容，禁止对这些资源写入或编辑。其他工作区外的技能由 [Skill 文件读取](src/skill-file-reads.ts)解析 `load_skill` 提供的只读地址，沿本次 Run 的技能绑定和版本读取声明资料。资料内容摘要进入本次文件读取授权，实际执行前重新核对。文件读取支持行范围和分页。[设计取舍](../../.agents/notes/implemented/simplification/2026-12-07-read-skill-files-with-read-file.md)
 
 受管包的共享资料沿原插件安装快照读取。[Skill 装配](src/skill-source.ts)把单个已安装技能绑定到准确包根及文件清单，[清单读取器](src/installed-user-skills.ts)在知识读取作用域内复核包内容摘要。共享资料清单读取上限为 16 MiB；超限只让共享资料不可用，技能正文仍可加载。技能声明的包内父相对引用经 Agent 核对文件路径和原始字节摘要后才交付。已验证的原路径随知识正文在工具结果及后继请求中提供，保留正文版本和资源回执各自的身份。冷恢复只重绑原快照。安装后缺失、替换、链接、清单异常及越界用隔离包验证。[受管包与恢复回归](test/isolated/agent-plugin-portable-skill.test.ts)
 
@@ -1106,7 +1112,9 @@ Service 校验 PDF helper 的摘要，并通过 `KITE_DOCUMENTS_HELPER` 和 `KIT
 
 Native 全局设置使用同一 source 的独立 `listUser(context)` 与 `user_skill_catalogue` capability。`GET /v1/config/user/skills?storeId=&afterId=&revision=&limit=&byteLimit=` 返回闭合 `UserSkillCataloguePage`：固定 `scope:user`，不含 Session／Workspace 身份或 Workflow 投影，`source.scope` 也只接受 user。它合并 defaults、同一用户配置适配器与可信宿主 explicit，读取用户配置文件所在根及已有 Profile `skills` root 中明确配置的位置，并纳入下述专用安装目录；不读取项目 JSONC、Workspace、trust 或项目指令，不扫描 home，也不创建隐藏 Session／Workspace。相对路径按用户配置目录解析，越界或 symlink 目标局部不可用。缺少配置且无用户 Skill 项时仍返回全局内置元数据，不创建目录；坏用户 JSONC 继续明确 unavailable。Workspace API 保留其工作区信任门禁。
 
-[用户安装目录](src/installed-user-skills.ts)固定为用户配置文件所在目录的 `skills`，默认 `~/.kite-code/skills`。Service 只接纳直接子目录中的普通 `SKILL.md`，跳过暂存、未发布入口和链接。安装条目以 `user-skill.<slug>` 标识，来源为 `user/.kite-code`。显式配置优先保留原配置 ID 或原位置。对安装项的可信读取根限于该技能目录。用户目录、正文和可信 Workspace 目录共用现有 reader 与 revision 校验。
+[用户技能发现](src/installed-user-skills.ts)扫描用户配置文件所在目录的 `skills`，条目 ID 为 `user-skill.<slug>`，来源为 `user/.kite-code`。默认宿主显式提供 `~/.agents`，同时扫描其 `skills` 子目录，条目 ID 为 `agents-skill.<slug>`，来源为 `user/.agents`。使用自定义配置文件的宿主仅在显式提供 `agentsRoot` 时扫描该来源。两个来源独立启停，子任务和恢复按原 ID 与摘要绑定。Service 只接纳直接子目录中的普通 `SKILL.md`，跳过暂存、未发布入口和链接。显式配置优先保留原配置 ID 或原位置。对安装项的可信读取根限于该技能目录。用户目录、正文和可信 Workspace 目录共用现有 reader 与 revision 校验。
+
+默认 Run 自动发现的个人技能在运行中失效时，搜索和被动上下文采集跳过该项。按 ID 加载或读取资料仍校验原绑定，显式选择、继承和恢复保持严格校验。新 Run 重新发现可用版本。个人技能更新不会重写会话已发送的消息、工具定义和内置目录前缀。
 
 新 Run 在原 Skill 选择前解析本机已发布条目，保存选中条目的配置 ID、路径和正文 digest。运行中读取、子任务与恢复按原绑定核对，旧记录沿原格式解析。安装和目录读取不生成业务 Command。模型读取和配套资源继续经过原任务权限与内容身份检查。桌面的网络和发布处理见 [Desktop owner](../desktop/docs/planning-and-settings.md#用户技能添加与卸载)。
 

@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { inspectWorktreeSource } from '../tools/git-worktree/execution-root';
 import { gitQuery } from './git-read';
 import type { createShellCommandPolicy, LiteralRead } from './shell-command-policy';
@@ -29,11 +29,23 @@ const sensitive =
   /(?:^|[\\/])(?:\.env(?:\..*)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.git-credentials|id_(?:rsa|ed25519|ecdsa)|[^/\\]+\.(?:pem|key|p12|pfx)|\.git[\\/](?:config|credentials))(?:[\\/]|$)/i;
 
 // Unmatched or inaccessible operands keep ordinary Shell semantics through review.
-function local(ctx: ReadContext, arg: string, fileOnly = false) {
+function local(ctx: ReadContext, arg: string, fileOnly = false, allowMissing = false): boolean {
   if (!arg || arg.includes('\0') || arg.split(/[\\/]/).includes('..') || sensitive.test(arg))
     return false;
   const path = resolve(ctx.cwd, arg);
   if (!within(ctx.root, path)) return false;
+  // Only an absent final component under a verified directory is safe to
+  // probe. A dangling symlink exists to lstat and fails realpath below.
+  if (allowMissing && !lstatSync(path, { throwIfNoEntry: false })) {
+    const parent = dirname(path);
+    const target = join(realpathSync.native(parent), basename(path));
+    return (
+      local(ctx, parent) &&
+      lstatSync(parent).isDirectory() &&
+      !sensitive.test(relative(ctx.root, target)) &&
+      !ctx.protectedPaths.some((root) => within(root, target))
+    );
+  }
   const physical = realpathSync.native(path);
   const stat = lstatSync(physical);
   return (
@@ -221,12 +233,39 @@ function leaf(ctx: ReadContext, argv: readonly string[]) {
   const name = process.platform === 'win32' ? raw?.replace(/^(git|rg)\.exe$/, '$1') : raw;
   if (!name) return;
   if (name === 'git') return gitRead(ctx, args);
+  if (process.platform !== 'win32' && ['echo', 'printf', 'test'].includes(name)) {
+    if (name === 'test') {
+      if (
+        args.length !== 2 ||
+        !['-e', '-f', '-d'].includes(args[0]!) ||
+        !local(ctx, args[1]!, false, true)
+      )
+        return;
+    } else if (name === 'echo') {
+      // Builtin and external echo differ on options and escape expansion.
+      if (args[0]?.startsWith('-') || args.some((a) => a.includes('\\'))) return;
+    } else {
+      const [format, ...values] = args;
+      if (
+        !format ||
+        format.startsWith('-') ||
+        /[%\\]/u.test(format.replace(/%%|%s|\\[nt]/gu, '')) ||
+        (format.match(/%%|%s/gu)?.filter((v) => v === '%s').length ?? 0) !== values.length
+      )
+        return;
+    }
+    return systemCommand(name, args);
+  }
   if (!programs.has(name) && !['pwd', 'ls', 'date', 'rg'].includes(name)) return;
   const paths = operands(name, args);
   // diff can derive another filename from a directory and the other operand.
   if (!paths || !paths.every((path) => path === '-' || local(ctx, path, name === 'diff'))) return;
   if (process.platform === 'win32') return windowsBashRead({ argv }, ctx.shell, ctx.git)?.command;
   if (!programs.has(name)) return readOnlySearchLeaf(argv, ctx.shell);
+  return systemCommand(name, args);
+}
+
+function systemCommand(name: string, args: string[]) {
   const exe = realpathSync.native(
     (lstatSync('/usr/bin/' + name, { throwIfNoEntry: false }) ? '/usr/bin/' : '/bin/') + name,
   );

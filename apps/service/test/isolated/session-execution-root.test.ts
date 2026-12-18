@@ -25,6 +25,8 @@ import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { verifyDocumentHelper } from '@kite-ai/agent/documents';
 import type { ToolContext } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
+import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
+import { inspectGitCheckout } from '@kite-ai/agent/shell';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
@@ -63,7 +65,7 @@ async function exerciseRootSwitch(
   protectProfile = false,
   mode: 'full' | 'auto' = 'full',
   background = false,
-  autoCreate: boolean | 'activation-unconfirmed' | 'batch-rejected' = false,
+  autoCreate: boolean | 'activation-unconfirmed' | 'batch-rejected' | 'shell' = false,
 ) {
   const root = persistentWorktreeDirectory('session-root-');
   const source = join(root, 'source');
@@ -113,13 +115,31 @@ async function exerciseRootSwitch(
     autoCreate === 'batch-rejected'
       ? [['git_worktree', { action: 'create', path: target, new_branch: 'should-not-be-created' }]]
       : autoCreate
-        ? [
-            ['git_worktree', { action: 'create', new_branch: 'automatic-test-branch' }],
-            ['read_file', { path: 'where.txt' }],
-            ['exec_command', { cmd: 'pwd' }],
-            ['git_worktree', { action: 'exit' }],
-            ['exec_command', { cmd: 'pwd' }],
-          ]
+        ? autoCreate === 'shell'
+          ? [
+              ['exec_command', { cmd: 'git worktree add --detach ../target HEAD', wait_ms: 10000 }],
+              ['exec_command', { cmd: 'git rev-parse --show-toplevel', workdir: target }],
+              ['read_file', { path: join(target, 'where.txt') }],
+              [
+                'edit_file',
+                {
+                  path: join(target, 'where.txt'),
+                  old_string: 'source-root-content',
+                  new_string: 'checkout-only',
+                },
+              ],
+              ['exec_command', { cmd: 'cat where.txt', workdir: target }],
+              ['exec_command', { cmd: 'pwd && cat where.txt' }],
+              ['read_file', { path: 'where.txt' }],
+              ['exec_command', { cmd: 'git switch -c checkout-context', workdir: target }],
+            ]
+          : [
+              ['git_worktree', { action: 'create', new_branch: 'automatic-test-branch' }],
+              ['read_file', { path: 'where.txt' }],
+              ['exec_command', { cmd: 'pwd' }],
+              ['git_worktree', { action: 'exit' }],
+              ['exec_command', { cmd: 'pwd' }],
+            ]
         : background
           ? [
               ['git_worktree', { action: 'use', path: target }],
@@ -185,23 +205,40 @@ async function exerciseRootSwitch(
                 ],
               ];
   let index = 0;
+  let searched = false;
   const reviews: Record<string, unknown>[] = [];
-  const requests: { messages: { role: string; content: unknown }[] }[] = [];
+  type ModelRequest = {
+    messages: { role: string; content: unknown }[];
+    tools?: { function: { name: string; description: string } }[];
+  };
+  const requests: ModelRequest[] = [];
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
-      const body = (await request.json()) as { messages: { role: string; content: unknown }[] };
+      const body = (await request.json()) as ModelRequest;
       let review: Record<string, unknown> | undefined;
       try {
         review = fixtureReviewRequest(
           body.messages.filter((row) => row.role === 'user').at(-1)?.content,
         );
       } catch {}
+      const discover =
+        !searched &&
+        !review &&
+        index === 0 &&
+        calls[0]?.[0] === 'git_worktree' &&
+        body.tools?.some((t) => t.function.name === 'search_tools') &&
+        !body.tools.some((t) => t.function.name === 'git_worktree');
+      if (discover) searched = true;
       if (review) reviews.push(review);
-      else requests.push(body);
-      const call = review ? undefined : calls[index++];
-      if (autoCreate && call && index === 2) {
+      else if (!discover) requests.push(body);
+      const call: [string, Record<string, unknown>] | undefined = review
+        ? undefined
+        : discover
+          ? ['search_tools', { name: 'git_worktree' }]
+          : calls[index++];
+      if (autoCreate && autoCreate !== 'shell' && call && index === 2) {
         const created = (await store!.listExecutions('s')).find(
           (row) => row.kind === 'tool' && row.definitionId === 'git.worktree',
         );
@@ -265,7 +302,7 @@ async function exerciseRootSwitch(
                 type: 'function',
                 function: { name: call[0], arguments: JSON.stringify(call[1]) },
               },
-              ...(autoCreate === 'batch-rejected'
+              ...(!discover && autoCreate === 'batch-rejected'
                 ? [
                     {
                       index: 1,
@@ -307,11 +344,15 @@ async function exerciseRootSwitch(
   });
   let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   let runtime: AgentRuntime | undefined;
+  const locks = createWorkspaceSerialLocks(profile);
   try {
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
         modelId: 'fixed',
+        ...(autoCreate === 'shell'
+          ? { compression: { automatic: true, validateExpanded: true } }
+          : {}),
         models: [
           {
             id: 'fixed',
@@ -323,6 +364,7 @@ async function exerciseRootSwitch(
         tools: [
           { id: 'git.worktree' },
           { id: 'files.read' },
+          ...(autoCreate === 'shell' ? [{ id: 'files.edit' }] : []),
           { id: 'shell.execute' },
           ...(onWindows ? [{ id: 'files.view_images' }] : []),
           ...(background ? [{ id: 'shell.read' }] : []),
@@ -388,8 +430,10 @@ async function exerciseRootSwitch(
       },
     });
     store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
+    host.bindWorkspaceSerialLocks?.(locks);
     runtime = createRuntime({
       ...host,
+      workspaceSerialLocks: locks,
       resolveRunConfiguration: autoCreate
         ? host.resolveRunConfiguration!
         : legacyWorktreeModel(host.resolveRunConfiguration!),
@@ -445,7 +489,9 @@ async function exerciseRootSwitch(
       request: {
         kind: 'run.start',
         content:
-          'Use the target worktree, read and inspect it, then exit and inspect the original workspace.',
+          autoCreate === 'shell'
+            ? 'Create a linked checkout with Git via Shell, edit only its where.txt and verify both directories.'
+            : 'Use the target worktree, read and inspect it, then exit and inspect the original workspace.',
       },
     });
     const receipt = await runtime.waitForCommand('switch-run', {
@@ -453,6 +499,12 @@ async function exerciseRootSwitch(
     });
     const rows = await store.listExecutions('s');
     const tools = rows.filter((row) => row.kind === 'tool');
+    if (searched) {
+      expect(tools.shift()?.result).toMatchObject({
+        outcome: 'succeeded',
+        content: expect.stringContaining('selected_tools'),
+      });
+    }
     expect(
       receipt,
       JSON.stringify({
@@ -460,6 +512,114 @@ async function exerciseRootSwitch(
         tools: tools.map((x) => ({ tool: x.definitionId, result: x.result })),
       }),
     ).toMatchObject({ status: 'applied' });
+    const environments = (step: number) =>
+      requests[step]!.messages.filter(
+        (m) => m.role === 'user' && String(m.content).startsWith('<environment_context>'),
+      );
+    const paths = (step: number, expectedMode: string = mode) => {
+      const snapshot = String(environments(step).at(-1)?.content);
+      const fields = Object.fromEntries(
+        Array.from(snapshot.matchAll(/<([a-z_]+)>([^<]*)<\/\1>/g), (m) => [m[1], m[2]]),
+      );
+      expect(fields.permission_mode).toBe(expectedMode);
+      expect(fields.platform).toBe('macOS');
+      expect(fields.shell).toBe('/bin/sh');
+      expect(fields.current_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(fields.timezone).toBeTruthy();
+      return {
+        project_root: fields.project_root,
+        git_branch: fields.git_branch,
+        ...(fields.cwd && { cwd: fields.cwd }),
+        ...(fields.git_worktree_root && { git_worktree_root: fields.git_worktree_root }),
+      };
+    };
+    const originalPaths = { project_root: source, git_branch: 'main' };
+    if (autoCreate === 'shell') {
+      expect(paths(0)).toEqual(originalPaths);
+      for (const step of [2, 3, 4, 5])
+        expect(paths(step)).toEqual({
+          ...originalPaths,
+          git_worktree_root: target,
+          git_branch: 'detached HEAD',
+        });
+      expect(paths(6)).toEqual(originalPaths);
+      expect(environments(1)).toHaveLength(1);
+      expect(environments(5)).toHaveLength(2);
+      expect(environments(6)).toHaveLength(3);
+      const shell = requests[0]?.tools?.find((t) => t.function.name === 'exec_command');
+      expect(shell?.function.description).toContain('git worktree add');
+      expect(shell?.function.description).toContain('Set workdir');
+      expect(tools.map((row) => row.status)).toEqual(calls.map(() => 'succeeded'));
+      for (const [step, text] of [
+        [1, target],
+        [2, 'source-root-content'],
+        [4, 'checkout-only'],
+        [5, source],
+        [5, 'source-root-content'],
+        [6, 'source-root-content'],
+      ] as const)
+        expect((tools[step]?.result as { content: string }).content).toContain(text);
+      const linked = {
+        ...originalPaths,
+        git_worktree_root: target,
+        git_branch: 'checkout-context',
+      };
+      expect(paths(8)).toEqual(linked);
+      const session = await runtime.getSession('s');
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'compact-activity',
+        request: {
+          kind: 'context.compress',
+          expectedContextSelectionId: session!.contextSelectionId,
+        },
+      });
+      expect((await runtime.waitForCommand('compact-activity', { timeoutMs: 10000 })).status).toBe(
+        'applied',
+      );
+      expect(paths(9)).toEqual(linked);
+      git(target, 'switch', '-c', 'after-compression');
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'after-compression',
+        request: { kind: 'run.start', content: 'Confirm the current checkout.' },
+      });
+      expect((await runtime.waitForCommand('after-compression', { timeoutMs: 10000 })).status).toBe(
+        'applied',
+      );
+      expect(paths(10)).toEqual({ ...linked, git_branch: 'after-compression' });
+      expect(environments(10)).toHaveLength(1);
+      await initializeLivePermissionFixture({
+        runtime,
+        profile,
+        ...base,
+        workspaceId: 'w',
+        mode: 'accept_edits',
+      });
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'mode-changed',
+        request: { kind: 'run.start', content: 'Confirm the session mode.' },
+      });
+      expect((await runtime.waitForCommand('mode-changed', { timeoutMs: 10000 })).status).toBe(
+        'applied',
+      );
+      expect(paths(11, 'accept_edits')).toEqual({ ...linked, git_branch: 'after-compression' });
+      expect(environments(11)).toHaveLength(2);
+      const nested = join(target, 'nested');
+      mkdirSync(nested);
+      expect(inspectGitCheckout(source, nested)).toEqual({
+        directory: target,
+        branch: 'after-compression',
+      });
+      git(nested, 'init');
+      expect(inspectGitCheckout(source, nested)).toBeNull();
+      expect(inspectGitCheckout(root, root)).toBeNull();
+      expect(git(source, 'status', '--porcelain')).toBe('');
+      expect(readFileSync(join(target, 'where.txt'), 'utf8')).toBe('checkout-only\n');
+      expect((await runtime.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe('0');
+      return;
+    }
     if (autoCreate === 'batch-rejected') {
       expect(tools.find((tool) => tool.definitionId === 'git.worktree')?.result).toMatchObject({
         outcome: 'failed',
@@ -515,6 +675,14 @@ async function exerciseRootSwitch(
       return;
     }
     if (autoCreate) {
+      expect(paths(0)).toEqual(originalPaths);
+      expect(paths(1)).toEqual({
+        ...originalPaths,
+        cwd: target,
+        git_branch: 'automatic-test-branch',
+        git_worktree_root: target,
+      });
+      expect(paths(4)).toEqual(originalPaths);
       const cwd = pathToFileURL(target).href;
       expect(tools[0]?.result).toMatchObject({
         outcome: 'succeeded',
@@ -639,23 +807,16 @@ async function exerciseRootSwitch(
     for (const system of systems) expect(system).toEqual(systems[0]!);
     expect(JSON.stringify(systems[0])).toContain('SOURCE_ROOT_ONLY_MARKER');
     expect(JSON.stringify(systems[0])).not.toContain('TARGET_ROOT_ONLY_MARKER');
-    expect(JSON.stringify(systems[0])).toContain(`Workspace root: ${realpathSync(source)}`);
-    expect(JSON.stringify(systems[0])).toContain('Shell: /bin/sh (POSIX)');
-    expect(
-      requests[1]?.messages.some(
-        (m) =>
-          m.role === 'user' &&
-          String(m.content).includes('current_workspace_root') &&
-          String(m.content).includes(realpathSync(target)),
-      ),
-    ).toBe(true);
-    const latestRoot = requests
-      .at(-1)
-      ?.messages.filter(
-        (m) => m.role === 'user' && String(m.content).includes('current_workspace_root'),
-      )
-      .at(-1);
-    expect(String(latestRoot?.content)).toContain(realpathSync(source));
+    expect(JSON.stringify(systems[0])).not.toContain('Workspace root:');
+    expect(JSON.stringify(systems[0])).not.toContain('Shell: /bin/sh');
+    expect(paths(1)).toEqual({
+      project_root: source,
+      cwd: target,
+      git_worktree_root: target,
+      git_branch: 'detached HEAD',
+    });
+    expect(paths(requests.length - 1)).toEqual(originalPaths);
+    expect(JSON.stringify(requests)).not.toContain('current_workspace_root');
     if (mode === 'auto') {
       expect(reviews.length).toBe(2);
       expect(reviews.every((review) => review.purpose === 'shell_risk')).toBe(true);
@@ -672,6 +833,7 @@ async function exerciseRootSwitch(
   } finally {
     await runtime?.close();
     await store?.close();
+    await locks.close();
     server.stop(true);
   }
 }
@@ -715,6 +877,12 @@ native('exit reference requires the exact preceding linked checkout identity', a
   selection = { ...selection, effectiveRootUri: original.rootUri, identity: original.identity };
   expect(await previousWorktreePath(runtime, context, source)).toBeUndefined();
 });
+
+native(
+  'Shell-created checkout supports absolute edits and per-command workdir without changing the session root',
+  () => exerciseRootSwitch(false, 'full', false, 'shell'),
+  60000,
+);
 
 native(
   'public create auto-enters in Auto, next Files and Shell use the checkout, and exit preserves it',

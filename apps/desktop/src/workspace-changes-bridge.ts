@@ -6,6 +6,8 @@ export type NativeWorkspaceChangeScope = {
   workspaceId: string;
 };
 export type NativeWorkspaceLineCounts = { added: number; removed: number };
+export type ActivityCheckout = `activity-${string}`;
+export type NativeWorkspaceChangeTarget = NativeWorkspaceChangeSide | ActivityCheckout;
 export type NativeWorkspaceChangeSide = 'source' | 'worktree';
 export type NativeWorkspaceChangeRoot = {
   executionRootUri: string;
@@ -78,7 +80,7 @@ export type NativeWorkspaceChangePage = {
   kind: 'workspaceChanges.page';
   readId: string;
   scope: NativeWorkspaceChangeScope;
-  side?: NativeWorkspaceChangeSide;
+  side?: NativeWorkspaceChangeTarget;
   /** The host accepts list and detail requests bound to an earlier observation. */
   observationBinding?: true;
   /** The client can reuse entries from this earlier read in the same view. */
@@ -122,7 +124,7 @@ export type NativeWorkspaceChangeRequest =
       readId: string;
       knownReadId?: string;
       review?: NativeWorkspaceReviewRequest;
-      side?: NativeWorkspaceChangeSide;
+      side?: NativeWorkspaceChangeTarget;
     }
   | {
       method: 'workspaceChanges.detail';
@@ -130,19 +132,19 @@ export type NativeWorkspaceChangeRequest =
       readId: string;
       changeId: string;
       listReadId?: string;
-      side?: NativeWorkspaceChangeSide;
+      side?: NativeWorkspaceChangeTarget;
     }
   | {
       method: 'workspaceChanges.lineStats';
       generation: number;
       readId: string;
-      side?: NativeWorkspaceChangeSide;
+      side?: NativeWorkspaceChangeTarget;
     }
   | {
       method: 'workspaceChanges.close';
       generation: number;
       readId: string;
-      side?: NativeWorkspaceChangeSide;
+      side?: NativeWorkspaceChangeTarget;
     };
 
 export type NativeWorkspaceChangeEvent = {

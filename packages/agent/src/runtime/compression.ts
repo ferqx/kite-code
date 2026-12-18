@@ -503,6 +503,7 @@ export function createCompression(
               ...scope,
               signal,
               compressionId: pending.id,
+              workspaceActivityId: liveRun.historySnapshot.workspaceActivity?.id,
               ...(overflow ? { overflowRecovery: overflow } : {}),
               ...(preserveDirectory ? { imageArchiveDirectory: true as const } : {}),
               decisionSources: liveRun.captured,

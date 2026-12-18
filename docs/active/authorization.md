@@ -27,7 +27,7 @@
 
 能力描述可接收本次已经读取、校验的 policy 隔离副本，不能修改原授权判定，也不凭宿主根偏好重新推断模式。默认 Auto 的普通 Files 工作区读取、写入和编辑在原生范围核实后直接执行。工作区身份来自会话实际执行根，本方免审不覆盖 Planning、独立策略或父子权限上限。普通外部文件在请求批准下先人批，在有效 Full 下直接执行。Auto 下外部写入和编辑先自动审核，外部文本在全部硬门禁后先隔离读取，实际缺失直接反馈、存在正文通过审核与最终派发后释放原快照。独立人工要求不提前读取，预读不产生 ToolResult、公开 Artifact 或正文日志；拒绝、取消、技术失败丢弃快照。执行仍须核最终证明中所有实际父子权限叶与独立 Planning 业务门禁、准确能力与目标 revision；Full 不覆盖 trust、工具集合、硬限制或 Profile／运行资产保护。会话 Output／Plan／Input 的准确私有边界优先于通用外部适配，普通外部文件不纳入 Workspace checkpoint。原生 CAS、取消、发布未知与禁止重放合同保持，具体能力和验证范围归[权限 owner](../../packages/agent/src/permissions/README.md)与[Service 装配](../../apps/service/README.md#默认装配与业务规则归属)。
 
-可信工作区内的[只读查询](../../packages/agent/src/permissions/workspace-shell-read.ts)由 Shell 宿主根据当前根、工作目录、默认离线范围、命令语法与实际启动程序判断。只有完整查询沿 `safeRead` 直接执行。Tool 与派发 Job 分别核对各自证明，沿用父子权限交集、信任修订和命令摘要。Auto 在需要语义判断时按完整任务、具体效果和明确限制审核。授权证据不足应归为 uncertain，明确越界仍为 exceeded。技术失败不会转为批准。
+可信工作区内的[只读查询](../../packages/agent/src/permissions/workspace-shell-read.ts)由 Shell 宿主根据当前根、工作目录、默认离线范围、命令语法与实际启动程序判断。POSIX 可合并多行字面量查询、固定格式输出和工作区文件存在性判断；任一段无法证明时整条调用沿原审核流程，不单独执行已识别部分。只有完整查询沿 `safeRead` 直接执行。Tool 与派发 Job 分别核对各自证明，沿用父子权限交集、信任修订和命令摘要。Auto 在需要语义判断时按完整任务、具体效果和明确限制审核。授权证据不足应归为 uncertain，明确越界仍为 exceeded。技术失败不会转为批准。
 
 Shell 只读证明按固定 rg 的实际参数取值消费，执行 hooks、外部解压及未知参数不能借 safeRead 绕过普通审核。该分类不再充当只读子角色的调用门禁。当前默认 explore 的只读要求作为冻结的可信任务指导传给子模型；Shell 继承父会话当前审批策略、权限交集和普通 OS 范围，不增加专属逐项语义审核或 OS 禁写／禁网上限。Full 下角色只读是任务约束，不是后端禁写保证；主会话 Planning 业务门禁仍独立。准确命令授权区分无截止时限与显式期限，同名 Model 不参与 Shell 描述。源码与回归归[权限 owner](../../packages/agent/src/permissions/README.md)。
 

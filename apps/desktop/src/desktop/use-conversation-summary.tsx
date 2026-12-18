@@ -5,6 +5,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import type { NativeConversationResult } from '../native-bridge';
 import { useNativeCacheMetrics } from '../native-cache-metrics';
 import { useNativeContextUsage } from '../native-context-usage';
+import { NativeDisplayCache } from '../native-display-cache';
 import { isNativeAskUserQuestion } from '../native-input';
 import { nativeModelScope } from '../native-model-picker';
 import { afterNativePresentation } from '../native-presentation-frame';
@@ -592,17 +593,51 @@ export function useConversationSummary(
     !displayedSelection.workspaceUnavailable
       ? sessionShellEnvironment(displayedSelection.session.id, messages, toolMessages.entries)
       : undefined;
-  const alternateEnvironment =
+  const activity =
+    !worktreePair &&
     boundDirectoryPath &&
-    shellEnvironment?.branch !== undefined &&
+    shellEnvironment?.checkout &&
+    shellEnvironment.rootUri &&
     shellEnvironment.cwd !== boundDirectoryPath
       ? shellEnvironment
       : undefined;
-  const summaryDirectoryPath = alternateEnvironment?.cwd ?? boundDirectoryPath;
-  const summaryEnvironmentBranch =
-    alternateEnvironment?.branch === null
-      ? displayText('activity', 'detachedHead')
-      : alternateEnvironment?.branch;
+  // Remember presentation only. A reopened view needs a fresh Main binding
+  // before it can open a folder or read a diff.
+  const activitySnapshots = useRef(
+    new NativeDisplayCache<{
+      directory: string;
+      summary: ReturnType<typeof workspaceChangeSummary>;
+    }>(),
+  );
+  const activityKey =
+    summaryKey &&
+    JSON.stringify([changesGeneration, summaryKey, workspaceGit?.executionRootRevision]);
+  const previousActivity = activityKey ? activitySnapshots.current.get(activityKey) : undefined;
+  const resolvingActivity =
+    !worktreePair &&
+    !activity &&
+    state?.localFileReferences &&
+    (!displayedSelection ||
+      displayedSelection.viewLoading ||
+      historyObservation === 'pending' ||
+      toolMessages.loading);
+  const previewActivity = resolvingActivity ? previousActivity : undefined;
+  // On a cold start the project snapshot can precede the very first tool page.
+  // Don't publish an actionable source directory in that gap.
+  const presentedGeneration = useRef<number>(undefined);
+  const coldPending =
+    resolvingActivity &&
+    !previewActivity &&
+    displayedSelection &&
+    presentedGeneration.current !== changesGeneration &&
+    historyState.phase !== 'unavailable' &&
+    !toolMessages.error;
+  useLayoutEffect(() => {
+    if (displayedSelection && !resolvingActivity) presentedGeneration.current = changesGeneration;
+  }, [displayedSelection, resolvingActivity, changesGeneration]);
+  const summaryDirectoryPath = coldPending
+    ? undefined
+    : (activity?.cwd ?? previewActivity?.directory ?? boundDirectoryPath);
   const summaryView = displayedSelection?.viewSelection;
   const openSummaryFolder =
     bridge &&
@@ -610,7 +645,7 @@ export function useConversationSummary(
     !state.backgroundUnavailable &&
     !state.callerUnavailable &&
     summaryDirectoryPath &&
-    !alternateEnvironment &&
+    !previewActivity &&
     currentWorkspaceGit &&
     (!executionCheckout ||
       (executionCheckout.state === 'ready' &&
@@ -627,26 +662,55 @@ export function useConversationSummary(
                 method: 'workspace.openFolder',
                 generation: state.generation,
                 viewSelection: summaryView,
-                executionRootRevision: currentWorkspaceGit.executionRootRevision,
+                executionRootRevision:
+                  activity?.checkout ?? currentWorkspaceGit.executionRootRevision,
               }),
             true,
             displayText('activity', 'openFolder'),
           )
       : undefined;
   const retainedChangesPreview = !displayedSelection && !utilityView ? cachedComposer : undefined;
-  const workspaceChanges = useNativeWorkspaceChangeObservation({
+  const activityRoot =
+    activity?.rootUri && activity.checkout
+      ? {
+          executionRootUri: activity.rootUri,
+          executionRootRevision: activity.checkout,
+          repository: true,
+          truncated: false,
+          branch: activity.branch ?? undefined,
+          ...(activity.branch === null ? { detached: true as const } : {}),
+        }
+      : undefined;
+  const observeChanges = activityRoot ? worktreeChangesVisible : changesVisible;
+  const observation = useNativeWorkspaceChangeObservation({
     bridge,
     generation: changesGeneration,
     selection: displayedSelection,
-    enabled: changesVisible && !worktreePair && !relatedChanges.pending,
+    enabled:
+      observeChanges &&
+      !coldPending &&
+      !previewActivity &&
+      !worktreePair &&
+      !relatedChanges.pending,
+    side: activity?.checkout,
+    summaryOnly: !!activityRoot && !changesVisible,
     verifiedRoot:
-      displayedSelection?.workspaceGit ?? (retainedChangesPreview ? workspaceGit : undefined),
-    preview: retainedChangesPreview,
+      activityRoot ??
+      displayedSelection?.workspaceGit ??
+      (retainedChangesPreview ? workspaceGit : undefined),
     refreshKey: JSON.stringify([
       displayedSelection?.workspaceGit?.executionRootUri,
       displayedSelection?.workspaceGit?.executionRootRevision,
+      activity?.checkout,
+      activity && messages.at(-1)?.id,
     ]),
   });
+  const workspaceChanges =
+    previewActivity || coldPending
+      ? { bridge, loading: true }
+      : activity
+        ? { ...observation, target: activity.checkout }
+        : observation;
   const sourceChanges = useNativeWorkspaceChangeObservation({
     bridge,
     generation: changesGeneration,
@@ -666,11 +730,30 @@ export function useConversationSummary(
     summaryOnly: !changesVisible,
   });
   const changesByWorktree = { source: sourceChanges, worktree: createdWorktreeChanges };
-  const summaryChanges = workspaceChangeSummary(
+  const liveSummary = workspaceChangeSummary(
     workspaceChanges,
-    workspaceGit,
-    workspaceChangesVisible,
+    activityRoot ? (observation.page ? undefined : activityRoot) : workspaceGit,
+    activityRoot ? observeChanges : workspaceChangesVisible,
   );
+  const cachedSummary =
+    previousActivity &&
+    previousActivity.directory === activity?.cwd &&
+    !observation.page &&
+    !observation.error &&
+    previousActivity.summary.changes?.branch === liveSummary.changes?.branch
+      ? previousActivity.summary
+      : undefined;
+  const summaryChanges = coldPending
+    ? { changes: undefined }
+    : (previewActivity?.summary ?? cachedSummary ?? liveSummary);
+  const summaryEnvironmentBranch =
+    activityRoot || previewActivity ? summaryChanges.changes?.branch : undefined;
+  useLayoutEffect(() => {
+    if (!activityKey) return;
+    if (activity && observation.page)
+      activitySnapshots.current.set(activityKey, { directory: activity.cwd, summary: liveSummary });
+    else if (!resolvingActivity && !activity) activitySnapshots.current.delete(activityKey);
+  }, [activityKey, activity, observation.page, liveSummary, resolvingActivity]);
   const summaryWorktrees =
     worktreePair &&
     (['worktree', 'source'] as const).map((side) => {

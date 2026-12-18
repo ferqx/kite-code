@@ -179,14 +179,19 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             const system = request.messages.find(
               ({ role, sourceIds }) => role === 'system' && sourceIds?.includes('agent:contract'),
             );
-            expect(system?.content).toContain(`Workspace root: ${realpathSync(workspace)}`);
-            expect(system?.content).toContain('Operating system: Windows');
-            expect(system?.content).toContain(`Bundled ripgrep (rg) version: ${rgVersion}`);
+            const env = [...request.messages]
+              .reverse()
+              .find(
+                (m) => m.role === 'user' && m.content.startsWith('<environment_context>'),
+              )?.content;
+            expect(env).toContain(`<project_root>${realpathSync(workspace)}</project_root>`);
+            expect(env).toContain('<platform>Windows</platform>');
+            expect(env).toContain(`<ripgrep_version>${rgVersion}</ripgrep_version>`);
             if (powerShell) {
-              expect(system?.content).toContain(`Shell: Windows PowerShell ${powerShell.version}`);
+              expect(env).toContain(`<shell>Windows PowerShell ${powerShell.version}</shell>`);
               expect(system?.content).toContain("rg -n -g 'package.json' 'name' packages apps");
             } else {
-              expect(system?.content).toMatch(/Shell: Git Bash(?: .+)? on Windows/);
+              expect(env).toMatch(/<shell>Git Bash(?: .+)?<\/shell>/);
               expect(system?.content).not.toContain('PowerShell on Windows passes wildcard paths');
             }
             const shellTool = request.tools?.find(({ id }) => id === 'exec_command');

@@ -129,7 +129,7 @@ Six steps. Every non-trivial build follows this shape.
 
 ### Verify a summary before delivery
 
-For a standalone, directly referenced, same-sheet integer SUM (at most 16 numeric input cells), use the bundled checker on your authorized edited working copy, after all inputs are final. Supply the existing formula verbatim and the integer you independently expect from the final inputs. This example expects 33:
+For a standalone, directly referenced, same-sheet integer SUM (at most 16 numeric input cells), use the [bundled checker](verify-sum.ts) on your authorized edited working copy, after all inputs are final. Supply the existing formula verbatim and the integer you independently expect from the final inputs. This example expects 33:
 
 ```sh
 "$KITE_DOCUMENTS_BUN" --no-install "$KITE_OFFICE_SKILLS_DIR/xlsx/verify-sum.ts" edited.xlsx verified.xlsx /Sheet1/D2 'SUM(B2:C2)' 33

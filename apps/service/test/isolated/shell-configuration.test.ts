@@ -153,6 +153,38 @@ nativeTest(
   15000,
 );
 nativeTest(
+  'Auto executes a multiline local query with headings and checks without model review',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      command: String.raw`printf '%s\n' '--- input ---'
+test -f input.txt && cat input.txt
+test -e absent || echo missing`,
+    });
+    try {
+      writeFileSync(join(f.workspace, 'input.txt'), 'local-data\n');
+      await f.submit();
+      expect((await f.done()).status).toBe('applied');
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'shell.command',
+      );
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]!.status).toBe('succeeded');
+      const output = await f.store.listExecutionOutput({ executionId: jobs[0]!.id, limit: 200 });
+      expect(output.items.map((item) => item.content).join('')).toBe(
+        '--- input ---\nlocal-data\nmissing\n',
+      );
+      expect(f.a.reviews).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
+);
+nativeTest(
   'Auto reviews an entire mixed command and outside or sensitive reads before dispatch',
   async () => {
     for (const scenario of ['mixed', 'external', 'sensitive', 'network'] as const) {

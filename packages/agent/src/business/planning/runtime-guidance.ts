@@ -22,3 +22,16 @@ export function planImplementationGuidanceForRequest(
       source.content.split('\n').includes(approvedPlanImplementationGuidance),
   );
 }
+
+export const planObservation =
+  'Planning is a plan mode, not an Agent execution phase. This observes the actual Run-specific plan approval requirement; approval does not grant tool permissions.';
+
+export const runtimeDisclaimer =
+  'This is Runtime-generated observation, not a user request or execution grant.';
+
+export const disabledPlanRequirement = 'plan_requirement: {"status":"disabled"}';
+export const disabledPlanObservation = [
+  disabledPlanRequirement,
+  planObservation,
+  runtimeDisclaimer,
+].join('\n');

@@ -140,6 +140,9 @@ test('context breakdown follows saved Skill bodies and resources through loading
       ({ toolCallId }) => toolCallId === 'load',
     )!;
     expect(rawBody.content).toContain(body.trim());
+    const delivered = second.messages.find((m) => m.sourceIds?.includes('skill.body:guide'))!;
+    expect(delivered.content).toContain(`Skill directory: ${JSON.stringify(skill)}\n`);
+    expect(delivered.content).toContain(body.trim());
     const loaded = await runtime.readContextEstimate(query(first.requestId));
     expect(loaded.breakdown?.skills).toBe(
       catalogueTokens + count([{ role: 'tool', content: rawBody.content, toolCallId: 'load' }]),
@@ -417,6 +420,7 @@ test('Responses receives attributed Skill catalogues and loads an Office body on
     expect(requests[2]!.slice(0, requests[1]!.length)).toEqual(requests[1]!);
     const body = requests[2]!.filter((item) => text(item).includes('## Kite runtime'));
     expect(body).toMatchObject([{ role: 'user' }]);
+    expect(text(body[0]!)).not.toContain('Skill directory:');
     expect(text(body[0]!)).toStartWith(
       'Skill instructions already loaded for {"skill_id":"office.pdf"}.',
     );
@@ -437,7 +441,9 @@ test('Responses receives attributed Skill catalogues and loads an Office body on
 test('the published minimum compression window keeps optional covered Skill resources out of business requests', async () => {
   const fixture = await skillFixture();
   const { profile, scope, skill, store } = fixture;
-  const original = `Keep my exact original request.${' working'.repeat(3500)}`;
+  // Leave space for the current contract and loaded directory while keeping
+  // the optional resource over the 6,000-token replacement budget.
+  const original = `Keep my exact original request.${' working'.repeat(2400)}`;
   const correction = `Keep the latest correction exactly.${' correct'.repeat(400)}`;
   const resource = `OPTIONAL_GUIDE_REFERENCE${' memo'.repeat(320)}`;
   writeFileSync(
@@ -561,6 +567,11 @@ test('the published minimum compression window keeps optional covered Skill reso
       expect(successor.messages.some(({ content }) => content.includes(resource))).toBe(false);
       expect(successor.messages.some(({ content }) => content === original)).toBe(true);
       expect(successor.messages.some(({ content }) => content === correction)).toBe(true);
+      expect(
+        successor.messages.some(({ content }) =>
+          content.includes(`Skill directory: ${JSON.stringify(skill)}`),
+        ),
+      ).toBe(true);
       expect(
         successor.messages.some(({ toolCalls }) => toolCalls?.some(({ id }) => id === 'load')),
       ).toBe(true);

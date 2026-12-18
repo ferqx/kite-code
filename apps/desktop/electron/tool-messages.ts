@@ -13,6 +13,7 @@ import {
   type NativeContextUsagePage,
   type NativeModelUsagePage,
   type NativeToolExecution,
+  type NativeToolMessageFact,
   type NativeToolMessagePage,
   type NativeToolMessageRequest,
   type NativeToolMessageScope,
@@ -89,7 +90,9 @@ export class NativeToolMessages {
     scope: NativeToolMessageScope,
     cwd: string,
     signal: AbortSignal,
-  ) => Promise<string | null | undefined>;
+  ) => Promise<
+    string | null | undefined | NonNullable<NativeToolMessageFact['shellExecutionEnvironment']>
+  >;
   constructor(
     client: AgentClient,
     current: () => NativeToolMessageScope | undefined,
@@ -100,7 +103,9 @@ export class NativeToolMessages {
       scope: NativeToolMessageScope,
       cwd: string,
       signal: AbortSignal,
-    ) => Promise<string | null | undefined>,
+    ) => Promise<
+      string | null | undefined | NonNullable<NativeToolMessageFact['shellExecutionEnvironment']>
+    >,
   ) {
     this.client = client;
     this.current = current;
@@ -764,6 +769,9 @@ export class NativeToolMessages {
           taskReceipt ||
           worktreeIssue ||
           creatingFile ||
+          (execution.status === 'succeeded' &&
+            (execution.definitionId === 'files.edit' ||
+              execution.definitionId === 'files.write')) ||
           nativePluginSkillTargetId(
             nativeToolRequestTarget(
               execution.toolInput,
@@ -906,7 +914,12 @@ export class NativeToolMessages {
           [...environments].map(async ([cwd, same]) => {
             try {
               const observed = await branch(scope, cwd, signal);
-              if (observed !== undefined) for (const value of same) value.branch = observed;
+              if (observed !== undefined)
+                for (const value of same) {
+                  if (observed !== null && typeof observed === 'object')
+                    Object.assign(value, observed);
+                  else value.branch = observed;
+                }
             } catch {
               // Receipt remains readable without optional branch metadata.
             }

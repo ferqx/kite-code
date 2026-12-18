@@ -379,9 +379,7 @@ export async function runAgentTaskQualityTrial(options: {
       );
       assert(
         fixture.requests.every((request) =>
-          request.messages.some((message) =>
-            message.content.includes('# Task execution and evidence'),
-          ),
+          request.messages.some((message) => message.content.includes('You are Kite.')),
         ),
         'original_agent_contract_in_every_actual_model_input',
       );

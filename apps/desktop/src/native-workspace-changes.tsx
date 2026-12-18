@@ -51,6 +51,7 @@ import {
   type NativeWorkspaceChangePair,
   type NativeWorkspaceChangeRoot,
   type NativeWorkspaceChangeSide,
+  type NativeWorkspaceChangeTarget,
   type NativeWorkspaceComparison,
   type NativeWorkspaceGitStatus,
   type NativeWorkspaceReview,
@@ -95,7 +96,7 @@ export type WorkspaceChangeSelection = {
 function workspaceChangesScope(
   generation: number,
   selection: NativeSelection,
-  side?: NativeWorkspaceChangeSide,
+  side?: NativeWorkspaceChangeTarget,
 ) {
   return JSON.stringify([
     generation,
@@ -217,7 +218,7 @@ export function useNativeWorkspaceChangePair({
 }
 
 export function NativeWorkspaceChanges(props: WorkspaceChangesProps) {
-  const scope = workspaceChangesScope(props.generation, props.selection);
+  const scope = workspaceChangesScope(props.generation, props.selection, props.observation?.target);
   if (props.related)
     return <PairedWorkspaceChanges key={scope} {...props} related={props.related} />;
   return props.observation ? (
@@ -309,6 +310,7 @@ function PairedWorkspaceChanges({
 }
 
 type WorkspaceChangeObservation = {
+  target?: NativeWorkspaceChangeTarget;
   bridge: NativeBridge;
   scope?: string;
   page?: NativeWorkspaceChangePage;
@@ -365,7 +367,7 @@ export function useNativeWorkspaceChangeObservation({
   enabled?: boolean;
   verifiedRoot?: Pick<NativeWorkspaceGitStatus, 'executionRootUri' | 'executionRootRevision'>;
   preview?: { storeId: string; workspaceId: string; sessionId: string };
-  side?: NativeWorkspaceChangeSide;
+  side?: NativeWorkspaceChangeTarget;
   summaryOnly?: boolean;
 }): WorkspaceChangeObservation {
   const viewSelection = selection?.viewSelection ?? selection?.viewGeneration;

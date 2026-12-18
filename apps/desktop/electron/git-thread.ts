@@ -7,7 +7,7 @@ import type {
   NativeWorkspaceChangePage,
   NativeWorkspaceChangeRequest,
   NativeWorkspaceChangeScope,
-  NativeWorkspaceChangeSide,
+  NativeWorkspaceChangeTarget,
   NativeWorkspaceGitStatus,
 } from '../src/workspace-changes-bridge';
 import type { BranchListing, BranchSnapshot } from './git';
@@ -43,7 +43,7 @@ export class NativeGitThread {
   private readonly workerPath: string;
   private readonly relatedRoot?: (
     scope: NativeWorkspaceChangeScope,
-    side: NativeWorkspaceChangeSide,
+    side: NativeWorkspaceChangeTarget,
     signal: AbortSignal,
   ) => Promise<ExecutionRoot>;
   private readonly relatedScope?: NativeGitThread['current'];
@@ -258,7 +258,7 @@ export class NativeGitThread {
   list(input: Extract<NativeWorkspaceChangeRequest, { method: 'workspaceChanges.list' }>) {
     return this.request<NativeWorkspaceChangePage>(input);
   }
-  lineStats(generation: number, readId: string, side?: NativeWorkspaceChangeSide) {
+  lineStats(generation: number, readId: string, side?: NativeWorkspaceChangeTarget) {
     return this.request<NativeWorkspaceChangeLineStats>({
       method: 'workspaceChanges.lineStats',
       generation,
@@ -271,7 +271,7 @@ export class NativeGitThread {
     readId: string,
     changeId: string,
     observationId?: string,
-    side?: NativeWorkspaceChangeSide,
+    side?: NativeWorkspaceChangeTarget,
   ) {
     return this.request<NativeWorkspaceChangeDetail>({
       method: 'workspaceChanges.detail',
@@ -282,7 +282,7 @@ export class NativeGitThread {
       side,
     });
   }
-  closeRead(generation: number, readId: string, side?: NativeWorkspaceChangeSide) {
+  closeRead(generation: number, readId: string, side?: NativeWorkspaceChangeTarget) {
     this.notify({ method: 'workspaceChanges.close', generation, readId, side });
   }
   listBranches(path: string) {

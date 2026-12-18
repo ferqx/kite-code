@@ -117,6 +117,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
   isolatedRoots: readonly string[];
   runtime(): AgentRuntime;
   readSkillFile?: Parameters<typeof withSkillFileReads>[0]['read'];
+  systemResource?: import('./system-skills').SystemSkills['resource'];
   /** Actual trusted loader selections, never Model, JSONC or a public query. Called only in scope. */
   runtimeAssets(): readonly string[];
 }) {
@@ -1106,6 +1107,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     withSkillFileReads({
       tools: planFiles.tools!,
       read: options.readSkillFile,
+      systemResource: options.systemResource,
     });
   function describeFilePath(schema: ToolDefinition['inputSchema']): ToolDefinition['inputSchema'] {
     const properties = object(schema.properties ?? null)!;

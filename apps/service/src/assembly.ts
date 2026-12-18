@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { AgentError, ConfigurationPreparationCleanupError } from '@kite-ai/agent';
 import type { JsonObject, NamedConfiguration } from '@kite-ai/agent/config';
 import {
@@ -13,6 +13,7 @@ import {
 } from '@kite-ai/agent/extensions';
 import { createFileTools, createWorkspaceFiles } from '@kite-ai/agent/files';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
+import { inspectGitCheckout } from '@kite-ai/agent/shell';
 import {
   registerSkillReadTool,
   type SkillBody,
@@ -117,10 +118,13 @@ export async function createWorkspaceAssembly(options: {
   disabledSkills?: ReadonlySet<string>;
   skillRefusal?: (id: string) => Promise<ToolResult | undefined>;
   workingEnvironment?: WorkingEnvironment;
+  projectRoot?: string;
+  readPermissionMode?: () => Promise<string | undefined>;
   profile: ProfileSelection;
   profileSkillsAllowed?: () => Promise<boolean>;
   toolIds: readonly string[];
   installerResource?: import('@kite-ai/agent/skills').InstallerResource;
+  systemSkills?: import('./system-skills').SystemSkills;
   toolConfigurations?: readonly JsonObject[];
   skills?: readonly JsonObject[];
   installedUserSkills?: readonly InstalledUserSkill[];
@@ -355,9 +359,12 @@ export async function createWorkspaceAssembly(options: {
       version: entry.version,
     }));
     const selectedIds = new Set(selectedBindings.map((entry) => entry.id));
-    const managedSelectedIds = new Set(
+    const optionalCatalogueIds = new Set(
       selectedBindings.flatMap((entry) =>
         entry.installed?.plugin ||
+        (entry.installed &&
+          options.selectedSkills === undefined &&
+          options.inheritedSkillIds === undefined) ||
         initial.states.some((state) => state.id === entry.id && state.source?.origin === 'profile')
           ? [entry.id]
           : [],
@@ -375,7 +382,7 @@ export async function createWorkspaceAssembly(options: {
           selectedIds.has(row.id) &&
           row.state !== 'available'
         ) {
-          if (targetId === undefined && managedSelectedIds.has(row.id)) {
+          if (targetId === undefined && optionalCatalogueIds.has(row.id)) {
             unavailable.add(row.id);
             continue;
           }
@@ -392,7 +399,7 @@ export async function createWorkspaceAssembly(options: {
           (original.installed &&
             (!skillSource.installedBinding(entry) || entry.version !== original.version))
         ) {
-          if (targetId === undefined && managedSelectedIds.has(original.id)) {
+          if (targetId === undefined && optionalCatalogueIds.has(original.id)) {
             unavailable.add(original.id);
             continue;
           }
@@ -418,6 +425,9 @@ export async function createWorkspaceAssembly(options: {
         );
         throw new AgentError(unavailable?.reason ?? 'skill_not_discovered');
       }
+      const pinned = configured.find((skill) => skill.id === id)?.digest;
+      if (pinned !== undefined && entry.version !== pinned)
+        throw new AgentError('skill_version_changed');
       return entry;
     }
     async function body(
@@ -426,15 +436,16 @@ export async function createWorkspaceAssembly(options: {
       entries?: Awaited<ReturnType<typeof catalogue>>,
     ) {
       const entry = await find(id, entries);
-      const pinned = configured.find((skill) => skill.id === id)?.digest;
-      if (pinned !== undefined && entry.version !== pinned)
-        throw new AgentError('skill_version_changed');
       try {
-        return await skillSource.load({
+        const loaded = await skillSource.load({
           id: entry.sourceId,
           version: version ?? entry.version,
           availableCapabilities: allowed,
         });
+        if (!entry.builtin || !options.systemSkills) return loaded;
+        options.systemSkills.verify(id, loaded.version);
+        const directory = options.systemSkills.directory(id, loaded.version);
+        return { ...loaded, location: join(directory, 'SKILL.md') };
       } catch (error) {
         if (error instanceof KnowledgeReadCleanupError) throw error;
         throw new AgentError(error instanceof SkillError ? error.code : 'skill_unavailable');
@@ -443,14 +454,25 @@ export async function createWorkspaceAssembly(options: {
     const workspaceSkillDirectory = (
       skill: Pick<SkillSummary, 'id' | 'location'>,
     ): string | undefined => {
-      if (!isAbsolute(skill.location) || skillSource.installedBinding(skill)) return;
+      if (
+        !isAbsolute(skill.location) ||
+        skillSource.installedBinding(skill) ||
+        skill.id.startsWith('builtin:')
+      )
+        return;
       const path = relative(root, skill.location);
       if (path && !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`))
         return dirname(skill.location);
       return undefined;
     };
     function skillBodyContent(id: string, skill: SkillBody) {
-      const text = skill.body;
+      if (skillSource.isBuiltin(skill)) {
+        if (!isAbsolute(skill.location)) return skill.body;
+        return `Skill directory: ${JSON.stringify(dirname(skill.location))}\nResolve relative paths from this directory. Use absolute paths with read_file.\n\n${skill.body}`;
+      }
+      const text = isAbsolute(skill.location)
+        ? `Skill directory: ${JSON.stringify(dirname(skill.location))}\nResolve relative paths from this directory. For read_file, use the mapped paths below when provided.\n\n${skill.body}`
+        : skill.body;
       if (
         !selectedToolIds.includes('files.read') ||
         workspaceSkillDirectory(skill) ||
@@ -463,13 +485,28 @@ export async function createWorkspaceAssembly(options: {
       return `${text}\n\nSkill file paths for read_file:\n${JSON.stringify(paths)}`;
     }
     async function readSkillFile(path: string) {
-      const target = skillFileTarget(path);
+      const system = options.systemSkills?.resource(path);
+      const target = system ?? skillFileTarget(path);
       const refusal = await options.skillRefusal?.(target.id);
       if (refusal)
         throw new AgentError(
           refusal.content === 'skill_disabled' ? 'skill_disabled' : 'skill_resource_denied',
         );
-      const skill = await body(target.id, target.version);
+      const entry = await find(target.id);
+      if (entry.builtin) {
+        if (!system || !options.systemSkills || entry.version !== system.version)
+          throw new AgentError('skill_resource_denied');
+        try {
+          const content = options.systemSkills.verify(system.id, system.version, system.path);
+          if (content === undefined) throw new AgentError('skill_resource_not_declared');
+          return { body: content, version: digest(content) };
+        } catch (error) {
+          if (error instanceof SkillError) throw new AgentError(error.code);
+          throw error;
+        }
+      }
+      if (system) throw new AgentError('skill_resource_denied');
+      const skill = await body(target.id, target.version, [entry]);
       if (workspaceSkillDirectory(skill)) throw new AgentError('skill_resource_denied');
       try {
         return await skillSource.readResource({
@@ -586,12 +623,6 @@ export async function createWorkspaceAssembly(options: {
     const contract = agentContractSource(
       root,
       options.workingEnvironment ?? { platform: process.platform },
-      {
-        // The host already validated this selection against its registered tool IDs.
-        // A reserved Task or Shell candidate keeps its instructions even if hidden later.
-        collaboration: selectedToolIds.some((id) => id.startsWith('task.')),
-        shellSearch: selectedToolIds.some((id) => id === 'shell.execute' || id === 'shell.launch'),
-      },
     );
     const captureSources: NonNullable<ContextSources['captureBatch']> = async (
       requests,
@@ -621,10 +652,10 @@ export async function createWorkspaceAssembly(options: {
         try {
           return await read();
         } catch (error) {
-          // Passive context is allowed to omit lost plugin knowledge; explicit
+          // Passive context can omit unavailable optional knowledge; explicit
           // tool calls and cleanup failures still return their original errors.
           if (
-            managedSelectedIds.has(id) &&
+            optionalCatalogueIds.has(id) &&
             !(error instanceof KnowledgeReadCleanupError) &&
             error &&
             typeof error === 'object' &&
@@ -660,8 +691,8 @@ export async function createWorkspaceAssembly(options: {
       };
       const builtin = current
         .filter((entry) => entry.builtin)
-        .map(({ id, sourceId, location, name, description, requiredCapabilities }) => {
-          const directory = workspaceSkillDirectory({ id: sourceId, location });
+        .map(({ id, version, name, description, requiredCapabilities }) => {
+          const directory = options.systemSkills?.directory(id, version);
           return {
             id,
             name,
@@ -714,6 +745,19 @@ export async function createWorkspaceAssembly(options: {
     };
     const sources: ContextSources = {
       freezeSessionSystem: true,
+      async modelEnvironment(activity) {
+        const projectRoot = options.projectRoot ?? root;
+        const checkout =
+          (activity && activity !== root ? inspectGitCheckout(projectRoot, activity) : null) ??
+          inspectGitCheckout(projectRoot, root);
+        return {
+          ...(options.workingEnvironment ?? { platform: process.platform }),
+          projectRoot,
+          cwd: root,
+          checkout: checkout ?? undefined,
+          permissionMode: await options.readPermissionMode?.().catch(() => undefined),
+        };
+      },
       capture: (request, selection) => captureSources([request], selection),
       captureBatch: captureSources,
     };

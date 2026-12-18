@@ -37,69 +37,6 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
     });
     workspace.env.CI = 'true';
     workspace.env.NODE_ENV = 'production';
-    server.setResponses([
-      {
-        message: {
-          tool_calls: [{ id: 'v2-project-read', name: 'read_file', args: { path: 'AGENTS.md' } }],
-        },
-      },
-      {
-        expectedRequest: {
-          toolResults: [{ toolCallId: 'v2-project-read', contentIncludes: [PROJECT_MARKER] }],
-        },
-        message: {
-          tool_calls: [
-            {
-              id: 'v2-plan-save',
-              name: 'write_plan',
-              args: {
-                action: 'save',
-                title: 'Inspect project rules',
-                body_markdown:
-                  'Record the inspection of the project instructions in the fixture workspace.',
-                steps: [{ id: 'record', title: 'Record the project instruction inspection' }],
-              },
-            },
-          ],
-        },
-      },
-      {
-        response(request) {
-          const result = request.messages.find(
-            (message) => message.role === 'tool' && message.tool_call_id === 'v2-plan-save',
-          );
-          const { plan_id, version, structural_digest } = parseDraftSavedPlan(result?.content);
-          return {
-            expectedRequest: {
-              toolResults: [
-                {
-                  toolCallId: 'v2-plan-save',
-                  contentIncludes: ['"planId"', '"version"', '"digest"'],
-                },
-              ],
-            },
-            message: {
-              tool_calls: [
-                {
-                  id: 'v2-plan-submit',
-                  name: 'write_plan',
-                  args: { action: 'submit', plan_id, version, structural_digest },
-                },
-              ],
-            },
-          };
-        },
-      },
-      ...currentPlanWorkResponses('v2-plan-submit', ['record']),
-      {
-        expectedRequest: {
-          toolResults: [
-            { toolCallId: 'v2-plan-submit-progress-0', contentIncludes: ['"completePlan":true'] },
-          ],
-        },
-        message: { content: 'Production V2 request completed.' },
-      },
-    ]);
     tui = await spawnReadyTui({ cols: 120, rows: 40, mockServer: server, workspace });
   });
 
@@ -108,8 +45,101 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
   });
 
   test(
+    'sends the Kite base once with the existing approval rules',
+    async () => {
+      server.setResponses([{ message: { content: 'Contract captured.' } }]);
+      await submitUserMessage(tui, server, 'Confirm you received this request.', {
+        timeout: 15000,
+      });
+      await waitForText(() => tui.viewport(), 'Contract captured.', 15000);
+      const contracts = server
+        .getWorkRequests()[0]!
+        .messages.filter(
+          ({ role, content }) => role === 'system' && String(content).startsWith('You are Kite.'),
+        );
+      expect(contracts).toHaveLength(1);
+      expect(contracts[0]!.content).toContain('# Autonomy and persistence');
+      expect(contracts[0]!.content).toContain(
+        'Obtain explicit user approval before changing model-facing system instructions',
+      );
+      expect(contracts[0]!.content).not.toContain('Workspace root:');
+      const env = server
+        .getWorkRequests()[0]!
+        .messages.filter(
+          (m) => m.role === 'user' && String(m.content).startsWith('<environment_context>'),
+        );
+      expect(env).toHaveLength(1);
+      expect(env[0]!.content).toContain('<project_root>');
+    },
+    TIMEOUT,
+  );
+
+  test(
     'projects V2 layers and stable tools across plan approval through the real TUI',
     async () => {
+      server.setResponses([
+        {
+          message: {
+            tool_calls: [{ id: 'v2-project-read', name: 'read_file', args: { path: 'AGENTS.md' } }],
+          },
+        },
+        {
+          expectedRequest: {
+            toolResults: [{ toolCallId: 'v2-project-read', contentIncludes: [PROJECT_MARKER] }],
+          },
+          message: {
+            tool_calls: [
+              {
+                id: 'v2-plan-save',
+                name: 'write_plan',
+                args: {
+                  action: 'save',
+                  title: 'Inspect project rules',
+                  body_markdown:
+                    'Record the inspection of the project instructions in the fixture workspace.',
+                  steps: [{ id: 'record', title: 'Record the project instruction inspection' }],
+                },
+              },
+            ],
+          },
+        },
+        {
+          response(request) {
+            const result = request.messages.find(
+              (message) => message.role === 'tool' && message.tool_call_id === 'v2-plan-save',
+            );
+            const { plan_id, version, structural_digest } = parseDraftSavedPlan(result?.content);
+            return {
+              expectedRequest: {
+                toolResults: [
+                  {
+                    toolCallId: 'v2-plan-save',
+                    contentIncludes: ['"planId"', '"version"', '"digest"'],
+                  },
+                ],
+              },
+              message: {
+                tool_calls: [
+                  {
+                    id: 'v2-plan-submit',
+                    name: 'write_plan',
+                    args: { action: 'submit', plan_id, version, structural_digest },
+                  },
+                ],
+              },
+            };
+          },
+        },
+        ...currentPlanWorkResponses('v2-plan-submit', ['record']),
+        {
+          expectedRequest: {
+            toolResults: [
+              { toolCallId: 'v2-plan-submit-progress-0', contentIncludes: ['"completePlan":true'] },
+            ],
+          },
+          message: { content: 'Production V2 request completed.' },
+        },
+      ]);
       tui.write('\x1b[Z');
       await waitForText(() => tui.viewport(), 'Shift+Tab 退出计划模式', 5_000);
 
@@ -151,14 +181,14 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
       }));
       const systemMessages = messages.filter((message) => message.role === 'system');
       const sharedInstructions = systemMessages.filter((message) =>
-        message.content.startsWith('# Task execution and evidence'),
+        message.content.startsWith('You are Kite.'),
       );
       expect(sharedInstructions).toHaveLength(1);
       expect(sharedInstructions[0]!.content).toContain('# Authority');
       expect(sharedInstructions[0]!.content).toContain(
         'Obtain explicit user approval before changing model-facing system instructions',
       );
-      expect(sharedInstructions[0]!.content).toContain('# Working environment\nWorkspace root:');
+      expect(sharedInstructions[0]!.content).not.toContain('Workspace root:');
       expect(systemMessages.some((message) => message.content.includes(PROJECT_MARKER))).toBe(
         false,
       );

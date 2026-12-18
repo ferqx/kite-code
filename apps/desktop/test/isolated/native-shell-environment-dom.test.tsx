@@ -2,10 +2,51 @@ import { expect, test } from 'bun:test';
 import { act } from 'react';
 import { fixture } from './native-session-shell-dom.fixture';
 
-test('a verified Shell worktree updates the selected environment without retargeting folder actions', async () => {
+test('a verified Shell worktree binds the summary, changes and folder to one checkout', async () => {
   const f = fixture({ active: false, workspaceGit: true, openFolder: async () => {} });
+  const checkout = `activity-${'a'.repeat(64)}` as const;
+  const rootUri = 'file:///checkout-linked';
+  const pending = Promise.withResolvers<void>();
+  const snapshots: string[] = [];
+  const observer = new f.dom.window.MutationObserver(() => {
+    if (f.query('.summary-folder-row')?.textContent?.includes('/checkout-linked'))
+      snapshots.push(f.query('.summary-change-row')?.textContent ?? '');
+  });
+  observer.observe(f.host, { subtree: true, childList: true, characterData: true });
   const request = f.bridge.request.bind(f.bridge);
   f.bridge.request = async (input) => {
+    if (input.method === 'workspaceChanges.list' && input.side === checkout) {
+      await pending.promise;
+      return {
+        kind: 'workspaceChanges.page',
+        readId: input.readId,
+        side: input.side,
+        scope: {
+          generation: 1,
+          viewSelection: input.viewSelection,
+          storeId: 'store',
+          sessionId: 'a',
+          workspaceId: 'w',
+        },
+        executionRootUri: rootUri,
+        executionRootRevision: checkout,
+        repository: true,
+        branch: 'fix-linked',
+        truncated: false,
+        totalCount: 1,
+        entries: [
+          {
+            path: 'example.txt',
+            changeId: 'file',
+            untracked: true,
+            indexStatus: '?',
+            worktreeStatus: '?',
+          },
+        ],
+        lineTotals: { added: 1, removed: 0 },
+      };
+    }
+    if (input.method === 'workspaceChanges.close') return null;
     const result = await request(input);
     if (input.method === 'messages' && result && 'messages' in result) {
       return {
@@ -34,7 +75,12 @@ test('a verified Shell worktree updates the selected environment without retarge
             definitionVersion: '1',
             status: 'succeeded',
             resultRevision: '1',
-            shellExecutionEnvironment: { cwd: '/checkout-linked/src', branch: 'fix-linked' },
+            shellExecutionEnvironment: {
+              cwd: '/checkout-linked',
+              branch: 'fix-linked',
+              checkout,
+              rootUri,
+            },
           },
         ],
       };
@@ -51,17 +97,33 @@ test('a verified Shell worktree updates the selected environment without retarge
     await f.render();
     await showSummary();
     await f.until(() => !!environment()?.textContent?.includes('fix-linked'));
-    expect(folder().textContent).toContain('/checkout-linked/src');
-    expect(folder().disabled).toBe(true);
-    expect(f.query('.summary-change-row')?.textContent).toContain('branch-a');
-    expect(f.query('.summary-change-row')?.textContent).not.toContain('fix-linked');
-
+    expect(folder().textContent).toContain('/checkout-linked');
+    expect(folder().disabled).toBe(false);
+    expect(f.query('.summary-change-row')?.textContent).toContain('fix-linked');
+    expect(f.query('.summary-change-row')?.textContent).not.toContain('branch-a');
+    await act(async () => pending.resolve());
+    await f.until(() => !!f.query('.summary-change-row')?.textContent?.includes('1 个变更文件'));
+    expect(f.query('.summary-change-row')?.textContent).not.toContain('branch-a');
+    expect(f.query('.summary-change-row')?.textContent).toContain('fix-linked');
+    await act(async () => folder().click());
+    expect(f.requests).toContainEqual(
+      expect.objectContaining({ method: 'workspace.openFolder', executionRootRevision: checkout }),
+    );
     await f.click('b');
     await showSummary();
     await f.until(() => !!folder()?.textContent?.includes('/checkout-b'));
     expect(environment().textContent).not.toContain('fix-linked');
-    expect(f.requests.some(({ method }) => method === 'workspace.openFolder')).toBe(false);
+    expect(f.query('.summary-change-row')?.textContent).toContain('branch-b');
+    await f.click('a');
+    await showSummary();
+    await f.until(() => !!f.query('.summary-change-row')?.textContent?.includes('1 个变更文件'));
+    expect(folder().textContent).toContain('/checkout-linked');
+    expect(snapshots.some((text) => text.includes('branch-a') || text.includes('branch-b'))).toBe(
+      false,
+    );
   } finally {
+    pending.resolve();
+    observer.disconnect();
     await f.close();
   }
 });

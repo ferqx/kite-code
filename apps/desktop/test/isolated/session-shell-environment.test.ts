@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NativeProcessOwner } from '../../electron/native-processes';
-import { readShellEnvironmentBranch } from '../../electron/workspace-changes/shell-environment';
+import { readActivityCheckout } from '../../electron/workspace-changes/shell-environment';
 import { sessionShellEnvironment } from '../../src/desktop/session-execution-environment';
 import type { NativeToolMessageFact } from '../../src/tool-messages-bridge';
 
@@ -39,15 +39,15 @@ test('a real Git-created linked checkout reports its branch or detached HEAD; fo
     const child = join(linked, 'src');
     mkdirSync(child);
     const read = (cwd: string, protectedRoots: string[] = []) =>
-      readShellEnvironmentBranch(
+      readActivityCheckout(
         processes,
         protectedRoots,
         pathToFileURL(source).href,
         cwd,
         new AbortController().signal,
       );
-    expect(await read(child)).toBe('experiment');
-    expect(await read(detached)).toBeNull();
+    expect(await read(child)).toEqual({ directory: linked, branch: 'experiment' });
+    expect(await read(detached)).toEqual({ directory: detached, branch: null });
     expect(await read(foreign)).toBeUndefined();
     expect(await read(linked, [linked])).toBeUndefined();
     git(linked, 'init', 'nested');

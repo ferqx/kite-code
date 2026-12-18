@@ -2,6 +2,8 @@
 
 产品内置技能统一维护在 [`assets/skills`](../../assets/skills/)。`browser-use`、`computer-use`、`skill-creator` 和 `skill-installer` 的 Markdown 随 Agent 模块构建，`office/` 内的办公技能和资源按 `office-manifest.json` 随包复制。
 
+[Service 系统技能初始化](../../../../apps/service/src/system-skills.ts)从内置来源提取标准目录和声明的资料，连同 Office 许可说明按内容发布到用户的 `skills/.system/`。随宿主变化的安装器命令在加载时附加。复用既有内置 ID、能力门禁与版本核验，用户目录不作为内置身份来源。模型目录和实际正文均提供本次发布的绝对目录。
+
 [createSkillSource](index.ts) 只提供可加载知识，不创建执行器或授予权限。import/factory 无 I/O；宿主显式选择绝对 `trustedRoots` 与 `locations`（Skill 目录或 SKILL.md），不自动查找 home、工作区、旧配置或旧数据。默认不会把全部正文送入模型。
 
 `list()` 返回 `SkillSummary[]` 与各 location 的局部错误；正文不在目录中。`load({id, version?, availableCapabilities?})` 按需返回正文及声明引用。默认 ID 绑定规范位置。可信宿主可为单个已封存来源提供稳定的 `sealedIdentity`；这只替代身份推导，不替代当前文件位置、可信根、原正文摘要和权限核对。版本为正文 SHA-256，目录后的内容变化使旧 version 拒绝加载。资源 ID 绑定 Skill ID/版本/相对引用，`readResource({skillId,version,path,availableCapabilities?})` 返回资源自身正文 SHA-256；未声明路径不能读取。
@@ -24,7 +26,7 @@ Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取�
 
 [模型上下文](../model-context.ts)只接纳宿主提供的 `run-knowledge` 内置目录进入系统消息，并把它放在用户级数据前面。默认宿主不再装配外部目录，项目、个人和插件摘要通过 `search_tools` 的 `type=skill` 返回。没有统一工具搜索时仍通过 `search_skills` 返回。搜索不产生知识加载回执。宿主分类与受控 Responses 请求证据见 [Service owner](../../../../apps/service/README.md#同源-skill-知识目录)。
 
-模型用 `load_skill(skill_id)` 加载正文，并按任务需要用 `read_file` 读取资料。项目技能按技能目录解析普通文件路径。对内置或已安装技能，Service 提供绑定技能版本的只读资料路径。封存 Model 请求已包含同一来源的完整正文时，重复加载返回 `already_loaded`。历史资料回执保留原始出处，不再恢复专用读取工具。
+模型用 `load_skill(skill_id)` 加载正文，并按任务需要用 `read_file` 读取资料。Service 在本地技能正文前提供已核实的绝对目录，首次加载和上下文恢复使用相同格式。目录仅供定位。项目技能按技能目录解析普通文件路径。内置技能声明的资料按发布目录中的绝对路径读取，Service 在授权和派发时验证本轮绑定及磁盘内容。用户安装及插件技能继续使用绑定版本的只读资料地址。封存 Model 请求已包含同一来源的完整正文时，重复加载返回 `already_loaded`。历史资料回执保留原始出处，不再恢复专用读取工具。
 
 内置读取的派发判定来自[宿主注册的知识适配器](../execution/definition-owner.ts)。它按原调用选择目标，权限、当前能力与用户输入由 Runtime 核对，来源身份与实际字节由知识适配器核对。同批 Skill 结果和其他 Model 来源的变化分别由下一次组装消费。
 
@@ -50,7 +52,7 @@ Runtime 以模型历史的选区和冻结上界读取本 Run 的成功回执，�
 
 [内置 Office 来源](office-source.ts)按固定清单核对正文和声明资源的字节。内置目录包含 OfficeCLI 的 Word、Excel 和 PPT 基础技能以及独立的 PDF 技能。知识资源接口返回清单中声明的文本。 [Office 资产和执行条件](../tools/documents/README.md#内置-office-skills)
 
-[内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)的[命令行源码](../../assets/skills/skill-installer/scripts/main.ts)独立维护下载、安装、登记和恢复，不导入 Agent、Service 或桌面市场源码。由 [Service](../../../../apps/service/scripts/build-skill-cli.ts) 单独打包。Agent 将经宿主核验的命令前缀附在 Markdown 正文中，按完整正文计算 SHA-256。未绑定资源时仅提供推荐和手动导入指导。模型按正文区分推荐和安装请求。明确要求安装时用现有 Shell 执行加载时提供的技能脚本命令，核对逐项 JSON 结果并给出可直接使用的示例。直接安装只核验文件及登记；按需选装前还要核实用户明确提出的必要条件。新请求仅表达安装意愿并询问推荐时不写入，明确委托挑选并安装才执行。正文按用户目标比较已可用技能和候选，区分推荐、委托选装、示例和实际试用。新技能尚未进入本轮目录时，已授权的纯文本任务可明确说明后按已核实文件处理，不声称已加载。正文涵盖来源解析、批量选择、归档与依赖检查、更新和中断恢复。个人技能按用户目录规则验证，项目技能还需登记项目配置。固定程序负责写入、登记和校验；模型不自行拼装文件发布命令，不自动运行下载的代码。 [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
+[内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)的[命令行源码](../../assets/skills/skill-installer/scripts/main.ts)独立维护下载、安装、登记和恢复，不导入 Agent、Service 或桌面市场源码。由 [Service](../../../../apps/service/scripts/build-skill-cli.ts) 单独打包。系统目录保留[清单中的安装器源码](installer-files.ts)供查阅，运行时仍通过已验证的应用启动器执行。Agent 将经宿主核验的命令前缀附在 Markdown 正文中，按完整正文计算 SHA-256。未绑定资源时仅提供推荐和手动导入指导。模型按正文区分推荐和安装请求。明确要求安装时用现有 Shell 执行加载时提供的技能脚本命令，核对逐项 JSON 结果并给出可直接使用的示例。直接安装只核验文件及登记；按需选装前还要核实用户明确提出的必要条件。新请求仅表达安装意愿并询问推荐时不写入，明确委托挑选并安装才执行。正文按用户目标比较已可用技能和候选，区分推荐、委托选装、示例和实际试用。新技能尚未进入本轮目录时，已授权的纯文本任务可明确说明后按已核实文件处理，不声称已加载。正文涵盖来源解析、批量选择、归档与依赖检查、更新和中断恢复。个人技能按用户目录规则验证，项目技能还需登记项目配置。固定程序负责写入、登记和校验；模型不自行拼装文件发布命令，不自动运行下载的代码。 [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
 
 [内置 `skill-creator`](../../assets/skills/skill-creator/SKILL.md)以 `kite.skill-creator` 发布。目录摘要将创作和内容编辑交给创作技能，按已有来源升级、修复或处理冲突交给安装技能。模型按正文使用本轮文件工具创建或修改技能，按实际任务验证正文、相对资源和代表性用例。两个技能共用[单文件 Markdown 知识源](builtin-markdown.ts)，以准确正文的 SHA-256 作为版本。
 

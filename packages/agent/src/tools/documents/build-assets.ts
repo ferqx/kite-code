@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import officeSkills from '../../../assets/skills/office-manifest.json';
+import { resolve } from 'node:path';
+import { copySkillAssets } from '../../../scripts/copy-skill-assets';
 import { desktopModulePlugin } from '../../../scripts/desktop-bundling';
 import { prepareDocumentFont } from './prepare-document-font';
 
@@ -43,28 +43,11 @@ writeFileSync(
 );
 await prepareDocumentFont(destination);
 
-const skillsSource = resolve(import.meta.dir, '../../../assets/skills/office');
-const skillsDestination = resolve(destination, '../../skills/office');
-const skillFiles = [
-  ...officeSkills.sharedFiles,
-  ...Object.values(officeSkills.skills).flatMap(({ directory, files }) =>
-    files.map((file) => ({ ...file, path: `${directory}/${file.path}` })),
-  ),
-];
-for (const file of skillFiles) {
-  const bytes = readFileSync(resolve(skillsSource, file.path));
-  if (
-    bytes.length !== file.bytes ||
-    createHash('sha256').update(bytes).digest('hex') !== file.sha256
-  )
-    throw Error(`office_skill_asset_mismatch:${file.path}`);
-  const output = resolve(skillsDestination, file.path);
-  mkdirSync(dirname(output), { recursive: true });
-  writeFileSync(output, bytes);
-}
+const skillsDestination = resolve(destination, '../../skills');
+copySkillAssets(resolve(import.meta.dir, '../../../assets/skills'), skillsDestination);
 
 const validator = await Bun.build({
-  entrypoints: [resolve(skillsDestination, 'xlsx/verify-sum.ts')],
+  entrypoints: [resolve(skillsDestination, 'office/xlsx/verify-sum.ts')],
   outdir: destination,
   target: 'node',
   naming: 'verify-sum.js',

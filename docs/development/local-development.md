@@ -45,6 +45,8 @@ quality 仅缓存 `BUN_INSTALL_CACHE_DIR` 指定的下载目录，位于 runner 
 
 正式 Terminal 默认使用 `~/.kite-code/unified-agent/default`。CLI、TUI、Desktop 和 Web 开发入口的默认数据根为当前用户的 `~/.kite-code`，与 checkout 和启动工作目录无关；其 `development` profile 位于 `~/.kite-code/development`，数据库直接位于 `~/.kite-code/development/core.db`，会话、制品、草稿和偏好随 profile 保存。CLI/TUI/Web 可用 `--data-root <绝对路径>` 明确选择其他数据根，优先于默认值。原 checkout 的 `.kite-code/unified-development` 数据保持原位，不自动迁移；需要读取时显式选择该旧数据根。模型配置仍统一读取 `~/.kite-code/kite-code.jsonc`。测试必须使用所属临时 home/workspace/profile/endpoint，按 harness 清理。
 
+Desktop 服务热重载跟踪 `packages/agent/assets/skills/` 的 Markdown、脚本和资源清单。开发和生产构建均从当前 Office 资源清单校验并复制文件，修改 Office 文件需同步清单中的长度和 SHA-256。服务启动时核对用户的系统技能副本，见[技能目录](../handbook/features/extensions.md)。
+
 Desktop 开发启动和服务热重载均从当前源码重建配套 Service 使用的 Shell supervisor、独立 Git 工作进程及其资产清单。Windows 同步重建桌面首发使用的守护进程入口。Windows 的 Electron 开发构建和热重载还会在新进程中验证上下文 Worker 的统计和压缩计算。验证失败时拒绝该代 Service，检查报错中的 `context_worker_observation_failed` 或 `context_worker_compression_failed`。配套 Service 在同一份开发制品里使用这些新构建的资产。开发构建脚本自身的变更在下一次启动 `desktop:dev` 时加载。 [Desktop 开发构建](../../scripts/development/desktop-reload.ts)
 
 日常开发可使用 npm 调用同一 Bun 脚本：

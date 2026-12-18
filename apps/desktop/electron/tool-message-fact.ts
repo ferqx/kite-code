@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { frozenModelInputLimit } from '@kite-ai/agent/context-estimate';
@@ -1665,6 +1665,19 @@ export function nativeToolMessageFact({
               ? 'timeout'
               : undefined;
   const browserTask = browserTaskReceipt(execution, details);
+  const mutationPath = object(details?.fileChange)?.path ?? object(details?.fileOutput)?.path;
+  const localMutation =
+    (execution.definitionId === 'files.edit' || execution.definitionId === 'files.write') &&
+    execution.status === 'succeeded' &&
+    execution.authorization?.dispatched === true &&
+    run?.id === execution.runId &&
+    run.sessionId === execution.sessionId &&
+    run.originStoreId === execution.originStoreId &&
+    registered.length === 1 &&
+    registered[0]?.extensionId === 'builtin.files' &&
+    !message.originMessage &&
+    typeof mutationPath === 'string' &&
+    mutationPath === originalTaskInput?.path;
   const fact: NativeToolMessageFact = {
     messageId: message.id,
     ...(browserTask
@@ -1679,6 +1692,11 @@ export function nativeToolMessageFact({
         : {}),
     ...(failureOperation ? { failureOperation } : {}),
     ...(shellExecutionEnvironment ? { shellExecutionEnvironment } : {}),
+    ...(localMutation
+      ? isAbsolute(mutationPath)
+        ? { shellExecutionEnvironment: { cwd: dirname(mutationPath) } }
+        : { shellExecutionEnvironmentReset: true as const }
+      : {}),
     ...(worktreeAction ? { worktreeAction } : {}),
     ...(worktreeAction &&
     details &&

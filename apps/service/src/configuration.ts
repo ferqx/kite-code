@@ -47,6 +47,9 @@ export function createDefaultProcessConfiguration(options: {
   profile: ProfileSelection;
   /** Explicit owned configuration file for embedded hosts and tests; formal clients use the user directory. */
   userConfigurationPath?: string;
+  /** Host-owned .agents directory. Custom configurations must opt in explicitly. */
+  agentsRoot?: string;
+  systemSkills?: import('./system-skills').SystemSkills;
   /** Trusted local source. Embedded hosts with a custom user file opt in explicitly. */
   localCodex?: ReturnType<typeof createCodexLocalSource> | false;
   /** Verified host runtime closure deny paths; never supplied by JSONC, Model or public API. */

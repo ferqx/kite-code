@@ -97,7 +97,34 @@ function literalRead(node: Node, remaining = 64): LiteralRead | null {
   }
   if (!['program', 'pipeline', 'list'].includes(node.type)) return null;
   const parts = node.children;
-  if (!parts.length || parts.length % 2 === 0 || parts.length > 127) return null;
+  if (!parts.length || parts.length > 127) return null;
+  // Bash omits newline separators from the AST. Reconstruct only complete
+  // top-level sequences, never split source lines inside quoted arguments.
+  if (node.type === 'program' && process.platform !== 'win32') {
+    let sequence: LiteralRead | null = null;
+    let previous: Node | undefined;
+    for (const part of parts) {
+      if (!part) return null;
+      if (part.type === ';') {
+        if (!previous) return null;
+        previous = undefined;
+        continue;
+      }
+      if (
+        previous &&
+        !/^[ \t]*\n[ \t\n]*$/u.test(
+          node.text.slice(previous.endIndex - node.startIndex, part.startIndex - node.startIndex),
+        )
+      )
+        return null;
+      const next = literalRead(part, remaining - 1);
+      if (!next) return null;
+      sequence = sequence ? { operator: ';', left: sequence, right: next } : next;
+      previous = part;
+    }
+    return sequence;
+  }
+  if (parts.length % 2 === 0) return null;
   let left = literalRead(parts[0]!, remaining - 1);
   for (let i = 1; i < parts.length; i += 2) {
     const operator = parts[i]?.type;
@@ -462,7 +489,9 @@ export async function createShellCommandPolicy(input: {
               plain && exact.every((words) => words !== null)
                 ? (exact as readonly (readonly string[])[])
                 : null,
-            readOnlyCommands: readOnlyCommands(expression),
+            // The legacy search-only path accepts a single command or && chain.
+            readOnlyCommands:
+              tree.rootNode.lastChild?.type === ';' ? null : readOnlyCommands(expression),
             hardDenied,
             ...(expression ? { readExpression: expression } : {}),
           };

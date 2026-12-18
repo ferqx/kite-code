@@ -296,6 +296,8 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
     ...(options.job.resources ? { resources: structuredClone(options.job.resources) } : {}),
   });
   if (job.id !== 'shell.command') throw new AgentError('invalid_shell_job');
+  const worktreeGuidance =
+    'To create a Git worktree without switching the session, use git worktree add at a durable path. Confirm success and the checkout root before editing. Set workdir to that absolute root on each command and use absolute file paths there. This does not grant access. Never bypass a denial or repeat an uncertain creation.';
   const scopeGuidance = options.windowsNativeGitBash
     ? ' Eligible Auto calls use restricted workspace execution. Calls that require the installed Git Bash with ordinary Windows user file and network access follow the authorization policy for that scope.'
     : options.permissionsSchema
@@ -347,7 +349,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           maxLength: 4096,
           pattern: '^[^\\u0000]+$',
           description:
-            'Working directory for this command, absolute or relative to the Session execution root. Defaults to that root.',
+            'Working directory for this command, absolute or relative to the Session execution root. Defaults to that root. Neither workdir nor cd changes the default for later calls.',
         },
         description: {
           type: 'string',
@@ -522,6 +524,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           'Use background:true only for a long-running task or a persistent process. For short commands, omit it. Wait is independent of background.',
           'Use poll_command with the numeric session_id to check a command with terminal:false, verify service readiness, or read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
           'Use terminate_session with the same session_id to stop an active command. A poll continues the original command; a new exec_command starts separate work. Use execution_id as planning evidence. Commands follow parent cancellation.',
+          worktreeGuidance,
           windowsGuidance,
           outputGuidance,
         ]
@@ -589,7 +592,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         id: 'shell.launch',
         model: { name: 'shell_launch', snakeCase: true, hidden: true },
         version: '1',
-        description: `Start one supervised command. Create Git worktrees only with git_worktree, never through Shell or scripts. Acceptance is not completion. execution_id identifies the original Tool call for evidence and plan progress; shell_id is its compact handle for shell_read, shell_wait and shell_stop. Copy returned identities exactly.${scopeGuidance}`,
+        description: `Start one supervised command. ${worktreeGuidance} Acceptance is not completion. execution_id identifies the original Tool call for evidence and plan progress; shell_id is its compact handle for shell_read, shell_wait and shell_stop. Copy returned identities exactly.${scopeGuidance}`,
         inputSchema: schema(false),
         async execute(input, context) {
           const launched = await launch(input, context, 'launch');
@@ -778,5 +781,5 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
     ],
   };
 }
-export { inspectWorktreeExecutionRoot } from './git-worktree/execution-root';
+export { inspectGitCheckout, inspectWorktreeExecutionRoot } from './git-worktree/execution-root';
 export { createShellToolBehaviors } from './shell-approval';

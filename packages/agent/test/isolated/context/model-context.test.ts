@@ -12,6 +12,7 @@ import {
   assembleModelContext,
   modelHistory,
 } from '../../../src/model-context';
+import { renderEnvironmentContext } from '../../../src/working-environment';
 
 const project: ContextSource = {
   id: 'project:workspace:AGENTS.md',
@@ -41,19 +42,16 @@ const history: ModelMessage[] = [
   { role: 'tool', toolCallId: 'call', content: 'Original complete result' },
 ];
 
-test('optional guidance changes only the captured contract, never the old history boundary', () => {
+test('Kite instructions retain approval rules and distinguish historical contracts', () => {
   const root = '/workspace';
-  const original = agentContractSource(root);
-  const lean = agentContractSource(root, undefined, { collaboration: false, shellSearch: false });
-  expect(original.content).toContain('# Collaboration');
-  expect(original.content).toContain('When using Shell to search');
-  expect(lean.content).not.toContain('Use send_agent_message');
-  expect(lean.content).not.toContain('# Collaboration');
-  expect(lean.content).not.toContain('When using Shell to search');
-  expect(lean.content).toContain('# Evidence');
-  expect(lean.content).toContain('# Continuity');
-  expect(lean.content).toContain('Create Git worktrees only with git_worktree');
+  const lean = agentContractSource(root);
+  const original = { ...lean, content: 'Previous system instructions' };
+  expect(lean.content).toStartWith('You are Kite.');
+  expect(lean.content).toContain('As Kite,');
+  expect(lean.content).toContain('# Autonomy and persistence');
+  expect(lean.content).not.toContain('# Host context markers');
   expect(lean.content).toContain('An automatic rejection does not authorize retrying');
+  original.digest = createHash('sha256').update(original.content).digest('hex');
   expect(lean).toMatchObject({ id: original.id, kind: original.kind, role: 'system', scope: root });
   expect(lean.digest).toBe(createHash('sha256').update(lean.content).digest('hex'));
   expect(lean.digest).not.toBe(original.digest);
@@ -64,46 +62,61 @@ test('optional guidance changes only the captured contract, never the old histor
   expect(modelHistory([lean, runtime], old)).toEqual(old);
 });
 
-test('the trusted system context separates base instructions from the selected Shell and platform', () => {
-  const powerShell = agentContractSource('D:\\workspace', {
+test('only static shell guidance belongs to the trusted system prefix', () => {
+  const facts = {
+    projectRoot: 'D:\\workspace',
+    cwd: 'D:\\workspace',
     platform: 'win32',
     ripgrepVersion: '15.0.0',
     shell: { kind: 'powershell', version: '5.1.26100.10068', edition: 'Desktop', locale: 'zh-CN' },
-  });
+  } as const;
+  const powerShell = agentContractSource(facts.cwd, facts);
   const [system, ...messages] = assembleModelContext([powerShell], history);
   expect(system).toMatchObject({ role: 'system', sourceIds: ['agent:contract'] });
-  const environmentHeading = '\n\n# Working environment\n';
-  const [instructions, environment] = system!.content.split(environmentHeading);
-  expect(instructions).toContain('## Changes to system instructions');
-  expect(instructions).not.toContain('Shell:');
-  expect(environment).toContain('Workspace root: D:\\workspace');
-  expect(environment).toContain('Shell: Windows PowerShell 5.1.26100.10068');
-  expect(environment).toContain('Windows user locale: zh-CN');
-  expect(environment).toContain('Bundled ripgrep (rg) version: 15.0.0');
-  expect(environment).toContain('Supply -UseBasicParsing for Invoke-WebRequest.');
-  expect(environment).toContain("rg -n -g 'package.json' 'name' packages apps");
-  expect(
-    system?.content.match(/prefer rg for text and rg --files for file discovery/g),
-  ).toHaveLength(1);
+  expect(system!.content).not.toContain(facts.cwd);
+  expect(system!.content).not.toContain(facts.shell.version);
+  expect(system!.content).toContain('Supply -UseBasicParsing for Invoke-WebRequest.');
+  expect(system!.content).toContain("rg -n -g 'package.json' 'name' packages apps");
   expect(messages).toEqual(history);
+  const environment = renderEnvironmentContext(facts);
+  expect(environment).toContain('<shell>Windows PowerShell 5.1.26100.10068</shell>');
+  expect(environment).toContain('<windows_user_locale>zh-CN</windows_user_locale>');
+  expect(environment).toContain('<ripgrep_version>15.0.0</ripgrep_version>');
+  expect(environment).not.toContain('<cwd>');
+  expect(environment).not.toContain('<git_branch>');
+  const bash = { ...facts, shell: { kind: 'git-bash', version: '5.3.15(2)-release' } } as const;
+  expect(renderEnvironmentContext(bash)).toContain('<shell>Git Bash 5.3.15(2)-release</shell>');
+  expect(agentContractSource(bash.cwd, bash).content).not.toContain(
+    'PowerShell on Windows passes wildcard paths',
+  );
+  expect(
+    agentContractSource('/other', { ...facts, shell: { ...facts.shell, version: '5.1' } }).content,
+  ).toBe(powerShell.content);
+});
 
-  const bash = agentContractSource('D:\\workspace', {
-    platform: 'win32',
-    shell: { kind: 'git-bash', version: '5.3.15(2)-release' },
-  });
-  expect(bash.content.split(environmentHeading)[0]).toBe(instructions);
-  expect(bash.content).toContain('Shell: Git Bash 5.3.15(2)-release on Windows');
-  expect(bash.content).not.toContain('PowerShell on Windows passes wildcard paths');
-  expect(bash.digest).not.toBe(powerShell.digest);
-
-  const posix = agentContractSource('/workspace', {
+test('environment changes at local midnight, escapes data and omits unverified facts', () => {
+  const facts = {
     platform: 'linux',
-    shell: { kind: 'posix', executable: '/bin/sh' },
-  });
-  expect(posix.content).toContain('Operating system: Linux\nShell: /bin/sh (POSIX)');
-  const shellUnavailable = agentContractSource('/workspace', { platform: 'linux' });
-  expect(shellUnavailable.content).toContain('Operating system: Linux');
-  expect(shellUnavailable.content).not.toContain('Shell:');
+    projectRoot: '/repo&<x>',
+    cwd: '/repo&<x>',
+    checkout: { directory: '/tree', branch: 'feature/a&b' },
+    permissionMode: 'auto',
+  };
+  const at = (iso: string) => renderEnvironmentContext(facts, new Date(iso), 'Asia/Shanghai');
+  const before = at('2026-12-17T15:59:59Z');
+  expect(before).toContain('<current_date>2026-12-17</current_date>');
+  expect(before).toBe(at('2026-12-17T08:00:00Z'));
+  expect(at('2026-12-17T16:00:00Z')).toContain('<current_date>2026-12-18</current_date>');
+  expect(before).toContain('<timezone>Asia/Shanghai</timezone>');
+  expect(before).toContain('<platform>Linux</platform>');
+  expect(before).toContain('<project_root>/repo&amp;&lt;x&gt;</project_root>');
+  expect(before).toContain('<git_branch>feature/a&amp;b</git_branch>');
+  expect(before).toContain('<git_worktree_root>/tree</git_worktree_root>');
+  expect(before).not.toContain('<shell>');
+  expect(before).not.toContain('<cwd>');
+  expect(renderEnvironmentContext({ ...facts, permissionMode: 'full' })).toContain(
+    '<permission_mode>full</permission_mode>',
+  );
 });
 
 test('an identical captured Skill body appears once, with the original tool receipt still attributable', () => {
@@ -248,10 +261,10 @@ test('read-only task and automatic rejection guidance remain one deterministic t
   assertContextSource(contract);
   expect(agentContractSource('/actual-workspace')).toEqual(contract);
   expect(contract.digest).toBe(createHash('sha256').update(contract.content).digest('hex'));
-  expect(agentContractSource('/other-workspace').digest).not.toBe(contract.digest);
-  expect(contract.content).toContain(
-    'When using Shell to search, prefer rg for text and rg --files for file discovery. If the rg command is unavailable, use an appropriate alternative for the current shell.',
-  );
+  expect(agentContractSource('/other-workspace')).toEqual({
+    ...contract,
+    scope: '/other-workspace',
+  });
   expect(contract.content).toContain('read-only unless the user authorizes changes');
   expect(contract.content).toContain('findings in the response unless saving was requested');
   expect(contract.content).toContain(
@@ -271,10 +284,6 @@ test('read-only task and automatic rejection guidance remain one deterministic t
   expect(contract.content).toContain(
     'If approval is missing, describe the proposed change and wait for the user.',
   );
-  expect(contract.content).toContain('The child receives the assignment and its own context.');
-  expect(contract.content).toContain('use follow_up_agent on the same child');
-  expect(contract.content).toContain('preserve successful effects and once-only limits');
-  expect(contract.content).toContain('Recover missing evidence through permitted readers');
   expect(contract.content).toContain('An execution or path error is not an approval rejection');
   expect(contract.content).toContain('User approval may occur outside the visible conversation');
   expect(contract.content).toContain(
@@ -285,10 +294,6 @@ test('read-only task and automatic rejection guidance remain one deterministic t
   expect(contract.content).not.toContain('actual phase');
   expect(contract.content).toContain(
     'Use verified plan progress supplied by the runtime after compaction',
-  );
-  expect(contract.content).toContain('Do not restart an operation to recover its result');
-  expect(contract.content).toContain(
-    'Current files or an accumulated git diff alone cannot attribute earlier changes',
   );
   expect(contract.content).toContain(
     'Tool declarations describe available requests and grant no permissions',
@@ -302,19 +307,20 @@ test('read-only task and automatic rejection guidance remain one deterministic t
   expect(modelHistory(sources, input)).toEqual(history);
 });
 
-test('completion guidance leaves methods flexible but preserves required sequencing and evidence', () => {
-  const content = agentContractSource('/workspace').content;
-  expect(content).toContain('Choose the method and resolve routine decisions yourself');
-  expect(content).toContain('Follow required steps when their order or completeness matters');
-  expect(content).toContain('Follow applicable project guidance');
-  expect(content).toContain('widen the investigation only when the evidence calls for it');
-  expect(content).toContain('Verify completion against the requested outcome');
-  expect(content).toContain('Use confirmed, relevant results when they already prove it');
-  expect(content).toContain(
-    'An accepted request, terminal Run, or child report alone does not establish the outcome',
+test('the shared Kite prompt pins the approved template and authority rules', () => {
+  const [base, authority] = agentContractSource('/workspace').content.split('\n# Authority\n');
+  expect(base).toContain('Keep simple tasks simple.');
+  expect(base).toContain('## Context and recovery');
+  expect(base).not.toMatch(/every 60 seconds|`commentary` channel/);
+  expect(createHash('sha256').update(authority!).digest('hex')).toBe(
+    '3bec2f8d0c6a9835f202a938944ffcdf538049543930e7d2f0179ea58a56c7e9',
   );
-  expect(content).toContain('Do not restart an operation to recover its result');
-  expect(content).not.toContain('Trace imports, registrations, and calls');
+  expect(base).toContain('`ask_user`');
+  expect(base).toContain('`load_skill`');
+  expect(base).not.toMatch(/functions\.\w|ALL_TOOLS|skills\.list|plugin_management/);
+  expect(createHash('sha256').update(base!).digest('hex')).toBe(
+    'f7e30660eae3aaaf1b58d88f4f30c02977e6bc6b75820b2b29ff8cf8b69f36e2',
+  );
 });
 
 test('normal, summary and expanded admission keep host context before the real conversation and Tool pairs', () => {
@@ -361,6 +367,18 @@ test('ordinary input and child summaries keep the earlier provider message prefi
   });
   const first = captured('b0174d4f-a778-420f-ac28-731a2d773d66');
   const next = captured('b79a4dda-d74d-4b43-aa16-77bf3764c115');
+  const disabled = captured('current', '{"status":"disabled"}');
+  disabled.content +=
+    '\nPlanning is a plan mode, not an Agent execution phase. This observes the actual Run-specific plan approval requirement; approval does not grant tool permissions.\nThis is Runtime-generated observation, not a user request or execution grant.';
+  const projected = assembleModelContext([contract, project, disabled], history);
+  expect(projected[2]?.content).toBe(
+    '<runtime-state source="runtime.kernel">\nplan_requirement: {"status":"disabled"}\n</runtime-state>',
+  );
+  expect(modelHistory([contract, project, disabled], projected)).toEqual(history);
+  const extra = { ...disabled, content: `${disabled.content}\nadditional observation` };
+  expect(assembleModelContext([contract, project, extra], history)[2]?.content).toContain(
+    'additional observation',
+  );
   const originalCapture = structuredClone(first);
   const base = assembleModelContext([contract, project, first], history);
   const providerMessages = (messages: readonly ModelMessage[]) =>
@@ -440,8 +458,8 @@ test('only the system-role catalogue from the builtin scope precedes Skill data'
 
 test('the system contract gives tool selection without tool-specific failure or action guidance', () => {
   const contract = agentContractSource('/source-checkout');
-  expect(contract.content).toContain('Create Git worktrees only with git_worktree');
-  expect(contract.content).toContain('Do not fall back to Shell or scripts');
+  expect(contract.content).toContain('# Tools and integrations');
+  expect(contract.content).not.toContain('# Working method');
   expect(contract.content).not.toMatch(
     /failure\.category|git_operation_failed|Git started and returned a nonzero exit code|git_worktree\.remove|operating-system temporary directory|only tool call in that model response|file-baseline conflict|empty timeout/,
   );

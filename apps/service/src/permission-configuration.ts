@@ -1162,6 +1162,10 @@ export function createDefaultPermissionConfiguration(options: {
 
   return {
     permissionManagement,
+    async readEnvironmentMode(input: Parameters<PermissionManagementPort['readMode']>[0]) {
+      if (!managed || authority.permissions || options.externalPermissionAuthority) return;
+      return (await managed.readMode(input)).mode;
+    },
     async profileSkillsAllowed(input: Parameters<PermissionManagementPort['readTrust']>[0]) {
       const trust = await managed?.readTrust(input);
       return (

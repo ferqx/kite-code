@@ -9,7 +9,11 @@ import type {
 } from '../../../extensions';
 import { AgentError, type InteractionRecord } from '../../../storage/types';
 import type { PlanFile } from '../files';
-import { approvedPlanImplementationGuidance } from '../runtime-guidance';
+import {
+  approvedPlanImplementationGuidance,
+  planObservation,
+  runtimeDisclaimer,
+} from '../runtime-guidance';
 import type { createPlanTools } from './create-plan-tools';
 import type { createPolicy } from './create-policy';
 import {
@@ -881,14 +885,14 @@ export function createPlanContext(
     const content = [
       `run: ${run.id}`,
       `plan_requirement: ${canonical(state as unknown as Json)}`,
-      'Planning is a plan mode, not an Agent execution phase. This observes the actual Run-specific plan approval requirement; approval does not grant tool permissions.',
+      planObservation,
       ...(state.status === 'approved'
         ? [
             'The user has already approved implementation of the exact planId, version and digest above for this Run. Continue the original task within that approved scope and current tool permissions. Do not ask again through ask_user or request_plan_review for the same implementation consent. Still ask necessary substantive clarifications; a changed goal, new plan version or digest requires its own applicable approval. This observation does not approve those changes or bypass tool permissions.',
           ]
         : []),
       ...(includeImplementationGuidance ? [approvedPlanImplementationGuidance] : []),
-      'This is Runtime-generated observation, not a user request or execution grant.',
+      runtimeDisclaimer,
     ].join('\n');
     return [
       ...result,

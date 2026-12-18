@@ -19,7 +19,6 @@ import type {
   ToolContext,
 } from '../../../../src/extensions';
 import { createModelToolSurface } from '../../../../src/model-tools';
-import { formatShellResult } from '../../../../src/shell-result-presentation';
 import { openSqliteStore } from '../../../../src/sqlite';
 import type { ToolCall } from '../../../../src/storage/types';
 import { createShellExtension } from '../../../../src/tools/shell';
@@ -49,18 +48,9 @@ function calls(...items: [string, Record<string, unknown>][]): ModelEvent[] {
     { ...finish, reason: 'tool_calls' },
   ];
 }
-function observedShellId(request: ModelRequest): string {
-  for (const message of [...request.messages].reverse()) {
-    if (message.role !== 'tool') continue;
-    const publicHandle = /shell_id:\s*("(?:[^"\\]|\\.)*")/.exec(message.content);
-    if (publicHandle) return JSON.parse(publicHandle[1]!);
-    try {
-      const result = JSON.parse(message.content);
-      const shellId = result.shell_id ?? result.shellId;
-      if (typeof shellId === 'string') return shellId;
-    } catch {}
-  }
-  throw Error('original_shell_handle_not_present_in_model_feedback');
+function shellReceipt(request: ModelRequest) {
+  const message = request.messages.filter((m) => m.role === 'tool').at(-1)!;
+  return JSON.parse(message.content) as { session_id: number; output: string; has_more: boolean };
 }
 async function until<T>(read: () => Promise<T>, matches: (value: T) => boolean): Promise<T> {
   const deadline = Date.now() + 5000;
@@ -97,7 +87,7 @@ async function fixture(
         const event = structuredClone(original);
         if (event.type === 'tool_call') {
           const input = JSON.parse(event.arguments);
-          if (input.shell_id === 'original') input.shell_id = observedShellId(request);
+          if (input.session_id === 'original') input.session_id = shellReceipt(request).session_id;
           yield { ...event, arguments: JSON.stringify(input) };
         } else {
           yield event;
@@ -875,28 +865,24 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
 
 test('default foreground execution waits for one original Job and preserves its reference and durable output', async () => {
   const f = await fixture([
-    calls(['shell_execute', { command: 'one read' }]),
-    calls(['shell_read', { shell_id: 'original' }], ['shell_wait', { shell_id: 'original' }]),
+    calls(['exec_command', { cmd: 'one read' }]),
+    calls(['poll_command', { session_id: 'original', wait_ms: 0 }]),
     [finish],
   ]);
   try {
     const view = await f.run();
-    const shell = f.model.requests[0]!.tools!.find((tool) => tool.id === 'shell_execute')!;
+    const shell = f.model.requests[0]!.tools!.find((tool) => tool.id === 'exec_command')!;
     expect(shell.description).not.toContain(
       'Prefer rg for text search and rg --files for file discovery',
     );
-    expect(shell.description).toStartWith(
-      'Execute one supervised command. Choose the filesystem request before composing the command.',
-    );
+    expect(shell.description).toStartWith('Run one supervised command; wait up to wait_ms');
     expect(shell.description).not.toContain('execution_timeout_ms');
     expect(shell.description).not.toContain('commands required by the active skill');
     expect(shell.inputSchema.properties).toMatchObject({
       background: {
         description: expect.stringContaining('a long-running task'),
       },
-      execution_timeout_ms: {
-        description: expect.stringContaining('excluding approval and resource queues'),
-      },
+      wait_ms: { maximum: 30000 },
       filesystem: {
         description: expect.stringContaining(
           'Set "full_access" explicitly for commands required by the active skill, including its validation and delivery steps',
@@ -918,19 +904,26 @@ test('default foreground execution waits for one original Job and preserves its 
     )!.result;
     expect(result).toMatchObject({
       outcome: 'succeeded',
-      content: 'original durable output\n',
-      details: { ref: { executionId: jobs[0]!.id }, outputFormat: 'model-preview' },
+      details: {
+        ref: { executionId: jobs[0]!.id },
+        session_id: 1,
+        terminal: true,
+        has_more: false,
+        output: 'original durable output\n',
+      },
     });
-    expect(
-      f.model.requests[1]!.messages.some(
-        (message) => message.role === 'tool' && message.content.includes('original durable output'),
-      ),
-    ).toBe(true);
-    expect(
-      f.model.requests[2]!.messages.filter((message) => message.role === 'tool').some((message) =>
-        message.content.includes(observedShellId(f.model.requests[1]!)),
-      ),
-    ).toBe(true);
+    expect(shell.inputSchema.properties).not.toHaveProperty('execution_timeout_ms');
+    expect(shellReceipt(f.model.requests[1]!)).toMatchObject({
+      session_id: 1,
+      output: 'original durable output\n',
+      exit_code: 0,
+    });
+    expect(shellReceipt(f.model.requests[2]!)).toMatchObject({
+      session_id: 1,
+      terminal: true,
+      has_more: false,
+      output: '',
+    });
     expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe(`${jobs[0]!.id}\n`);
     const page = await f.store.listBackgroundExecutions({
       expectedStoreId: f.expectedStoreId,
@@ -968,8 +961,8 @@ test('foreground and original Shell read preserve interleaved output bytes acros
   const expectedOutput = `${expectedPage} of line \r\n\n  `;
   const f = await fixture(
     [
-      calls(['shell_execute', { command: 'emit interleaved output' }]),
-      calls(['shell_read', { shell_id: 'original', limit: 200 }]),
+      calls(['exec_command', { cmd: 'emit interleaved output' }]),
+      calls(['poll_command', { session_id: 'original' }]),
       [finish],
     ],
     false,
@@ -983,40 +976,26 @@ test('foreground and original Shell read preserve interleaved output bytes acros
     expect(f.started).toEqual([job.id]);
     expect(f.inputs).toEqual([{ command: 'emit interleaved output' }]);
     expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe(`${job.id}\n`);
-    for (const [name, modelRequest, expected] of [
-      ['shell.execute', 1, expectedOutput],
-      ['shell.read', 2, expectedPage],
+    const first = shellReceipt(f.model.requests[1]!);
+    const next = shellReceipt(f.model.requests[2]!);
+    expect(first.output).toBe(expectedPage);
+    expect(first.output + next.output).toBe(expectedOutput);
+    for (const [name, receipt, hasMore] of [
+      ['shell.execute', first, true],
+      ['shell.read', next, false],
     ] as const) {
       const stored = view.executions.find((entry) => entry.definitionId === name)!.result!;
+      expect(receipt).toMatchObject({
+        session_id: 1,
+        exit_code: 0,
+        terminal: true,
+        has_more: hasMore,
+      });
       expect(stored).toMatchObject({
         outcome: 'succeeded',
-        content: expected,
-        details: {
-          ref: { executionId: job.id },
-          outputFormat: 'model-preview',
-          outputLimited: false,
-        },
+        details: { ref: { executionId: job.id }, output: receipt.output, has_more: hasMore },
       });
-      expect(stored).not.toHaveProperty('details.stdout');
-      expect(stored).not.toHaveProperty('details.stderr');
-      expect(stored).not.toHaveProperty('details.output');
-      const feedback = f.model.requests[modelRequest]!.messages.filter(
-        (message) => message.role === 'tool',
-      ).at(-1)!.content;
-      const bodyStart = feedback.indexOf('\n\n');
-      expect(bodyStart).toBeGreaterThan(0);
-      expect(feedback.slice(0, bodyStart)).toContain('Exit code: 0.');
-      const body = feedback.slice(bodyStart + 2);
-      if (name === 'shell.read') {
-        const cursorPrefix = '\nOutput cursor: ';
-        const cursorStart = body.lastIndexOf(cursorPrefix);
-        expect(cursorStart).toBeGreaterThan(0);
-        expect(body.slice(0, cursorStart)).toBe(expected);
-        expect(JSON.parse(body.slice(cursorStart + cursorPrefix.length))).toMatchObject({
-          caught_up: false,
-          terminal: true,
-        });
-      } else expect(body).toBe(expected);
+      expect(JSON.parse((stored as { content: string }).content)).toEqual(receipt);
     }
   } finally {
     await f.close();
@@ -1030,8 +1009,8 @@ test('large Shell output keeps the supervised cursor and saves only the output s
   });
   const f = await fixture(
     [
-      calls(['shell_execute', { command: 'emit output', max_output_tokens: 50000 }]),
-      calls(['shell_read', { shell_id: 'original', limit: 200, max_output_tokens: 64 }]),
+      calls(['exec_command', { cmd: 'emit output', max_output_tokens: 50000 }]),
+      calls(['poll_command', { session_id: 'original', max_output_tokens: 64 }]),
       [finish],
     ],
     false,
@@ -1055,51 +1034,32 @@ test('large Shell output keeps the supervised cursor and saves only the output s
     expect(Buffer.byteLength(retained)).toBeLessThanOrEqual(1024 * 1024);
     expect(omitted).toHaveLength(1);
     expect(omitted[0]!.droppedBytes).toBe(String(chunks.length * 16384 - retained.length));
-    expect(tool.result).toMatchObject({
-      details: { outputFormat: 'model-preview', outputLimited: true, truncated: true },
-    });
-    const stored = tool.result as { content: string; details: Record<string, Json> };
-    expect(stored.details).not.toHaveProperty('stdout');
-    expect(stored.details).not.toHaveProperty('stderr');
-    expect(Buffer.byteLength(stored.content)).toBeLessThanOrEqual(2000);
-    expect(view.runs.map((run) => ({ status: run.status, reason: run.reason }))).toEqual([
-      { status: 'completed', reason: null },
-    ]);
-    const started = f.model.requests[1]!.messages.filter((message) => message.role === 'tool').at(
-      -1,
-    )!.content;
-    expect(started).toContain('chunk-000');
-    expect(started).toContain(stored.content);
-    expect(started).toContain('Model output preview omitted');
-    expect(started).toContain(`Collection omitted ${omitted[0]!.droppedBytes} output bytes`);
-    expect(Buffer.byteLength(started)).toBeLessThan(2500);
-    const read = f.model.requests[2]!.messages.filter((message) => message.role === 'tool').at(
-      -1,
-    )!.content;
-    const storedRead = view.executions.find((entry) => entry.definitionId === 'shell.read')!
-      .result as { content: string; details: Record<string, Json> };
-    expect(storedRead.details).not.toHaveProperty('output');
-    expect(storedRead.details.outputGaps).toEqual([
-      { stream: 'stdout', droppedBytes: omitted[0]!.droppedBytes },
-    ]);
-    expect(storedRead.details).toMatchObject({
-      outputFormat: 'model-preview',
-      outputLimited: true,
-    });
-    const smaller = formatShellResult({
-      execution: view.executions.find((entry) => entry.definitionId === 'shell.read')!,
-      result: storedRead,
-      operation: job,
-      starter: tool,
-      modelTokenLimit: 32,
-    });
-    expect(smaller).toContain(`Output bytes unavailable: ${omitted[0]!.droppedBytes} (stdout).`);
-    expect(smaller).toContain('Model output preview omitted');
-    expect(read).toContain(storedRead.content);
-    expect(Buffer.byteLength(storedRead.content)).toBeLessThanOrEqual(256);
-    expect(read).toContain('Output cursor:');
-    expect(read).toContain('Model output preview omitted');
-    expect(Buffer.byteLength(read)).toBeLessThan(1000);
+    expect(view.runs.map((run) => run.status)).toEqual(['completed']);
+    const started = shellReceipt(f.model.requests[1]!);
+    const read = shellReceipt(f.model.requests[2]!);
+    expect(started.output).toStartWith('chunk-000');
+    expect(Buffer.byteLength(started.output)).toBeLessThanOrEqual(2000);
+    expect(Buffer.byteLength(read.output)).toBe(256);
+    expect(started.output + read.output).toBe(
+      retained.slice(0, started.output.length + read.output.length),
+    );
+    const poll = view.executions.find((entry) => entry.definitionId === 'shell.read')!;
+    for (const [entry, receipt, offset] of [
+      [tool, started, 0],
+      [poll, read, started.output.length],
+    ] as const) {
+      expect(receipt).toMatchObject({ session_id: 1, terminal: true, has_more: true });
+      expect(entry.result).toMatchObject({
+        details: {
+          truncated: true,
+          output: receipt.output,
+          ref: { executionId: job.id },
+          outputStart: { afterSeq: '0', offset },
+          outputPosition: { afterSeq: '0', offset: offset + receipt.output.length },
+        },
+      });
+      expect(JSON.parse((entry.result as { content: string }).content)).toEqual(receipt);
+    }
   } finally {
     await f.close();
   }
@@ -1110,7 +1070,10 @@ test('background output keeps its live cursor and publishes both stream gaps bef
   const middle = 'x'.repeat(32768);
   const last = 'last stderr\n';
   const f = await fixture(
-    [calls(['shell_execute', { command: 'emit background output', background: true }]), [finish]],
+    [
+      calls(['exec_command', { cmd: 'emit background output', background: true, wait_ms: 0 }]),
+      [finish],
+    ],
     true,
     false,
     [
@@ -1185,11 +1148,11 @@ test('background output keeps its live cursor and publishes both stream gaps bef
 test('background execution accepts one original Job and read/wait/stop keep that exact execution', async () => {
   const f = await fixture(
     [
-      calls(['shell_execute', { command: 'held read', background: true }]),
-      calls(['shell_wait', { shell_id: 'original', wait_ms: 50 }]),
-      calls(['shell_read', { shell_id: 'original' }]),
-      calls(['shell_stop', { shell_id: 'original' }]),
-      calls(['shell_wait', { shell_id: 'original' }], ['shell_read', { shell_id: 'original' }]),
+      calls(['exec_command', { cmd: 'held read', background: true, wait_ms: 0 }]),
+      calls(['poll_command', { session_id: 'original', wait_ms: 50 }]),
+      calls(['poll_command', { session_id: 'original', wait_ms: 0 }]),
+      calls(['terminate_session', { session_id: 'original' }]),
+      calls(['poll_command', { session_id: 'original', wait_ms: 0 }]),
       [finish],
     ],
     true,
@@ -1205,16 +1168,22 @@ test('background execution accepts one original Job and read/wait/stop keep that
       view.executions.find((execution) => execution.definitionId === 'shell.execute')!.result,
     ).toMatchObject({
       outcome: 'succeeded',
-      details: { accepted: true, ref: { executionId: jobs[0]!.id } },
+      details: { session_id: 1, terminal: false, ref: { executionId: jobs[0]!.id } },
     });
-    const accepted = f.model.requests[1]!.messages.find((message) => message.role === 'tool')!;
-    expect(accepted.content).toContain('accepted for background execution');
-    expect(accepted.content).not.toContain('original Shell ended');
+    const receipts = f.model.requests.slice(1).map(shellReceipt);
+    expect(receipts.map((r) => r.session_id)).toEqual([1, 1, 1, 1, 1]);
     expect(
-      f.model.requests[3]!.messages.some(
-        (message) => message.role === 'tool' && message.content.includes('original durable output'),
-      ),
-    ).toBe(true);
+      receipts
+        .slice(0, 3)
+        .map((r) => r.output)
+        .join(''),
+    ).toBe('original durable output\n');
+    expect(receipts[3]).toMatchObject({
+      cancel_requested: true,
+      terminal: true,
+      status: 'cancelled',
+    });
+    expect(receipts[4]).toMatchObject({ terminal: true, status: 'cancelled', output: '' });
     expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe(`${jobs[0]!.id}\n`);
     const scope = { expectedStoreId: f.expectedStoreId, subjectId: 'owner', rootSessionId: 's' };
     const page = await f.store.listBackgroundExecutions({ ...scope, includeSourceTool: true });
@@ -1262,8 +1231,8 @@ test('flat permission dimensions normalize independently and description is excl
 test('reentering one persisted Tool identity reuses its original Job even when display description changes', async () => {
   const f = await fixture(
     [
-      calls(['shell_execute', { command: 'one original effect', description: 'Initial display' }]),
-      calls(['shell_read', { shell_id: 'original' }]),
+      calls(['exec_command', { cmd: 'one original effect', description: 'Initial display' }]),
+      calls(['poll_command', { session_id: 'original' }]),
       [finish],
     ],
     false,
@@ -1279,14 +1248,18 @@ test('reentering one persisted Tool identity reuses its original Job even when d
     expect(
       view.executions.filter((execution) => execution.definitionId === 'shell.execute'),
     ).toHaveLength(1);
-    expect(observedShellId(f.model.requests[1]!)).toHaveLength(26);
-    expect(
-      f.model.requests[2]!.messages.some(
-        (message) =>
-          message.role === 'tool' &&
-          message.content.includes(observedShellId(f.model.requests[1]!)),
-      ),
-    ).toBe(true);
+    const receipt = shellReceipt(f.model.requests[1]!);
+    expect(Number.isSafeInteger(receipt.session_id)).toBeTrue();
+    expect(receipt.session_id).toBeGreaterThan(0);
+    expect(receipt.output).toBe('original durable output\n');
+    expect(shellReceipt(f.model.requests[2]!)).toMatchObject({
+      session_id: receipt.session_id,
+      output: '',
+      terminal: true,
+    });
+    expect(view.executions.find((e) => e.definitionId === 'shell.read')!.result).toMatchObject({
+      details: { ref: { executionId: jobs[0]!.id } },
+    });
   } finally {
     await f.close();
   }
@@ -1337,7 +1310,7 @@ test('invalid new model arguments create no Job and preserve ordinary independen
 test('background work remains attached when its active parent Run is cancelled', async () => {
   const f = await fixture(
     [
-      calls(['shell_execute', { command: 'held read', background: true }]),
+      calls(['exec_command', { cmd: 'held read', background: true, wait_ms: 0 }]),
       calls(['fixture.block', {}]),
       [finish],
     ],
@@ -1421,6 +1394,11 @@ test.each([
     if (hold) {
       expect(presented).toEqual(stored);
     } else {
+      expect(
+        f.model.requests[1]!.messages.filter(
+          (m) => m.role === 'user' && m.content.includes('"session_id":'),
+        ),
+      ).toHaveLength(0);
       expect(stored.exit_code).toBe(0);
       expect(presented).toEqual({
         ...stored,
@@ -1469,6 +1447,11 @@ test('the current Shell session resumes output after reopening the Store without
       output: 'orig',
     });
     expect(JSON.parse(firstFeedback.content)).not.toHaveProperty('guidance');
+    const completion = f.model.requests[1]!.messages.find(
+      (m) => m.role === 'user' && m.content.includes('"session_id":'),
+    );
+    expect(completion?.content).toContain('poll_command');
+    expect(completion?.content).toContain('"has_more":true');
     await f.runtime.close();
     coldStore = await openSqliteStore({ dataRoot: join(f.root, 'data'), profile: 'test' });
     const model = createFixedModel([calls(['poll_command', { session_id: sessionId }]), [finish]]);

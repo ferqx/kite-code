@@ -1,7 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import type {
   NativeWorkspaceChangeScope,
-  NativeWorkspaceChangeSide,
+  NativeWorkspaceChangeTarget,
 } from '../src/workspace-changes-bridge';
 import { githubFileUrl, listBranches, queryBranch, switchBranch } from './git';
 import type {
@@ -26,7 +26,7 @@ const rootReads = new Map<number, ReturnType<typeof Promise.withResolvers<Execut
 const publishOverview = () =>
   send({ kind: 'overview', scope, overview: changes.selectedOverview() });
 
-function createChanges(side?: NativeWorkspaceChangeSide) {
+function createChanges(side?: NativeWorkspaceChangeTarget) {
   return new NativeWorkspaceChanges(
     () => (side ? relatedScope : scope),
     (id) => workspaces.get(id),
@@ -57,11 +57,19 @@ function createChanges(side?: NativeWorkspaceChangeSide) {
 }
 
 const changes = createChanges();
-const related = new Map<NativeWorkspaceChangeSide, NativeWorkspaceChanges>();
-function changeReader(side?: NativeWorkspaceChangeSide) {
+const related = new Map<NativeWorkspaceChangeTarget, NativeWorkspaceChanges>();
+function changeReader(side?: NativeWorkspaceChangeTarget) {
   if (!side) return changes;
   let reader = related.get(side);
   if (!reader) {
+    // Keep one activity reader alongside the two explicit startup checkouts.
+    if (side.startsWith('activity-')) {
+      for (const [key, previous] of related) {
+        if (!key.startsWith('activity-')) continue;
+        previous.releaseSelection();
+        related.delete(key);
+      }
+    }
     reader = createChanges(side);
     related.set(side, reader);
   }
@@ -100,15 +108,17 @@ async function run({
     case 'workspaceChanges.list':
       return changeReader(command.side).list(command, true);
     case 'workspaceChanges.detail':
+      if (command.side && !related.has(command.side)) throw Error('workspace_changes_stale');
       return changeReader(command.side).detail(
         command.readId,
         command.changeId,
         command.listReadId,
       );
     case 'workspaceChanges.lineStats':
+      if (command.side && !related.has(command.side)) throw Error('workspace_changes_stale');
       return changeReader(command.side).lineStats(command.readId);
     case 'workspaceChanges.close':
-      changeReader(command.side).close(command.readId);
+      (command.side ? related.get(command.side) : changes)?.close(command.readId);
       return;
     case 'branch.list':
       return listBranches(command.path, processes);

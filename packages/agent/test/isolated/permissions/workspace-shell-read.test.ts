@@ -55,8 +55,25 @@ test.skipIf(process.platform === 'win32')(
         'git rev-parse HEAD',
         'git ls-files',
         'git worktree list',
+        'pwd && ls;',
+        "printf 'header\nnext line'; git status --short;",
+        'test -d . && test -f a.txt || echo absent',
       ])
         expect(await plan(cmd), cmd).toBeDefined();
+      const report = String.raw`printf '\n--- status ---\n'
+test -d . && test -f a.txt && printf '%s\n' 'ready'
+test -e absent || echo missing
+git status --short --branch && printf '\n--- worktrees ---\n' && git worktree list --porcelain`;
+      const verified = await plan(report);
+      expect(verified).toBeDefined();
+      const run = (source: string) =>
+        execFileSync(shell, ['-c', source], {
+          cwd: root,
+          encoding: 'utf8',
+          env: { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+        });
+      expect(run(verified!)).toBe(run(report));
+      expect(run((await plan("echo '第一行'\n\ncat a.txt | head -1"))!)).toBe('第一行\nmarker\n');
       const command = await plan("pwd && cat 'a b.txt' | head -1; grep absent a.txt || cat b.txt");
       expect(
         execFileSync(shell, ['-c', command!], { cwd: root, encoding: 'utf8', env: { PATH: root } }),
@@ -78,6 +95,24 @@ test.skipIf(process.platform === 'win32')(
         'cat a.txt || rm a.txt',
         'cat a.txt | sh',
         'echo "$(pwd)"',
+        'echo -e data',
+        'printf -v value data',
+        "printf '%99999999s' x",
+        "printf '%b' text",
+        "printf '\\033' ",
+        'printf "%s" "$HOME"',
+        'printf title > out',
+        'printf ok | sh',
+        'printf ok\ncat .env',
+        'pwd\ntouch file',
+        'pwd\ncat ../outside',
+        'test -f .env',
+        'test -e .env.local',
+        'test -e ../absent',
+        'test -e link',
+        'test -d private',
+        'test -f a.txt -o -f b.txt',
+        'test -f a.txt && rm a.txt',
         'cat "$HOME/key"',
         'sed -i s/a/b/ a.txt',
         'sed -n "1w b.txt" a.txt',
@@ -102,6 +137,9 @@ test.skipIf(process.platform === 'win32')(
         'cat .git/config',
         'cat /etc/passwd',
         'cat a.txt &',
+        'echo title & pwd',
+        'test -e absent; echo blocked > out;',
+        'echo title\nif test -f a.txt; then rm a.txt; fi',
         'ls |& head -1',
       ])
         expect(await plan(cmd), cmd).toBeUndefined();

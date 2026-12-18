@@ -95,6 +95,9 @@ export function createBindings(
     profile: ProfileSelection;
     /** Explicit owned configuration file for embedded hosts and tests; formal clients use the user directory. */
     userConfigurationPath?: string;
+    /** Host-owned .agents directory. Custom configurations must opt in explicitly. */
+    agentsRoot?: string;
+    systemSkills?: import('../system-skills').SystemSkills;
     /** Trusted local source. Embedded hosts with a custom user file opt in explicitly. */
     localCodex?: ReturnType<typeof createCodexLocalSource> | false;
     /** Verified host runtime closure deny paths; never supplied by JSONC, Model or public API. */
@@ -382,6 +385,7 @@ export function createBindings(
     profile: options.profile,
     isolatedRoots,
     runtimeAssets,
+    systemResource: options.systemSkills?.resource,
     readSkillFile(context, path) {
       const reader = context.runId ? skillFileReaders.get(context.runId) : undefined;
       if (!reader || reader.sessionId !== context.sessionId)
@@ -827,6 +831,9 @@ export function createBindings(
     planningOptions,
     plugins,
     userConfiguration,
+    agentsRoot:
+      options.agentsRoot ??
+      (options.userConfigurationPath === undefined ? join(homedir(), '.agents') : undefined),
     installerResource: skillCliRuntime(undefined, userConfiguration.path)?.installer,
     controls,
     get policyRuntime() {

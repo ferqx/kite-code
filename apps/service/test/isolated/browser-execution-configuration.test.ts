@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Json, ToolResult } from '@kite-ai/agent/extensions';
 import { createBuiltinBrowserUseSkillSource } from '@kite-ai/agent/skills';
-import { skillFilePath } from '../../src/skill-file-reads';
+import { initializeSystemSkills } from '../../src/system-skills';
 
 // Module/asset stand-ins live only in a child process. No Native, interpreter,
 // SDK request, local HTTP server or external network is launched by this test.
@@ -89,10 +89,13 @@ async function scenario(kind: string) {
   const builtinSkill = createBuiltinBrowserUseSkillSource();
   const { version: skillVersion } = (await builtinSkill.list()).entries[0]!;
   await builtinSkill.dispose();
-  const browserApiPath = skillFilePath('browser-use', skillVersion, 'references/browser-api.md');
+  const systemSkills = await initializeSystemSkills(join(root, 'user'));
+  const browserDirectory = systemSkills.directory('browser-use', skillVersion);
+  const browserApiPath = join(browserDirectory, 'references/browser-api.md');
   save();
   const executable = realpathSync(process.execPath);
   const host = configModule.createDefaultProcessConfiguration({
+    systemSkills,
     profile,
     userConfigurationPath: file,
     ordinaryHostTools: true,
@@ -367,7 +370,10 @@ async function scenario(kind: string) {
           status: 'succeeded',
         });
         expect(JSON.stringify(loaded.result)).toContain('Browser use');
-        expect(JSON.stringify(loaded.result)).toContain(browserApiPath);
+        expect((loaded.result as { content: string }).content).toContain(
+          JSON.stringify(browserDirectory),
+        );
+        expect(JSON.stringify(loaded.result)).not.toContain('skill-resource:');
         expect(
           executions.find((execution) => execution.definitionId === 'files.read'),
         ).toMatchObject({

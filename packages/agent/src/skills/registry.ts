@@ -1,9 +1,15 @@
+import { lstat, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import desktop from '../../assets/skills/computer-use/SKILL.md' with { type: 'text' };
 import creator from '../../assets/skills/skill-creator/SKILL.md' with { type: 'text' };
 import installer from '../../assets/skills/skill-installer/SKILL.md' with { type: 'text' };
 import { builtinBrowserUseSkillId, createBuiltinBrowserUseSkillSource } from './builtin';
 import { createBuiltinMarkdownSkill } from './builtin-markdown';
-import { createPackagedOfficeSkillSources } from './office-source';
+import { installerFiles } from './installer-files';
+import { bundledOfficeSkillDirectory, createPackagedOfficeSkillSources } from './office-source';
+
+// Host launcher arguments are supplied at load time, never persisted in a skill release.
+export { installer as installerSkillMarkdown };
 export type InstallerResource = { launcher: string; runtime: string; configuration?: string };
 
 function installerDocument(resource?: InstallerResource) {
@@ -51,4 +57,17 @@ export function createBuiltinSkillSources(resource?: InstallerResource) {
     ),
     ...createPackagedOfficeSkillSources(),
   ];
+}
+
+export async function installerSkillScripts() {
+  const office = bundledOfficeSkillDirectory();
+  if (!office) throw Error('skill_unavailable');
+  const directory = join(office, '..', 'skill-installer', 'scripts');
+  const files = new Map<string, string>();
+  for (const file of installerFiles) {
+    const path = join(directory, file);
+    if (!(await lstat(path)).isFile()) throw Error('skill_resource_denied');
+    files.set(`scripts/${file}`, await readFile(path, 'utf8'));
+  }
+  return files;
 }

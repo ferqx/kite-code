@@ -21,6 +21,7 @@ import { resolveSelectedImageCarrier } from '../model-body/selected-image-source
 import { modelAgentMessage } from '../model-context';
 import { type DecodedModelOutput, modelOutputReference, readModelOutput } from '../model-output';
 import { agentSummaryPresentation } from '../model-result-presentation';
+import { formatShellResult } from '../shell-result-presentation';
 import type { PendingTurnContext } from '../storage/port';
 import {
   AgentError,
@@ -76,6 +77,8 @@ export async function modelMessages(
         retainedInputRunIds.push(predecessor.id);
     }
   }
+  const shellStarts = new Map<string, { starter: ExecutionRecord; messageId: string }>();
+  const shellCompletions = new Map<string, ExecutionRecord>();
   const result = new Map<string, HistoryPosition & { message: ModelMessage }>();
   const skillResults = new Map<string, string>();
   const historicalSkillReads: {
@@ -309,6 +312,21 @@ export async function modelMessages(
         execution.runId !== original.runId
       )
         throw new AgentError('compression_unverifiable');
+      // An adopted summary can cover the last checkout operation. Reuse only
+      // its original execution identity, never a path from summary prose.
+      const activityId = (execution.decisionSource as Record<string, Json> | null)
+        ?.workspaceActivityId;
+      if (
+        historySnapshot &&
+        !historySnapshot.workspaceActivity &&
+        typeof activityId === 'string' &&
+        execution.originStoreId === storeId &&
+        execution.sessionId === sessionId
+      ) {
+        const tool = await this.options.store.getExecution(activityId);
+        if (tool?.kind === 'tool' && tool.originStoreId === storeId && tool.sessionId === sessionId)
+          historySnapshot.workspaceActivity = tool;
+      }
       const value = execution.result as Record<string, Json>;
       let summary = typeof value.content === 'string' ? value.content : '';
       if (value.modelOutput) {
@@ -688,6 +706,20 @@ export async function modelMessages(
               execution.callId === message.toolCallId &&
               resultMatches;
             if (linkedResult && execution.originStoreId === storeId) {
+              if (execution.definitionId === 'shell.execute' && execution.status === 'succeeded')
+                shellStarts.set(execution.id, {
+                  starter: execution,
+                  messageId: selectedMessage.id,
+                });
+              if (
+                historySnapshot &&
+                execution.sessionId === sessionId &&
+                execution.kind === 'tool' &&
+                (execution.definitionId === 'shell.execute' ||
+                  (execution.status === 'succeeded' &&
+                    ['files.write', 'files.edit'].includes(execution.definitionId)))
+              )
+                historySnapshot.workspaceActivity = execution;
               if (
                 historySnapshot &&
                 execution.runId === resultWork?.id &&
@@ -935,6 +967,15 @@ export async function modelMessages(
         source.result && typeof source.result === 'object' && !Array.isArray(source.result)
           ? failureOutcomeExplanation(source.result.outcome!)
           : undefined;
+      if (
+        source.inclusion === 'automatic' &&
+        sourceExecution?.kind === 'job' &&
+        sourceExecution.definitionId === 'shell.command' &&
+        sourceExecution.status === 'succeeded' &&
+        sourceExecution.originStoreId === source.originStoreId &&
+        sourceExecution.resultRevision === source.resultRevision
+      )
+        shellCompletions.set(source.id, sourceExecution);
       result.set(source.id, {
         seq: source.seq,
         resultSource: true,
@@ -1008,6 +1049,32 @@ export async function modelMessages(
           }
           historySnapshot.skillProjection = projected;
         }
+      }
+      // A Job and its original Tool can arrive on different history pages.
+      for (const [sourceId, operation] of shellCompletions) {
+        const start = operation.parentExecutionId && shellStarts.get(operation.parentExecutionId);
+        if (!start) continue;
+        const { starter, messageId } = start;
+        const value = starter.result;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+        const details = value.details;
+        if (
+          !details ||
+          typeof details !== 'object' ||
+          Array.isArray(details) ||
+          typeof details.session_id !== 'number' ||
+          details.terminal !== true ||
+          details.has_more !== false ||
+          (await readExecutionToolOwner(this.options.store, starter)) !== 'builtin.shell'
+        )
+          continue;
+        const receipt = formatShellResult({
+          execution: starter,
+          starter,
+          operation,
+          result: value,
+        });
+        if (receipt && receipt === result.get(messageId)?.message.content) result.delete(sourceId);
       }
       const coveredThrough =
         compressionThroughSeq === undefined ? undefined : BigInt(compressionThroughSeq);

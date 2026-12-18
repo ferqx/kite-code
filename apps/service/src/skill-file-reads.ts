@@ -33,18 +33,19 @@ export function skillFileTarget(path: string) {
 
 export type SkillFileRead = (path: string) => Promise<{ body: string; version: string }>;
 
-function pathOf(input: Json): string | undefined {
-  const path = (input as { path?: unknown } | null)?.path;
-  return isSkillFilePath(path) ? path : undefined;
-}
-
 export function withSkillFileReads(options: {
   tools: readonly ToolDefinition[];
+  systemResource?: import('./system-skills').SystemSkills['resource'];
   read(
     context: Pick<AuthorizationRequest, 'sessionId' | 'runId' | 'signal'>,
     path: string,
   ): ReturnType<SkillFileRead>;
 }) {
+  function pathOf(input: Json): string | undefined {
+    const path = (input as { path?: unknown } | null)?.path;
+    if (typeof path !== 'string') return;
+    return isSkillFilePath(path) || options.systemResource?.(path) ? path : undefined;
+  }
   async function read(
     context: Pick<AuthorizationRequest, 'sessionId' | 'runId' | 'signal'>,
     path: string,

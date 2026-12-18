@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import {
   type AgentClient,
   ClientError,
@@ -64,7 +65,7 @@ import { NativeTrajectory } from '../trajectory';
 import { NativeUserMcpSettings } from '../user-mcp-settings';
 import { VisitedSiteIcons } from '../visited-site-icons';
 import { NativeWebSearch } from '../web-search';
-import { readShellEnvironmentBranch } from '../workspace-changes/shell-environment';
+import { ActivityCheckouts, readActivityCheckout } from '../workspace-changes/shell-environment';
 import { NativeWorkspaceRemovalPort } from '../workspace-removal';
 import { createNativeCallerGenerationOwner } from './contracts';
 import * as directoryOps from './directory';
@@ -183,6 +184,7 @@ export class NativeCaller {
   skillMutation?: Promise<unknown>;
   readonly extensions: NativeExtensions;
   readonly jobOutput: NativeJobOutputReads;
+  readonly activityCheckouts = new ActivityCheckouts();
   readonly workspaceChanges: NativeGitThread;
   readonly startupWorktree?: import('../conversation-worktree').StartupWorktreePort;
   readonly fileChanges: NativeFileChanges;
@@ -707,14 +709,18 @@ export class NativeCaller {
         if (!selectionIsCurrent()) return;
         const project = await client.getWorkspace(scope.workspaceId, { signal });
         if (project.id !== scope.workspaceId || !selectionIsCurrent()) return;
-        const branch = await readShellEnvironmentBranch(
+        const observed = await readActivityCheckout(
           this.processes,
           protectedRoots,
           project.rootUri,
           cwd,
           signal,
         );
-        return !signal.aborted && selectionIsCurrent() ? branch : undefined;
+        if (signal.aborted || !selectionIsCurrent() || !observed) return;
+        const { directory, branch } = observed;
+        if (fileURLToPath(project.rootUri) === directory) return { cwd: directory, branch };
+        const root = this.activityCheckouts.register(scope, project.rootUri, directory);
+        return { cwd: directory, branch, checkout: root.revision, rootUri: root.rootUri };
       },
     );
     this.imageReads = new NativeInputImageReads(client, messageScope, () => this.observedMessages);
@@ -775,6 +781,18 @@ export class NativeCaller {
       () => this.changed(),
       gitWorkerPath,
       async (scope, side, signal) => {
+        if (side !== 'source' && side !== 'worktree') {
+          const project = this.workspaceObservation?.workspaces.find(
+            (w) => w.id === scope.workspaceId,
+          );
+          if (
+            !this.localFileReferences ||
+            this.permissionUnavailable ||
+            this.controller.snapshot?.workspaceUnavailable
+          )
+            throw Error('workspace_changes_related_unavailable');
+          return this.activityCheckouts.resolve(scope, project?.rootUri, side);
+        }
         const pair = await this.worktreeChanges(scope, signal);
         const root = pair?.[side];
         if (!pair || !root) throw Error('workspace_changes_related_unavailable');
@@ -790,7 +808,7 @@ export class NativeCaller {
           },
         };
       },
-      this.startupWorktree ? workspaceChangeScope : undefined,
+      workspaceChangeScope,
     );
     this.fileChanges = new NativeFileChanges(
       client,
