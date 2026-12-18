@@ -195,20 +195,19 @@ for (const rejectSummary of [false, true])
       const continuationContract = continuationContracts[0]!;
       expect(continuationContract.role).toBe('system');
       expect(continuationContract.content).toContain(
-        'Compaction changes the model window. Continue the same authorized task across checkpoints',
-      );
-      expect(continuationContract.content).toContain('Treat summaries as background');
-      expect(continuationContract.content).toContain(
-        'Preserve once-only limits and uncertainty about unconfirmed effects',
+        'Context compaction and session recovery do not end the task.',
       );
       expect(continuationContract.content).toContain(
-        'Do not restart an operation to recover its result',
+        "Preserve the user's objective, accepted corrections, applicable constraints, completed work, and outstanding requirements.",
       );
       expect(continuationContract.content).toContain(
-        'Verify completion against the requested outcome',
+        'If an earlier outcome cannot be verified, do not repeat the operation to recover evidence.',
       );
       expect(continuationContract.content).toContain(
-        'An accepted request, terminal Run, or child report alone does not establish the outcome',
+        'Treat test results, tool responses, and execution records as evidence within their demonstrated scope.',
+      );
+      expect(continuationContract.content).toContain(
+        'Distinguish a submitted operation from a completed operation, and verify the outcome when it matters.',
       );
       expect(
         summaryInput.request.messages.filter((message) =>

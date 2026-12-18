@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -728,7 +729,16 @@ test('paired Skills reuse exact instructions and let the model read project reso
       (execution) => execution.kind === 'tool',
     );
     expect(results.map(({ status }) => status)).toEqual(Array(8).fill('succeeded'));
-    expect(results[0]!.result).toMatchObject({ content: body });
+    const receipt = {
+      content: [
+        `Skill directory: ${JSON.stringify(realpathSync(skill))}`,
+        'Resolve relative paths from this directory. For read_file, use the mapped paths below when provided.',
+        '',
+        body,
+      ].join('\n'),
+      details: { skillId: 'guide' },
+    };
+    expect(results[0]!.result).toMatchObject(receipt);
     for (const index of [1, 2, 5, 7]) {
       expect(results[index]).toMatchObject({ definitionId: 'files.read', input: read.input });
       expect(JSON.parse((results[index]!.result as { content: string }).content)).toMatchObject({
@@ -737,7 +747,7 @@ test('paired Skills reuse exact instructions and let the model read project reso
     }
     for (const index of [3, 4])
       expect(results[index]!.result).toMatchObject({ details: { alreadyLoaded: true } });
-    expect(results[6]!.result).toMatchObject({ content: body });
+    expect(results[6]!.result).toMatchObject(receipt);
     expect(existsSync(join(f.workspace, 'must-not-run'))).toBe(false);
   } catch (error) {
     observation.failed(error);
