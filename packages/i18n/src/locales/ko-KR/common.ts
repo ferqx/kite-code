@@ -13,7 +13,6 @@ export default {
   'recent': '새 답변이 있습니다',
   'newSection': '섹션 추가…',
   'moveToSection': '‘{name}’(으)로 이동',
-  'created': 'Git 작업 트리 생성됨',
   'preparing': '첫 메시지 준비 중',
   'running': '채팅 실행 중',
   'sectionChats': '{name} 채팅',

@@ -36,7 +36,6 @@ function desktopSessionSummary(
       sessionId: session.id,
       displayName: session.title || displayText('activity', 'newChat'),
       ...(worktreePreparation && { worktreePreparation }),
-      ...(session.activity.hasCreatedWorktree ? { hasCreatedWorktree: true } : {}),
       status: directory.unavailable
         ? displayText('activity', 'lastConfirmedState')
         : unconfirmed
@@ -137,7 +136,6 @@ function sameSessionSummary(left: SessionSummary | undefined, right: SessionSumm
       left.status === right.status &&
       left.updatedAt === right.updatedAt &&
       left.worktreePreparation === right.worktreePreparation &&
-      left.hasCreatedWorktree === right.hasCreatedWorktree &&
       left.pendingInteractions === right.pendingInteractions)
   );
 }

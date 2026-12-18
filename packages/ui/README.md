@@ -136,7 +136,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 [Sidebar](src/desktop/Sidebar.tsx)接受宿主确认的 `SessionSummary.hasUnreadTurn`，在会话行右侧显示使用 `--muted-foreground` 的 8px 实心灰色圆点，并补充“有新结束的回复”无障碍描述。鼠标悬停会话行时，行尾的加载指示和未读圆点隐藏并让出位置，移开后按当前状态恢复。待输入提示沿用原状态。提醒不增加行高、不执行读取或业务操作，已读与持久化由[Native owner](../../apps/desktop/docs/session-controls.md#native-项目会话目录)负责；Web 未提供该标记时保持原目录行为。
 
-同一会话行接受宿主确认的 `SessionSummary.hasCreatedWorktree`，在右侧显示14px Git 分支图标，并在无障碍描述与原悬浮提示中说明“已创建 Git 工作树”；它与运行中、待输入及未读标记并存。UI 不自行检查目录或读取工具正文，字段缺失时不显示；[Sidebar 回归](test/isolated/desktop-sidebar-render.test.tsx)核对标记接管、原节点保留与状态共存。历史事实及持久读取由[Native owner](../../apps/desktop/docs/session-controls.md#native-项目会话目录)和其上游负责。
+会话行仅在工作树准备期间展示对应进度，创建历史不占用行内空间，也不加入提示或无障碍描述。
 
 `SessionSummary.worktreePreparation` 使用同一会话行的旋转图标反馈创建或正在取消，并提供对应无障碍描述。已有待输入和运行状态优先，整行仍可打开。[Native 首发工作树](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)
 

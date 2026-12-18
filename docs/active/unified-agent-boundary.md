@@ -379,7 +379,7 @@ Task carrier成功继续要求原child的attached效果域结算，child Model�
 
 Native 只将涉及目录投影的已知变化交给目录核对。已知 Artifact 注册和 Job 输出事件继续计入 SSE 游标。真实文件交付刷新所属视图，待批、生命周期终态、无法识别的事件和断线续读仍沿原准入与目录核对。 [目录 owner](../../apps/desktop/docs/session-controls.md#native-项目会话目录)
 
-同一目录的可选 `activity.hasCreatedWorktree` 只读投影原 Session 原生 worktree 创建稳定成功记录，用于 Native 右侧历史图标。它不证明实时路径存在、不迁移 cwd，不从 child／Fork 或消息文本推造；后续移除不擦除已发生的创建。生成 schema／Client 保持字段可选，省略不补造标记，原目录快照和执行准入边界不变；具体来源归上述 Store owner 与[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)。
+同一目录的可选 `activity.hasCreatedWorktree` 只读投影原 Session 原生 worktree 创建稳定成功记录，Native 侧栏不展示该字段。它不证明实时路径存在、不迁移 cwd，不从 child／Fork 或消息文本推造；后续移除不擦除已发生的创建。生成 schema／Client 保持字段可选，省略不补造标记，原目录快照和执行准入边界不变；具体来源归上述 Store owner 与[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)。
 
 macOS 受管创建仅在原父工具与派发 Job、封存请求、稳定目标及仓库身份一致时增加目标写入能力。显式路径、普通 Shell 和删除操作不继承。冷启动首次工作区读取保留原系统前缀，当前执行目录及其根指令随工作区更新追加。[创建授权](../../packages/agent/src/permissions/managed-worktree.ts) · [冷恢复](../../apps/service/test/isolated/worktree-read-recovery.test.ts)
 

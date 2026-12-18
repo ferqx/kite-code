@@ -13,7 +13,6 @@ export default {
   'recent': '有新结束的回复',
   'newSection': '添加分区…',
   'moveToSection': '移动到「{name}」',
-  'created': '已创建 Git 工作树',
   'preparing': '正在准备首条消息',
   'running': '会话运行中',
   'sectionChats': '{name}会话',

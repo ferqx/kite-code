@@ -12,7 +12,7 @@
 
 普通桌面首发可在创建请求中绑定 `firstInputCommandId`。原创建记录允许 Main 按原身份准备权限和附件。Store 在同会话、同 Store、同主体的首条运行请求应用后将会话纳入目录。应用前，已登记的启动前 Action 由 Runtime 按当前 owner 和原输入身份提交，用于自动命名等内部处理。工作树首发的目录发表和执行资格见[会话执行工作树](#会话执行工作树)。
 
-公开 Session 目录的 `activity.hasCreatedWorktree` 是可选只读历史标记，沿[同源 schema](src/http/schema/index.ts)进入生成 Client／OpenAPI；Service 不检查 Git 或目录，不补写 Session。来源与快照语义由[Store owner](../../packages/agent/src/storage/README.md#目录分页)负责，普通 Native 图标由[Desktop owner](../desktop/docs/session-controls.md#native-项目会话目录)消费；工具／协议版本及目录能力声明保持。
+公开 Session 目录的 `activity.hasCreatedWorktree` 是可选只读历史标记，沿[同源 schema](src/http/schema/index.ts)进入生成 Client／OpenAPI；Service 不检查 Git 或目录，不补写 Session。来源与快照语义由[Store owner](../../packages/agent/src/storage/README.md#目录分页)负责；工具／协议版本及目录能力声明保持。
 
 同一目录条目的可选 `worktreeSource:{sessionId,workspaceId}` 只传递 Store 核实的唯一创建来源，供 Native 返回来源会话。Store 从准确的原成功 Tool 执行解码当前公开参数或历史内部参数，再与封存的工作树请求比较。返回中只公布已核实的归属，入口只切换界面。准确工作树工具的 Auto 免审批和内部 Job 派发证据归[权限 owner](../../packages/agent/src/permissions/README.md#git-worktree-的准确权限)，手动、父子范围及删除保护继续沿原链核验。[实际 Git 来源回归](test/isolated/git-worktree-permissions.test.ts)
 

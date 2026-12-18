@@ -504,7 +504,7 @@ test('row and header memo boundaries preserve current callbacks, keyboard naviga
   }
 });
 
-test('confirmed worktree history appears once and persists beside running, input and unread states', async () => {
+test('worktree preparation hands off to running, input and unread states', async () => {
   const f = await fixture();
   const marker = '[role="img"][aria-label="已创建 Git 工作树"]';
   try {
@@ -521,36 +521,25 @@ test('confirmed worktree history appears once and persists beside running, input
     expect(spinner?.getAttribute('aria-label')).toBe('会话运行中');
     expect(originalRow.querySelector(marker)).toBeNull();
 
-    f.changeSession('a0', { hasCreatedWorktree: true });
-    await f.render();
-    const icon = originalRow.querySelector(marker);
-    expect(icon).not.toBeNull();
     expect(f.row('a0')).toBe(originalRow);
     expect(originalRow.querySelector('[role="status"]')).not.toBeNull();
-    expect(originalRow.getAttribute('aria-description')).toContain('已创建 Git 工作树');
-    expect(f.row('a1').querySelector(marker)).toBeNull();
 
-    // A fresh directory value and status changes retain the original row and marker.
     f.changeSession('a0', { status: 'waiting_execution' });
     await f.render({ selected: 'b0' });
     expect(f.row('a0')).toBe(originalRow);
-    expect(originalRow.querySelector(marker)).toBe(icon);
-    expect(originalRow.querySelectorAll(marker)).toHaveLength(1);
-
+    expect(originalRow.querySelector(marker)).toBeNull();
     f.changeSession('a0', { pendingInteractions: 1, hasUnreadTurn: true });
     await f.render();
     expect(originalRow.textContent).toContain('待用户输入');
-    expect(originalRow.querySelector(marker)).toBe(icon);
+    expect(originalRow.querySelector(marker)).toBeNull();
     expect(originalRow.querySelector('.session-unread-dot')).not.toBeNull();
-    expect(originalRow.getAttribute('aria-description')).toBe(
-      '待用户输入，有新结束的回复，已创建 Git 工作树',
-    );
+    expect(originalRow.getAttribute('aria-description')).toBe('待用户输入，有新结束的回复');
     f.changeSession('a0', { status: 'completed', pendingInteractions: 0 });
     await f.render();
     expect(originalRow.querySelector('[role="status"]')).toBeNull();
-    expect(originalRow.querySelector(marker)).toBe(icon);
+    expect(originalRow.querySelector(marker)).toBeNull();
     await act(() => originalRow.focus());
-    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toContain(
+    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).not.toContain(
       '已创建 Git 工作树',
     );
   } finally {

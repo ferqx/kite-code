@@ -690,7 +690,7 @@ test('directory activity updates and unavailable observations retain the exact p
   expect(projection.project(directory)[2]!.state).toBe('loaded');
 });
 
-test('a confirmed worktree creation updates only its original session and survives refresh, selection and cold projection', () => {
+test('worktree creation history stays out of sidebar rows across refresh and reopen', () => {
   const { directory, selection } = projectionFixture();
   const projection = new NativeDirectoryProjection();
   const before = projection.project(directory);
@@ -716,18 +716,18 @@ test('a confirmed worktree creation updates only its original session and surviv
   const created = projection.project(confirmed);
   expect(created[0]).toBe(before[0]);
   expect(created[2]).toBe(before[2]);
-  expect(created[1]).not.toBe(before[1]);
-  expect(created[1]!.sessions[0]!.hasCreatedWorktree).toBe(true);
+  expect(created[1]!.sessions[0]!.status).toBe('idle');
+  expect(created[1]!.sessions[0]).not.toHaveProperty('hasCreatedWorktree');
   expect(created[1]!.sessions[0]).not.toHaveProperty('updatedAt');
   const refreshed = structuredClone(confirmed);
   expect(projection.project(refreshed)).toBe(created);
   expect(projection.project(refreshed, selection('b'))).toBe(created);
   expect(projection.project(refreshed, selection('a'))[1]).toBe(created[1]);
   expect(
-    projection.project({ ...refreshed, unavailable: true })[1]!.sessions[0]!.hasCreatedWorktree,
-  ).toBe(true);
+    projection.project({ ...refreshed, unavailable: true })[1]!.sessions[0],
+  ).not.toHaveProperty('hasCreatedWorktree');
   const reopened = new NativeDirectoryProjection().project(structuredClone(confirmed));
-  expect(reopened[1]!.sessions[0]!.hasCreatedWorktree).toBe(true);
+  expect(reopened[1]!.sessions[0]).not.toHaveProperty('hasCreatedWorktree');
   const anotherStore = projection.project({ ...directory, storeId: 'another-store' });
   expect(anotherStore[1]!.sessions[0]).not.toHaveProperty('hasCreatedWorktree');
 });

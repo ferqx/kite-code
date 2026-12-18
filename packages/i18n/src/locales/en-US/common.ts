@@ -13,7 +13,6 @@ export default {
   'recent': 'New reply available',
   'newSection': 'Add section…',
   'moveToSection': 'Move to “{name}”',
-  'created': 'Git worktree created',
   'preparing': 'Preparing first message',
   'running': 'Chat running',
   'sectionChats': 'Chats in {name}',

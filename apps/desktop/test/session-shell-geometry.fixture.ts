@@ -1005,12 +1005,7 @@ export async function verifyWorktreeIndicator(browser: Browser, url: string, art
             };
           });
           for (const entry of snapshot.rows) {
-            if (!entry.icon) continue;
-            assert.equal(entry.icon.width, 14);
-            assert.equal(entry.icon.height, 14);
-            assert.ok(entry.row && entry.title);
-            assert.ok(entry.icon.x >= entry.title.x + entry.title.width - 0.1);
-            assert.ok(entry.icon.x + entry.icon.width <= entry.row.x + entry.row.width);
+            assert.equal(entry.icon, null);
           }
           const screenshot = path.join(
             artifact,
@@ -1027,7 +1022,6 @@ export async function verifyWorktreeIndicator(browser: Browser, url: string, art
         assert.notEqual(before.scrollTop, null);
         assert.equal(before.messages.filter((message) => message.id === 'u-a').length, 1);
         await page.evaluate(() => window.sessionShellFixture.createdWorktree('a'));
-        await row('a').locator('.session-worktree-icon').waitFor();
         const running = await phase('02-created-running');
         assert.equal(running.rows[0]!.spinner, true);
         assert.equal(running.rows[1]!.icon, null);
@@ -1035,16 +1029,13 @@ export async function verifyWorktreeIndicator(browser: Browser, url: string, art
         assert.deepEqual(running.messages, before.messages);
         assert.equal(running.scrollTop, before.scrollTop);
         await page.evaluate(() => {
-          const a = document.querySelector('[aria-label="Session A"]')!;
-          const icon = a.querySelector('.session-worktree-icon')!;
           Object.assign(window, {
-            worktreeIconObservation: { node: icon, changed: 0, frames: 0, active: true },
+            worktreeIconObservation: { changed: 0, frames: 0, active: true },
           });
           const tick = () => {
             const state = (
               window as unknown as {
                 worktreeIconObservation: {
-                  node: Element;
                   changed: number;
                   frames: number;
                   active: boolean;
@@ -1053,11 +1044,7 @@ export async function verifyWorktreeIndicator(browser: Browser, url: string, art
             ).worktreeIconObservation;
             if (!state.active) return;
             state.frames++;
-            if (
-              document.querySelector('[aria-label="Session A"] .session-worktree-icon') !==
-              state.node
-            )
-              state.changed++;
+            if (document.querySelector('.session-worktree-icon')) state.changed++;
             requestAnimationFrame(tick);
           };
           requestAnimationFrame(tick);
@@ -1066,7 +1053,6 @@ export async function verifyWorktreeIndicator(browser: Browser, url: string, art
         await row('a').getByText('待用户输入').waitFor();
         const awaiting = await phase('03-awaiting-input');
         assert.equal(awaiting.rows[0]!.awaiting, true);
-        assert.ok(awaiting.rows[0]!.icon);
         assert.deepEqual(awaiting.messages, before.messages);
         assert.equal(awaiting.scrollTop, before.scrollTop);
         await page.evaluate(() => window.sessionShellFixture.setPendingInteractions('a', 0));
@@ -1078,7 +1064,6 @@ export async function verifyWorktreeIndicator(browser: Browser, url: string, art
         const completed = await phase('05-completed-unread');
         assert.equal(completed.rows[0]!.spinner, false);
         assert.equal(completed.rows[0]!.unread, true);
-        assert.ok(completed.rows[0]!.icon);
         await page.evaluate(() => window.sessionShellFixture.refresh(true));
         await phase('06-refreshing');
         await page.evaluate(() => window.sessionShellFixture.refresh(false));
@@ -1092,7 +1077,7 @@ export async function verifyWorktreeIndicator(browser: Browser, url: string, art
         await phase('08-returned-read');
         await page.mouse.move(1000, 600);
         await row('a').hover();
-        await page.getByRole('tooltip').filter({ hasText: '已创建 Git 工作树' }).waitFor();
+        await page.getByRole('tooltip').filter({ hasText: 'Session A' }).waitFor();
         await phase('09-tooltip');
         const observation = await page.evaluate(() => {
           const state = (
@@ -1107,7 +1092,6 @@ export async function verifyWorktreeIndicator(browser: Browser, url: string, art
         assert.ok(observation.frames > 0);
         await page.evaluate(() => window.remountSessionShellFixture());
         await ready('a');
-        await row('a').locator('.session-worktree-icon').waitFor();
         const remounted = await phase('10-remounted');
         assert.equal(remounted.rows[1]!.icon, null);
         const requests = await page.evaluate(() =>

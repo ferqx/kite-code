@@ -6,7 +6,6 @@ import {
   Folder01Icon,
   Folder02Icon,
   FolderPlusIcon,
-  GitBranchIcon,
   Home03Icon,
   LibraryIcon,
   MoreHorizontalIcon,
@@ -526,7 +525,6 @@ const SessionRow = memo(function SessionRow({
               [
                 awaitingInteraction ? copy('awaiting') : statusLabel,
                 session.hasUnreadTurn && unreadLabel,
-                session.hasCreatedWorktree && copy('created'),
                 showPinned && copy('pinned'),
               ]
                 .filter(Boolean)
@@ -554,14 +552,6 @@ const SessionRow = memo(function SessionRow({
             <span className="nav-copy">
               <strong>{session.displayName}</strong>
             </span>
-            {session.hasCreatedWorktree && (
-              <HugeiconsIcon
-                className="session-worktree-icon"
-                icon={GitBranchIcon}
-                role="img"
-                aria-label={copy('created')}
-              />
-            )}
             {awaitingInteraction ? (
               <Badge>{copy('awaiting')}</Badge>
             ) : runBusy || worktreeLabel || session.pendingFirstSend ? (
@@ -632,7 +622,6 @@ const SessionRow = memo(function SessionRow({
       </TooltipTrigger>
       <TooltipContent className="kite-client directory-tooltip" side="right" sideOffset={8}>
         <strong>{session.displayName}</strong>
-        {session.hasCreatedWorktree && <span>{copy('created')}</span>}
         <SessionTooltipTime updatedAt={session.updatedAt} />
       </TooltipContent>
     </Tooltip>
