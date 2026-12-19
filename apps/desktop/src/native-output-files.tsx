@@ -1,7 +1,6 @@
 import type { OutputFilesPage, OutputFileTarget } from '@kite-ai/client';
 import {
   ConversationTurnElementContext,
-  NativeButton,
   type OutputFileSummary,
   OutputFiles,
   type OutputFilesProps,
@@ -831,8 +830,6 @@ function useOutputPaging(page: FilePage | undefined, scrollPaging: boolean) {
 }
 
 function OutputFileReader(input: OutputReaderInput) {
-  const localize = useTranslation('content');
-
   const active = useConversationReadActive();
   const turnActive = useContext(TurnOutputReadContext);
   const readActive = input.readEnabled !== false && (turnActive ?? active);
@@ -890,7 +887,6 @@ function OutputFileReader(input: OutputReaderInput) {
     current?.revoked,
   ]);
   const [loading, setLoading] = useState(false);
-  const nextCursor = page?.nextCursor;
   const scrollPaging = input.onState !== undefined;
   const { pageRef, read, setRead, more } = useOutputPaging(page, scrollPaging);
   const [retryRevision, setRetryRevision] = useState(0);
@@ -931,7 +927,7 @@ function OutputFileReader(input: OutputReaderInput) {
     lastRevision.current = revision;
     if (!readCursor && retryRevision === 0) {
       const cached = input.cache.get<Versioned<FilePage>>(cacheKey);
-      if (cached?.revision === input.fileRevision) {
+      if (cached?.revision === input.fileRevision && (scrollPaging || !cached.value.nextCursor)) {
         setPage(cached.value);
         setLoading(false);
         return;
@@ -979,9 +975,13 @@ function OutputFileReader(input: OutputReaderInput) {
         if (!readCursor) {
           // Rebuild the loaded window atomically. Retaining an old tail can resurrect
           // a superseded delivery that the authoritative head no longer contains.
-          const wanted = Math.max(50, previous?.items.length ?? 0);
+          // The inline list shows the complete current snapshot without a manual
+          // continuation. The summary panel keeps its existing scroll paging.
+          const wanted = scrollPaging ? Math.max(50, previous?.items.length ?? 0) : Infinity;
+          const items = [...head.items];
+          const keys = new Set(items.map(outputTargetKey));
           const seen = new Set<string>();
-          while (incoming.nextCursor && incoming.items.length < wanted) {
+          while (incoming.nextCursor && items.length < wanted) {
             if (!current()) return;
             const cursor = incoming.nextCursor;
             if (seen.has(cursor)) throw Error('output_cursor_repeated');
@@ -989,17 +989,13 @@ function OutputFileReader(input: OutputReaderInput) {
             const next = await query(cursor);
             if (!current()) return;
             if (next.revision !== incoming.revision) throw Error('output_snapshot_changed');
-            incoming = {
-              ...incoming,
-              nextCursor: next.nextCursor,
-              items: [
-                ...incoming.items,
-                ...next.items.filter(
-                  (item) =>
-                    !incoming.items.some((old) => outputTargetKey(old) === outputTargetKey(item)),
-                ),
-              ],
-            };
+            for (const item of next.items) {
+              const key = outputTargetKey(item);
+              if (keys.has(key)) continue;
+              keys.add(key);
+              items.push(item);
+            }
+            incoming = { ...incoming, nextCursor: next.nextCursor, items };
           }
         }
         if (!current()) return;
@@ -1071,24 +1067,17 @@ function OutputFileReader(input: OutputReaderInput) {
     onState?.(windowKey, { page, loading, more });
   }, [onState, windowKey, page, loading, more]);
   if (input.onState) return null;
-  const items = (page?.items ?? []).map((file) =>
-    input.sourceLabel ? { ...file, sourceLabel: input.sourceLabel } : file,
-  );
+  const items = input.sourceLabel
+    ? (page?.items ?? []).map((file) => ({ ...file, sourceLabel: input.sourceLabel }))
+    : (page?.items ?? []);
   return (
-    <>
-      <OutputFiles
-        items={items}
-        onOpen={input.actions.onOpen}
-        onOpenInApp={input.actions.onOpenInApp}
-        onSave={input.actions.onSave}
-        onReveal={input.actions.onReveal}
-      />
-      {nextCursor && (
-        <NativeButton type="button" disabled={loading} onClick={more}>
-          {localize('loadMoreFiles')}
-        </NativeButton>
-      )}
-    </>
+    <OutputFiles
+      items={items}
+      onOpen={input.actions.onOpen}
+      onOpenInApp={input.actions.onOpenInApp}
+      onSave={input.actions.onSave}
+      onReveal={input.actions.onReveal}
+    />
   );
 }
 

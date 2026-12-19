@@ -8,6 +8,7 @@ import type { NativeOpeningOutputs, NativeOutputSource } from '../../src/output-
 
 test('parent and child reference lists preserve source identity through late results and read recovery', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',

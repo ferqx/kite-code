@@ -376,14 +376,6 @@ test('file references show only files across reads, pagination, and scope change
         await Bun.sleep(130);
       });
     };
-    const click = async (label: string) => {
-      const button = [...document.querySelectorAll('button')].find(
-        (item) => item.textContent === label,
-      );
-      expect(button).toBeDefined();
-      await act(async () => button!.click());
-      await settle();
-    };
     const turnOutputs = () => document.querySelector('[data-testid="turn-outputs"]')!;
     queryPage = () => {
       throw Error('output_query_failed');
@@ -421,6 +413,25 @@ test('file references show only files across reads, pagination, and scope change
     await settle();
     expect(references()?.querySelectorAll('li')).toHaveLength(50);
     expect(references()?.textContent).not.toContain('加载更多');
+    const inlineList = () => turnOutputs().querySelector('.turn-output-files > ul');
+    const inlineViewport = inlineList()!;
+    expect(inlineViewport.querySelectorAll('li')).toHaveLength(100);
+    expect(turnOutputs().textContent).not.toContain('加载更多');
+    expect(
+      calls.filter(
+        (call) =>
+          call.method === 'outputs.query' &&
+          call.runId === 'run' &&
+          call.scope.sessionId === 'pages' &&
+          call.beforeKey === '50',
+      ),
+    ).toHaveLength(1);
+    const lastPreview = inlineViewport.querySelector<HTMLButtonElement>(
+      '[aria-label="预览 report-0.docx"]',
+    )!;
+    await act(() => lastPreview.click());
+    expect(document.querySelector('[data-testid="opened-file"]')?.textContent).toBe('file-0');
+    inlineViewport.scrollTop = 450;
     const sameName = '[title="同名文件.docx"]';
     const firstLink = references()!.querySelector<HTMLButtonElement>(sameName)!;
     expect(firstLink).toBeTruthy();
@@ -459,27 +470,25 @@ test('file references show only files across reads, pagination, and scope change
           request.beforeKey === '50',
       ),
     ).toHaveLength(2);
-    await click('加载更多文件');
     expect(document.querySelector('[aria-label="本次产出"]')?.querySelectorAll('li')).toHaveLength(
       100,
     );
-    // A status-only head refresh must allow the same cursor to be requested again.
+    // A status-only head refresh keeps the same list and scroll offset.
     await act(async () => root.render(<Harness sessionId="pages" revision={3} />));
     await settle();
     expect(document.querySelector('[aria-label="本次产出"]')?.querySelectorAll('li')).toHaveLength(
       100,
     );
-    // A burst larger than one page must bridge the new head to retained old files.
+    expect(inlineList()).toBe(inlineViewport);
+    expect(inlineViewport.scrollTop).toBe(450);
+    // A burst larger than one page is fetched to the end with no extra interaction.
     lateBatch = true;
     await act(async () => root.render(<Harness sessionId="pages" revision={4} />));
     await settle();
     expect(document.querySelector('[aria-label="本次产出"]')?.querySelectorAll('li')).toHaveLength(
-      100,
+      200,
     );
-    await click('加载更多文件');
-    expect(document.querySelector('[aria-label="本次产出"]')?.querySelectorAll('li')).toHaveLength(
-      150,
-    );
+    expect(turnOutputs().textContent).not.toContain('加载更多');
     queryPage = (request) => ({
       ...page,
       scope: request.scope,
@@ -491,7 +500,7 @@ test('file references show only files across reads, pagination, and scope change
     await act(async () => root.render(<Harness sessionId="pages" revision={40} />));
     await settle();
     expect(document.querySelector('[aria-label="本次产出"]')?.querySelectorAll('li')).toHaveLength(
-      150,
+      200,
     );
     expect(turnOutputs().querySelector('[role="alert"]')).toBeNull();
     expect(turnOutputs().textContent).not.toContain('读取文件失败');
