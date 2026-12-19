@@ -516,12 +516,11 @@ test('default Task uses one global factory and the shared Loop/model slot; readi
 function namingInstructions(request: Record<string, unknown>) {
   return (request.messages as { role: string; content: string | null }[]).filter(
     (message) =>
-      message.role === 'system' &&
-      message.content?.startsWith('When creating a new child Agent with spawn_agent'),
+      message.role === 'system' && message.content?.startsWith('When delegating to a child Agent,'),
   );
 }
 
-test('the default service sends short naming guidance to the parent and stores supplied titles verbatim', async () => {
+test('the default service sends delegation guidance only to the parent and stores supplied titles verbatim', async () => {
   for (const taskName of ['产品用法', 'API Review', '兼容性验证与产品架构联合审阅专用协作者']) {
     const f = await fixture({ taskName });
     try {
@@ -535,10 +534,18 @@ test('the default service sends short naming guidance to the parent and stores s
       for (const request of parent) {
         const guidance = namingInstructions(request);
         expect(guidance).toHaveLength(1);
-        expect(guidance[0]!.content).toContain('4–6 Chinese characters');
-        expect(guidance[0]!.content).toContain('1–3 English words');
-        expect(guidance[0]!.content).toContain('桌面测试, 服务测试');
-        expect(guidance[0]!.content).toContain('explicitly given by the user verbatim');
+        const installed = readFileSync(
+          new URL('../../../../packages/agent/src/prompts/child-agent-naming.md', import.meta.url),
+          'utf8',
+        )
+          .replaceAll('\r\n', '\n')
+          .trimEnd();
+        expect(guidance[0]!.content).toBe(installed);
+        expect(installed).toContain('preserve its exact reference');
+        expect(installed).toContain('without copying the full source or unrelated history');
+        expect(installed).toContain('does not grant additional authority');
+        expect(installed).toContain('Keep an explicitly supplied name verbatim');
+        expect(installed).not.toMatch(/\p{Script=Han}|\b[a-z]+(?:_[a-z]+)+\b/u);
       }
       expect(child.flatMap(namingInstructions)).toEqual([]);
       const spawned = (await f.store.listExecutions('s')).find(
@@ -1239,23 +1246,30 @@ test('default explore completes after the parent and its complete report automat
         messages(request).filter(
           ({ role, content }) => role === 'system' && content?.startsWith('You are a child Agent.'),
         );
+      const installedChildRole = readFileSync(
+        new URL('../../../../packages/agent/src/prompts/child-agent.md', import.meta.url),
+        'utf8',
+      )
+        .replaceAll('\r\n', '\n')
+        .trimEnd();
+      expect(installedChildRole).toContain('inspect the relevant parts yourself before acting');
+      expect(installedChildRole).toContain('without redundant reads or a prescribed sequence');
+      expect(installedChildRole).toContain('as evidence, not permission');
+      expect(installedChildRole).toContain(
+        'a missing prerequisite, an approval refusal, a sandbox restriction, and an unknown outcome',
+      );
+      expect(installedChildRole).toContain(
+        'Do not work around a refusal or repeat an action whose effect is unknown',
+      );
+      expect(installedChildRole).toContain(
+        'Your final reply is delivered to your parent automatically',
+      );
+      expect(installedChildRole).toContain(
+        'a blocking question, an actionable handoff, or an expressly requested interim update',
+      );
+      expect(installedChildRole).not.toMatch(/\b[a-z]+(?:_[a-z]+)+\b/);
       for (const request of childRequests) {
-        const roles = childRoles(request);
-        expect(roles).toHaveLength(1);
-        const rolePrompt = roles[0]!.content;
-        expect(rolePrompt).toContain('Put your complete task report in your final reply');
-        expect(rolePrompt).toContain(
-          'For read-only exploration, include your findings, evidence, and limitations in that reply',
-        );
-        expect(rolePrompt).toContain(
-          'A request to report back or summarize your findings is fulfilled by the final reply',
-        );
-        expect(rolePrompt).toContain(
-          'If you can finish without action from your parent and no interim update was requested, give your final reply directly',
-        );
-        expect(rolePrompt).toContain(
-          'Use send_agent_message with target "parent", when available, only if your parent needs to answer a blocking question, act on a handoff before your report is ready, or explicitly asks for an update before you finish',
-        );
+        expect(childRoles(request)).toEqual([{ role: 'system', content: installedChildRole }]);
       }
       expect(parentRequests.flatMap(childRoles)).toEqual([]);
       for (const request of [...parentRequests, ...childRequests]) {
@@ -1266,7 +1280,7 @@ test('default explore completes after the parent and its complete report automat
           'Obtain explicit user approval before changing model-facing system instructions',
         );
         expect(contract(request)).not.toContain(
-          'Put your complete task report in your final reply',
+          'Your final reply is delivered to your parent automatically',
         );
         expect(
           messages(request).filter((message) => message.content?.includes(projectRules)),

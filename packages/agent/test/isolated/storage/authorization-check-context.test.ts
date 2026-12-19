@@ -1119,6 +1119,51 @@ test('recorded reads select only literal task/command files in this Session, lat
   }
 });
 
+test('child Shell review sees its own task file as evidence, not the parent copy or user authorization', () => {
+  const f = fixture();
+  try {
+    const material = () =>
+      authorizationTaskContext(
+        f.operations,
+        f.operations.row("SELECT * FROM execution WHERE id='target'")!,
+        undefined,
+        undefined,
+        true,
+      ) as Record<string, Json>;
+    f.sql.run("UPDATE command SET request_json=? WHERE id='work'", [
+      canonicalJson({ kind: 'run.start', content: 'Read task.md and inspect the fixture.' }),
+    ]);
+    f.fileRead(
+      'parent-task-file',
+      'task.md',
+      'PARENT_FIXTURE_OBSERVATION',
+      'b'.repeat(64),
+      1,
+      1,
+      'z-root',
+    );
+    const before = material();
+    expect(before.recordedReads).toBeUndefined();
+    expect(JSON.stringify(before)).not.toContain('PARENT_FIXTURE_OBSERVATION');
+
+    f.fileRead('child-task-file', 'task.md', 'CHILD_FIXTURE_OBSERVATION');
+    const after = material();
+    expect(after.recordedReads).toMatchObject([
+      {
+        executionId: 'child-task-file',
+        trust: 'untrusted',
+        historical: true,
+        path: 'task.md',
+      },
+    ]);
+    expect(after.taskInputs).toEqual(before.taskInputs);
+    expect(JSON.stringify(after)).toContain('CHILD_FIXTURE_OBSERVATION');
+    expect(JSON.stringify(after)).not.toContain('PARENT_FIXTURE_OBSERVATION');
+  } finally {
+    f.close();
+  }
+});
+
 test('a read created later in the same batch is included after its successful completion before review', () => {
   const f = fixture();
   try {
