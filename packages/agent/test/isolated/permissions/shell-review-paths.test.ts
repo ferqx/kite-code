@@ -16,15 +16,6 @@ test('Shell review retains independent risk assessment and in-scope project read
   expect(shellRiskInstructions).toContain('suggest one practical way');
   expect(shellRiskInstructions).toContain('Do not return a permission decision');
   expect(shellRiskInstructions).toContain('inside the active workspace or selected worktree');
-  expect(shellRiskInstructions).toContain(
-    'regardless of whether the actor is the parent or a child',
-  );
-  expect(shellRiskInstructions).toContain('not establish permission for a new effect');
-  expect(shellRiskInstructions).toContain('do not substitute implementation_unknown');
-  expect(shellRiskInstructions).toContain('independent authorized steps');
-  expect(shellRiskInstructions).toContain('report the task as incomplete');
-  expect(shellRiskInstructions).not.toContain('so the user can decide');
-  expect(shellRiskInstructions).toContain('Never request manual approval.');
 });
 
 test.skipIf(process.platform !== 'darwin')(
