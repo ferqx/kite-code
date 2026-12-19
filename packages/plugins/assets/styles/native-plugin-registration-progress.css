@@ -1,0 +1,82 @@
+.plugin-registration-progress {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.375rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+}
+
+.plugin-registration-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 0.75rem;
+}
+
+.plugin-registration-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-registration-progress progress {
+  inline-size: 100%;
+  block-size: 0.25rem;
+}
+
+@media (forced-colors: none) {
+  .plugin-registration-progress progress {
+    appearance: none;
+    border: 0;
+    border-radius: 999px;
+    overflow: clip;
+    background: color-mix(in srgb, var(--foreground) 14%, transparent);
+    container-type: inline-size;
+  }
+
+  .plugin-registration-progress progress::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  .plugin-registration-progress progress::-webkit-progress-value {
+    border-radius: 999px;
+    background: var(--primary);
+    animation: var(--plugin-registration-animation, none);
+    animation-direction: var(--plugin-registration-direction, normal);
+  }
+
+  .plugin-registration-progress progress::-moz-progress-bar {
+    border-radius: 999px;
+    background: var(--primary);
+    animation: var(--plugin-registration-animation, none);
+    animation-direction: var(--plugin-registration-direction, normal);
+  }
+
+  .plugin-registration-progress progress:indeterminate {
+    --plugin-registration-animation: plugin-registration-slide 1.8s linear infinite;
+  }
+
+  .plugin-registration-progress progress:dir(rtl) {
+    --plugin-registration-direction: reverse;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .plugin-registration-progress progress:indeterminate {
+      --plugin-registration-animation: plugin-registration-slide 1.8s linear -0.9s infinite paused;
+    }
+  }
+}
+
+@keyframes plugin-registration-slide {
+  from {
+    inline-size: 30%;
+    margin-right: auto;
+    translate: -100%;
+  }
+
+  to {
+    inline-size: 30%;
+    margin-right: auto;
+    translate: 100cqi;
+  }
+}

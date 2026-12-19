@@ -1,0 +1,146 @@
+.native-browser-address-bar {
+  flex: none;
+}
+
+.native-browser-page[data-new-tab] {
+  overflow: auto;
+  padding-block-end: 24px;
+  scroll-padding-block: 16px;
+}
+.native-browser-page[data-new-tab]::before {
+  content: "";
+  flex: 0 0 clamp(20px, min(38%, calc(100% - 265px)), 310px);
+}
+.native-browser-page[data-new-tab] > .native-browser-address-bar {
+  width: min(calc(100% - 40px), 680px);
+  margin-inline: auto;
+  container-type: inline-size;
+}
+.native-browser-new-tab-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 10px;
+  margin-top: 24px;
+}
+.native-browser-new-tab-tools > h2 {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+.native-browser-new-tab-tools > h2::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--foreground) 14%, transparent);
+}
+.kite-client .native-browser-new-tab-tools .session-tool-toggle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  text-align: left;
+  gap: 9px;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  min-height: 92px;
+  padding: 16px;
+  border-radius: 12px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--foreground) 9%, var(--background));
+  transition: background-color 120ms ease;
+}
+.kite-client .native-browser-new-tab-tools .session-tool-toggle > svg {
+  flex: none;
+  align-self: flex-start;
+  width: 22px;
+  height: 22px;
+}
+.native-browser-new-tab-tools .session-tool-toggle > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (width < 350px) {
+  .native-browser-new-tab-tools {
+    gap: 10px 8px;
+  }
+  .kite-client .native-browser-new-tab-tools .session-tool-toggle {
+    min-height: 82px;
+    padding: 12px;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .kite-client .native-browser-new-tab-tools .session-tool-toggle > svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+@container (width < 256px) {
+  .native-browser-new-tab-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (width < 170px) {
+  .native-browser-new-tab-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.kite-client .native-browser-new-tab-tools .session-tool-toggle:hover:not(:disabled) {
+  background: light-dark(
+    color-mix(in srgb, var(--foreground) 5%, var(--background)),
+    color-mix(in srgb, var(--foreground) 14%, var(--background))
+  );
+}
+.native-browser-page[data-new-tab] .native-browser-toolbar {
+  grid-template-columns: minmax(0, 1fr);
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  gap: 6px;
+  padding: 0;
+}
+.native-browser-new-tab-search-icon {
+  grid-area: 1 / 1;
+  z-index: 1;
+  justify-self: start;
+  width: 16px;
+  height: 16px;
+  margin-inline-start: 16px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.kite-client .native-browser-page[data-new-tab] .native-browser-toolbar .native-browser-address {
+  grid-area: 1 / 1;
+  height: auto;
+  min-block-size: 48px;
+  padding-block: 8px;
+  padding-inline: 42px 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 14%, var(--background));
+}
+.native-browser-page[data-new-tab] .native-browser-surface {
+  display: none;
+}
+.computer-window-preview {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  place-items: center;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  padding: 16px;
+}
+.computer-window-preview img {
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 10px #0002);
+}

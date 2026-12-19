@@ -13,7 +13,7 @@ import {
 } from '../src/tui/App';
 import { formatElapsed, formatToolResultForDisplay } from '../src/tui/components/render-utils';
 import { isTuiRunActive } from '../src/tui/presentation/selectors';
-import { handleClientEventAction } from '../src/tui/reducers/handleClientEvent';
+import { handleClientEventAction } from '../src/tui/reducers/handle-client-event';
 import type { RunStatusTone } from '../src/tui/run-status';
 import { deriveRunStatusSnapshot, formatRunStatusLine, phaseBaseTone } from '../src/tui/run-status';
 import type { OutputBlock, TuiState } from '../src/tui/types';
@@ -500,6 +500,28 @@ describe('overlay states', () => {
     expect(snap.verb).toBe('Asking');
     expect(snap.tone).toBe('warning');
     expect(snap.waiting).toBe('input');
+  });
+
+  test('persisted background waiting is distinct from model work', () => {
+    const state = {
+      ...createInitialState(),
+      runtimeAuthority: {
+        revision: 2,
+        interactionQueue: { revision: 2, interactions: [] },
+        currentRun: {
+          runId: 'run-background',
+          initialTurnId: 'turn-background',
+          activeTurnId: 'turn-background',
+          status: 'waiting' as const,
+          revision: 2,
+          waitingReason: { kind: 'required_background' as const, taskIds: ['task-a'] },
+        },
+      },
+    };
+    const snap = deriveRunStatusSnapshot(state);
+    expect(snap.waiting).toBe('background');
+    expect(formatRunStatusLine(snap, 80)).toBe('Waiting… · background results');
+    expect(shouldDisablePromptInput(state)).toBe(false);
   });
 });
 

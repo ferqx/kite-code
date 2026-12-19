@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>执行与审批 · 交互地图</title>
+    <style>
+    /*__prototype.css__*/
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brandmark" aria-hidden="true">K</span><strong>KITE CODE</strong
+        ><span class="divider"></span><span>执行与审批</span
+        ><span class="top-sub muted small"> / 运行链路交互原型</span>
+      </div>
+      <div class="row top-actions">
+        <span class="tag"><span class="dot"></span> 本地离线 · 只读查看</span
+        ><button type="button" id="import-btn" class="small">导入日志包</button
+        ><button type="button" id="export-btn" class="small">导出当前日志</button>
+      </div>
+      <input id="import-file" type="file" accept=".json,application/json" multiple hidden>
+    </header>
+    <div class="layout">
+      <aside class="sidebar">
+        <div>
+          <div class="nav-label">RUNTIME MAP</div>
+          <nav class="nav" aria-label="原型视图">
+            <button type="button" data-view="loop" class="active">
+              <span class="nav-symbol">↻</span>项目 Agent Loop<span class="num">00</span>
+            </button>
+            <button type="button" data-view="tool">
+              <span class="nav-symbol">◇</span>单工具子图<span class="num">01</span>
+            </button>
+            <button type="button" data-view="child">
+              <span class="nav-symbol">⑂</span>后台子 Agent<span class="num">02</span>
+            </button>
+            <button type="button" data-view="approval">
+              <span class="nav-symbol">◎</span>审批策略<span class="num">03</span>
+            </button>
+            <button type="button" data-view="catalog">
+              <span class="nav-symbol">▤</span>全部工具路径<span class="num">04</span>
+            </button>
+            <button type="button" data-view="logs">
+              <span class="nav-symbol">≡</span>日志工作台<span class="num">05</span>
+            </button>
+            <button type="button" data-view="boundaries">
+              <span class="nav-symbol">⌘</span>记录与边界<span class="num">06</span>
+            </button>
+          </nav>
+        </div>
+        <div>
+          <div class="nav-label">READING GUIDE</div>
+          <div class="stack" style="padding:0 12px;gap:11px">
+            <span class="small muted">① 点击节点展开当前规则</span
+            ><span class="small muted">② 切换模式推演分支</span
+            ><span class="small muted">③ 关联原执行与模型回执</span>
+          </div>
+        </div>
+        <div class="side-note">
+          <span class="tag real">当前实现</span>
+          <p style="margin-top:9px">
+            流程依据源码与负责文档。<br>图内交互只推演，不执行工具、不提交审批。<br>日志来自已完成的合成项目实测。
+          </p>
+        </div>
+      </aside>
+      <main class="main">
+        <select id="mobile-nav" class="mobile-nav" aria-label="切换视图">
+          <option value="loop">项目 Agent Loop</option>
+          <option value="tool">单工具子图</option>
+          <option value="child">后台子 Agent</option>
+          <option value="approval">审批策略</option>
+          <option value="catalog">全部工具路径</option>
+          <option value="logs">日志工作台</option>
+          <option value="boundaries">记录与边界</option>
+        </select>
+        <div id="content"></div>
+      </main>
+    </div>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <script id="evidence-data" type="application/json">
+    "__EVIDENCE_JSON__"
+    </script>
+    <script>/*__VIEWER__*/</script>
+  </body>
+</html>

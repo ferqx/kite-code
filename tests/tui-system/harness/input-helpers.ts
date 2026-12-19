@@ -532,12 +532,43 @@ export async function waitForRequestMessage(
   const since = options.since;
   const start = Date.now();
   while (Date.now() - start < effectiveTimeout) {
-    if (server.hasRequestMessage(text, since)) return;
+    const expected = text.replaceAll('\r\n', '\n');
+    const matched = server
+      .getWorkRequests()
+      .slice(since)
+      .some((request) => {
+        // The original submitted turn follows the settled assistant/Tool history.
+        // Project, plan and Runtime observations may follow it as user-role data;
+        // their position must not redefine the original submitted message.
+        const priorHistory = request.messages.findLastIndex(
+          (message) => message.role === 'assistant' || message.role === 'tool',
+        );
+        return request.messages.slice(priorHistory + 1).some((message) => {
+          if (message.role !== 'user') return false;
+          const content =
+            typeof message.content === 'string'
+              ? message.content
+              : Array.isArray(message.content)
+                ? message.content
+                    .map((part) =>
+                      part &&
+                      typeof part === 'object' &&
+                      'text' in part &&
+                      typeof part.text === 'string'
+                        ? part.text
+                        : '',
+                    )
+                    .join('')
+                : undefined;
+          return content?.replaceAll('\r\n', '\n') === expected;
+        });
+      });
+    if (matched) return;
     await sleep(interval);
   }
-  const requestCount = server.getRequestCount();
+  const requestCount = server.getWorkRequestCount();
   const requestTail = server
-    .getRequests()
+    .getWorkRequests()
     .slice(since)
     .slice(-3)
     .map((request) =>
@@ -571,11 +602,11 @@ export async function submitUserMessage(
     testTiming?: { submitReceiptTimeoutMs?: number; semanticReceiptTimeoutMs?: number };
   },
 ): Promise<void> {
-  const since = server.getRequestCount();
+  const since = server.getWorkRequestCount();
   await typeText(tui, text, options?.delayMs);
   await submitCurrentInput(tui, {
     ...options?.testTiming,
-    acceptWhen: () => server.getRequestCount() > since,
+    acceptWhen: () => server.getWorkRequestCount() > since,
     requireAcceptWhen: true,
     semanticReceiptTimeoutMs:
       options?.testTiming?.semanticReceiptTimeoutMs ?? options?.timeout ?? 10_000,
@@ -608,7 +639,7 @@ export async function submitUserMessageForDeferredDelivery(
     readonly testTiming?: { submitReceiptTimeoutMs?: number; semanticReceiptTimeoutMs?: number };
   },
 ): Promise<DeferredUserMessageDelivery> {
-  const requestBaseline = server.getRequestCount();
+  const requestBaseline = server.getWorkRequestCount();
   await typeText(tui, text, options.delayMs);
   await submitCurrentInput(tui, {
     ...options.testTiming,
@@ -673,12 +704,12 @@ export async function submitCurrentInput(
         return;
       }
       throw new Error(
-        `PTY input left ${JSON.stringify(submitted.value)} but its required semantic receipt did not arrive`,
+        `PTY input left ${JSON.stringify(submitted.value)} but its required semantic receipt did not arrive; settled viewport: ${JSON.stringify(stripAnsi(tui.viewport()).slice(-4000))}`,
       );
     }
   }
   throw new Error(
-    `PTY input submission failed after ${INPUT_SUBMIT_ATTEMPTS} Enter attempt(s): ${JSON.stringify(submitted.value)}`,
+    `PTY input submission failed after ${INPUT_SUBMIT_ATTEMPTS} Enter attempt(s): ${JSON.stringify(submitted.value)}; settled viewport: ${JSON.stringify(stripAnsi(tui.viewport()).slice(-3000))}`,
   );
 }
 

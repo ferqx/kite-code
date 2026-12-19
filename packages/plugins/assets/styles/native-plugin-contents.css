@@ -1,0 +1,531 @@
+.kite-client .plugin-detail-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  gap: 1rem;
+}
+
+.plugin-detail-body .plugin-connection-hint {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--muted-foreground);
+  margin: 0;
+  font-size: var(--ui-text-size);
+}
+.plugin-connection-hint svg {
+  flex: none;
+}
+.plugin-tools-empty h3 {
+  margin: 0 auto 0 0;
+  font: inherit;
+}
+.plugin-examples {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  padding: clamp(1.35rem, 4cqi, 2.1rem);
+  min-block-size: 14rem;
+}
+.plugin-prompts {
+  display: grid;
+  inline-size: min(82%, 35rem);
+  gap: 0.72rem;
+}
+.plugin-sample {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.78rem 0.95rem;
+  min-block-size: 3rem;
+  border: 1px solid light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 15%));
+  border-radius: 0.88rem;
+  color: light-dark(#191a24, #f8f8ff);
+  background-color: light-dark(rgb(255 255 255 / 88%), rgb(18 19 33 / 76%));
+  box-shadow: 0 3px 8px rgb(12 14 43 / 5%);
+  text-align: start;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.55;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.plugin-sample:hover,
+.plugin-sample:focus-visible {
+  background-color: light-dark(white, rgb(20 21 36 / 95%));
+}
+.plugin-sample > svg {
+  color: light-dark(#525391, #c9cdff);
+}
+.plugin-sample-text {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.plugin-sample-action {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-inline-size: 1rem;
+  font-size: 0.78rem;
+  color: color-mix(in srgb, currentColor 55%, transparent);
+}
+.plugin-sample:is(:hover, :focus-visible) .plugin-sample-action {
+  color: inherit;
+}
+@container plugin-page (max-width: 42rem) {
+  .plugin-examples {
+    min-block-size: 12rem;
+    padding: 1.15rem;
+  }
+  .plugin-prompts {
+    inline-size: 91%;
+    gap: 0.55rem;
+  }
+  .plugin-sample {
+    min-block-size: 2.75rem;
+    font-size: var(--ui-text-size);
+    padding: 0.6rem 0.8rem;
+  }
+}
+@container plugin-page (max-width: 34rem) {
+  .plugin-examples {
+    min-block-size: 0;
+    padding: 0.95rem;
+  }
+  .plugin-prompts {
+    inline-size: 100%;
+  }
+  .plugin-sample {
+    gap: 0.5rem;
+  }
+}
+.plugin-sample-action:has([role="status"]) {
+  color: var(--success);
+}
+.plugin-sample-action [role="status"] {
+  position: absolute;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+}
+.plugin-sample-action:has([role="alert"]) {
+  color: var(--destructive);
+}
+.plugin-sample:focus-visible,
+.plugin-content-row:focus-visible,
+.plugin-tool-list .plugin-tool-toggle:focus-visible {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: 2px;
+}
+.plugin-contents,
+.plugin-detail-info {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-contents {
+  margin-block-start: 0.65rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--ui-text-size);
+}
+.plugin-contents:empty {
+  display: none;
+}
+.plugin-contents > section + section {
+  margin-block-start: 1.5rem;
+}
+.kite-client .plugin-contents > section > h3,
+.kite-client .plugin-contents .plugin-detail-info > summary,
+.plugin-content-row,
+.plugin-tools-empty {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  font-weight: var(--font-weight-semibold);
+  font-size: 0.875rem;
+  line-height: 1.4rem;
+  color: var(--foreground);
+}
+.kite-client .plugin-contents > section > h3 {
+  padding-block-end: 0.65rem;
+  border-block-end: 1px solid var(--border);
+}
+.plugin-contents > :where(section) > :where(h3) span,
+.plugin-content-row small {
+  font-weight: 400;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.plugin-contents h3 > :last-child:is(button, svg) {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+.plugin-contents .plugin-tools-heading {
+  min-block-size: calc(2rem + 0.65rem + 1px);
+}
+.plugin-tools-open[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+.plugin-tool-preview {
+  margin: 0;
+  padding: 0;
+  user-select: text;
+}
+.plugin-tool-preview > div {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 30%) minmax(0, 1fr) 3.25rem;
+  gap: 1rem;
+  min-block-size: 3rem;
+  border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.plugin-tool-preview dt {
+  font-weight: var(--font-weight-medium);
+}
+.plugin-tool-preview :is(dt, dd) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 0;
+  font-size: var(--ui-text-size);
+}
+.plugin-tool-preview dd {
+  color: var(--muted-foreground);
+}
+.plugin-tool-preview dd:last-child {
+  text-align: end;
+  font-size: 0.78rem;
+}
+.plugin-tool-preview span {
+  background: var(--control-selected);
+  border-radius: 4px;
+  inline-size: 60%;
+  block-size: 0.55rem;
+}
+.plugin-tool-preview span:last-child {
+  justify-self: end;
+}
+@container plugin-page (max-width: 33rem) {
+  .plugin-tool-preview > div {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 0.7rem;
+    gap: 0.22rem 0.55rem;
+    min-block-size: 4.3rem;
+  }
+  .plugin-tool-preview > div > :nth-child(2) {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .plugin-tool-preview > div > :last-child {
+    grid-area: 1 / 2;
+    min-inline-size: 2rem;
+  }
+}
+.plugin-content-row {
+  inline-size: 100%;
+  padding: 0.75rem 0.5rem;
+  gap: 0.85rem;
+  text-align: start;
+  border: none;
+  border-radius: var(--button-radius);
+  background: none;
+  cursor: pointer;
+}
+.plugin-content-row:not(:disabled):hover {
+  background: var(--control-hover);
+}
+.plugin-content-row > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+}
+.plugin-content-row > span:nth-child(2) > span {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: var(--ui-text-size);
+  font-weight: 400;
+  margin-block-start: 0.2rem;
+}
+.plugin-content-row[aria-expanded="false"] > span:nth-child(2) > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plugin-content-row strong {
+  font-weight: var(--font-weight-medium);
+}
+.plugin-content-row small {
+  margin-inline-start: 0.6rem;
+}
+.plugin-content-row > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.plugin-content-row[aria-expanded="true"] > svg {
+  rotate: 90deg;
+}
+.plugin-content-row .kite-skill-icon {
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.6rem;
+}
+.plugin-tools-empty {
+  flex-wrap: wrap;
+}
+.plugin-tool-more {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+}
+.plugin-skill-section > h3 + .plugin-skill-row {
+  margin-block-start: 0.35rem;
+}
+.plugin-contents > section + .plugin-detail-info {
+  margin-block-start: 1.25rem;
+}
+.kite-client .plugin-contents .plugin-detail-info > summary {
+  cursor: pointer;
+  list-style: none;
+  min-block-size: 2rem;
+}
+.plugin-detail-info > summary::-webkit-details-marker {
+  display: none;
+}
+.plugin-detail-info > summary span {
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.plugin-detail-info > summary svg {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+.plugin-detail-info > summary:hover svg {
+  color: var(--foreground);
+}
+.plugin-detail-info:not([open]) > summary svg {
+  rotate: -90deg;
+}
+.plugin-detail-info dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem 1rem;
+  margin: 0.45rem 0 0;
+  font-size: var(--ui-text-size);
+  line-height: 1.55;
+}
+.plugin-detail-info dl > div {
+  min-width: 0;
+}
+.plugin-detail-info dt {
+  font-size: 0.8rem;
+  margin-block-end: 0.15rem;
+}
+@container plugin-page (max-width: 40rem) {
+  .plugin-detail-info dl {
+    grid-template-columns: 1fr;
+    row-gap: 0.35rem;
+  }
+  .plugin-detail-info dl > div {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    align-items: baseline;
+  }
+  .plugin-detail-info dt {
+    margin: 0;
+  }
+}
+.plugin-detail-info dt,
+.plugin-catalogue-note {
+  color: var(--muted-foreground);
+}
+.plugin-detail-info dd {
+  margin: 0;
+}
+.plugin-catalogue-note {
+  font-size: 0.85rem;
+  line-height: 1.6;
+  margin-block: 0.75rem;
+}
+
+.plugin-tool-reader {
+  display: grid;
+  gap: 0.65rem;
+  padding-block: 0.5rem;
+}
+.plugin-tool-reader .plugin-settings-search {
+  max-inline-size: 100%;
+}
+.plugin-reading-scroll {
+  min-height: 0;
+  overflow: auto;
+  max-block-size: min(46dvh, 27rem);
+  user-select: text;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  scrollbar-gutter: stable;
+}
+.plugin-skill-body {
+  padding: 1rem 1.05rem;
+  background: var(--page-background);
+  line-height: 1.65;
+}
+.kite-client.plugin-skill-dialog {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(60rem, calc(100vw - 2rem));
+  max-width: none;
+  min-width: 0;
+  border-color: var(--border);
+  height: min(clamp(44rem, 84dvh, 68rem), calc(100dvh - 2rem));
+  border-radius: 1.25rem;
+  padding: 0 1rem;
+  overflow: hidden;
+  background: var(--page-background);
+  color: var(--foreground);
+}
+.plugin-skill-dialog .plugin-entry:has(> .skill-reading) .plugin-entry-source {
+  padding-inline-end: 8.5rem;
+}
+.plugin-skill-body p:first-child {
+  margin-block-start: 0;
+}
+.plugin-tool-toolbar,
+.plugin-tool-filters,
+.plugin-tool-empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.plugin-tool-toolbar .plugin-settings-search {
+  flex: 1 1 14rem;
+}
+.plugin-tool-filters {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  gap: 0.15rem;
+}
+.kite-client .plugin-tool-filters button[aria-pressed] {
+  padding-inline: 0.6rem;
+  gap: 0.4rem;
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+}
+.kite-client .plugin-tool-filters button[aria-pressed="true"] {
+  color: var(--foreground);
+  background: var(--control-selected);
+}
+.plugin-tool-filters span {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.plugin-tool-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.plugin-tool-list li + li {
+  border-top: 1px solid var(--border);
+}
+.kite-client .plugin-tool-list button.plugin-tool-toggle[data-slot="button"] {
+  display: grid;
+  width: 100%;
+  height: auto;
+  grid-template-columns: minmax(0, 32fr) minmax(0, 68fr) auto auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.8rem 1rem;
+  border: 0;
+  border-radius: 0;
+  color: var(--foreground);
+  font-size: var(--ui-text-size);
+  font-weight: 400;
+  text-align: start;
+  line-height: 1.55;
+}
+.kite-client .plugin-tool-list li:has([aria-expanded="true"]),
+.kite-client .plugin-tool-list button.plugin-tool-toggle:hover {
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+}
+.plugin-tool-name,
+.plugin-tool-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugin-tool-name {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.plugin-tool-summary,
+.plugin-tool-access,
+.plugin-tool-toggle svg,
+.plugin-tool-empty {
+  color: var(--muted-foreground);
+}
+.plugin-tool-access {
+  font-size: 0.78rem;
+}
+.plugin-tool-toggle[aria-expanded="true"] .plugin-tool-name {
+  grid-column: 1 / 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.plugin-tool-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.plugin-tool-description {
+  padding: 0 1rem 0.75rem;
+  font-size: var(--ui-text-size);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.plugin-tool-description button {
+  margin-top: 0.5rem;
+  margin-inline-start: -0.5rem;
+}
+.plugin-tool-empty {
+  justify-content: center;
+  padding: 1.5rem 0.75rem;
+}
+@container plugin-page (max-width: 40rem) {
+  .kite-client .plugin-tool-list button.plugin-tool-toggle[data-slot="button"] {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0.2rem 0.65rem;
+  }
+  .plugin-tool-summary {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .plugin-tool-toggle[aria-expanded="true"] .plugin-tool-name {
+    grid-column: 1;
+  }
+}
+
+.plugin-tool-list {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  user-select: text;
+}
+.plugin-tool-viewport {
+  max-block-size: min(46dvh, 27rem);
+  overscroll-behavior: contain;
+}
+.plugin-tool-viewport > div {
+  table-layout: fixed;
+  width: 100%;
+}

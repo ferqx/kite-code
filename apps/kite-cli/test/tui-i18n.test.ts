@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { render } from 'ink-testing-library';
 import React from 'react';
 import SlashSuggestionOverlay from '../src/tui/components/SlashSuggestionOverlay';
-import type { SlashSuggestionData } from '../src/tui/hooks/useSlashSuggestions';
+import type { SlashSuggestionData } from '../src/tui/hooks/use-slash-suggestions';
 import { detectTuiDeviceLocale, I18nProvider, resolveTuiLanguage } from '../src/tui/i18n';
 
 describe('TUI language resolution', () => {

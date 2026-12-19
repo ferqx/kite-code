@@ -1,11 +1,11 @@
 /**
  * Canonical cancellation projection helpers. This module is intentionally
- * imported only by handleClientEvent.ts; local Agent/UI reducers must never
+ * imported only by handle-client-event.ts; local Agent/UI reducers must never
  * derive tool terminality from child fields or seal blocks themselves.
  */
 import { getToolDetail } from '../components/render-utils';
 import type { ConsolidatedToolEntry, OutputBlock, TuiState } from '../types';
-import { buildToolSummaryLine } from './consolidateTools';
+import { buildToolSummaryLine } from './consolidate-tools';
 import { deriveToolSummaryResult } from './tool-summary-result';
 
 type ToolCardBlock = Extract<OutputBlock, { kind: 'tool_card' }>;
@@ -217,17 +217,20 @@ export function projectDurableUserCancelledTurn(
   const turns = state.turns.slice();
   const last = state.turns[lastTurnIndex]!;
   const blocks = last.blocks.flatMap((block): OutputBlock[] => {
-    if (block.kind === 'subagent' && (block.status === 'running' || block.status === 'suspended')) {
+    if (
+      block.kind === 'subagent' &&
+      (block.status === 'creating' || block.status === 'running' || block.status === 'suspended')
+    ) {
       changed = true;
       return [
         {
           ...block,
-          status: 'cancelled',
+          // The parent Turn is cancelled, but child cleanup may still have an
+          // unknown external result. Wait for its own authoritative terminal.
+          status: 'suspended',
           presentationState: 'sealed',
-          summary: 'Cancelled',
-          error: 'Cancelled',
-          toolCallCount: block.steps.length,
-          durationMs: state.runStartTime ? now - state.runStartTime : 0,
+          approvalState: undefined,
+          awaitingApproval: false,
           expanded: false,
         },
       ];

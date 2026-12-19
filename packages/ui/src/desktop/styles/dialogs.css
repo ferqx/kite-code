@@ -1,0 +1,219 @@
+/* Portalled prompts can be the client root themselves. */
+:is([role="dialog"], [role="alertdialog"]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Small decisions and forms. Panel dialogs keep their own scrolling and sizing. */
+.kite-client.dialog-prompt {
+  --button-radius: 9999px;
+  --dialog-button-padding: 12px;
+  --dialog-title-icon-size: 16px;
+  --dialog-section-gap: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(38rem, 100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  gap: var(--dialog-section-gap);
+  padding: 16px 16px 12px;
+  border-color: var(--composer-border-color);
+  border-radius: 20px;
+  background: var(--card);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.dialog-prompt .dialog-header {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: var(--dialog-section-gap);
+  overflow-y: auto;
+  text-align: left;
+}
+.dialog-prompt .dialog-title {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--foreground);
+  flex: none;
+  font: inherit;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 600;
+}
+.dialog-prompt .dialog-title > svg {
+  flex: none;
+  width: var(--dialog-title-icon-size);
+  height: var(--dialog-title-icon-size);
+}
+.dialog-prompt .dialog-description {
+  margin: 0;
+  font: inherit;
+  color: var(--foreground);
+}
+.dialog-prompt .dialog-description > p {
+  margin: 0;
+}
+.kite-client.dialog-prompt > form {
+  gap: var(--dialog-section-gap);
+  min-height: 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.dialog-prompt > .dialog-form {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.dialog-form > .dialog-body {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dialog-prompt :is(input, label) {
+  font-size: inherit;
+}
+.kite-client.dialog-prompt
+  :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="native-select"]) {
+  border-radius: 10px;
+  padding-inline: 12px;
+}
+.dialog-prompt .dialog-field {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+.dialog-prompt .dialog-field > label {
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 20px;
+}
+.dialog-field > label > span[aria-hidden="true"] {
+  color: var(--destructive);
+}
+.dialog-prompt input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+.dialog-prompt p:is([role="alert"], [role="status"]) {
+  margin: 0;
+  overflow-wrap: anywhere;
+  max-height: 25dvh;
+  overflow-y: auto;
+}
+.dialog-prompt .dialog-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+.kite-client.dialog-prompt .dialog-footer > button {
+  min-height: 2rem;
+  height: auto;
+  max-width: 100%;
+  padding: 5px var(--dialog-button-padding);
+  border-radius: var(--button-radius);
+  font-size: inherit;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: normal;
+  box-shadow: none;
+}
+.dialog-prompt[role="alertdialog"] .dialog-footer > button:only-child {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: transparent;
+}
+.dialog-prompt[role="alertdialog"] .dialog-footer > button:only-child:hover {
+  background: var(--primary-hover);
+}
+.dialog-prompt .dialog-title > .kite-plugin-identity {
+  flex: none;
+  width: calc(var(--dialog-title-icon-size) + 8px);
+  height: calc(var(--dialog-title-icon-size) + 8px);
+}
+.dialog-prompt .dialog-title .kite-plugin-brand-icon {
+  inline-size: var(--dialog-title-icon-size);
+  block-size: var(--dialog-title-icon-size);
+}
+@media (min-width: 640px) and (min-height: 480px) {
+  .kite-client.dialog-prompt {
+    --dialog-title-icon-size: 20px;
+    --dialog-button-padding: 16px;
+    padding: 28px 28px 24px;
+    --dialog-section-gap: 20px;
+    font-size: 14px;
+  }
+  .dialog-prompt .dialog-title {
+    gap: 10px;
+  }
+}
+@media (max-width: 290px) {
+  .kite-client.dialog-prompt {
+    --dialog-button-padding: 6px;
+  }
+}
+
+.kite-client.dialog-prompt.compact-dialog {
+  --dialog-section-gap: 12px;
+  --button-radius: 10px;
+  width: min(420px, 100vw - 32px);
+  padding: 20px;
+}
+.compact-dialog .dialog-header {
+  gap: 4px;
+  padding-inline-end: 32px;
+}
+.compact-dialog .dialog-title {
+  min-height: 28px;
+}
+.compact-dialog .dialog-description {
+  color: var(--muted-foreground);
+}
+.compact-dialog > [data-slot="button"] {
+  top: 12px;
+  right: 12px;
+}
+.kite-client.compact-dialog [data-slot="input"] {
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.kite-client.compact-dialog [data-slot="input"]:focus {
+  border-color: var(--link, #268cff);
+}
+.kite-client.compact-dialog [data-slot="input"][aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.compact-dialog .dialog-footer {
+  gap: 12px;
+}
+
+.library-removal-dialog .dialog-header {
+  padding-inline-end: 0;
+  gap: 12px;
+}
+.library-removal-dialog .dialog-description {
+  color: var(--foreground);
+  line-height: 22px;
+}
+
+.full-permission-dialog .full-permission-risks {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding-inline-start: 18px;
+  list-style: disc outside;
+  color: var(--foreground);
+  font-weight: 500;
+}
+.full-permission-risks > li::marker {
+  color: var(--muted-foreground);
+  font-size: 10px;
+}

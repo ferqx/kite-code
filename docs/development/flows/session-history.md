@@ -1,35 +1,11 @@
-# 会话切换、历史与展示
+# 会话加载与历史阅读
 
-触发：选择已有会话，或连接后重建当前视图。打开历史只读取，不自动重放写操作。
+客户端选择会话后开启所属读取代次，通过公开目录、视图、消息变化与完整正文接口读取原事实。Store 保存原消息及稳定顺序；Service 生成公共投影，Client 核作用域、游标和上界后交给 UI。
 
-```mermaid
-sequenceDiagram
-  participant U as User
-  participant C as TUI navigation
-  participant N as Native / History client
-  participant S as Service query
-  participant D as Store
-  participant P as Message projector / renderer
-  U->>C: 选择 Session B
-  C->>C: 新 navigation token，失效旧 load
-  C->>N: readiness + history(B)
-  N->>S: typed read
-  S->>D: 有界历史与当前 projection
-  D-->>C: B 的持久事实
-  C->>C: 校验仍为当前选择
-  C->>P: 同一 reducer 消费 history/live
-  P-->>U: B 的视图与独立 RenderEpoch
-```
+实现与局部验证：[Store 历史](../../../packages/agent/src/storage/README.md)、[Client](../../../packages/client/README.md)、[Desktop](../../../apps/desktop/README.md)、[TUI](../../../packages/ui/src/tui/README.md)。
 
-| 交接 | 边界 |
-| --- | --- |
-| 选择到 load | token 仅管理本地导航，不是 Session 执行身份 |
-| history 到 projector | closed durable events，同一 message/step identity 幂等 |
-| snapshot 到交互 | 当前活动状态，不能替代完整 transcript |
-| projector 到 renderer | 业务 seal 与物理 Static 所有权分开 |
+切换、重连和关闭只取消所属 reader；迟到页面不能覆盖新选择。消息正文追加保持原身份，相同文本不能合并不同输入；SSE 观察不取代完整分页和结果读取。实际验收须覆盖加载、持久记录接管、焦点/阅读位置和恢复全过程。
 
-A 的迟到加载成功或失败不能覆盖 B；相同文本的不同消息不能被去重。切换前台不取消后台 Run，队列仍属于提交时的 Session。历史缺少瞬时 reasoning 不等于持久消息丢失。
+共同约束以[当前 workspace 边界](../../active/unified-agent-boundary.md)及对应 owner 为准。定向测试、真实客户端过程和平台资格分别说明，不从源码存在或最终截图推定完整行为通过。
 
-Web 走 REST 与 Web presentation reducer，不使用 Native HistoryClient 或 TUI Static，见[Web 查询](web-queries.md)。
-
-源码与验证：[TUI 导航](../../../apps/kite-cli/docs/session-navigation.md)、[消息投影](../../../apps/kite-cli/docs/message-projection.md)、[终端输出](../../../apps/kite-cli/docs/terminal-output.md)、[导航竞态](../../../apps/kite-cli/test/session-navigation.test.ts)、[PTY 切换](../../../tests/tui-system/scenarios/session-switch.test.ts)。
+旧 Host/Kernel/SPI 实现的[历史说明](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/docs/development/flows/session-history.md)只供删除前设计与证据追溯，不能恢复为当前 owner 或运行入口。

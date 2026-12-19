@@ -1,0 +1,513 @@
+import { createHash } from 'node:crypto';
+import { AgentError, type StepCapabilitiesReader } from '@kite-ai/agent';
+import type { NamedConfiguration } from '@kite-ai/agent/config';
+import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
+import {
+  createMcpLifecycle,
+  type McpLifecycleOptions,
+  type McpSkillSource,
+  mcpSourceConnectionJobId,
+} from '@kite-ai/agent/mcp';
+import { type CapabilityDescription, createUntrustedMcpTool } from '@kite-ai/agent/permissions';
+import { createMcpSkills } from './mcp-skills';
+
+const key = (kind: string, id: string, version: string) => JSON.stringify([kind, id, version]);
+const object = (value: Json): Record<string, Json> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+/** Programmatic allowlist and lifecycle only; neither construction nor selection opens a transport. */
+export function createMcpConfiguration(options?: McpLifecycleOptions) {
+  const lifecycle = options ? createMcpLifecycle(options) : undefined;
+  const tools = new Map((lifecycle?.extension.tools ?? []).map((tool) => [tool.id, tool]));
+  const actionIds = new Set(
+    (lifecycle?.extension.actions ?? []).map((action) => `${lifecycle!.extension.id}/${action.id}`),
+  );
+  const servers = new Map(
+    (options?.servers ?? []).map((server) => {
+      const job = lifecycle!.extension.jobs!.find(
+        (job) => job.id === `mcp.connection.${server.id}`,
+      )!;
+      return [
+        server.id,
+        {
+          configDigest: job.version,
+          effect: server.transport.type === 'stdio' ? ('process' as const) : ('network' as const),
+        },
+      ];
+    }),
+  );
+  function describe(request: AuthorizationRequest): CapabilityDescription | null {
+    if (!lifecycle) return null;
+    if (
+      (request.kind === 'tool' &&
+        tools.has(request.definitionId) &&
+        request.definitionVersion === '1') ||
+      (request.kind === 'job' &&
+        actionIds.has(request.definitionId) &&
+        request.definitionVersion === '1')
+    ) {
+      return {
+        kind: request.kind,
+        definitionId: request.definitionId,
+        definitionVersion: request.definitionVersion,
+        revision: 'builtin.mcp:1',
+        effects: ['external'],
+        hardAllowed: !!options?.transportPort || !!options?.scopedSources,
+        safeRead: false,
+      };
+    }
+    if (
+      request.kind === 'job' &&
+      request.definitionId === mcpSourceConnectionJobId &&
+      request.definitionVersion === '1' &&
+      options?.scopedSources
+    )
+      return {
+        kind: 'job',
+        definitionId: request.definitionId,
+        definitionVersion: '1',
+        revision: 'builtin.mcp.source:1',
+        effects: ['unknown'],
+        hardAllowed: true,
+        safeRead: false,
+      };
+    if (request.kind === 'job')
+      for (const [id, server] of servers) {
+        if (
+          request.definitionId === `mcp.connection.${id}` &&
+          request.definitionVersion === server.configDigest
+        )
+          return {
+            kind: request.kind,
+            definitionId: request.definitionId,
+            definitionVersion: request.definitionVersion,
+            revision: server.configDigest,
+            effects: [server.effect],
+            hardAllowed: !!options?.transportPort,
+            safeRead: false,
+          };
+      }
+    return null;
+  }
+  function listCapabilities(): readonly CapabilityDescription[] {
+    if (!lifecycle) return Object.freeze([]);
+    return Object.freeze(
+      [
+        ...(lifecycle.extension.tools ?? []).map(
+          (tool) =>
+            describe({
+              kind: 'tool',
+              definitionId: tool.id,
+              definitionVersion: tool.version,
+            } as AuthorizationRequest)!,
+        ),
+        ...(lifecycle.extension.actions ?? []).map(
+          (action) =>
+            describe({
+              kind: 'job',
+              definitionId: `${lifecycle.extension.id}/${action.id}`,
+              definitionVersion: action.version,
+            } as AuthorizationRequest)!,
+        ),
+        ...(lifecycle.extension.jobs ?? []).map(
+          (job) =>
+            describe({
+              kind: 'job',
+              definitionId: job.id,
+              definitionVersion: job.version,
+            } as AuthorizationRequest)!,
+        ),
+      ]
+        .filter(Boolean)
+        .map((description) =>
+          Object.freeze({ ...description, effects: Object.freeze([...description.effects]) }),
+        ),
+    );
+  }
+  function select(
+    configurations: readonly NamedConfiguration[] = [],
+    toolIds: readonly string[] = [],
+    sourceServers: readonly {
+      id: string;
+      configDigest: string | null;
+      rawEntryDigest?: string;
+      name?: string;
+      plugin?: boolean;
+    }[] = [],
+    clientApps: ReadonlyMap<string, string> = new Map(),
+    connections?: ReturnType<
+      typeof import('./plugin-authorization-handler').createPluginAuthorization
+    >['connections'],
+  ) {
+    const skills = lifecycle ? createMcpSkills(lifecycle.invokeSkillAction) : undefined;
+    let skillSources = new Map<string, McpSkillSource>();
+    const selected = new Map<string, { configDigest: string }>();
+    for (const configuration of configurations) {
+      if (
+        Object.keys(configuration).some(
+          (field) => !['id', 'enabled', 'configDigest', 'definitionVersion'].includes(field),
+        )
+      )
+        throw new AgentError('mcp_configuration_not_host_selected');
+      if (configuration.enabled === false) continue;
+      const server = servers.get(configuration.id);
+      if (!server) throw new AgentError('mcp_server_unavailable');
+      if (
+        (configuration.configDigest !== undefined &&
+          configuration.configDigest !== server.configDigest) ||
+        (configuration.definitionVersion !== undefined &&
+          configuration.definitionVersion !== server.configDigest)
+      )
+        throw new AgentError('mcp_definition_version_unavailable');
+      selected.set(configuration.id, server);
+    }
+    if (selected.size && !options?.transportPort) throw new AgentError('mcp_transport_unavailable');
+    const pluginIds = new Set(sourceServers.filter((s) => s.plugin).map((s) => s.id));
+    const sourceNames = new Map(sourceServers.map(({ id, name }) => [id, name]));
+    const selectedSources = new Map<string, { rawEntryDigest: string; configDigest: string }>();
+    for (const source of sourceServers) {
+      if (!options?.scopedSources || !source.configDigest || servers.has(source.id))
+        throw new AgentError('mcp_source_selection_unavailable');
+      selected.set(source.id, { configDigest: source.configDigest });
+      if (source.rawEntryDigest)
+        selectedSources.set(source.id, {
+          rawEntryDigest: source.rawEntryDigest,
+          configDigest: source.configDigest,
+        });
+    }
+    if (!options?.scopedSources && toolIds.some((id) => tools.has(id)) && !selected.size)
+      throw new AgentError('mcp_selection_required');
+    const snapshot = {
+      servers: [...selected].map(([id, server]) => ({ id, configDigest: server.configDigest })),
+    };
+    const dynamic = new Map<string, CapabilityDescription>();
+    // Display is bounded and sanitized before admission; raw identity remains the exact
+    // ToolDefinition and descriptor from the selected catalogue.
+    const displayName = (name: unknown): string | undefined => {
+      if (typeof name !== 'string') return undefined;
+      const clean = name
+        .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+        .replace(/\s+/gu, ' ')
+        .trim();
+      if (!clean) return undefined;
+      const points = Array.from(clean);
+      return points.length > 200 ? `${points.slice(0, 199).join('')}…` : clean;
+    };
+    const projectedTools = new WeakMap<object, ReturnType<typeof createUntrustedMcpTool>>();
+    const registeredNames = new Map<string, { serverName: string; toolName: string }>();
+    let registryOwner:
+      | { sessionId: string; runId: string; serverIds: ReadonlySet<string> }
+      | undefined;
+    const readStepCapabilities: StepCapabilitiesReader = async (input) => {
+      // Scoped hosts reselect per Run. A resumed step still requires its original catalogue.
+      const bound = input.originalSnapshot;
+      const initial = object(bound ?? null).selected;
+      const servers =
+        bound === undefined
+          ? snapshot.servers
+          : snapshot.servers.filter(
+              (server) =>
+                Array.isArray(initial) &&
+                initial.some(
+                  (raw) =>
+                    object(raw).id === server.id &&
+                    object(raw).configDigest === server.configDigest,
+                ),
+            );
+      const selectedServerIds = servers.map((server) => server.id);
+      const nextSkills = new Map<string, McpSkillSource>();
+      const cached = lifecycle
+        ? await lifecycle.readStepCapabilities({
+            ...input,
+            selectedServerIds,
+            collectSkillSource: (source) => {
+              if (selected.get(source.serverId)?.configDigest === source.configDigest)
+                nextSkills.set(source.serverId, source);
+            },
+            stableDiscovery:
+              selectedServerIds.length > 0 ||
+              toolIds.includes('mcp.sources.list') ||
+              (toolIds.includes('mcp.connect') && !!options?.scopedSources),
+            selectedSources,
+            profileApps: await connections?.selected(
+              input.command.originStoreId,
+              [...selectedSources.keys()].filter(
+                (id) => selectedServerIds.includes(id) && clientApps.has(id),
+              ),
+              clientApps,
+            ),
+          })
+        : { extensions: [], toolIds: [], snapshot: { mcp: [] } };
+      skillSources = nextSkills;
+      const facts = cached.snapshot as { mcp: Json[] };
+      const registrations = new Map<string, string>();
+      const toolMetadata = new Map<string, ReturnType<typeof createUntrustedMcpTool>>();
+      registeredNames.clear();
+      registryOwner = {
+        sessionId: input.session.id,
+        runId: input.run.id,
+        serverIds: new Set(selectedServerIds),
+      };
+      const extensions = cached.extensions.flatMap((extension) => {
+        if (extension.id === 'builtin.mcp.discovery') return [extension];
+        const serverId = extension.id.slice('builtin.mcp.remote.'.length);
+        const selectedServer = selected.get(serverId);
+        if (!selectedServer) return [];
+        const servers = facts.mcp.filter((fact) => {
+          const info = object(fact);
+          return (
+            info.serverId === serverId &&
+            info.sessionId === input.session.id &&
+            info.originalStoreId === input.command.originStoreId &&
+            info.runId === input.run.id &&
+            info.configDigest === selectedServer.configDigest &&
+            String(info.generation) === extension.version
+          );
+        });
+        const serverName =
+          servers.length === 1 ? displayName(object(servers[0]!).serverName) : undefined;
+        const tools = (extension.tools ?? []).filter((tool) => {
+          let metadata = projectedTools.get(tool);
+          if (!metadata) {
+            const descriptor = lifecycle?.readToolReviewMetadata(tool);
+            if (!descriptor) return false;
+            metadata = createUntrustedMcpTool(descriptor);
+            projectedTools.set(tool, metadata);
+          }
+          const toolName = displayName(metadata.name);
+          if (!serverName || !toolName) return false;
+          const exact = key('tool', tool.id, tool.version);
+          const fact = object(servers[0]!);
+          const connection = fact.connectionExecutionId ?? fact.profileConnectionId;
+          if (typeof connection === 'string' && connection)
+            registrations.set(
+              exact,
+              createHash('sha256')
+                .update(
+                  JSON.stringify([
+                    serverId,
+                    selectedServer.configDigest,
+                    connection,
+                    extension.version,
+                    tool.id,
+                    tool.version,
+                  ]),
+                )
+                .digest('hex'),
+            );
+          toolMetadata.set(exact, metadata);
+          registeredNames.set(exact, { serverName, toolName });
+          return true;
+        });
+        return [{ ...extension, tools }];
+      });
+      dynamic.clear();
+      for (const extension of extensions) {
+        for (const [kind, definitions] of [
+          ['tool', extension.tools ?? []],
+          ['job', extension.jobs ?? []],
+        ] as const)
+          for (const definition of definitions)
+            dynamic.set(
+              key(kind, definition.id, definition.version),
+              Object.freeze({
+                kind,
+                ...(kind === 'tool' &&
+                toolMetadata.has(key(kind, definition.id, definition.version))
+                  ? {
+                      mcpRegistration: registrations.get(
+                        key(kind, definition.id, definition.version),
+                      ),
+                      untrustedMcpTool: toolMetadata.get(
+                        key(kind, definition.id, definition.version),
+                      )!,
+                    }
+                  : {}),
+                definitionId: definition.id,
+                definitionVersion: definition.version,
+                revision: `${extension.id}:${extension.version}:${definition.version}`,
+                effects: Object.freeze(
+                  extension.id === 'builtin.mcp.discovery' &&
+                    kind === 'tool' &&
+                    definition.id === 'mcp.tools.search' &&
+                    definition.version === '1'
+                    ? (['read'] as const)
+                    : (['unknown'] as const),
+                ),
+                hardAllowed: true,
+                safeRead:
+                  extension.id === 'builtin.mcp.discovery' &&
+                  kind === 'tool' &&
+                  definition.id === 'mcp.tools.search' &&
+                  definition.version === '1',
+              }),
+            );
+      }
+      return {
+        extensions,
+        toolIds: extensions.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.id)),
+        snapshot: {
+          selected: servers.map((server) => {
+            const name = sourceNames.get(server.id);
+            return name
+              ? { ...server, name, ...(pluginIds.has(server.id) ? { plugin: true } : {}) }
+              : server;
+          }),
+          cached: facts.mcp.filter((fact) => selected.has((fact as { serverId: string }).serverId)),
+        },
+      };
+    };
+    return {
+      snapshot,
+      skills,
+      get skillSources() {
+        return skillSources;
+      },
+      listCapabilities(): readonly CapabilityDescription[] {
+        return Object.freeze([
+          ...listCapabilities().filter(
+            (description) =>
+              !description.definitionId.startsWith('mcp.connection.') ||
+              selected.has(description.definitionId.slice('mcp.connection.'.length)),
+          ),
+          ...dynamic.values(),
+        ]);
+      },
+      connectionIdentity(request: AuthorizationRequest) {
+        if (
+          !(request.kind === 'tool' && request.definitionId === 'mcp.connect') &&
+          !(
+            request.kind === 'job' &&
+            (request.definitionId === mcpSourceConnectionJobId ||
+              request.definitionId.startsWith('mcp.connection.'))
+          )
+        )
+          return;
+        const { serverId } = object(request.input);
+        if (typeof serverId !== 'string' || !selected.has(serverId)) return;
+        const name = sourceNames.get(serverId) ?? serverId;
+        return { serverId, serverName: name };
+      },
+      approvalNames(
+        request: AuthorizationRequest,
+        policyRun?: { sessionId: string; runId: string },
+      ) {
+        const owner = policyRun && policyRun.sessionId !== request.sessionId ? policyRun : request;
+        return request.kind === 'tool' &&
+          owner.sessionId === registryOwner?.sessionId &&
+          owner.runId === registryOwner.runId
+          ? (registeredNames.get(
+              key(request.kind, request.definitionId, request.definitionVersion),
+            ) ?? null)
+          : null;
+      },
+      admissionError(request: AuthorizationRequest, resolvedInput: Json = request.input) {
+        if (
+          (request.kind === 'tool' && tools.has(request.definitionId)) ||
+          (request.kind === 'job' &&
+            (actionIds.has(request.definitionId) ||
+              request.definitionId.startsWith('mcp.connection.') ||
+              request.definitionId === mcpSourceConnectionJobId))
+        ) {
+          const input = object(resolvedInput);
+          if (
+            typeof input.serverId !== 'string' ||
+            !selected.has(input.serverId) ||
+            (registryOwner &&
+              registryOwner.sessionId === request.sessionId &&
+              registryOwner.runId === request.runId &&
+              !registryOwner.serverIds.has(input.serverId))
+          )
+            return 'mcp_server_not_selected';
+          if (
+            request.kind === 'tool' &&
+            request.definitionId === 'mcp.connect' &&
+            clientApps.has(input.serverId)
+          )
+            return 'mcp_connection_client_managed';
+          const reconnect =
+            request.kind === 'job' &&
+            ['mcp.reconnect', 'builtin.mcp/mcp.reconnect'].includes(request.definitionId) &&
+            request.definitionVersion === '1';
+          if (reconnect) {
+            const replacement =
+              input.replacement &&
+              typeof input.replacement === 'object' &&
+              !Array.isArray(input.replacement)
+                ? input.replacement
+                : {};
+            const registered = servers.get(input.serverId);
+            if (registered) {
+              if (
+                !options?.transportPort ||
+                replacement.kind !== 'static' ||
+                replacement.expectedConfigDigest !== registered.configDigest
+              )
+                return 'mcp_definition_version_unavailable';
+            } else if (
+              !options?.scopedSources?.resolveReplacement ||
+              replacement.kind !== 'source' ||
+              typeof replacement.expectedConfigDigest !== 'string' ||
+              !/^[a-f0-9]{64}$/.test(replacement.expectedConfigDigest)
+            )
+              return 'mcp_source_selection_unavailable';
+          }
+          if (
+            !reconnect &&
+            request.definitionId !== 'mcp.connect' &&
+            request.definitionId !== 'builtin.mcp/mcp.connect' &&
+            request.definitionId !== mcpSourceConnectionJobId &&
+            !request.definitionId.startsWith('mcp.connection.') &&
+            input.configDigest !== undefined &&
+            input.configDigest !== selected.get(input.serverId)?.configDigest
+          )
+            return 'mcp_definition_version_unavailable';
+        }
+        if (
+          (request.kind === 'tool' || request.kind === 'job') &&
+          request.definitionId.startsWith('mcp.') &&
+          !tools.has(request.definitionId) &&
+          request.definitionId !== 'mcp.sources.list' &&
+          !(
+            request.kind === 'tool' &&
+            request.definitionId === 'mcp.source.register' &&
+            request.definitionVersion === '1'
+          ) &&
+          request.definitionId !== mcpSourceConnectionJobId &&
+          !request.definitionId.startsWith('mcp.connection.') &&
+          !dynamic.has(key(request.kind, request.definitionId, request.definitionVersion))
+        )
+          return 'mcp_definition_not_selected';
+        if (
+          request.kind === 'job' &&
+          dynamic.has(key(request.kind, request.definitionId, request.definitionVersion))
+        ) {
+          const input = object(resolvedInput);
+          const binding =
+            input.binding && typeof input.binding === 'object' && !Array.isArray(input.binding)
+              ? input.binding
+              : {};
+          const server =
+            typeof binding.serverId === 'string' ? selected.get(binding.serverId) : undefined;
+          if (!server || binding.configDigest !== server.configDigest)
+            return 'mcp_server_not_selected';
+        }
+        return null;
+      },
+      readStepCapabilities,
+      describe: (request: AuthorizationRequest) =>
+        describe(request) ??
+        dynamic.get(key(request.kind, request.definitionId, request.definitionVersion)) ??
+        null,
+    };
+  }
+  return {
+    extension: lifecycle?.extension,
+    reserveManagedPublication: lifecycle?.reserveManagedPublication,
+    pluginCatalogue: lifecycle?.readPluginCatalogue,
+
+    tools,
+    describe,
+    select,
+    listCapabilities,
+  };
+}

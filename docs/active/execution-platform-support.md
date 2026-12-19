@@ -5,16 +5,55 @@
 读取时机：修改 sandbox backend、production execution admission、process-tree 限制、
 network boundary、TUI/CLI composition root、Skill/local stdio MCP child 或平台发布矩阵时。
 
-验证：`bun test packages/builtin-runtime/test/sandbox/platform-backends.test.ts tests/qualification/sandbox/cgroup-pids.test.ts apps/kite-service/test/sandbox/app-sandbox-composition.test.ts tests/qualification/sandbox/process-tree-limit.test.ts
+验证：`bun run test:shell:native`、`bun test tests/isolated/unified-agent/formal-optional-capabilities.test.ts tests/isolated/unified-agent/native-runtime-protection.test.ts tests/isolated/unified-agent/unified-platform.test.ts`、`bun run scripts/release/unified-platform-probe.ts`、`bun run scripts/release/unified-platform-verify.ts`；三OS声明和formal verifier由[CI守卫](../../tests/integration/scripts/unified-ci.test.ts)核验，实际run仍必须另验。
+
+三平台 PR 的执行边界反例、平台诊断及源 head 发布候选分别有独立检查；手动平台验证和每次发布候选检查执行 formal verifier。搬迁时按候选清单重建必需的空资产目录（含 Git hooks），复制后重新核对整个闭包。产物位置及当前未获资格的原因见[Agent CI 矩阵](../../tests/agent-ci-coverage.md)。
+
+新建候选的 Shell、浏览器和其他辅助进程由 Electron Node 配套 Service 管理。Bun 继续用于依赖准备、构建和测试。macOS arm64 已实际核对受管 Shell 和浏览器的调用与退出。Windows x64 本机已核 Terminal 内 Node、Runner V7 和原 Job 的工作区写入、外部写入拒绝与清理。Linux 的 Node 制品仍待原生验证。本页的 Bun 进程证据对应当时的制品和实现。 [Windows Shell](windows-shell-sandbox.md) · [当前发布范围](release-control.md)
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+
+
+2026-11-02：Skill Workflow 的执行实现、工具及客户端激活入口已退役，旧 flags 和核验／补偿资格不再代表可启用的运行能力。保留的历史证据不提升其他平台或正式发布资格；普通 Skill 知识、MCP、Shell、取消／未知效果及现行安全门禁继续按各自 owner 核验。当前范围见[执行边界](unified-agent-boundary.md#skill-workflow-的执行边界)。
+
+## 当前 V1.3 执行与发行
+
+CLI/TUI/Service 与平台/execution/release workflow 已选择新完整 Terminal/Native 闭包。macOS 默认 Shell 现选择宿主 Seatbelt/launchd resource coalition，允许 fork 并核完整 setsid/orphan 后代；Files 保准确 runtimeAssets 与原权限/read-set。非 Full/Full、私有根/祖先、网络及停止的实际范围归 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)及[执行边界](execution-boundary.md)。显式 POSIX 和固定 confined 保各自合同，不能互借资格。
+
+Linux 默认 Shell 已接 Bubblewrap、固定 C init 和原 PID namespace。构建在 Linux 生成并核对准确架构的 ELF，装配时封存候选的 Electron、Shell、Bubblewrap 和 init，派发前复核原字节与实际定义 scope。缺少资产或后端时拒绝派发。Profile Skill 的准确原目录只读投影已接 macOS／Linux 源码，macOS 正式 verifier 已迁入完整 coalition。来源读取例外、祖先与 native exec-map 保护由 Jobs owner 维护。 [Profile Skill 来源](../../packages/agent/src/jobs/README.md#profile-skill-的准确只读来源) · [Linux 宿主](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)
+
+Linux 实现、限定原生证据与剩余资格归[Jobs owner](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)。2026-11-11 的 x64 非root／Bubblewrap0.12.0 整文件通过覆盖本次 mount namespace owner 修复及其列明文件、网络、全树、PTY边界；[原生 Shell 验收](../../packages/agent/test/isolated/jobs/linux-native-shell.test.ts)通过不代表其他架构、root、安装产品完整链或 production qualification。init 只在 P 接纳后复制既有 mount view到当前user namespace所有的新mount namespace，再保原seal和清cap，失败仍unknown且不启动业务；不移除 `--dev`、不忽略EPERM、不扩大Full权限。[正式 Workflow 历史整例](https://github.com/ferqx/kite-code/blob/840f71b315e5b2a48f370449ddb3dd5048dfdee8/apps/service/test/isolated/skill-workflow-profile-host.test.ts)不成为已退役入口的新资格。Linux缺compiler／Bubblewrap或真实失败必须失败，不能availability skip；formal门禁、空production support set和RSS／完整观测门禁保持。
+
+Windows Job 使用无账户受限令牌与原生 Job。桌面 Service 自动优先完整 Git Bash，明确未发现时选择系统 Windows PowerShell 5.1。核验可用的本机 PowerShell 7 可在桌面设置中选择。安装及发布验证的实际范围见 [Windows active](windows-shell-sandbox.md)。上述 Workflow verifier／补偿保留历史证据。
+
+新[平台 probe](../../scripts/release/unified-platform-probe.ts)实际运行 Source 外的完整 candidate，核 Files、准确 SQLite、实际 PID、两个独立 SH、原 Run 及 cleanup；macOS 另核真实默认 Shell 的原 execution/output hash、全树停止和 cold 同结果/零重放。diagnostic 通过只证明列明范围；资源与跨平台仍缺资格，formal verifier 继续拒 `default_effectful_platform_not_qualified`，productionQualified/effectfulQualified 保持 false。新三 OS workflow 保 actual producer、原 head/clean-source、固定 Bun/actions 与失败上传；用户已确认 Win/Linux 验证留到重构完成后的 GitHub Actions，本机不再等待或安装这两个环境，也未 dispatch workflow。未在对应 OS 执行不取得其资格。
+
+Windows private Profile/Store/config native实现与普通Workspace scope的边界见[路径owner](../../packages/agent/src/platform/windows-path-security.README.md)；本机POSIX邻接不证明Windows。Windows ArtifactStore 已接入原生 x64 HANDLE 流读写、私有 temporary、protected FR 发布与完整 hash 校验，实际原生执行仍待资格，见[Artifact owner](../../packages/agent/src/artifacts/README.md)。Windows candidate public scope 的 root/parent 多ACE政策与祖先原HANDLE已实现，3个原生场景仍未本机执行。
+
+Windows managed Native 的原生 C 前门以首装候选的 Electron Node 启动验证器。验证器和活动候选的 Electron Main 用两跳实际创建证书和原文件 pin 绑定准入。Main 与配套 Electron Node Service 分别取得 LockFileEx SH。私有 UI 保留原 Profile、UI 目录和主数据库 HANDLE 及 volume/FileID，数据库关闭后再释放。缺少 handoff、证书不符或原对象漂移时在 addon、SQLite、factory 和 Service 启动前拒绝。新版 Windows 安装、维护、原生进程生命周期及发布者认证仍待实机证据。 [原生 owner](../../apps/desktop/native/windows-access/README.md) · [原锁提案](../../.agents/notes/proposed/architecture/2026-10-04-windows-node-owned-profile-and-artifact-leases.md) · [创建链决定](../../.agents/notes/implemented/architecture/2026-10-10-windows-managed-native-admission.md)
+
+Windows stdio MCP 同一正式 Source／connection Job／Tool caller 已接[独立原 Job 后端](../../packages/agent/src/mcp/README.md#windows-stdio-所属-job)源码和 closed v3。绝对 native executable、创建前 Job 归属、原 HANDLE／FILETIME／空树和实际关闭是其准确合同；它不提供 Shell 文件／网络隔离、不覆盖外部系统 broker 代启动，也不计为全部 Runtime 后代观测。本机 ABI mock、macOS 封装消费者及静态构建不代 Windows native资格；Shell 后端与本机原生验证单独归 [Windows active](windows-shell-sandbox.md)，原 RSS／完整观测门禁继续保留。
+
+Linux stdio MCP 的同一正式 Source／connection Job／SDK Tool 已接[独立原 namespace 后端](../../packages/agent/src/mcp/README.md#linux-stdio-所属-namespace)与 closed v4 源码，直接执行原程序，保原 host 文件／设备／网络及完整 stdout／stdin。构建生成封存 ELF，正式资产最后 wire 复核及 unknown Profile 关闭门禁已有接线；原树 wait／ECHILD、pidfd 死亡、wrapper 实际关闭与全部 FD 证明仍须对应 Linux 原生验收。本机控制流、macOS 封装邻接与冷纯解码不计平台支持、全部 Runtime 观测或阶段退出；RSS／观测及原 formal 拒绝继续保留。
+
+[transport workflow](../../.github/workflows/runtime-transport-qualification.yml)已接入这五项强制后端案例，并与 release 共用[预装 MSVC/SDK 准备](../../scripts/release/prepare-windows-native-ci.ts)；准确 source head、固定 x64 编译器、环境字节及准备早于消费由[CI反例](../../tests/integration/scripts/unified-ci.test.ts)和[纯准备合同](../../tests/isolated/unified-agent/windows-native-ci.test.ts)核验。缺后端、编译器或 ABI 在 Windows 上失败，只有非 Windows 平台条件才跳过其原生案例。这是接线与本机负例证据，仍不宣称实际 Windows syscall、Native 启动或三平台资格。
+
+正式 Shell 共用三策略与独立 filesystem/network 请求语义。macOS 的 Seatbelt 已实际验证，Linux 源码接到 Bubblewrap 与 C socket/socketpair filter。Windows x64 Service 使用 Runner V7，Git Bash、Windows PowerShell 5.1 与已核实的本机 PowerShell 7 使用对应语法解析器。平台 workflow 包含原/native Shell、共享审批/解析和真实 `web_fetch` 准入测试。执行、审批及生命周期验证范围见 [Windows active](windows-shell-sandbox.md)。各平台安装、RSS、完整观测和正式阶段门禁分别核验。
+
+TUI 的 Workspace 文件候选现分派到私有 POSIX FD／Windows HANDLE 只读端口；公共 scope、完整分页、实际 `.gitignore`、取消和不读候选正文保持。它不使用 Shell 执行权限，也不导出 Agent 的私有 Files I/O。[CLI owner](../../apps/cli/README.md#开发-tui-workspace-文件候选)记录实际平台范围；完整候选、目录记录和平台原生测试在 transport 中分别运行，早于 Shell 权限例。源码与本机 POSIX 结果不改变 Windows/Linux 原生、RSS、完整观测或正式阶段门禁。
+
+## 历史实现与仍适用的安全约束
+
+旧实现验证：`bun test packages/builtin-runtime/test/sandbox/platform-backends.test.ts tests/qualification/sandbox/cgroup-pids.test.ts apps/kite-service/test/sandbox/app-sandbox-composition.test.ts tests/qualification/sandbox/process-tree-limit.test.ts
 tests/qualification/sandbox/platform-capability-probe.test.ts tests/qualification/sandbox/platform-capability-verifier.test.ts apps/kite-service/test/isolated/sandbox/execution-boundary.test.ts
 apps/kite-service/test/sandbox/network-boundary.test.ts apps/kite-service/test/sandbox/network-boundary-concurrency.test.ts
-apps/kite-service/test/git-broker.test.ts apps/kite-service/test/runtime/git-tool-controller.test.ts
-apps/kite-service/test/isolated/execution/sandbox-execution-provider.test.ts`、
+apps/kite-service/test/runtime/git-tool-controller.test.ts
+apps/kite-service/test/isolated/exclusive/execution/sandbox-execution-provider.test.ts`、
 `bun run scripts/release/platform-capability-probe.ts`，以及
 `bun run scripts/release/verify-platform-capability-evidence.ts`、
 `.github/workflows/platform-capability-probe.yml` 的声明平台原生 artifact。
 
-相关：ADR-0054、ADR-0061、ADR-0065、ADR-0068、ADR-0097、ADR-0116、ADR-0131、ADR-0137、`release/platform-capabilities/support-matrix.json`、
+相关：[Agent Note 0054](../../.agents/notes/implemented/architecture/2026-07-30-production-execution-isolation.md)、[Agent Note 0061](../../.agents/notes/implemented/process/2026-07-31-production-platform-capability-admission.md)、[Agent Note 0065](../../.agents/notes/implemented/process/2026-08-02-cross-platform-distribution-and-capability-admission.md)、[Agent Note 0068](../../.agents/notes/implemented/process/2026-08-04-single-maintainer-open-source-first-release.md)、[Agent Note 0097](../../.agents/notes/implemented/feature/2026-08-13-brokered-git-capability.md)、[Agent Note 0116](../../.agents/notes/implemented/process/2026-08-18-ps02-github-actions-native-evidence-authority.md)、[Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)、[Agent Note 0137](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md)、`release/platform-capabilities/support-matrix.json`、
 `release/oss-first-release/evidence/2026-07-29-agent-production-execution-isolation.md`。
 
 ## SAQ-10 scope contract
@@ -29,17 +68,15 @@ Accept/Auto 进入 user/reviewer queue。Plan + Full 直接执行 Full scope 但
 `sandbox_denied`，不换更宽 backend replay；只有 typed `backend_unavailable + pre_dispatch + cleanupConfirmed` 才允许一次 host
 availability。
 
+这组 filesystem scope 表示写入上限。无 release-pinned `ExecutionBoundary` 的开发期 Native Shell 使用广泛只读文件视图；带 sealed boundary 的生产路径仍使用精确读取 roots。macOS Seatbelt 对 broad read 保留可执行映射和 Host-control 限制，批准 IP 网络也不开放 Unix socket；Linux bubblewrap 先只读挂载 `/`，再覆盖可写 Workspace/runtime、隔离 `/tmp` 和 Host-control 遮蔽，并要求拦截 AF_UNIX 的 seccomp helper。缺少 helper 时在启动用户命令前拒绝 broad Native Shell。Windows direct restricted-token 维持现有读取能力。这一开发策略不构成 production qualification 证据。
+
 ## 当前支持集合
 
 当前 effectful execution 的 production-supported platform/backend 集合为空，D-04 已按“空支持集”
-关闭。ADR-0068 明确该空集合只阻止对应 Shell、writer、MCP write、effectful Skill 等能力，不再阻止
+关闭。[Agent Note 0068](../../.agents/notes/implemented/process/2026-08-04-single-maintainer-open-source-first-release.md) 明确该空集合只阻止对应 Shell、writer、MCP write、effectful Skill 等能力，不再阻止
 生成和安装普通开源 TUI/CLI 候选包。候选包与 effectful capability 支持声明是两个独立结论：
 
-Windows、Linux 与 macOS 同时是本地 Bun TUI/CLI 的发行目标，正式 GitHub workflow 统一 pin Bun `1.4.0`。发行/启动/PTY/路径/ACL/keyring
-兼容性与 effectful execution capability 是两个 Gate：某个平台可以通过普通 TUI/CLI 发行验证，
-但其 Shell、writer、Skill child 或 local stdio MCP 仍可因原生隔离证据不足而关闭。常规三平台
-验证使用 GitHub-hosted `macos-15`、`ubuntu-24.04`、`windows-2025`，不要求 self-hosted Ubuntu；
-Docker、WSL2 和架构模拟只作开发预检。
+Windows、Linux 与 macOS 的普通候选资格覆盖安装、启动、进程和相应入口的 PTY，并按相应平台核验路径、ACL 和 keyring。Shell、writer、Skill child 或 local stdio MCP 各自依据原生隔离证据取得执行资格。当前工作流及 Bun 构建基线见发布边界。下文旧 App Server 与 Bun standalone 的运行记录对应迁移前的候选。Docker、WSL2 和架构模拟只作开发预检。 [平台与完成约束](release-control.md#平台与完成约束)
 
 Local Runtime Service不扩大该production effectful支持集合。shipped terminal consumer仍只有本地TUI与用户在场的
 foreground CLI；二者默认通过parent-owned stdio App Server进入`apps/kite-service`的Host/Store/Builtin composition，显式`--server`可改连
@@ -54,15 +91,9 @@ owner-only DACL与non-reparse verifier，并把ACL drift负向测试接入Window
 推导Windows process support。Service可被打包也不表示Shell、writer、Skill child或local stdio MCP获得production
 execution admission。
 
-ADR-0097 的 brokered Git 仍有独立 typed schema、broker positive/hostile、binary/repository identity 与
-TUI/foreground CLI composition 证据组。但 ADR-0131 已取消通用 Shell 对 Workspace `.git` metadata 的
-名称级 read/write deny；依赖该 native deny 的既有 qualification 模型不再可满足，当前三平台
-`brokeredGit.currentOutcome` 固定为 `excluded`。probe 不得用代码存在、generic read/process evidence 或
-旧 protected-path artifact 替代新的治理决定。后续若要披露 `gitInspect`，必须先由追加 ADR 定义不缩小
-Workspace 的资格模型，并取得新鲜 broker/schema/repository/executable/invocation receipt 与入口证据。
+专用 Git Broker、typed schema 与发布 probe 已退役。Git 命令通过普通 Shell 治理；发行证据仍需证明原生沙箱对受保护 `.git` 路径的读取和写入约束。封存生产的 restricted read scope 仅在 Workspace Trust 历史精确授权后加入 linked worktree 外部 metadata root；开发期 broad read 不按 Git 命令名追加权限。
 
-源码安装仍以 Bun 为包管理器；候选版本另使用 Bun standalone executable、manifest/checksum 和安全
-安装器，不要求目标机预装 Node。开发依赖安装不再执行仓库自定义 root `postinstall`；Git hook 安装由
+源码安装继续使用 Bun。新版候选通过已核验的 Electron 分发提供 Node，目标机无需预装 Bun 或 Node。当前源码安装的 root `postinstall` 见[本地开发](../development/local-development.md)。Git hook 安装由
 `lefthook` 包自身的安装生命周期负责，不下载仓库管理的备用二进制，也不修改 `node_modules` 内的上游文件。
 lefthook 安装失败继续是非关键开发工具故障，不能阻断应用构建或发行验证。
 
@@ -72,9 +103,9 @@ lefthook 安装失败继续是非关键开发工具故障，不能阻断应用�
 | Ubuntu 24.04 | none（bubblewrap namespace probe 不可用） | excluded | runner 不能启动所需 namespace；没有 filesystem、process-tree、继承与入口组合证据 |
 | Windows 10 22H2+（Win11 为主要原生证据） | windows_restricted_token（默认开发 backend） | excluded | direct token 缺少结构性网络与 strict production 资格；V3 ledger migration 尚待新 runner artifact |
 
-ADR-0081 的 windows_restricted_token 是 Windows 默认开发路径：固定 runner 可用时，普通
+[Agent Note 0081](../../.agents/notes/implemented/simplification/2026-08-08-windows-unelevated-direct-workspace-backend.md) 的 windows_restricted_token 是 Windows 默认开发路径：固定 runner 可用时，普通
 `networkMode=off` 调用以 restricted current-user token、capability-SID ACL 和 Job Object 直接运行
-canonical 真实 Workspace，不创建 staging 副本。按 ADR-0110，只有明确 `interactionMode=full` 且 sealed scope 为
+canonical 真实 Workspace，不创建 staging 副本。按 [Agent Note 0110](../../.agents/notes/implemented/feature/2026-08-18-tool-pipeline-commit-boundaries.md)，只有明确 `interactionMode=full` 且 sealed scope 为
 `filesystem=full_access, network=allow_all` 的调用
 才直接使用当前登录用户 token 与该用户 Schannel profile；不创建本地账号、不请求 UAC、不保存密码或 readiness
 state。无法由当前 interactionMode/endpoint 同时兑现网络与 filesystem scope 的调用必须在 user script 前 fail closed，不能借联网授权扩大文件系统
@@ -82,30 +113,30 @@ state。无法由当前 interactionMode/endpoint 同时兑现网络与 filesyste
 Full qualification。
 
 direct token 是 lower-assurance backend。WRITE_RESTRICTED 只限制相应 SID 的写入检查；它不能证明
-Workspace 外普通读取全部被拒绝，也不能为任意 descendant 提供结构性 network-off/allowlist。按 ADR-0131，
+Workspace 外普通读取全部被拒绝，也不能为任意 descendant 提供结构性 network-off/allowlist。按 [Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)，
 Workspace 内 `.env.*` 不再需要或允许单独 ACL deny。因此 productionSupported 仍为 false，outcome 仍为 excluded。
-但 ADR-0121 将已选 windows_restricted_token 的 TUI/CLI Full 定义为开发期交互模式；它不改变该
+但 [Agent Note 0121](../../.agents/notes/implemented/feature/2026-08-18-windows-development-full-mode.md) 将已选 windows_restricted_token 的 TUI/CLI Full 定义为开发期交互模式；它不改变该
 production verdict。受限 backend=none 时只显示该 backend 的 unsupported/fail-closed 状态；Full 仍由
 `interactionMode=full` 表达，不显示旧 grant，也不触发 host fallback。
 
-ADR-0082/ADR-0101/ADR-0110 对齐 development 权限交互与 Windows TLS 可执行性：protocol V6 接受 Tool Policy
+[Agent Note 0082](../../.agents/notes/implemented/architecture/2026-08-08-windows-development-network-authorization-parity.md)/[Agent Note 0101](../../.agents/notes/implemented/bug-fix/2026-08-13-approved-invocation-native-guards-and-network-projection.md)/[Agent Note 0110](../../.agents/notes/implemented/feature/2026-08-18-tool-pipeline-commit-boundaries.md) 对齐 development 权限交互与 Windows TLS 可执行性：protocol V6 接受 Tool Policy
 在 `interactionMode=full` 或 exact approval 后产生的 sealed scope，并要求 backend contract 明确其实际 token；更窄 filesystem scope 的
 更窄 scope 被 runner 拒绝。精确 runtime version query 等可证明
 本地命令继续投影为 `off`。该字段不表示 direct token 已经强制 network-off，也不改变 release capability
 verdict 或 D-04 空支持集。prepared consumer 因此只把 `off`/受限 filesystem 当成需要 enforcement evidence
 的限制，不把已批准的 development `allow_all` 伪装成 allowlist/full-access qualification；静态
-`backendCapabilities.network.allowlist` 与 `filesystem.full_access` 仍保持 `unsupported`。ADR-0088 已删除
+`backendCapabilities.network.allowlist` 与 `filesystem.full_access` 仍保持 `unsupported`。[Agent Note 0088](../../.agents/notes/implemented/simplification/2026-08-08-remove-windows-appcontainer-backend.md) 已删除
 AppContainer、private staging 与 repository reconciliation。
 
 ### Unified startup downgrade
 
-ADR-0100 另行定义 development approved-filesystem capability：审批通过的 `externalRead`、
+[Agent Note 0100](../../.agents/notes/implemented/feature/2026-08-13-user-approved-external-filesystem-capability.md) 另行定义 development approved-filesystem capability：审批通过的 `externalRead`、
 `externalWrite` 或 `uncertainEffects` invocation 在用户命令开始前扩大所选 native backend 的文件系统
 scope。它不是 startup downgrade、host Shell 或 native failure replay；三个平台保持相同产品语义，
 且进程、网络与资源 sandbox 继续有效。此能力不能写入 capability probe 的静态 enforced 项，也不能
 改变下表或 D-04 production support verdict。
 
-ADR-0077、ADR-0080 与 ADR-0081 使 TUI 和 foreground CLI 在 Windows、macOS、Linux 使用同一
+[Agent Note 0077](../../.agents/notes/implemented/simplification/2026-08-08-unified-sandbox-startup-downgrade.md)、[Agent Note 0080](../../.agents/notes/implemented/simplification/2026-08-08-sandbox-environment-only-host-fallback.md) 与 [Agent Note 0081](../../.agents/notes/implemented/simplification/2026-08-08-windows-unelevated-direct-workspace-backend.md) 使 TUI 和 foreground CLI 在 Windows、macOS、Linux 使用同一
 startup state machine。允许 host fallback 的开发入口只在用户脚本前确认 selected sandbox environment
 或 essential structural startup capability unavailable 时缓存 host Bash/cmd/PowerShell/POSIX，effective
 backend=none 且受限 capability 不可用；Full mode 仍由 interactionMode 表达，实际 boundary 不可用时执行 fail closed。若 static candidate 只有在 durable preparation intent 后才暴露不可用，App 还可
@@ -120,34 +151,29 @@ render 后异步启动 probe。
 而不是 application startup 的 ephemeral preflight 模式；这样完整 Workspace admission 与 V3 legacy snapshot
 migration/ledger refresh 才是运行时同构证据。证据采集结束必须显式 repair 临时 Workspace 的 DACL snapshot/root ACE/ledger
 后再删除目录。`.github/workflows/platform-capability-probe.yml` 的 paths gate 同时覆盖 native source、
-vendored `isksh`、Windows sandbox 直接依赖的 App/Builtin/Host/SPI 文件和 release evidence scripts。
+当时的 Shell 构建输入、Windows sandbox 直接依赖的宿主文件和 release evidence scripts。
 
 backend 选中后，user command 一旦可能启动就绝不跨 environment replay。只有 typed
 `backend_unavailable + pre_dispatch + cleanupConfirmed` 证明 native 用户命令未启动且 abandonment 已 durable
-收敛时，ADR-0119 才允许 App 把同一条已获准调用交给 host Shell 一次。script failure、timeout、cancellation、
+收敛时，[Agent Note 0119](../../.agents/notes/implemented/bug-fix/2026-08-18-acknowledged-host-shell-availability-fallback.md) 才允许 App 把同一条已获准调用交给 host Shell 一次。script failure、timeout、cancellation、
 runner failure、ACL cleanup failure、reconciliation failure 和 process-tree cleanup failure 都是 selected backend 的
 fail-closed result。host fallback 不是 isolation evidence，也不能改变 excluded production-support outcome。
 
 ### Windows 10 API 兼容性基线
 
-ADR-0074 保留 Windows 10 22H2 (10.0.19045) 作为 API/build baseline。native startup gate 与 release
+[Agent Note 0074](../../.agents/notes/implemented/process/2026-08-08-windows-10-api-compatibility-baseline.md) 保留 Windows 10 22H2 (10.0.19045) 作为 API/build baseline。native startup gate 与 release
 manifest 会在低于该 baseline 时 fail closed。Win11 是 priority native-E2E environment；不得声称未经测试的
 physical Win10 behavior。该 baseline 不会让任一 Windows development backend 成为 production-qualified profile。
 
 ### native protocol 兼容性
 
-ADR-0101 将 native invocation protocol 提升到 V6。adapter 与 runner 必须以 manifest 内固定的
+[Agent Note 0101](../../.agents/notes/implemented/bug-fix/2026-08-13-approved-invocation-native-guards-and-network-projection.md) 将 native invocation protocol 提升到 V6。当时的 adapter 与 runner 以 manifest 内固定的
 `protocolVersion=6` 相互校验；V6 只描述 direct restricted-token invocation，显式携带 development
 network `off | allow_all` 与 filesystem `read_only | workspace_write | full_access` sealed-scope projection，并删除 backend mode、AppContainer identity 与 staging
 字段。只有 `interactionMode=full` 且 backend 明确支持 `full_access + allow_all` scope 时才可使用当前登录用户 token；更窄 scope fail closed，非网络
-approved filesystem invocation 暂时携带 protocol compatibility SID，但按 ADR-0132 不安装 protected-path deny。
+approved filesystem invocation 暂时携带 protocol compatibility SID，但按 [Agent Note 0132](../../.agents/notes/implemented/feature/2026-08-24-sensitive-external-paths-use-exact-approval.md) 不安装 protected-path deny。
 V1-V5 runner 必须在 user script 前 fail closed。
-`windows-runner.json` 仍表示 manifest schema/file naming V1，不表示 invocation protocol。
-仓库当前 release pin 已由 canonical Windows build 固定为 0.8.3/V6 及其对应 binary digest；adapter
-仍必须拒绝 V1-V5 或 digest 不一致的 runner。native runner 改动后，只有同一可复现 Windows 构建重新
-生成并提交匹配 pin，才能恢复可用性；不得回退旧协议或手工复用旧 digest。
-当前 canonical digest 为
-`sha256:bd83cc949494c9fde20b7b58a4f08a35055bfaa9b9f6a0eef5be11490bfb2ecd`。
+当前 Runner V7 随 Service 由同次 Windows 构建生成，制品清单封存实际 Runner 和配套文件的摘要。历史协议和旧摘要不得用于当前派发。现行边界归 [Windows Shell 沙箱](windows-shell-sandbox.md)。
 
 固定证据来自
 [Platform Capability Probe run 30579701659](https://github.com/ferqx/kite-code/actions/runs/30579701659)，
@@ -187,7 +213,7 @@ Linux backend detection 还会执行与真实 executor 相同的 PID/network nam
 只有 binary 在 PATH 上但宿主禁止这些 namespace 时投影为 `backend=none`，而不是创建随后必败的
 runtime 或把 binary discovery 当成可执行边界。
 `outcome` 只是技术能力分类；探针固定输出 `productionSupported=false`，不能自行完成治理签署。
-即使某 runner 的技术项全部为 `enforced`，也必须由新的追加 ADR、新鲜证据与独立 release
+即使某 runner 的技术项全部为 `enforced`，也必须由记录已实施决定的 Agent Note、新鲜证据与独立 release
 gate 才能改变已关闭 D-04 的空支持集并产生 production support 声明。`backend=none` 不可能产生进程型
 `supported`，只能在另行验证的无进程 fallback 条件下产生 `read_only_only`。
 
@@ -196,9 +222,9 @@ read/write、symlink escape、network-off 和
 shell descendant filesystem inheritance；executor 还使用逐 invocation、`0700`、结束清理且不
 共享的 runtime temp，返回前请求终止已跟踪 process group；未确认退出时 fail closed 并保留 runtime，
 确认后才以不跟随 symlink 的物理清理恢复 hostile mode/BSD immutable flag，删除不能确认时也
-fail closed。这些只是未固定的开发 evidence。ADR-0131 之后，Workspace 内
+fail closed。这些只是未固定的开发 evidence。[Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md) 之后，Workspace 内
 `.GIT/config` read 与 `.ENV.TEST` write 必须正向通过；旧 run `30705493919` 的名称级负向场景已经过时，
-不得作为当前实现 evidence。按 ADR-0132，旧的 Workspace 外 protected identity native deny 场景同样过时；
+不得作为当前实现 evidence。按 [Agent Note 0132](../../.agents/notes/implemented/feature/2026-08-24-sensitive-external-paths-use-exact-approval.md)，旧的 Workspace 外 protected identity native deny 场景同样过时；
 新证据必须证明敏感访问未经 Policy approval 不 dispatch、批准后 sealed scope 不被 native backend 二次拒绝，
 但本次 profile 变化尚无绑定当前 source 的 release-pinned native artifact。
 Seatbelt 没有实现并
@@ -274,7 +300,7 @@ child inheritance 和 verified in-process read-only strength。flag/artifact 缺
 关闭；同一环境 admission key 重复也按歧义拒绝，不能由 registry 文件顺序选择首项。
 
 `read_only_only` 还要求 digest 校验通过的非空 tool catalog；每个 tool contract 明确禁止 network、
-process 与 write。原生 `externalPath=false` 仍关闭进程的 Workspace 外路径，但 ADR-0118 的 governed
+process 与 write。原生 `externalPath=false` 仍关闭进程的 Workspace 外路径，但 [Agent Note 0118](../../.agents/notes/implemented/feature/2026-08-18-trusted-workspace-unrestricted-file-access.md) 的 governed
 filesystem read 可由独立 Provider `external_read` scope 读取任意有效路径。准入 surface 保留 catalog
 revision/digest、descriptor revision 与 effect contract，供后续 tool disclosure/execution 对照，
 不能只按相同 tool ID 放行。当前 builtin disclosure 与 runner 已执行该匹配，并拒绝动态 MCP、进程
@@ -325,7 +351,7 @@ descendant exit 与入口组合证据，不能由本机静态/单元测试升级
 或 public barrel 入口。此 seam 不改变 qualification registry，当前空支持集仍为空。
 
 Darwin 的 native negative conformance 还会在
-`apps/kite-service/test/isolated/execution/posix-supervisor.test.ts` 中让命令通过 `/usr/bin/python3` 调用 `setsid()` 并留下独立
+`apps/kite-service/test/isolated/exclusive/execution/posix-supervisor.test.ts` 中让命令通过 `/usr/bin/python3` 调用 `setsid()` 并留下独立
 session descendant；即使 supervisor 的 PGID 被终止，测试也必须得到
 `cleanupConfirmed=false`，并回收该 fixture。系统 `launchd.plist(5)` 的
 `AbandonProcessGroup=false` 只承诺终止与 job 相同的 process group，`sandbox(7)` 只描述新进程继承
@@ -352,7 +378,7 @@ acknowledged preparation intent 后确认 actual restricted-token command dispat
 receipt 与 Local Provider 零 spawn；runner build/Cargo/protocol evidence 与此 conformance 一起证明 development
 sandbox 可用，但不能解释为 production support。
 
-## PS-02 原生证据边界（ADR-0116）
+## PS-02 原生证据边界（[Agent Note 0116](../../.agents/notes/implemented/process/2026-08-18-ps02-github-actions-native-evidence-authority.md)）
 
 PS-02 的 protocol、Pipeline、allocating lifecycle、Host-owned spawn、recovery 与 no-bypass
 实现可以由定向 contract/conformance 测试验收；当前开发机不是三平台原生证据来源。原生平台资格只由
@@ -375,7 +401,7 @@ Docker、WSL、emulation 与本机非目标 OS 均不能宣称某次原生 Actio
 
 探针 JSON 记录实际 OS release/version、architecture、Bun、backend、逐项 verdict、限制和
 canonical digest。静态 support matrix 当前为 `accepted_empty_support_set`。任一 backend、
-profile、composition root、runner image 或边界实现变化都需要新 evidence；只有新的追加 ADR
+profile、composition root、runner image 或边界实现变化都需要新 evidence；只有记录已实施决定的 Agent Note
 与独立 release gate 才能加入非空生产支持项。
 
 GitHub-hosted evidence 还绑定 repository/head/ref/workflow ref/workflow SHA/run ID/attempt 与封闭

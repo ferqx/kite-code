@@ -1,0 +1,29 @@
+.kite-client .web-search-preferences .settings-row > span {
+  min-inline-size: 0;
+}
+.kite-client .web-search-preferences .settings-row small {
+  min-block-size: 1.5em;
+}
+.kite-client .search-provider-trigger {
+  inline-size: min(14rem, 45%);
+  flex-shrink: 0;
+}
+.kite-client .search-provider-menu {
+  min-inline-size: min(14rem, var(--selection-available-width, 100vi));
+  max-inline-size: min(24rem, var(--selection-available-width, 100vi));
+  max-block-size: min(21rem, var(--selection-available-height, 100vb));
+}
+.kite-client .search-provider-menu [data-slot="select-item"] {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@container settings-content (max-width: 450px) {
+  .kite-client .desktop-settings .web-search-preferences .settings-row {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .kite-client .search-provider-trigger {
+    inline-size: 100%;
+  }
+}

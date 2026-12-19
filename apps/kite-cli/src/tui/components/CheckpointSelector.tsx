@@ -2,7 +2,7 @@ import { Box, Text, useInput, useStdout } from 'ink';
 import { ScrollList } from 'ink-scroll-list';
 import { type MutableRefObject, useEffect, useMemo, useRef, useState } from 'react';
 import stringWidth from 'string-width';
-import { useOverlayHeight } from '../hooks/useOverlayHeight';
+import { useOverlayHeight } from '../hooks/use-overlay-height';
 import { useI18n } from '../i18n';
 import type { RewindFilePreview, RuntimeCheckpointEntry } from '../runtime-presentation';
 import { useTheme } from '../theme';

@@ -1,0 +1,567 @@
+/* Measure the space between the conversation gutters, excluding both side panels. */
+.kite-client .conversation-viewport:has(.kv-slot) {
+  container-type: inline-size;
+  --kv-inline-size: min(1024px, 100cqi);
+}
+/* Allow 142px per side plus focus rings on measured and windowed rows.
+   Chromium requires a literal length here, including for content-visibility: auto. */
+.kite-client .conversation-viewport :is(.reading-column, .conversation-entry):has(.kv-slot) {
+  overflow-clip-margin: 160px;
+}
+.kv-slot {
+  min-width: 0;
+  margin-block: 12px 5px;
+  margin-inline: min(0px, calc((100% - var(--kv-inline-size, 100%)) / 2));
+  text-align: start;
+  white-space: normal;
+}
+.kv-viewer,
+.kv-pop {
+  box-sizing: border-box;
+  font: 400 13px / 1.5 var(--font-ui, system-ui);
+  letter-spacing: 0;
+  color: var(--foreground);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+.kv-viewer {
+  position: relative;
+  margin: 0;
+  inset: auto;
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+}
+.kv-viewer:modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  width: 100dvw;
+  height: 100dvh;
+  padding: 42px 24px 16px;
+  overflow: auto;
+}
+.kv-viewer::backdrop {
+  background: var(--background);
+}
+:is(.kv-viewer, .kv-pop, .kv-versions) :is(button, input) {
+  font: inherit;
+  letter-spacing: 0;
+  color: inherit;
+}
+:is(.kv-viewer, .kv-pop, .kv-versions) button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+:is(.kv-viewer, .kv-pop, .kv-versions) svg {
+  flex: none;
+}
+:is(.kv-viewer, .kv-pop, .kv-versions) button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+:is(.kv-viewer, .kv-pop, .kv-versions) button:not(:disabled):hover,
+.kv-viewer .kv-tool[aria-pressed="true"],
+.kv-viewer button[data-state="open"] {
+  background: var(--control-hover);
+  color: var(--foreground);
+}
+:is(.kv-viewer, .kv-pop, .kv-versions) :focus-visible {
+  outline: 2px solid var(--muted-foreground);
+  outline-offset: 1px;
+}
+/* One stationary surface behind the toolbar and every preview, including
+   both sides of a comparison. Only the documents inside it scroll. */
+.kv-canvas {
+  --kv-paper: #f5f6f7;
+  --kv-dot: #38434b14;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: auto;
+  flex-direction: column;
+  min-width: 0;
+  overflow: clip;
+  border-radius: 8px;
+  background: var(--kv-paper);
+  color-scheme: light;
+}
+[data-theme="dark"] .kv-canvas {
+  --kv-paper: #161819;
+  --kv-dot: #d0dbe411;
+  color-scheme: dark;
+}
+@media (forced-colors: none) {
+  .kv-canvas::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(circle, var(--kv-dot) 0.55px, transparent 1px) center top / 24px 24px;
+    mask-image: linear-gradient(transparent, black 72px);
+  }
+  .kv-canvas[data-chart]::before {
+    opacity: 0.5;
+  }
+}
+.kv-panes {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  flex: auto;
+}
+.kv-panes[data-pair] {
+  grid-template-columns: clamp(218px, calc(var(--split) - 6px), calc(100% - 230px)) 12px minmax(
+      0,
+      1fr
+    );
+}
+.kv-panes[data-pair][data-stacked] {
+  height: 710px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: clamp(186px, calc(var(--split) - 6px), calc(100% - 198px)) 12px minmax(0, 1fr);
+}
+.kv-viewer:modal .kv-panes {
+  height: auto;
+  min-height: 300px;
+}
+.kv-viewer:modal .kv-panes[data-pair][data-stacked] {
+  min-height: 460px;
+}
+.kv-pane {
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+}
+.kv-bar,
+.kv-compare,
+.kv-actions,
+.kv-pop .kv-handle,
+.kv-grid > *,
+.kv-selector,
+.kv-anchor,
+.kv-expand {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.kv-bar,
+.kv-compare {
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  box-sizing: border-box;
+  padding: 9px 10px 0;
+}
+.kv-bar :is(.kv-selector, .kv-actions),
+.kv-compare :is(strong, .kv-actions) {
+  background: var(--kv-paper);
+  border-radius: 999px;
+}
+.kv-compare {
+  padding-left: 17px;
+}
+.kv-panes[data-collapsed] .kv-bar {
+  padding-bottom: 9px;
+}
+.kv-compare strong,
+.kv-pop strong {
+  font-weight: 550;
+}
+.kv-actions {
+  flex: none;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+  gap: 2px;
+}
+.kv-viewer button.kv-tool,
+.kv-pop button.kv-tool {
+  color: var(--muted-foreground);
+  width: 31px;
+  height: 31px;
+  flex: none;
+}
+.kv-viewer button.kv-version {
+  padding: 5px 7px;
+  min-height: 31px;
+  font-weight: 500;
+}
+.kv-mode {
+  margin: 0;
+  min-width: 0;
+  border: none;
+  display: inline-flex;
+  background: var(--control-hover);
+  padding: 3px;
+  border-radius: 30px;
+  gap: 1px;
+  flex-wrap: wrap;
+}
+.kv-mode button {
+  padding: 3px 10px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+}
+.kv-mode button[aria-pressed="true"],
+.kv-mode button[aria-pressed="true"]:not(:disabled):hover {
+  background: var(--card);
+  box-shadow: 0 1px 3px #0000000b;
+  color: var(--foreground);
+}
+[data-theme="dark"] .kv-mode button[aria-pressed="true"] {
+  background: var(--field-focus-background);
+}
+.kv-preview {
+  min-height: 0;
+  width: 100%;
+  flex: auto;
+  overflow: hidden;
+  height: 310px;
+}
+.kv-panes[data-tall] .kv-preview {
+  height: 428px;
+}
+.kv-viewer:modal .kv-preview,
+.kv-panes[data-stacked][data-pair] .kv-preview {
+  height: 0;
+}
+.kv-preview[hidden] {
+  display: none;
+}
+.kv-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  color-scheme: inherit;
+}
+.kv-split {
+  border: none;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  padding: 4px;
+}
+.kv-split::before {
+  content: "";
+  height: 100%;
+  width: 1px;
+  border-radius: 4px;
+  background: var(--border);
+}
+.kv-split:is(:hover, :focus-visible)::before,
+.kv-panes[data-dragging] .kv-split::before {
+  background: var(--muted-foreground);
+  width: 3px;
+}
+.kv-panes[data-stacked] .kv-split {
+  cursor: row-resize;
+}
+.kv-panes[data-stacked] .kv-split::before {
+  height: 1px;
+  width: 100%;
+}
+.kv-panes[data-dragging] iframe {
+  pointer-events: none;
+}
+.kv-inspector-area {
+  position: absolute;
+  inset: 8px;
+  z-index: 3;
+  pointer-events: none;
+}
+/* The floating header and composer use this space in the overlay layout. */
+.kite-client .client-main-panel[data-header-overlay]:has(> main > .session-body:first-child)
+  .conversation-container
+  > .kv-inspector-area {
+  top: calc(8px + var(--session-header-height, var(--app-header-height)));
+  bottom: calc(8px + var(--conversation-footer-height, 0px));
+}
+.client-main-panel[data-environment-mode="overlay"] .conversation-container > .kv-inspector-area {
+  /* Reserve the floating summary's width when the two panels fit side by side. */
+  right: clamp(
+    8px,
+    calc(100% - 192px),
+    calc(var(--environment-width) + var(--environment-inline-gap) + 8px)
+  );
+  z-index: 1;
+}
+.kv-pop {
+  position: absolute;
+  pointer-events: auto;
+  margin: 0;
+  width: min(315px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  container: kv-inspector / inline-size;
+  overflow: hidden;
+  padding: 8px;
+  background: var(--card);
+  border-radius: 8px;
+  border: 0;
+  box-shadow:
+    0 5px 30px rgb(0 0 0 / 17%),
+    0 1px 4px rgb(0 0 0 / 5%);
+}
+
+[data-theme="dark"] .kv-pop {
+  background: var(--field-background);
+  box-shadow: 0 6px 30px #0007;
+}
+.kv-pop .kv-handle {
+  flex: none;
+  cursor: grab;
+  touch-action: none;
+  gap: 5px;
+  padding-left: 4px;
+}
+.kv-pop .kv-handle:active {
+  cursor: grabbing;
+}
+.kv-pop .kv-handle strong {
+  margin-right: auto;
+}
+.kv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 12px;
+  padding: 10px 7px 7px;
+}
+.kv-grid > * {
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.kv-grid > * > span {
+  color: var(--muted-foreground);
+}
+.kv-grid .kv-range {
+  display: grid;
+  grid-template-columns: 58px minmax(42px, 1fr) 52px;
+}
+.kv-grid input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--foreground);
+  cursor: pointer;
+}
+.kv-range output {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: 12px;
+}
+.kv-grid input[type="checkbox"] {
+  appearance: none;
+  width: 30px;
+  height: 17px;
+  background: var(--control-selected);
+  border-radius: 20px;
+  padding: 2px;
+  cursor: pointer;
+  margin: 0;
+}
+.kv-grid input[type="checkbox"]::after {
+  content: "";
+  display: block;
+  background: var(--card);
+  border-radius: 50%;
+  width: 13px;
+  height: 13px;
+  box-shadow: 0 0 2px #0003;
+}
+.kv-grid input[type="checkbox"]:checked {
+  background: var(--foreground);
+}
+.kv-grid input[type="checkbox"]:checked::after {
+  transform: translateX(13px);
+}
+.kv-grid input[type="text"] {
+  background: var(--control-hover);
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 8px;
+  flex: 1;
+  min-width: 100px;
+  text-align: start;
+}
+.kv-tones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.kv-tones button {
+  width: 23px;
+  height: 23px;
+  color: white;
+}
+@container kv-inspector (width < 220px) {
+  .kv-grid .kv-range {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .kv-grid input[type="range"] {
+    grid-area: 2 / 1 / auto / -1;
+    min-width: 0;
+  }
+  .kv-grid input[type="text"] {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+  .kv-grid > * {
+    gap: 6px;
+  }
+}
+@container kv-inspector (width < 160px) {
+  .kv-pop .kv-handle {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) repeat(2, 28px);
+    gap: 2px 4px;
+    padding-left: 0;
+  }
+  .kv-pop .kv-handle strong {
+    grid-column: 2 / -1;
+  }
+  .kv-pop .kv-handle button.kv-tool {
+    width: 28px;
+    height: 28px;
+  }
+  .kv-pop .kv-handle button:first-of-type {
+    grid-column: 3;
+  }
+}
+.kv-caption {
+  display: block;
+  padding: 7px 9px;
+}
+.kv-versions {
+  width: 315px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-app-region: no-drag;
+}
+.kv-tabs {
+  display: flex;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 3px 1px 7px;
+}
+.kv-tabs button {
+  flex: none;
+  padding: 5px 9px;
+  max-width: 85%;
+}
+.kv-tabs button[aria-selected="true"] {
+  background: var(--control-selected);
+}
+.kv-list {
+  max-height: min(340px, 55dvh);
+  overflow: auto;
+  display: grid;
+  gap: 3px;
+  padding: 2px;
+  overscroll-behavior: contain;
+}
+.kv-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  gap: 3px 6px;
+  border-radius: var(--selection-option-radius);
+  padding: 8px var(--select-padding-inline);
+}
+.kv-list small {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  grid-column: 1 / -1;
+}
+.kv-list span small {
+  margin-left: 7px;
+}
+.kv-list button[aria-current="true"] {
+  background: var(--control-hover);
+}
+.kv-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  padding: 16px;
+  min-height: 62px;
+}
+@container (width < 420px) {
+  .kv-bar {
+    column-gap: 4px;
+    padding-inline: 6px;
+  }
+  .kv-mode button {
+    padding-inline: 7px;
+  }
+  .kv-bar button.kv-tool {
+    width: clamp(24px, 20cqi, 28px);
+    height: 28px;
+  }
+}
+@container (width < 160px) {
+  .kv-bar {
+    justify-content: center;
+    padding-inline: 0;
+    row-gap: 3px;
+  }
+  .kv-bar .kv-actions {
+    margin-inline: auto;
+    justify-content: center;
+    gap: 0;
+  }
+  .kv-bar button.kv-version {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+  .kv-bar button.kv-tool {
+    width: clamp(24px, calc(20cqi - 1px), 28px);
+    outline-offset: -2px;
+  }
+}
+@media (max-width: 640px) {
+  .kv-viewer:modal {
+    padding-inline: 12px;
+  }
+}

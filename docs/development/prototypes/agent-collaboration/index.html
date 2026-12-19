@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>多 Agent 协作 · Kite Desktop 交互原型</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page:#fafafa; --sidebar:#f5f5f5; --card:#fff; --text:#222; --muted:#666;
+      --bubble:#ececec; --line:#e7e7e7; --control:rgb(0 0 0 / 5%); --primary:#252525;
+      --on-primary:#fff; --blue:#244f8a; --violet:#765299; --green:#276749;
+      --red:#b83a31; --attention:#9b4f34; --focus:#2684ed;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --page:#191919; --sidebar:#242424; --card:#202020; --text:#ededed; --muted:#b5b5b5;
+      --bubble:#333; --line:#383838; --control:rgb(255 255 255 / 8%); --primary:#eee;
+      --on-primary:#222; --blue:#a8c7ef; --violet:#c3a5df; --green:#8dccab;
+      --red:#ffaaa3; --attention:#ffc19f; --focus:#8bbaf5;
+    }
+    * { box-sizing:border-box }
+    body { margin:0; color:var(--text); background:var(--sidebar); font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif }
+    button,select,textarea { font:inherit; color:inherit }
+    button,select,summary { cursor:pointer }
+    button:disabled { opacity:.48; cursor:default }
+    :focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+    button { border:0; background:none; border-radius:8px }
+    button:hover:not(:disabled), summary:hover { background:var(--control) }
+    button.primary { background:var(--primary); color:var(--on-primary) }
+    button.primary:hover:not(:disabled) { background:color-mix(in srgb,var(--primary),var(--on-primary) 12%) }
+    button.icon-button { width:30px; height:30px; display:inline-grid; place-items:center; flex:none }
+    .icon { width:14px; height:14px; flex:none; vertical-align:middle; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round }
+    [hidden] { display:none !important }
+    .prototype-toolbar { min-height:53px; padding:8px 18px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; background:var(--card); border-bottom:1px solid var(--line); font-size:12px }
+    .prototype-toolbar strong { margin-right:6px; font-weight:600 }
+    .prototype-toolbar select,.prototype-toolbar button { min-height:30px; padding:3px 10px; border:1px solid var(--line); border-radius:8px }
+    .prototype-toolbar select { background:var(--card) }
+    .toolbar-spacer { flex:1 }
+    .shell { display:grid; grid-template-columns:236px minmax(0,1fr); grid-template-rows:minmax(0,1fr); min-height:0; flex:1 }
+    .app { display:flex; flex-direction:column; height:100vh; min-height:350px }
+    @supports (height:100dvh) { .app { height:100dvh } }
+    aside.sidebar { border-right:1px solid var(--line); padding:0 12px; background:var(--sidebar); user-select:none }
+    .traffic { display:flex; align-items:center; height:48px; gap:8px; padding-left:5px }
+    .traffic span { width:11px; height:11px; border-radius:50% }
+    .traffic span:nth-child(1) { background:#f96057 }
+    .traffic span:nth-child(2) { background:#f8bd2d }
+    .traffic span:nth-child(3) { background:#2ac841 }
+    .sidebar-line { display:flex; align-items:center; gap:9px; min-height:32px; padding:4px 9px; border-radius:8px }
+    .sidebar-label { margin:22px 0 4px; padding-left:9px; font-size:12px; color:var(--muted) }
+    .current { margin-left:14px; background:var(--bubble); font-weight:500 }
+    .window { display:grid; grid-template-rows:48px minmax(0,1fr); min-width:0; min-height:0; background:var(--page) }
+    .titlebar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 17px; border-bottom:1px solid var(--line) }
+    .titlebar h1 { margin:0; font-size:14px; font-weight:600 }
+    .titlebar button { color:var(--muted); display:flex; align-items:center; gap:6px; padding:5px 8px }
+    .workspace { display:flex; min-height:0; position:relative }
+    .chat { min-width:0; min-height:0; flex:1; display:grid; grid-template-rows:minmax(0,1fr) auto }
+    .chat-scroll { overflow:auto; overflow-anchor:none; scrollbar-gutter:stable both-edges; padding:24px 28px 16px }
+    .reading,.bottom { max-width:740px; width:100%; margin-inline:auto }
+    .human { display:flex; justify-content:flex-end; margin:0 0 25px }
+    .human > p { margin:0; max-width:85%; padding:12px 16px; background:var(--bubble); border-radius:16px; overflow-wrap:anywhere }
+    .assistant { line-height:1.8; margin:12px 0 16px }
+    .assistant p { margin:0 0 8px }
+    .assistant ul { margin:4px 0 0; padding-left:21px }
+    .flow { margin:9px 0 }
+    details { min-width:0 }
+    summary { list-style:none; border-radius:6px }
+    summary::-webkit-details-marker { display:none }
+    .tool { width:fit-content; max-width:100%; display:flex; align-items:flex-start; gap:8px; padding:3px 5px; margin-left:-5px; color:var(--muted); min-height:28px; line-height:22px }
+    .tool > .icon { margin-top:4px }
+    .tool .chevron { width:12px; height:12px; margin:5px 0 0 -3px }
+    details[open] > summary > .chevron { transform:rotate(90deg) }
+    .tool-label { overflow-wrap:anywhere }
+    .tool-label .target { color:var(--text) }
+    .tool-outcome { white-space:nowrap }
+    .tool-body { margin:2px 0 6px 6px; padding:2px 6px 5px 15px; border-left:1px solid var(--line); overflow-wrap:anywhere }
+    .tool-body p { margin:4px 0 9px }
+    .tool-body dl { margin:0 }
+    .tool-body dt { color:var(--muted); font-size:12px }
+    .tool-body dd { margin:1px 0 8px }
+    .tool-body button { padding:3px 7px; margin-left:-7px; color:var(--blue) }
+    .identity-a { color:var(--blue) } .identity-b { color:var(--violet) }
+    .succeeded { color:var(--green) } .failed { color:var(--red) } .unknown { color:var(--attention) }
+    .waiting { color:var(--muted); display:flex; align-items:center; gap:8px; min-height:28px; margin:12px 0 0 }
+    .offline { color:var(--attention); margin:12px 0 0 }
+    .footer { padding:0 28px 21px }
+    .composer { min-height:112px; padding:11px 11px 8px; background:var(--card); border:1px solid color-mix(in srgb,var(--text) 10%,var(--card)); border-radius:16px; box-shadow:0 2px 8px color-mix(in srgb,var(--text) 4%,transparent) }
+    .composer textarea { display:block; width:100%; height:51px; padding:0 3px; border:0; outline:none; resize:none; background:transparent }
+    .composer textarea::placeholder { color:var(--muted) }
+    .composer:focus-within { border-color:color-mix(in srgb,var(--text) 24%,var(--card)) }
+    .composer-actions { display:flex; align-items:center; gap:4px; color:var(--muted); font-size:12px }
+    .composer-actions .mode { padding:4px 6px; white-space:nowrap }
+    .composer-actions .icon-button.primary { border-radius:50% }
+    .queue { border:1px solid var(--line); border-radius:12px; padding:6px 9px 6px 12px; margin-bottom:7px; background:var(--card); display:flex; align-items:center; gap:8px }
+    .queue span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); flex:1 }
+    .queue button { color:var(--blue); white-space:nowrap; padding:4px 7px }
+    .panel { width:320px; flex:none; background:var(--page); border-left:1px solid var(--line); padding:16px; overflow:auto }
+    .panel header { display:flex; justify-content:space-between; align-items:center; gap:8px }
+    .panel h2 { font-size:14px; margin:0 }
+    .panel h3 { color:var(--muted); font-size:12px; font-weight:500; margin:16px 0 5px }
+    .panel .human { margin-top:12px }
+    .panel .human p { max-width:100% }
+    .panel-row { display:flex; gap:8px; width:100%; min-height:32px; align-items:center; text-align:left; padding:4px }
+    .panel-row .tool-outcome { margin-left:auto; font-size:12px }
+    @media (max-width:1050px) {
+      .panel { position:absolute; right:0; top:0; bottom:0; z-index:1; box-shadow:-8px 0 25px color-mix(in srgb,var(--text) 8%,transparent) }
+    }
+    @media (max-width:760px) { .shell { grid-template-columns:minmax(0,1fr) } aside.sidebar { display:none } }
+    @media (max-width:520px) {
+      .prototype-toolbar { padding:8px; gap:6px }
+      .prototype-toolbar .toolbar-spacer { display:none }
+      .titlebar,.chat-scroll,.footer { padding-inline:14px }
+      .panel { width:min(320px,100%) }
+      .human > p { max-width:92% }
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="panel-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+    <symbol id="agent" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 4v3M9 12v1m6-1v1m-5 4h4"/></symbol>
+    <symbol id="mail" viewBox="0 0 24 24"><path d="m21 3-6.5 18-3.3-8.2L3 9.5 21 3Zm0 0-9.8 9.8"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10z"/></symbol>
+  </svg>
+  <div class="app">
+    <nav class="prototype-toolbar" aria-label="原型演示控件">
+      <strong>交互原型</strong>
+      <select id="scenario" aria-label="选择演示场景">
+        <option value="normal">正常汇总</option>
+        <option value="background">后台续跑</option>
+        <option value="exception">失败与未知</option>
+        <option value="input">输入与停止</option>
+      </select>
+      <button class="primary" id="advance" type="button"></button>
+      <button id="connection" type="button">模拟断开</button>
+      <button id="reopen" type="button">重开会话</button>
+      <div class="toolbar-spacer"></div>
+      <button id="theme" type="button" aria-pressed="false">深色</button>
+      <button id="reset" type="button">重播</button>
+    </nav>
+    <div class="shell">
+      <aside class="sidebar" aria-label="项目会话">
+        <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="sidebar-label">项目</div>
+        <div class="sidebar-line"><svg class="icon" aria-hidden="true"><use href="#folder"/></svg> kite-code</div>
+        <div class="sidebar-line current" aria-current="page">核对会话恢复</div>
+      </aside>
+      <main class="window" aria-label="Kite 会话">
+        <header class="titlebar">
+          <h1>核对会话恢复</h1>
+          <button id="show-summary" type="button" aria-expanded="false" aria-controls="panel">
+            <svg class="icon" aria-hidden="true"><use href="#panel-icon"/></svg> 会话摘要
+          </button>
+        </header>
+        <div class="workspace">
+          <section class="chat" aria-label="会话">
+            <div class="chat-scroll" id="scroller">
+              <div class="reading" id="messages"></div>
+              <div class="reading" id="offline-message" hidden><p class="offline" role="status">连接已断开，正在显示最近一次同步的记录。</p></div>
+            </div>
+            <footer class="footer">
+              <div class="bottom">
+                <div class="queue" id="queue" hidden>
+                  <span id="queued-text"></span>
+                  <button id="steer" type="button">引导发送</button>
+                </div>
+                <form class="composer" id="composer">
+                  <textarea id="draft" aria-label="消息" placeholder="输入新的想法"></textarea>
+                  <div class="composer-actions">
+                    <span class="mode" role="img" aria-label="附件"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg></span>
+                    <span class="mode"><svg class="icon" aria-hidden="true"><use href="#shield"/></svg> 请求批准</span>
+                    <div class="toolbar-spacer"></div>
+                    <span class="mode">GPT-5.4</span>
+                    <button class="icon-button primary" id="send" type="submit" aria-label="发送" title="发送" hidden><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+                    <button class="icon-button primary" id="stop-button" type="button" aria-label="停止任务" title="停止任务"><svg class="icon" aria-hidden="true"><use href="#stop"/></svg></button>
+                  </div>
+                </form>
+              </div>
+            </footer>
+          </section>
+          <aside class="panel" id="panel" aria-label="会话摘要" hidden>
+            <header><h2 id="panel-title">会话摘要</h2><button class="icon-button" id="close-panel" type="button" aria-label="关闭详情"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></header>
+            <div id="panel-content"></div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const elements = Object.fromEntries([
+    'scenario', 'advance', 'connection', 'reopen', 'theme', 'reset', 'scroller', 'messages',
+    'offline-message', 'queue', 'queued-text', 'steer', 'composer', 'draft', 'send',
+    'stop-button', 'show-summary', 'panel', 'panel-title', 'panel-content', 'close-panel',
+  ].map((id) => [id, byId(id)]));
+  const tasks = {
+    restore: {
+      name: '恢复路径',
+      tint: 'identity-a',
+      assignment: '核对父会话取回子任务结果时的事件顺序。',
+      report: '持久记录先保存结算结果，父会话随后接纳。用原派发身份将活动行与持久记录关联，连续重读同一批记录只显示一次。取消后迟到的结果仍归原任务。',
+      failure: '已核对结果写入和读回。断线窗口中的事件次序夹具失败，缺少用于核对先后顺序的屏障记录。',
+    },
+    view: {
+      name: '会话界面',
+      tint: 'identity-b',
+      assignment: '检查会话重开后，折叠状态和阅读位置如何恢复。',
+      report: '定向复查通过。当前视图在持久记录接管时保留已展开详情，旧消息仍是滚动锚点。新开会话使用现有历史折叠规则，结果保持一次。',
+      unknown: '已核对活动会话内的接管。重开测量期间连接中断，原记录没有给出最终阅读位置，因此这项核对结果未知。',
+    },
+  };
+  const sequences = {
+    normal: ['经过一段无事件等待', '恢复路径完成', '会话界面完成', '显示主 Agent 汇总'],
+    background: ['接收后台报告', '显示续跑回复'],
+    exception: ['恢复路径失败', '会话界面结果未知', '显示部分结论'],
+    input: ['恢复路径完成', '会话界面完成', '显示主 Agent 汇总'],
+  };
+  const statuses = { running:'进行中', succeeded:'已完成', failed:'失败', cancelled:'已取消', unknown:'结果未知' };
+  const bodyFor = (task, status) => ({
+    running: '',
+    succeeded: task.report,
+    failed: task.failure,
+    cancelled: '此派发已确认取消。取消前保存的工作仍归原任务。',
+    unknown: task.unknown,
+  })[status];
+  const escapeText = (value) => value.replace(/[&<>"']/g, (character) =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[character]);
+  const icon = (name, extra = '') => '<svg class="icon ' + extra + '" aria-hidden="true"><use href="#' + name + '"/></svg>';
+  const mark = (status) => ({running:'agent', succeeded:'check', failed:'alert', unknown:'alert', cancelled:'close'})[status];
+  const human = (text) => '<article class="human" aria-label="用户消息"><p>' + escapeText(text) + '</p></article>';
+  const assistant = (html) => '<article class="assistant" aria-label="主 Agent 回复">' + html + '</article>';
+  const tool = (key, label, symbol, body, color = '') =>
+    '<details class="flow" data-key="' + key + '"><summary class="tool">' + icon(symbol, color) +
+    '<span class="tool-label">' + label + '</span>' + icon('chevron', 'chevron') + '</summary>' +
+    '<div class="tool-body">' + body + '</div></details>';
+  let scene = 'normal';
+  let step = 0;
+  let stopped = '';
+  let queued = '';
+  let steering = [];
+  let handlingInput = false;
+  let offline = false;
+  let snapshot = null;
+  let panel = '';
+  let panelTrigger = null;
+
+  function projection() {
+    const background = scene === 'background';
+    const exception = scene === 'exception';
+    const normal = scene === 'normal';
+    const completeStep = normal ? 3 : 2;
+    const restore = background ? 'succeeded' : exception
+      ? (step ? 'failed' : 'running') : (step >= completeStep - 1 ? 'succeeded' : 'running');
+    const view = exception && step >= 2 ? 'unknown' : step >= (background ? 1 : completeStep)
+      ? 'succeeded' : 'running';
+    const cancelled = (status) => stopped === 'confirmed' && status === 'running' ? 'cancelled' : status;
+    return {
+      background, exception, restore: cancelled(restore), view: cancelled(view), steering, handlingInput, stopped,
+      followup: background && step >= 1,
+      done: step >= sequences[scene].length,
+    };
+  }
+
+  function renderChild(key, status, standalone = false, showReport = true) {
+    const task = tasks[key];
+    const name = '<span class="target">' + task.name + ' Agent</span>';
+    const label = name + (standalone ? ' ' : ' <span class="tool-outcome">· ') +
+      '<span class="' + status + '">' + statuses[status] + '</span>' + (standalone ? '' : '</span>');
+    const report = showReport && bodyFor(task, status);
+    const body = '<dl><dt>本次委派</dt><dd>' + task.assignment + '</dd>' +
+      (report ? '<dt>报告</dt><dd>' + report + '</dd>' : '') + '</dl>' +
+      '<button type="button" data-child="' + key + '">打开子会话</button>';
+    return tool(standalone ? 'background-report' : key, label, mark(status), body,
+      status === 'running' ? task.tint : status);
+  }
+
+  function renderMessages(view) {
+    const queuedTool = tool('send-agent',
+      '发给<span class="target">「会话界面」Agent</span> <span class="tool-outcome">· 已入队</span>',
+      'mail', '<dl><dt>收件人</dt><dd>会话界面 Agent</dd><dt>消息</dt><dd>请补查重开后，已展开的详情和阅读位置能否恢复。</dd><dt>回执</dt><dd>已入队</dd></dl>');
+    const process = tool('parent-process', view.background || view.done || view.stopped === 'confirmed'
+      ? '用时 1 分钟' : '进行中', 'clock', queuedTool +
+      renderChild('restore', view.restore) +
+      renderChild('view', view.view, false, !view.followup));
+    const request = human(view.background
+      ? '先给我已确认的恢复结论。会话阅读位置可以在核实后补充。'
+      : '核对这次会话恢复的改动。请检查事件顺序和阅读位置，然后汇总结论。');
+    let tail;
+    if (view.background) {
+      tail = assistant('<p>持久化结果和消息顺序已核对。会话界面仍在复查阅读位置，结果回来后我会补充。</p>');
+      if (view.followup) {
+        tail += renderChild('view', view.view, true);
+        tail += view.done
+          ? assistant('<p>补充确认：持久记录接管时会保留当前阅读位置。重新打开后按历史折叠规则显示，完成报告仍只有一条。</p>')
+          : '<p class="waiting" role="status">' + icon('clock') + '正在根据结果继续</p>';
+      }
+    } else if (view.stopped) {
+      tail = '<p class="waiting" role="status">' + icon(view.stopped === 'confirmed' ? 'stop' : 'clock') +
+        (view.stopped === 'confirmed' ? '任务已停止' : '正在停止任务') + '</p>';
+    } else if (view.handlingInput) {
+      tail = '<p class="waiting" role="status">' + icon('clock') + '正在处理引导</p>';
+    } else if (view.done) {
+      tail = view.exception
+        ? assistant('<p>已确认结果可以写入并读回。断线期间的事件顺序验证失败，重开后的阅读位置仍无法确认。这两项没有完成验收。</p>')
+        : assistant('<p>两项核对均已完成。</p><ul><li>先保存子任务结果，再由父会话接纳。同一派发重读时只显示一次。</li><li>持久记录接管时保留当前展开状态和阅读位置。重开按历史折叠规则显示。</li></ul>');
+    } else {
+      const pending = Number(view.restore === 'running') + Number(view.view === 'running');
+      const deliberating = view.exception && view.restore === 'failed';
+      const label = pending > 0 && !deliberating
+        ? '正在等待 ' + pending + ' 个子 Agent'
+        : '正在核对子 Agent 结果';
+      tail = '<p class="waiting" role="status">' + icon('clock') + label + '</p>';
+    }
+    const guidance = view.steering.map((text) =>
+      '<article class="human" aria-label="运行中引导"><p>' + escapeText(text) + '</p></article>').join('');
+    return request + assistant('<p>主会话的接收入口已核对。恢复路径和会话界面分别交给两个子 Agent 检查。</p>') +
+      process + guidance + tail;
+  }
+
+  function rebuild(view) {
+    const oldDetails = [...elements.messages.querySelectorAll('details[data-key]')];
+    const open = new Map(oldDetails.map((detail) => [detail.dataset.key, detail.open]));
+    const beforeTop = elements.scroller.scrollTop;
+    const active = document.activeElement;
+    const focusKey = elements.messages.contains(active) && active.closest('details')?.dataset.key;
+    const focusTag = active.tagName;
+    const storedChild = active.dataset.child;
+    elements.messages.innerHTML = renderMessages(view);
+    for (const detail of elements.messages.querySelectorAll('details[data-key]')) {
+      detail.open = open.get(detail.dataset.key) ?? (detail.dataset.key === 'parent-process' && !view.background);
+    }
+    if (focusKey) {
+      const detail = elements.messages.querySelector('[data-key="' + focusKey + '"]');
+      const focus = focusTag === 'SUMMARY' ? detail?.querySelector('summary') :
+        detail?.querySelector('[data-child="' + storedChild + '"]');
+      focus?.focus({preventScroll:true});
+    }
+    elements.scroller.scrollTop = beforeTop;
+  }
+
+  function renderPanel(view) {
+    elements.panel.hidden = !panel;
+    elements['show-summary'].setAttribute('aria-expanded', String(Boolean(panel)));
+    if (!panel) return;
+    elements['panel-title'].textContent = panel === 'summary' ? '会话摘要' : tasks[panel].name + ' Agent';
+    elements['panel-content'].innerHTML = panel === 'summary'
+      ? '<h3>子 Agent</h3>' + Object.entries(tasks).map(([key, task]) => {
+        const status = view[key];
+        return '<button class="panel-row" type="button" data-child="' + key + '">' +
+          icon('agent', task.tint) + task.name + '<span class="tool-outcome ' + status + '">' +
+          statuses[status] + '</span></button>';
+      }).join('')
+      : human(tasks[panel].assignment) + (bodyFor(tasks[panel], view[panel])
+        ? assistant('<p>' + bodyFor(tasks[panel], view[panel]) + '</p>')
+        : '<p class="waiting" role="status">' + icon('clock') + '子 Agent 进行中</p>');
+  }
+
+  function render() {
+    const view = offline ? snapshot : projection();
+    const active = !view.done && (!view.background || view.followup) && view.stopped !== 'confirmed';
+    rebuild(view);
+    renderPanel(view);
+    elements.advance.textContent = stopped === 'requested' ? '确认停止' :
+      handlingInput ? '继续等待子任务' : (sequences[scene][step] ?? '演示结束');
+    elements.advance.disabled = stopped === 'confirmed' || (!stopped && step >= sequences[scene].length);
+    elements.connection.textContent = offline ? '重新连接' : '模拟断开';
+    elements.reopen.disabled = offline;
+    elements['offline-message'].hidden = !offline;
+    elements.queue.hidden = !queued;
+    elements['queued-text'].textContent = queued;
+    elements.steer.disabled = offline || !active || Boolean(stopped);
+    elements['stop-button'].hidden = !active;
+    elements['stop-button'].disabled = offline || stopped === 'requested';
+    updateSend(active);
+  }
+
+  function updateSend(active = !elements['stop-button'].hidden) {
+    const hasDraft = Boolean(elements.draft.value.trim());
+    elements.send.hidden = active && !hasDraft;
+    elements.send.disabled = offline || !hasDraft || Boolean(queued) || Boolean(stopped);
+  }
+
+  function reset() {
+    step = 0;
+    stopped = '';
+    queued = '';
+    steering = [];
+    handlingInput = false;
+    offline = false;
+    snapshot = null;
+    panel = '';
+    elements.draft.value = '';
+    elements.messages.replaceChildren();
+    elements.scroller.scrollTop = 0;
+    render();
+  }
+
+  elements.scenario.addEventListener('change', () => { scene = elements.scenario.value; reset(); });
+  elements.reset.addEventListener('click', reset);
+  elements.advance.addEventListener('click', () => {
+    if (stopped === 'requested') stopped = 'confirmed';
+    else if (handlingInput) handlingInput = false;
+    else step = Math.min(step + 1, sequences[scene].length);
+    render();
+  });
+  elements.connection.addEventListener('click', () => {
+    snapshot = offline ? null : projection();
+    offline = !offline;
+    render();
+  });
+  elements.reopen.addEventListener('click', () => {
+    for (const detail of elements.messages.querySelectorAll('details[data-key]')) {
+      detail.open = detail.dataset.key === 'parent-process' && scene !== 'background';
+    }
+    panel = '';
+    render();
+  });
+  elements.theme.addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme === 'light';
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    elements.theme.setAttribute('aria-pressed', String(dark));
+    elements.theme.textContent = dark ? '浅色' : '深色';
+  });
+  elements.draft.addEventListener('input', () => updateSend());
+  elements.draft.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!elements.send.disabled) elements.composer.requestSubmit();
+    }
+  });
+  elements.composer.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (elements.send.disabled) return;
+    queued = elements.draft.value.trim();
+    elements.draft.value = '';
+    render();
+    elements.draft.focus({preventScroll:true});
+  });
+  elements.steer.addEventListener('click', () => {
+    steering = [...steering, queued];
+    handlingInput = true;
+    queued = '';
+    render();
+    elements.draft.focus({preventScroll:true});
+  });
+  elements['stop-button'].addEventListener('click', () => { stopped = 'requested'; render(); });
+  elements['show-summary'].addEventListener('click', () => {
+    panel = panel === 'summary' ? '' : 'summary';
+    panelTrigger = elements['show-summary'];
+    renderPanel(offline ? snapshot : projection());
+  });
+
+  function closePanel() {
+    panel = '';
+    renderPanel(offline ? snapshot : projection());
+    if (panelTrigger?.isConnected) panelTrigger.focus({preventScroll:true});
+    else elements['show-summary'].focus({preventScroll:true});
+  }
+
+  elements['close-panel'].addEventListener('click', closePanel);
+  elements.panel.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closePanel();
+  });
+  for (const container of [elements.messages, elements['panel-content']]) {
+    container.addEventListener('click', (event) => {
+      const child = event.target.closest('button[data-child]');
+      if (!child) return;
+      panel = child.dataset.child;
+      panelTrigger = child;
+      renderPanel(offline ? snapshot : projection());
+      elements['close-panel'].focus({preventScroll:true});
+    });
+  }
+  render();
+</script>
+</body>
+</html>

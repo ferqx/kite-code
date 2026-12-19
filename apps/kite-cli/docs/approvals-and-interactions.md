@@ -1,6 +1,6 @@
 # 审批与交互投影
 
-产品预期见[审批指南](../../../docs/handbook/clients/tui/guides/approvals-and-questions.md)。实现：[ApprovalBlock](../src/tui/components/ApprovalBlock.tsx)、[PlanReviewBlock](../src/tui/components/PlanReviewBlock.tsx)、[global keys](../src/tui/hooks/useGlobalKeys.ts)、[事件投影](../src/tui/reducers/handleClientEvent.ts)。
+产品预期见[审批指南](../../../docs/handbook/clients/tui/guides/approvals-and-questions.md)。实现：[ApprovalBlock](../src/tui/components/ApprovalBlock.tsx)、[PlanReviewBlock](../src/tui/components/PlanReviewBlock.tsx)、[global keys](../src/tui/hooks/use-global-keys.ts)、[事件投影](../src/tui/reducers/handle-client-event.ts)。
 
 Footer 只响应当前 active interaction，后台 pending 不抢焦点。request 绑定 interactionId、generation、owner 与 revision；过期动作不能回退作用于后来选择的 Session。
 
@@ -11,6 +11,8 @@ Enter/Esc 提交后，applied/idempotent receipt 之前保持交互及提交态�
 snapshot 用完整 queue 替换本地 Map，空 queue 可以清除旧交互；重复相同 active identity 不再追加问答。不能在清除 interrupt 后再 fire-and-forget 补 cancel。
 
 计划批准由单次 plan.approved.executionMode 固定计划执行方式与展示，不在之前发额外 mode change 破坏审核 identity。问答已完成步骤不在恢复时重开，嵌套 Esc 由对应 owner 返回。
+
+结构化问答在客户端提交 `question id -> option id | free text` 供 Service 对当前交互校验；Service 的持久回答事实保留该内部身份，投给模型和历史的工具结果使用问题、选项文案或自由输入原文。TUI 与 Desktop 遵循同一边界，不把 `q1-o1` 等位置编号作为 Agent 的语义答案。
 
 验证：[问答 PTY](../../../tests/tui-system/scenarios/ask-user-esc.test.ts)、相关 approval/plan/interaction tests，及 Native facade conformance。布局与语言规则见[本地化](tui-localization.md)。
 

@@ -1,0 +1,50 @@
+.native-preview-file-actions .pill-select-trigger.native-preview-open-trigger {
+  --button-radius: 9999px;
+  height: var(--icon-button-size, 32px);
+  min-height: var(--icon-button-size, 32px);
+  padding: 0 10px;
+}
+
+.native-preview-open-menu {
+  --selection-menu-min-width: 10rem;
+  max-block-size: min(21rem, var(--selection-available-height, 100vb));
+}
+
+.native-preview-open-menu [role="separator"] {
+  margin-inline: 6px;
+}
+
+.native-preview-open-item-label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.native-preview-open-item-icon {
+  --native-system-default-app-icon-size: 16px;
+  display: inline-flex;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+}
+
+.native-preview-open-item-icon[data-action="terminal"] > svg {
+  padding: 1px;
+  border-radius: 4px;
+  background: #282d34;
+  color: #fff;
+}
+
+.native-preview-open-item-icon[data-action="reveal"] > svg {
+  color: var(--primary);
+}
+
+.native-preview-open-item-icon > :is(img, svg) {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}

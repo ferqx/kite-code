@@ -1,0 +1,960 @@
+import { createHash } from 'node:crypto';
+import { toolBehaviorBinding } from '../authorization-check-output';
+import type { AuthorizationRequest, PermissionDecision, Permissions } from '../extensions';
+import { canonicalJson } from '../json';
+import {
+  approvalOptions,
+  capabilityKey,
+  type GrantCandidate,
+  type GrantOffer,
+  grantDigest,
+  grantScopeDigest,
+  isShellHandoffContract,
+  parseGrantCandidate,
+  sameCapability,
+} from '../permission-grants';
+import type { Json } from '../storage';
+import type { ToolBehaviorBinding } from '../tool-behavior';
+import { isBuiltinBrowserApprovalExempt } from './capabilities';
+import { mcpQueryOffer, mcpSessionOffer } from './mcp-session';
+import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
+import { sealWorktreeDecision } from './worktree-authorization';
+
+export { shellRiskReviewContractDigest } from '../shell-risk-review';
+export { createUntrustedMcpTool, type UntrustedMcpTool } from './mcp-tool-context';
+
+export type PermissionMode = 'accept_edits' | 'auto' | 'full';
+export type CapabilityEffect =
+  | 'read'
+  | 'workspace_write'
+  | 'record_write'
+  | 'process'
+  | 'network'
+  | 'external'
+  | 'unknown';
+export interface CapabilityIdentity {
+  readonly kind: AuthorizationRequest['kind'];
+  readonly definitionId: string;
+  readonly definitionVersion: string;
+}
+export interface PermissionPolicySnapshot {
+  readonly mode: PermissionMode;
+  readonly workspaceTrust: boolean;
+  readonly revision: string;
+  readonly allowed: readonly CapabilityIdentity[];
+  readonly controlReads?: readonly {
+    kind: 'permission.mode' | 'workspace.trust' | 'session.execution_root';
+    scope: string;
+    revision: string;
+  }[];
+}
+/** Supplied by actual trusted host registration, never by a Tool description or remote text. */
+export interface CapabilityDescription extends CapabilityIdentity {
+  /** Selected remote semantics only; untrusted text cannot change host authority. */
+  readonly mcpRegistration?: string;
+  readonly untrustedMcpTool?: UntrustedMcpTool;
+  /** Trusted fixed worktree implementation, after canonical command and asset verification. */
+  readonly worktreeAuthorization?: { readonly configurationIdentity: string };
+  /** Trusted default-host review contract; absent preserves custom and historical policies. */
+  readonly autoReview?: 'check' | 'none';
+  /** Trusted classification requires an exact human decision for this call. */
+  readonly requiresApproval?: true;
+  /** Trusted confined Windows Shell Tool whose attached Job owns the process approval. */
+  readonly schedulesWindowsShellJob?: 'powershell' | 'git-bash';
+  /** Only the registered Windows native Git Bash contract; parents schedule, Jobs execute. */
+  readonly windowsNativeUserProcess?: true;
+  /** Trusted macOS graphical Shell contract. Only the exact Job can receive approval. */
+  readonly macosGuiShell?: true;
+  readonly guiRequestedApp?: string;
+  readonly guiTarget?: { readonly app: string; readonly identity: string };
+  readonly browserSiteConsent?: true;
+  readonly guiSession?: 'computer.execute' | 'browser.execute' | 'shell.command';
+  /** Digest of the app bundle, verified desktop program location and fixed adapter. */
+  readonly desktopApplication?: string;
+  readonly reviewBehavior?: ToolBehaviorBinding;
+  readonly grantOffers?: readonly GrantCandidate[];
+  readonly grantBehavior?: { readonly contractRef: string; readonly configurationDigest: string };
+  readonly grantSatisfiesDefaultCheck?: true;
+  /** Trusted exact execution semantics, never a remote/Model supplied grant key. */
+  readonly commandDigest?: string;
+  readonly autoReviewKey?: string;
+  readonly autoTimeoutScope?:
+    | 'stop'
+    | 'governed'
+    | {
+        readonly filesystem: 'workspace_write' | 'full_access';
+        readonly network: 'none' | 'internet';
+      };
+  /** Trusted Shell sandbox request, not an authorization supplied by a caller. */
+  readonly executionScope?: {
+    readonly filesystem: 'workspace_write' | 'full_access';
+    readonly network: 'none' | 'internet';
+  };
+  readonly denialReason?: string;
+  readonly revision: string;
+  readonly effects: readonly CapabilityEffect[];
+  readonly hardAllowed: boolean;
+  readonly safeRead: boolean;
+  /** Trusted builtin record-only operation; never applies to arbitrary/custom Task effects. */
+  readonly internalRecordOnly?: true;
+  /** Host-registered builtin browser operations need no review or approval in any mode. */
+  readonly approvalExempt?: 'builtin.browser' | 'builtin.image-generation';
+}
+export interface AuthorizationCheckContext {
+  /** Host contract: Core may project verified task inputs instead of the business Model window. */
+  readonly reviewInput?: 'task_authorization' | 'task_authorization_markdown';
+  /** Trusted host native identity observation; evidence only, never an execution grant. */
+  readonly currentFileTarget?: Json;
+  readonly task: Json;
+  readonly plan: Json | null;
+  readonly approvedPlan?: Json;
+  readonly rejectionReasons: readonly string[];
+}
+export interface PermissionPolicyOptions {
+  readPolicy(
+    request: AuthorizationRequest,
+  ): PermissionPolicySnapshot | Promise<PermissionPolicySnapshot>;
+  describeCapability(
+    request: AuthorizationRequest,
+    /** Isolated copy of this authorization's validated policy; never a second host read. */
+    policy?: Readonly<PermissionPolicySnapshot>,
+  ): CapabilityDescription | null | Promise<CapabilityDescription | null>;
+  /** Read-only host context. Review execution and its authority stay in Core, never this callback. */
+  readCheckContext?(
+    request: AuthorizationRequest,
+  ): AuthorizationCheckContext | Promise<AuthorizationCheckContext>;
+}
+const effects = new Set<CapabilityEffect>([
+  'read',
+  'workspace_write',
+  'record_write',
+  'process',
+  'network',
+  'external',
+  'unknown',
+]);
+const modes = new Set<PermissionMode>(['accept_edits', 'auto', 'full']);
+const kinds = new Set(['model', 'tool', 'job']);
+const text = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 512;
+function identity(value: CapabilityIdentity) {
+  return (
+    value && kinds.has(value.kind) && text(value.definitionId) && text(value.definitionVersion)
+  );
+}
+function matches(left: CapabilityIdentity, right: CapabilityIdentity) {
+  return (
+    left.kind === right.kind &&
+    left.definitionId === right.definitionId &&
+    left.definitionVersion === right.definitionVersion
+  );
+}
+function validPolicy(policy: PermissionPolicySnapshot) {
+  return (
+    policy &&
+    modes.has(policy.mode) &&
+    typeof policy.workspaceTrust === 'boolean' &&
+    text(policy.revision) &&
+    Array.isArray(policy.allowed) &&
+    policy.allowed.length <= 512 &&
+    policy.allowed.every(identity) &&
+    (policy.controlReads === undefined ||
+      (Array.isArray(policy.controlReads) &&
+        policy.controlReads.length <= 4 &&
+        policy.controlReads.every(
+          (read) =>
+            read !== null &&
+            typeof read === 'object' &&
+            Object.keys(read).every((key) => ['kind', 'scope', 'revision'].includes(key)) &&
+            ['permission.mode', 'workspace.trust', 'session.execution_root'].includes(read.kind) &&
+            text(read.scope) &&
+            typeof read.revision === 'string' &&
+            /^(0|[1-9]\d{0,18})$/.test(read.revision) &&
+            BigInt(read.revision) <= 9223372036854775807n,
+        )))
+  );
+}
+function validDescription(description: CapabilityDescription) {
+  return (
+    identity(description) &&
+    text(description.revision) &&
+    (description.untrustedMcpTool === undefined ||
+      (description.kind === 'tool' && validUntrustedMcpTool(description.untrustedMcpTool))) &&
+    typeof description.hardAllowed === 'boolean' &&
+    typeof description.safeRead === 'boolean' &&
+    (description.worktreeAuthorization === undefined ||
+      (description.worktreeAuthorization !== null &&
+        Object.keys(description.worktreeAuthorization).join() === 'configurationIdentity' &&
+        /^[a-f0-9]{64}$/.test(description.worktreeAuthorization.configurationIdentity) &&
+        description.definitionVersion === '1' &&
+        ((description.kind === 'tool' && description.definitionId === 'git.worktree') ||
+          (description.kind === 'job' && description.definitionId === 'shell.command')))) &&
+    (description.autoReview === undefined ||
+      description.autoReview === 'check' ||
+      description.autoReview === 'none') &&
+    (description.schedulesWindowsShellJob === undefined ||
+      ((description.schedulesWindowsShellJob === 'powershell' ||
+        description.schedulesWindowsShellJob === 'git-bash') &&
+        description.kind === 'tool' &&
+        description.definitionVersion === '1' &&
+        ['shell.execute', 'shell.launch'].includes(description.definitionId) &&
+        !!description.executionScope &&
+        !description.windowsNativeUserProcess &&
+        !description.worktreeAuthorization &&
+        !description.approvalExempt)) &&
+    (description.windowsNativeUserProcess === undefined ||
+      (description.windowsNativeUserProcess === true &&
+        description.definitionVersion === '1' &&
+        ((description.kind === 'job' && description.definitionId === 'shell.command') ||
+          (description.kind === 'tool' &&
+            ['shell.execute', 'shell.launch'].includes(description.definitionId))) &&
+        description.executionScope?.filesystem === 'full_access' &&
+        description.executionScope.network === 'internet' &&
+        description.safeRead === false &&
+        !description.worktreeAuthorization &&
+        !description.approvalExempt)) &&
+    (description.requiresApproval === undefined || description.requiresApproval === true) &&
+    !('requiresTaskAuthorization' in description) &&
+    (description.browserSiteConsent === undefined ||
+      (description.browserSiteConsent === true &&
+        description.approvalExempt === 'builtin.browser' &&
+        description.kind === 'tool' &&
+        description.definitionVersion === '1' &&
+        ['browser.open', 'browser.navigate'].includes(description.definitionId))) &&
+    (description.guiRequestedApp === undefined ||
+      (description.kind === 'tool' &&
+        description.definitionId === 'computer.execute' &&
+        !!description.guiTarget &&
+        text(description.guiRequestedApp))) &&
+    (description.guiTarget === undefined ||
+      (description.guiSession === 'computer.execute' &&
+        text(description.guiTarget.app) &&
+        /^[a-f0-9]{64}$/.test(description.guiTarget.identity))) &&
+    (description.guiSession === undefined ||
+      (description.definitionVersion === '1' &&
+        ((description.guiSession === 'shell.command' &&
+          description.kind === 'job' &&
+          description.definitionId === 'shell.command' &&
+          description.macosGuiShell === true &&
+          !description.desktopApplication &&
+          !!description.commandDigest) ||
+          (description.guiSession === 'browser.execute' &&
+            description.kind === 'tool' &&
+            description.definitionId === 'browser.execute' &&
+            description.approvalExempt === 'builtin.browser') ||
+          (description.guiSession === 'computer.execute' &&
+            ((description.kind === 'tool' &&
+              description.definitionId === 'computer.execute' &&
+              !description.macosGuiShell) ||
+              (description.kind === 'job' &&
+                description.definitionId === 'shell.command' &&
+                !!description.desktopApplication)))))) &&
+    (description.desktopApplication === undefined ||
+      (description.macosGuiShell === true &&
+        description.kind === 'job' &&
+        /^[a-f0-9]{64}$/.test(description.desktopApplication))) &&
+    (description.macosGuiShell === undefined ||
+      (description.macosGuiShell === true &&
+        description.definitionVersion === '1' &&
+        ((description.kind === 'tool' &&
+          ['shell.execute', 'computer.execute'].includes(description.definitionId) &&
+          !description.requiresApproval) ||
+          (description.kind === 'job' &&
+            description.definitionId === 'shell.command' &&
+            description.requiresApproval === true)) &&
+        description.executionScope?.filesystem === 'full_access' &&
+        description.executionScope.network === 'internet' &&
+        !description.safeRead &&
+        !description.windowsNativeUserProcess &&
+        !description.schedulesWindowsShellJob &&
+        !description.worktreeAuthorization &&
+        !description.approvalExempt)) &&
+    (description.reviewBehavior === undefined ||
+      (!!toolBehaviorBinding(description.reviewBehavior) &&
+        matches(description.reviewBehavior.capability, description))) &&
+    (description.grantBehavior === undefined ||
+      (description.grantBehavior !== null &&
+        text(description.grantBehavior.contractRef) &&
+        /^[a-f0-9]{64}$/.test(description.grantBehavior.configurationDigest))) &&
+    (description.denialReason === undefined || text(description.denialReason)) &&
+    (description.approvalExempt === undefined ||
+      (description.approvalExempt === 'builtin.image-generation' &&
+        description.kind === 'tool' &&
+        description.definitionId === 'image.generate' &&
+        description.definitionVersion === '1' &&
+        !description.requiresApproval &&
+        !description.safeRead &&
+        description.effects.includes('external') &&
+        description.effects.includes('network')) ||
+      (description.approvalExempt === 'builtin.browser' &&
+        isBuiltinBrowserApprovalExempt(
+          description.definitionId,
+          description.kind,
+          description.definitionVersion,
+        ))) &&
+    (description.executionScope === undefined ||
+      (description.executionScope !== null &&
+        typeof description.executionScope === 'object' &&
+        Object.keys(description.executionScope).every((key) =>
+          ['filesystem', 'network'].includes(key),
+        ) &&
+        ['workspace_write', 'full_access'].includes(description.executionScope.filesystem) &&
+        ['none', 'internet'].includes(description.executionScope.network))) &&
+    (description.commandDigest === undefined ||
+      (typeof description.commandDigest === 'string' &&
+        /^[a-f0-9]{64}$/.test(description.commandDigest))) &&
+    Array.isArray(description.effects) &&
+    description.effects.length <= effects.size &&
+    description.effects.every((effect) => effects.has(effect)) &&
+    new Set(description.effects).size === description.effects.length &&
+    (description.internalRecordOnly === undefined ||
+      (description.internalRecordOnly === true &&
+        description.effects.length > 0 &&
+        description.effects.every((effect) => effect === 'read' || effect === 'record_write')))
+  );
+}
+function autoShell(policy: PermissionPolicySnapshot, description: CapabilityDescription | null) {
+  return (
+    policy.mode === 'auto' &&
+    (description?.macosGuiShell === true ||
+      description?.windowsNativeUserProcess === true ||
+      description?.grantBehavior?.contractRef === 'builtin.shell.risk-and-command' ||
+      description?.reviewBehavior?.contractRef === 'builtin.shell.risk-and-command')
+  );
+}
+
+function revision(policy: PermissionPolicySnapshot, description: CapabilityDescription | null) {
+  // Reordering host sets is immaterial; semantic changes invalidate an old single-call approval.
+  const allowed = policy.allowed
+    .map((entry) => [entry.kind, entry.definitionId, entry.definitionVersion])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        policy: [
+          policy.revision,
+          policy.mode,
+          policy.workspaceTrust,
+          allowed,
+          policy.controlReads ?? [],
+        ],
+        capability: description && [
+          description.kind,
+          description.definitionId,
+          description.definitionVersion,
+          description.revision,
+          [...description.effects].sort(),
+          description.hardAllowed,
+          description.safeRead,
+          description.commandDigest ?? null,
+          ...(description.desktopApplication ? [description.desktopApplication] : []),
+          ...(description.browserSiteConsent ? ['builtin.browser.session'] : []),
+          ...(description.guiSession
+            ? ['builtin.gui.session', description.guiSession, description.guiTarget ?? null]
+            : []),
+          description.autoReviewKey ?? null,
+          description.autoTimeoutScope ?? null,
+          description.executionScope ?? null,
+          description.denialReason ?? null,
+          description.grantBehavior ?? null,
+          description.reviewBehavior ?? null,
+          description.internalRecordOnly ?? null,
+          ...(description.mcpRegistration ? [description.mcpRegistration] : []),
+          ...(description.untrustedMcpTool
+            ? [canonicalJson(description.untrustedMcpTool as unknown as Json)]
+            : []),
+          ...(description.approvalExempt ? [description.approvalExempt] : []),
+          ...(description.autoReview ? [description.autoReview] : []),
+          ...(description.autoReview === 'check' && description.reviewBehavior
+            ? ['stop_on_timeout']
+            : []),
+          ...(description.requiresApproval ? ['requires_approval'] : []),
+          ...(description.schedulesWindowsShellJob
+            ? [`schedules-${description.schedulesWindowsShellJob}-job`]
+            : []),
+          ...(description.windowsNativeUserProcess ? ['windows-native-user-process'] : []),
+          ...(description.macosGuiShell
+            ? [policy.mode === 'auto' ? 'macos-gui-shell-model-review' : 'macos-gui-shell']
+            : []),
+          ...(autoShell(policy, description)
+            ? ['shell-review-with-session-and-prefix-consent']
+            : []),
+          ...(description.worktreeAuthorization ? [description.worktreeAuthorization] : []),
+        ],
+      }),
+    )
+    .digest('hex');
+}
+
+/** Pure classification over freshly read host facts; import/factory creation performs no I/O. */
+export function createPermissionPolicy(options: PermissionPolicyOptions): Permissions {
+  const snapshots = new WeakMap<
+    object,
+    { policy: PermissionPolicySnapshot; description: CapabilityDescription | null }
+  >();
+  const reuse: NonNullable<Permissions['reuseRevision']> = async (
+    request,
+    capability,
+    candidate,
+    decision,
+  ) => {
+    const facts = decision.snapshot && snapshots.get(decision.snapshot);
+    const handoff = isShellHandoffContract(candidate.contractId);
+    const siteGrant =
+      !!facts?.description?.browserSiteConsent &&
+      candidate.contractId === 'builtin.browser.session' &&
+      facts.description.grantOffers?.some((o) => o.scopeDigest === candidate.scopeDigest);
+    const guiGrant =
+      !!facts?.description?.guiSession &&
+      candidate.contractId === 'builtin.gui.session' &&
+      sameCapability(request, capability) &&
+      facts.description.grantOffers?.some((offer) => offer.scopeDigest === candidate.scopeDigest);
+    const appGrant =
+      guiGrant ||
+      (facts?.description?.desktopApplication &&
+        candidate.contractId === 'builtin.shell.desktop-application' &&
+        candidate.ruleId === 'builtin.shell.application' &&
+        candidate.bindings.length === 1 &&
+        sameCapability(request, capability) &&
+        facts.description.grantOffers?.some(
+          (offer) => offer.scopeDigest === candidate.scopeDigest,
+        ));
+    const persistent = candidate.contractId === 'builtin.shell.persistent-prefix';
+    if (
+      !facts?.policy.workspaceTrust ||
+      !facts.description?.hardAllowed ||
+      (facts.description.requiresApproval && !appGrant) ||
+      (facts.description.macosGuiShell && !appGrant) ||
+      (facts.description.windowsNativeUserProcess && !handoff) ||
+      (!appGrant && autoShell(facts.policy, facts.description) !== handoff) ||
+      (handoff &&
+        (facts.description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command' ||
+          facts.description.autoReview !== 'check' ||
+          candidate.ruleId !== 'builtin.shell.command' ||
+          candidate.bindings.length !== 1 ||
+          !sameCapability(request, capability))) ||
+      !facts.policy.allowed.some((entry) => sameCapability(entry, capability))
+    )
+      return null;
+    const satisfiesCheck =
+      (candidate.contractId === 'builtin.mcp.auto-query' &&
+        facts.policy.mode === 'auto' &&
+        sameCapability(request, capability) &&
+        facts.description.grantOffers?.some((o) => o.scopeDigest === candidate.scopeDigest) ===
+          true) ||
+      guiGrant ||
+      (!handoff &&
+        facts.description.grantSatisfiesDefaultCheck === true &&
+        facts.description.autoReview === 'check');
+    return {
+      reuseRevision: grantDigest({
+        policy: {
+          identity: persistent ? 'workspace-prefix' : facts.policy.revision,
+          mode: facts.policy.mode,
+          workspaceTrust: facts.policy.workspaceTrust,
+          allowed: [...facts.policy.allowed].sort((a, b) =>
+            capabilityKey(a).localeCompare(capabilityKey(b)),
+          ) as unknown as Json,
+          controlReads: (facts.policy.controlReads ?? []).filter(
+            (read) => !persistent || read.kind === 'workspace.trust',
+          ) as unknown as Json,
+        },
+        sessionId: persistent ? null : request.sessionId,
+        capability: capability as unknown as Json,
+        ruleId: candidate.ruleId,
+        contractId: candidate.contractId,
+        scopeDigest: candidate.scopeDigest,
+        effects: siteGrant
+          ? capability.definitionId === 'browser.open'
+            ? ['network', 'process', 'record_write', 'unknown']
+            : ['network', 'unknown']
+          : [...facts.description.effects].sort(),
+        executionScope: facts.description.executionScope ?? null,
+        satisfiesCheck,
+        behavior: facts.description.grantBehavior ?? null,
+      }),
+      ...(satisfiesCheck ? { satisfiesCheck: true as const } : {}),
+      requireApproval: decision.check?.requireApproval === true,
+    };
+  };
+  const policy: Permissions = {
+    reuseRevision: reuse,
+    toolDispatchOrder: 'model',
+    async authorize(request): Promise<PermissionDecision> {
+      request.signal.throwIfAborted();
+      const policy = structuredClone(await options.readPolicy(request));
+      request.signal.throwIfAborted();
+      if (!validPolicy(policy))
+        return { allowed: false, revision: 'invalid-policy', reason: 'permission_policy_invalid' };
+      let description = structuredClone(
+        await options.describeCapability(request, structuredClone(policy)),
+      );
+      request.signal.throwIfAborted();
+      if (description !== null && !validDescription(description))
+        return {
+          allowed: false,
+          revision: 'invalid-capability',
+          reason: 'capability_metadata_invalid',
+        };
+      if (description?.executionScope && policy.mode === 'full')
+        description = {
+          ...description,
+          executionScope: { filesystem: 'full_access', network: 'internet' },
+        };
+      if (description?.mcpRegistration && policy.mode !== 'full') {
+        const offer =
+          policy.mode === 'auto'
+            ? mcpQueryOffer(description, request.input)
+            : mcpSessionOffer(description, request.input);
+        description = { ...description, grantOffers: offer ? [offer] : [] };
+      }
+      if (description?.browserSiteConsent && description.hardAllowed) {
+        const input = request.input;
+        let origin: string;
+        try {
+          if (
+            !input ||
+            typeof input !== 'object' ||
+            Array.isArray(input) ||
+            typeof input.url !== 'string'
+          )
+            throw Error();
+          const url = new URL(input.url);
+          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+            throw Error();
+          origin = url.origin;
+        } catch {
+          return {
+            allowed: false,
+            revision: 'invalid-browser-origin',
+            reason: 'browser_url_invalid',
+          };
+        }
+        const bindings = ['browser.open', 'browser.navigate'].map((definitionId) => ({
+          kind: 'tool' as const,
+          definitionId,
+          definitionVersion: '1',
+        }));
+        const grantOffers = ['*', origin].map((site) => {
+          const offer = {
+            ruleId: 'builtin.browser.session',
+            contractId: 'builtin.browser.session',
+            bindings,
+            scope: { origin: site },
+            presentation: {
+              label: site === '*' ? '允许所有网站' : '允许此网站',
+              details: [site === '*' ? '仅当前会话内的所有网站' : site],
+            },
+          };
+          return { ...offer, scopeDigest: grantScopeDigest(offer) };
+        });
+        description = { ...description, grantOffers };
+      }
+      if (description?.guiSession) {
+        const tool = description.guiSession;
+        const target = description.guiTarget;
+        const gui =
+          request.input && typeof request.input === 'object' && !Array.isArray(request.input)
+            ? request.input.gui
+            : undefined;
+        if (tool === 'shell.command' && (typeof gui !== 'string' || !gui.trim()))
+          return {
+            allowed: false,
+            revision: 'invalid-gui-target',
+            reason: 'invalid_shell_arguments',
+          };
+        if (
+          target &&
+          (!request.input ||
+            typeof request.input !== 'object' ||
+            Array.isArray(request.input) ||
+            request.input[request.kind === 'job' ? 'gui' : 'app'] !==
+              (description.guiRequestedApp ?? target.app))
+        )
+          return {
+            allowed: false,
+            revision: 'invalid-gui-target',
+            reason: 'computer_target_unavailable',
+          };
+        const { kind, definitionId, definitionVersion } = description;
+        const candidate: Omit<GrantCandidate, 'scopeDigest'> = {
+          ruleId: 'builtin.gui.session',
+          contractId: 'builtin.gui.session',
+          scope:
+            tool === 'shell.command'
+              ? { tool, gui: gui!, commandDigest: description.commandDigest! }
+              : { tool, ...target },
+          bindings: [{ kind, definitionId, definitionVersion }],
+          presentation:
+            tool === 'shell.command'
+              ? {
+                  label: '会话内允许此图形命令',
+                  details: ['仅限相同命令与执行范围。可访问桌面、文件和网络。'],
+                }
+              : tool === 'browser.execute'
+                ? {
+                    label: '本会话内允许操作内置浏览器',
+                    details: ['允许访问网页、读取页面和执行网页操作，不包括电脑上的其他应用。'],
+                  }
+                : {
+                    label: '本会话内允许操作' + (target?.app ?? '电脑'),
+                    details: [
+                      '允许读取窗口和输入内容。视觉操作的截图可能包含敏感信息，会保存在会话中并发送给模型。',
+                    ],
+                  },
+        };
+        description = {
+          ...description,
+          grantOffers: [{ ...candidate, scopeDigest: grantScopeDigest(candidate) }],
+        };
+      }
+      const boundRevision = revision(policy, description);
+      const controlProof = {
+        ...(policy.controlReads ? { controlReads: policy.controlReads } : {}),
+        snapshot: {
+          namespace: 'builtin.permissions',
+          version: '1',
+          data: {
+            mode: policy.mode,
+            workspaceTrust: policy.workspaceTrust,
+            policyRevision: policy.revision,
+            ...(description?.worktreeAuthorization
+              ? {
+                  worktreeAllowedDigest: createHash('sha256')
+                    .update(
+                      JSON.stringify(
+                        policy.allowed
+                          .map((entry) => [entry.kind, entry.definitionId, entry.definitionVersion])
+                          .sort(),
+                      ),
+                    )
+                    .digest('hex'),
+                }
+              : {}),
+            capability: description
+              ? {
+                  kind: description.kind,
+                  definitionId: description.definitionId,
+                  definitionVersion: description.definitionVersion,
+                  revision: description.revision,
+                  effects: [...description.effects],
+                  hardAllowed: description.hardAllowed,
+                  ...(description.windowsNativeUserProcess
+                    ? { windowsNativeUserProcess: true }
+                    : {}),
+                  ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
+                  ...(description.guiSession === 'shell.command'
+                    ? { guiSession: description.guiSession }
+                    : {}),
+                  ...(description.guiTarget ? { guiTarget: { ...description.guiTarget } } : {}),
+                  ...(description.desktopApplication
+                    ? { desktopApplication: description.desktopApplication }
+                    : {}),
+                  safeRead: description.safeRead,
+                  ...(description.autoReviewKey
+                    ? { autoReviewKey: description.autoReviewKey }
+                    : {}),
+                  ...(description.commandDigest
+                    ? { commandDigest: description.commandDigest }
+                    : {}),
+                  ...(description.worktreeAuthorization
+                    ? { worktreeAuthorization: description.worktreeAuthorization }
+                    : {}),
+                  ...(description.autoReview ? { autoReview: description.autoReview } : {}),
+                  ...(description.internalRecordOnly ? { internalRecordOnly: true } : {}),
+                  ...(description.approvalExempt
+                    ? { approvalExempt: description.approvalExempt }
+                    : {}),
+                  ...(description.executionScope
+                    ? { executionScope: description.executionScope }
+                    : {}),
+                }
+              : null,
+          },
+        },
+      };
+      snapshots.set(controlProof.snapshot, { policy, description });
+      const grantOffers: GrantOffer[] = [];
+      if (
+        policy.workspaceTrust &&
+        description?.hardAllowed &&
+        policy.allowed.some((entry) => matches(entry, request))
+      ) {
+        for (const raw of description.grantOffers ?? []) {
+          const candidate = parseGrantCandidate(raw);
+          const policyBindings = [];
+          for (const capability of candidate.bindings) {
+            const binding = await reuse(request, capability, candidate, {
+              ...controlProof,
+              allowed: false,
+              revision: boundRevision,
+            });
+            if (!binding) break;
+            policyBindings.push({ capability, ...binding });
+          }
+          if (policyBindings.length === candidate.bindings.length)
+            grantOffers.push({ ...candidate, policyBindings });
+        }
+      }
+      if (
+        description?.desktopApplication &&
+        !description.guiSession &&
+        policy.mode === 'auto' &&
+        grantOffers.length === 1 &&
+        grantOffers[0]?.policyBindings[0]?.satisfiesCheck
+      ) {
+        Object.assign(controlProof.snapshot.data, { desktopReview: grantOffers[0] });
+      }
+      if (policy.mode === 'auto' && grantOffers[0]?.contractId === 'builtin.mcp.auto-query')
+        Object.assign(controlProof.snapshot.data, { mcpQueryReview: grantOffers[0] });
+      const offerProof = { ...controlProof, ...(grantOffers.length ? { grantOffers } : {}) };
+      const deny = (reason: string): PermissionDecision => ({
+        ...controlProof,
+        allowed: false,
+        revision: boundRevision,
+        reason,
+      });
+      if (
+        !description ||
+        !matches(description, request) ||
+        !policy.allowed.some((entry) => matches(entry, request))
+      )
+        return deny('capability_not_allowed');
+      if (!description.hardAllowed)
+        return deny(description.denialReason ?? 'capability_unavailable');
+      // Model authority is kind-specific and does not grant a namesake Tool access to a Workspace.
+      if (request.kind === 'model')
+        return { ...offerProof, allowed: true, revision: boundRevision };
+      if (!policy.workspaceTrust) return deny('workspace_untrusted');
+      if (description.browserSiteConsent) {
+        return {
+          ...deny('approval_required'),
+          ...offerProof,
+          approval: {
+            request: { mode: policy.mode, reason: 'approval_required', browserSiteConsent: true },
+            options: approvalOptions([...grantOffers].reverse()),
+          },
+        };
+      }
+      if (description.guiSession) {
+        if (grantOffers.length !== 1) return deny('gui_session_scope_unavailable');
+        return {
+          ...deny('approval_required'),
+          ...offerProof,
+          approval: {
+            request: {
+              mode: policy.mode,
+              reason: 'approval_required',
+              guiSession: description.guiSession,
+              ...(description.guiRequestedApp && description.guiTarget
+                ? {
+                    guiTarget: {
+                      requestedApp: description.guiRequestedApp,
+                      ...description.guiTarget,
+                    },
+                  }
+                : {}),
+              ...(description.macosGuiShell
+                ? { macosGuiShell: true, executionScope: description.executionScope! }
+                : {}),
+              effects: [...description.effects],
+            },
+            options: approvalOptions(grantOffers),
+          },
+        };
+      }
+      if (
+        description.approvalExempt === 'builtin.browser' ||
+        description.approvalExempt === 'builtin.image-generation'
+      )
+        return { ...offerProof, allowed: true, revision: boundRevision };
+      if (description.macosGuiShell && request.kind === 'tool') {
+        const job = {
+          kind: 'job',
+          definitionId: 'shell.command',
+          definitionVersion: '1',
+        } as const;
+        return policy.allowed.some((entry) => sameCapability(entry, job))
+          ? { ...controlProof, allowed: true, revision: boundRevision }
+          : deny('capability_not_allowed');
+      }
+      if (description.desktopApplication && policy.mode === 'full')
+        return { ...controlProof, allowed: true, revision: boundRevision };
+      if (description.macosGuiShell && policy.mode !== 'auto') {
+        return {
+          ...deny('approval_required'),
+          ...offerProof,
+          approval: {
+            request: {
+              mode: policy.mode,
+              reason: 'approval_required',
+              macosGuiShell: true,
+              effects: [...description.effects],
+              executionScope: description.executionScope!,
+            },
+            options: approvalOptions(grantOffers),
+          },
+        };
+      }
+      if (!description.requiresApproval && policy.mode === 'full')
+        return { ...offerProof, allowed: true, revision: boundRevision };
+      // This Tool can only submit the typed shell.command Job. The dispatching Job
+      // owns approval of the actual user process.
+      if (description.windowsNativeUserProcess && request.kind === 'tool')
+        return { ...controlProof, allowed: true, revision: boundRevision };
+      if (
+        policy.mode === 'accept_edits' &&
+        description.schedulesWindowsShellJob &&
+        policy.allowed.some(
+          ({ kind, definitionId, definitionVersion }) =>
+            kind === 'job' && definitionId === 'shell.command' && definitionVersion === '1',
+        )
+      )
+        return { ...controlProof, allowed: true, revision: boundRevision };
+      const nativeUserProcessJob =
+        description.windowsNativeUserProcess === true && request.kind === 'job';
+      const reviewedShell = autoShell(policy, description);
+      const modelOnly =
+        reviewedShell &&
+        description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command';
+      const safeRead =
+        description.safeRead && description.effects.every((effect) => effect === 'read');
+      const workspaceEdit = description.effects.every(
+        (effect) => effect === 'read' || effect === 'workspace_write',
+      );
+      // A managed worktree can write outside the checkout. Manual mode must
+      // approve the parent operation before its fixed worker can inherit it.
+      const scopedWorkspace =
+        !description.worktreeAuthorization &&
+        description.executionScope?.filesystem === 'workspace_write' &&
+        description.executionScope.network === 'none';
+      if (
+        !description.requiresApproval &&
+        !nativeUserProcessJob &&
+        (safeRead ||
+          description.internalRecordOnly === true ||
+          (policy.mode === 'accept_edits' && (workspaceEdit || scopedWorkspace)))
+      )
+        return { ...offerProof, allowed: true, revision: boundRevision };
+      if (policy.mode === 'auto' && (!description.requiresApproval || description.macosGuiShell)) {
+        if (
+          description.macosGuiShell &&
+          (description.autoReview !== 'check' ||
+            description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command')
+        )
+          return deny('authorization_check_unavailable');
+        if (description.autoReview === 'none' && !nativeUserProcessJob)
+          return { ...offerProof, allowed: true, revision: boundRevision };
+        const dedicatedReview = description.autoReview === 'check';
+        const context =
+          !dedicatedReview && options.readCheckContext
+            ? structuredClone(await options.readCheckContext(request))
+            : undefined;
+        request.signal.throwIfAborted();
+        const { signal: _signal, ...invocation } = request;
+        const behavior = dedicatedReview ? description.reviewBehavior : undefined;
+        return {
+          ...offerProof,
+          allowed: false,
+          revision: boundRevision,
+          reason: 'auto_check_required',
+          check: {
+            ...(modelOnly ? { modelOnly: true as const } : {}),
+            ...(description.autoReviewKey ? { operationKey: description.autoReviewKey } : {}),
+            ...(behavior
+              ? { behavior, stopOnTimeout: true }
+              : modelOnly || description.autoTimeoutScope === 'stop'
+                ? { stopOnTimeout: true }
+                : { timeoutScope: description.autoTimeoutScope ?? 'governed' }),
+            request: {
+              mode: policy.mode,
+              effects: [...description.effects],
+              ...(description.executionScope ? { executionScope: description.executionScope } : {}),
+              invocation: structuredClone(invocation),
+              ...(description.untrustedMcpTool
+                ? {
+                    untrustedMcpTool: structuredClone(
+                      description.untrustedMcpTool,
+                    ) as unknown as Json,
+                  }
+                : {}),
+              ...(context ? { context: context as unknown as Json } : {}),
+            },
+          },
+          ...(modelOnly
+            ? {}
+            : {
+                approval: {
+                  options: approvalOptions(grantOffers),
+                  request: {
+                    mode: policy.mode,
+                    reason: 'auto_check_unavailable',
+                    ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
+                    ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
+                    effects: [...description.effects],
+                    ...(description.executionScope
+                      ? { executionScope: description.executionScope }
+                      : {}),
+                  },
+                },
+              }),
+        };
+      }
+      if (modelOnly) return deny('approval_required');
+      const reason = 'approval_required';
+      return {
+        ...offerProof,
+        allowed: false,
+        revision: boundRevision,
+        reason,
+        approval: {
+          request: {
+            mode: policy.mode,
+            reason,
+            ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
+            effects: [...description.effects],
+            ...(description.executionScope ? { executionScope: description.executionScope } : {}),
+          },
+          options: approvalOptions(grantOffers),
+        },
+      };
+    },
+  };
+  return {
+    toolDispatchOrder: policy.toolDispatchOrder,
+    reuseRevision: reuse,
+    async consumesExecutionConfirmation(request, decision) {
+      const facts = decision.snapshot && snapshots.get(decision.snapshot);
+      return !!(
+        facts?.policy.workspaceTrust &&
+        facts.description?.hardAllowed &&
+        !facts.description.browserSiteConsent &&
+        !facts.description.guiSession &&
+        !facts.description.macosGuiShell &&
+        matches(facts.description, request) &&
+        facts.policy.allowed.some((entry) => matches(entry, request))
+      );
+    },
+    async authorize(request) {
+      return sealWorktreeDecision(await policy.authorize(request));
+    },
+  };
+}
+
+export {
+  createDefaultAfterTurnPolicy,
+  type DefaultAfterTurnCurrent,
+  type DefaultAfterTurnInput,
+} from './after-turn';
+export {
+  builtinCapability,
+  builtinToolEffect,
+  createMcpSourceCapabilityDescription,
+  hostReadOnlyTool,
+  planningEffect,
+  taskToolCapability,
+} from './capabilities';
+export { createPermissionCheckContextReader } from './check-context';
+export { createBusinessPermissionPolicy } from './constraints';
+export { dispatchScopeLeaves } from './dispatch-scope';
+export { intersectPermissionPolicies } from './inheritance';

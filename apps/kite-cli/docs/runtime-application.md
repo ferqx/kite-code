@@ -1,7 +1,7 @@
 # Runtime Application client boundary
 
 本页是 `apps/kite-cli` 的owner-local current authority，描述terminal App与parent-owned App Server Runtime Application的边界。Host/Store composition见
-[`apps/kite-service/docs/runtime-application.md`](../../kite-service/docs/runtime-application.md)。
+[`apps/kite-service/docs/runtime-application.md`](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/docs/runtime-application.md)。
 
 ## 当前组合
 
@@ -27,10 +27,9 @@ legacy Service。
 ## 生命周期
 
 client `close`/TUI facade `dispose`关闭自身stdio connection、subscription、snapshot observer、presentation resource和parent-owned child；
-不会删除Session facts或隐式`cancelAll`。Ctrl+C通过exact Runtime cancel command作用于当前Turn。显式legacy Service stop/restart仍是独立
-lifecycle command，并非默认Runtime lifecycle。
+不会删除Session facts或隐式`cancelAll`。Ctrl+C通过exact Runtime cancel command作用于当前Turn。显式 daemon 的 `kite server stop/restart` 仍是独立生命周期命令，不属于默认 parent-owned Runtime 的 close。
 
 ## 验证
 
-`bun test apps/kite-cli/test/cli.test.ts apps/kite-cli/test/service-mode apps/kite-cli/test/isolated/tui-runtime-client-conformance.test.ts apps/kite-cli/test/tui-exit-coordinator.test.ts`、
+`bun test apps/kite-cli/test/cli.test.ts apps/kite-cli/test/service-mode apps/kite-cli/test/tui-runtime-client-conformance.test.ts apps/kite-cli/test/tui-exit-coordinator.test.ts`、
 `bun run --cwd apps/kite-cli typecheck`。

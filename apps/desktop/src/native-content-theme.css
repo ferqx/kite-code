@@ -1,0 +1,213 @@
+/* The title bar, panels and portals inherit the same desktop palette. */
+.kite-client .client-content-frame {
+  --diagram-accent: var(--foreground);
+  --diagram-secondary: var(--muted-foreground);
+  --markdown-code-background: light-dark(#f8f8f8, var(--card));
+  --markdown-inline-code-background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  color: var(--foreground);
+}
+
+.kite-client .client-main-panel {
+  --ui-text-size: 13px;
+  --markdown-inline-code-radius: 5px;
+  font-size: var(--ui-text-size);
+  color: var(--foreground);
+}
+
+.kite-client .client-main-panel .message.user .user-message-body {
+  --user-message-padding-block: 8px;
+  --user-message-background: var(--message-tint);
+  padding: var(--user-message-padding-block) 16px;
+  border-radius: var(--radius);
+  background: var(--user-message-background);
+}
+
+.kite-client .client-main-panel .typeset-chat {
+  --markdown-rule: var(--border);
+  font-size: var(--conversation-text-size);
+  font-weight: 430;
+  line-height: 1.625;
+}
+
+.kite-client .client-main-panel .typeset-chat a[href] {
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+
+.kite-client .client-main-panel .typeset-chat :where(h1, h2, h3, h4, h5, h6) {
+  margin-block: 18px 9px;
+  letter-spacing: 0;
+}
+
+.kite-client .client-main-panel .typeset-chat h1 {
+  padding-block-end: 0.3em;
+  border-block-end: 1px solid var(--markdown-rule);
+  font-size: 1.5em;
+  line-height: calc(4 / 3);
+}
+
+.kite-client .client-main-panel .typeset-chat h2 {
+  padding-block-end: 0.3em;
+  border-block-end: 1px solid var(--markdown-rule);
+  font-size: 1.25em;
+  line-height: 1.4;
+}
+
+.kite-client .client-main-panel .typeset-chat h3 {
+  font-size: 1.125em;
+  line-height: calc(14 / 9);
+}
+
+.kite-client .client-main-panel .typeset-chat h4 {
+  font-size: 1em;
+  line-height: 1.5;
+}
+
+.kite-client .client-main-panel .typeset-chat :is(h5, h6) {
+  font-size: 1em;
+}
+
+.kite-client .client-main-panel .typeset-chat :where(h1, h2, h3, h4, h5, h6) + * {
+  margin-block-start: 0;
+}
+
+.kite-client .client-main-panel .typeset-chat > :first-child,
+.kite-client .client-main-panel .typeset-chat :where(blockquote, th, td, li) > :first-child {
+  margin-block-start: 0;
+}
+
+.kite-client .client-main-panel .typeset-chat > :last-child,
+.kite-client .client-main-panel .typeset-chat :where(blockquote, th, td, li) > :last-child {
+  margin-block-end: 0;
+}
+
+.kite-client .client-main-panel .typeset-chat :is(h1, h2):last-child {
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+
+.kite-client .client-main-panel .typeset-chat :where(ul, ol):not(.contains-task-list) {
+  padding-inline-start: 1.3em;
+}
+
+.kite-client .client-main-panel .typeset-chat li {
+  padding-inline-start: 1px;
+}
+
+.kite-client .client-main-panel .typeset-chat li + li,
+.kite-client .client-main-panel .typeset-chat li > :where(ul, ol) {
+  margin-block-start: 2px;
+}
+
+.kite-client .client-main-panel .typeset-chat blockquote:not(.markdown-alert) {
+  padding: 9px 13px;
+  border-inline-start: 4px solid var(--muted-foreground);
+  border-radius: 2px;
+  background: var(--accent);
+  color: var(--foreground);
+  font-weight: 400;
+}
+
+.kite-client .client-main-panel .typeset-chat :not(pre) > code {
+  padding: 1px 4px;
+  font-size: 0.92em;
+  font-weight: 400;
+}
+
+.kite-client .client-main-panel .typeset-chat .markdown-code-block {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.kite-client .client-main-panel .typeset-chat pre {
+  padding: 8px 16px 15px;
+  border-radius: 0 0 11px 11px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.kite-client .client-main-panel .markdown-code-block [data-slot="code-block-header"] {
+  min-height: 32px;
+  padding: 7px 12px 0;
+  color: var(--muted-foreground);
+}
+
+.kite-client .client-main-panel .typeset-chat .markdown-code-block:has(.markdown-diagram-scroll) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.kite-client .client-main-panel .typeset-chat table {
+  border-collapse: collapse;
+  font-size: 1em;
+  line-height: inherit;
+}
+
+.kite-client .client-main-panel .typeset-chat :where(th, td) {
+  min-width: 5rem;
+  padding: 7px 10px;
+  border: 0;
+}
+
+.kite-client .client-main-panel .typeset-chat :where(th, td) + :where(th, td) {
+  border-inline-start: 0;
+}
+
+.kite-client .client-main-panel .typeset-chat thead th {
+  border-block-end: 1px solid var(--input);
+  white-space: normal;
+}
+
+.kite-client .client-main-panel .typeset-chat :where(tbody, tfoot) :where(th, td) {
+  border-block-end: 0;
+}
+
+.kite-client .client-main-panel .typeset-chat tbody tr + tr :where(th, td) {
+  border-block-start: 1px solid var(--input);
+}
+
+.kite-client .client-main-panel .prompt-editor {
+  font-size: var(--ui-text-size);
+  line-height: 30px;
+}
+
+[data-theme="dark"] .kite-client .client-main-panel .typeset-chat :is(.hljs-comment, .hljs-quote) {
+  color: var(--muted-foreground);
+}
+
+[data-theme="dark"]
+  .kite-client
+  .client-main-panel
+  .typeset-chat
+  :is(.hljs-keyword, .hljs-literal) {
+  color: var(--info-foreground);
+}
+
+[data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-string {
+  color: #d5a18a;
+}
+
+[data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-title {
+  color: #cdbf90;
+}
+
+[data-theme="dark"]
+  .kite-client
+  .client-main-panel
+  .typeset-chat
+  :is(.hljs-type, .hljs-built_in, .hljs-title.class_) {
+  color: #83c2b2;
+}
+
+[data-theme="dark"]
+  .kite-client
+  .client-main-panel
+  .typeset-chat
+  :is(.hljs-attr, .hljs-variable, .hljs-property) {
+  color: #a3c4d7;
+}
+
+[data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-number {
+  color: #abbea0;
+}

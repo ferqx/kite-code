@@ -83,6 +83,8 @@ export type OutputBlockVariant =
        * Local-only slash-command echoes intentionally omit it.
        */
       messageId?: string;
+      /** Client-local identity for joining one optimistic submission to its receipt. */
+      localPromptId?: string;
       /** Live-only echo shown before the authoritative Runtime user.message arrives. */
       pendingEcho?: boolean;
     }
@@ -100,14 +102,19 @@ export type OutputBlockVariant =
       /** Terminal duration retained off-screen so reasoning that arrives after
        *  model.responded can still attach the one canonical Thinking header. */
       modelDurationMs?: number;
+      /** Content-free Agent mailbox fact used to update replayed status in place. */
+      agentMailStatus?: {
+        identity: string;
+        stage: 'accepted' | 'input_prepared' | 'result_settled';
+      };
       /** Recognized structural component whose shell is visible while complete
        * child rows are appended. The hidden source retains the unfinished row. */
       streamingComponent?: 'code' | 'table';
       streamingSource?: string;
-      /** 被文本关闭的纯思考块并入的时长（ms，ADR-0026）。存在时在文本块顶部
+      /** 被文本关闭的纯思考块并入的时长（ms）。存在时在文本块顶部
        *  渲染暗色 "Thinking Xs" 题头行；独立思考块已删除，时长全量转移。
        *  Elapsed (ms) of a pure-thinking block merged in when text closed it
-       *  (ADR-0026). Renders a dim "Thinking Xs" header above the content;
+       *  Renders a dim "Thinking Xs" header above the content;
        *  the standalone block was removed with its elapsed fully transferred. */
       thoughtElapsedMs?: number;
       /** Complete reasoning revealed only after model.responded, merged with the Thought header. */
@@ -226,7 +233,7 @@ export type OutputBlockVariant =
       subagentId: string;
       role: SubAgentRole;
       task: string;
-      status: 'running' | 'suspended' | 'done' | 'error' | 'cancelled';
+      status: 'creating' | 'running' | 'suspended' | 'done' | 'error' | 'interrupted' | 'cancelled';
       summary: string;
       toolCallCount: number;
       durationMs: number;
@@ -465,7 +472,7 @@ export interface TuiState {
 }
 
 export interface PendingSubagentTerminal {
-  readonly status: 'done' | 'error' | 'cancelled';
+  readonly status: 'done' | 'error' | 'interrupted' | 'cancelled';
   readonly summary: string;
   /** Durable revision at which the terminal was observed, when available. */
   readonly revision?: number;

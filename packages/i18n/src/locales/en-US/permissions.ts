@@ -1,0 +1,41 @@
+export default {
+  'placeholder': 'Approval mode',
+  'heading': 'How should Kite approve actions?',
+  'helper': 'Choose an approval mode for this chat',
+  'followDefault': 'Use default',
+  'accept_editsLabel': 'Workspace edits',
+  'accept_editsMenuLabel': 'Workspace edits',
+  'accept_editsDetail':
+    'Read and edit workspace files. Accessing other files or the internet requires approval.',
+  'autoLabel': 'Auto-review',
+  'autoMenuLabel': 'Auto-review',
+  'autoDetail': 'Read and edit verified workspace files. The model reviews external changes.',
+  'fullLabel': 'Full access',
+  'fullMenuLabel': 'Full access',
+  'fullDetail':
+    'Allow external writes and internet access. Extremely dangerous actions remain blocked.',
+  'currentMode': 'Permission: {label}',
+  'changingMode': 'Permission: {label}, changing',
+  'name': 'Permission',
+  'fullTitle': 'Enable full access?',
+  'fullDescription':
+    'Kite can run commands, read and write files, and access the internet without asking each time.',
+  'fileRisk': 'Files may be overwritten or deleted',
+  'privacyRisk': 'Sensitive data may be exposed, with consequences that are hard to undo',
+  'fullConfirm': 'Enable full access',
+  'confirmationFailed': 'Permission confirmation did not complete. Please try again.',
+  'remove': 'Remove project “{name}”?',
+  'detail':
+    'Removes the local project registration and all chat listings, and requests that active tasks stop. History is retained until tasks end and the grace period expires. Offline maintenance can then clean it up after you quit. Records of unfinished or unconfirmed runs are retained. Working files are not deleted.',
+  'keep': 'Keep project',
+  'confirmRemove': 'Remove project',
+  'delete': 'Delete “{name}”?',
+  'projectSkill':
+    'This removes the skill from the project configuration and moves “{folder}” and all its files to the trash.',
+  'skill': 'This moves the skill and its files to the trash.',
+  'cancel': 'Cancel',
+  'confirm': 'Delete',
+  'provider': 'This deletes the connection.',
+  'models': 'This deletes the connection and all linked model configurations ({count}).',
+  'confirmProvider': 'Delete provider',
+};

@@ -1,26 +1,37 @@
 # Workspace 文件系统共享边界 — Provider 单入口
 
 状态：active
-范围：`packages/runtime-spi/src/workspace-filesystem-provider.ts`、`packages/builtin-runtime/src/filesystem/`、`packages/builtin-runtime/src/git/runtime-module.ts`、`apps/kite-service/src/bootstrap/runtime/tool-pipeline-prepared.ts`、五个由 Builtin catalog 投影的 filesystem operation、`packages/builtin-runtime/src/filesystem/preimage-artifacts.ts`、`packages/agent-kernel/src/`、`packages/builtin-runtime/src/model/runtime-context.ts`、`packages/builtin-runtime/src/sandbox/path-utils.ts`
+范围：`packages/runtime-spi/src/workspace-filesystem-provider.ts`、`packages/builtin-runtime/src/filesystem/`、`packages/builtin-runtime/src/filesystem/runtime-module.ts`、`apps/kite-service/src/bootstrap/runtime/tool-pipeline-prepared.ts`、五个由 Builtin catalog 投影的 filesystem operation、`packages/builtin-runtime/src/filesystem/preimage-artifacts.ts`、`packages/agent-kernel/src/`、`packages/builtin-runtime/src/model/runtime-context.ts`、`packages/builtin-runtime/src/sandbox/path-utils.ts`
 读取时机：修改 `read_file`/`edit_file`/`write_file`、filesystem Provider/grant、preimage/ready/commit、durable freshness、二进制检测、编码处理、换行正规化、runtime context 路径格式、search 遍历与 `.gitignore` 过滤时必读。
 验证：`bun test packages/builtin-runtime/test packages/runtime-spi/test packages/runtime-host/test tests/runtime tests/sandbox`、`bun run check:core-boundary`、`bun run check:docs-impact`。
 
-相关：ADR-0111、ADR-0113、ADR-0118、ADR-0122、ADR-0131。
+相关：[Agent Note 0111](../../.agents/notes/implemented/feature/2026-08-18-governed-local-provider-seams.md)、[Agent Note 0113](../../.agents/notes/implemented/architecture/2026-08-18-descriptor-relative-workspace-mutation-publication.md)、[Agent Note 0118](../../.agents/notes/implemented/feature/2026-08-18-trusted-workspace-unrestricted-file-access.md)、[Agent Note 0122](../../.agents/notes/implemented/bug-fix/2026-08-18-windows-handle-locked-workspace-mutation.md)、[Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)。
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+
+## 当前统一 Files 与历史 Provider
+
+V1.3 正式 Service 的 Files 工具及检查点恢复沿 `@kite-ai/agent/files`、原 Core 派发和可信 Workspace scope，不调用下方旧 `WorkspaceFilesystemProvider`。共享六工具、完整正文、baseline、预览及 restore／remove 的当前合同归 [Files owner](../../packages/agent/src/tools/files/README.md)。[平台分派](../../packages/agent/src/tools/files-io.ts)现接 POSIX 原 FD 和 Windows x64 原 HANDLE；Windows 不改普通 Workspace 既有 DACL，拒绝 reparse／名称等价绕过，实际原生和安装版资格仍未完成。
+
+`files.write@3` 的 create-only 工作区写入可以在原父能力下逐组件创建缺失目录；不使用 ambient recursive mkdir，不越过链接／保护边界，不改已有 ACL。外部写入、覆盖、编辑和 byte recovery 不扩张目录创建范围；新建目录不归文件恢复删除。取得／关闭不确定仍进入原 unknown 而不重放，当前机制、验证和原生 ABI 归上述 Files owner。
+
+当前验证使用[现有隔离 runner](../../scripts/test-plan.ts)，按[默认执行与隔离](../../tests/README.md#默认执行与隔离)独立运行 `packages/agent/test/isolated/files` 及 Service 原 Files／checkpoint 完整文件；Windows 原生用例必须在 actual win32 运行，不因 backend unavailable 而 skip。Windows file flush／目录身份核对不宣称 POSIX directory fsync或断电持久性，来源和 unknown 约束不变。本文下方保留历史 Provider 机制与仍适用的安全经验，不能把旧生产权威或测试当成新入口的运行证明。
 
 ## 设计目标
 
 在 Windows/Linux/macOS 三平台下，读取、编辑准备与提交使用同一 Local Provider 解码和目标身份，且任何
 Workspace filesystem I/O 都不能绕过 Tool Pipeline 的 durable intent 与 purpose-bound grant。
 
-## 当前生产权威（PS-01 + RM-12）
+## 历史生产权威（PS-01 + RM-12）
 
 生产文件能力的唯一 contract seam 是 `@kite-ai/runtime-spi` 的 `WorkspaceFilesystemProvider`，其三个 purpose
 隔离入口为 `observe`、`prepareMutation` 与 `commitMutation`。`@kite-ai/builtin-runtime/filesystem` 的
 `LocalWorkspaceFilesystemProvider`、grant/evidence、diff 与 descriptor-relative internal helper 是唯一可以为
 受治理文件工具导入 host filesystem/native API 的生产 backend。五个 Builtin catalog filesystem entry 只保留 schema、Policy、approval、protected-path 与 ExecutionTraits，不再含
-`execute/projectResult`。`kite-builtin-runtime-git` 是 `read_file/search_content/search_files/write_file/edit_file`
-及 typed `git_inspect` 的唯一 Runtime executor owner；Runner/Controller 只在 durable acknowledgement 后把当前
-Tool Pipeline dispatcher 或 Git broker 作为 invocation-scoped mechanism 注入 selected environment，不能执行旧
+`execute/projectResult`。`kite-builtin-runtime-filesystem` module 是 `read_file/search_content/search_files/write_file/edit_file`
+的唯一 Runtime executor owner；为解释已有 receipt，文件工具的持久 provider ID 仍是 `kite-builtin-runtime-git`，
+但它不注册 Git 操作。Runner/Controller 只在 durable acknowledgement 后把当前
+Tool Pipeline dispatcher 作为 invocation-scoped mechanism 注入 selected environment，不能执行旧
 handler、异常 fallback 或双写。原 `file.ts`/`search.ts` 已移到
 `tests/helpers/` 中的旧 fixture 只作为差分 oracle，不能被 production 导入，也不是 Provider failure 的 fallback。
 
@@ -38,11 +49,11 @@ grant 绑定 thread、turn、Tool Call、invocation、capability revision、effe
 path-policy revision、JSON-safe file boundary、approval summary、完整 operation 与 TTL，并以 canonical
 binding digest 检测同进程 identity drift；它不是密码学 authenticity。Runtime 的 `searchBoundaryDigest` 与
 protocol 的 `protectedPathRevision` 保留字段名；文件
-工具按 ADR-0118 固定空的 path-name deny/allow projection，其 digest 仍进入 intent/grant。purpose 不匹配、
+工具按 [Agent Note 0118](../../.agents/notes/implemented/feature/2026-08-18-trusted-workspace-unrestricted-file-access.md) 固定空的 path-name deny/allow projection，其 digest 仍进入 intent/grant。purpose 不匹配、
 过期、重复消费、取消、Workspace/path/operation/identity/preimage 漂移均 fail closed。commit 会在写入前重新
 捕获 no-follow/followed/nearest-existing parent identity。Unix commit 从已 pin 的 ancestor descriptor
 逐段使用 no-follow `openat`/`mkdirat` 创建 parent，并以同一 pinned parent descriptor 完成 exclusive temp create、
-`unlinkat` cleanup 与 `renameat` 发布。Windows 则按 ADR-0122 以 `CreateFileW` 打开 ancestor/parent 的
+`unlinkat` cleanup 与 `renameat` 发布。Windows 则按 [Agent Note 0122](../../.agents/notes/implemented/bug-fix/2026-08-18-windows-handle-locked-workspace-mutation.md) 以 `CreateFileW` 打开 ancestor/parent 的
 non-reparse directory handle，并排除 `FILE_SHARE_DELETE`；temporary sibling 的写入、flush 与 `MoveFileExW`
 replacement 全程处于这些 handle 锁定的目录内。两条路径都不回退到未经 pin 的 path-based rename。
 最后一次 identity 重验前发现 hardlink、symlink swap 或 stale preimage 保持零文件写入；final check 后的
@@ -61,20 +72,7 @@ Artifact 中。既有 `tool.queued` arguments 与 `tool.finished.resultMeta` 仍
 但它们不构成 Provider grant、target identity 或 freshness authority；旧 rewind checkpoint 只是
 best-effort 次级投影，不授权 commit。
 
-## 根因：runtime context 教模型用 POSIX 路径
-
-`buildCacheableRuntimeContext` 原先的逻辑：
-
-```
-Shell: bash — use bash syntax, use POSIX paths (e.g. /d/work, not D:\work)
-Workspace: /d/work/my-project
-```
-
-模型忠实地对所有工具使用 POSIX 路径。host MSYS2 bash 原生理解 `/d/...`；Windows restricted-token
-使用的 isksh 不提供 drive mount，因此其 adapter 把字面量 shell path token 转为 `D:/...` 后执行。
-这两种 `shell_execute` 路径都有效，但 `read_file` 直接调用 Node.js `fs`，无法解析 `/d/...`。
-
-## 架构
+## 路径与身份防御
 
 ### 三层防御
 
@@ -104,7 +102,7 @@ Pipeline dispatcher。普通读取可以把 Workspace 外路径密封为 `pathSc
 模式 exact approval。该 scope 只允许 observe，
 不能进入 prepare/commit。Workspace 外 mutation 只有在 Policy 已批准且 sealed operation 为
 `pathScope=approved_external` 时可由 Provider 接受。Workspace 内 mutation 使用 `workspace_only`，Workspace
-物理位置和 `.git`/`.env`/`.ssh`/`.codex`/`.agents` 等名称不产生第二次拒绝。Provider 不从 mode、用户
+物理位置和 `.git`/`.env`/`.ssh`/`.agents` 等名称不产生第二次拒绝。Provider 不从 mode、用户
 字符串或未受治理的 boolean 自行扩大 mutation scope。
 
 旧进程内 `read-state` 不再是生产 freshness authority。freshness 来自 Runtime capability invocation 的
@@ -129,7 +127,7 @@ Local Provider 的所有文本观察共享同一 `decodeText` 核心（编码检
 
 | 入口                                | I/O            | 使用场景                                                              |
 | ----------------------------------- | -------------- | --------------------------------------------------------------------- |
-| `observe(read_file/search_content)` | Local Provider | 只在 observe grant 验证后读取并返回有界 observation                   |
+| `observe(read_file/search_content)` | Local Provider | 只在 observe grant 验证后读取完整 observation，或返回显式请求的行区间 |
 | `prepareMutation`                   | Local Provider | 零写入捕获目标 identity 与完整 preimage                               |
 | `commitMutation`                    | Local Provider | 重验 prepare identity/preimage 后使用同目录临时文件和 rename 原子发布 |
 
@@ -139,19 +137,19 @@ Local Provider 的所有文本观察共享同一 `decodeText` 核心（编码检
 Provider descriptor 读取字节 → 编码检测(BOM) → 解码+剥离BOM → 二进制检测(无BOM时) → normalizeEOL → 返回
 ```
 
-Local Provider 的搜索遍历使用同一 no-symlink-follow 目录身份规则，并设置 observation byte/match 上限；
+Local Provider 的搜索遍历使用同一 no-symlink-follow 目录身份规则，不设置文件观察字节数或匹配总数的默认额度；
 遍历目录、entry 与 content file 之间协作式让出 event loop，避免大型生产搜索独占 TUI/Runtime loop。
 `.gitignore` 语义过滤后，`search_files` 结果稳定排序；`.git` 不再被文件 Provider 硬跳过，模型传入的 search glob 保留既有 brace
 alternatives（例如 `*.{log,txt}`）。旧 async search 实现只保留为测试 oracle，生产 nonblocking 保证由
 Local Provider 自身提供。ancestor 与 local `.gitignore` 都在 sealed boundary 判定后以 `O_NOFOLLOW` 打开，
-绑定 regular-file identity，并采用 1 MiB 上限读取；symlink、identity 漂移、越界 canonical target 或超限
-metadata 都使搜索 fail closed。
+绑定 regular-file identity，并分块解码、逐行解析完整内容，不以旧 1 MiB 大小限制拒绝有效规则；
+symlink、identity 漂移或越界 canonical target 仍使搜索 fail closed。
 
 文件 path evaluator 仍复用 `canonicalPathForComparison()` 解析最近存在祖先与 symlink identity，并保留
 lexical Workspace identity，但其授权语义按 operation 分开：read path evaluator 对有效路径 allow，Policy 对
 敏感 external direct read 与全部 external recursive search 追加模式感知授权；write 对 canonical
 Workspace 内目标 allow、对外部目标返回 prompt；execute 对 Workspace 内目标同样 allow，只对 Workspace 外
-identity 应用整体边界。因而当前受信任 Workspace 可位于任意宿主目录，且其中 `.git`、`.env`、`.ssh`、`.codex`、
+identity 应用整体边界。因而当前受信任 Workspace 可位于任意宿主目录，且其中 `.git`、`.env`、`.ssh`、
 `.agents` 等内容可由文件工具读写；宿主祖先名称不能降低 Workspace 信任。
 
 Builtin frozen catalog 的 entry gate 与 Pipeline 仍会在异步审批后重新捕获 canonical target。外部 read 使用只读
@@ -160,7 +158,7 @@ exact approved invocation 才能形成 `approved_external`。已批准 read/muta
 protected-path 二次拒绝。Local Provider 不导入 Policy，只机械执行空的文件
 path-name projection与 scope、canonical/no-follow identity、preimage/stale/ready/commit 约束。symlink/parent
 swap若把 `workspace_only` 目标移到 Workspace 外会拒绝；若仍解析到 Workspace 内的另一路径，则按当前受信任
-Workspace 语义继续执行并由 freshness/TOCTOU evidence 约束。按 ADR-0131，Shell、MCP executable/cwd 与原生
+Workspace 语义继续执行并由 freshness/TOCTOU evidence 约束。按 [Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)，Shell、MCP executable/cwd 与原生
 sandbox 的 execute/process 投影也不得以内部名称缩小 canonical Workspace；typed Git 仍保留独立 schema、
 repository hostile 检查与 capability routing，但不再依赖 Workspace `.git` 的原生名称级 deny。
 
@@ -219,21 +217,23 @@ repository hostile 检查与 capability routing，但不再依赖 Workspace `.gi
 `old_string` 未找到；多命中且未设置 `replace_all=true` 时返回模糊匹配错误；显式
 `replace_all=true` 才替换全部精确命中。宽松匹配不是 production fallback。
 
-### 工具输出截断（`packages/builtin-runtime/src/filesystem/projection.ts`）
+### 完整文件结果与 Shell 输出续读
 
-Shell execution adapter 在命令运行期间先以每路 256 KiB 的固定内存 head+tail capture 持续 drain stdout/stderr，防止最终投影前出现无界完整输出副本；capture 超限会写入明确 omission marker。其后 `truncateProjectedOutput` 对单路超过 4000 字符的模型输出继续做 head+tail 截断，中间标注省略行数；`truncateProjectedStreams` 对 stdout/stderr 两路分别套用同一规则（shell_execute、search_content、search_files 经 `spec.projectResult()` 的 `streams` 字段投影）。失败时两路输出都保留，Runner 只消费该模型投影，不再自带第二份模型截断实现。
+`read_file` 省略 `limit` 时返回从 `offset` 起的全部剩余源行；显式 `limit` 只选择调用者请求的行区间。
+文件结果不再受默认 2000 行、64 KiB 字符或单行前缀裁剪约束，`search_content`、`search_files` 和
+mutation 结果也不再套用 Shell 的短预览投影。显式分页仍返回准确行号与下一行 offset，带尾随换行的文件
+不得把终止空字符串计为额外源行。
 
-`read_file` 同时应用源行分页与模型结果硬上限。模型省略 `limit` 时，`readFile()` 默认只选择
-2000 个源行；显式 `limit` 仍可请求更小或更大的行区间，但 `readFileSpec.projectResult()` 产生的
-完整模型可见字符串（包括截断 marker）不得超过 64 KiB 字符。投影优先保留完整行，并返回
-`continue with offset=N`，其中 `N` 必须是最后一个完整可见源行的下一行；模型可用该 offset
-继续读取。若单个源行本身超过 64 KiB，该行只暴露有界前缀，marker 必须明确 `line N clipped`
-以及现有 line offset 无法在行内无损续读，不能虚构 continuation offset。
+Provider observation 的 `rawContent` 保留换行正规化后的完整文件文本，供 Pipeline 生成 digest-only
+observation；这份 raw 副本不单独进入 RuntimeState 或 transcript。模型历史只接纳本次已经投影的工具结果，
+`rawResultDigest` 对本次行号化结果取摘要，不能用已选行区间推断整文件 freshness。
 
-截断只改变模型投影：Provider observation 的 `rawContent` 保留换行正规化后的完整文件文本，供
-Pipeline 生成 digest-only observation，但正文不得进入 RuntimeState 或 transcript。`resultMeta.truncated` 区分完整与部分投影，
-`rawResultDigest` 对截断前的本次行号化结果取摘要。带尾随换行的文件不得把终止空字符串计为
-额外源行，保证 `toLine` 与 continuation offset 不超过 `totalLines`。
+正常 Shell 的完整 stdout/stderr 由 Managed Shell owner 持续写入私有磁盘 spool，内存中的 head+tail
+capture 和 `shell_execute` 的 4000 字符投影仅作为终态预览。普通终态也返回准确 Shell 句柄，模型通过
+`shell_read` 的 cursor 分页读完完整输出；每页保留完整 UTF-8 字符，并按实际 JSON 编码长度适配通信边界，
+`moreOutput` 指示后续内容。只返回终态正文的 executor 按路补写，已收到流式输出的路不重复追加预览。
+分页与预览不限制累计输出量，也不把省略的中间内容伪装为完整结果。写入失败必须使执行失败，不能发布
+完整捕获承诺；临时 spool 与句柄由当前 Runtime 生命周期管理，宿主重启后不接管旧输出。
 
 ### rg exit code 1 ≠ error（`packages/builtin-runtime/src/catalog-contract.ts`、`packages/builtin-runtime/src/model/prompts/system-prompt-current.txt`）
 
@@ -253,12 +253,9 @@ Subagent 在入口处将 `input.workspace` 经 `resolve()` 规范化；模型可
 
 - `msys2ToWindowsPath(path)` — 单个路径精确转换，`/d/foo` → `D:\foo`；PS-01 后只用于明确的兼容/测试边界，生产 filesystem operation 使用 runtime context 指示的原生路径
 - `normalizeMsys2PathsInText(text)` — 正则匹配全部 `/X/...` 模式并转换，用于 `shell.ts`
-- `normalizeMsys2DrivePathsInShellCommand(command)` — 只把 Windows shell token boundary 上的字面量
-  `/X/...` 前缀转换为保留正斜杠的 `X:/...`，供 restricted-token isksh adapter 使用；不转换 URL、
-  `/dev/null` 或相对路径
 - `canonicalPathForComparison(path)` / `isPathInsideWorkspace(workspace, target)` — 对已存在的最近祖先调用 `realpath`，再拼回尚未创建的后缀；Approval Policy、file 边界与 search 遍历共同使用，确保 macOS `/var` 与 `/private/var`、符号链接 workspace 等文件系统别名不会被误判为外部路径，同时仍能识别通过符号链接逃逸工作区的目标。
 
-前两个 MSYS2 转换函数均以 `process.platform !== "win32"` 短路，Linux/macOS 完全透传。
+上述两个 MSYS2 转换函数均以 `process.platform !== "win32"` 短路，Linux/macOS 完全透传。
 
 ## 跨平台行为
 
@@ -289,50 +286,9 @@ capability surface 不得把文件工具读取误分类为原生进程 external-
 
 ```bash
 bun run typecheck
-bun test tests/isolated/tools.test.ts
+bun test tests/isolated/exclusive/tools.test.ts
 bun test apps/kite-service/test/tool-definitions.test.ts apps/kite-service/test/tool-policy.test.ts apps/kite-service/test/isolated/runtime/agent.integration.test.ts apps/kite-service/test/subagent-runner.test.ts tests/integration/builtin-runtime/context.test.ts
-bun test tests/tui-system/scenarios/subagent-approval.test.ts
-bun test apps/kite-cli/test/tui-reducer.test.ts apps/kite-cli/test/tui-layout.test.tsx apps/kite-service/test/isolated/runtime/cli-runtime-coordinator.test.ts apps/kite-service/test/runtime/runtime-session-coordinator.test.ts
 ```
-
-### LOAD_SESSION 未设置 nextBlockId + blockIndex 删除（`sessionReducer.ts`、`handleClientEvent.ts`、`helpers.ts`）
-
-`LOAD_SESSION` 从 DB 加载会话的 turns/blocks 后未更新 `nextBlockId`，新事件创建的
-block 与已加载 block ID 冲突 → `replaceBlockById` 的 `findIndex` 替换了 wrong block → `tool_done` 永远找不到目标。
-
-修复：
-
-- `LOAD_SESSION` 中加入 `nextBlockId: Math.max(state.nextBlockId, maxBlockIdInTurns(loadedTurns) + 1)`
-- `SWITCH_SESSION` 原先已有此逻辑，提取 `maxBlockIdInTurns` 到 `helpers.ts` 复用
-- 彻底删除 `blockIndex` 手动缓存（`callId→blockId` 映射，6 处同步点），换用 `findBlock`/`hasBlock` 全量扫描，消除所有缓存一致性 bug 类别
-
-### 子 agent 取消/异常收尾（`agentReducer.ts`、`subagent/tool-adapter.ts`、`SubAgentBlock.tsx`）
-
-- `cancelRunningBlocks`：Esc 取消时在 `running: false` 之前同步将 running subagent/tool_card 标记为 `"Cancelled"`，防止状态被 `<Static>` 永久冻结
-- `AbortError` 识别为 `"Cancelled"` 而非 `"The operation was aborted."`
-- `subagent_error` 事件携带 `summary`/`toolCallCount`/`durationMs`，TUI 与 `subagent_done` 一样展示步骤全景
-- done/error/cancelled 三态统一用 `●` 圆点（与 `tool_card` 一致），running 态用 `⠋` spinner
-
-### Runtime 工具结果渐进展示
-
-- Runtime 可将同一模型响应内连续、免审且已证明无副作用的兼容内置读取组成并行批次，不设置额外固定小批次上限；每项仍独立
-  投影工具生命周期事件，TUI 在并发执行期间按实际 started/progress/terminal 事件渐进刷新。
-- `tool.queued` 只保留为 Runtime 调度事实，不创建可见工具块；启动前取消的读取不展示
-  Cancelled；只有开始执行，或开始前直接失败且需要展示诊断时才进入消息列表。审批目标只在
-  Footer 展示待授权命令，不因等待审批而物化。用户拒绝或取消任一工具审批会中止整个当前
-  turn：未开始读取保持不可见，已开始读取按 cancelled 收尾（ADR-0049）。
-- task 子 agent 与普通工具都通过 Runtime/Tool Controller 调度，不建立 UI 专用执行通道。
-- `tool.started` 是工具实际开始执行的唯一计时边界。若早到的 `tool_call` 已以 `running`
-  乐观物化卡片，TUI 仍须以 `tool.started` 重置该卡片的计时基线；排队、审批、admission
-  等执行前阶段不得计入命令耗时。`tool.started` 之后的 executor/sandbox preparation 属于本次
-  受治理执行，仍应如实计入。`tool_done` handler 使用这条基线计算 `elapsedMs`，且不得被后续
-  投影覆盖。
-
-### `<Static key={blockRenderCacheKey}>`（`useStaticContent.tsx`、`App.tsx`）
-
-- `<Static>` item key 使用`blockRenderCacheKey(block)`的canonical visual digest；只有projector sealed item可以提交，
-  同一RenderEpoch内已提交item不可变。
-- settled turns 缓存从纯计数改为 fingerprint 驱动，捕获取消后 block 状态变更
 
 ## 关联文档
 

@@ -1,0 +1,18 @@
+{
+  "name": "@kite-ai/plugins",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./google-workspace": "./src/google-workspace.ts",
+    "./brand": "./src/brand.ts",
+    "./releases": "./src/releases.ts"
+  },
+  "scripts": {
+    "build": "bun build ./src/index.ts ./src/brand.ts ./src/releases.ts ./src/google-workspace.ts --outdir ./dist --target node --packages external",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun run ../../scripts/run-owned-tests.ts .",
+    "sync:tools": "bun scripts/sync-plugin-tools.ts"
+  }
+}

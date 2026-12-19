@@ -1,7 +1,7 @@
 import { Box, Text } from 'ink';
 import React, { useMemo, useRef } from 'react';
 import terminalStringWidth from 'string-width';
-import { useWindowSize } from '#kite-cli/tui/hooks/useWindowSizeSig';
+import { useWindowSize } from '#kite-cli/tui/hooks/use-window-size-sig';
 import { type Theme, useTheme } from '#kite-cli/tui/theme';
 
 interface MarkdownBlockProps {

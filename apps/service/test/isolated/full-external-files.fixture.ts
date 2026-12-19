@@ -1,0 +1,447 @@
+import { expect } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createRuntime } from '@kite-ai/agent';
+import { createArtifactStore } from '@kite-ai/agent/artifacts';
+import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
+import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
+import { selectProfile } from '@kite-ai/agent/profile';
+import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
+import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
+import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+
+// Historical paths remain protected after retiring the Files delivery adapter.
+const retiredOutputDirectory = (profile: string, store: string, session: string) =>
+  join(
+    profile,
+    'files',
+    ...[store, session].map((value) => createHash('sha256').update(value).digest('hex')),
+    'outputs',
+  );
+
+export type Body = {
+  messages: { role: string; content: string }[];
+  tools: { function: { name: string; description: string; parameters: unknown } }[];
+};
+export type Paths = {
+  root: string;
+  workspace: string;
+  target: string;
+  privateTarget: string;
+  output: string;
+  foreignOutput: string;
+};
+export type Call = { name: string; input: Json };
+export type Program = (
+  body: Body,
+  step: number,
+  actor: 'root' | 'child',
+  paths: Paths,
+) => Call | readonly Call[] | null;
+
+export async function fixture(options: {
+  mode?: 'full' | 'accept_edits' | 'auto';
+  editOnly?: boolean;
+  failBatchSnapshot?: boolean;
+  afterBatchPublication?: () => Promise<void>;
+  afterBatchSettlement?: () => Promise<void>;
+  fixtureParent?: string;
+  forbidHumanApproval?: boolean;
+  childFileCeiling?: 'approval' | 'deny';
+  beforeDispatch?: 'demote' | 'untrust';
+  decision?: 'approve' | 'deny' | 'ask_user' | 'unavailable' | 'timeout' | 'cancel' | 'invalid';
+  humanAnswer?: 'approve' | 'deny';
+  task?: (paths: Paths) => string;
+  beforeAnswer?: (paths: Paths) => void;
+  batchAnswer?: (
+    card: import('@kite-ai/agent/storage').InteractionRecord,
+    paths: Paths,
+  ) => 'approve' | 'deny' | 'hold';
+  decisionTool?: string;
+  retryTimeouts?: number;
+  reviewInputLimitStatus?: 400 | 413;
+  beforeReview?: (body: Body, paths: Paths) => void | Promise<void>;
+  assistantText?: (step: number) => string;
+  businessFinish?: (body: Body, step: number) => 'length' | 'eof' | 403 | undefined;
+  compressionSummary?: string;
+  program: Program;
+}) {
+  const root = realpathSync(
+    mkdtempSync(join(options.fixtureParent ?? tmpdir(), 'kite-full-external-files-')),
+  );
+  const workspace = join(root, 'workspace');
+  mkdirSync(workspace);
+  const profile = selectProfile({ dataRoot: join(root, 'profiles'), profile: 'test' });
+  privateDirectory(profile.profilePath);
+  const paths = {
+    root,
+    workspace,
+    target: join(root, 'external', 'missing-parent', 'report.txt'),
+    privateTarget: join(profile.profilePath, 'must-not-create.txt'),
+    output: '',
+    foreignOutput: '',
+  };
+  const requests: Body[] = [];
+  const reviewInputs: Body[] = [];
+  let reviewing = false;
+  let reviewRequests = 0;
+  const steps = new Map<string, number>();
+  const provider = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as Body;
+      if (!body.tools?.length) {
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'check', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+        if (
+          options.compressionSummary &&
+          body.messages.some((message) =>
+            message.content.endsWith('Focus (user data): Capture the option discussion.'),
+          )
+        ) {
+          return new Response(
+            `${frame({ content: options.compressionSummary }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
+            { headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+        reviewInputs.push(body);
+        await options.beforeReview?.(body, paths);
+        reviewing = true;
+        reviewRequests += 1;
+        if (options.reviewInputLimitStatus)
+          return Response.json(
+            {
+              error: {
+                code:
+                  options.reviewInputLimitStatus === 400
+                    ? 'context_length_exceeded'
+                    : 'request_too_large',
+                message: 'private limit details',
+              },
+            },
+            { status: options.reviewInputLimitStatus },
+          );
+        if (reviewRequests <= (options.retryTimeouts ?? 0))
+          return new Response(JSON.stringify({ error: { message: 'controlled timeout' } }), {
+            status: 408,
+            headers: { 'content-type': 'application/json' },
+          });
+        const review = body.messages
+          .map((message) => fixtureReviewRequest(message.content))
+          .find((candidate) => candidate?.target);
+        const decision =
+          !options.decisionTool || review?.target?.definitionId === options.decisionTool
+            ? options.decision
+            : 'approve';
+        if (decision === 'timeout') await Bun.sleep(1800);
+        if (decision === 'cancel') await Bun.sleep(300);
+        if (decision === 'unavailable')
+          return new Response('controlled unavailable reviewer', { status: 503 });
+        const answer =
+          decision === 'invalid'
+            ? 'not-json'
+            : JSON.stringify({
+                decision:
+                  decision === 'deny'
+                    ? 'reject'
+                    : decision === 'ask_user'
+                      ? 'ask_user'
+                      : 'approve_once',
+                reason: 'Controlled fixture decision',
+              });
+        return new Response(
+          `${frame({ content: answer }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
+      requests.push(body);
+      const actor = body.messages.some(
+        (message) => message.role === 'user' && message.content.startsWith('CHILD_'),
+      )
+        ? 'child'
+        : 'root';
+      const step = steps.get(actor) ?? 0;
+      steps.set(actor, step + 1);
+      const call = options.program(body, step, actor, paths);
+      const finish = options.businessFinish?.(body, step);
+      if (finish === 403)
+        return Response.json(
+          { error: { message: 'Controlled permanent failure' } },
+          { status: 403 },
+        );
+      const content = options.assistantText?.(step) ?? 'Controlled file journey finished.';
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: `full-files-${requests.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+      return new Response(
+        `${frame(
+          call
+            ? {
+                ...(finish === 'eof' ? { content } : {}),
+                tool_calls: (Array.isArray(call) ? call : [call as Call]).map(
+                  (member: Call, index) => ({
+                    index,
+                    id: Array.isArray(call)
+                      ? `call-${actor}-${step}-${index}`
+                      : `call-${actor}-${step}`,
+                    type: 'function',
+                    function: { name: member.name, arguments: JSON.stringify(member.input) },
+                  }),
+                ),
+              }
+            : { content },
+          null,
+        )}${finish === 'eof' ? '' : `${frame({}, finish ?? (call ? 'tool_calls' : 'stop'))}data: [DONE]\n\n`}`,
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    },
+  });
+  const configurationPath = join(profile.profilePath, 'config.jsonc');
+  writeFileSync(
+    configurationPath,
+    JSON.stringify({
+      // A targeted timeout still needs enough budget for its independently
+      // approved prerequisite read. Only the exact target's response is delayed.
+      autoApproval: {
+        timeoutMs: options.decision === 'timeout' ? 600 : 8000,
+      },
+      modelId: 'fixed',
+      models: [
+        {
+          id: 'fixed',
+          provider: 'compatible',
+          model: 'fixed',
+          baseURL: `${provider.url.href}v1`,
+        },
+      ],
+      tools: (options.editOnly
+        ? ['files.read', 'files.edit']
+        : ['files.read', 'files.write', 'files.edit', 'task.spawn', 'task.events', 'task.list']
+      ).map((id) => ({ id })),
+    }),
+  );
+  const host = createDefaultProcessConfiguration({
+    profile,
+    userConfigurationPath: configurationPath,
+    localCodex: false,
+    credentialBackend: createTemporaryCredentialBackend(),
+    ...(options.childFileCeiling
+      ? {
+          permissions: {
+            async authorize(request: AuthorizationRequest) {
+              const limited = request.sessionId !== 's' && request.definitionId === 'files.write';
+              return {
+                allowed: !limited,
+                revision: 'independent-child-file-ceiling',
+                ...(limited && options.childFileCeiling === 'approval'
+                  ? { approval: { request: { reason: 'independent_child_confirmation' } } }
+                  : limited
+                    ? { reason: 'independent_child_denial' }
+                    : {}),
+              };
+            },
+          },
+        }
+      : {}),
+  });
+  const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
+  const storeId = (await store.getMetadata()).storeId;
+  paths.output = join(retiredOutputDirectory(profile.profilePath, storeId, 's'), 'report.txt');
+  paths.foreignOutput = join(
+    retiredOutputDirectory(profile.profilePath, storeId, 'foreign-session'),
+    'report.txt',
+  );
+  const artifacts = createArtifactStore({ profile, store });
+  const locks = createWorkspaceSerialLocks(profile);
+  host.bindWorkspaceSerialLocks?.(locks);
+  let changedBeforeDispatch = false;
+  let management: ReturnType<NonNullable<typeof host.permissionManagement>>;
+  const observedStore = new Proxy(store, {
+    get(target, property) {
+      if (property === 'finishExecution' && options.afterBatchSettlement) {
+        return async (input: Parameters<typeof store.finishExecution>[0]) => {
+          const receipt = await store.finishExecution(input);
+          if (
+            receipt.definitionId === 'files.edit' &&
+            receipt.status === 'succeeded' &&
+            (receipt.decisionSource as Record<string, Json>).fileEditBatch
+          )
+            await options.afterBatchSettlement!();
+          return receipt;
+        };
+      }
+      if (property !== 'markDispatching') return Reflect.get(target, property);
+      return async (input: Parameters<typeof store.markDispatching>[0]) => {
+        const actual = await store.getExecution(input.executionId);
+        if (
+          options.beforeDispatch &&
+          !changedBeforeDispatch &&
+          actual?.definitionId === 'files.write' &&
+          (actual.input as { path?: string }).path === paths.target
+        ) {
+          changedBeforeDispatch = true;
+          if (options.beforeDispatch === 'demote') {
+            const mode = await management.readMode({
+              expectedStoreId: storeId,
+              subjectId: 'owner',
+              sessionId: 's',
+            });
+            await management.setMode({
+              expectedStoreId: storeId,
+              subjectId: 'owner',
+              commandId: 'demote-before-publish',
+              sessionId: 's',
+              mode: 'accept_edits',
+              makeDefault: false,
+              ifRevision: mode.revision,
+              ifDefaultRevision: mode.defaultRevision,
+            });
+          } else {
+            const trust = await management.readTrust({
+              expectedStoreId: storeId,
+              subjectId: 'owner',
+              workspaceId: 'w',
+            });
+            await management.setTrust({
+              expectedStoreId: storeId,
+              subjectId: 'owner',
+              commandId: 'untrust-before-publish',
+              workspaceId: 'w',
+              trusted: false,
+              ifRevision: trust.revision,
+              canonicalIdentity: trust.canonicalIdentity,
+              externalReadScopeDigest: trust.externalReadScopeDigest,
+            });
+          }
+        }
+        return store.markDispatching(input);
+      };
+    },
+  });
+  const observedArtifacts =
+    options.failBatchSnapshot || options.afterBatchPublication
+      ? new Proxy(artifacts, {
+          get(target, property) {
+            if (property !== 'publish') return Reflect.get(target, property);
+            return async (input: Parameters<typeof target.publish>[0]) => {
+              const execution =
+                input.scope.kind === 'execution' ? await store.getExecution(input.scope.id) : null;
+              if (input.mediaType === 'text/plain' && execution?.definitionId === 'files.edit') {
+                if (options.failBatchSnapshot)
+                  throw new Error('fixture-cannot-confirm-published-file');
+                await options.afterBatchPublication?.();
+              }
+              return target.publish(input);
+            };
+          },
+        })
+      : artifacts;
+  const runtime = createRuntime({
+    ...host,
+    store: observedStore,
+    artifacts: observedArtifacts,
+    workspaceSerialLocks: locks,
+    permissions: host.permissions!,
+  });
+  management = host.permissionManagement!(runtime);
+  await runtime.createWorkspace({
+    expectedStoreId: storeId,
+    id: 'w',
+    name: 'Owned external files',
+    rootUri: pathToFileURL(workspace).href,
+  });
+  await runtime.createSession({
+    expectedStoreId: storeId,
+    sessionId: 's',
+    commandId: 'create',
+    workspaceId: 'w',
+    subjectId: 'owner',
+    title: 'Full external file operations',
+  });
+  await initializeLivePermissionFixture({
+    runtime,
+    profile,
+    expectedStoreId: storeId,
+    sessionId: 's',
+    workspaceId: 'w',
+    subjectId: 'owner',
+    mode: options.mode ?? 'full',
+    trusted: true,
+  });
+  return {
+    ...paths,
+    runtime,
+    store,
+    storeId,
+    configurationPath,
+    management,
+    databasePath: profile.databasePath,
+    profilePath: profile.profilePath,
+    requests,
+    reviewInputs,
+    reviewing: () => reviewing,
+    reviewRequests: () => reviewRequests,
+    changed: () => changedBeforeDispatch,
+    async run(
+      commandId = 'work',
+      content = options.task?.(paths) ?? 'FULL_FILE_JOURNEY: operate only owned test targets.',
+    ) {
+      await runtime.submitCommand({
+        expectedStoreId: storeId,
+        sessionId: 's',
+        commandId,
+        subjectId: 'owner',
+        request: {
+          kind: 'run.start',
+          content,
+        },
+      });
+      let settled = false;
+      const completion = runtime.waitForCommand(commandId, { timeoutMs: 10000 }).finally(() => {
+        settled = true;
+      });
+      const end = Date.now() + 10000;
+      while (!settled && Date.now() < end) {
+        const { interactions } = await runtime.listInteractions({
+          expectedStoreId: storeId,
+          sessionId: 's',
+          state: 'pending',
+        });
+        if (options.forbidHumanApproval) expect(interactions).toEqual([]);
+        for (const card of interactions) {
+          options.beforeAnswer?.(paths);
+          const decision = options.batchAnswer?.(card, paths);
+          if (decision === 'hold') continue;
+          await runtime.answerInteraction({
+            expectedStoreId: storeId,
+            commandId: `answer-${card.id}`,
+            presentationSessionId: card.presentationSessionId,
+            interactionId: card.id,
+            expectedRevision: card.revision,
+            subjectId: 'owner',
+            answer:
+              (decision ?? options.humanAnswer ?? options.decision) === 'deny'
+                ? { kind: 'approval', decision: 'deny' }
+                : { kind: 'approval', decision: 'approve', optionId: 'once' },
+          });
+        }
+        await Bun.sleep(10);
+      }
+      await completion;
+    },
+    async close() {
+      await runtime.close();
+      await locks.close();
+      await artifacts.close();
+      await store.close();
+      provider.stop(true);
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}

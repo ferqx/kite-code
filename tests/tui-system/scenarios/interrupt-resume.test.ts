@@ -17,10 +17,18 @@
  * interrupt handling coverage.
  */
 
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cleanupTuiSystemFixtures } from '../harness/fixture-lifecycle';
 import { createMockModelServer } from '../harness/fixtures';
-import { submitCommand, submitUserMessage } from '../harness/input-helpers';
+import {
+  activateSessionSearch,
+  submitCommand,
+  submitUserMessage,
+  typeText,
+} from '../harness/input-helpers';
 import { createTuiSystemJourney, TUI_SYSTEM_JOURNEY_TEST_TIMEOUT_MS } from '../harness/journey';
 import { type PtyProcess, spawnReadyTui } from '../harness/pty-process';
 import {
@@ -75,6 +83,7 @@ describe('TUI PTY System — Interrupt Resume', () => {
         15000,
       );
 
+      await submitCommand(tui1, '/session rename Hello from tui1');
       const output = tui1.viewport();
       expect(screenContains(output, 'Hello from tui1')).toBe(true);
       expect(screenContains(output, 'Response from the first instance.')).toBe(true);
@@ -150,7 +159,7 @@ describe('TUI PTY System — Interrupt Resume', () => {
       expect(screenContains(panelOutput, '搜索')).toBe(true);
 
       // The session from tui1 should appear in the list.
-      // Session name is generated from the first user message by smart naming.
+      // The original Session keeps the explicit title set by this journey.
       expect(screenHasSessionRow(panelOutput, 'Hello from tui1', { active: false })).toBe(true);
     },
     TIMEOUT,
@@ -159,8 +168,9 @@ describe('TUI PTY System — Interrupt Resume', () => {
   step(
     'load persisted session → historical messages restored from DB',
     async () => {
-      // Runtime Server V1 keeps a fresh current row at index 0, so select the
-      // persisted historical row explicitly before loading it.
+      // Filter the exact original Session without assuming selector row order.
+      await activateSessionSearch(tui2);
+      await typeText(tui2, 'Hello from tui1');
       tui2.write('\x1b[B');
       await waitForCondition(
         () =>
@@ -211,7 +221,7 @@ describe('TUI PTY System — Interrupt Resume', () => {
         timeout: 15_000,
       });
       await waitForText(() => tui2.viewport(), 'Interrupted model turn before restart', 10_000);
-      expect(server.getRequestCount()).toBeGreaterThan(1);
+      expect(server.getWorkRequestCount()).toBeGreaterThan(1);
       expect(
         screenContains(tui2.viewport(), 'This response must not survive the terminated owner.'),
       ).toBe(false);
@@ -225,7 +235,13 @@ describe('TUI PTY System — Interrupt Resume', () => {
     'restart and load the interrupted session → historical content remains but no running state survives',
     async () => {
       server.setResponses([]);
-      tui3 = await spawnReadyTui({ cols: 120, rows: 40, mockServer: server, workspace });
+      tui3 = await spawnReadyTui({
+        cols: 120,
+        rows: 40,
+        mockServer: server,
+        workspace,
+        entryPath: join(import.meta.dir, '../fixtures/interrupt-owner-observation-tui.ts'),
+      });
       await submitCommand(tui3, '/resume');
       await waitForCondition(
         () =>
@@ -234,6 +250,8 @@ describe('TUI PTY System — Interrupt Resume', () => {
         'interrupted session row to become selectable after restart recovery',
         15_000,
       );
+      await activateSessionSearch(tui3);
+      await typeText(tui3, 'Hello from tui1');
       tui3.write('\x1b[B');
       await waitForCondition(
         () =>
@@ -248,12 +266,38 @@ describe('TUI PTY System — Interrupt Resume', () => {
       await waitForCondition(
         () =>
           screenContains(tui3.viewport(), 'Interrupted model turn before restart') &&
-          screenContains(tui3.viewport(), '❯'),
+          screenContains(tui3.viewport(), '❯') &&
+          !screenContains(tui3.viewport(), '会话列表'),
         'post-recovery Session event tail to finish replaying',
         15_000,
       );
 
+      console.log(
+        'Original interrupted public owner observations:',
+        readFileSync(`${workspace.dataRoot}-interrupt-owner.jsonl`, 'utf8'),
+      );
       const restored = tui3.viewport();
+      if (screenContains(restored, 'Working') || screenContains(restored, 'Thinking')) {
+        const database = new Database(workspace.databasePath, { readonly: true });
+        try {
+          console.error('Original interrupted restore viewport:', restored);
+          console.error(
+            'Original interrupted restore sources:',
+            JSON.stringify({
+              runs: database
+                .query('SELECT id,session_id,status,reason FROM run ORDER BY rowid')
+                .all(),
+              executions: database
+                .query(
+                  "SELECT id,session_id,run_id,kind,state FROM execution WHERE kind='model' ORDER BY rowid",
+                )
+                .all(),
+            }),
+          );
+        } finally {
+          database.close();
+        }
+      }
       expect(screenContains(restored, 'Hello from tui1')).toBe(true);
       expect(screenContains(restored, 'Interrupted model turn before restart')).toBe(true);
       expect(screenContains(restored, 'This response must not survive the terminated owner.')).toBe(

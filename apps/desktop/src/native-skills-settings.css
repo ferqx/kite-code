@@ -1,0 +1,187 @@
+.skill-detail-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+  gap: 1rem;
+  font-size: var(--ui-text-size);
+}
+
+.skill-detail-content .skill-document,
+.skill-detail-content .plugin-skill-body {
+  min-width: 0;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  user-select: text;
+}
+
+.skill-detail-content :is(.skill-document, .plugin-skill-body) pre {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  font-size: 13px;
+}
+
+.skill-document > p,
+.skill-detail-notice,
+.skill-read-failure > p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+.skill-detail-content .typeset-chat,
+.plugin-entry > .plugin-entry-summary {
+  max-inline-size: 46rem;
+}
+
+:is(.kite-client .client-main-panel, .plugin-skill-dialog) .plugin-entry .typeset-chat {
+  color: var(--foreground);
+  font-size: 0.925rem;
+  font-weight: 400;
+  line-height: 1.8;
+}
+:is(.kite-client .client-main-panel, .plugin-skill-dialog)
+  .plugin-entry
+  .typeset-chat
+  :is(h1, h2, h3) {
+  margin: 1.4em 0 0.55em;
+  padding: 0;
+  border: 0;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.38;
+  text-wrap: balance;
+}
+.plugin-skill-dialog .typeset-chat h1 {
+  font-size: 1.12rem;
+}
+.plugin-skill-dialog .typeset-chat h2 {
+  font-size: 1rem;
+}
+:is(.kite-client .client-main-panel, .plugin-skill-dialog)
+  .plugin-entry
+  .typeset-chat
+  > :first-child {
+  margin-block-start: 0;
+}
+:is(.kite-client .client-main-panel, .plugin-skill-dialog) .plugin-entry .typeset-chat :is(p, li) {
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+:is(.kite-client .client-main-panel, .plugin-skill-dialog) .plugin-entry .typeset-chat li::marker {
+  color: var(--muted-foreground);
+}
+:is(.kite-client .client-main-panel, .plugin-skill-dialog) .plugin-entry .typeset-chat p {
+  margin-block: 0.5em;
+}
+
+.skill-read-failure {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.skill-detail-notice {
+  margin-block-start: 0.5rem;
+}
+
+.skill-uninstall-error {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.plugin-entry:has(> .skill-reading) {
+  padding-block: 1rem;
+  gap: 1rem;
+  overflow: hidden;
+}
+.plugin-entry:has(> .skill-reading) .plugin-entry-heading.plugin-cover {
+  min-block-size: 0;
+  padding: 1rem 1.25rem;
+  background: transparent;
+}
+.plugin-entry:has(> .skill-reading) .plugin-cover::before {
+  opacity: 0.4;
+}
+.plugin-entry:has(> .skill-reading) .plugin-entry-source {
+  padding-inline-end: 7rem;
+  min-height: 2rem;
+}
+.plugin-entry > .skill-reading {
+  flex: 1;
+  min-height: 0;
+  border-radius: 0.9rem;
+  background: color-mix(in srgb, var(--foreground) 4%, var(--page-background));
+}
+.skill-reading-viewport {
+  padding: 1.1rem 1.25rem;
+  overscroll-behavior: contain;
+}
+.skill-reading-viewport > div {
+  table-layout: fixed;
+  width: 100%;
+}
+.plugin-entry:has(> .skill-reading) .plugin-cover .plugin-entry-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-block-start: 0.5rem;
+}
+.skill-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.skill-actions .skill-try {
+  margin-inline-start: auto;
+}
+.skill-actions:empty {
+  display: none;
+}
+.kite-client .skill-actions .skill-try {
+  background: var(--foreground);
+  color: var(--page-background);
+  border-radius: 999px;
+}
+.kite-client .skill-actions .provider-delete-link {
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+  border-radius: 999px;
+}
+
+.skill-section {
+  grid-column: 1 / -1;
+}
+.skill-section {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+.skill-section:not(:first-child) {
+  margin-top: 0.75rem;
+}
+.skill-section h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--foreground);
+}
+
+.skills-settings .kite-marketplace-card-title {
+  flex-wrap: nowrap;
+}
+.skills-settings .kite-marketplace-card-meta {
+  flex-shrink: 0;
+  max-inline-size: 48%;
+}
+.skills-settings .kite-marketplace-description {
+  block-size: 2lh;
+}

@@ -3,8 +3,8 @@ import { ScrollList } from 'ink-scroll-list';
 import { useState } from 'react';
 import { useTheme } from '#kite-cli/tui/theme';
 import type { SandboxBackend } from '../client-types';
-import { useOverlayHeight } from '../hooks/useOverlayHeight';
-import { SLASH_COMMAND_DEFS } from '../hooks/useSlashSuggestions';
+import { useOverlayHeight } from '../hooks/use-overlay-height';
+import { SLASH_COMMAND_DEFS } from '../hooks/use-slash-suggestions';
 import { useI18n } from '../i18n';
 import OverlayFrame, { OverlayShortcutBar } from './OverlayFrame';
 import { OverlaySection } from './OverlayPrimitives';
@@ -44,6 +44,7 @@ export default function HelpPanel({ onClose, sandboxBackend = 'none' }: HelpPane
         ['Ctrl+T', translate('help.toggleReasoning')],
         ['Ctrl+E', translate('help.expandInput')],
         ['Ctrl+L', translate('help.clearScreen')],
+        ['Ctrl+G', translate('help.childSessions')],
         ['Shift+Enter', translate('help.newline')],
         ['?', translate('help.open')],
         ['Esc', translate('help.cancelInteraction')],

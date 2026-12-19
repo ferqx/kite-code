@@ -1,0 +1,64 @@
+.google-workspace-settings {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.google-workspace-settings > p {
+  margin: 0;
+}
+
+.google-workspace-settings .google-workspace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: start;
+}
+
+.google-workspace-settings .provider-instance-list {
+  display: grid;
+  gap: 0.375rem;
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+}
+
+.google-workspace-settings .settings-list-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding-inline: 0.75rem;
+  border-radius: var(--button-radius);
+  background: color-mix(in srgb, var(--muted) 75%, var(--background));
+}
+
+.google-workspace-settings .settings-list-row-content {
+  padding-block: 0.65rem;
+}
+
+.google-workspace-settings .provider-instance-info {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.google-workspace-settings .provider-instance-info > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.google-workspace-settings .provider-instance-info > span,
+.google-workspace-settings .settings-list-row-status {
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+
+.google-workspace-settings .settings-list-row-actions {
+  flex: 0 0 auto;
+}
+
+@container plugin-option (max-width: 25rem) {
+  .google-workspace-settings .settings-list-row-content {
+    column-gap: 0.5rem;
+  }
+}

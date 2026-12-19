@@ -4,8 +4,8 @@ import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 
 import stringWidth from 'string-width';
 import type { SessionInfo } from '#kite-cli/session-types';
 import { useTheme } from '#kite-cli/tui/theme';
-import { useOverlayHeight } from '../hooks/useOverlayHeight';
-import { useSessionList } from '../hooks/useSessionList.js';
+import { useOverlayHeight } from '../hooks/use-overlay-height';
+import { useSessionList } from '../hooks/use-session-list.js';
 import { useI18n } from '../i18n';
 import OverlayChoiceList, { type OverlayChoiceOption } from './OverlayChoiceList';
 import OverlayFrame, { OverlayShortcutBar, OverlayStatusColumn } from './OverlayFrame';

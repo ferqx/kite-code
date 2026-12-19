@@ -3,7 +3,7 @@ import { Box, Text, useInput } from 'ink';
 import { ScrollList } from 'ink-scroll-list';
 import { useRef, useState } from 'react';
 import { useTheme } from '#kite-cli/tui/theme';
-import { useOverlayHeight } from '../hooks/useOverlayHeight';
+import { useOverlayHeight } from '../hooks/use-overlay-height';
 import { useI18n } from '../i18n';
 import OverlayFrame, { OverlayShortcutBar, OverlayStatusColumn } from './OverlayFrame';
 import { OverlayEmptyState, OverlayListRow } from './OverlayPrimitives';

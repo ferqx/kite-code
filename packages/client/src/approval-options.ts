@@ -1,0 +1,118 @@
+import type { PermissionGrantPage } from './generated/api';
+
+/** Display and select frozen server options; this reader never creates an authorization scope. */
+export interface ApprovalOptionView {
+  readonly optionId: string;
+  readonly kind: 'once' | 'scope';
+  readonly presentation: { readonly label: string; readonly details: readonly string[] };
+}
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Only this exact workspace-wide grant may have another originating Session. */
+export function isWorkspaceShellPrefixGrant(grant: PermissionGrantPage['items'][number]['grant']) {
+  const { scope, bindings, definitionId, kind } = grant;
+  return (
+    grant.ruleId === 'builtin.shell.command' &&
+    grant.contractId === 'builtin.shell.persistent-prefix' &&
+    grant.definitionVersion === '1' &&
+    (kind === 'job'
+      ? definitionId === 'shell.command'
+      : definitionId === 'shell.execute' || definitionId === 'shell.launch') &&
+    bindings.length === 1 &&
+    bindings[0]?.kind === kind &&
+    bindings[0].definitionId === definitionId &&
+    bindings[0].definitionVersion === grant.definitionVersion &&
+    record(scope) &&
+    Object.keys(scope).length === 2 &&
+    typeof scope.environmentDigest === 'string' &&
+    /^[a-f0-9]{64}$/.test(scope.environmentDigest) &&
+    Array.isArray(scope.prefix) &&
+    scope.prefix.length === 2 &&
+    scope.prefix.every((arg) => typeof arg === 'string' && arg.length > 0)
+  );
+}
+
+export function readApprovalOptions(request: unknown): readonly ApprovalOptionView[] {
+  if (!record(request) || !Array.isArray(request.options) || !request.options.length) return [];
+  const options: ApprovalOptionView[] = [];
+  const ids = new Set<string>();
+  for (const option of request.options) {
+    if (
+      !record(option) ||
+      typeof option.optionId !== 'string' ||
+      !option.optionId ||
+      ids.has(option.optionId) ||
+      (option.kind !== 'once' && option.kind !== 'scope') ||
+      !record(option.presentation) ||
+      typeof option.presentation.label !== 'string' ||
+      !option.presentation.label ||
+      !Array.isArray(option.presentation.details) ||
+      !option.presentation.details.every((detail): detail is string => typeof detail === 'string')
+    )
+      return [];
+    ids.add(option.optionId);
+    options.push({
+      optionId: option.optionId,
+      kind: option.kind,
+      presentation: { label: option.presentation.label, details: [...option.presentation.details] },
+    });
+  }
+  return options.filter((option) => option.kind === 'once').length === 1 ? options : [];
+}
+
+const object = (value: unknown) => (record(value) ? value : undefined);
+// These are the frozen host policy wrappers, not fields in the model's tool arguments.
+export function approvalPolicy(policy: unknown, followIntersections: boolean) {
+  const pending = [policy];
+  let scope: { outside: boolean; online: boolean } | undefined;
+  let ambiguous = false;
+  let nativeWindows = false;
+  let macosGui = false;
+  let external = false;
+  let network = false;
+  while (pending.length) {
+    const entry = object(pending.pop());
+    if (!entry) continue;
+    if (followIntersections && entry.kind === 'parent_child_permission_intersection') {
+      // The intersection carries each frozen policy inside its contribution's request.
+      const contributions = Array.isArray(entry.policies) ? entry.policies.map(object) : [];
+      if (
+        Object.keys(entry).length === 2 &&
+        contributions.length > 0 &&
+        contributions.length <= 2 &&
+        contributions.every(
+          (contribution, index) =>
+            contribution?.scope === (index === 0 ? 'parent' : 'child') &&
+            Object.keys(contribution).length === 3 &&
+            typeof contribution.revision === 'string' &&
+            contribution.revision.length > 0 &&
+            (contribution.request === null || object(contribution.request) !== undefined),
+        )
+      )
+        pending.push(...contributions.map((contribution) => contribution!.request));
+      continue;
+    }
+    if (Array.isArray(entry.policies)) pending.push(...entry.policies);
+    if (entry.kind === 'approval_after_check_timeout') pending.push(entry.originalRequest);
+    if (entry.windowsNativeUserProcess === true) nativeWindows = true;
+    if (entry.macosGuiShell === true) macosGui = true;
+    if (Array.isArray(entry.effects)) {
+      if (entry.effects.includes('external')) external = true;
+      if (entry.effects.includes('network')) network = true;
+    }
+    if (entry.executionScope === undefined) continue;
+    const { filesystem, network: networkScope } = object(entry.executionScope) ?? {};
+    if (
+      (filesystem !== 'workspace_write' && filesystem !== 'full_access') ||
+      (networkScope !== 'none' && networkScope !== 'internet')
+    ) {
+      ambiguous = true;
+      continue;
+    }
+    const next = { outside: filesystem === 'full_access', online: networkScope === 'internet' };
+    if (scope && (scope.outside !== next.outside || scope.online !== next.online)) ambiguous = true;
+    scope = next;
+  }
+  return { scope, ambiguous, nativeWindows, macosGui, external, network };
+}
