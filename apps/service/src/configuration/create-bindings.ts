@@ -596,6 +596,7 @@ export function createBindings(
       profile: options.profile,
       runtime,
       vault: modelVault,
+      ...(localCodex ? { checkLocalCodexAuth: localCodex.checkLocalAuth } : {}),
       persistence: options.credentialBackend?.kind ?? 'os',
       ...(options.desktopVisuals === true
         ? { networkPolicy: () => readDesktopNetworkPolicy(userConfiguration.path) }

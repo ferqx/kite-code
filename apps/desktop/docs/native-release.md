@@ -8,6 +8,8 @@
 
 同日本机以单份 Electron 的完整 Native 通过归档搬迁、安装、真实窗口执行、同 schema 版本切换、冷读和卸载。正常关闭后 Service 已退出。强制结束原 Main 时，仍存活的原 Service 持有两层使用锁，确认 Service 退出后才能回退及卸载。准入调整前，两个本地未签名映像通过 Finder 安装旧 Bun 版、覆盖为 Electron Node 版、移至废纸篓和重新安装。三次窗口看到同一 Store 和 Run，原回复仅出现一次，三次窗口及其 Service 均正常退出。旧 Bun 桌面专用候选提交新封装入口时被拒绝。 [完整安装用例](../../../tests/isolated/unified-agent/native-install-lifecycle.test.ts) · [DMG 验收用例](../../../tests/fixtures/unified-agent/macos-dmg.qualification.ts)
 
+已安装包的[首次发送回归](../../../tests/fixtures/unified-agent/macos-first-send.qualification.ts)与旧会话续聊分开：`bun run tests/fixtures/unified-agent/macos-first-send.qualification.ts /Applications/Kite.app` 使用临时用户目录，仅预置项目和回环模型，从真实「新对话」发送。核对候选摘要、会话、首条消息、Run、主模型调用各自的身份；自动命名调用单独统计。关闭并重开后原消息仍在且没有新的请求。该用例也在 DMG 验收的重新安装阶段运行，不验证真实账户凭据。
+
 本轮会话 PDF 能力的 parser／Canvas／字体／CMap／WASM 由内含 Terminal 的同次依赖闭包交付，准确版本与剩余资格见[Terminal 构建说明](../../cli/docs/terminal-release.md#构建与操作)。隔离浏览器里的 Native 页面和 Main reader 通过不等于完整 Electron 制品或各平台的原生解析资产通过；旧窗口／安装证据不自动覆盖新增闭包。
 
 轨迹只读窗口另有固定 `trajectory.html`／renderer／preload 构建入口，仅暴露本地 `trajectoryFiles`，冷开位于 Profile／Runtime 初始化之前，生产 CSP 禁止联网。内含 Terminal 同次物化独立 Trace engine／QuickJS WASM 和可信 OTel runner／官方依赖与 notices；缺资产只关闭相应 Trace 能力，原资源关闭未知仍阻止虚报清理成功。本轮源码 Native 过程及 Terminal 候选包外闭包证据归 [Desktop owner](trajectory.md#执行轨迹与离线窗口)和 [Trace owner](../../service/src/trace-extensions/README.md)，不继承旧安装制品或其他平台资格。
@@ -41,6 +43,8 @@ Windows 显式安装 caller 使用原安装器的受保护复制接口准备未�
 Windows Main 保初始完整内容／语义验证，再由 [Node-API owner](../native/windows-access/README.md)独立取得全部原文件并核完整 SHA、manifest ID、闭合库存和两跳证书；后续复用该 Main 的 genuine owner，每次核原对象、有效 ACL、准确库存和双 SH，不再重复两次无 owner 的 Node 全扫描。持续 pin 拒绝字节改写／删除，目录新增项由重新枚举拒绝；子 Service 仍独立完整准入，不继承父 owner 的权利。未关闭 owner、close unknown 和借用依赖仍按[原对象决定](../../../.agents/notes/implemented/bug-fix/2026-10-17-windows-original-object-sharing.md)处理。
 
 ## 构建与安装
+
+Native 冒烟检查按候选清单中的布局，用配套 Service 的真实模块解析入口验证 Keyring 可加载：桌面专用布局使用内置别名，完整 Terminal 布局使用包名。该探针不读取用户凭据，也不验证窗口、签名或升级。
 
 依赖准备、构建、仓库内的 `bun run release:*` 管理命令和测试继续使用 Bun。macOS arm64 执行 `bun run release:build --product native` 可独立构建桌面候选，用 `bun run desktop` 启动。Linux 先执行 `bun run release:build` 准备 `dist/unified-terminal`。启动核对外层 Electron 和内层 Service 的完整性与使用权。日常开发使用 `bun run build` 后 `bun run desktop:dev`，并使用独立 development profile。已安装前门、配套 Service 和离线维护使用制品的 Electron Node，目标机无需另装 Bun 或 Node。 [当前发布边界](../../../docs/active/release-control.md)
 
@@ -105,7 +109,7 @@ bun run release:native uninstall --prefix /absolute/install/native
 
 Mac App Store 之外的分发可以使用钥匙串中的 Developer ID Application 证书及私钥和已有 `notarytool` profile。给同一构建命令传入 `--signing-identity <证书 SHA-1>` 和 `--notary-profile <钥匙串 profile 名称>`。签名制品从源码构建，Terminal 先签署暂存 Mach-O 再生成各级清单，Electron 在应用 resize 修正后签署并重新核对 Framework 摘要。构建最后签署 `.app` 和 DMG，取得 Apple 的 `Accepted` 后附加公证票据，校验票据和 Gatekeeper，再生成最终文件摘要。最终签名制品仍需实测 Finder 生命周期。公开发行门禁见[发布边界](../../../docs/active/release-control.md)。
 
-映像的 Finder 窗口并排显示 `Kite Desktop.app` 和指向 `/Applications` 的快捷方式。应用包包含桌面 Main、renderer、Electron 和配套 Service。窗口和 Service 使用同一个 Electron 可执行文件。服务的工作区代码和第三方 JS 通过 `terminal/code` 下的私有模块映射加载，macOS arm64 原生绑定、SQLite、辅助程序、字体、CMap 和 WASM 随各自的消费方打包。构建从包内 Mach-O 的 arm64 部署目标计算 `LSMinimumSystemVersion`。启动器从 `Contents/Resources/native` 启动包内 Electron，Native 启动继续核对候选完整性和使用锁。由同一 macOS 用户安装和运行，运行时复用包内预先创建的使用锁文件。
+映像的 Finder 窗口并排显示 `Kite.app` 和指向 `/Applications` 的快捷方式。应用包包含桌面 Main、renderer、Electron 和配套 Service。窗口和 Service 使用同一个 Electron 可执行文件。服务的工作区代码和第三方 JS 通过 `terminal/code` 下的私有模块映射加载，macOS arm64 原生绑定、SQLite、辅助程序、字体、CMap 和 WASM 随各自的消费方打包。 凭据模块通过显式 ESM 导出加载随包原生绑定；Native smoke 用包内 Electron 按 Service 的私有导入路径核对 `AsyncEntry`，不读取或修改钥匙串。构建从包内 Mach-O 的 arm64 部署目标计算 `LSMinimumSystemVersion`。启动器从 `Contents/Resources/native` 启动包内 Electron，Native 启动继续核对候选完整性和使用锁。由同一 macOS 用户安装和运行，运行时复用包内预先创建的使用锁文件。 从旧的 `Kite Desktop.app` 升级时先退出并将旧应用在 Finder 改名为 `Kite.app`，再拖入新版并选择替换，以免保留两份。应用标识和用户资料路径不变。
 
 Marketplace 的四份 macOS arm64 上游归档已在 Windows 只读核对固定 SHA-256 与静态布局。Node 24.23.0 的 arm64 部署目标为 macOS 13.5.0，随包 npm 11.21.3 的 1,927 个文件及必要入口、许可证与组装器预期一致。uv／uvx 0.13.12 和 CPython 3.13.18 的 Mach-O 部署目标为 11.0.0，CPython 由原解析器校验所选 1,683 个普通文件的整树摘要。以上为上游制品和组装输入证据，macOS 安装及实际 npm／PyPI／HTTP 业务运行仍待实机验证。[Node.js 归档](https://nodejs.org/en/blog/release/v24.23.0) · [Astral uv 归档](https://github.com/astral-sh/uv/releases/expanded_assets/0.13.12) · [Astral Python 归档](https://github.com/astral-sh/python-build-standalone/releases/expanded_assets/20261124)
 

@@ -26,7 +26,7 @@ import {
 } from './code-signing';
 import { launcherDeploymentTarget, macosMinimumSystemVersion } from './mach-o';
 
-const appName = 'Kite Desktop';
+const appName = 'Kite';
 const launcher = `#!/bin/sh
 set -eu
 unset NODE_PATH NODE_OPTIONS BUN_OPTIONS ELECTRON_RUN_AS_NODE
@@ -192,7 +192,7 @@ export async function buildMacosDmgCandidate(
     writeFileSync(join(contents, 'Info.plist'), bundlePlist(version, minimumSystemVersion));
     cpSync(join(root, 'apps/desktop/app-icon.icns'), join(resources, 'KiteDesktop.icns'));
     await run(
-      ['/usr/bin/python3', join(import.meta.dir, 'finder-layout.py'), volume],
+      ['/usr/bin/python3', join(import.meta.dir, 'finder-layout.py'), volume, `${appName}.app`],
       'macos_dmg_finder_layout_failed',
     );
     if (signing) {
@@ -213,7 +213,7 @@ export async function buildMacosDmgCandidate(
         '-srcfolder',
         volume,
         '-volname',
-        'Kite Desktop',
+        appName,
         '-fs',
         'HFS+',
         '-format',

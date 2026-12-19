@@ -115,6 +115,10 @@ export interface ModelSettingsView extends ConfigurationLocation {
   storeId: string;
   readSet: ModelSettingsReadSet | null;
   defaultModelId: string | null;
+  credentialReadiness?: {
+    modelId: string;
+    status: 'available' | 'not_required' | 'unavailable';
+  };
   providerEfforts?: ProviderEfforts[];
   modelRoles?: { fast?: ModelRoleConfiguration };
   models: {
@@ -204,7 +208,11 @@ class ProviderMutationFailure extends AgentError {
 export interface ConfigurationManagementPort {
   read(input: ConfigurationLocation & { expectedStoreId?: string }): Promise<ConfigurationRead>;
   readModels(
-    input: ConfigurationLocation & { expectedStoreId: string; includeModelBinding?: boolean },
+    input: ConfigurationLocation & {
+      expectedStoreId: string;
+      includeModelBinding?: boolean;
+      checkModelCredential?: { modelId?: string };
+    },
   ): Promise<ModelSettingsView>;
   updateModels(
     input: ConfigurationLocation &
@@ -531,6 +539,7 @@ export function createConfigurationManagement(options: {
   vault: ReturnType<typeof createCredentialVault>;
   persistence: 'os' | 'temporary';
   explicit: () => JsonObject;
+  checkLocalCodexAuth?: (alias: string) => void;
   /** Paired desktop user-only transport snapshot; never from workspace input. */
   networkPolicy?: () => Promise<NetworkPolicy>;
 }): ConfigurationManagementPort &
@@ -822,12 +831,49 @@ export function createConfigurationManagement(options: {
         const localIds = new Set(
           (state.user.value.models as JsonObject[] | undefined)?.map((m) => m.id),
         );
+        let credentialReadiness: ModelSettingsView['credentialReadiness'];
+        if (input.checkModelCredential) {
+          const modelId = input.checkModelCredential.modelId ?? state.effective.modelId;
+          const selected = state.effective.models?.find((model) => model.id === modelId);
+          if (selected && selected.enabled !== false && configured(selected).length === 0) {
+            let status: NonNullable<ModelSettingsView['credentialReadiness']>['status'] =
+              'not_required';
+            try {
+              if (selected.provider === 'codex') {
+                if (!options.checkLocalCodexAuth || typeof selected.providerName !== 'string')
+                  throw new ConfigurationError('credential_unavailable');
+                options.checkLocalCodexAuth(selected.providerName);
+                status = 'available';
+              } else if (selected.credentialRef !== undefined) {
+                await options.vault.resolve(selected.credentialRef);
+                status = 'available';
+              } else {
+                // Public API routes need a key. A custom gateway using the same
+                // wire family may deliberately run without one, as can Ollama.
+                const provider = modelProviders.find(
+                  ({ id, requiresCredential }) => id === selected.provider && requiresCredential,
+                );
+                if (
+                  provider &&
+                  selected.baseURL &&
+                  new URL(selected.baseURL).origin === new URL(provider.defaultBaseURL).origin
+                )
+                  status = 'unavailable';
+              }
+            } catch {
+              // This is a local readiness observation, never a provider authentication verdict.
+              status = 'unavailable';
+            }
+            credentialReadiness = { modelId: selected.id, status };
+          }
+        }
         return {
           storeId: input.expectedStoreId,
           scope: input.scope,
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
           readSet: state.readSet,
           defaultModelId: state.effective.modelId ?? null,
+          ...(credentialReadiness === undefined ? {} : { credentialReadiness }),
           providerEfforts: providerEfforts(state.user.value),
           ...(state.effective.modelRoles ? { modelRoles: state.effective.modelRoles } : {}),
           models: (state.effective.models ?? []).map((model) => {

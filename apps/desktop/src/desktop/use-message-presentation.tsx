@@ -94,6 +94,7 @@ export function useMessagePresentation(
     boundDraftScope,
     firstWorktreeOwnsPreparation,
     firstInputAwaitingApplication,
+    ordinaryFirstUnresolved,
     newDraftOwner,
     newTextScope,
     worktreeInputLocked,
@@ -843,7 +844,7 @@ export function useMessagePresentation(
     !preparationWorkspaceRegistered ||
     !newModelReady.choice?.modelId ||
     firstWorktreePending ||
-    (!firstSubmission?.worktree && firstSubmission?.result?.phase === 'unknown') ||
+    ordinaryFirstUnresolved ||
     firstInputAwaitingApplication;
   const worktreeRetryCommand =
     preparing &&

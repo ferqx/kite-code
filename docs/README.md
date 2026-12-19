@@ -2,6 +2,7 @@
 
 - [产品手册](handbook/README.md)：产品用途、共享概念、各客户端完整指南与参考。
 - [开发文档](development/README.md)：架构、实现入口、技术契约与验证。
+- [Agent 发布评测档案](development/agent-release-evaluations/README.md)：冻结基线、候选包定向复测与发布证据边界。
 - [有效计划](plans/README.md)：尚未完成的工作与待决问题。
 - [Agent Notes](../.agents/notes/README.md)：重要设计取舍、备选方案及其生命周期。
 

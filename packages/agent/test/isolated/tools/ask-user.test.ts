@@ -145,14 +145,6 @@ test('canonical parser rejects removed fields, invalid cardinality, whitespace, 
       questions: [
         {
           ...question,
-          options: [...question.options, question.options[0]!, question.options[1]!],
-        },
-      ],
-    },
-    {
-      questions: [
-        {
-          ...question,
           options: [{ label: 'A', description: 'a', id: 'old' }, ...question.options.slice(1)],
         },
       ],
@@ -161,9 +153,9 @@ test('canonical parser rejects removed fields, invalid cardinality, whitespace, 
     { questions: [{ ...question, multiple: 'true' }] },
     { questions: [{ ...question, question: '  ' }] },
     { questions: [{ ...question, options: null }] },
-    { questions: [{ ...question, options: ['Train', 'Bus', 'Car', 'Other'] }] },
-    { questions: [{ ...question, options: question.options.slice(0, 1) }] },
-    { questions: [{ ...question, options: question.options.slice(0, 2) }] },
+    { questions: [{ ...question, options: ['Train', '  '] }] },
+    { questions: [{ ...question, options: ['Train', 7] }] },
+    { questions: [{ ...question, options: 'Train' }] },
     {
       questions: [
         { ...question, options: [{ label: 'A', description: ' ' }, ...question.options.slice(1)] },
@@ -364,6 +356,79 @@ test('mixed selection modes save distinct IDs and deliver the selected labels to
         answer: `Which approach?: Second\nWhich approach?: Third, First, ${text}\nWhich approach?: Only custom`,
         answers: { q1: 'Second', q2: ['Third', 'First', text], q3: 'Only custom' },
       },
+    });
+  } finally {
+    await f.close();
+  }
+}, 10000);
+
+test('string labels and descriptive choices share stable IDs without a 3–4 choice constraint', async () => {
+  const f = await fixture({
+    questions: [
+      { question: 'One?', options: ['Only'] },
+      { question: 'Transit?', options: [' Train ', 'Bus'] },
+      {
+        question: 'Colors?',
+        multiple: true,
+        options: [
+          'Red',
+          'Blue',
+          'Jade',
+          'Amber',
+          { label: ' Purple ', description: ' Deep shade ', recommended: true },
+          'Violet',
+        ],
+      },
+    ],
+  });
+  try {
+    const record = await f.pending();
+    expect(record.request).toMatchObject({
+      recommendedOptions: { q3: 'q3-o5' },
+      schema: {
+        oneOf: [
+          {
+            properties: {
+              q1: { anyOf: [{ const: 'q1-o1', title: 'Only' }, expect.any(Object)] },
+              q2: {
+                anyOf: [
+                  { const: 'q2-o1', title: 'Train' },
+                  { const: 'q2-o2', title: 'Bus' },
+                  expect.any(Object),
+                ],
+              },
+              q3: {
+                anyOf: [
+                  {
+                    maxItems: 6,
+                    items: {
+                      oneOf: [
+                        { const: 'q3-o1', title: 'Red' },
+                        { const: 'q3-o2', title: 'Blue' },
+                        { const: 'q3-o3', title: 'Jade' },
+                        { const: 'q3-o4', title: 'Amber' },
+                        { const: 'q3-o5', title: 'Purple', description: 'Deep shade' },
+                        { const: 'q3-o6', title: 'Violet' },
+                      ],
+                    },
+                  },
+                  expect.any(Object),
+                ],
+              },
+            },
+          },
+          { const: null },
+        ],
+      },
+    });
+    expect(JSON.stringify(record.request)).not.toContain('"title":"Train","description"');
+    const answers = { q1: 'q1-o1', q2: 'q2-o2', q3: ['q3-o6', 'q3-o5'] };
+    await f.answer(record, answers);
+    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    expect((await f.interactions()).interactions[0]?.answer).toEqual({ kind: 'question', answers });
+    expect((await f.store.getExecution(record.executionId))?.result).toMatchObject({
+      outcome: 'succeeded',
+      details: { answers: { q1: 'Only', q2: 'Bus', q3: ['Violet', 'Purple'] } },
     });
   } finally {
     await f.close();

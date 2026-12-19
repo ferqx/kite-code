@@ -17,6 +17,19 @@ const object = (value: unknown): Record<string, Json> | undefined =>
 const parse = (value: unknown): Json => JSON.parse(String(value));
 const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
+function questionOption(option: Record<string, Json> | undefined): Json | undefined {
+  if (
+    typeof option?.title !== 'string' ||
+    typeof option.const !== 'string' ||
+    (option.description !== undefined && typeof option.description !== 'string')
+  )
+    return;
+  return {
+    label: option.title,
+    ...(option.description === undefined ? {} : { description: option.description }),
+  };
+}
+
 /** Only the exact ordinary Model's selected sources may contribute conversation history. */
 function selectedSources(db: SqliteOperations, target: Row) {
   const modelId = object(parse(target.decision_source_json))?.modelExecutionId;
@@ -64,11 +77,13 @@ function questionSelections(
     const branches = Array.isArray(question.anyOf) ? question.anyOf.map(object) : [];
     const multiple = object(branches.find((branch) => branch?.type === 'array')?.items)?.oneOf;
     const options = Array.isArray(multiple) ? multiple.map(object) : branches;
+    if (options.some((option) => typeof option?.const === 'string' && !questionOption(option)))
+      return;
     const selectedOptions: Json[] = [];
     for (const value of ids) {
-      const option = options.find((candidate) => candidate?.const === value);
-      if (typeof option?.title !== 'string' || typeof option.description !== 'string') return;
-      selectedOptions.push({ label: option.title, description: option.description });
+      const option = questionOption(options.find((candidate) => candidate?.const === value));
+      if (!option) return;
+      selectedOptions.push(option);
     }
     const text = typeof custom?.text === 'string' ? custom.text : undefined;
     if (!selectedOptions.length && text === undefined) return;
@@ -76,11 +91,7 @@ function questionSelections(
       question: question.title,
       ...(includeOptions
         ? {
-            options: options.flatMap((option) =>
-              typeof option?.title === 'string' && typeof option.description === 'string'
-                ? [{ label: option.title, description: option.description }]
-                : [],
-            ),
+            options: options.map(questionOption).filter((option) => option !== undefined),
           }
         : {}),
       ...(selectedOptions.length ? { selectedOptions } : {}),

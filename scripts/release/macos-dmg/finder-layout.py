@@ -1,4 +1,4 @@
-"""Write the Finder layout for the read-only Kite Desktop disk image."""
+"""Write the Finder layout for the read-only Kite disk image."""
 
 import plistlib
 import struct
@@ -21,7 +21,7 @@ def icon_location(x):
     return struct.pack(">4I", x, 145, 0xFFFFFFFF, 0xFFFF0000)
 
 
-def finder_layout():
+def finder_layout(app_bundle_name):
     # Finder record names and values follow dmgbuild's icon-view format.
     # https://github.com/dmgbuild/dmgbuild/blob/main/src/dmgbuild/core.py
     records = [
@@ -52,7 +52,7 @@ def finder_layout():
         })),
         record(".", b"vSrn", b"long", struct.pack(">I", 1)),
         record("Applications", b"Iloc", b"blob", icon_location(435)),
-        record("Kite Desktop.app", b"Iloc", b"blob", icon_location(145)),
+        record(app_bundle_name, b"Iloc", b"blob", icon_location(145)),
     ]
 
     # Fixed buddy allocator with a directory block, DSDB superblock, and one leaf.
@@ -86,7 +86,7 @@ def finder_layout():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: finder-layout.py <disk-image-staging-directory>")
+    if len(sys.argv) != 3:
+        sys.exit("usage: finder-layout.py <disk-image-staging-directory> <app-bundle-name>")
     with (Path(sys.argv[1]) / ".DS_Store").open("xb") as output:
-        output.write(finder_layout())
+        output.write(finder_layout(sys.argv[2]))

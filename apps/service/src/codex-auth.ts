@@ -233,6 +233,12 @@ export function createCodexLocalSource(
     if (!validHome) throw new AgentError('codex_auth_unavailable');
     return readAuth(authPath);
   };
+  const readCurrent = (alias: string) => {
+    const auth = read();
+    if (auth.alias !== alias) throw new AgentError('codex_auth_required');
+    if (auth.expiresAt <= Math.floor(Date.now() / 1000)) throw new AgentError('codex_auth_expired');
+    return auth;
+  };
   return {
     get authPath() {
       return authPath;
@@ -311,6 +317,9 @@ export function createCodexLocalSource(
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       };
     },
+    checkLocalAuth(alias: string) {
+      readCurrent(alias);
+    },
     async binding(
       alias: string,
       modelFetch?: typeof fetch,
@@ -322,13 +331,7 @@ export function createCodexLocalSource(
       continuationIdentity: { kind: 'codex-local-auth'; value: string };
     }> {
       const transportFetch = options.fetch ?? modelFetch ?? globalThis.fetch;
-      const current = () => {
-        const auth = read();
-        if (auth.alias !== alias) throw new AgentError('codex_auth_required');
-        if (auth.expiresAt <= Math.floor(Date.now() / 1000))
-          throw new AgentError('codex_auth_expired');
-        return auth;
-      };
+      const current = () => readCurrent(alias);
       const original = current();
       const boundFetch = Object.assign(
         async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {

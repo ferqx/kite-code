@@ -24,7 +24,9 @@ const questions = {
       options: [
         { label: 'q1-o2', description: 'Exact label', recommended: true },
         { label: 'Second', description: 'Other' },
-        { label: 'Third', description: 'Third choice' },
+        'Third',
+        'Fourth',
+        'Fifth',
       ],
     },
     { question: 'Free?' },
@@ -355,7 +357,14 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         function: { name: string; description: string; parameters: unknown };
       }[];
       const actual = tools.find((tool) => tool.function.name === 'ask_user')!;
-      expect(actual.function.description.length).toBeGreaterThan(20);
+      expect(actual.function.description).toContain('aim for 3 distinct choices');
+      const optionSchema = (
+        actual.function.parameters as {
+          properties: { questions: { items: { properties: { options: unknown } } } };
+        }
+      ).properties.questions.items.properties.options;
+      expect(optionSchema).not.toHaveProperty('minItems');
+      expect(optionSchema).not.toHaveProperty('maxItems');
       expect(actual.function.parameters).toMatchObject({
         type: 'object',
         additionalProperties: false,
@@ -367,11 +376,16 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
               properties: {
                 multiple: { type: 'boolean' },
                 options: {
-                  maxItems: 4,
-                  anyOf: [{ maxItems: 0 }, { minItems: 3 }],
+                  type: 'array',
                   items: {
-                    properties: { recommended: { type: 'boolean' } },
-                    required: ['label', 'description'],
+                    anyOf: [
+                      { type: 'string', minLength: 1 },
+                      {
+                        type: 'object',
+                        properties: { recommended: { type: 'boolean' } },
+                        required: ['label', 'description'],
+                      },
+                    ],
                   },
                 },
               },
@@ -389,7 +403,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         expectedRevision: card.revision,
         answer: {
           kind: 'question',
-          answers: { q1: { choices: ['q1-o1', 'q1-o3'], text: 'Extra' }, q2: { text: 'q1-o1' } },
+          answers: { q1: { choices: ['q1-o1', 'q1-o5'], text: 'Extra' }, q2: { text: 'q1-o1' } },
         },
       });
       if (mode === 'accept_edits') await f.waitForCompletionModel();
@@ -397,8 +411,8 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
       expect(f.requests).toHaveLength(mode === 'accept_edits' ? 3 : 2);
       const messages = f.requests[1]!.messages as { role: string; content: string }[];
       expect(JSON.parse(messages.find((item) => item.role === 'tool')!.content)).toMatchObject({
-        answer: 'First?: q1-o2, Third, Extra\nFree?: q1-o1',
-        answers: { q1: ['q1-o2', 'Third', 'Extra'], q2: 'q1-o1' },
+        answer: 'First?: q1-o2, Fifth, Extra\nFree?: q1-o1',
+        answers: { q1: ['q1-o2', 'Fifth', 'Extra'], q2: 'q1-o1' },
       });
       expect((await f.client.getExecution(card.executionId!)).status).toBe('succeeded');
       const run = (await f.client.getView('s')).runs[0]!;

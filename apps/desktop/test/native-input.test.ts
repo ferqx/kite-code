@@ -263,3 +263,15 @@ test('an unavailable native file component gives recovery advice for an unsent i
     '发送结果尚未确认，稍后将自动核对原提交。',
   );
 });
+
+test('retry guidance requires a confirmed first-input reservation and preserves specific failures', () => {
+  const unknownFailure = 'fixture_pre_journal_rejection';
+  expect(nativeInputErrorText('failed', unknownFailure, true)).toContain('原会话');
+  expect(nativeInputErrorText('failed', unknownFailure)).not.toContain('原会话');
+  expect(nativeInputErrorText('unknown', unknownFailure, true)).toBe(
+    nativeInputErrorText('unknown', unknownFailure),
+  );
+  expect(nativeInputErrorText('failed', 'file_native_unavailable', true)).toBe(
+    nativeInputErrorText('failed', 'file_native_unavailable'),
+  );
+});

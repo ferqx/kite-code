@@ -195,6 +195,40 @@ export async function runNativeRelease(
             await child.exited;
           }
         }
+        // Use the installed package imports and the same named export as the service.
+        // Do not construct a Keychain entry or inspect any OS credentials.
+        const completeRuntime = 'cli' in bundle.terminal.manifest.entries;
+        const keyringSpecifier = completeRuntime
+          ? '@napi-rs/keyring'
+          : '#kite-runtime/@napi-rs/keyring';
+        const keyring = Bun.spawn(
+          [
+            join(bundle.root, bundle.manifest.entries.electron),
+            '--input-type=module',
+            '-e',
+            `const { AsyncEntry } = await import(${JSON.stringify(keyringSpecifier)}); if (typeof AsyncEntry !== "function") process.exitCode = 1;`,
+          ],
+          {
+            cwd: completeRuntime
+              ? join(bundle.terminal.root, 'node_modules/@kite-ai/agent')
+              : dirname(join(bundle.terminal.root, bundle.terminal.manifest.entries.service)),
+            env: {
+              ELECTRON_RUN_AS_NODE: '1',
+              ...(windows
+                ? { SystemRoot: systemRoot, PATH: join(systemRoot, 'System32'), USERPROFILE: home }
+                : { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8' }),
+            },
+            stdin: 'ignore',
+            stdout: 'ignore',
+            stderr: 'ignore',
+          },
+        );
+        const keyringTimeout = setTimeout(() => keyring.kill('SIGKILL'), 10000);
+        try {
+          if ((await keyring.exited) !== 0) throw Error('native_smoke_keyring_unavailable');
+        } finally {
+          clearTimeout(keyringTimeout);
+        }
         if (verifyNativeRuntimeBundle(directory).digest !== bundle.digest)
           throw Error('native_smoke_candidate_changed');
         const { probeNativeSqliteEngine } = await import(
@@ -215,6 +249,7 @@ export async function runNativeRelease(
           electronVersion: bundle.manifest.electronVersion,
           closure: true,
           electronVersionProbe: true,
+          keyringImportProbe: true,
           mainLifecycleQualified: false,
           sqlite,
         };

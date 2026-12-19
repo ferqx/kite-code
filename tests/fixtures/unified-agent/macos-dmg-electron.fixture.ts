@@ -36,7 +36,7 @@ const [configuration] = process.argv.slice(2);
 assert(configuration);
 const input: {
   desktopPackage: string;
-  phase: 'previous' | 'current' | 'fresh';
+  phase: 'previous' | 'current' | 'fresh' | 'first-send' | 'reopen-first-send';
   executable: string;
   mainExecutable: string;
   runtime: string;
@@ -139,10 +139,21 @@ try {
     JSON.stringify({ phase: input.phase, step: 'main_and_service_ready', ...security, service }),
   );
 
-  await page
-    .getByRole('navigation', { name: '当前项目会话', exact: true })
-    .getByRole('button', { name: input.sessionTitle, exact: true })
-    .click();
+  const creating = input.phase === 'first-send';
+  if (creating) {
+    await page
+      .getByRole('button', { name: '在 First send 中新建对话', exact: true })
+      .press('Enter');
+    const draft = page.getByRole('textbox', { name: '新对话草稿', exact: true });
+    await draft.fill(input.message);
+    await selectNativeFixtureModel(page, input.modelId);
+    await page.getByRole('button', { name: '发送首条消息', exact: true }).click();
+  } else {
+    await page
+      .getByRole('navigation', { name: '当前项目会话', exact: true })
+      .getByRole('button', { name: input.sessionTitle, exact: true })
+      .click();
+  }
   const selection = async () => {
     const state = (await page.evaluate(() =>
       window.kiteNative!.request({ method: 'state', generation: 1 }),
@@ -150,12 +161,12 @@ try {
     const selected = state.selection;
     return selected &&
       selected.storeId === input.storeId &&
-      selected.session.id === input.sessionId &&
+      (creating || selected.session.id === input.sessionId) &&
       !selected.viewLoading
       ? selected
       : undefined;
   };
-  await waitFor(selection, 'macos_dmg_original_session_missing');
+  const opened = await waitFor(selection, 'macos_dmg_original_session_missing');
   const composer = page.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
   const userArticle = page.getByRole('article', { name: '用户消息', exact: true });
   const assistantArticle = page.getByRole('article', { name: '助手消息', exact: true });
@@ -190,7 +201,7 @@ try {
       phase: input.phase,
       step: 'original_turn_visible_once',
       storeId: input.storeId,
-      sessionId: input.sessionId,
+      sessionId: opened.session.id,
       runId: run.id,
     }),
   );

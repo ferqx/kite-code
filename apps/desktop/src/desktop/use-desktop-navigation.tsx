@@ -86,6 +86,7 @@ export function useDesktopNavigation(
     submittedDrafts,
     clearedInputDrafts,
     firstRef,
+    parkedFirstSubmissions,
     noteDraftStates,
     draftCache,
     dirtyDrafts,
@@ -799,12 +800,42 @@ export function useDesktopNavigation(
         { content },
       );
   }
+  function parkUnresolvedFirst(storeId: string, workspaceId: string) {
+    const original = firstRef.current;
+    const scope = JSON.stringify([storeId, 'new-conversation', workspaceId]);
+    if (
+      !original ||
+      original.worktree ||
+      original.result?.phase !== 'unknown' ||
+      original.creation.expectedStoreId !== storeId ||
+      original.imageScope === scope
+    )
+      return;
+    parkedFirstSubmissions.current.set(original.commandId, {
+      generation: generation.current,
+      page: firstOpenPage.current,
+      original,
+    });
+    firstRef.current = undefined;
+    firstOpenPage.current = undefined;
+    setFirstSubmission(undefined);
+  }
+  const parkUnresolvedFirstHere = useEffectEvent(() => {
+    if (preparing && directory?.storeId && newWorkspace)
+      parkUnresolvedFirst(directory.storeId, newWorkspace);
+  });
+  // A request can become unknown after the user already picked a different workspace.
+  useEffect(() => {
+    if (preparing && firstSubmission?.result?.phase === 'unknown' && newWorkspace)
+      parkUnresolvedFirstHere();
+  }, [preparing, firstSubmission?.result?.phase, newWorkspace]);
   function chooseProjectless() {
     if (!directory?.canStartProjectless) return;
     if (!projectless)
       void getFirstSubmissionFlow()
         .persistPreparationDraft.current()
         .catch(() => {});
+    parkUnresolvedFirst(directory.storeId, projectlessDraftWorkspace);
     contextIntent.current++;
     setWorkspaceChoice({ storeId: directory.storeId, id: projectlessDraftWorkspace });
     setNewBranch(undefined);
@@ -831,6 +862,7 @@ export function useDesktopNavigation(
       )
         setTargetWorktreeBranch(undefined);
     }
+    parkUnresolvedFirst(storeId, workspaceId);
     setWorkspaceChoice({ id: workspaceId, storeId });
     setNewBranch((previous) =>
       previous?.storeId === storeId && previous.workspaceId === workspaceId ? previous : undefined,

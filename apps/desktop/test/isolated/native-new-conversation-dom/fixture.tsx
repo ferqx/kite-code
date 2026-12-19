@@ -220,12 +220,13 @@ export function fixture(
   let viewGeneration = 1;
   let connectionGeneration = 1;
   const creationSubmissions: NativeState['creationSubmissions'][number][] = [];
+  const firstInputObservations: NativeState['inputSubmissions'][number][] = [];
   const unavailableWorkspace = () =>
     options.workspaceUnavailable === true || options.workspaceUnavailable === selected;
   const state = (): NativeState => ({
     generation: connectionGeneration,
     creationSubmissions,
-    inputSubmissions: [],
+    inputSubmissions: firstInputObservations.slice(),
     permissionSubmissions,
     interactionSubmissions: [],
     workspaceRemovalSubmissions,
@@ -692,6 +693,24 @@ export function fixture(
     refreshWhileSelecting: () => act(async () => watcher?.({ kind: 'changed', generation: 1 })),
     releaseModels: () => act(async () => releaseModels?.()),
     selected: () => selected,
+    async observeFirstRejection(send: Extract<NativeRequest, { method: 'conversation.send' }>) {
+      firstInputObservations.push({
+        intent: send.intent,
+        sessionId: send.creation.sessionId,
+        phase: 'rejected',
+        error: 'credential_unavailable',
+        command: {
+          id: send.intent.commandId,
+          kind: send.intent.kind,
+          originStoreId: send.intent.expectedStoreId,
+          sessionId: send.creation.sessionId,
+          status: 'rejected',
+          cancelRequestedAt: null,
+          receipt: null,
+        },
+      });
+      await act(async () => watcher?.({ kind: 'changed', generation: 1 }));
+    },
     publishFirstCreation: async (confirmed = false, publishProvisional = false, title?: string) => {
       const send = [...calls]
         .reverse()
@@ -870,7 +889,7 @@ export function fixture(
           kind: 'conversation',
           commandId: send.intent.commandId,
           phase,
-          stage: created ? 'input' : 'create',
+          stage: firstInputRetryToken ? 'permission' : created ? 'input' : 'create',
           creation: {
             input: options.provisionalFirst
               ? { ...send.creation, firstInputCommandId: send.intent.commandId }

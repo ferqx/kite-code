@@ -523,14 +523,12 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
     await loading.waitFor();
     assert.equal(await alert.count(), 0);
     const pending = page.locator('.session-row[aria-current="page"]');
-    const title = await pending.getAttribute('aria-label');
-    assert.ok(title && firstDraft.startsWith(title));
-    const pendingTitles = [...originalTitles, title].sort();
-    assert.deepEqual(await sessionTitles(), pendingTitles);
+    assert.equal(await pending.count(), 0);
+    assert.deepEqual(await sessionTitles(), originalTitles);
     await page.evaluate(() => window.promptSendFixture.publishFirstPreparation());
     await page.locator('.message.user.sending').waitFor();
-    assert.equal(await pending.getAttribute('aria-label'), title);
-    assert.deepEqual(await sessionTitles(), pendingTitles);
+    assert.equal(await pending.count(), 0);
+    assert.deepEqual(await sessionTitles(), originalTitles);
     assert.equal(await input.getAttribute('aria-label'), '新对话草稿');
     await page.evaluate(() => window.promptSendFixture.rejectFirst());
     await alert.waitFor();
@@ -745,13 +743,17 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
       );
       for (const frame of frames) {
         assert.equal(frame.header, !frame.preparationPage || !!frame.selectedTitle);
-        if (first && frame.preparationPage && frame.submittedVisible) {
-          assert.ok(frame.selectedTitle);
+        if (first && frame.preparationPage && frame.selectedTitle)
           assert.equal(frame.headerTitle, frame.selectedTitle);
-        }
       }
       if (first) {
         assert.equal(frames[0]!.header, false);
+        assert.ok(
+          frames.some(
+            (frame) => frame.preparationPage && frame.submittedVisible && !frame.selectedTitle,
+          ),
+          'the first send shows progress in preparation without selecting an unpublished row',
+        );
         assert.ok(frames.some((frame) => frame.preparationPage && frame.header));
         assert.ok(
           frames.slice(frames.findIndex((frame) => frame.header)).every((frame) => frame.header),

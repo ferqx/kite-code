@@ -952,6 +952,8 @@ Cookie Gateway 对应两个 `/browser/v1/*-directory` 只读路径，由原准�
 
 Settings 模型业务端口为 `GET /v1/config/user/models?storeId=...` 和 `POST /v1/config/user/models`，Native Client 对应 getModelSettings/updateModelSettings。workspace 模型 GET/POST 明确返回 model_settings_user_scope_required；user 不接受 workspaceId。观察返回原 Store、user scope、读取集 `{userEtag,workspaceEtag:null,explicitDigest,effectiveDigest}`、默认模型与安全事实。configured 只表示当前 SDK binding 的结构/endpoint/options/reference 合法，不证明 key 或远端模型可用；错误保留 readSet:null，不伪造写资格。
 
+桌面普通首发可在同一只读请求显式加 `checkModelCredential=true`，以 `credentialModelId` 指定当前模型或默认取生效模型。仅对应的启用且配置合法的路由返回 `credentialReadiness`（模型 ID、可读／不需要／不可用），不读取其他路由的凭据，不返回凭据／引用，也不联系提供商。官方需凭据的 API 路由缺少本地凭据时不可用，自托管兼容服务可以无 key；本机 Codex 只校验登录、别名及有效期，不刷新。该结果不是远端授权、权限、配额或模型可用的证明；正式 Run 仍会复核。未显式选择的普通模型设置读取不产生额外凭据访问。
+
 模型业务请求冻结原 command/Store、user scope、expectedReadSet 和单一 enabled/default/effort/contextWindow/providerEfforts/modelRole 操作。服务核完整用户模型候选：所有模型都可启停，包括当前默认模型，也允许全部禁用；启停不清空或替换默认ID。显式设置默认仍只能选择启用且 configured 的route，已有默认引用继续校验存在与配置可用，但其disabled状态不会阻止模型偏好修改或其他提供商配置维护。其他条目/注释/未知字段保持。没有项目模型层；可信宿主覆盖导致操作不能生效时明确拒绝，普通 JSONC 不可路由期望值仍与模型设置业务约束分开。
 
 `modelRole` 操作以单一 `fast` 角色写入或清除 `modelRoles.fast`，只接受已启用且 configured 的目标模型和合法思考档位（连接配置了 providerEfforts 子集时还须在子集内）；Provider 格式归一化后写回原始别名路由引用，装配格式保存模型 ID，清除移除顶层 `modelRoles`。模型设置读取返回归一化 `modelRoles` 供客户端展示角色徽标与摘要。删除仍被 `fast` 或用途覆盖引用的提供商连接返回 `provider_model_role_in_use`；禁用模型不改写角色引用。Run 绑定在启动时解析 `fast` 的 `autoApproval` 目标并封存自动审核 preset，目标禁用或无法取得凭据时使用本轮会话模型的审核适配器。独立目标可用时，将会话模型 ID、绑定摘要与独立审核 preset 一并封存并计入 checker 身份。旧快照没有第二审核目标时不补入；会话标题从来源 Run 封存快照解析 `sessionTitle` 目标并核对绑定摘要，标题目标失败不阻断业务 Run。活动 Run 与恢复沿用封存配置，配置或审核 preset 变化按既有 `recovery_configuration_changed` 规则拒绝。显式自定义审核器不读取模型角色。

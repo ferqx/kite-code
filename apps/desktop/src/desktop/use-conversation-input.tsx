@@ -8,7 +8,7 @@ import type { BrowserAnnotationDrafts } from '../browser-annotation-drafts';
 import { inputImageCount } from '../input-images-bridge';
 import { NativeAgentCreationHistory, nativeAgentCreationBatches } from '../native-agent-groups';
 import { hasPendingToolApproval } from '../native-approval-priority';
-import type { NativeResult } from '../native-bridge';
+import type { NativeConversationResult, NativeResult } from '../native-bridge';
 import { manualCompressionFailure } from '../native-compression-status';
 import { isNativeAskUserQuestion, nativeInputErrorText, nativeTextIntent } from '../native-input';
 import { nativeInputFileIntent } from '../native-input-file-intent';
@@ -27,7 +27,12 @@ import {
   worktreeWithdrawsInput,
 } from '../native-worktree-preparation';
 import type { createPageOptions } from './create-page-options';
-import { imageScope, nativeRootInteractionBlocksComposer, savedNativeInput } from './shared';
+import {
+  imageScope,
+  nativeRootInteractionBlocksComposer,
+  rejectedFirstInput,
+  savedNativeInput,
+} from './shared';
 import type { useConversationSummary } from './use-conversation-summary';
 import type { useDesktopNavigation } from './use-desktop-navigation';
 import type { useDesktopState } from './use-desktop-state';
@@ -819,20 +824,13 @@ export function useConversationInput(
     firstSubmission?.result?.phase !== 'unknown'
       ? (localFirstProgress?.creation ?? (!firstSubmission?.worktree && firstSubmission?.creation))
       : undefined;
-  const pendingFirstRow =
+  const pendingFirstTitleScope =
     pendingFirstCreation && pendingFirstCreation.expectedStoreId === directory?.storeId
       ? pendingFirstCreation
       : undefined;
-  const firstSidebarSelection =
-    firstDirectorySession?.id ??
-    (preparing &&
-    firstOpenPage.current === pageIntent.current &&
-    pendingFirstRow &&
-    preparationWorkspaceId(pendingFirstRow.workspaceId) === newWorkspace
-      ? pendingFirstRow?.sessionId
-      : undefined);
+  const firstSidebarSelection = firstDirectorySession?.id;
   const firstTitleScope =
-    pendingFirstRow ??
+    pendingFirstTitleScope ??
     (firstVisible && !firstSubmission.worktree ? firstSubmission.creation : undefined);
   const firstSendOrder =
     localFirstProgress?.creation && localFirstProgress.creation === firstTitleScope
@@ -911,33 +909,32 @@ export function useConversationInput(
     firstSubmission?.files?.length ||
     firstSubmission?.images?.length
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The exact current attempt and preparation scope own this settlement.
   useEffect(() => {
-    if (!firstSubmission || firstSubmission.worktree) return;
-    const original = firstSubmission;
-    const rejected = state?.inputSubmissions.find(
-      (input) =>
-        input.intent.commandId === original.commandId &&
-        input.intent.expectedStoreId === original.creation.expectedStoreId &&
-        input.sessionId === original.creation.sessionId &&
-        input.phase === 'rejected',
-    );
+    const original = firstRef.current;
+    if (!original || original.worktree || original.result?.phase === 'failed') return;
+    const current = state?.generation;
+    if (current === undefined || current !== generation.current) return;
+    const rejected = rejectedFirstInput(state, original.creation, original.commandId);
     if (!rejected) return;
-    setFirstSubmission((previous) =>
-      previous?.commandId === original.commandId && previous.result?.phase !== 'failed'
-        ? {
-            ...previous,
-            result: {
-              kind: 'conversation',
-              commandId: original.commandId,
-              stage: 'input',
-              creation: { input: original.creation, phase: 'created' },
-              input: rejected,
-              phase: 'failed',
-              code: rejected.error,
-            },
-          }
-        : previous,
-    );
+    const value: NativeConversationResult = {
+      kind: 'conversation',
+      commandId: original.commandId,
+      stage: 'input',
+      creation: original.result?.creation ?? (confirmedFirstCreation || undefined),
+      input: rejected,
+      phase: 'failed',
+      code: rejected.error,
+    };
+    if (value.creation?.input.firstInputCommandId === original.commandId || !value.creation) {
+      void acceptFirstResult(value, original, current, firstOpenPage.current, true);
+      return;
+    }
+    // A legacy unreserved row was already eligible for directory publication.
+    // Keep its existing selection, and restore only its exact cleared draft.
+    const next = { ...original, result: value };
+    firstRef.current = next;
+    setFirstSubmission(next);
     const cleared = firstClearedDraft.current;
     const key = imageScope(original.creation.expectedStoreId, original.creation.sessionId);
     if (
@@ -951,16 +948,7 @@ export function useConversationInput(
       setDraft((current) => current || original.draft.content);
       firstClearedDraft.current = undefined;
     }
-  }, [
-    draftCache,
-    firstClearedDraft,
-    setFirstSubmission,
-    selected,
-    firstSubmission,
-    state?.inputSubmissions,
-    selection,
-    setDraft,
-  ]);
+  }, [firstSubmission, state]);
   useLayoutEffect(() => {
     // A later cold read must not revive a first-input placeholder already
     // replaced by verified history. Keep its receipt/retry owner intact.
@@ -1423,6 +1411,24 @@ export function useConversationInput(
         reason: inputDeliveries.get(latestDelivery.id)?.error,
       };
   }
+  // The *returned* token proves creation with no input journal entry. An earlier
+  // attempt's outgoing retry token is not proof about the current submission.
+  const verifiedFirstInputRetry = !!(
+    preparing &&
+    inputIssue?.phase === 'failed' &&
+    firstResult?.phase === 'failed' &&
+    firstResult.commandId === inputIssue.id &&
+    firstResult.firstInputRetryToken &&
+    firstResult.stage !== 'input' &&
+    firstResult.creation?.phase === 'created' &&
+    firstResult.creation.input.firstInputCommandId === inputIssue.id &&
+    firstSubmission &&
+    !firstSubmission.worktree &&
+    !desktopState.newWorktree &&
+    firstSubmission.creation.workspaceId === newWorkspace &&
+    firstSubmission.preparationScope === desktopState.newTextScope &&
+    firstSubmission.targetBranch === desktopState.targetBranch
+  );
   const inputIssueKey =
     inputIssue &&
     JSON.stringify([
@@ -1430,6 +1436,7 @@ export function useConversationInput(
       inputIssue.id,
       inputIssue.phase,
       firstResult?.commandId === inputIssue.id ? firstSubmission?.firstInputRetryToken : undefined,
+      verifiedFirstInputRetry,
     ]);
   const inputIssueText =
     inputIssue &&
@@ -1438,7 +1445,7 @@ export function useConversationInput(
     !firstResult.worktree &&
     inputIssue.reason !== 'native_request_too_large'
       ? displayText('activity', 'couldNotStartWorktreeCreationDraftRetained')
-      : nativeInputErrorText(inputIssue.phase, inputIssue.reason));
+      : nativeInputErrorText(inputIssue.phase, inputIssue.reason, verifiedFirstInputRetry));
   const previousInputIssue = useRef<string | undefined>(undefined);
   const shownInputIssues = useRef(new Set<string>());
   useEffect(() => {
@@ -1729,7 +1736,6 @@ export function useConversationInput(
     localFirstSort,
     firstSortFor,
     initialFirstTitle,
-    pendingFirstRow,
     firstSidebarSelection,
     messageEditor,
     editorScope,

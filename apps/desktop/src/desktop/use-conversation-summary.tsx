@@ -9,6 +9,7 @@ import { NativeDisplayCache } from '../native-display-cache';
 import { isNativeAskUserQuestion } from '../native-input';
 import { nativeModelScope } from '../native-model-picker';
 import { afterNativePresentation } from '../native-presentation-frame';
+import { NativeSessionRecovery } from '../native-session-recovery';
 import {
   nativeWorktreeChangeError,
   useNativeWorkspaceChangeObservation,
@@ -50,6 +51,7 @@ export function useConversationSummary(
     newWorkspace,
     firstOpenPage,
     firstRef,
+    parkedFirstSubmissions,
     pageIntent,
     reopenWorktree,
     primaryUtility,
@@ -96,10 +98,13 @@ export function useConversationSummary(
     environmentVisible,
   } = workspaceView;
 
+  // Held lookups for detached first inputs must not use the current conversation's read budget.
+  const [parkedRecovery] = useState(() => new NativeSessionRecovery());
   // Retry only observations and original-ID lookups; never replay a submitted mutation.
   // Scope keys revoke pending callbacks on navigation, Store/generation change or shutdown.
   useEffect(() => {
     const work = new Map<string, () => unknown | Promise<unknown>>();
+    const parkedWork = new Map<string, () => Promise<void>>();
     const current = generation.current,
       epoch = readLifecycle.current.epoch,
       nonce = viewIntent.current,
@@ -250,6 +255,49 @@ export function useConversationSummary(
           row.phase === 'unknown'
         )
           lookup('lookupInteraction', row.request.commandId);
+      for (const parked of parkedFirstSubmissions.current.values()) {
+        const { original, generation: parkedGeneration } = parked;
+        if (original.result?.phase !== 'unknown') {
+          if (parkedGeneration !== current || parked.page !== pageIntent.current)
+            parkedFirstSubmissions.current.delete(original.commandId);
+          continue;
+        }
+        if (
+          !bridge ||
+          current !== parkedGeneration ||
+          directory?.unavailable ||
+          directory?.storeId !== original.creation.expectedStoreId
+        )
+          continue;
+        const key = JSON.stringify([
+          current,
+          original.creation.expectedStoreId,
+          original.commandId,
+        ]);
+        parkedWork.set(key, async () => {
+          if (
+            current !== generation.current ||
+            readLifecycle.current.quitting ||
+            document.visibilityState === 'hidden' ||
+            parkedFirstSubmissions.current.get(original.commandId) !== parked
+          )
+            return;
+          const result = await bridge.request({
+            method: 'conversation.lookup',
+            generation: current,
+            commandId: original.commandId,
+          });
+          if (
+            parkedRecovery.has(key) &&
+            !readLifecycle.current.quitting &&
+            result &&
+            'kind' in result &&
+            result.kind === 'conversation' &&
+            'stage' in result
+          )
+            await getFirstSubmissionFlow().acceptFirstResult(result, original, current, undefined);
+        });
+      }
       const original = firstSubmission;
       if (
         original &&
@@ -305,6 +353,7 @@ export function useConversationSummary(
       }
     }
     sessionRecovery.current.reconcile(work);
+    parkedRecovery.reconcile(parkedWork);
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: Match the latest page and exact command before consuming this Main snapshot.
   useLayoutEffect(() => {
@@ -427,8 +476,9 @@ export function useConversationSummary(
     return () => {
       document.removeEventListener('visibilitychange', changed);
       sessionRecovery.current.close();
+      parkedRecovery.close();
     };
-  }, [recoveryVisibilityChanged, sessionRecovery]);
+  }, [parkedRecovery, recoveryVisibilityChanged, sessionRecovery]);
   const onOpeningNeedsHistory = useCallback(
     (needed: boolean) => {
       if (usagePresentationScope)

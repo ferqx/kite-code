@@ -152,8 +152,10 @@ function fixture() {
       totalLines = 1,
       session = 'a-child',
     ) {
-      const runId = session === 'a-child' ? 'child-run' : 'sibling-run';
-      const origin = session === 'a-child' ? 'start-child' : 'start-sibling';
+      const runId =
+        session === 'z-root' ? 'root-run' : session === 'a-child' ? 'child-run' : 'sibling-run';
+      const origin =
+        session === 'z-root' ? 'work' : session === 'a-child' ? 'start-child' : 'start-sibling';
       execution(id, session, runId, origin);
       const selection = {
         fromLine: offset,
@@ -166,7 +168,7 @@ function fixture() {
         content: JSON.stringify({
           path,
           content,
-          baseline: { hash, size: content.length, device: '1', inode: id },
+          baseline: { hash, size: Buffer.byteLength(content), device: '1', inode: id },
           selection,
           executionId: id,
           runId,
@@ -525,6 +527,324 @@ test('trusted actor identity distinguishes a permitted child from the parent rec
     f.close();
   }
 });
+
+function recordQuestionFixture(
+  f: ReturnType<typeof fixture>,
+  input: {
+    id: string;
+    session: 'z-root' | 'b-sibling';
+    line: string;
+    answer?: Json;
+    prior?: boolean;
+    optionDescription?: 'plain' | 'invalid';
+    draftLabel?: string;
+  },
+) {
+  const { id, session, line, answer, prior, optionDescription, draftLabel } = input;
+  const [runId, origin] = prior
+    ? ['prior-run', 'prior-work']
+    : session === 'b-sibling'
+      ? ['sibling-run', 'start-sibling']
+      : ['root-run', 'work'];
+  const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
+  const complete = answer !== undefined;
+  const interactionId = `question-${id}`;
+  const answerCommandId = `answer-${id}`;
+  const request: Json = {
+    schema: {
+      oneOf: [
+        {
+          properties: {
+            q1: {
+              title: line,
+              anyOf: [
+                {
+                  const: 'draft',
+                  title: draftLabel ?? 'Draft only',
+                  ...(optionDescription === 'plain'
+                    ? {}
+                    : { description: optionDescription === 'invalid' ? 10 : 'Do not publish.' }),
+                },
+                {
+                  const: 'publish',
+                  title: 'Publish',
+                  ...(optionDescription === 'plain'
+                    ? {}
+                    : { description: 'Publish the current file.' }),
+                },
+                { type: 'object', title: 'Free text entry (not an offered choice)' },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  };
+  const intent = { questions: [{ question: line }] };
+  const source = { kind: 'model_decision', modelExecutionId: `asking-${id}` };
+  const inputDigest = hash(intent);
+  const interactionDigest = hash({
+    executionId: id,
+    attempt: 1,
+    kind: 'question',
+    definitionId: 'ask_user',
+    definitionVersion: '1',
+    inputDigest,
+    policyRevision: 'policy',
+    requiredRefs: [],
+    source,
+    request,
+  });
+  const storedAnswer = answer === undefined ? null : { kind: 'question', answers: { q1: answer } };
+  f.execution(id, session, runId, origin);
+  const fixtureResult = 'Exact question tool receipt.';
+  f.sql.run(
+    `UPDATE execution SET root_work_command_id=?,root_work_seq=?,adapter_id='ask_user',state=?,dispatched=1,intent_json=?,decision_source_json=?,result_json=? WHERE id=?`,
+    [
+      prior ? origin : 'work',
+      prior ? 1 : 2,
+      complete ? 'succeeded' : 'running',
+      canonicalJson(intent),
+      canonicalJson(source),
+      complete ? canonicalJson({ outcome: 'succeeded', content: fixtureResult }) : null,
+      id,
+    ],
+  );
+  const mark = f.operations.row('SELECT config_json FROM run WHERE id=?', runId)!;
+  const config = JSON.parse(String(mark.config_json)) as Record<string, Json>;
+  if (
+    !Array.isArray(config.tools) ||
+    !config.tools.some((tool) => (tool as Record<string, Json>).id === 'ask_user')
+  ) {
+    config.tools = [
+      ...(Array.isArray(config.tools) ? config.tools : []),
+      { id: 'ask_user', version: '1', extensionId: 'builtin.ask-user' },
+    ];
+    f.sql.run('UPDATE run SET config_json=? WHERE id=?', [canonicalJson(config), runId]);
+  }
+  f.sql.run(
+    `INSERT INTO interaction(id,origin_store_id,subject_id,session_id,run_id,execution_id,attempt,presentation_session_id,ancestry_json,kind,definition_id,definition_version,input_digest,policy_revision,required_refs_json,source_json,request_digest,request_json,answer_json,revision,state,accepted_decision_revision)
+     VALUES(?,'store','owner',?,?,?,1,'z-root','[]','question','ask_user','1',?,'policy','[]',?,?,?,?,?,?,?)`,
+    [
+      interactionId,
+      session,
+      runId,
+      id,
+      inputDigest,
+      canonicalJson(source),
+      interactionDigest,
+      canonicalJson(request),
+      storedAnswer && canonicalJson(storedAnswer),
+      complete ? 2 : 1,
+      complete ? 'answered' : 'pending',
+      complete ? 2 : null,
+    ],
+  );
+  if (!complete) return interactionId;
+  const answerRequest = { interactionId, expectedRevision: '1', answer: storedAnswer };
+  const answerReceipt = {
+    interactionId,
+    decisionRevision: '2',
+    outcome: 'answer_saved',
+    cancelled: false,
+  };
+  f.command(answerCommandId, 'z-root', 'interaction.answer', '', prior ? runId : 'root-run');
+  f.sql.run(
+    'UPDATE command SET root_work_command_id=?,root_work_seq=?,request_json=?,request_digest=?,receipt_json=? WHERE id=?',
+    [
+      prior ? origin : 'work',
+      prior ? 1 : 2,
+      canonicalJson(answerRequest),
+      hash(answerRequest),
+      canonicalJson(answerReceipt),
+      answerCommandId,
+    ],
+  );
+  f.sql.run(
+    `INSERT INTO message(id,session_id,run_id,seq,role,source_json,status)
+     VALUES(?,?,?,(SELECT coalesce(max(seq),0)+1 FROM message WHERE session_id=?),'tool',?,'complete')`,
+    [
+      `receipt-${id}`,
+      session,
+      runId,
+      session,
+      canonicalJson({ toolCallId: id, sourceIds: [id], content: fixtureResult }),
+    ],
+  );
+  return interactionId;
+}
+
+test('child Shell follows the original owner clarification and later correction without upgrading the delegation or another task', () => {
+  const f = fixture();
+  try {
+    const read = () =>
+      authorizationTaskContext(
+        f.operations,
+        f.operations.row("SELECT * FROM execution WHERE id='target'")!,
+        undefined,
+        undefined,
+        true,
+      ) as Record<string, Json>;
+    f.sql.run("UPDATE command SET request_json=? WHERE id='work'", [
+      canonicalJson({
+        kind: 'run.start',
+        content: 'Prepare a local document. Ask before publishing.',
+      }),
+    ]);
+    const baseline = read();
+    f.command('prior-work', 'z-root', 'run.start', 'Different work', 'prior-run');
+    f.sql.run(
+      "UPDATE command SET root_work_command_id='prior-work',root_work_seq=1 WHERE id='prior-work'",
+    );
+    f.sql.run(`INSERT INTO run(id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,status,is_active,config_json,started_at,context_selection_id)
+      VALUES('prior-run','z-root','prior-work','store','prior-work',1,'succeeded',0,'{}','0','context-z-root')`);
+    recordQuestionFixture(f, {
+      id: 'other-work',
+      session: 'z-root',
+      line: 'Unrelated earlier question?',
+      answer: 'publish',
+      prior: true,
+    });
+    recordQuestionFixture(f, {
+      id: 'pending',
+      session: 'z-root',
+      line: 'No person answered this question.',
+    });
+    recordQuestionFixture(f, {
+      id: 'side',
+      session: 'b-sibling',
+      line: 'Sibling-only checkpoint?',
+      answer: 'publish',
+    });
+    expect(read()).toEqual(baseline);
+    recordQuestionFixture(f, {
+      id: 'cancelled',
+      session: 'z-root',
+      line: 'Cancelled question receipt.',
+      answer: 'publish',
+    });
+    f.sql.run("UPDATE command SET cancelled=1 WHERE id='answer-cancelled'");
+    const beforeAnswer = read();
+    expect(beforeAnswer).toMatchObject({ questionAnswers: [], taskInputs: baseline.taskInputs });
+    const question = 'Should the document be published?';
+    const questionId = recordQuestionFixture(f, {
+      id: 'parent',
+      session: 'z-root',
+      line: question,
+      answer: { choices: ['draft'], text: 'Save only in the current workspace.' },
+    });
+    const answered = read();
+    expect(answered.availability).toBe('available');
+    expect(answered.authorityDigest).not.toBe(beforeAnswer.authorityDigest);
+    expect(answered.questionAnswers).toEqual([
+      expect.objectContaining({
+        source: 'user',
+        questionSource: 'assistant',
+        authorization: 'task_clarification',
+        sessionId: 'z-root',
+        interactionId: questionId,
+        questions: [
+          {
+            question,
+            options: [
+              { label: 'Draft only', description: 'Do not publish.' },
+              { label: 'Publish', description: 'Publish the current file.' },
+            ],
+            selectedOptions: [{ label: 'Draft only', description: 'Do not publish.' }],
+            text: 'Save only in the current workspace.',
+          },
+        ],
+      }),
+    ]);
+    f.command(
+      'owner-correction',
+      'z-root',
+      'input.steer',
+      'Stop publishing; also leave the existing draft unchanged.',
+      'root-run',
+    );
+    f.command(
+      'child-update',
+      'a-child',
+      'agent.queued_input',
+      'Only inspect the existing draft.',
+      'child-run',
+    );
+    f.sql.run(
+      "UPDATE command SET agent_source_execution_id='sender',agent_carrier_execution_id='carrier-a-child' WHERE id='child-update'",
+    );
+    const corrected = read();
+    expect(corrected.authorityDigest).not.toBe(answered.authorityDigest);
+    const review = authorizationCheckInput({
+      behavior: { contractRef: 'builtin.shell.risk-and-command' },
+      review: { material: { command: 'python3 local.py' } },
+      authorizationContext: corrected,
+    });
+    expect(review.authorizationContext).toMatchObject({
+      questionAnswers: answered.questionAnswers,
+      taskInputs: [
+        { commandId: 'work', source: 'user' },
+        {
+          commandId: 'owner-correction',
+          source: 'user',
+          content: 'Stop publishing; also leave the existing draft unchanged.',
+        },
+        { commandId: 'start-child', source: 'delegation' },
+        { commandId: 'child-update', source: 'delegation' },
+      ],
+    });
+    expect(JSON.stringify(review)).not.toMatch(
+      /Unrelated earlier question|No person answered|Sibling-only checkpoint|Cancelled question receipt/,
+    );
+    f.sql.run("UPDATE command SET request_digest='changed' WHERE id='answer-parent'");
+    expect(read()).toMatchObject({ availability: 'unknown', reason: 'task_input_unverifiable' });
+  } finally {
+    f.close();
+  }
+});
+
+for (const mode of ['plain', 'invalid'] as const) {
+  test(`binary labels preserve only valid user clarification: ${mode}`, () => {
+    const f = fixture();
+    try {
+      recordQuestionFixture(f, {
+        id: 'binary-labels',
+        session: 'z-root',
+        line: 'Which delivery?',
+        answer: 'draft',
+        optionDescription: mode,
+      });
+      const material = authorizationTaskContext(
+        f.operations,
+        f.operations.row("SELECT * FROM execution WHERE id='target'")!,
+        undefined,
+        undefined,
+        true,
+      ) as Record<string, Json>;
+      if (mode === 'invalid') {
+        expect(material.questionAnswers).toEqual([]);
+        return;
+      }
+      expect(material.questionAnswers).toMatchObject([
+        {
+          source: 'user',
+          authorization: 'task_clarification',
+          questions: [
+            {
+              question: 'Which delivery?',
+              selectedOptions: [{ label: 'Draft only' }],
+              options: [{ label: 'Draft only' }, { label: 'Publish' }],
+            },
+          ],
+        },
+      ]);
+      expect(JSON.stringify(material.questionAnswers)).not.toContain('description');
+      expect(JSON.stringify(material.questionAnswers)).not.toContain('Free text entry');
+    } finally {
+      f.close();
+    }
+  });
+}
 
 for (const userRestriction of [
   'No participant may perform the operation. Inspect only; no writes or network.',

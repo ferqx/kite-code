@@ -71,6 +71,8 @@ export default {
     '另一條新對話的首條訊息尚未確認。這條訊息未傳送，草稿已保留。',
   'draftSaveUnconfirmedNotSentKeepContent':
     '草稿尚未確認儲存，訊息沒有傳送。請保留目前內容，重新開啟對話核對後重試。',
+  'sessionCreatedFirstInputNotSentRetryHere':
+    '對話已建立，但第一則訊息未送出。在此重試會繼續使用原對話。',
   'sendFailedCheckModelAndRuntime': '傳送失敗，請檢查模型和執行環境後重試。',
   'originalAttachmentUnavailableNotResent': '原附件已不可用，未重發訊息。',
   'attachmentUnreadableEditsRetainedRetry': '原附件暫不可讀取，編輯內容已保留，請重試。',

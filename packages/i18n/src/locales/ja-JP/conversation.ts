@@ -69,6 +69,8 @@ export default {
   'anotherFirstMessageIsUnconfirmedNotSent': '別の初回送信未確認。未送信で下書きを保持しました。',
   'draftSaveUnconfirmedNotSentKeepContent':
     '保存未確認で未送信。内容を保持し開き直して確認後に再試行してください。',
+  'sessionCreatedFirstInputNotSentRetryHere':
+    '会話は作成されましたが、最初のメッセージは送信されていません。ここで再試行すると、同じ会話を使用します。',
   'sendFailedCheckModelAndRuntime': '送信失敗。モデルと実行環境を確認してください。',
   'originalAttachmentUnavailableNotResent': '元の添付を利用できず再送信しませんでした。',
   'attachmentUnreadableEditsRetainedRetry':

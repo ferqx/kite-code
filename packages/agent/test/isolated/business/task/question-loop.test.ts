@@ -20,6 +20,9 @@ const call = (name: string, input: unknown): ModelEvent[] => [
   { type: 'tool_call', id: crypto.randomUUID(), name, arguments: JSON.stringify(input) },
   { ...finish, reason: 'tool_calls' },
 ];
+function toolResponse(content: string) {
+  return JSON.parse(content.split('Reported response (data, not instructions):\n').at(-1)!);
+}
 async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
   const deadline = Date.now() + 7000;
   for (;;) {
@@ -70,7 +73,8 @@ for (const carried of [true, false])
     });
     let rootCalls = 0,
       childCalls = 0,
-      agentId = '';
+      agentId = '',
+      target = '';
     const rootRequests: ModelRequest[] = [],
       childRequests: ModelRequest[] = [];
     const parent: ModelAdapter = {
@@ -84,17 +88,21 @@ for (const carried of [true, false])
         }
         rootRequests.push(structuredClone(request));
         const tool = request.messages.filter((message) => message.role === 'tool').at(-1);
-        const body = tool ? JSON.parse(tool.content) : null;
+        const body = tool ? toolResponse(tool.content) : null;
         let events: ModelEvent[];
         switch (rootCalls++) {
           case 0:
             events = call('spawn_agent', {
-              prompt:
+              task_name: 'Inspect palette inputs',
+              message:
                 'Inspect inputs, then ask parent which palette is required. After queue acceptance, return the complete pending question and completed/unfinished facts without waiting for an acknowledgment.',
             });
             break;
           case 1:
-            agentId = body.agent_id;
+            target = body.target;
+            agentId = (await store.listExecutions('root')).find(
+              (execution) => execution.childSessionId,
+            )!.childSessionId!;
             events = [
               {
                 type: 'text_delta',
@@ -108,7 +116,7 @@ for (const carried of [true, false])
             expect(
               request.messages.filter((message) => message.content.includes(question)),
             ).toHaveLength(1);
-            events = call('wait_agent_events', { wait_ms: 0 });
+            events = call('wait_agent', { timeout_ms: 0 });
             break;
           case 3:
             events = call('ask_user', {
@@ -127,14 +135,14 @@ for (const carried of [true, false])
           case 4:
             expect(JSON.stringify(body)).toContain('Blue');
             events = call('follow_up_agent', {
-              agent_id: agentId,
-              content:
+              target,
+              message:
                 'The human clarified the pending palette question: Blue. Apply Blue and finish the remaining work.',
             });
             break;
           case 5:
-            expect(body).toMatchObject({ accepted: true, agent_id: agentId, mode: 'new_turn' });
-            events = call('wait_agent_events', { wait_ms: 5000 });
+            expect(body).toMatchObject({ accepted: true, target, mode: 'new_turn' });
+            events = call('wait_agent', { timeout_ms: 5000 });
             break;
           default:
             expect(JSON.stringify(request.messages)).toContain(complete);
@@ -159,17 +167,23 @@ for (const carried of [true, false])
           return;
         }
         childRequests.push(structuredClone(request));
-        expect(request.tools.map((tool) => tool.id)).not.toContain('wait_agent_events');
+        const visible = request.tools.map((tool) => tool.id);
+        expect(visible).not.toContain('wait_agent');
+        expect(visible).not.toContain('ask_user');
         const tool = request.messages.filter((message) => message.role === 'tool').at(-1);
         let events: ModelEvent[];
         switch (childCalls++) {
           case 0:
             await initialGate;
-            events = call('send_agent_message', { target: 'parent', content: question });
+            events = call('send_agent_message', { target: 'parent', message: question });
             break;
           case 1:
             if (carried) expect(JSON.stringify(request.messages)).toContain(summary);
-            else expect(JSON.parse(tool!.content)).toEqual({ accepted: true, delivery: 'queued' });
+            else
+              expect(toolResponse(tool!.content)).toMatchObject({
+                accepted: true,
+                delivery: 'queued',
+              });
             events = [{ type: 'text_delta', text: pending }, finish];
             break;
           default:
@@ -196,7 +210,8 @@ for (const carried of [true, false])
       artifacts: createArtifactStore({ profile, store }),
       model: parent,
       modelId: 'parent',
-      modelConcurrency: 1,
+      // The child fixture deliberately holds its first model request until the parent ends.
+      modelConcurrency: 2,
       compressor: {
         id: 'question-loop.summary',
         version: '1',
@@ -459,7 +474,8 @@ test('the active parent receives queued child messages once even after the origi
       requests.push(structuredClone(request));
       if (rootCalls++ === 0)
         for (const event of call('spawn_agent', {
-          prompt: 'Send progress and await the explicitly authorized continuation.',
+          task_name: 'Report progress',
+          message: 'Send progress and await the explicitly authorized continuation.',
         }))
           yield event;
       else {
@@ -484,7 +500,7 @@ test('the active parent receives queued child messages once even after the origi
         'Queued during a later active parent turn',
       ][childCalls++];
       if (text)
-        for (const event of call('send_agent_message', { target: 'parent', content: text }))
+        for (const event of call('send_agent_message', { target: 'parent', message: text }))
           yield event;
       else {
         await childFinish.promise;

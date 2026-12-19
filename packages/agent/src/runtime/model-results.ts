@@ -5,6 +5,7 @@ import { utf8Body } from '../model-body';
 import { modelExecutionId } from '../model-identifier';
 import { modelReference } from '../model-reference';
 import { formatChildResult } from '../model-result-presentation';
+import { parseShellCommandInput } from '../shell-input';
 import { formatShellResult } from '../shell-result-presentation';
 import type { Store } from '../storage/port';
 import {
@@ -456,12 +457,14 @@ export async function formatModelResult(
         result.details && typeof result.details === 'object' && !Array.isArray(result.details)
           ? result.details
           : undefined;
+      const notDispatched = execution.authorization?.dispatched === false;
+      const humanDenied =
+        execution.authorization?.human?.state === 'answered' &&
+        execution.authorization.human.decision === 'deny';
       const failure = toolFailurePresentation({
         result,
-        notDispatched: execution.authorization?.dispatched === false,
-        humanDenied:
-          execution.authorization?.human?.state === 'answered' &&
-          execution.authorization.human.decision === 'deny',
+        notDispatched,
+        humanDenied,
         ...(execution.authorization?.check?.status === 'succeeded' &&
         execution.authorization.check.decision === 'reject' &&
         execution.authorization.check.reason === details?.reason
@@ -488,7 +491,26 @@ export async function formatModelResult(
             (execution.definitionId === 'files.edit' && execution.definitionVersion === '2')),
         ...(body === undefined ? {} : { body }),
       });
-      if (failure) return failure;
+      if (failure) {
+        if (
+          owner === 'builtin.shell' &&
+          execution.definitionId === 'shell.execute' &&
+          execution.definitionVersion === '1' &&
+          humanDenied &&
+          notDispatched &&
+          result.outcome === 'failed' &&
+          result.content === 'approval_denied' &&
+          details?.adapterAttempted === false &&
+          details.dispatchCommitted === false
+        ) {
+          const request = parseShellCommandInput(execution.input, 'execute', true);
+          if (request?.permissions && !request.gui) {
+            const { filesystem, network } = request.permissions;
+            return `${failure}\nRequested Shell scope: filesystem:"${filesystem}", network:"${network}".`;
+          }
+        }
+        return failure;
+      }
     }
     if (
       execution.kind !== 'tool' ||

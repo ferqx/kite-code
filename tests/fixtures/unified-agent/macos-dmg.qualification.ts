@@ -27,12 +27,14 @@ import {
 } from '@kite-ai/service/native-runtime-assets';
 import { userConfigurationPath } from '../../../apps/service/src/user-configuration-path';
 import { temporarySocketDirectory } from '../test-filesystem';
+import { qualifyInstalledFirstSend } from './macos-first-send.qualification';
 
 const exec = promisify(execFile);
 const usage =
   'Usage: bun run tests/fixtures/unified-agent/macos-dmg.qualification.ts --previous <A.dmg> --current <B.dmg> --evidence <directory> [--applications /Applications]';
 const repository = resolve(import.meta.dir, '../../..');
-const bundleName = 'Kite Desktop.app';
+const bundleName = 'Kite.app';
+const previousBundleName = 'Kite Desktop.app';
 const nativeResources = 'Contents/Resources/native';
 type InstallPhase = 'previous' | 'current' | 'fresh';
 const finderCopy = `on run argv
@@ -49,6 +51,8 @@ const finderCopy = `on run argv
             else
                 set copiedItem to duplicate sourceItem to targetFolder
             end if
+            set expectedName to item 6 of argv
+            if name of copiedItem is not expectedName then set name of copiedItem to expectedName
             return POSIX path of (copiedItem as alias)
         end tell
     end timeout
@@ -135,11 +139,12 @@ async function runQualification(args: string[]) {
   assert(previous.endsWith('.dmg') && current.endsWith('.dmg') && previous !== current);
   if (inputs.applications) {
     assert.equal(realpathSync(inputs.applications), inputs.applications);
-    assert.equal(
-      inspect(join(inputs.applications, bundleName)),
-      undefined,
-      'system_app_destination_already_exists',
-    );
+    for (const name of [bundleName, previousBundleName])
+      assert.equal(
+        inspect(join(inputs.applications, name)),
+        undefined,
+        'system_app_destination_already_exists',
+      );
   }
   const imageDigests = { previous: await digest(previous), current: await digest(current) };
   assert.notEqual(imageDigests.previous, imageDigests.current);
@@ -225,7 +230,12 @@ async function runQualification(args: string[]) {
       mount,
     ]);
     try {
-      const source = join(mount, bundleName);
+      const source = join(
+        mount,
+        label === 'previous' && !inspect(join(mount, bundleName)) ? previousBundleName : bundleName,
+      );
+      if (label === 'previous')
+        assert.equal(inspect(join(applications, previousBundleName)), undefined);
       assert(inspect(source)?.isDirectory(), 'macos_dmg_app_bundle_missing');
       const shortcut = join(mount, 'Applications');
       assert(inspect(shortcut)?.isSymbolicLink());
@@ -242,6 +252,7 @@ async function runQualification(args: string[]) {
         applications,
         app,
         replacing ? 'replace' : 'copy',
+        bundleName,
       ]);
       assert.equal(resolve(copied.trim()), app);
       ownedApp = inspect(app);
@@ -507,6 +518,9 @@ async function runQualification(args: string[]) {
     await window('fresh', freshlyInstalled);
     assert.equal(providerCalls, 1);
     assert.deepEqual(sessionSnapshot(), originalSession);
+    // The upgrade lane above proves continuity only. Also exercise a truly empty session directory.
+    const firstSend = await qualifyInstalledFirstSend(app);
+    assert.equal(firstSend.candidate, freshlyInstalled.id);
     const beforeFreshUninstall = await filesSnapshot(storeId);
     const freshTrashPath = await moveOwnedAppToTrash('fresh-finder-move-to-trash');
     const afterFreshUninstall = await filesSnapshot(storeId);
@@ -522,6 +536,7 @@ async function runQualification(args: string[]) {
       initial,
       updated,
       freshlyInstalled,
+      firstSend,
       storeId,
       sessionId,
       providerCalls,

@@ -726,6 +726,153 @@ export function registerWorkspaceTests() {
     }
   });
 
+  test('an authoritative new session enters the sidebar once and stays if its input is rejected', async () => {
+    const f = fixture();
+    const published = () =>
+      f.host.querySelector<HTMLButtonElement>('.session-row[aria-label="Published conversation"]');
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('在 Workspace 中新建对话');
+      await f.edit('first input for an independently published conversation');
+      await f.chooseModel();
+      const initialCount = f.host.querySelectorAll('.session-row').length;
+      await f.click('发送首条消息');
+      expect(f.host.querySelectorAll('.session-row')).toHaveLength(initialCount);
+      const send = await f.publishFirstCreation(true, false, 'Published conversation');
+      await f.until(() => !!published());
+      const row = published();
+      expect(row?.disabled).toBe(false);
+      expect(f.host.querySelectorAll('.session-row')).toHaveLength(initialCount + 1);
+      await f.resolve('failed', true, 'native_asset_unavailable');
+      await f.until(() => !!f.host.querySelector('.native-toast-card'));
+      expect(published()).toBe(row);
+      expect(f.host.querySelectorAll('.session-row')).toHaveLength(initialCount + 1);
+      await f.click('Other B');
+      await f.click('Published conversation');
+      expect(f.selected()).toBe(send.creation.sessionId);
+      expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('an observed terminal first-input rejection never creates an unpublished sidebar row', async () => {
+    const f = fixture(false, true, 'accept_edits', { provisionalFirst: true });
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('在 Workspace 中新建对话');
+      const text = 'first input rejected after acceptance';
+      await f.edit(text);
+      await f.chooseModel();
+      await f.click('发送首条消息');
+      const sidebarRows = f.host.querySelectorAll('.session-row').length;
+      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
+      const send = await f.resolve('accepted', true, undefined, false);
+      expect(f.host.querySelectorAll('.session-row')).toHaveLength(sidebarRows);
+      await f.observeFirstRejection(send);
+      await f.until(() => !!f.host.querySelector('.native-toast-card'));
+      expect(f.host.querySelectorAll('.session-row')).toHaveLength(sidebarRows);
+      expect(promptValue(f.input('新对话草稿'))).toBe(text);
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
+      await f.click('Other B');
+      expect(f.selected()).toBe('b');
+      expect(f.host.querySelectorAll('.session-row')).toHaveLength(sidebarRows);
+      expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('exact late refusal does not reappear as stale pending row after opening another composition', async () => {
+    const f = fixture(false, true, 'accept_edits', {
+      provisionalFirst: true,
+      workspaceIds: ['w', 'empty'],
+    });
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    let gate: (() => void) | undefined;
+    let contacted = 0;
+    bridge.request = (async (input: NativeRequest) => {
+      if (input.method !== 'conversation.lookup') return request(input);
+      const send = f.calls.find((r) => r.method === 'conversation.send');
+      if (send?.method !== 'conversation.send') throw Error('first send missing');
+      contacted++;
+      await new Promise<void>((resolve) => {
+        gate = resolve;
+      });
+      return {
+        kind: 'conversation',
+        commandId: input.commandId,
+        phase: 'failed',
+        stage: 'input',
+        creation: {
+          input: { ...send.creation, firstInputCommandId: send.intent.commandId },
+          phase: 'created',
+        },
+        code: 'credential_unavailable',
+        input: {
+          intent: send.intent,
+          sessionId: send.creation.sessionId,
+          phase: 'rejected',
+          error: 'credential_unavailable',
+          command: {
+            id: send.intent.commandId,
+            kind: 'run.start',
+            originStoreId: send.intent.expectedStoreId,
+            sessionId: send.creation.sessionId,
+            status: 'rejected',
+            cancelRequestedAt: null,
+            receipt: { reason: 'credential_unavailable' },
+          },
+        },
+      };
+    }) as NativeBridge['request'];
+    const rows = () => [...f.host.querySelectorAll<HTMLButtonElement>('.session-row:disabled')];
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('在 Workspace 中新建对话');
+      await f.edit('late credential demo');
+      await f.chooseModel();
+      await f.click('发送首条消息');
+      await f.resolve('accepted', true, undefined, false);
+      await f.until(() => !!gate);
+      expect(rows()).toHaveLength(0);
+      await act(async () => gate?.());
+      await f.until(() => !!f.host.querySelector('.native-toast-card'));
+      expect(contacted).toBeGreaterThan(0);
+      expect(rows()).toHaveLength(0);
+      expect(promptValue(f.input('新对话草稿'))).toBe('late credential demo');
+      await f.click('在 Workspace 中新建对话');
+      await f.refreshFacts();
+      expect(rows()).toHaveLength(0);
+      expect(f.calls.filter((x) => x.method === 'conversation.send')).toHaveLength(1);
+    } finally {
+      gate?.();
+      await f.close();
+    }
+  });
+
+  test('a verified pre-journal failure explains that retry keeps the created conversation', async () => {
+    const f = fixture(false, true, 'accept_edits', { provisionalFirst: true });
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('在 Workspace 中新建对话');
+      await f.edit('retry with original identity');
+      await f.chooseModel();
+      await f.click('发送首条消息');
+      await f.publishFirstCreation(true);
+      await f.resolve('failed', true, 'fixture_pre_journal_rejection', false, 'main-retry-token');
+      await f.until(() =>
+        [...f.host.querySelectorAll('.native-toast-card')].some((t) =>
+          t.textContent?.includes('会话已创建，但首条消息未发送'),
+        ),
+      );
+      expect(f.calls.filter((c) => c.method === 'conversation.send')).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
   test('recovering a rejected provisional first send retains its original session and editable draft', async () => {
     const f = fixture(false, true, 'accept_edits', { provisionalFirst: true });
     try {
@@ -734,17 +881,15 @@ export function registerWorkspaceTests() {
       await f.edit('retryable provisional input');
       await f.chooseModel();
       await f.click('发送首条消息');
-      const pending = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]');
-      expect(pending?.disabled).toBe(true);
+      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
       const original = await f.publishFirstCreation(true);
-      expect(pending?.disabled).toBe(true);
-      expect(f.host.querySelector('.session-row[aria-current="page"]') === pending).toBe(true);
+      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
       expect(f.input('新对话草稿')).toBeDefined();
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
       await f.resolve('failed', true, 'caller_capacity_exceeded', false, 'main-retry-token');
       await f.until(() => !!f.host.querySelector('.native-toast-card'));
       expect(f.host.querySelector('.native-toast-card')?.textContent).toContain('消息未发送');
-      expect(pending?.isConnected).toBe(false);
+      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
       expect(f.host.querySelector('.session-header') === null).toBe(true);
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
       expect(promptValue(f.input('新对话草稿'))).toBe('retryable provisional input');
@@ -858,7 +1003,7 @@ export function registerWorkspaceTests() {
       await f.click('定时任务');
       await f.click('新对话');
       expect(f.input('新对话草稿')).toBeDefined();
-      expect(f.host.querySelectorAll('.session-row[aria-current="page"]:disabled')).toHaveLength(1);
+      expect(f.host.querySelectorAll('.session-row[aria-current="page"]')).toHaveLength(0);
       expect(
         f.calls.some(
           (call) => call.method === 'select' && call.sessionId === first.creation.sessionId,

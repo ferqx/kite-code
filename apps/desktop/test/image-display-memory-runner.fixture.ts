@@ -11,6 +11,7 @@ import sharp from '../../../packages/agent/node_modules/sharp';
 import { buildImageDisplay } from '../scripts/build-image-display';
 import type {} from './image-display-memory.fixture';
 import type {} from './image-display-memory-main.fixture';
+import { installedMacosElectron } from './installed-macos-electron.fixture';
 
 const repository = resolve(import.meta.dir, '../../..');
 const old = '/Users/chenchao/kite-image-stress-20261117-SmAWOY/.stress';
@@ -157,8 +158,7 @@ const env: Record<string, string> = {
 for (const name of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH', 'BUN_OPTIONS'])
   delete env[name];
 const app = await _electron.launch({
-  executablePath:
-    '/Applications/Kite Desktop.app/Contents/Resources/native/electron/Electron.app/Contents/MacOS/Electron',
+  executablePath: installedMacosElectron(),
   args: [join(directory, 'image-display-memory-main.fixture.cjs')],
   cwd: repository,
   env,

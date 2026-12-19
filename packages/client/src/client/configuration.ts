@@ -274,6 +274,8 @@ export async function getModelSettings(
     storeId: string;
     workspaceId?: string;
     includeModelBinding?: 'true';
+    checkModelCredential?: 'true';
+    credentialModelId?: string;
     signal?: AbortSignal;
   },
 ) {
@@ -308,6 +310,12 @@ export async function getModelSettings(
         result.models.findIndex((other) => other.id === model.id) !== index ||
         model.configured !== (model.diagnostics.length === 0),
     )
+  )
+    throw new ClientError('invalid_response');
+  if (
+    result.credentialReadiness &&
+    (query.checkModelCredential !== 'true' ||
+      result.credentialReadiness.modelId !== (query.credentialModelId ?? result.defaultModelId))
   )
     throw new ClientError('invalid_response');
   await this.verifyConnection({ signal });

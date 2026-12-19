@@ -322,6 +322,13 @@ export function useDesktopState(
     scope: string;
     message: string;
   }>();
+  const parkedFirstSubmissions = useRef(
+    new Map<
+      string,
+      { generation: number; page?: number; original: NonNullable<typeof firstSubmission> }
+    >(),
+  );
+  const [, refreshParkedFirstSubmissions] = useState(0);
   const firstRef = useRef(firstSubmission);
   firstRef.current = firstSubmission;
   const pageIntent = useRef(0);
@@ -885,6 +892,17 @@ export function useDesktopState(
     (!reopenWorktree || reopenWorktree === firstSubmission?.commandId) &&
     firstSubmission?.result?.phase === 'accepted' &&
     !firstConversationPublished(firstSubmission.result);
+  const ordinaryFirstUnresolved =
+    (!firstSubmission?.worktree && firstSubmission?.result?.phase === 'unknown') ||
+    [...parkedFirstSubmissions.current.values()].some(
+      (item) =>
+        item.generation === generation.current &&
+        item.original.result?.phase === 'unknown' &&
+        item.original.creation.expectedStoreId === directory?.storeId &&
+        (item.original.imageScope === newImageScope ||
+          (!!item.original.draft.content.trim() &&
+            preparationDraftStore.current.get(newTextScope) === item.original.draft)),
+    );
   const latestInputCommands = useRef(new Map<string, string>());
   const [inputDeliveries, setInputDeliveries] = useState(
     new Map<
@@ -1135,6 +1153,9 @@ export function useDesktopState(
     composerSnapshots,
     composerSource,
     firstRef,
+    parkedFirstSubmissions,
+    refreshParkedFirstSubmissions,
+    ordinaryFirstUnresolved,
     frame,
     firstOpenPage,
     pageIntent,

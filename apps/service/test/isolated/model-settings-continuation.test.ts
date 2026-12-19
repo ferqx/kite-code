@@ -59,10 +59,29 @@ async function fixture() {
     store: await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile }),
     permissions: { authorize: async () => ({ allowed: false, revision: 'proof-no-execution' }) },
   });
+  const credentialBackend = createTemporaryCredentialBackend();
+  const credentialReads: string[] = [];
+  let deniedCredential: string | undefined;
+  const vault = createCredentialVault({
+    backend: {
+      ...credentialBackend,
+      async resolve(id) {
+        credentialReads.push(id);
+        if (id === deniedCredential) throw Error('fixture_keychain_unreadable');
+        return credentialBackend.resolve(id);
+      },
+    },
+  });
+  const checkedAliases: string[] = [];
+  let codexAvailable = true;
   const manager = createConfigurationManagement({
     profile,
     runtime,
-    vault: createCredentialVault({ backend: createTemporaryCredentialBackend() }),
+    vault,
+    checkLocalCodexAuth(alias) {
+      checkedAliases.push(alias);
+      if (!codexAvailable) throw Error('fixture_local_login_unavailable');
+    },
     persistence: 'temporary',
     explicit: () => explicit,
     userConfiguration: {
@@ -108,6 +127,18 @@ async function fixture() {
   return {
     client,
     manager,
+    vault,
+    credentialReads,
+    checkedAliases,
+    denyCredential(id: string) {
+      deniedCredential = id;
+    },
+    disableCodex() {
+      codexAvailable = false;
+    },
+    configureCredentialModels(models: JsonObject[]) {
+      explicit.models = models;
+    },
     file,
     storeId,
     get candidateDigest() {
@@ -127,6 +158,62 @@ async function fixture() {
     },
   };
 }
+
+test('model credential readiness reads only the selected local binding and redacts credential details', async () => {
+  const f = await fixture();
+  try {
+    const good = await f.vault.put('fixture-credential-value');
+    const absent = `credential:${crypto.randomUUID()}`;
+    const route = { provider: 'compatible', model: 'stub', baseURL: 'http://127.0.0.1:9/v1' };
+    f.configureCredentialModels([
+      { ...route, id: 'available', credentialRef: good.id },
+      { ...route, id: 'unavailable', credentialRef: absent },
+      { ...route, id: 'public-no-key', provider: 'openai', baseURL: 'https://api.openai.com/v1' },
+      { ...route, id: 'custom-no-key', provider: 'openai' },
+    ]);
+    const read = (credentialModelId?: string) =>
+      f.client.getModelSettings('user', {
+        storeId: f.storeId,
+        checkModelCredential: 'true',
+        ...(credentialModelId === undefined ? {} : { credentialModelId }),
+      });
+    const ordinary = await f.client.getModelSettings('user', { storeId: f.storeId });
+    expect(ordinary.credentialReadiness).toBeUndefined();
+    expect(f.credentialReads).toEqual([]);
+    expect(f.checkedAliases).toEqual([]);
+    const defaultModelId = ordinary.defaultModelId;
+    if (defaultModelId === null) throw Error('fixture_default_model_missing');
+    expect((await read()).credentialReadiness).toEqual({
+      modelId: defaultModelId,
+      status: 'not_required',
+    });
+    expect(f.credentialReads).toEqual([]);
+    const available = await read('available');
+    expect(available.credentialReadiness).toEqual({ modelId: 'available', status: 'available' });
+    expect(JSON.stringify(available)).not.toContain('fixture-credential-value');
+    expect(JSON.stringify(available)).not.toContain(good.id);
+    expect(f.credentialReads).toEqual([good.id]);
+    expect((await read('unavailable')).credentialReadiness).toEqual({
+      modelId: 'unavailable',
+      status: 'unavailable',
+    });
+    expect(f.credentialReads).toEqual([good.id, absent]);
+    f.denyCredential(good.id);
+    expect((await read('available')).credentialReadiness?.status).toBe('unavailable');
+    expect((await read('public-no-key')).credentialReadiness?.status).toBe('unavailable');
+    expect((await read('custom-no-key')).credentialReadiness?.status).toBe('not_required');
+
+    const codex = ordinary.models.find((entry) => entry.model === 'actual-local')!;
+    expect((await read(codex.id)).credentialReadiness?.status).toBe('available');
+    f.disableCodex();
+    expect((await read(codex.id)).credentialReadiness?.status).toBe('unavailable');
+    expect(f.checkedAliases).toEqual(['codex-owned-proof', 'codex-owned-proof']);
+    expect(f.credentialReads).toEqual([good.id, absent, good.id]);
+    expect((await read('invalid')).credentialReadiness).toBeUndefined();
+  } finally {
+    await f.close();
+  }
+});
 
 test('local Codex window overrides survive effort writes and clear without claiming the login or catalogue', async () => {
   const f = await fixture();

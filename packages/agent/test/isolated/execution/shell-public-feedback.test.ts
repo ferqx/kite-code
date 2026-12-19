@@ -7,6 +7,7 @@ import { createFixedModel, type ModelEvent, type ModelRequest } from '@kite-ai/a
 import { createRuntime } from '../../../src';
 import type { Extension, JobDefinition, JobEvent, Json } from '../../../src/extensions';
 import { modelExecutionId } from '../../../src/model-identifier';
+import { permissionsSchema } from '../../../src/shell-input';
 import { openSqliteStore } from '../../../src/sqlite';
 import { createShellExtension } from '../../../src/tools/shell';
 
@@ -40,7 +41,12 @@ function publicFeedback(content: string) {
 
 async function fixture(
   responses: ModelEvent[][],
-  options: { background?: boolean; denyCommand?: boolean; foreign?: boolean } = {},
+  options: {
+    background?: boolean;
+    denyCommand?: boolean;
+    denyTool?: boolean;
+    foreign?: boolean;
+  } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-shell-public-feedback-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
@@ -82,7 +88,7 @@ async function fixture(
     },
     async dispose() {},
   };
-  const shell = createShellExtension({ job });
+  const shell = createShellExtension({ job, ...(options.denyTool ? { permissionsSchema } : {}) });
   const extension: Extension = options.foreign
     ? {
         ...shell,
@@ -132,7 +138,8 @@ async function fixture(
     extensions: [extension],
     permissions: {
       async authorize(request) {
-        return options.denyCommand && request.kind === 'job'
+        return (options.denyCommand && request.kind === 'job') ||
+          (options.denyTool && request.kind === 'tool')
           ? {
               allowed: false,
               revision: 'fixture',
@@ -225,6 +232,25 @@ test('actual foreground model feedback is public text while the original command
   }
 }, 10000);
 
+async function pendingApproval(f: Awaited<ReturnType<typeof fixture>>) {
+  const deadline = Date.now() + 5000;
+  let card:
+    | Awaited<ReturnType<typeof f.runtime.listInteractions>>['interactions'][number]
+    | undefined;
+  while (!card) {
+    card = (
+      await f.runtime.listInteractions({
+        expectedStoreId: f.identity.expectedStoreId,
+        sessionId: 's',
+        state: 'pending',
+      })
+    ).interactions[0];
+    if (Date.now() > deadline) throw Error('original_command_approval_missing');
+    if (!card) await Bun.sleep(5);
+  }
+  return card;
+}
+
 test('actual original-command human denial reaches the next model without executing or hiding its cause', async () => {
   const f = await fixture(
     [call('shell_execute', { command: 'printf original' }, 'denied-call'), [finish]],
@@ -232,21 +258,7 @@ test('actual original-command human denial reaches the next model without execut
   );
   try {
     await f.submit('work');
-    const deadline = Date.now() + 5000;
-    let card:
-      | Awaited<ReturnType<typeof f.runtime.listInteractions>>['interactions'][number]
-      | undefined;
-    while (!card) {
-      card = (
-        await f.runtime.listInteractions({
-          expectedStoreId: f.identity.expectedStoreId,
-          sessionId: 's',
-          state: 'pending',
-        })
-      ).interactions[0];
-      if (Date.now() > deadline) throw Error('original_command_approval_missing');
-      if (!card) await Bun.sleep(5);
-    }
+    const card = await pendingApproval(f);
     expect(card.definitionId).toBe('shell.command');
     expect(f.counts().starts).toBe(0);
     await f.runtime.answerInteraction({
@@ -278,6 +290,71 @@ test('actual original-command human denial reaches the next model without execut
       details: { execution: { result: { content: 'approval_denied' } } },
     });
     expect(rows.filter((row) => row.kind === 'job')).toHaveLength(1);
+    expect(f.counts().starts).toBe(0);
+  } finally {
+    await f.close();
+  }
+}, 10000);
+
+test.each([
+  {
+    name: 'builtin tool, full filesystem',
+    args: { filesystem: 'full_access', network: 'none' },
+    recorded: 'filesystem:"full_access", network:"none".',
+  },
+  {
+    name: 'builtin tool, network only',
+    args: { network: 'internet' },
+    recorded: 'filesystem:"workspace_write", network:"internet".',
+  },
+  { name: 'builtin tool, implicit scope', args: {}, recorded: null },
+  { name: 'foreign tool', args: { filesystem: 'full_access', network: 'none' }, recorded: null },
+])('human denial of $name shows only verified scope without execution', async ({
+  name,
+  args,
+  recorded,
+}) => {
+  const f = await fixture(
+    [call('exec_command', { cmd: 'printf original', ...args }, 'denied-call'), [finish]],
+    { denyTool: true, foreign: name === 'foreign tool' },
+  );
+  try {
+    await f.submit('work');
+    const card = await pendingApproval(f);
+    expect(card.definitionId).toBe('shell.execute');
+    expect(f.counts().starts).toBe(0);
+    await f.runtime.answerInteraction({
+      expectedStoreId: f.identity.expectedStoreId,
+      subjectId: 'owner',
+      commandId: 'deny-original',
+      presentationSessionId: 's',
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: { kind: 'approval', decision: 'deny' },
+    });
+    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    const rows = await f.store.listExecutions('s');
+    const tool = rows.find((row) => row.definitionId === 'shell.execute')!;
+    const command = rows.find((row) => row.id === card.executionId)!;
+    const feedback = f.model.requests[1]!.messages.find((message) => message.role === 'tool')!;
+    expect(feedback).toMatchObject({ toolCallId: 'denied-call', sourceIds: [tool.id] });
+    publicFeedback(feedback.content);
+    expect(feedback.content).toContain('user denied');
+    expect(feedback.content).toContain('not executed');
+    expect(feedback.content).toContain('Do not resubmit');
+    expect(feedback.content).not.toContain('user approved');
+    expect(feedback.content).not.toContain('printf original');
+    expect(command.authorization).toMatchObject({
+      dispatched: false,
+      human: { decision: 'deny', accepted: false },
+    });
+    if (recorded) expect(feedback.content).toContain(`Requested Shell scope: ${recorded}`);
+    else expect(feedback.content).not.toContain('Requested Shell scope:');
+    expect(tool.result).toMatchObject({
+      content: 'approval_denied',
+      details: { adapterAttempted: false, dispatchCommitted: false },
+    });
+    expect(rows.filter((row) => row.kind === 'job')).toHaveLength(0);
     expect(f.counts().starts).toBe(0);
   } finally {
     await f.close();

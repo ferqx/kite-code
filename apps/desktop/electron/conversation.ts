@@ -171,8 +171,13 @@ export class NativeConversation {
     return task;
   }
 
-  private async validateModel(intent: Send['intent'], scope: Scope) {
-    const models = await this.client.getModelSettings('user', { storeId: scope.storeId });
+  private async validateModel(intent: Send['intent'], scope: Scope, checkCredential = false) {
+    const models = await this.client.getModelSettings('user', {
+      storeId: scope.storeId,
+      ...(checkCredential
+        ? { checkModelCredential: 'true', credentialModelId: intent.modelId }
+        : {}),
+    });
     this.check(scope);
     if (
       models.storeId !== scope.storeId ||
@@ -189,6 +194,12 @@ export class NativeConversation {
       !chatEffortChoices(model, models).includes(intent.reasoningEffort)
     )
       throw new ClientError('model_reasoning_effort_unsupported');
+    if (checkCredential) {
+      if (models.credentialReadiness?.modelId !== model.id)
+        throw new ClientError('model_credential_readiness_unavailable');
+      if (models.credentialReadiness.status === 'unavailable')
+        throw new ClientError('credential_unavailable');
+    }
   }
   private async path(workspaceId: string) {
     const workspace = this.workspace(workspaceId);
@@ -493,7 +504,7 @@ export class NativeConversation {
         };
         return structuredClone(entry.result);
       }
-      await this.validateModel(request.intent, scope);
+      await this.validateModel(request.intent, scope, true);
       if (projectless) {
         if (!this.prepareProjectlessWorkspace)
           throw new ClientError('projectless_workspace_unavailable');

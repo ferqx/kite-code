@@ -166,7 +166,6 @@ export function useTranscript(
     localFirstSort,
     firstSortFor,
     initialFirstTitle,
-    pendingFirstRow,
     firstSidebarSelection,
   } = conversationInput;
   const firstVisible = firstSubmission && inputVisible;
@@ -1629,24 +1628,12 @@ export function useTranscript(
       const sends = rows.filter(({ creation }) => creation.workspaceId === workspace.id);
       if (!sends.length) return workspace;
       const sessions = [...workspace.sessions];
-      for (const { creation, order, title, runId } of sends) {
+      // Optimistic sends only decorate a directory-backed row; the preparation
+      // composer owns progress until the Service actually publishes the session.
+      for (const { creation, order, runId } of sends) {
         const id = creation.sessionId;
         const saved = published.get(id);
-        if (!saved) {
-          if (
-            !runId &&
-            id !== firstSubmission?.creation.sessionId &&
-            id !== firstTitleScope?.sessionId
-          )
-            sessions.unshift({
-              sessionId: id,
-              displayName: title,
-              status: 'idle',
-              pendingFirstSend: true,
-              localFirstSort: firstSortFor(order),
-            });
-          continue;
-        }
+        if (!saved) continue;
         const run = saved.activity?.run;
         if (!run?.isActive || (runId && run.id !== runId)) continue;
         const index = sessions.findIndex((row) => row.sessionId === id);
@@ -1655,15 +1642,7 @@ export function useTranscript(
       }
       return { ...workspace, sessions };
     });
-  }, [
-    workspaceModels,
-    firstSortFor,
-    firstSendRows,
-    directory,
-    state?.backgroundUnavailable,
-    firstSubmission?.creation.sessionId,
-    firstTitleScope?.sessionId,
-  ]);
+  }, [workspaceModels, firstSortFor, firstSendRows, directory, state?.backgroundUnavailable]);
   const rawSidebarWorkspaces = useMemo(() => {
     if (!firstTitleScope || !initialFirstTitle) return pendingWorkspaces;
     const saved = directory?.sessions.find(
@@ -1694,24 +1673,10 @@ export function useTranscript(
               : session,
           ),
         };
-      if (!pendingFirstRow) return workspace;
-      return {
-        ...workspace,
-        sessions: [
-          {
-            sessionId: pendingFirstRow.sessionId,
-            displayName: initialFirstTitle,
-            status: 'idle',
-            pendingFirstSend: true,
-            localFirstSort,
-          },
-          ...workspace.sessions,
-        ],
-      };
+      return workspace;
     });
   }, [
     pendingWorkspaces,
-    pendingFirstRow,
     firstTitleScope,
     initialFirstTitle,
     directory?.sessions,
@@ -1724,19 +1689,6 @@ export function useTranscript(
     const sessions = rawSidebarWorkspaces
       .filter(({ id }) => isProjectlessWorkspace(id))
       .flatMap((workspace) => workspace.sessions);
-    if (
-      pendingFirstRow &&
-      initialFirstTitle &&
-      isProjectlessWorkspace(pendingFirstRow.workspaceId) &&
-      !sessions.some(({ sessionId }) => sessionId === pendingFirstRow.sessionId)
-    )
-      sessions.unshift({
-        sessionId: pendingFirstRow.sessionId,
-        displayName: initialFirstTitle,
-        status: 'idle',
-        pendingFirstSend: true,
-        localFirstSort,
-      });
     return sessions.length
       ? [
           ...projects,
@@ -1750,7 +1702,7 @@ export function useTranscript(
           },
         ]
       : projects;
-  }, [rawSidebarWorkspaces, pendingFirstRow, initialFirstTitle, localFirstSort, noProjectLabel]);
+  }, [rawSidebarWorkspaces, noProjectLabel]);
   const firstHeaderTitle =
     firstTitleScope && (firstVisible || firstSidebarSelection === firstTitleScope.sessionId)
       ? (sidebarWorkspaces

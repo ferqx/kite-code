@@ -11,6 +11,7 @@ import sharp from '../../../packages/agent/node_modules/sharp';
 import { buildImageDisplay } from '../scripts/build-image-display';
 import type {} from './image-display-electron.fixture';
 import type {} from './image-display-electron-main.fixture';
+import { installedMacosElectron } from './installed-macos-electron.fixture';
 
 async function verifyGalleryCanvas(viewer: Page) {
   const viewport = viewer.locator('.image-gallery-viewport');
@@ -237,10 +238,8 @@ const env: Record<string, string> = {
 };
 for (const name of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH', 'BUN_OPTIONS'])
   delete env[name];
-const electron =
-  '/Applications/Kite Desktop.app/Contents/Resources/native/electron/Electron.app/Contents/MacOS/Electron';
 const application = await _electron.launch({
-  executablePath: electron,
+  executablePath: installedMacosElectron(),
   args: [join(directory, 'image-display-electron-main.fixture.cjs')],
   env,
   cwd: repository,

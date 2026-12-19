@@ -8,6 +8,7 @@ import { _electron, type Page } from 'playwright';
 import { build } from 'vite';
 import type { NativeRootWindow } from '../electron/native-root-window';
 import type {} from './image-gallery-electron.fixture';
+import { installedMacosElectron } from './installed-macos-electron.fixture';
 
 type FixtureNativeState = {
   secondary?: {
@@ -143,9 +144,7 @@ for (const name of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH', 'BUN_OP
 env.KITE_GALLERY_FIXTURE_DIRECTORY = root;
 env.KITE_GALLERY_FIXTURE_URL = server.url.toString();
 const application = await _electron.launch({
-  executablePath:
-    process.env.KITE_GALLERY_ELECTRON_EXECUTABLE ??
-    '/Applications/Kite Desktop.app/Contents/Resources/native/electron/Electron.app/Contents/MacOS/Electron',
+  executablePath: process.env.KITE_GALLERY_ELECTRON_EXECUTABLE ?? installedMacosElectron(),
   args: [join(root, 'image-gallery-electron-main.fixture.cjs')],
   env,
   cwd: repository,

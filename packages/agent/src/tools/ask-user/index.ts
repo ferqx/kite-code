@@ -4,8 +4,6 @@ import { canonicalJson } from '../../json';
 import { AgentError } from '../../storage/types';
 
 const nonempty = { type: 'string', minLength: 1, pattern: '\\S' };
-const minOptions = 3;
-const maxOptions = 4;
 const inputSchema: ToolDefinition['inputSchema'] = {
   type: 'object',
   properties: {
@@ -21,20 +19,21 @@ const inputSchema: ToolDefinition['inputSchema'] = {
           options: {
             type: 'array',
             description:
-              'Omit or use [] for free text. Otherwise provide 3–4 distinct choices. The client adds custom input automatically, so omit fallback choices such as "Other".',
-            maxItems: maxOptions,
-            anyOf: [{ maxItems: 0 }, { minItems: minOptions }],
+              'Omit options or use [] for free text. Aim for 3 distinct choices when useful; use the count the question needs. Plain strings are valid labels. Use objects for descriptions or a recommended choice.',
             items: {
-              type: 'object',
-              description:
-                'Use an object with a non-empty label and description, never a string. Example: {"label":"Train","description":"Arrive downtown without a transfer"}',
-              properties: {
-                label: nonempty,
-                description: nonempty,
-                recommended: { type: 'boolean' },
-              },
-              required: ['label', 'description'],
-              additionalProperties: false,
+              anyOf: [
+                nonempty,
+                {
+                  type: 'object',
+                  properties: {
+                    label: nonempty,
+                    description: nonempty,
+                    recommended: { type: 'boolean' },
+                  },
+                  required: ['label', 'description'],
+                  additionalProperties: false,
+                },
+              ],
             },
           },
         },
@@ -74,19 +73,16 @@ function questions(input: Json) {
     const multiple = Object.hasOwn(question, 'multiple') ? question.multiple : false;
     if (typeof multiple !== 'boolean') throw new AgentError('invalid_ask_user_arguments');
     const options = Object.hasOwn(question, 'options') ? question.options : [];
-    if (
-      !Array.isArray(options) ||
-      (options.length > 0 && options.length < minOptions) ||
-      options.length > maxOptions
-    )
-      throw new AgentError('invalid_ask_user_arguments');
+    if (!Array.isArray(options)) throw new AgentError('invalid_ask_user_arguments');
     const choices = options.map((value, choiceIndex) => {
+      const id = `q${index + 1}-o${choiceIndex + 1}`;
+      if (typeof value === 'string') return { id, label: text(value).trim(), recommended: false };
       const option = object(value, ['label', 'description'], ['recommended']);
       const recommended = Object.hasOwn(option, 'recommended') ? option.recommended : undefined;
       if (recommended !== undefined && typeof recommended !== 'boolean')
         throw new AgentError('invalid_ask_user_arguments');
       return {
-        id: `q${index + 1}-o${choiceIndex + 1}`,
+        id,
         label: text(option.label!).trim(),
         description: text(option.description!).trim(),
         recommended: recommended === true,
@@ -111,7 +107,7 @@ export function createAskUserExtension(): Extension {
     version: '1',
     description:
       'Ask when a material answer blocks progress or the user explicitly requests interactive questions. Submit 1–3 focused questions in one call. ' +
-      'For free text, omit options or pass []. For choice questions, provide 3–4 distinct, meaningful objects with non-empty label and description fields, never plain strings. ' +
+      'For free text, omit options or pass []. For choice questions, aim for 3 distinct choices when useful, but use the count the question needs. Options may be plain strings, such as ["Train","Bus"], or objects with non-empty label and description fields. ' +
       'The client provides custom text input for every question. Do not add "Other", "Custom", "None of the above" or similar fallback options. ' +
       'Choices are single-select by default. Set multiple: true to combine choices with each other and with free text. Set recommended: true on at most one option per question. ' +
       'If the user cancels, the task keeps running. Continue without automatically repeating the questions.',
@@ -133,7 +129,7 @@ export function createAskUserExtension(): Extension {
         const choices = question.choices.map((choice) => ({
           const: choice.id,
           title: choice.label,
-          description: choice.description,
+          ...(choice.description === undefined ? {} : { description: choice.description }),
         }));
         const multiple = question.multiple
           ? {

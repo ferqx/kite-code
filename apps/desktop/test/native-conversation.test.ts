@@ -319,13 +319,24 @@ function fixture(
       workspaces.push(workspace);
       return workspace;
     },
-    getModelSettings: async (scope: string, options: { workspaceId?: string }) => ({
+    getModelSettings: async (
+      scope: string,
+      options: { workspaceId?: string; checkModelCredential?: 'true'; credentialModelId?: string },
+    ) => ({
       storeId: 'store',
       scope,
       workspaceId: options.workspaceId,
       readSet: null,
       errors: [],
       defaultModelId: 'model',
+      ...(options.checkModelCredential
+        ? {
+            credentialReadiness: {
+              modelId: options.credentialModelId ?? 'model',
+              status: 'not_required' as const,
+            },
+          }
+        : {}),
       models: [
         {
           id: 'model',
@@ -572,6 +583,47 @@ function fixture(
     },
   };
 }
+
+test('first send checks local credential readiness before starting a conversation', async () => {
+  const f = fixture();
+  try {
+    await f.ready();
+    const original = f.port.getModelSettings.bind(f.port);
+    let report = false;
+    f.port.getModelSettings = async (scope, query) => {
+      const view = await original(scope, query);
+      expect(query).toMatchObject({
+        storeId: 'store',
+        checkModelCredential: 'true',
+        credentialModelId: 'model',
+      });
+      return {
+        ...view,
+        credentialReadiness: report ? { modelId: 'model', status: 'unavailable' } : undefined,
+      };
+    };
+    expect(await f.caller.invoke(f.request)).toMatchObject({
+      phase: 'failed',
+      stage: 'create',
+      code: 'model_credential_readiness_unavailable',
+    });
+    expect(f.counts()).toMatchObject({ creates: 0, starts: 0 });
+    report = true;
+    expect(
+      await f.caller.invoke({
+        ...f.request,
+        intent: { ...f.request.intent, commandId: 'missing-key' },
+      }),
+    ).toMatchObject({
+      phase: 'failed',
+      stage: 'create',
+      code: 'credential_unavailable',
+    });
+    expect(f.counts()).toMatchObject({ creates: 0, starts: 0 });
+  } finally {
+    await f.close();
+  }
+});
 
 test('first send rejects a stale conversation effort excluded in this provider’s settings before creating a session', async () => {
   const f = fixture();

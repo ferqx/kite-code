@@ -365,3 +365,214 @@ test('Native opens a single text editor and retains drafts while the original an
     Object.assign(globalThis, prior);
   }
 });
+
+for (const action of ['submit', 'skip'] as const) {
+  test(`Native ${action} keeps generated two- and six-label questionnaires intact`, async () => {
+    const first = ['火车', '巴士'];
+    const second = ['周一', '周二', '周三', '周四', '周五', '周六'];
+    const accepted = Promise.withResolvers<Json>();
+    let request: Json = null;
+    const completion = createAskUserExtension().tools![0]!.execute(
+      {
+        questions: [
+          { question: '选择交通方式', options: first },
+          { question: '选择日期', multiple: true, options: second },
+        ],
+      },
+      {
+        async requestInput(value) {
+          request = value;
+          return accepted.promise;
+        },
+      } as ToolContext,
+    );
+    expect(request).toBeDefined();
+    expect(request).not.toBeNull();
+    const dom = new JSDOM('<div id="root"></div>', {
+      url: 'http://localhost',
+      pretendToBeVisual: true,
+    });
+    const restoreLayoutGlobals = prepareDesktopDom(dom);
+    const prior = {
+      window: globalThis.window,
+      document: globalThis.document,
+      navigator: globalThis.navigator,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+        .IS_REACT_ACT_ENVIRONMENT,
+    };
+    Object.assign(globalThis, {
+      window: dom.window,
+      document: dom.window.document,
+      navigator: dom.window.navigator,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    const session = {
+      id: 'choice-session',
+      workspaceId: 'w',
+      rootSessionId: 'choice-session',
+      parentSessionId: null,
+      title: 'Choice questionnaire',
+      nextSeq: '0',
+      deletedAt: null,
+    } as Session;
+    const card = {
+      id: 'choice-card',
+      originStoreId: 'store',
+      sessionId: session.id,
+      presentationSessionId: session.id,
+      ancestry: [session.id],
+      runId: 'choice-run',
+      executionId: 'choice-execution',
+      attempt: 1,
+      kind: 'question',
+      definitionId: 'ask_user',
+      definitionVersion: '1',
+      inputDigest: 'choice-input',
+      policyRevision: 'information-1',
+      requiredRefs: [],
+      answer: null,
+      revision: '1',
+      acceptedDecisionRevision: null,
+      state: 'pending',
+      request,
+    } satisfies Interaction;
+    const state: NativeState = {
+      generation: 1,
+      creationSubmissions: [],
+      inputSubmissions: [],
+      permissionSubmissions: [],
+      interactionSubmissions: [],
+      selection: {
+        viewGeneration: 1,
+        canReadModelOutput: false,
+        storeId: 'store',
+        session,
+        runs: [
+          {
+            id: card.runId,
+            sessionId: session.id,
+            originCommandId: 'choice-work',
+            originStoreId: 'store',
+            status: 'waiting_interaction',
+            isActive: true,
+            createdAt: 1,
+            finishedAt: null,
+            reason: null,
+          },
+        ],
+        executions: [
+          {
+            id: card.executionId,
+            sessionId: session.id,
+            runId: card.runId,
+            originStoreId: 'store',
+            kind: 'tool',
+            definitionId: 'ask_user',
+            definitionVersion: '1',
+            status: 'dispatching',
+            result: null,
+            resultRevision: '0',
+            cancelRequestedAt: null,
+          },
+        ],
+        interactions: [card],
+        interactionsAfterId: null,
+      },
+    };
+    const answers: Json[] = [];
+    const bridge: NativeBridge = {
+      watch: () => () => {},
+      async request(input) {
+        if (['attach', 'state', 'select'].includes(input.method)) return state;
+        if (input.method === 'directory')
+          return {
+            storeId: 'store',
+            workspaces: [{ id: 'w', name: 'Questions', rootUri: 'file:///workspace' }],
+            sessions: [session],
+          };
+        if (input.method === 'messages')
+          return { messages: [], nextAfterSeq: null, highWaterSeq: '0' };
+        if (input.method === 'interaction.answer') {
+          if (input.answer.kind !== 'question') throw Error('not_question');
+          answers.push(input.answer.answers);
+          accepted.resolve(input.answer.answers);
+        }
+        return null;
+      },
+    };
+    Object.defineProperty(dom.window, 'kiteNative', { value: bridge });
+    const host = dom.window.document;
+    const root = createRoot(host.getElementById('root')!);
+    const query = <T extends Element>(selector: string) => host.querySelector<T>(selector)!;
+    const options = (labels: string[], type: 'radio' | 'checkbox') => {
+      const group = query<HTMLElement>('.questionnaire-content .questionnaire-choices');
+      const localeControls = [...group.querySelectorAll<HTMLInputElement>('input')];
+      expect(localeControls.map((input) => input.getAttribute('aria-label'))).toEqual(labels);
+      expect(localeControls.every((input) => input.type === type && !input.checked)).toBe(true);
+      expect(
+        group.querySelector('.questionnaire-choice-info, .questionnaire-choice-description'),
+      ).toBeNull();
+      const custom = query<HTMLInputElement>(
+        '.questionnaire-actions .questionnaire-custom-choice input',
+      );
+      expect(custom.type).toBe(type);
+      expect(custom.checked).toBe(false);
+      expect(host.querySelector('.questionnaire textarea')).toBeNull();
+      return localeControls;
+    };
+    try {
+      await act(async () => root.render(<NativeDesktop testDiagnostics />));
+      if (!host.querySelector('.questionnaire')) {
+        const row = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+          (button) =>
+            button.textContent === session.title ||
+            button.getAttribute('aria-label') === session.title,
+        );
+        if (!row) throw Error(`No selectable questionnaire session: ${host.body.textContent}`);
+        await act(async () => {
+          row.click();
+          await nextDesktopPresentation(dom);
+        });
+      }
+      const firstChoices = options(first, 'radio');
+      await act(async () => firstChoices[1]!.click());
+      expect(firstChoices[1]!.checked).toBe(true);
+      await act(async () =>
+        query<HTMLButtonElement>('.questionnaire-actions .questionnaire-navigation button').click(),
+      );
+      expect(query('.questionnaire h3').textContent).toBe('选择日期');
+      const secondChoices = options(second, 'checkbox');
+      const footer = query<HTMLElement>('.questionnaire-actions');
+      const submit = footer.querySelector<HTMLButtonElement>('button[type=submit]')!;
+      const skip = footer.querySelector<HTMLButtonElement>('.questionnaire-cancel')!;
+      expect(submit.disabled).toBe(true);
+      expect(skip.disabled).toBe(false);
+      if (action === 'submit') {
+        await act(async () => {
+          secondChoices[1]!.click();
+          secondChoices[5]!.click();
+        });
+        expect(submit.disabled).toBe(false);
+        await act(async () => submit.click());
+        expect(answers).toEqual([{ q1: 'q1-o2', q2: ['q2-o2', 'q2-o6'] }]);
+        expect(await completion).toMatchObject({
+          outcome: 'succeeded',
+          details: { answers: { q1: '巴士', q2: ['周二', '周六'] } },
+        });
+      } else {
+        await act(async () => skip.click());
+        expect(answers).toEqual([null]);
+        expect(await completion).toMatchObject({
+          outcome: 'succeeded',
+          details: { cancelled: true },
+        });
+      }
+    } finally {
+      accepted.resolve(null);
+      await act(async () => root.unmount());
+      restoreLayoutGlobals();
+      dom.window.close();
+      Object.assign(globalThis, prior);
+    }
+  });
+}

@@ -16,6 +16,7 @@ import {
   firstConversationPublished,
   idleDraftQueue,
   imageScope,
+  rejectedFirstInput,
   worktreeConversationCreated,
 } from './shared';
 import type { useConversationSummary } from './use-conversation-summary';
@@ -39,6 +40,9 @@ export function useFirstSubmission(
   const {
     firstSubmission,
     firstRef,
+    parkedFirstSubmissions,
+    refreshParkedFirstSubmissions,
+    ordinaryFirstUnresolved,
     generation,
     preparationTextScope,
     preparationDrafts,
@@ -158,12 +162,89 @@ export function useFirstSubmission(
     page: number | undefined,
     sendingReceipt = false,
   ) {
+    if (current !== generation.current || value.commandId !== original.commandId) return;
+    const parked = parkedFirstSubmissions.current.get(original.commandId);
+    if (parked) {
+      if (
+        current !== parked.generation ||
+        parked.original.firstSendOrder !== original.firstSendOrder ||
+        directory?.storeId !== original.creation.expectedStoreId ||
+        (value.creation &&
+          (value.creation.input.expectedStoreId !== original.creation.expectedStoreId ||
+            value.creation.input.workspaceId !== original.creation.workspaceId ||
+            value.creation.input.sessionId !== original.creation.sessionId)) ||
+        (value.input &&
+          (value.input.intent.commandId !== original.commandId ||
+            value.input.sessionId !== original.creation.sessionId))
+      )
+        return;
+      const command = value.input?.command;
+      const applied =
+        command?.status === 'applied' &&
+        command.id === original.commandId &&
+        command.originStoreId === original.creation.expectedStoreId &&
+        command.sessionId === original.creation.sessionId;
+      if (!applied && value.phase !== 'failed') return;
+      if (
+        !applied &&
+        parked.page === pageIntent.current &&
+        value.stage !== 'input' &&
+        value.firstInputRetryToken &&
+        value.creation?.phase === 'created' &&
+        value.creation.input.commandId === original.creation.commandId &&
+        value.creation.input.firstInputCommandId === original.commandId
+      ) {
+        // Keep Main's original pre-dispatch proof for an explicit same-preparation retry.
+        // It is no longer pending and must not attach to the currently visible project.
+        parkedFirstSubmissions.current.set(original.commandId, {
+          ...parked,
+          original: { ...parked.original, result: value },
+        });
+      } else {
+        parkedFirstSubmissions.current.delete(original.commandId);
+      }
+      refreshParkedFirstSubmissions((revision) => revision + 1);
+      setFirstSendRows((rows) =>
+        rows.filter(
+          (row) => row.commandId !== original.commandId || row.order !== original.firstSendOrder,
+        ),
+      );
+      const saved =
+        original.preparationScope && noteDraftStates.current.get(original.preparationScope);
+      if (saved && !applied && saved.consumedCommand === original.commandId)
+        saved.consumedCommand = undefined;
+      if (applied && original.preparationScope) {
+        const scope = original.preparationScope;
+        // The ordinary text editor is shared. Clear only the original, untouched
+        // snapshot; any draft actually edited in B has a different object.
+        if (preparationDrafts.current.get(scope) === original.draft) {
+          preparationDrafts.current.set(scope, { content: '' });
+          if (newDraftOwner.current === scope)
+            setNewDraft((text) => (text === original.draft.content ? '' : text));
+        }
+        if (original.imageScope)
+          imageDrafts.accepted(original.imageScope, original.attachmentRevision, [
+            ...(original.imageIds ?? []),
+            ...(original.files?.map((file) => file.id) ?? []),
+          ]);
+      }
+      // Main owns the durable outcome. Refresh its directory without selecting or editing another scope.
+      void readDirectory().catch(() => {});
+      return;
+    }
+    if (!original.worktree && value.phase === 'failed')
+      setFirstSendRows((rows) =>
+        rows.filter(
+          (row) => row.commandId !== original.commandId || row.order !== original.firstSendOrder,
+        ),
+      );
     const previous = firstRef.current;
     if (
-      current !== generation.current ||
       previous?.commandId !== original.commandId ||
       previous.firstSendOrder !== original.firstSendOrder ||
-      value.commandId !== original.commandId ||
+      (!original.worktree &&
+        previous.result?.input?.phase === 'rejected' &&
+        value.input?.phase !== 'rejected') ||
       (value.phase === 'sending' && previous.result && !original.worktree)
     )
       return;
@@ -425,23 +506,33 @@ export function useFirstSubmission(
       cached === cleared.draft
     );
   }
-  // Keep the ordering snapshot across navigation and directory handoff, but
-  // never apply it to a subsequent turn in the same session.
+  // Keep each temporary row across navigation, but retire it on exact input
+  // rejection as well as directory handoff. The input can settle after the
+  // acceptance IPC and even after the composer has left its original page.
   useEffect(() => {
-    if (!directory || directory.unavailable || !firstSendRows.length) return;
-    const sessions = new Map(directory.sessions.map((session) => [session.id, session]));
-    const keep = firstSendRows.flatMap((row) => {
-      if (row.creation.expectedStoreId !== directory.storeId) return [];
-      const session = sessions.get(row.creation.sessionId);
-      const run = session?.activity?.run;
-      if (session?.deletedAt || (row.runId && row.runId !== run?.id)) return [];
-      if (!run) return session?.activity?.updatedAt != null ? [] : [row];
-      if (!run.isActive) return [];
-      return [row.runId ? row : { ...row, runId: run.id }];
+    if (!firstSendRows.length) return;
+    const sessions =
+      directory && !directory.unavailable
+        ? new Map(directory.sessions.map((session) => [session.id, session]))
+        : undefined;
+    setFirstSendRows((previous) => {
+      const keep = previous.flatMap((row) => {
+        if (rejectedFirstInput(state, row.creation, row.commandId)) return [];
+        const { expectedStoreId, sessionId } = row.creation;
+        if (!sessions) return [row];
+        if (expectedStoreId !== directory?.storeId) return [];
+        const session = sessions.get(sessionId);
+        const run = session?.activity?.run;
+        if (session?.deletedAt || (row.runId && row.runId !== run?.id)) return [];
+        if (!run) return session?.activity?.updatedAt != null ? [] : [row];
+        if (!run.isActive) return [];
+        return [row.runId ? row : { ...row, runId: run.id }];
+      });
+      return keep.length !== previous.length || keep.some((row, i) => row !== previous[i])
+        ? keep
+        : previous;
     });
-    if (keep.length !== firstSendRows.length || keep.some((row, i) => row !== firstSendRows[i]))
-      setFirstSendRows(keep);
-  }, [directory, firstSendRows, setFirstSendRows]);
+  }, [directory, firstSendRows.length, setFirstSendRows, state]);
 
   function sendFirst(continueFromWorktreeFailure?: string) {
     const { images, files } = getMessagePresentation().visibleComposerAttachments(newImageScope);
@@ -466,7 +557,7 @@ export function useFirstSubmission(
       preparationAttachmentsBlocked ||
       (!continueFromWorktreeFailure && worktreeSendBlocked) ||
       firstWorktreePending ||
-      (!firstSubmission?.worktree && firstSubmission?.result?.phase === 'unknown') ||
+      ordinaryFirstUnresolved ||
       firstInputAwaitingApplication
     )
       return;
@@ -474,18 +565,28 @@ export function useFirstSubmission(
       page = pageIntent.current;
     const preparationContext = contextIntent.current;
     const prior = firstRef.current;
-    const retryReserved =
+    const reservedHere = (attempt: typeof prior) =>
       !newWorktree &&
       !projectless &&
-      prior?.result?.phase === 'failed' &&
-      !prior.worktree &&
-      prior.preparationScope === newTextScope &&
-      prior.creation.expectedStoreId === directory.storeId &&
-      prior.creation.workspaceId === newWorkspace &&
-      prior.result.creation?.phase === 'created' &&
-      prior.result.creation.input.firstInputCommandId === prior.commandId;
-    const firstInputRetryToken = retryReserved ? prior?.result?.firstInputRetryToken : undefined;
-    if (retryReserved && (!firstInputRetryToken || prior?.targetBranch !== targetBranch)) {
+      attempt?.result?.phase === 'failed' &&
+      !attempt.worktree &&
+      attempt.preparationScope === newTextScope &&
+      attempt.creation.expectedStoreId === directory.storeId &&
+      attempt.creation.workspaceId === newWorkspace &&
+      attempt.result.creation?.phase === 'created' &&
+      attempt.result.creation.input.firstInputCommandId === attempt.commandId;
+    const parkedRetry = reservedHere(prior)
+      ? undefined
+      : [...parkedFirstSubmissions.current.values()].find(
+          (item) =>
+            item.generation === current && item.page === page && reservedHere(item.original),
+        );
+    const retryPrior = parkedRetry?.original ?? prior;
+    const retryReserved = reservedHere(retryPrior);
+    const firstInputRetryToken = retryReserved
+      ? retryPrior?.result?.firstInputRetryToken
+      : undefined;
+    if (retryReserved && (!firstInputRetryToken || retryPrior?.targetBranch !== targetBranch)) {
       showInputError(nativeInputErrorText('failed', 'conversation_original_unresolved'));
       return;
     }
@@ -537,16 +638,18 @@ export function useFirstSubmission(
       firstInputRetryToken,
       creation: (projectless
         ? projectlessCreation.current
-        : retry || retryReserved
+        : retry
           ? prior.creation
-          : undefined) ?? {
+          : retryReserved
+            ? retryPrior?.creation
+            : undefined) ?? {
         expectedStoreId: directory.storeId,
         workspaceId: newWorkspace,
         commandId: crypto.randomUUID(),
         sessionId,
         title: '',
       },
-      commandId: retryReserved ? prior!.commandId : crypto.randomUUID(),
+      commandId: retryReserved ? retryPrior!.commandId : crypto.randomUUID(),
       text: promptTextForSend(draft.content),
       draft,
       preparationRevision: newDraftRevision.current,
@@ -630,6 +733,11 @@ export function useFirstSubmission(
           throw Error('draft_changed_before_send');
         // Publish the delivery and clear the composer only at the actual dispatch
         // boundary. Later edits now belong to the first Session, as before.
+        if (parkedRetry) {
+          if (parkedFirstSubmissions.current.get(original.commandId) !== parkedRetry)
+            throw Error('native_selection_changed');
+          parkedFirstSubmissions.current.delete(original.commandId);
+        }
         setReopenWorktree(undefined);
         firstRef.current = original;
         latestInputCommands.current.set(
@@ -692,14 +800,19 @@ export function useFirstSubmission(
         });
         if (!value || !('kind' in value) || value.kind !== 'conversation' || !('stage' in value))
           throw Error('conversation_response_unknown');
-        if (value.phase === 'failed' || value.phase === 'unknown')
+        if (value.phase === 'unknown')
           setFirstSendRows((previous) =>
-            previous.filter((row) => row.commandId !== original.commandId),
+            previous.filter(
+              (row) =>
+                row.commandId !== original.commandId || row.order !== original.firstSendOrder,
+            ),
           );
         await acceptFirstResult(value, original, current, page, true);
       } catch (cause) {
         setFirstSendRows((previous) =>
-          previous.filter((row) => row.commandId !== original.commandId),
+          previous.filter(
+            (row) => row.commandId !== original.commandId || row.order !== original.firstSendOrder,
+          ),
         );
         // No command exists when the local durable draft barrier failed. Do not query or label it unknown.
         if (!dispatched) {
@@ -1224,13 +1337,7 @@ export function useFirstSubmission(
     if (!preparationReadsReady || newDraftReady !== newTextScope || preparationAttachmentsBlocked)
       return;
     pluginTrial.current = undefined;
-    if (
-      pending ||
-      sending ||
-      firstInputAwaitingApplication ||
-      firstRef.current?.result?.phase === 'unknown'
-    )
-      return;
+    if (pending || sending || firstInputAwaitingApplication || ordinaryFirstUnresolved) return;
     if (preparationDrafts.current.get(newTextScope)?.content !== '') return;
     if (imageDrafts.get(newImageScope).length || imageDrafts.files(newImageScope).length) return;
     changeNewDraft(trial.text);

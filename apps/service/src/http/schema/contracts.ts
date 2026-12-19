@@ -1021,6 +1021,12 @@ export const schemas = {
     workspaceId: id.optional(),
     readSet: modelSettingsReadSet.nullable(),
     defaultModelId: definitionId.nullable(),
+    credentialReadiness: z
+      .strictObject({
+        modelId: definitionId,
+        status: z.enum(['available', 'not_required', 'unavailable']),
+      })
+      .optional(),
     providerEfforts: z
       .array(z.strictObject({ connectionId: etag, choices: providerEffortSelection }))
       .optional(),
@@ -1133,6 +1139,8 @@ export const schemas = {
     storeId: id,
     workspaceId: id.optional(),
     includeModelBinding: z.literal('true').optional(),
+    checkModelCredential: z.literal('true').optional(),
+    credentialModelId: definitionId.optional(),
   }),
   HostMutationQuery: z.strictObject({ storeId: id }),
   ConfigurationView: z.object({

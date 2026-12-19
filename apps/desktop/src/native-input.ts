@@ -91,7 +91,11 @@ function runningToolAwaitingAnswer(selection: NativeSelection, definitionId: str
   );
 }
 
-export function nativeInputErrorText(phase: 'failed' | 'unknown', reason?: string): string {
+export function nativeInputErrorText(
+  phase: 'failed' | 'unknown',
+  reason?: string,
+  verifiedFirstInputRetry = false,
+): string {
   if (phase === 'unknown')
     return displayText('activity', 'sendUnconfirmedOriginalSubmissionWillBeChecked');
   if (reason === 'projectless_workspace_unavailable')
@@ -128,6 +132,8 @@ export function nativeInputErrorText(phase: 'failed' | 'unknown', reason?: strin
     ].includes(reason)
   )
     return displayText('activity', 'draftSaveUnconfirmedNotSentKeepContent');
+  if (verifiedFirstInputRetry)
+    return displayText('activity', 'sessionCreatedFirstInputNotSentRetryHere');
   return displayText('activity', 'sendFailedCheckModelAndRuntime');
 }
 

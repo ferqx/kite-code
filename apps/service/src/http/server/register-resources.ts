@@ -922,13 +922,21 @@ export function registerResources(serviceHost: ReturnType<typeof createServer>) 
         Object.entries(raw).map(([key, values]) => [key, values.length === 1 ? values[0] : values]),
       ),
     );
-    if (!query.success || !query.data.storeId) throw new HttpFailure('invalid_request', 400);
+    if (
+      !query.success ||
+      !query.data.storeId ||
+      (query.data.credentialModelId !== undefined && !query.data.checkModelCredential)
+    )
+      throw new HttpFailure('invalid_request', 400);
     return context.json(
       schemas.ModelSettingsView.parse(
         await management().readModels({
           ...location(context.req.param('scope'), query.data.workspaceId),
           expectedStoreId: query.data.storeId,
           includeModelBinding: query.data.includeModelBinding === 'true',
+          ...(query.data.checkModelCredential === 'true'
+            ? { checkModelCredential: { modelId: query.data.credentialModelId } }
+            : {}),
         }),
       ),
     );

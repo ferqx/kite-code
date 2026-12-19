@@ -25,7 +25,7 @@ export function desktopModuleMap(
     ['jsdom', './vendor/jsdom.cjs'],
     ['jsonc-parser', './vendor/jsonc-parser.mjs'],
     ['sharp', './vendor/sharp.cjs'],
-    ['@napi-rs/keyring', './vendor/keyring.cjs'],
+    ['@napi-rs/keyring', './vendor/keyring.mjs'],
     ['pdfjs-dist/legacy/build/pdf.mjs', './vendor/pdf.mjs'],
     ['web-tree-sitter', './vendor/tree-sitter.mjs'],
     ['zod', './vendor/zod.mjs'],
@@ -358,6 +358,11 @@ export async function buildDesktopRuntime(
     join(vendor, 'keyring.cjs'),
     'cjs',
     transforms([[keyring, () => nativeLoader(keyringNative, 'credentials')]]),
+  );
+  // Electron's Node loader cannot infer named exports from the opaque native CJS loader.
+  writeFileSync(
+    join(vendor, 'keyring.mjs'),
+    `import keyring from './keyring.cjs';\nexport const { AsyncEntry } = keyring;\n`,
   );
   await bundle(
     pdfMain,

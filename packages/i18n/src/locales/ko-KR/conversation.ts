@@ -67,6 +67,8 @@ export default {
   'anotherFirstMessageIsUnconfirmedNotSent': '다른 첫 메시지 미확인. 미전송, 초안 유지.',
   'draftSaveUnconfirmedNotSentKeepContent':
     '저장 미확인으로 미전송. 내용을 유지하고 채팅을 다시 열어 확인 후 다시 시도하세요.',
+  'sessionCreatedFirstInputNotSentRetryHere':
+    '대화는 생성되었지만 첫 메시지는 전송되지 않았습니다. 여기서 다시 시도하면 같은 대화를 사용합니다.',
   'sendFailedCheckModelAndRuntime': '전송 실패. 모델과 실행 환경을 확인하세요.',
   'originalAttachmentUnavailableNotResent': '원래 첨부 사용 불가. 재전송 안 됨.',
   'attachmentUnreadableEditsRetainedRetry': '첨부 읽기 실패. 편집 유지. 다시 시도하세요.',

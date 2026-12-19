@@ -1018,7 +1018,7 @@ export function registerAttachmentsTests() {
         expect((f.input() as HTMLTextAreaElement).readOnly).toBe(false);
         expect((f.input() as HTMLTextAreaElement).disabled).toBe(false);
         expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
-        expect(f.host.querySelector('.session-row[aria-current="page"]:disabled')).not.toBeNull();
+        expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
         expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe(
           '正在准备回复…',
         );

@@ -733,7 +733,9 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       expect(tool.inputSchema.properties).toMatchObject({
         command: { type: 'string', minLength: 1, maxLength: 262144 },
         filesystem: {
-          description: expect.stringContaining('startup or bidirectional local named pipe'),
+          description: expect.stringContaining(
+            'Loading a skill does not grant broader access. On Windows, request full_access for a required native helper when its startup or bidirectional local named pipe needs that scope, even for a workspace file.',
+          ),
         },
         network: {
           description: expect.stringContaining(
@@ -765,6 +767,16 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
     expect(nativeGitBash.description).toContain(fileSafety);
     expect(nativeGitBash.description).toContain(lifecycle);
     expect(nativeGitBash.description).not.toContain('Bidirectional local named pipes');
+    expect(nativeGitBash.inputSchema.properties).toMatchObject({
+      filesystem: {
+        description:
+          'Use "workspace_write" for local workspace commands. Eligible Auto calls with network "none" enforce this write scope. The installed Git Bash uses ordinary user file access when that scope is authorized.',
+      },
+      network: {
+        description:
+          'Use "none" for local workspace work. Restricted execution uses offline environment hints. Installed Git Bash uses normal user network access when that scope is authorized.',
+      },
+    });
     expect(surface.request.messages[0]!.toolCalls).toEqual([
       {
         id: historical[0]!.id,
@@ -889,9 +901,8 @@ test('default foreground execution waits for one original Job and preserves its 
       },
       wait_ms: { maximum: 30000 },
       filesystem: {
-        description: expect.stringContaining(
-          'Set "full_access" explicitly for commands required by the active skill, including its validation and delivery steps',
-        ),
+        description:
+          'Local commands, including skill discovery, validation, and delivery, normally use "workspace_write". Request "full_access" only when an authorized operation needs access outside that scope. Loading a skill does not grant broader access.',
       },
       network: {
         description: expect.stringContaining(

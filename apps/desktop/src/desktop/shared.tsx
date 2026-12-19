@@ -4,6 +4,7 @@ import type { SessionPageProps } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 
 import { type ReactNode, useCallback } from 'react';
+import type { InputMetadata } from '../input';
 import type {
   NativeBranchFacts,
   NativeConversationResult,
@@ -14,6 +15,41 @@ import type { NativeModelDisplay } from '../native-model-picker';
 
 export const imageScope = (storeId: string | undefined, sessionId: string) =>
   JSON.stringify([storeId, sessionId]);
+
+export function rejectedFirstInput(
+  state: NativeState | undefined,
+  { expectedStoreId, sessionId, workspaceId }: NativeCreation['input'],
+  commandId: string,
+): InputMetadata | undefined {
+  const input = state?.inputSubmissions.find(
+    ({ intent, sessionId: id, phase, withdrawn }) =>
+      phase === 'rejected' &&
+      !withdrawn &&
+      intent.kind === 'run.start' &&
+      intent.expectedStoreId === expectedStoreId &&
+      intent.commandId === commandId &&
+      id === sessionId,
+  );
+  if (input) return input;
+  const caller = state?.callerSubmissions?.find(
+    ({ request, scope, phase, withdrawn }) =>
+      phase === 'rejected' &&
+      !withdrawn &&
+      scope.storeId === expectedStoreId &&
+      scope.sessionId === sessionId &&
+      scope.workspaceId === workspaceId &&
+      request.kind === 'run.start' &&
+      request.expectedStoreId === expectedStoreId &&
+      request.commandId === commandId,
+  );
+  if (caller)
+    return {
+      intent: { kind: 'run.start', expectedStoreId, commandId },
+      sessionId,
+      phase: 'rejected',
+    };
+  return undefined;
+}
 
 export function savedNativeInput(
   message: Message,

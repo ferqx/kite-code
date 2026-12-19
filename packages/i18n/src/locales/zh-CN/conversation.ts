@@ -70,6 +70,8 @@ export default {
     '另一条新对话的首条消息尚未确认。这条消息未发送，草稿已保留。',
   'draftSaveUnconfirmedNotSentKeepContent':
     '草稿尚未确认保存，消息没有发送。请保留当前内容，重新打开会话核对后重试。',
+  'sessionCreatedFirstInputNotSentRetryHere':
+    '会话已创建，但首条消息未发送。在此重试会继续使用原会话。',
   'sendFailedCheckModelAndRuntime': '发送失败，请检查模型和执行环境后重试。',
   'originalAttachmentUnavailableNotResent': '原附件已不可用，未重发消息。',
   'attachmentUnreadableEditsRetainedRetry': '原附件暂不可读取，编辑内容已保留，请重试。',

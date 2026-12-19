@@ -690,7 +690,7 @@ export function registerFirstSendTests() {
       await f.chooseModel();
       await f.click('发送首条消息');
       expectNoRightPanels();
-      expect(f.host.querySelector('.breadcrumb strong')?.textContent).toBe('首发时隐藏右栏');
+      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
       expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
 
       const send = await f.publishFirstCreation(false, false, '');
@@ -727,7 +727,7 @@ export function registerFirstSendTests() {
     }
   });
 
-  test('the first Session header and selected row share the title before the send receipt and through handoff', async () => {
+  test('the published Session header and selected row share the title through handoff', async () => {
     for (const { held, input, initialTitle } of [
       { held: 'selection', input: '11111111', initialTitle: '11111111' },
       { held: 'models', input: '　雪🙂  1234567尾部', initialTitle: '雪🙂 1234567' },
@@ -741,21 +741,16 @@ export function registerFirstSendTests() {
         await f.chooseModel();
         expect(f.host.querySelector('.session-header') === null).toBe(true);
         await f.click('发送首条消息');
-        const row = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]')!;
-        const header = f.host.querySelector('.session-header .breadcrumb strong')!;
-        expect(row.getAttribute('aria-label')).toBe(initialTitle);
-        expect(f.host.querySelector('.session-row') === row).toBe(true);
-        expect(header.textContent).toBe(initialTitle);
-        expect(row.disabled).toBe(true);
-        expect(row.getAttribute('aria-current')).toBe('page');
+        expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
         const later = Date.now() + 60_000;
         await f.publishTime('a', later, 'original');
-        expect(f.host.querySelector('.session-row') === row).toBe(true);
+        expect(f.host.querySelector('.session-row')?.getAttribute('aria-label')).toBe('Original A');
         const editor = f.input()!;
         editor.focus();
         const send = await f.publishFirstCreation(false, false, '');
-        expect(f.host.querySelector('.session-row') === row).toBe(true);
-        expect(f.host.querySelector('.session-row[aria-current="page"]') === row).toBe(true);
+        const row = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]')!;
+        const header = f.host.querySelector('.session-header .breadcrumb strong')!;
+        expect(f.host.querySelector('.session-row')).toBe(row);
         expect(row.getAttribute('aria-label')).toBe(initialTitle);
         expect(header.textContent).toBe(initialTitle);
         expect(row.disabled).toBe(false);
@@ -830,9 +825,8 @@ export function registerFirstSendTests() {
       await f.edit('first input left before its creation observation');
       await f.chooseModel();
       await f.click('发送首条消息');
-      const pending = f.host.querySelector('.session-row[aria-current="page"]');
+      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
       await f.click('Other B');
-      expect(f.host.querySelector('.session-row') === pending).toBe(true);
       const row = f.host.querySelector('.session-row[aria-current="page"]');
       expect(row?.getAttribute('aria-label')).toBe('Other B');
       const send = await f.publishFirstCreation(true);

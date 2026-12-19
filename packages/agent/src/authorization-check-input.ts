@@ -228,10 +228,11 @@ export function authorizationCheckText(payload: Record<string, Json>): string {
         const asking = item.role === 'structured_question';
         const choices = asking ? question.options : question.selectedOptions;
         const options = Array.isArray(choices)
-          ? choices.map(
-              (option) =>
-                `- ${String(object(option)?.label)} — ${String(object(option)?.description)}`,
-            )
+          ? choices.map((option) => {
+              const choice = object(option);
+              const description = choice?.description;
+              return `- ${String(choice?.label)}${typeof description === 'string' && description ? ` — ${description}` : ''}`;
+            })
           : [];
         if (asking) {
           message(

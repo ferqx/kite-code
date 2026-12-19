@@ -92,6 +92,8 @@ AND 合成后若领域解释器未被共同选择，沿独立 generic checker �
 
 显式自定义任务授权合同的[相关读取材料](../storage/sqlite/authorization-check-reads.ts)只选择当前Session、同任务、准确内置Files读结果，且路径须被原任务或当前操作字面引用；保最新已读baseline及其真实分页，不按文件正文递归扩候选。选择首次封存时已完成的读取，不以执行意图的创建次序代替完成次序；内置Shell冻结的工作区实际根可对应原工作区相对路径，未知cwd不推导同根。原选段Artifact复用既有subject／scope／完整性校验，展开后走原request body封存。同一原检查的读取与先前效果观察保持首次封存快照，后续读取或效果结算不重开审核；任务、来源、现行权限与准确目标仍严格核验。无法重建新版绑定时明确恢复失败，不推断旧缺省值。材料是低信任历史数据，不是当前磁盘状态、当前Model接收证明或新授权；Shell stdout、无baseline外部读与不兼容附件不自动补入。
 
+[问答材料](../storage/sqlite/authorization-check-user-evidence.ts)沿原有效答复及所选 ID 保留选项标签、实际有的描述和自由文本；仅有标签的选项不会补造描述，显式非字符串描述不视为无描述。已核实的选项用于明确任务，不等于批准 Shell 或允许转交旧文件正文。
+
 通用审核的批准理由用一句话，最多 30 词或相当长度。通用审核和 Shell 的所有拒绝 共用[拒绝说明要求](../review-rejection-guidance.ts)。审核模型须用用户语言在原 `reason` 内写两句短句，先说明具体目标、效果及风险或授权限制，再给出一项能推进原目标且避开被拒效果的建议。没有可行步骤时指出缺少的具体事实或决定。Shell 仍由宿主根据风险、授权与范围判断，审核模型不直接返回决定。建议仅供参考，不能授予权限。原校验继续接受非空且在长度上限内的理由，不按标点判断拒绝是否有效。显式自定义 checker 的默认格式为 `decision/reason`。Service 为默认 Shell 审核省略输出 token 上限。若提供商返回 `finishReason:length`，Core 将原检查保存为 `authorization_check_output_limit`，向原调用及下一 Model 返回技术原因。
 
 内部审核与普通模型调用一致，仅保留 SDK 已去敏的 `ModelAttemptError` 三类固定原因：服务不可用、连接失败和流不完整。准确原因从原 checker 结果进入 Tool 的可读正文和 `failureCode`，再以原 call／source 身份完整交给下一模型，不再统一降成 `model_failed`。任意私有异常及伪造 name／message 仍使用通用失败，不复制 cause、Provider 正文或凭据；此修复不增加审核重试或人工审批。主回归的真实 SDK／内存 HTTP200 `response.failed` 整链用例核上述传播、单次请求与零效果，三类受控失败和伪造负例另核原正文完整保留；模型呈现同时补上 Core 已核未派发及本次 Tool 无作用事实，避免把已知未执行误述为效果未知。

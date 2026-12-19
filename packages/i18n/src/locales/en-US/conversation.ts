@@ -70,6 +70,8 @@ export default {
     'Another chat’s first message is still unconfirmed. This message wasn’t sent. Your draft is preserved.',
   'draftSaveUnconfirmedNotSentKeepContent':
     'Couldn’t confirm that the draft was saved. The message wasn’t sent. Keep the text and reopen the chat to check before retrying.',
+  'sessionCreatedFirstInputNotSentRetryHere':
+    'Conversation created, but your first message was not sent. Retry here to keep this conversation.',
   'sendFailedCheckModelAndRuntime': 'Send failed. Check model and runtime.',
   'originalAttachmentUnavailableNotResent': 'Original attachment unavailable. Not resent.',
   'attachmentUnreadableEditsRetainedRetry': 'Attachment unreadable. Edits retained. Retry.',
