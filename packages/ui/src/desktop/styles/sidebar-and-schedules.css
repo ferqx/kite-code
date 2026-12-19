@@ -170,6 +170,12 @@
 .kite-client.directory-tooltip > span {
   color: var(--muted-foreground);
 }
+/* Keep real tab stops and sticky headings while skipping offscreen row layout. */
+.kite-client .workspace-directory
+  :is(.space-heading, .session-heading:not(:has([data-slot="spinner"]))) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 32px;
+}
 .kite-client .workspace-group {
   min-width: 0;
   margin-bottom: 2px;

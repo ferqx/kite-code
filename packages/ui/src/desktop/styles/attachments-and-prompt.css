@@ -63,10 +63,6 @@
 .kite-client .agent-turn-final .message.assistant:has(> .turn-output-files) .typeset-chat {
   /* Space from the last baseline or the outer edge of the final block. */
   text-box: trim-end text alphabetic;
-
-  > :last-child {
-    margin-block-end: 0;
-  }
 }
 .kite-client .agent-turn-final .message.assistant > .turn-output-files {
   margin-block: calc(var(--conversation-block-gap) * 2) 0;

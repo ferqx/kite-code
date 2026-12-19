@@ -126,7 +126,7 @@
   text-overflow: ellipsis;
 }
 
-.workspace-change-result-label:has(.workspace-change-result-directory) > :first-child {
+.workspace-change-result-label > :first-child:has(+ .workspace-change-result-directory) {
   flex: none;
   max-inline-size: 76%;
 }

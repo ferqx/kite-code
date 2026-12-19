@@ -1115,7 +1115,7 @@
   height: 20px;
   margin-block-start: calc((1lh - 20px) / 2);
 }
-.kite-client .alert:has(> svg) > :not(svg) {
+.kite-client .alert > svg ~ :not(svg) {
   grid-column: 2;
 }
 .kite-client .alert-title {
@@ -1204,6 +1204,10 @@
   font: inherit;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.kite-client .tool-activity-steps > .tool-activity-step[data-stable-file-tool] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 24px;
 }
 .kite-client .shell-output pre {
   margin: 0;

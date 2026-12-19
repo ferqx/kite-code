@@ -31,12 +31,13 @@
   gap: 0.5rem;
 }
 .plugin-entry .kite-app-controls:has(.kite-app-summary) {
+  --kite-app-control-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.2rem 1rem;
 }
-.plugin-entry .kite-app-controls:has(.kite-app-summary) > * {
-  grid-column: 1 / -1;
+.plugin-entry .kite-app-controls > * {
+  grid-column: var(--kite-app-control-column, auto);
 }
 .plugin-entry .kite-app-controls:has(.kite-app-summary) > .kite-app-destination {
   grid-column: 1;

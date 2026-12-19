@@ -449,7 +449,7 @@
     padding: 6px 8px;
     border-radius: 22px;
 
-    > :not(.prompt-editor-shell, .composer-bottom) {
+    > :is(.composer-queue, .composer-attachments, .composer-input-error, [role="status"]) {
       flex-basis: 100%;
     }
     .composer-bottom,
