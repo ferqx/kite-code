@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ArtifactReadInput } from '../artifact-port';
+import { isLocalImageMediaType, type LocalImageMediaType } from '../input-images';
 import { canonicalJson } from '../json';
 import { matchesModelRequestIdentity } from '../model-request-identity';
 import { isMissingPublishedImage } from '../published-blob-missing';
@@ -209,7 +210,7 @@ async function selectedCarrier(
         a.sessionId === e.sessionId &&
         a.scope.kind === 'execution' &&
         a.scope.id === e.id &&
-        a.mediaType === 'image/png' &&
+        a.mediaType === r.mediaType &&
         a.size === r.size &&
         /^[a-f0-9]{64}$/.test(a.hash),
     );
@@ -275,7 +276,12 @@ export async function resolveSelectedImageCarrier(
     );
     for (const [i, n] of ordinals.entries()) {
       const r = parent.refs[n - 1];
-      requireSource(r && r.hash === refs[i]!.hash && r.size === refs[i]!.size);
+      requireSource(
+        r &&
+          r.hash === refs[i]!.hash &&
+          r.size === refs[i]!.size &&
+          r.mediaType === refs[i]!.mediaType,
+      );
     }
     root = { locator: rootLoc, ordinals, sourceCount: parent.count };
   }
@@ -290,7 +296,7 @@ export async function readSelectedImageMembers(
   try {
     signal?.throwIfAborted();
     const original = await resolve(store, input),
-      parts: Uint8Array[] = [],
+      parts: { bytes: Uint8Array; mediaType: LocalImageMediaType }[] = [],
       missing: number[] = [],
       available: number[] = [];
     for (const [i, r] of original.refs.entries()) {
@@ -299,10 +305,11 @@ export async function readSelectedImageMembers(
         const b = await read({ ...original.originalScope, refId: r.id, scope: r.scope, signal });
         requireSource(
           canonicalJson(b.reference as unknown as Json) === canonicalJson(r as unknown as Json) &&
+            isLocalImageMediaType(r.mediaType) &&
             b.content.byteLength === Number(r.size) &&
             hash(b.content) === r.hash,
         );
-        parts.push(b.content);
+        parts.push({ bytes: b.content, mediaType: r.mediaType });
         available.push(input.ordinals[i]!);
       } catch (e) {
         signal?.throwIfAborted();

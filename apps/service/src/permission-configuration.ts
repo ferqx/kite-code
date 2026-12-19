@@ -23,7 +23,6 @@ import {
   intersectPermissionPolicies,
   type PermissionPolicyOptions,
   type PermissionPolicySnapshot,
-  shellRiskReviewContractDigest,
 } from '@kite-ai/agent/permissions';
 import {
   type createShellConfiguration,
@@ -161,8 +160,7 @@ export function defaultAutoReviewContract(
 
   if (value !== 'shell_risk' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))
     throw new AgentError('recovery_configuration_unavailable');
-  if (digest !== shellRiskReviewContractDigest)
-    throw new AgentError('recovery_configuration_changed');
+  // This is the saved review identity, not a requirement to run old prompt text.
   return value;
 }
 /** Only the original Runtime parent binding selects the child's review contract. */
@@ -567,6 +565,7 @@ export function createDefaultPermissionConfiguration(options: {
     recoveryRunIdentity?: { runId: string; sessionId: string };
     /** Frozen per-Run default; absence preserves legacy/custom review semantics. */
     defaultAutoReview?: 'shell_risk';
+    defaultAutoReviewDigest?: string;
     /** Actual host-owned objects, never extension names or model-provided metadata. */
     trustedExtensions?: readonly Extension[];
     /** Narrow action guard for the mixed read/write Git Worktree tool. */
@@ -605,6 +604,7 @@ export function createDefaultPermissionConfiguration(options: {
         ...createShellToolBehaviors({
           ...shell,
           enableReview: defaultAutoReview !== undefined,
+          savedReviewIdentity: input.defaultAutoReviewDigest,
           commandPrefix: async (request) =>
             ((await input.shellForRequest?.(request)) ?? shell).commandPrefix(request),
           commandDigest: async (request) =>
@@ -645,6 +645,7 @@ export function createDefaultPermissionConfiguration(options: {
           behaviors: createShellToolBehaviors({
             ...selected,
             enableReview: defaultAutoReview !== undefined,
+            savedReviewIdentity: input.defaultAutoReviewDigest,
           }),
         });
         shellRegistries.set(selected, registry);

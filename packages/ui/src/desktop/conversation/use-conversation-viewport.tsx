@@ -495,7 +495,7 @@ export function useConversationViewport(
   }, [uiText, loading, messageNavigation, projection.visibleEntries]);
   const { entryContent, openTurns, traceProcesses, retainedEntries, plainHistory } = useMemo(() => {
     const openTurns: string[] = [];
-    const traceProcesses = new Map<string, boolean>();
+    const traceProcesses: RetainedEntry['traceProcesses'] = new Map();
     const retainedEntries = new Map<string, RetainedEntry>();
     const plainHistory =
       plainHistoryFacts && traceTurns && !loading && !pendingTraceToolTurns?.size
@@ -546,7 +546,7 @@ export function useConversationViewport(
         );
       })
     );
-    const appendReading = (turns: string[], processes: Map<string, boolean>) => {
+    const appendReading = (turns: string[], processes: RetainedEntry['traceProcesses']) => {
       openTurns.push(...turns);
       for (const [id, open] of processes) traceProcesses.set(id, open);
     };
@@ -561,7 +561,7 @@ export function useConversationViewport(
       }
       if (facts) {
         const turns: string[] = [];
-        const processes = new Map<string, boolean>();
+        const processes: RetainedEntry['traceProcesses'] = new Map();
         const rendered = projection.renderEntry(entry, turns, processes);
         retainedEntries.set(entry.key, {
           facts,

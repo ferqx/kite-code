@@ -1,5 +1,9 @@
 import type { JobDefinition, JobHandle, StopConfirmation, ToolResult } from '../../extensions';
 import { JobStartError } from '../../extensions';
+import {
+  beginWindowsShellDiagnostic,
+  bindWindowsShellDiagnostic,
+} from '../../jobs/windows-shell-diagnostics';
 import { canonicalJson } from '../../json';
 import {
   AgentError,
@@ -44,16 +48,21 @@ export async function performJob(
   if (!existing) throw new AgentError('execution_not_found');
   scope = { ...scope, requirements: existing.requirements };
   const operation = scope.command.request as Record<string, Json> | null;
-  // The durable Shell Job keeps its Agent's Session across turns and recovery.
-  const shellSessionId =
+  // Keep the legacy slot in the frozen adapter descriptor for history and
+  // recovery; it is not an admission permit for the built-in Shell Job.
+  const definitionResources = definition.resources;
+  const isBuiltinShellJob =
     existing.kind === 'job' &&
     scope.command.kind === 'operation.job' &&
     operation?.extensionId === 'builtin.shell' &&
     definition.id === 'shell.command' &&
-    definition.version === '1' &&
-    definition.resources?.slot === 'process'
-      ? existing.sessionId
-      : undefined;
+    definition.version === '1';
+  const resources =
+    isBuiltinShellJob && definitionResources?.slot === 'process'
+      ? definitionResources.serial
+        ? { serial: definitionResources.serial }
+        : undefined
+      : definitionResources;
   if (input.resumedChild && input.resumedChild !== 'activation') {
     const reference = input.resumedChild.reference as Record<string, Json>;
     const run =
@@ -99,6 +108,8 @@ export async function performJob(
       decisionSource: input.source,
       cancelWithParent: input.cancelWithParent,
     });
+  const shellDiagnostic =
+    isBuiltinShellJob && !input.resumedChild ? beginWindowsShellDiagnostic(executionId) : undefined;
   let release: (() => void | Promise<void>) | undefined;
   let handle: JobHandle | undefined =
     input.resumedChild && input.resumedChild !== 'activation' ? input.resumedChild : undefined;
@@ -209,8 +220,8 @@ export async function performJob(
         releaseAdmission?.();
       };
       releaseResources = await this.options.resources.acquire(
-        definition.resources,
-        { sessionId: scope.command.sessionId, workspaceId: scope.workspaceId, shellSessionId },
+        resources,
+        { sessionId: scope.command.sessionId, workspaceId: scope.workspaceId },
         scope.signal,
       );
     } else {
@@ -221,16 +232,17 @@ export async function performJob(
         definition.version,
         input.request,
         input.source,
-        definition.resources,
+        resources,
         {
           kind: 'job',
-          shellSessionId,
+          ...(shellDiagnostic ? { onJobDiagnosticPhase: shellDiagnostic.mark } : {}),
           admit: (signal) =>
             this.options.admitJob?.(definition, { ...scope, signal }) ?? Promise.resolve(undefined),
         },
       );
       release = acquired.release;
       dispatchAuthorization = acquired.authorization;
+      shellDiagnostic?.mark('dispatchAccepted');
     }
     const releaseExecutionResources = release;
     const releaseBinding = scope.bindings?.retain();
@@ -242,12 +254,18 @@ export async function performJob(
     attempted = true;
     handle =
       (input.resumedChild !== 'activation' ? input.resumedChild : undefined) ??
-      (await definition.start(input.request, {
-        sessionId: scope.command.sessionId,
-        executionId,
-        signal: scope.signal,
-        dispatchAuthorization,
-      }));
+      (await definition.start(
+        input.request,
+        bindWindowsShellDiagnostic(
+          {
+            sessionId: scope.command.sessionId,
+            executionId,
+            signal: scope.signal,
+            dispatchAuthorization,
+          },
+          shellDiagnostic,
+        ),
+      ));
     if (existing.status !== 'running' || !input.resumedChild)
       await this.options.store.markRunning({
         expectedStoreId: scope.command.originStoreId,
@@ -255,6 +273,7 @@ export async function performJob(
         executionId,
         reference: handle.reference,
       });
+    shellDiagnostic?.mark('storeRunning');
     scope.signal.addEventListener('abort', cancel, { once: true });
     if (scope.signal.aborted) cancel();
     await observe();
@@ -329,6 +348,9 @@ export async function performJob(
   try {
     await this.finishJobResult(scope, existing, result!);
   } finally {
+    try {
+      shellDiagnostic?.finish(result?.outcome ?? 'outcome_unknown');
+    } catch {}
     if (
       attempted &&
       !supervisionEnded &&

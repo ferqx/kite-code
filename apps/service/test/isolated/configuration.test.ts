@@ -580,7 +580,6 @@ async function pairedReadEdit(sameBatch: boolean) {
       'web_fetch',
       'read_file',
       'view_images',
-      'reinspect_images',
       'write_file',
       'edit_file',
       'spawn_agent',

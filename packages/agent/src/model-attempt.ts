@@ -4,6 +4,7 @@ import { AgentError, type RunRecord } from './storage/types';
 
 const emptyResponseMaxAttempts = 6;
 const reconnectIntervalMs = 5_000;
+const interruptedImageMaxAttempts = 2;
 
 export interface ModelRetrySource {
   readonly previousExecutionId: string;
@@ -56,6 +57,15 @@ export function canRetryRejectedImageRequest(error: ModelAttemptError): boolean 
   );
 }
 
+/** A new attempt is allowed only before any output, with no hosted tool effect. */
+export function isReconnectableImageInterruption(error: ModelAttemptError): boolean {
+  return (
+    error.retrySafety === 'safe' &&
+    error.reason === 'connection_failed' &&
+    error.detail === 'connection_interrupted'
+  );
+}
+
 export async function nextModelRetry(
   store: Pick<Store, 'getExecution'>,
   run: RunRecord,
@@ -63,6 +73,7 @@ export async function nextModelRetry(
   currentAttempt: number,
   error: ModelAttemptError,
   signal: AbortSignal,
+  imageWindow = false,
 ): Promise<ModelRetrySource> {
   signal.throwIfAborted();
   const previous = await store.getExecution(requestId);
@@ -84,11 +95,18 @@ export async function nextModelRetry(
     previous.result.code !== error.message
   )
     throw error;
-  const maxAttempts = modelRetryLimit(error.detail);
+  const limitedImageReconnect = imageWindow && isReconnectableImageInterruption(error);
+  const maxAttempts = limitedImageReconnect
+    ? interruptedImageMaxAttempts
+    : modelRetryLimit(error.detail);
   if (maxAttempts !== null && currentAttempt >= maxAttempts)
     throw new AgentError('model_reconnect_exhausted');
   const attempt = currentAttempt + 1;
-  await waitForModelRetry(attempt, signal, maxAttempts === null ? 'reconnect' : 'empty_response');
+  await waitForModelRetry(
+    attempt,
+    signal,
+    limitedImageReconnect || maxAttempts === null ? 'reconnect' : 'empty_response',
+  );
   return {
     previousExecutionId: previous.id,
     attempt,

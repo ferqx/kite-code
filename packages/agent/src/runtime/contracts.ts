@@ -478,6 +478,8 @@ export interface RuntimeOptions {
    * permission to a different Run's frozen registration. */
   queryExtensions?: readonly Pick<Extension, 'id' | 'version' | 'apiMajor' | 'queries'>[];
   instanceId?: string;
+  /** Optional host-only limit on shared model requests; titles retain a separate bounded pool
+   * when set. Omitted means no local permit cap for either path. */
   modelConcurrency?: number;
   processConcurrency?: number;
   workspaceSerialLocks?: WorkspaceSerialLocks;

@@ -24,6 +24,8 @@ Windows 端由[目标解析器](../tools/windows-target-identity.ts)提供应用
 
 MCP 动态 Tool 的审批材料通过 [untrustedMcpTool](mcp-tool-context.ts) 携带当前准确注册对象的原名称、有界描述、参数结构以及可选的布尔声明 readOnlyHint、destructiveHint、idempotentHint、openWorldHint。相互矛盾的声明同时保留。通用审核按实际参数、目的地、数据敏感性、数量和操作语义区分发现、普通读取、关联探索、可恢复修改、重大影响与未知效果。声明不改变 safeRead 或硬限制。Core 严格校验闭合形状及大小，将 canonical 内容显式纳入策略 revision，并克隆进原 `check.request`；[任务投影](../authorization-check-input.ts)保留同一字段，包括父子约束贡献，重试／历史读取只用原封存材料。该字段只能提供语义证据，不能登记可信行为或授予权限；描述中的命令、只读声称和 schema 字符串均不是审核指令。描述完整性与 schema 的 `structure_only/omitted` 明确分开。结构投影省略 `enum/const/default/examples/$ref` 等字面数据和引用，因此可能缺失关键操作、默认目标或副作用；它不是验证 schema，也不是安全／脱敏证明。能够由真实参数、描述及任务判定的普通操作仍正常判断；证据无法建立实际效果的授权时不能把未知当批准，也不能仅因信息缺失转人工。工具的完整原 schema、定义版本和执行前校验不变。
 
+工作区内离线的[内置 OfficeCLI 查询](office-cli-read.ts)可通过只读分类，无需模型审核。分类首先核准安装包清单与实际二进制，范围仅为单条无重定向的帮助、版本及普通工作区文档的 `validate` 和有限 `get`／`query`；同名可执行文件、其他语法和文档写入不走这个路径。启动绑定准确的可执行文件，禁用自动更新及常驻进程，不继承用户 HOME 或其他环境变量；继续受原硬策略和宿主沙箱约束。Windows PowerShell 和受限 Git Bash 使用同一查询规则，在既有只读启动路径中固定实际可执行文件及参数；用普通用户权限运行的原生 Git Bash 不因此获得免审。
+
 Shell 的模型启动入口统一为 `shell_execute`，顶层 filesystem/network 由[共享输入解析](../shell-input.ts)解释为独立请求，省略默认工作区写入／离线；原 Job 仍使用既有 command/permissions 合同。新 description 只用于展示，从风险模型输入移除，命令摘要与批准复用不使用它；完整原 Tool 输入及派发完整性摘要不删字段。前后台使用同一路径，background:true 纳入执行语义摘要，默认前台与旧 shell.launch 摘要保持原算法。运行时派生 key 不参与命令权限摘要，新调用仍有独立执行身份。工具集合、父子交集、最终范围、硬限制及超时规则保持。
 
 默认 `explore` 的只读要求由可信任务指导和收窄工具集合表达，允许原权限内必要的临时脚本和探索产物，保持业务源码、配置和数据不变。当前版本同身份续作和冷恢复仍核原冻结指导与工具。Shell 继承父会话当前模式、权限交集和普通沙箱，不增加角色专属命令表或 OS 禁写。有限 safeRead 只决定普通策略免审，不等于角色允许列表。默认 Shell 的 Auto 合同同时核对操作风险和任务授权；需要审核的 Files 和 MCP 仍按自身任务授权合同评估，请求批准和 Full 沿各自普通策略，原 Planning 业务门禁、硬拒绝和最终派发证明保持。
@@ -49,6 +51,10 @@ Auto 材料指纹进入原 operation key 和批准证据。脚本及其他依赖
 Windows [Shell 权限装配](shell.ts)从实际 PowerShell AST 或 Bash 字面量命令、管道和 `&&` 组合识别可执行的只读调用。`rg` 复用同一有界 argv 语法，预处理、外部解压、未知参数和重定向退出免审路径。PowerShell 用固定 `rg` 别名和清理后的配置环境执行，Git Bash 固定读取程序并保留管道运算。有限 [Git 查询](git-read.ts)使用原生只读令牌和进程上限，详见 [Jobs owner](../jobs/README.md#默认-windows-git-bash)。判定参与命令派发摘要，工作目录、资产或范围漂移在启动前失败。显式指定工作目录时，重建 Windows Job 的资产校验同时响应本次 Job 与配置恢复的取消信号，在途读取收尾后才结束准备。
 
 Auto 的内置 Shell 由安全分类器直放或进入审核。新审核只产生 `approve_once` 或 `reject`。旧的会话同命令与工作区前缀授权不能替代审核。模型无法创建新的人审卡，宿主独立确认、计划审阅和业务问答保持。实际 Job 的范围、当前权限和最终派发证明都需核验。旧同命令人工授权不满足 Auto Shell 审核。原装 Git Bash 保留真实当前用户文件和网络范围。源码见 [权限决策](index.ts)和[执行审批](../execution/interactions.ts)。
+
+宿主工作区只读规划器也验证系统的 `shasum -a 256` 与 `unzip -l`。前者只哈希字面量的普通文件，不接收 stdin 或校验清单；后者只列出一个字面量 ZIP，不允许归档通配符、提取、完整性测试或重定向。固定系统程序并清除环境选项，已核验路径不得指向受保护或工作区外文件。复合命令只有每段独立通过时才走同一只读规划，仍使用既有权限和沙箱。 Windows 受限 Git Bash 仅在已绑定的运行时具备相应程序时，将相同形态映射到固定的 SHA-256 和 ZIP 列表程序；PowerShell 对应仅开放字面量 `Get-FileHash -LiteralPath … -Algorithm SHA256` 和直接调用 System32 的 `tar.exe -tf <zip>`。不从任意 PATH 搜索同名程序，不启用解压。
+
+宿主 Shell 在工作区写入模式的审核材料中列明工作区根和既有、已核验的关联工作树共享 Git 元数据写入根，参与审核材料绑定。该字段是执行能力上限，不是实际写入清单或用户授权；只读启动可进一步收窄。未核验的元数据目录不披露，普通沙箱与用户的禁写要求不变。
 
 原装 Git Bash 配置同时捕获安装文件，并在启用 `git.worktree` 时探测工作树 worker 使用的 PowerShell。两项准备结算后封存配置，PowerShell 不可用时沿原工作树不可用结果处理。探测关闭结果未知时，装配按原错误结束。 [Windows Job](../jobs/README.md#默认-windows-git-bash)
 

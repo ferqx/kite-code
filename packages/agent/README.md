@@ -119,11 +119,13 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 
 [扩展契约](src/extensions/index.ts)的 `lifecycle.beforeRun/beforeRunComplete` 分别在显式任务输入的启动前与正常完成前选择本 namespace 的已注册 Action。Core 在模型配置解析前、最终完成 CAS 前按注册顺序调度普通真实 Action；内部 child 激活和自动 Job report 不进入这两个业务钩子。稳定 Command ID 去重，完成重试和冷读不重复执行，失败保留 Action 自身结果，不替代主 Run 的业务结果。Action 继续通过原受控 operations 请求子执行；`resultDelivery:caller` 仅将普通 child 的自动交付标为调用扩展所有，实际状态、结果与取消证据保持。省略时保留原会话投递；它不能与必要结果义务或 after-turn 自动报告组合。[生命周期测试](test/isolated/execution/run-lifecycle.test.ts)与[结果交付测试](test/isolated/child/result-delivery.test.ts)验证这些通用合同，并核实未安装命名扩展时空标题及控制修订保持不变。
 
+默认装配不限制本地模型请求的并发数：不同会话的主对话、子 Agent、自动审核、压缩、独立图像观察、声明模型槽的工具及标题均不因本地模型许可排队。[可信宿主](src/runtime/contracts.ts)显式设置 modelConcurrency 时，保留原共享模型许可池及独立标题队列。Provider 限流、单会话顺序、授权、取消、调用期限及非模型资源不变。[资源回归](test/isolated/resources/serial.test.ts)和[审核回归](test/isolated/execution/authorization-check-concurrency.test.ts)分别验证容量和独立审核。
+
 [会话命名扩展](src/business/session-title/index.ts)已切换为 beforeRun 短 Action 登记一个 detached generate Job，不再从 beforeRunComplete 调用远端命名。fallback 与意图由内部事务原子保存，不推进 execution controlRevision。Job 经[原事实协调](src/business/session-title/operation.ts)复用 Store 变更唤醒，绑定原 Command 的首 Run；激活／配置封存后并行生成，模型退出并释放配置后轻量等待该原 Run 正式 completed，再于同 Job 原子发布或关闭。不创建 child Session／Run，不占子 Agent 槽；内部 Model 不进入聊天正文或主恢复 checkpoint，准确默认 Job 的结果抑制为 internal_metadata，不投递业务邮箱。
 
-受限 runInternalModel 保留宿主／所选模型 ceiling 相交、许可前后授权及最终 SQL controlReads。输入只有标题说明、最多8192码点原文和空工具；标题10码点、输出32KiB，约10秒调用取消从真正 Provider 入口计时。标题许可由 P0 同机正常／突发测量固定为最多4个独立许可、每许可7个等待（默认28）、排队8秒；宿主更低 modelConcurrency 仍保其更低并发，更多业务许可不扩大标题域。排队超时／溢出结算原未派发 Model 并关闭本次资格，不重试或消耗真正调用预算。已结束模型的无 finish／finish 后事件等协议失败关闭本次标题资格，保留首条用户消息的截取兜底，不阻碍正常 drain；停止未确认／标题 disposer 失败仍保准确 unknown／真实资源，不置普通 preparationCleanupFailed，也不阻同实例下一轮；Runtime drain 等真实调用，失败 disposer 不重放。
+受限 runInternalModel 保留宿主／所选模型 ceiling 相交、许可前后授权及最终 SQL controlReads。输入只有标题说明、最多8192码点原文和空工具；标题10码点、输出32KiB，约10秒调用取消从真正 Provider 入口计时。默认标题不排模型许可。仅在宿主显式设置 modelConcurrency 时，保留旧队列：至多4个独立许可，较低配置取较低值，每个许可最多7个等待，排队最多8秒。此时队列超时／溢出结算原未派发 Model 并关闭本次资格，不重试或消耗实际调用预算。已结束模型的无 finish／finish 后事件等协议失败关闭本次标题资格，保留首条用户消息的截取兜底，不阻碍正常 drain；停止未确认／标题 disposer 失败仍保准确 unknown／真实资源，不置普通 preparationCleanupFailed，也不阻同实例下一轮；Runtime drain 等真实调用，失败 disposer 不重放。
 
-2026-11-09，Windows x64／Bun1.4.4，4a527742c 加当前工作树：[完整命名 Runtime](test/isolated/execution/session-title-generation.test.ts)宿主43项／479断言通过。含并发1标题挂起而主 Run／下一轮 completed、单 Job、标题先退出释放配置后等原成功、主 checkpoint 隔离、来源／权限／取消／unknown、局部 disposer 与 drain；另核已提交丢回复、原调用仍活且首次查空、明确 SQL 回滚均只提交一次发布，过载9个来源只放弃1次且所有业务继续。完整[资源回归](test/isolated/resources/serial.test.ts)7项／41断言核默认／较低／较高业务额度的标题上限、业务许可独立、取消和真实8秒排队退出。Service／测量归[Service owner](../../apps/service/README.md#生命周期性能测量)，事务和只读收据归[Storage owner](src/storage/README.md#session-标题写入)。同机短／长热态启动达到原固定预算，进程冷启动和Native限定过程已补；本机开发证据、未取得的资格与设计理由分别以各owner和下述决定为准。
+2026-11-09，Windows x64／Bun1.4.4，4a527742c 加当前工作树：[完整命名 Runtime](test/isolated/execution/session-title-generation.test.ts)宿主43项／479断言通过。含并发1标题挂起而主 Run／下一轮 completed、单 Job、标题先退出释放配置后等原成功、主 checkpoint 隔离、来源／权限／取消／unknown、局部 disposer 与 drain；另核已提交丢回复、原调用仍活且首次查空、明确 SQL 回滚均只提交一次发布，过载9个来源只放弃1次且所有业务继续。完整[资源回归](test/isolated/resources/serial.test.ts)7项／41断言核当时的默认／较低／较高业务额度的标题上限、业务许可独立、取消和真实8秒排队退出。当前默认不再设置上述本机标题许可。Service／测量归[Service owner](../../apps/service/README.md#生命周期性能测量)，事务和只读收据归[Storage owner](src/storage/README.md#session-标题写入)。同机短／长热态启动达到原固定预算，进程冷启动和Native限定过程已补；本机开发证据、未取得的资格与设计理由分别以各owner和下述决定为准。
 
 2026-11-10 审查补验：内部 Model 接管时保留准确原 owner，迟到 disposer 不从已经退休的 live Job 反查 authority。上述 Runtime 整文件44项／495断言通过；新增组合先复现 Provider 忽略取消、Job 转 unknown 后迟到清理失败仍可被另一 Store 接管，修复后同实例后续业务可完成，失败 drain 保持 Store 可读及原物理 owner，另一 Store 无法取得新 owner，disposer 不重放。
 
@@ -157,7 +159,7 @@ Desktop 给会话绑定 `firstInputCommandId` 时，Store 按原输入、当前 
 - [Profile 使用权入口](src/platform/README.md)供 SQLite 等宿主显式取得共享使用权。Electron Node 宿主调用原生锁端口，Desktop 的可信一次性 helper 可把同一锁交给 Main 持有的继承 fd。纯身份入口只做规范路径和 Profile 标识解析。
 - [制品使用权入口](src/artifact-access.ts)：显式候选 shared/exclusive OS 使用锁，import 不 acquire，不授予 Profile/Store/执行权限；终端安装器与运行中的宿主共享此协议。
 - [资源入口](src/resources.ts)：`createWorkspaceSerialLocks(profile)` 显式建立同 profile/Workspace 的共享 OS 串行键后端，宿主注入 Runtime；import 不打开资源，普通扩展不取得锁对象。
-- [执行资源](src/execution/resources.ts)发布冻结总容量，经 `ToolContext.resourceCapacity` 可信注入；它不是当前空闲量或授权。统一 Browser 入口须 process 总容量至少 2，不足时在代码／Browser Job 创建前准确返回 `browser_resource_capacity_unavailable`；有容量时仍受原审批、资源与取消边界约束。
+- [执行资源](src/execution/resources.ts)发布冻结总容量，经 `ToolContext.resourceCapacity` 可信注入；它不是当前空闲量或授权。默认内置 Browser 的代码解释器和页面会话不占通用进程槽，也没有固定的全局执行环境／活动会话上限；每个 Session 仍独占其解释器和控制权，未确认清理时拒绝替换原 Session 的解释器。显式复用通用进程池的宿主仍要求至少 2 个进程槽。
 - [进程只读观察入口](src/process-observation.ts)：可信宿主在实际启动后显式读取原 PID 的 PPID、微秒出生和 kernel 状态；import 不加载 native 库，冷 decoder 不观察当前进程。观察不授予 spawn、信号、后代枚举或所有权，具体交接由 Shell／MCP／Service OAuth owner 保存。
 - [SQLite 入口](src/sqlite.ts)：显式打开新 profile、一个专用 Worker；macOS 的解析／Store 原 Worker 收尾通过[平台 owner](src/platform/README.md)等待原 Mach 权终态和准确释放，再交接原锁。具体字段和事务由[基线迁移](src/storage/migrations/0001-baseline.sql)、[具名操作](src/storage/sqlite/operations.ts)维护；三端与完整资源门禁仍按进度保留。
 
@@ -278,7 +280,7 @@ child 在实际激活时持久保存 `deadlineAt=startedAt+1_800_000`，根 Run 
 
 自动审核属于权限系统，宿主选择 `authorizationCheck` 模型绑定和[可信工具行为](src/tool-behavior.ts)。准确定义对象及 kind／id／version 共同登记，普通 Extension、MCP 或模型参数不能提供可信回调。权限策略返回通用 allowed／approval／check；`check.behavior` 明确所选解释器，AND 只保全体一致的行为。Shell owner 准备命令和受限文件证据，Core 绑定任务与有界对话，Shell owner 解释风险、授权程度、范围匹配和理由，Files／worktree owner 计算有限范围；Loop 与 Interaction 不按工具名选择本次审批算法。原 Tool.execute/resume 与 Job 生命周期继续执行和恢复。
 
-Core 保存原 Session 的 `authorization.check` Command 和无 Run Model，复用原模型槽、取消与总预算。完整 EOF、stop、零 ToolCall 后调用原可信解释器，把原输出及通用 answer 封成[统一回执 v1](src/authorization-check-output.ts)；内联和 Artifact 使用同一绑定合同。Worker 只核原目标／attempt／inputDigest、Run 行为、封存请求、完整输出和私有 owner 来源，不装配回调或重新解析领域风险。新版冷读只读封存结果，缺回执、错绑定、输出不足、取消及迟到结果都不能批准。总预算涵盖等待、准备、排队与全部有界审批尝试，耗尽未派发结束，不产生超时继续、材料批准或会话 grant。准确父 Tool→自身 Job 的复用由 owner 提供通用 parent proof，SQL 核真实父链与两方输入摘要；独立调用、独立 checker 和人工上限保持。新版 grant、撤销与最终消费归[权限 owner](src/permissions/README.md)及[grant SQL](src/storage/sqlite/permission-grants.README.md)，完整行为／冷读证据归[非内置格式回归](test/isolated/execution/tool-behavior-review.test.ts)与[原审核回归](test/isolated/execution/authorization-check.test.ts)。
+Core 保存原 Session 的 `authorization.check` Command 和无 Run Model，复用模型派发、取消与总预算。完整 EOF、stop、零 ToolCall 后调用原可信解释器，把原输出及通用 answer 封成[统一回执 v1](src/authorization-check-output.ts)；内联和 Artifact 使用同一绑定合同。Worker 只核原目标／attempt／inputDigest、Run 行为、封存请求、完整输出和私有 owner 来源，不装配回调或重新解析领域风险。新版冷读只读封存结果，缺回执、错绑定、输出不足、取消及迟到结果都不能批准。总预算涵盖等待、准备、排队与全部有界审批尝试，耗尽未派发结束，不产生超时继续、材料批准或会话 grant。准确父 Tool→自身 Job 的复用由 owner 提供通用 parent proof，SQL 核真实父链与两方输入摘要；独立调用、独立 checker 和人工上限保持。新版 grant、撤销与最终消费归[权限 owner](src/permissions/README.md)及[grant SQL](src/storage/sqlite/permission-grants.README.md)，完整行为／冷读证据归[非内置格式回归](test/isolated/execution/tool-behavior-review.test.ts)与[原审核回归](test/isolated/execution/authorization-check.test.ts)。
 
 [输入事务](src/storage/sqlite/inputs/README.md)区分准确活动 Run 的 `input.steer` 与独立 `input.follow_up`。Core 在安全检查点按持久顺序应用 steer，尚未派发的旧模型、工具和审批保存 `superseded_by_user_input` 与准确的工具响应配对；已派发调用保留原参数、来源和真实结果。最终派发与 Run 完成事务复查 pending 输入，完成附近到达的 steer 仍继续同一个 Run。follow-up 保留自己的命令和原 afterRun 关系，不因后来工作或原 Run 取消而换目标；单独取消未应用输入不会生成消息。公开 child 输入目前仍限制在宿主受控路径，完整业务追加消息继续按方案实施。
 
@@ -371,7 +373,7 @@ MCP 连接 Job 的生命周期可能覆盖整个会话，不占普通 Shell 的�
 
 Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍有 holder 或 waiter 的原 Semaphore。最后许可归还或没有取得许可的取消结束后，核空闲和 Map 中的原对象身份再删除键；handoff 继续保留预留许可，迟到重复 release 不能删除同 key 的新 owner。serial→slot 获取和逆序释放保持，未确认 Job 仍保留其原 permit。
 
-每个主会话和每个子会话各有 4 个内置 Shell Job 槽。Core 以持久 Job 的原 Session ID 分配等待和清理，跨轮次仍归同一个 Agent。浏览器、视觉工具及其进程容量观察使用 `processConcurrency`（默认 4）。Shell 槽位在该次 Job 及实际资源清理完成后才可供同一 Session 的下一条命令使用。[逐会话 Shell 资源回归](test/isolated/tools/shell/process-capacity.test.ts)
+内置 Shell Job 不再使用逐会话或 Runtime 共用的并发槽，可信宿主显式设置的 `processConcurrency`（默认 4）也不限制 Shell。该参数仍管理使用该资源的非 Shell 任务。默认内置浏览器不占此额度。跨轮次仍按持久 Job 的原会话和执行标识处理授权、取消与清理。[Shell 并行与资源隔离回归](test/isolated/tools/shell/process-capacity.test.ts)
 
 [真实串行资源回归](test/isolated/resources/serial.test.ts)沿公共 Runtime／SQLite 完成普通 Tool 的完整结果、第二 Run 取消后的原 unknown 事实和冷只读原 View／metadata／cursor，另用同一原 owner 核排队取消、独立键、handoff、旧 release 与新 owner。空闲索引归还不代表原 RSS 或整个 Runtime 资源资格。
 

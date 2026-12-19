@@ -30,6 +30,7 @@ type Mode =
   | 'web-search-legacy'
   | 'web-search-wrong-owner'
   | 'web-search-missing'
+  | 'web-search-wrong-evidence'
   | 'web-search-read-failure'
   | 'web-search-trace'
   | 'web-search-many'
@@ -373,7 +374,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
           return {
             kind: 'webSearch.evidence',
             evidence: {
-              executionId: request.executionId,
+              executionId: mode === 'web-search-wrong-evidence' ? 'sibling' : request.executionId,
               revision: 1,
               route: 'provider',
               status: 'completed',
@@ -1059,7 +1060,9 @@ for (const mode of ['web-search', 'web-search-legacy', 'web-search-wrong-owner']
       await f.settlePresentation();
       if (mode === 'web-search') {
         await f.until(() => reads().length === 1);
-        expect(f.host.querySelector('.tool-activity-content')?.textContent?.trim()).toBe('');
+        expect(f.host.querySelector('.tool-activity-content [role="status"]')?.textContent).toBe(
+          '正在读取工具结果…',
+        );
         await f.releaseFirstSearchRead();
         await f.until(() => !!f.host.querySelector('.web-search-sources a'));
         expect(reads()).toEqual([
@@ -1108,7 +1111,12 @@ for (const mode of ['web-search', 'web-search-legacy', 'web-search-wrong-owner']
     }
   });
 
-for (const mode of ['web-search-missing', 'web-search-read-failure', 'web-search-trace'] as const)
+for (const mode of [
+  'web-search-missing',
+  'web-search-wrong-evidence',
+  'web-search-read-failure',
+  'web-search-trace',
+] as const)
   test(`actual NativeDesktop ${mode}: absent vs failed vs verified sources; collapsed prior trace never reads by model ID`, async () => {
     const f = fixture(mode),
       reads = () => f.requests.filter((r) => r.method === 'webSearch.evidence');
@@ -1129,8 +1137,11 @@ for (const mode of ['web-search-missing', 'web-search-read-failure', 'web-search
         await act(async () => trigger.click());
       } else await f.toggle();
       await f.until(() => reads().length === 1);
-      if (mode === 'web-search-missing')
-        expect(f.host.querySelector('.tool-activity-content')?.textContent?.trim()).toBe('');
+      if (mode === 'web-search-missing' || mode === 'web-search-wrong-evidence') {
+        const body = f.host.querySelector('.tool-activity-content');
+        expect(body?.querySelector('[role="status"]')?.textContent).toBe('暂时无法读取搜索来源。');
+        expect(body?.querySelector('.web-search-sources')).toBeNull();
+      }
       if (mode === 'web-search-read-failure') {
         expect(f.host.textContent).not.toContain('PRIVATE_TRANSPORT_ERROR');
         const body = () => f.host.querySelector('.tool-activity-content');

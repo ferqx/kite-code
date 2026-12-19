@@ -1,5 +1,7 @@
 # Runtime 生命周期 owner
 
+后台 Shell 继续使用原 pending `result_ref` 接纳路径。[模型历史组装](runtime/model-history.ts)在同一选中会话上下文中确定准确的原启动／数字续读回执，[终态投影](runtime/shell-completion.ts)仅为该原 Job 补充数字句柄、终态、可核实退出码及有界输出预览。当前上下文已选中的准确回执已经交付同一终态时，不再重复投递。每次上下文组装最多发出 4 次预览读取，每条预览最多 768 UTF-8 字节；游标不可核实、无新增输出或预览预算用尽时保留状态。预览是工具数据，不授权操作或推进 `poll_command` 游标，也不改变封存或重试的模型输入；事件不会新增轮询器或模型唤醒。这一投影不改变批准、取消、清理与恢复的原语义。 [设计与受控验证](../../../docs/plans/2026-12-19-shell-command-experience.md#3-模型如何拿到结果)
+
 Extension 的 `lifecycle.onRunStart/onRunEnd/onModelStart/onModelEnd` 是有限只读观察。Run start 从实际激活 ACK 发布，Model start 从派发准入 ACK 和取消复核之后、进入 adapter 前发布；end 只反映真实提交终态。start 回调不阻塞执行，恢复不重放原 Run start 或历史 Model。两个 `beforeRun/beforeRunComplete` 业务 Action 钩子只用于显式任务输入，不随内部 child 或自动 report 重入。顺序、命名与通知合同归[Agent 生命周期扩展](../README.md#生命周期扩展)。观察队列不持有运行绑定、执行许可或 Store 使用权，不计入 busy；Run 真实终态可先于其资源 disposer。关闭不等待观察 Promise，并在最终资源关闭前丢弃未交付项；观察错误不能令已经确认的任务或资源关闭变成失败。可靠业务工作仍走原 Action/Job，与普通资源清理门禁保持分离。
 
 `AgentRuntime.getLifecycleState()` 同步采样本实例已有的接纳、派发、执行、后台操作和绑定清理事实。`tryBeginShutdown('if_idle' | 'cancel', { beforeResourceClose? })` 在同一个同步代码段内检查并封住新工作接纳。空闲关闭被拒绝时，实例继续接纳工作；请求成功时，返回的完成 Promise 与后续所有 `close()` 或关闭调用相同。此 API 仅供可信宿主使用，不向 Extension 提供关闭操作，也不定义 daemon 发现协议。
@@ -40,15 +42,18 @@ macOS Store close 现另等原 Worker 的 Mach 权终态及准确释放，SQLite
 
 ## 浏览器代码 Job 与 Run 收口
 
-[browser.execute](tools/browser/execute.ts) 的持续代码环境由原 `browser.code_session` Job 持有 process slot 和 Run binding，同 Run 批次在 leaf 内排队；网页动作仍创建独立 child Tool／Operation，浏览器 daemon／页面租约仍归 `browser.session`。内部 generation、seq 和 key 留在宿主，代码环境不能用旧 JS 变量或冷记录恢复控制权。隔离平台、预算与正式图像通道的完整边界归[Browser owner](tools/browser/README.md#统一执行入口与隔离环境)。
+[browser.execute](tools/browser/execute.ts) 的持续代码环境由原 `browser.code_session` Job 持有会话解释器准入及 Run binding，同 Run 批次在 leaf 内排队；网页动作仍创建独立 child Tool／Operation，浏览器 daemon／页面租约仍归 `browser.session`。内部 generation、seq 和 key 留在宿主，代码环境不能用旧 JS 变量或冷记录恢复控制权。隔离平台、预算与正式图像通道的完整边界归[Browser owner](tools/browser/README.md#统一执行入口与隔离环境)。
 
-Core 从 [ExecutionResources](execution/resources.ts) 将冻结总容量注入 `ToolContext.resourceCapacity`，不报告当前空闲许可或签发权限。统一 Browser 执行在创建环境和申请 Job 前要求 process 总容量至少 2；容量 1 准确返回 `browser_resource_capacity_unavailable`，代码 Job、Browser Job 和进程均不启动，模型仍可说明失败。容量足够时保留原排队和取消，不释放仍活进程的许可来凑容量。
+Core 从 [ExecutionResources](execution/resources.ts) 将冻结总容量注入 `ToolContext.resourceCapacity`。该值不代表当前空闲许可，也不授予权限。浏览器准入分为两种模式：
+
+- **默认**：`browser.code_session` 和 `browser.session` 都不占用通用进程槽，不按通用进程池大小限制浏览器并发。每个会话同一时间最多持有一个解释器和一个活动页面租约，二者分别收口。
+- **显式共享进程池**：只有宿主在浏览器控制器和执行器两端都传入 `shareProcessPool: true`，才按 `floor(process/2)` 限定并发代码环境数；`process` 是通用进程池的总容量。少于 2 槽时，先返回 `browser_resource_capacity_unavailable`，不创建 Browser Job。代码环境的准入票据为页面 Job 留出进程槽，不替代 Core 对每个 Job 的进程许可。
 
 代码 Job 每 250ms 只读核准确原 Run 是否仍活动，终态或失去该范围时关闭环境；这是原 Job 的资源监督，不是 onRunEnd 业务钩子。Job 停止后释放原 permit／binding，最终配置 disposer 再做幂等兜底，避免 Job 等 disposer、disposer 又等 Job 的循环。模型没有打开页面或忘记显式 close，也不能让已结束 Run 永久保留代码进程。对准确已取得且仍由本次持有的 Agent 页面请求交还，Main 原页面按其 owner 保留；人工接管／交接的预约不因代码环境结束而被错误撤销。
 
-收口先封住新 API 并停止代码，同时取消准确在途 Tool 与已保存的 Browser Job 申请；包括尚等 process slot、首次 snapshot 尚未返回页面句柄的申请，不能在本批失败之后迟到启动。清理读取原 Operation 的终态，不使用已经取消的 Tool signal 继续普通 wait。原 child 的真实 Execution／outcome 回填批次，未知效果优先保留，取消不改称普通派发失败。代码进程停止、host 调用达到终态、网页效果和 Browser 进程监督分别归属；原 Browser Job 的 unknown 及资源保留不由代码 Job 的结束覆盖。
+收口先封住新 API 并停止代码，同时取消准确在途 Tool 与已保存的 Browser Job 申请；包括尚等准入、首次 snapshot 尚未返回页面句柄的申请，不能在本批失败之后迟到启动。清理读取原 Operation 的终态，不使用已经取消的 Tool signal 继续普通 wait。原 child 的真实 Execution／outcome 回填批次，未知效果优先保留，取消不改称普通派发失败。代码进程停止、host 调用达到终态、网页效果和 Browser 进程监督分别归属；原 Browser Job 的 unknown 及资源保留不由代码 Job 的结束覆盖。
 
-代码环境还按 Core 冻结的总容量对象共享叶内准入票据，上限为 `floor(process/2)`；它只避免多个代码 Job 相互占满所有进程槽，不代替或释放实际 Core permit。同 Run 多批共一票，等待可取消，代码与 host 调用清理确认后才归还；代码关闭未知保票，已经结束的业务 unknown 不被扩成跨会话新 fence。
+两种模式下，同一 Run 的多批代码共用一个解释器准入票据，等待可取消。解释器和宿主调用确认清理后才归还票据；无法确认关闭时保留原票据，不启动替代解释器。已经结束的业务操作即使结果未知，也不因此新增跨会话阻塞。
 
 原 `browser.open` 返回后，代码环境等待准确 Browser Job 的授权、资源准入和 controller 身份，不另设 5 秒页面句柄超时；原真实启动期限、取消和原 Job 失败／unknown 保持。实际失败交回原引用，拒绝不降级路径，排队取消不能迟到启动。
 

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Message, Run } from '@kite-ai/client';
 import { act } from 'react';
-import type { NativeBridge, NativeRequest } from '../../../src/native-bridge';
+import type { NativeBridge, NativeRequest, NativeState } from '../../../src/native-bridge';
 import type { NativeModelPreferenceBridge } from '../../../src/native-model-preference-bridge';
 import { captureQueuedPromptChange, promptValue } from '../../native-page-dom.fixture';
 import {
@@ -1078,6 +1078,87 @@ export function registerNavigationTests() {
       await f.click('Original A');
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(2);
       expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('a same-session active sidebar row preserves Stop before and during selected-Run confirmation', async () => {
+    const f = fixture(true);
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    let backgroundUnavailable = false;
+    const stops: Extract<NativeRequest, { method: 'caller.prepare' }>[] = [];
+    bridge.request = async (input) => {
+      if (input.method === 'caller.prepare' && input.intent.kind === 'command.cancel') {
+        stops.push(input);
+        return undefined as never;
+      }
+      if (input.method === 'caller.submit') return undefined as never;
+      const value = await request(input);
+      if (input.method === 'submit')
+        return { sessionId: input.sessionId, intent: input.intent, phase: 'accepted' };
+      if (input.method === 'state' && backgroundUnavailable)
+        return { ...(value as NativeState), backgroundUnavailable: true };
+      return value;
+    };
+    const action = () => f.host.querySelector<HTMLButtonElement>('.composer-action')!;
+    const isStop = () => action()?.classList.contains('stop-action');
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('Original A');
+      await f.edit('prepare an original reply', '当前会话私有草稿');
+      await f.click('发送明确的新轮次');
+      await f.until(() => action()?.disabled && !action()?.hasAttribute('aria-busy'));
+      expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
+      expect(isStop()).toBe(false);
+      const original = f.calls.find((input) => input.method === 'submit')!;
+      const run: Run = {
+        id: 'retained-stop-run',
+        sessionId: 'a',
+        originStoreId: 'store',
+        originCommandId: original.intent.commandId,
+        configuration: chatRunConfiguration(),
+        status: 'running',
+        isActive: true,
+        createdAt: Date.now(),
+        finishedAt: null,
+        reason: null,
+      };
+      await f.publishTime('b', Date.now(), 'other-running', true);
+      expect(isStop()).toBe(false);
+      await f.publishTime('a', Date.now(), run.id, true);
+      await f.until(isStop);
+      expect(action().disabled).toBe(true);
+      expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
+      await act(async () => action().click());
+      expect(stops).toEqual([]);
+
+      await f.publishMessages([], [run]);
+      await f.until(() => isStop() && !action().disabled);
+      backgroundUnavailable = true;
+      await f.refreshFacts();
+      await f.until(() => isStop() && action().disabled);
+      await act(async () => action().click());
+      expect(stops).toEqual([]);
+
+      backgroundUnavailable = false;
+      await f.refreshFacts();
+      await f.until(() => isStop() && !action().disabled);
+      await act(async () => action().click());
+      expect(stops).toHaveLength(1);
+      expect(stops[0]).toMatchObject({
+        sessionId: 'a',
+        intent: {
+          kind: 'command.cancel',
+          expectedStoreId: 'store',
+          targetCommandId: original.intent.commandId,
+        },
+      });
+
+      await f.publishTime('a', Date.now(), run.id, false);
+      await f.publishMessages([], [{ ...run, status: 'completed', isActive: false }]);
+      await f.until(() => !isStop());
     } finally {
       await f.close();
     }

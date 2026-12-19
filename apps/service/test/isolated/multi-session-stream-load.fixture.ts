@@ -134,7 +134,7 @@ await runServiceProcess({
   },
   // Test-only trusted host selection, still using the real Runtime semaphore.
   decorateConfiguration(configuration) {
-    return modelSlots === 4 ? configuration : { ...configuration, modelConcurrency: modelSlots };
+    return { ...configuration, modelConcurrency: modelSlots };
   },
   async beforeResourceClose() {
     lifecycle('beforeResourceClose');

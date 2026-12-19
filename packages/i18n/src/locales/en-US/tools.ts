@@ -452,6 +452,7 @@ export default {
   'waitTimedOutPending': 'Wait timed out · Pending',
   'waitTimedOutCommandStillRunning': 'Wait timed out · Command still running',
   'stopRequestedWaitingForExit': 'Stop requested, waiting for exit',
+  'shellStopOutcomeUnknown': 'Stop outcome unknown',
   'commandResultUnavailable': 'Command result unavailable',
   'accepted': 'Accepted',
   'startResultUnavailable': 'Start result unavailable',

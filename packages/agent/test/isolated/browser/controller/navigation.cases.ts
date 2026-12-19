@@ -923,7 +923,7 @@ export function registerNavigationTests() {
       cleanups.pop();
     });
 
-  test('browser owners and finite command admission have fixed bounds, independent of process-slot settings', async () => {
+  test('ten distinct browser owners coexist while a single owner keeps finite command admission', async () => {
     let starts = 0;
     const controller = createBrowserController({
       createTransport() {
@@ -932,7 +932,7 @@ export function registerNavigationTests() {
       },
       captureIntervalMs: 60000,
     });
-    for (let index = 0; index < 8; index++) {
+    for (let index = 0; index < 10; index++) {
       const handle = await controller.job.start(
         { browserId: 'browser', url: 'https://example.test/' },
         {
@@ -941,15 +941,41 @@ export function registerNavigationTests() {
           signal: new AbortController().signal,
         },
       );
-      cleanups.push(() => controller.job.cancel(handle));
+      cleanups.push(async () => {
+        await controller.job.cancel(handle);
+        await controller.job.dispose(handle);
+      });
     }
+    const sessionIds = Array.from({ length: 10 }, (_, index) => `session-${index}`);
+    const views = sessionIds.map((id) => controller.view(id)!);
+    const snapshots = await Promise.all(
+      sessionIds.map((id, index) =>
+        controller.command(
+          id,
+          { browserId: 'browser', generation: views[index]!.generation },
+          { action: 'snapshot' },
+          new AbortController().signal,
+        ),
+      ),
+    );
+    expect(snapshots.map(({ outcome }) => outcome)).toEqual(Array(10).fill('succeeded'));
+    expect(new Set(views.map(({ generation }) => generation)).size).toBe(10);
+    expect(
+      await controller.command(
+        'session-0',
+        { browserId: 'browser', generation: views[1]!.generation },
+        { action: 'snapshot' },
+        new AbortController().signal,
+      ),
+    ).toMatchObject({ outcome: 'failed', details: { code: 'browser_stale_or_foreign_target' } });
+    expect(starts).toBe(10);
     await expect(
       controller.job.start(
         { browserId: 'browser', url: 'https://example.test/' },
-        { sessionId: 'ninth', executionId: 'ninth', signal: new AbortController().signal },
+        { sessionId: 'session-0', executionId: 'duplicate', signal: new AbortController().signal },
       ),
-    ).rejects.toThrow('browser_session_capacity');
-    expect(starts).toBe(8);
+    ).rejects.toThrow('browser_session_already_owned');
+    expect(starts).toBe(10);
     const entered = barrier<void>(),
       release = barrier<Json>();
     const fixture = await started({

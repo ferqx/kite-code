@@ -563,12 +563,21 @@ export class UnifiedExecution {
       kind?: AuthorizationRequest['kind'];
       onStoreCancellation?: () => void;
       admit?: (signal: AbortSignal) => Promise<(() => void) | undefined>;
-      shellSessionId?: string;
       hostAuthorization?: AcceptedAuthorization;
       prepare?: () => Promise<Prepared>;
+      onJobDiagnosticPhase?: (
+        phase: 'policyResolved' | 'resourcesReady' | 'authorizationResolved',
+      ) => void;
     } = {},
   ) {
-    const { kind = 'tool', onStoreCancellation, admit, hostAuthorization, prepare } = options;
+    const {
+      kind = 'tool',
+      onStoreCancellation,
+      admit,
+      hostAuthorization,
+      prepare,
+      onJobDiagnosticPhase,
+    } = options;
     const work = identity(scope);
     for (;;) {
       const cursor = (await this.options.store.getMetadata()).lastChangeCursor;
@@ -583,6 +592,7 @@ export class UnifiedExecution {
         signal: scope.signal,
       };
       const decision = hostAuthorization ?? (await this.authorize(scope, request, source));
+      onJobDiagnosticPhase?.('policyResolved');
       let releaseAdmission: (() => void) | undefined;
       let releaseResources: (() => void) | undefined;
       const release = () => {
@@ -612,7 +622,6 @@ export class UnifiedExecution {
                   {
                     sessionId: work.sessionId,
                     workspaceId: scope.workspaceId,
-                    shellSessionId: options.shellSessionId,
                   },
                   controller.signal,
                 );
@@ -650,6 +659,7 @@ export class UnifiedExecution {
           controller.abort();
           scope.signal.removeEventListener('abort', abort);
         }
+        onJobDiagnosticPhase?.('resourcesReady');
         const prepared = prepare ? await prepare() : undefined;
         const authorization = await this.dispatch(
           scope,
@@ -661,6 +671,7 @@ export class UnifiedExecution {
           kind,
           onStoreCancellation,
           hostAuthorization,
+          onJobDiagnosticPhase ? () => onJobDiagnosticPhase('authorizationResolved') : undefined,
         );
         return { release, authorization, prepared };
       } catch (error) {
@@ -743,6 +754,7 @@ export class UnifiedExecution {
     kind: AuthorizationRequest['kind'] = 'tool',
     onStoreCancellation?: () => void,
     hostAuthorization?: AcceptedAuthorization,
+    onAuthorizationResolved?: () => void,
   ) {
     const work = identity(scope);
     scope.signal.throwIfAborted();
@@ -760,6 +772,7 @@ export class UnifiedExecution {
       signal: scope.signal,
     };
     const decision = hostAuthorization ?? (await this.authorize(scope, request, source, true));
+    onAuthorizationResolved?.();
     const controlReads =
       decision.controlReads === undefined ? undefined : structuredClone(decision.controlReads);
     const requirements = await this.requirements(scope, 'dispatch', executionId);

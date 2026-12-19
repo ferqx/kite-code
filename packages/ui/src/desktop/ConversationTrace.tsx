@@ -12,6 +12,7 @@ import {
   TraceLine,
   TraceTitle,
 } from './components/ui/trace';
+import { SettledMessageView } from './conversation/SettledMessageView';
 import { DeferredProcessContent } from './DeferredProcessContent';
 import { displayText, useTranslation } from './i18n';
 import { completedToolSummary, toolIcon } from './ToolActivity';
@@ -174,6 +175,7 @@ export function ConversationTrace({
   onToggle,
   renderTool,
   renderReasoning,
+  readReasoningFacts,
 }: {
   steps: readonly Message[];
   id: string;
@@ -191,6 +193,7 @@ export function ConversationTrace({
   onToggle: (id: string, open: boolean) => void;
   renderTool: (message: Message, parentOpen: boolean, summaryTitle?: string) => ReactNode;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
+  readReasoningFacts?: (message: Message) => readonly unknown[];
 }) {
   const uiText = useTranslation('activity');
 
@@ -212,7 +215,6 @@ export function ConversationTrace({
       ? toolIcon(firstTool)
       : BulbIcon;
   const panelId = useId();
-  const lastLargeReasoning = useRef<{ stepKey: string; width: number; height: number }>(undefined);
   const firstKey = first?.presentationKey ?? first?.id;
   // A running singleton can acquire a group disclosure while its details are
   // being read. Keep that first step mounted until the reader closes the group.
@@ -267,6 +269,9 @@ export function ConversationTrace({
       {grouped && notice}
       <DeferredProcessContent
         trace
+        staticLayout={steps.every(
+          (step) => step.settled && (step.role === 'thinking' || step.status === 'completed'),
+        )}
         id={panelId}
         data-direct-step={!grouped || undefined}
         open={grouped ? open : 'inline'}
@@ -325,7 +330,7 @@ export function ConversationTrace({
                   )}
                 </TraceLine>
               );
-              return (
+              const renderStep = () => (
                 <TraceCollapsible
                   key={stepKey}
                   className="conversation-reasoning"
@@ -343,32 +348,7 @@ export function ConversationTrace({
                 >
                   {canRead ? (
                     <TraceCollapsibleTrigger asChild aria-controls={reasoningPanelId}>
-                      <NativeButton
-                        type="button"
-                        className="conversation-trace-trigger"
-                        onClick={({ currentTarget }) => {
-                          const wasLarge = lastLargeReasoning.current?.stepKey === stepKey;
-                          if (!reasoningOpen && !wasLarge) return;
-                          const viewport = currentTarget.closest('.conversation-viewport');
-                          const height = viewport?.clientHeight ?? 0;
-                          const width = viewport?.clientWidth ?? 0;
-                          if (!reasoningOpen) {
-                            const previous = lastLargeReasoning.current;
-                            if (previous?.width !== width || previous?.height !== height)
-                              lastLargeReasoning.current = undefined;
-                            return;
-                          }
-                          const body = currentTarget.nextElementSibling;
-                          if (!body) return;
-                          // Animating many screens of Markdown delays the first
-                          // readable frame. The button and its chevron stay mounted.
-                          const large = height > 0 && body.clientHeight > height * 4;
-                          body.toggleAttribute('data-instant-close', large);
-                          if (large && step.settled)
-                            lastLargeReasoning.current = { stepKey, width, height };
-                          else if (wasLarge) lastLargeReasoning.current = undefined;
-                        }}
-                      >
+                      <NativeButton type="button" className="conversation-trace-trigger">
                         {heading}
                       </NativeButton>
                     </TraceCollapsibleTrigger>
@@ -378,17 +358,35 @@ export function ConversationTrace({
                   {canRead && (
                     <DeferredProcessContent
                       trace
+                      staticLayout={step.settled}
                       id={reasoningPanelId}
                       open={reasoningOpen}
                       className="conversation-reasoning-body"
-                      data-instant-open={
-                        (step.settled && lastLargeReasoning.current?.stepKey === stepKey) ||
-                        undefined
-                      }
                       render={() => renderReasoning(step, detailsOpen && reasoningOpen)}
                     />
                   )}
                 </TraceCollapsible>
+              );
+              return (
+                <SettledMessageView
+                  key={stepKey}
+                  facts={
+                    step.settled && !thinking && readReasoningFacts
+                      ? [
+                          ...readReasoningFacts(step),
+                          grouped,
+                          detailsOpen,
+                          reasoningOpen,
+                          canRead,
+                          reasoningPanelId,
+                          restoredExpanded.has(stepKey),
+                          !grouped && stepOpen === undefined && restoredExpanded.has(id),
+                          onToggle,
+                        ]
+                      : undefined
+                  }
+                  render={renderStep}
+                />
               );
             })}
           </Trace>

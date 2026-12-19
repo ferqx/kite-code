@@ -51,7 +51,8 @@ try {
   assert.equal(windowsGitProgram(Bun.which('git')), join(installation, program));
   assert.equal(windowsGitProgram(join(installation, program)), join(installation, program));
   const state = join(root, 'state');
-  const staged = await stageWindowsGitBash(state, compatibility);
+  const selectedShell = join(installation, 'usr/bin/bash.exe');
+  const staged = await stageWindowsGitBash(state, compatibility, selectedShell);
   const runtime = join(dirname(staged.shell), '../..');
   const fullRuntime = installation;
   const manifest = readFileSync(join(runtime, 'manifest.json'));
@@ -69,17 +70,18 @@ try {
     assert.equal(readFileSync(join(base, sharedData), 'utf8'), 'format signatures');
     assert.equal(readFileSync(join(base, 'usr/bin/ls.exe'), 'utf8'), 'ls');
   }
-  assert.deepEqual(await stageWindowsGitBash(state, compatibility), staged);
+  assert.deepEqual(await stageWindowsGitBash(state, compatibility, selectedShell), staged);
   rmSync(staged.shell);
-  assert.deepEqual(await stageWindowsGitBash(state, compatibility), staged);
+  assert.deepEqual(await stageWindowsGitBash(state, compatibility, selectedShell), staged);
   assert.equal(readFileSync(staged.shell, 'utf8'), 'bash');
   writeFileSync(staged.shell, 'changed');
-  await assert.rejects(stageWindowsGitBash(state, compatibility), /windows_git_bash_asset_changed/);
+  await assert.rejects(stageWindowsGitBash(state, compatibility, selectedShell), /windows_git_bash_asset_changed/);
   assert.equal(readFileSync(staged.shell, 'utf8'), 'changed');
   writeFileSync(staged.shell, 'bash');
-  assert.deepEqual(await stageWindowsGitBash(state, compatibility), staged);
+  assert.deepEqual(await stageWindowsGitBash(state, compatibility, selectedShell), staged);
   assert.deepEqual(readFileSync(join(runtime, 'manifest.json')), manifest);
-  const { git, fullGit, verify } = await captureWindowsGitBashRuntime(staged.shell, staged.fullShell);
+  await assert.rejects(captureWindowsGitBashRuntime(staged.shell, staged.fullShell, undefined, '0'.repeat(64)), /windows_git_bash_asset_changed/);
+  const { git, fullGit, verify } = await captureWindowsGitBashRuntime(staged.shell, staged.fullShell, undefined, staged.manifestDigest);
   assert.equal(git, join(runtime, program));
   assert.equal(fullGit, join(fullRuntime, program));
   const otherBash = join(root, 'other/usr/bin/bash.exe');

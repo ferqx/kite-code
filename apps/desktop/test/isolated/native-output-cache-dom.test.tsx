@@ -8,6 +8,7 @@ import { sessionChange } from '../native-change.fixture';
 
 test('shared output views refresh only affected windows and retire revoked or replacement scopes', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',

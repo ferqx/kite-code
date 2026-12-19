@@ -277,7 +277,6 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
           'interrupt_agent',
           'list_agents',
           'read_file',
-          'reinspect_images',
           'search_tools',
           'send_agent_message',
           'spawn_agent',

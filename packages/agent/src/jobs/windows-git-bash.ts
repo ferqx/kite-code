@@ -47,12 +47,15 @@ export async function captureWindowsGitBashRuntime(
   shell: string,
   fullShell: string,
   signal?: AbortSignal,
+  expectedManifestDigest?: string,
 ) {
   const root = join(dirname(shell), '../..');
   const fullRoot = join(dirname(fullShell), '../..');
   const legacyFullCopy = fullRoot === join(root, 'full');
   const manifestPath = join(root, 'manifest.json');
   const manifestIdentity = await launchIdentityAsync(manifestPath, true, signal);
+  if (expectedManifestDigest !== undefined && manifestIdentity.digest !== expectedManifestDigest)
+    throw Error('windows_git_bash_asset_changed');
   const bytes = await readFile(manifestPath, { encoding: 'utf8', signal });
   signal?.throwIfAborted();
   if (createHash('sha256').update(bytes).digest('hex') !== manifestIdentity.digest)
@@ -375,6 +378,7 @@ export async function stageWindowsGitBash(
       shell: join(runtime, 'usr/bin/bash.exe'),
       fullShell: realpathSync.native(join(source, 'bash.exe')),
       stateRoot,
+      manifestDigest: createHash('sha256').update(bytes).digest('hex'),
       sourceDigests: new Map(files.map(({ source, sourceSha256 }) => [source, sourceSha256])),
     };
   } finally {

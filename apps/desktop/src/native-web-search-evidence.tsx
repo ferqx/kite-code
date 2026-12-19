@@ -22,33 +22,43 @@ function useNativeSearchReading(reader?: NativeSearchReader, relevant = true) {
     executionId = reader?.executionId,
     live = reader?.live;
   const [saved, setSaved] = useState<{ scope: string; data: WebSearchDisplay }>();
-  const [failedScope, setFailedScope] = useState<string>();
+  const [failed, setFailed] = useState<{ scope: string; executionId: string }>();
   useEffect(() => {
     if (!active || !relevant || !scope || !executionId) return;
+    const isCurrent = () =>
+      !done && current.current?.scope === scope && current.current.executionId === executionId;
     let done = false,
       timer: ReturnType<typeof setTimeout> | undefined,
       delay = 1000;
     const read = async () => {
-      if (done || current.current?.scope !== scope) return;
+      const reader = current.current;
+      if (!reader || !isCurrent()) return;
       const again = live;
       try {
-        const data = await current.current.read();
-        if (done || current.current?.scope !== scope) return;
-        setFailedScope(undefined);
+        const data = await reader.read();
+        if (!isCurrent()) return;
         if (data && data.executionId === executionId) {
+          setFailed(undefined);
           setSaved((old) =>
-            old?.scope === scope && old.data.revision >= data.revision ? old : { scope, data },
+            old?.scope === scope &&
+            old.data.executionId === executionId &&
+            old.data.revision >= data.revision
+              ? old
+              : { scope, data },
           );
           // One model execution may contain several native search calls; stop polling when the owning execution settles, not at the first result.
+        } else if (!again) {
+          setFailed({ scope, executionId });
         }
         delay = 1250;
       } catch {
-        if (done || current.current?.scope !== scope) return;
-        setFailedScope(scope);
+        if (!isCurrent()) return;
+        setFailed({ scope, executionId });
         delay = Math.min(8000, delay * 2);
       }
       if (!done && again) timer = setTimeout(() => void read(), delay);
     };
+    setFailed(undefined);
     void read();
     return () => {
       done = true;
@@ -62,9 +72,11 @@ function useNativeSearchReading(reader?: NativeSearchReader, relevant = true) {
         ? { ...saved.data, status: 'unknown' as const }
         : saved.data
       : undefined;
+  const unavailable = !!failed && failed.scope === scope && failed.executionId === executionId;
   return {
     evidence,
-    unavailable: failedScope !== undefined && failedScope === scope,
+    unavailable,
+    loading: active && relevant && !!scope && !!executionId && !evidence && !unavailable,
   };
 }
 export function useNativeSearchEvidence(reader?: NativeSearchReader, relevant = true) {
@@ -84,11 +96,13 @@ export function NativeWebSearchToolDetails({
 }) {
   const uiText = useTranslation('activity');
 
-  const { evidence, unavailable } = useNativeSearchReading(reader, active);
+  const { evidence, unavailable, loading } = useNativeSearchReading(reader, active);
   if (evidence?.route === 'provider')
     return <WebSearchSources evidence={evidence} toolReceipt headingQuery={headingQuery} />;
   if (unsupported) return <small>{uiText('searchSourcesUnsupportedForThisConnection')}</small>;
-  if (unavailable) return <small>{uiText('searchSourcesUnavailable')}</small>;
+  if (unavailable || (evidence && reader?.live === false))
+    return <small role="status">{uiText('searchSourcesUnavailable')}</small>;
+  if (loading) return <small role="status">{uiText('readingToolResults')}</small>;
   return null;
 }
 export function NativeWebSearchActivity({ reader }: { reader: NativeSearchReader }) {

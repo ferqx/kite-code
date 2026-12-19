@@ -52,13 +52,15 @@ Windows Git Shell 绑定从 PATH 中 Git 安装定位的原装 usr/bin/bash.exe�
 
 同一轮 Shell 配置捕获一次原装 Git Bash 文件身份，原装 Job 复用该捕获。Job 核对捕获所属的解释器与原配置摘要，实际派发前重新核验原安装文件身份、摘要及本次工作目录。按显式工作目录重建 Job 时沿用同一捕获，并在派发时复核新目录。每次新装配重新捕获当时的安装。 [捕获实现](windows-git-bash.ts) · [原装 Job 回归](../../test/isolated/jobs/windows-native-bash.test.ts)
 
-`createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获和每次派发复核均异步等待。完整文件校验共用进程内8个读取名额，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存内容证明。SHA 分块之间按8ms／64步预算主动交还事件循环，避免已完成 I/O 的连续微任务继续阻塞其他会话。排队与读取检查点接受原取消信号；失败停止领取新文件、取消兄弟读取，等待已开始 I/O 和原 FD 关闭后才返回。关闭无法确认时保原 FileHandle 及名额，不把它当已释放；进程池和 Shell 状态复用均未引入。[异步校验回归](../../test/isolated/jobs/launch-identity-async.test.ts)核短读、空文件、尾部变更、增长／截断／替换、读取失败、排队／读取中取消、失败批次收尾、关闭未知的全局上限，以及连续完成的读取确实交还事件循环。
+`createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获和每次派发复核均异步等待。完整文件校验共用进程内8个读取名额，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存启动所需的内容证明。Windows 桌面 Service 在 HTTP 就绪后后台准备受限 Git Bash 副本；同一配置的会话共享副本准备结果。每次派发仍核对本次授权绑定的源安装、准备结果的准确清单摘要和目标副本，失败不退回原装权限。
+
+配对的 Windows 桌面 Service 将 Shell 的派发、启动验证、Runner 响应、首个输出和退出清理时间写入私有 profile 下的 `windows-sandbox/shell-diagnostics/latest.jsonl`。每个 Job 一条，最多 200 条且快照不超过 64 KiB；超过五秒仍在执行时记录当前阶段，之后最多每十五秒更新原条目，结束后覆盖，不叠加。新结果最多每两秒写一批。只保留阶段相对时间、Job ID、结果、字节计数和资源摘要，不存命令、参数、目录或输出。Service 记录自身 RSS 采样峰值和此 Job 期间整个 Service 的 CPU（并发时不可相加）；Windows 原生 Job 由 OS 提供 Runner 和整棵受管进程树的累计 CPU、峰值提交内存和进程总数，不与 Service 或 Renderer 混加。Runner READY 不是 Bash 子进程启动的证明；新版 Runner 另外记录本次 GO 后 ACL 准备完毕和子进程启动的耗时。旧 Runner 没有这两项时不填零。记录不可用不影响任务。SHA 分块之间按8ms／64步预算主动交还事件循环，避免已完成 I/O 的连续微任务继续阻塞其他会话。排队与读取检查点接受原取消信号；失败停止领取新文件、取消兄弟读取，等待已开始 I/O 和原 FD 关闭后才返回。关闭无法确认时保原 FileHandle 及名额，不把它当已释放；进程池和 Shell 状态复用均未引入。[异步校验回归](../../test/isolated/jobs/launch-identity-async.test.ts)核短读、空文件、尾部变更、增长／截断／替换、读取失败、排队／读取中取消、失败批次收尾、关闭未知的全局上限，以及连续完成的读取确实交还事件循环。
 
 每批已捕获资产的复核也通过这 8 个读取名额并发进行。2026-12-09，Windows x64／Bun 1.4.4，基线 `fae4e2761` 与本次修改各对同一 Git for Windows 安装测量 6 次完整闭包复核，中位耗时从 2,235 ms 降至 878 ms。该测量只含安装文件复核。新增回归确认复核实际重叠、取消等待已开始的读取关闭、未开始的文件保持未打开，以及修改过的尾部资产仍会被拒绝。
 
 同一派发批次中的完全相同资产证明只读取一次。PowerShell 的已配置解释器与运行时清单可同时登记同一原路径。比较原路径、规范路径、设备、文件标识、模式及摘要，任何一项不同仍独立核验。每次派发重新读取完整内容。[同批重复、不同别名与下次变更回归](../../test/isolated/jobs/launch-identity-async.test.ts)
 
-同机用真实 PowerShell 解析器和 Windows Runner、完全访问模式及 4 个 process 名额交替对照。每轮由固定模型分别在主和单个子会话发出一批两条 `exec_command`。PowerShell 7.6.9 和 Windows PowerShell 5.1.26100.10068 各对照 3 轮。基线和候选均核实批内两个 Job 同时处于 `running`，共 48 次 Job 均成功。主阶段从提交到两个 Job 就绪的中位耗时分别为 2,066 → 1,912 ms 和 1,534 → 1,474 ms。子阶段从释放主 Job 到两个子 Job 就绪分别为 2,718 → 2,641 ms 和 1,995 → 1,977 ms，含父模型后续决策和派发。用户实际长会话的 Windows PowerShell 队列另受共享 process 名额和长任务占用影响。已保存派发事件可核对历史 Job 时间区间，精确的名额取得和释放时间需要独立采样。
+同机用真实 PowerShell 解析器和 Windows Runner、完全访问模式及 4 个 process 名额交替对照。每轮由固定模型分别在主和单个子会话发出一批两条 `exec_command`。PowerShell 7.6.9 和 Windows PowerShell 5.1.26100.10068 各对照 3 轮。基线和候选均核实批内两个 Job 同时处于 `running`，共 48 次 Job 均成功。主阶段从提交到两个 Job 就绪的中位耗时分别为 2,066 → 1,912 ms 和 1,534 → 1,474 ms。子阶段从释放主 Job 到两个子 Job 就绪分别为 2,718 → 2,641 ms 和 1,995 → 1,977 ms，含父模型后续决策和派发。当时用户实际长会话的 Windows PowerShell 队列另受共享 process 名额和长任务占用影响。已保存派发事件可核对历史 Job 时间区间，精确的名额取得和释放时间需要独立采样。
 
 随后用 Windows PowerShell 5.1.26100.10068 的默认 Service 权限装配，交替测量 `fae4e2761` 和此次完整候选各三次。四个真实后台 Job 占满名额时，一个子会话的六个命令由同一模型响应发出，前两个 Shell Job 持久记录为排队。准确取消一个原 Job 后，另三个保持运行，子 Job 开始执行。六个命令的原输出及清理均核实。主会话提交至六个子 Job 结算的中位耗时为 11,949 → 9,145 ms，主会话提交至观察到子 Job 排队为 4,698 → 3,645 ms，单独取消至第一个子 Job 开始为 490 → 540 ms。后台占满后，PowerShell 原生语法检查进程启动次数为 18 → 6。该固定负载保留了真实进程与 SQLite，包含父子派发时间，以本机测量为限。
 
@@ -94,7 +96,7 @@ Linux Shell 的启动目录独立于可写根。固定 Git Worker 的额外目�
 
 [原生测试](../../test/isolated/jobs/windows-shell.test.ts)与 [Service 集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)覆盖检索、Git／fork／管道、范围与审批、并发、取消／宿主死亡、准确关闭和冷零重放；事实及安装资格范围归 [Windows active](../../../../docs/active/windows-shell-sandbox.md)。
 
-每次 Windows Shell 仍创建独立 runner、Bash、原 Job、临时目录和双流，下一条命令从原 Workspace／宿主环境开始，不继承前一条的 `cd`／`export`。各 Job 共享已准备的摘要运行时及工作区 ACL 账本。ACL mutex 串行准备，实际 Shell 从所属 Agent 的队列取得槽位。[真实 Service 跨会话回归](../../../../apps/service/test/isolated/shell-concurrency-configuration.test.ts)在实际 Windows／Runtime／SQLite 上核对会话间并行、准确取消、原进程存活、同／不同工作区、权限范围、输出和 temp 分离，以及后续命令状态重置。同一 Workspace 的会话仍共享实际文件和 Git 索引。
+每次 Windows Shell 仍创建独立 runner、Bash、原 Job、临时目录和双流，下一条命令从原 Workspace／宿主环境开始，不继承前一条的 `cd`／`export`。各 Job 共享已准备的摘要运行时及工作区 ACL 账本。ACL mutex 只串行准备共享账本，实际 Shell 没有 Kite 的执行并发槽。[真实 Service 跨会话回归](../../../../apps/service/test/isolated/shell-concurrency-configuration.test.ts)在实际 Windows／Runtime／SQLite 上核对会话间并行、准确取消、原进程存活、同／不同工作区、权限范围、输出和 temp 分离，以及后续命令状态重置。同一 Workspace 的会话仍共享实际文件和 Git 索引。
 
 两个 Windows 方言共用同一份 Shell 模型指引。前台或 `background:true` 命令的解释器退出后，原生 runner 停止同一 Job 中的剩余后代。需要本地辅助进程时，应在解释器仍运行时完成使用、落盘与关闭。Windows 默认命名管道 DACL 允许 World 读取，双向连接还需要写入权限。实机探针在两个方言的 `workspace_write` 下双向连接都收到 Win32 5，显式授予当前登录 SID 的管道和已批准的 `filesystem:full_access` 加 `network:none` 都能连接。可脱离辅助进程的调用优先使用程序支持的单进程模式。 [Shell 模型指引](../tools/shell.ts) [Windows 命名管道权限](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
 
@@ -108,7 +110,7 @@ Linux Shell 的启动目录独立于可写根。固定 Git Worker 的额外目�
 
 22 条可核验业务输入快照均为 OpenAI／Responses／`gpt-6-luna`／high，并携带实际方言与通用进程指引；另 9 条输入快照读取返回 `model_input_hash_mismatch`，保留为独立核验限制，不计为 Shell 执行失败。本轮未改审批、执行审核或客户端，核对的 1,704 个已跟踪文件内容哈希保持一致。以上仅覆盖本机 Windows x64 开发制品与完全访问，不扩大工作区受限管道或安装发布资格。
 
-`shell.command@1` 及其承载的 `git_worktree` 子步骤由原持久 Job 的 Session ID 选择队列。每个主 Agent 和每个子 Agent 各有 4 个 Shell 槽，槽位覆盖派发准备、执行和清理。排队可取消，关闭未知时保留原槽位。计划或恢复下一轮沿用原 Agent 会话的队列。空队列从 Runtime 移除。通用进程任务按宿主配置的 `processConcurrency` 排队，默认 4。进程内同时有多少受管 Shell 任务取决于活跃 Agent 的数量，命令自身还可以创建受监督的子进程。8 路完整资产读取容量单独管理。[逐会话调度回归](../../test/isolated/tools/shell/process-capacity.test.ts) · [Service 压测](../../../../apps/service/README.md#默认-shell-装配)
+`shell.command@1` 及其承载的 `git_worktree` 子步骤不再受 Kite 逐会话 Shell 槽或 `processConcurrency` 限制。授权和取消按原持久 Job 寻址，关闭未知时仍保留原句柄、绑定及清理责任。旧冻结描述符仍可比对，不作为调度许可。通用进程任务继续按 `processConcurrency` 调度（默认 4）；资产校验的有界读资源和每次命令的原生进程树权限另计，不是 Shell Job 数量限制。[Shell 并行与资源隔离回归](../../test/isolated/tools/shell/process-capacity.test.ts) · [Service 压测](../../../../apps/service/README.md#默认-shell-装配)
 
 2026-12-09 Windows 安装态候选实测一个主 Agent 和同一父会话下两个子 Agent，各发起五条 PowerShell。三组均有四条真实运行、一条等待。逐组释放槽位后，只有所属会话的下一条命令启动。15 条命令的原输出和清理均核实，客户端正常退出。真实 Store 回归另覆盖两个主会话同时饱和、同根兄弟并行、排队取消和实际清理结束后归还原槽位。[调度回归](../../test/isolated/tools/shell/process-capacity.test.ts)
 

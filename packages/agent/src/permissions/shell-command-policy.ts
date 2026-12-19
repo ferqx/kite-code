@@ -54,9 +54,13 @@ function literal(node: Node): string | null {
   return null;
 }
 
-function invocation(node: Node, partial: boolean): readonly string[] | null {
+function invocation(node: Node, partial: boolean, officeAlias = false): readonly string[] | null {
   const name = node.namedChildren.find((part) => part?.type === 'command_name');
-  const first = name?.firstNamedChild ? literal(name.firstNamedChild) : null;
+  const first = name?.firstNamedChild
+    ? officeAlias
+      ? 'officecli'
+      : literal(name.firstNamedChild)
+    : null;
   if (first === null) return null;
   const words = [first];
   let afterName = false;
@@ -372,6 +376,7 @@ export async function createShellCommandPolicy(input: {
     powerShell?: PowerShellClassification;
     /** Literal operands and operators alone do not confer permission. */
     readExpression?: LiteralRead;
+    officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
   }>;
 }> {
   if (input.powerShell) {
@@ -390,6 +395,7 @@ export async function createShellCommandPolicy(input: {
           readOnlyCommands: null,
           hardDenied: powerShell.denial,
           powerShell,
+          ...(powerShell.officeCli ? { officeCli: powerShell.officeCli } : {}),
         };
       },
     };
@@ -484,6 +490,20 @@ export async function createShellCommandPolicy(input: {
           const exact = commands.map((node) => invocation(node, false));
           const hardDenied = scanTree(tree.rootNode, cwd, parser, 0);
           const expression = plain ? literalRead(tree.rootNode) : null;
+          // This one host-owned variable is only a candidate for the packaged
+          // OfficeCLI proof. It is never a general literal or process grant.
+          const sole = tree.rootNode.childCount === 1 ? tree.rootNode.firstChild : null;
+          const officeCliConfiguredAlias =
+            sole?.firstNamedChild?.type === 'command_name' &&
+            /^"\$(?:KITE_OFFICE_CLI|\{KITE_OFFICE_CLI\})"$/u.test(sole.firstNamedChild.text);
+          const officeCliArgv =
+            !tree.rootNode.hasError && sole?.type === 'command'
+              ? invocation(sole, false, officeCliConfiguredAlias)
+              : null;
+          const officeCli =
+            officeCliArgv && /(?:^|[\\/])officecli(?:[.]exe)?$/iu.test(officeCliArgv[0]!)
+              ? { argv: officeCliArgv, configuredAlias: officeCliConfiguredAlias }
+              : undefined;
           return {
             plainCommands:
               plain && exact.every((words) => words !== null)
@@ -494,6 +514,7 @@ export async function createShellCommandPolicy(input: {
               tree.rootNode.lastChild?.type === ';' ? null : readOnlyCommands(expression),
             hardDenied,
             ...(expression ? { readExpression: expression } : {}),
+            ...(officeCli ? { officeCli } : {}),
           };
         } finally {
           tree.delete();

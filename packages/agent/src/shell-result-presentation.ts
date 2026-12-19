@@ -85,17 +85,14 @@ function shellFailureGuidance(operation: ExecutionRecord, observed: Record<strin
   return `${applied} Check saved effects first. Request filesystem:"full_access" through the normal approval flow for the necessary command only if the diagnostics confirm that the workspace scope blocked a required helper or local named pipe. Use network:"none" for file work and local named-pipe IPC. Request authorized network:"internet" for required network access, including localhost.`;
 }
 
-/** Model presentation only. Callers must verify the frozen builtin registration.
- * Match the exact original operation before using its authorization observations.
- * The native receipt remains durable; only the model's copy is bounded here.
- */
-export function formatShellResult(input: {
+type ShellResultInput = {
   execution: ExecutionRecord;
   result: Record<string, Json>;
   operation: ExecutionRecord;
   starter: ExecutionRecord;
-  modelTokenLimit?: number;
-}): string | undefined {
+};
+
+function identifiedShellResult(input: ShellResultInput) {
   const { execution, result, operation, starter } = input;
   const details = object(result.details);
   const ref = object(details?.ref);
@@ -166,29 +163,62 @@ export function formatShellResult(input: {
       observed.originStoreId !== operation.originStoreId)
   )
     return;
+  return { details, ref, observed, numericSession };
+}
+
+/** A numeric receipt must bind to the exact original Job and match its retained public content. */
+function numericShellResult(
+  input: ShellResultInput,
+  identity: ReturnType<typeof identifiedShellResult>,
+) {
+  if (!identity?.numericSession) return;
+  const { details, observed } = identity;
+  const { execution, result, starter } = input;
+  const sessionId = details.session_id as number;
+  const starting = execution.definitionId === 'shell.execute';
+  if (
+    (starting ? details.execution_id !== starter.id : execution.definitionId !== 'shell.read') ||
+    !observed ||
+    typeof details.status !== 'string' ||
+    details.status !== observed.status ||
+    details.terminal !== terminal.has(details.status) ||
+    typeof details.has_more !== 'boolean' ||
+    typeof details.output !== 'string'
+  )
+    return;
+  const receipt = {
+    session_id: sessionId,
+    ...(starting ? { execution_id: starter.id } : {}),
+    status: details.status,
+    terminal: details.terminal,
+    has_more: details.has_more,
+    output: details.output,
+    ...(typeof details.exit_code === 'number' ? { exit_code: details.exit_code } : {}),
+    ...(typeof details.error_code === 'string' ? { error_code: details.error_code } : {}),
+  };
+  if (result.content !== canonicalJson(receipt)) return;
+  return { details, observed, receipt, starting };
+}
+
+export function verifiedNumericShellResult(input: ShellResultInput) {
+  return numericShellResult(input, identifiedShellResult(input));
+}
+
+/** Model presentation only. Callers must verify the frozen builtin registration.
+ * Match the exact original operation before using its authorization observations.
+ * The native receipt remains durable; only the model's copy is bounded here.
+ */
+export function formatShellResult(
+  input: ShellResultInput & { modelTokenLimit?: number },
+): string | undefined {
+  const { execution, result, operation, starter } = input;
+  const identity = identifiedShellResult(input);
+  if (!identity) return;
+  const { details, ref, observed, numericSession } = identity;
   if (numericSession) {
-    const starting = execution.definitionId === 'shell.execute';
-    if (
-      (starting ? details.execution_id !== starter.id : execution.definitionId !== 'shell.read') ||
-      !observed ||
-      typeof details.status !== 'string' ||
-      details.status !== observed.status ||
-      details.terminal !== terminal.has(details.status) ||
-      typeof details.has_more !== 'boolean' ||
-      typeof details.output !== 'string'
-    )
-      return;
-    const receipt = {
-      session_id: sessionId,
-      ...(starting ? { execution_id: starter.id } : {}),
-      status: details.status,
-      terminal: details.terminal,
-      has_more: details.has_more,
-      output: details.output,
-      ...(typeof details.exit_code === 'number' ? { exit_code: details.exit_code } : {}),
-      ...(typeof details.error_code === 'string' ? { error_code: details.error_code } : {}),
-    };
-    if (result.content !== canonicalJson(receipt)) return;
+    const verified = numericShellResult(input, identity);
+    if (!verified) return;
+    const { observed, receipt, starting } = verified;
     let guidance = shellFailureGuidance(operation, observed);
     if (
       starting &&

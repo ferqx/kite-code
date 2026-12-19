@@ -1,5 +1,11 @@
 # 会话、工具与消息渲染
 
+## 已完成工具的展开与流式交接
+
+已完成的普通工具及思考行不随同轮正文追加、计时或其他工具更新而重渲染。自身展开状态、同次执行的结果及读取资格变化仍生效；运行中、有待处理交互或具独立生命周期的工具继续更新。完成的折叠块点击后直接展示，不等待高度动画。已归档的思考正文或搜索回执仍按原权限读取；等待时立即显示状态，缺失或校验失败时不显示空白，也不自动重跑工具。
+
+同一回复由流式预览交给最终消息时，若轮次状态短暂缺失，保留原正文和过程块的位置，以及复制行的布局留白。权威终态到达后正常交接，不提前显示复制行。[展示回归](../../../packages/ui/test/isolated/desktop-conversation-presentation.test.tsx)核对有无过程块、展开和自身证据更新；[思考](../test/isolated/native-reasoning-dom.test.tsx)与[搜索结果](../test/isolated/native-tool-receipt-render-dom.test.tsx)回归核对后台详情延迟及失效。
+
 ## 交互设计稿
 
 [会话入口](../src/desktop/render-session-page.tsx)复用已确认的工具和轮次事实。[版本读取](../src/visualize/session.tsx)在发现已完成的视觉调用后分页读取。[主进程](../electron/caller/request.ts)以当前窗口的连接代次、选择和历史代次定位 Store、会话和主体，读取返回后再核对。[解码](../src/visualize/bridge.ts)仅接纳已知宿主、类型和闭合数据。渲染进程无法借此指定其他会话、文件路径或 HTML。[工具行](../../../packages/ui/src/desktop/ToolActivity.tsx)在处理过程中保留「可视化设计」图标、名称和执行状态，不提供展开入口，也不读取或展示原始 JSON 详情。读取失败、单稿材料无法核实或预览渲染异常时，保留这条工具记录和回复正文，不追加错误行、空画布或重试按钮。重新打开会话会再次读取。
@@ -331,7 +337,7 @@ macOS 的[本机窗口预览](../electron/computer-preview.ts)通过已配对的
 自动审批未通过的盾牌保持原警告色，不被工具行的异常红色继承规则覆盖；真实执行失败、未知和原拒绝原因继续分别保留。
 
 2026-10-25，Windows x64／Bun1.4.3／Chrome155，`c3f384c48` 加本次主目录整合：工具元数据、Native DOM、实时聚合、原记录阅读、共享聚合、滚动和 TUI 渲染七份整文件定向回归分别通过，共111项3377断言；UI／Desktop typecheck通过。整合时两份旧断言仍要求版本后缀，已按用户新确认的名称规则同步，原结果读取、未知状态与来源隔离断言保留。原[工具详情浏览器夹具](../test/native-live-tool-aggregation-browser-runner.fixture.ts)的 `tool-details` 在亮色1280px／暗色780px完整通过，逐步观察展开→Home／End→动画结束后的差异完整尾行、Shell手动阅读／继续跟随、11种结果与审批拒绝的hover／键盘／原因展开；1808帧与隔离阶段真实裁切、后续滚动等待和警告色失败的原没有删除相关断言或放宽时限。MCP名称另核准确版本／hash、缺来源降级、换会话迟到隔离与同节点展开保持；这里的本地桥接／数据端口测试不代证真实外部MCP、完整安装版Electron或其他平台资格。Web行为及执行授权边界未改。本机原始证据已缺失。
-[Native 工具适配](../src/native-tool-messages.tsx)从原定义识别 MCP 远端工具、技能加载及独立的子 Agent 创建／计划审阅。目录、连接、资源、提示和来源名称不成为 MCP 摘要证据。原图像回执及已核实的历史复看结果提供有界展示事实。后台 Shell 沿准确启动回执取得所属 Job 身份。Job 可能没有独立 Run，但必须与原启动工具的 Store、Session 和父 Execution 一致。活动视图观察到准确 Job 结算时，定向核对同一回执，保持工具行、已读命令和开合。长期运行的 Job 结算后可能离开最近 200 条执行投影；[Main](../electron/native-caller.ts)将原 `execution.finished` 事件与当前读取下已经核实的启动回执匹配，在覆盖该事件的同选中范围内传有界提示。提示只唤起原回执的准确只读复核，不把投影缺席、事件或退出未知当成已核实结果，不重新分页已经核实的命令。冷历史也沿原 Job 核对，封存副本不补入它之后的结算。只有成功与可核实非零退出进入摘要。后台受理以及输出、等待和停止回执仍各自保留原含义。[Main 工具事实](../electron/tool-message-fact.ts) · [元数据回归](../test/native-tool-messages.test.ts) · [活动结算回归](../test/isolated/native-tool-messages-dom.test.tsx) · [共享 UI 摘要](../../../packages/ui/README.md)
+[Native 工具适配](../src/native-tool-messages.tsx)从原定义识别 MCP 远端工具、技能加载及独立的子 Agent 创建／计划审阅。目录、连接、资源、提示和来源名称不成为 MCP 摘要证据。原图像回执及已核实的历史复看结果提供有界展示事实。后台 Shell 沿准确启动回执取得所属 Job 身份。Job 可能没有独立 Run，但必须与原启动工具的 Store、Session 和父 Execution 一致。活动视图观察到准确 Job 结算时，定向核对同一回执，保持工具行、已读命令和开合。长期运行的 Job 结算后可能离开最近 200 条执行投影；[Main](../electron/native-caller.ts)将原 `execution.finished` 事件与当前读取下已经核实的启动回执匹配，在覆盖该事件的同选中范围内传有界提示。提示只唤起原回执的准确只读复核，不把投影缺席、事件或退出未知当成已核实结果，不重新分页已经核实的命令。冷历史也沿原 Job 核对，封存副本不补入它之后的结算。只有成功与可核实非零退出进入摘要。后台受理不等于完成。可验证的读取或停止回执归并至原命令卡片，原始记录及异常回执仍保留。[Main 工具事实](../electron/tool-message-fact.ts) · [元数据回归](../test/native-tool-messages.test.ts) · [活动结算回归](../test/isolated/native-tool-messages-dom.test.tsx) · [共享 UI 摘要](../../../packages/ui/README.md)
 
 [工具呈现](../src/native-tool-messages.tsx)按稳定定义ID决定已知工具名称，名称不依赖定义版本白名单；`glob@3/search@5`及后续未知版本继续显示“查找文件／搜索内容”。结构化结果、Shell操作、问答归属和特定探索分类仍按准确受支持版本判断，未知版本保原结果阅读，不从友好名称推断权限或终态。[元数据回归](../test/native-tool-messages.test.ts)及[真实组件DOM回归](../test/isolated/native-tool-messages-dom.test.tsx)覆盖旧版、当前版和未登记的999版本；完全未知ID继续显示原工具ID，但常规名称同样不附加版本号；准确版本仍保留在原始记录与内部格式核验中。取舍见[连续工具呈现Note](../../../.agents/notes/implemented/bug-fix/2026-10-25-native-contiguous-tool-aggregation.md)。
 
@@ -361,9 +367,13 @@ Files等工具目标仅展示同一原来源／Run、结果之前且已读历史
 
 已退役的 Files 目录／检索、专用外部文件、Skill Workflow 和 Validation 工具不再拥有专属名称、目标提取、探索分类或文件产物展示映射。历史工具消息仍按原 ID、状态和完整原结果通用显示，旧参数不补默认目录，也不取得文件打开或预览资格；原 Execution、Message、Evidence 和导出不改写。[Main 回归](../test/native-tool-messages.test.ts)、[文件结果回归](../test/native-file-changes.test.ts)及[原组件 DOM](../test/isolated/native-tool-messages-dom.test.tsx)核旧记录通用回退，现役 Files、Shell、Skills、计划及 MCP 沿各自已知定义展示。
 
-执行中的工具行只来自当前 Store、所选会话活动 Run 的真实 tool Execution，与同 Run 的原结果消息接管；旧 Store 恢复记录不遮掉新工作。停止申请尚非终态时明确等待结果，视图不可核实时保留原记录并后台重读，普通界面不追加“上次确认状态”。Shell execute/launch/read/wait/stop 显示各自实际操作；已知`shell.execute@1`也沿原工具输出卡呈现，启动受理不表示后台Job已完成，Job的准确停止与完整日志仍归原环境／Runtime logs入口。未知定义或版本保原 ID／version 和可展开原文，不借旧 UI 同名分类解释未来结果。
+执行中的工具行只来自当前 Store、所选会话活动 Run 的真实 tool Execution，与同 Run 的原结果消息接管；旧 Store 恢复记录不遮掉新工作。停止申请尚非终态时明确等待结果，视图不可核实时保留原记录并后台重读，普通界面不追加“上次确认状态”。Shell execute/launch/read/wait/stop 显示各自实际操作；已知`shell.execute@1`也沿原工具输出卡呈现，启动受理不表示后台Job已完成。原命令卡片仅观察同一 Job；手动停止仍在「后台执行」，不增加聊天卡片按钮，也不改输入框的停止回复。未知定义或版本保原 ID／version 和可展开原文，不借旧 UI 同名分类解释未来结果。
 
 Shell卡片按用户参考图采用终端图标、实际状态与单行省略命令的工具行，展开后复用共享CodeBlockHeader／Content／Footer：带`$`的命令在Header内保留换行并最多展示两行，沿原CodeBlockCopyButton复制完整原命令；Header无下分隔线，聚合／输出的滚动边缘沿真实viewport使用shadcn的scroll-fade-y；仅输出区滚动，右下角结果固定在Footer。外层工具标题预览限制512个UTF-16单位；独立输出viewport最高256px，当前400px聚合内按剩余空间限为252px，列表间距仍为0，结果保留在底部。原24px自动跟随阈值、手动保位和原输出保留，移除“回到最新输出”按钮；手动滚回底部即恢复跟随。命令头高度最多容纳两行命令，输出保持独立滚动区。`shell.read`按返回items顺序保stdout／stderr交错，不按流名重新排序；仅已验证的真实Job成功显示勾号；正常成功只显示成功，不追加退出码，非成功结果继续显示实际退出码，截断及部分输出提示保留。launch已受理、wait超时且仍在运行、stop请求尚待结束分别显示，未知、超时、失败与部分输出不冒充完成。审批原因在卡片内去重展示，不在工具行追加正文；已有部分输出的失败／未知仍保完整异常记录，未核实的最小Shell事实不冒充受理或停止成功。Shell局部inline-size containment阻止长命令将Radix的table内容wrapper撑宽，窄窗口的卡片和箭头仍在原阅读列内。
+
+原命令卡的[读取／停止归并](../src/native-transcript.ts)使用 Main [验真的工具回执](../electron/tool-message-fact.ts)：原 Store／会话、数字句柄、Job 与原启动执行必须一致。读取页按原 Run 和输出游标连续拼接；缺页、不能绑定或失败的工具回执不消失。停止不消费读游标，不以请求已受理冒充进程已停止；遇到停止与自然结束并发时保留原 Job 的自然退出或未知状态。已有卡片展开和输出位置不因读取页或状态接替而重新创建。
+
+展开时，[原命令日志](../src/native-conversation-shell-output.tsx)用现有 [Job 输出分页](../electron/job-output-reads.ts)读取同一选中会话的原 Job。Main 只对当前权限可读、已核实的 Job 转发 [Store 输出／终态事件](../electron/caller/observation.ts)作为范围化失效提示，不从事件推演日志。客户端对每张展开卡仅允许一个在途读取与一个合并后的后继，按一致水位校验并替换日志快照，不重复拼入模型读取的预览，不新增定时轮询或模型请求。关闭、切换或读取代次改变释放监听及在途读取；尚未建立可核实的原输出路径时，保留已有回执预览。 [事件与生命周期 DOM 回归](../test/isolated/native-conversation-shell-output-dom.test.tsx) · [原卡与停止回执回归](../test/isolated/native-tool-messages-dom/collaboration.cases.tsx)
 
 Main沿既有`toolMessages.list`的`commandOffsets`读取命令分片；新增可选`executionIds`，只允许与非空`messageIds`二选一，单次1–32项。运行中读取仅核当前scope已观察、同Store／Session活动Run中的Tool，再GET确切Execution及其原toolInput；known Shell@1从该原输入显示命令，不等待Model或Tool执行完成。已保存receipt同样核唯一原Execution与准确callId；有可见原调用时仍要求唯一、canonical定义及command／key与Tool输入一致，冲突不回退。Model尚未完整、未加载或公共预览省略调用，不再成为准确Tool输入可读的前置；普通Tool的parentExecutionId可为空，不能将其当Model来源。命令分片按UTF-16 offset在码点边界续读，每片JSON转义后UTF-8最多8KiB，命令本身最多262144码点，单批另设512KiB命令预算；原ask／images等元数据预算保持。fact的inputSource绑定原Store／Session／Run／toolCallId，renderer核read范围、准确Execution与定义、连续offset及字节预算，拼齐前仅给明确摘要，失败保已核兄弟项与原记录入口，不增IPC方法、正文reader或执行能力。
 
@@ -416,6 +426,8 @@ Chrome生产组件／编译CSS在浅1280／深780px核工具聚合200px、viewpo
 [审批窗口](../test/native-bundle-electron.fixture.ts)在尚未答复的原卡上核对 Shell 行的「等待人工审批」图标。切换会话、返回和批准都核对同一交互 ID。答复后等待原执行成功和当前权限观察生效，再继续受控模型输出。已提交的卡片短暂保留时，工具行沿用最新状态。
 
 ## 原轮次阅读、聚合与问答回执
+
+同一会话的目录可先确认原 Run 已活动，而当前选择仍在核实执行权。普通准备占位不会授予执行权；已有活动证据且当前无法发送时，输入区显示禁用的「停止任务」，不以发送箭头取代。当前准确 Run 和历史写入准入核实后，才能提交针对原命令的停止。仅本地首发或普通输入等待提交且无活动证据时，保持原发送反馈；另一个会话的活动不能影响当前输入区。
 
 [native-transcript](../src/native-transcript.ts)把已核实的公共 Run 接入原 [Conversation](../../../packages/ui/src/desktop/Conversation.tsx)，保原过程折叠、最终回复、失败行、工具聚合与会话阅读状态。SessionPage 的 `renderMessageContent` 只替换正文、`renderToolActivity` 接完整分组与原展开控制；外层布局和复制按钮仍归原组件。正文继续使用原 ModelOutputMessage，子详情沿原只读 reader，不以子日志重建轮次。
 

@@ -669,6 +669,44 @@ export function registerGroupingTests() {
     });
   });
 
+  test('pending Shell stop and read cards do not render synthetic terminal output', () => {
+    for (const operation of ['stop', 'read', 'execute', 'launch'] as const) {
+      for (const status of ['queued', 'running'] as const) {
+        for (const withProjection of [false, true]) {
+          const dom = new JSDOM(
+            renderToStaticMarkup(
+              <ToolActivity
+                messages={[
+                  {
+                    ...tool(`shell-${operation}-${status}`, status),
+                    target: undefined,
+                    text: '',
+                    toolName: `shell.${operation}`,
+                    ...(withProjection && { shell: { operation, jobStatus: 'planned' } }),
+                  },
+                ]}
+                expanded
+                onToggle={() => {}}
+                renderChildren={() => null}
+              />,
+            ),
+          );
+          try {
+            const root = dom.window.document;
+            if (operation === 'stop' || operation === 'read') {
+              expect(root.querySelector('.shell-output')).toBeNull();
+              expect(root.querySelector('.shell-result')).toBeNull();
+            } else {
+              expect(root.querySelector('.shell-console-output')?.textContent).toBe('等待输出…');
+            }
+          } finally {
+            dom.window.close();
+          }
+        }
+      }
+    }
+  });
+
   test('Shell result cards distinguish process outcomes from acceptance, reads, waiting and cancellation requests', () => {
     const cases: {
       shell: NonNullable<Message['shell']>;
@@ -715,6 +753,12 @@ export function registerGroupingTests() {
         },
         label: '执行中',
         body: 'first\nerror\ndone\n',
+      },
+      {
+        shell: { operation: 'read', jobStatus: 'succeeded', output: '', outputComplete: true },
+        label: '成功',
+        success: true,
+        body: '本次没有新增输出。',
       },
       {
         shell: { operation: 'wait', jobStatus: 'running', timedOut: true },
@@ -828,10 +872,13 @@ export function registerGroupingTests() {
           expect(
             root.querySelector('.tool-activity-summary')?.getAttribute('data-status'),
           ).toBeNull();
-        } else
+        } else if (item.shell.operation === 'execute' && item.label === '已停止') {
+          expect(root.querySelector('.tool-activity-summary')?.textContent).toContain('· 已停止');
+        } else {
           expect(root.querySelector('.tool-activity-summary')?.textContent).not.toContain(
             item.label,
           );
+        }
         expect(root.querySelector('.shell-result')?.textContent).toBe(item.label);
         if (item.label.startsWith('已执行 · 非零退出'))
           expect(root.querySelector('.shell-output')?.getAttribute('data-status')).toBe('failed');
@@ -844,8 +891,10 @@ export function registerGroupingTests() {
             item.reason,
           );
         }
+        if (item.shell.operation === 'stop' && !item.body && !item.reason && !item.text)
+          expect(root.querySelector('.shell-output')).toBeNull();
         if (!item.success)
-          expect(root.querySelector('.shell-console-output')?.textContent).not.toContain(
+          expect(root.querySelector('.shell-console-output')?.textContent ?? '').not.toContain(
             '成功，无输出',
           );
       } finally {

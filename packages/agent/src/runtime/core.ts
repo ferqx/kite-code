@@ -58,11 +58,16 @@ import * as runBindingOps from './run-binding';
 import * as sessionsOps from './sessions';
 import * as shutdownOps from './shutdown';
 
+const DESKTOP_MODEL_PREPARATION_SLOTS_PER_LANE = 10;
+
 export class AgentRuntime {
   readonly lifecycleObservers = new LifecycleObservers();
   readonly countContextObservationChunk = createContextObservationCounter();
-  // Preparing histories can materialize multiple large bodies before a model slot is acquired.
-  readonly desktopModelPreparation = { main: new Semaphore(2), child: new Semaphore(2) };
+  // Bound concurrent history materialization independently of Provider dispatch.
+  readonly desktopModelPreparation = {
+    main: new Semaphore(DESKTOP_MODEL_PREPARATION_SLOTS_PER_LANE),
+    child: new Semaphore(DESKTOP_MODEL_PREPARATION_SLOTS_PER_LANE),
+  };
   readonly supportsSelectedSkills: boolean;
   readonly supportsInputImages: boolean;
   readonly supportsInputFiles: boolean;

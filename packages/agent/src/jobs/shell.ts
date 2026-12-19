@@ -53,8 +53,13 @@ export {
   shellProcessEvidenceEnded,
 } from './shell-process-evidence';
 export { stageWindowsGitBash } from './windows-git-bash';
+export { windowsGitBashPreparation } from './windows-git-bash-preparation';
 export { verifyWindowsPowerShell } from './windows-powershell';
-export { createWindowsShellJob, windowsShellAssets } from './windows-shell';
+export {
+  createWindowsShellJob,
+  enableWindowsShellDiagnostics,
+  windowsShellAssets,
+} from './windows-shell';
 
 /** Host-only launch profile. Command payloads cannot provide environment or Bun flags. */
 export interface TrustedWorkerLaunch {

@@ -414,7 +414,7 @@ test('a short approval and a short command each fit wait_ms even when their sum 
   }
 }, 15000);
 
-test('an authorized fifth Shell Job still yields while four background processes hold the slots', async () => {
+test('an authorized fifth Shell Job starts while the four earlier background jobs are still live', async () => {
   const f = await fixture(
     [
       ...Array.from({ length: 5 }, (_, i) =>
@@ -432,8 +432,8 @@ test('an authorized fifth Shell Job still yields while four background processes
         (await f.store.listExecutions('s')).filter((row) => row.definitionId === 'shell.execute'),
       (rows) => rows.length === 5 && rows.every((row) => row.status === 'succeeded'),
     );
-    expect(f.started).toHaveLength(4);
-    expect(tools[4]?.result).toMatchObject({ details: { status: 'planned', terminal: false } });
+    expect(f.started).toHaveLength(5);
+    expect(tools[4]?.result).toMatchObject({ details: { status: 'running', terminal: false } });
     await work;
   } finally {
     await f.close();
@@ -1426,6 +1426,188 @@ test.each([
     await f.close();
   }
 });
+
+test('a background Shell previews only on the next owning request without consuming poll output', async () => {
+  const stdout = `unread-start:${'x'.repeat(6000)}:unread-end`;
+  const readAlready = 'verify-this-line-is-not-repeated';
+  const { promise: prefix, resolve: allowPrefix } = Promise.withResolvers<void>();
+  const { promise: emit, resolve: allowOutput } = Promise.withResolvers<void>();
+  const { promise: settle, resolve: allowTerminal } = Promise.withResolvers<void>();
+  async function* delayed(): AsyncIterable<JobEvent> {
+    await prefix;
+    yield { type: 'output', stream: 'stdout', content: readAlready };
+    await emit;
+    yield { type: 'output', stream: 'stdout', content: stdout };
+    await settle;
+  }
+  const f = await fixture(
+    [
+      calls(['exec_command', { cmd: 'printf test', background: true, wait_ms: 0 }]),
+      [finish],
+      calls(['poll_command', { session_id: 'original' }]),
+      [finish],
+      [finish],
+      calls(['poll_command', { session_id: 'original' }]),
+      [finish],
+    ],
+    false,
+    false,
+    delayed(),
+  );
+  const submit = async (sessionId: string, commandId: string) => {
+    await f.runtime.submitCommand({
+      sessionId,
+      commandId,
+      subjectId: 'owner',
+      expectedStoreId: f.expectedStoreId,
+      request: { kind: 'run.start', content: 'Continue with the next natural user input.' },
+    });
+    await f.runtime.waitForCommand(commandId);
+  };
+  const completion = (request: ModelRequest) =>
+    request.messages.filter(
+      (message) => message.role === 'user' && message.content.includes('"shell_completion"'),
+    );
+  try {
+    await f.run();
+    const launch = shellReceipt(f.model.requests[1]!);
+    expect(launch.output).toBe('');
+    const original = (await f.store.listExecutions('s')).find(({ kind }) => kind === 'job')!;
+    allowPrefix();
+    await until(
+      () => f.store.listExecutionOutput({ executionId: original.id, afterSeq: '0', limit: 8 }),
+      ({ items }) => items.some(({ content }) => content === readAlready),
+    );
+    expect(f.model.requests).toHaveLength(2);
+    await submit('s', 'read-prefix');
+    expect(shellReceipt(f.model.requests[3]!).output).toBe(readAlready);
+    expect(completion(f.model.requests[3]!)).toHaveLength(0);
+    allowOutput();
+    await until(
+      () => f.store.listExecutionOutput({ executionId: original.id, afterSeq: '0', limit: 8 }),
+      ({ items }) => items.some(({ content }) => content === stdout),
+    );
+    expect(f.model.requests).toHaveLength(4);
+    allowTerminal();
+    await until(
+      () => f.store.getExecution(original.id),
+      (execution) => execution?.status === 'succeeded',
+    );
+    await Bun.sleep(50);
+    expect(f.model.requests).toHaveLength(4);
+    await f.runtime.createSession({
+      expectedStoreId: f.expectedStoreId,
+      subjectId: 'owner',
+      commandId: 'create-unrelated',
+      sessionId: 'unrelated',
+      workspaceId: 'w',
+      title: 'unrelated',
+    });
+    await submit('unrelated', 'other-input');
+    expect(completion(f.model.requests[4]!)).toHaveLength(0);
+    expect(JSON.stringify(f.model.requests[4]!.messages)).not.toContain('unread-start:');
+    await submit('s', 'continue-owning');
+    const notes = completion(f.model.requests[5]!);
+    expect(notes).toHaveLength(1);
+    const { content } = notes[0]!;
+    const result = JSON.parse(content.slice(content.indexOf('{'))) as Record<string, unknown>;
+    expect(result).toMatchObject({
+      kind: 'shell_completion',
+      session_id: launch.session_id,
+      status: 'succeeded',
+      terminal: true,
+      exit_code: 0,
+      has_more: true,
+    });
+    expect(typeof result.output_preview).toBe('string');
+    const preview = result.output_preview as string;
+    expect(preview).toContain('unread-start:');
+    expect(preview).not.toContain(readAlready);
+    expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(768);
+    expect(shellReceipt(f.model.requests[6]!).output).toBe(stdout);
+    expect(completion(f.model.requests[6]!)).toHaveLength(1);
+    expect(f.started).toEqual([original.id]);
+  } finally {
+    allowPrefix();
+    allowOutput();
+    allowTerminal();
+    await f.close();
+  }
+}, 15000);
+
+for (const late of [false, true])
+  test(`a failed background Shell ${late ? 'reports its exact exit once' : 'does not repeat an already known exit'}`, async () => {
+    const { promise: delayed, resolve: settle } = Promise.withResolvers<void>();
+    async function* output(): AsyncIterable<JobEvent> {
+      if (late) await delayed;
+      yield { type: 'output', stream: 'stderr', content: 'fixture failed intentionally' };
+    }
+    const f = await fixture(
+      [
+        calls(['exec_command', { cmd: 'exit 7', background: true, wait_ms: late ? 0 : 2000 }]),
+        [finish],
+        [finish],
+      ],
+      false,
+      false,
+      output(),
+      undefined,
+      { outcome: 'failed', details: { exitCode: 7 } },
+    );
+    try {
+      const view = await f.run();
+      const first = f.model.requests[1]!;
+      const starter = view.executions.find(({ definitionId }) => definitionId === 'shell.execute')!;
+      expect(JSON.parse((starter.result as { content: string }).content)).toMatchObject(
+        late ? { terminal: false } : { terminal: true, status: 'failed', exit_code: 7 },
+      );
+      if (!late) {
+        const feedback = first.messages.find((message) => message.sourceIds?.includes(starter.id));
+        expect(feedback?.content).toContain('"exit_code":7');
+      }
+      settle();
+      const original = await until(
+        async () => (await f.store.listExecutions('s')).find(({ kind }) => kind === 'job'),
+        (job) => job?.status === 'failed',
+      );
+      await f.runtime.submitCommand({
+        expectedStoreId: f.expectedStoreId,
+        subjectId: 'owner',
+        commandId: 'inspect-failure',
+        sessionId: 's',
+        request: { kind: 'run.start', content: 'Continue after the fixture command.' },
+      });
+      await f.runtime.waitForCommand('inspect-failure');
+      const next = f.model.requests[2]!;
+      for (const request of late ? [first] : [first, next])
+        expect(
+          request.messages.filter(
+            (message) => message.role === 'user' && message.content.includes('"session_id":'),
+          ),
+        ).toHaveLength(0);
+      if (late) {
+        const notes = next.messages.filter(
+          (message) => message.role === 'user' && message.content.includes('"shell_completion"'),
+        );
+        expect(notes).toHaveLength(1);
+        const content = notes[0]!.content;
+        expect(JSON.parse(content.slice(content.indexOf('{')))).toMatchObject({
+          kind: 'shell_completion',
+          session_id: shellReceipt(first).session_id,
+          status: 'failed',
+          terminal: true,
+          exit_code: 7,
+          output_preview: 'fixture failed intentionally',
+          has_more: false,
+        });
+      }
+      expect(f.started).toEqual([original!.id]);
+      expect(f.model.requests).toHaveLength(3);
+    } finally {
+      settle();
+      await f.close();
+    }
+  });
 
 test('the current Shell session resumes output after reopening the Store without replaying its Job', async () => {
   const f = await fixture([

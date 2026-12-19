@@ -228,11 +228,80 @@ const programs = new Set([
   'cut',
   'diff',
 ]);
+// Info-ZIP interprets archive wildcards itself, even when the Shell quoted
+// the argument. Keep only a literal archive in listing mode. Hashing accepts
+// no stdin, checksum manifests or algorithm beyond SHA-256.
+function archiveOrChecksumRead(ctx: ReadContext, name: string, args: string[]) {
+  if (process.platform === 'win32' && !/(?:^|[\\/])bash\.exe$/iu.test(ctx.shell)) return;
+  if (!['darwin', 'linux', 'win32'].includes(process.platform)) return;
+  let paths: string[];
+  if (name === 'shasum') {
+    if (args[0] !== '-a' || args[1] !== '256') return;
+    paths = args.slice(args[2] === '--' ? 3 : 2);
+  } else {
+    if (
+      args.length !== 2 ||
+      args[0] !== '-l' ||
+      !/\.zip$/i.test(args[1]!) ||
+      /[*?[\]]/.test(args[1]!)
+    )
+      return;
+    paths = [args[1]!];
+  }
+  if (
+    paths.length === 0 ||
+    paths.some((path) => {
+      if (
+        path.startsWith('-') ||
+        /[\p{Cc}\p{Cf}]/u.test(path) ||
+        path.split(/[\\/]/u).includes('.git') ||
+        !local(ctx, path, true)
+      )
+        return true;
+      const candidate = resolve(ctx.cwd, path);
+      const canonical = realpathSync.native(candidate);
+      const same =
+        process.platform === 'win32'
+          ? canonical.toLowerCase() === candidate.toLowerCase()
+          : canonical === candidate;
+      return !same || lstatSync(candidate).nlink !== 1;
+    })
+  )
+    return;
+  if (process.platform === 'win32') {
+    const runtimeBin = dirname(ctx.shell);
+    const pin = (executable: string) => {
+      const file = join(runtimeBin, executable);
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+      const canonical = realpathSync.native(file);
+      return canonical.toLowerCase() === file.toLowerCase()
+        ? canonical.replaceAll('\\', '/')
+        : undefined;
+    };
+    if (name === 'shasum') {
+      // Git Bash stages coreutils binaries, not necessarily the Perl shasum script.
+      const binary = pin('sha256sum.exe');
+      return binary ? [binary, '-b', '--', ...paths].map(quote).join(' ') : undefined;
+    }
+    const binary = pin('unzip.exe');
+    const env = pin('env.exe');
+    return binary && env
+      ? [env, '-u', 'UNZIP', '-u', 'UNZIPOPT', '-u', 'ZIPINFO', '-u', 'ZIPINFOOPT', binary, ...args]
+          .map(quote)
+          .join(' ')
+      : undefined;
+  }
+  const command = systemCommand(name, args);
+  // Ignore inherited Perl and Info-ZIP configuration, including UNZIPOPT.
+  return command ? `/usr/bin/env -i PATH=/usr/bin:/bin ${command}` : undefined;
+}
+
 function leaf(ctx: ReadContext, argv: readonly string[]) {
   const [raw, ...args] = argv;
   const name = process.platform === 'win32' ? raw?.replace(/^(git|rg)\.exe$/, '$1') : raw;
   if (!name) return;
   if (name === 'git') return gitRead(ctx, args);
+  if (name === 'shasum' || name === 'unzip') return archiveOrChecksumRead(ctx, name, args);
   if (process.platform !== 'win32' && ['echo', 'printf', 'test'].includes(name)) {
     if (name === 'test') {
       if (

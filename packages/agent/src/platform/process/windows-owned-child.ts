@@ -28,6 +28,11 @@ export interface WindowsOwnedJobMember {
   inspect(): 'alive' | 'dead' | 'uncertain';
   close(): void;
 }
+export interface WindowsOwnedChildUsage {
+  readonly cpuMs: number | null;
+  readonly peakCommittedBytes: number | null;
+  readonly totalProcesses: number | null;
+}
 export interface WindowsOwnedChild {
   readonly pid: number;
   readonly rootCreationTime: string;
@@ -39,6 +44,7 @@ export interface WindowsOwnedChild {
   stop(options: { graceMs: number }): Promise<WindowsOwnedChildEvidence>;
   close(): Promise<void>;
   readEvidence(): WindowsOwnedChildEvidence;
+  readResourceUsage(): WindowsOwnedChildUsage | undefined;
   retainMembers(): readonly WindowsOwnedJobMember[];
 }
 /** A failed start may already own native resources; consumers must await cleanup before exiting. */
@@ -966,6 +972,28 @@ export function startWindowsOwnedChild(input: {
     stderr: output(stderrHandle),
     exited,
     readEvidence: snapshot,
+    readResourceUsage() {
+      if (closed || closeUnknown) return;
+      // x64 JOBOBJECT_BASIC_ACCOUNTING_INFORMATION and JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
+      const accounting = Buffer.alloc(48);
+      const extended = Buffer.alloc(144);
+      const hasAccounting = api.QueryInformationJobObject(
+        job,
+        1,
+        ptr(accounting),
+        accounting.length,
+        null,
+      );
+      const hasPeak = api.QueryInformationJobObject(job, 9, ptr(extended), extended.length, null);
+      if (!hasAccounting && !hasPeak) return;
+      const ticks = accounting.readBigInt64LE(0) + accounting.readBigInt64LE(8);
+      const peak = Number(extended.readBigUInt64LE(136));
+      return {
+        cpuMs: hasAccounting && ticks >= 0n ? Number(ticks / 10000n) : null,
+        peakCommittedBytes: hasPeak && peak > 0 && Number.isSafeInteger(peak) ? peak : null,
+        totalProcesses: hasAccounting ? accounting.readUInt32LE(36) : null,
+      };
+    },
     retainMembers,
     stop,
     close,

@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import {
+  privateDirectory,
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../../tests/fixtures/test-filesystem';
@@ -10,6 +12,7 @@ import { createRuntime } from '../../../../src';
 import { createArtifactStore } from '../../../../src/artifacts';
 import type { JobDefinition } from '../../../../src/extensions';
 import { createTaskExtension } from '../../../../src/extensions/task';
+import { createShellJob } from '../../../../src/jobs/shell';
 import { openSqliteStore } from '../../../../src/sqlite';
 import { createShellExtension } from '../../../../src/tools/shell';
 
@@ -33,7 +36,7 @@ function batch(...calls: [string, Record<string, string | number | boolean>][]):
 
 function shellCalls(
   agent: string,
-  count = 5,
+  count = 8,
 ): [string, Record<string, string | number | boolean>][] {
   return Array.from({ length: count }, (_, index) => [
     'exec_command',
@@ -51,7 +54,7 @@ async function until<T>(description: string, read: () => Promise<T | undefined>)
   }
 }
 
-test('each root and sibling child Agent has four independent built-in Shell permits', async () => {
+test('root and sibling Agents start all built-in Shell Jobs without acquiring generic process permits', async () => {
   const directory = temporaryDirectory('kite-shell-slots-');
   const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
   const store = await openSqliteStore(profile);
@@ -59,6 +62,7 @@ test('each root and sibling child Agent has four independent built-in Shell perm
   const started = new Set<string>();
   const disposing = new Set<string>();
   const disposed = new Set<string>();
+  const stopped = new Set<string>();
   const cleanupGates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
   const genericGate = Promise.withResolvers<void>();
   let closing = false;
@@ -81,11 +85,13 @@ test('each root and sibling child Agent has four independent built-in Shell perm
       yield {
         type: 'terminal',
         supervision: 'ended',
-        result: { outcome: 'succeeded', content: id },
+        result: { outcome: stopped.has(id) ? 'cancelled' : 'succeeded', content: id },
       };
     },
     async cancel(handle) {
-      held.get((handle.reference as { executionId: string }).executionId)?.resolve();
+      const id = (handle.reference as { executionId: string }).executionId;
+      stopped.add(id);
+      held.get(id)?.resolve();
       return { status: 'stopped' };
     },
     async dispose(handle) {
@@ -161,7 +167,7 @@ test('each root and sibling child Agent has four independent built-in Shell perm
               )
             : command.id === 'next-root-two'
               ? batch(...shellCalls('next-root-two', 1))
-              : batch(...shellCalls(session.id, 4));
+              : batch(...shellCalls(session.id, 7));
       return {
         model: createFixedModel([response, [finish], [finish]]),
         modelId: 'root-model',
@@ -217,7 +223,7 @@ test('each root and sibling child Agent has four independent built-in Shell perm
     );
     const sessions = ['root-one', 'root-two', childOne, childTwo];
     const [rootOneJobs, rootTwoJobs, childOneJobs, childTwoJobs] = await until(
-      'all four Agents hold four Shell Jobs and queue their fifth',
+      'all four Agents run eight Shell Jobs even while the generic process permit is held',
       async () => {
         const groups = await Promise.all([
           jobs('root-one'),
@@ -226,16 +232,13 @@ test('each root and sibling child Agent has four independent built-in Shell perm
           jobs(childTwo),
         ]);
         return groups.every(
-          (rows) =>
-            rows.length === 5 &&
-            rows.filter(({ status }) => status === 'running').length === 4 &&
-            rows.filter(({ status }) => status === 'planned').length === 1,
+          (rows) => rows.length === 8 && rows.every(({ status }) => status === 'running'),
         )
           ? groups
           : undefined;
       },
     );
-    expect(started.size).toBe(16);
+    expect(started.size).toBe(32);
     expect((await store.getSession(childOne))?.parentSessionId).toBe('root-one');
     expect((await store.getSession(childTwo))?.parentSessionId).toBe('root-one');
     await until('both child generic tools still await the one generic permit', async () => {
@@ -244,56 +247,45 @@ test('each root and sibling child Agent has four independent built-in Shell perm
     });
     expect((await generic('generic-holder'))?.status).toBe('dispatching');
 
-    const activeRoot = rootOneJobs.find(({ status }) => status === 'running')!;
-    const queuedRoot = rootOneJobs.find(({ status }) => status === 'planned')!;
-    const queuedRootTwo = rootTwoJobs.find(({ status }) => status === 'planned')!;
-    const queuedChild = childOneJobs.find(({ status }) => status === 'planned')!;
-    const queuedSibling = childTwoJobs.find(({ status }) => status === 'planned')!;
-    const queued = [queuedRoot, queuedRootTwo, queuedChild, queuedSibling];
-    expect(queued.every(({ id }) => !started.has(id))).toBe(true);
-    expect(queuedRootTwo.rootWorkCommandId).toBe('next-root-two');
+    const [activeRoot] = rootOneJobs;
+    const [activeChild] = childOneJobs;
     expect(
-      rootTwoJobs.filter(
-        ({ status, rootWorkCommandId }) =>
-          status === 'running' && rootWorkCommandId === 'work-root-two',
-      ),
-    ).toHaveLength(4);
+      rootTwoJobs.filter(({ rootWorkCommandId }) => rootWorkCommandId === 'next-root-two'),
+    ).toHaveLength(1);
+    expect(
+      rootTwoJobs.filter(({ rootWorkCommandId }) => rootWorkCommandId === 'work-root-two'),
+    ).toHaveLength(7);
     const cleanup = Promise.withResolvers<void>();
-    cleanupGates.set(activeRoot.id, cleanup);
-    held.get(activeRoot.id)!.resolve();
+    cleanupGates.set(activeRoot!.id, cleanup);
+    held.get(activeRoot!.id)!.resolve();
     await until('finished root Job is still disposing its original handle', async () =>
-      disposing.has(activeRoot.id) ? true : undefined,
+      disposing.has(activeRoot!.id) ? true : undefined,
     );
-    expect((await store.getExecution(activeRoot.id))?.status).toBe('succeeded');
-    expect(disposed.has(activeRoot.id)).toBe(false);
-    expect((await store.getExecution(queuedRoot.id))?.status).toBe('planned');
-    expect(started.has(queuedRoot.id)).toBe(false);
-    cleanup.resolve();
-    await until('fifth Job starts in its own Agent after confirmed disposal', async () => {
-      const row = await store.getExecution(queuedRoot.id);
-      return row?.status === 'running' && disposed.has(activeRoot.id) ? row : undefined;
-    });
+    expect((await store.getExecution(activeRoot!.id))?.status).toBe('succeeded');
+    expect(disposed.has(activeRoot!.id)).toBe(false);
+    expect((await jobs('root-one')).filter(({ status }) => status === 'running')).toHaveLength(7);
 
     await runtime.cancelExecution({
-      ...scope(queuedChild.sessionId),
-      commandId: 'cancel-queued-child',
-      executionId: queuedChild.id,
+      ...scope(activeChild!.sessionId),
+      commandId: 'cancel-active-child-job',
+      executionId: activeChild!.id,
     });
-    await until('queued child stops before dispatch', async () => {
-      const row = await store.getExecution(queuedChild.id);
-      return row?.status === 'cancelled' ? row : undefined;
+    await until('exact child Job and its handle are cancelled and disposed', async () => {
+      const row = await store.getExecution(activeChild!.id);
+      return row?.status === 'cancelled' && disposed.has(activeChild!.id) ? row : undefined;
     });
-    expect(started.has(queuedChild.id)).toBe(false);
+    cleanup.resolve();
+    await until('successful job finishes its own cleanup', async () =>
+      disposed.has(activeRoot!.id) ? true : undefined,
+    );
     const finalGroups = await Promise.all(sessions.map(jobs));
-    expect(finalGroups.map((rows) => rows.map(({ status }) => status).sort())).toEqual([
-      ['running', 'running', 'running', 'running', 'succeeded'],
-      ['planned', 'running', 'running', 'running', 'running'],
-      ['cancelled', 'running', 'running', 'running', 'running'],
-      ['planned', 'running', 'running', 'running', 'running'],
-    ]);
+    expect(
+      finalGroups.map((rows) => rows.filter(({ status }) => status === 'running').length),
+    ).toEqual([7, 8, 7, 8]);
+    expect((await store.getExecution(childTwoJobs[0]!.id))?.status).toBe('running');
     expect((await generic('generic-holder'))?.status).toBe('dispatching');
   } finally {
-    // Close may admit a previously queued Job while cancelling the original holders.
+    // Resolve fixture gates while closing still-active Jobs.
     closing = true;
     genericGate.resolve();
     for (const gate of held.values()) gate.resolve();
@@ -305,3 +297,114 @@ test('each root and sibling child Agent has four independent built-in Shell perm
     }
   }
 }, 60000);
+
+test.skipIf(process.platform !== 'darwin')(
+  'one macOS Agent starts six real Shell processes before any finishes',
+  async () => {
+    const directory = realpathSync.native(temporaryDirectory('kite-native-shell-parallel-'));
+    const workspace = join(directory, 'workspace');
+    privateDirectory(workspace);
+    const built = await Bun.build({
+      entrypoints: [join(import.meta.dir, '../../../../src/platform/process/shell-supervisor.ts')],
+      outdir: directory,
+      target: 'bun',
+      naming: 'guardian.js',
+    });
+    expect(built.success).toBe(true);
+    const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
+    const store = await openSqliteStore(profile);
+    const markers = Array.from({ length: 6 }, (_, i) => `ready-${i}`);
+    const calls: [string, Record<string, string | number | boolean>][] = markers.map((marker) => [
+      'exec_command',
+      {
+        cmd: `printf ready > ${marker}; i=0; while [ ! -e release ]; do i=$((i+1)); [ "$i" -lt 400 ] || exit 9; /bin/sleep 0.1; done; printf done`,
+        background: true,
+        wait_ms: 0,
+      },
+    ]);
+    const runtime = createRuntime({
+      store,
+      artifacts: createArtifactStore({ profile, store }),
+      processConcurrency: 1,
+      model: createFixedModel([batch(...calls), [finish]]),
+      modelId: 'fixed',
+      permissions: {
+        async authorize() {
+          return { allowed: true, revision: 'fixture' };
+        },
+      },
+      extensions: [
+        createShellExtension({
+          job: createShellJob({
+            cwd: workspace,
+            env: { PATH: '/usr/bin:/bin' },
+            supervisorPath: join(directory, 'guardian.js'),
+            shellExecutable: '/bin/sh',
+          }),
+        }),
+      ],
+    });
+    const expectedStoreId = (await store.getMetadata()).storeId;
+    const scope = { expectedStoreId, sessionId: 'single', subjectId: 'owner' };
+    const jobs = async () =>
+      (await store.listExecutions(scope.sessionId)).filter(
+        ({ definitionId }) => definitionId === 'shell.command',
+      );
+    try {
+      await runtime.createWorkspace({
+        expectedStoreId,
+        id: 'w',
+        name: 'fixture',
+        rootUri: pathToFileURL(workspace).href,
+      });
+      await runtime.createSession({
+        ...scope,
+        workspaceId: 'w',
+        title: 'fixture',
+        commandId: 'new',
+      });
+      await runtime.submitCommand({
+        ...scope,
+        commandId: 'start',
+        request: { kind: 'run.start', content: 'Start six local Shell processes.' },
+      });
+      const running = await until(
+        'six real processes must all run before the release',
+        async () => {
+          const current = await jobs();
+          const failed = current.find(({ status }) =>
+            ['failed', 'outcome_unknown'].includes(status),
+          );
+          if (failed) throw Error(JSON.stringify(failed.result));
+          return current.length === 6 &&
+            current.every(({ status }) => status === 'running') &&
+            markers.every((marker) => existsSync(join(workspace, marker)))
+            ? current
+            : undefined;
+        },
+      );
+      expect(
+        new Set(
+          running.map(({ reference }) => (reference as { supervisorPid: number }).supervisorPid),
+        ).size,
+      ).toBe(6);
+      writeFileSync(join(workspace, 'release'), 'release');
+      const ended = await until('all six jobs close', async () => {
+        const current = await jobs();
+        return current.length === 6 && current.every(({ status }) => status === 'succeeded')
+          ? current
+          : undefined;
+      });
+      for (const job of ended)
+        expect(job.result).toMatchObject({ outcome: 'succeeded', details: { groupStopped: true } });
+    } finally {
+      writeFileSync(join(workspace, 'release'), 'release');
+      try {
+        await runtime.close();
+      } finally {
+        removeTemporaryDirectory(directory);
+      }
+    }
+  },
+  45000,
+);

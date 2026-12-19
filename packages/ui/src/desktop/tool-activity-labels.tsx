@@ -1233,6 +1233,12 @@ export function shellResult(message: Message, diagnostics: boolean) {
   )
     return result('timedOut');
   const original = executionResult(message, diagnostics);
+  if (
+    message.shell?.cancelRequested &&
+    message.shell.jobStatus === 'outcome_unknown' &&
+    (message.shell.operation === 'execute' || message.shell.operation === 'launch')
+  )
+    return result('shellStopOutcomeUnknown');
   const exitCode = message.shell?.exitCode ?? message.toolResult?.exitCode;
   // A nonzero command can still return useful diagnostic output. Keep the
   // failed receipt and its detail; describe the process fact, not task failure.
@@ -1254,6 +1260,16 @@ export function shellResult(message: Message, diagnostics: boolean) {
   )
     return original;
   const shell = message.shell;
+  // The target job's queue is not the stop/read request's own lifecycle.
+  // Their action title already identifies the pending operation.
+  if (
+    ['read', 'stop'].includes(shellOperation(message)) &&
+    !message.settled &&
+    (message.status === 'queued' || message.status === 'running') &&
+    (original.kind === 'waitingToRun' || original.kind === 'running') &&
+    !shell?.cancelRequested
+  )
+    return hidden;
   if (!shell) {
     const snapshot = shellSnapshot(message);
     return snapshot?.status === 'running'
@@ -1326,16 +1342,25 @@ export function describeShellOutput(message: Message) {
           text: shell?.failureReason ?? message.text,
         })
       : '';
+  const operation = shellOperation(message);
+  const verifiedEmptyRead =
+    operation === 'read' &&
+    confirmedToolSuccess(message) &&
+    shell?.outputComplete === true &&
+    !showFailure &&
+    !streams;
   let output: string;
-  if (shell?.output !== undefined) output = shell.output;
+  if (verifiedEmptyRead) output = displayText('activity', 'noNewOutput');
+  else if (shell?.output !== undefined) output = shell.output;
   else if (streams) output = streams;
   else if (showFailure || stoppedBeforeExecution) output = '';
   else if (shell) {
-    if (shell.jobStatus === 'succeeded' && shell.outputComplete === true)
-      output =
-        shell.operation === 'read'
-          ? displayText('activity', 'noNewOutput')
-          : displayText('activity', 'commandCompletedWithoutOutput');
+    if (
+      shell.jobStatus === 'succeeded' &&
+      shell.outputComplete === true &&
+      (operation === 'execute' || operation === 'launch')
+    )
+      output = displayText('activity', 'commandCompletedWithoutOutput');
     else if (!shell.jobStatus && message.text && !(shell.operation === 'launch' && shell.accepted))
       output = message.text;
     else
@@ -1350,7 +1375,8 @@ export function describeShellOutput(message: Message) {
         : message.text;
   const outputText =
     output ||
-    (shell?.output === undefined &&
+    ((operation === 'execute' || operation === 'launch') &&
+    shell?.output === undefined &&
     !failure &&
     !command &&
     !preview &&
@@ -1364,6 +1390,7 @@ export function describeShellOutput(message: Message) {
     preview,
     failure,
     outputText,
+    compact: operation === 'stop' || operation === 'read' || operation === 'wait',
     partialOutput:
       shell?.output === undefined && !truncated && shell?.outputComplete === false && !!streams,
   };

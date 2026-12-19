@@ -722,6 +722,7 @@ export function withoutToolInput(fact: NativeToolMessageFact): NativeToolMessage
           shellInput: { operation: fact.shellInput.operation },
           shellResultVerified: undefined,
           shellSession: undefined,
+          shellStop: undefined,
           shellJobExecutionId: undefined,
           shellJobSettlement: undefined,
           shellOutputReceipt: undefined,
@@ -1042,6 +1043,7 @@ export function desktopToolMessage(
       | 'shellOutputReceipt'
       | 'shellResultVerified'
       | 'shellSession'
+      | 'shellStop'
       | 'shellJobExecutionId'
       | 'shellJobSettlement'
       | 'failureOperation'

@@ -2,7 +2,7 @@ import type { ResourceCapacity, ResourceRequest } from '../extensions';
 import { AgentError } from '../storage/types';
 import type { WorkspaceSerialLocks } from './resource-port';
 
-const SHELL_SLOTS_PER_SESSION = 4;
+const noop = () => {};
 
 export class Semaphore {
   private used = 0;
@@ -61,26 +61,27 @@ export class Semaphore {
 export class ExecutionResources {
   readonly capacity: ResourceCapacity;
   private readonly serial = new Map<string, Semaphore>();
-  private readonly shell = new Map<string, Semaphore>();
-  private readonly model: Semaphore;
-  private readonly titleModel: Semaphore;
-  private readonly titleWaitingLimit: number;
+  private readonly model?: Semaphore;
+  private readonly titleModel?: { permits: Semaphore; waitingLimit: number };
   private titleWaiting = 0;
   private readonly process: Semaphore;
   private readonly workspace?: WorkspaceSerialLocks;
-  constructor(modelSlots = 4, processSlots = 4, workspace?: WorkspaceSerialLocks) {
+  constructor(modelSlots?: number, processSlots = 4, workspace?: WorkspaceSerialLocks) {
     if (
-      !Number.isInteger(modelSlots) ||
-      modelSlots < 1 ||
+      (modelSlots !== undefined && (!Number.isInteger(modelSlots) || modelSlots < 1)) ||
       !Number.isInteger(processSlots) ||
       processSlots < 1
     )
       throw new AgentError('invalid_capacity');
-    this.capacity = Object.freeze({ model: modelSlots, process: processSlots });
-    this.model = new Semaphore(modelSlots);
-    const titleSlots = Math.min(modelSlots, 4);
-    this.titleModel = new Semaphore(titleSlots);
-    this.titleWaitingLimit = titleSlots * 7;
+    this.capacity = Object.freeze({
+      ...(modelSlots === undefined ? {} : { model: modelSlots }),
+      process: processSlots,
+    });
+    if (modelSlots !== undefined) {
+      this.model = new Semaphore(modelSlots);
+      const titleSlots = Math.min(modelSlots, 4);
+      this.titleModel = { permits: new Semaphore(titleSlots), waitingLimit: titleSlots * 7 };
+    }
     this.process = new Semaphore(processSlots);
     this.workspace = workspace;
   }
@@ -110,12 +111,14 @@ export class ExecutionResources {
       discardIdle();
     }
   }
-  /** Host-owned tool-free metadata calls have an independent local permit domain. */
+  /** Only explicit host limits retain a separate queue for tool-free titles. */
   async acquireTitleModel(signal: AbortSignal): Promise<() => void> {
     signal.throwIfAborted();
-    const immediate = this.titleModel.tryAcquire();
+    const titleModel = this.titleModel;
+    if (!titleModel) return noop;
+    const immediate = titleModel.permits.tryAcquire();
     if (immediate) return immediate;
-    if (this.titleWaiting >= this.titleWaitingLimit)
+    if (this.titleWaiting >= titleModel.waitingLimit)
       throw new AgentError('session_title_capacity_exceeded');
     const controller = new AbortController();
     const abort = () => controller.abort(signal.reason);
@@ -127,7 +130,7 @@ export class ExecutionResources {
     timer.unref();
     this.titleWaiting++;
     try {
-      return await this.titleModel.acquire(controller.signal);
+      return await titleModel.permits.acquire(controller.signal);
     } finally {
       this.titleWaiting--;
       clearTimeout(timer);
@@ -136,7 +139,7 @@ export class ExecutionResources {
   }
   async acquire(
     request: ResourceRequest | undefined,
-    scope: { sessionId: string; workspaceId: string; shellSessionId?: string },
+    scope: { sessionId: string; workspaceId: string },
     signal: AbortSignal,
   ): Promise<() => void> {
     const raw = request as Record<string, unknown> | undefined;
@@ -179,17 +182,11 @@ export class ExecutionResources {
           releases.push(await this.acquireScoped(this.serial, key, 1, signal));
         }
       }
-      if (request?.slot) {
-        releases.push(
-          request.slot === 'process' && scope.shellSessionId !== undefined
-            ? await this.acquireScoped(
-                this.shell,
-                scope.shellSessionId,
-                SHELL_SLOTS_PER_SESSION,
-                signal,
-              )
-            : await this[request.slot].acquire(signal),
-        );
+      if (request?.slot === 'process') {
+        releases.push(await this.process.acquire(signal));
+      } else if (request?.slot === 'model') {
+        signal.throwIfAborted();
+        if (this.model) releases.push(await this.model.acquire(signal));
       }
       return () => {
         for (const release of releases.reverse()) release();

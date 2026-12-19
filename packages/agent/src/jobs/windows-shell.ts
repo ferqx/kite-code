@@ -20,7 +20,7 @@ import {
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
 import { findExecutable } from '../platform/runtime';
-import { privateDirectory } from '../platform/windows-path-security';
+import { defaultWindowsPathSecurity, privateDirectory } from '../platform/windows-path-security';
 import type { DesktopShellPreference } from '../storage/types';
 import {
   launchIdentity,
@@ -29,6 +29,7 @@ import {
   removeRuntimeTempAsync,
   verifyLaunchIdentitiesAsync,
 } from './launch-identity';
+import { type BundledOfficeCliInvocation, windowsBundledOfficeLaunch } from './officecli-runtime';
 import { prepareShellOutputCollection, type ShellOutputCollection } from './output-collection';
 import { ripgrepAsset } from './ripgrep';
 import type { TrustedWorkerLaunch } from './shell';
@@ -46,7 +47,13 @@ import {
   discoverPreferredWindowsPowerShell,
   powerShellLaunchIdentities,
   type WindowsPowerShell,
+  windowsSystemDirectory,
 } from './windows-powershell';
+import {
+  enableWindowsShellDiagnosticPublisher,
+  parseNativeShellPreparation,
+  windowsShellDiagnostic,
+} from './windows-shell-diagnostics';
 
 const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 const protocol = 7;
@@ -92,7 +99,10 @@ function validPipeDiagnostic(value: unknown): boolean {
 }
 
 /** Retain only a bounded observation on the original runner's private stderr. */
-async function readNativeCleanup(stream: AsyncIterable<Uint8Array>): Promise<Json | undefined> {
+async function readNativeCleanup(
+  stream: AsyncIterable<Uint8Array>,
+  diagnostic?: ReturnType<typeof windowsShellDiagnostic>,
+): Promise<Json | undefined> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of stream) {
@@ -101,6 +111,7 @@ async function readNativeCleanup(stream: AsyncIterable<Uint8Array>): Promise<Jso
   }
   if (size > cleanupDiagnosticLimit) return;
   const lines = Buffer.concat(chunks).toString('utf8').split(/\r?\n/u);
+  diagnostic?.setNativePreparation(parseNativeShellPreparation(lines));
   const matches = lines.filter((line) => line.startsWith(cleanupDiagnosticPrefix));
   if (matches.length !== 1) return;
   try {
@@ -282,6 +293,8 @@ export type WindowsShellOptions = WindowsShellBackend & {
   worktreeRoots?: readonly { path: string; dev: string; ino: string }[];
   /** Frozen original installation identity from the command authorization owner. */
   expectedNativeRuntimeIdentity?: string;
+  /** Exact manifest produced by trusted staging, never a command argument. */
+  expectedStagedManifestDigest?: string;
   nativeWorktreePowerShell?: WindowsPowerShell;
   env: Readonly<Record<string, string>>;
   supervisorPath: string;
@@ -299,6 +312,7 @@ export type WindowsShellOptions = WindowsShellBackend & {
   readOnlyLaunch?: (context: JobContext) =>
     | {
         pinRipgrep?: 'command' | 'script';
+        officeCli?: BundledOfficeCliInvocation;
         git?: { path: string; digest: string; argv?: readonly string[] };
       }
     | undefined;
@@ -412,6 +426,7 @@ async function createWindowsShellJobBackend(
             options.shellExecutable,
             options.fullShellExecutable,
             signal,
+            options.expectedStagedManifestDigest,
           );
   if (
     options.kind === 'native-git-bash' &&
@@ -444,6 +459,8 @@ async function createWindowsShellJobBackend(
       additionalProperties: false,
     },
     async start(value, context: JobContext) {
+      const diagnostic = windowsShellDiagnostic(context);
+      diagnostic?.setKind(powerShell ? 'powershell' : 'git-bash');
       const { scope, shell, command, trusted, readOnly } = await (async () => {
         try {
           context.signal.throwIfAborted();
@@ -461,6 +478,7 @@ async function createWindowsShellJobBackend(
             [...assets, ...roots, ...(powerShell ? powerShellLaunchIdentities(powerShell) : [])],
             context.signal,
           );
+          diagnostic?.mark('hostAssetsVerified');
           const scope = options.executionScope(context);
           if (options.kind === 'native-git-bash') {
             if (
@@ -474,10 +492,17 @@ async function createWindowsShellJobBackend(
           const readOnly =
             scope.filesystem === 'read_only' ? options.readOnlyLaunch?.(context) : undefined;
           await bashRuntime?.verify(scope.filesystem === 'full_access', context.signal);
+          diagnostic?.mark('launchRuntimeVerified');
           if (readOnly?.git) {
             const git = readOnly.git;
             const current = await launchIdentityAsync(git.path, true, context.signal);
             if (current.canonical !== git.path || current.digest !== git.digest)
+              throw Error('shell_asset_changed');
+          }
+          if (readOnly?.officeCli) {
+            const office = readOnly.officeCli;
+            const current = await launchIdentityAsync(office.path, true, context.signal);
+            if (current.canonical !== office.path || current.digest !== office.digest)
               throw Error('shell_asset_changed');
           }
           context.signal.throwIfAborted();
@@ -599,6 +624,15 @@ async function createWindowsShellJobBackend(
             ...(readOnly.pinRipgrep === 'command' ? ['exit $LASTEXITCODE'] : []),
           ].join('\n')
         : command;
+      const office =
+        readOnly?.officeCli &&
+        windowsBundledOfficeLaunch(
+          readOnly.officeCli,
+          powerShell ? 'powershell' : 'bash',
+          temp,
+          powerShell?.systemDirectory ?? windowsSystemDirectory(),
+          powerShell ? undefined : dirname(shell.canonical),
+        );
       const request = {
         version: protocol,
         directWorkspace: {
@@ -611,11 +645,11 @@ async function createWindowsShellJobBackend(
             : {}),
         },
         invocationName: invocation,
-        commandLine: powerShell
-          ? (gitCommand ?? trusted?.powerShellCommand ?? powerShellCommand)
-          : command,
+        commandLine:
+          office?.command ??
+          (powerShell ? (gitCommand ?? trusted?.powerShellCommand ?? powerShellCommand) : command),
         cwd: options.cwd,
-        env,
+        env: office?.env ?? env,
         filesystemScope: scope.filesystem,
         workspaceRoot,
         runtimeRoot: temp,
@@ -644,6 +678,7 @@ async function createWindowsShellJobBackend(
           ),
           stdin: 'pipe',
         });
+        diagnostic?.mark('runnerSpawned');
       } catch (error) {
         if (error instanceof WindowsOwnedChildStartError) {
           await error.cleanup;
@@ -694,6 +729,7 @@ async function createWindowsShellJobBackend(
       const enqueue = (event: JobEvent) => {
         const bytes = event.type === 'output' ? Buffer.byteLength(event.content) : 0;
         if (bytes && state.bytes + bytes > maximum) {
+          diagnostic?.dropped(bytes);
           const stream = (event as JobEvent & { type: 'output' }).stream;
           const previous = state.gaps.get(stream);
           if (previous) previous.bytes = String(BigInt(previous.bytes) + BigInt(bytes));
@@ -767,6 +803,7 @@ async function createWindowsShellJobBackend(
               )
                 throw Error('windows_shell_ready_invalid');
               ready = true;
+              diagnostic?.mark('runnerReady');
               clearTimeout(startupTimer);
               // Only the original live owner can release this request; a cancelled start never executes.
               if (!protocolFailed && !context.signal.aborted && !cancelRequested) {
@@ -774,12 +811,17 @@ async function createWindowsShellJobBackend(
                 await owner.writeStdin(
                   encode('go', { invocationName: invocation, supervisorAcknowledged: true }),
                 );
+                diagnostic?.mark('goSent');
                 confirmAdmission(true);
               }
             } else if (frame.type === 'stdout' || frame.type === 'stderr') {
               if (typeof payload.data !== 'string') throw Error('windows_shell_output_invalid');
               const stream = frame.type as 'stdout' | 'stderr';
               const bytes = Buffer.from(payload.data, 'base64');
+              if (bytes.length) {
+                diagnostic?.mark('firstOutput');
+                diagnostic?.output(bytes.length);
+              }
               let content = '';
               try {
                 if (!outputInvalid)
@@ -807,6 +849,7 @@ async function createWindowsShellJobBackend(
               )
                 throw Error('windows_shell_exit_invalid');
               terminal = payload;
+              diagnostic?.mark('exitFrame');
             } else throw Error('windows_shell_frame_invalid');
           }
         }
@@ -816,12 +859,18 @@ async function createWindowsShellJobBackend(
         void owner.stop({ graceMs: 0 }).catch(() => {});
       });
       // Never interpret diagnostics as command output or as a completion proof.
-      const diagnostics = readNativeCleanup(owner.stderr).catch(() => undefined);
+      const diagnostics = readNativeCleanup(owner.stderr, diagnostic).catch(() => undefined);
       void owner.exited.finally(() => clearTimeout(startupTimer)).catch(() => {});
       const done = (async () => {
         const code = await owner.exited;
+        diagnostic?.mark('runnerExited');
         const [, nativeCleanup] = await Promise.all([protocolReader, diagnostics]);
         let evidence = await owner.stop({ graceMs: 0 });
+        if (diagnostic) {
+          try {
+            diagnostic.setUsage(owner.readResourceUsage());
+          } catch {}
+        }
         let confirmed =
           evidence.job.treeStopped &&
           !protocolFailed &&
@@ -841,6 +890,7 @@ async function createWindowsShellJobBackend(
             confirmed = false;
           }
         }
+        diagnostic?.mark('runnerCleanupDone');
         state.ended = confirmed;
         for (const stream of ['stdout', 'stderr'] as const) {
           try {
@@ -1001,4 +1051,24 @@ async function createWindowsShellJobBackend(
       await state.discardFailedOutput?.();
     },
   };
+}
+
+export function enableWindowsShellDiagnostics(stateRoot: string) {
+  if (process.platform !== 'win32') return () => {};
+  const base = join(stateRoot, 'shell-diagnostics');
+  const destination = join(base, 'latest.jsonl');
+  const pending = join(base, 'latest.pending');
+  return enableWindowsShellDiagnosticPublisher((bytes) => {
+    const windows = defaultWindowsPathSecurity()!;
+    privateDirectory(base);
+    const file = windows.writePrivateRecordFile(pending, bytes);
+    try {
+      windows.movePrivateEntry(pending, destination, true);
+    } catch (error) {
+      try {
+        file.remove();
+      } catch {}
+      throw error;
+    }
+  });
 }

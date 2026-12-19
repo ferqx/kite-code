@@ -869,13 +869,6 @@
   > .collapsible-motion-reveal:has(> .collapsible-motion-reveal-inner:empty) {
   grid-template-rows: 0fr;
 }
-/* The receipt reader mounts before the asynchronous search evidence arrives. */
-.kite-client .tool-activity-content[data-search-receipt][data-state="open"]
-  > .collapsible-motion-reveal:has(
-    > .collapsible-motion-reveal-inner > .tool-activity-children:only-child:empty
-  ) {
-  grid-template-rows: 0fr;
-}
 .kite-client [data-direct-step][data-state="open"] > .collapsible-motion-reveal {
   transition: none;
 }
@@ -910,16 +903,12 @@
   animation: collapsible-motion-collapse var(--collapsible-collapse-duration)
     var(--collapsible-collapse-easing);
 }
-.kite-client .conversation-reasoning-body[data-state="closed"][data-instant-close] {
+.kite-client .collapsible-motion-content[data-static-disclosure] {
   animation: none;
   & > .collapsible-motion-reveal {
+    display: block;
     transition: none;
   }
-}
-.kite-client
-  .conversation-reasoning-body[data-state="open"][data-instant-open]
-  > .collapsible-motion-reveal {
-  transition: none;
 }
 @keyframes collapsible-motion-collapse {
   from {

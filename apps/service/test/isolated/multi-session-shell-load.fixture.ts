@@ -129,7 +129,7 @@ await runServiceProcess({
           },
         }
       : configuration;
-    return slots === 4 ? observed : { ...observed, modelConcurrency: slots };
+    return { ...observed, modelConcurrency: slots };
   },
   async beforeResourceClose() {
     clearInterval(timer);

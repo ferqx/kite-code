@@ -219,6 +219,15 @@ test('Native local receipts enforce ten images, matching names, per-image bytes 
       ...execution,
       result: { outcome: 'succeeded', content: body, artifactRefs: images, modelImages: images },
     } as unknown as Execution);
+  for (const mediaType of ['image/jpeg', 'image/webp', 'image/gif']) {
+    expect(
+      check([{ ...refs[0], mediaType }], JSON.stringify({ path: 'original' }))[0]?.reference
+        .mediaType,
+    ).toBe(mediaType);
+  }
+  expect(() =>
+    check([{ ...refs[0], mediaType: 'image/svg+xml' }], JSON.stringify({ path: 'original' })),
+  ).toThrow('tool_images_invalid');
   expect(() => check([...refs, refs[0]])).toThrow('tool_images_invalid');
   expect(() => check(refs.slice(0, 9))).toThrow('tool_images_invalid');
   expect(() => check(refs.map((ref) => ({ ...ref, size: String(2 * 1024 * 1024) })))).toThrow(

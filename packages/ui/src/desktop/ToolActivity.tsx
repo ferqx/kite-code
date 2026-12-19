@@ -134,7 +134,7 @@ const ShellOutput = memo(function ShellOutput({
   const terminal = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const { command, preview, failure, outputText, partialOutput } = useMemo(() => {
+  const { command, preview, failure, outputText, partialOutput, compact } = useMemo(() => {
     const prepared = preparedToolOutputs.get(message);
     return prepared?.shell ? prepared.output : describeShellOutput(message);
   }, [message]);
@@ -156,7 +156,14 @@ const ShellOutput = memo(function ShellOutput({
   const displayStatus = success
     ? 'completed'
     : outcome &&
-        ['failed', 'ranNonzeroExit', 'timedOut', 'outcomeUnknown', 'unknown'].includes(outcome.kind)
+        [
+          'failed',
+          'ranNonzeroExit',
+          'timedOut',
+          'outcomeUnknown',
+          'shellStopOutcomeUnknown',
+          'unknown',
+        ].includes(outcome.kind)
       ? 'failed'
       : executionUnconfirmed(message)
         ? undefined
@@ -191,6 +198,20 @@ const ShellOutput = memo(function ShellOutput({
     if (follow.current && viewport.current)
       viewport.current.scrollTop = viewport.current.scrollHeight;
   }, [visible.command, visible.preview, visible.outputText]);
+  if (
+    compact &&
+    !visible.command &&
+    !visible.preview &&
+    !visible.outputText &&
+    !visible.originalContent &&
+    !visible.metadataPending &&
+    !visible.failure
+  )
+    return visible.resultSummary ? (
+      <p className="tool-detail-status shell-result" role="status">
+        {visible.resultSummary}
+      </p>
+    ) : null;
   return (
     <CodeBlock ref={terminal} className="shell-output" data-status={displayStatus}>
       <CodeBlockHeader className="shell-output-header">
@@ -741,12 +762,20 @@ export function ToolActivity({
     commandSummary && commandSummary.length > 512
       ? `${commandSummary.slice(0, 512)}…`
       : commandSummary;
+  const shellOutcome = shell ? shellResult(message, diagnostics) : undefined;
   const accessibleStatus = shell
-    ? shellResult(message, diagnostics).label
+    ? shellOutcome?.label
     : (webFetchBatch?.succeeded && webFetchBatch.succeeded < webFetchBatch.pages.length) ||
         (missingFile && !ownSummaryTitle)
       ? undefined
       : status;
+  const shellStopStatus =
+    (message.shell?.operation === 'execute' || message.shell?.operation === 'launch') &&
+    (shellOutcome?.kind === 'stopRequestedWaitingForExit' ||
+      shellOutcome?.kind === 'stopped' ||
+      shellOutcome?.kind === 'shellStopOutcomeUnknown')
+      ? shellOutcome.label
+      : undefined;
   const childCreated = message.toolName === 'spawn_agent' && message.status === 'completed';
   const createdChildIdentity = childCreated ? agent?.identity : undefined;
   const createdChildColor = useChildAgentAppearance(createdChildIdentity)?.color;
@@ -815,6 +844,7 @@ export function ToolActivity({
               {ask ? `· ${target}` : target}
             </span>
           ))}
+        {shellStopStatus && <TraceDescription>· {shellStopStatus}</TraceDescription>}
         {summaryOnly &&
           message.toolName === 'browser_execute' &&
           message.status === 'cancelled' && <TraceDescription>{status}</TraceDescription>}
@@ -958,9 +988,11 @@ export function ToolActivity({
         {!agent && !summaryOnly && (
           <DeferredProcessContent
             trace
+            staticLayout={messages.every(
+              (row) => row.settled && row.status === 'completed' && !row.executionUnconfirmed,
+            )}
             id={panelId}
             className="tool-activity-content"
-            data-search-receipt={message.webSearchReceipt || undefined}
             open={Boolean(open && canExpand)}
             render={() => {
               // Successful image receipts contain internal metadata, never a text result.

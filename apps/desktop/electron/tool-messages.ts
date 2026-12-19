@@ -133,6 +133,9 @@ export class NativeToolMessages {
         watches.delete(id);
     };
   }
+  watchesShellJob(scope: ShellJobScope, id: string) {
+    return this.shellJobs?.key === shellJobScopeKey(scope) && this.shellJobs.watches.has(id);
+  }
   observeShellJobFinished(scope: ShellJobScope, id: string, cursor: string) {
     const watch =
       this.shellJobs?.key === shellJobScopeKey(scope) ? this.shellJobs.watches.get(id) : undefined;

@@ -79,6 +79,7 @@ export async function fixture(
       | 'before_navigation'
       | 'unchanged';
     processConcurrency?: number;
+    shareProcessPool?: boolean;
     occupyProcessSlot?: boolean;
     cancelDuringFill?: boolean;
     cancelNavigationAt?: number;
@@ -88,6 +89,7 @@ export async function fixture(
     finalContent?: string;
     internalAuthorizationCheck?: boolean;
     additionalSession?: boolean;
+    parallelSessions?: readonly string[];
     unconfirmedExecutorClose?: boolean;
     deferNavigation?: boolean;
     deferReady?: boolean;
@@ -133,6 +135,18 @@ export async function fixture(
   const mainPage = { id: 'retained-main-page', url: 'about:blank', value: '', clicks: 0 };
   const mainIdentity = { pageId: mainPage.id, incarnation: randomUUID() };
   const retainedMainPages = [{ page: mainPage, identity: mainIdentity }];
+  const isolatedPages = new Map<string, { page: typeof mainPage; identity: typeof mainIdentity }>(
+    options.parallelSessions?.map((sessionId) => {
+      const id = `fixture-page-${sessionId}`;
+      return [
+        sessionId,
+        {
+          page: { id, url: 'about:blank', value: `initial-${sessionId}`, clicks: 0 },
+          identity: { pageId: id, incarnation: randomUUID() },
+        },
+      ] as const;
+    }),
+  );
   let initialNavigationLost = false;
   let observationNavigation = 0;
   const nativePages: string[] = [];
@@ -351,7 +365,12 @@ export async function fixture(
     async dispose() {},
   });
   const transport = pageTransport();
+  const sharedPool =
+    (options.shareProcessPool ?? options.processConcurrency !== undefined)
+      ? { shareProcessPool: true as const }
+      : {};
   const controller = createBrowserController({
+    ...sharedPool,
     runtime: () => runtime,
     scripted: true,
     ...(options.sharedPage ? { sharedPage: true as const } : {}),
@@ -359,6 +378,8 @@ export async function fixture(
       owners++;
       enteredTransport();
       let selected = transport;
+      const isolated = isolatedPages.get(_context.sessionId);
+      if (isolated) selected = pageTransport(isolated.page, isolated.identity);
       if (options.multipleSharedPages) {
         let retained = retainedMainPages.find(({ page }) => page.url === new URL(binding.url).href);
         if (!retained && retainedMainPages[0]?.page.url === 'about:blank')
@@ -373,7 +394,7 @@ export async function fixture(
         }
         selected = pageTransport(retained.page, retained.identity);
       }
-      if (options.additionalSession || options.sharedPage) {
+      if (options.additionalSession || options.sharedPage || isolated) {
         let ended!: (value: { confirmed: boolean }) => void;
         let disposed = false;
         let released: ReturnType<NonNullable<NativeBrowserTransport['releasedSharedPage']>> = null;
@@ -413,6 +434,7 @@ export async function fixture(
       : {}),
   });
   const execution = createBrowserExecution({
+    ...sharedPool,
     controller: {
       ...controller,
       ...(options.legacyReleasedPage
@@ -448,7 +470,7 @@ export async function fixture(
         return view;
       },
     },
-    createExecutor() {
+    createExecutor(scope) {
       const state: Record<string, Json> = {};
       states.push(state);
       let closed = false;
@@ -458,7 +480,7 @@ export async function fixture(
           async execute(batch) {
             executorCalls.push(batch.code);
             real ??= realFactory({
-              scope: 'runtime-real-fixture',
+              scope: options.parallelSessions ? scope : 'runtime-real-fixture',
               workerPath: join(root, 'worker.js'),
               guardianPath: join(root, 'stdio-guardian.js'),
             });
@@ -635,12 +657,21 @@ export async function fixture(
   appendRun(calls.slice(runOffset));
   if (options.additionalSession) responses.push([finish]);
   const fixed = createFixedModel(responses);
+  const independent = new Map(
+    options.parallelSessions?.map((id, index) => [
+      id,
+      createFixedModel([[calls[index]!, { ...finish, reason: 'tool_calls' }], [finish]]),
+    ]),
+  );
   const model: ReturnType<typeof createFixedModel> = {
     get requests() {
-      return fixed.requests;
+      return independent.size
+        ? [...independent.values()].flatMap((item) => item.requests)
+        : fixed.requests;
     },
     async *stream(request, streamOptions) {
-      for await (const event of fixed.stream(request, streamOptions)) {
+      const sessionModel = independent.get(streamOptions.session?.sessionId ?? '') ?? fixed;
+      for await (const event of sessionModel.stream(request, streamOptions)) {
         if (event.type === 'finish' && event.reason === 'stop') await options.beforeFinal?.();
         yield event;
       }
@@ -782,6 +813,24 @@ export async function fixture(
       request: { kind: 'run.start', content: 'Complete the second local form' },
     });
   }
+  for (const id of options.parallelSessions ?? []) {
+    if (id === 'session') continue;
+    await runtime.createSession({
+      expectedStoreId,
+      sessionId: id,
+      workspaceId: 'workspace',
+      commandId: `create-${id}`,
+      subjectId: 'owner',
+      title: id,
+    });
+    await runtime.submitCommand({
+      expectedStoreId,
+      sessionId: id,
+      commandId: `work-${id}`,
+      subjectId: 'owner',
+      request: { kind: 'run.start', content: 'Complete your own local form' },
+    });
+  }
   if (options.waitForCompletion !== false)
     await runtime.waitForCommand('work', { timeoutMs: 6000 });
   return {
@@ -797,6 +846,7 @@ export async function fixture(
     mainPage,
     mainIdentity,
     retainedMainPages,
+    isolatedPages,
     setCode(index: number, code: string) {
       calls[index]!.arguments = JSON.stringify({ code, description: '执行浏览器操作' });
     },
@@ -862,6 +912,8 @@ export async function fixture(
         );
       else await execution.disposeCommand('session', 'work');
       if (options.additionalSession) await execution.disposeCommand('second', 'second-work');
+      for (const id of options.parallelSessions ?? [])
+        if (id !== 'session') await execution.disposeCommand(id, `work-${id}`);
       if (unconfirmed) {
         await expect(runtime.close()).rejects.toThrow('shutdown_cleanup_unconfirmed');
         expect(runtime.getLifecycleState().state).toBe('drain_failed');

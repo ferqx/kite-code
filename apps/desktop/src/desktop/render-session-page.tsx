@@ -361,6 +361,20 @@ export function renderSessionPage(
     sendContentBlocked,
   } = pageOptions;
 
+  const selectedDirectoryRun =
+    selection && directory?.storeId === selection.storeId && !directory.unavailable
+      ? directory.sessions.find(({ id }) => id === selection.session.id)?.activity?.run
+      : undefined;
+  // A matching directory Run can arrive before the writable selected-Run proof.
+  // It may keep the Stop presentation, but must never become the cancellation target.
+  const stopUnconfirmed =
+    !!selection &&
+    selected.current === selection.session.id &&
+    (scopedActiveRun
+      ? executionUnconfirmed &&
+        !(selectedDirectoryRun?.id === scopedActiveRun.id && !selectedDirectoryRun.isActive)
+      : !!pendingReplyId && !!selectedDirectoryRun?.isActive);
+
   const sessionPage = (
     <SessionPage
       key={directory?.storeId ?? 'connecting'}
@@ -1485,6 +1499,7 @@ export function renderSessionPage(
                     waitingForAskUser ||
                     (selection.workspaceUnavailable && hasPendingRootInteraction),
                   cancelDisabled: cancelCurrentRunBusinessDisabled || !scopedActiveRun,
+                  cancelUnconfirmed: stopUnconfirmed,
                   disabled: pending || inputQueue.busy,
                   readOnly: selected.current !== selection.session.id,
                   readGate: {
@@ -1498,9 +1513,7 @@ export function renderSessionPage(
                       (historyState.phase !== 'complete' && !draftViewReady) ||
                       !!selection.viewLoading,
                     permission: !permissionHistoryReady,
-                    cancel:
-                      (historyState.phase !== 'complete' && !draftViewReady) ||
-                      !!selection.viewLoading,
+                    cancel: historyState.phase !== 'complete' || !!selection.viewLoading,
                   },
                   sessionLoading,
                   sending,

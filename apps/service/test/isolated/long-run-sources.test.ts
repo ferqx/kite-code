@@ -313,7 +313,6 @@ test(
         expect(request.tools.map((tool) => tool.function.name)).toEqual([
           'edit_file',
           'read_file',
-          'reinspect_images',
           'view_images',
           'write_file',
           'follow_up_agent',

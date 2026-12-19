@@ -444,6 +444,7 @@ export default {
   'waitTimedOutPending': '等待超時 · 等待執行',
   'waitTimedOutCommandStillRunning': '等待超時 · 指令仍在執行',
   'stopRequestedWaitingForExit': '已請求停止，等待結束',
+  'shellStopOutcomeUnknown': '停止結果未知',
   'commandResultUnavailable': '指令結果未提供',
   'accepted': '已受理',
   'startResultUnavailable': '啟動結果未提供',

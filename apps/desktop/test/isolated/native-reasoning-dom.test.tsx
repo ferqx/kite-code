@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { Message } from '@kite-ai/client';
 import { ModelOutputMessage } from '@kite-ai/ui';
-import { ConversationActivityContext, MessageContent, SessionPage } from '@kite-ai/ui/desktop';
+import {
+  Conversation,
+  ConversationActivityContext,
+  MessageContent,
+  SessionPage,
+} from '@kite-ai/ui/desktop';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -237,6 +242,106 @@ test('Native phase presentation retains real content, complete history and compr
   expect(presented[5]!.text).toBe(' \n');
 });
 
+test('the completed reasoning toggle immediately displays a scoped read and retries no model work', async () => {
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: 'http://localhost',
+    pretendToBeVisual: true,
+  });
+  const restoreLayout = prepareDesktopDom(dom);
+  const previous = { window: globalThis.window, document: globalThis.document };
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const host = dom.window.document.getElementById('root')!;
+  const root = createRoot(host);
+  const cache = new NativeReasoningCache();
+  const pending: {
+    signal: AbortSignal;
+    resolve: (text: string) => void;
+    reject: (error: Error) => void;
+  }[] = [];
+  const source = { ...thought, status: 'complete' as const };
+  const feedback = () => host.querySelector<HTMLElement>('[data-reasoning-read-state]');
+  try {
+    await act(async () =>
+      root.render(
+        <Conversation
+          traceTurns
+          selected
+          connected
+          loading={false}
+          saveReading={() => {}}
+          turnActivity={{ turnId: 'r', status: 'running' }}
+          messages={[
+            {
+              id: 'thought',
+              turnId: 'r',
+              role: 'thinking',
+              text: '',
+              reasoningSource: source.id,
+              settled: true,
+            },
+          ]}
+          renderReasoning={(entry, open) =>
+            renderNativeReasoning({
+              scope: 'exact-store/session',
+              original: entry.reasoningSource === source.id ? source : undefined,
+              open,
+              cache,
+              read: (signal) =>
+                new Promise((resolve, reject) => pending.push({ signal, resolve, reject })),
+            })
+          }
+        />,
+      ),
+    );
+    const heading = host.querySelector<HTMLButtonElement>('.conversation-reasoning > button')!;
+    expect(heading).not.toBeNull();
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    expect(feedback()).toBeNull();
+    expect(pending).toHaveLength(0);
+
+    await act(async () => heading.click());
+    expect(heading.getAttribute('aria-expanded')).toBe('true');
+    const panel = dom.window.document.getElementById(heading.getAttribute('aria-controls')!)!;
+    expect(panel.contains(feedback())).toBe(true);
+    expect(feedback()?.dataset.reasoningReadState).toBe('loading');
+    expect(feedback()?.querySelector('[role="status"]')?.textContent?.length).toBeGreaterThan(0);
+    expect(pending).toHaveLength(1);
+
+    await act(async () => pending[0]!.reject(Error('PRIVATE_FIXTURE_FAILURE')));
+    expect(feedback()?.dataset.reasoningReadState).toBe('unavailable');
+    expect(panel.textContent).not.toContain('PRIVATE_FIXTURE_FAILURE');
+    await act(async () => feedback()!.querySelector('button')!.click());
+    expect(feedback()?.dataset.reasoningReadState).toBe('loading');
+    expect(pending).toHaveLength(2);
+
+    await act(async () => heading.click());
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    expect(pending[1]!.signal.aborted).toBe(true);
+    await act(async () => pending[1]!.resolve('STALE_CLOSED_DISCLOSURE'));
+    expect(panel.textContent).not.toContain('STALE_CLOSED_DISCLOSURE');
+
+    await act(async () => heading.click());
+    expect(pending).toHaveLength(3);
+    expect(feedback()?.dataset.reasoningReadState).toBe('loading');
+    await act(async () => pending[2]!.resolve('VERIFIED_REASONING'));
+    expect(feedback()).toBeNull();
+    expect(panel.querySelector('.reasoning-text')?.textContent).toBe('VERIFIED_REASONING');
+    expect(host.querySelector('.conversation-reasoning > button')).toBe(heading);
+  } finally {
+    await act(async () => root.unmount());
+    restoreLayout();
+    Object.assign(globalThis, previous);
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    dom.window.close();
+  }
+});
+
 test('verified reasoning survives a read epoch without reviving revoked, unrelated or late output', async () => {
   const dom = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost',
@@ -297,18 +402,22 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
   const fail = () =>
     act(async () => pending.at(-1)!.reject(Error('model_output_identity_mismatch')));
   try {
+    const feedback = () =>
+      host.querySelector<HTMLElement>('[data-reasoning-read-state]')?.dataset.reasoningReadState;
     available = false;
     await render();
-    expect(host.textContent).toBe('');
+    expect(feedback()).toBe('unavailable');
+    expect(host.querySelector('button')).toBeNull();
     expect(reads).toBe(0);
     available = true;
     await render();
+    expect(feedback()).toBe('loading');
     await fail();
-    expect(host.textContent).toBe('');
+    expect(feedback()).toBe('unavailable');
     revision = 'empty';
     await render();
     await finish('');
-    expect(host.textContent).toBe('');
+    expect(feedback()).toBe('unavailable');
     open = false;
     await render();
     open = true;
@@ -434,7 +543,8 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
     expect(host.textContent).toBe('');
     authorized = true;
     await render();
-    expect(host.textContent).toBe('');
+    expect(feedback()).toBe('loading');
+    expect(host.querySelector('.reasoning-text')).toBeNull();
     expect(reads).toBe(finalReads + 6);
     await finish('NEWLY_VERIFIED_AFTER_CAPABILITY_RESTORED');
     expect(host.textContent).toBe('NEWLY_VERIFIED_AFTER_CAPABILITY_RESTORED');
@@ -462,9 +572,11 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
       change();
       await render();
       expect(stale.signal.aborted).toBe(true);
-      expect(host.textContent).toBe('');
+      expect(feedback()).toBe('loading');
+      expect(host.querySelector('.reasoning-text')).toBeNull();
       await act(async () => stale.resolve('UNRELATED_LATE_OUTPUT'));
-      expect(host.textContent).toBe('');
+      expect(host.querySelector('.reasoning-text')).toBeNull();
+      expect(host.textContent).not.toContain('UNRELATED_LATE_OUTPUT');
       await finish('VERIFIED_CURRENT_IDENTITY');
       expect(host.textContent).toBe('VERIFIED_CURRENT_IDENTITY');
     }

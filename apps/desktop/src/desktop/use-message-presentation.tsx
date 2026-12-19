@@ -17,6 +17,7 @@ import {
   nativeAgentFollowUpName,
 } from '../native-agent-activity';
 import type { NativeBridge, NativeSessionSubmission } from '../native-bridge';
+import { NativeConversationShellOutput } from '../native-conversation-shell-output';
 import { NativeInteractionHistory } from '../native-interaction-history';
 import { NativeMessageText } from '../native-message-text';
 import { readNativeModelOutput } from '../native-model-output';
@@ -1062,6 +1063,50 @@ export function useMessagePresentation(
       },
       readAgentMessageBody,
       renderOriginal: renderNativeMessage,
+      renderShellOutput: (model, fact) => {
+        const executionId = fact?.shellJobExecutionId;
+        const message = messagesById.get(model.id);
+        if (
+          !bridge ||
+          !state ||
+          !selection?.viewSelection ||
+          !executionId ||
+          !fact.shellResultVerified ||
+          !fact.shellSession ||
+          !model.shell ||
+          model.shell.jobExecutionId !== executionId ||
+          model.executionUnconfirmed ||
+          executionUnconfirmed ||
+          selection.viewLoading ||
+          selection.permissionUnavailable ||
+          !message ||
+          message.originMessage ||
+          message.sessionId !== selection.session.id
+        )
+          return null;
+        return (
+          <NativeConversationShellOutput
+            key={JSON.stringify([
+              state.generation,
+              selection.viewSelection,
+              state.historyEpoch,
+              executionId,
+            ])}
+            bridge={bridge}
+            scope={{
+              generation: state.generation,
+              viewSelection: selection.viewSelection,
+              historyEpoch: state.historyEpoch ?? 0,
+              storeId: selection.storeId,
+              originStoreId: selection.storeId,
+              sessionId: selection.session.id,
+              workspaceId: selection.session.workspaceId,
+              executionId,
+            }}
+            fallback={model.shell.output}
+          />
+        );
+      },
       hasOriginal: (model) => {
         const message = messagesById.get(model.id);
         return (
@@ -1193,6 +1238,8 @@ export function useMessagePresentation(
     selection?.viewSelection ?? selection?.viewGeneration,
     selection?.session.workspaceId,
     selection?.permissionUnavailable,
+    selection?.viewLoading,
+    directory?.unavailable,
     selection?.canReadModelOutput,
     selection?.canReadWebSearchEvidence,
     messageReadAvailable,

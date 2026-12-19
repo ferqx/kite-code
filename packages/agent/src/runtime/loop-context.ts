@@ -313,6 +313,7 @@ export function createLoopContext(
             summary.output.content,
             (summaryExecution?.decisionSource as Record<string, Json> | null)
               ?.imageArchiveDirectory === true,
+            scope.bindings.tools.has('files.reinspect_images'),
           );
           const summaries = fresh.filter(
             (message) =>
@@ -519,6 +520,7 @@ export function createLoopContext(
                 retry?.attempt ?? initialAttempt,
                 error,
                 signal,
+                true,
               );
               // Keep the verified image members and request together across attempts.
               // The execution rechecks the route and sources at each dispatch.

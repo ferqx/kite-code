@@ -73,12 +73,17 @@ export interface ToolActivityState {
   onToggleItem: (id: string, open: boolean) => void;
 }
 
+export type TraceProcessPresentation = {
+  open: boolean;
+  liveReply?: { key: string; headerVisible: boolean };
+};
+
 export type RetainedEntry = {
   facts: readonly unknown[];
   content: ReactNode;
   turnStatus?: string;
   openTurns: string[];
-  traceProcesses: Map<string, boolean>;
+  traceProcesses: Map<string, TraceProcessPresentation>;
 };
 
 export type SharedTurnSummary =

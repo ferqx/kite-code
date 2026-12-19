@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { win32 } from 'node:path';
 import { verifyLaunchIdentitiesAsync } from '../jobs/launch-identity';
 import {
@@ -28,6 +28,7 @@ $nodes = $root.FindAll({ param($node) $true }, $true)
 if ($nodes.Count -gt 4096) { throw 'AST node limit' }
 $entryScript = $null
 $singleInvocation = $false
+$officeCliAlias = $false
 if ($errors.Count -eq 0 -and $null -eq $root.ScriptRequirements -and
     $null -eq $root.ParamBlock -and $null -eq $root.BeginBlock -and $null -eq $root.ProcessBlock -and
     $root.UsingStatements.Count -eq 0 -and $root.EndBlock.Unnamed -and
@@ -39,6 +40,12 @@ if ($errors.Count -eq 0 -and $null -eq $root.ScriptRequirements -and
             $invocation.InvocationOperator.ToString() -in 'Unknown','Ampersand') {
             $name = $invocation.GetCommandName()
             $singleInvocation = $true
+            $first = $invocation.CommandElements[0]
+            if ($invocation.InvocationOperator.ToString() -eq 'Ampersand' -and
+                $first -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $first.Extent.Text -match '^\\$(?:env:KITE_OFFICE_CLI|[{]env:KITE_OFFICE_CLI[}])$') {
+                $officeCliAlias = $true
+            }
             if ($name -match '[.]ps1$' -and ($name.Contains('\\') -or $name.Contains('/'))) {
                 $entryScript = $name
             }
@@ -80,7 +87,7 @@ foreach ($node in $nodes) {
 if ($tokens.Text -contains '--%') { $simple = $false }
 [Console]::WriteLine((ConvertTo-Json -Depth 6 -Compress -InputObject @{
     valid = $errors.Count -eq 0; simple = $simple; commands = $commands.ToArray(); redirects = $redirects.ToArray(); entryScript = $entryScript
-    singleInvocation = $singleInvocation
+    singleInvocation = $singleInvocation; officeCliAlias = $officeCliAlias; officeCliPlain = $tokens.Kind -notcontains 'Semi'
 }))`;
 
 type Argument = { value: string | null; parameter?: string; attached?: boolean };
@@ -97,6 +104,8 @@ type Syntax = {
   redirects: Argument[];
   entryScript: string | null;
   singleInvocation: boolean;
+  officeCliAlias?: boolean;
+  officeCliPlain?: boolean;
 };
 // Competing parent, child and step policies can assess the same exact command.
 // Share only bounded syntax. Scope and interpreter identity are checked per call.
@@ -419,6 +428,51 @@ function nativeArguments(invocation: Invocation) {
   return args;
 }
 
+// Platform-native spellings of the same deliberately narrow POSIX reads.
+function sha256LiteralPath(invocation: Invocation): string | undefined {
+  const args = invocation.arguments;
+  if (args.length !== 2 && args.length !== 4) return;
+  let file: string | undefined;
+  let algorithm = false;
+  for (let i = 0; i < args.length; i += 2) {
+    const [parameter, value] = [args[i], args[i + 1]];
+    if (parameter?.attached || value?.parameter || !value?.value) return;
+    const name = parameter?.parameter?.toLowerCase();
+    if (name === 'literalpath' && file === undefined) file = value.value;
+    else if (name === 'algorithm' && !algorithm && value.value.toLowerCase() === 'sha256')
+      algorithm = true;
+    else return;
+  }
+  return file;
+}
+
+async function verifiedQueryInput(
+  workspace: string,
+  cwd: string,
+  operand: string,
+  signal?: AbortSignal,
+) {
+  if (
+    operand.startsWith('-') ||
+    /^[\\/]{2}|^[a-z]:(?![\\/])/iu.test(operand) ||
+    /[*?[\]\p{Cc}\p{Cf}:]/u.test(operand.replace(/^[a-z]:/iu, '')) ||
+    operand
+      .split(/[\\/]/u)
+      .some((part) => part === '..' || (part.startsWith('.') && part !== '.')) ||
+    /\.(?:pem|key|p12|pfx)$/iu.test(operand)
+  )
+    return false;
+  const resolved = win32.resolve(cwd, operand);
+  if (!within(workspace, resolved) || !(await ordinaryWorkspacePath(workspace, resolved, signal)))
+    return false;
+  try {
+    const file = await lstat(resolved);
+    return file.isFile() && file.nlink === 1;
+  } catch {
+    return false;
+  }
+}
+
 function within(root: string, path: string) {
   const relative = win32.relative(root, path);
   return relative !== '..' && !relative.startsWith('..\\') && !win32.isAbsolute(relative);
@@ -457,6 +511,7 @@ export interface PowerShellClassification extends PowerShellAssessment {
   readonly reviewFiles?: ReturnType<typeof reviewFileCandidates>;
   readonly pinRipgrep?: 'command' | 'script';
   readonly gitQuery?: readonly string[];
+  readonly officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
 }
 
 export function createPowerShellCommandPolicy(
@@ -470,6 +525,7 @@ export function createPowerShellCommandPolicy(
     .update(JSON.stringify([shell.systemDirectory, identities]))
     .digest('hex');
   const systemRoot = win32.dirname(shell.systemDirectory);
+  const systemTar = win32.join(shell.systemDirectory, 'tar.exe');
   const bundledRg = rg.toLowerCase().replaceAll('/', '\\');
   return {
     assets: identities.map((identity) => ({ path: identity.canonical, digest: identity.digest! })),
@@ -555,6 +611,37 @@ export function createPowerShellCommandPolicy(
           else {
             gitQuery = query;
           }
+        } else if (
+          (name === 'get-filehash' && (bare || module === 'utility')) ||
+          invocation.name.toLowerCase().replaceAll('/', '\\') === systemTar.toLowerCase()
+        ) {
+          const sha = name === 'get-filehash';
+          const args = nativeArguments(invocation);
+          const file = sha
+            ? sha256LiteralPath(invocation)
+            : args?.length === 2 && args[0] === '-tf' && /\.zip$/iu.test(args[1] ?? '')
+              ? args[1]
+              : undefined;
+          if (
+            !syntax.singleInvocation ||
+            syntax.commands.length !== 1 ||
+            syntax.redirects.length > 0 ||
+            !file ||
+            !(await verifiedQueryInput(workspace, cwd, file, signal)) ||
+            (!sha &&
+              !(
+                (await lstat(systemTar).catch(() => null))?.isFile() &&
+                (await realpath(systemTar).catch(() => '')).toLowerCase() ===
+                  systemTar.toLowerCase()
+              ))
+          )
+            uncertain = true;
+          else {
+            // Ampersand by itself is not a simple PowerShell invocation. The
+            // proven single literal call to the system tar is the exception.
+            if (!sha) uncertain = !within(workspace, cwd) || !syntax.valid;
+            paths.push({ value: file, use: 'read' });
+          }
         } else if (specification) {
           if (!bare && module !== specification.module) uncertain = true;
           if (!argumentPaths(invocation, specification, paths)) uncertain = true;
@@ -613,6 +700,17 @@ export function createPowerShellCommandPolicy(
       const single =
         syntax.singleInvocation && syntax.commands.length === 1 ? syntax.commands[0] : undefined;
       const args = single && nativeArguments(single);
+      const officeName = syntax.officeCliAlias ? 'officecli' : single?.name;
+      const officeCli =
+        syntax.valid &&
+        syntax.officeCliPlain &&
+        !syntax.redirects.length &&
+        !network &&
+        args &&
+        officeName &&
+        /(?:^|[\\/])officecli(?:[.]exe)?$/iu.test(officeName)
+          ? { argv: [officeName, ...args], configuredAlias: syntax.officeCliAlias === true }
+          : undefined;
       const reviewFiles =
         single?.name && args ? reviewFileCandidates([single.name, ...args]) : undefined;
       return {
@@ -624,6 +722,7 @@ export function createPowerShellCommandPolicy(
         ...(syntax.entryScript ? { entryScript: syntax.entryScript } : {}),
         ...(single?.name && args ? { literalArgv: [single.name, ...args] } : {}),
         ...(reviewFiles ? { reviewFiles } : {}),
+        ...(officeCli ? { officeCli } : {}),
         ...(readOnly && pinRipgrep
           ? {
               pinRipgrep:

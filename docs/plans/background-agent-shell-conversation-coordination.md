@@ -6,6 +6,8 @@
 
 本方案面向真实会话中多个后台子 Agent 与有限 Shell 的派发、等待、部分结果、用户引导和停止。原“一个 child 回复后本轮回复失败”已从本机持久事件和结果 Artifact 定位为 child `suspended` 结果在 Kernel 接纳前被 Service 投影为 `unavailable` 的窗口；准确失败时序和仍需补验范围见第 7 节。
 
+[Kite Shell：一条命令、一张卡、结果按需交付](2026-12-19-shell-command-experience.md)已实施桌面归并和共享 Runtime 终态投影；macOS、Windows 的受控源码回归及未验收范围见子方案。
+
 ## 1. Kite 现状
 
 Kite 已有[执行手册](../handbook/features/execution.md)、[Builtin 工具契约](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/builtin-runtime/docs/tool-pipeline.md)、[CompletionGuard](../active/completion-guard.md)和 [Service owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/docs/runtime-application.md)：`task(background=true)` 返回 task ID；`task_wait` 对指定 1–8 个 task ID 做有限 wait-any；`task_read` 补读状态或报告。`shell_execute(yield_ms)` 返回 Shell 句柄，`shell_read` 按游标读取或等待，`shell_stop` 精确停止。required 子任务结果仍属于原 Run：唯一 watcher 先写结果 Artifact，Kernel 接纳后以低权限具名内容进入主模型输入。阶段 A–C 沿用这套权威，不另建结果收件箱、生命周期 registry 或 `await_agent`／`wait_shell` 同义工具。

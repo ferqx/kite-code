@@ -27,6 +27,9 @@ async function scenario(kind: string) {
     calls.push(actual);
   };
   const permissions = await import('@kite-ai/agent/permissions');
+  const installedReviewDigest = permissions.shellRiskReviewContractDigest;
+  const legacyReviewDigest = '9'.repeat(64);
+  const upgrade = kind === 'review-upgrade';
   const createPolicy = permissions.createPermissionPolicy;
   const createBusiness = permissions.createBusinessPermissionPolicy;
   let ordinary: Parameters<typeof createPolicy>[0]['describeCapability'] | undefined;
@@ -61,6 +64,7 @@ async function scenario(kind: string) {
   }));
   mock.module('@kite-ai/agent/permissions', () => ({
     ...permissions,
+    ...(upgrade ? { shellRiskReviewContractDigest: legacyReviewDigest } : {}),
     createPermissionPolicy(input: Parameters<typeof createPolicy>[0]) {
       if (input.readCheckContext) ordinary = input.describeCapability;
       return createPolicy(input);
@@ -352,15 +356,15 @@ async function scenario(kind: string) {
       input: {},
       signal: new AbortController().signal,
     });
-    if (kind === 'review-contract' || kind === 'custom-checker') {
-      const enabled = kind === 'review-contract';
+    if (kind === 'review-contract' || kind === 'custom-checker' || upgrade) {
+      const enabled = kind !== 'custom-checker';
       const snapshot = resolvedBinding!.snapshot as Record<
         string,
         import('@kite-ai/agent/extensions').Json
       >;
       expect(snapshot.defaultAutoReview).toBe(enabled ? 'shell_risk' : null);
       expect(snapshot.defaultAutoReviewDigest).toBe(
-        enabled ? permissions.shellRiskReviewContractDigest : undefined,
+        enabled ? (upgrade ? legacyReviewDigest : installedReviewDigest) : undefined,
       );
       const shellBehavior = resolvedBinding!.toolBehaviors!.find(
         (behavior) =>
@@ -398,10 +402,19 @@ async function scenario(kind: string) {
           workspace: (await store.getWorkspace('w'))!,
           signal: new AbortController().signal,
         };
+        if (upgrade)
+          mock.module('@kite-ai/agent/permissions', () => ({
+            ...permissions,
+            shellRiskReviewContractDigest: installedReviewDigest,
+          }));
         const rebound = await host.resolveRecoveryRunConfiguration!(recovery);
         try {
           expect((rebound.snapshot as Record<string, unknown>).defaultAutoReview).toBe(
             'shell_risk',
+          );
+          expect(rebound.snapshot).toEqual(resolvedBinding!.snapshot);
+          expect(rebound.toolBehaviors?.map((behavior) => behavior.configurationDigest)).toEqual(
+            resolvedBinding!.toolBehaviors?.map((behavior) => behavior.configurationDigest),
           );
           expect(rebound.authorizationCheck?.version).toBe(
             resolvedBinding!.authorizationCheck!.version,
@@ -413,6 +426,23 @@ async function scenario(kind: string) {
           ).toBeFunction();
         } finally {
           await rebound.dispose?.();
+        }
+        if (upgrade) {
+          const fresh = await host.resolveRunConfiguration!({
+            command,
+            session: recovery.session,
+            workspace: recovery.workspace,
+          });
+          try {
+            expect((fresh.snapshot as Record<string, unknown>).defaultAutoReviewDigest).toBe(
+              installedReviewDigest,
+            );
+            expect(fresh.authorizationCheck?.version).not.toBe(
+              resolvedBinding!.authorizationCheck!.version,
+            );
+          } finally {
+            await fresh.dispose?.();
+          }
         }
         const oldRun = structuredClone(run);
         delete (
@@ -633,6 +663,7 @@ if (process.argv[2] === '--fixture') {
     'task-and-static',
     'files-and-fallback',
     'review-contract',
+    'review-upgrade',
     'custom-checker',
   ])
     test(`registered capability descriptions preserve ${kind} routing`, async () => {

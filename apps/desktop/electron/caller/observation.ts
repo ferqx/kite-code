@@ -349,14 +349,33 @@ export async function startObservation(this: NativeCaller) {
               this.invalidateOutputLibrary();
               return;
             }
+            if (change.type === 'execution.output' || change.type === 'execution.finished') {
+              if (
+                this.selected &&
+                changedSession === this.selected &&
+                !this.observationUnavailable &&
+                !this.permissionUnavailable
+              ) {
+                const scope = {
+                  generation: this.generation,
+                  storeId: originalStore,
+                  sessionId: this.selected,
+                  viewSelection: this.selection,
+                  historyEpoch: this.historyEpoch,
+                };
+                if (this.toolMessages.watchesShellJob(scope, change.objectId))
+                  this.emit({
+                    kind: 'shellOutput.changed',
+                    ...scope,
+                    executionId: change.objectId,
+                    cursor: change.cursor,
+                  });
+              }
+              if (change.type === 'execution.output' && activity === null) return;
+            }
             // References surface through their owning message or file receipt.
             // A Job's saved output is read at its own requested high water.
-            if (
-              changedSession &&
-              activity === null &&
-              (change.type === 'artifact.published' || change.type === 'execution.output')
-            )
-              return;
+            if (changedSession && activity === null && change.type === 'artifact.published') return;
             const affectsEnvironment =
               !changedSession ||
               changedSession === this.selected ||

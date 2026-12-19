@@ -11,7 +11,7 @@ if (process.platform !== 'win32') throw Error('windows_shell_load_requires_windo
 const mode = process.argv[2] ?? 'default';
 if (!['default', '32'].includes(mode)) throw Error('windows_shell_load_mode_invalid');
 const commandsPerSession = mode === 'default' ? 5 : 1;
-const concurrentPerSession = Math.min(commandsPerSession, 4);
+const concurrentPerSession = commandsPerSession;
 const sessions = Array.from(
   { length: mode === 'default' ? 2 : 32 },
   (_, i) => `load-${String(i).padStart(2, '0')}`,
@@ -302,11 +302,7 @@ try {
       throw Error(`windows_shell_load_failed:${JSON.stringify(all)}`);
     const saturated = sessions.every((id) => {
       const own = all.filter((row) => row.session_id === id);
-      return (
-        own.filter(({ state }) => state === 'running').length === concurrentPerSession &&
-        own.filter(({ state }) => state === 'planned').length ===
-          commandsPerSession - concurrentPerSession
-      );
+      return own.length === commandsPerSession && own.every(({ state }) => state === 'running');
     });
     return all.length === submitted &&
       saturated &&
@@ -315,44 +311,24 @@ try {
       : undefined;
   }, 'expected_per_session_saturation');
   const running = initial.filter((row) => row.state === 'running');
-  const queued = initial.filter((row) => row.state === 'planned');
   for (const row of initial) {
     const job = await store.getExecution(row.id);
     const command = (job?.input as { command?: string } | null | undefined)?.command;
     assert.ok(command);
     const label = /export KITE_LOAD_STATE=(load-\d{2}-\d+);/.exec(command)?.[1];
-    assert.ok(label && label.startsWith(`${row.session_id}-`));
+    assert.ok(label);
+    assert.ok(label.startsWith(`${row.session_id}-`));
     labels.set(row.id, label);
   }
   assert.equal(new Set(labels.values()).size, submitted);
   for (const row of running) await observeRunning(row);
-  mark('held_running', { running: running.length, queued: queued.length });
-  if (mode === 'default') {
-    const [cancelledQueued, replacement] = queued;
-    assert.ok(cancelledQueued && replacement);
-    assert.notEqual(cancelledQueued.session_id, replacement.session_id);
-    const queuedMs = await cancelExact([cancelledQueued]);
-    assert.equal((await store.getExecution(cancelledQueued.id))?.reference, null);
-    assert.equal(existsSync(join(workspace, `ready-${labels.get(cancelledQueued.id)}`)), false);
-    assert.equal((await store.getExecution(replacement.id))?.status, 'planned');
-    const cancelledRunning = running.find((row) => row.session_id === replacement.session_id);
-    assert.ok(cancelledRunning);
-    const runningMs = await cancelExact([cancelledRunning]);
-    await until(
-      async () =>
-        (await store.getExecution(replacement.id))?.status === 'running' &&
-        existsSync(join(workspace, `ready-${labels.get(replacement.id)}`))
-          ? true
-          : undefined,
-      'replacement_in_original_session',
-    );
-    await observeRunning(replacement);
-    mark('cancelled_queued_and_running', { queuedMs, runningMs });
-  } else {
-    const victims = running.slice(-8);
-    const ms = await cancelExact(victims);
-    mark('cancelled_subset', { count: victims.length, ms });
-  }
+  mark('held_running', { running: running.length, queued: 0 });
+  const victims =
+    mode === 'default'
+      ? sessions.map((sessionId) => running.find((row) => row.session_id === sessionId)!)
+      : running.slice(-8);
+  const ms = await cancelExact(victims);
+  mark('cancelled_subset', { count: victims.length, ms });
   writeFileSync(join(workspace, 'release-all'), 'release');
   const terminal = await until(async () => {
     const all = await rows();

@@ -453,6 +453,7 @@ export default {
   'waitTimedOutPending': '時間切れ · 実行待ち',
   'waitTimedOutCommandStillRunning': '時間切れ · コマンド実行中',
   'stopRequestedWaitingForExit': '停止要求済み、終了待ち',
+  'shellStopOutcomeUnknown': '停止結果は不明',
   'commandResultUnavailable': 'コマンド結果なし',
   'accepted': '受理済み',
   'startResultUnavailable': '起動結果なし',

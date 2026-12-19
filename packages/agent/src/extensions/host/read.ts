@@ -647,13 +647,16 @@ export async function readCompactedDecisionEvidence(
     if (!inRun(summary) || summary.kind !== 'model' || summary.modelDispatched !== true) continue;
     const output = await readers.readModelOutput({ ...readScope, executionId: summary.id });
     if (!output.output.complete || output.output.toolCalls.length) continue;
-    const expected = imageArchiveSummaryText(
-      output.output.content,
-      (summary.decisionSource as Record<string, Json> | null)?.imageArchiveDirectory === true,
-    );
+    const archiveDirectory =
+      (summary.decisionSource as Record<string, Json> | null)?.imageArchiveDirectory === true;
+    // Read old sealed requests without changing their exact source text.
+    const expected = new Set([
+      imageArchiveSummaryText(output.output.content, archiveDirectory),
+      imageArchiveSummaryText(output.output.content, archiveDirectory, false),
+    ]);
     if (
       summaries.some(
-        (message) => message.sourceIds![0] === compressionId && message.content === expected,
+        (message) => message.sourceIds![0] === compressionId && expected.has(message.content),
       )
     ) {
       compacted = true;

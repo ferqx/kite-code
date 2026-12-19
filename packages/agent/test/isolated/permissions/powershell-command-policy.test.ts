@@ -324,6 +324,31 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       const read = await policy.assess(
         "Get-ChildItem -Name; Get-Content -LiteralPath '中文文件.txt' | rg.exe --no-config '你好'",
       );
+      writeFileSync(join(workspace, 'hash input.txt'), 'plain');
+      writeFileSync(join(workspace, '.env'), 'protected test text');
+      writeFileSync(join(workspace, 'entries.zip'), 'fixture for static classification');
+      const systemTar = shell.systemDirectory + '\\tar.exe';
+      for (const command of [
+        "Get-FileHash -Algorithm SHA256 -LiteralPath 'hash input.txt'",
+        "Microsoft.PowerShell.Utility\\Get-FileHash -LiteralPath 'hash input.txt'",
+        `& '${systemTar}' -tf entries.zip`,
+      ])
+        expect(await policy.assess(command), command).toMatchObject({
+          readOnly: true,
+          uncertain: false,
+        });
+      for (const command of [
+        "Get-FileHash -LiteralPath 'hash input.txt' -Algorithm MD5",
+        "Get-FileHash -LiteralPath '.env' -Algorithm SHA256",
+        "Get-FileHash -Path 'hash input.txt' -Algorithm SHA256",
+        "Get-FileHash -LiteralPath '..\\outside\\hash input.txt' -Algorithm SHA256",
+        "Get-FileHash -LiteralPath 'hash input.txt' > output.txt",
+        "Get-FileHash -LiteralPath 'hash input.txt'; Set-Content other.txt x",
+        'tar.exe -tf entries.zip',
+        `& '${systemTar}' -xf entries.zip`,
+      ])
+        expect(await policy.assess(command), command).toMatchObject({ readOnly: false });
+
       expect(read).toMatchObject({
         readOnly: true,
         pinRipgrep: 'script',

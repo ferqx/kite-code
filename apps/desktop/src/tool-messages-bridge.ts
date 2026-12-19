@@ -239,6 +239,11 @@ export type NativeToolMessageFact = Pick<
   shellResultVerified?: boolean;
   /** Exact numeric Shell session page, bound to the original Job and starter Tool. */
   shellSession?: NativeShellSessionReceipt;
+  /** Verified stop request bound to the exact Job and original starter. */
+  shellStop?: Pick<
+    NativeShellSessionReceipt,
+    'sessionId' | 'jobExecutionId' | 'starterExecutionId' | 'terminal'
+  >;
   /** Original Job identity and, when observed, a proved background command exit. */
   shellJobExecutionId?: string;
   shellJobSettlement?: {

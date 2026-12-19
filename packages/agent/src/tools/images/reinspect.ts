@@ -98,13 +98,13 @@ export function createReinspectImagesTool(
             }),
           };
         const refs = [];
-        for (const [i, content] of result.parts.entries()) {
+        for (const [i, part] of result.parts.entries()) {
           ctx.signal.throwIfAborted();
           refs.push(
             await ctx.artifacts.publish({
               key: `source-image-${ordinals[i]}`,
-              content,
-              mediaType: 'image/png',
+              content: part.bytes,
+              mediaType: part.mediaType,
             }),
           );
         }

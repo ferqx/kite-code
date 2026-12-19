@@ -16,6 +16,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
+use std::time::Instant;
 use windows::Win32::Foundation::{CloseHandle, ERROR_BROKEN_PIPE, HANDLE};
 
 use windows::Win32::Storage::FileSystem::{
@@ -506,11 +507,36 @@ impl Drop for DirectInvocationCleanup {
         }
     }
 }
+// Best-effort private stderr observation. Never part of the control frames or cleanup proof.
+struct ShellPreparationTiming {
+    started: Instant,
+    acl_prepared_ms: Option<u128>,
+    child_started_ms: Option<u128>,
+}
+
+impl Drop for ShellPreparationTiming {
+    fn drop(&mut self) {
+        let measurement =
+            |value: Option<u128>| value.map_or_else(|| "-".to_owned(), |ms| ms.to_string());
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "kite-windows-runner[preparation]: {},{}",
+            measurement(self.acl_prepared_ms),
+            measurement(self.child_started_ms)
+        );
+    }
+}
+
 fn execute_restricted_token_invocation(
     request: &InvocationRequest,
     shell: PinnedExecutable,
     output_writer: ControlFrameWriter,
 ) -> Result<(), String> {
+    let mut timing = ShellPreparationTiming {
+        started: Instant::now(),
+        acl_prepared_ms: None,
+        child_started_ms: None,
+    };
     let name = &request.invocation_name;
     let direct = &request.direct_workspace;
     let approved_filesystem = matches!(request.filesystem_scope, FilesystemScope::FullAccess);
@@ -572,6 +598,7 @@ fn execute_restricted_token_invocation(
         cancel_watcher.stop_and_join()?;
         return Ok(());
     }
+    timing.acl_prepared_ms = Some(timing.started.elapsed().as_millis());
     runner_debug("restricted-token direct workspace ACLs prepared");
     let mut cleanup = DirectInvocationCleanup::new(security);
 
@@ -661,6 +688,7 @@ fn execute_restricted_token_invocation(
         )
     }
     .map_err(|error| error.to_string())?;
+    timing.child_started_ms = Some(timing.started.elapsed().as_millis());
     drop(shell);
     runner_debug("restricted-token process launched");
 

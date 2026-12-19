@@ -32,7 +32,8 @@ import {
 } from '../src/tool-request-target';
 import { nativeMcpServerName } from './mcp-tool-label';
 import { nativeText } from './native-copy';
-import { nativeToolImages } from './tool-images';
+import { numericShellStopReceipt } from './numeric-shell-stop-receipt';
+import { nativeLocalToolImageType, nativeToolImages } from './tool-images';
 
 function receiptImages(execution: Execution) {
   try {
@@ -311,7 +312,7 @@ function shellInput(
     (!original || original[commandOperation ? 'key' : 'shellId'] === shellId)
       ? { shellId }
       : {}),
-    ...(operation === 'read' &&
+    ...((operation === 'read' || operation === 'stop') &&
     typeof shellId === 'number' &&
     Number.isSafeInteger(shellId) &&
     shellId > 0 &&
@@ -761,6 +762,7 @@ function numericShellReceipt(
   };
 }
 
+/** Accept only a host receipt produced by the exact numeric stop call. */
 export function nativeLegacyShellOutput(execution: Execution) {
   const details = object(object(execution.result)?.details);
   return (
@@ -1466,10 +1468,17 @@ export function nativeToolMessageFact({
   let shellResultVerified = false;
   let shellJobExecutionId: string | undefined;
   let shellSession: NativeToolMessageFact['shellSession'];
+  let shellStop: NativeToolMessageFact['shellStop'];
   let shellOutputReceipt: NativeToolMessageFact['shellOutputReceipt'];
   let shellExecutionEnvironment: NativeToolMessageFact['shellExecutionEnvironment'];
   if (shell && details && typeof details.session_id === 'number') {
     try {
+      const stopped = numericShellStopReceipt(execution, shell, details, result.content);
+      if (stopped) {
+        shellStop = stopped.shellStop;
+        shellOutputReceipt = stopped.shellOutputReceipt;
+        shellResultVerified = true;
+      }
       const numeric = numericShellReceipt(execution, shell, call, details, result.content);
       if (numeric) {
         shellSession = numeric.shellSession;
@@ -1862,6 +1871,7 @@ export function nativeToolMessageFact({
     ...(shellResultVerified ? { shellResultVerified: true } : {}),
     ...(shellJobExecutionId ? { shellJobExecutionId } : {}),
     ...(shellSession ? { shellSession } : {}),
+    ...(shellStop ? { shellStop } : {}),
     ...(shellOutputReceipt ? { shellOutputReceipt } : {}),
     ...(legacyShellOutput
       ? {
@@ -1941,7 +1951,9 @@ function nativeImageReinspection(
       const ref = object(image),
         scope = object(ref?.scope);
       return (
-        ref?.mediaType === 'image/png' && scope?.kind === 'execution' && scope.id === execution.id
+        nativeLocalToolImageType(ref?.mediaType) !== undefined &&
+        scope?.kind === 'execution' &&
+        scope.id === execution.id
       );
     })
   )

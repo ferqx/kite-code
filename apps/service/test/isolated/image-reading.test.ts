@@ -116,7 +116,7 @@ async function wireRequest(request: ModelRequest, protocol: 'responses' | 'chat-
   }
   return wire;
 }
-async function fixture() {
+async function fixture(legacySetting = false) {
   const root = temporaryDirectory('kite-service-image-'),
     workspace = join(root, 'workspace');
   mkdirSync(workspace);
@@ -127,6 +127,7 @@ async function fixture() {
     user,
     JSON.stringify({
       modelId: 'fixed',
+      ...(legacySetting ? { tools: [{ id: 'files.reinspect_images' }] } : {}),
       models: [
         { id: 'fixed', provider: 'compatible', model: 'unused', baseURL: 'http://127.0.0.1:9/v1' },
       ],
@@ -497,87 +498,37 @@ test('default assembly binds saved originals and refuses private paths, wrong-se
   }
 }, 30000);
 
-test('default Service registers archive lookup only through an authorized read tool; SDK visuals follow selected original ordinals without rerunning the source', async () => {
-  const f = await fixture();
-  const paths = [1, 2, 3, 4].map((n) => join(f.workspace, 'archived-' + n + '.png'));
-  for (const [i, p] of paths.entries()) writeFileSync(p, png(i === 3));
+test('fresh runs retire configured archive reinspection while preserving archived pixels after reopening', async () => {
+  const f = await fixture(true);
+  const path = join(f.workspace, 'archived.png');
+  writeFileSync(path, png(true));
   try {
-    const orig = await f.run([{ id: 'origin-img', paths }]);
-    expect(orig.run.status).toBe('completed');
-    const bytes = orig.requests.at(-1)?.messages.find((m) => m.toolCallId === 'origin-img')
-      ?.images?.[3];
-    expect(bytes).toBeDefined();
-    expect(
-      orig.requests.at(-1)?.messages.find((m) => m.toolCallId === 'origin-img')?.images?.[0],
-    ).not.toEqual(bytes);
-    for (const p of paths) unlinkSync(p);
-    await f.restart();
-    const list = await f.run([{ id: 'ls-archive', reinspection: { list: true } }]);
-    expect(list.run.status).toBe('completed');
-    const get = async (id: string) => {
-      const e = (await f.store.listExecutions('s')).find((e) => e.callId === id);
-      expect(e).toBeDefined();
-      return e!;
-    };
-    const le = await get('ls-archive');
-    expect(le.status).toBe('succeeded');
-    const sources = JSON.parse(String((le.result as { content: string }).content)).sources;
-    expect(sources).toHaveLength(1);
-    expect(sources[0].sourceCount).toBe(4);
-    const inspect = await f.run([
-      { id: 'read-archive', reinspection: { locator: sources[0].locator, ordinals: [4] } },
-    ]);
-    expect((await get('read-archive')).status).toBe('succeeded');
-    const r = inspect.requests.at(-1)!;
-    expect(r.messages.find((m) => m.toolCallId === 'read-archive')?.images).toEqual([bytes!]);
-    const actual = await wireRequest(r, 'responses');
-    expect(JSON.stringify(actual)).toContain(bytes!.data);
-    const delivery = JSON.parse(
-      r.messages.find((m) => m.toolCallId === 'read-archive')!.content,
-    ).imageAvailability;
-    expect(delivery).toMatchObject({ locator: sources[0].locator, ordinals: [4], sourceCount: 4 });
-    const repeat = await f.run([
-      {
-        id: 'read-four-again',
-        reinspection: { locator: delivery.locator, ordinals: delivery.ordinals },
-      },
-    ]);
-    const again = repeat.requests.at(-1)!.messages.find((m) => m.toolCallId === 'read-four-again')!;
-    expect(again.images).toEqual([bytes!]);
-    expect(JSON.parse(again.content).imageAvailability).toMatchObject({
-      locator: sources[0].locator,
-      ordinals: [4],
-      sourceCount: 4,
-    });
-    const history = (await f.runtime.getView('s')).messages;
-    for (const prior of ['read-archive', 'ls-archive']) {
-      const row = history.find((m) => m.role === 'tool' && m.toolCallId === prior)!;
-      const locator = { messageId: row.id, seq: row.seq, executionId: (await get(prior)).id };
-      const rejected = await f.run([
-        { id: 'reject-' + prior, reinspection: { locator, ordinals: [1] } },
-      ]);
-      const message = rejected.requests
-        .at(-1)!
-        .messages.find((m) => m.toolCallId === 'reject-' + prior)!;
-      expect(message.images).toBeUndefined();
-      expect(message.content).toContain('image_source_unverified');
-      expect(message.content).not.toContain(locator.executionId);
-    }
-    const denied = await f.run(
-      [{ id: 'foreign-archive', reinspection: { locator: sources[0].locator, ordinals: [1] } }],
-      'other',
+    const original = await f.run([{ id: 'origin-img', path }]);
+    expect(original.run.status).toBe('completed');
+    const first = original.requests[0]!;
+    expect(first.tools.some(({ id }) => id === 'files.view_images' || id === 'view_images')).toBe(
+      true,
     );
-    const msg = denied.requests.at(-1)!.messages.find((m) => m.toolCallId === 'foreign-archive');
-    expect(msg?.images).toBeUndefined();
-    expect(msg?.content).not.toContain(sources[0].locator.executionId);
-    expect(msg?.content).toContain('image_source_unverified');
-    f.deny();
-    await f.run([{ id: 'permission-denied', reinspection: { list: true } }]);
-    expect((await get('permission-denied')).status).not.toBe('succeeded');
     expect(
-      (await f.store.listExecutions('s')).filter((e) => e.definitionId === 'files.view_images'),
-    ).toHaveLength(1);
+      first.tools.some(({ id }) => id === 'files.reinspect_images' || id === 'reinspect_images'),
+    ).toBe(false);
+    const image = original.requests.at(-1)!.messages.find((m) => m.toolCallId === 'origin-img')!;
+    expect(image.images).toHaveLength(1);
+    expect(image.content).not.toContain('Use reinspect_images');
+    unlinkSync(path);
+    await f.restart();
+    const next = await f.run([{ id: 'retired-call', reinspection: { list: true } }]);
+    expect(
+      next.requests[0]!.tools.some(
+        ({ id }) => id === 'files.reinspect_images' || id === 'reinspect_images',
+      ),
+    ).toBe(false);
+    const recovered = next.requests[0]!.messages.find((m) => m.toolCallId === 'origin-img');
+    expect(recovered?.images).toEqual(image.images);
+    const rows = await f.store.listExecutions('s');
+    expect(rows.filter((row) => row.definitionId === 'files.view_images')).toHaveLength(1);
+    expect(rows.some((row) => row.definitionId === 'files.reinspect_images')).toBe(false);
   } finally {
     await f.close();
   }
-}, 45000);
+}, 30000);

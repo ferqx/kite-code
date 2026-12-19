@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { ArtifactRef, ToolContext, ToolDefinition } from '../../extensions';
 import { AgentError, type Json } from '../../storage/types';
-import { imageBatchBytes, imageBatchCount, imageInputBytes } from './format';
+import {
+  imageBatchBytes,
+  imageBatchCount,
+  imageInputBytes,
+  type LocalImageMediaType,
+} from './format';
 import { imagePaths } from './input';
-import { ImageProcessCleanupError, processImage } from './processor';
+import { ImageProcessCleanupError, processViewImage } from './processor';
 
 export interface ImageSource {
   path: string;
@@ -25,7 +30,7 @@ export function createViewImagesTool(
     version: '1',
     model: { name: 'view_images' },
     description:
-      'View 1 to 10 local PNG, JPEG, WebP or GIF images as actual model visual input. Use paths for an ordered list of distinct paths, or path for one image; never both. Paths are workspace-relative or exact absolute paths, including permitted external files and saved input originals. No URLs. Per image: at most 16 MiB source, 32 million pixels and 16384 pixels per side; apply EXIF, use the first animation frame, fit inside 2048 pixels without enlarging, and publish PNG at most 8 MiB. All output PNGs together must fit 16 MiB. Process sequentially; if any image fails or a limit is exceeded, the whole call fails and no images are delivered to the model. Metadata and visual inputs follow the requested order. Read-only; no edit baseline. Failures do not authorize another path or permission bypass.',
+      'View 1 to 10 local PNG, JPEG, WebP or GIF images as actual model visual input. Use paths for an ordered list of distinct paths, or path for one image; never both. Paths are workspace-relative or exact absolute paths, including permitted external files and saved input originals. No URLs. Validated original bytes are delivered with their actual format, existing metadata and animation intact. Supported animation depends on the selected model provider. Limits: 16 MiB source, 32 million decoded pixels and 16384 pixels per side; 8 MiB delivered per image and 16 MiB per batch. An exceeded limit or invalid image fails the batch without delivering partial images. No automatic resizing, conversion or batch splitting. Read-only; no edit baseline. Failures do not authorize another path or permission bypass.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -53,23 +58,28 @@ export function createViewImagesTool(
     contextDiscovery: 'read_only',
     async execute(input, context) {
       if (!context.artifacts) throw new AgentError('artifact_publication_unavailable');
-      const images: { png: Uint8Array; metadata: Record<string, Json> }[] = [];
+      const images: {
+        bytes: Uint8Array;
+        mediaType: LocalImageMediaType;
+        metadata: Record<string, Json>;
+      }[] = [];
       try {
         const paths = imagePaths(input);
         const read = typeof source === 'function' ? source : await source.prepare(paths, context);
         let size = 0;
         for (const path of paths) {
-          const result = await processImage(async (signal) => {
+          const result = await processViewImage(async (signal) => {
             const value = await read(path, context, signal);
             signal.throwIfAborted();
             if (value.bytes.length > imageInputBytes) throw new AgentError('image_input_too_large');
             return value;
           }, context.signal);
           context.signal.throwIfAborted();
-          size += result.png.length;
+          size += result.bytes.length;
           if (size > imageBatchBytes) throw new AgentError('image_batch_too_large');
           images.push({
-            png: result.png,
+            bytes: result.bytes,
+            mediaType: result.mediaType,
             metadata: {
               path: result.source.path,
               sourceHash:
@@ -98,8 +108,8 @@ export function createViewImagesTool(
         references.push(
           await context.artifacts.publish({
             key: images.length === 1 ? 'image' : `image-${index + 1}`,
-            content: image.png,
-            mediaType: 'image/png',
+            content: image.bytes,
+            mediaType: image.mediaType,
           }),
         );
       }

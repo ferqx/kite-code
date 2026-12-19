@@ -46,6 +46,10 @@ type Options = {
   ) => ReactNode;
   readAgentMessageBody?: (fact: NativeToolMessageFact, signal: AbortSignal) => Promise<string>;
   renderOriginal: (message: DesktopMessage, open: boolean) => ReactNode;
+  renderShellOutput?: (
+    message: DesktopMessage,
+    fact: NativeToolMessageFact | undefined,
+  ) => ReactNode;
   hasOriginal?: (message: DesktopMessage) => boolean;
   hasDeferredText?: (message: DesktopMessage) => boolean;
   agentProps?: (
@@ -760,7 +764,7 @@ export function renderNativeToolGroup(
           if (!model) return false;
           const fact = factFor(model);
           if (fact?.planWriteFile) return false;
-          if (fact?.shellOutputError) return true;
+          if (fact?.shellOutputError || options.renderShellOutput?.(model, fact)) return true;
           return !model.agentWait && !model.shell && !model.webFetchBatch
             ? hasDeferredOriginal(model)
             : false;
@@ -768,7 +772,10 @@ export function renderNativeToolGroup(
         renderChildren={(_id, open, messageId) => {
           const model = messageId === undefined ? undefined : originals.get(messageId);
           if (model && factFor(model)?.planWriteFile) return null;
-          if (model && factFor(model)?.shellOutputError)
+          const fact = model && factFor(model);
+          const shellOutput = model && open && options.renderShellOutput?.(model, fact);
+          if (shellOutput) return shellOutput;
+          if (model && fact?.shellOutputError)
             return (
               <p key={messageId} role="status">
                 {displayText('activity', 'couldNotReadSavedOutput')}

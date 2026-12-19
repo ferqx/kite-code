@@ -450,6 +450,7 @@ export default {
   'waitTimedOutPending': '시간 초과 · 실행 대기 중',
   'waitTimedOutCommandStillRunning': '시간 초과 · 명령 실행 중',
   'stopRequestedWaitingForExit': '중지 요청됨, 종료 대기 중',
+  'shellStopOutcomeUnknown': '중지 결과를 확인할 수 없음',
   'commandResultUnavailable': '명령 결과 없음',
   'accepted': '접수됨',
   'startResultUnavailable': '시작 결과 없음',

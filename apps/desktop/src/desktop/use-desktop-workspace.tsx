@@ -205,6 +205,8 @@ export function useDesktopWorkspace(
           } else childReader.current.advanceChild(event);
           return;
         }
+        // The open Shell card owns this output-only invalidation.
+        if (event.kind === 'shellOutput.changed') return;
         if (event.kind === 'context.estimateReady') {
           getConversationSummary().updateContextEstimate(event);
           return;

@@ -175,6 +175,50 @@ export function registerCollaborationTests() {
       );
       return messages;
     };
+    function stop(
+      seq: number,
+      status: 'running' | 'cancelled' | 'succeeded',
+      overrides: { job?: string; starter?: string; receiptId?: string } = {},
+    ): ReturnType<typeof receipt> {
+      const tool = receipt(seq, 'running', '', undefined, 0);
+      const id = tool.execution.id;
+      const original = tool.execution.result as {
+        details: { ref: Record<string, string>; execution: Record<string, unknown> };
+      };
+      const visible = {
+        session_id: 7,
+        status,
+        terminal: status !== 'running',
+        cancel_requested: true,
+      };
+      const content = JSON.stringify(visible);
+      return {
+        message: { ...tool.message, content },
+        execution: {
+          ...tool.execution,
+          definitionId: 'shell.stop',
+          result: {
+            outcome: 'succeeded',
+            content,
+            details: {
+              ...visible,
+              cancelRequested: true,
+              command_id: `shell-stop-${overrides.receiptId ?? id}`,
+              cancellation_execution_id: id,
+              ref: { ...original.details.ref, executionId: overrides.job ?? 'job' },
+              execution: {
+                ...original.details.execution,
+                id: overrides.job ?? 'job',
+                parentExecutionId: overrides.starter ?? 'starter',
+                status,
+                result: visible.terminal ? { outcome: status, content: 'original' } : null,
+              },
+            },
+          },
+        },
+      };
+    }
+
     try {
       const planned = receipt(1, 'planned', '', undefined, 0);
       const job: NativeToolExecution = {
@@ -212,6 +256,60 @@ export function registerCollaborationTests() {
       expect(f.host.querySelector('.shell-output')).toBe(output);
       expect(output.textContent).toContain('one');
       expect(output.textContent).not.toContain('等待输出');
+      const stoppingJob = {
+        ...job,
+        cancelRequestedAt: 23,
+      };
+      expect(project([planned], stoppingJob)[0]?.shell).toMatchObject({
+        jobStatus: 'running',
+        cancelRequested: true,
+      });
+      expect(
+        project([planned], { ...stoppingJob, originStoreId: 'other' })[0]?.shell,
+      ).not.toHaveProperty('cancelRequested');
+      const requested = stop(4, 'running');
+      const stopped = stop(5, 'cancelled');
+      const pending = await render([starter, running, requested]);
+      expect(pending.filter((entry) => entry.role === 'tool')).toHaveLength(1);
+      expect(pending[0]?.shell).toMatchObject({
+        command,
+        jobStatus: 'running',
+        cancelRequested: true,
+        output: 'one\n',
+      });
+      expect(f.host.querySelector('.shell-output')).toBe(output);
+      expect(row.textContent).toContain('已请求停止，等待结束');
+      expect(output.textContent).not.toContain('已停止');
+      const cancelled = await render([starter, running, requested, stopped]);
+      expect(cancelled.filter((entry) => entry.role === 'tool')).toHaveLength(1);
+      expect(cancelled[0]).toMatchObject({
+        id: starter.message.id,
+        status: 'cancelled',
+        shell: { command, jobStatus: 'cancelled', output: 'one\n' },
+      });
+      expect(f.host.querySelector('.shell-output')).toBe(output);
+      expect(row.textContent).toContain('已停止');
+      expect(output.textContent).toContain('已停止');
+      const unknown = project([planned], { ...stoppingJob, status: 'outcome_unknown' });
+      expect(unknown[0]).toMatchObject({
+        status: 'unknown',
+        shell: { jobStatus: 'outcome_unknown', cancelRequested: true },
+      });
+      const naturallyExited = project([starter, running, stop(4, 'succeeded')]);
+      expect(naturallyExited[0]?.shell?.jobStatus).toBe('succeeded');
+      expect(project([starter, running, stop(4, 'running', { job: 'foreign' })])).toHaveLength(2);
+      expect(project([starter, running, stop(4, 'running', { starter: 'foreign' })])).toHaveLength(
+        2,
+      );
+      expect(project([requested])).toHaveLength(1);
+      const malformed = stop(4, 'running', { receiptId: 'foreign' });
+      const badFact = nativeToolMessageFact({
+        ...malformed,
+        messages: [malformed.message],
+        sessionId: 's',
+      });
+      expect(badFact?.shellStop).toBeUndefined();
+      expect(badFact?.shellResultVerified).toBeUndefined();
       const completed = await render([starter, running, failed]);
       expect(completed[0]).toMatchObject({
         id: starter.message.id,

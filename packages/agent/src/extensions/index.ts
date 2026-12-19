@@ -81,7 +81,8 @@ export interface ToolContext extends ActionContext {
   requestInteraction(input: { kind: 'question' | 'plan_review'; request: Json }): Promise<Json>;
 }
 export interface ResourceCapacity {
-  readonly model: number;
+  /** Host-configured total permits for the shared model slot; absent if not limited. */
+  readonly model?: number;
   readonly process: number;
 }
 export interface ResourceRequest {

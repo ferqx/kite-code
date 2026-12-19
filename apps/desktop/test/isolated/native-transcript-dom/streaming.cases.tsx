@@ -1351,6 +1351,27 @@ export function registerStreamingTests() {
         },
       ]);
       expect(f.host.querySelector('.model-connection')?.textContent).toBe('正在尝试重连');
+      await draw([input], running, [
+        {
+          ...attempts[0]!,
+          result: {
+            code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:connection_failed',
+            incomplete: true,
+            modelFailure: { detail: 'connection_interrupted' },
+          },
+        },
+        {
+          ...attempts[1]!,
+          status: 'running',
+          result: null,
+          modelRetry: {
+            ...attempts[1]!.modelRetry!,
+            reason: 'connection_failed',
+            maxAttempts: 2,
+          },
+        },
+      ]);
+      expect(f.host.querySelector('.model-connection')?.textContent).toBe('正在尝试重连');
       await draw(
         [input],
         { ...completed, status: 'failed', reason: 'model_reconnect_exhausted' },

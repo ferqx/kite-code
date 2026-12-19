@@ -22,6 +22,8 @@ Status: implemented
 
 工具模型名与内部标识按用户最终要求统一为`view_images`／`files.view_images@1`，公开工厂为`createViewImagesTool`；不保留旧名称别名、兼容分支或数据迁移。版本保持1，`path/paths`参数与图像处理合同保持。
 
+2026-12-20 的新决定仅替代上述 PNG 规范化交付，保留原路径权限、完整解码、原件校验、退出证据和批次全部成功后发布。`view_images` 给模型的是通过校验的原始字节及 MIME，包括 GIF，不主动应用 EXIF、缩放、取首帧或拆批。历史 PNG 不迁移，仍按旧执行引用读取。普通附件、生成图片和文档预览不受此改动影响。
+
 ## Alternatives considered
 
 - 直接复用 Canvas：依赖最少，但实际截断样本仍可解码成功，不能把它当完整图片证明。

@@ -721,10 +721,16 @@ export type NativeHistoryChange = {
   readonly cursor: string;
 };
 
+export type NativeShellOutputChange = Omit<NativeHistoryChange, 'kind'> & {
+  readonly kind: 'shellOutput.changed';
+  readonly executionId: string;
+};
+
 export type NativeEvent =
   | NativeWorkspaceChangeEvent
   | NativePluginProgress
   | NativeHistoryChange
+  | NativeShellOutputChange
   | {
       readonly kind: 'planMode.closed';
       readonly generation: number;
@@ -763,10 +769,19 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
       return event as ScopedEvent;
     return;
   }
-  if ('kind' in value && value.kind === 'messages.changed') {
-    const event = value as Partial<NativeHistoryChange>;
+  if (
+    'kind' in value &&
+    (value.kind === 'messages.changed' || value.kind === 'shellOutput.changed')
+  ) {
+    const event = value as Partial<NativeHistoryChange | NativeShellOutputChange>;
+    const shell = value.kind === 'shellOutput.changed';
     if (
-      Object.keys(event).length !== 7 ||
+      Object.keys(event).length !== (shell ? 8 : 7) ||
+      (shell &&
+        (!('executionId' in event) ||
+          typeof event.executionId !== 'string' ||
+          event.executionId.length < 1 ||
+          event.executionId.length > 256)) ||
       !Number.isSafeInteger(event.generation) ||
       event.generation! < 1 ||
       !Number.isSafeInteger(event.viewSelection) ||
@@ -782,7 +797,7 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
       BigInt(event.cursor) > 9223372036854775807n
     )
       return;
-    return event as NativeHistoryChange;
+    return event as NativeHistoryChange | NativeShellOutputChange;
   }
   if ('kind' in value && value.kind === 'workspaceChanges.changed') {
     const event = value as Partial<NativeWorkspaceChangeEvent>;

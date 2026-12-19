@@ -89,8 +89,8 @@ test.skipIf(process.platform !== 'win32')(
           wait_ms: 0,
         },
       }));
-    const parentMarkers = ['root-one', 'root-two', 'root-three', 'root-four', 'root-wait'];
-    const childMarkers = ['child-one', 'child-two', 'child-three', 'child-four'];
+    const parentMarkers = ['root-one', 'root-two', 'root-three', 'root-four', 'root-five'];
+    const childMarkers = ['child-one', 'child-two', 'child-three', 'child-four', 'child-five'];
     const siblingMarker = 'sibling-shell-verified';
     const makeModel = (
       plan: (
@@ -343,15 +343,13 @@ test.skipIf(process.platform !== 'win32')(
         parentMarkers.filter((name) => existsSync(join(workspace, `${name}.ready`))).length;
       const rootBatch = await until(async () => {
         const jobs = (await shellJobs('a')).filter(({ id }) => !originalRootIds.has(id));
-        return jobs.length === 5 &&
-          jobs.filter(({ status }) => status === 'running').length === 4 &&
-          readyRootCount() === 4
+        return jobs.length === parentMarkers.length &&
+          jobs.every(({ status }) => status === 'running') &&
+          readyRootCount() === parentMarkers.length
           ? jobs
           : undefined;
       });
-      const waitingJob = rootBatch.find(({ status }) => status === 'planned')!;
-      expect(waitingJob.reference).toBeNull();
-      const heldRootJobs = rootBatch.filter(({ status }) => status === 'running');
+      const [victim, ...heldRootJobs] = rootBatch;
       await submit('b', 'child-shell-capacity');
       const children = await until(async () => {
         const view = await store.getView('b');
@@ -379,39 +377,34 @@ test.skipIf(process.platform !== 'win32')(
       });
       expect(await output(terminalSibling.id)).toBe(siblingMarker);
       const holderChild = children.find((id) => id !== terminalSibling.sessionId)!;
-      expect((await shellJobs(holderChild)).map(({ status }) => status)).toEqual([
-        'running',
-        'running',
-        'running',
-        'running',
-      ]);
-      expect((await store.getExecution(waitingJob.id))?.status).toBe('planned');
+      expect((await shellJobs(holderChild)).map(({ status }) => status)).toEqual(
+        childMarkers.map(() => 'running'),
+      );
       expect(
-        await Promise.all(
-          heldRootJobs.map(async (job) => (await store.getExecution(job.id))?.status),
-        ),
-      ).toEqual(['running', 'running', 'running', 'running']);
+        await Promise.all(rootBatch.map(async (job) => (await store.getExecution(job.id))?.status)),
+      ).toEqual(parentMarkers.map(() => 'running'));
       await runtime.cancelExecution({
         ...identity('a'),
-        commandId: 'cancel-waiting-root-shell',
-        executionId: waitingJob.id,
+        commandId: 'cancel-one-running-root-shell',
+        executionId: victim!.id,
       });
-      await until(async () => {
-        const job = await store.getExecution(waitingJob.id);
+      const stopped = await until(async () => {
+        const job = await store.getExecution(victim!.id);
         return job?.status === 'cancelled' ? job : undefined;
       });
-      expect((await store.getExecution(waitingJob.id))?.reference).toBeNull();
+      expect(stopped.result).toMatchObject({ details: { cleanupConfirmed: true } });
       release([...parentMarkers, ...childMarkers]);
       await until(async () => {
         const jobs = [
           ...(await shellJobs('a')).filter(({ id }) => heldRootJobs.some((row) => row.id === id)),
           ...(await shellJobs(holderChild)),
         ];
-        return jobs.length === 8 && jobs.every(({ status }) => status === 'succeeded')
+        return jobs.length === heldRootJobs.length + childMarkers.length &&
+          jobs.every(({ status }) => status === 'succeeded')
           ? true
           : undefined;
       });
-      expect(readyRootCount()).toBe(4);
+      expect(readyRootCount()).toBe(parentMarkers.length);
     } finally {
       writeFileSync(join(workspace, 'release-b'), 'release');
       release([...parentMarkers, ...childMarkers]);

@@ -98,7 +98,9 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
       ...(Object.hasOwn(snapshot, 'readOnlyTaskSource')
         ? { readOnlyTaskSource: snapshot.readOnlyTaskSource }
         : {}),
-      ...(defaultAutoReview ? { defaultAutoReview } : {}),
+      ...(defaultAutoReview
+        ? { defaultAutoReview, defaultAutoReviewDigest: snapshot.defaultAutoReviewDigest as string }
+        : {}),
     },
   };
 }

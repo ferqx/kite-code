@@ -18,6 +18,8 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 
 模型选择沿输入或明确恢复命令提交。活动引导在原前台批次结束后和原输入同事务生效。恢复已封存调用仍核原配置，新的请求到达检查点后才应用恢复命令的选择。Store 保存切换前的私有配置及发布位置，使后台派发冷恢复能按准确原父工具核对。权限、已派发工作和未知效果仍由原身份与恢复证据决定。[执行 owner](../../packages/agent/README.md) · [Service 验证](../../apps/service/test/isolated/run-resume.test.ts)
 
+默认 Service 不对各模型请求加本机并发许可。同一会话的执行顺序、模型配置封存和准确原授权不变，组装历史、Shell／浏览器、故障恢复继续走各自的边界。只有显式配置的嵌入宿主保留原模型许可池及独立标题队列。[模型并发及回归](../../apps/service/README.md#模型请求并发)记录本机合成验证，不外推 Provider 吞吐。
+
 已准入模型执行的 Store 与会话通过独立流选项传递给 Adapter。固定 ChatGPT 登录连接结合本机登录来源派生缓存路由，子会话按自身执行身份隔离。派生值作用于 HTTP 请求头，模型正文和业务授权继续沿原输入与执行凭据。具体绑定归 [Service owner](../../apps/service/README.md#本机凭据与模型绑定)。
 
 默认 Service 的单会话子任务上限由 Runtime 在新轮次启动时封存。实际派发按原父 Run 上限在所属主会话内预留名额。恢复重建配置时保留原值，较早的记录沿用原清单中的子任务上限。本机运行时恢复已受理的原 carrier 时重新计入容量，仍由原恢复与取消规则结算。子任务占用数是运行时状态，模型输入中的状态随原请求封存。[Task owner](../../packages/agent/src/extensions/task/README.md)
@@ -255,7 +257,7 @@ Shell 归档仅沿宿主持久确认的成功 producer、暂存目录登记和�
 
 浏览器脚本执行器停止未确认时继续占用原名额。当前 Runtime 所有脚本名额均因此不可回收时，唤醒并拒绝尚未启动的请求，不释放进程许可，不重放原操作。
 
-Core 使用内置 Shell Job 持久保存的原 Session ID 选择资源队列。每个主会话和每个子会话各有 4 个 Shell 槽，浏览器和其他通用进程任务使用 Runtime 的通用 `process` 槽。工作区或模型传入值不可指定槽位。已派发的 Job 持原槽至资源收尾，排队取消只撤所属等待。权限等待可以复用 Runtime 从 Store 读取的原变更页，收到控制变化后仍按当前原事实重新核对授权。[执行资源与 Shell](../../packages/agent/src/jobs/README.md)
+Core 为内置 `shell.command@1` 跳过历史描述符中的 `process` 许可，不再维护逐会话 Shell 队列；历史绑定和恢复仍使用原冻结描述符。通用 `processConcurrency` 只约束使用此许可的非 Shell 任务。精确 Job 授权、取消和关闭未知仍按原执行标识核对，不为未知副作用重新派发。权限等待可以复用 Runtime 从 Store 读取的原变更页，收到控制变化后仍按当前原事实核对授权。[执行资源与 Shell](../../packages/agent/src/jobs/README.md)
 
 数字 Shell 续读由扩展宿主在原 Store、会话、主体和操作引用范围内观察。持久变更用于唤醒读端，输出页、结算状态及进程停止证明来自原持久记录。读端等待到期只结算这次读取，Job 生命周期继续由原进程 owner 负责。 [Shell 续读契约](../../packages/agent/src/tools/shell.README.md)
 

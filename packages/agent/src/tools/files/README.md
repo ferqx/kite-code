@@ -22,21 +22,21 @@
 
 `builtin.files/files.view_images@1` 的模型入口为 `view_images({paths:[...]})`，一次1至10张，兼容单图 `view_images({path})`；两种参数互斥，重复路径、空列表和11张在任何源文件读取前拒绝。工具模型名、内部标识和公开工厂统一为`view_images`、`files.view_images@1`和`createViewImagesTool`；按用户要求不保留旧名称别名或数据迁移，版本保持1。默认 CLI/TUI/Native 装配，复用普通只读授权和实际工作区身份；Web 仍只读。工作区相对／内部绝对路径沿原生 no-follow Files 引擎；普通外部绝对路径同时核词法和实际受保护根，允许普通硬链接，不发现外部项目指令。私有上传原件必须来自当前选择的输入或准确 Fork 来源，核 Store/Session/subject、完整 hash/size 和派发 revision；知道 Blob 路径不授予读取权。工具不返回编辑 baseline，不形成文件恢复点。
 
-[工具](../images/tool.ts)仅接受路径，拒绝 URL；[读取适配器](../images/reader.ts)在取得图片处理名额后才读取字节，排队可取消，不预读下一张源文件正文；批次里已完成的PNG仍可保留在16MiB预算内。原生 `readBytes` 支持可信 signal、64KiB 分片和事件循环让出，仍核完整 EOF、摘要和前后文件身份。普通图片读取使用 sharedRead 保留普通硬链接语义，私有原件仍核本人、单硬链与严格路径；不改变恢复／CAS 的默认严格读取。
+[工具](../images/tool.ts)仅接受路径，拒绝 URL；[读取适配器](../images/reader.ts)在取得图片处理名额后才读取字节，排队可取消，不预读下一张源文件正文；批次里已验证的原图仍可保留在16MiB预算内。原生 `readBytes` 支持可信 signal、64KiB 分片和事件循环让出，仍核完整 EOF、摘要和前后文件身份。普通图片读取使用 sharedRead 保留普通硬链接语义，私有原件仍核本人、单硬链与严格路径；不改变恢复／CAS 的默认严格读取。
 
-批次先校验全部路径分类和输入原件登记，派发revision绑定完整有序列表，不能用单图批准替代混合批次；逐张读取前再核该目标身份，原生读取仍独立拒绝不安全工作区路径。按序串行处理，每次只持一张原始输入，保留待发布PNG累计最多16MiB；跨过总量时明确`image_batch_too_large`，不追加降质或静默删图。全部解码成功后才逐项发布，键为`image-1`至`image-10`，单图保原`image`键及结果结构，多图metadata使用同序`images`数组。读取／解码失败或取消不交付部分视觉结果；发布故障继续交原Artifact owner，已发布引用不冒充成功批次，也不盲目删除。单张30秒处理预算保持，整批耗时随张数累加，不宣称整批30秒。
+批次先校验全部路径分类和输入原件登记，派发revision绑定完整有序列表，不能用单图批准替代混合批次；逐张读取前再核该目标身份，原生读取仍独立拒绝不安全工作区路径。按序串行处理，每次只持一张原始输入，保留待发布原图累计最多16MiB；跨过总量时明确`image_batch_too_large`，不追加降质或静默删图。全部解码成功后才逐项发布，键为`image-1`至`image-10`，单图保原`image`键及结果结构，多图metadata使用同序`images`数组。读取／解码失败或取消不交付部分视觉结果；发布故障继续交原Artifact owner，已发布引用不冒充成功批次，也不盲目删除。单张30秒处理预算保持，整批耗时随张数累加，不宣称整批30秒。
 
-[处理进程](../images/child.ts)使用固定 `sharp@0.35.5`，关闭 libvips 缓存、并发为1。只支持 PNG/JPEG/WebP/GIF；完整容器、PNG CRC 与 native `failOn:warning` 都通过后才发布。源文件最多16MiB、3200万像素、单边16384；应用 EXIF、动画仅首帧，不放大，最长边2048；输出保透明 PNG、最多8MiB，超量时按实际大小确定性缩小并只重试一次。结果说明原格式、原／实际尺寸、方向、首帧及缩放。SVG、损坏或截断图片失败；不把 native 填充的缺失像素当完整图片。
+[处理进程](../images/child.ts)使用固定 `sharp@0.35.5`，关闭 libvips 缓存、并发为1。只支持 PNG/JPEG/WebP/GIF；完整容器、PNG CRC 与 native `failOn:warning` 都通过后才发布。源文件最多16MiB、已解码像素累计3200万、单边16384。符合完整性和资源边界时交付原始字节和真实 MIME；不应用 EXIF、不改尺寸、不替换动画首帧，也不自动拆批。原始元数据与可完整验证的动画随原件保留（无法完整验证的 APNG 明确失败）；接收端若不支持该图片，不自动转格式。单张交付限8MiB。固定旧版 PNG 处理入口由原使用方保留，不用于 `view_images`。SVG、损坏或截断图片失败；不把 native 填充的缺失像素当完整图片。
 
 [监督器](../images/processor.ts)启动固定校验摘要的程序，stdin 只传字节，不传路径、URL、Provider 配置或凭据。Electron Node 使用同一 Electron 运行已核入口和固定原生处理资产，启动环境只从明确允许集合构造。Bun 夹具使用空 config／tsconfig 并禁用自动环境加载和安装。单宿主只允许一个处理进程，30秒取消预算；Windows 使用原 Job owner，512MiB Job 内存和单进程限制，核原 HANDLE wait 与 Job tree 停止后才释放名额。退出／关闭无法确认时保 owner、返回 unknown 并停止新的图片处理；停止证明失败独立于 stdout／exit Promise 结算，不无限等待已经缺失的证明。普通失败确认退出后允许下一次读取。POSIX 使用固定单程序、原 ChildProcess 与管道 close 收口，操作错误与 close 证明分开等待，无 PID 时不发送 kill；stdin 的结束回调拒绝写入失败，error 监听保留至管道 close，避免随后 EPIPE 成为未处理异常。输出越限先发起停止并退出迭代器关闭溢出管道，再等原退出证明，避免等待 close 与未消费管道相互阻塞。当前 Linux 的监督器、严格解码和 Service 链路验证见下文，没有硬内存资格。合作取消不对单次慢磁盘调用承诺实时上限。
 
-成功结果发布当前 Execution 的 PNG `artifactRefs/modelImages`，沿[完整模型正文链](../../model-body/README.md)进入下一次模型请求，保原 Tool 来源、调用顺序和完整 Artifact 校验；历史／冷重开／Fork 不重读源路径。所选历史超出单请求图片预算时，由模型正文层选择原图、安排独立只读观察并核对投递回执，不静默丢图。用户图片、PDF 和浏览器原预算保持。AI 两协议编码和版本保持，真实视觉能力由 Provider 决定。
+成功结果发布当前 Execution 的同格式原字节 `artifactRefs/modelImages`，沿[完整模型正文链](../../model-body/README.md)进入下一次模型请求，保原 Tool 来源、调用顺序和完整 Artifact 校验；历史／冷重开／Fork 不重读源路径。所选历史超出单请求图片预算时，由模型正文层选择原图、安排独立只读观察并核对投递回执，不静默丢图。用户图片、PDF 和浏览器原预算保持。AI 两协议编码和版本保持，真实视觉能力由 Provider 决定。
 
 Core只为准确`files.view_images@1`接纳最多10张、每张8MiB、整批16MiB；其他工具的4张／16MiB合同保持。Native同样按原Execution读取1至10张，并保持每张尺寸和总量校验，不依赖renderer上报计数。
 
 ### 从已选历史复看
 
-`builtin.files/files.reinspect_images@1` 是独立只读工具，不重跑原 `files.view_images@1`。[来源读取](../../model-body/selected-image-source.ts)按当前 store、主体、活动 Run 和选中历史找回原 Decision、原 Tool、原引用与顺序；路径、哈希和 callId 均不能单独授权。当前真实决策还须启用同一 builtin.files 的两个工具。`{list:true,beforeSeq?}` 从近期倒序分页，只读元数据（每页最多16个序号、返回最多8项）；没有结果但仍有游标时可以继续。`{locator:{messageId,seq,executionId},ordinals:[1,3]}` 选择1至4个严格递增、从1起算的原始序位。同内容不同序位不合并。复看结果在当前分支继续标记原父工具定位与原序位（例如原第4张仍是第4张），不会将派生工具的第1项冒充新来源，也不接受以派生工具为父递归读取。复看的是已归档的规范化 PNG，并非读取已变更的磁盘原件。成功执行工具不等于模型已确认收图。
+**旧轮次兼容：** 新执行轮次不注册此模型工具；归档、历史 UI 和旧轮次恢复不改。`builtin.files/files.reinspect_images@1` 原为独立只读工具，不重跑原 `files.view_images@1`。[来源读取](../../model-body/selected-image-source.ts)按当前 store、主体、活动 Run 和选中历史找回原 Decision、原 Tool、原引用与顺序；路径、哈希和 callId 均不能单独授权。当前真实决策还须启用同一 builtin.files 的两个工具。`{list:true,beforeSeq?}` 从近期倒序分页，只读元数据（每页最多16个序号、返回最多8项）；没有结果但仍有游标时可以继续。`{locator:{messageId,seq,executionId},ordinals:[1,3]}` 选择1至4个严格递增、从1起算的原始序位。同内容不同序位不合并。复看结果在当前分支继续标记原父工具定位与原序位（例如原第4张仍是第4张），不会将派生工具的第1项冒充新来源，也不接受以派生工具为父递归读取。复看的是已归档的规范化 PNG，并非读取已变更的磁盘原件。成功执行工具不等于模型已确认收图。
 
 若选中的某个受管文件可证缺失，已授权的来源才返回可用／缺失序位，本次整组零发图；定位、权限、内容完整性或读取原因不可核实则不给来源细节。[隔离测试](../../../test/isolated/artifacts/selected-image-source.test.ts)覆盖原路径移除、重复内容、Fork 和冷重开。
 
@@ -71,6 +71,8 @@ Desktop 开发版的看图进程使用该 Service 构建代的固定模块解析
 2026-11-04，Windows x64／Bun1.4.3，修复前基准的[严格解码回归](../../../test/isolated/files/images.test.ts)覆盖真实像素、透明、EXIF、动画首帧、截断与伪装、尺寸和字节预算、排队／在途取消、超时、原生崩溃、输出超量、Job 内存耗尽及随后正常读取。[源码树外闭包](../../../test/isolated/files/images-packaged.test.ts)物理复制 Sharp 和 native 依赖，空 PATH/NODE_PATH、禁止自动安装，核资产删除／摘要篡改及每次恢复；正式 Agent build 已产出 child、摘要与原生文件资产。
 
 [默认 Service 联验](../../../../../apps/service/test/isolated/image-reading.test.ts)通过真实 SQLite/Artifact、两个不同像素调用的结果／来源配对、外部文件／有效原件、跨会话拒绝、冷重开和 Fork，并将实际请求交给两种 SDK 编码。[累计预算回归](../../../test/isolated/artifacts/tool-image-budget.test.ts)使用真实看图工具核超预算自动分窗、已知413降档和未知网络失败不盲重试；完整单图的交付不以哈希去重或重开工作区文件。原 PDF、外部读取、异步完整读取、Windows Job 和 Artifact 原门禁继续通过。
+
+已识别的连接中断，如果没有收到任何内容、推理、工具调用或用量，且未发起远端原生搜索，可等待 5 秒重连一次。新请求沿原 Run、同一模型、原图片及权限校验，仅重试模型步骤，不重跑已完成的工具。已经给出部分输出、托管工具可能已执行或无法确认失败原因时，保留原结果，不自动重发。重连可能重新计费。
 
 源码树外的合成 `bunfig` preload／`tsconfig`别名先实际复现 `image_process_failed`，封闭配置后解码与资产恢复通过。[退出未知回归](../../../test/isolated/files/image-process-unknown.test.ts)先复现等待旧 exit Promise 挂起，修后在原真实合成进程已物理清理、但 adapter 证明被保留的故障下，原调用和排队调用均结算 `image_process_exit_unconfirmed`，后续不再读取字节或启动进程。该用例不把模拟证明缺失当真实OS无法停止资格。
 

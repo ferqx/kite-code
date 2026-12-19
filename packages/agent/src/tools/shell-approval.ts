@@ -17,6 +17,8 @@ export function createShellToolBehaviors(options: {
   readonly extensions: readonly Extension[];
   readonly snapshot: unknown;
   readonly enableReview?: boolean;
+  /** Trusted, sealed Run identity used for cold recovery, not policy selection. */
+  readonly savedReviewIdentity?: string;
   readonly commandPrefix?: (
     request: AuthorizationRequest,
   ) => Promise<{ prefix: string[]; environmentDigest: string } | undefined>;
@@ -28,9 +30,10 @@ export function createShellToolBehaviors(options: {
   ) => Promise<ShellRiskPreparation | null>;
 }): TrustedToolBehavior[] {
   const enableReview = options.enableReview !== false;
+  const reviewIdentity = options.savedReviewIdentity ?? shellRiskReviewContractDigest;
   const configurationDigest = grantDigest({
     snapshot: options.snapshot as Json,
-    reviewContract: enableReview ? shellRiskReviewContractDigest : null,
+    reviewContract: enableReview ? reviewIdentity : null,
   });
   const result: TrustedToolBehavior[] = [];
   const parentBindings = options.extensions.flatMap((extension) =>
@@ -174,6 +177,16 @@ export function createShellToolBehaviors(options: {
                         : request.input;
                     return {
                       ...prepared,
+                      // A prior policy decision cannot authorize an undispatched
+                      // effect when this restored Run now uses a new reviewer.
+                      ...(reviewIdentity === shellRiskReviewContractDigest
+                        ? {}
+                        : {
+                            fingerprint: grantDigest({
+                              material: prepared.fingerprint,
+                              reviewer: shellRiskReviewContractDigest,
+                            }),
+                          }),
                       material: {
                         purpose: 'shell_risk',
                         operation: {

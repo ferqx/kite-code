@@ -91,16 +91,19 @@ type Environment = {
   // Host-confirmed bindings for release and display. They cannot select or grant a page.
   scriptTask?: { id: string; pages: Map<string, string> };
 };
-// A Core resource manager owns this frozen identity. Separate bindings in the
-// same Runtime share admission without borrowing or releasing its process permits.
+// One interpreter lifetime at a time for the exact owning Session by default.
 class BrowserAdmissions {
   private readonly slots: Semaphore;
   private readonly exhausted = new AbortController();
   private remaining: number;
 
-  constructor(processes: number) {
-    this.remaining = Math.floor(processes / 2);
-    this.slots = new Semaphore(this.remaining);
+  constructor(capacity: number) {
+    this.remaining = capacity;
+    this.slots = new Semaphore(capacity);
+  }
+
+  get idle() {
+    return this.slots.idle;
   }
 
   async acquire(signal: AbortSignal) {
@@ -114,7 +117,50 @@ class BrowserAdmissions {
     };
   }
 }
-const environmentAdmissions = new WeakMap<ResourceCapacity, BrowserAdmissions>();
+const sharedPoolAdmissions = new WeakMap<ResourceCapacity, BrowserAdmissions>();
+// A Core resource manager owns the frozen identity. Retained unknown cleanup
+// must survive different Browser bindings on the same Runtime and Session.
+const sessionAdmissions = new WeakMap<ResourceCapacity, Map<string, BrowserAdmissions>>();
+
+async function acquireEnvironment(
+  capacity: ResourceCapacity,
+  sessionId: string,
+  signal: AbortSignal,
+  shareProcessPool: boolean,
+) {
+  if (shareProcessPool) {
+    let admission = sharedPoolAdmissions.get(capacity);
+    if (!admission) {
+      admission = new BrowserAdmissions(Math.floor(capacity.process / 2));
+      sharedPoolAdmissions.set(capacity, admission);
+    }
+    return admission.acquire(signal);
+  }
+
+  let sessions = sessionAdmissions.get(capacity);
+  if (!sessions) {
+    sessions = new Map();
+    sessionAdmissions.set(capacity, sessions);
+  }
+  let admission = sessions.get(sessionId);
+  if (!admission) {
+    admission = new BrowserAdmissions(1);
+    sessions.set(sessionId, admission);
+  }
+  const current = admission;
+  const discardIdle = () => {
+    if (current.idle && sessions.get(sessionId) === current) sessions.delete(sessionId);
+  };
+  try {
+    const release = await current.acquire(signal);
+    return (confirmed: boolean) => {
+      release(confirmed);
+      discardIdle();
+    };
+  } finally {
+    discardIdle();
+  }
+}
 const validationFailures = new WeakSet<Error>();
 function invalid(code: string) {
   const error = Error(code);
@@ -145,6 +191,8 @@ const maximumSnapshotValueBytes = 48 * 1024;
 /** One executable leaf. Every dynamic browser call remains an ordinary child Tool. */
 export function createBrowserExecution(options: {
   controller: BrowserController;
+  /** Trusted embedding only; use the same option on its Browser controller. */
+  shareProcessPool?: true;
   createExecutor(scope: string): BrowserCodeExecutor;
 }) {
   const environments = new Map<string, Environment>();
@@ -209,7 +257,7 @@ export function createBrowserExecution(options: {
       required: ['runId'],
       additionalProperties: false,
     },
-    resources: { slot: 'process' },
+    ...(options.shareProcessPool ? { resources: { slot: 'process' } } : {}),
     async start(input, context) {
       const runId = string(object(input).runId, 128);
       const environment = environments.get(`${context.sessionId}/${runId}`);
@@ -321,7 +369,7 @@ export function createBrowserExecution(options: {
   };
   async function executeBrowser(input: Json, context: ToolContext): Promise<ToolResult> {
     if (!context.runId) return failed('browser_execution_run_required');
-    if ((context.resourceCapacity?.process ?? 0) < 2)
+    if (options.shareProcessPool && context.resourceCapacity.process < 2)
       return failed('browser_resource_capacity_unavailable');
     const key = `${context.sessionId}/${context.runId}`;
     const previous = batches.get(key) ?? Promise.resolve();
@@ -418,15 +466,15 @@ export function createBrowserExecution(options: {
         environments.set(key, environment);
       }
       if (!environment.code) {
-        let admission = environmentAdmissions.get(context.resourceCapacity);
-        if (!admission) {
-          admission = new BrowserAdmissions(context.resourceCapacity.process);
-          environmentAdmissions.set(context.resourceCapacity, admission);
-        }
         const signal = AbortSignal.any([context.signal, environment.abort.signal]);
         let releaseAdmission: (confirmed: boolean) => void;
         try {
-          releaseAdmission = await admission.acquire(signal);
+          releaseAdmission = await acquireEnvironment(
+            context.resourceCapacity,
+            context.sessionId,
+            signal,
+            options.shareProcessPool === true,
+          );
         } catch (error) {
           const stopped = signal.aborted;
           await close(environment);

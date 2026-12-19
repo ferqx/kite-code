@@ -15,8 +15,9 @@ import {
   createViewImagesTool,
   createWorkspaceFiles,
 } from '../../../src/files';
+import { imagePayload, type LocalImageSource } from '../../../src/model-body/image-delivery';
 import type { InputFileImport } from '../../../src/storage/input-file-imports';
-import { AgentError, type Json } from '../../../src/storage/types';
+import { AgentError, type ArtifactReference, type Json } from '../../../src/storage/types';
 import { toolImages } from '../../../src/tool-images';
 import { imageInputBytes, imageOutputBytes } from '../../../src/tools/images/format';
 import {
@@ -271,6 +272,78 @@ test('one call reads ten images in order, rejects invalid batches before IO and 
   expect(reads).toEqual(['first', 'stop']);
   expect(keys).toHaveLength(0);
   expect((await tool.execute({ path: 'after' }, context)).outcome).toBe('succeeded');
+}, 15000);
+
+test('the model receives exact originals and MIME for mixed local images, including an animated GIF', async () => {
+  using gif = new GifEncoder(4, 4);
+  for (const channel of [0, 2])
+    gif.addFrame(
+      new Uint8Array(
+        Array.from({ length: 64 }, (_, i) => (i % 4 === channel || i % 4 === 3 ? 255 : 0)),
+      ),
+      4,
+      4,
+    );
+  const files = new Map([
+    ['photo.jpeg', { mediaType: 'image/jpeg', bytes: await sample().encode('jpeg') }],
+    ['photo.webp', { mediaType: 'image/webp', bytes: await sample().encode('webp') }],
+    ['motion.gif', { mediaType: 'image/gif', bytes: gif.finish() }],
+    ['slides.png', { mediaType: 'image/png', bytes: await sample().encode('png') }],
+  ]);
+  const originals = [...files.values()];
+  const saved = new Map<string, Uint8Array>();
+  const refs: ArtifactReference[] = [];
+  const tool = createViewImagesTool(async (path) => ({ path, bytes: files.get(path)!.bytes }));
+  const result = await tool.execute({ paths: [...files.keys()] }, {
+    signal: signal(),
+    artifacts: {
+      async publish(input: { key: string; mediaType: string; content: Uint8Array }) {
+        const ref: ArtifactReference = {
+          id: input.key,
+          scope: { kind: 'execution', id: 'originals' },
+          storeId: 'store',
+          sessionId: 'session',
+          subjectId: 'subject',
+          hash: createHash('sha256').update(input.content).digest('hex'),
+          size: String(input.content.length),
+          mediaType: input.mediaType,
+        };
+        refs.push(ref);
+        saved.set(ref.id, input.content);
+        return { id: ref.id, scope: ref.scope, size: ref.size, mediaType: ref.mediaType };
+      },
+    },
+  } as unknown as ToolContext);
+  expect(result.outcome).toBe('succeeded');
+  expect(toolImages(result.modelImages, 'originals', tool).map((ref) => ref.mediaType)).toEqual(
+    originals.map((input) => input.mediaType),
+  );
+  expect(() =>
+    toolImages(result.modelImages, 'originals', { id: 'files.read', version: '5' }),
+  ).toThrow('tool_images_invalid');
+  const locator = { messageId: 'message', seq: '1', executionId: 'originals' };
+  const source: LocalImageSource = {
+    locator,
+    definition: 'files.view_images',
+    refs,
+    root: { locator, ordinals: [1, 2, 3, 4], sourceCount: 4 },
+  };
+  const members = refs.map((ref, index) => ({
+    executionId: locator.executionId,
+    ordinal: index + 1,
+    hash: ref.hash,
+    size: Number(ref.size),
+  }));
+  const sources = new Map([[locator.executionId, source]]);
+  const read = async (ref: ArtifactReference) => saved.get(ref.id)!;
+  const payload = await imagePayload(sources, members, read, signal());
+  expect(payload.map((entry) => [entry.mediaType, entry.data])).toEqual(
+    originals.map((input) => [input.mediaType, Buffer.from(input.bytes).toString('base64')]),
+  );
+  refs[0]!.mediaType = 'image/png';
+  await expect(imagePayload(sources, members, read, signal())).rejects.toThrow(
+    'tool_images_invalid',
+  );
 }, 15000);
 
 test('queued cancellation never reads bytes; active timeout, crash, output overflow and memory termination recover', async () => {

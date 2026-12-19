@@ -16,9 +16,18 @@ import { createArtifactStore } from '../../../src/artifacts';
 import { createViewImagesTool } from '../../../src/files';
 import { openSqliteStore } from '../../../src/sqlite';
 
-for (const scenario of ['delivered', 'unconfirmed', 'follow-up reconnect'] as const)
+for (const scenario of [
+  'delivered',
+  'unconfirmed',
+  'follow-up reconnect',
+  'silent image reconnect',
+  'silent image reconnect exhausted',
+] as const)
   test(`image context projection: ${scenario}`, async () => {
     const delivered = scenario === 'delivered';
+    const silentReconnect =
+      scenario === 'silent image reconnect' || scenario === 'silent image reconnect exhausted';
+    let imageAttempts = 0;
     const root = temporaryDirectory('kite-image-projection-');
     const profile = { dataRoot: join(root, 'data'), profile: 'test' };
     const store = await openSqliteStore(profile);
@@ -61,13 +70,19 @@ for (const scenario of ['delivered', 'unconfirmed', 'follow-up reconnect'] as co
           yield { ...finish, reason: 'tool_calls' };
         } else {
           if (!delivered && request.messages.some((m) => m.images?.length)) {
-            if (!followUp)
-              throw new ModelAttemptError('connection_failed', 'connection_interrupted', 'safe');
-            followUpAttempts++;
-            if (followUpAttempts === 1)
-              throw new ModelAttemptError('provider_unavailable', 'rate_limited', 'safe');
-            if (followUpAttempts === 2)
-              throw new ModelAttemptError('connection_failed', 'connection_refused', 'safe');
+            if (silentReconnect) {
+              imageAttempts++;
+              if (imageAttempts === 1 || scenario === 'silent image reconnect exhausted')
+                throw new ModelAttemptError('connection_failed', 'connection_interrupted', 'safe');
+            } else {
+              if (!followUp)
+                throw new ModelAttemptError('connection_failed', 'connection_interrupted');
+              followUpAttempts++;
+              if (followUpAttempts === 1)
+                throw new ModelAttemptError('provider_unavailable', 'rate_limited', 'safe');
+              if (followUpAttempts === 2)
+                throw new ModelAttemptError('connection_failed', 'connection_refused', 'safe');
+            }
           }
           yield {
             type: 'text_delta',
@@ -212,6 +227,34 @@ for (const scenario of ['delivered', 'unconfirmed', 'follow-up reconnect'] as co
         }
       }
       await completion;
+      if (silentReconnect) {
+        const view = await runtime.getView('s');
+        const failed = scenario === 'silent image reconnect exhausted';
+        expect(view.runs).toHaveLength(1);
+        expect(view.runs[0]).toMatchObject({
+          status: failed ? 'failed' : 'completed',
+          reason: failed ? 'model_reconnect_exhausted' : null,
+        });
+        expect(imageAttempts).toBe(2);
+        expect(requests).toHaveLength(3);
+        expect(requests[1]!.messages).toEqual(requests[2]!.messages);
+        expect(requests[1]!.requestId).not.toBe(requests[2]!.requestId);
+        expect(requests[1]!.messages.flatMap((message) => message.images ?? [])).toHaveLength(1);
+        const previous = await store.getExecution(requests[1]!.requestId);
+        const next = await store.getExecution(requests[2]!.requestId);
+        expect(previous?.status).toBe('failed');
+        expect(previous?.result).toMatchObject({
+          modelFailure: { detail: 'connection_interrupted' },
+        });
+        expect(previous?.result).not.toHaveProperty('imageWindow');
+        expect(next?.decisionSource).toMatchObject({
+          retry: { previousExecutionId: previous?.id, attempt: 2, maxAttempts: 2 },
+          imageWindow: { kind: 'business' },
+        });
+        expect(next?.status).toBe(failed ? 'failed' : 'succeeded');
+        expect(view.messages.filter((message) => message.role === 'tool')).toHaveLength(1);
+        return;
+      }
       if (scenario === 'follow-up reconnect') {
         const old = await runtime.getView('s');
         expect(old.runs.find((run) => run.originCommandId === 'work')).toMatchObject({

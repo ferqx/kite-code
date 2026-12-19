@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import * as nodeModule from 'node:module';
 import { dirname } from 'node:path';
 import { fileURLToPath, type URL as NodeURL, pathToFileURL } from 'node:url';
+import { matchesImageType } from '../../input-images';
 import { desktopAsset } from '../../platform/desktop-assets';
 import {
   startWindowsOwnedChild,
@@ -12,7 +13,16 @@ import {
 } from '../../platform/process/windows-owned-child';
 import { developmentWorkspaceLoader, runtimeEnvironment } from '../../platform/runtime';
 import { AgentError, type Json } from '../../storage/types';
-import { imageInputBytes, imageOutputBytes, imageTimeoutMs } from './format';
+import {
+  imageInputBytes,
+  imageInputDimension,
+  imageInputPixels,
+  imageOutputBytes,
+  imageOutputDimension,
+  imageTimeoutMs,
+  isLocalImageMediaType,
+  type LocalImageMediaType,
+} from './format';
 
 export interface ImageAssets {
   child: string;
@@ -128,9 +138,9 @@ async function collect(
 }
 
 /** Fixed child/stdio supervision; options are trusted construction, never Tool/config/IPC input. */
-export function createImageProcessor(
-  options: { assets?: () => ImageAssets; timeoutMs?: number } = {},
-) {
+type ProcessorOptions = { assets?: () => ImageAssets; timeoutMs?: number };
+
+function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {}) {
   return async <T extends { bytes: Uint8Array }>(
     read: (signal: AbortSignal) => Promise<T>,
     signal: AbortSignal,
@@ -163,7 +173,7 @@ export function createImageProcessor(
         controller.signal.throwIfAborted();
         if (!source.bytes.length) throw new AgentError('image_invalid');
         if (source.bytes.length > imageInputBytes) throw new AgentError('image_input_too_large');
-        const result = await execute(source.bytes, asset, controller.signal);
+        const result = await execute(source.bytes, asset, controller.signal, keepFormat);
         return { source, ...result };
       } finally {
         clearTimeout(timer);
@@ -181,13 +191,26 @@ export function createImageProcessor(
     }
   };
 }
+export function createImageProcessor(options: ProcessorOptions = {}) {
+  const process = makeImageProcessor(false, options);
+  return async <T extends { bytes: Uint8Array }>(
+    read: (signal: AbortSignal) => Promise<T>,
+    signal: AbortSignal,
+  ) => {
+    const { source, bytes, metadata } = await process(read, signal);
+    return { source, png: bytes, metadata };
+  };
+}
+
 export const processImage = createImageProcessor();
+export const processViewImage = makeImageProcessor(true);
 
 async function execute(
   bytes: Uint8Array,
   asset: ImageAssets,
   signal: AbortSignal,
-): Promise<{ png: Uint8Array; metadata: Record<string, Json> }> {
+  keepFormat: boolean,
+): Promise<{ bytes: Uint8Array; mediaType: LocalImageMediaType; metadata: Record<string, Json> }> {
   const baseEnv: Record<string, string> = {
     VIPS_CONCURRENCY: '1',
     UV_THREADPOOL_SIZE: '1',
@@ -211,6 +234,7 @@ async function execute(
         ...(developmentWorkspaceLoader ? ['--import', developmentWorkspaceLoader] : []),
         asset.child,
       ];
+  if (keepFormat) argv.push('--kite-view-image-format');
   let owner: {
     stdout: AsyncIterable<Uint8Array>;
     stderr: AsyncIterable<Uint8Array>;
@@ -341,7 +365,7 @@ async function execute(
     if (code !== 0) {
       const reason = error.toString('utf8');
       throw new AgentError(
-        /^image_(?:invalid|format_unsupported|input_too_large|dimensions_exceeded|output_too_large|decode_failed)$/.test(
+        /^image_(?:invalid|format_unsupported|animation_unsupported|input_too_large|dimensions_exceeded|output_too_large|decode_failed)$/.test(
           reason,
         )
           ? reason
@@ -358,24 +382,48 @@ async function execute(
     } catch {
       throw new AgentError('image_process_output_invalid');
     }
-    const png = output.subarray(size + 4);
+    const result = output.subarray(size + 4);
+    const mediaType = metadata?.mediaType;
     if (
-      metadata?.mediaType !== 'image/png' ||
-      metadata.size !== png.length ||
-      png.length > imageOutputBytes ||
-      png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
-      png.length < 24 ||
-      png.readUInt32BE(16) !== metadata.width ||
-      png.readUInt32BE(20) !== metadata.height ||
+      !isLocalImageMediaType(mediaType) ||
+      (!keepFormat && mediaType !== 'image/png') ||
+      (keepFormat &&
+        (mediaType !== `image/${metadata.sourceFormat}` ||
+          !matchesImageType(bytes, mediaType) ||
+          metadata.originalBytes !== true ||
+          metadata.resized !== false ||
+          metadata.orientationApplied !== 1 ||
+          metadata.frame !== null ||
+          typeof metadata.frameCount !== 'number' ||
+          !Number.isSafeInteger(metadata.frameCount) ||
+          metadata.frameCount < 1 ||
+          metadata.animated !== metadata.frameCount > 1 ||
+          metadata.sourceWidth !== metadata.width ||
+          metadata.sourceHeight !== metadata.height ||
+          !result.equals(bytes))) ||
+      metadata.size !== result.length ||
+      result.length > imageOutputBytes ||
+      !matchesImageType(result, mediaType) ||
+      (mediaType === 'image/png' &&
+        (result.readUInt32BE(16) !== metadata.width ||
+          result.readUInt32BE(20) !== metadata.height)) ||
+      (mediaType === 'image/gif' &&
+        (result.readUInt16LE(6) !== metadata.width ||
+          result.readUInt16LE(8) !== metadata.height)) ||
       typeof metadata.width !== 'number' ||
       typeof metadata.height !== 'number' ||
+      !Number.isSafeInteger(metadata.width) ||
+      !Number.isSafeInteger(metadata.height) ||
       metadata.width < 1 ||
       metadata.height < 1 ||
-      metadata.width > 2048 ||
-      metadata.height > 2048
+      (keepFormat
+        ? metadata.width > imageInputDimension ||
+          metadata.height > imageInputDimension ||
+          metadata.width * metadata.height * Number(metadata.frameCount) > imageInputPixels
+        : metadata.width > imageOutputDimension || metadata.height > imageOutputDimension)
     )
       throw new AgentError('image_process_output_invalid');
-    return { png, metadata };
+    return { bytes: result, mediaType, metadata };
   } catch (error) {
     if (!(error instanceof ImageProcessCleanupError)) {
       await stop();

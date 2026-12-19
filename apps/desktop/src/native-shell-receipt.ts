@@ -53,6 +53,7 @@ export function desktopShell(
       | 'shellOutputReceipt'
       | 'shellResultVerified'
       | 'shellSession'
+      | 'shellStop'
       | 'shellJobExecutionId'
       | 'shellJobSettlement'
       | 'target'
@@ -85,6 +86,13 @@ export function desktopShell(
   };
   if (fact.shellDisplay) return { ...shell, ...fact.shellDisplay, ...fact.shellJobSettlement };
   if (!fact.shellResultVerified) return shell;
+  if (operation === 'stop' && fact.shellStop && fact.shellOutputReceipt)
+    return {
+      ...shell,
+      ...fact.shellOutputReceipt,
+      jobExecutionId: fact.shellStop.jobExecutionId,
+      cancelRequested: true,
+    };
   if (fact.shellOutputReceipt && !fact.shellSession)
     return { ...shell, ...fact.shellOutputReceipt, output: text };
   let result: Record<string, unknown> | undefined;

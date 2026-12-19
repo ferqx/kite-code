@@ -318,7 +318,7 @@ test('closed aggregate tools defer original per-item renderers until expanded an
     await f.renderTool([tool('one')], false, true);
     expect(f.released).toHaveLength(3);
     const closingProjections = f.projections.length;
-    expect(closingProjections).toBe(4);
+    expect(closingProjections).toBe(3);
     await f.renderTool([tool('one'), tool('two')], false, true);
     expect(f.projections).toHaveLength(closingProjections);
   } finally {
@@ -326,7 +326,7 @@ test('closed aggregate tools defer original per-item renderers until expanded an
   }
 });
 
-test('known leaf detail defers child projection; ambiguous empty leaves retain their disclosure test without mounting children', async () => {
+test('known leaf detail defers child projection; ambiguous empty leaves test disclosure without mounting children', async () => {
   const f = await fixture();
   try {
     await f.renderTool([tool('one')]);
@@ -338,8 +338,8 @@ test('known leaf detail defers child projection; ambiguous empty leaves retain t
     expect(f.mounted).toEqual(['child-one']);
     await f.renderTool([tool('empty', '')]);
     expect(f.projections).toEqual(['child-one', 'child-empty']);
-    expect(f.mounted).toEqual(['child-one', 'child-empty']);
-    expect(f.released).toEqual(['child-one', 'child-empty']);
+    expect(f.mounted).toEqual(['child-one']);
+    expect(f.released).toEqual(['child-one']);
     expect(f.host.querySelector('button[aria-expanded="false"]')).not.toBeNull();
   } finally {
     await f.close();

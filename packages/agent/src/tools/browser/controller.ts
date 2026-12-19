@@ -143,6 +143,8 @@ export function createBrowserController(options: {
     binding: { browserId: string; generation: string; url: string },
   ): NativeBrowserTransport;
   sharedPage?: true;
+  /** Trusted embedding only; use the same option on its Browser executor. */
+  shareProcessPool?: true;
   /** Dedicated script assembly, including human control of retained pages. */
   scripted?: boolean;
   /** Passive description from the trusted paired Main for an exact released page. */
@@ -745,7 +747,7 @@ export function createBrowserController(options: {
       required: ['browserId', 'url'],
       additionalProperties: false,
     },
-    resources: { slot: 'process' },
+    ...(options.shareProcessPool ? { resources: { slot: 'process' } } : {}),
     async start(input, context) {
       const value = object(input);
       if (typeof value.browserId !== 'string' || typeof value.url !== 'string')
@@ -757,8 +759,8 @@ export function createBrowserController(options: {
         destination.password
       )
         throw Error('browser_url_denied');
-      // Backstop for legacy direct open. Code execution calls the same barrier
-      // before reserving its process slot, so a prior Run cannot occupy both slots.
+      // Backstop for legacy direct open. Code execution uses the same barrier
+      // before acquiring its interpreter, so a prior Run cannot be bypassed.
       await prepareOwner(context.sessionId);
       if (sessions.has(context.sessionId)) throw Error('browser_session_already_owned');
       const released = closedViews.get(context.sessionId);
@@ -774,7 +776,6 @@ export function createBrowserController(options: {
           ? releasedPage(context.sessionId, destination.href, identity)
           : null;
       if (identity && !existingOnly) throw Error('browser_page_existing_missing');
-      if (sessions.size >= 8) throw Error('browser_session_capacity');
       let transportAvailable!: () => void;
       const state: Session = {
         view: {

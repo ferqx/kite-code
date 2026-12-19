@@ -72,7 +72,7 @@ return await browser.finish({ result })
 
 失败批次保留失败前已有的受限 console output 和原子 Tool 的准确执行身份／状态，模型可以区分已完成动作、失败动作及未执行部分；后续失败不撤销前面的效果。实际 executor 抛错／关闭也通过私有有限错误 carrier 保留原输出，只接受可信 carrier，不复制任意异常 message／cause 或仿造 output。已派发 native 失败保留安全 transport cause，并继续为 `outcome_unknown`，不能据停止代码环境推定网站效果已知。评价错误仍保原 evaluation 类别及反馈，界面与协议版本不变。[执行回归](../../../test/isolated/browser/execute.test.ts)、[executor](../../../test/isolated/browser/executor.test.ts)及[controller](../../../test/isolated/browser/controller.test.ts)核失败前输出进入下一 Model、一次原派发与私有异常负例。
 
-[browser.execute](execute.ts) 使用隔离 worker、双进程槽准入和 `browser.code_session` Job。宿主逐项校验脚本请求，沿 `browser.session` Job 管理页面授权、取消、准确释放和结果未知的回执。切换标签或输入后应读取新快照再使用元素引用。
+[browser.execute](execute.ts) 由按会话隔离的 worker 和持久 `browser.code_session` Job 执行。宿主逐项校验脚本请求，沿 `browser.session` Job 管理页面授权、取消、准确释放和结果未知的回执。切换标签或输入后应读取新快照再使用元素引用。
 
 已确认释放的共享页元数据按真实pageId／incarnation分别保留，每Session最多8页、最多128个Session。列表项是已核实描述，实际存在与控制权由后继准入核对。按网址打开依目标规范URL选择，同URL有多页时报告歧义。显式用 `browser.tabs.select(id)` 绑定已知保留身份时，Main 先沿原 Store、Session、pageId、incarnation 返回当前网址和标题，宿主再用当前网址为该身份走原 existing-only 准入并读取新快照。用户在原标签登录后发生的跳转可沿此路径续办。若授权时 Main 确认原请求未派发且原预约已撤销或从未创建，宿主可按原身份重新读取实际网址。仅当地址确实改变时再准入一次。Main 在发放和接管阶段继续复核网址、身份及导航代次。已派发效果或清理未知时沿原恢复门禁。旧Controller单页接口兼容行为沿原路径执行。
 
@@ -116,7 +116,7 @@ macOS 单批代码最多 16 KiB、32 次 API 和 16 KiB 文本输出；默认运
 
 固定 worker 使用 `node:repl`。顶层 await 拒绝可能分块写入诊断流。worker 在首个诊断块立即封住该批 API 派发，只收集当前事件循环内最多 2 KiB，再提取最多 512 UTF-8 字节的标准错误类型与消息；ANSI、代码帧、栈和任意拒绝对象不进入模型。无法提取时使用固定 `browser_executor_evaluation_failed`，不把不完整的 `Uncaught:` 当成完整原因；原结果帧和协议版本不变。[真实隔离执行器回归](../../../test/isolated/browser/executor.test.ts)核分块拒绝、后续批次恢复与隔离边界，整个文件19项111断言通过，不代替客户端流程。
 
-`browser.code_session` 复用原 process slot、Job 取消与绑定保留；macOS 独立代码进程由[原 Darwin owner](darwin-owner.ts)及同一 stdio guardian／coalition 监督，不新增 Agent Loop 或进程监督引擎。代码环境close只终止VM及当前在途子调用，不取消已绑定Browser Job。Browser Job通过受信Runtime来源沿有限父链绑定原Run，自己监督原任务结束／取消并准确stop／dispose；预览间隔不延迟该监督，on-demand不因此增加捕获。新Run在任何VM／process准入前调用Controller.prepareRun，等待旧终态Job的真实stop／dispose再复核，避免旧lease／引用和容量2自等待；原unknown拒绝替换。明确close／用户接管后，同Run不能重新acquire，新消息的新Run才可复用同页；纯VM故障不等于页面释放。代码停止不能把原网页unknown改成成功，也不靠只读onRunEnd补造资源释放。Main 原页面是否保留及真实租约状态归[Desktop owner](../../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
+默认不按 Runtime 总数限制独立浏览器会话：`browser.code_session` 与 `browser.session` 不占通用进程池。每个会话同一时间仅持有一个解释器和一个活动页面租约，按原 Job 观测、取消和保留绑定；不同会话可同时推进。解释器未确认关闭时保留该会话的准入，页面未确认释放时保留原页面的收口门禁，均不会自动生成替代控制。确需让浏览器共享通用进程预算的自定义宿主可在 Browser controller 和 execution 工厂都显式传入 `shareProcessPool`；该模式仍需至少 2 个进程槽并保留可取消排队。macOS 独立代码进程由[原 Darwin owner](darwin-owner.ts)及同一 stdio guardian／coalition 监督，不新增 Agent Loop 或进程监督引擎。代码环境close只终止VM及当前在途子调用，不取消已绑定Browser Job。Browser Job通过受信Runtime来源沿有限父链绑定原Run，自己监督原任务结束／取消并准确stop／dispose；预览间隔不延迟该监督，on-demand不因此增加捕获。新Run在申请解释器前调用Controller.prepareRun，等待旧终态Job的真实stop／dispose再复核，避免旧lease／引用复用和受限宿主自等待；原unknown拒绝替换。明确close／用户接管后，同Run不能重新acquire，新消息的新Run才可复用同页；纯VM故障不等于页面释放。代码停止不能把原网页unknown改成成功，也不靠只读onRunEnd补造资源释放。Main 原页面是否保留及真实租约状态归[Desktop owner](../../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
 PNG 与 JPEG 采集共用在途 capture 集合；关闭证明等待截图读取、文件关闭和删除完成，取消后不交付迟到图片，文件关闭未知继续拒绝释放资源。
 

@@ -15,8 +15,10 @@ import { verifyDocumentHelper, verifyDocumentNodeLauncher } from '@kite-ai/agent
 import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import {
   bundledOfficeCliAsset,
+  enableWindowsShellDiagnostics,
   linuxShellInitAsset,
   shellSupervisorAsset,
+  windowsGitBashPreparation,
   windowsShellAssets,
   withBundledRipgrep,
 } from '@kite-ai/agent/jobs/shell';
@@ -371,6 +373,8 @@ export async function assembleProcessService(
   } = configuration;
   let runtime: ReturnType<typeof createRuntime> | undefined;
   let startupWorktree: ReturnType<typeof createDesktopStartupWorktreeCoordinator> | undefined;
+  let shellWarmup: Promise<void> | undefined;
+  let closeShellDiagnostics: (() => void) | undefined;
   let artifacts: ReturnType<typeof createArtifactStore> | undefined;
   let workspaceSerialLocks: ReturnType<typeof createWorkspaceSerialLocks> | undefined;
   let trace: ProfileTraceRuntime | undefined;
@@ -517,6 +521,7 @@ export async function assembleProcessService(
           : undefined,
         beforeResourceClose: async () => {
           await startupWorktree?.close();
+          await shellWarmup;
           await registryRuntime?.close();
           await trace?.close();
           assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
@@ -525,6 +530,7 @@ export async function assembleProcessService(
           await workspaceSerialLocks?.close();
         },
         afterResourceClose: async () => {
+          closeShellDiagnostics?.();
           runtimeAssetAccess?.release();
         },
         configurationManagement: configurationManagement?.(runtime),
@@ -693,6 +699,25 @@ export async function assembleProcessService(
     );
     if (isDesktopPairedStartup(startup)) runtime?.startDesktopRecovery(subjectId);
     startupWorktree?.start();
+    const windows = shell?.windows;
+    if (desktopPair && windows)
+      closeShellDiagnostics = enableWindowsShellDiagnostics(windows.stateRoot);
+    if (desktopPair && windows?.kind === 'native-git-bash' && windows.confinedBashCompatibility) {
+      const { stateRoot, confinedBashCompatibility, fullShellExecutable } = windows;
+      shellWarmup = new Promise<void>((resolve) => setImmediate(resolve))
+        .then(() =>
+          windowsGitBashPreparation.prepare(
+            stateRoot,
+            confinedBashCompatibility,
+            fullShellExecutable,
+          ),
+        )
+        .then(
+          () => {},
+          // Retried by the first actual command with its own authorization and failure reporting.
+          () => {},
+        );
+    }
     return service;
   } catch (error) {
     try {

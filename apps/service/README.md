@@ -48,7 +48,7 @@ Windows 配套 Node Service 另外持有已提交事件的回环只读宿主。�
 
 带准确父会话和派发身份的子详情首窗也可由已提交事件宿主读取。主、子使用同一窗口投影和预算，Fork 来源在窗口事务内核实。已绑定子详情遇到普通 SSE 传输结束时，Native 可先从已应用游标向独立宿主续接。游标失效或 Store 身份变化按原基线重新核对。 [窗口响应](src/conversation-window.ts) · [Native 观察与续接](../desktop/electron/native-caller.ts)
 
-Run Worker 退出会取消所属模型和工具效果。由 Service 等待已派发效果结算并释放许可，故障沿原 Run 身份结算。工具内部交接只传循环决策字段，持久回执保留正文及来源。桌面主、子各有两个模型历史准备名额和各自的只读 WAL 队列，准备结束即释放许可，网络派发另走原模型槽。长流交还 Service 写入后，失败或停止时收尾提交已收到的尾段。 [Run Worker](../../packages/agent/src/run-loop-thread.ts) · [执行宿主](../../packages/agent/src/runtime.ts) · [流式提交](../../packages/agent/src/execution/index.ts)
+Run Worker 退出会取消所属模型和工具效果。由 Service 等待已派发效果结算并释放许可，故障沿原 Run 身份结算。工具内部交接只传循环决策字段，持久回执保留正文及来源。桌面主、子各有 10 个独立的模型历史准备名额，并继续使用各自的只读 WAL 队列；同类请求超出名额时等待，待组装结束或提前退出即释放许可，网络派发不占上下文准备名额。长流交还 Service 写入后，失败或停止时收尾提交已收到的尾段。 [Run Worker](../../packages/agent/src/run-loop-thread.ts) · [执行宿主](../../packages/agent/src/runtime.ts) · [流式提交](../../packages/agent/src/execution/index.ts)
 
 Windows 配套 Node Service 的普通、可搬移 SDK 模型连接把已封存请求交给独立 Worker。原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文与本地执行共用[保存条件](../../packages/agent/src/model-checkpoint.ts)，首段正文立即提交，后续按已保存长度合并，结束时提交剩余正文。检查点通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、本机 OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
 
@@ -280,6 +280,12 @@ Planning 仅为计划模式。 默认 Planning 的原人答 deny 会保存简短
 
 2026-11-09，Windows x64／Bun1.4.4，4a527742c 加当前工作树，[完整 Service 命名 HTTP](test/isolated/session-title.test.ts)宿主7项／125断言通过：实际 compatible SDK 所选模型、默认／注入 ceiling、派发前拒绝零标题请求、超过4KiB完整结果、封存后同 ID 模型替换拒绝、fallback、目录／正文隔离、配置池单次关闭和冷读零调用。并行请求按实际标题指令识别用途，不依赖到达下标。独立预算、未知发布及本机Native过程的实际证据分别归下述测量、Agent和Desktop owner。
 
+### 模型请求并发
+
+默认装配不使用本地模型并发池。主、子 Agent、自动审核、压缩、图像观察或生成以及标题的模型请求满足各自授权和派发条件后即可调用提供商。只有显式设置 modelConcurrency 的嵌入宿主保留原共享模型许可池和独立标题许可。Shell、浏览器、同一会话的顺序和模型调用期限均不变；实际并发仍可能受提供商限流、连接和机器资源制约。
+
+[派发回归](test/isolated/model-concurrency.test.ts)经 Service HTTP、SQLite 和真实 SDK 到本机回环 Provider，在同一个进程同时保留11个普通请求和11个标题请求未完成；两路各显式限为4的对照则各有4个到达。解锁后每个请求只到达一次，所有业务和命名均完成。[审核回归](../../packages/agent/test/isolated/execution/authorization-check-concurrency.test.ts)另外验证11个审核同时进入测试模型，每个工具仍按自己的审批结论执行。它们不代表生产远端 Provider 的吞吐或客户端渲染帧率。
+
 ### 生命周期性能测量
 
 Windows 桌面配套 Service 使用 Electron Node 时，在发出可用 Store 的启动回执后启动独立线程加载分词词表。线程以固定文本预热，随后用真实输入计算模型准备阶段的上下文投影。HTTP 接纳无需等待线程就绪或词表加载。Service 关闭时回收该线程，线程不可用时沿原路径按需估算。估算算法和上下文容量规则见[上下文估算](../../packages/agent/src/context-estimate.README.md)。
@@ -346,11 +352,11 @@ Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell �
 
 首轮单样本提交到 Provider 612.23ms，其中准备404.90ms，只作观察值，不报告分位数。冷 profile Store open 294.03ms、Store ready 到 HTTP 准入完成739.51ms；最终 drain 11.76ms。最终 View 观察含 waitForCommand 的20ms轮询，不能当作 SSE 或窗口绘制延迟。长历史的协议 View 是已测关键路径，选择实施原首 Run 窄查询；在改动前固定同夹具对照预算：短历史提交到 Provider P95≤300ms、长历史P95≤600ms、协议窄读P95≤20ms，且不读取消息／执行全集。后续不得据结果放宽这些预算。该轮未覆盖进程冷启动或客户端绘制；后续进程证据见上文，Native验收范围归[Desktop owner](../desktop/docs/trajectory.md#执行观察与操作准入)，TUI已退出本次范围。
 
-标题正常8次和8路／32路突发共48次均发布，实际标题许可峰值4；32路、1秒标题 Provider 组的许可等待P95 7498.28ms、最大7508.62ms，同时等待申请峰值28。由此选择默认独立并发4、等待上限28、排队预算8秒；宿主配置较低 modelConcurrency 时保其较低并发并同比缩小等待上限（每许可7个等待），高于4不增加标题并发。实际调用另保原10秒取消，不把排队计入调用预算。后测结果如下；隔离许可不推导共享 Store／CPU 或远端零竞争。
+标题正常8次和8路／32路突发共48次均发布，实际标题许可峰值4；32路、1秒标题 Provider 组的许可等待P95 7498.28ms、最大7508.62ms，同时等待申请峰值28。当时据此选择独立并发4、等待上限28、排队预算8秒；当前这些规则只在宿主显式设置 modelConcurrency 时保留，较低配置仍同比缩小等待上限（每许可7个等待），高于4不增加标题并发。实际调用另保原10秒取消，不把排队计入调用预算。后测结果如下；隔离许可不推导共享 Store／CPU 或远端零竞争。
 
 129个非 seed 样本。短历史提交到 Provider P50／P95为245.39／311.26ms，协议窄读0.68／1.09ms；长历史为476.87／511.38ms，窄读0.83／1.01ms。两组准备阶段各20次均为零 getView；长历史与窄读预算通过，短历史P95超过固定300ms，该轮明确未通过，预算不变，后续配置读去重的独立验收见本节前表。首轮只有1个样本，两次冷 profile 的缓存／JIT条件不足以把单次变化解释成优化收益；未报告P99。最终 View 的长历史观察仍约188ms，不能从窄查询推导客户端终态绘制已优化。本机原始证据已缺失。
 
-后测正常8次、8路突发和32路／1秒标题 Provider 共48次仍全部发布；40路过载32次发布、8次因容量界保 fallback，所有40个主 Run 正式 completed，标题并发峰值4。计时 hook 中尚未返回的 acquire 峰值29包含立即被拒的申请，真实等待上限仍由资源实现与定向测试核为28；不是29个队列许可。完整资源7项／41断言和 Runtime 的溢出反例归 Agent。当前预算仅约束这个本机合成场景，不外推真实远端成功率或所有共享资源零竞争。
+后测正常8次、8路突发和32路／1秒标题 Provider 共48次仍全部发布；40路过载32次发布、8次因容量界保 fallback，所有40个主 Run 正式 completed，标题并发峰值4。计时 hook 中尚未返回的 acquire 峰值29包含立即被拒的申请，真实等待上限仍由资源实现与定向测试核为28；不是29个队列许可。完整资源7项／41断言和 Runtime 的溢出反例归 Agent。该历史样本不代表当前的默认装配，也不外推真实远端成功率或所有共享资源零竞争。
 
 [协议完整回归](test/isolated/session-model-protocol.test.ts)宿主4项／38断言通过，保首实际 Run 的协议锁、同族模型更换、准备失败、processing wrapper、本机连接默认值、坏历史与冷重开。原 HTTP400夹具在现有 SDK 会真实重试并随后完成；改用明确非重试401来验证原有首 Run failed 断言，生产重试规则未改。
 
@@ -450,11 +456,11 @@ SSE 从单一扫描游标读取持久变更。未来、过期或格式错误的�
 
 | 隔离矩阵 | 核对范围 |
 | --- | --- |
-| 默认4个Model槽 | 任意父子组合组成4个实际流，逐一对照 Runtime 的 Model dispatch；取消原根后，其已开始的 attached child 流停止，尚未开始的不再向 Provider 派发。确定排队的取消由 [Core 专项](../../packages/agent/test/isolated/child/runtime.test.ts) 单独验证。 |
+| 显式配置 4 个 Model 槽 | 任意父子组合组成4个实际流，逐一对照 Runtime 的 Model dispatch；取消原根后，其已开始的 attached child 流停止，尚未开始的不再向 Provider 派发。确定排队的取消由 [Core 专项](../../packages/agent/test/isolated/child/runtime.test.ts) 单独验证。 |
 | 可信Host显式16槽 | 4个实际父流＋12个实际child流，并行正文读取与取消 |
 | 可信Host显式32槽 | 8个实际父流＋24个实际child流，追加30秒持续读取压力 |
 
-16／32槽只由可信测试装配提供，生产默认Model并发仍为4，没有新增JSONC、环境变量或HTTP调额入口。HTTP正文／SSE中断只释放读取，测试确认真实Model继续；显式 `command.cancel` 沿原attached子树收束，detached保持独立；准确child停止不停止兄弟或其他根。最终核原Run不再活动、所有carrier成功或预期取消、Provider活动流为零及所属Service正常退出。
+表中的 4／16／32 槽均由可信测试装配显式配置。生产默认主对话派发不使用这些档位；没有新增 JSONC、环境变量或 HTTP 调额入口。HTTP正文／SSE中断只释放读取，测试确认真实Model继续；显式 `command.cancel` 沿原attached子树收束，detached保持独立；准确child停止不停止兄弟或其他根。最终核原Run不再活动、所有carrier成功或预期取消、Provider活动流为零及所属Service正常退出。
 
 原32槽压力曾使正文GET返回503 `artifact_busy`，并使Model发布失败；Native 4主／12子也实际重现子Model失败。[Artifact owner](../../packages/agent/src/artifacts/README.md)现在用原8个活动槽、有界可取消队列和发布保留进展处理竞争，不通过重执行Model隐藏失败。SSE仍沿原有界订阅实现，未建立额外执行流。
 
@@ -475,7 +481,7 @@ heap／external／ArrayBuffer明显回落，但RSS仍较高，不能仅据此判
 
 [Shell混合压力](test/isolated/multi-session-shell-load.test.ts)沿[共享脚本与宿主配置](test/isolated/multi-session-shell-load.shared.ts)补充真实外部执行：4根各派发3子，每个根／子经默认 `shell.launch` 创建一个attached Shell，再保持实际Model SSE。每个有限脚本包含256KiB双流突发、每200ms持续stdout／stderr、每tick约10ms有界CPU工作和一个真实 `/bin/sleep` 后代；90秒硬截止及显式finish防止测试无限运行。测试使用实际macOS host coalition监督与guardian资产，分别核公共Execution、原输出覆盖证明、脚本ledger和实际PID；不以Tool文字、受控Job adapter或逻辑终态代替OS退出。
 
-当前夹具验证 16 个会话各启动一个 Shell Job，两档分别限制实际 Model 并发为 4 或 16。2026-10-15 的旧全局进程配额下，默认 4 档实见 4 个 Shell 与 4 个 Model 运行、12 个 Shell 排队。旧测试 Host 的 16 档实见 16 个 Model 和 16 个 Shell 重叠至少 30 秒，同时反复读取完整 Model 正文和固定水位输出、取消 GET 和 SSE，再停止一根子树和另一个子 Agent，其他根与兄弟继续。测试专属 Model 配额仅用于隔离夹具。
+当前夹具验证 16 个会话各启动一个 Shell Job，两档分别限制实际 Model 并发为 4 或 16。2026-10-15 的旧全局进程配额下，当时的默认 4 档实见 4 个 Shell 与 4 个 Model 运行、12 个 Shell 排队。旧测试 Host 的 16 档实见 16 个 Model 和 16 个 Shell 重叠至少 30 秒，同时反复读取完整 Model 正文和固定水位输出、取消 GET 和 SSE，再停止一根子树和另一个子 Agent，其他根与兄弟继续。测试专属 Model 配额仅用于隔离夹具。
 
 该默认4档发现子Model已结束而attached Shell尚未收束时，Task过早提交成功触发原 `child_execution_unsettled`，随后carrier遗留running。修复归[Task owner](../../packages/agent/src/extensions/task/README.md)：原owner／Store／carrier范围内的短只读快照与同事务cursor驱动等待，不等待detached；最终Store完成门禁和持久取消事实保持。旧实现定向超时、新实现自然收束／取消／旧cursor唤醒／close回归及真实默认档均通过，不靠扩大timeout掩盖未结算。
 
@@ -825,7 +831,7 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 配对的 macOS Electron Service 启用图形执行申请。以下单次规则适用于普通图形命令。自动审核模式使用已有 Shell 风险审核检查原 Job，其他模式由原 Job 请求单次人工批准。Agent adapter 在核验原 Job 的直接批准及会话／Task 最终权限叶后进入当前用户的 Aqua 会话。终端宿主及显式私有保护配置沿各自原路径。 [授权契约](../../docs/active/authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
-同一 Service 内，每个主会话和每个子会话各有 4 个 Shell 进程名额。Core 按原 Job 持久归属的会话选择队列。某会话的第五个 Shell Job 等待该会话释放名额，其他主会话和兄弟子会话可以使用自己的名额。取消按原 Job 寻址，已有许可持有至清理确认。普通进程沿既有通用容量调度。 [SQLite 调度回归](../../packages/agent/test/isolated/tools/shell/process-capacity.test.ts)
+同一 Service 内，主会话和子会话的内置 Shell Job 不使用 Kite 的并发槽。可信宿主显式传入的 `processConcurrency` 仍只限制声明通用进程资源的非 Shell 任务。取消与关闭未知保留原 Job 的持久归属和资源清理。 [SQLite 调度回归](../../packages/agent/test/isolated/tools/shell/process-capacity.test.ts)
 
 Windows 的真实 Service 按会话绑定 PowerShell 或 Git Bash。Auto 下 PowerShell 可直接派发已核实的只读调用，Git Shell 的默认工作区调用由实际 Job 审核后走受限 Git Bash，核实的只读命令使用只读文件范围。原装 Git Bash 调用按实际进程范围交给自动审核，批准后由原 Job 派发。 [权限 owner](../../packages/agent/src/permissions/README.md) · [两个后端的原生 Service 回归](test/isolated/windows-shell-auto.test.ts)
 
@@ -841,11 +847,11 @@ Shell 请求描述按准确 kind／定义／版本限定，合法同名 Model �
 
 2026-11-12 Windows x64，四个真实 Bash 子 Job 在 V6 基线与 V7 候选均触及原夹具的 12 秒等待上限。将该分支的夹具预算设为 30 秒，并让固定模型从真实工具回执读取当前 `plan_ref` 后，V7 的[检索集成](test/isolated/shell-search-configuration.test.ts)通过 25 个断言，覆盖子角色继承范围、计划审阅前的只读检索、原两级外部写入审批和 SQLite 冷读。生产期限和原业务断言保持。
 
-[Windows 跨 Agent 回归](test/isolated/shell-concurrency-configuration.test.ts)使用默认可信装配、实际 Runtime／SQLite／Git Bash 和固定本地模型。在主会话运行四个 Shell Job 且第五个仍在等待时，另一主会话的子 Agent 可以执行 Shell。一个子会话的四个 Job 持续运行，兄弟子会话仍可完成自己的 Job。试验还核对等待的原 Job 单独取消、正在运行的进程树独立清理、另一工作区的 Full 权限和下一轮环境重置。同一工作区中的文件继续共享。执行与启动耗时的当前边界归 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。
+[Windows 跨 Agent 回归](test/isolated/shell-concurrency-configuration.test.ts)使用默认可信装配、实际 Runtime／SQLite／Git Bash 和固定本地模型，要求主会话和子会话各自的五个 Shell Job 同时运行，并验证兄弟 Agent 独立运行、单个运行 Job 的停止和清理、另一工作区的 Full 权限和下一轮环境重置。同一工作区中的文件继续共享。执行与启动耗时边界归 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。
 
 [校验调度回归](test/isolated/shell-verification-scheduling.test.ts)在隔离测试子进程保持 B 的实际资产读取未完成，核 A 的原 Native Job 仍能取消，C 可用自己的名额完成。取消 B 后须等待读取关闭，B 保持无 native reference、无业务写入。读取暂停仅在隔离夹具启用。该例验证真实默认配置、Runtime 和 SQLite 的跨会话因果顺序。
 
-显式[Windows Shell 压测](test/fixtures/windows-shell-load.ts)默认从两个会话各提交五个 Job，核对八个同时运行、两个分别排队，随后停止一个等待中的 Job，并通过停止另一会话中的运行 Job 释放该会话自己的名额。参数 `32` 让 32 个会话各提交一个 Job，核对全部就绪、单独停止 8 个及其余 24 个完成。两档使用真实原 HANDLE、独立临时目录、输出、环境和控制目录清理验证。2026-11-05 Windows x64／Bun 1.4.4 的旧调度实测中，全局 4 槽实见 4 条运行、28 条排队，取消 8 条排队与 1 条运行任务后 23 条成功。旧版隔离 32 槽实见 32 条同时就绪，停止 8 条后其余 24 条成功。资产校验仍共用至多 8 个读取 FD 和 8 MiB 缓冲。
+显式[Windows Shell 压测](test/fixtures/windows-shell-load.ts)默认从两个会话各提交五个 Job，要求十个同时运行，然后从两个会话各精确停止一个，其他 Job 保持运行直至放行。参数 `32` 让 32 个会话各提交一个 Job，核对全部就绪、单独停止 8 个及其余 24 个完成。两档使用真实原 HANDLE、独立临时目录、输出、环境和控制目录清理验证。2026-11-05 Windows x64／Bun 1.4.4 的旧调度实测中，全局 4 槽实见 4 条运行、28 条排队，取消 8 条排队与 1 条运行任务后 23 条成功。旧版隔离 32 槽实见 32 条同时就绪，停止 8 条后其余 24 条成功。资产校验仍共用至多 8 个读取 FD 和 8 MiB 缓冲。
 
 配置捕获和 MCP 来源／选取复核经 [host-read.ts](src/host-read.ts) 每轮执行一个新鲜的同步检查单元，避免32个已就绪 Promise 连续执行原生权限／路径检查；不缓存内容、ETag、权限或来源证明。原 Native 检查与同步 publication／CAS 临界区保持，排队接受已有取消信号，正在执行的原子 Native 检查仍须完成。[调度回归](test/isolated/host-read.test.ts)核实际事件循环轮次、文件变化后的新读取、排队零读取取消及异常后继续。重复的模型工具 schema 编译复用归 [模型工具 owner](../../packages/agent/src/model-tools.README.md#字段转换规则)，Windows 临时目录异步清理与 unknown 归 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。普通 Run 装配未新增取消合约，恢复装配继续使用原信号。
 

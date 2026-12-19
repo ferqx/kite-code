@@ -100,3 +100,10 @@ export function matchesImageType(bytes: Uint8Array, mediaType: string): boolean 
           ? bytes.length >= 16 && text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP'
           : false;
 }
+
+const localImageMediaTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+export type LocalImageMediaType = (typeof localImageMediaTypes)[number];
+
+export function isLocalImageMediaType(value: unknown): value is LocalImageMediaType {
+  return typeof value === 'string' && localImageMediaTypes.some((type) => type === value);
+}

@@ -51,6 +51,7 @@ import {
   TurnSummary,
   turnElapsedMilliseconds,
 } from './messages';
+import { SettledMessageView } from './SettledMessageView';
 import type { useConversationState } from './use-conversation-state';
 
 export function useConversationProjection(
@@ -712,25 +713,77 @@ export function useConversationProjection(
         ? `activity-group:${message.presentationGroupId ?? message.presentationKey ?? message.id}`
         : `activity:${message.presentationKey ?? message.id}`;
       const toggle = (open: boolean) => (inTrace ? onTraceToggle : onToggle)(activityKey, open);
-      if (message.role === 'tool' && renderToolActivity)
+      if (message.role === 'tool' && renderToolActivity) {
+        const ordinarySettled =
+          !loading &&
+          group.every(
+            (row) =>
+              row.role === 'tool' &&
+              row.status === 'completed' &&
+              row.settled &&
+              !row.executionUnconfirmed &&
+              !row.preparationWorktree &&
+              !row.approval &&
+              !row.questionState &&
+              !row.agentWait &&
+              ![
+                'task',
+                'spawn_agent',
+                'follow_up_agent',
+                'planning.review',
+                'computer_execute',
+                'browser_execute',
+              ].includes(row.toolName ?? ''),
+          );
+        const ownedKeys = new Set([
+          activityKey,
+          ...group.flatMap((row) => {
+            const key = row.presentationKey ?? row.id;
+            return [key, `activity:${key}`, `activity-group:${row.presentationGroupId ?? key}`];
+          }),
+        ]);
+        const facts =
+          ordinarySettled && historyEntryFacts
+            ? [
+                aggregate,
+                inTrace,
+                traceSummaryTitle,
+                parentDisclosureOpen,
+                ...(group.some(isImageViewTool) ? [defaultImageOpen] : []),
+                onTraceToggle,
+                onToggle,
+                ...group.map((row) => savedMessageSignature(messageSignatures.current, row)),
+                ...[...ownedKeys].flatMap((key) => [
+                  key,
+                  expanded[key],
+                  restoredExpanded.current.has(key),
+                ]),
+                ...historyEntryFacts(group),
+              ]
+            : undefined;
         return (
-          <Fragment key={activityKey}>
-            {renderToolActivity(group, {
-              aggregate,
-              expanded: expanded[activityKey],
-              inTrace,
-              directTraceDetails: false,
-              traceSummaryTitle,
-              parentDisclosureOpen,
-              defaultImageOpen,
-              activityId: activityKey,
-              restoredExpanded: restoredExpanded.current,
-              expandedItems: expanded,
-              onToggle: toggle,
-              onToggleItem: inTrace ? onTraceToggle : onToggle,
-            })}
-          </Fragment>
+          <SettledMessageView
+            key={activityKey}
+            facts={facts}
+            render={() =>
+              renderToolActivity(group, {
+                aggregate,
+                expanded: expanded[activityKey],
+                inTrace,
+                directTraceDetails: false,
+                traceSummaryTitle,
+                parentDisclosureOpen,
+                defaultImageOpen,
+                activityId: activityKey,
+                restoredExpanded: restoredExpanded.current,
+                expandedItems: expanded,
+                onToggle: toggle,
+                onToggleItem: inTrace ? onTraceToggle : onToggle,
+              })
+            }
+          />
         );
+      }
       return message.role === 'tool' ? (
         <ToolActivity
           key={activityKey}
@@ -820,7 +873,7 @@ export function useConversationProjection(
     const renderEntry = (
       entry: (typeof entries)[number],
       openTurns: string[],
-      traceProcesses: Map<string, boolean>,
+      traceProcesses: RetainedEntry['traceProcesses'],
     ): Pick<RetainedEntry, 'content' | 'turnStatus'> => {
       if (!entry.turnId)
         return {
@@ -969,6 +1022,24 @@ export function useConversationProjection(
             pendingTraceToolTurns?.has(entry.turnId));
         const messages = processGroups.flat();
         const lastMessage = messages.at(-1);
+        const previousProcess = committedTraceProcesses.current.get(turnKey);
+        const liveReplyKey =
+          !finalGroup && lastMessage?.role === 'assistant'
+            ? (lastMessage.presentationKey ?? lastMessage.id)
+            : undefined;
+        // A settled text snapshot can precede both the activity and final reply
+        // facts. Retain only the already shown same body; do not infer status.
+        const awaitingReplyReceipt =
+          !!liveReplyKey &&
+          previousProcess?.liveReply?.key === liveReplyKey &&
+          lastTurnEntry &&
+          !terminalStatus &&
+          !sealed &&
+          !unsuccessful &&
+          !entry.intermediateReply &&
+          !agentSummaryContinuation &&
+          (!activity || activity.unavailable);
+        const holdReplyHeader = awaitingReplyReceipt && previousProcess?.liveReply?.headerVisible;
         const showElapsed = lastTurnEntry && ended && (!sealed || finishedDuration !== undefined);
         const shared = sharedTurnSummaries.get(entry.key);
         const sharedHeader = shared?.showHeader ? shared.summary : undefined;
@@ -1155,7 +1226,7 @@ export function useConversationProjection(
         const hasProcess =
           !agentSummaryContinuation &&
           lastTurnEntry &&
-          (sealed || showElapsed || ongoing) &&
+          (sealed || showElapsed || ongoing || awaitingReplyReceipt) &&
           segments.some((segment) => segment.collapsible);
         const canToggleProcess = hasProcess && !unsuccessful;
         const pendingChildren = blocks.some(
@@ -1163,10 +1234,26 @@ export function useConversationProjection(
         );
         const open =
           unsuccessful ||
-          (expanded[turnKey] ??
-            (pendingChildren || (committedTraceProcesses.current.get(turnKey) ?? ongoing)));
+          (expanded[turnKey] ?? (pendingChildren || (previousProcess?.open ?? ongoing)));
         if (!agentSummaryContinuation && lastTurnEntry) {
-          if (ongoing || showElapsed) traceProcesses.set(turnKey, open);
+          if (ongoing || showElapsed || awaitingReplyReceipt)
+            traceProcesses.set(turnKey, {
+              open,
+              ...(liveReplyKey && !unsuccessful && (ongoing || awaitingReplyReceipt)
+                ? {
+                    liveReply: {
+                      key: liveReplyKey,
+                      headerVisible: !!(
+                        hasProcess ||
+                        sharedHeader ||
+                        showOwnElapsed ||
+                        showRunning ||
+                        holdReplyHeader
+                      ),
+                    },
+                  }
+                : {}),
+            });
           if (open && (hasProcess || ongoing) && !traceLayoutPending) trackOpen(turnKey);
         }
         const processLabel = showRunning
@@ -1222,7 +1309,7 @@ export function useConversationProjection(
             lastTurnEntry &&
             !renderMessage &&
             !unsuccessful &&
-            (ongoing || completed) &&
+            (ongoing || completed || awaitingReplyReceipt) &&
             message.role === 'assistant' &&
             !message.finalReply &&
             !entry.intermediateReply &&
@@ -1377,6 +1464,14 @@ export function useConversationProjection(
                 )
               }
               renderReasoning={renderReasoning}
+              readReasoningFacts={
+                historyEntryFacts && !loading
+                  ? (step) => [
+                      savedMessageSignature(messageSignatures.current, step),
+                      ...historyEntryFacts([step]),
+                    ]
+                  : undefined
+              }
             />
           );
         };
@@ -1393,7 +1488,7 @@ export function useConversationProjection(
           >
             {statusContent}
           </TurnSummary>
-        ) : hasProcess || sharedHeader || showOwnElapsed || showRunning ? (
+        ) : hasProcess || sharedHeader || showOwnElapsed || showRunning || holdReplyHeader ? (
           <div key={turnKey} className="agent-turn-summary agent-turn-summary-static">
             {statusContent}
           </div>
@@ -1447,7 +1542,8 @@ export function useConversationProjection(
               data-instant-open={
                 (hasProcess &&
                   (unsuccessful ||
-                    ((ongoing || pendingChildren) && expanded[turnKey] === undefined))) ||
+                    ((ongoing || pendingChildren || awaitingReplyReceipt) &&
+                      expanded[turnKey] === undefined))) ||
                 undefined
               }
               data-restored-expanded={

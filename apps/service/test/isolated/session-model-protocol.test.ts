@@ -527,12 +527,12 @@ test('empty session manual compression invents neither a historical model nor a 
 });
 
 for (const imageTools of [true, false])
-  test(`formal builtin Files registration grants compression target only with both selected tools: ${imageTools}`, async () => {
+  test(`fresh runs do not opt into archive reinspection compression even with a legacy configuration: ${imageTools}`, async () => {
     const f = await fixture(undefined, undefined, imageTools);
     try {
       await f.run('business-before-compress', 'response-b', { reasoningEffort: 'xhigh' });
       await f.compress('registered-compress');
-      expect(f.compressionTargets).toEqual([imageTools ? true : undefined]);
+      expect(f.compressionTargets).toEqual([undefined]);
     } finally {
       await f.close();
     }

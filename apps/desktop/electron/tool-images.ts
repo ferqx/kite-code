@@ -6,6 +6,15 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
     ? (value as Record<string, unknown>)
     : undefined;
 
+export function nativeLocalToolImageType(value: unknown) {
+  return value === 'image/png' ||
+    value === 'image/jpeg' ||
+    value === 'image/webp' ||
+    value === 'image/gif'
+    ? value
+    : undefined;
+}
+
 /** Display metadata from exact successful image receipts, never model-authored paths. */
 export function nativeToolImages(execution: Execution) {
   const result = object(execution.result);
@@ -72,11 +81,16 @@ export function nativeToolImages(execution: Execution) {
   return references.map((value, index) => {
     const ref = object(value),
       scope = object(ref?.scope);
+    const mediaType = local
+      ? nativeLocalToolImageType(ref?.mediaType)
+      : ref?.mediaType === 'image/png'
+        ? 'image/png'
+        : undefined;
     if (
       !ref ||
       typeof ref.id !== 'string' ||
       !/^[A-Za-z0-9_-]{1,128}$/.test(ref.id) ||
-      ref.mediaType !== 'image/png' ||
+      !mediaType ||
       typeof ref.size !== 'string' ||
       !/^[1-9][0-9]{0,8}$/.test(ref.size) ||
       (local && BigInt(ref.size) > 8n * 1024n * 1024n) ||
@@ -107,7 +121,7 @@ export function nativeToolImages(execution: Execution) {
           : nativeText('pdfPageImage', { n: index + 1 })),
       reference: {
         id: ref.id,
-        mediaType: 'image/png',
+        mediaType,
         size: ref.size,
         scope: { kind: 'execution' as const, id: execution.id },
         sessionId: execution.sessionId,

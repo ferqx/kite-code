@@ -25,7 +25,7 @@ const finish: ModelEvent = {
 
 test.each([
   1, 99,
-])('title permits and waiters stay bounded independently of business capacity: %s', async (modelSlots) => {
+])('an explicit host limit retains title bounds independent of business capacity: %s', async (modelSlots) => {
   const resources = new ExecutionResources(modelSlots);
   const titles = Math.min(modelSlots, 4);
   const held = [];
@@ -59,6 +59,28 @@ test.each([
   }
   const next = await resources.acquireTitleModel(AbortSignal.timeout(250));
   next();
+});
+
+test('no default model or title queue, and cancellation still rejects both admissions', async () => {
+  const resources = new ExecutionResources();
+  const scope = { sessionId: 'scope', workspaceId: 'workspace' };
+  expect(resources.capacity).toEqual({ process: 4 });
+  expect(JSON.parse(JSON.stringify(resources.capacity))).toEqual({ process: 4 });
+  const signal = AbortSignal.timeout(500);
+  const held: (() => void)[] = [];
+  try {
+    for (let index = 0; index < 40; index++) {
+      held.push(await resources.acquire({ slot: 'model' }, scope, signal));
+      held.push(await resources.acquireTitleModel(signal));
+    }
+    expect(held).toHaveLength(80);
+    const reason = new Error('already cancelled');
+    const aborted = AbortSignal.abort(reason);
+    expect(await resources.acquire({ slot: 'model' }, scope, aborted).catch((e) => e)).toBe(reason);
+    expect(await resources.acquireTitleModel(aborted).catch((e) => e)).toBe(reason);
+  } finally {
+    for (const release of held) release();
+  }
 });
 
 test('title queue timeout retires admission without consuming a later call signal or permit', async () => {
@@ -146,7 +168,7 @@ test('ordinary serial Tool completion and cancellation preserve original cold re
               resources: { serial: { scope: 'session', key: 'ordinary' }, slot: 'process' },
               async execute(_input, context) {
                 expect(context.resourceCapacity).toBe(resources.capacity);
-                expect(context.resourceCapacity).toEqual({ model: 4, process: 4 });
+                expect(context.resourceCapacity).toEqual({ process: 4 });
                 expect(Object.isFrozen(context.resourceCapacity)).toBe(true);
                 toolCalls++;
                 if (toolCalls === 2) {

@@ -128,7 +128,7 @@
 }
 .kite-client .approval-application-scope {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -140,7 +140,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
 }
 .kite-client .native-approval-group {
@@ -181,6 +181,9 @@
 .kite-client .tool-approval-form > .approval-heading {
   margin-block-end: 8px;
 }
+.kite-client :is(.approval-handoff-note, .approval-native-scope) {
+  font-size: 14px;
+}
 .kite-client .approval-handoff-note {
   margin: 0 0 4px;
   overflow-wrap: anywhere;
@@ -194,7 +197,6 @@
 .kite-client .approval-heading .approval-handoff-note {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: 12px;
 }
 .kite-client .approval-heading[data-handoff]:has(.approval-heading-end) .approval-handoff-note {
   order: 1;
@@ -357,7 +359,10 @@
   display: inline-flex;
   flex: none;
   gap: 7px;
-  font: 600 12px / 1.4 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--muted-foreground);
@@ -399,7 +404,7 @@
   padding: 16px 18px;
 }
 .kite-client .operation-consent h3 {
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.5;
   font-weight: 600;
   margin: 10px 0;
@@ -420,7 +425,7 @@
   padding: 8px 12px;
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 13px;
+  font-size: 14px;
   text-overflow: clip;
 }
 .kite-client .operation-consent .approval-actions {
@@ -469,7 +474,7 @@
 }
 .kite-client .gui-consent h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 14px;
   line-height: 1.55;
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -487,11 +492,11 @@
   overflow-wrap: anywhere;
   max-height: 10em;
   overflow: auto;
-  font-size: 12px;
+  font-size: 14px;
 }
 .kite-client .gui-consent p {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--muted-foreground);
 }
 .kite-client .gui-consent .approval-actions {

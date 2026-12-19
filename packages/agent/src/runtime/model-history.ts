@@ -39,6 +39,7 @@ import {
   type RunHistorySnapshot,
 } from './contracts';
 import type { AgentRuntime } from './core';
+import { presentBackgroundShellCompletion, type SelectedShellReceipt } from './shell-completion';
 
 export async function modelMessages(
   this: AgentRuntime,
@@ -77,7 +78,8 @@ export async function modelMessages(
         retainedInputRunIds.push(predecessor.id);
     }
   }
-  const shellStarts = new Map<string, { starter: ExecutionRecord; messageId: string }>();
+  const shellStarts = new Map<string, SelectedShellReceipt & { messageId: string }>();
+  const shellReads = new Map<string, SelectedShellReceipt[]>();
   const shellCompletions = new Map<string, ExecutionRecord>();
   const result = new Map<string, HistoryPosition & { message: ModelMessage }>();
   const skillResults = new Map<string, string>();
@@ -350,6 +352,7 @@ export async function modelMessages(
         content: imageArchiveSummaryText(
           summary,
           (execution.decisionSource as Record<string, Json> | null)?.imageArchiveDirectory === true,
+          definitions.has('files.reinspect_images'),
         ),
         sourceIds: [page.compression.id],
       };
@@ -706,11 +709,27 @@ export async function modelMessages(
               execution.callId === message.toolCallId &&
               resultMatches;
             if (linkedResult && execution.originStoreId === storeId) {
-              if (execution.definitionId === 'shell.execute' && execution.status === 'succeeded')
+              if (execution.definitionId === 'shell.execute')
                 shellStarts.set(execution.id, {
-                  starter: execution,
+                  execution,
+                  seq: selectedMessage.seq,
                   messageId: selectedMessage.id,
                 });
+              if (execution.definitionId === 'shell.read' && execution.status === 'succeeded') {
+                const details = value.details;
+                const ref =
+                  details && typeof details === 'object' && !Array.isArray(details) && details.ref;
+                if (
+                  ref &&
+                  typeof ref === 'object' &&
+                  !Array.isArray(ref) &&
+                  typeof ref.executionId === 'string'
+                ) {
+                  const reads = shellReads.get(ref.executionId) ?? [];
+                  reads.push({ execution, seq: selectedMessage.seq });
+                  shellReads.set(ref.executionId, reads);
+                }
+              }
               if (
                 historySnapshot &&
                 execution.sessionId === sessionId &&
@@ -971,8 +990,10 @@ export async function modelMessages(
         source.inclusion === 'automatic' &&
         sourceExecution?.kind === 'job' &&
         sourceExecution.definitionId === 'shell.command' &&
-        sourceExecution.status === 'succeeded' &&
+        sourceExecution.sessionId === sessionId &&
+        source.sessionId === sessionId &&
         sourceExecution.originStoreId === source.originStoreId &&
+        sourceExecution.originStoreId === storeId &&
         sourceExecution.resultRevision === source.resultRevision
       )
         shellCompletions.set(source.id, sourceExecution);
@@ -1051,10 +1072,42 @@ export async function modelMessages(
         }
       }
       // A Job and its original Tool can arrive on different history pages.
-      for (const [sourceId, operation] of shellCompletions) {
+      let shellPreviewReads = 0;
+      const newestShellCompletions = [...shellCompletions].sort(([a], [b]) => {
+        const aSeq = BigInt(result.get(a)!.seq);
+        const bSeq = BigInt(result.get(b)!.seq);
+        return aSeq > bSeq ? -1 : aSeq < bSeq ? 1 : 0;
+      });
+      for (const [sourceId, operation] of newestShellCompletions) {
         const start = operation.parentExecutionId && shellStarts.get(operation.parentExecutionId);
         if (!start) continue;
-        const { starter, messageId } = start;
+        const { execution: starter, messageId } = start;
+        const current = result.get(sourceId);
+        const projected =
+          !observation &&
+          current &&
+          (await presentBackgroundShellCompletion({
+            store: this.options.store,
+            operation,
+            original: start,
+            reads: shellReads.get(operation.id) ?? [],
+            sourceSeq: current.seq,
+            preview: shellPreviewReads < 4,
+            signal,
+          }));
+        if (projected === 'already_known') {
+          result.delete(sourceId);
+          continue;
+        }
+        if (projected && current) {
+          result.set(sourceId, {
+            ...current,
+            message: { ...current.message, content: projected.content },
+          });
+          if (projected.previewRead) shellPreviewReads++;
+          continue;
+        }
+        if (operation.status !== 'succeeded') continue;
         const value = starter.result;
         if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
         const details = value.details;

@@ -152,6 +152,8 @@ export interface ComposerProps {
   /** Keep the active Run's stop action in the slot while main input cannot send. */
   preferStop?: boolean;
   cancelDisabled?: boolean;
+  /** A previously observed task is still visible, but its exact cancellation is not yet available. */
+  cancelUnconfirmed?: boolean;
   cancelInReadOnly?: boolean;
   disabled: boolean;
   model?: { readonly provider: string; readonly name: string };
@@ -847,14 +849,15 @@ export function Composer(incoming: ComposerProps) {
   const sendLoading = props.sendLoading ?? props.sending;
   const showStop =
     (!props.sending || !sendLoading) &&
-    props.active &&
     !!props.onCancel &&
-    ((!props.draft.trim() &&
-      !props.images?.length &&
-      !props.files?.length &&
-      !props.contextHasInput) ||
-      props.preferStop ||
-      props.stopping);
+    ((props.active &&
+      ((!props.draft.trim() &&
+        !props.images?.length &&
+        !props.files?.length &&
+        !props.contextHasInput) ||
+        props.preferStop ||
+        props.stopping)) ||
+      (props.cancelUnconfirmed && (!canSend || props.readGate?.send || props.readOnly)));
   const cacheDescription =
     cacheHitPercentage === undefined
       ? cacheMetricsLoading
@@ -1376,7 +1379,7 @@ export function Composer(incoming: ComposerProps) {
                     aria-label={props.stopping ? copy('stopping') : copy('stop')}
                     title={props.stopping ? copy('stopping') : copy('stop')}
                     onClick={props.onCancel}
-                    disabled={props.stopping || props.cancelDisabled}
+                    disabled={props.stopping || props.cancelDisabled || props.cancelUnconfirmed}
                     readOnly={props.readGate?.cancel}
                   >
                     <HugeiconsIcon icon={StopIcon} fill="currentColor" strokeWidth={0} />

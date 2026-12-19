@@ -27,6 +27,8 @@ export function ordinaryHostConfigurationDefaults(
       ...[
         'files.read',
         'files.view_images',
+        // The Run resolver removes this legacy default from fresh bindings.
+        // Keep its original order here to reconstruct older sealed configurations.
         'files.reinspect_images',
         'files.write',
         'files.edit',

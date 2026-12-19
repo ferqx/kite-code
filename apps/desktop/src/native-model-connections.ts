@@ -151,7 +151,7 @@ export function modelReconnectInProgress(
   const retry = latest.modelRetry;
   if (
     !retry ||
-    retry.maxAttempts !== null ||
+    (retry.maxAttempts !== null && retry.reason !== 'connection_failed') ||
     retry.previousExecutionId === latest.id ||
     !['planned', 'dispatching', 'running'].includes(latest.status)
   )
@@ -222,7 +222,13 @@ export function nativeModelConnections(
       (execution.status === 'running' ||
         execution.status === 'succeeded' ||
         !!retryable(execution));
-    if (dispatched && retry.maxAttempts === null) reconnects.set(execution.id, execution);
+    if (
+      dispatched &&
+      (retry.maxAttempts === null ||
+        (retry.reason === 'connection_failed' &&
+          modelFailureDetail(previous) === 'connection_interrupted'))
+    )
+      reconnects.set(execution.id, execution);
     const root =
       retry.attempt === 2
         ? retry.previousExecutionId

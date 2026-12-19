@@ -10,7 +10,10 @@ import {
   ModelRequestPreparationError,
 } from '@kite-ai/ai';
 import { canonicalJson, semanticDigest } from '../../json';
-import { canRetryRejectedImageRequest } from '../../model-attempt';
+import {
+  canRetryRejectedImageRequest,
+  isReconnectableImageInterruption,
+} from '../../model-attempt';
 import { bodyReference } from '../../model-body';
 import { shouldCheckpointModel } from '../../model-checkpoint';
 import { type ModelOutputReference, ModelOutputWriter } from '../../model-output';
@@ -604,7 +607,8 @@ export async function performModel(
       (firstOutput !== undefined ||
         recordedUsage !== undefined ||
         finish ||
-        !canRetryRejectedImageRequest(attemptFailure))
+        (!canRetryRejectedImageRequest(attemptFailure) &&
+          !(!nativeSent && isReconnectableImageInterruption(attemptFailure))))
         ? observation
           ? 'image_observation_outcome_unknown'
           : 'image_delivery_outcome_unknown'

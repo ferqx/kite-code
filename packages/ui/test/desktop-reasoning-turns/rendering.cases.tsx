@@ -51,7 +51,7 @@ export function registerRenderingTests() {
 
   test.each([
     1200, 6400,
-  ])('reasoning body of %ipx closes and reopens through its original control', async (height) => {
+  ])('reasoning body of %ipx opens and closes without sizing or animation', async (height) => {
     await withConversationRoot(async (host, root) => {
       const messages: Message[] = [
         { ...user('input'), turnId: 'run' },
@@ -86,22 +86,20 @@ export function registerRenderingTests() {
       toggle.focus();
       await act(async () => toggle.click());
       const body = toggle.nextElementSibling!;
-      const viewport = toggle.closest('.conversation-viewport')!;
       Object.defineProperty(body, 'clientHeight', { value: height });
-      Object.defineProperty(viewport, 'clientHeight', { value: 800, configurable: true });
+      body.getAnimations = () => {
+        throw Error('static disclosure must not wait for an animation');
+      };
       await act(async () => toggle.click());
-      expect(body.hasAttribute('data-instant-close')).toBe(height > 3200);
+      expect(body.hasAttribute('data-static-disclosure')).toBe(true);
+      expect(body.hasAttribute('hidden')).toBe(true);
+      expect(body.textContent).toBe('');
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
       expect(host.ownerDocument.activeElement).toBe(toggle);
       await act(async () => toggle.click());
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
       expect(toggle.nextElementSibling?.textContent).toBe('思考正文');
-      expect(toggle.nextElementSibling?.hasAttribute('data-instant-open')).toBe(height > 3200);
-      Object.defineProperty(toggle.nextElementSibling!, 'clientHeight', { value: height });
-      await act(async () => toggle.click());
-      Object.defineProperty(viewport, 'clientHeight', { value: 900, configurable: true });
-      await act(async () => toggle.click());
-      expect(toggle.nextElementSibling?.hasAttribute('data-instant-open')).toBe(false);
+      expect(toggle.nextElementSibling).toBe(body);
     });
   });
 

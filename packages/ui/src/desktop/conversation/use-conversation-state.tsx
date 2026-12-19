@@ -27,7 +27,12 @@ import {
 import { useDesktopDiagnostics } from '../diagnostics';
 import { pruneReadingState } from '../reading-state';
 import type { Message, TurnActivity } from '../types';
-import type { ReadingState, RetainedEntry, ToolActivityState } from './messages';
+import type {
+  ReadingState,
+  RetainedEntry,
+  ToolActivityState,
+  TraceProcessPresentation,
+} from './messages';
 
 // Button visibility is independent of the 1px tolerance for resuming follow.
 const jumpVisibilityThreshold = 96;
@@ -427,7 +432,7 @@ export function useConversationState({
   const [following, setFollowing] = useState(reading.current.follow);
   const [expanded, setExpanded] = useState(reading.current.expanded);
   const committedOpenTurns = useRef<readonly string[]>([]);
-  const committedTraceProcesses = useRef<ReadonlyMap<string, boolean>>(new Map());
+  const committedTraceProcesses = useRef<ReadonlyMap<string, TraceProcessPresentation>>(new Map());
   const committedEntries = useRef<ReadonlyMap<string, RetainedEntry>>(new Map());
   const messageSignatures = useRef(new WeakMap<Message, string>());
   const committedPlainHistory = useRef<

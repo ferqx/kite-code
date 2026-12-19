@@ -838,6 +838,140 @@ test('late outputs keep the historical reply and the settling live reply mounted
   }
 });
 
+for (const withTrace of [false, true]) {
+  test(`a late turn status does not unmount the reply or its layout (trace=${withTrace})`, async () => {
+    const question: Message = { id: 'ask', role: 'user', text: 'Question', settled: true };
+    const live: Message = {
+      id: 'live',
+      presentationKey: 'live-answer',
+      turnId: 'run',
+      role: 'assistant',
+      text: 'Stable answer',
+      settled: false,
+    };
+    const history: Message[] = withTrace
+      ? [
+          question,
+          {
+            id: 'thought',
+            turnId: 'run',
+            role: 'thinking',
+            text: '',
+            reasoningSource: 'original',
+            settled: true,
+          },
+          {
+            id: 'tool',
+            turnId: 'run',
+            role: 'tool',
+            toolName: 'read_file',
+            text: 'Read file',
+            status: 'completed',
+            settled: true,
+          },
+        ]
+      : [question];
+    const f = await fixture([...history, live], false);
+    try {
+      await f.render({ traceTurns: true, turnActivity: { turnId: 'run', status: 'running' } });
+      const reply = f.host.querySelector('[data-message-id="live"]')!;
+      const body = reply.closest('.agent-turn-body')!;
+      const process = f.host.querySelector('.conversation-trace-process');
+      expect(!!process).toBe(withTrace);
+      expect(body.hasAttribute('data-reply-actions-pending')).toBe(true);
+      expect(reply.querySelector('.message-meta')).toBeNull();
+      const settled = { ...live, settled: true };
+      await f.render({ messages: [...history, settled], turnActivity: undefined });
+      expect(f.host.querySelector('[data-message-id="live"]')).toBe(reply);
+      expect(reply.closest('.agent-turn-body')).toBe(body);
+      expect(f.host.querySelector('.conversation-trace-process')).toBe(process);
+      expect(body.hasAttribute('data-reply-actions-pending')).toBe(true);
+      expect(reply.querySelector('.message-meta')).toBeNull();
+      const final = { ...settled, id: 'final', finalReply: true };
+      await f.render({
+        messages: [...history, final],
+        turnActivity: { turnId: 'run', status: 'completed' },
+      });
+      expect(f.host.querySelector('[data-message-id="final"]')).toBe(reply);
+      expect(f.host.querySelector('.conversation-trace-process')).toBe(process);
+      expect(body.hasAttribute('data-reply-actions-pending')).toBe(false);
+      expect(reply.querySelectorAll('.message-meta')).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('completed tool views ignore unrelated streaming updates but honor own disclosure and evidence', async () => {
+  const question: Message = { id: 'ask', role: 'user', text: 'Question', settled: true };
+  const tool: Message = {
+    id: 'search',
+    role: 'tool',
+    turnId: 'run',
+    toolName: 'web_search',
+    text: 'Search',
+    status: 'completed',
+    settled: true,
+  };
+  const live: Message = {
+    id: 'live',
+    role: 'assistant',
+    turnId: 'run',
+    text: 'First',
+    settled: false,
+  };
+  const f = await fixture([question, tool, live], false);
+  let calls = 0;
+  let receipt = 'waiting';
+  const historyEntryFacts = () => [receipt];
+  const renderToolActivity: Props['renderToolActivity'] = (_rows, state) => {
+    calls++;
+    return (
+      <button type="button" data-settled-test="" onClick={() => state.onToggle(!state.expanded)}>
+        {state.expanded ? receipt : 'closed'}
+      </button>
+    );
+  };
+  try {
+    await f.render({
+      traceTurns: true,
+      turnActivity: { turnId: 'run', status: 'running' },
+      historyEntryFacts,
+      renderToolActivity,
+    });
+    const button = () => f.host.querySelector<HTMLButtonElement>('[data-settled-test]')!;
+    if (!button()) {
+      await act(async () =>
+        f.host.querySelector<HTMLButtonElement>('.agent-turn-summary')!.click(),
+      );
+    }
+    const original = button();
+    expect(original.textContent).toBe('closed');
+    const before = calls;
+    await f.render({ messages: [question, { ...tool }, { ...live, text: 'More streaming text' }] });
+    expect(calls).toBe(before);
+    expect(button()).toBe(original);
+
+    await act(async () => original.click());
+    expect(button().textContent).toBe('waiting');
+    expect(calls).toBe(before + 1);
+    receipt = 'available';
+    await f.render({ messages: [question, { ...tool }, { ...live, text: 'Still streaming' }] });
+    expect(button().textContent).toBe('available');
+    expect(calls).toBe(before + 2);
+    expect(button()).toBe(original);
+
+    await f.render({ messages: [question, { ...tool, settled: false, status: 'running' }, live] });
+    const runningCalls = calls;
+    await f.render({
+      messages: [question, { ...tool, settled: false, status: 'running', text: 'Updated' }, live],
+    });
+    expect(calls).toBeGreaterThan(runningCalls);
+  } finally {
+    await f.close();
+  }
+});
+
 test('final reply metadata uses reserved turn padding with or without output files', () => {
   const css = desktopStyles();
   expect(css).toMatch(

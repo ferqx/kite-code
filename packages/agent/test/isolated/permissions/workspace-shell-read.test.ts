@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createShellCommandPolicy } from '../../../src/permissions/shell-command-policy';
@@ -148,6 +148,112 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
       expect(await plan('git status')).toBeUndefined();
     } finally {
       rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'only SHA-256 checksums and ZIP listings for verified local files enter the read classifier',
+  async () => {
+    const tmp = realpathSync(temporaryDirectory('kite-literal-archive-queries-'));
+    const root = join(tmp, 'project');
+    const shell = '/bin/sh';
+    try {
+      mkdirSync(root);
+      writeFileSync(join(root, 'text with spaces.txt'), 'sample text');
+      writeFileSync(join(root, '.env'), 'protected fixture');
+      writeFileSync(join(root, 'private.txt'), 'protected fixture');
+      const zip = Buffer.from(
+        'UEsDBBQAAAAAABG3k11H3dx5AgAAAAIAAAAIAAAAaXRlbS50eHRva1BLAQIUAxQAAAAAABG3k11H3dx5AgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABpdGVtLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=',
+        'base64',
+      );
+      writeFileSync(join(root, 'sample.zip'), zip);
+      writeFileSync(join(root, 'wild[1].zip'), zip);
+      writeFileSync(join(tmp, 'outside.zip'), zip);
+      symlinkSync(join(tmp, 'outside.zip'), join(root, 'external.zip'));
+      symlinkSync(join(root, 'sample.zip'), join(root, 'local-link.zip'));
+      linkSync(join(tmp, 'outside.zip'), join(root, 'hardlink.zip'));
+
+      const ctx = { root, cwd: root, shell, protectedPaths: [join(root, 'private.txt')] };
+      const policy = await createShellCommandPolicy({ cwd: root, shellExecutable: shell });
+      const plan = async (cmd: string) =>
+        workspaceShellRead(ctx, (await policy.classify(cmd)).readExpression);
+      const hash = await plan("shasum -a 256 -- 'text with spaces.txt' sample.zip");
+      const listing = await plan('unzip -l sample.zip');
+      expect(hash).toContain('/usr/bin/shasum');
+      expect(listing).toContain('/usr/bin/unzip');
+      expect(await plan('unzip -l sample.zip | head -10')).toBeDefined();
+      expect(await plan('shasum -a 256 sample.zip && unzip -l sample.zip')).toBeDefined();
+
+      const run = (source: string) =>
+        execFileSync(shell, ['-c', source], {
+          cwd: root,
+          encoding: 'utf8',
+          env: { PATH: root, PERL5OPT: '-Mnot_a_real_perl_module', UNZIPOPT: '-t' },
+        });
+      expect(run(hash!)).toContain('text with spaces.txt');
+      expect(run(listing!)).toContain('item.txt');
+      expect(() => realpathSync(join(root, 'item.txt'))).toThrow();
+
+      for (const cmd of [
+        'shasum -a 1 sample.zip',
+        'shasum -a 256 -c sample.zip',
+        'shasum -a 256 -',
+        'shasum -a 256',
+        'shasum -a 256 ../outside.zip',
+        'shasum -a 256 .env',
+        'shasum -a 256 private.txt',
+        'shasum -a 256 sample.zip > output.txt',
+        'PERL5OPT=-Mexample shasum -a 256 sample.zip',
+        'unzip -l external.zip',
+        'unzip -l local-link.zip',
+        'unzip -l hardlink.zip',
+        'shasum -a 256 hardlink.zip',
+        "unzip -l 'wild[1].zip'",
+        'unzip -l sample.zip *.txt',
+        'unzip -l sample.zip -d .',
+        'unzip -t sample.zip',
+        'unzip sample.zip',
+        'unzip -l sample.zip && mkdir output',
+      ])
+        expect(await plan(cmd), cmd).toBeUndefined();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows Git Bash uses the verified runtime for the same SHA-256 and ZIP listing grammar',
+  () => {
+    const root = realpathSync(temporaryDirectory('kite-windows-archive-planning-'));
+    const bin = join(root, 'runtime');
+    const workspace = join(root, 'workspace');
+    try {
+      mkdirSync(bin);
+      mkdirSync(workspace);
+      for (const name of ['bash.exe', 'env.exe', 'sha256sum.exe', 'unzip.exe'])
+        writeFileSync(join(bin, name), 'fixture identity; planning only');
+      for (const name of ['a.txt', 'a.zip', 'b[1].zip'])
+        writeFileSync(join(workspace, name), 'input identity');
+      const ctx = {
+        root: workspace,
+        cwd: workspace,
+        shell: join(bin, 'bash.exe'),
+        protectedPaths: [],
+      };
+      const plan = (...argv: string[]) => workspaceShellRead(ctx, { argv });
+      expect(plan('shasum', '-a', '256', 'a.txt')).toContain('sha256sum.exe');
+      expect(plan('shasum', '-a', '256', 'a.txt')).toContain("'-b'");
+      expect(plan('unzip', '-l', 'a.zip')).toContain('unzip.exe');
+      expect(plan('unzip', '-l', 'a.zip')).toContain('UNZIPOPT');
+      expect(plan('shasum', '-a', '1', 'a.txt')).toBeUndefined();
+      expect(plan('unzip', '-l', 'b[1].zip')).toBeUndefined();
+      expect(plan('unzip', '-t', 'a.zip')).toBeUndefined();
+      rmSync(join(bin, 'unzip.exe'));
+      expect(plan('unzip', '-l', 'a.zip')).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   },
 );

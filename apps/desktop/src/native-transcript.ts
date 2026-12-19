@@ -494,34 +494,60 @@ function nativeRunFailure(reason: string | null, interrupted: boolean) {
 }
 
 type ShellPage = NonNullable<NativeToolMessageFact['shellSession']>;
+type ShellStop = NonNullable<NativeToolMessageFact['shellStop']>;
 
 function positionOrder(left: ShellPage['end'], right: ShellPage['end']) {
   if (left.afterSeq === right.afterSeq) return Math.sign(left.offset - right.offset);
   return BigInt(left.afterSeq) < BigInt(right.afterSeq) ? -1 : 1;
 }
 
-function foldShellPages(
+function foldShellActivity(
   modeled: DesktopMessage[],
   messages: readonly Message[],
   pages: ReadonlyMap<string, ShellPage>,
+  stops: ReadonlyMap<string, ShellStop>,
 ) {
-  const groups = new Map<
-    string,
-    {
-      index: number;
-      last: ShellPage;
-      shell: NonNullable<DesktopMessage['shell']>;
-      parts: string[];
-      foldedRead: boolean;
-      retainedSettlement: boolean;
-    }
-  >();
+  type Group = {
+    index: number;
+    last: ShellPage;
+    shell: NonNullable<DesktopMessage['shell']>;
+    parts: string[];
+    foldedRead: boolean;
+    foldedStop: boolean;
+    retainedSettlement: boolean;
+  };
+  const groups = new Map<string, Group>();
+  const starters = new Map<string, Group>();
+  const targetKey = (session: string, fact: ShellPage | ShellStop) =>
+    JSON.stringify([session, fact.sessionId, fact.jobExecutionId, fact.starterExecutionId]);
   const hidden = new Set<number>();
   for (const [index, message] of messages.entries()) {
     if (message.originMessage || !message.runId) continue;
     const page = pages.get(message.id);
     const shell = modeled[index]?.shell;
-    if (!page || !shell?.jobStatus) continue;
+    if (!shell?.jobStatus) continue;
+    const stop = stops.get(message.id);
+    if (shell.operation === 'stop' && shell.cancelRequested && stop) {
+      const group = starters.get(targetKey(message.sessionId, stop));
+      if (!group || BigInt(message.seq) <= BigInt(messages[group.index]!.seq)) continue;
+      // A stop acknowledgement is not the terminal outcome and carries no output cursor.
+      // Never replace terminal evidence from a newer Job observation or a read.
+      if (!group.last.terminal && !group.retainedSettlement) {
+        group.shell = {
+          ...group.shell,
+          jobStatus: stop.terminal ? shell.jobStatus : group.shell.jobStatus,
+          ...(stop.terminal
+            ? { exitCode: shell.exitCode, failureReason: shell.failureReason }
+            : {}),
+        };
+        group.retainedSettlement = stop.terminal;
+      }
+      group.shell = { ...group.shell, cancelRequested: true };
+      group.foldedStop = true;
+      hidden.add(index);
+      continue;
+    }
+    if (!page) continue;
     const key = JSON.stringify([
       message.sessionId,
       message.runId,
@@ -530,17 +556,21 @@ function foldShellPages(
       page.starterExecutionId,
     ]);
     if (shell.operation === 'execute' || shell.operation === 'launch') {
-      if (message.sourceIds?.[0] === page.starterExecutionId)
-        groups.set(key, {
+      if (message.sourceIds?.length === 1 && message.sourceIds[0] === page.starterExecutionId) {
+        const group: Group = {
           index,
           last: page,
           shell,
           parts: shell.output ? [shell.output] : [],
           foldedRead: false,
+          foldedStop: false,
           retainedSettlement:
             !page.terminal &&
             ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(shell.jobStatus),
-        });
+        };
+        groups.set(key, group);
+        starters.set(targetKey(message.sessionId, page), group);
+      }
       continue;
     }
     const group = groups.get(key);
@@ -573,7 +603,7 @@ function foldShellPages(
     hidden.add(index);
   }
   for (const group of groups.values()) {
-    if (!group.foldedRead && !group.retainedSettlement) continue;
+    if (!group.foldedRead && !group.foldedStop && !group.retainedSettlement) continue;
     const message = modeled[group.index]!;
     const { jobStatus } = group.shell;
     const status = jobStatus === 'outcome_unknown' ? 'unknown' : jobStatus;
@@ -903,6 +933,7 @@ export function desktopTranscript({
       );
     }
   const shellPages = new Map<string, ShellPage>();
+  const shellStops = new Map<string, ShellStop>();
   const sealedTimings = new Map<
     string,
     NonNullable<NonNullable<Message['originMessage']>['turnTiming']>
@@ -1088,8 +1119,10 @@ export function desktopTranscript({
       : undefined;
     const shell = factMessage?.shell;
     if (fact?.shellSession && shell?.jobStatus) shellPages.set(message.id, fact.shellSession);
+    if (fact?.shellStop && shell?.jobStatus) shellStops.set(message.id, fact.shellStop);
     let jobUpdate: NativeToolMessageFact['shellJobSettlement'] | { jobStatus: 'running' };
-    if (shell?.jobExecutionId && fact && run && !message.originMessage) {
+    let jobCancelRequested = false;
+    if (fact?.shellJobExecutionId && shell?.jobExecutionId && run && !message.originMessage) {
       const launch = {
         executionId: fact.executionId,
         originStoreId: run.originStoreId,
@@ -1098,6 +1131,10 @@ export function desktopTranscript({
         jobExecutionId: shell.jobExecutionId,
       };
       const jobs = executionsById.get(launch.jobExecutionId);
+      jobCancelRequested =
+        jobs?.some(
+          (job) => nativeShellJobMatches(job, launch) && typeof job.cancelRequestedAt === 'number',
+        ) ?? false;
       jobUpdate = jobs
         ?.map((job) => nativeShellJobSettlement(job, launch, !!fact.shellSession))
         .find(Boolean);
@@ -1170,12 +1207,13 @@ export function desktopTranscript({
             },
           }
         : {}),
-      ...(jobUpdate && shell
+      ...((jobUpdate || jobCancelRequested) && shell
         ? {
             shell: {
               ...shell,
               ...(inputCompatible ? inputPresentation : undefined),
               ...jobUpdate,
+              ...(jobCancelRequested ? { cancelRequested: true } : {}),
             },
           }
         : {}),
@@ -1243,7 +1281,7 @@ export function desktopTranscript({
       };
     return result;
   });
-  const foldedShellReads = foldShellPages(modeled, displayMessages, shellPages);
+  const foldedShellActivity = foldShellActivity(modeled, displayMessages, shellPages, shellStops);
   const active = [...conversationRuns.values()].find((run) => run.isActive);
   const lastModel =
     active &&
@@ -1280,7 +1318,7 @@ export function desktopTranscript({
         )
         .at(-1);
     const projected = modeled.flatMap((model, index): DesktopMessage[] => {
-      if (foldedShellReads.has(index)) return [];
+      if (foldedShellActivity.has(index)) return [];
       const message = messages[index];
       if (!message || model.systemKind || message.role !== 'assistant' || !model.turnId)
         return [model];
@@ -1355,7 +1393,8 @@ export function desktopTranscript({
     }
     modeled.splice(0, modeled.length, ...projected);
   } else {
-    for (const index of [...foldedShellReads].reverse()) modeled.splice(index, 1);
+    for (const index of [...foldedShellActivity].sort((left, right) => right - left))
+      modeled.splice(index, 1);
   }
   const turnsWithMessages = new Set(modeled.map((message) => message.turnId));
   for (const [turnId, timing] of sealedTimings)

@@ -192,6 +192,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         throw new AgentError('recovery_configuration_changed');
       const defaultAutoReview =
         !options.authorizationCheck && !options.permissions ? inheritedReview : undefined;
+      // Rebuild the sealed identities for exact recovery/receipt comparisons.
+      // New review requests still use the installed policy, not saved prompt text.
+      const defaultAutoReviewDigest = defaultAutoReview
+        ? (recovery?.defaultAutoReviewDigest ?? shellRiskReviewContractDigest)
+        : undefined;
       const businessInputs = readBusinessRunInputs(command.request);
       const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
       const frozenCapabilities = recovery?.actualCapabilities ?? activeSnapshot?.actualCapabilities;
@@ -378,6 +383,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         workspace: withoutProjectModels(project),
         explicit: current,
       });
+      // Old Run snapshots retain the legacy entry to reproduce their exact binding.
+      const restoreImageReinspection =
+        !!existingRunIdentity && hasFrozenTool('files.reinspect_images', 'builtin.files');
+      if (!existingRunIdentity && !recovery && effective.tools)
+        effective.tools = effective.tools.filter(({ id }) => id !== 'files.reinspect_images');
       const selected = effective.models?.find((model) => model.id === effective.modelId);
       if (!selected || selected.enabled === false)
         throw new ConfigurationError('model_unavailable');
@@ -563,6 +573,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : undefined;
       const currentTool = (id: string) =>
         id !== visualTool &&
+        (id !== 'files.reinspect_images' || restoreImageReinspection) &&
         !['skills.resource', 'skills.install', 'skills.register.github'].includes(id) &&
         (id !== mcpSourceRegistrationToolId || restoreMcpRegistration);
       const imageSetting = effective.tools?.find((tool) => tool.id === imageGenerationToolId);
@@ -1310,9 +1321,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   credentialRef: autoApprovalModel.credentialRef ?? null,
                   options: checkOptions,
                   ...(sessionFallback ? { sessionFallback } : {}),
-                  ...(defaultAutoReview
-                    ? { defaultAutoReview, defaultAutoReviewDigest: shellRiskReviewContractDigest }
-                    : {}),
+                  ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
                 }),
               )
               .digest('hex'),
@@ -1365,7 +1374,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           revisionOnly,
           readOnlyDefinitions,
           recoveryRunIdentity: existingRunIdentity,
-          ...(defaultAutoReview ? { defaultAutoReview } : {}),
+          ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
           trustedExtensions: runExtensions,
           readOnlyTask: selection?.readOnlyTask === true,
           workspaceUnavailable: withoutWorkspace,
@@ -1470,7 +1479,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 revisionOnly,
                 readOnlyDefinitions,
                 recoveryRunIdentity: { runId: input.run.id, sessionId: input.session.id },
-                ...(defaultAutoReview ? { defaultAutoReview } : {}),
+                ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
                 trustedExtensions: extensions,
                 readOnlyTask: selection?.readOnlyTask === true,
               });
@@ -1727,9 +1736,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(!recovery || recovery.searchPresent ? { webSearch: searchBinding.route } : {}),
             authorizationCheckPreset,
             defaultAutoReview: defaultAutoReview ?? null,
-            ...(defaultAutoReview
-              ? { defaultAutoReview, defaultAutoReviewDigest: shellRiskReviewContractDigest }
-              : {}),
+            ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
             ...(readOnlyTaskSource ? { readOnlyTaskSource } : {}),
             modelTransport: modelTransport.snapshot,
             skillSelection: {

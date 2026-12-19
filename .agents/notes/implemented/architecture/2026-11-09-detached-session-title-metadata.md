@@ -16,7 +16,7 @@ Desktop 首条输入应用前，会话尚未发布到目录。命名 Action 在�
 
 只有完整准确来源的默认命名 Job／Model 取得局部未知收口；普通 detached Shell、兄弟 Job、空工具目录或自报 purpose 不获豁免。原发布只提交一次：已提交时读同事务原收据；原请求仍可能提交时查空只继续观察；仅在 Worker 确认原请求结束且事务未提交后关闭尝试。结束证据来自实际 `assertRequestSettled`，私有错误 WeakSet 经 Worker 交接，不信任错误自报属性。真正 Store、owner、共享完整性和读取故障仍失败关闭。冷读取不启动命名；准确失主恢复资格才能关闭旧尝试，不借新 Store 或后来的 Run 发布。
 
-按本机正常／突发测量固定独立标题并发为 `min(modelConcurrency, 4)`，每许可最多7个等待，默认28，排队8秒；实际调用从 Provider 入口另计原10秒取消预算。输入副本最多8192码点，输出保32KiB完整界和最多10码点标题校验。标题先完成就释放生成资源，Job等待不占模型槽。容量或排队超时保 fallback，不自动重试同一尝试。模型配置复用准确原封存身份，重新核当前凭据及宿主 ceiling，不缓存授权或借用已释放的业务 lease。
+原本机正常／突发测量选用的独立标题并发为 `min(modelConcurrency, 4)`，每许可最多7个等待，默认28，排队8秒；实际调用从 Provider 入口另计原10秒取消预算。输入副本最多8192码点，输出保32KiB完整界和最多10码点标题校验。标题先完成就释放生成资源，Job等待不占模型槽。容量或排队超时保 fallback，不自动重试同一尝试。[取消默认模型并发限制](../simplification/2026-12-19-no-default-model-concurrency.md)之后，仅显式配置 modelConcurrency 的宿主保留上述标题队列；实际调用与发布边界均保持。模型配置复用准确原封存身份，重新核当前凭据及宿主 ceiling，不缓存授权或借用已释放的业务 lease。
 
 默认标题的完成前等待、公共 rename CAS 与共享业务槽部分替代[生命周期 Action 决定](2026-10-18-run-lifecycle-extension-actions.md)和[内部 Model 决定](2026-10-22-internal-model-calls-without-child-agents.md)。通用钩子、扩展承担业务、原 Session 内部 Model、完整输出、准确取消和真实资源 drain 的原理由仍适用。
 
