@@ -64,6 +64,9 @@ function operationPolicy(value: Json): Json {
   return {
     ...(request.kind === undefined ? {} : { kind: request.kind }),
     ...(request.mode === undefined ? {} : { mode: request.mode }),
+    ...(request.selectedMcpServer === undefined
+      ? {}
+      : { selectedMcpServer: request.selectedMcpServer }),
     ...(request.untrustedMcpCatalogueEntry === undefined
       ? {}
       : { untrustedMcpCatalogueEntry: request.untrustedMcpCatalogueEntry }),

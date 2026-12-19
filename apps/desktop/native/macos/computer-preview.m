@@ -1,3 +1,5 @@
+#include <string.h>
+#include <math.h>
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -142,12 +144,14 @@ napi_value computerPreview(napi_env env, napi_callback_info info) {
         napi_create_string_utf8(env,geometry,NAPI_AUTO_LENGTH,&result);
         return result;
       }
-      int32_t length;
+      char operation[32];
+      size_t length = 0;
+      if (napi_get_value_string_utf8(env,args[0],operation,sizeof(operation),&length)!=napi_ok ||
+          !length || length>=sizeof(operation)-1 || strlen(operation)!=length) return result;
       double coords[4];
-      if(napi_get_value_int32(env,args[0],&length)!=napi_ok || (length!=2 && length!=4))return result;
-      for(int i=0;i<length;i++)if(napi_get_value_double(env,args[i+1],&coords[i])!=napi_ok || !isfinite(coords[i]))return result;
-      extern int KitePointer(pid_t,CGWindowID,CGRect,double *,size_t);
-      int status=KitePointer(active.pid,active.windowID,frame,coords,length);
+      for(int i=0;i<4;i++)if(napi_get_value_double(env,args[i+1],&coords[i])!=napi_ok || !isfinite(coords[i]))return result;
+      extern int KitePointer(pid_t,CGWindowID,CGRect,double *,NSString *);
+      int status=KitePointer(active.pid,active.windowID,frame,coords,[NSString stringWithUTF8String:operation]);
       napi_create_int32(env,status,&result);
       return result;
     }

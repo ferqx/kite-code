@@ -124,7 +124,7 @@ mock.module(${JSON.stringify(owned)}, () => ({
     starts++;
     const session = options.env.AGENT_BROWSER_SESSION;
     const endpoint = join(options.cwd, session + '.sock');
-    fs.writeFileSync(join(options.cwd, session + '.version'), '0.39.4');
+    fs.writeFileSync(join(options.cwd, session + '.version'), '0.45.1');
     let finish, scanClosed;
     const completion = new Promise(resolve => { finish = resolve; });
     const firstScanClosed = new Promise(resolve => { scanClosed = resolve; });

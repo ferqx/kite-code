@@ -179,7 +179,7 @@ mock.module(${JSON.stringify(owned)}, () => ({
         }
         send({});
     });
-    writeFileSync(join(options.cwd,session+'.version'), mode.badVersion?'0.0.0':'0.39.4');
+    writeFileSync(join(options.cwd,session+'.version'), mode.badVersion?'0.0.0':'0.45.1');
     let cancels=0;
     const owner={pid:100,stdout:new PassThrough(),stderr:new PassThrough(),ready,completion,
       readProcessEvidence:()=>structuredClone(evidence),

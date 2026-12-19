@@ -13,7 +13,7 @@ test('installed browser assets resolve exact pinned package without executing a 
   expect(assets.every((path) => existsSync(path))).toBe(true);
   expect(agentBrowserExecutableAsset()).toBe(assets[1]!);
   expect(JSON.parse(readFileSync(assets[0]!, 'utf8')).version).toBe(agentBrowserVersion);
-  expect(agentBrowserVersion).toBe('0.39.4');
+  expect(agentBrowserVersion).toBe('0.45.1');
 });
 
 test('exact builtin browser capabilities bypass approval while preserving real effects and hard identity checks', () => {

@@ -826,7 +826,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             );
       const worktreeHost = createWorktreeHost(() => processBindings.policyRuntime);
       const publish =
-        options.desktopBrowser && process.platform === 'darwin'
+        options.desktopBrowser && ['darwin', 'win32'].includes(process.platform)
           ? createDesktopBrowserClient(options.desktopBrowser)
           : undefined;
       const previewId = crypto.randomUUID();

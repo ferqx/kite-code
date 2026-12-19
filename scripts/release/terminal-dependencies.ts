@@ -9,10 +9,15 @@ import {
   readFileSync,
   realpathSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { agentBrowserExecutableName } from '../../packages/agent/src/tools/browser/assets';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  agentBrowserExecutableName,
+  agentBrowserNativePackageName,
+  agentBrowserVersion,
+} from '../../packages/agent/src/tools/browser/assets';
 
 export interface TerminalWorkspacePackage {
   name: string;
@@ -294,12 +299,41 @@ export function copyTerminalDependencies(input: {
     workspaces.set(pkg.name, node);
     nodes.set(source, node);
   }
+  // Fold the native optional package into the trusted main-package layout.
+  // Its launcher can download binaries; never run it or stage its cached fallback.
+  const browserBinaries = new Map<Node, string>();
   const pending = [...workspaces.values()];
   for (let index = 0; index < pending.length; index++) {
     const node = pending[index]!;
+    const browser = node.manifest.name === 'agent-browser';
+    if (browser) {
+      const name = agentBrowserNativePackageName();
+      if (
+        !name ||
+        node.manifest.version !== agentBrowserVersion ||
+        node.manifest.optionalDependencies?.[name] !== agentBrowserVersion
+      )
+        fail('browser_native_unavailable');
+      const source = resolvePackage(name, node.source);
+      if (!source || !inside(allowed, source)) fail('browser_native_unavailable');
+      const { manifest } = readManifest(source);
+      if (
+        manifest.name !== name ||
+        manifest.version !== agentBrowserVersion ||
+        !compatible(manifest, libc)
+      )
+        fail('browser_native_unavailable');
+      const binary = realpathSync(
+        join(source, 'bin', process.platform === 'win32' ? 'agent-browser.exe' : 'agent-browser'),
+      );
+      const stat = lstatSync(binary);
+      if (!inside(source, binary) || !stat.isFile() || !stat.size) fail('browser_native_invalid');
+      browserBinaries.set(node, binary);
+    }
     for (const [name, options] of dependencies(node.manifest)) {
       if (name.startsWith('node:') || name.startsWith('bun:')) continue;
       if (node.bundledDependencies?.has(name)) continue;
+      if (browser && name.startsWith('@agent-browser/cli-')) continue;
       if (name.startsWith('@kite-ai/') && !workspaces.has(name)) fail('workspace_unknown');
       const installed = resolvePackage(name, node.source);
       if (!installed) {
@@ -361,6 +395,12 @@ export function copyTerminalDependencies(input: {
         for (const name of readdirSync(canonical).sort()) {
           if (name === 'node_modules') continue;
           if (
+            target === browserBin &&
+            (name === '.kite-agent-browser-version' ||
+              /^agent-browser-(?:darwin|linux(?:-musl)?|win32)-(?:arm64|x64)(?:\.exe)?$/.test(name))
+          )
+            continue;
+          if (
             target === bashPrebuilds &&
             name !== targetPlatform &&
             /^(?:darwin|linux|win32)-(?:arm64|x64)$/.test(name)
@@ -369,30 +409,29 @@ export function copyTerminalDependencies(input: {
           copy(join(canonical, name), join(target, name), next);
         }
       } else if (stat.isFile()) {
-        if (
-          browserBin &&
-          dirname(target) === browserBin &&
-          basename(target) !== browserExecutable &&
-          /^agent-browser-(?:darwin|linux(?:-musl)?|win32)-(?:arm64|x64)(?:\.exe)?$/.test(
-            basename(target),
-          )
-        )
-          return;
         // Directory recursion has already created the parent; Windows CopyFile
         // also preserves the source read-only attribute without a chmod rewrite.
         if (process.platform !== 'win32')
           mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
         copyFileSync(canonical, target);
-        if (process.platform !== 'win32')
-          chmodSync(
-            target,
-            browserBin && dirname(target) === browserBin && basename(target) === browserExecutable
-              ? 0o755
-              : stat.mode & 0o777,
-          );
+        if (process.platform !== 'win32') chmodSync(target, stat.mode & 0o777);
       } else fail('asset_invalid');
     };
     copy(node.source, packageTarget, new Set());
+    if (browserBin) {
+      const binary = browserBinaries.get(node);
+      if (!binary || !browserExecutable) fail('browser_native_unavailable');
+      if (
+        !existsSync(join(packageTarget, 'LICENSE')) ||
+        !lstatSync(join(packageTarget, 'LICENSE')).isFile()
+      )
+        fail('browser_license_invalid');
+      const output = join(browserBin, browserExecutable);
+      mkdirSync(browserBin, { recursive: true });
+      copyFileSync(binary, output);
+      writeFileSync(join(browserBin, '.kite-agent-browser-version'), agentBrowserVersion);
+      if (process.platform !== 'win32') chmodSync(output, 0o755);
+    }
   };
   if (input.dependencyLayout === 'materialized') {
     type Placement = { node: Node; target: string };

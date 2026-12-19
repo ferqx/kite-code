@@ -1,14 +1,15 @@
 # Agent Browser
 
-本模块的[扩展入口](index.ts)、[统一执行工具](execute.ts)、[Controller](controller.ts)和[原生适配](native.ts)将固定的 `agent-browser@0.39.4`（Apache-2.0，源码 `04ba5264dade678062c3cdcce0f4f293e748249f`）接入现有 Agent Extension／Tool／Job／Query／Action 边界。Agent 仍使用原 Loop 和权限策略；浏览器不启动另一套模型决策循环。Native 共享页继续由 Main 持有，Job 取得准确页面租约；网页不获得 Runtime／IPC／本机文件权限。
+本模块的[扩展入口](index.ts)、[统一执行工具](execute.ts)、[Controller](controller.ts)和[原生适配](native.ts)将固定的 `agent-browser@0.45.1`（Apache-2.0，源码 `d0f06133e8e30f699c6ac7d435e4dd04c899beea`）接入现有 Agent Extension／Tool／Job／Query／Action 边界。Agent 仍使用原 Loop 和权限策略；浏览器不启动另一套模型决策循环。Native 共享页继续由 Main 持有，Job 取得准确页面租约；网页不获得 Runtime／IPC／本机文件权限。
 
 ## 范围与可用性
 
 - 桌面共享页使用宿主页面驱动。导航、输入、观察和释放由同一个脚本入口调用，原子操作只供内部执行。
 - 兼容 `browser.open` 仍创建受原 Operations 管理的 `browser.session` Job，返回受理身份而不是伪造启动完成。只接受 HTTP(S)，不接受凭据 URL、可执行路径、任意 CLI 参数、脚本、CDP 地址或登录状态路径。
 - 兼容 `browser.snapshot` 获取该 Session 已拥有浏览器的当前 generation／seq／元素引用；`browser.navigate`、`browser.click`、`browser.fill`、`browser.scroll` 操作准确目标，`browser.close` 请求关闭。统一入口在宿主内生成这些内部身份，不要求模型维护代次、seq 或幂等 key。
-- 原生适配在 Linux x64／arm64 使用 PID namespace，在 macOS x64／arm64 使用独占 launchd resource coalition。Linux 需要 bubblewrap 和原生 init，完整平台验证仍有待取得。macOS 复用固定 stdio guardian 资产，当前 Desktop 用同一 Electron 的 Node 模式监督独立 Browser。独立浏览器路径还需系统 Chrome／Chromium 和宿主预查；Native 共享页复用 Main 的 Electron 页面。Windows 仍明确 unavailable，不降级为只杀命令行或进程组。Linux 实现与 macOS 本轮实测分别取得各自范围的证据，不相互代证。
+- 原生适配在 Linux x64／arm64 使用 PID namespace，在 macOS x64／arm64 使用独占 launchd resource coalition。Linux 需要 bubblewrap 和原生 init，完整平台验证仍有待取得。macOS 复用固定 stdio guardian 资产，当前 Desktop 用同一 Electron 的 Node 模式监督独立 Browser。独立浏览器路径还需系统 Chrome／Chromium 和宿主预查；Native 共享页复用 Main 的 Electron 页面。Windows 的独立浏览器进程后端仍明确 unavailable，不降级为只杀命令行或进程组。Linux 实现与 macOS 本轮实测分别取得各自范围的证据，不相互代证。
 - 独立浏览器默认仅定位固定版本的已安装原生包、受支持系统 Chrome／Chromium 和原进程监督资产。缺失不使应用启动崩溃，也不自动下载浏览器、运行 npx 或开启外部调试端口。可信 Service 可禁用本能力；JSONC 不能供应运行时路径、策略或原始参数。
+- 0.45.1 的主包把各宿主程序拆到可选的 `@agent-browser/cli-*` 包。[资产定位](assets.ts)从主包位置解析当前目标，校验两份清单、锁定版本、可执行文件归属和非空内容。已物化的发行包直接使用包内目标文件。不会执行 npm 启动脚本或从 PATH 下载、查找替代程序。
 - Terminal 发行包复用运行时的 `agent-browser` 可执行文件选择，按目标平台、架构和 Linux libc 交付对应二进制。资源与许可见 [Terminal 制品闭包](../../../../../apps/cli/docs/terminal-release.md#制品闭包与身份)。
 
 内部页面和元素引用绑定当前 Store、Session、Run、页面身份、代次与观察序号。跨范围或陈旧引用在原生输入前拒绝。
@@ -19,7 +20,7 @@
 
 ## 模型入口
 
-macOS 桌面只向模型提供 `browser_execute`。宿主允许且执行器可用时，新会话首轮直接声明该工具。参数为必填的 `code` 和可选的 `description`。页面操作由[脚本 API](script-api.ts)接收，宿主逐项检查页面身份、授权和取消。执行器不可用时不提供浏览器入口。已知页面列表可用 `browser.observePages` 顺序观察，最多八页、四张截图。遇到需要重新判断的结果就先返回，避免盲目重试。
+macOS 和 Windows x64 桌面只向模型提供 `browser_execute`。宿主允许且执行器可用时，新会话首轮直接声明该工具。参数为必填的 `code` 和可选的 `description`。页面操作由[脚本 API](script-api.ts)接收，宿主逐项检查页面身份、授权和取消。执行器不可用时不提供浏览器入口。已知页面列表可用 `browser.observePages` 顺序观察，最多八页、四张截图。遇到需要重新判断的结果就先返回，避免盲目重试。
 
 [隔离解释器](executor/script-browser.ts)只向脚本提供浏览器句柄。`browser_execute` 直接接收 `code` 字符串。[运行器](executor/index.ts)通过标准输入把代码交给[隔离进程](executor/worker.ts)，无需创建模型脚本文件。工具执行记录仍会保存参数，代码中不能写入凭据。普通代码可跨调用保留变量。带顶层 `return`、重复声明或累计解析文本超过 65,536 个字符的代码在局部异步函数内运行，结果用 `return`、`console.log` 或 `finish` 显式交付。隔离制品单独打包开发依赖 `@babel/parser`，在沙箱内解析作用域和末尾表达式。局部异步函数返回最后一个顶层表达式的值，显式 `return` 仍按原脚本执行。同名变量不会导致最后一份观察变成空值，解析时不执行代码，运行出错后不会自动重放。普通构建不打包该解析器。每批最多 32 个浏览器调用，代码与 JSON 返回值各限 16 KiB，按 UTF-8 字节计。表达式、普通返回和显式交还共用同一结果上限，协议帧、累计输出与控制台仍有各自的限额。已知表单可以用一段脚本查询并交还网页。
 
@@ -83,11 +84,11 @@ Main对准确existing-only准入确认`browser_page_existing_missing`，且Servi
 
 Native 用户发出的 `browser.close` Action 从当前准确浏览器租约读取原 Run，匹配 Action 的 Session、Store、操作者及浏览器代次后，沿 Core `run.cancel` 写入取消。Browser Job 仍负责关闭原控制，普通页面保留。旧操作回执和后来取得的页面租约不能更改本次取消目标。模型经 `page.close()` 释放页面时，继续只结束浏览器控制，使模型能给出其正常回复。
 
-导航、观察、输入和截图逐项沿原 `operations.ensure` 派发独立child Tool，保留真实effects、准确页面／任务／控制权、取消和结果核实；固定内置浏览器定义在三种模式下免审核／审批。批次结果保存原 Command／Execution 与 outcome；请求开始前即登记待清理 Operation。首次打开立即保留原Browser Job ref，未取得绑定句柄或Job仍等资源时可取消准确申请，不能在失败后迟到启动；绑定成功后的显式读取失败不再当作整个打开失败。每批代码在执行前耐久登记原 Execution 意图，重入原未解决批次只返回 unknown。拒绝、失败、取消或未知效果停止后继操作，代码 catch 不能重新获得派发权；中断后的结果从原 child 执行回填，不能用通用 abort 覆盖真实 unknown。
+导航、观察、输入和截图逐项沿原 `operations.ensure` 派发独立child Tool，保留真实effects、准确页面／任务／控制权、取消和结果核实；桌面端 browser.execute 在三种模式下先请求一次人工会话授权，内部操作不重复审批或自动审核。批次结果保存原 Command／Execution 与 outcome；请求开始前即登记待清理 Operation。首次打开立即保留原Browser Job ref，未取得绑定句柄或Job仍等资源时可取消准确申请，不能在失败后迟到启动；绑定成功后的显式读取失败不再当作整个打开失败。每批代码在执行前耐久登记原 Execution 意图，重入原未解决批次只返回 unknown。拒绝、失败、取消或未知效果停止后继操作，代码 catch 不能重新获得派发权；中断后的结果从原 child 执行回填，不能用通用 abort 覆盖真实 unknown。
 
 原browser.open返回starting后，统一入口等待准确Job准入、同browserId和导航完成的agent状态，然后直接交付opaque page，不强制隐藏的首次snapshot。首次观察由调用方显式请求，失败只结束该批；Root取消／未完成打开仍清理准确原申请，原Job失败或unknown保原ref与结果，不缩成通用not_ready。真实启动继续使用原transport期限，无额外5秒句柄期限。
 
-首次导航已派发但未确认时仍为原`browser_startup_outcome_unknown`，不因Main已显示网页、代码环境退出或进程清理成功改写。原Job终态的`details.startup.phase:navigation`准确标记这条失败分支；仅对可信`BrowserTransportError`保留有界机器码`cause`与原`dispatched`，通用异常、任意适配器原文和长消息不进入诊断。该字段帮助分辨导航等待与页面准入问题，不判定页面已关闭、不消除原unknown或授权重新打开。
+宿主实际阻止跨站主页面跳转时，区分站点范围不足和会话授权已清除。只有已核验的拦截记录可提供此原因；未知结果保留原状态和禁止重放提示。首次导航已派发但未确认时仍为原`browser_startup_outcome_unknown`，不因Main已显示网页、代码环境退出或进程清理成功改写。原Job终态的`details.startup.phase:navigation`准确标记这条失败分支；仅对可信`BrowserTransportError`保留有界机器码`cause`与原`dispatched`，通用异常、任意适配器原文和长消息不进入诊断。该字段帮助分辨导航等待与页面准入问题，不判定页面已关闭、不消除原unknown或授权重新打开。
 
 首次Native导航unknown与真实清理unknown分开判定：Controller在可信transport.ready时先私下保留Main acquire的准确pageId／incarnation，不等导航ACK，也不提前宣称agent。原Job必须先确认stop及dispose；`releasedSharedPage`仅在这些清理完成后提供Main release的被动实际URL／标题及原identity。Controller严格比对ready早存身份，只为首次导航未确认、从未进入agent／派发业务输入的原页保存pending恢复描述；释放确认时已取消仍无此回执，已确认缓存则不因后续Job signal结束被getter撤销，完整dispose后只读交付；原Run还须沿完整owner身份核为completed／failed／cancelled且非active，新Run才能激活。原Job／Tool及view的unknown不改写，Core原资源完整性不放宽。
 
@@ -101,19 +102,21 @@ Native默认不装配request_human／human_wait／respond_human／Resume及人�
 
 全局API资源现准确说明pages同时投影活动句柄与其他released候选，但每个任务仍只绑定一页。真实HTTPS新URL流程中，Model为核实另一保留页而直接snapshot候选，收到browser_page_already_open后误称无法确认原页；Main实际保留了两页。该已知拒绝现说明当前任务已有绑定、候选未取得控制，不能推断页面丢失或关闭。技能指导完成当前页、close释放并正常final；下一用户消息才以新任务重新绑定，不把close当同任务切页，也不要求审批／人工交还或Continue。结果说明只改文字，不改原outcome、dispatch、操作或未知结果，未增加API、工具或协议版本。
 
-[执行器 leaf](executor/index.ts) 当前仅提供 macOS Seatbelt 后端。生成代码在独立的受限进程中由固定 worker 求值。Electron Node 启动该进程时使用 `--no-global-search-paths`、`--no-addons` 和受控环境。OS Seatbelt 提供安全边界。固定策略拒绝网络和 fork，不授予 Workspace、Profile 或任意文件写入；系统读取只限 `/System/Library`、`/usr/lib`、`/usr/share` 等明确运行依赖、当前 Electron 的实际 Frameworks 与准确 worker 资产。环境只接收必要的隔离 HOME／TMPDIR 和时区，没有宿主凭据。子进程通过有界 NDJSON 请求宿主 API，宿主不信任 worker 自报的完成、序号或方法。缺资产、平台或隔离条件时准确 unavailable，不回退普通进程、Shell、Node vm 或 Worker 线程。
+Windows x64 桌面由 [Service 执行器](../../../../../apps/service/src/windows-browser-executor.ts)在 QuickJS WASM 内运行同一[脚本 API](executor/script-browser.ts)。单个代码会话保留变量，堆上限 32 MiB，栈上限 256 KiB。每批最多 16 KiB 代码、32 次调用和 16 KiB 日志。500 毫秒执行预算扣除宿主调用等待时间。宿主逐条校验和派发请求，已知 API 失败后停止该批剩余操作。取消、脚本异常或预算耗尽时销毁解释器，不回退到 Shell。
 
-普通脚本异常和宿主确认的调用前参数／引用错误、已落定的 child Tool 失败，只封住当前批次，不自动销毁已取得的页面及解释器。宿主仅在原调用链结算、pending／waiting归零且原进程经内核确认SSTOP后返回可恢复失败；沿宿主私有错误身份分类，不信任worker报出的错误文字。下一批保留变量及同一Browser Job，仍核准确控制范围，并须重新观察、核对先前实际效果后只做剩余步骤；没有自动重放。首次打开尚未取得绑定句柄仍清理原申请；取消／控制释放／结果未知及进程故障分别收口，预算或协议故障先停止并隔离代码环境，Browser Job保有自己的任务与监督责任，原unknown不改写。代码的catch及已排队调用不能越过本批失败闩锁。
+macOS 使用 [Seatbelt 执行器](executor/index.ts)。生成代码在独立的受限进程中由固定 worker 求值。Electron Node 启动该进程时使用 `--no-global-search-paths`、`--no-addons` 和受控环境。OS Seatbelt 提供安全边界。固定策略拒绝网络和 fork，不授予 Workspace、Profile 或任意文件写入；系统读取只限 `/System/Library`、`/usr/lib`、`/usr/share` 等明确运行依赖、当前 Electron 的实际 Frameworks 与准确 worker 资产。环境只接收必要的隔离 HOME／TMPDIR 和时区，没有宿主凭据。子进程通过有界 NDJSON 请求宿主 API，宿主不信任 worker 自报的完成、序号或方法。缺资产、平台或隔离条件时准确 unavailable，不回退普通进程、Shell、Node vm 或 Worker 线程。
+
+macOS 上普通脚本异常和宿主确认的调用前参数／引用错误、已落定的 child Tool 失败，只封住当前批次，不自动销毁已取得的页面及解释器。宿主仅在原调用链结算、pending／waiting归零且原进程经内核确认SSTOP后返回可恢复失败；沿宿主私有错误身份分类，不信任worker报出的错误文字。下一批保留变量及同一Browser Job，仍核准确控制范围，并须重新观察、核对先前实际效果后只做剩余步骤；没有自动重放。首次打开尚未取得绑定句柄仍清理原申请；取消／控制释放／结果未知及进程故障分别收口，预算或协议故障先停止并隔离代码环境，Browser Job保有自己的任务与监督责任，原unknown不改写。代码的catch及已排队调用不能越过本批失败闩锁。
 
 worker用私有求值来源隔离批次：旧timer／Promise不能借后续批次身份调用浏览器API或归入其输出／诊断。旧JS回调仍可能在下一次恢复进程时运行并改变共享变量；此机制不是清空回调队列或安全沙箱证明。真正的权限与暂停边界仍在宿主及OS。私有done.pending只可否决复用，不能证明宿主调用结算或原进程已停止；工具及协议版本保持原值。UTF8代码大小在环境／批次准入前核对，过长中文输入不会关闭已有环境。
 
 统一入口的单次snapshot返回值另按实际UTF8 JSON字节限制为48KiB，留出Host结果和worker最终值帧的原预算；正文、URL／标题及元素过大时保有界前缀与完整可容纳元素，准确标记truncated，仅为实际交付的元素登记opaque ref。普通小快照保持原内容。不能按字符数估计长中文、转义字符或emoji的消息大小，也不提高执行器帧／输出限额。内置资源只指导使用elements中的宿主ref，快照文本的后端eN标记不是页面方法参数；示例只返回相关文本及少量元素，避免完整日志超过单批输出预算。
 
-当前单批代码最多 16 KiB、32 次 API 和 16 KiB 文本输出；默认运行预算 15 秒，可信上限 30 秒。宿主核原 root 的身份与内核 CPU 时间；API 等待及批次返回前以原 audit token 暂停该进程并确认内核 SSTOP，下一批准入后才恢复。Host等待不消耗已暂停代码的wall预算，运行死循环仍受预算及硬停止约束；伪造 done 不能让代码在批次之间继续执行。原 guardian 的环境累计 stdout／stderr 64 KiB 限额继续适用。这些限制不承诺代码进程或浏览器总内存的硬配额。
+macOS 单批代码最多 16 KiB、32 次 API 和 16 KiB 文本输出；默认运行预算 15 秒，可信上限 30 秒。宿主核原 root 的身份与内核 CPU 时间；API 等待及批次返回前以原 audit token 暂停该进程并确认内核 SSTOP，下一批准入后才恢复。Host等待不消耗已暂停代码的wall预算，运行死循环仍受预算及硬停止约束；伪造 done 不能让代码在批次之间继续执行。原 guardian 的环境累计 stdout／stderr 64 KiB 限额继续适用。这些限制不承诺代码进程或浏览器总内存的硬配额。
 
 固定 worker 使用 `node:repl`。顶层 await 拒绝可能分块写入诊断流。worker 在首个诊断块立即封住该批 API 派发，只收集当前事件循环内最多 2 KiB，再提取最多 512 UTF-8 字节的标准错误类型与消息；ANSI、代码帧、栈和任意拒绝对象不进入模型。无法提取时使用固定 `browser_executor_evaluation_failed`，不把不完整的 `Uncaught:` 当成完整原因；原结果帧和协议版本不变。[真实隔离执行器回归](../../../test/isolated/browser/executor.test.ts)核分块拒绝、后续批次恢复与隔离边界，整个文件19项111断言通过，不代替客户端流程。
 
-`browser.code_session` 复用原 process slot、Job 取消与绑定保留；独立代码进程由[原 Darwin owner](darwin-owner.ts)及同一 stdio guardian／coalition 监督，不新增 Agent Loop 或进程监督引擎。代码环境close只终止VM及当前在途子调用，不取消已绑定Browser Job。Browser Job通过受信Runtime来源沿有限父链绑定原Run，自己监督原任务结束／取消并准确stop／dispose；预览间隔不延迟该监督，on-demand不因此增加捕获。新Run在任何VM／process准入前调用Controller.prepareRun，等待旧终态Job的真实stop／dispose再复核，避免旧lease／引用和容量2自等待；原unknown拒绝替换。明确close／用户接管后，同Run不能重新acquire，新消息的新Run才可复用同页；纯VM故障不等于页面释放。代码停止不能把原网页unknown改成成功，也不靠只读onRunEnd补造资源释放。Main 原页面是否保留及真实租约状态归[Desktop owner](../../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
+`browser.code_session` 复用原 process slot、Job 取消与绑定保留；macOS 独立代码进程由[原 Darwin owner](darwin-owner.ts)及同一 stdio guardian／coalition 监督，不新增 Agent Loop 或进程监督引擎。代码环境close只终止VM及当前在途子调用，不取消已绑定Browser Job。Browser Job通过受信Runtime来源沿有限父链绑定原Run，自己监督原任务结束／取消并准确stop／dispose；预览间隔不延迟该监督，on-demand不因此增加捕获。新Run在任何VM／process准入前调用Controller.prepareRun，等待旧终态Job的真实stop／dispose再复核，避免旧lease／引用和容量2自等待；原unknown拒绝替换。明确close／用户接管后，同Run不能重新acquire，新消息的新Run才可复用同页；纯VM故障不等于页面释放。代码停止不能把原网页unknown改成成功，也不靠只读onRunEnd补造资源释放。Main 原页面是否保留及真实租约状态归[Desktop owner](../../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
 PNG 与 JPEG 采集共用在途 capture 集合；关闭证明等待截图读取、文件关闭和删除完成，取消后不交付迟到图片，文件关闭未知继续拒绝释放资源。
 
@@ -137,7 +140,7 @@ Main对准确已销毁原页签发的`browser_page_closed`另明确说明原页�
 
 全局browser-use指导区分新工作打开指定URL和继续原页：新目标走原`browser.open`，不等待不存在的释放候选；原页继续走新候选与首次snapshot。空列表不说明手动页已消失，不以重复轮询代替任务，也不允许绕过已知缺页或cleanup unknown门禁。该分支澄清只影响指导正文，准确目标绑定、Tool定义／协议、旧结果和权限均不变。
 
-普通Tool／Action仍沿原派发事务，浏览器免审批不解除硬能力或准确控制边界；Session范围来自Host上下文，不来自页面或 renderer。`browser.session` 持有实际进程、资源许可与 Run binding；退出和取消必须有监督证据。关闭面板、切换会话、隐藏窗口只停止观察，不关闭后台任务。onRunEnd 不承担资源清理。
+普通Tool／Action仍沿原派发事务，浏览器会话许可不解除硬能力或准确控制边界；Session范围来自Host上下文，不来自页面或 renderer。`browser.session` 持有实际进程、资源许可与 Run binding；退出和取消必须有监督证据。关闭面板、切换会话、隐藏窗口只停止观察，不关闭后台任务。onRunEnd 不承担资源清理。
 
 `browser.open` 通过原 `operations.ensure` 绑定准确 key／URL 和 Job 申请；其余 Tool 与人工 Action 通过原记录 CAS 绑定输入摘要，先耐久写入 pending，再发出操作。相同 key 的完成结果可重读，遗留 pending 或输入冲突不能再次派发。上游请求 id 不是幂等键。发送后丢失响应、超时或取消不能当成未执行，更不能自动换 key 重试。关闭浏览器只能证明进程停止，不能撤销网站已经收到的提交。
 

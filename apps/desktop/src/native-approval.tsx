@@ -21,6 +21,164 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
 
 const ordinaryMcpTool = /^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/;
 
+function windowsApprovalName(app: string) {
+  const alias = app.toLowerCase();
+  if (alias === 'calculatorapp') return displayText('activity', 'guiCalculator');
+  if (['default-browser', 'default browser', 'browser', '默认浏览器', '浏览器'].includes(alias))
+    return displayText('activity', 'computerDefaultBrowser');
+  return browserNames.get(alias.replace(/\.exe$/, '')) ?? app;
+}
+
+const browserNames = new Map([
+  ['msedge', 'Microsoft Edge'],
+  ['edge', 'Microsoft Edge'],
+  ['microsoft edge', 'Microsoft Edge'],
+  ['chrome', 'Google Chrome'],
+  ['google chrome', 'Google Chrome'],
+  ['firefox', 'Mozilla Firefox'],
+  ['mozilla firefox', 'Mozilla Firefox'],
+  ['brave', 'Brave'],
+  ['brave browser', 'Brave'],
+  ['vivaldi', 'Vivaldi'],
+  ['opera', 'Opera'],
+  ['chromium', 'Chromium'],
+]);
+
+const browserActions = ['browser.open', 'browser.navigate'];
+
+function browserSiteGrant(
+  request: Record<string, unknown> | undefined,
+  options: ReturnType<typeof readApprovalOptions>,
+) {
+  const once = options.find((option) => option.kind === 'once');
+  if (
+    !once ||
+    options.length !== 3 ||
+    !Array.isArray(request?.options) ||
+    request.definitionVersion !== '1' ||
+    !browserActions.includes(String(request.definitionId))
+  )
+    return;
+  const url = object(request.input)?.url;
+  if (typeof url !== 'string' || !URL.canParse(url)) return;
+  const target = new URL(url);
+  if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password) return;
+  const grants = new Map<string, string>();
+  for (const offer of request.options.map(object)) {
+    if (offer?.kind === 'once') continue;
+    if (
+      offer?.ruleId !== 'builtin.browser.session' ||
+      offer.contractId !== 'builtin.browser.session' ||
+      !Array.isArray(offer.bindings) ||
+      offer.bindings.length !== browserActions.length
+    )
+      return;
+    const bindings = offer.bindings.map(object);
+    if (
+      !browserActions.every((action) =>
+        bindings.some(
+          (binding) =>
+            binding?.kind === 'tool' &&
+            binding.definitionId === action &&
+            binding.definitionVersion === '1',
+        ),
+      )
+    )
+      return;
+    const scope = object(offer.scope);
+    if (
+      !scope ||
+      Object.keys(scope).length !== 1 ||
+      (scope.origin !== target.origin && scope.origin !== '*')
+    )
+      return;
+    grants.set(scope.origin, String(offer.optionId));
+  }
+  const site = grants.get(target.origin);
+  const all = grants.get('*');
+  if (!site || !all) return;
+  return { origin: target.origin, once: once.optionId, site, all };
+}
+
+function guiSessionGrant(
+  request: Record<string, unknown> | undefined,
+  options: ReturnType<typeof readApprovalOptions>,
+) {
+  if (options.length !== 2 || !Array.isArray(request?.options) || request.definitionVersion !== '1')
+    return;
+  const offer = request.options.map(object).find((item) => item?.kind === 'scope');
+  if (
+    offer?.ruleId !== 'builtin.gui.session' ||
+    offer.contractId !== 'builtin.gui.session' ||
+    !Array.isArray(offer.bindings) ||
+    offer.bindings.length !== 1
+  )
+    return;
+  const binding = object(offer.bindings[0]);
+  const scope = object(offer.scope);
+  const job = request.definitionId === 'shell.command';
+  if (job && scope?.tool === 'shell.command') {
+    const input = object(request.input);
+    if (
+      binding?.kind !== 'job' ||
+      binding.definitionId !== request.definitionId ||
+      binding.definitionVersion !== '1' ||
+      typeof scope.commandDigest !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(scope.commandDigest) ||
+      !input ||
+      scope.gui !== input.gui ||
+      typeof input.command !== 'string' ||
+      !input.command
+    )
+      return;
+    const name = nativeShellApplicationName(input.gui);
+    if (!name) return;
+    return { optionId: String(offer.optionId), name, browser: false, shellCommand: input.command };
+  }
+  if (
+    !scope ||
+    (scope.tool !== 'computer.execute' && scope.tool !== 'browser.execute') ||
+    scope.tool !== (job ? 'computer.execute' : request.definitionId) ||
+    binding?.kind !== (job ? 'job' : 'tool') ||
+    binding.definitionId !== request.definitionId ||
+    binding.definitionVersion !== request.definitionVersion
+  )
+    return;
+  const browser = scope.tool === 'browser.execute';
+  if (Object.keys(scope).length !== 1) {
+    const input = object(request.input);
+    const target = object(object(request.policy)?.guiTarget);
+    if (
+      browser ||
+      Object.keys(scope).length !== 3 ||
+      typeof scope.app !== 'string' ||
+      !scope.app.trim() ||
+      /[\p{Cc}\p{Cf}]/u.test(scope.app) ||
+      typeof scope.identity !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(scope.identity) ||
+      (target
+        ? job ||
+          typeof input?.app !== 'string' ||
+          target.requestedApp !== input.app ||
+          target.app !== scope.app ||
+          target.identity !== scope.identity
+        : scope.app !== (job ? input?.gui : input?.app))
+    )
+      return;
+    const name = job ? scope.app : windowsApprovalName(scope.app);
+    return {
+      optionId: String(offer.optionId),
+      name,
+      browser: false,
+    };
+  }
+  return {
+    optionId: String(offer.optionId),
+    browser,
+    name: displayText('activity', browser ? 'guiBrowser' : 'guiComputer'),
+  };
+}
+
 function plainApprovalText(value: unknown, limit: number) {
   if (typeof value !== 'string') return;
   const text = value
@@ -99,6 +257,25 @@ function canonicalWebOrigin(value: unknown) {
 }
 
 /** Only change how recognized existing scope options are displayed, never what can be submitted. */
+function mcpSessionOption(request: Record<string, unknown>, option: Record<string, unknown>) {
+  const binding =
+    Array.isArray(option.bindings) && option.bindings.length === 1
+      ? object(option.bindings[0])
+      : undefined;
+  const scope = object(option.scope);
+  return (
+    option.ruleId === 'builtin.mcp.tool' &&
+    option.contractId === 'builtin.mcp.session-tool' &&
+    binding?.kind === 'tool' &&
+    binding.definitionId === request.definitionId &&
+    binding.definitionVersion === request.definitionVersion &&
+    !!scope &&
+    Object.keys(scope).length === 2 &&
+    [scope.registration, scope.boundary].every(
+      (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v),
+    )
+  );
+}
 function scopePresentation(
   request: Record<string, unknown> | undefined,
   options: ReturnType<typeof readApprovalOptions>,
@@ -129,7 +306,12 @@ function scopePresentation(
     const option = object(value);
     if (option?.kind !== 'scope' || typeof option.optionId !== 'string') continue;
     const scope = object(option.scope);
-    if (
+    if (mcpSessionOption(request, option)) {
+      descriptions.set(option.optionId, {
+        label: displayText('activity', 'allowMcpToolInSession'),
+        description: displayText('activity', 'mcpToolSessionScope'),
+      });
+    } else if (
       shell &&
       option.ruleId === 'builtin.shell.application' &&
       option.contractId === 'builtin.shell.desktop-application' &&
@@ -267,7 +449,7 @@ export function NativeApproval({
     interaction.definitionVersion === '2'
       ? nativeFileEditBatchApproval(request?.fileEditBatch, input)
       : undefined;
-  const options =
+  const offered =
     exact && (!hasFileEditBatch || batch !== undefined)
       ? readApprovalOptions(request).filter((option) => !batch || option.kind === 'once')
       : [];
@@ -292,10 +474,30 @@ export function NativeApproval({
     exact ? policy : undefined,
     fileRead || graphicalRequest || command !== undefined,
   );
+  const guiSession = guiSessionGrant(request, offered);
+  const invalidGui =
+    !guiSession &&
+    Array.isArray(request?.options) &&
+    request.options.some(
+      (item) =>
+        object(item)?.ruleId === 'builtin.gui.session' ||
+        object(item)?.contractId === 'builtin.gui.session',
+    );
+  const browserSite = browserSiteGrant(request, offered);
+  const invalidSite =
+    !browserSite &&
+    Array.isArray(request?.options) &&
+    request.options.some(
+      (item) =>
+        object(item)?.ruleId === 'builtin.browser.session' ||
+        object(item)?.contractId === 'builtin.browser.session',
+    );
+  const options = invalidGui || invalidSite ? [] : offered;
   const application =
-    command !== undefined && graphicalRequest && verifiedPolicy.macosGui
+    guiSession ??
+    (command !== undefined && graphicalRequest && verifiedPolicy.macosGui
       ? { name: guiApplicationName, purpose: applicationPurpose }
-      : undefined;
+      : undefined);
   const webFetch = exact && tool === 'web_fetch@1' && verifiedPolicy.network;
   const webTarget = webFetch
     ? typeof input?.url === 'string'
@@ -328,6 +530,23 @@ export function NativeApproval({
         ? uiText('defaultLocation')
         : uiText('targetPathUnverified')
     : undefined;
+  const fileOperation = batch
+    ? 'fileEdit'
+    : verifiedPolicy.external && fileRead
+      ? 'fileRead'
+      : verifiedPolicy.external && fileEdit
+        ? tool === 'files.write@3'
+          ? 'fileWrite'
+          : 'fileEdit'
+        : undefined;
+  const treeOperation =
+    worktreeAction === 'exit' && input && Object.keys(input).length === 1
+      ? 'exit'
+      : worktreeCopy && worktreeTarget !== uiText('targetPathUnverified')
+        ? worktreeAction === 'create'
+          ? 'create'
+          : 'remove'
+        : undefined;
   const ordinaryMcp = ordinaryMcpTool.test(interaction.definitionId);
   const mcp =
     interaction.definitionId.startsWith('mcp.') ||
@@ -337,6 +556,19 @@ export function NativeApproval({
       ? plainApprovalText(input.query, 1024)
       : undefined;
   const mcpSummary = exact && ordinaryMcp ? mcpApprovalSummary(policy) : undefined;
+  const allowedOptions = ordinaryMcp
+    ? options.filter(
+        (o) =>
+          mcpSummary &&
+          (o.kind === 'once' ||
+            (request &&
+              Array.isArray(request.options) &&
+              request.options.some((raw) => {
+                const candidate = object(raw);
+                return candidate?.optionId === o.optionId && mcpSessionOption(request, candidate);
+              }))),
+      )
+    : options;
   const unavailableSummary =
     attachment?.phase === 'failed'
       ? uiText('couldNotVerifyFullApprovalDetails')
@@ -387,8 +619,10 @@ export function NativeApproval({
         ? (mcpSummary ??
           (exact ? (ordinaryMcp ? uiText('toolUnavailable') : '') : unavailableSummary))
         : worktree
-          ? (worktreeTarget ??
-            (exact ? uiText('couldNotVerifyWorktreeAction') : unavailableSummary))
+          ? treeOperation === 'exit'
+            ? uiText('originalWorkspaceConsent')
+            : (worktreeTarget ??
+              (exact ? uiText('couldNotVerifyWorktreeAction') : unavailableSummary))
           : (target ?? (request ? JSON.stringify(input ?? request) : unavailableSummary)));
   const toolLabel = generation
     ? uiText('generateImage')
@@ -404,11 +638,13 @@ export function NativeApproval({
             ? (worktreeCopy?.label ?? uiText('gitWorktree'))
             : webFetch
               ? uiText('readWebPage')
-              : verifiedPolicy.external && fileEdit
-                ? uiText('editFile')
-                : verifiedPolicy.external && fileRead
-                  ? uiText('readFile')
-                  : interaction.definitionId;
+              : fileOperation === 'fileWrite'
+                ? uiText('writeFile')
+                : fileOperation === 'fileEdit'
+                  ? uiText('editFile')
+                  : fileOperation === 'fileRead'
+                    ? uiText('readFile')
+                    : interaction.definitionId;
   const tooltipText =
     search || mcp || generation
       ? (searchQuery ??
@@ -425,19 +661,38 @@ export function NativeApproval({
         embedded={embedded}
         header={header}
         application={application}
+        guiSession={guiSession}
+        browserSite={browserSite}
         nativeWindows={verifiedPolicy.nativeWindows}
         reviewerHandoff={
+          !guiSession &&
           command !== undefined &&
           object(interaction.request)?.approvalPresentation === 'reviewer_handoff'
         }
         scopeNote={
-          generation
-            ? uiText('sendTheImageDescriptionToTheCurrent')
-            : command !== undefined && verifiedPolicy.nativeWindows
-              ? uiText('thisCommandRunsAsTheCurrentWindows')
-              : elevated
-                ? shellOnceLabel(verifiedPolicy)
-                : undefined
+          guiSession
+            ? undefined
+            : generation
+              ? uiText('sendTheImageDescriptionToTheCurrent')
+              : command !== undefined && verifiedPolicy.nativeWindows
+                ? uiText('thisCommandRunsAsTheCurrentWindows')
+                : elevated
+                  ? shellOnceLabel(verifiedPolicy)
+                  : undefined
+        }
+        operationKind={
+          searchQuery
+            ? 'search'
+            : webTarget
+              ? 'read'
+              : mcpSummary
+                ? 'mcp'
+                : (fileOperation ?? treeOperation)
+        }
+        terminal={
+          command !== undefined && !application && !graphicalRequest
+            ? { purpose: applicationPurpose ?? plainApprovalText(input?.description, 512) }
+            : undefined
         }
         command={application ? undefined : command}
         summary={batch ? undefined : summary}
@@ -454,7 +709,7 @@ export function NativeApproval({
                 : undefined
             : undefined
         }
-        options={ordinaryMcp && !mcpSummary ? [] : options}
+        options={allowedOptions}
         onceLabel={onceLabel}
         scopePresentation={scopePresentation(request, options, {
           fileEdit,
@@ -469,7 +724,7 @@ export function NativeApproval({
             !onAnswer ||
             (decision !== null &&
               ((ordinaryMcp && !mcpSummary) ||
-                !options.some((option) => option.optionId === decision)))
+                !allowedOptions.some((option) => option.optionId === decision)))
           )
             return;
           void onAnswer(

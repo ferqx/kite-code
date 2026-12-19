@@ -1,5 +1,5 @@
 import type { Json, ToolContext } from '../extensions';
-import { parseDesktopCommand } from '../jobs/desktop-application';
+import { parseDesktopCommand, visualKeys } from '../jobs/desktop-application';
 
 type Basis = {
   app: string;
@@ -25,6 +25,7 @@ export type DesktopVisual = (
   sent?: boolean;
 }>;
 
+export const visualGestures = ['drag', 'press', 'scroll', 'rightClick', 'doubleClick'];
 export function observationArgs(method: string, args: Json) {
   if (!args || typeof args !== 'object' || Array.isArray(args))
     throw Error('invalid_computer_arguments');
@@ -33,7 +34,7 @@ export function observationArgs(method: string, args: Json) {
   if (
     (target !== undefined &&
       (typeof target !== 'string' || !target.trim() || target.length > 120)) ||
-    (gesture !== undefined && gesture !== 'drag')
+    (gesture !== undefined && (typeof gesture !== 'string' || !visualGestures.includes(gesture)))
   )
     throw Error('invalid_computer_arguments');
   return { args: rest, target, gesture };
@@ -42,7 +43,7 @@ export function needsImage(view: Record<string, Json>, target?: Json, gesture?: 
   if (!view.window || !view.state) return false;
   // A label or drag hint cannot select a window from an incomplete AX tree.
   if (view.incomplete === true && view.visualNeeded !== true) return false;
-  if (gesture === 'drag' || view.notClicked === true) return true;
+  if (gesture !== undefined || view.notClicked === true) return true;
   if (typeof target === 'string') {
     if (Array.isArray(view.values) && view.values.includes(target)) return false;
     if (Array.isArray(view.buttons) && view.buttons.includes(target)) return false;
@@ -75,8 +76,34 @@ export class ComputerVision {
       Date.now() > basis.expires
     )
       throw Error('computer_image_stale');
-    const keys = method === 'drag' ? ['x', 'y', 'toX', 'toY'] : ['x', 'y'];
-    if (Object.keys(args).length !== keys.length + 1) throw Error('invalid_computer_arguments');
+    const action = method === 'click' ? 'point' : method;
+    const keys =
+      method === 'press' ? [] : method === 'drag' ? ['x', 'y', 'toX', 'toY'] : ['x', 'y'];
+    const allowed = ['imageRef', ...keys];
+    let key: string | undefined;
+    let scroll: { direction: string; amount: number } | undefined;
+    if (method === 'press') {
+      if (typeof args.key !== 'string' || !visualKeys.includes(args.key))
+        throw Error('invalid_computer_key');
+      key = args.key;
+      allowed.push('key');
+    } else if (method === 'scroll') {
+      const { direction, amount = 600 } = args;
+      if (
+        typeof direction !== 'string' ||
+        !['up', 'down', 'left', 'right'].includes(direction) ||
+        typeof amount !== 'number' ||
+        !Number.isInteger(amount) ||
+        amount < 1 ||
+        amount > 2000
+      )
+        throw Error('invalid_computer_scroll');
+      scroll = { direction, amount };
+      allowed.push('direction', 'amount');
+    } else if (!['click', 'drag', 'doubleClick', 'rightClick'].includes(method))
+      throw Error('invalid_computer_action');
+    if (Object.keys(args).some((k) => !allowed.includes(k)))
+      throw Error('invalid_computer_arguments');
     const coords = keys.map((key, index) => {
       const n = args[key];
       if (
@@ -89,7 +116,7 @@ export class ComputerVision {
       return n;
     });
     this.latest = undefined;
-    return { basis, coords };
+    return { basis, coords, action, key, scroll };
   }
   async perform(
     context: ToolContext,
@@ -100,12 +127,16 @@ export class ComputerVision {
   ) {
     if (!context.artifacts) throw Error('computer_image_unavailable');
     const coords = gesture?.coords ?? [];
-    const action = coords.length === 4 ? 'drag' : coords.length === 2 ? 'point' : 'capture';
+    const action = gesture?.action ?? 'capture';
     const windowId = String(view.window),
       state = String(view.state);
     const command =
       `computer_execute ${action} --app '${app}' --window-id ${windowId} --state ${state}` +
-      (coords.length ? ' --pixels ' + coords.join(',') : '');
+      (coords.length ? ' --pixels ' + coords.join(',') : '') +
+      (gesture?.key ? ' --key ' + gesture.key : '') +
+      (gesture?.scroll
+        ? ' --scroll ' + gesture.scroll.direction + ' ' + gesture.scroll.amount
+        : '');
     const parsed = parseDesktopCommand(command);
     if (!parsed || !('visual' in parsed)) throw Error('invalid_computer_arguments');
     const proof = await authorize(command);
@@ -128,6 +159,9 @@ export class ComputerVision {
         bundle: proof.bundle,
         pid: proof.pid,
         coords,
+        action,
+        ...(gesture?.scroll ?? {}),
+        ...(gesture?.key ? { key: gesture.key } : {}),
         token: gesture?.basis.token,
       },
       context.signal,
@@ -140,6 +174,8 @@ export class ComputerVision {
           action,
           window: windowId,
           coordinates: coords,
+          ...(gesture.scroll ?? {}),
+          ...(gesture.key ? { key: gesture.key } : {}),
           delivery: 'sent_unverified',
           verify: 'Read a new snapshot to verify before any more input.',
         } as Json,
@@ -189,7 +225,7 @@ export class ComputerVision {
         height,
         imageRef: token,
         coordinates:
-          'image pixels from top left; use computer.click({imageRef,x,y}) or computer.drag({imageRef,x,y,toX,toY}) in the next call. No input sent yet.',
+          'image pixels from top left; use the authorized gesture with this imageRef once in the next call. No input sent yet.',
       } as Json,
     };
   }

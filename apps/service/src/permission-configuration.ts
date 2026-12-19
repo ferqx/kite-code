@@ -225,6 +225,7 @@ export function createDefaultPermissionConfiguration(options: {
       profile: options.profile,
       writable: !options.externalPermissionAuthority,
       allowModeChanges: true,
+      clearSiteGrants: browser.clearSiteGrants,
     });
     return managed;
   };
@@ -1098,8 +1099,9 @@ export function createDefaultPermissionConfiguration(options: {
           };
         const authorized = await planningPermissions.authorize(request);
         const checkRequest = authorized.check?.request;
+        const serverIdentity = selectedMcp.connectionIdentity(request);
         const decision =
-          catalogueReference &&
+          (serverIdentity || catalogueReference) &&
           authorized.check &&
           checkRequest &&
           typeof checkRequest === 'object' &&
@@ -1108,7 +1110,13 @@ export function createDefaultPermissionConfiguration(options: {
                 ...authorized,
                 check: {
                   ...authorized.check,
-                  request: { ...checkRequest, untrustedMcpCatalogueEntry: catalogueReference },
+                  request: {
+                    ...checkRequest,
+                    ...(catalogueReference
+                      ? { untrustedMcpCatalogueEntry: catalogueReference }
+                      : {}),
+                    ...(serverIdentity ? { selectedMcpServer: serverIdentity } : {}),
+                  },
                 },
               }
             : authorized;

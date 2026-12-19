@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import {
   agentBrowserExecutableName,
+  agentBrowserNativePackageName,
   agentBrowserVersion,
 } from '../../../packages/agent/src/tools/browser/assets';
 import { copyTerminalDependencies } from '../../../scripts/release/terminal-dependencies';
@@ -194,8 +195,8 @@ test('finite installed graph preserves multiversion, peer contexts, aliases, cyc
   }
 });
 
-test.skipIf(process.platform === 'win32' || !agentBrowserExecutableName())(
-  'terminal makes only the selected POSIX agent-browser binary executable',
+test.skipIf(!agentBrowserExecutableName())(
+  'terminal requires the pinned native package and stages only the selected browser binary',
   () => {
     const root = mkdtempSync(join(tmpdir(), 'kite-terminal-browser-deps-'));
     try {
@@ -208,24 +209,57 @@ test.skipIf(process.platform === 'win32' || !agentBrowserExecutableName())(
       };
       const source = pkg(join(repositoryRoot, 'fixture'), manifest);
       const target = pkg(join(destination, '@kite-ai/fixture'), manifest);
+      const nativeName = agentBrowserNativePackageName()!;
+      const foreign =
+        process.platform === 'win32'
+          ? '@agent-browser/cli-darwin-arm64'
+          : '@agent-browser/cli-win32-x64-msvc';
+      pkg(join(repositoryRoot, 'node_modules', foreign), {
+        name: foreign,
+        version: agentBrowserVersion,
+      });
       const browser = pkg(join(repositoryRoot, 'node_modules/agent-browser'), {
+        optionalDependencies: { [nativeName]: agentBrowserVersion, [foreign]: agentBrowserVersion },
         name: 'agent-browser',
         version: agentBrowserVersion,
       });
       const filename = `bin/${agentBrowserExecutableName()}`;
       mkdirSync(join(browser, 'bin'));
-      writeFileSync(join(browser, filename), 'native asset', { mode: 0o644 });
+      writeFileSync(join(browser, 'bin/.kite-agent-browser-version'), 'stale');
+      writeFileSync(join(browser, filename), 'untrusted fallback', { mode: 0o644 });
       writeFileSync(join(browser, 'bin/helper.js'), 'unrelated', { mode: 0o644 });
-      const report = copyTerminalDependencies({
-        repositoryRoot,
-        destination,
-        workspacePackages: [{ name: manifest.name, source, destination: target }],
+      const stage = () =>
+        copyTerminalDependencies({
+          repositoryRoot,
+          destination,
+          dependencyLayout: 'materialized',
+          workspacePackages: [{ name: manifest.name, source, destination: target }],
+        });
+      expect(stage).toThrow('terminal_dependency_browser_native_unavailable');
+      const native = pkg(join(repositoryRoot, 'node_modules', nativeName), {
+        name: nativeName,
+        version: '0.0.0',
       });
+      expect(stage).toThrow('terminal_dependency_browser_native_unavailable');
+      pkg(native, { name: nativeName, version: agentBrowserVersion });
+      mkdirSync(join(native, 'bin'));
+      writeFileSync(
+        join(native, 'bin', process.platform === 'win32' ? 'agent-browser.exe' : 'agent-browser'),
+        'native asset',
+        { mode: 0o644 },
+      );
+      const report = stage();
+      expect(report.packages.some((row) => row.name.startsWith('@agent-browser/cli-'))).toBe(false);
       const staged = join(
         destination,
         report.packages.find((p) => p.name === 'agent-browser')!.destination,
       );
+      expect(readFileSync(join(staged, 'bin/.kite-agent-browser-version'), 'utf8')).toBe(
+        agentBrowserVersion,
+      );
       expect(readFileSync(join(staged, filename), 'utf8')).toBe('native asset');
+      expect(readFileSync(join(staged, 'LICENSE'), 'utf8')).toBe('fixture license');
+      if (process.platform === 'win32') return;
       expect(lstatSync(join(staged, filename)).mode & 0o777).toBe(0o755);
       expect(lstatSync(join(staged, 'bin/helper.js')).mode & 0o111).toBe(0);
       expect(lstatSync(join(browser, filename)).mode & 0o111).toBe(0);
@@ -241,6 +275,10 @@ test('real locked terminal workspace graph copies actual native assets and resol
     const repositoryRoot = resolve(import.meta.dir, '../../..');
     const destination = join(root, 'node_modules');
     const locations = [
+      'packages/trajectory',
+      'packages/trace-extension-sdk',
+      'packages/plugins',
+      'packages/i18n',
       'packages/agent',
       'packages/ai',
       'packages/client',

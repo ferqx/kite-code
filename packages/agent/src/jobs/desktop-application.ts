@@ -1,29 +1,54 @@
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { JobContext } from '../extensions';
-import { type GrantCandidate, grantScopeDigest } from '../permission-grants';
+import type { JobContext, Json } from '../extensions';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
 import worker from './desktop-app-worker.mjs' with { type: 'text' };
 import { launchIdentity } from './launch-identity';
 
 export const desktopGrant = 'builtin.shell.desktop-application';
+export const visualKeys = [
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'Meta+F',
+  'Meta+A',
+  'Meta+Plus',
+  'Meta+Minus',
+  'Meta+0',
+];
 export function parseDesktopCommand(command: string) {
   const computer = command.startsWith('computer_execute ');
   const visual =
-    /^computer_execute (capture|point|drag) --app '([\p{L}\p{N}][\p{L}\p{N} ._-]{0,99})' --window-id (w-\d{1,10}) --state ([a-f0-9]{12})(?: --pixels (\d{1,4},\d{1,4}(?:,\d{1,4},\d{1,4})?))?$/u.exec(
+    /^computer_execute (capture|point|drag|doubleClick|rightClick|scroll|press) --app '([\p{L}\p{N}][\p{L}\p{N} ._-]{0,99})' --window-id (w-\d{1,10}) --state ([a-f0-9]{12})(?: --pixels (\d{1,4},\d{1,4}(?:,\d{1,4},\d{1,4})?))?(?: --scroll (up|down|left|right) ([1-9]\d{0,3}))?(?: --key ([a-zA-Z0-9+]{1,20}))?$/u.exec(
       command,
     );
   if (visual && visual[0] === command) {
-    const [, action, app, windowId, state, pixels] = visual;
+    const [, action, app, windowId, state, pixels, direction, amount, key] = visual;
     const points = pixels?.split(',').map(Number) ?? [];
-    if (points.length !== (action === 'capture' ? 0 : action === 'point' ? 2 : 4)) return;
+    if (
+      points.length !==
+        (action === 'capture' || action === 'press' ? 0 : action === 'drag' ? 4 : 2) ||
+      (action === 'scroll') !== !!direction ||
+      Number(amount) > 2000 ||
+      (action === 'press') !== !!key ||
+      (key && !visualKeys.includes(key))
+    )
+      return;
     return {
       action: action!,
       app: app!,
       windowId,
       state,
       points,
+      direction,
+      amount: amount ? Number(amount) : undefined,
+      key,
       visual: true,
       name: undefined,
       file: undefined,
@@ -63,6 +88,38 @@ export function parseDesktopCommand(command: string) {
     file,
   };
 }
+const extendedActions = new Map([
+  ['doubleClick', '双击'],
+  ['rightClick', '右键点击'],
+  ['scroll', '滚动'],
+  ['press', '向已在前台的窗口发送限定的导航和快捷键'],
+]);
+export function desktopRiskMaterial(
+  desktop: NonNullable<ReturnType<typeof desktopTarget>>,
+  command: string,
+  cwd: string,
+): Record<string, Json> {
+  return {
+    command,
+    cwd,
+    desktopApplication: desktop.digest,
+    application: desktop.bundle,
+    scope: desktopRiskScope(desktop),
+  };
+}
+function desktopRiskScope(desktop: NonNullable<ReturnType<typeof desktopTarget>>) {
+  return 'visual' in desktop
+    ? extendedActions.has(desktop.action)
+      ? 'Separate session permission for ' +
+        desktop.action +
+        ' in this app, after a visual window check. ' +
+        (desktop.action === 'press'
+          ? 'Allows only arrows, Home, End, PageUp, PageDown and Command+F/A/Plus/Minus/0 in an already foreground window.'
+          : 'Uses window-relative image coordinates.') +
+        ' Assess the entire reusable action scope.'
+      : 'Separate session permission to send this app window to the model as a stored screenshot and click or drag within a verified window using image coordinates. Assess exposure and input risks.'
+    : 'Session authorization for this single verified macOS application: check permission, launch, list and inspect windows and dialogs, click a unique named control, fill empty non-secure text fields, open an empty workspace .txt in the background and save a matching workspace .txt. May close only a newly opened background document after verifying its URL and exact input in the same job. The host invokes a fixed adapter with pinned binaries and no shell evaluation. No arbitrary commands, keyboard, clipboard or network operations. Evaluate the requested task and this entire reusable scope.';
+}
 export function desktopTarget(command: string, gui: string | undefined, cli: string | undefined) {
   const input = parseDesktopCommand(command);
   if (!cli || !input || input.app !== gui || process.platform !== 'darwin') return;
@@ -79,8 +136,11 @@ export function desktopTarget(command: string, gui: string | undefined, cli: str
   const stat = statSync(bundle, { bigint: true });
   if (!stat.isDirectory()) return;
   const identity = [stat.dev, stat.ino, stat.ctimeNs].join(':');
+  const extended = 'visual' in input && extendedActions.has(input.action);
   const digest = createHash('sha256')
-    .update(JSON.stringify([bundle, identity, cli, worker, 'visual' in input]))
+    .update(
+      JSON.stringify([bundle, identity, cli, worker, extended ? input.action : 'visual' in input]),
+    )
     .digest('hex');
   return { ...input, bundle, identity, cli, digest };
 }
@@ -151,6 +211,17 @@ export function desktopLaunch(
   };
 }
 
+export function graphicalJob(
+  value: { command: string; guiApplicationName?: string; workdir?: string },
+  cli: string | undefined,
+) {
+  const desktop = desktopCapability(
+    value.command,
+    value.guiApplicationName,
+    value.workdir ? undefined : cli,
+  );
+  return { requiresApproval: true as const, guiSession: 'shell.command' as const, ...desktop };
+}
 export function desktopCapability(
   command: string,
   gui: string | undefined,
@@ -158,37 +229,53 @@ export function desktopCapability(
 ) {
   const target = desktopTarget(command, gui, cli);
   if (!target) return {};
-  const candidate = {
-    ruleId: 'builtin.shell.application',
-    contractId: desktopGrant,
-    scope: { app: target.app, identity: target.digest },
-    bindings: [{ kind: 'job' as const, definitionId: 'shell.command', definitionVersion: '1' }],
-    presentation: {
-      label:
-        'visual' in target
-          ? `本会话内允许向模型发送 ${target.app} 窗口截图并按图点击或拖拽`
-          : `本会话内允许操控 ${target.app}`,
-      details:
-        'visual' in target
-          ? [
-              '窗口画面可能包含敏感内容。截图将保存在会话中并发送给模型，允许在窗口内按坐标点击和拖拽。',
-              target.bundle,
-            ]
-          : [
-              '允许启动、查看窗口、点击控件、填写空白非密码文本框，以及在后台打开工作区空白 .txt 并保存工作区文本。仅可自动关闭本次新开、路径与正文均已核实的后台文稿。',
-              target.bundle,
-            ],
-    },
-  };
-  const offer: GrantCandidate = { ...candidate, scopeDigest: grantScopeDigest(candidate) };
   return {
     desktopApplication: target.digest,
-    grantOffers: [offer],
-    grantSatisfiesDefaultCheck: true as const,
+    guiSession: 'computer.execute' as const,
+    guiTarget: {
+      app: target.app,
+      identity: createHash('sha256')
+        .update(JSON.stringify([target.bundle, target.identity, target.cli, worker]))
+        .digest('hex'),
+    },
   };
 }
 export function hasDesktopGrant(ctx: JobContext, digest: string) {
   const grant = ctx.dispatchAuthorization?.acceptedGrant;
+  if (
+    grant?.contractId === 'builtin.gui.session' &&
+    grant.scope &&
+    typeof grant.scope === 'object' &&
+    !Array.isArray(grant.scope)
+  ) {
+    const { tool, app, identity } = grant.scope;
+    if (tool !== 'computer.execute' || typeof app !== 'string' || typeof identity !== 'string')
+      return false;
+    const leaves = Array.from(
+      dispatchScopeLeaves(ctx.dispatchAuthorization?.snapshot, 'desktop_scope_invalid'),
+    );
+    return (
+      leaves.length > 0 &&
+      leaves.every(({ data }) => {
+        const cap = data.capability;
+        if (
+          !cap ||
+          typeof cap !== 'object' ||
+          Array.isArray(cap) ||
+          cap.desktopApplication !== digest
+        )
+          return false;
+        const target = cap.guiTarget;
+        return (
+          !!target &&
+          typeof target === 'object' &&
+          !Array.isArray(target) &&
+          target.app === app &&
+          target.identity === identity
+        );
+      })
+    );
+  }
   return (
     grant?.contractId === desktopGrant &&
     !!grant.scope &&

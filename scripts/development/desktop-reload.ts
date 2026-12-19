@@ -389,6 +389,7 @@ async function buildDevelopmentServiceGeneration(
     : {};
   const browserConfiguration = join(root, 'apps/service/src/browser-configuration.ts');
   const computerExecutor = join(root, 'apps/service/src/windows-computer-executor.ts');
+  const browserExecutor = join(root, 'apps/service/src/windows-browser-executor.ts');
   if (existsSync(browserConfiguration)) {
     // Both locators are compiled into this exact Service entry. Its guardian and
     // executor worker must share the same current sources on first load and reload.
@@ -448,7 +449,9 @@ async function buildDevelopmentServiceGeneration(
               return { path: join(root, 'packages/agent/src/mcp/stdio-port.ts'), external: false };
             });
             build.onResolve({ filter: /^@kite-ai\/agent\/browser\/executor$/ }, (args) => {
-              if (args.importer !== browserConfiguration && args.importer !== computerExecutor)
+              if (
+                ![browserConfiguration, computerExecutor, browserExecutor].includes(args.importer)
+              )
                 return;
               return {
                 path: join(root, 'packages/agent/src/tools/browser/executor/index.ts'),

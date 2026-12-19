@@ -25,6 +25,7 @@ import {
   ordinaryHostConfigurationDefaults,
 } from '../../src/configuration-defaults';
 import { startService } from '../../src/index';
+import { selectTraceRuntimeAssetPaths } from '../../src/trace-runtime';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function assets(root: string): NativeBrowserTransportOptions {
@@ -120,6 +121,8 @@ test('host factory and repeated Query are inert; missing assets produce a finite
     } catch {
       // Source-only checkouts accurately omit this separately built runtime asset.
     }
+    if (process.platform === 'win32' && browser.computerExecutor)
+      expectedAssets.push(join(selectTraceRuntimeAssetPaths().engine, 'quickjs.wasm'));
     expect(browser.runtimeAssets).toEqual([...new Set(expectedAssets)]);
     const reason = nativeBrowserUnavailableReason();
     expect(browser.available).toBe(reason === undefined);

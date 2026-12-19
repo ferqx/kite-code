@@ -18,6 +18,7 @@ import { PassThrough } from 'node:stream';
 import { readFileSync,writeFileSync,mkdtempSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname,resolve } from 'node:path';
+if (!process.getuid) Object.defineProperty(process,'getuid',{value:()=>1000});
 let child;
 const realTimeout=globalThis.setTimeout;
 globalThis.setTimeout=(callback,ms,...args)=>realTimeout(callback,ms===5001?20:ms,...args);

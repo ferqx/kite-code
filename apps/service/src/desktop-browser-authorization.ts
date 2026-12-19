@@ -1146,8 +1146,7 @@ export function createDesktopBrowserAuthorization(options: {
         return;
       }
       if (saved.state !== 'preparing') return result('browser_page_grant_unconfirmed', true);
-      // Browser operations require no review or approval. The original dispatch
-      // still binds this reservation to its exact live task and Main-owned page.
+      // Site consent precedes this distinct, exact Main page reservation.
       if (!saved.dispatch) return result('browser_page_grant_unconfirmed', true);
       saved.state = 'committing';
       await write();
@@ -1161,6 +1160,12 @@ export function createDesktopBrowserAuthorization(options: {
               requestId: saved.requestId,
               executionId: own.id,
               authorizationDigest: authorized.digest,
+              ...(context.dispatchAuthorization?.acceptedGrant?.contractId ===
+                'builtin.browser.session' &&
+              object(context.dispatchAuthorization.acceptedGrant.scope) &&
+              context.dispatchAuthorization.acceptedGrant.scope.origin === '*'
+                ? { allSites: true }
+                : {}),
             },
             context.signal,
           ),

@@ -125,16 +125,6 @@ async function fixture(
         );
       if (path === '/v1/images/generations')
         return options.image?.() ?? Response.json({ data: [{ b64_json: png }] });
-      if (options.mode === 'auto' && requests.length === 2 && path === '/v1/responses')
-        return new Response(
-          encodeFrames(
-            responseFrames({
-              id: 'review',
-              text: [JSON.stringify({ decision: 'approve_once', reason: 'requested picture' })],
-            }),
-          ),
-          { headers: { 'content-type': 'text/event-stream' } },
-        );
       return reply(
         protocol === 'responses',
         requests.length === 1 && !options.disabled && !options.provider,
@@ -312,14 +302,8 @@ async function fixture(
         await Bun.sleep(10);
       }
     },
-    async pending() {
-      const deadline = Date.now() + 10000;
-      while (Date.now() < deadline) {
-        const card = (await store.listInteractions({ ...scope, state: 'pending' })).interactions[0];
-        if (card) return card;
-        await Bun.sleep(10);
-      }
-      throw Error('image_approval_missing');
+    async approvals() {
+      return (await store.listInteractions(scope)).interactions;
     },
     async reopen() {
       await runtime.close();
@@ -666,25 +650,11 @@ for (const provider of ['openai', 'codex'] as const) {
   }, 30000);
 }
 
-test('Codex uses the signed-in account and its own Images endpoint for a confirmed generation', async () => {
+test('Codex uses the signed-in account and its own Images endpoint without a separate approval', async () => {
   const f = await fixture('responses', { provider: 'codex', mode: 'accept_edits' });
   try {
-    const card = await f.pending();
-    expect(card.request).toMatchObject({
-      definitionId: 'image.generate',
-      input: { prompt },
-      policy: { effects: ['network', 'external'] },
-    });
-    expect(f.requests).toHaveLength(1);
-    await f.runtime.answerInteraction({
-      ...f.scope,
-      presentationSessionId: 's',
-      commandId: 'approve',
-      interactionId: card.id,
-      expectedRevision: card.revision,
-      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-    });
     const { run, view } = await f.finish();
+    expect(await f.approvals()).toHaveLength(0);
     expect(f.requests.map((r) => r.path)).toEqual(
       ['/responses', '/images/generations', '/responses'].map((path) => CODEX_BASE_URL + path),
     );
@@ -706,18 +676,17 @@ test('Codex uses the signed-in account and its own Images endpoint for a confirm
   }
 }, 30000);
 
-test('Auto checks the original image prompt before the only billable request', async () => {
+test('Auto generates once without an approval model request', async () => {
   const f = await fixture('responses', { mode: 'auto' });
   try {
     const { view } = await f.finish();
     expect(f.requests.map((r) => r.path)).toEqual([
       '/v1/responses',
-      '/v1/responses',
       '/v1/models',
       '/v1/images/generations',
       '/v1/responses',
     ]);
-    expect(JSON.stringify(f.requests[1]!.body)).toContain(prompt);
+    expect(await f.approvals()).toHaveLength(0);
     expect(view.executions.find((e) => e.definitionId === 'image.generate')?.status).toBe(
       'succeeded',
     );
@@ -726,22 +695,15 @@ test('Auto checks the original image prompt before the only billable request', a
   }
 }, 30000);
 
-test('image approval denial never calls the provider or publishes a file', async () => {
+test('workspace edits mode generates once without an approval interaction', async () => {
   const f = await fixture('responses', { mode: 'accept_edits' });
   try {
-    const card = await f.pending();
-    await f.runtime.answerInteraction({
-      ...f.scope,
-      presentationSessionId: 's',
-      commandId: 'deny',
-      interactionId: card.id,
-      expectedRevision: card.revision,
-      answer: { kind: 'approval', decision: 'deny' },
-    });
     const { view } = await f.finish();
-    expect(view.executions.find((e) => e.definitionId === 'image.generate')?.status).toBe('failed');
-    expect(f.requests.map((r) => r.path)).toEqual(['/v1/responses', '/v1/responses']);
-    await f.expectNoOutputs();
+    expect(view.executions.find((e) => e.definitionId === 'image.generate')?.status).toBe(
+      'succeeded',
+    );
+    expect(f.requests.filter((r) => r.path === '/v1/images/generations')).toHaveLength(1);
+    expect(await f.approvals()).toHaveLength(0);
   } finally {
     await f.close();
   }

@@ -70,3 +70,29 @@ test.skipIf(process.platform !== 'darwin')(
     expect(f.events.slice(1)).toEqual([{ phase: 'end', jobId: 'job', sessionId: 'session' }]);
   },
 );
+
+test.skipIf(process.platform !== 'darwin')(
+  'each new effect requires its own grant and cannot reuse the capture approval',
+  () => {
+    const target = (action: string, args: string) =>
+      desktopTarget(
+        'computer_execute ' +
+          action +
+          " --app 'TextEdit' --window-id w-10 --state 123456789abc" +
+          args,
+        'TextEdit',
+        'cli',
+      )!.digest;
+    const capture = target('capture', '');
+    expect(target('point', ' --pixels 1,1')).toBe(capture);
+    expect(
+      new Set([
+        capture,
+        target('rightClick', ' --pixels 1,1'),
+        target('doubleClick', ' --pixels 1,1'),
+        target('press', ' --key ArrowUp'),
+        target('scroll', ' --pixels 1,1 --scroll up 5'),
+      ]).size,
+    ).toBe(5);
+  },
+);

@@ -26,10 +26,9 @@ export const permissionsSchema = {
 
 const guiApplicationNameLimit = 128;
 export const shellGuiSchema: JsonSchema = {
-  anyOf: [
-    { type: 'string', minLength: 1, maxLength: guiApplicationNameLimit },
-    { type: 'boolean' },
-  ],
+  type: 'string',
+  minLength: 1,
+  maxLength: guiApplicationNameLimit,
 };
 
 export function validShellOutputTokens(value: Json): value is number {
@@ -84,7 +83,7 @@ export function parseShellCommandInput(
       (typeof input.key !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(input.key))) ||
     (input.description !== undefined && typeof input.description !== 'string') ||
     (input.background !== undefined && typeof input.background !== 'boolean') ||
-    (input.gui !== undefined && typeof input.gui !== 'boolean' && typeof input.gui !== 'string') ||
+    (input.gui !== undefined && typeof input.gui !== 'string') ||
     (input.yield_time_ms !== undefined &&
       (typeof input.yield_time_ms !== 'number' ||
         !Number.isInteger(input.yield_time_ms) ||
@@ -139,7 +138,7 @@ export function parseShellCommandInput(
     guiApplicationName = input.gui.trim();
     if (!guiApplicationName) return;
   }
-  const gui = input.gui === true || guiApplicationName !== undefined;
+  const gui = guiApplicationName !== undefined;
   if (
     gui &&
     (kind === 'launch' ||

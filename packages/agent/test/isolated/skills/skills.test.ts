@@ -120,14 +120,18 @@ test('Skills reject escaped paths and oversized/binary text locally, preserving 
   const root = mkdtempSync(join(tmpdir(), 'kite-skills-bounds-'));
   const outside = mkdtempSync(join(tmpdir(), 'kite-skills-outside-'));
   try {
-    writeFileSync(join(root, 'SKILL.md'), '[reference](escape.txt)');
+    const escapedPath = process.platform === 'win32' ? 'escape/secret.txt' : 'escape.txt';
+    writeFileSync(join(root, 'SKILL.md'), `[reference](${escapedPath})`);
     writeFileSync(join(outside, 'secret.txt'), 'untrusted');
     writeFileSync(join(outside, 'SKILL.md'), 'untrusted');
-    symlinkSync(join(outside, 'secret.txt'), join(root, 'escape.txt'));
+    // A directory junction exercises an escaping resource path without requiring
+    // the Windows privilege for file symlinks.
+    if (process.platform === 'win32') symlinkSync(outside, join(root, 'escape'), 'junction');
+    else symlinkSync(join(outside, 'secret.txt'), join(root, 'escape.txt'));
     const source = createSkillSource({ trustedRoots: [root], locations: [root] });
     const entry = (await source.list()).entries[0]!;
     await expect(
-      source.readResource({ skillId: entry.id, version: entry.version, path: 'escape.txt' }),
+      source.readResource({ skillId: entry.id, version: entry.version, path: escapedPath }),
     ).rejects.toMatchObject({ code: 'skill_path_denied' });
     const escaped = createSkillSource({
       trustedRoots: [root],

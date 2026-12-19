@@ -124,6 +124,7 @@ import { registerNativeTrajectoryFileIpc } from './trajectory-file-ipc';
 import { NativeTrajectoryFiles } from './trajectory-files';
 import { createTrajectoryOfflineWindow } from './trajectory-offline-window';
 import { loadWindowsAccess } from './windows-access';
+import { WindowsComputerPreview } from './windows-computer-preview';
 import { registerWindowsDesktopInstance } from './windows-desktop-instance';
 import { openFromWindowsDesktop, windowsDesktopUrlLimit } from './windows-desktop-shell';
 import {
@@ -276,9 +277,8 @@ let opening: Promise<NativeCaller> | undefined;
 let closingNativeResources: Promise<void> | undefined;
 let stoppingNativeProcess: Promise<void> | undefined;
 const previewReceivers = new Set<(frame: ComputerFrame) => boolean>();
-const computerPreview = new ComputerPreview((frame) =>
-  [...previewReceivers].some((send) => send(frame)),
-);
+const Preview = process.platform === 'win32' ? WindowsComputerPreview : ComputerPreview;
+const computerPreview = new Preview((frame) => [...previewReceivers].some((send) => send(frame)));
 const browserPages = new NativeBrowserPageHost();
 let browserPageChannel: Awaited<ReturnType<typeof listenBrowserPageHost>> | undefined;
 let paired: Awaited<ReturnType<typeof launchPairedService>> | undefined;
@@ -620,12 +620,11 @@ async function openCaller(): Promise<NativeCaller> {
       });
     // Windows Main holds its own native Profile SH before the independent Service starts.
     if (process.platform === 'win32') privateAccess = await acquirePrivateAccess();
-    if (process.platform !== 'win32')
-      browserPageChannel ??= await listenBrowserPageHost(
-        browserPages,
-        (event) => computerPreview.receive(event),
-        (event, signal) => computerPreview.visual(event, signal),
-      );
+    browserPageChannel ??= await listenBrowserPageHost(
+      browserPages,
+      (event) => computerPreview.receive(event),
+      (event, signal) => computerPreview.visual(event, signal),
+    );
     paired = await launchPairedService({
       ...(development
         ? {
@@ -1458,7 +1457,7 @@ function createDesktopRoot(
       rendererUrl,
       // Renderer attachment opens the paired Service/channel lazily, after this
       // registration. Bind the existing Main owner rather than its future listener.
-      automation: process.platform !== 'win32' ? browserPages : undefined,
+      automation: browserPages,
       visitedSiteIcons: () => currentCaller()?.visitedSiteIcons,
       browserResults: () => privateData?.browserResults,
       addressHistory: nativeBrowserHistory(join(app.getPath('userData'), 'browser-history')),

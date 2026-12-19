@@ -52,6 +52,16 @@ export function ComputerToolStep({
     switch (kind) {
       case 'none':
         return t('computerNone');
+      case 'doubleClick':
+        return t('computerDoubleClick', [target]);
+      case 'rightClick':
+        return t('computerRightClick', [target]);
+      case 'scroll':
+        return t('computerScroll', [target]);
+      case 'press':
+        return t('computerPress', [target]);
+      case 'wait':
+        return t('computerWait', [target]);
       case 'drag':
         return t('computerDrag', [target]);
       case 'point':

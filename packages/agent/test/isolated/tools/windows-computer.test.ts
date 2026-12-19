@@ -5,6 +5,7 @@ import { launchIdentity } from '../../../src/jobs/launch-identity';
 import {
   createWindowsComputerTool,
   invokesWindowsDesktop,
+  windowsComputerCapability,
   windowsTarget,
   windowsView,
 } from '../../../src/tools/windows-computer';
@@ -69,8 +70,20 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       join(import.meta.dir, '../../../../../apps/service'),
     );
     const digest = launchIdentity(path, true).digest!;
-    const input = { app: 'KiteFixture', code: 'await computer.status()' };
-    async function run(hash: string, confirmed = true, aborted = false, method = 'status') {
+    const input = { app: 'bun', code: 'await computer.status()' };
+    const cap = windowsComputerCapability(input, digest);
+    if (!cap.guiTarget) throw Error('fixture_target_unavailable');
+    const grant = {
+      contractId: 'builtin.gui.session',
+      scope: { tool: 'computer.execute', ...cap.guiTarget },
+    };
+    async function run(
+      hash: string,
+      confirmed = true,
+      aborted = false,
+      method = 'status',
+      acceptedGrant: typeof grant | null = grant,
+    ) {
       const controller = new AbortController();
       if (aborted) controller.abort();
       const tool = createWindowsComputerTool(
@@ -85,8 +98,18 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       return tool.execute(input, {
         signal: controller.signal,
         executionId: 'fixture',
+        dispatchAuthorization: { revision: 'test', acceptedGrant },
       } as ToolContext);
     }
+    expect((await run(digest, true, false, 'status', null)).outcome).toBe('failed');
+    expect(
+      (
+        await run(digest, true, false, 'status', {
+          ...grant,
+          scope: { ...grant.scope, identity: '0'.repeat(64) },
+        })
+      ).outcome,
+    ).toBe('failed');
     expect((await run('different')).outcome).toBe('failed');
     expect((await run(digest, true, true)).outcome).toBe('cancelled');
     expect((await run(digest, false)).outcome).toBe('outcome_unknown');

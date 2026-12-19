@@ -142,6 +142,7 @@ export function createPermissionManagement(options: {
   writable?: boolean;
   /** Keep root mode user-controlled when a trusted host owns trust and grants. */
   allowModeChanges?: boolean;
+  clearSiteGrants?: (storeId: string, sessionId: string) => Promise<void>;
 }): PermissionManagementPort {
   options = { ...options, profile: Object.freeze({ ...options.profile }) };
   async function runtime(input: Identity) {
@@ -291,7 +292,9 @@ export function createPermissionManagement(options: {
       if (options.writable === false) throw new AgentError('permission_management_readonly');
       revision(input.ifRevision);
       const host = await runtime(input);
-      return mutation(await host.clearPermissionGrants(input));
+      const receipt = await host.clearPermissionGrants(input);
+      await options.clearSiteGrants?.(input.expectedStoreId, input.sessionId);
+      return mutation(receipt);
     },
     async readDefaultMode(input) {
       const host = await runtime(input);

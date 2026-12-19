@@ -2,7 +2,14 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   CursorPointer01Icon,
+  Edit02Icon,
+  File01Icon,
+  GitBranchIcon,
+  Globe02Icon,
+  PlugSocketIcon,
+  Search01Icon,
   Shield01Icon,
+  TerminalIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
@@ -101,6 +108,17 @@ export function ChildAgentIcon({
 }
 
 export interface ApprovalHeaderProps {
+  terminal?: boolean;
+  operationKind?:
+    | 'search'
+    | 'read'
+    | 'mcp'
+    | 'fileRead'
+    | 'fileWrite'
+    | 'fileEdit'
+    | 'create'
+    | 'remove'
+    | 'exit';
   title?: string;
   handoffNote?: ReactNode;
   child?: { identity: string; name: string };
@@ -113,6 +131,8 @@ export interface ApprovalHeaderProps {
 }
 
 export function ApprovalHeader({
+  terminal,
+  operationKind,
   title = displayText('activity', 'approvalRequired'),
   handoffNote,
   child,
@@ -128,7 +148,26 @@ export function ApprovalHeader({
   return (
     <header className="approval-heading" data-handoff={handoffNote ? true : undefined}>
       <div className="approval-heading-label">
-        <HugeiconsIcon icon={Shield01Icon} aria-hidden="true" />
+        <HugeiconsIcon
+          icon={
+            terminal
+              ? TerminalIcon
+              : operationKind
+                ? {
+                    search: Search01Icon,
+                    read: Globe02Icon,
+                    mcp: PlugSocketIcon,
+                    fileRead: File01Icon,
+                    fileWrite: Edit02Icon,
+                    fileEdit: Edit02Icon,
+                    create: GitBranchIcon,
+                    remove: GitBranchIcon,
+                    exit: GitBranchIcon,
+                  }[operationKind]
+                : Shield01Icon
+          }
+          aria-hidden="true"
+        />
         <strong>{title}</strong>
         {child && (
           <span className="approval-child" title={child.name}>

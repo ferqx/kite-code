@@ -51,9 +51,9 @@ nativeTest(
         target.cli,
       )?.digest,
     ).toBe(visual.digest);
-    expect(
-      desktopCapability(capture, 'Calculator', target.cli).grantOffers?.[0]?.presentation?.label,
-    ).toContain('截图');
+    expect(desktopCapability(capture, 'Calculator', target.cli).guiTarget).toEqual(
+      desktopCapability(status, 'Calculator', target.cli).guiTarget,
+    );
     expect(target.digest).toBe(desktopTarget(click, 'Calculator', target.cli)!.digest);
     for (const action of [
       'snapshot --app Calculator --window-id w-4',
@@ -92,9 +92,9 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const)
         try {
           f.a.permissions(scope);
           await f.submit('grant-first');
-          if (mode === 'accept_edits') {
+          {
             const card = await f.approve('shell.command', 'allow-app', 'same_command');
-            expect(JSON.stringify(card.request)).toContain('builtin.shell.desktop-application');
+            expect(JSON.stringify(card.request)).toContain('builtin.gui.session');
           }
           await f.done('grant-first');
           const jobs = async () =>
@@ -109,10 +109,8 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const)
             status: 'succeeded',
             authorization: { dispatched: true },
           });
-          expect(f.a.reviews).toHaveLength(mode === 'auto' ? 1 : 0);
-          expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(
-            mode === 'accept_edits' ? 1 : 0,
-          );
+          expect(f.a.reviews).toHaveLength(0);
+          expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
           const grants = await f.permissionManagement.readGrants(f.base);
           await f.permissionManagement.clearGrants({
             ...f.base,
@@ -120,29 +118,32 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const)
             ifRevision: grants.revision,
           });
           await f.submit('grant-third');
-          if (mode === 'accept_edits') await f.approve('shell.command', 'after-clear');
+          await f.approve('shell.command', 'after-clear', 'same_command');
           await f.done('grant-third');
           expect((await jobs())[2]?.status).toBe('succeeded');
-          expect(f.a.reviews).toHaveLength(mode === 'auto' ? 2 : 0);
+          expect(f.a.reviews).toHaveLength(0);
           if (mode === 'auto') {
             f.a.command(status.replace('Calculator', 'Clock'));
             f.a.permissions({ ...scope, gui: 'Clock' });
             await f.submit('grant-other');
+            await f.approve('shell.command', 'allow-clock', 'same_command');
             await f.done('grant-other');
             expect((await jobs()).at(-1)?.status).toBe('succeeded');
-            expect(f.a.reviews).toHaveLength(3);
+            expect(f.a.reviews).toHaveLength(0);
             f.a.command(status);
             f.a.permissions(scope);
             await f.submit('grant-return');
             await f.done('grant-return');
             expect((await jobs()).at(-1)?.status).toBe('succeeded');
-            expect(f.a.reviews).toHaveLength(3);
+            expect(f.a.reviews).toHaveLength(0);
           }
           if (mode === 'full') {
             f.a.command('printf unchanged');
             await f.submit('grant-ordinary');
             const card = await f.card('shell.command');
-            expect(card.request).toMatchObject({ options: [{ kind: 'once' }] });
+            expect(card.request).toMatchObject({
+              options: [{ kind: 'once' }, { kind: 'scope', scope: { tool: 'shell.command' } }],
+            });
             expect((await f.store.getExecution(card.executionId))?.status).toBe('planned');
             await f.runtime.answerInteraction({
               ...f.base,

@@ -102,6 +102,10 @@ test('browser-use exposes a single script API', async () => {
       path: script.resources[0]!.path,
     });
     expect(reference.body).toContain('browser.tabs.select(id)');
+    expect(reference.body).toContain('tab.fill(matches[0].ref, requestedText)');
+    expect(reference.body).toContain('tab.snapshot({expectUrl:formUrl})');
+    expect(script.body).toContain('Never use another click or a page reload as a wait');
+    expect(script.body + reference.body).not.toMatch(/agent-browser |npx |--cdp|--headed|Bash\(/);
     expect(reference.body).toContain('browser_tab_stale');
     expect(reference.body).toContain('waiting_for_user');
   } finally {

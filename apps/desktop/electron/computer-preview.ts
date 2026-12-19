@@ -12,7 +12,7 @@ type Stream = {
   (stop: null): void;
   (windowId: number, bundle: string, document: string, pid?: number): void;
   (geometry: null, read: null): string | undefined;
-  (length: number, x: number, y: number, tx: number, ty: number): number | undefined;
+  (action: string, x: number, y: number, tx: number, ty: number): number | undefined;
 };
 function loadStream(): Stream {
   const asset =
@@ -48,9 +48,19 @@ export class ComputerPreview {
     this.stop?.();
   }
   async visual(input: unknown, signal: AbortSignal) {
-    const t = input as Target & { pid: number; coords: number[]; token?: string };
+    const t = input as Target & {
+      pid: number;
+      coords: number[];
+      token?: string;
+      action: string;
+      key?: string;
+      direction?: string;
+      amount?: number;
+    };
     const { app: application, windowId, bundle, storeId, sessionId, previewId, pid, coords } = t;
     const base = { app: application, storeId, sessionId, previewId };
+    const { action, key, direction, amount } = t;
+    const inputAction = action !== 'capture';
     const scope = JSON.stringify([base, bundle, windowId, pid]);
     const last = this.last;
     this.last = undefined;
@@ -65,7 +75,25 @@ export class ComputerPreview {
       pid < 1 ||
       pid > 0x7fffffff ||
       !Array.isArray(coords) ||
-      ![0, 2, 4].includes(coords.length) ||
+      !['capture', 'point', 'drag', 'rightClick', 'doubleClick', 'press', 'scroll'].includes(
+        action,
+      ) ||
+      coords.length !==
+        (action === 'capture' || action === 'press' ? 0 : action === 'drag' ? 4 : 2) ||
+      (action === 'press'
+        ? typeof key !== 'string' ||
+          !/^(?:Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown|Meta\+(?:F|A|Plus|Minus|0))$/.test(
+            key,
+          )
+        : key !== undefined) ||
+      (action === 'scroll'
+        ? !direction ||
+          !['left', 'right', 'up', 'down'].includes(direction) ||
+          typeof amount !== 'number' ||
+          !Number.isInteger(amount) ||
+          amount < 1 ||
+          amount > 2000
+        : direction !== undefined || amount !== undefined) ||
       !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,99}$/u.test(application) ||
       ![
         '/Applications',
@@ -79,7 +107,7 @@ export class ComputerPreview {
     )
       return { error: 'unavailable' };
     if (
-      coords.length &&
+      inputAction &&
       (!last || last.token !== t.token || last.scope !== scope || last.expires < Date.now())
     )
       return { error: 'stale' };
@@ -115,13 +143,24 @@ export class ComputerPreview {
         .digest('hex');
       if (!this.publish({ ...base, image: 'data:image/jpeg;base64,' + bytes.toString('base64') }))
         return { error: 'unavailable' };
-      if (coords.length) {
+      if (inputAction) {
         if (last?.digest !== digest) return { error: 'stale' };
         if (coords.some((n, i) => !Number.isInteger(n) || n < 0 || n >= (i % 2 ? height : width)))
           return { error: 'blocked' };
-        const [x, y, tx = 0, ty = 0] = coords.map((n, i) => n * (i % 2 ? h / height : w / width));
+        const [x = 0, y = 0, tx = 0, ty = 0] = coords.map(
+          (n, i) => n * (i % 2 ? h / height : w / width),
+        );
         if (!active || signal.aborted) return { error: 'blocked' };
-        const status = stream(coords.length, x!, y!, tx, ty);
+        const status =
+          action === 'scroll'
+            ? stream(
+                'scroll',
+                x,
+                y,
+                direction === 'left' ? amount! : direction === 'right' ? -amount! : 0,
+                direction === 'up' ? amount! : direction === 'down' ? -amount! : 0,
+              )
+            : stream(action === 'press' ? 'press:' + key : action, x, y, tx, ty);
         if (status !== 1) return { error: status === 0 ? 'blocked' : 'unknown' };
         await delay(180);
         const after = active && !signal.aborted ? stream() : undefined;

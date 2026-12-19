@@ -59,8 +59,17 @@ if (process.argv[2] === '--fixture') {
           expect(denied.find((e) => e.definitionId === 'computer.execute')?.status).toBe('failed');
         }
         await f.submit('grant-computer');
-        if (mode === 'accept_edits')
-          await f.approve('shell.command', 'allow-computer', 'same_command');
+        const card = await f.approve('shell.command', 'allow-computer', 'same_command');
+        expect(card.request).toMatchObject({
+          options: [
+            { kind: 'once' },
+            {
+              kind: 'scope',
+              contractId: 'builtin.gui.session',
+              scope: { tool: 'computer.execute', app: 'Calculator' },
+            },
+          ],
+        });
         await f.done('grant-computer');
         const rows = await f.store.listExecutions('s');
         const tool = rows.filter((e) => e.definitionId === 'computer.execute').at(-1);
@@ -80,7 +89,7 @@ if (process.argv[2] === '--fixture') {
             parentExecutionId: tool!.id,
             authorization: { dispatched: true },
           });
-        expect(f.a.reviews).toHaveLength(mode === 'auto' ? 1 : 0);
+        expect(f.a.reviews).toHaveLength(0);
         if (mode === 'full') {
           f.a.command(
             'await computer.status(); await computer.click({name:"wrong"}); await computer.status()',

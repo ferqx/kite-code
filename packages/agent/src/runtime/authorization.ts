@@ -142,13 +142,15 @@ export async function checkAutoOperation(
     operationKey,
     behavior: this.reviewBinding(behavior),
     ...(!usesBehavior &&
-    (scope.bindings?.toolBehaviors ?? this.options.toolBehaviors ?? []).some(
-      (value) =>
-        value.capability.kind === request.kind &&
-        value.capability.definitionId === request.definitionId &&
-        value.capability.definitionVersion === request.definitionVersion &&
-        value.prepareReview,
-    )
+    ((request.kind === 'tool' &&
+      /^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(request.definitionId)) ||
+      (scope.bindings?.toolBehaviors ?? this.options.toolBehaviors ?? []).some(
+        (value) =>
+          value.capability.kind === request.kind &&
+          value.capability.definitionId === request.definitionId &&
+          value.capability.definitionVersion === request.definitionVersion &&
+          value.prepareReview,
+      ))
       ? { reuseApproval: false as const }
       : {}),
     ...(usesBehavior ? { review: preparedReview?.review ?? null } : {}),

@@ -6,7 +6,21 @@ import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-
 import { engineDigest, verifyTraceEngineAssets } from './trace-extensions/engine/assets';
 import { selectTraceRuntimeAssetPaths } from './trace-runtime';
 
-const methods = ['status', 'launch', 'snapshot', 'click', 'setValue'];
+import { createWindowsBrowserExecutor } from './windows-browser-executor';
+
+const methods = [
+  'status',
+  'launch',
+  'snapshot',
+  'click',
+  'setValue',
+  'drag',
+  'doubleClick',
+  'rightClick',
+  'scroll',
+  'press',
+  'wait',
+];
 // Only JSON crosses the WASM boundary. Even a script replacing the guest bridge
 // cannot select a different application or obtain a native host object.
 const bootstrap = String.raw`
@@ -53,6 +67,7 @@ export function windowsComputerExecutor(directory = selectTraceRuntimeAssetPaths
   }
   return {
     asset,
+    browser: (scope: string) => createWindowsBrowserExecutor(scope, wasm),
     async create(scope: string): Promise<BrowserCodeExecutor> {
       if (!scope) throw Error('browser_executor_configuration');
       let used = false;

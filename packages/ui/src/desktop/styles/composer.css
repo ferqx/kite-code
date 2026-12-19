@@ -598,8 +598,10 @@
     padding: 17px 15px 13px;
     border: 0;
     border-radius: 20px;
-    background: var(--card);
-    box-shadow: 0 1px 2px var(--composer-shadow-color);
+    background: light-dark(color-mix(in srgb, var(--card) 96%, var(--foreground)), var(--card));
+    box-shadow:
+      inset 0 0 0 1px light-dark(rgb(0 0 0 / 7%), transparent),
+      0 1px 2px var(--composer-shadow-color);
   }
   .questionnaire {
     display: flex;

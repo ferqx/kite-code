@@ -64,6 +64,15 @@ async function withSnapshotText(request: Promise<unknown>): Promise<unknown> {
 /** Interpreter facade. The host checks aliases, arguments and page ownership
  * on every request, even if code running in this process bypasses this facade. */
 export function scriptBrowser(call: (method: string, args: unknown) => Promise<unknown>) {
+  return browserFacade(call, withSnapshotText);
+}
+
+// Keep the factory self-contained. Its compiled source also executes inside
+// Windows QuickJS with a guest-only request and snapshot decoder.
+export function browserFacade(
+  call: (method: string, args: unknown) => Promise<unknown>,
+  withSnapshotText: (request: Promise<unknown>) => Promise<unknown>,
+) {
   function tab(id: unknown) {
     if (typeof id !== 'string') throw Error('browser_executor_invalid_page');
     const run = (method: string, args: Record<string, unknown> = {}) =>

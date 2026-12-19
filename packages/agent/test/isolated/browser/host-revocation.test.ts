@@ -40,7 +40,7 @@ async function fixture(
   closeGate?: Promise<void>,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'kite-host-revocation-'));
-  const store = await openSqliteStore({ dataRoot: root, profile: 'test' });
+  const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
   const storeId = (await store.getMetadata()).storeId;
   let complete!: (value: { confirmed: boolean }) => void;
   const completion = new Promise<{ confirmed: boolean }>((resolve) => {
@@ -746,7 +746,7 @@ test('a reserved stop survives other Session saturation and excess stops reject 
 
 test('trusted Run presentation hides selected internal tools without changing nested execution or later legacy surfaces', async () => {
   const root = mkdtempSync(join(tmpdir(), 'kite-run-hidden-tools-'));
-  const store = await openSqliteStore({ dataRoot: root, profile: 'test' });
+  const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
   const storeId = (await store.getMetadata()).storeId;
   const surfaces: string[][] = [];
   let leaves = 0;

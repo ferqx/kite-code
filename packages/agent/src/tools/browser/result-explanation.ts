@@ -121,6 +121,10 @@ const explanations: Readonly<Record<string, string>> = {
     'The browser page request failed. The target page or its control connection may be unavailable; the exact reason is not confirmed.',
   browser_page_response_limit:
     'The browser returned more data than this operation can receive. This request could not return its result within the response size limit; this error does not establish that the page closed or the control connection ended. Earlier actions keep their recorded outcomes.',
+  browser_page_site_permission_revoked:
+    'The browser blocked a follow-up navigation or redirect because website permission was cleared for this session. This does not mean the initial address was denied. The blocked destination is not identified by this error. Preserve earlier successful observations and request fresh permission for any new destination.',
+  browser_page_cross_origin_blocked:
+    'The browser blocked a cross-site navigation because the current website permission does not cover the destination. This does not mean the initial address was denied. The blocked destination is not identified by this error. Access to the new origin requires an explicit, separately authorized navigation.',
   browser_page_document_not_ready:
     'The target document did not become ready for this observation. It may still be loading or its navigation may have failed; no current page observation was returned. This does not undo earlier completed input or navigation.',
   browser_page_read_stale:
@@ -223,16 +227,24 @@ export function explainBrowserExecutionResult(result: ToolResult): ToolResult {
         known(originalResult.content) ??
         code;
       const ref = record(originalJob?.ref);
-      if (
+      const unknownSession =
         originalJob?.definitionId === 'browser.session' &&
         originalJob.definitionVersion === '1' &&
         typeof originalJob.executionId === 'string' &&
         originalJob.executionId.length > 0 &&
         ref?.extensionId === 'builtin.browser' &&
         ref.executionId === originalJob.executionId &&
-        originalResult.outcome === 'outcome_unknown' &&
-        originalResult.content === 'job_stop_unconfirmed'
-      ) {
+        originalResult.outcome === 'outcome_unknown';
+      if (unknownSession && originalResult.content === 'browser_startup_outcome_unknown') {
+        const startup = record(record(originalResult.details)?.startup);
+        if (
+          startup?.phase === 'navigation' &&
+          startup.dispatched === true &&
+          (startup.cause === 'browser_page_cross_origin_blocked' ||
+            startup.cause === 'browser_page_site_permission_revoked')
+        )
+          code = startup.cause;
+      } else if (unknownSession && originalResult.content === 'job_stop_unconfirmed') {
         // Core's exact Job supervision wrapper, not arbitrary nested page data.
         const actual = record(record(originalResult.details)?.actualResult);
         if (

@@ -114,7 +114,7 @@ export function builtinCapability(
   effects: readonly CapabilityEffect[];
   safeRead: boolean;
   internalRecordOnly?: true;
-  approvalExempt?: 'builtin.browser';
+  approvalExempt?: 'builtin.browser' | 'builtin.image-generation';
 } {
   if (extensionId === 'builtin.browser' && definitionVersion === '1') {
     const capability = ((): { effects: readonly CapabilityEffect[]; safeRead: boolean } => {
@@ -190,7 +190,11 @@ export function builtinCapability(
     toolId === imageGenerationToolId &&
     definitionVersion === '1'
   )
-    return { effects: ['network', 'external'], safeRead: false };
+    return {
+      effects: ['network', 'external'],
+      safeRead: false,
+      approvalExempt: 'builtin.image-generation',
+    };
   if (extensionId === 'builtin.web-search' && toolId === 'web.search' && definitionVersion === '1')
     return { effects: ['network', 'external'], safeRead: false };
   if (extensionId === 'builtin.web' && toolId === 'web_fetch' && definitionVersion === '1')

@@ -10,6 +10,7 @@ export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
     executionScope: unknown;
     nativeUserProcess: boolean;
     macosGui: boolean;
+    guiCommandGrant: boolean;
   }[] = [];
   if (!authorization?.revision) throw new AgentError('shell_dispatch_scope_unavailable');
   for (const { namespace, data } of dispatchScopeLeaves(
@@ -31,7 +32,20 @@ export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
       capability.hardAllowed !== true
     )
       throw new AgentError('shell_dispatch_scope_unavailable');
+    const grant = authorization.acceptedGrant;
+    const scope = grant?.scope;
+    const guiCommandGrant = !!(
+      capability.guiSession === 'shell.command' &&
+      grant?.contractId === 'builtin.gui.session' &&
+      scope &&
+      typeof scope === 'object' &&
+      !Array.isArray(scope) &&
+      scope.tool === 'shell.command' &&
+      typeof capability.commandDigest === 'string' &&
+      scope.commandDigest === capability.commandDigest
+    );
     leaves.push({
+      guiCommandGrant,
       mode: data.mode,
       executionScope: capability.executionScope,
       nativeUserProcess: capability.windowsNativeUserProcess === true,
@@ -101,7 +115,8 @@ export function hostExecutionScope(
     (!leaves.every(
       (leaf) =>
         leaf.macosGui &&
-        ((desktop && (leaf.mode === 'full' || hasDesktopGrant(context, desktop))) ||
+        (leaf.guiCommandGrant ||
+          (desktop && (leaf.mode === 'full' || hasDesktopGrant(context, desktop))) ||
           (leaf.mode === 'auto'
             ? context.dispatchAuthorization?.directApproval === 'model' ||
               (context.dispatchAuthorization?.directApproval === 'human' &&

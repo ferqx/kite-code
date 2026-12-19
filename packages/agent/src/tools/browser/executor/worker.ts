@@ -158,9 +158,21 @@ lines.on('line', (line) => {
         if (frame.computer === true) {
           interpreter.context.computer = Object.freeze(
             Object.fromEntries(
-              ['status', 'launch', 'snapshot', 'click', 'drag', 'setValue', 'open', 'save'].map(
-                (method) => [method, (args: unknown = {}) => call(method, args)],
-              ),
+              [
+                'status',
+                'launch',
+                'snapshot',
+                'click',
+                'drag',
+                'doubleClick',
+                'rightClick',
+                'scroll',
+                'press',
+                'wait',
+                'setValue',
+                'open',
+                'save',
+              ].map((method) => [method, (args: unknown = {}) => call(method, args)]),
             ),
           );
         } else interpreter.context.browser = scriptBrowser(call);

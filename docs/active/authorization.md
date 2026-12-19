@@ -49,13 +49,13 @@ Auto 复用沿既有 Command／policy evidence，不新增授权账本。内置 
 
 macOS 正式宿主的请求批准 Shell 使用归属原 Tool 的单次人工决定或当前有效的精确命令授权。只有经过可信行为核对的同一附着 Job 才能消费该证明；真实身份、当前策略与控制、批准或授权撤销状态仍在其最终派发中核验。此规则不对独立策略、非附着 Job 或其他平台放行。
 
-除[内置桌面应用操作](#内置桌面应用操作)外，macOS 桌面图形 Shell 由可信宿主标记 `macosGuiShell`。原 Tool 提交绑定完整输入的附着 Job，`gui` 声明的应用名称用于审批呈现。Auto 对原 Job 的准确命令及 Aqua、当前用户、文件／网络范围单独进行 Shell 风险审核，审核材料把 `gui` 表示为图形权限布尔值，须取得 Store 接纳的模型批准或审核转交后的原 Job 人工批准，并核对材料审核证明。拒绝、不可用、超时或取消均停止原请求。请求批准与完全访问模式要求原 Job 自己的单次人工决定。父 Tool 决定、复用范围、超时继续和其他执行的确认均不能代用。派发事务核对原决定及当前策略。Job 启动复核各策略叶显式记录的完整文件和联网范围、匹配的直接批准类型，以及原命令和执行资产的摘要。任一图形权限叶的范围缺失或格式无效时拒绝启动。 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+macOS 图形 Shell 由可信宿主标记 `macosGuiShell`。入口的 `gui` 只接受非空应用名。固定操作按[内置桌面应用操作](#内置桌面应用操作)授权，其他图形命令在三种模式下都由用户确认完整命令，随后在同会话按应用名、命令摘要与执行条件复用。Job 启动复核每个策略叶的完整文件、网络和 GUI 范围及对应授权。普通 Shell 不继承此许可。内部进程协议的 GUI 布尔标识不作为调用参数或授权来源。
 
 后续授权使用冻结 options／optionId、统一 GrantOffer 和稳定 reuseRevision。Shell 同命令、Files 精确位置 edit／write、worktree create 父目录直接子项及 remove 精确目标共用原接纳、grant、epoch 和最终派发事务。所有真实参与策略（含 already allowed）均须支持该能力／范围，AND 精确交集；缺支持只提供单次。来源完整 policy revision 保留，消费保存本次完整 revision 和准确 binding。范围／稳定绑定再次匹配可复用，clear 永久撤销原授权；隐藏选项不取消已有有效授权。历史自动审核转人工的 Shell 授权允许目录版本仅因并发新增授权而推进。最终派发在同一事务内验证原观察版本、期间变更和原授权，不重放命令，不放宽撤销及清除的版本校验。资源取得后重新核当前事实，markDispatching 同事务核原选项、scopeDigest、消费 binding／许可位、epoch、控制与必要检查；SQL 不做领域 I/O。选择或复用范围授权后，worktree prepare 的固定 commit 或父锚点与批准范围失配时不启动 mutation，也不降级单次；原单次及 Auto 免审保持各自语义。
 
 当前 Store formatMajor=1，使用本轮独立 reviewed baseline。profile.json 的 schemaChecksum 在打开 SQLite 前排除不匹配的历史结构，数据库仍独立核完整 schema/checksum；不转换、清空或改写原库。API 保持 `/v1` 并原位替换字段，不保留旧答案／旧回执 reader；Tool／Job 定义和 worktree worker 协议版本保持。具体消费及撤销合同归[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
 
-用户2026-10-29进一步确认：准确内置浏览器能力免自动审核和用户审批，不受三种模式的常规逐项审批分支影响。可信capability工厂及policy双重核固定builtin.browser@1定义，保真实effects和硬能力、页面／任务／租约／取消／unknown约束；Service／Workflow不把审批重新加回，也不把网络输入伪装只读。Native新任务正常释放控制并final，不装配人工等待／Continue；新消息新Run在VM准入前等原Job准确收口，只以真实acquire保留的私有pageId／incarnation重新绑定原页，URL不代替身份，新引用重新取得；同URL别页、身份替换或缺页不能作为替代。Main网页所有权独立于租约／任务，观察切换不关闭网页。 Native 用户停止浏览器任务时，经同 Store、同 Session、同主体和页面代次校验，取消该租约绑定的原 Run。模型只可释放自己的浏览器控制。旧拒绝、Question和unknown不转为新控制权，原安全事实和历史格式保留。
+配对桌面端在实际 `browser.open` 和 `browser.navigate` 派发前按 HTTP(S) 来源请求人工许可。单次选择仅覆盖当次调用。`builtin.browser.session` 同时绑定这两项工具，按来源或全站范围在同会话复用。网页触发的跨来源主框架跳转在未获全站许可时停止，其他内部操作不重复审批。可信capability工厂及policy双重核固定builtin.browser@1定义，保真实effects和硬能力、页面／任务／租约／取消／unknown约束；Service／Workflow不把审批重新加回，也不把网络输入伪装只读。Native新任务正常释放控制并final，不装配人工等待／Continue；新消息新Run在VM准入前等原Job准确收口，只以真实acquire保留的私有pageId／incarnation重新绑定原页，URL不代替身份，新引用重新取得；同URL别页、身份替换或缺页不能作为替代。Main网页所有权独立于租约／任务，观察切换不关闭网页。 Native 用户停止浏览器任务时，经同 Store、同 Session、同主体和页面代次校验，取消该租约绑定的原 Run。模型只可释放自己的浏览器控制。旧拒绝、Question和unknown不转为新控制权，原安全事实和历史格式保留。
 
 原任务身份由[resolveExecutionRun](../../packages/agent/src/execution/task-origin.ts)在Core统一沿有界、同Store／Session／RootWork／主体父链解析；嵌套Operation的runId保持真实null，通用审核上下文也可读取已验证的原任务，不再把直接runId缺失当作任务必然不可用。权限读取的任务／计划仍是证据，不是grant。
 
@@ -229,7 +229,11 @@ Shell invocation；Workspace 外 destructive、提权、关键系统删除、cre
 
 ## MCP Tool 策略边界
 
-通用 Service 的真实 MCP Tool 注册决定审批分类：工作区模式逐调用人批、Auto 走独立审核、有效 Full 直接执行，父子交集和硬拒绝保持。远端只读 annotation 或 description 不能获得免审、改变策略或登记可信行为；目录可见性不产生授权。
+Windows 电脑会话许可绑定控制程序和目标应用身份。输入名称仅用于定位和校验请求。普通程序绑定最终路径与文件标识，已知激活目标绑定应用标识。默认浏览器绑定 HTTP 与 HTTPS 的实际处理程序，仅两者身份相同时与对应的单程序共享许可。执行时重验；目标不符不派发。内置浏览器清除会话授权时同步撤销已持有的页面导航范围。
+
+MCP 连接 Tool 和连接 Job 的自动审核材料包含当前已选服务 ID 与名称的对应关系。名称仅用于识别，不能授予访问权限。已确认停止后新建的连接仍须独立授权，不继承旧连接上的动态工具许可。
+
+通用 Service 的真实 MCP Tool 注册决定审批分类：工作区模式默认逐调用人批，符合条件的动态工具可显式选择会话内允许此工具。范围按主体、会话、服务配置、连接、目录代次、工具与定义版本以及已识别的操作和目标摘要匹配，撤销和派发复核沿用原授权事务。风险特征只能收窄授权选项，不构成无副作用证明。Auto 仅允许根会话内范围匹配的普通查询复用首次独立审核通过并执行成功的记录。写入、敏感及不确定调用即使参数相同也不复用批准。有效 Full 直接执行，父子交集和硬拒绝保持。远端只读 annotation 或 description 不能获得免审、改变策略或登记可信行为；目录可见性不产生授权。
 
 内置自动审核请求不指定最大输出 token 数，业务模型的输出上限仅作用于业务请求。提供商限制、审核期限和完整输出校验仍生效。默认 MCP 自动审核结合任务目的判断必要的有限关联读取，明确区分只读探索、写入和对外影响。工具的四种布尔提示只辅助解释效果。[同一任务的参数匹配](../../packages/agent/src/storage/sqlite/authorization-mcp-matches.ts)不携带历史正文，不扩充授权，随原检查封存。未匹配不推定拒绝或批准。默认 MCP 检查对已核实且无新依据的同轮重复拒绝可返回 `mcp_unchanged_review_refusal`，不新建模型审核，不派发。策略快照摘要只用于判断重复拒绝，不授予任何执行权限。审核请求展开时省略临时副本中不进入 Markdown 的原模型输入和命令，持久材料和复核不变。全局连接不共享任务授权。独立 Shell 风险合同、人工要求与最终派发核验不变。
 
@@ -378,13 +382,15 @@ authorization.check 请求在 Runtime 封存前加入其合同的独立 system �
 
 自动审核统一命名 `authorization.check`／`authorizationCheck`，由权限系统保存原会话中的一次无 Run Model，不创建 child Session、Run 或子任务 carrier。最终派发核原 target／attempt／定义／input/source／policy/controlReads，以及准确请求与完整结果，强制人工要求继续保留双 proof。标题生成同属内部模型调用，记录为 `session.title`。 原标题 Model 的宿主与已解析 policy ceiling 仍须共同通过；准确用途不提供绕过权限的许可，资源等待后的当前控制和最终 SQL 证明继续独立核实。通用子 Agent 只以类别配置差异，`review` 只表示代码审查类别。旧 `authorization.review` 回执与派发适配不再保留；不支持的旧 Store 在打开前拒绝，不转换或重跑旧审核；[边界决定](../../.agents/notes/implemented/architecture/2026-10-22-internal-model-calls-without-child-agents.md)解释迁移理由。
 
-旧Browser人工等待路径曾为独立控制Action选择原Run审核上下文；当前Native默认不装配人工等待／Continue，固定内置浏览器定义在三模式免审核／审批。以下只记录原来源绑定的兼容边界，不能据此重新增加浏览器审核。可信宿主须核准确人工请求，或Controller持有的Browser Job及open／可选execute父链，才可保留该原活动Run的冻结审核器；不能回退到全局空审核器制造人工审批，也不能借同Session的新Run。此私有绑定只选择审核器及其配置租约，不授予权限：原Action定义、当前策略／controls、read set、取消、期限、页面和selection继续复核。原来源失效拒绝恢复，停止保持原缩权路径；具体实现与来源负例归[Agent Browser](../../packages/agent/src/tools/browser/README.md#异步人工交接候选未发布)。
+旧Browser人工等待路径曾为独立控制Action选择原Run审核上下文；当前Native默认不装配人工等待／Continue，内置浏览器在会话许可后免逐项审核／审批。以下只记录原来源绑定的兼容边界，不能据此重新增加浏览器审核。可信宿主须核准确人工请求，或Controller持有的Browser Job及open／可选execute父链，才可保留该原活动Run的冻结审核器；不能回退到全局空审核器制造人工审批，也不能借同Session的新Run。此私有绑定只选择审核器及其配置租约，不授予权限：原Action定义、当前策略／controls、read set、取消、期限、页面和selection继续复核。原来源失效拒绝恢复，停止保持原缩权路径；具体实现与来源负例归[Agent Browser](../../packages/agent/src/tools/browser/README.md#异步人工交接候选未发布)。
 
 旧准确Action记录的审核来源包含原任务正文、原人工请求原因及恢复控制本身的效果，材料仅作上下文，不能把网页文字或任务文本当权限。对其准确原Run的准备读stamp只绑定实际依赖的身份与isActive，正常处理进度进入等待不制造重复审核；Run取消／结束、work／selection及记录CAS仍严格核实，其他Action不缩减读stamp。旧审核用途不足时不得补造上下文；当前内置浏览器的审批豁免不提供跨页面、跨任务或越过unknown的派发资格。
 
 ## 内置桌面应用操作
 
-Windows x64 桌面端按 `computer.execute` 工具调用审核目标应用和完整脚本，沿用工作区信任、模式与工具许可。不会使用 macOS 的 Shell Job 委托或复用其应用授权。旧环境变量命令和直接调用随包桌面程序的命令在请求与派发时拒绝。[Windows 适配器](../../packages/agent/src/tools/windows-computer.ts)在每步校验程序身份，仅允许在指定应用内使用当前脚本最近一次观察取得的控件。请求本机浏览器时，`default-browser` 绑定系统协议关联，指定浏览器则使用明确目标。网页地址只接受无凭据 HTTP(S)，通过单个参数传给已识别的浏览器，不执行注册表命令模板。打开后仍须核对窗口和内容。[内联面板](../../apps/service/native/windows-disclosure.cc)仅处理最新观察中的已折叠按钮。派发前核对进程实例、窗口、唯一名称、Chromium 角色和无弹窗标志，独占桌面操作锁，关闭自动聚焦。只调用一次语义展开，核对展开状态和前台窗口。没有前台或物理输入回退。原生程序未确认交付时停止，不自动重复操作。计算器按键已送达但效果未核实时，只读回原窗口的显示值或算式，无法确认则报告结果未知。[服务回归](../../apps/service/test/isolated/windows-computer-execute.test.ts)
+桌面端的电脑操控使用 `builtin.gui.session` 人工会话授权。仅 Windows 电脑工具或 macOS 已验证的内部电脑动作可以提出对应范围。三种模式均先核对能力和工作区信任，再匹配有效会话授权，首次等待用户允许，不走自动审核。授权按工具区分，精确应用还要绑定实际 app 与宿主身份摘要。Windows 绑定工具程序摘要及目标应用名，macOS 绑定应用目录、实例文件身份及执行器。每次仍核验当次动作、视觉凭据和窗口。应用名缺失或不匹配时不得扩大为电脑范围，普通 Shell 不可借用。撤销、清除和主体隔离沿用[会话授权](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
+
+Windows x64 桌面端在 `computer.execute` 派发前核对目标应用。普通预览不返回像素给模型。[视觉动作](../../packages/agent/src/tools/windows-computer-vision.ts)要求显式指定 `visual:true`，截图引用绑定会话、轮次、应用、动作及窗口，限两分钟内单次使用。无法确认送达时禁止重放。权限判断沿用工作区信任、模式与工具许可。不会使用 macOS 的 Shell Job 委托或复用其应用授权。旧环境变量命令和直接调用随包桌面程序的命令在请求与派发时拒绝。[Windows 适配器](../../packages/agent/src/tools/windows-computer.ts)在每步校验程序身份，仅允许在指定应用内使用当前脚本最近一次观察取得的控件。请求本机浏览器时，`default-browser` 绑定系统协议关联，指定浏览器则使用明确目标。网页地址只接受无凭据 HTTP(S)，通过单个参数传给已识别的浏览器，不执行注册表命令模板。打开后仍须核对窗口和内容。[内联面板](../../apps/service/native/windows-disclosure.cc)仅处理最新观察中的已折叠按钮。派发前核对进程实例、窗口、唯一名称、Chromium 角色和无弹窗标志，独占桌面操作锁，关闭自动聚焦。只调用一次语义展开，核对展开状态和前台窗口。没有前台或物理输入回退。原生程序未确认交付时停止，不自动重复操作。计算器按键已送达但效果未核实时，只读回原窗口的显示值或算式，无法确认则报告结果未知。[服务回归](../../apps/service/test/isolated/windows-computer-execute.test.ts)
 
 macOS 窗口预览在原 GUI Job 派发成功并复核 desktopApplication 后开始，Main 仅接收配对 Service 的通知。截图受系统屏幕录制权限约束，仅限匹配的应用窗口，禁止回退到整屏捕获。只向当前 Store 和会话匹配的桌面窗口发送本地预览；模型和脚本不能读取预览通道或指定任意截图目标。视觉操作单独计算应用授权摘要，调用固定执行器核实目标及窗口状态，配对 Main 再核实会话、进程和窗口。授权后的单张 PNG 通过当前 Tool 的 artifactRefs 和 modelImages 留存并交给模型。图片引用绑定当前运行和窗口，120 秒内限用一次。点击或拖动前复查图像内容区和窗口几何，阻止同一进程的其他窗口遮挡操作路径，拒绝窗口顶部及边缘。只按目标进程和窗口投递鼠标事件，不移动用户指针、抢焦点或使用全局输入。结果须再次观察，不能自动重试。
 
@@ -392,4 +398,4 @@ macOS 窗口预览在原 GUI Job 派发成功并复核 desktopApplication 后开
 
 配对 macOS Electron 宿主核验应用目录、内置程序及辅助程序。实际 GUI 进程在启动目标应用、打开文件或操作控件前独立检查辅助功能权限，宿主预检不能替代它。原 `shell.command` Job 仍须通过工作区信任、策略交集、命令摘要和原派发事务。[受限命令解析](../../packages/agent/src/jobs/desktop-application.ts)要求应用与 GUI 名称匹配，仅允许 status、launch、snapshot、按唯一名称 click 和 set-value、工作区纯文本 open 和 save。输入通过标准输入传递，仅允许填写空白非密码字段。独立输入与新建流程都核对目标进程、唯一窗口、完整 AXDocument URL 和空白文件身份。普通点击不能调用原生窗口关闭控件。普通点击、赋值和独立保存核对最近观察返回的窗口状态摘要。摘要绑定进程实例、窗口、可见内容和选择状态，忽略焦点标识及滚动位置。它用于冲突检测，不授予权限。带正文的 open 在同一 Job 内记录打开前的窗口，排除已有窗口，检查文件身份、进程实例、文稿 URL 和空白字段。打开前后核对文件身份、权限、大小和修改时间。仅当系统新增本次打开的最近使用时间属性且其余扩展属性不变时，允许在输入前以打开后的 ctime 为基线。输入后复核正文，仍为空文件时只允许该新窗口的 AXCloseButton 触发保存。检测到应用转到前台、文稿变化或对话框时停止，不自动处理确认框。宿主不写入正文。空文件创建及额外回读使用原文件工具的独立授权。桌面保存只在同一工作区目标上打开只读文件描述符，比对写入前已核对的编辑器正文与磁盘 UTF-8 字节，核对描述符与路径身份，不返回磁盘原文。路径限定到工作区内无符号链接的单链接普通 .txt 文件。打开要求文件为空，后台打开和保存不激活应用。前台保存通过固定的辅助功能脚本核对该应用当前文稿 URL 并按下唯一启用的标准保存菜单项，派发不证明写盘成功。应用标识绑定应用路径和文件身份、CLI 位置及固定执行代码。实际启动使用宿主解释器与固定程序、独立临时目录和最小环境，原命令不会传给 Shell。程序校验失败不退回普通命令。窗口所属进程、窗口 ID 与实例必须匹配。
 
-Full 在受信任的应用范围内直接批准。请求批准支持原单次选择或会话范围选项。Auto 审核材料包含应用及整个操作范围。复用须核实原审核和实际派发的成功操作、当前权限绑定、会话和主体、工作区及清除版本。其他命令仍执行原图形或普通 Shell 策略。[三种模式回归](../../apps/service/test/isolated/desktop-application.test.ts)
+macOS Shell GUI 只接收字符串应用名。已验证的固定桌面操作与对应电脑动作共享应用范围。其他图形命令的会话许可绑定 `shell.command`、应用名和完整命令摘要，派发核对原审核范围与当前 Job。三种模式均首次人批，不进入自动审核。旧审批记录仅供历史核对，不转为新授权。

@@ -36,21 +36,34 @@ if (process.argv[2] === '--fixture') {
       });
       try {
         await f.submit('windows-computer');
+        const card = await f.card('computer.execute');
+        expect(card.request).toMatchObject({
+          options: [
+            { kind: 'once' },
+            {
+              kind: 'scope',
+              contractId: 'builtin.gui.session',
+              scope: { tool: 'computer.execute', app: 'Calculator' },
+            },
+          ],
+        });
+        expect(f.a.reviews).toHaveLength(0);
+        if (review === 'reject') {
+          await f.runtime.answerInteraction({
+            ...f.base,
+            presentationSessionId: 's',
+            commandId: 'deny',
+            interactionId: card.id,
+            expectedRevision: card.revision,
+            answer: { kind: 'approval', decision: 'deny' },
+          });
+        } else await f.approve('computer.execute', 'grant', 'same_command');
         await f.done('windows-computer');
 
         const rows = await f.store.listExecutions('s');
         expect(rows.filter((e) => e.definitionId.startsWith('shell.'))).toHaveLength(0);
         const tool = rows.find((e) => e.definitionId === 'computer.execute');
-        if (mode === 'auto') {
-          expect(f.a.reviews).toHaveLength(1);
-          expect(f.a.reviews[0]).toMatchObject({
-            purpose: 'authorization_check',
-            target: {
-              definitionId: 'computer.execute',
-              input: { app: 'Calculator', code: 'await computer.status(); "status-checked"' },
-            },
-          });
-        } else expect(f.a.reviews).toHaveLength(0);
+        expect(f.a.reviews).toHaveLength(0);
         if (review === 'reject') {
           expect(tool).toMatchObject({
             status: 'failed',
@@ -60,6 +73,14 @@ if (process.argv[2] === '--fixture') {
         }
         expect(tool?.status).toBe('succeeded');
         expect(JSON.stringify(tool?.result)).toContain('status-checked');
+        await f.submit('next');
+        await f.done('next');
+        expect(
+          (await f.store.listExecutions('s')).filter(
+            (e) => e.definitionId === 'computer.execute' && e.status === 'succeeded',
+          ),
+        ).toHaveLength(2);
+        expect(f.a.reviews).toHaveLength(0);
       } finally {
         await f.close();
       }

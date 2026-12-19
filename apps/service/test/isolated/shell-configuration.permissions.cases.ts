@@ -1239,7 +1239,7 @@ export function registerPermissionsTests() {
     20_000,
   );
   nativeTest(
-    'macOS GUI Shell requires its own one-time human decision in Full and Request Approval',
+    'macOS GUI Shell requires human session consent before dispatch',
     async () => {
       const f = await fixture({
         hostBoundary: true,
@@ -1251,8 +1251,9 @@ export function registerPermissionsTests() {
       });
       try {
         for (const [mode, commandId, gui] of [
+          ['auto', 'grant-auto', 'Electron'],
           ['full', 'grant-full', 'Electron'],
-          ['accept_edits', 'grant-edits', true],
+          ['accept_edits', 'grant-edits', 'Electron'],
         ] as const) {
           f.a.permissions({ filesystem: 'full_access', network: 'internet', gui });
           const current = await f.permissionManagement.readMode(f.base);
@@ -1270,7 +1271,7 @@ export function registerPermissionsTests() {
           expect(card.request).toMatchObject({
             input: { gui, command: 'printf unexpected > gui-effect' },
             policy: { macosGuiShell: true, mode },
-            options: [expect.objectContaining({ kind: 'once' })],
+            options: [{ kind: 'once' }, { kind: 'scope', scope: { tool: 'shell.command', gui } }],
           });
           const before = await f.store.getExecution(card.executionId);
           expect(before).toMatchObject({ status: 'planned', reference: null });
@@ -1298,78 +1299,39 @@ export function registerPermissionsTests() {
     },
     25_000,
   );
-  for (const [scenario, review, decision] of [
-    ['rejects', 'reject', 'reject'],
-    ['flags high risk', 'ask_user', 'reject'],
-    ['times out', 'approve_once', 'unavailable'],
-  ] as const)
-    nativeTest(
-      `macOS GUI Shell stays unstarted if Auto ${scenario}`,
-      async () => {
-        const command = 'printf unexpected > gui-effect';
-        const permissions = {
-          filesystem: 'full_access',
-          network: 'internet',
-          gui: 'Electron',
-        } as const;
-        const f = await fixture({
-          mode: 'auto',
-          hostBoundary: true,
-          macosGui: true,
-          persistentPermissions: true,
-          command,
-          review,
-          ...(decision === 'unavailable' ? { reviewDelayMs: 1500, reviewTimeoutMs: 500 } : {}),
-        });
-        try {
-          f.a.permissions(permissions);
-          await f.submit();
-          await f.done();
-          const executions = await f.store.listExecutions('s');
-          const [job] = executions.filter((row) => row.definitionId === 'shell.command');
-          expect(job).toMatchObject({
-            status: 'failed',
-            reference: null,
-            input: { gui: 'Electron' },
-            authorization: { dispatched: false },
-          });
-          const checks = executions.filter(
-            (row) => row.kind === 'model' && row.parentExecutionId === job!.id,
-          );
-          expect(checks).toHaveLength(1);
-          expect(checks[0]?.result).toMatchObject(
-            decision === 'unavailable'
-              ? { code: 'authorization_check_timeout' }
-              : {
-                  authorizationCheckOutput: {
-                    answer: { decision },
-                    target: { executionId: job!.id },
-                  },
-                },
-          );
-          expect(f.a.reviews[0]).toMatchObject({
-            purpose: 'shell_risk',
-            operation: {
-              kind: 'job',
-              definitionId: 'shell.command',
-              input: { gui: true, command },
-            },
-            material: {
-              command,
-              scope: {
-                filesystem: 'full_access',
-                network: 'internet',
-                macosGui: { session: 'Aqua', runsAs: 'current_user', kiteSeatbelt: false },
-              },
-            },
-          });
-          const history = (await f.store.listInteractions(f.base)).interactions;
-          expect(history).toHaveLength(0);
-          expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
-        } finally {
-          await f.close();
-        }
-      },
-      15_000,
-    );
+  nativeTest(
+    'GUI Shell reuses the same approved command only',
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        hostBoundary: true,
+        macosGui: true,
+        persistentPermissions: true,
+        command: 'printf ready',
+        review: 'reject',
+      });
+      try {
+        f.a.permissions({ filesystem: 'full_access', network: 'internet', gui: 'Electron' });
+        await f.submit('work');
+        await f.approve('shell.command', 'approve-gui', 'same_command');
+        await f.done('work');
+        await f.submit('next');
+        await f.done('next');
+        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
+        f.a.command('printf changed');
+        await f.submit('grant-changed');
+        await f.approve('shell.command', 'approve-changed', 'same_command');
+        await f.done('grant-changed');
+        expect(f.a.reviews).toHaveLength(0);
+        expect(
+          (await f.store.listExecutions('s')).filter(
+            (e) => e.definitionId === 'shell.command' && e.status === 'succeeded',
+          ),
+        ).toHaveLength(3);
+      } finally {
+        await f.close();
+      }
+    },
+    25000,
+  );
 }

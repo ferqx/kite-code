@@ -14,6 +14,7 @@ import { mcpReferenceResult } from '../model-reference';
 import { requestMcpProviderAction } from '../provider-action';
 import {
   confirmedStop,
+  confirmedTransportStop,
   decodeReconnectionInput,
   equal as proofEqual,
   hash as proofHash,
@@ -49,6 +50,13 @@ import {
   type Ticket,
 } from './shared';
 
+type Renewal = {
+  revision: string;
+  configDigest: string;
+  intentKey: string;
+  previous: Json;
+  pendingRevision?: string;
+};
 export function createConnections(registryState: ReturnType<typeof createRegistry>) {
   const {
     admitted,
@@ -614,6 +622,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
         content: 'operation_unverifiable',
         details: { adapterAttempted: false },
       };
+    let renewal: Renewal | undefined;
     if (object(input).key === undefined) {
       const intentKey = `connection-intent/${request.serverId}`;
       let intent = await context.records.get(intentKey);
@@ -654,6 +663,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
           content: 'operation_unverifiable',
           details: { adapterAttempted: false },
         };
+      const freshKey = request.key;
       request.key = value.key;
       if (value.executionId !== own.id) {
         const original = await context.getExecution(value.executionId);
@@ -673,10 +683,73 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
             content: 'operation_unverifiable',
             details: { adapterAttempted: false },
           };
+        // A new model call may replace only a proven stopped transport. Explicit
+        // keys, historical references and an uncertain opening remain immutable.
         if (
-          !entry ||
-          entry.terminal ||
-          (entry.key === value.key && original.status !== 'succeeded')
+          (!entry || entry.terminal) &&
+          ['succeeded', 'failed', 'cancelled'].includes(original.status) &&
+          own.kind === 'tool'
+        ) {
+          const record = await context.records.get(`connection/${request.serverId}/${value.key}`);
+          // Startup can fail before publication. The parent may finish before the
+          // owned Job reports its terminal state. Re-read that exact Job on retry.
+          const failedOpening = original.status !== 'succeeded';
+          const result = object(original.result);
+          const saved = failedOpening ? object(result.details) : object(record?.value),
+            ref = object(saved.operationRef);
+          const job =
+            typeof ref.executionId === 'string'
+              ? await context.getExecution(ref.executionId)
+              : null;
+          if (
+            (failedOpening
+              ? !record && result.outcome === original.status && saved.ready === false
+              : record &&
+                !record.forkProvenance &&
+                record.originStoreId === own.originStoreId &&
+                record.sessionId === context.sessionId &&
+                record.contentType === contentType &&
+                record.contentVersion === 1 &&
+                saved.originalStoreId === own.originStoreId &&
+                saved.serverId === request.serverId) &&
+            typeof saved.configDigest === 'string' &&
+            ref.extensionId === mcpLifecycleExtensionId &&
+            ref.key === `connection/${request.serverId}/${value.key}` &&
+            ref.originStoreId === own.originStoreId &&
+            ref.sessionId === context.sessionId &&
+            job &&
+            job.id === ref.executionId &&
+            job.kind === 'job' &&
+            job.originCommandId === ref.commandId &&
+            job.originStoreId === own.originStoreId &&
+            job.sessionId === context.sessionId &&
+            job.parentExecutionId === original.id &&
+            job.rootWorkCommandId === original.rootWorkCommandId &&
+            job.rootWorkSeq === original.rootWorkSeq &&
+            ((job.definitionId === mcpSourceConnectionJobId && job.definitionVersion === '1') ||
+              (job.definitionId === 'mcp.connection.' + request.serverId &&
+                job.definitionVersion === saved.configDigest)) &&
+            stoppedOrUnopened(job, {
+              serverId: request.serverId,
+              configDigest: saved.configDigest,
+            }) &&
+            confirmedTransportStop(job, {
+              serverId: request.serverId,
+              configDigest: saved.configDigest,
+            })
+          ) {
+            renewal = {
+              revision: intent.revision,
+              configDigest: saved.configDigest,
+              intentKey,
+              previous: intent.value,
+            };
+            request.key = freshKey;
+          }
+        }
+        if (
+          !renewal &&
+          (!entry || entry.terminal || (entry.key === value.key && original.status !== 'succeeded'))
         )
           return {
             outcome: 'failed',
@@ -689,7 +762,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
           };
         // An explicit host reconnect may already have replaced this intent.
         // Observe that exact live connection; never start another transport.
-        request.key = entry.key;
+        if (!renewal && entry) request.key = entry.key;
       }
     }
     let ticket: Ticket;
@@ -713,7 +786,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
     }
     try {
       const modelInput = object(raw).key === undefined;
-      const result = await connectCore(request, context, ticket, undefined, modelInput);
+      const result = await connectCore(request, context, ticket, undefined, modelInput, renewal);
       ticket.completed = result.outcome === 'succeeded';
       if (!modelInput) return result;
       const connected = mcpReferenceResult(result, 'connection', context.executionId, {
@@ -793,14 +866,33 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
     } finally {
       if (tickets.get(ticket.scope) === ticket) {
         const settled = await safeJobTerminal(context, ticket);
-        if (ticket.ensureAttempted && !ticket.completed && !settled) {
-          ticket.mode = 'quarantined';
-          ticket.releaseAfterStoppedOpening = true;
-        } else {
-          releaseTicket(ticket);
+        // Restore the last proven stopped connection only after an unopened or
+        // confirmed-terminal attempt. An unresolved ensure retains its fence.
+        try {
+          if (
+            renewal?.pendingRevision &&
+            !ticket.completed &&
+            (!ticket.ensureAttempted || settled)
+          ) {
+            await context.records.write({
+              key: renewal.intentKey,
+              expectedRevision: renewal.pendingRevision,
+              contentType: modelIntentType,
+              contentVersion: 1,
+              executable: true,
+              value: renewal.previous,
+            });
+          }
+        } finally {
+          if (ticket.ensureAttempted && !ticket.completed && !settled) {
+            ticket.mode = 'quarantined';
+            ticket.releaseAfterStoppedOpening = true;
+          } else {
+            releaseTicket(ticket);
+          }
+          if (!ticket.completed)
+            ticket.openAllowed.reject(new McpAdapterError('mcp_connection_unavailable'));
         }
-        if (!ticket.completed)
-          ticket.openAllowed.reject(new McpAdapterError('mcp_connection_unavailable'));
       }
     }
   }
@@ -810,6 +902,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
     ticket: Ticket,
     replacement?: { server: Server; source?: McpScopedSourceResolution },
     currentGeneration = false,
+    renewal?: Renewal,
   ): Promise<ToolResult> {
     if (registryState.closed || (!port && !options.scopedSources))
       return {
@@ -916,6 +1009,37 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
         content: 'mcp_source_stale',
         details: { adapterAttempted: false },
       };
+    if (renewal) {
+      if (renewal.configDigest !== server.configDigest)
+        return {
+          outcome: 'failed',
+          content: 'mcp_source_stale',
+          details: { adapterAttempted: false },
+        };
+      if (entry || prior || !own.inputDigest)
+        return {
+          outcome: 'failed',
+          content: 'mcp_scope_transition_unconfirmed',
+          details: { adapterAttempted: false },
+        };
+      assertTicket(ticket);
+      const pending = await context.records.write({
+        key: renewal.intentKey,
+        expectedRevision: renewal.revision,
+        contentType: modelIntentType,
+        contentVersion: 1,
+        executable: true,
+        value: {
+          serverId: server.id,
+          key: request.key,
+          executionId: own.id,
+          inputDigest: own.inputDigest,
+        },
+      });
+      renewal.pendingRevision = pending.revision;
+      assertTicket(ticket);
+      source?.assertFresh({ signal: context.signal });
+    }
     let ref = entry?.ref;
     if (!ref) {
       if (entries.size >= 512 || starting.size >= 512 || admitted.size >= 512)

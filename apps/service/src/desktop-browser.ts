@@ -632,7 +632,11 @@ export function createDesktopBrowserTransport(
       },
     };
     if (direct) {
-      const reason = nativeBrowserUnavailableReason();
+      // The paired Windows driver uses the existing Electron page and no native daemon.
+      const reason =
+        process.platform === 'win32' && process.arch === 'x64'
+          ? undefined
+          : nativeBrowserUnavailableReason();
       if (reason) throw new BrowserTransportError(reason, false);
       if (!manualDialogs) throw Error('desktop_browser_script_owner_required');
       inner = options.driver(documentPort);
@@ -930,7 +934,11 @@ export function createDesktopBrowserTransport(
       if (command.action === 'navigate') {
         const expectedPage = command.expectedPage;
         if (
-          Object.keys(command).sort().join(',') !==
+          (command.allSites !== undefined && command.allSites !== true) ||
+          Object.keys(command)
+            .filter((key) => key !== 'allSites')
+            .sort()
+            .join(',') !==
             (expectedPage === undefined
               ? 'action,url,waitUntil'
               : 'action,expectedPage,url,waitUntil') ||
@@ -948,6 +956,7 @@ export function createDesktopBrowserTransport(
             {
               op: 'navigate',
               url: command.url as string,
+              ...(command.allSites === true ? { allSites: true } : {}),
               ...(expectedPage ? { expectedPage } : {}),
             },
             navigationSignal,

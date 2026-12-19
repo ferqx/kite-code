@@ -409,7 +409,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
                     gui: {
                       ...shellGuiSchema,
                       description:
-                        'For a user-requested macOS graphical program or test, give the application name shown during approval, such as "Electron". Also request filesystem:"full_access" and network:"internet". The command specifies what runs. Each command receives one-time model review in Auto or one-time user approval in other modes. Approved commands run with the logged-in user’s native access.',
+                        'For a user-requested macOS graphical program or test, give the application name shown during approval, such as "Electron". Also request filesystem:"full_access" and network:"internet". The command specifies what runs. Request session consent for the named application. Unverified graphical commands require separate consent for each distinct command. Omit gui for non-graphical commands. Approved commands run with the logged-in user’s native access.',
                     },
                   }
                 : {}),
@@ -458,7 +458,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
             command,
             ...(parsed.workdir ? { workdir: parsed.workdir } : {}),
             ...(parsed.permissions !== undefined ? { permissions: parsed.permissions } : {}),
-            ...(parsed.gui ? { gui: parsed.guiApplicationName ?? true } : {}),
+            ...(parsed.guiApplicationName ? { gui: parsed.guiApplicationName } : {}),
           },
         },
         cancellation: parsed.cancellation === 'detached' ? 'detached' : 'attached',

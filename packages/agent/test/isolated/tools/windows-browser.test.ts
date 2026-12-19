@@ -49,3 +49,43 @@ test('unsupported associations and non-web destinations cannot select an arbitra
   );
   expect(windowsBrowser('CalculatorApp')).toBeUndefined();
 });
+
+test('Windows grants change with either URL handler or the executable identity', async () => {
+  const { windowsComputerCapability } = await import('../../../src/tools/windows-computer');
+  const cap = (http: string, https: string, id: string) =>
+    windowsComputerCapability(
+      { app: 'default-browser' },
+      'adapter',
+      (scheme) => (scheme === 'http' ? http : https),
+      () => id,
+    );
+  const chrome = 'C:/Apps/chrome.exe'.replaceAll('/', '\\'),
+    edge = 'C:/Apps/msedge.exe'.replaceAll('/', '\\');
+  const original = cap(chrome, chrome, 'v1');
+  expect(original).toHaveProperty('guiTarget.identity');
+  expect(cap(chrome, edge, 'v1')).not.toEqual(original);
+  expect(cap(edge, chrome, 'v1')).not.toEqual(original);
+  expect(cap(chrome, chrome, 'v2')).not.toEqual(original);
+});
+
+test('Windows binds exact path and checks the running process owner', async () => {
+  if (process.platform !== 'win32') return;
+  const { verifyWindowsOwner, windowsTargetIdentity } = await import(
+    '../../../src/tools/windows-target-identity'
+  );
+  verifyWindowsOwner(process.pid, process.execPath);
+  expect(() => verifyWindowsOwner(process.pid, process.execPath + '.missing')).toThrow();
+  const a = windowsTargetIdentity(
+    'editor',
+    undefined,
+    () => 'v1',
+    () => 'C:/Apps/editor.exe',
+  );
+  const b = windowsTargetIdentity(
+    'editor',
+    undefined,
+    () => 'v1',
+    () => 'D:/Apps/editor.exe',
+  );
+  expect(a.identity).not.toEqual(b.identity);
+});

@@ -186,7 +186,7 @@ Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息�
 
 2026-12-13，Windows x64、Bun 1.4.4，基于 `9abbe749d` 的本次工作树运行 `bun test apps/service/test/isolated/image-generation.test.ts`，24 项通过，覆盖两种提供商等待期间的会话状态、目录超时、候选禁用和错误分类。使用本地 HTTP 和合成登录，无真实生图费用。[账户轮换](test/isolated/codex-auth.test.ts)与[连接回归](test/isolated/codex-connection.test.ts)核对原账户、传输限制和工具审核，27 项通过，3 项平台条件不适用。原本机登录通道写入审核夹具发送了公开参数中已移除的 `base`，在审批前即收到 `invalid_tool_arguments`，已改用现行 `path` 和 `content` 并精确断言审核输入。另用[轮内引导](test/isolated/run-model-selection.test.ts)核对切换至普通 compatible 后撤下生图能力。
 
-普通宿主按[实际 Run 连接](src/configuration/create-run-binding.ts)装配 `image.generate`。仅 `openai` 和 `codex` 提供，嵌入宿主需显式选入。配置禁用、维护用的纯模型请求和只读子任务不获得该工具。切换模型时只允许对应的提供商能力随之变化，恢复按原清单核对。Auto 沿网络操作的逐次审核路径核对描述，不能套用默认免审。模型和工具使用原有权限、取消信号和当前 Run 的传输配置。
+普通宿主按[实际 Run 连接](src/configuration/create-run-binding.ts)装配 `image.generate`。仅 `openai` 和 `codex` 提供，嵌入宿主需显式选入。配置禁用、维护用的纯模型请求和只读子任务不获得该工具。切换模型时只允许对应的提供商能力随之变化，恢复按原清单核对。注册的内置生图工具在三种模式下免去常规审批与自动审核。能力、工作区信任和禁用条件仍先核对。模型和工具使用原有权限、取消信号和当前 Run 的传输配置。
 
 [图片请求](src/image-generation.ts)使用当前连接的 `POST /images/generations`，单张 PNG、自动尺寸与质量。图片请求不传完整历史、工具、系统指令或登录文件。成功工具的 `details.requestedModel` 保留请求标识，不能据此判断服务内部实际版本。
 
@@ -218,7 +218,7 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 [桌面浏览器授权](src/desktop-browser-authorization.ts)在发给 Main 的私有 `prepareGrant` 中携带从原执行归属核实的 `taskRunId`。嵌套的浏览器 Job 也沿父执行链确定原 Run。该字段仅供[桌面会话卡片](../desktop/docs/browser.md#后台网页与会话卡片)关联实际绑定的标签，不改变原页面权限、执行准入、公共工具或协议版本。[授权回归](test/isolated/desktop-browser-authorization.test.ts)核对原申请。
 
-[浏览器装配](src/browser-configuration.ts)在 macOS 桌面使用内置页面驱动、隔离脚本执行器和进程守护程序。可用时新会话首轮直接声明唯一入口 `browser_execute`。缺少必要资产或宿主禁用浏览器时，不公开替代操作。
+[浏览器装配](src/browser-configuration.ts)在 macOS 和 Windows x64 桌面共用内置页面驱动。macOS 由进程守护程序监督隔离执行器。Windows 的[脚本执行器](src/windows-browser-executor.ts)使用经校验的 QuickJS WASM，每个代码会话独立保存变量。脚本只能经有界 JSON 请求宿主操作已授权页面，不能获得系统进程、文件、网络或 Electron 对象。缺少配套 Main 通道或 WASM 校验失败时关闭入口。见[执行器回归](test/isolated/windows-browser-executor.test.ts)和[页面授权回归](test/isolated/desktop-browser-authorization-runtime.test.ts)。可用时新会话首轮直接声明唯一入口 `browser_execute`。缺少必要资产或宿主禁用浏览器时，不公开替代操作。
 
 显式重选已知保留标签时，Service 经 [Main 私有通道](src/desktop-browser.ts)按原 Store、Session、pageId 和 incarnation 读取当前网址，再以同一身份与已核实网址进入原发放流程。原页缺失仍沿既有缺失回执处理。已派发结果未知的恢复候选沿原专用观察门禁。
 
@@ -232,11 +232,11 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 普通子 Agent 继承统一入口时，原隐藏依赖也按实际 `builtin.browser@1` 注册、父冻结工具身份和当前可用性核对，不能因默认目录只列统一入口就误拒绝继承。`explore` 没有该入口，不获得这些依赖。Runtime 在子能力刷新时保留原隐藏标记再核完整父子身份；[能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)核当前默认角色的真实启动、读取与模型可见目录，不进行浏览器页面操作。
 
-[固定能力分类](../../packages/agent/src/permissions/capabilities.ts)保留真实Tool／Job／Action的network、process及输入effects，并仅对准确注册的builtin.browser@1提供审批豁免；三种模式均不调用审核模型、创建审批或页面Question。实际能力、任务／页面／控制权、取消与未知不重放仍核。Service的实际Tool和Job投影透传该准确标记，不把browser.session伪装read，也不以审核结果复用做第二准入。页面prepare／commit只绑定实际已派发来源及当前准确页面；旧Question／refusal／unknown保守保留。
+[固定能力分类](../../packages/agent/src/permissions/capabilities.ts)保留真实Tool／Job／Action的network、process及输入effects，并仅对准确注册的builtin.browser@1提供审批豁免；配对桌面端对 browser.open 和 browser.navigate 的实际来源请求单次、同会话站点或同会话全站许可。已获准的页面操作在三种模式均不再调用审核模型、创建审批或页面 Question。实际能力、任务／页面／控制权、取消与未知不重放仍核。Service的实际Tool和Job投影透传该准确标记，不把browser.session伪装read，也不以审核结果复用做第二准入。页面prepare／commit只绑定实际已派发来源及当前准确页面；旧Question／refusal／unknown保守保留。
 
 准确 `builtin.browser@1` 的 `browser.close`／`browser.request_human` Tool 只关闭或交还既有准确目标，`browser.human_wait` Job只编排原请求的有限结果收据，三者分类为没有新增外部效果，缩权不再叠加Auto审核。原已选能力、hardAllowed、Session／页面generation和原请求来源检查保持，legacy也不能借缩权操作控制其他页面。真正的人工Continue／resume恢复控制和后续网页业务操作仍独立鉴权；该分类不适用于同名外部定义、其他版本或普通process操作。
 
-启动、配置准备和 `browser.view` Query 不启动或安装浏览器。默认只定位固定版本包内程序与系统标准位置的 Chrome／Chromium；独立浏览器的 Linux 边界要求原生 init 与 bubblewrap。macOS 使用固定 stdio guardian 和独立 Browser launchd coalition，当前 Desktop 宿主用随包 Electron 的 Node 模式运行 guardian。Native 共享页通过 [私有 WebSocket bridge](src/websocket-listener.ts)接入已授权的 Main 页面，原页面归属和租约由[桥接](src/desktop-browser.ts)核实。共用被动宿主检查继续拒绝会使上游关闭 Chrome sandbox 的 root／container／CI 环境及不可核实的系统信息。后端不可用时不默认选择依赖它的工具；已显式选择仍由实际 host capability 给出准确原因，不能使整个 Service 启动失败。统一解释器的 `executionAvailable` 另核 macOS、同包已构建 worker 和 guardian；缺资产或平台不支持时，已选统一入口准确 `browser_executor_unavailable`，不自动改选原子工具，内置技能的依赖也不可用。源码宿主定位已构建 worker，不能把未构建 TypeScript 文件当成已具备解释器。
+启动、配置准备和 `browser.view` Query 不启动或安装浏览器。默认只定位固定版本包内程序与系统标准位置的 Chrome／Chromium；独立浏览器的 Linux 边界要求原生 init 与 bubblewrap。macOS 使用固定 stdio guardian 和独立 Browser launchd coalition，当前 Desktop 宿主用随包 Electron 的 Node 模式运行 guardian。Native 共享页通过 [私有 WebSocket bridge](src/websocket-listener.ts)接入已授权的 Main 页面，原页面归属和租约由[桥接](src/desktop-browser.ts)核实。共用被动宿主检查继续拒绝会使上游关闭 Chrome sandbox 的 root／container／CI 环境及不可核实的系统信息。后端不可用时不默认选择依赖它的工具；已显式选择仍由实际 host capability 给出准确原因，不能使整个 Service 启动失败。macOS 统一解释器的 `executionAvailable` 另核同包已构建 worker 和 guardian；缺资产或平台不支持时，已选统一入口准确 `browser_executor_unavailable`，不自动改选原子工具，内置技能的依赖也不可用。源码宿主定位已构建 worker，不能把未构建 TypeScript 文件当成已具备解释器。
 
 一个 Service 共享原 controller；普通页面与自动化 daemon 仍由 `browser.session` Job、取消和 Runtime 关闭管理，不随客户端面板卸载销毁。统一代码环境另由 `browser.code_session` Job 及原绑定 disposer 收束，退出时沿原controller关闭自己持有的自动化，不销毁用户已有普通页面；它要求所属 Runtime 的总 process 容量至少为2，活跃代码环境以 `floor(totalProcess / 2)` 张票据准入，超出时沿可取消队列等待，为同一环境的解释器与页面 Job 留出容量。票据不借用或释放 Core 的真实 process permit；实际 Job 仍独立申请原资源，代码环境只有确认关闭才归还票据，网页 Job 的原业务 unknown 不因此改写。全局 Extension Query／Action 直接使用现有入口供 Native 面板观察与控制，不新增 SQL、Core 循环或 HTTP 协议。程序资产与私有目录继续进入原 Files 保护集合，普通 Shell 不再自动追加这些路径；Browser 自身不读取用户日常 Profile／Cookie。底层执行、隔离、动作来源、图像及资源证明归 [Agent Browser](../../packages/agent/src/tools/browser/README.md)。
 
@@ -1377,7 +1377,7 @@ Service遇准确Host的未派发闭页／stale事件失败只进入待核销毁�
 
 CDP请求沿准确attachment的pollStop信号等待；原Native请求期限或取消关闭transport并中止该代在途／排队请求，不额外叠加短HTTP超时。缺owner信号时派发前拒绝，普通管理RPC仍为原10秒短界。此区别避免已派发导航在原期限前被私有桥切断；未知网页效果与未确认清理仍保留，HTTP中止或debugger分离不构成成功证明。[真实loopback回归](test/isolated/desktop-browser-transport.test.ts)核跨10秒一次回复、管理短界、取消后零迟到派发以及认证／响应字节限制；五项36断言通过，另有原共享transport十四项181断言通过，不能代替修后真实模型后台流程。
 
-Main自产失败proof沿单个准确Native请求保存，防固定daemon压平错误后丢失未派发／只读失败／未知区别。只在`launch(headless:true,engine:chrome,webmcp:false)`内，对空参`WebMCP.enable`且准确Host证明`not_dispatched/browser_page_method_denied`的可选探测不设置整条操作失败闩锁；原CDP拒绝仍返回给后端，Main方法集不扩大。依据是[固定0.39.4的enable_domains_direct](https://github.com/vercel-labs/agent-browser/blob/04ba5264dade678062c3cdcce0f4f293e748249f/cli/src/native/browser.rs#L1248)明确忽略该探测失败。必需方法、普通业务调用、错误租约、参数／proof不匹配及未配对或网络未知均不获此例外；原失败后继派发屏障保持。真实dev曾在此把可选拒绝扩大成startup_failed，准确记录由[Desktop owner](../desktop/docs/browser.md#统一浏览器入口候选2026-10-28)保存。
+Main自产失败proof沿单个准确Native请求保存，防固定daemon压平错误后丢失未派发／只读失败／未知区别。只在`launch(headless:true,engine:chrome,webmcp:false)`内，对空参`WebMCP.enable`且准确Host证明`not_dispatched/browser_page_method_denied`的可选探测不设置整条操作失败闩锁；原CDP拒绝仍返回给后端，Main方法集不扩大。依据是[固定0.45.1的enable_domains_direct](https://github.com/vercel-labs/agent-browser/blob/d0f06133e8e30f699c6ac7d435e4dd04c899beea/cli/src/native/browser.rs#L2005)明确忽略该探测失败。必需方法、普通业务调用、错误租约、参数／proof不匹配及未配对或网络未知均不获此例外；原失败后继派发屏障保持。真实dev曾在此把可选拒绝扩大成startup_failed，准确记录由[Desktop owner](../desktop/docs/browser.md#统一浏览器入口候选2026-10-28)保存。
 
 handoff/resume登记为完整控制权转换；close、原context取消与实际10分钟timer均先禁止新转换，再等待在途转换，收下已知迟到新租约后准确撤销。停止期间不会再开始新daemon/WS，已创建但ready未到的资源也由同一关闭路径收口；丢失新租约回执仍unknown，不重发resume。Service截图返回前再次核控制/租约状态，拒绝关闭后迟到响应。[内存回归](../desktop/test/isolated/native-browser-shared-transport.test.ts)覆盖上述三种停止来源、回执/ready边界、重复close与丢回执；mock不证明真实网页重新控制或Native实机资格。
 
@@ -1435,7 +1435,11 @@ HTTP流的[传输owner](src/artifact-stream.ts)对正常EOF、客户端取消和
 
 文件只读预览使用内部 UI `POST /v1/sessions/:id/preview/pdf-snapshot`。原路径由 Main 授权后提交受限 base64、SHA-256、Store／Session 和页码，请求体上限 90 MiB，解码上限 64 MiB。已保存附件使用同一入口提交原引用 ID 和摘要。Service 按当前主体、Store 与 Session 的精确引用读取已保存 PDF，源文件上限 256 MiB。两种输入共用最多两个并发读取与渲染、60 秒取消和原页图 DTO。原路径使用一次性私有缓存，附件使用原摘要的分页缓存。请求中没有文件路径字段，派生页不登记为产物。
 
-MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或所选动态目录解析之后，经 `mcp-tool-permissions.ts` 收束：仅宿主核实的本地工具搜索和已选服务列表保留只读权限，在当前授权范围内直接执行。连接、远端目录和实际调用不接受远端注解提供 safe-read 或默认 Auto 豁免，工作区写入需人工审批、Auto 需模型审批、有效 Full 直接执行。按统一审核规则最多两次请求，专用审核模型不可用时由本轮会话模型接替，耗尽或其他技术失败均未派发结束；拒绝、取消及非法输出不重试，重试只在原审批检查内，不重放 Tool；非 Tool 的连接 Job 与设置管理保原权限合同。
+清除会话授权时，Service 在持久化清除结果后通知配对的 Main 撤销对应的网页导航许可，未确认通知时不向客户端报告清除完成。
+
+连接审核的 selectedMcpServer 取自 Run 已选配置，连接 Tool 和后台 Job 按准确 serverId 投影同一名称，不采用模型自报的名称。
+
+MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或所选动态目录解析之后，经 `mcp-tool-permissions.ts` 收束：仅宿主核实的本地工具搜索和已选服务列表保留只读权限，在当前授权范围内直接执行。连接、远端目录和实际调用不接受远端注解提供 safe-read 或默认 Auto 豁免，工作区写入需人工审批，动态工具可按已核验的服务配置、连接、目录代次和工具定义复用显式人工会话许可。连接和目录操作不能借用。Auto 首次需模型审批，普通查询执行成功后可在原根会话相同注册和目标范围内复用。写入、高风险及不明确调用逐次审核。有效 Full 直接执行。按统一审核规则最多两次请求，专用审核模型不可用时由本轮会话模型接替，耗尽或其他技术失败均未派发结束；拒绝、取消及非法输出不重试，重试只在原审批检查内，不重放 Tool；非 Tool 的连接 Job 与设置管理保原权限合同。
 
 ## MCP 自动审核的选定工具语义
 

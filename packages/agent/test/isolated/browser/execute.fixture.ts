@@ -659,6 +659,7 @@ export async function fixture(
   const authorizations: string[] = [];
   let endedBeforeSnapshot = false;
   let endedOriginal: { id: string; resultRevision: string; result: Json } | undefined;
+  const artifacts = createArtifactStore({ profile, store });
   const runtime: ReturnType<typeof createRuntime> = createRuntime({
     store,
     model,
@@ -675,7 +676,7 @@ export async function fixture(
       : {}),
     ...(options.processConcurrency ? { processConcurrency: options.processConcurrency } : {}),
     extensions: [extension],
-    artifacts: createArtifactStore({ profile, store }),
+    artifacts,
     permissions: {
       async authorize(request) {
         authorizations.push(request.definitionId);
@@ -866,6 +867,7 @@ export async function fixture(
         expect(runtime.getLifecycleState().state).toBe('drain_failed');
         // This fixture owns no OS interpreter. Direct Store teardown is not
         // production stop confirmation and never returns the retained permit.
+        await artifacts.close();
         await store.close();
       } else await runtime.close();
       rmSync(root, { recursive: true, force: true });

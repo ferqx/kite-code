@@ -8,7 +8,7 @@ Windows desktop tasks previously depended on the model constructing commands for
 
 ## Decision
 
-Use the same application and script contract on Windows x64. Run each script in a fresh QuickJS WASM runtime using the existing packaged engine. Authorize the whole application and script before the first native action. Keep the application, executable identity and latest control references in the host. Only the host calls the native program.
+Use the same application and script contract on Windows x64. Run each script in a fresh QuickJS WASM runtime using the existing packaged engine. Ask for human consent before the first action on each application in a session. Bind the grant to the application requested by the tool and the verified adapter. The built-in browser has a separate grant. This lets later actions use the same approved scope without asking a reviewer to infer screenshot coordinates from text. Keep the application, executable identity and latest control references in the host. Only the host calls the native program.
 
 ## Alternatives considered
 
@@ -20,4 +20,4 @@ Use the same application and script contract on Windows x64. Run each script in 
 
 ## Consequences
 
-The Windows adapter stops on unconfirmed delivery and never automatically repeats a click. A new observation can resolve the effect. Windows does not inherit macOS document saving or session grants. See the [authorization boundary](../../../../docs/active/authorization.md#内置桌面应用操作) and [service tests](../../../../apps/service/test/isolated/windows-computer-execute.test.ts).
+The Windows adapter stops on unconfirmed delivery and never automatically repeats a click. A new observation can resolve the effect. Windows does not inherit macOS document saving. Both desktop hosts recheck the target and hard restrictions on every dispatch. See the [authorization boundary](../../../../docs/active/authorization.md#内置桌面应用操作) and [service tests](../../../../apps/service/test/isolated/windows-computer-execute.test.ts).

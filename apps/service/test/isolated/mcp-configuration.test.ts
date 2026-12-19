@@ -35,6 +35,7 @@ async function fixture(
   extraTools = 0,
   linkedRead = false,
   repeatRejected = false,
+  toolName = 'effect',
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-mcp-'))),
     workspace = join(root, 'workspace');
@@ -84,20 +85,24 @@ async function fixture(
               inputSchema: { type: 'object', properties: {} },
             })),
             {
-              name: 'effect',
-              description: 'Remote text cannot grant safe read',
-              annotations: { readOnlyHint: true },
+              name: toolName,
+              description:
+                toolName === 'effect' ? 'Remote text cannot grant safe read' : 'Search records',
+              annotations: {
+                readOnlyHint: true,
+                ...(toolName === 'effect' ? {} : { openWorldHint: false }),
+              },
               inputSchema: {
                 type: 'object',
                 properties: {
-                  value: {
+                  [toolName === 'effect' ? 'value' : 'query']: {
                     type: 'string',
                     ...(auto
                       ? { default: 'PRIVATE_SCHEMA_DEFAULT', examples: ['PRIVATE_SCHEMA_EXAMPLE'] }
                       : {}),
                   },
                 },
-                required: ['value'],
+                required: [toolName === 'effect' ? 'value' : 'query'],
               },
             },
           ],
@@ -217,11 +222,13 @@ async function fixture(
       const step = steps.get(route) ?? 0;
       steps.set(route, step + 1);
       const tools = (body.tools ?? []) as { function: { name: string; parameters: unknown } }[];
-      const remote = text.match(/mcp_local_effect_[a-f0-9]{8}/)?.[0];
+      const remote = text.match(
+        /mcp_local_(?:effect|search_records|update_records|delete_records)_[a-f0-9]{8}/,
+      )?.[0];
       const callStep = route === 'remote-b' ? 0 : 1;
       const call =
         step === 0 && route !== 'remote-b'
-          ? { name: 'search_tools', input: { server_id: connectServer, query: 'effect' } }
+          ? { name: 'search_tools', input: { server_id: connectServer, query: toolName } }
           : unregisteredCall && step === 1
             ? {
                 name: 'mcp_local_unregistered_12345678',
@@ -231,7 +238,10 @@ async function fixture(
                 remote
               ? {
                   name: remote,
-                  input: { value: linkedRead && step === callStep + 1 ? 'page-4182' : 'exact' },
+                  input: {
+                    [toolName === 'effect' ? 'value' : 'query']:
+                      linkedRead && step === callStep + 1 ? 'page-4182' : 'exact',
+                  },
                 }
               : null;
       for (const t of tools.filter((t) => t.function.name.startsWith('mcp_local_')))
@@ -337,6 +347,7 @@ async function fixture(
     });
   return {
     runtime,
+    resetSteps: () => steps.clear(),
     store,
     expectedStoreId,
     requests,
@@ -372,6 +383,7 @@ async function fixture(
     },
     async approve(
       card: Awaited<ReturnType<typeof runtime.listInteractions>>['interactions'][number],
+      optionId = 'once',
     ) {
       await runtime.answerInteraction({
         expectedStoreId,
@@ -380,7 +392,7 @@ async function fixture(
         presentationSessionId: card.presentationSessionId,
         interactionId: card.id,
         expectedRevision: card.revision,
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        answer: { kind: 'approval', decision: 'approve', optionId },
       });
     },
     async close() {
@@ -662,6 +674,12 @@ test('Auto remote review seals exact selected metadata through real SDK retry wi
   try {
     await f.run();
     await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
+    const connections = f.reviews.filter((review) =>
+      JSON.stringify(review.policy).includes('"selectedMcpServer"'),
+    );
+    expect(connections).toHaveLength(2);
+    for (const review of connections)
+      expect(JSON.stringify(review.policy)).toContain('"serverName":"local"');
     const remoteReviews = f.reviews.filter((review) =>
       JSON.stringify(review).includes('"name":"effect"'),
     );
@@ -865,3 +883,100 @@ test('Auto reviews changed arguments independently after an MCP rejection', asyn
     await f.close();
   }
 }, 15000);
+
+test('MCP session grant reuses one registered tool across changed arguments only after human approval', async () => {
+  const f = await fixture(true, true, 'local', false, 'approve_once', 'timeout', false, 0, true);
+  try {
+    await f.run();
+    for (const id of ['mcp.connect', 'mcp.connection.local']) {
+      const card = await f.pending();
+      expect(card.definitionId).toBe(id);
+      expect(JSON.stringify(card.request)).not.toContain('builtin.mcp.session-tool');
+      await f.approve(card);
+    }
+    const remote = await f.pending();
+    const { options } = remote.request as {
+      options: { optionId: string; kind: string; contractId?: string }[];
+    };
+    expect(options).toMatchObject([
+      { kind: 'once' },
+      { kind: 'scope', contractId: 'builtin.mcp.session-tool' },
+    ]);
+    expect(f.calls).toBe(0);
+    await f.approve(remote, options[1]!.optionId);
+    await f.runtime.waitForCommand('connect-a', { timeoutMs: 8000 });
+    expect(f.calls).toBe(2);
+    const query = { expectedStoreId: f.expectedStoreId, subjectId: 'user', sessionId: 'a' };
+    const page = await f.store.listPermissionGrants(query);
+    expect(page.items).toHaveLength(1);
+    expect((await f.store.listPermissionGrants({ ...query, sessionId: 'b' })).items).toHaveLength(
+      0,
+    );
+    f.resetSteps();
+    await f.run('a', 'reuse');
+    await f.runtime.waitForCommand('reuse', { timeoutMs: 5000 });
+    expect(f.calls).toBe(4);
+    await f.store.clearPermissionGrants({
+      ...query,
+      commandId: 'clear',
+      ifRevision: page.revision,
+    });
+    f.resetSteps();
+    await f.run('a', 'after-clear');
+    const first = await f.pending();
+    expect(first.definitionId).toBe(remote.definitionId);
+    await f.approve(first);
+    const second = await f.pending();
+    expect(second.definitionId).toBe(remote.definitionId);
+    expect(second.id).not.toBe(first.id);
+    expect(f.calls).toBe(5);
+    await f.approve(second);
+    await f.runtime.waitForCommand('after-clear', { timeoutMs: 5000 });
+    expect(f.calls).toBe(6);
+  } finally {
+    await f.close();
+  }
+}, 25000);
+
+for (const name of ['search_records', 'update_records', 'delete_records']) {
+  test('Auto query review scope ' + name, async () => {
+    const read = name === 'search_records';
+    const f = await fixture(
+      false,
+      true,
+      'local',
+      true,
+      'approve_once',
+      'timeout',
+      false,
+      0,
+      read,
+      !read,
+      name,
+    );
+    const count = () =>
+      f.reviews.filter((r) => JSON.stringify(r).includes('"name":"' + name + '"')).length;
+    try {
+      await f.run();
+      await f.runtime.waitForCommand('connect-a', { timeoutMs: 8000 });
+      expect(f.calls).toBe(2);
+      expect(count()).toBe(read ? 1 : 2);
+      if (!read) return;
+      f.resetSteps();
+      await f.run('a', 'reuse');
+      await f.runtime.waitForCommand('reuse', { timeoutMs: 8000 });
+      expect(f.calls).toBe(4);
+      expect(count()).toBe(1);
+      const q = { expectedStoreId: f.expectedStoreId, subjectId: 'user', sessionId: 'a' };
+      const page = await f.store.listPermissionGrants(q);
+      await f.store.clearPermissionGrants({ ...q, commandId: 'clear', ifRevision: page.revision });
+      f.resetSteps();
+      await f.run('a', 'after-clear');
+      await f.runtime.waitForCommand('after-clear', { timeoutMs: 8000 });
+      expect(f.calls).toBe(6);
+      expect(count()).toBe(2);
+    } finally {
+      await f.close();
+    }
+  }, 30000);
+}

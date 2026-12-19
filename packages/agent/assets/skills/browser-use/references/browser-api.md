@@ -11,3 +11,33 @@ Use top-level await, at most 32 calls per cell and 16 KiB each for code and the 
 - tab.screenshot() attaches a formal image and returns metadata. tab.pointer({action,imageRef,from,to}) clicks or drags using that image. tab.dialogs() returns {dialogs:[{dialogRef,type}]}. tab.dialog(dialogRef,response) accepts "accept" or "dismiss". Check dialogOpened after each action.
 - browser.observePages([{url,observe,expect?}]) takes one to eight HTTP(S) URLs. Use "text", "screenshot" or "both". expect may contain finalUrl (defaults to url) and visibleText. Up to four images per script. A stopped item blocks further page actions in this cell. Return the report or hand off for manual action. Historical observations carry no live element refs.
 - return value keeps control unless verification requires automatic handoff. browser.handoff({result}) releases for the user. browser.finish({result}) releases on completion. A direct JSON value without a result field is also returned as data. Reacquiring a released tab requires a new observation. Never replay an unresolved effect.
+
+## Read a changing list
+
+Use the visible heading and row structure from the requested page. Take a fresh view after each scroll. Keep the previous evidence separately because element refs expire. Stop if the page changes identity, presents a verification step or no longer makes progress. Return only the requested rows, identifying duplicates by a stable link or exact title rather than position.
+
+    const view = await tab.snapshot()
+    const lines = view.text.split("\n").map(line => line.trim()).filter(Boolean)
+    const heading = lines.indexOf(expectedHeading)
+    const result = {url:view.url, headingFound:heading >= 0, truncated:view.truncated,
+      excerpt:heading < 0 ? [] : lines.slice(heading, heading + 12)}
+    if (view.userAction) return await browser.handoff({result})
+    return result
+
+This is a bounded observation. Inspect the excerpt before extracting rows. A missing heading in a truncated view does not prove the list is empty.
+
+## Fill and verify one field
+
+Use an exact label from a current observation of the correct tab. A successful fill does not submit the form. Do not use this workflow for credentials or challenges.
+
+    const view = await tab.snapshot({expectUrl:formUrl})
+    if (view.userAction) return await browser.handoff({result:{url:view.url,reason:view.userAction}})
+    const matches = view.elements.filter(e => e.role === "textbox" && e.name === fieldLabel)
+    if (matches.length !== 1) return {unresolved:true}
+    const filled = await tab.fill(matches[0].ref, requestedText)
+    if (filled?.dialogOpened) return {dialogs:(await tab.dialogs()).dialogs}
+    const after = await tab.snapshot({expectUrl:formUrl})
+    if (after.userAction) return await browser.handoff({result:{url:after.url,reason:after.userAction}})
+    return {url:after.url, validationVisible:after.text.includes(validationLabel)}
+
+Check both the field state and any validation message. If the form cannot be verified, report that limitation. Only submit when authorized, then check the application's confirmation or receipt.

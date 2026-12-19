@@ -5,6 +5,7 @@ import type { AgentRuntime } from '@kite-ai/agent';
 import {
   agentBrowserExecutableAsset,
   agentBrowserRuntimeAssets,
+  agentBrowserVersion,
   type BrowserController,
   createAgentBrowserController,
   createBrowserController,
@@ -17,6 +18,7 @@ import {
   nativeBrowserUnavailableReason,
 } from '@kite-ai/agent/browser';
 import {
+  type BrowserCodeExecutor,
   BrowserExecutorStartupError,
   browserExecutorWorkerAsset,
   createBrowserExecutor,
@@ -87,15 +89,19 @@ export function createBrowserConfiguration(options: {
   readonly privateDirectory: string;
 }) {
   const enabled = options.configuration !== false;
+  const windowsComputer =
+    process.platform === 'win32' && process.arch === 'x64' ? windowsComputerExecutor() : undefined;
   const scripted =
-    process.platform === 'darwin' &&
+    (process.platform === 'darwin' || process.platform === 'win32') &&
     !!options.desktopBrowser &&
     options.configuration === undefined;
   let transport: NativeBrowserTransportOptions | undefined;
   let unavailableReason: string | undefined;
   let runtimeAssets: readonly string[] = [];
   if (!enabled) unavailableReason = 'browser_disabled_by_host';
-  else if (scripted) {
+  else if (scripted && process.platform === 'win32') {
+    if (!windowsComputer) unavailableReason = 'browser_executor_unavailable';
+  } else if (scripted) {
     try {
       const assets = [
         executable(mcpStdioGuardianAsset(), false),
@@ -202,7 +208,8 @@ export function createBrowserConfiguration(options: {
     transport = undefined;
   }
   // The same passive guard is repeated at actual native dispatch. It never launches a probe.
-  if (!unavailableReason) unavailableReason = nativeBrowserUnavailableReason();
+  if (!unavailableReason && !(scripted && windowsComputer))
+    unavailableReason = nativeBrowserUnavailableReason();
   const available = (scripted || transport !== undefined) && unavailableReason === undefined;
   let controller: BrowserController | undefined;
   const desktopPageClient =
@@ -289,14 +296,19 @@ export function createBrowserConfiguration(options: {
   } catch {
     /* accurate unavailable at leaf dispatch */
   }
-  const windowsComputer = process.platform === 'win32' ? windowsComputerExecutor() : undefined;
   const executionAvailable =
-    available && process.platform === 'darwin' && !!workerPath && !!guardianPath;
+    available &&
+    ((scripted && !!windowsComputer) ||
+      (process.platform === 'darwin' && !!workerPath && !!guardianPath));
   const execution = createBrowserExecution({
     controller,
     createExecutor(scope) {
-      let pending: ReturnType<typeof createBrowserExecutor> | undefined;
+      let pending: Promise<BrowserCodeExecutor> | undefined;
       const obtain = () => {
+        if (enabled && executionAvailable && scripted && windowsComputer) {
+          pending ??= windowsComputer.browser(scope);
+          return pending;
+        }
         if (!enabled || !executionAvailable || !workerPath || !guardianPath)
           throw new BrowserExecutorStartupError('browser_executor_unavailable', true);
         pending ??= createBrowserExecutor({ scope, workerPath, guardianPath });
@@ -377,6 +389,11 @@ export function createBrowserConfiguration(options: {
         hardAllowed: enabled && available && !denialReason,
         ...(denialReason ? { denialReason } : {}),
         ...builtinCapability(extension.id, tool.id, 'tool', '', tool.version),
+        ...(scripted &&
+        ['browser.open', 'browser.navigate'].includes(tool.id) &&
+        tool.version === '1'
+          ? { browserSiteConsent: true as const }
+          : {}),
       };
     }),
     ...(extension.jobs ?? []).map((job) => ({
@@ -404,6 +421,9 @@ export function createBrowserConfiguration(options: {
     })),
   ];
   return {
+    async clearSiteGrants(storeId: string, sessionId: string) {
+      if (desktopPageClient) await desktopPageClient({ op: 'clearSiteGrants', storeId, sessionId });
+    },
     extension,
     available,
     executionAvailable,
@@ -432,7 +452,7 @@ export function createBrowserConfiguration(options: {
       definition: { id: extension.id, version: extension.version },
       enabled,
       available,
-      runtime: scripted ? 'electron-page-script' : 'agent-browser-0.39.4',
+      runtime: scripted ? 'electron-page-script' : `agent-browser-${agentBrowserVersion}`,
       ownership: 'browser.session-job',
       configurationDigest: createHash('sha256')
         .update(JSON.stringify(transport ?? null))

@@ -124,7 +124,9 @@ test('the external file read label follows the exact frozen parent and child app
         />,
       ),
     );
-  const label = () => f.host.querySelector('.approval-tool-label')?.textContent;
+  const label = () =>
+    f.host.querySelector('.approval-tool-label, .operation-consent .approval-heading strong')
+      ?.textContent;
   const approve = () =>
     f.host.querySelector<HTMLButtonElement>('.approval-actions button.primary')!;
 
@@ -132,7 +134,8 @@ test('the external file read label follows the exact frozen parent and child app
     await render(read);
     expect(label()).toBe('读取文件');
     expect(f.host.querySelector('.approval-command')?.textContent).toBe(path);
-    expect(approve().textContent).toBe('允许读取');
+    expect(approve().textContent).toBe('允许一次');
+    expect(f.host.querySelector('h3')?.textContent).toBe('允许 Kite 读取以下文件吗？');
     expect(approve().getAttribute('aria-description')).toBe('仅批准此次');
     expect(f.host.querySelector('button[aria-label="更多批准方式"]')).toBeNull();
     await act(async () => approve().click());
@@ -257,15 +260,15 @@ test('the original Approval form consumes the verified complete request and subm
       request.input.command,
     );
     await act(async () => command.blur());
-    expect(approve('允许联网').disabled).toBe(false);
-    expect(approve('允许联网').getAttribute('aria-description')).toBe('仅批准此次');
+    expect(approve('允许一次').disabled).toBe(false);
+    expect(approve('允许一次').getAttribute('aria-description')).toBe('仅批准此次');
     const menu = f.host.querySelector<HTMLButtonElement>('[aria-label="更多批准方式"]')!;
     await act(async () =>
       menu.dispatchEvent(
         new f.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
       ),
     );
-    const same = f.dom.window.document.querySelector<HTMLElement>('[role="menuitem"]')!;
+    const same = f.dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]')[1]!;
     expect(same.textContent).toBe('允许此命令后续联网');
     expect(same.getAttribute('aria-description')).toContain('当前会话');
     expect(same.querySelector('small')).toBeNull();
@@ -809,7 +812,8 @@ test('one file batch card shows icon, filename and counts per edit with one appr
         b.className.includes('primary'),
       )!;
     expect(approve().disabled).toBe(false);
-    expect(approve().textContent).toBe('允许编辑');
+    expect(approve().textContent).toBe('允许一次');
+    expect(f.host.querySelector('h3')?.textContent).toBe('允许 Kite 编辑以下文件吗？');
     await act(async () => approve().click());
     expect(answers).toEqual([{ kind: 'approval', decision: 'approve', optionId: 'once' }]);
     await act(async () =>
@@ -868,7 +872,7 @@ test('one file batch card shows icon, filename and counts per edit with one appr
       input.path,
     );
     await act(async () => target.blur());
-    expect(approve().textContent).toBe('允许编辑');
+    expect(approve().textContent).toBe('允许一次');
     await act(async () => approve().click());
     expect(answers.at(-1)).toEqual({
       id: 'after-mode-switch',
@@ -1074,6 +1078,8 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
       expect(!!f.host.querySelector('.approval-native-scope')).toBe(
         !!current.native || current.scope === sessionScope,
       );
+      if (definitionId === 'files.write')
+        expect(f.host.querySelector('h3')?.textContent).toBe('允许 Kite 写入以下文件吗？');
       if (definitionId.startsWith('files.'))
         expect(f.host.querySelector('.approval-command')?.textContent).toBe(
           '/owned/isolated/owned.txt',
@@ -1085,7 +1091,13 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
             : 'legacy unknown scope',
         );
       const approve = [...f.host.querySelectorAll('button')].find(
-        (button) => button.textContent === current.onceLabel,
+        (button) =>
+          button.textContent ===
+          (definitionId.startsWith('files.') ||
+          definitionId.startsWith('shell.') ||
+          (definitionId === 'web_fetch' && current.onceLabel === '允许联网')
+            ? '允许一次'
+            : current.onceLabel),
       )!;
       expect(approve.disabled).toBe(false);
       await act(async () => approve.click());
@@ -1096,20 +1108,7 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
       });
       await act(async () => render());
       const menu = f.host.querySelector<HTMLButtonElement>('[aria-label="更多批准方式"]');
-      if (current.scope === sessionScope) {
-        expect(menu).toBeNull();
-        const reuse = f.host.querySelector<HTMLButtonElement>('.approval-reuse')!;
-        expect(reuse.textContent).toBe(current.scopeLabel!);
-        expect(reuse.title).toContain('仅限本会话');
-        expect(f.host.querySelector('.approval-scope-hint')).toBeNull();
-        await act(async () => reuse.click());
-        expect(answerLog.at(-1)).toEqual({
-          kind: 'approval',
-          decision: 'approve',
-          optionId: sessionScope.optionId,
-        });
-        continue;
-      }
+
       expect(!!menu).toBe(!!current.scope);
       if (!menu) continue;
       await act(async () =>
@@ -1118,12 +1117,19 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
         ),
       );
       const items = f.dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]');
-      expect(items.length).toBe(1);
-      const item = items[0]!;
+      const hasOnceItem =
+        definitionId.startsWith('files.') ||
+        definitionId.startsWith('shell.') ||
+        definitionId === 'web_fetch';
+      expect(items.length).toBe(hasOnceItem ? 2 : 1);
+      if (hasOnceItem) expect(items[0]?.textContent).toBe('允许一次');
+      const item = items[hasOnceItem ? 1 : 0]!;
       expect(item.textContent).toBe(current.scopeLabel!);
       if (current.scope !== unrelatedScope) {
         expect(item.querySelector('small')).toBeNull();
-        expect(item.getAttribute('aria-description')).toContain('仅限当前会话');
+        expect(item.getAttribute('aria-description')).toContain(
+          current.scope === sessionScope ? '仅限本会话' : '仅限当前会话',
+        );
       } else {
         expect(item.querySelector('small')?.textContent).toBe('原范围详细说明');
       }
@@ -1145,7 +1151,7 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
   }
 });
 
-test('Windows Shell prioritizes the frozen prefix over session consent and keeps its scope on the button', async () => {
+test('Windows Shell displays the frozen prefix in the approval menu with its verified scope', async () => {
   const f = fixture();
   const original: Interaction = {
     ...card,
@@ -1195,9 +1201,16 @@ test('Windows Shell prioritizes the frozen prefix over session consent and keeps
     expect(f.host.querySelector('.approval-native-scope')?.textContent).toContain(
       '访问工作区外文件',
     );
-    expect(f.host.querySelector('.approval-once-label')?.textContent).toBe('仅此次');
-    expect(f.host.querySelector('[aria-label="更多批准方式"]')).toBeNull();
-    const similar = f.host.querySelector<HTMLButtonElement>('.approval-reuse')!;
+    expect(f.host.querySelector('.approval-once-label')?.textContent).toBe('允许一次');
+    const trigger = f.host.querySelector<HTMLButtonElement>('[aria-label="更多批准方式"]')!;
+    await act(async () =>
+      trigger.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+      ),
+    );
+    const similar = [
+      ...f.dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((el) => el.textContent === '允许类似命令')!;
     expect(similar.textContent).toBe('允许类似命令');
     expect(similar.title).toContain('assetctl upload');
     expect(similar.title).not.toContain('spoofed');
@@ -1206,7 +1219,7 @@ test('Windows Shell prioritizes the frozen prefix over session consent and keeps
     expect(similar.getAttribute('aria-description')).toBe(similar.title);
     expect(
       [...f.host.querySelectorAll('.approval-actions button')].map((button) => button.textContent),
-    ).toEqual(['拒绝', '允许类似命令', '仅此次']);
+    ).toEqual(['拒绝', '允许一次', '']);
     expect(answers).toEqual([]);
     await act(async () => similar.click());
     expect(answers).toEqual([{ kind: 'approval', decision: 'approve', optionId: 'shared-prefix' }]);
@@ -1253,12 +1266,14 @@ test('worktree cards distinguish creation from deletion using the original verif
   };
   const approve = (label: string) =>
     [...f.host.querySelectorAll('button')].find((button) => button.textContent === label);
-  const label = () => f.host.querySelector('.approval-tool-label')?.textContent;
+  const label = () =>
+    f.host.querySelector('.approval-tool-label, .operation-consent .approval-heading strong')
+      ?.textContent;
   const summary = () => f.host.querySelector('.approval-command')?.textContent;
   try {
     for (const [action, title, button] of [
-      ['create', '创建 Git 工作树', '允许创建'],
-      ['remove', '移除 Git 工作树', '允许移除'],
+      ['create', '创建 Git 工作树', '允许一次'],
+      ['remove', '移除 Git 工作树', '允许一次'],
     ] as const) {
       const interaction = await render(requestFor({ action, path }));
       expect(label()).toBe(title);
@@ -1275,6 +1290,9 @@ test('worktree cards distinguish creation from deletion using the original verif
     expect(label()).toBe('创建 Git 工作树');
     expect(summary()).toBe('默认位置');
 
+    await render(requestFor({ action: 'exit' }));
+    expect(f.host.querySelector('h3')?.textContent).toBe('允许 Kite 退出当前 Git 工作树吗？');
+    expect(summary()).toContain('保留工作树');
     await render(requestFor({ action: 'exit', path }));
     expect(label()).toBe('Git 工作树');
     expect(approve('允许移除')).toBeUndefined();
@@ -1397,12 +1415,13 @@ test('ordinary search approval shows only the original bounded query and answers
   try {
     const { interaction, answers } = await render('  社区图书馆\n开放时间\u202e   <b>示例</b>  ');
     const expected = '社区图书馆 开放时间 <b>示例</b>';
-    expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('网页搜索');
+    expect(f.host.querySelector('.approval-heading strong')?.textContent).toBe('网页搜索');
+    expect(f.host.querySelector('h3')?.textContent).toBe('允许 Kite 搜索以下内容吗？');
     expect(contents().textContent).toBe(expected);
     expect(contents().querySelector('b')).toBeNull();
     expect(f.host.textContent).not.toMatch(/web\.search|approval_required|允许联网/);
     expect(f.host.querySelector('[aria-label="更多批准方式"]')).toBeNull();
-    const approve = find('允许搜索')!;
+    const approve = find('允许一次')!;
     expect(approve.getAttribute('aria-description')).toBe('仅批准此次');
     await act(async () => (contents() as HTMLElement).focus());
     expect(f.dom.window.document.querySelector('.approval-command-tooltip code')?.textContent).toBe(
@@ -1470,7 +1489,8 @@ test('ordinary MCP approval uses only the exact registered policy name, never ra
     );
   try {
     await render();
-    expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('MCP 工具');
+    expect(f.host.querySelector('.approval-heading strong')?.textContent).toBe('MCP 工具');
+    expect(f.host.querySelector('h3')?.textContent).toBe('允许 Kite 调用以下工具吗？');
     const detail = f.host.querySelector<HTMLElement>('.approval-command')!;
     expect(detail.textContent).toBe('Owned-Docs · lookup_index');
     await act(async () => detail.focus());
@@ -1481,13 +1501,49 @@ test('ordinary MCP approval uses only the exact registered policy name, never ra
     await act(async () => detail.blur());
     expect(f.host.querySelector('[aria-label="更多批准方式"]')).toBeNull();
     const buttons = [...f.host.querySelectorAll('button')];
-    expect(buttons.map((b) => b.textContent)).toEqual(['拒绝', '允许调用']);
+    expect(buttons.map((b) => b.textContent)).toEqual(['拒绝', '允许一次']);
     await act(async () => buttons[1]?.click());
     expect(answers.at(-1)).toEqual({
       source: cardWithRequest,
       answer: { kind: 'approval', decision: 'approve', optionId: 'original-once-id' },
     });
 
+    const grant = {
+      kind: 'scope',
+      optionId: 'session-tool',
+      ruleId: 'builtin.mcp.tool',
+      contractId: 'builtin.mcp.session-tool',
+      scope: { registration: 'a'.repeat(64), boundary: 'b'.repeat(64) },
+      bindings: [{ kind: 'tool', definitionId, definitionVersion }],
+      presentation: { label: 'host', details: [] },
+    };
+    const granted = {
+      ...cardWithRequest,
+      request: { ...request, options: [displayOnlyOnce, grant] },
+    };
+    await render(granted);
+    const trigger = f.host.querySelector<HTMLButtonElement>('[aria-label="更多批准方式"]')!;
+    await act(async () =>
+      trigger.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+      ),
+    );
+    const items = f.dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]');
+    expect(items[0]?.textContent).toBe('允许一次');
+    expect(items[1]?.textContent).toBe('会话内允许此工具');
+    expect(items[1]?.title).toContain('参数可能变化');
+    expectNoLeaks();
+    await act(async () => items[1]!.click());
+    expect(answers.at(-1)?.answer).toEqual({
+      kind: 'approval',
+      decision: 'approve',
+      optionId: 'session-tool',
+    });
+    await render({
+      ...granted,
+      request: { ...request, options: [displayOnlyOnce, { ...grant, bindings: [] }] },
+    });
+    expect(f.host.querySelector('[aria-label="更多批准方式"]')).toBeNull();
     await render({
       ...cardWithRequest,
       request: { ...request, policy: { reason: 'approval_required', effects: ['network'] } },
@@ -1509,3 +1565,235 @@ test('ordinary MCP approval uses only the exact registered policy name, never ra
     await f.close();
   }
 });
+
+for (const [definitionId, app, expected] of [
+  ['computer.execute', '', '电脑'],
+  ['browser.execute', '', '内置浏览器'],
+  ['shell.command', 'Preview', 'Preview'],
+  ['computer.execute', 'CalculatorApp', '计算器'],
+  ['computer.execute', 'Calculator', '计算器'],
+  ['computer.execute', 'calc', '计算器'],
+  ['computer.execute', 'default-browser', '默认浏览器'],
+  ['computer.execute', 'msedge.exe', 'Microsoft Edge'],
+  ['computer.execute', 'OtherApp', 'OtherApp'],
+  ['computer.execute', 'EditorAlias', 'editor'],
+  ['computer.execute', 'WrongAlias', ''],
+  ['computer.execute', 'WrongIdentity', ''],
+  ['computer.execute', 'mismatch', ''],
+] as const) {
+  test(`GUI session consent for ${definitionId} ${app} offers only deny and the bound session option`, async () => {
+    const f = fixture();
+    const answers: unknown[] = [];
+    const job = definitionId === 'shell.command';
+    const resolved =
+      app === 'calc' || app === 'Calculator'
+        ? 'CalculatorApp'
+        : ['EditorAlias', 'WrongAlias', 'WrongIdentity'].includes(app)
+          ? 'editor'
+          : undefined;
+    const request: ApprovalJson = {
+      definitionId,
+      definitionVersion: '1',
+      input: job ? { command: 'hidden', gui: app } : { app },
+      ...(resolved
+        ? {
+            policy: {
+              guiSession: definitionId,
+              guiTarget: {
+                requestedApp: app === 'WrongAlias' ? 'unrelated' : app,
+                app: resolved,
+                identity: (app === 'WrongIdentity' ? 'b' : 'a').repeat(64),
+              },
+            },
+          }
+        : {}),
+      options: [
+        { optionId: 'once', kind: 'once', presentation: { label: 'once', details: [] } },
+        {
+          optionId: 'session-id',
+          kind: 'scope',
+          ruleId: 'builtin.gui.session',
+          contractId: 'builtin.gui.session',
+          scope: app
+            ? {
+                tool: 'computer.execute',
+                app: app === 'mismatch' ? 'OtherApp' : (resolved ?? app),
+                identity: 'a'.repeat(64),
+              }
+            : { tool: definitionId },
+          bindings: [{ kind: job ? 'job' : 'tool', definitionId, definitionVersion: '1' }],
+          presentation: { label: 'session', details: [] },
+        },
+      ],
+    };
+    try {
+      await act(async () =>
+        f.root.render(
+          <NativeApproval
+            interaction={{ ...card, definitionId, request }}
+            disabled={false}
+            onAnswer={(_, answer) => {
+              answers.push(answer);
+            }}
+          />,
+        ),
+      );
+      if (!expected) {
+        expect(f.host.querySelector('.approval-application-scope')).toBeNull();
+        expect(
+          f.host.querySelector<HTMLButtonElement>('.approval-actions .primary')?.disabled,
+        ).toBe(true);
+        expect(f.host.querySelectorAll('.approval-actions button')).toHaveLength(2);
+        return;
+      }
+      const line = f.host.querySelector<HTMLElement>('.gui-consent h3')!;
+      expect(line.textContent).toBe('允许 Kite 操作' + expected + '吗？');
+      expect(line.querySelector('svg')).toBeNull();
+      expect(f.host.querySelector('.approval-heading .approval-application')).toBeNull();
+      expect(f.host.querySelector('.approval-application-scope')).toBeNull();
+      expect(f.host.querySelector('.gui-consent-source')?.textContent).toBe(
+        definitionId === 'browser.execute' ? 'Browser Use' : 'Computer Use',
+      );
+      expect(f.host.querySelector('.gui-consent p, .gui-consent-details')).toBeNull();
+      expect(f.host.querySelectorAll('.approval-actions button')).toHaveLength(2);
+      const primary = f.host.querySelector<HTMLButtonElement>('.approval-actions .primary')!;
+      expect(primary.textContent).toBe('会话内允许');
+      await act(async () => primary.click());
+      await act(async () => f.host.querySelector<HTMLButtonElement>('.approval-deny')!.click());
+      expect(answers).toEqual([
+        { kind: 'approval', decision: 'approve', optionId: 'session-id' },
+        { kind: 'approval', decision: 'deny' },
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('named GUI Shell displays the command and submits its session grant', async () => {
+  const f = fixture();
+  const answers: unknown[] = [];
+  const definitionId = 'shell.command';
+  const request: ApprovalJson = {
+    definitionId,
+    definitionVersion: '1',
+    input: { command: 'open -a Electron', gui: 'Electron' },
+    options: [
+      { optionId: 'once', kind: 'once', presentation: { label: 'once', details: [] } },
+      {
+        optionId: 'gui-command',
+        kind: 'scope',
+        ruleId: 'builtin.gui.session',
+        contractId: 'builtin.gui.session',
+        scope: { tool: 'shell.command', gui: 'Electron', commandDigest: 'b'.repeat(64) },
+        bindings: [{ kind: 'job', definitionId, definitionVersion: '1' }],
+        presentation: { label: 'session', details: [] },
+      },
+    ],
+  };
+  try {
+    await act(async () =>
+      f.root.render(
+        <NativeApproval
+          interaction={{ ...card, definitionId, request }}
+          disabled={false}
+          onAnswer={(_, answer) => {
+            answers.push(answer);
+          }}
+        />,
+      ),
+    );
+    expect(f.host.querySelector('.gui-consent h3')?.textContent).toContain('Electron');
+    expect(f.host.querySelector('.gui-consent-command')?.textContent).toBe('open -a Electron');
+    const allow = f.host.querySelector<HTMLButtonElement>('.approval-actions .primary')!;
+    expect(allow.textContent).toBe('会话内允许');
+    await act(async () => allow.click());
+    expect(answers).toEqual([{ kind: 'approval', decision: 'approve', optionId: 'gui-command' }]);
+  } finally {
+    await f.close();
+  }
+});
+
+for (const definitionId of ['browser.open', 'browser.navigate']) {
+  test(`${definitionId} submits each site decision for the verified origin`, async () => {
+    const f = fixture();
+    const answers: unknown[] = [];
+    const bindings = ['browser.navigate', 'browser.open'].map((definitionId) => ({
+      kind: 'tool',
+      definitionId,
+      definitionVersion: '1',
+    }));
+    const presentation = { label: 'hidden', details: [] };
+    const scope = (optionId: string, origin: string) => ({
+      optionId,
+      kind: 'scope',
+      ruleId: 'builtin.browser.session',
+      contractId: 'builtin.browser.session',
+      scope: { origin },
+      bindings,
+      presentation,
+    });
+    const render = async (site = scope('site-id', 'https://example.com'), disabled = false) => {
+      const request: ApprovalJson = {
+        definitionId,
+        definitionVersion: '1',
+        input: { url: 'https://EXAMPLE.com:443/private?secret=1' },
+        options: [scope('all-id', '*'), { kind: 'once', optionId: 'once-id', presentation }, site],
+      };
+      await act(async () =>
+        f.root.render(
+          <NativeApproval
+            interaction={{ ...card, definitionId, request }}
+            disabled={disabled}
+            onAnswer={(_, answer) => {
+              answers.push(answer);
+            }}
+          />,
+        ),
+      );
+    };
+    const button = (selector: string) => f.host.querySelector<HTMLButtonElement>(selector)!;
+    try {
+      await render();
+      expect(f.host.querySelector('.gui-consent-source')?.textContent).toBe('Browser');
+      expect(f.host.querySelector('.gui-consent-source svg')).toBeTruthy();
+      expect(f.host.querySelector('h3 bdi')?.textContent).toBe('https://example.com');
+      expect(f.host.textContent).not.toMatch(/private|secret|hidden/);
+      expect(f.host.textContent).not.toContain('网站授权仅在本会话内有效');
+      expect(button('.approval-all-sites').textContent).toBe('允许所有网站');
+      expect(button('.approval-split .primary').textContent).toBe('允许一次');
+      for (const selector of ['.approval-all-sites', '.approval-deny', '.approval-split .primary'])
+        await act(async () => button(selector).click());
+      for (const index of [0, 1]) {
+        await act(async () =>
+          button('[aria-label="更多批准方式"]').dispatchEvent(
+            new f.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+          ),
+        );
+        const items = f.dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]');
+        expect([...items].map((item) => item.textContent)).toEqual(['允许一次', '允许此网站']);
+        await act(async () => items[index]!.click());
+      }
+      expect(answers).toEqual(
+        ['all-id', null, 'once-id', 'once-id', 'site-id'].map((optionId) =>
+          optionId
+            ? { kind: 'approval', decision: 'approve', optionId }
+            : { kind: 'approval', decision: 'deny' },
+        ),
+      );
+      await render(undefined, true);
+      expect(f.host.querySelector('.approval-actions button:enabled')).toBeNull();
+      for (const invalid of [
+        scope('site-id', 'https://other.test'),
+        scope('site-id', '*'),
+        { ...scope('site-id', 'https://example.com'), bindings: bindings.slice(1) },
+      ]) {
+        await render(invalid);
+        expect(f.host.querySelector('.browser-site-consent')).toBeNull();
+        expect(button('.approval-actions .primary').disabled).toBe(true);
+      }
+    } finally {
+      await f.close();
+    }
+  });
+}

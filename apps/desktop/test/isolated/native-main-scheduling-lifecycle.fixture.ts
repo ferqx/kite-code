@@ -568,6 +568,7 @@ export async function mainFixture(
         'Menu',
         'nativeTheme',
         'nativeImage',
+        'systemPreferences',
         'ClipboardItem',
         'BaseWindow',
         'shell',

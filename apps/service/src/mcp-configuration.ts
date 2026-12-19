@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { AgentError, type StepCapabilitiesReader } from '@kite-ai/agent';
 import type { NamedConfiguration } from '@kite-ai/agent/config';
 import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
@@ -238,6 +239,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         : { extensions: [], toolIds: [], snapshot: { mcp: [] } };
       skillSources = nextSkills;
       const facts = cached.snapshot as { mcp: Json[] };
+      const registrations = new Map<string, string>();
       const toolMetadata = new Map<string, ReturnType<typeof createUntrustedMcpTool>>();
       registeredNames.clear();
       registryOwner = {
@@ -274,6 +276,24 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           const toolName = displayName(metadata.name);
           if (!serverName || !toolName) return false;
           const exact = key('tool', tool.id, tool.version);
+          const fact = object(servers[0]!);
+          const connection = fact.connectionExecutionId ?? fact.profileConnectionId;
+          if (typeof connection === 'string' && connection)
+            registrations.set(
+              exact,
+              createHash('sha256')
+                .update(
+                  JSON.stringify([
+                    serverId,
+                    selectedServer.configDigest,
+                    connection,
+                    extension.version,
+                    tool.id,
+                    tool.version,
+                  ]),
+                )
+                .digest('hex'),
+            );
           toolMetadata.set(exact, metadata);
           registeredNames.set(exact, { serverName, toolName });
           return true;
@@ -294,6 +314,9 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                 ...(kind === 'tool' &&
                 toolMetadata.has(key(kind, definition.id, definition.version))
                   ? {
+                      mcpRegistration: registrations.get(
+                        key(kind, definition.id, definition.version),
+                      ),
                       untrustedMcpTool: toolMetadata.get(
                         key(kind, definition.id, definition.version),
                       )!,
@@ -348,6 +371,21 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           ),
           ...dynamic.values(),
         ]);
+      },
+      connectionIdentity(request: AuthorizationRequest) {
+        if (
+          !(request.kind === 'tool' && request.definitionId === 'mcp.connect') &&
+          !(
+            request.kind === 'job' &&
+            (request.definitionId === mcpSourceConnectionJobId ||
+              request.definitionId.startsWith('mcp.connection.'))
+          )
+        )
+          return;
+        const { serverId } = object(request.input);
+        if (typeof serverId !== 'string' || !selected.has(serverId)) return;
+        const name = sourceNames.get(serverId) ?? serverId;
+        return { serverId, serverName: name };
       },
       approvalNames(
         request: AuthorizationRequest,

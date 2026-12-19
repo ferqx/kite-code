@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { DeviceIcon } from './DeviceIcon';
 import { useTranslation } from './i18n';
 import { cn } from './lib/utils';
 import { Button } from './ui';
@@ -54,6 +55,10 @@ function ApprovalTarget({
 export function Approval({
   header,
   application,
+  guiSession,
+  terminal,
+  operationKind,
+  browserSite,
   reviewerHandoff = false,
   nativeWindows = false,
   scopeNote,
@@ -73,6 +78,10 @@ export function Approval({
 }: {
   embedded?: boolean;
   header?: ApprovalHeaderProps;
+  browserSite?: { origin: string; once: string; site: string; all: string };
+  operationKind?: ApprovalHeaderProps['operationKind'];
+  terminal?: { purpose?: string };
+  guiSession?: { optionId: string; browser: boolean; shellCommand?: string };
   application?: ApprovalHeaderProps['application'];
   reviewerHandoff?: boolean;
   nativeWindows?: boolean;
@@ -104,6 +113,117 @@ export function Approval({
 }) {
   const uiText = useTranslation('activity');
 
+  if (browserSite || (guiSession && application?.name)) {
+    const browser = !!browserSite || !!guiSession?.browser;
+    const [before, after] = uiText(browserSite ? 'siteConsentQuestion' : 'guiConsentQuestion', [
+      '\uFFFC',
+    ]).split('\uFFFC');
+    const showContext = header?.child || header?.scopeLabel || (header?.count ?? 0) > 1;
+    return (
+      <section
+        className={cn(
+          'tool-approval-form gui-consent',
+          browserSite && 'browser-site-consent',
+          !embedded && 'notice',
+        )}
+        aria-label={uiText('toolApproval')}
+      >
+        {showContext && <ApprovalHeader {...header} application={undefined} />}
+        <div className="gui-consent-source" data-browser={browser || undefined}>
+          <DeviceIcon browser={browser} />
+          {browserSite
+            ? 'Browser'
+            : guiSession?.shellCommand
+              ? 'Shell GUI'
+              : browser
+                ? 'Browser Use'
+                : 'Computer Use'}
+        </div>
+        <h3>
+          {before}
+          <bdi>{browserSite?.origin ?? application?.name}</bdi>
+          {after}
+        </h3>
+        {guiSession?.shellCommand && (
+          <>
+            <code className="gui-consent-command">{guiSession.shellCommand}</code>
+            <p>{uiText('guiShellScope')}</p>
+          </>
+        )}
+        <div className="approval-actions">
+          {browserSite && (
+            <Button
+              className="approval-all-sites"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => onDecide(browserSite.all)}
+            >
+              {uiText('allowAllWebsites')}
+            </Button>
+          )}
+          {status ? (
+            <span className="approval-submission" role="status" title={status}>
+              {status}
+            </span>
+          ) : (
+            <Button className="approval-deny" disabled={disabled} onClick={() => onDecide(null)}>
+              {uiText('deny')}
+            </Button>
+          )}
+          {browserSite ? (
+            <div className="approval-confirm approval-split">
+              <Button
+                className="primary"
+                disabled={disabled}
+                onClick={() => onDecide(browserSite.once)}
+              >
+                {uiText('allowWebsiteOnce')}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    className="primary"
+                    disabled={disabled}
+                    aria-label={uiText('moreApprovalOptions')}
+                  >
+                    <HugeiconsIcon icon={ArrowDown01Icon} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  className="kite-client approval-menu"
+                  side="top"
+                  align="end"
+                  sideOffset={8}
+                >
+                  <DropdownMenuItem disabled={disabled} onSelect={() => onDecide(browserSite.once)}>
+                    {uiText('allowWebsiteOnce')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={disabled}
+                    aria-description={uiText('websiteSessionNote')}
+                    onSelect={() => onDecide(browserSite.site)}
+                  >
+                    {uiText('allowThisWebsite')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          ) : (
+            guiSession && (
+              <Button
+                className="primary"
+                disabled={disabled}
+                onClick={() => onDecide(guiSession.optionId)}
+              >
+                {uiText('allowGuiSession')}
+              </Button>
+            )
+          )}
+        </div>
+      </section>
+    );
+  }
+
   const once = options.find((option) => option.kind === 'once');
   // The host prepends a fixed question to the original once option. Older
   // Windows requests only have the native scope notice, already shown below.
@@ -121,25 +241,73 @@ export function Approval({
   ) : (
     question
   );
-  const showHeader = header || !embedded || application;
+  const operation = terminal || operationKind;
+  const showHeader = operation || header || !embedded || application;
   const subsequent = options.filter((option) => option.kind === 'scope');
-  const direct =
-    subsequent.find((option) => scopePresentation?.get(option.optionId)?.direct === 'prefix') ??
-    subsequent.find((option) => scopePresentation?.get(option.optionId)?.direct === 'session');
+  const direct = terminal
+    ? undefined
+    : (subsequent.find((option) => scopePresentation?.get(option.optionId)?.direct === 'prefix') ??
+      subsequent.find((option) => scopePresentation?.get(option.optionId)?.direct === 'session'));
   const directCopy = direct && scopePresentation?.get(direct.optionId);
   const menu = !direct && subsequent.length > 0;
   const label = application?.name ? uiText('allowControlOf', [application.name]) : onceLabel;
   return (
     <section
-      className={embedded ? 'tool-approval-form' : 'notice tool-approval-form'}
+      className={cn('tool-approval-form', !embedded && 'notice', operation && 'operation-consent')}
+      onKeyDown={
+        operation
+          ? (event) => {
+              if (
+                event.key === 'Escape' &&
+                !event.defaultPrevented &&
+                !disabled &&
+                !status &&
+                event.currentTarget.contains(event.target as Node)
+              ) {
+                event.stopPropagation();
+                event.preventDefault();
+                onDecide(null);
+              }
+            }
+          : undefined
+      }
       aria-label={uiText('toolApproval')}
     >
       {showHeader && (
         <ApprovalHeader
           {...(header ?? { title: embedded ? undefined : uiText('manualApprovalRequired') })}
+          {...(terminal ? { terminal: true, title: uiText('shellTerminal') } : {})}
+          {...(operationKind ? { operationKind, title: toolLabel } : {})}
           application={application}
-          handoffNote={headingNote}
+          handoffNote={terminal && !shellScope ? undefined : headingNote}
         />
+      )}
+      {operationKind && (
+        <h3>
+          {uiText(
+            (
+              {
+                search: 'searchConsent',
+                read: 'readConsent',
+                mcp: 'mcpConsent',
+                fileRead: 'fileReadConsent',
+                fileWrite: 'fileWriteConsent',
+                fileEdit: 'fileEditConsent',
+                create: 'worktreeCreateConsent',
+                remove: 'worktreeRemoveConsent',
+                exit: 'worktreeExitConsent',
+              } as const
+            )[operationKind],
+          )}
+        </h3>
+      )}
+      {terminal && (
+        <h3>
+          {question ||
+            (terminal.purpose
+              ? uiText('shellConsentPurpose', [terminal.purpose.replace(/[。？?]+$/u, '')])
+              : uiText('shellConsentQuestion'))}
+        </h3>
       )}
       {!showHeader && headingNote && <p className="approval-handoff-note">{headingNote}</p>}
       {scopeNote && !shellScope && <p className="approval-native-scope">{scopeNote}</p>}
@@ -173,10 +341,12 @@ export function Approval({
             </ol>
           ) : (
             <div className="approval-tool-line">
-              <span className="approval-tool-label">
-                <HugeiconsIcon icon={command ? TerminalIcon : Wrench01Icon} aria-hidden="true" />
-                {toolLabel ?? (command ? 'Shell' : uiText('tool'))}
-              </span>
+              {!operation && (
+                <span className="approval-tool-label">
+                  <HugeiconsIcon icon={command ? TerminalIcon : Wrench01Icon} aria-hidden="true" />
+                  {toolLabel ?? (command ? 'Shell' : uiText('tool'))}
+                </span>
+              )}
               <ApprovalTarget
                 text={command ?? summary}
                 tooltip={tooltipText}
@@ -202,6 +372,7 @@ export function Approval({
         ) : (
           <Button className="approval-deny" disabled={disabled} onClick={() => onDecide(null)}>
             {uiText('deny')}
+            {operation && <span aria-hidden="true" data-key="Esc" />}
           </Button>
         )}
         <div className={cn('approval-confirm', menu && 'approval-split')}>
@@ -226,10 +397,13 @@ export function Approval({
               <HugeiconsIcon icon={Cursor01Icon} data-icon="inline-start" aria-hidden="true" />
             )}
             <span className="approval-once-label">
-              {!once || direct || (reviewerHandoff && command)
-                ? uiText('justThisOnce')
-                : (label ?? once.presentation.label)}
+              {operation && once
+                ? uiText('allowWebsiteOnce')
+                : !once || direct || (reviewerHandoff && command)
+                  ? uiText('justThisOnce')
+                  : (label ?? once.presentation.label)}
             </span>
+            {operation && <span aria-hidden="true" data-key="↵" />}
           </Button>
           {menu && (
             <DropdownMenu>
@@ -249,6 +423,11 @@ export function Approval({
                 sideOffset={8}
               >
                 <DropdownMenuGroup>
+                  {operation && once && (
+                    <DropdownMenuItem disabled={disabled} onSelect={() => onDecide(once.optionId)}>
+                      {uiText('allowWebsiteOnce')}
+                    </DropdownMenuItem>
+                  )}
                   {subsequent.map((option) => {
                     const compact = scopePresentation?.get(option.optionId);
                     return (
@@ -260,7 +439,12 @@ export function Approval({
                         onSelect={() => onDecide(option.optionId)}
                       >
                         {compact ? (
-                          <span className="approval-scope-option">{compact.label}</span>
+                          <span className="approval-scope-option">
+                            {compact.label}
+                            {operation && (
+                              <span aria-hidden="true" className="operation-scope-info" />
+                            )}
+                          </span>
                         ) : (
                           <span className="approval-session-option">
                             <span>{option.presentation.label}</span>

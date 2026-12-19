@@ -71,7 +71,7 @@ Marketplace 卸载按 Store 和插件 ID 隔离新连接、在途开启和后续
 
 默认 Service 的搜索携带 `query` 和可选 `server_id`。首次搜索触发连接时沿 `mcp.connect` 校验并启动 Job，从同一次发布取得匹配项和 `connection_ref`。已有连接使用原只读搜索路径。资源和提示词的目录请求复制该引用。读取时将 `resource_ref` 或 `prompt_ref` 作为 `name`，提示词参数默认为空对象。来源目录用 cursor，搜索呈现唯一 callable 名与原输入 Schema；远端 Tool 的业务参数不改。引用核原成功回执、实际 owner、Store/Session、修订、原连接和准确 descriptor；动态加入的工具从其原 Model 持久 toolBindings 核归属，不要求它出现在 Run 最初目录，也不借当前目录恢复旧身份。
 
-宿主把模型连接意图保存到原 namespace；新的模型调用只观察仍存活的准确原连接，冷启动或未确认原结果不生成新 key 重连。原连接回执能核实时，配置摘要漂移返回 `mcp_source_stale`，保留旧连接及原引用。用户明确重连产生的实际替代连接可被后续 connect 观察，不能将旧引用改绑到它。模型收到 `mcp_historical_connection_unavailable` 时，工具失败呈现会引导用户在客户端 MCP 设置连接或重连，原结果码、连接意图和后续调用准入保持。内部管理 Action 保当前显式 key 合同。来源准入从不透明引用提取的 hint 只用于收窄选择；原引用仍封存在输入，派发前核原回执与完整配置／代次，hint 不授予权限。
+宿主把模型连接意图保存到原 namespace；新的无 key 模型连接请求优先观察准确的活动连接。原连接成功、原 Job 已确认停止且配置未变时，按原 Store、Session、服务、父执行和回执核验后，持有连接票据并按原意图 revision 更新为新 key，重新提交独立审批的 Job。新建失败时仅在未尝试启动或已核验未打开、已停止的情况下，按待处理意图的 revision 恢复原意图。如启动失败先于后台停止确认，下一次明确连接请求可从原失败回执取出准确 Job 引用，复核父执行、原工作序号、配置与最终停止证据后再申请。只读恢复、旧 key、旧引用或停止结果未知均不触发重连。原连接回执能核实时，配置摘要漂移返回 `mcp_source_stale`，保留旧连接及原引用。用户明确重连产生的实际替代连接可被后续 connect 观察，不能将旧引用改绑到它。模型收到 `mcp_historical_connection_unavailable` 时，工具失败呈现会引导用户在客户端 MCP 设置连接或重连，原结果码、连接意图和后续调用准入保持。内部管理 Action 保当前显式 key 合同。来源准入从不透明引用提取的 hint 只用于收窄选择；原引用仍封存在输入，派发前核原回执与完整配置／代次，hint 不授予权限。
 
 ## 当前 HTTP OAuth 与原申请
 

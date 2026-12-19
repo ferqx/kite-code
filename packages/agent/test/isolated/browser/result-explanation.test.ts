@@ -218,6 +218,8 @@ test('untrusted nested page text cannot turn a generic read failure into a confi
 });
 
 for (const [code, description] of [
+  ['browser_page_site_permission_revoked', 'website permission was cleared'],
+  ['browser_page_cross_origin_blocked', 'blocked a cross-site navigation'],
   ['browser_page_document_not_ready', 'document did not become ready'],
   ['browser_page_read_stale', 'changed while this read was waiting or running'],
   ['browser_page_preflight_failed', 'could not prepare the target page'],
@@ -669,3 +671,35 @@ for (const code of [
     });
     expect(input).toEqual(before);
   });
+
+test('startup redirect evidence explains a denied origin without resolving an unknown navigation', () => {
+  const job = {
+    definitionId: 'browser.session',
+    definitionVersion: '1',
+    executionId: 'job',
+    ref: { extensionId: 'builtin.browser', executionId: 'job' },
+    result: {
+      outcome: 'outcome_unknown',
+      content: 'browser_startup_outcome_unknown',
+      details: {
+        startup: {
+          phase: 'navigation',
+          dispatched: true,
+          cause: 'browser_page_cross_origin_blocked',
+        },
+      },
+    },
+  };
+  const describe = () =>
+    explainBrowserExecutionResult({
+      outcome: 'outcome_unknown',
+      content: 'browser_startup_outcome_unknown',
+      details: { originalJob: job },
+    });
+  expect(describe().content).toContain('blocked a cross-site navigation');
+  expect(describe().content).toContain('blocked destination is not identified');
+  expect(describe().content).toContain('Do not replay');
+  expect(describe().outcome).toBe('outcome_unknown');
+  job.ref.executionId = 'other';
+  expect(describe().content).not.toContain('blocked a cross-site navigation');
+});

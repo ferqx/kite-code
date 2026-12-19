@@ -14,8 +14,11 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { agentBrowserExecutableAsset } from '../../../packages/agent/src/tools/browser/assets';
+import { dirname, join } from 'node:path';
+import {
+  agentBrowserExecutableAsset,
+  agentBrowserExecutableName,
+} from '../../../packages/agent/src/tools/browser/assets';
 import { desktopBundledDependencies } from '../../../packages/ui/scripts/bundled-dependencies';
 import { copyTerminalDependencies } from '../../../scripts/release/terminal-dependencies';
 
@@ -299,6 +302,8 @@ test(
       const repositoryRoot = realpathSync(join(import.meta.dir, '../../..'));
       const destination = join(root, 'node_modules');
       const workspacePackages = [
+        'packages/plugins',
+        'packages/i18n',
         'packages/trajectory',
         'packages/trace-extension-sdk',
         'packages/ai',
@@ -364,6 +369,10 @@ test(
             continue;
           const original = lookup(placement.source, name);
           const actual = lookup(placement.destination, name);
+          if (placement.name === 'agent-browser' && name.startsWith('@agent-browser/cli-')) {
+            expect(actual).toBeUndefined();
+            continue;
+          }
           if (!original) {
             expect(actual).toBeUndefined();
             continue;
@@ -378,13 +387,18 @@ test(
           else expect(readFileSync(actual!)).toEqual(readFileSync(original));
         }
       }
-      const selectedBrowser = basename(agentBrowserExecutableAsset());
+      const selectedBrowser = agentBrowserExecutableName()!;
       const bashTarget = `${process.platform}-${process.arch}`;
       const browser = result.packages.find((row) => row.name === 'agent-browser')!;
       const bash = result.packages.find((row) => row.name === 'tree-sitter-bash')!;
       expect(readdirSync(join(destination, browser.destination, 'bin')).sort()).toEqual(
-        [selectedBrowser, 'agent-browser.js'].sort(),
+        [selectedBrowser, 'agent-browser.js', '.kite-agent-browser-version'].sort(),
       );
+      expect(
+        readFileSync(join(destination, browser.destination, 'bin', selectedBrowser)).equals(
+          readFileSync(agentBrowserExecutableAsset()),
+        ),
+      ).toBe(true);
       expect(readdirSync(join(destination, bash.destination, 'prebuilds'))).toEqual([bashTarget]);
       const omitted = new Map([
         [
@@ -407,6 +421,13 @@ test(
       for (const placement of result.packages) {
         const target = join(destination, placement.destination);
         const assets = (relative: string) => {
+          if (
+            placement.name === 'agent-browser' &&
+            [join('bin', selectedBrowser), join('bin', '.kite-agent-browser-version')].includes(
+              relative,
+            )
+          )
+            return;
           if (omitted.get(placement.name)?.has(relative)) {
             expect(existsSync(join(target, relative))).toBe(false);
             return;

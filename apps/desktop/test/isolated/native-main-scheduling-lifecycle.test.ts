@@ -331,20 +331,16 @@ test('Main registers its page host before renderer attachment starts the private
     expect(f.services).toHaveLength(0);
     expect(f.browserRegistrations).toHaveLength(1);
     const host = f.browserRegistrations[0]!.automation;
-    if (process.platform === 'win32') expect(host).toBeUndefined();
-    else expect(host).toBeDefined();
+    expect(host).toBeDefined();
     await f.open();
     expect(f.services).toHaveLength(1);
     expect(f.browserStartups[0]?.startupTimeoutMs).toBe(30000);
     expect(typeof f.browserStartups[0]?.onStartupTiming).toBe('function');
     expect(f.browserRegistrations[0]!.automation).toBe(host);
-    if (process.platform === 'win32') expect(f.browserStartups[0]?.desktopBrowser).toBeUndefined();
-    else {
-      expect(f.browserStartups[0]?.desktopBrowser?.endpoint).toMatch(
-        /^http:\/\/127\.0\.0\.1:\d+\/kite-page$/,
-      );
-      expect(f.browserStartups[0]?.desktopBrowser?.token.length).toBeGreaterThan(0);
-    }
+    expect(f.browserStartups[0]?.desktopBrowser?.endpoint).toMatch(
+      /^http:\/\/127\.0\.0\.1:\d+\/kite-page$/,
+    );
+    expect(f.browserStartups[0]?.desktopBrowser?.token.length).toBeGreaterThan(0);
   } finally {
     await f.close();
   }

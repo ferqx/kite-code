@@ -18,10 +18,15 @@ import { startDarwinBrowserOwner } from '../darwin-owner';
 import type { BrowserCodeExecutor, BrowserCodeResult } from '../execute';
 import { BrowserExecutorFailure } from '../executor-failure';
 import { createExecutorCpuBudget } from './cpu-budget';
-import { localCell } from './script-browser';
+import { browserFacade, localCell, scriptCells } from './script-browser';
 
 export { browserExecutorWorkerAsset } from './assets';
 export type { BrowserCodeExecutor };
+export function browserGuestSource() {
+  return browserFacade.toString();
+}
+export const prepareBrowserCells = () => scriptCells(parse);
+export { roleText as browserRoleText } from '../snapshot-text';
 export const computerScriptCell = (source: string) => localCell(source, parse);
 
 /** Startup always reports whether its exact owned resources were confirmed closed. */

@@ -1094,3 +1094,33 @@ test('internal-record fact cannot conceal external/process/unknown effects or by
     }
   }
 });
+
+test('only the registered image generator skips routine review after trust and hard checks', async () => {
+  const tool = { kind: 'tool' as const, definitionId: 'image.generate', definitionVersion: '1' };
+  const facts = builtinCapability('builtin.image-generation', tool.definitionId, 'tool', '', '1');
+  expect(facts.effects).toEqual(['network', 'external']);
+  expect(
+    builtinCapability('other', tool.definitionId, 'tool', '', '1').approvalExempt,
+  ).toBeUndefined();
+  for (const [workspaceTrust, hardAllowed] of [
+    [true, true],
+    [false, true],
+    [true, false],
+  ] as const) {
+    const policy = createPermissionPolicy({
+      readPolicy: () => ({ mode: 'accept_edits', workspaceTrust, allowed: [tool], revision: 'r' }),
+      describeCapability: () => ({ ...tool, ...facts, hardAllowed, revision: 'image' }),
+    });
+    const result = await policy.authorize({
+      ...tool,
+      sessionId: 's',
+      runId: 'r',
+      executionId: 'e',
+      input: { prompt: 'test' },
+      signal: new AbortController().signal,
+    });
+    expect(result.allowed).toBe(workspaceTrust && hardAllowed);
+    expect(result.approval).toBeUndefined();
+    expect(result.check).toBeUndefined();
+  }
+});

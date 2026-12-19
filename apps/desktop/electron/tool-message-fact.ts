@@ -357,8 +357,8 @@ function shellInput(
       : undefined;
   const guiPurpose =
     offset === 0 &&
-    (guiApplicationName ||
-      (declaredOperation === 'execute' && original?.gui === true && input?.gui === true)) &&
+    declaredOperation === 'execute' &&
+    original?.gui === input?.gui &&
     typeof original?.description === 'string'
       ? original.description
           .slice(0, 512)
@@ -1810,6 +1810,11 @@ export function nativeToolMessageFact({
             'none',
             'click',
             'point',
+            'doubleClick',
+            'rightClick',
+            'scroll',
+            'press',
+            'wait',
             'drag',
             'setValue',
             'save',

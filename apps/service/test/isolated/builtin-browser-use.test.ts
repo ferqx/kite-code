@@ -335,6 +335,12 @@ test('desktop knowledge requires both host and caller desktop capability and sta
           continue;
         }
         expect(loaded.body).toContain('KITE_AGENT_DESKTOP');
+        if (process.platform !== 'darwin') {
+          expect(loaded.body).toContain('snapshot --app');
+          expect(loaded.body).toContain('STALE_REF');
+          expect(loaded.body).not.toContain('computer_execute');
+          continue;
+        }
         expect(loaded.body).toContain('computer_execute');
         expect(loaded.body).toContain('await computer.snapshot()');
         expect(loaded.body).toContain('STALE_REF');
@@ -375,7 +381,9 @@ test('the desktop skill loads on demand through the public skill ID without a br
         .find((tool) => tool.id === 'skills.load')!
         .execute({ id: 'computer-use' }, context);
       expect(loaded.outcome).toBe('succeeded');
-      expect(loaded.content).toContain('computer_execute');
+      expect(loaded.content).toContain(
+        process.platform === 'win32' ? 'computer_execute' : 'KITE_AGENT_DESKTOP',
+      );
     } finally {
       await assembly.dispose();
     }

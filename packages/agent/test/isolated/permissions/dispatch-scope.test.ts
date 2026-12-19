@@ -204,3 +204,41 @@ test('full-user Windows Bash cannot inherit historical or narrower Store authori
     );
   }
 });
+
+test('GUI command approval must match the exact dispatch digest on every leaf', () => {
+  const snapshot: Snapshot = {
+    namespace: 'builtin.permissions',
+    version: '1',
+    data: {
+      mode: 'auto',
+      workspaceTrust: true,
+      capability: {
+        kind: 'job',
+        definitionId: 'shell.command',
+        definitionVersion: '1',
+        hardAllowed: true,
+        macosGuiShell: true,
+        guiSession: 'shell.command',
+        commandDigest: 'a'.repeat(64),
+        executionScope: { filesystem: 'full_access', network: 'internet' },
+      },
+    },
+  };
+  const run = (commandDigest: string, tool = 'shell.command') =>
+    hostExecutionScope({
+      ...context(snapshot),
+      dispatchAuthorization: {
+        revision: 'accepted',
+        snapshot,
+        acceptedGrant: {
+          contractId: 'builtin.gui.session',
+          scope: { tool, gui: 'Electron', commandDigest },
+        },
+      },
+    });
+  expect(run('a'.repeat(64))).toMatchObject({ gui: true });
+  expect(() => run('b'.repeat(64))).toThrow('macos_gui_shell_approval_required');
+  expect(() => run('a'.repeat(64), 'computer.execute')).toThrow(
+    'macos_gui_shell_approval_required',
+  );
+});

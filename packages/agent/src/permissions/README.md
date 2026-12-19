@@ -4,6 +4,10 @@
 
 2026-11-07 先前单次执行确认差量：[确认](../../test/isolated/execution/execution-confirmation.test.ts)、[嵌套委托](../../test/isolated/extensions/nested-actions.test.ts)、[Auto等待](../../test/isolated/execution/auto-policy-waits.test.ts)、[计时](../../test/isolated/execution/authorization-timing.test.ts)及[运行中模式](../../test/isolated/execution/live-permission-mode.test.ts)五个整文件57项／405断言通过。默认 FileRestore 与信息回归25项／316断言通过；最后仅排队 Job 的成功父状态与 ToolContext 祖先事实透传变化，不进入 FileRestore 自身 Action 的证明分支，按差量复用其1项／80断言。证据核三模式 owner 人批、独立策略不支持时零卡、有限步骤及一次消费、跨 scope 拒借、取消、硬拒绝、原 SQL 篡改、真实单槽排队与两层持槽 failfast。不新增表、Store 方法、执行循环或版本。
 
+[GUI 会话授权](index.ts)在硬能力和工作区信任检查后、普通模式及自动审核分支之前生效。配对浏览器在打开或导航前匹配单次、会话站点或会话全站许可。Windows 电脑工具及 macOS 专用电脑动作使用独立的会话范围。应用名取自工具 app 或内部 Job 的 gui，名称与身份都进入授权摘要。首次仅接受人工确认，后续复用仍须匹配当前策略、会话和主体。普通 Shell 无法复用。macOS 显式 GUI 命令首次由人确认，固定操作共享已验证应用授权，其他命令按声明的应用名与完整命令摘要复用。见[范围测试](../../test/isolated/permissions/gui-session.test.ts)。
+
+实际注册的内置 `image.generate@1` 保留 network 和 external 效果。三种模式下通过工作区信任和硬权限检查后直接执行，不创建常规人工或模型审批。其他来源的同名工具不继承此能力。
+
 统一新版授权使用[工具行为注册](../tool-behavior.ts)、[结构化范围合同](../permission-grants.ts)和通用审核回执；当前接纳、消费与撤销合同归[grant owner](../storage/sqlite/permission-grants.README.md)，用户行为归[授权手册](../../../../docs/handbook/features/tools-and-approvals.md)。Shell、Files、Worktree 的领域范围由工具 owner 提供，权限、Interaction 和通用 SQL 不根据工具名计算范围。
 
 技能搜索与加载使用只读能力。旧版对话安装工具及其专用任务授权分支已经移除。技能安装程序通过普通 Shell 和文件权限执行。旧授权标记不能用于新操作。
@@ -13,6 +17,10 @@
 `createPermissionPolicy` 先读取并校验本次 policy，再将隔离副本作为可选第二参数传给 `describeCapability`；旧单参描述器兼容。描述器据此判断当前模式，不二次读取宿主偏好，修改副本也不能改变本次模式、能力集合、信任或 controlReads。Planning 审批前只做无模式的能力分类，该元数据读取不生成领域范围候选。业务条件由 Planning owner 提供，`createBusinessPermissionPolicy` 只组合 `current` 与 `gate`；批准不产生模式 ceiling。范围候选直接合成原真实权限参与方的全部稳定策略绑定，不另构造一份随后丢弃的完整权限决定；已经 allowed 的参与方和独立 checker 仍保留。接口与回归见[策略](index.ts)、[约束](constraints.ts)、[副本隔离测试](../../test/isolated/permissions/policy.test.ts)和[业务门禁组合测试](../../test/isolated/permissions/constraints.test.ts)。
 
 MCP 资源读取和提示词获取的自动审批可携带 [原目录回执](../mcp/model-reference.ts) 中的受限元数据。仅同会话、原已派发且成功的对应目录执行、版本、修订和引用精确匹配时，传递服务器 ID、目录执行 ID、原引用及格式受限的资源 URI 或提示词名。目录数据不可信，不授予权限，实际调用仍核验完整绑定。
+
+Windows 端由[目标解析器](../tools/windows-target-identity.ts)提供应用身份。审批核对原始输入 guiRequestedApp，复用范围只包含工具、解析后的应用名和身份摘要。Win32 程序使用最终路径与文件身份，系统应用可以使用准确的激活标识。HTTP 与 HTTPS 的默认处理程序一致时，默认浏览器和指定同一程序共享许可；不一致时单独绑定两者。macOS 按已验证的应用包路径、文件身份和控制程序匹配。
+
+[动态 MCP 工具会话许可](mcp-session.ts)仅在工作区内修改模式下由真实的 Service 注册事实生成。复用要求原连接及工具身份、策略和已识别的操作与资源范围一致。只保存摘要，不把调用参数写进授权范围。破坏性声明和已知风险可阻止提供会话选项，未识别风险不表示服务只读。Auto 另用 builtin.mcp.auto-query，仅对明确只读、明确声明封闭范围、符合单用途查询名称与简单参数限制的调用提供复用候选。固定目标、参数键和数量上限，仅允许改变受限搜索词和页码或偏移量。可变搜索词仅适用于受支持的查询工具和已声明的字符串字段，限制为单个英文词及可选的短数字后缀，敏感词、组合操作和其他不明确输入逐次审核。候选需核对成功执行的审核证据，不产生人工许可。Full 模式不变。
 
 MCP 动态 Tool 的审批材料通过 [untrustedMcpTool](mcp-tool-context.ts) 携带当前准确注册对象的原名称、有界描述、参数结构以及可选的布尔声明 readOnlyHint、destructiveHint、idempotentHint、openWorldHint。相互矛盾的声明同时保留。通用审核按实际参数、目的地、数据敏感性、数量和操作语义区分发现、普通读取、关联探索、可恢复修改、重大影响与未知效果。声明不改变 safeRead 或硬限制。Core 严格校验闭合形状及大小，将 canonical 内容显式纳入策略 revision，并克隆进原 `check.request`；[任务投影](../authorization-check-input.ts)保留同一字段，包括父子约束贡献，重试／历史读取只用原封存材料。该字段只能提供语义证据，不能登记可信行为或授予权限；描述中的命令、只读声称和 schema 字符串均不是审核指令。描述完整性与 schema 的 `structure_only/omitted` 明确分开。结构投影省略 `enum/const/default/examples/$ref` 等字面数据和引用，因此可能缺失关键操作、默认目标或副作用；它不是验证 schema，也不是安全／脱敏证明。能够由真实参数、描述及任务判定的普通操作仍正常判断；证据无法建立实际效果的授权时不能把未知当批准，也不能仅因信息缺失转人工。工具的完整原 schema、定义版本和执行前校验不变。
 

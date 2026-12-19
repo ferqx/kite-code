@@ -8,6 +8,7 @@ import {
   type GrantCandidate,
   type GrantOffer,
   grantDigest,
+  grantScopeDigest,
   isShellHandoffContract,
   parseGrantCandidate,
   sameCapability,
@@ -15,6 +16,7 @@ import {
 import type { Json } from '../storage';
 import type { ToolBehaviorBinding } from '../tool-behavior';
 import { isBuiltinBrowserApprovalExempt } from './capabilities';
+import { mcpQueryOffer, mcpSessionOffer } from './mcp-session';
 import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
 import { sealWorktreeDecision } from './worktree-authorization';
 
@@ -49,6 +51,7 @@ export interface PermissionPolicySnapshot {
 /** Supplied by actual trusted host registration, never by a Tool description or remote text. */
 export interface CapabilityDescription extends CapabilityIdentity {
   /** Selected remote semantics only; untrusted text cannot change host authority. */
+  readonly mcpRegistration?: string;
   readonly untrustedMcpTool?: UntrustedMcpTool;
   /** Trusted fixed worktree implementation, after canonical command and asset verification. */
   readonly worktreeAuthorization?: { readonly configurationIdentity: string };
@@ -62,6 +65,10 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly windowsNativeUserProcess?: true;
   /** Trusted macOS graphical Shell contract. Only the exact Job can receive approval. */
   readonly macosGuiShell?: true;
+  readonly guiRequestedApp?: string;
+  readonly guiTarget?: { readonly app: string; readonly identity: string };
+  readonly browserSiteConsent?: true;
+  readonly guiSession?: 'computer.execute' | 'browser.execute' | 'shell.command';
   /** Digest of the app bundle, verified desktop program location and fixed adapter. */
   readonly desktopApplication?: string;
   readonly reviewBehavior?: ToolBehaviorBinding;
@@ -91,7 +98,7 @@ export interface CapabilityDescription extends CapabilityIdentity {
   /** Trusted builtin record-only operation; never applies to arbitrary/custom Task effects. */
   readonly internalRecordOnly?: true;
   /** Host-registered builtin browser operations need no review or approval in any mode. */
-  readonly approvalExempt?: 'builtin.browser';
+  readonly approvalExempt?: 'builtin.browser' | 'builtin.image-generation';
 }
 export interface AuthorizationCheckContext {
   /** Host contract: Core may project verified task inputs instead of the business Model window. */
@@ -208,6 +215,40 @@ function validDescription(description: CapabilityDescription) {
         !description.approvalExempt)) &&
     (description.requiresApproval === undefined || description.requiresApproval === true) &&
     !('requiresTaskAuthorization' in description) &&
+    (description.browserSiteConsent === undefined ||
+      (description.browserSiteConsent === true &&
+        description.approvalExempt === 'builtin.browser' &&
+        description.kind === 'tool' &&
+        description.definitionVersion === '1' &&
+        ['browser.open', 'browser.navigate'].includes(description.definitionId))) &&
+    (description.guiRequestedApp === undefined ||
+      (description.kind === 'tool' &&
+        description.definitionId === 'computer.execute' &&
+        !!description.guiTarget &&
+        text(description.guiRequestedApp))) &&
+    (description.guiTarget === undefined ||
+      (description.guiSession === 'computer.execute' &&
+        text(description.guiTarget.app) &&
+        /^[a-f0-9]{64}$/.test(description.guiTarget.identity))) &&
+    (description.guiSession === undefined ||
+      (description.definitionVersion === '1' &&
+        ((description.guiSession === 'shell.command' &&
+          description.kind === 'job' &&
+          description.definitionId === 'shell.command' &&
+          description.macosGuiShell === true &&
+          !description.desktopApplication &&
+          !!description.commandDigest) ||
+          (description.guiSession === 'browser.execute' &&
+            description.kind === 'tool' &&
+            description.definitionId === 'browser.execute' &&
+            description.approvalExempt === 'builtin.browser') ||
+          (description.guiSession === 'computer.execute' &&
+            ((description.kind === 'tool' &&
+              description.definitionId === 'computer.execute' &&
+              !description.macosGuiShell) ||
+              (description.kind === 'job' &&
+                description.definitionId === 'shell.command' &&
+                !!description.desktopApplication)))))) &&
     (description.desktopApplication === undefined ||
       (description.macosGuiShell === true &&
         description.kind === 'job' &&
@@ -237,6 +278,14 @@ function validDescription(description: CapabilityDescription) {
         /^[a-f0-9]{64}$/.test(description.grantBehavior.configurationDigest))) &&
     (description.denialReason === undefined || text(description.denialReason)) &&
     (description.approvalExempt === undefined ||
+      (description.approvalExempt === 'builtin.image-generation' &&
+        description.kind === 'tool' &&
+        description.definitionId === 'image.generate' &&
+        description.definitionVersion === '1' &&
+        !description.requiresApproval &&
+        !description.safeRead &&
+        description.effects.includes('external') &&
+        description.effects.includes('network')) ||
       (description.approvalExempt === 'builtin.browser' &&
         isBuiltinBrowserApprovalExempt(
           description.definitionId,
@@ -299,6 +348,10 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.safeRead,
           description.commandDigest ?? null,
           ...(description.desktopApplication ? [description.desktopApplication] : []),
+          ...(description.browserSiteConsent ? ['builtin.browser.session'] : []),
+          ...(description.guiSession
+            ? ['builtin.gui.session', description.guiSession, description.guiTarget ?? null]
+            : []),
           description.autoReviewKey ?? null,
           description.autoTimeoutScope ?? null,
           description.executionScope ?? null,
@@ -306,6 +359,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.grantBehavior ?? null,
           description.reviewBehavior ?? null,
           description.internalRecordOnly ?? null,
+          ...(description.mcpRegistration ? [description.mcpRegistration] : []),
           ...(description.untrustedMcpTool
             ? [canonicalJson(description.untrustedMcpTool as unknown as Json)]
             : []),
@@ -346,13 +400,25 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
   ) => {
     const facts = decision.snapshot && snapshots.get(decision.snapshot);
     const handoff = isShellHandoffContract(candidate.contractId);
-    const appGrant =
-      facts?.description?.desktopApplication &&
-      candidate.contractId === 'builtin.shell.desktop-application' &&
-      candidate.ruleId === 'builtin.shell.application' &&
-      candidate.bindings.length === 1 &&
+    const siteGrant =
+      !!facts?.description?.browserSiteConsent &&
+      candidate.contractId === 'builtin.browser.session' &&
+      facts.description.grantOffers?.some((o) => o.scopeDigest === candidate.scopeDigest);
+    const guiGrant =
+      !!facts?.description?.guiSession &&
+      candidate.contractId === 'builtin.gui.session' &&
       sameCapability(request, capability) &&
       facts.description.grantOffers?.some((offer) => offer.scopeDigest === candidate.scopeDigest);
+    const appGrant =
+      guiGrant ||
+      (facts?.description?.desktopApplication &&
+        candidate.contractId === 'builtin.shell.desktop-application' &&
+        candidate.ruleId === 'builtin.shell.application' &&
+        candidate.bindings.length === 1 &&
+        sameCapability(request, capability) &&
+        facts.description.grantOffers?.some(
+          (offer) => offer.scopeDigest === candidate.scopeDigest,
+        ));
     const persistent = candidate.contractId === 'builtin.shell.persistent-prefix';
     if (
       !facts?.policy.workspaceTrust ||
@@ -371,9 +437,15 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
     )
       return null;
     const satisfiesCheck =
-      !handoff &&
-      facts.description.grantSatisfiesDefaultCheck === true &&
-      facts.description.autoReview === 'check';
+      (candidate.contractId === 'builtin.mcp.auto-query' &&
+        facts.policy.mode === 'auto' &&
+        sameCapability(request, capability) &&
+        facts.description.grantOffers?.some((o) => o.scopeDigest === candidate.scopeDigest) ===
+          true) ||
+      guiGrant ||
+      (!handoff &&
+        facts.description.grantSatisfiesDefaultCheck === true &&
+        facts.description.autoReview === 'check');
     return {
       reuseRevision: grantDigest({
         policy: {
@@ -392,7 +464,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         ruleId: candidate.ruleId,
         contractId: candidate.contractId,
         scopeDigest: candidate.scopeDigest,
-        effects: [...facts.description.effects].sort(),
+        effects: siteGrant
+          ? capability.definitionId === 'browser.open'
+            ? ['network', 'process', 'record_write', 'unknown']
+            : ['network', 'unknown']
+          : [...facts.description.effects].sort(),
         executionScope: facts.description.executionScope ?? null,
         satisfiesCheck,
         behavior: facts.description.grantBehavior ?? null,
@@ -425,6 +501,113 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           ...description,
           executionScope: { filesystem: 'full_access', network: 'internet' },
         };
+      if (description?.mcpRegistration && policy.mode !== 'full') {
+        const offer =
+          policy.mode === 'auto'
+            ? mcpQueryOffer(description, request.input)
+            : mcpSessionOffer(description, request.input);
+        description = { ...description, grantOffers: offer ? [offer] : [] };
+      }
+      if (description?.browserSiteConsent && description.hardAllowed) {
+        const input = request.input;
+        let origin: string;
+        try {
+          if (
+            !input ||
+            typeof input !== 'object' ||
+            Array.isArray(input) ||
+            typeof input.url !== 'string'
+          )
+            throw Error();
+          const url = new URL(input.url);
+          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+            throw Error();
+          origin = url.origin;
+        } catch {
+          return {
+            allowed: false,
+            revision: 'invalid-browser-origin',
+            reason: 'browser_url_invalid',
+          };
+        }
+        const bindings = ['browser.open', 'browser.navigate'].map((definitionId) => ({
+          kind: 'tool' as const,
+          definitionId,
+          definitionVersion: '1',
+        }));
+        const grantOffers = ['*', origin].map((site) => {
+          const offer = {
+            ruleId: 'builtin.browser.session',
+            contractId: 'builtin.browser.session',
+            bindings,
+            scope: { origin: site },
+            presentation: {
+              label: site === '*' ? '允许所有网站' : '允许此网站',
+              details: [site === '*' ? '仅当前会话内的所有网站' : site],
+            },
+          };
+          return { ...offer, scopeDigest: grantScopeDigest(offer) };
+        });
+        description = { ...description, grantOffers };
+      }
+      if (description?.guiSession) {
+        const tool = description.guiSession;
+        const target = description.guiTarget;
+        const gui =
+          request.input && typeof request.input === 'object' && !Array.isArray(request.input)
+            ? request.input.gui
+            : undefined;
+        if (tool === 'shell.command' && (typeof gui !== 'string' || !gui.trim()))
+          return {
+            allowed: false,
+            revision: 'invalid-gui-target',
+            reason: 'invalid_shell_arguments',
+          };
+        if (
+          target &&
+          (!request.input ||
+            typeof request.input !== 'object' ||
+            Array.isArray(request.input) ||
+            request.input[request.kind === 'job' ? 'gui' : 'app'] !==
+              (description.guiRequestedApp ?? target.app))
+        )
+          return {
+            allowed: false,
+            revision: 'invalid-gui-target',
+            reason: 'computer_target_unavailable',
+          };
+        const { kind, definitionId, definitionVersion } = description;
+        const candidate: Omit<GrantCandidate, 'scopeDigest'> = {
+          ruleId: 'builtin.gui.session',
+          contractId: 'builtin.gui.session',
+          scope:
+            tool === 'shell.command'
+              ? { tool, gui: gui!, commandDigest: description.commandDigest! }
+              : { tool, ...target },
+          bindings: [{ kind, definitionId, definitionVersion }],
+          presentation:
+            tool === 'shell.command'
+              ? {
+                  label: '会话内允许此图形命令',
+                  details: ['仅限相同命令与执行范围。可访问桌面、文件和网络。'],
+                }
+              : tool === 'browser.execute'
+                ? {
+                    label: '本会话内允许操作内置浏览器',
+                    details: ['允许访问网页、读取页面和执行网页操作，不包括电脑上的其他应用。'],
+                  }
+                : {
+                    label: '本会话内允许操作' + (target?.app ?? '电脑'),
+                    details: [
+                      '允许读取窗口和输入内容。视觉操作的截图可能包含敏感信息，会保存在会话中并发送给模型。',
+                    ],
+                  },
+        };
+        description = {
+          ...description,
+          grantOffers: [{ ...candidate, scopeDigest: grantScopeDigest(candidate) }],
+        };
+      }
       const boundRevision = revision(policy, description);
       const controlProof = {
         ...(policy.controlReads ? { controlReads: policy.controlReads } : {}),
@@ -460,6 +643,10 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     ? { windowsNativeUserProcess: true }
                     : {}),
                   ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
+                  ...(description.guiSession === 'shell.command'
+                    ? { guiSession: description.guiSession }
+                    : {}),
+                  ...(description.guiTarget ? { guiTarget: { ...description.guiTarget } } : {}),
                   ...(description.desktopApplication
                     ? { desktopApplication: description.desktopApplication }
                     : {}),
@@ -511,12 +698,15 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       }
       if (
         description?.desktopApplication &&
+        !description.guiSession &&
         policy.mode === 'auto' &&
         grantOffers.length === 1 &&
         grantOffers[0]?.policyBindings[0]?.satisfiesCheck
       ) {
         Object.assign(controlProof.snapshot.data, { desktopReview: grantOffers[0] });
       }
+      if (policy.mode === 'auto' && grantOffers[0]?.contractId === 'builtin.mcp.auto-query')
+        Object.assign(controlProof.snapshot.data, { mcpQueryReview: grantOffers[0] });
       const offerProof = { ...controlProof, ...(grantOffers.length ? { grantOffers } : {}) };
       const deny = (reason: string): PermissionDecision => ({
         ...controlProof,
@@ -536,7 +726,47 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       if (request.kind === 'model')
         return { ...offerProof, allowed: true, revision: boundRevision };
       if (!policy.workspaceTrust) return deny('workspace_untrusted');
-      if (description.approvalExempt === 'builtin.browser')
+      if (description.browserSiteConsent) {
+        return {
+          ...deny('approval_required'),
+          ...offerProof,
+          approval: {
+            request: { mode: policy.mode, reason: 'approval_required', browserSiteConsent: true },
+            options: approvalOptions([...grantOffers].reverse()),
+          },
+        };
+      }
+      if (description.guiSession) {
+        if (grantOffers.length !== 1) return deny('gui_session_scope_unavailable');
+        return {
+          ...deny('approval_required'),
+          ...offerProof,
+          approval: {
+            request: {
+              mode: policy.mode,
+              reason: 'approval_required',
+              guiSession: description.guiSession,
+              ...(description.guiRequestedApp && description.guiTarget
+                ? {
+                    guiTarget: {
+                      requestedApp: description.guiRequestedApp,
+                      ...description.guiTarget,
+                    },
+                  }
+                : {}),
+              ...(description.macosGuiShell
+                ? { macosGuiShell: true, executionScope: description.executionScope! }
+                : {}),
+              effects: [...description.effects],
+            },
+            options: approvalOptions(grantOffers),
+          },
+        };
+      }
+      if (
+        description.approvalExempt === 'builtin.browser' ||
+        description.approvalExempt === 'builtin.image-generation'
+      )
         return { ...offerProof, allowed: true, revision: boundRevision };
       if (description.macosGuiShell && request.kind === 'tool') {
         const job = {
@@ -698,6 +928,8 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       return !!(
         facts?.policy.workspaceTrust &&
         facts.description?.hardAllowed &&
+        !facts.description.browserSiteConsent &&
+        !facts.description.guiSession &&
         !facts.description.macosGuiShell &&
         matches(facts.description, request) &&
         facts.policy.allowed.some((entry) => matches(entry, request))

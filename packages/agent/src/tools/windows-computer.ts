@@ -1,16 +1,54 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import type { Json, ToolDefinition, ToolResult } from '../extensions';
+import type { DesktopPreview } from '../jobs/desktop-preview';
 import { launchIdentity, verifyLaunchIdentities } from '../jobs/launch-identity';
 import type { BrowserCodeExecutor } from './browser/execute';
+import type { DesktopVisual } from './computer-vision';
 import { windowsBrowser } from './windows-browser';
 import { calculatorDisplay, verifiedCalculatorKey, windowsCalculator } from './windows-calculator';
 import { windowsComputerError } from './windows-computer-error';
+import { WindowsVision } from './windows-computer-vision';
+import { waitForWindowsText } from './windows-computer-wait';
+import { verifyWindowsOwner, windowsTargetIdentity } from './windows-target-identity';
+
+function identityFor(programDigest: string, target: ReturnType<typeof windowsTargetIdentity>) {
+  return createHash('sha256')
+    .update(JSON.stringify(['win32', programDigest, target.app, target.identity]))
+    .digest('hex');
+}
+export function windowsComputerCapability(
+  input: Json,
+  programDigest?: string,
+  association?: Parameters<typeof windowsTargetIdentity>[1],
+  stamp?: Parameters<typeof windowsTargetIdentity>[2],
+  resolve?: Parameters<typeof windowsTargetIdentity>[3],
+) {
+  const app = input && typeof input === 'object' && !Array.isArray(input) ? input.app : null;
+  if (typeof app !== 'string' || !validApplication(app) || !programDigest)
+    return { hardAllowed: false, denialReason: 'computer_target_unavailable' } as const;
+  let target: ReturnType<typeof windowsTargetIdentity>;
+  try {
+    target = windowsTargetIdentity(app, association, stamp, resolve);
+  } catch {
+    return { hardAllowed: false, denialReason: 'computer_target_unavailable' } as const;
+  }
+  return {
+    guiSession: 'computer.execute',
+    guiTarget: { app: target.app, identity: identityFor(programDigest, target) },
+    guiRequestedApp: app,
+    safeRead: false,
+    effects: ['process', 'external'],
+  } as const;
+}
+function validApplication(app: string) {
+  return /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,99}$/u.test(app) && !/[. ]$/.test(app);
+}
 
 // Detect explicit legacy invocations, without blocking searches for the package name.
 export function invokesWindowsDesktop(command: string) {
-  return /(?:^|[;&|(\r\n])\s*(?:call\s+|start-process\s+)?(?:["'](?:[^"'\r\n]*[\\/])?|[^\s"';&|()]*[\\/])?(?:agent-desktop|kite-disclosure)(?:\.exe)?["']?(?=\s|$|[;&|)])/i.test(
+  return /(?:^|[;&|(\r\n])\s*(?:call\s+|start-process\s+)?(?:["'](?:[^"'\r\n]*[\\/])?|[^\s"';&|()]*[\\/])?(?:agent-desktop|kite-disclosure|kite-window)(?:\.exe)?["']?(?=\s|$|[;&|)])/i.test(
     command,
   );
 }
@@ -119,11 +157,17 @@ export function windowsTarget(view: View | undefined, method: string, args: Reco
 
 export function createWindowsComputerTool(
   createExecutor: (scope: string) => Promise<BrowserCodeExecutor>,
-  controls: { desktopEnabled?: () => boolean; desktopAccess?: () => Promise<boolean> },
+  controls: {
+    desktopPreview?: DesktopPreview;
+    desktopVisual?: DesktopVisual;
+    desktopEnabled?: () => boolean;
+    desktopAccess?: () => Promise<boolean>;
+  },
   program: string,
   digest: string,
   disclosureDigest?: string,
 ): ToolDefinition {
+  const vision = controls.desktopVisual ? new WindowsVision(controls.desktopVisual) : undefined;
   // Bind once, but an optional asset disappearing must not prevent unrelated tools loading.
   let identity: ReturnType<typeof launchIdentity> | undefined;
   try {
@@ -146,12 +190,24 @@ export function createWindowsComputerTool(
     version: '1',
     model: { name: 'computer_execute' },
     description:
-      'Run isolated JavaScript against one authorized Windows application by exact process name. For a local browser use app default-browser unless the user named one. To navigate call await computer.launch({url}) with an HTTP(S) address, then snapshot the returned window to verify the page. Never type a URL into the address bar. Await computer.status(), launch(), snapshot({windowId?}), click({ref}) or setValue({ref,text}) for empty fields. A snapshot lists windows or returns window, state, text and controls. Use only a control from the latest snapshot in this script, then snapshot again to verify. Return the final expression or console.log. Never replay uncertain effects.',
+      'Run isolated JavaScript against one authorized Windows application by exact process name. For a local browser use app default-browser unless the user named one. To navigate call await computer.launch({url}) with an HTTP(S) address, then snapshot the returned window to verify the page. Never type a URL into the address bar. Await computer.status(), launch(), snapshot({windowId?}), wait({windowId,text,timeoutMs?}) for visible text (1-15000 ms, default 5000; returns a fresh snapshot), click({ref}) or setValue({ref,text}) for empty fields. A snapshot lists windows or returns window, state, text and controls. Use only a control from the latest snapshot in this script, then snapshot again to verify. Return the final expression or console.log. Never replay uncertain effects.' +
+      (vision
+        ? ' Only with visual:true, request snapshot({windowId,gesture}) for click, doubleClick, rightClick, drag, scroll or press. Use returned imageRef once in the next visual call. Verify afterward.'
+        : ''),
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       required: ['app', 'code'],
       properties: {
+        ...(vision
+          ? {
+              visual: {
+                type: 'boolean' as const,
+                description:
+                  'Allow sending the selected window screenshot to the model or acting on a previous image.',
+              },
+            }
+          : {}),
         app: { type: 'string', minLength: 1, maxLength: 100 },
         code: { type: 'string', minLength: 1, maxLength: 16384 },
         description: {
@@ -164,6 +220,9 @@ export function createWindowsComputerTool(
     },
     async execute(input, context) {
       const { app, code } = input as { app: string; code: string };
+      const visual = (input as { visual?: boolean }).visual === true;
+      let observation: Awaited<ReturnType<WindowsVision['capture']>> | undefined;
+      let previewWindow: string | undefined;
       const { signal } = context;
       const session = randomUUID();
       const calculator = windowsCalculator(app);
@@ -175,6 +234,7 @@ export function createWindowsComputerTool(
         view: View | undefined,
         owner: { pid: Json | undefined; instance: Json | undefined } | undefined,
         pending: Promise<Json> | undefined;
+      let waitDeadline: number | undefined;
       let uncertain = false,
         count = 0,
         stopped: ToolResult | undefined;
@@ -195,20 +255,46 @@ export function createWindowsComputerTool(
                   ? ' Inspect prior actions before continuing. Do not replay.'
                   : ''),
             };
+      let pinned: ReturnType<typeof windowsTargetIdentity> | undefined;
+      const accepted = context.dispatchAuthorization?.acceptedGrant;
+      function checkTarget() {
+        check(accepted, 'computer_target_unavailable');
+        const scope = record(accepted.scope);
+        const resolved = windowsTargetIdentity(app);
+        check(
+          accepted?.contractId === 'builtin.gui.session' &&
+            scope.tool === 'computer.execute' &&
+            scope.app === resolved.app,
+          'computer_target_unavailable',
+        );
+        check(identityFor(digest, resolved) === scope.identity, 'computer_target_unavailable');
+        pinned = resolved;
+      }
+      function expectedImage() {
+        return browser?.address?.startsWith('http:') && pinned?.http ? pinned.http : pinned?.launch;
+      }
       async function allowed() {
         signal.throwIfAborted();
         check(controls.desktopEnabled?.() !== false, 'computer_control_disabled');
         if (controls.desktopAccess)
           check(await controls.desktopAccess(), 'computer_access_required');
         check(bound?.digest === digest, 'computer_program_changed');
+        checkTarget();
       }
       async function run(command: string, args: string[], text?: string): Promise<Json> {
         await allowed();
         check(bound, 'computer_program_changed');
+        const image = expectedImage();
+        if (image && command === 'launch') args[1] = image;
+        if (image && owner && ['click', 'set-value', 'expand', 'snapshot'].includes(command))
+          verifyWindowsOwner(owner.pid, image);
         const native = command === 'expand' ? disclosure : bound;
         check(native, 'computer_disclosure_unavailable');
         verifyLaunchIdentities([native]);
         signal.throwIfAborted();
+        const timeout =
+          waitDeadline === undefined ? 30000 : Math.ceil(waitDeadline - performance.now());
+        check(timeout > 0, 'computer_wait_timeout');
         const changes = ['launch', 'click', 'set-value', 'expand'].includes(command);
         const result = await new Promise<Json>((resolve, reject) => {
           const child = execFile(
@@ -218,7 +304,7 @@ export function createWindowsComputerTool(
               cwd: dirname(bound.canonical),
               shell: false,
               windowsHide: true,
-              timeout: 30000,
+              timeout,
               maxBuffer: 2 * 1024 * 1024,
               encoding: 'utf8',
               env: Object.fromEntries(
@@ -232,6 +318,11 @@ export function createWindowsComputerTool(
             (error, stdout) => {
               signal.removeEventListener('abort', abort);
               try {
+                if (
+                  waitDeadline !== undefined &&
+                  (error?.killed || performance.now() >= waitDeadline)
+                )
+                  throw Error('computer_wait_timeout');
                 const response = record(JSON.parse(stdout));
                 check(response.command === command);
                 if (response.ok === false) {
@@ -286,6 +377,30 @@ export function createWindowsComputerTool(
         const previous = view;
         view = undefined;
         if (!readback) check(++count <= 32, 'computer_action_limit');
+        if (
+          'imageRef' in args ||
+          ['drag', 'press', 'scroll', 'doubleClick', 'rightClick'].includes(method)
+        ) {
+          check(visual && vision && count === 1, 'computer_visual_required');
+          await allowed();
+          const response = await vision.act(context, app, method, args, () => {
+            uncertain = true;
+          });
+          if (response.sent !== true) {
+            if (
+              [
+                'computer_native_POLICY_DENIED',
+                'computer_target_unavailable',
+                'computer_image_stale',
+              ].includes(response.error ?? '')
+            )
+              uncertain = false;
+            throw Error(response.error ?? 'computer_delivery_unknown');
+          }
+          uncertain = false;
+          computerAction = { kind: method === 'click' ? 'point' : method, target: app };
+          return { delivery: 'sent_unverified', verify: true };
+        }
         if (method === 'status' || method === 'launch') {
           check(Object.keys(args).every((key) => method === 'launch' && key === 'url'));
           if (method === 'launch') {
@@ -337,14 +452,37 @@ export function createWindowsComputerTool(
               record(record(record(data).permissions).accessibility).state ?? 'unknown',
           };
         }
+        if (method === 'wait') {
+          if (['none', 'status', 'snapshot'].includes(computerAction.kind))
+            computerAction = { kind: method, target: app };
+          try {
+            return await waitForWindowsText(
+              args,
+              signal,
+              async (windowId, deadline) => {
+                waitDeadline = deadline;
+                const observed = await dispatch('snapshot', { windowId }, true);
+                return { view: observed, owner };
+              },
+              previous?.window === args.windowId ? owner : undefined,
+            );
+          } finally {
+            waitDeadline = undefined;
+          }
+        }
         if (method === 'snapshot') {
-          check(Object.keys(args).every((k) => k === 'windowId'));
+          check(Object.keys(args).every((k) => k === 'windowId' || k === 'gesture'));
+          if (args.gesture !== undefined)
+            check(visual && vision && !observation && count === 1, 'computer_visual_required');
           browser ??= windowsBrowser(app);
-          const processName = browser?.processName ?? calculator?.process ?? app;
+          check(pinned, 'computer_target_unavailable');
+          const processName = pinned.http ? (browser?.processName ?? pinned.app) : pinned.app;
           const list = await run('list-windows', ['--app', processName]);
           check(Array.isArray(list), 'computer_windows_unavailable');
           const windows = list.map((item) => {
-            const { id, title } = record(item);
+            const { id, title, pid } = record(item);
+            const image = expectedImage();
+            if (image) verifyWindowsOwner(pid, image);
             check(typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id) && !id.startsWith('-'));
             return { id, title: typeof title === 'string' ? title : '' };
           });
@@ -373,6 +511,26 @@ export function createWindowsComputerTool(
           ]);
           view = windowsView(data, win.id);
           if (calculator) display = calculatorDisplay(record(data).tree!);
+          if (!readback && controls.desktopVisual) {
+            const target = {
+              ...owner,
+              app,
+              processName,
+              windowId: win.id,
+              sessionId: context.sessionId,
+            };
+            await allowed();
+            if (args.gesture !== undefined && vision) {
+              observation = await vision.capture(context, target, args.gesture);
+              return { ...structuredClone(view), ...observation.info };
+            }
+            if (controls.desktopPreview && previewWindow !== win.id) {
+              previewWindow = win.id;
+              await controls
+                .desktopVisual({ ...target, action: 'preview', jobId: context.executionId }, signal)
+                .catch(() => {});
+            }
+          }
           return structuredClone(view);
         }
         const target = windowsTarget(previous, method, args);
@@ -418,11 +576,7 @@ export function createWindowsComputerTool(
       }
       let result: ToolResult;
       try {
-        check(
-          typeof app === 'string' &&
-            /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,99}$/u.test(app) &&
-            !/[. ]$/.test(app),
-        );
+        check(typeof app === 'string' && validApplication(app));
         await allowed();
         executor = await createExecutor(context.executionId);
         const value = await executor.execute({
@@ -462,10 +616,23 @@ export function createWindowsComputerTool(
         );
       } finally {
         if (pending) await pending.catch(() => {});
+        if (previewWindow)
+          await controls
+            .desktopPreview?.({
+              phase: 'end',
+              jobId: context.executionId,
+              sessionId: context.sessionId,
+            })
+            .catch(() => {});
         if (executor && !(await executor.close().catch(() => ({ confirmed: false }))).confirmed) {
           uncertain = true;
           stopped = failure('computer_cleanup_failed');
         }
+      }
+      if (observation && !stopped && result.outcome === 'succeeded') {
+        result.artifactRefs = [observation.artifact];
+        result.modelImages = [observation.artifact];
+        result.content = JSON.stringify({ ...JSON.parse(result.content), ...observation.info });
       }
       return stopped ?? result;
     },

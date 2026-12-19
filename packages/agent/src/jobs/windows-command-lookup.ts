@@ -44,6 +44,13 @@ export function windowsCommandLookup(
   const name =
     missingCommand(stderr, powerShell) ??
     (!powerShell && emptyStdout && !stderr ? silentBashProbeMiss(command, exitCode) : undefined);
+  return windowsExecutableCandidates(name, env);
+}
+
+export function windowsExecutableCandidates(
+  name: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+) {
   if (
     !name ||
     name.length > 128 ||
@@ -55,7 +62,7 @@ export function windowsCommandLookup(
   const candidates: Candidate[] = [];
   const found = new Set<string>();
   const environment = new Map(
-    Object.entries(env).map(([key, value]) => [key.toUpperCase(), value]),
+    Object.entries(env).map(([key, value]) => [key.toUpperCase(), value ?? '']),
   );
 
   function localPath(value: string): string | undefined {

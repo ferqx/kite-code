@@ -395,6 +395,133 @@
   margin-top: 8px;
   gap: 6px;
 }
+.kite-client .operation-consent {
+  padding: 16px 18px;
+}
+.kite-client .operation-consent h3 {
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 600;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.kite-client .operation-consent .approval-tool-line {
+  height: auto;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--background) 72%, var(--card));
+  padding: 0;
+}
+.kite-client .operation-consent .approval-command {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 10em;
+  padding: 8px 12px;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+  text-overflow: clip;
+}
+.kite-client .operation-consent .approval-actions {
+  margin-top: 14px;
+}
+.kite-client .operation-consent [data-key] {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font: inherit;
+  font-size: 11px;
+}
+.kite-client .operation-consent [data-key]::before {
+  content: attr(data-key);
+}
+.kite-client .operation-scope-info::after {
+  content: "ⓘ";
+  margin-inline-start: 16px;
+  color: var(--muted-foreground);
+}
+.kite-client .native-approval-group:has(.gui-consent, .operation-consent) {
+  padding: 0;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--card) 96%, var(--foreground));
+  box-shadow: 0 3px 12px var(--composer-shadow-color);
+}
+.kite-client .gui-consent {
+  container: consent / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 16px 18px;
+  color: var(--foreground);
+  --consent-accent: #27b6ce;
+}
+.kite-client .gui-consent:has([data-browser]) {
+  --consent-accent: #52cc98;
+}
+.kite-client .gui-consent-source {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.kite-client .gui-consent h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.55;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.kite-client .gui-consent bdi {
+  margin-inline: 0.3em;
+  font-weight: 650;
+  background: linear-gradient(
+    transparent 68%,
+    color-mix(in srgb, var(--consent-accent) 30%, transparent) 68%
+  );
+}
+.kite-client .gui-consent-command {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 10em;
+  overflow: auto;
+  font-size: 12px;
+}
+.kite-client .gui-consent p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.kite-client .gui-consent .approval-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.kite-client .gui-consent .approval-actions .button {
+  height: auto;
+  min-height: 32px;
+  padding: 5px 14px;
+  white-space: normal;
+}
+@container consent (max-width: 310px) {
+  .kite-client .gui-consent .approval-actions .button {
+    padding-inline: 10px;
+  }
+}
+.kite-client .browser-site-consent bdi {
+  color: var(--link, #268cff);
+  background: none;
+}
+.kite-client .browser-site-consent .approval-actions .approval-all-sites {
+  margin-inline-end: auto;
+  padding-inline: 4px;
+  color: var(--muted-foreground);
+}
+.kite-client .browser-site-consent .approval-split > .button:last-child {
+  padding-inline: 0;
+}
 .kite-client .approval-submission {
   min-width: 0;
   overflow: hidden;

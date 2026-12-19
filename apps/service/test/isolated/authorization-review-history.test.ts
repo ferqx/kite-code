@@ -19,6 +19,7 @@ import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore, preflightSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Json } from '@kite-ai/agent/storage';
+import { defaultWindowsPathSecurity, privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { createFixedModel } from '@kite-ai/ai';
 import { canonicalJson } from '../../../../packages/agent/src/json';
 import { startService } from '../../src';
@@ -428,9 +429,14 @@ test('same-major legacy pending Auto attachment profile is rejected without expo
         throw Error('invalid_fixture_path');
       const path = join(root, relative),
         bytes = Buffer.from(file.data, 'base64');
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      writeFileSync(path, bytes, { mode: file.mode });
-      chmodSync(path, file.mode);
+      // POSIX modes alone do not establish the private Windows profile ACL.
+      privateDirectory(dirname(path));
+      const security = defaultWindowsPathSecurity();
+      if (security) security.writePrivateFile(path, bytes);
+      else {
+        writeFileSync(path, bytes, { mode: file.mode });
+        chmodSync(path, file.mode);
+      }
       originals.set(path, file.data);
     }
     const profile = { dataRoot: join(root, 'data'), profile: 'owned' };

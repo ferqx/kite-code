@@ -30,4 +30,10 @@ clear 先提交时，旧 epoch 在最终事务被 `permission_grant_changed` 拒
 
 实现入口为 [grant SQL](permission-grants.ts)、[Interaction Gate](../../execution/interactions.ts)、[接纳事务](interaction-operations.ts) 与 [最终派发](operations.ts)。2026-11-06，macOS／Bun1.4.4 当前工作树：以 `bun test --parallel=1 --max-concurrency=1` 完整执行 [Execution grant](../../../test/isolated/execution/permission-grants.test.ts)、[Store grant](../../../test/isolated/storage/permission-grants.test.ts)、[策略](../../../test/isolated/permissions/policy.test.ts)、[稳定绑定/AND](../../../test/isolated/permissions/grant-policy.test.ts)、[检查选项](../../../test/isolated/permissions/auto-check.test.ts)、[Planning约束](../../../test/isolated/permissions/constraints.test.ts)、[输入事务](../../../test/isolated/storage/inputs.test.ts)、[完成边界](../../../test/isolated/execution/completion-refresh.test.ts)和[父子绑定](../../../test/isolated/child/bindings.test.ts)，114项／1582断言通过。覆盖跨定义不同正文和完整 revision、第三工具拒绝、真实独立 checker 的批准／拒绝与必须人工、所有 AND 参与方、clear 派发竞争、201条以上授权分页、冷只读零重放及实际事务故障回滚。全仓 typecheck、文档结构检查通过；本机固定模型与 SQLite 证据不代替真实模型性能、客户端全过程或其他平台资格。
 
+`builtin.mcp.session-tool` 使用普通会话授权，限动态工具的一条绑定。服务注册和操作边界摘要参与范围匹配。清除后，既有调用历史不会恢复该授权。
+
+`builtin.gui.session` 由会话审批卡的范围选项创建，沿用普通授权的主体、会话、策略绑定与撤销流程。内置浏览器另用 `builtin.browser.session`，按来源或全站匹配，同会话内对打开和导航有效。单次允许不写入可复用授权。精确应用额外匹配 app 和宿主身份摘要。旧版按应用自动审核的记录不满足这份人工许可。
+
 `builtin.shell.desktop-application` 人工授权沿原会话 grant。查询在同一主体、会话和清除版本内先匹配应用范围摘要，不对所有应用共用固定条数上限。Auto 只复用已核实的[应用范围](../../../../../docs/active/authorization.md#内置桌面应用操作)，不伪造人工审批记录。首次直接审核并派发时封存应用范围和最近一次会话清除序号。后续查找和派发事务分别核对同会话、同主体的成功 Job、原审核决定、撤销、当前范围和稳定策略绑定。清除后旧审核不能再次命中。通用 GUI 命令不能使用该授权。
+
+动态 MCP 普通查询在 Auto 下只从同主体、同根会话、同工具版本且成功派发并完成的直接审核记录复用。查找和派发均核验原始批准、失效记录、清除授权的序号、注册范围及当前策略绑定。复用记录本身不能作为新来源，也不写入人工授权列表。

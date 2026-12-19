@@ -255,7 +255,7 @@ test('AX names stay local, a visual miss publishes one model image and consumes 
     {
       desktopVisual: async (event) => {
         eventCount++;
-        return (event.coords as number[]).length
+        return event.action !== 'capture'
           ? { sent: true }
           : { token: 'once', png, width: 1, height: 1 };
       },
@@ -277,6 +277,29 @@ test('AX names stay local, a visual miss publishes one model image and consumes 
   expect((await run()).outcome).toBe('succeeded');
   expect((await run()).outcome).toBe('failed');
   expect(eventCount).toBe(2);
+  for (const [action, params] of [
+    ['press', { key: 'Meta+F' }],
+    ['rightClick', { x: 0, y: 0 }],
+    ['doubleClick', { x: 0, y: 0 }],
+    ['scroll', { x: 0, y: 0, direction: 'down', amount: 800 }],
+  ] as const) {
+    method = 'snapshot';
+    args = { gesture: action };
+    expect((await run()).modelImages).toEqual([image]);
+    method = action;
+    if (action === 'press' || action === 'scroll') {
+      args =
+        action === 'press'
+          ? { imageRef: 'once', key: 'Meta+Q' }
+          : { imageRef: 'once', x: 0, y: 0, direction: 'down', amount: 2001 };
+      expect((await run()).outcome).toBe('failed');
+    }
+    args = { imageRef: 'once', ...params };
+    const result = await run();
+    expect(result.outcome).toBe('succeeded');
+    expect(result.content).toContain('sent_unverified');
+    expect((await run()).outcome).toBe('failed');
+  }
 });
 
 test('a denied or missing visual job receipt never reaches the desktop', async () => {
@@ -307,4 +330,40 @@ test('a target or drag hint cannot export an unselected window with an incomplet
   expect(needsImage(view, 'target')).toBe(false);
   expect(needsImage(view, undefined, 'drag')).toBe(false);
   expect(needsImage({ ...view, visualNeeded: true }, 'target')).toBe(true);
+});
+
+test('wait selects one accessible window, stops on a match and rejects unbounded polling', async () => {
+  const { context, calls } = receiptContext(
+    'succeeded',
+    JSON.stringify({ window: 'w-10', values: ['Ready now'] }),
+  );
+  let args: Json = { windowId: 'w-10', text: 'Ready' };
+  const tool = createComputerTool(
+    async () => ({
+      execute: async ({ call }) => ({ value: await call('wait', args), output: '' }),
+      close: async () => ({ confirmed: true }),
+    }),
+    {},
+  );
+  const run = () => tool.execute({ app: 'Demo', code: 'test' }, context);
+  expect((await run()).content).toContain('matched');
+  expect(calls).toHaveLength(1);
+  args = { windowId: 'w-10', text: 'Other', timeoutMs: 1 };
+  expect((await run()).content).toContain('computer_wait_timeout');
+  args = { windowId: 'w-10', text: 'Ready', timeoutMs: 15001 };
+  expect((await run()).outcome).toBe('failed');
+  expect(calls).toHaveLength(2);
+});
+test('extended visual grammar rejects arbitrary shortcuts, mixing effects and unbounded scrolling', () => {
+  const command = (action: string, params: string) =>
+    'computer_execute ' + action + " --app 'Demo' --window-id w-10 --state 123456789abc " + params;
+  for (const [action, params] of [
+    ['press', '--key Meta+Q'],
+    ['press', '--pixels 1,1 --key Home'],
+    ['point', '--pixels 1,1 --scroll up 1'],
+    ['scroll', '--pixels 1,1 --scroll up 2001'],
+    ['rightClick', '--pixels 1,1,2,2'],
+    ['doubleClick', '--pixels 1,1 --key Home'],
+  ] as const)
+    expect(parseDesktopCommand(command(action, params))).toBeUndefined();
 });

@@ -424,6 +424,16 @@ export function createBrowserExtension(options: {
               : target(value),
           key = text(value, 'key');
         const operation = name === 'close' ? null : command({ ...value, action: name });
+        const grant = context.dispatchAuthorization?.acceptedGrant;
+        if (
+          operation?.action === 'navigate' &&
+          grant?.contractId === 'builtin.browser.session' &&
+          grant.scope &&
+          typeof grant.scope === 'object' &&
+          !Array.isArray(grant.scope) &&
+          grant.scope.origin === '*'
+        )
+          operation.allSites = true;
         if (operation?.action === 'navigate' && value.expectedPage !== undefined) {
           const expected = record(value.expectedPage);
           if (!Number.isSafeInteger(expected.navigation) || Number(expected.navigation) < 0)

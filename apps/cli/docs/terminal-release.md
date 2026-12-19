@@ -81,7 +81,7 @@ Windows 候选测试由现有私有目录夹具创建 `root/build/candidate`；�
 
 Windows 文件复制复用目录递归已创建的父目录，由原生 CopyFile 保留源只读属性，不再逐文件重复创建同一父目录或改写 POSIX mode；包根、目录与链接分支的创建和拒绝检查保持，最终原生 ACL／对象身份／全部 SHA 验证保持。POSIX 原路径不变。本机600个实际依赖文件、共4.34 MB的两轮正反序对照中，原复制为695／728毫秒，去掉两项重复操作后为453／469毫秒；3,600份目标逐一核完整 SHA、mode 和原生私有权限，只读与可写源的 Windows 文件属性也一致。这是局部成本证据，不能代替完整候选的原90秒门禁。
 
-发行构建按目标平台和架构物化多平台包的原生资产。`agent-browser` 使用与运行时相同的可执行文件选择，Linux 还按 glibc 或 musl 选择。`tree-sitter-bash` 复制当前目标的 `prebuilds`，同时保留 Shell 策略使用的 WASM。原 npm 入口、manifest、许可和其余资源按原图复制。Native 随内含 Terminal 交付同一闭包，[物化回归](../../../tests/isolated/unified-agent/terminal-dependency-materialization.test.ts)核对目标目录和保留文件的原字节。浏览器运行资格见 [Browser owner](../../../packages/agent/src/tools/browser/README.md#范围与可用性)。
+发行构建按目标平台和架构物化多平台包的原生资产。`agent-browser` 从锁定的可选平台依赖中选择当前目标的原生程序，物化到主包的 `bin` 下，Linux 还按 glibc 或 musl 选择。`tree-sitter-bash` 复制当前目标的 `prebuilds`，同时保留 Shell 策略使用的 WASM。原 npm 入口、manifest、许可和其余资源按原图复制。Native 随内含 Terminal 交付同一闭包，[物化回归](../../../tests/isolated/unified-agent/terminal-dependency-materialization.test.ts)核对目标目录和保留文件的原字节。浏览器运行资格见 [Browser owner](../../../packages/agent/src/tools/browser/README.md#范围与可用性)。
 
 共享 UI 的 Desktop 产物已内联唯一的 `@hugeicons/core-free-icons`；builder扫描全部生成 JS，拒绝残留该包或子路径的外部引用，然后从生成 UI manifest 与该 workspace 的复制边中移除这条已内联普通依赖。peer、optional、workspace 不能借此跳过；其他 npm 包若真正依赖它仍按原图复制。UI exports、其他解析边和原许可证继续保留，详见[UI build owner](../../../packages/ui/README.md#原桌面展示层)。新闭包的每个实际文件仍由同一完整 verifier 核验，未添加运行时豁免或内容缓存。
 

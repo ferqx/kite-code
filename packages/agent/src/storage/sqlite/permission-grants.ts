@@ -396,7 +396,8 @@ function dispatchEpochMatches(
   );
 }
 const desktopContract = 'builtin.shell.desktop-application';
-function reviewedDesktop(snapshot: DispatchInput['authorization']['snapshot']) {
+const queryContract = 'builtin.mcp.auto-query';
+function reviewedScope(snapshot: DispatchInput['authorization']['snapshot']) {
   if (snapshot?.namespace === 'builtin.business.permissions') {
     const wrapper = snapshot.data;
     if (!wrapper || typeof wrapper !== 'object' || Array.isArray(wrapper)) return;
@@ -433,10 +434,33 @@ function reviewedDesktop(snapshot: DispatchInput['authorization']['snapshot']) {
     Array.isArray(data) ||
     data.mode !== 'auto' ||
     data.workspaceTrust !== true ||
-    !data.desktopReview
+    (!data.desktopReview && !data.mcpQueryReview)
   )
     return;
   const cap = data.capability;
+  if (data.mcpQueryReview) {
+    const offer = parseGrantOffer(data.mcpQueryReview);
+    const binding = offer.policyBindings[0];
+    if (
+      !cap ||
+      typeof cap !== 'object' ||
+      Array.isArray(cap) ||
+      cap.kind !== 'tool' ||
+      cap.hardAllowed !== true ||
+      typeof cap.definitionId !== 'string' ||
+      !/^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(cap.definitionId) ||
+      offer.contractId !== queryContract ||
+      offer.ruleId !== 'builtin.mcp.query' ||
+      offer.bindings.length !== 1 ||
+      !binding?.satisfiesCheck ||
+      binding.requireApproval ||
+      binding.capability.kind !== 'tool' ||
+      binding.capability.definitionId !== cap.definitionId ||
+      binding.capability.definitionVersion !== cap.definitionVersion
+    )
+      return;
+    return offer;
+  }
   const offer = parseGrantOffer(data.desktopReview);
   const binding = offer.policyBindings[0];
   const app = offer.scope;
@@ -474,18 +498,32 @@ function desktopEpoch(db: SqliteOperations, store: string, subject: string, sess
     )?.revision ?? '0',
   );
 }
-// Only an actual checked, dispatched app scope can be a source. No synthetic human interaction.
+// Only directly reviewed app and MCP query scopes can be sources. No synthetic human interaction.
 export function desktopApprovalStamp(db: SqliteOperations, input: DispatchInput, execution: Row) {
   const auth = input.authorization;
+  if (!auth.checkExecutionId || auth.interactionId || auth.grant || auth.policyEvidenceId)
+    return {};
+  const offer = reviewedScope(auth.snapshot);
+  if (
+    offer?.contractId === queryContract &&
+    execution.kind === 'tool' &&
+    execution.adapter_id === offer.bindings[0]?.definitionId
+  ) {
+    const value = target(db, input.executionId, input.expectedStoreId);
+    return {
+      mcpQueryEpoch: desktopEpoch(
+        db,
+        input.expectedStoreId,
+        String(value.command.subject_id),
+        String(execution.session_id),
+      ),
+    };
+  }
   if (
     execution.kind !== 'job' ||
     execution.adapter_id !== 'shell.command' ||
-    !auth.checkExecutionId ||
     !auth.materialReviewed ||
-    auth.interactionId ||
-    auth.grant ||
-    auth.policyEvidenceId ||
-    !reviewedDesktop(auth.snapshot)
+    offer?.contractId !== desktopContract
   )
     return {};
   const value = target(db, input.executionId, input.expectedStoreId);
@@ -507,18 +545,31 @@ export const desktopApprovalCandidatesSql = `SELECT e.id,e.dispatch_authorizatio
                  json_extract(e.dispatch_authorization_json,'$.snapshot.data.desktopReview.scopeDigest'))=?
     ORDER BY e.rowid DESC`;
 
-function priorDesktopApproval(
+const queryCandidatesSql = `SELECT e.id,e.dispatch_authorization_json FROM execution e JOIN command c ON e.origin_command_id=c.id
+ WHERE e.origin_store_id=? AND e.session_id=? AND c.subject_id=? AND e.kind='tool'
+ AND e.adapter_id=? AND e.definition_version=? AND e.state='succeeded' AND e.dispatched=1 AND e.cancel_requested=0
+ AND json_extract(e.dispatch_authorization_json,'$.mcpQueryEpoch')=?
+ AND coalesce(json_extract(e.dispatch_authorization_json,'$.snapshot.data.current.data.mcpQueryReview.scopeDigest'),
+ json_extract(e.dispatch_authorization_json,'$.snapshot.data.mcpQueryReview.scopeDigest'))=?
+ ORDER BY e.rowid DESC`;
+
+function priorReviewedApproval(
   db: SqliteOperations,
   value: ReturnType<typeof target>,
   offer: GrantOffer,
 ): GrantUse | null {
   const current = value.execution;
+  const query = offer.contractId === queryContract;
   if (
-    offer.contractId !== desktopContract ||
-    current.kind !== 'job' ||
-    current.adapter_id !== 'shell.command' ||
-    current.definition_version !== '1' ||
-    value.session.parent_id !== null
+    value.session.parent_id !== null ||
+    (query
+      ? current.kind !== 'tool' ||
+        current.adapter_id !== offer.bindings[0]?.definitionId ||
+        current.definition_version !== offer.bindings[0]?.definitionVersion
+      : offer.contractId !== desktopContract ||
+        current.kind !== 'job' ||
+        current.adapter_id !== 'shell.command' ||
+        current.definition_version !== '1')
   )
     return null;
   const revision = epoch(
@@ -528,10 +579,11 @@ function priorDesktopApproval(
     String(current.session_id),
   );
   const rows = db.rows(
-    desktopApprovalCandidatesSql,
+    query ? queryCandidatesSql : desktopApprovalCandidatesSql,
     current.origin_store_id!,
     current.session_id!,
     value.command.subject_id!,
+    ...(query ? [current.adapter_id!, current.definition_version!] : []),
     desktopEpoch(
       db,
       String(current.origin_store_id),
@@ -544,12 +596,12 @@ function priorDesktopApproval(
     const auth = JSON.parse(
       String(row.dispatch_authorization_json),
     ) as DispatchInput['authorization'];
-    const original = reviewedDesktop(auth.snapshot);
+    const original = reviewedScope(auth.snapshot);
     if (
       !original ||
       !auth.allowed ||
       !auth.checkExecutionId ||
-      !auth.materialReviewed ||
+      (!query && !auth.materialReviewed) ||
       auth.interactionId ||
       auth.grant ||
       auth.policyEvidenceId ||
@@ -573,13 +625,13 @@ function priorDesktopApproval(
       );
       if (
         result.decision !== 'approve_once' ||
-        !result.materialReviewed ||
+        (!query && !result.materialReviewed) ||
         payload.requireApproval !== false
       )
         continue;
       const binding = offer.policyBindings[0]!;
       return {
-        grantId: `desktop-${auth.checkExecutionId}`,
+        grantId: `${query ? 'mcp-query' : 'desktop'}-${auth.checkExecutionId}`,
         revision,
         acceptedRevision: auth.revision,
         offer,
@@ -621,9 +673,12 @@ export function verifyPermissionGrantDispatch(db: SqliteOperations, input: Dispa
   if (!policyBinding || policyBinding.reuseRevision !== reference.reuseRevision)
     throw new AgentError('permission_grant_changed');
   const value = target(db, input.executionId, input.expectedStoreId);
-  if (offer.contractId === desktopContract && reference.grantId.startsWith('desktop-')) {
-    const expected = reviewedDesktop(input.authorization.snapshot);
-    const actual = expected && priorDesktopApproval(db, value, expected);
+  if (
+    (offer.contractId === desktopContract && reference.grantId.startsWith('desktop-')) ||
+    offer.contractId === queryContract
+  ) {
+    const expected = reviewedScope(input.authorization.snapshot);
+    const actual = expected && priorReviewedApproval(db, value, expected);
     if (
       !actual ||
       input.authorization.interactionId ||
@@ -812,8 +867,11 @@ export function callPermissionGrant(
           } satisfies GrantUse;
           break;
         }
-        if (!result && current.contractId === desktopContract)
-          result = priorDesktopApproval(db, value, current);
+        if (
+          !result &&
+          (current.contractId === desktopContract || current.contractId === queryContract)
+        )
+          result = priorReviewedApproval(db, value, current);
         if (result) break;
       }
     } else {

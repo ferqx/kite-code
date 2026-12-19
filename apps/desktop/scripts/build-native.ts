@@ -47,6 +47,7 @@ import { buildMacosMenuIcons } from './build-macos-menu-icons';
 import { buildNativeBundle } from './build-native-bundle';
 import { buildOfficePreviews } from './build-office-previews';
 import { buildWindowsAccess } from './build-windows-access';
+import { buildWindowsVisual } from './build-windows-visual';
 import {
   loadGoogleOAuthForDesktopPackage,
   verifyPackagedGoogleOAuth,
@@ -141,6 +142,7 @@ async function buildNativeApp(
       join(outdir, 'app-icon.png'),
     ]);
   }
+  const visualAsset = process.platform === 'win32' ? await buildWindowsVisual(outdir) : null;
   const windowsAccessAsset = process.platform === 'win32' ? await buildWindowsAccess(outdir) : null;
   const macosAddressAsset =
     process.platform === 'darwin' ? buildMacosAddressPopup(outdir, macosSignCode) : null;
@@ -206,6 +208,7 @@ async function buildNativeApp(
         __KITE_DESKTOP_IMAGE_DISPLAY__: JSON.stringify(imageDisplayAsset),
         __KITE_DESKTOP_DEVELOPMENT__: JSON.stringify(development),
         __KITE_DESKTOP_PROFILE_ACCESS__: JSON.stringify(profileAccessAsset),
+        __KITE_DESKTOP_WINDOWS_VISUAL__: JSON.stringify(visualAsset),
         __KITE_DESKTOP_WINDOWS_ACCESS__: JSON.stringify(windowsAccessAsset),
         __KITE_DESKTOP_MACOS_ADDRESS__: JSON.stringify(macosAddressAsset),
         __KITE_DESKTOP_MACOS_RESIZE__: JSON.stringify(macosResize),

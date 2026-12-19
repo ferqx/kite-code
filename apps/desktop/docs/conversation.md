@@ -36,7 +36,7 @@
 
 同日在本机 Electron 开发版中通过 ChatGPT 和 `gpt-6-luna`（中）进行一次真实生成。观察点阵进度、正文显示与预览，核对生图工具只派发一次、生成 1254 × 1254 的 PNG，原图为 3,067,053 字节。缩小正文图片后复用同一会话核对 268 像素显示、原生缩放、会话摘要无重复附件和资料空间另存。多图与审批前占位使用隔离夹具验证，未再次派发真实请求。另用 Electron 44.3.0 的[隔离窗口](../test/image-display-memory-main.fixture.ts)加载[六张测试图](../test/tool-image-preview-browser.fixture.tsx)，通过原生浮层的按钮、方向键和菜单从第 2 张切到第 3 张、返回第 2 张再跳到第 6 张。关闭后缩略图滚到第 6 张，重新打开仍定位到该图。读取期间切换会话关闭浮层，迟到结果未恢复显示。
 
-[工具投影](../src/native-tool-messages.tsx)仅在当前会话首次确认 `image.generate@1` 已派发且仍在执行时记录本地单调时钟。审批与排队直接显示 0% 点阵，估算时长从派发开始。连续的同轮生图结果共用[图片切换器](../../../packages/ui/src/desktop/GeneratedImageSwitcher.tsx)，主图按工具显示身份选中，右侧按顺序复用已核实的缩略图 URL。缩略图列表独立纵向滚动，切换主图不重复读取原图，未选中的主图不能接收焦点。点击主图时按显示顺序收集同组可读回执的[原图读取入口](../src/native-user-images.tsx)，沿用[共享图库](../../../packages/ui/src/desktop/ImageGallery.tsx)和原生浮层的固定成员范围，每次最多 64 张。其他生图结果在下次打开时加入。每次只按目标消息和原图索引读取选中项，成员失去读取权限或身份变化时关闭浮层。预览切图同步主图和缩略图可见位置。主会话和子任务详情按 Store、Session、Run 与 Execution 的同一显示身份保留[生成卡片](../src/native-generated-image.tsx)，直到已保存回执接管。接口不报告完成比例，时间估算标「约」且上限为 99%。失联和停止等待不推进估算。核实成功回执后才显示 100%，预览实际加载后点阵与图片交叠淡入淡出 360 毫秒。减少动态效果时直接切换，已保存历史按原比例预留空间。
+[工具投影](../src/native-tool-messages.tsx)仅在当前会话首次确认 `image.generate@1` 已派发且仍在执行时记录本地单调时钟。排队直接显示 0% 点阵，估算时长从派发开始。连续的同轮生图结果共用[图片切换器](../../../packages/ui/src/desktop/GeneratedImageSwitcher.tsx)，主图按工具显示身份选中，右侧按顺序复用已核实的缩略图 URL。缩略图列表独立纵向滚动，切换主图不重复读取原图，未选中的主图不能接收焦点。点击主图时按显示顺序收集同组可读回执的[原图读取入口](../src/native-user-images.tsx)，沿用[共享图库](../../../packages/ui/src/desktop/ImageGallery.tsx)和原生浮层的固定成员范围，每次最多 64 张。其他生图结果在下次打开时加入。每次只按目标消息和原图索引读取选中项，成员失去读取权限或身份变化时关闭浮层。预览切图同步主图和缩略图可见位置。主会话和子任务详情按 Store、Session、Run 与 Execution 的同一显示身份保留[生成卡片](../src/native-generated-image.tsx)，直到已保存回执接管。接口不报告完成比例，时间估算标「约」且上限为 99%。失联和停止等待不推进估算。核实成功回执后才显示 100%，预览实际加载后点阵与图片交叠淡入淡出 360 毫秒。减少动态效果时直接切换，已保存历史按原比例预留空间。
 
 [Main](../electron/tool-images.ts)只把成功原回执中唯一、尺寸和大小匹配的执行级 PNG 交给[会话图片读取](../electron/input-image-reads.ts)。图片引用损坏时保留回执与相邻工具，不提供图片读取权限。缩略图与原图沿用会话、消息和视图代次检查，失败重试只读原图。点击对话图片进入[只读原图浮层](../src/native-image-gallery-viewer.tsx)放大和缩放，保存原件沿用资料空间的「另存为」。生成图保留在资料空间，首屏、轮次文件卡和会话「输出」栏按[交付来源](../../../packages/agent/src/business/output-collection.README.md#生成的图片)排除生图工具的原图。审批卡仅提交原申请并提示可能的费用。已派发的工具发生错误时，[工具行](../../../packages/ui/src/desktop/image-generation-issue.ts)直接显示原因或结果未知的计费提醒，展开可读原始记录。
 
@@ -100,7 +100,7 @@ macOS 和 Linux 的桌面开发制品从锁定的依赖复制原生 Browser 程�
 
 地址栏沿已有 `browser.input` navigate／Main Extension／原Command通道，不增加公共能力。仅新鲜human代次可提交，不隐式handoff；HTTP／HTTPS且无内嵌账户的URL在面板与原后端各校验一次。编辑期间不被新网址覆盖，Esc取消、IME确认不导航；同一Observer的同步in-flight／pending锁去重，unknown仍查原申请。输入绑定scope／browserId／generation，冻结注释时不接受导航；页面变化后仍由最新View呈现结果／失败。
 
-[Panel](../src/agent-browser-panel.tsx)的“指向元素”在已验证且成功解码的画面上冻结一帧，按实际图片矩形换算坐标；重叠区域选择面积最小的既有 annotation。hover／选取只画一个蓝框，不派发 Action、不暂停或接管 Agent，Esc 或退出指向回到最新画面；导航、滚动和缩放不会把冻结引用改绑到新帧。画面更新时明确显示历史状态，换 Session／scope 清掉 picker。只能命中当前 backend 提供的 annotations，不能任意拾取 DOM／div。agent-browser 0.39.4 的编号已烘焙进 JPEG，CSS 不能隐藏；面板不再重复叠加常驻编号。“暂停并接管”后的页面元素选择仍用原 browser.select，实际点击、填写、滚动和导航只走明确按钮及原身份校验，不能把注释引用当作当前操作许可。普通填写值进入耐久会话记录，面板不支持密码、验证码或其他凭据。
+[Panel](../src/agent-browser-panel.tsx)的“指向元素”在已验证且成功解码的画面上冻结一帧，按实际图片矩形换算坐标；重叠区域选择面积最小的既有 annotation。hover／选取只画一个蓝框，不派发 Action、不暂停或接管 Agent，Esc 或退出指向回到最新画面；导航、滚动和缩放不会把冻结引用改绑到新帧。画面更新时明确显示历史状态，换 Session／scope 清掉 picker。只能命中当前 backend 提供的 annotations，不能任意拾取 DOM／div。agent-browser 0.45.1 的编号已烘焙进 JPEG，CSS 不能隐藏；面板不再重复叠加常驻编号。“暂停并接管”后的页面元素选择仍用原 browser.select，实际点击、填写、滚动和导航只走明确按钮及原身份校验，不能把注释引用当作当前操作许可。普通填写值进入耐久会话记录，面板不支持密码、验证码或其他凭据。
 
 [注释 owner](../src/browser-annotation-drafts.ts)按 Store／Session 保存冻结来源、元素与用户说明；[卡片](../src/browser-annotation-cards.tsx)在 Composer 的 context 插槽中显示数量、原帧缩略图、元素标签和说明，支持编辑／删除，编辑器仍仅显示原 prompt。每 Session 最多4条、窗口最多16条，每份 JPEG最多96 KiB；同帧像素首次准备后由原 NativeInputImages 的 begin／append／finish／publish 保管，编辑说明只更新版本，不重传或重哈希像素。普通图片排在前面，注释截图按卡片顺序随后，总数仍最多10张。删除、确认消费和窗口收束释放原 prepared image；没有伪造磁盘路径或 file attachment。私有草稿只存 metadata，不含 Base64、临时 prepared ID 或无限截图历史。500ms静默后串行 CAS 只保存小元数据；保存结果未知不盲重写。冷重开恢复文字卡片但标“快照未恢复”，不能发送，需删除后重新选取；同窗口换会话保留原像素。
 
@@ -286,7 +286,15 @@ Windows 的[集成终端 Shell](../src/native-shell-settings.tsx)复用设置下
 
 [目标提取](../src/tool-request-target.ts)在已支持定义／版本中只选择明确的文件路径、查找／搜索条件及范围、目录、MCP查询／服务／资源／提示词、计划与Skill引用，目标最多4096个完整Unicode码点。不打印工具正文或任意扩展参数；无单一可读目标的验证记录、空输入读取及任意远端工具不猜字段。Shell继续走原命令分片和结果证明，网页显示继续沿共享UI去掉凭据／查询部分。
 
-[本机窗口预览](../electron/computer-preview.ts)通过已配对的私有通道接收获准动作的目标和生命周期，不传脚本和输入正文。Main 核对当前会话和应用身份，按窗口 ID 捕获独立画面。文稿还须匹配 AXDocument。[原生模块](../native/macos/computer-preview.m)通过 ScreenCaptureKit 的独立窗口过滤器开启视频流，系统管理共享指示器。取消、结束或服务断开时停止捕获。标签页只保留内存中的最近画面。视觉回退另行授权。Main 复核进程、窗口和内容区图像后，[定向输入模块](../native/macos/computer-pointer.m)只向目标进程及窗口投递事件。未提供窗口局部坐标接口时禁止回退到全局鼠标。见[窗口预览取舍](../../../.agents/notes/implemented/feature/2026-12-18-computer-window-preview.md)。
+文件读取、写入、编辑、Git 工作树、网页搜索、网页读取和普通 MCP 工具调用共用常规 Shell 的审批布局，按类型显示路径、搜索词、网址或已核实的服务及工具名。主按钮仅提交单次选项。MCP 下拉菜单仅在宿主提供与已注册工具 ID 和版本匹配的会话选项时显示“会话内允许此工具”，不显示原始参数或授权摘要。
+
+常规 Shell 审批卡显示终端标题、审核问题或操作描述和原始命令。缺少描述时使用通用问题。可复用许可按原选项 ID 在菜单中提交，主按钮仅允许一次。
+
+内置浏览器按实际访问的站点显示“允许一次”“允许此网站”和“允许所有网站”，站点及全站范围仅在当前会话生效。清除授权时 Main 取消该 Store 和会话的待领取页面许可并收回活动页面的导航授权。新页面的首次导航沿用打开请求对该准确网址的许可，后续明确导航按当次许可更新来源。首次操作某个电脑应用时，[审批卡](../src/native-approval.tsx)核对会话选项、绑定工具和目标名称。Windows 审批卡验证宿主提供的原输入名、解析名和身份摘要与请求和选项一致，不自行推断别名。精确应用显示解析后的名称，内置浏览器独立显示，只有整机范围才显示电脑。顶部标识工具，正文直接询问是否允许 Kite 操作目标。选择“会话内允许”后，同范围不再逐项自动审核。拒绝不派发。
+
+Windows x64 的[本机预览](../electron/windows-computer-preview.ts)由配对 Main 在当前会话中启动。[窗口程序](../native/windows-computer-visual.cc)核验进程实例和窗口后只读客户区，拒绝受保护输入。普通预览仅向本机发送 JPEG，关闭会话或动作结束后停止刷新。视觉调用单独返回 PNG 和短期凭据。投递前重验画面和位置，定向发送窗口消息，须重新观察才能判断实际结果。
+
+macOS 的[本机窗口预览](../electron/computer-preview.ts)通过已配对的私有通道接收获准动作的目标和生命周期，不传脚本和输入正文。Main 核对当前会话和应用身份，按窗口 ID 捕获独立画面。文稿还须匹配 AXDocument。[原生模块](../native/macos/computer-preview.m)通过 ScreenCaptureKit 的独立窗口过滤器开启视频流，系统管理共享指示器。取消、结束或服务断开时停止捕获。标签页只保留内存中的最近画面。视觉回退另行授权。Main 复核进程、窗口和内容区图像后，[定向输入模块](../native/macos/computer-pointer.m)只向目标进程及窗口投递事件。未提供窗口局部坐标接口时禁止回退到全局鼠标。见[窗口预览取舍](../../../.agents/notes/implemented/feature/2026-12-18-computer-window-preview.md)。
 
 `computer.execute` 版本 1 的实时与历史投影传递目标应用、描述和脚本。历史调用与执行记录的目标、描述、脚本需匹配，交接期间不以输入代替输出。模型描述仅展示为意图。宿主从成功 Job 回执生成 `details.computerAction`，历史投影核对调用身份后读取，禁止从脚本日志或返回对象推断操作和保存状态。没有可信动作的旧记录回退到意图或应用名。单步沿用工具的折叠动画，默认收起。展开显示脚本返回值和日志，保留对象字段，不额外展示输入脚本或外层回执。失败与未知结果沿用恢复行。
 

@@ -707,6 +707,7 @@ export function createTabFactory(
         }
       });
       contents.on('did-navigate', () => {
+        automation.documentCommitted(id);
         navigation.commit(documentEpoch);
       });
       contents.on('dom-ready', () => {
@@ -873,6 +874,16 @@ export function createTabFactory(
     contents.on('will-attach-webview', (event) => event.preventDefault());
     contents.on('will-frame-navigate', (event) => {
       if (
+        event.isMainFrame &&
+        httpUrl(event.url) &&
+        automation &&
+        !automation.allowsNavigation(id, event.url)
+      ) {
+        event.preventDefault();
+        automation.navigationBlocked(id);
+        return;
+      }
+      if (
         httpUrl(event.url) ||
         (tab.bootstrapping === true && event.isMainFrame && event.url === 'about:blank') ||
         (!event.isMainFrame && /^(?:about:blank$|data:|blob:)/i.test(event.url))
@@ -884,8 +895,14 @@ export function createTabFactory(
         publish(tab);
       }
     });
-    contents.on('will-redirect', (event, url) => {
-      if (httpUrl(url)) return;
+    contents.on('will-redirect', (event, url, _inPlace, mainFrame) => {
+      if (httpUrl(url)) {
+        if (mainFrame !== false && automation && !automation.allowsNavigation(id, url)) {
+          event.preventDefault();
+          automation.navigationBlocked(id);
+        }
+        return;
+      }
       event.preventDefault();
       tab.state = {
         ...tab.state,

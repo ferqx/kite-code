@@ -22,7 +22,12 @@ import type {
   JobHandle,
 } from '../extensions';
 import { JobStartError } from '../extensions';
-import { desktopCapability, desktopProof, desktopTarget } from '../jobs/desktop-application';
+import {
+  desktopProof,
+  desktopRiskMaterial,
+  desktopTarget,
+  graphicalJob,
+} from '../jobs/desktop-application';
 import { type DesktopPreview, DesktopPreviewJobs } from '../jobs/desktop-preview';
 import {
   launchIdentityAsync,
@@ -77,7 +82,7 @@ import {
   type StartupWorktreeCleanup,
   type StartupWorktreeGate,
 } from '../tools/git-worktree/startup-gate';
-import { createWindowsComputerTool, invokesWindowsDesktop } from '../tools/windows-computer';
+import * as winComputer from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
 import { dispatchScopeLeaves } from './dispatch-scope';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
@@ -961,7 +966,7 @@ export async function createShellConfiguration(input: {
               ? { background: true }
               : {}),
             executionScope: host ? value.executionScope : null,
-            ...(value.gui ? { gui: true } : {}),
+            ...(value.gui ? { gui: value.guiApplicationName } : {}),
             ...(native
               ? {
                   windowsNativeUserProcess: true,
@@ -1092,7 +1097,7 @@ export async function createShellConfiguration(input: {
       /\$(?:\{)?(?:env:)?KITE_AGENT_DESKTOP\b|%KITE_AGENT_DESKTOP%/i.test(command) ||
       (!!desktopCli && command.includes(desktopCli));
     const legacyDesktop = (command: string) =>
-      !!windows && (usesDesktop(command) || invokesWindowsDesktop(command));
+      !!windows && (usesDesktop(command) || winComputer.invokesWindowsDesktop(command));
     const desktopDisabled = () => !!input.desktopEnabled && !input.desktopEnabled();
     const makeJob = async (
       directory = cwd,
@@ -1184,7 +1189,7 @@ export async function createShellConfiguration(input: {
       ...(selected.includes('computer.execute') && host?.desktopCli && input.computerExecutor
         ? windows && host.desktopCliDigest && guiAllowed
           ? {
-              computer: createWindowsComputerTool(
+              computer: winComputer.createWindowsComputerTool(
                 input.computerExecutor,
                 input,
                 host.desktopCli,
@@ -1642,16 +1647,7 @@ export async function createShellConfiguration(input: {
             ? desktopTarget(value.command, value.guiApplicationName, host?.desktopCli)
             : undefined;
         if (desktop) {
-          const material: Record<string, import('../extensions').Json> = {
-            command: value.command,
-            cwd: directory.path,
-            desktopApplication: desktop.digest,
-            application: desktop.bundle,
-            scope:
-              'visual' in desktop
-                ? 'Separate session permission to send this app window to the model as a stored screenshot and click or drag within a verified window using image coordinates. Assess exposure and input risks.'
-                : 'Session authorization for this single verified macOS application: check permission, launch, list and inspect windows and dialogs, click a unique named control, fill empty non-secure text fields, open an empty workspace .txt in the background and save a matching workspace .txt. May close only a newly opened background document after verifying its URL and exact input in the same job. The host invokes a fixed adapter with pinned binaries and no shell evaluation. No arbitrary commands, keyboard, clipboard or network operations. Evaluate the requested task and this entire reusable scope.',
-          };
+          const material = desktopRiskMaterial(desktop, value.command, directory.path);
           return { material, fingerprint: digest(material), reusable: false };
         }
         const preparer =
@@ -1702,7 +1698,7 @@ export async function createShellConfiguration(input: {
           return desktopDisabled()
             ? { hardAllowed: false, denialReason: 'computer_control_disabled' }
             : windows
-              ? { safeRead: false, effects: ['process', 'external'], autoTimeoutScope: 'stop' }
+              ? winComputer.windowsComputerCapability(request.input, host?.desktopCliDigest)
               : { macosGuiShell: true, executionScope: nativeScope };
         const change = await rootAuthorization(request);
         if (change === null)
@@ -1819,7 +1815,10 @@ export async function createShellConfiguration(input: {
         if (!shellCommandKind(request)) return undefined;
         const value = commandRequest(request, !!host);
         if (!value) return { hardAllowed: false, denialReason: 'invalid_shell_arguments' };
-        if (legacyDesktop(value.command))
+        if (
+          legacyDesktop(value.command) ||
+          (request.kind === 'tool' && value.command.startsWith('computer_execute '))
+        )
           return { hardAllowed: false, denialReason: 'computer_tool_required' };
         if (
           value.command.startsWith('computer_execute ') &&
@@ -1868,10 +1867,9 @@ export async function createShellConfiguration(input: {
             hardAllowed: denial === null,
             ...(denial ? { denialReason: 'shell_command_hard_denied' } : {}),
             macosGuiShell: true,
-            ...(request.kind === 'job' && !value.workdir && !denial
-              ? desktopCapability(value.command, value.guiApplicationName, host?.desktopCli)
+            ...(request.kind === 'job'
+              ? graphicalJob(value, denial ? undefined : host?.desktopCli)
               : {}),
-            ...(request.kind === 'job' ? { requiresApproval: true } : {}),
             safeRead: false,
             effects: ['process', 'external', 'network'],
             executionScope: value.executionScope,

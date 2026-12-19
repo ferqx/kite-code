@@ -18,7 +18,10 @@ import {
 } from '@kite-ai/agent/permissions';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
+import { fixtureScopeOption } from '../../../../tests/fixtures/permission-grant';
 import { createDesktopBrowserAuthorization } from '../../src/desktop-browser-authorization';
+import { buildTraceEngineAssets } from '../../src/trace-extensions/engine/build-assets';
+import { windowsComputerExecutor } from '../../src/windows-computer-executor';
 
 async function until(read: () => boolean | Promise<boolean>) {
   const limit = Date.now() + 5000;
@@ -35,6 +38,8 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
 type Scenario = {
   mode: PermissionMode;
   nested?: boolean;
+  windowsGuest?: boolean;
+  siteChoice?: 'once' | 'site' | 'all' | 'deny';
   review?: 'approve' | 'reject' | 'invalid';
   hardDenied?: boolean;
   ackLost?: boolean;
@@ -143,6 +148,7 @@ async function runScenario(options: Scenario) {
   });
   const controller = createBrowserController({
     sharedPage: true,
+    scripted: options.windowsGuest ?? false,
     captureIntervalMs: 60000,
     createTransport(context, binding): NativeBrowserTransport {
       starts++;
@@ -153,7 +159,7 @@ async function runScenario(options: Scenario) {
         completion,
         async request() {
           pageOperations++;
-          return { success: true, data: { snapshot: 'Local form' } };
+          return { success: true, data: { snapshot: 'Local form', refs: {} } };
         },
         async capture() {
           return {
@@ -174,9 +180,14 @@ async function runScenario(options: Scenario) {
     prepareOpen: authorizer.prepareOpen,
     cancelOpen: authorizer.cancelOpen,
   });
+  if (options.windowsGuest) await buildTraceEngineAssets(root);
+  const guest = options.windowsGuest
+    ? await windowsComputerExecutor(root)!.browser('session')
+    : undefined;
   const code = createBrowserExecution({
     controller,
     createExecutor() {
+      if (guest) return guest;
       return {
         async execute({ call }) {
           const page = await call('open', { url: 'https://example.test/' });
@@ -214,7 +225,11 @@ async function runScenario(options: Scenario) {
           options.nested
             ? {
                 description: '观察测试网页',
-                code: "var page = await browser.open('https://example.test/'); await page.snapshot();",
+                code:
+                  "var page = await browser.open('https://example.test/'); await page.snapshot();" +
+                  (options.siteChoice && options.siteChoice !== 'deny'
+                    ? "await page.navigate('https://example.test/again');await page.navigate('https://other.test/next');"
+                    : ''),
               }
             : { url: 'https://example.test/' },
         ),
@@ -266,6 +281,10 @@ async function runScenario(options: Scenario) {
         definitionId: request.definitionId,
         definitionVersion: request.definitionVersion,
         revision: 'registered-fixture',
+        ...(options.windowsGuest &&
+        ['browser.open', 'browser.navigate'].includes(request.definitionId)
+          ? { browserSiteConsent: true as const }
+          : {}),
         ...(request.kind === 'model'
           ? { effects: ['read'] as const, safeRead: true }
           : builtinCapability(
@@ -335,6 +354,69 @@ async function runScenario(options: Scenario) {
         content: 'Use the current local form to inspect its visible state.',
       },
     });
+    if (options.windowsGuest) {
+      const pending = async () =>
+        (
+          await runtime.listInteractions({
+            expectedStoreId: storeId,
+            sessionId: 'session',
+            state: 'pending',
+          })
+        ).interactions;
+      await until(async () => (await pending()).length === 1);
+      const card = (await pending())[0]!;
+      expect(card.definitionId).toBe('browser.open');
+      expect(card.request).toMatchObject({
+        options: [
+          { kind: 'once' },
+          { scope: { origin: 'https://example.test' } },
+          { scope: { origin: '*' } },
+        ],
+      });
+      expect(starts).toBe(0);
+      expect(prepares).toBe(0);
+      expect(review.requests).toHaveLength(0);
+      const firstCard = card;
+      const choose = async (card: typeof firstCard, ordinal: number) => {
+        await runtime.answerInteraction({
+          expectedStoreId: storeId,
+          presentationSessionId: 'session',
+          subjectId: 'owner',
+          commandId: 'browser-consent-' + ordinal,
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer:
+            options.siteChoice === 'deny'
+              ? { kind: 'approval', decision: 'deny' }
+              : {
+                  kind: 'approval',
+                  decision: 'approve',
+                  optionId:
+                    options.siteChoice === 'once'
+                      ? 'once'
+                      : options.siteChoice === 'all'
+                        ? (card.request as { options: { optionId: string }[] }).options[2]!.optionId
+                        : fixtureScopeOption(card.request),
+                },
+        });
+      };
+      await choose(card, 0);
+      const expected =
+        options.siteChoice === 'once'
+          ? ['https://example.test', 'https://other.test']
+          : options.siteChoice === 'site'
+            ? ['https://other.test']
+            : [];
+      for (const [i, origin] of expected.entries()) {
+        await until(async () => (await pending()).some((c) => c.id !== card.id));
+        const next = (await pending())[0]!;
+        expect(next.definitionId).toBe('browser.navigate');
+        expect(next.request).toMatchObject({
+          options: [{ kind: 'once' }, { scope: { origin } }, { scope: { origin: '*' } }],
+        });
+        await choose(next, i + 1);
+      }
+    }
     await runtime.waitForCommand('work', { timeoutMs: 5000 });
     const toolNames = model.requests[0]!.tools.map((tool) => tool.id);
     expect(toolNames).toContain(options.nested ? 'browser_execute' : 'browser_open');
@@ -344,7 +426,17 @@ async function runScenario(options: Scenario) {
       await runtime.listInteractions({ expectedStoreId: storeId, sessionId: 'session' })
     ).interactions;
     expect(interactions.filter((interaction) => interaction.kind === 'question')).toEqual([]);
-    expect(interactions).toEqual([]);
+    if (options.windowsGuest)
+      expect(interactions).toHaveLength(
+        options.siteChoice === 'once' ? 3 : options.siteChoice === 'site' ? 2 : 1,
+      );
+    else expect(interactions).toEqual([]);
+    if (options.siteChoice === 'deny') {
+      expect(starts).toBe(0);
+      expect(prepares).toBe(0);
+      expect(review.requests).toHaveLength(0);
+      return;
+    }
     const rejected =
       options.hardDenied ||
       options.denyCode ||
@@ -358,6 +450,12 @@ async function runScenario(options: Scenario) {
       expect(commits).toBe(1);
       expect(starts).toBe(1);
       const executions = await store.listExecutions('session');
+      if (options.windowsGuest) {
+        expect(pageOperations).toBeGreaterThan(0);
+        expect(executions.find((e) => e.definitionId === 'browser.execute')?.status).toBe(
+          'succeeded',
+        );
+      }
       const open = executions.find((execution) => execution.definitionId === 'browser.open')!;
       const job = executions.find((execution) => execution.definitionId === 'browser.session')!;
       expect(open.authorization?.dispatched).toBe(true);
@@ -489,4 +587,14 @@ for (const existingFailure of ['missing', 'mismatch'] as const)
     `an existing-only ${existingFailure} refusal ends before any Browser Job or page operation`,
     () => runScenario({ mode: 'auto', nested: true, released: true, existingFailure }),
     15000,
+  );
+
+test('Windows browser_execute runs a WASM cell through the authorized desktop page job', () =>
+  runScenario({ mode: 'auto', nested: true, windowsGuest: true }));
+
+for (const siteChoice of ['once', 'site', 'all', 'deny'] as const)
+  test(
+    'browser consent ' + siteChoice,
+    () => runScenario({ mode: 'auto', nested: true, windowsGuest: true, siteChoice }),
+    20000,
   );

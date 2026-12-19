@@ -121,13 +121,14 @@ async function fixture(
       return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
     },
   });
+  let connectionStore = store;
   const port: McpLifecycleTransportPort = {
     async open(binding) {
       opens++;
-      const execution = await store.getExecution(binding.executionId);
+      const execution = await connectionStore.getExecution(binding.executionId);
       expect(execution?.kind).toBe('job');
       expect(execution?.status).toBe('dispatching');
-      const command = await store.getCommand(execution!.originCommandId);
+      const command = await connectionStore.getCommand(execution!.originCommandId);
       expect((command!.receipt as { executionId: string }).executionId).toBe(binding.executionId);
       await beforeOpen?.();
       let ended!: (value: { supervision: 'ended' }) => void;
@@ -377,6 +378,9 @@ async function fixture(
     lifecycle,
     servers,
     port,
+    useConnectionStore(next: typeof store) {
+      connectionStore = next;
+    },
     expectedStoreId,
     modelRequests,
     selectedSources,
@@ -666,100 +670,170 @@ test('missing trusted transport stays locally unavailable without starting a con
   }
 }, 15000);
 
-test('readonly Runtime reopen exposes saved catalogue without live restoration; original key cannot reconnect in a new process scope', async () => {
-  const f = await fixture();
-  let reopened: ReturnType<typeof createRuntime> | undefined;
-  let cold: ReturnType<typeof createMcpLifecycle> | undefined;
+test('a failed model opening can retry after its exact Job confirms transport stop', async () => {
+  const f = await fixture(true, undefined, false, { scopedSource: true });
   try {
+    f.rejectInitialize(true);
     await f.run('a', 'connect-a');
-    await f.runtime.close();
-    const before = { opens: f.opens, connections: f.connections, calls: f.calls };
-    cold = createMcpLifecycle({ servers: f.servers, transportPort: f.port });
-    const readonly = await openSqliteStore({ ...f.profile, mode: 'readonly' });
-    reopened = createRuntime({
-      store: readonly,
-      extensions: [cold.extension],
-      permissions: {
-        async authorize() {
-          return { allowed: true, revision: 'history-only' };
-        },
-      },
+    const original = await connectionRecordKey(f.store, 'a');
+    const stopped = await eventually(
+      async () =>
+        (await f.store.listExecutions('a')).find(
+          (e) => e.definitionId === 'mcp.source.connection' && e.status === 'failed',
+        ) ?? null,
+    );
+    expect(stopped.result).toMatchObject({ details: { transportStopped: true } });
+    expect((await f.store.getExecution(stopped.parentExecutionId!))?.result).toMatchObject({
+      outcome: 'failed',
+      details: { ready: false, operationRef: { executionId: stopped.id } },
     });
-    const views = await reopened.queryExtension({
-      sessionId: 'a',
-      subjectId: 'user',
-      extensionId: mcpLifecycleExtensionId,
-      queryId: 'mcp.catalogue',
-      input: {},
-    });
-    expect(views).toHaveLength(1);
-    expect((views[0]!.payload as { items: { live: boolean }[] }).items[0]!.live).toBe(false);
+    f.rejectInitialize(false);
+    await f.run('a', 'connect-b');
+    expect(f.opens).toBe(2);
+    expect(await connectionRecordKey(f.store, 'a')).not.toBe(original);
     expect(
-      (
-        await cold.readStepCapabilities({
-          command: { originStoreId: f.expectedStoreId },
-          session: { id: 'a' },
-        })
-      ).toolIds,
-    ).toEqual([]);
-    await reopened.close();
-    reopened = undefined;
-    const writable = await openSqliteStore(f.profile);
-    reopened = createRuntime({
-      store: writable,
-      extensions: [cold.extension],
-      model: createFixedModel([
-        [
-          {
-            type: 'tool_call',
-            id: 'retry',
-            name: 'connect_mcp_server',
-            arguments: '{"server_id":"local"}',
-          },
-          { type: 'finish', reason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 } },
-        ],
-        [{ type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } }],
-      ]),
-      modelId: 'fixed',
-      permissions: {
-        async authorize() {
-          return { allowed: true, revision: 'explicit-test' };
-        },
-      },
-    });
-    await reopened.submitCommand({
-      expectedStoreId: f.expectedStoreId,
-      sessionId: 'a',
-      subjectId: 'user',
-      commandId: 'cold-retry',
-      request: {
-        kind: 'run.start',
-        content: 'New task: Original key is historical, never reconnect it',
-      },
-    });
-    const command = await reopened.waitForCommand('cold-retry', { timeoutMs: 5000 });
-    const receipt = command.receipt as { runId: string; businessCommandId?: string };
-    const run = (await writable.getRun(receipt.runId))!;
-    expect(run.originCommandId).toBe(receipt.businessCommandId ?? command.id);
-    const retry = (await writable.listExecutions('a')).find(
-      (item) =>
-        item.runId === run.id &&
-        item.originCommandId === run.originCommandId &&
-        item.definitionId === 'mcp.connect',
-    )!;
-    expect(JSON.stringify(retry.result)).toContain('mcp_historical_connection_unavailable');
-    expect({ opens: f.opens, connections: f.connections, calls: f.calls }).toEqual(before);
-    expect(
-      (await writable.listExecutions('a')).filter((item) =>
-        item.definitionId.startsWith('mcp.connection.'),
-      ),
-    ).toHaveLength(1);
+      (await f.store.listExecutions('a'))
+        .filter((e) => e.definitionId === 'mcp.connect')
+        .map((e) => e.status),
+    ).toContain('succeeded');
   } finally {
-    await reopened?.close();
-    await cold?.close();
     await f.close();
   }
 }, 15000);
+
+for (const confirmed of [true, false])
+  test(`readonly reopen is inert; cold model connect requires confirmed stop (confirmed=${confirmed})`, async () => {
+    const f = await fixture();
+    let reopened: ReturnType<typeof createRuntime> | undefined;
+    let cold: ReturnType<typeof createMcpLifecycle> | undefined;
+    try {
+      await f.run('a', 'connect-a');
+      const oldKey = await connectionRecordKey(f.store, 'a');
+      await f.runtime.close();
+      const before = { opens: f.opens, connections: f.connections, calls: f.calls };
+      cold = createMcpLifecycle({ servers: f.servers, transportPort: f.port });
+      const readonly = await openSqliteStore({ ...f.profile, mode: 'readonly' });
+      reopened = createRuntime({
+        store: readonly,
+        extensions: [cold.extension],
+        permissions: {
+          async authorize() {
+            return { allowed: true, revision: 'history-only' };
+          },
+        },
+      });
+      const views = await reopened.queryExtension({
+        sessionId: 'a',
+        subjectId: 'user',
+        extensionId: mcpLifecycleExtensionId,
+        queryId: 'mcp.catalogue',
+        input: {},
+      });
+      expect(views).toHaveLength(1);
+      expect((views[0]!.payload as { items: { live: boolean }[] }).items[0]!.live).toBe(false);
+      expect(
+        (
+          await cold.readStepCapabilities({
+            command: { originStoreId: f.expectedStoreId },
+            session: { id: 'a' },
+          })
+        ).toolIds,
+      ).toEqual([]);
+      await reopened.close();
+      reopened = undefined;
+      if (!confirmed) {
+        const db = new Database(selectProfile(f.profile).databasePath);
+        try {
+          const changed = db
+            .query(
+              "UPDATE execution SET result_json=json_set(result_json,'$.details.transportStopped',json('false')) WHERE session_id='a' AND adapter_id='mcp.connection.local'",
+            )
+            .run();
+          expect(changed.changes).toBe(1);
+        } finally {
+          db.close();
+        }
+      }
+      const writable = await openSqliteStore(f.profile);
+      f.useConnectionStore(writable);
+      const usage = { inputTokens: 1, outputTokens: 1 };
+      const connect = {
+        type: 'tool_call',
+        name: 'connect_mcp_server',
+        arguments: '{"server_id":"local"}',
+      } as const;
+      const finish = { type: 'finish', reason: 'tool_calls', usage } as const;
+      const stop = { type: 'finish', reason: 'stop', usage } as const;
+      let denyOpening = confirmed;
+      reopened = createRuntime({
+        store: writable,
+        extensions: [cold.extension],
+        model: createFixedModel([
+          [{ ...connect, id: 'deny-first' }, finish],
+          [stop],
+          [{ ...connect, id: 'retry' }, finish],
+          [stop],
+        ]),
+        modelId: 'fixed',
+        permissions: {
+          async authorize(request) {
+            if (denyOpening && request.definitionId === 'mcp.connection.local')
+              return { allowed: false, revision: 'denied', reason: 'permission_denied' };
+            return { allowed: true, revision: 'explicit-test' };
+          },
+        },
+      });
+      const scope = { expectedStoreId: f.expectedStoreId, sessionId: 'a', subjectId: 'user' };
+      if (confirmed) {
+        await reopened.submitCommand({
+          ...scope,
+          commandId: 'denied-opening',
+          request: { kind: 'run.start', content: 'Connect to local' },
+        });
+        await reopened.waitForCommand('denied-opening', { timeoutMs: 5000 });
+        expect(f.opens).toBe(before.opens);
+        expect(await connectionRecordKey(writable, 'a')).toBe(oldKey);
+        denyOpening = false;
+      }
+      await reopened.submitCommand({
+        ...scope,
+        commandId: 'cold-retry',
+        request: {
+          kind: 'run.start',
+          content: 'New task: Connect to local again',
+        },
+      });
+      const command = await reopened.waitForCommand('cold-retry', { timeoutMs: 5000 });
+      const receipt = command.receipt as { runId: string; businessCommandId?: string };
+      const run = (await writable.getRun(receipt.runId))!;
+      expect(run.originCommandId).toBe(receipt.businessCommandId ?? command.id);
+      const retry = (await writable.listExecutions('a')).find(
+        (item) =>
+          item.runId === run.id &&
+          item.originCommandId === run.originCommandId &&
+          item.definitionId === 'mcp.connect',
+      )!;
+      if (!confirmed) {
+        expect(JSON.stringify(retry.result)).toContain('mcp_historical_connection_unavailable');
+        expect(await connectionRecordKey(writable, 'a')).toBe(oldKey);
+        expect({ opens: f.opens, connections: f.connections, calls: f.calls }).toEqual(before);
+        return;
+      }
+      expect(retry.status).toBe('succeeded');
+      expect(await connectionRecordKey(writable, 'a')).not.toBe(oldKey);
+      expect(f.opens).toBe(before.opens + 1);
+      expect(f.calls).toBe(before.calls);
+      expect(
+        (await writable.listExecutions('a')).filter((item) =>
+          item.definitionId.startsWith('mcp.connection.'),
+        ),
+      ).toHaveLength(3);
+    } finally {
+      await reopened?.close();
+      await cold?.close();
+      await f.close();
+    }
+  }, 15000);
 
 test('unconfirmed owned transport stop invalidates future tools without inventing a terminal or remote stop', async () => {
   const f = await fixture();
@@ -1911,7 +1985,12 @@ for (const corruptRootWork of [false, true])
       db?.close();
       release();
       if (corruptRootWork) {
-        await expect(f.close()).rejects.toMatchObject({ code: 'shutdown_cleanup_unconfirmed' });
+        // Let outstanding SQLite worker replies settle before entering Bun's matcher.
+        const closeError = await f.close().then(
+          () => null,
+          (error: unknown) => error,
+        );
+        expect(closeError).toMatchObject({ code: 'shutdown_cleanup_unconfirmed' });
         await f.store.close();
       } else await f.close();
       await work?.catch(() => {});

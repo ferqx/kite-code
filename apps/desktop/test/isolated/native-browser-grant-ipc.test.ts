@@ -1878,3 +1878,100 @@ test('a later Run rechecks blank-page renderer initialization instead of reusing
     f.dispose();
   }
 });
+
+for (const allSites of [false, true])
+  test('agent page top-level navigation follows site grant allSites=' + allSites, async () => {
+    const f = fixture();
+    try {
+      const requestId = await f.prepare();
+      await f.host.request({
+        op: 'commitGrant',
+        requestId,
+        executionId: 'tool',
+        authorizationDigest: 'a'.repeat(64),
+        ...(allSites ? { allSites: true } : {}),
+      });
+      const lease = (await f.host.request({
+        op: 'acquire',
+        storeId: f.scope.storeId,
+        sessionId: f.scope.sessionId,
+        executionId: 'job',
+        browserId: 'open',
+        grantId: requestId,
+        grantExecutionId: 'tool',
+      })) as { leaseId: string };
+      await f.host.request({ op: 'confirm', leaseId: lease.leaseId });
+      const contents = views[0]!.webContents;
+      // A real open acquires the lease, then issues its own initial navigation.
+      const target = 'https://example.test/target';
+      contents.debugger.sendCommand = async () => {
+        contents.emit('did-start-navigation', {}, target, false, true);
+        contents.url = target;
+        contents.emit('did-navigate', {}, target);
+        contents.emit('dom-ready');
+        return { frameId: 'main', loaderId: 'new' };
+      };
+      await f.host.request(
+        { op: 'navigate', leaseId: lease.leaseId, url: target },
+        new AbortController().signal,
+      );
+      for (const url of [
+        'https://example.test/other',
+        'https://example.test:8443/path',
+        'https://other.test/',
+      ]) {
+        let blocked = false;
+        const e = {
+          url,
+          isMainFrame: true,
+          preventDefault() {
+            blocked = true;
+          },
+        };
+        contents.emit('will-frame-navigate', e);
+        expect(blocked).toBe(!allSites && new URL(url).origin !== 'https://example.test');
+        blocked = false;
+        contents.emit('will-redirect', e, url, false, true);
+        expect(blocked).toBe(!allSites && new URL(url).origin !== 'https://example.test');
+      }
+      f.ports[0]!.waitForDocument = async () => false;
+      const read = () =>
+        f.host
+          .request({ op: 'cdp', leaseId: lease.leaseId, method: 'Page.getFrameTree' })
+          .catch((e: Error) => e.message);
+      expect(await read()).toBe(
+        allSites ? 'browser_page_document_not_ready' : 'browser_page_cross_origin_blocked',
+      );
+      expect(await read()).toBe('browser_page_document_not_ready');
+      const cleared = {
+        op: 'clearSiteGrants',
+        storeId: f.scope.storeId,
+        sessionId: f.scope.sessionId,
+      };
+      await f.host.request({ ...cleared, sessionId: 'other' });
+      const redirect = () => {
+        let blocked = false;
+        contents.emit(
+          'will-redirect',
+          {
+            preventDefault() {
+              blocked = true;
+            },
+          },
+          'https://other.test/',
+          false,
+          true,
+        );
+        return blocked;
+      };
+      expect(redirect()).toBe(!allSites);
+      await f.host.request(cleared);
+      expect(redirect()).toBe(true);
+      expect(await read()).toBe('browser_page_site_permission_revoked');
+      expect(redirect()).toBe(true);
+      contents.emit('did-navigate', {}, target);
+      expect(await read()).toBe('browser_page_document_not_ready');
+    } finally {
+      f.dispose();
+    }
+  });

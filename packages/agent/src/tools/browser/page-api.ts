@@ -34,9 +34,9 @@ export function browserUrl(value: string): string {
   return parsed.href;
 }
 
-/** Fixed agent-browser 0.39.4 actions.rs: press/key, hover/selector,
+/** Fixed agent-browser 0.45.1 actions.rs: press/key, hover/selector,
  * select/selector+values, wait/text+timeout, and back/forward/reload.
- * https://github.com/vercel-labs/agent-browser/blob/04ba5264dade678062c3cdcce0f4f293e748249f/cli/src/native/actions.rs */
+ * https://github.com/vercel-labs/agent-browser/blob/d0f06133e8e30f699c6ac7d435e4dd04c899beea/cli/src/native/actions.rs */
 export function createBrowserControlTool(controller: BrowserController): ToolDefinition {
   return {
     id: 'browser.control',

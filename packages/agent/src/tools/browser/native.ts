@@ -25,6 +25,7 @@ import {
   startLinuxOwnedProgram,
 } from '../../platform/process/linux-owned-program';
 import { runtimeEnvironment } from '../../platform/runtime';
+import { agentBrowserVersion } from './assets';
 import {
   type DarwinBrowserEvidence,
   type DarwinBrowserOwner,
@@ -39,7 +40,7 @@ import type {
 } from './types';
 
 /** Pinned internal daemon protocol; never mix this owner with CLI auto-start. */
-export const agentBrowserVersion = '0.39.4';
+export { agentBrowserVersion };
 export interface NativeBrowserTransportOptions {
   executable: string;
   browserPath: string;

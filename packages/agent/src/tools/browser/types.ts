@@ -44,7 +44,7 @@ export interface BrowserView {
   humanRequest?: string;
 }
 export type BrowserCommand =
-  | { action: 'navigate'; url: string; expectedPage?: BrowserObservationIdentity }
+  | { action: 'navigate'; url: string; allSites?: true; expectedPage?: BrowserObservationIdentity }
   | { action: 'snapshot' }
   | { action: 'click'; ref: string; seq: string }
   | { action: 'fill'; ref: string; seq: string; value: string }
