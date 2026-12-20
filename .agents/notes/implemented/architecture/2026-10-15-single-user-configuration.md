@@ -12,7 +12,7 @@ Service 的私有 [user-configuration](../../../../apps/service/src/user-configu
 
 保存遵守原文件的字节 ETag、完整读取集和短锁原子发布，保留无关注释、字段、模型 metadata、未修改 key、嵌套 default route 形状和暂时不在目录的 disabled route。可信嵌入宿主与自有测试可明确注入任意配置文件路径，中立 models/modelId 形状仍可保存在这个文件；这不是生产目录发现或回退。HTTP、renderer、startup JSON 不能选择路径。
 
-现有 inline API key 只在私有宿主实际运行/显式发现时解析，列表和 snapshot 只保 opaque reference。更换 key 后才保存用户级 OS vault 引用并去除该 provider 的旧明文，不自动迁移其他 key。模型 vault 使用 `kite-agent/user-models` namespace，保证各 Profile 对同一配置的引用一致；MCP 保留原 Profile namespace。paired child 有限环境携带宿主 HOME，Windows 同时携带 USERPROFILE，避免子进程回到另一用户目录，仍不继承模型 key 环境变量。
+现有 inline API key 只在私有宿主实际运行/显式发现时解析，列表和 snapshot 只保 opaque reference。更换 key 后才保存用户级 OS vault 引用并去除该 provider 的旧明文，不自动迁移其他 key。模型 vault 使用 `kite-agent/user-models` namespace，保证各 Profile 对同一配置的引用一致；MCP 保留原 Profile namespace。paired child 有限环境携带宿主 HOME，Windows 同时携带 USERPROFILE，避免子进程回到另一用户目录，仍不继承模型 key 环境变量。 Windows 桌面端的环境继承约定已由[桌面端宿主环境](2026-12-20-windows-desktop-environment.md)替代。
 
 桌面模型分类挂载自动加载，沿用原分组列表、启用开关和默认菜单；Main、输入区、准备页、常规卡及 TUI/onboarding 都固定 user scope。原 Store/会话读取代次和原 mutation 身份继续核实；用户级未知写入阻止跨会话竞争写。历史 workspace mutation 仅保留原结果查询能力。
 
