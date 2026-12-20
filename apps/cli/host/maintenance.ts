@@ -6,6 +6,7 @@ export const maintenanceHelp = [
   'maintenance inspect <absolute-backup-directory>',
   'maintenance gc --data-root <absolute> --profile <name> --expected-store <observed-id> [--grace-period-ms <at-least-86400000>]',
   'maintenance compact-model-bodies --data-root <absolute> --profile <name> [--limit <1..256>] [--apply --expected-store <observed-id>]',
+  'maintenance approval-archive --data-root <absolute> --profile <name> --expected-store <observed-id> [--archive-mode estimate|archive|expand]',
   'maintenance status --data-root <absolute> --profile <name>',
   'maintenance restore <absolute-backup-directory> --data-root <absolute> --profile <name> --expected-store <observed-id> --confirm-data-loss',
   'maintenance reconcile --data-root <absolute> --profile <name> --restore-id <observed-id> --journal-digest <observed-sha256> --decision complete|rollback --confirm-data-loss',
@@ -23,6 +24,7 @@ export async function runSelectedMaintenance(input: {
   const {
     createProfileBackup,
     compactProfileModelBodies,
+    maintainApprovalInputArchive,
     collectProfileGarbage,
     inspectProfileBackup,
     inspectProfileRestore,
@@ -105,6 +107,16 @@ export async function runSelectedMaintenance(input: {
       signal: input.signal,
     });
     emit({ status: 'collected', gc });
+    return 0;
+  }
+  if (args.action === 'approval-archive') {
+    const result = await maintainApprovalInputArchive({
+      profile,
+      expectedStoreId: args.expectedStoreId,
+      mode: args.mode,
+      signal: input.signal,
+    });
+    emit({ status: result.mode, archive: result });
     return 0;
   }
   if (args.action === 'compact-model-bodies') {

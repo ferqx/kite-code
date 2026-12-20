@@ -36,6 +36,7 @@ import type {
 
 // Button visibility is independent of the 1px tolerance for resuming follow.
 const jumpVisibilityThreshold = 96;
+const openingHistoryHoldMs = 250;
 
 export function useConversationState({
   messages: incomingMessages,
@@ -165,6 +166,7 @@ export function useConversationState({
 }) {
   const traceContentId = useId();
   const presented = useRef(false);
+  const readyHistoryListener = useRef<typeof onOpeningNeedsHistory>(undefined);
   const [openingViewportReady, setOpeningViewportReady] = useState(false);
   const missingEarlierHistory = historyStart === 'unconfirmed';
   const [restoreRows, setRestoreRows] = useState(() => {
@@ -237,42 +239,45 @@ export function useConversationState({
   const content = useRef<HTMLDivElement>(null);
   const previewTail = useRef<HTMLDivElement>(null);
   const shortOpeningAnchor = useRef<ConversationScrollAnchor | undefined>(undefined);
-  const waitingForOpeningInput = useRef<string | undefined>(undefined);
   const measureOpening = useCallback(
     (element: HTMLElement) => {
       if (element.clientHeight <= 0) {
         onOpeningNeedsHistory?.(true);
         return;
       }
-      const fits = element.scrollHeight <= element.clientHeight + 1;
-      if (fits && openingInputIds?.size) {
-        // A short view exposes the beginning of the turn. Keep its tools
-        // together until the pages reach that exact input.
-        const toolTurns = new Set(
-          incomingMessages.filter(({ role }) => role === 'tool').map(({ turnId }) => turnId),
-        );
-        const opening = incomingMessages.find(
-          ({ id, turnId }) => turnId && openingInputIds.has(id) && toolTurns.has(turnId),
-        );
-        if (opening) {
-          waitingForOpeningInput.current = opening.id;
-          onOpeningNeedsHistory?.(true);
+      const lowerEdge = element.scrollHeight - element.clientHeight;
+      if (lowerEdge > 1) {
+        const top = element.getBoundingClientRect().top + lowerEdge - element.scrollTop;
+        const separatedInput =
+          openingInputIds?.size &&
+          [...element.querySelectorAll<HTMLElement>('[data-message-id]')].some((row) => {
+            if (!openingInputIds.has(row.dataset.messageId!)) return false;
+            const owner = row.closest('[data-conversation-entry-key]') ?? row;
+            return owner.getBoundingClientRect().bottom > top;
+          });
+        if (!separatedInput) {
+          setOpeningViewportReady(true);
           return;
         }
       }
-      const openingId = waitingForOpeningInput.current;
-      const connectedOpening = openingId && incomingMessages.some(({ id }) => id === openingId);
-      if (!fits || openingInputIds?.size || connectedOpening) {
-        if (fits)
-          shortOpeningAnchor.current = captureConversationScrollAnchor(element) ?? undefined;
-        waitingForOpeningInput.current = undefined;
-        setOpeningViewportReady(true);
-      } else {
-        onOpeningNeedsHistory?.(true);
-      }
+      // An anchored input proves its ownership, not coverage of the rows
+      // between it and the loaded tail. Keep an undersized opening hidden
+      // while its first viewport is still being assembled.
+      onOpeningNeedsHistory?.(true);
     },
-    [incomingMessages, onOpeningNeedsHistory, openingInputIds],
+    [onOpeningNeedsHistory, openingInputIds],
   );
+  const openingActive = incomingTurnActivity !== undefined;
+  useEffect(() => {
+    if (!openingLayoutPending || loading || initialPresentationPending) return;
+    const timer = setTimeout(() => {
+      const element = viewport.current;
+      if (element && !openingActive)
+        shortOpeningAnchor.current = captureConversationScrollAnchor(element) ?? undefined;
+      setOpeningViewportReady(true);
+    }, openingHistoryHoldMs);
+    return () => clearTimeout(timer);
+  }, [openingLayoutPending, loading, initialPresentationPending, openingActive]);
   useLayoutEffect(() => {
     if (loading || initialPresentationPending) return;
     // Measure the natural document. A full viewport can show the latest messages
@@ -281,8 +286,12 @@ export function useConversationState({
       if (viewport.current) measureOpening(viewport.current);
       return;
     }
-    if (!presented.current && (incomingMessages.length || emptyState !== null)) {
+    if (!presented.current && (incomingMessages.length || emptyState !== null))
       presented.current = true;
+    // Cached conversation nodes can keep their viewport across a new host
+    // reading scope. Tell the new reader once that it need not drip-feed it.
+    if (presented.current && readyHistoryListener.current !== onOpeningNeedsHistory) {
+      readyHistoryListener.current = onOpeningNeedsHistory;
       onOpeningNeedsHistory?.(false);
     }
     onPresentationReady?.();

@@ -395,6 +395,8 @@ test('pure default Files metadata does not resolve Runtime or filesystem assets 
     '0008-turn-context-estimates.sql',
     '0009-pending-turn-context.sql',
     '0010-session-project-instructions.sql',
+    '0011-startup-foreign-key-indexes.sql',
+    '0012-approval-input-archive.sql',
   ]);
 });
 

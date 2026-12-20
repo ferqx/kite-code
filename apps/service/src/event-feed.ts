@@ -14,7 +14,7 @@ export class EventFeedFailure extends Error {
 
 export function createEventFeed(
   reader: {
-    getChanges(
+    getNotifications(
       input: Parameters<AgentRuntime['getChanges']>[0],
       signal?: AbortSignal,
     ): ReturnType<AgentRuntime['getChanges']>;
@@ -22,7 +22,18 @@ export function createEventFeed(
   },
   busy: () => boolean,
   budget = 256 * 1024,
+  replayEventBudget?: bigint,
 ) {
+  if (replayEventBudget !== undefined && replayEventBudget <= 0n)
+    throw new EventFeedFailure('invalid_notification_budget', 400);
+  // This watermark belongs to transport only. Never advance the Store's
+  // semantic replay floor, which is shared by control, history and evidence reads.
+  function notificationFloor(metadata: Awaited<ReturnType<AgentRuntime['getEventWatermark']>>) {
+    const retained = BigInt(metadata.replayFloor);
+    if (replayEventBudget === undefined) return retained;
+    const bounded = BigInt(metadata.lastChangeCursor) - replayEventBudget;
+    return bounded > retained ? bounded : retained;
+  }
   const shutdown = new AbortController();
   const active = new Set<Promise<unknown>>();
   const track = <T>(task: Promise<T>) => {
@@ -52,10 +63,12 @@ export function createEventFeed(
     const signal = AbortSignal.any([request.signal, shutdown.signal, abort.signal]);
     signal.throwIfAborted();
     const baseline = await track(
-      reader.getChanges({ after: scanCursor, limit: 100, ...scope }, signal),
+      reader.getNotifications({ after: scanCursor, limit: 100, ...scope }, signal),
     );
     signal.throwIfAborted();
     if (baseline.metadata.storeId !== storeId) throw new EventFeedFailure('store_changed', 410);
+    if (BigInt(scanCursor) < notificationFloor(baseline.metadata))
+      throw new EventFeedFailure('cursor_expired', 410);
     noIdleTimeout();
     const stream = new ReadableStream<Uint8Array>(
       {
@@ -78,7 +91,7 @@ export function createEventFeed(
                   'ready',
                   schemas.StreamReady.parse({
                     storeId,
-                    replayFloor: baseline.metadata.replayFloor,
+                    replayFloor: String(notificationFloor(baseline.metadata)),
                     highWaterCursor: baseline.metadata.lastChangeCursor,
                   }),
                 )
@@ -89,6 +102,10 @@ export function createEventFeed(
               while (!signal.aborted) {
                 if (page.metadata.storeId !== storeId) {
                   send('reset', { code: 'store_changed' });
+                  break;
+                }
+                if (BigInt(scanCursor) < notificationFloor(page.metadata)) {
+                  send('reset', { code: 'cursor_expired' });
                   break;
                 }
                 for (const change of page.events) {
@@ -127,7 +144,7 @@ export function createEventFeed(
                   }
                 }
                 if (!signal.aborted)
-                  page = await reader.getChanges(
+                  page = await reader.getNotifications(
                     { after: scanCursor, limit: 100, ...scope },
                     signal,
                   );

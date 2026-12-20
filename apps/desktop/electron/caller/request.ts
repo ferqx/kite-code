@@ -14,6 +14,7 @@ import { invokeNativeTrace } from '../trace-extensions';
 import type { PreviewRequestInputs } from './contracts';
 import type { NativeCaller } from './core';
 import { invokeSettings } from './settings';
+import { sidebarPages } from './sidebar-pages';
 
 export type RequestContext = {
   generation: number;
@@ -44,43 +45,50 @@ export async function invoke(
     this.releaseReads();
     this.background.release();
     this.invalidateDirectory(true);
-    this.directoryEnabled = true;
+    sidebarPages(this, request.sidebarPaging === true);
+    this.directoryEnabled = !sidebarPages(this);
     this.selection++;
     const generation = this.nextGeneration();
     this.generation = generation;
     this.selected = undefined;
     this.removedSelection = undefined;
     this.activation = undefined;
-    await this.startObservation();
-    this.assertGeneration(generation);
-    this.conversation.worktrees?.refresh();
-    const initialSelectionHint = this.initialSelectionHint;
-    this.initialSelectionHint = undefined;
-    const selectionHint = previousSelection ?? initialSelectionHint;
-    const restoreSelection =
-      selectionHint && selectionHint.storeId === this.client.serverInfo?.storeId
-        ? selectionHint.sessionId
-        : undefined;
-    if (!restoreSelection) this.detachedSelection = undefined;
-    if (restoreSelection) {
-      try {
-        return await this.invoke({
-          method: 'select',
-          generation,
-          sessionId: restoreSelection,
-        });
-      } catch (error) {
-        this.assertGeneration(generation);
-        if (
-          !this.wasSelectionDeleted(restoreSelection) &&
-          (!(error instanceof ClientError) || error.code !== 'session_not_found')
-        )
-          throw error;
-        this.selected = undefined;
-        this.detachedSelection = undefined;
+    try {
+      await this.startObservation();
+      this.assertGeneration(generation);
+      this.conversation.worktrees?.refresh();
+      const initialSelectionHint = this.initialSelectionHint;
+      this.initialSelectionHint = undefined;
+      const selectionHint =
+        previousSelection ?? initialSelectionHint ?? request.restoreSidebarSelection;
+      const restoreSelection =
+        selectionHint && selectionHint.storeId === this.client.serverInfo?.storeId
+          ? selectionHint.sessionId
+          : undefined;
+      if (!restoreSelection) this.detachedSelection = undefined;
+      if (restoreSelection) {
+        try {
+          return await this.invoke({
+            method: 'select',
+            generation,
+            sessionId: restoreSelection,
+          });
+        } catch (error) {
+          this.assertGeneration(generation);
+          if (
+            !this.wasSelectionDeleted(restoreSelection) &&
+            (!(error instanceof ClientError) ||
+              !['session_not_found', 'session_deleted'].includes(error.code))
+          )
+            throw error;
+          this.selected = undefined;
+          this.detachedSelection = undefined;
+        }
       }
+      return this.state();
+    } finally {
+      if (!this.closed && this.generation === generation) this.directoryEnabled = true;
     }
-    return this.state();
   }
   if (
     request.method.startsWith('settings.mcp.') &&
@@ -118,6 +126,8 @@ export async function invoke(
       'messageEdit.lookup',
       'workspace.rename',
       'workspace.removal.lookup',
+      'directory.page',
+      'directory.search',
       'session.directory.observe',
       'session.directory.submit',
       'session.sidebar.change',

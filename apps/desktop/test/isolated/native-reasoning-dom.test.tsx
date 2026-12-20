@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { Message } from '@kite-ai/client';
+import type { Message, ModelOutputSnapshot } from '@kite-ai/client';
 import { ModelOutputMessage } from '@kite-ai/ui';
 import {
   Conversation,
@@ -12,7 +12,11 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConversationCache } from '../../../../packages/ui/src/desktop/ConversationCache';
 import { desktopMessages } from '../../src/native-presentation';
-import { NativeReasoningCache, renderNativeReasoning } from '../../src/native-reasoning';
+import {
+  NativeReasoningCache,
+  rememberNativeReasoningSnapshot,
+  renderNativeReasoning,
+} from '../../src/native-reasoning';
 import { desktopTranscript } from '../../src/native-transcript';
 import type { NativeRunFact } from '../../src/tool-messages-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
@@ -242,7 +246,7 @@ test('Native phase presentation retains real content, complete history and compr
   expect(presented[5]!.text).toBe(' \n');
 });
 
-test('the completed reasoning toggle immediately displays a scoped read and retries no model work', async () => {
+test('the completed reasoning toggle avoids quick loading flicker and reports a real slow read', async () => {
   const dom = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost',
     pretendToBeVisual: true,
@@ -307,6 +311,8 @@ test('the completed reasoning toggle immediately displays a scoped read and retr
     await act(async () => heading.click());
     expect(heading.getAttribute('aria-expanded')).toBe('true');
     const panel = dom.window.document.getElementById(heading.getAttribute('aria-controls')!)!;
+    expect(feedback()).toBeNull();
+    await act(async () => Bun.sleep(200));
     expect(panel.contains(feedback())).toBe(true);
     expect(feedback()?.dataset.reasoningReadState).toBe('loading');
     expect(feedback()?.querySelector('[role="status"]')?.textContent?.length).toBeGreaterThan(0);
@@ -316,7 +322,7 @@ test('the completed reasoning toggle immediately displays a scoped read and retr
     expect(feedback()?.dataset.reasoningReadState).toBe('unavailable');
     expect(panel.textContent).not.toContain('PRIVATE_FIXTURE_FAILURE');
     await act(async () => feedback()!.querySelector('button')!.click());
-    expect(feedback()?.dataset.reasoningReadState).toBe('loading');
+    expect(feedback()).toBeNull();
     expect(pending).toHaveLength(2);
 
     await act(async () => heading.click());
@@ -327,7 +333,7 @@ test('the completed reasoning toggle immediately displays a scoped read and retr
 
     await act(async () => heading.click());
     expect(pending).toHaveLength(3);
-    expect(feedback()?.dataset.reasoningReadState).toBe('loading');
+    expect(feedback()).toBeNull();
     await act(async () => pending[2]!.resolve('VERIFIED_REASONING'));
     expect(feedback()).toBeNull();
     expect(panel.querySelector('.reasoning-text')?.textContent).toBe('VERIFIED_REASONING');
@@ -336,6 +342,113 @@ test('the completed reasoning toggle immediately displays a scoped read and retr
     await act(async () => root.unmount());
     restoreLayout();
     Object.assign(globalThis, previous);
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    dom.window.close();
+  }
+});
+
+test('a completed disclosure immediately reuses a verified public reply snapshot without another body read', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' });
+  const prior = { window: globalThis.window, document: globalThis.document };
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const host = dom.window.document.getElementById('root')!;
+  const root = createRoot(host);
+  const cache = new NativeReasoningCache();
+  const scope = 'exact-store/session';
+  const original: Message = {
+    ...thought,
+    status: 'complete',
+    outputBody: {
+      kind: 'model_output',
+      executionId: 'model',
+      complete: true,
+      contentBytes: '5',
+      reasoningBytes: '12',
+      toolCallCount: 0,
+    },
+  };
+  const snapshot: ModelOutputSnapshot = {
+    storeId: 'store',
+    sessionId: 's',
+    rootSessionId: 's',
+    runId: 'r',
+    executionId: 'model',
+    originCommandId: 'command',
+    rootWorkCommandId: 'command',
+    rootWorkSeq: '1',
+    attempt: 1,
+    status: 'succeeded',
+    bodyHash: 'a'.repeat(64),
+    bodyBytes: '17',
+    contentBytes: '5',
+    reasoningBytes: '12',
+    snapshotCursor: '1',
+    output: { content: 'reply', reasoning: 'PUBLIC PROOF', toolCalls: [], complete: true },
+  };
+  let reads = 0;
+  const render = (open: boolean, authorized = true, ready?: ModelOutputSnapshot) =>
+    act(async () =>
+      root.render(
+        renderNativeReasoning({
+          scope,
+          original,
+          open,
+          authorized,
+          cache,
+          snapshot: ready,
+          read: async () => {
+            reads++;
+            return 'body reader';
+          },
+        }),
+      ),
+    );
+  try {
+    // Direct archived child snapshots render immediately as well, with no body request.
+    await render(true, true, snapshot);
+    expect(host.querySelector('.reasoning-text')?.textContent).toBe('PUBLIC PROOF');
+    expect(host.querySelector('[data-reasoning-read-state]')).toBeNull();
+    expect(reads).toBe(0);
+    await act(async () => root.render(null));
+    cache.clear();
+
+    // The closed disclosure already exists before the cached reply read completes.
+    let writes = 0;
+    const store = cache.set.bind(cache);
+    cache.set = (...args) => {
+      writes++;
+      store(...args);
+    };
+    await render(false);
+    rememberNativeReasoningSnapshot({
+      scope,
+      original,
+      snapshot: { ...snapshot, runId: 'wrong-run' },
+      cache,
+    });
+    expect(writes).toBe(0);
+    expect(host.textContent).toBe('');
+    rememberNativeReasoningSnapshot({ scope, original, snapshot, cache });
+    await render(true);
+    expect(host.querySelector('.reasoning-text')?.textContent).toBe('PUBLIC PROOF');
+    expect(host.querySelector('[data-reasoning-read-state]')).toBeNull();
+    expect(reads).toBe(0);
+    await render(false);
+    await render(true);
+    expect(host.querySelector('.reasoning-text')?.textContent).toBe('PUBLIC PROOF');
+    expect(reads).toBe(0);
+    await render(true, false);
+    expect(host.textContent).toBe('');
+    expect(reads).toBe(0);
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, prior);
     if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
     else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     dom.window.close();
@@ -543,7 +656,7 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
     expect(host.textContent).toBe('');
     authorized = true;
     await render();
-    expect(feedback()).toBe('loading');
+    expect(feedback()).toBeUndefined();
     expect(host.querySelector('.reasoning-text')).toBeNull();
     expect(reads).toBe(finalReads + 6);
     await finish('NEWLY_VERIFIED_AFTER_CAPABILITY_RESTORED');
@@ -572,7 +685,7 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
       change();
       await render();
       expect(stale.signal.aborted).toBe(true);
-      expect(feedback()).toBe('loading');
+      expect(feedback()).toBeUndefined();
       expect(host.querySelector('.reasoning-text')).toBeNull();
       await act(async () => stale.resolve('UNRELATED_LATE_OUTPUT'));
       expect(host.querySelector('.reasoning-text')).toBeNull();

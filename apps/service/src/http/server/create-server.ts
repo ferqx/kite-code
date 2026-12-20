@@ -48,7 +48,7 @@ export function createServer(options: ServiceOptions) {
   const subscribers = new Set<AbortController>();
   const eventFeed = createEventFeed(
     {
-      getChanges: (input) => runtime.getChanges(input),
+      getNotifications: (input) => runtime.getChanges(input),
       getMetadata: () => runtime.getEventWatermark(),
     },
     () => lifecycle.state().busy,

@@ -287,6 +287,8 @@ test('real HTTP exposes projected facts, distinguishes initialization writes and
         { id: '0008-turn-context-estimates' },
         { id: '0009-pending-turn-context' },
         { id: '0010-session-project-instructions' },
+        { id: '0011-startup-foreign-key-indexes' },
+        { id: '0012-approval-input-archive' },
       ]);
       expect(db.query('SELECT COUNT(*) AS count FROM command').get()).toEqual({ count: 0 });
     } finally {

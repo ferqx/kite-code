@@ -1,9 +1,10 @@
-import type { Message } from '@kite-ai/client';
+import type { Message, ModelOutputSnapshot } from '@kite-ai/client';
 import { Button, useConversationReadActive, useTranslation } from '@kite-ai/ui/desktop';
 import { startTransition, useEffect, useRef, useState } from 'react';
 import { NativeDisplayCache } from './native-display-cache';
 
 const immediateReasoningChars = 32 * 1024;
+const completedReadFeedbackDelayMs = 180;
 
 type ReadAttempt = { revision: string; settled: boolean; retry: number };
 
@@ -33,6 +34,83 @@ export class NativeReasoningCache extends NativeDisplayCache<NativeReasoningBody
   }
 }
 
+function reasoningIdentity(scope: string, original: Message, revision?: string) {
+  return {
+    key: JSON.stringify([
+      scope,
+      original.id,
+      original.originMessage,
+      original.runId,
+      original.sourceIds?.[0],
+    ]),
+    revision: JSON.stringify([
+      original.status,
+      original.outputBody?.complete,
+      original.outputBody?.reasoningBytes,
+      revision,
+    ]),
+  };
+}
+
+function verifiedReasoningSnapshot({
+  original,
+  snapshot,
+  revision,
+  readEpoch,
+}: {
+  original: Message;
+  snapshot: ModelOutputSnapshot;
+  revision?: string;
+  readEpoch?: number;
+}): NativeReasoningBody | undefined {
+  const body = original.outputBody;
+  if (
+    original.role !== 'assistant' ||
+    original.status !== 'complete' ||
+    !body?.complete ||
+    body.readAvailability === 'unsupported' ||
+    !snapshot.output.complete ||
+    !snapshot.output.reasoning ||
+    original.sourceIds?.length !== 1 ||
+    snapshot.executionId !== original.sourceIds[0] ||
+    snapshot.executionId !== body.executionId ||
+    snapshot.sessionId !== (original.originMessage?.sessionId ?? original.sessionId) ||
+    snapshot.runId !== (original.originMessage ? original.originMessage.runId : original.runId) ||
+    (original.originMessage && snapshot.storeId !== original.originMessage.storeId) ||
+    snapshot.reasoningBytes !== body.reasoningBytes ||
+    snapshot.contentBytes !== body.contentBytes ||
+    snapshot.output.toolCalls.length !== body.toolCallCount
+  )
+    return;
+  return { text: snapshot.output.reasoning, revision, readEpoch };
+}
+
+/** Reuse complete public text already verified by the scoped reply reader. */
+export function rememberNativeReasoningSnapshot({
+  scope,
+  original,
+  snapshot,
+  revision,
+  readEpoch,
+  cache,
+}: {
+  scope: string;
+  original: Message;
+  snapshot: ModelOutputSnapshot;
+  revision?: string;
+  readEpoch?: number;
+  cache: NativeDisplayCache<NativeReasoningBody>;
+}) {
+  const identity = reasoningIdentity(scope, original, revision);
+  const verified = verifiedReasoningSnapshot({
+    original,
+    snapshot,
+    revision: identity.revision,
+    readEpoch,
+  });
+  if (verified) cache.set(identity.key, verified);
+}
+
 export function renderNativeReasoning({
   scope,
   original,
@@ -42,6 +120,7 @@ export function renderNativeReasoning({
   authorized = true,
   read,
   cache,
+  snapshot,
 }: {
   scope: string;
   original?: Message;
@@ -51,31 +130,24 @@ export function renderNativeReasoning({
   authorized?: boolean;
   read?: (signal: AbortSignal) => Promise<string>;
   cache: NativeDisplayCache<NativeReasoningBody>;
+  snapshot?: ModelOutputSnapshot;
 }) {
   // A paused reader can retain verified text; an explicit capability revocation cannot.
   if (!authorized || !original) return null;
-  const key = JSON.stringify([
-    scope,
-    original.id,
-    original.originMessage,
-    original.runId,
-    original.sourceIds?.[0],
-  ]);
+  const identity = reasoningIdentity(scope, original, revision);
   return (
     <NativeReasoning
-      key={key}
-      bodyKey={key}
+      key={identity.key}
+      bodyKey={identity.key}
       cache={cache}
       open={open}
       settled={original.status === 'complete' && (original.outputBody?.complete ?? true)}
-      revision={JSON.stringify([
-        original.status,
-        original.outputBody?.complete,
-        original.outputBody?.reasoningBytes,
-        revision,
-      ])}
+      revision={identity.revision}
       readEpoch={readEpoch}
       read={read}
+      verifiedText={
+        snapshot && open ? verifiedReasoningSnapshot({ original, snapshot })?.text : undefined
+      }
     />
   );
 }
@@ -89,6 +161,7 @@ export function NativeReasoning({
   settled,
   read,
   cache,
+  verifiedText,
 }: {
   bodyKey: string;
   open: boolean;
@@ -97,6 +170,7 @@ export function NativeReasoning({
   settled: boolean;
   read?: (signal: AbortSignal) => Promise<string>;
   cache: NativeDisplayCache<NativeReasoningBody>;
+  verifiedText?: string;
 }) {
   const localize = useTranslation('content');
   const activityText = useTranslation('activity');
@@ -104,15 +178,30 @@ export function NativeReasoning({
   const reader = useRef(read);
   reader.current = read;
   const available = !!read;
+  const readyText = readActive ? verifiedText : undefined;
+  const prefetched = !!readyText;
   // Presentation survives regrouping and revision changes. A cache hit alone grants no read.
   const [body, setBody] = useState(() => cache.get(bodyKey));
   const [retry, setRetry] = useState(0);
+  const [slowRead, setSlowRead] = useState<string>();
   const [failure, setFailure] = useState<{
     revision: string;
     readEpoch: number | undefined;
     retry: number;
     retryable: boolean;
   }>();
+  const cached = open && settled ? cache.get(bodyKey) : undefined;
+  const bodyText =
+    readyText ??
+    (cached && cached.revision === revision && cached.readEpoch === readEpoch
+      ? cached.text
+      : body?.text);
+  useEffect(() => {
+    if (!readyText || !open) return;
+    const next = { text: readyText, revision, readEpoch };
+    cache.set(bodyKey, next);
+    setBody((previous) => (previous?.text === next.text ? previous : next));
+  }, [readyText, open, revision, readEpoch, cache, bodyKey]);
   const displayed = useRef(body);
   displayed.current = body;
   const reading = useRef<{
@@ -123,17 +212,17 @@ export function NativeReasoning({
   // A newer output revision can wait. Leaving the disclosure or losing admission must cancel immediately.
   // biome-ignore lint/correctness/useExhaustiveDependencies: These values define one reader's lifetime independently of output revisions.
   useEffect(() => {
-    if (!open) return;
+    if (!open || prefetched) return;
     const controller = new AbortController();
     reading.current = { signal: controller.signal, busy: false };
     return () => {
       controller.abort();
       reading.current = undefined;
     };
-  }, [open, readActive, available, bodyKey, cache, readEpoch]);
+  }, [open, readActive, available, bodyKey, cache, readEpoch, prefetched]);
   useEffect(() => {
     const current = reading.current;
-    if (!open || !current) return;
+    if (!open || !current || prefetched) return;
     current.next = { revision, settled, retry };
     if (current.busy) return;
     current.busy = true;
@@ -141,8 +230,7 @@ export function NativeReasoning({
     async function readVersion(target: ReadAttempt) {
       const cached = target.settled ? cache.get(bodyKey) : undefined;
       if (cached?.revision === target.revision && cached.readEpoch === readEpoch) {
-        if (cached.text !== displayed.current?.text)
-          setBody((previous) => (signal.aborted ? previous : cached));
+        setBody((previous) => (signal.aborted || previous === cached ? previous : cached));
         return;
       }
       if (!readActive || !available) return;
@@ -189,16 +277,38 @@ export function NativeReasoning({
       }
       current.busy = false;
     })();
-  }, [open, readActive, available, bodyKey, cache, revision, readEpoch, settled, retry]);
+  }, [
+    open,
+    readActive,
+    available,
+    bodyKey,
+    cache,
+    revision,
+    readEpoch,
+    settled,
+    retry,
+    prefetched,
+  ]);
 
-  if (body?.text) return <div className="typeset typeset-chat reasoning-text">{body.text}</div>;
-  if (!open) return null;
   const problem =
     failure?.revision === revision && failure.readEpoch === readEpoch && failure.retry === retry
       ? failure
       : undefined;
   const readable = readActive && available;
   const loading = readable && !problem;
+  const showDelay = settled && open && loading && !bodyText;
+  const feedbackKey = showDelay ? JSON.stringify([revision, readEpoch, retry]) : undefined;
+  useEffect(() => {
+    if (feedbackKey === undefined) {
+      setSlowRead(undefined);
+      return;
+    }
+    const timer = setTimeout(() => setSlowRead(feedbackKey), completedReadFeedbackDelayMs);
+    return () => clearTimeout(timer);
+  }, [feedbackKey]);
+
+  if (bodyText) return <div className="typeset typeset-chat reasoning-text">{bodyText}</div>;
+  if (!open || (showDelay && slowRead !== feedbackKey)) return null;
   return (
     <div
       className="typeset typeset-chat flex items-center gap-2 text-xs text-muted-foreground"

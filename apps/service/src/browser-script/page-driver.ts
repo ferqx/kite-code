@@ -34,6 +34,19 @@ function unchanged(before: DocumentState, after: DocumentState) {
     denied('browser_page_observation_changed');
 }
 
+function sameWebOrigin(first: string, second: string) {
+  try {
+    const urls = [new URL(first), new URL(second)];
+    return (
+      urls.every(
+        (url) => ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password,
+      ) && urls[0]!.origin === urls[1]!.origin
+    );
+  } catch {
+    return false;
+  }
+}
+
 // Use only the current document's same-origin Navigation entries. The host
 // supplies a direction, never an arbitrary URL, protocol command or history key.
 const traverse = `function (delta) {
@@ -115,10 +128,33 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
       return port.send(method, params, signal, navigation);
     };
   async function snapshot(signal: AbortSignal) {
+    const observe = async (before: DocumentState) => {
+      const result = await commands(signal, before.navigation)('Accessibility.getFullAXTree', {});
+      unchanged(before, await port.read(signal));
+      signal.throwIfAborted();
+      return document.observe(result, before);
+    };
     const before = await port.read(signal);
-    const result = await commands(signal, before.navigation)('Accessibility.getFullAXTree', {});
-    unchanged(before, await port.read(signal));
-    return document.observe(result, before);
+    try {
+      return await observe(before);
+    } catch (error) {
+      if (
+        !(error instanceof BrowserTransportError) ||
+        !['browser_page_observation_changed', 'browser_page_read_stale'].includes(error.message)
+      )
+        throw error;
+      // The Desktop transport serializes native operations, so no later
+      // successful observation can be discarded by clearing these stale refs.
+      document.clear();
+      signal.throwIfAborted();
+      // The port remains bound to the original Main-owned lease and incarnation.
+      // Take one newly pinned read after a same-origin navigation, never another
+      // input, history action, wait, or document navigation.
+      const current = await port.read(signal);
+      if (current.navigation <= before.navigation || !sameWebOrigin(before.url, current.url))
+        throw error;
+      return observe(current);
+    }
   }
   async function capturePng(signal: AbortSignal) {
     const before = await port.read(signal);

@@ -7,10 +7,12 @@ import { previousSessionEffort } from '../../src/native-model-preference-bridge'
 import { isWorkspaceDisplayName } from '../../src/native-workspace-name-policy';
 import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import type { NativeCaller } from './core';
+import { readSidebarSearchDirectory } from './directory';
 import { invokeMessages } from './messages';
 import { projectSkill } from './project-skill';
 import { listProjectSkills } from './project-skills';
 import type { RequestContext } from './request';
+import { sidebarPages } from './sidebar-pages';
 
 /** The same local evidence as the composer. A failed read leaves status unknown. */
 async function readyPluginServers(
@@ -740,6 +742,27 @@ export async function invokeSettings(
     case 'detach':
       this.detach();
       return null;
+    case 'directory.page': {
+      const pages = sidebarPages(this);
+      if (!pages) throw new ClientError('directory_unavailable');
+      result = await pages.queue(async () => {
+        this.assertGeneration(request.generation);
+        if (sidebarPages(this) !== pages) throw new ClientError('native_generation_changed');
+        const workspaceId =
+          'workspaceId' in request.action ? request.action.workspaceId : undefined;
+        if (workspaceId && !this.directory?.workspaces.some(({ id }) => id === workspaceId))
+          throw new ClientError('directory_identity_conflict');
+        await this.directoryRead?.promise.catch(() => {});
+        this.assertGeneration(request.generation);
+        pages.action(request.action);
+        await this.readDirectory();
+        return this.directoryState()!;
+      });
+      break;
+    }
+    case 'directory.search':
+      result = await readSidebarSearchDirectory.call(this);
+      break;
     case 'directory':
       await this.readDirectory();
       result = this.directoryState()!;

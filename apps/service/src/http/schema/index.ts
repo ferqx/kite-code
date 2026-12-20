@@ -447,12 +447,20 @@ export const WorkspaceDirectoryQuerySchema = z.strictObject({
 export const SessionDirectoryQuerySchema = WorkspaceDirectoryQuerySchema.extend({
   workspaceId: id.optional(),
   snapshotCursor: sequence.optional(),
+  order: z.literal('recent').optional(),
+  sessionIds: z
+    .string()
+    .max(6500)
+    .regex(/^[A-Za-z0-9_-]{1,128}(?:,[A-Za-z0-9_-]{1,128}){0,49}$/)
+    .optional(),
 });
 export const BrowserWorkspaceDirectoryQuerySchema = WorkspaceDirectoryQuerySchema.omit({
   storeId: true,
 });
 export const BrowserSessionDirectoryQuerySchema = SessionDirectoryQuerySchema.omit({
   storeId: true,
+  order: true,
+  sessionIds: true,
 });
 const directoryHeader = {
   storeId: id,
@@ -493,7 +501,10 @@ export const SessionDirectoryPageSchema = z.object({
     )
     .max(200),
 });
-export const BackgroundExecutionQuerySchema = SessionDirectoryQuerySchema.extend({
+export const BackgroundExecutionQuerySchema = SessionDirectoryQuerySchema.omit({
+  order: true,
+  sessionIds: true,
+}).extend({
   includeSourceTool: z
     .preprocess(
       (value) => (value === 'true' ? true : value === 'false' ? false : value),

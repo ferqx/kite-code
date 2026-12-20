@@ -79,4 +79,6 @@ function Fixture() {
     </main>
   );
 }
+// Keep exact Chinese UI assertions independent of host locale without seeding storage.
+Object.defineProperty(window.navigator, 'language', { configurable: true, value: 'zh-CN' });
 createRoot(document.getElementById('root')!).render(<Fixture />);

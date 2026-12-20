@@ -854,7 +854,8 @@ export function useConversationSummary(
         revision:
           previous.scope !== conversationDomScope
             ? 0
-            : previous.revision + ([...previous.sessions].some((id) => !sessions.has(id)) ? 1 : 0),
+            : previous.revision +
+              (!directory.paging && [...previous.sessions].some((id) => !sessions.has(id)) ? 1 : 0),
         directory,
       };
     }

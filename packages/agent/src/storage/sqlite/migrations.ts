@@ -31,6 +31,8 @@ export function supportedSchemas(
       '0008-turn-context-estimates',
       '0009-pending-turn-context',
       '0010-session-project-instructions',
+      '0011-startup-foreign-key-indexes',
+      '0012-approval-input-archive',
     ]) {
       const sql = readFileSync(new URL(`./${id}.sql`, baseline), 'utf8');
       const checksum = createHash('sha256').update(sql).digest('hex');

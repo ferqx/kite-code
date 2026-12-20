@@ -1686,10 +1686,9 @@ export function useTranscript(
   const noProjectLabel = displayText('activity', 'noProject');
   const sidebarWorkspaces = useMemo(() => {
     const projects = rawSidebarWorkspaces.filter(({ id }) => !isProjectlessWorkspace(id));
-    const sessions = rawSidebarWorkspaces
-      .filter(({ id }) => isProjectlessWorkspace(id))
-      .flatMap((workspace) => workspace.sessions);
-    return sessions.length
+    const projectlessGroups = rawSidebarWorkspaces.filter(({ id }) => isProjectlessWorkspace(id));
+    const sessions = projectlessGroups.flatMap((workspace) => workspace.sessions);
+    return sessions.length || (directory?.paging && projectlessGroups.length)
       ? [
           ...projects,
           {
@@ -1698,11 +1697,20 @@ export function useTranscript(
             projectless: true,
             sessions,
             sessionCount: sessions.length,
-            state: 'loaded' as const,
+            ...(directory?.paging
+              ? {
+                  pagingWorkspaceIds: projectlessGroups.map((workspace) => workspace.id),
+                  hasMoreSessions: projectlessGroups.some((workspace) => workspace.hasMoreSessions),
+                }
+              : {}),
+            state: (sessions.length ||
+            projectlessGroups.some((workspace) => workspace.state === 'loaded')
+              ? 'loaded'
+              : 'idle') as 'loaded' | 'idle',
           },
         ]
       : projects;
-  }, [rawSidebarWorkspaces, noProjectLabel]);
+  }, [rawSidebarWorkspaces, noProjectLabel, directory?.paging]);
   const firstHeaderTitle =
     firstTitleScope && (firstVisible || firstSidebarSelection === firstTitleScope.sessionId)
       ? (sidebarWorkspaces

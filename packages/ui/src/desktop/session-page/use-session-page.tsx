@@ -246,6 +246,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       <aside className="sidebar" aria-label={uiText('projectsAndChats')}>
         <MemoizedSidebar
           workspaces={props.workspaces}
+          paging={props.sidebarPaging}
           sessionSearch={props.covered ? undefined : props.sessionSearch}
           searchTriggerHost={props.windowNavigationHosts?.search}
           selectedWorkspace={
@@ -794,6 +795,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
               orientation="horizontal"
               elementRef={contentGroupElement}
               className="client-content-panels"
+              data-stable-pixel-split={hasTabs ? '' : undefined}
               onLayoutChange={(layout) => {
                 const collapsed = (layout.details ?? 0) === 0;
                 if (!hasSummary && collapsed === detailsCollapsed) return;

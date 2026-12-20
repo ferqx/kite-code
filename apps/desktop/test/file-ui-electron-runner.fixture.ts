@@ -161,7 +161,7 @@ try {
     },
     {
       id: 'web',
-      labels: ['读取网页', '已查询多个页面'],
+      labels: ['读取网页', '已读取 2/3 页'],
       targets: ['多个页面'],
       selector: 'button.tool-activity-summary',
     },

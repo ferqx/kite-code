@@ -31,6 +31,8 @@ export async function buildStorageAssets(outdir: string, desktop = false): Promi
     '0008-turn-context-estimates.sql',
     '0009-pending-turn-context.sql',
     '0010-session-project-instructions.sql',
+    '0011-startup-foreign-key-indexes.sql',
+    '0012-approval-input-archive.sql',
   ])
     copyFileSync(new URL(`../migrations/${name}`, import.meta.url), join(migrations, name));
 }

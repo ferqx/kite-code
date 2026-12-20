@@ -60,11 +60,15 @@ import type {
   PluginBackLink,
   PluginPageNavigation,
 } from '../native-plugins-page';
-import { NativeDirectoryProjection } from '../native-presentation';
+import { desktopDirectory, NativeDirectoryProjection } from '../native-presentation';
 import { isProjectlessWorkspace, projectlessDraftWorkspace } from '../native-projectless';
 import { NativeReasoningCache } from '../native-reasoning';
 import { NativeSessionRecovery } from '../native-session-recovery';
-import { NativeSessionSearch, UnavailableNativeSessionSearch } from '../native-session-search';
+import {
+  NativeSessionSearch,
+  PagedNativeSessionSearch,
+  UnavailableNativeSessionSearch,
+} from '../native-session-search';
 import { useNativeTheme } from '../native-theme';
 import { NativePlainHistory, NativeTranscriptProjection } from '../native-transcript';
 import { NativeTranscriptDisplay } from '../native-transcript-display';
@@ -1020,36 +1024,84 @@ export function useDesktopState(
       .then(() => imageDrafts.move(source, target, commandId))
       .catch(() => {});
   }, [firstSubmission, state?.selection?.storeId, state?.selection?.session.id]);
+  // Complete search is an explicit read; opening the app does not fetch the searchable history.
+  const rememberedSession = state?.selection;
+  useEffect(() => {
+    if (
+      !bridge?.sidebarPaging ||
+      !rememberedSession ||
+      rememberedSession.viewLoading ||
+      rememberedSession.session.deletedAt ||
+      rememberedSession.session.parentSessionId !== null
+    )
+      return;
+    try {
+      window.localStorage.setItem(
+        'kite.sidebarSelection',
+        JSON.stringify({
+          storeId: rememberedSession.storeId,
+          sessionId: rememberedSession.session.id,
+        }),
+      );
+    } catch {
+      // The current reading remains available when browser preferences cannot be saved.
+    }
+  }, [bridge, rememberedSession]);
   const searchGeneration = state?.generation;
-  const searchBridge = window.kiteNativeSessionSearch;
-  const sessionSearch = useMemo(
-    () =>
-      searchStore
-        ? {
-            scope: JSON.stringify([searchGeneration, searchStore]),
-            available: searchAvailable,
-            render: (props: import('@kite-ai/ui/desktop/session-search').SessionSearchProps) =>
-              searchBridge ? (
-                <NativeSessionSearch
-                  key={JSON.stringify([searchGeneration, searchStore])}
-                  {...props}
-                  bridge={searchBridge}
-                  onUnavailable={() =>
-                    setError(displayText('activity', 'couldNotOpenChatSearchTryAgain'))
-                  }
-                />
-              ) : (
-                <UnavailableNativeSessionSearch
-                  {...props}
-                  onUnavailable={() =>
-                    setError(displayText('activity', 'couldNotOpenChatSearchTryAgain'))
-                  }
-                />
-              ),
-          }
-        : undefined,
-    [searchStore, searchGeneration, searchAvailable, setError],
-  );
+  const pagedSearch = !!directory?.paging;
+  const readSidebarSearch = useCallback(async () => {
+    if (!bridge || !searchGeneration || !searchStore) throw Error('directory_unavailable');
+    const result = await bridge.request({
+      method: 'directory.search',
+      generation: searchGeneration,
+    });
+    if (
+      !result ||
+      !('workspaces' in result) ||
+      result.storeId !== searchStore ||
+      result.unavailable
+    )
+      throw Error('directory_unavailable');
+    return desktopDirectory(result);
+  }, [bridge, searchGeneration, searchStore]);
+  const sessionSearch = useMemo(() => {
+    return searchStore
+      ? {
+          scope: JSON.stringify([searchGeneration, searchStore]),
+          available: searchAvailable,
+          render: (props: import('@kite-ai/ui/desktop/session-search').SessionSearchProps) => {
+            const activeSearchBridge = window.kiteNativeSessionSearch;
+            return activeSearchBridge && pagedSearch ? (
+              <PagedNativeSessionSearch
+                key={JSON.stringify([searchGeneration, searchStore])}
+                {...props}
+                bridge={activeSearchBridge}
+                read={readSidebarSearch}
+                onUnavailable={() =>
+                  setError(displayText('activity', 'couldNotOpenChatSearchTryAgain'))
+                }
+              />
+            ) : activeSearchBridge ? (
+              <NativeSessionSearch
+                key={JSON.stringify([searchGeneration, searchStore])}
+                {...props}
+                bridge={activeSearchBridge}
+                onUnavailable={() =>
+                  setError(displayText('activity', 'couldNotOpenChatSearchTryAgain'))
+                }
+              />
+            ) : (
+              <UnavailableNativeSessionSearch
+                {...props}
+                onUnavailable={() =>
+                  setError(displayText('activity', 'couldNotOpenChatSearchTryAgain'))
+                }
+              />
+            );
+          },
+        }
+      : undefined;
+  }, [searchStore, searchGeneration, searchAvailable, setError, pagedSearch, readSidebarSearch]);
   const selectionRead = useRef<
     | {
         sessionId: string;

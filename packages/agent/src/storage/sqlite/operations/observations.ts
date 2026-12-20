@@ -603,7 +603,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           ? ` AND scope_session_id IN (${scopes.map(() => '?').join(',') || 'NULL'})`
           : '';
         const events = this.rows(
-          `SELECT * FROM change_event WHERE cursor>?${filter} ORDER BY cursor LIMIT ?`,
+          `SELECT cursor,scope_session_id,object_id,revision,type,payload_json FROM change_event WHERE cursor>?${filter} ORDER BY cursor LIMIT ?`,
           after,
           ...(scopes ?? []),
           limit(input.limit),

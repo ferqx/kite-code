@@ -17,7 +17,10 @@ test('Native Files DOM binds explicit scope to observed point, edits/hide invali
       window: globalThis.window,
       document: globalThis.document,
       navigator: globalThis.navigator,
+      IS_REACT_ACT_ENVIRONMENT: Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT'),
     };
+  // The assertions exercise the Chinese UI regardless of the host's language.
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,

@@ -24,6 +24,7 @@ const phase = (name: string) => {
   console.error('browser_background_phase', name);
 };
 const live = process.argv[7] === 'codex';
+const navigationOnly = process.argv[8] === 'navigation-only';
 phase('launch');
 const app = await _electron.launch({
   executablePath,
@@ -69,6 +70,10 @@ async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean, na
 try {
   const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(12000);
+  await page.evaluate(() => {
+    localStorage.setItem('kite.ui.language', 'zh-CN');
+    window.dispatchEvent(new Event('kite:languagechange'));
+  });
   phase('window_ready');
   const state = () =>
     page.evaluate(async () => {
@@ -116,6 +121,51 @@ try {
       'run_incomplete',
     );
   };
+  const runNavigationRace = async (runCount: number, clickCount: number) => {
+    // Hook the real Electron AX response in this disposable test only. Hold
+    // the old tree until the click-triggered same-origin document is ready.
+    const navigationAudit = await app.evaluateHandle(({ app }, origin) => {
+      const facts = { raced: 0, clicks: 0 };
+      app.on('web-contents-created', (_event, contents) => {
+        const send = contents.debugger.sendCommand.bind(contents.debugger);
+        contents.debugger.sendCommand = async (method, params, sessionId) => {
+          const value = await send(method, params, sessionId);
+          if (
+            method === 'Accessibility.getFullAXTree' &&
+            contents.getURL() === `${origin}/nav-race` &&
+            !facts.raced
+          ) {
+            const clicks = await contents.executeJavaScript('window.kiteRecoveryClicks || 0');
+            if (clicks) {
+              facts.clicks = clicks;
+              facts.raced++;
+              const ready = new Promise<void>((resolve) =>
+                contents.once('dom-ready', () => resolve()),
+              );
+              await contents.executeJavaScript(
+                'setTimeout(() => (location.href = "/nav-result"), 0)',
+              );
+              await ready;
+            }
+          }
+          return value;
+        };
+      });
+      return facts;
+    }, origin);
+    await send('SCRIPT_NAV_RECOVERY 核对跳转后的新文档');
+    await page.getByText(origin, { exact: true }).waitFor();
+    await page.getByRole('button', { name: '允许一次', exact: true }).click();
+    const navigation = await done(runCount, '新文档结果已核实。');
+    assert.deepEqual(await navigationAudit.jsonValue(), { raced: 1, clicks: 1 });
+    assert.deepEqual(
+      navigation.requests.filter((r) => r === '/nav-race' || r === '/nav-result'),
+      ['/nav-race', '/nav-result'],
+    );
+    assert.equal(navigation.children.filter((c) => c.id === 'browser.click').length, clickCount);
+    assert.equal(navigation.tools.at(-1)?.state, 'succeeded');
+    phase('same_origin_snapshot_recovered');
+  };
   const audit = await page.evaluateHandle(() => {
     const frames: string[][] = [];
     const sample = () => {
@@ -134,7 +184,9 @@ try {
     });
     return { frames, observer };
   });
-  if (live) {
+  if (navigationOnly) {
+    await runNavigationRace(1, 1);
+  } else if (live) {
     await send(`请用内置浏览器，在一次脚本调用中比较这两条本地周末行程。在两个标签里分别打开下面的网页，各点一次“查看路线”。展开后是一个有序列表，取每个列表末项的站名。再切回第一页，核对它仍处在展开状态并且列表内容与刚才相同。保留两个标签并交还控制。只告诉我两条路线的名称和对应的末站。只使用给出的两个网页。
 第一条 ${origin}/page
 第二条 ${origin}/park`);
@@ -383,14 +435,17 @@ try {
       }),
     );
     phase('stop_settled');
+    await runNavigationRace(5, 3);
   }
   const frames = await audit.evaluate(({ frames, observer }) => {
     observer.disconnect();
     return frames;
   });
   console.error('script_status_frames', JSON.stringify(frames));
-  assert.ok(frames.some((f) => f[0] === 'Agent 正在操作'));
-  assert.ok(frames.some((f) => f[0] === '已完成'));
+  if (!navigationOnly) {
+    assert.ok(frames.some((f) => f[0] === 'Agent 正在操作'));
+    assert.ok(frames.some((f) => f[0] === '已完成'));
+  }
 } catch (error) {
   console.error('scripted_browser_last_facts', await facts().catch(() => null));
   const page = await nativeRootPage(app, 500).catch(() => null);

@@ -189,6 +189,8 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
         '0008-turn-context-estimates',
         '0009-pending-turn-context',
         '0010-session-project-instructions',
+        '0011-startup-foreign-key-indexes',
+        '0012-approval-input-archive',
       ]);
       coreChecksum = schema.checksum;
       originalAudits = sourceCore.query('SELECT * FROM recovery_audit ORDER BY run_id').all();

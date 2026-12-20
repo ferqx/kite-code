@@ -407,5 +407,7 @@ export interface WorkspaceSummary {
   readonly label: string;
   readonly sessions: readonly SessionSummary[];
   readonly sessionCount: number;
+  readonly hasMoreSessions?: boolean;
+  readonly pagingWorkspaceIds?: readonly string[];
   readonly state: 'idle' | 'loading' | 'loaded' | 'unavailable';
 }

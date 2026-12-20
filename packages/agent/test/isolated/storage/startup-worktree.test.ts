@@ -112,6 +112,56 @@ async function fixture() {
   };
 }
 
+test('startup recovery pages accepted inputs and original Runs without picking up settled history', async () => {
+  const f = await fixture();
+  const { expectedStoreId, subjectId } = f.scope;
+  try {
+    async function prepare(sessionId: string, subject = subjectId) {
+      const scope = { expectedStoreId, subjectId: subject, sessionId };
+      await f.store.createSession({
+        ...scope,
+        commandId: `create-${sessionId}`,
+        workspaceId: f.attempt.workspaceId,
+        title: sessionId,
+      });
+      const commandId = `input-${sessionId}`;
+      await f.store.acceptCommand({ ...scope, commandId, request });
+      return { ...scope, commandId };
+    }
+    const cancelled = await prepare('a-cancelled');
+    await f.store.cancelCommand({
+      ...cancelled,
+      targetCommandId: cancelled.commandId,
+      commandId: 'cancel-input',
+    });
+    await prepare('b-other-subject', 'other');
+    await prepare('c-queued');
+    const active = await prepare('d-active');
+    const owner = (await f.store.acquireSessionOwner(active.sessionId, 'prior-instance'))!;
+    const run = await f.store.startRun({
+      expectedStoreId,
+      commandId: active.commandId,
+      owner,
+      configuration: {},
+    });
+    const page = (afterId: string, limit = 1) =>
+      f.store.listStartupRecoveryTargets({ expectedStoreId, subjectId, afterId, limit });
+    const queued = { sessionId: 'c-queued', ownerGeneration: '0', runId: null };
+    const running = { sessionId: 'd-active', ownerGeneration: owner.generation, runId: run.id };
+    expect(await page('', 20)).toEqual([queued, running]);
+    expect(await page('')).toEqual([queued]);
+    expect(await page('c-queued')).toEqual([running]);
+    expect(await page('d-active')).toEqual([]);
+    expect(await f.store.getCommand(cancelled.commandId)).toMatchObject({
+      status: 'rejected',
+      receipt: { outcome: 'cancelled_before_apply' },
+    });
+    expect(await f.store.getRun(run.id)).toMatchObject({ isActive: true });
+  } finally {
+    await f.close();
+  }
+});
+
 test('authored startup messages belong to the published session before Git and enter context only at Run startup', async () => {
   const f = await fixture();
   const { store, scope, attempt } = f;
@@ -396,6 +446,8 @@ test.each([
       database.exec(originalIndex.sql);
       // Undo only the persistent schema objects introduced after the fixture version.
       database.exec(`
+        DROP INDEX command_startup_foreign_keys;
+        DROP INDEX execution_startup_foreign_keys;
         DROP TABLE session_project_instructions;
         DROP TABLE pending_turn_context;
         DROP INDEX blob_ref_model_output;

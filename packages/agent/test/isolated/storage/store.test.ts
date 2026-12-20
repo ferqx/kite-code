@@ -267,6 +267,8 @@ describe('real unified SQLite Store', () => {
           .all()
           .map((row) => row.name),
       ).toEqual([
+        'approval_input_archive',
+        'approval_input_archive_link',
         'blob',
         'blob_ref',
         'change_event',

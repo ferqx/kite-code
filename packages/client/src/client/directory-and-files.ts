@@ -188,10 +188,12 @@ export async function listSessionDirectory(
   );
   this.requireConnection();
   if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
+  const requestedIds = frozen.sessionIds ? new Set(frozen.sessionIds.split(',')) : undefined;
   if (
     this.serverInfo?.storeId !== frozen.storeId ||
     page.items.some(
       (item) =>
+        (requestedIds !== undefined && !requestedIds.has(item.session.id)) ||
         item.session.parentSessionId !== null ||
         (frozen.workspaceId !== undefined && item.session.workspaceId !== frozen.workspaceId),
     )

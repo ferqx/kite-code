@@ -827,6 +827,8 @@ export interface Store {
     expectedStoreId: string;
     subjectId: string;
     workspaceId?: string;
+    order?: 'recent';
+    sessionIds?: string;
     afterSeq?: string;
     upperSeq?: string;
     snapshotCursor?: string;

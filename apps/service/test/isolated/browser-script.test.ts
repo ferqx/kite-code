@@ -113,6 +113,7 @@ test('a document change during or after observation never redirects an old input
     message: 'browser_page_observation_changed',
     dispatched: false,
   });
+  expect(f.calls.map((call) => call.navigation)).toEqual([1, 2]);
   expect(f.inputs()).toEqual([]);
   const g = fixture();
   await g.request({ action: 'snapshot' });
@@ -123,6 +124,48 @@ test('a document change during or after observation never redirects an old input
   });
   expect(g.inputs()).toEqual([]);
 });
+
+test('a confirmed click is not replayed when a same-origin navigation races its next snapshot', async () => {
+  const f = fixture(async (method, _params, _signal, navigation) => {
+    if (method !== 'Accessibility.getFullAXTree' || navigation === 1) return;
+    if (navigation === 2) {
+      Object.assign(f.state, { navigation: 3, url: 'https://example.test/results' });
+      throw new BrowserTransportError('browser_page_read_stale', true);
+    }
+    return ax(20, '新结果');
+  });
+  await f.request({ action: 'snapshot' });
+  await f.request({ action: 'click', selector: '@e2' });
+  f.state.navigation = 2;
+  const result = await f.request({ action: 'snapshot' });
+  expect(result).toMatchObject({
+    success: true,
+    data: { origin: 'https://example.test/results', snapshot: expect.stringContaining('新结果') },
+  });
+  expect(
+    f.calls.filter((c) => c.method === 'Accessibility.getFullAXTree').map((c) => c.navigation),
+  ).toEqual([1, 2, 3]);
+  expect(f.inputs().map((c) => [c.navigation, c.params.type])).toEqual([
+    [1, 'mousePressed'],
+    [1, 'mouseReleased'],
+  ]);
+  await expect(f.request({ action: 'click', selector: '@e2' })).rejects.toThrow(
+    'browser_stale_element',
+  );
+  expect(f.inputs()).toHaveLength(2);
+});
+
+for (const url of ['https://other.test/', 'invalid-url', 'https://user@example.test/'])
+  test(`a stale snapshot does not follow an ineligible address: ${url}`, async () => {
+    const f = fixture(async (method) => {
+      if (method === 'Accessibility.getFullAXTree') Object.assign(f.state, { navigation: 2, url });
+    });
+    await expect(f.request({ action: 'snapshot' })).rejects.toThrow(
+      'browser_page_observation_changed',
+    );
+    expect(f.calls.map((call) => call.navigation)).toEqual([1]);
+    expect(f.inputs()).toEqual([]);
+  });
 
 test('a covered element or a failed focus check dispatches no mouse or text input', async () => {
   for (const action of ['click', 'fill']) {

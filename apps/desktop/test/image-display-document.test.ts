@@ -68,7 +68,7 @@ test('compact image zoom preserves fit, original, presets and bounded relative z
     select.focus();
     expect(stage.style.width).toBe('320px');
     expect(label.textContent).toBe('适应');
-    expect(select.title).toBe('适合宽度（0.8%）');
+    expect(select.title).toBe('适合宽度 (0.8%)');
     expect(smaller.disabled).toBe(true);
     expect(original.textContent).toBe('100% 原始大小');
     choose(original.value);
@@ -90,7 +90,7 @@ test('compact image zoom preserves fit, original, presets and bounded relative z
     Object.defineProperty(dom.window, 'innerWidth', { value: 240 });
     dom.window.dispatchEvent(new dom.window.Event('resize'));
     expect(stage.style.width).toBe('240px');
-    expect(select.title).toBe('适合宽度（0.6%）');
+    expect(select.title).toBe('适合宽度 (0.6%)');
     expect(document.activeElement).toBe(select);
     choose('in');
     choose('out');

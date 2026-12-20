@@ -28,6 +28,14 @@ export type MaintenanceCLIArguments =
   | { kind: 'maintenance'; action: 'status'; dataRoot: string; profile: string }
   | {
       kind: 'maintenance';
+      action: 'approval-archive';
+      dataRoot: string;
+      profile: string;
+      expectedStoreId: string;
+      mode: 'estimate' | 'archive' | 'expand';
+    }
+  | {
+      kind: 'maintenance';
       action: 'compact-model-bodies';
       dataRoot: string;
       profile: string;
@@ -175,6 +183,7 @@ const valued = new Set([
   '--expected-store',
   '--grace-period-ms',
   '--limit',
+  '--archive-mode',
   '--restore-id',
   '--journal-digest',
   '--decision',
@@ -347,6 +356,7 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
         'reconcile',
         'gc',
         'compact-model-bodies',
+        'approval-archive',
       ].includes(action ?? '')
     )
       fail('maintenance_action_invalid');
@@ -362,11 +372,13 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
                 ? ['--expected-store', '--grace-period-ms']
                 : action === 'compact-model-bodies'
                   ? ['--expected-store', '--apply', '--limit']
-                  : action === 'restore'
-                    ? ['--expected-store', '--confirm-data-loss']
-                    : action === 'reconcile'
-                      ? ['--restore-id', '--journal-digest', '--decision', '--confirm-data-loss']
-                      : []),
+                  : action === 'approval-archive'
+                    ? ['--expected-store', '--archive-mode']
+                    : action === 'restore'
+                      ? ['--expected-store', '--confirm-data-loss']
+                      : action === 'reconcile'
+                        ? ['--restore-id', '--journal-digest', '--decision', '--confirm-data-loss']
+                        : []),
           ],
     );
     for (const flag of values.keys()) if (!allowed.has(flag)) fail('option_not_supported', flag);
@@ -382,6 +394,15 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
       fail('maintenance_profile_required');
     const base = { kind: 'maintenance' as const, dataRoot, profile };
     if (action === 'status') return { ...base, action };
+    if (action === 'approval-archive') {
+      const expectedStoreId = value('--expected-store');
+      const mode = value('--archive-mode') ?? 'estimate';
+      if (!expectedStoreId || !/^[A-Za-z0-9_-]{1,128}$/u.test(expectedStoreId))
+        fail('maintenance_expected_store_required');
+      if (mode !== 'estimate' && mode !== 'archive' && mode !== 'expand')
+        fail('maintenance_approval_archive_mode_invalid');
+      return { ...base, action, expectedStoreId, mode };
+    }
     if (action === 'compact-model-bodies') {
       const expectedStoreId = value('--expected-store');
       const limit = value('--limit') ?? '64';

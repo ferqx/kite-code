@@ -322,6 +322,37 @@ try {
   assert.equal(first.url, `${origin}/one`);
   assert.equal((await inspect()).length, 1);
   assert.ok(first.bounds.width > 100 && first.bounds.height > 100);
+  // Do not yield while resizing the group. RRP's ResizeObserver hasn't
+  // converted its old percentages yet, which is the transient painted state
+  // that displaced the right border on Windows with a real page open.
+  phase = 'stable-pixel-split-before-observer';
+  const firstLayout = await page.locator('#content-layout').evaluate((group) => {
+    const dock = group.querySelector('#details')!;
+    const main = group.querySelector('#content')!;
+    const original = group.style.cssText;
+    const snapshot = () => ({
+      dock: dock.getBoundingClientRect().width,
+      main: main.getBoundingClientRect().width,
+      group: group.getBoundingClientRect().width,
+    });
+    const prior = snapshot();
+    try {
+      // Bypass the parent flex box's shrinking so this changes the measured group.
+      group.style.flex = 'none';
+      group.style.width = `${prior.group + 160}px`;
+      return { prior, immediate: snapshot() };
+    } finally {
+      group.style.cssText = original;
+    }
+  });
+  const { prior, immediate } = firstLayout;
+  assert.ok(prior.dock >= 319, 'loaded_dock_open_for_pixel_split');
+  assert.ok(immediate.group - prior.group > 100, 'pixel_split_resize_was_applied');
+  assert.ok(Math.abs(immediate.dock - prior.dock) < 0.1, 'dock_width_stable_before_observer');
+  assert.ok(
+    Math.abs(immediate.main - prior.main - (immediate.group - prior.group)) < 0.1,
+    'main_column_absorbs_window_width',
+  );
   phase = 'native-address-focus';
   const toolbar = rail.locator('.native-browser-toolbar');
   const toolbarBounds = await toolbar.boundingBox();
@@ -868,6 +899,9 @@ try {
     .getByRole('tab', { includeHidden: true })
     .allTextContents();
   assert.deepEqual(retainedTabs, ['Page Two', '新标签页']);
+  const priorVisibleDockWidth = await page
+    .locator('#details')
+    .evaluate((node) => node.getBoundingClientRect().width);
   for (const width of [520, 1280]) {
     await electron.evaluate(
       (_api, width) => globalThis.browserTabsHostFixture.window.setContentSize(width, 800),
@@ -880,6 +914,11 @@ try {
       await rail.getByRole('tab', { name: 'Page Two', exact: true }).waitFor({ state: 'hidden' });
     } else {
       await rail.getByRole('tab', { name: 'Page Two', exact: true }).waitFor();
+      await page.waitForFunction(
+        (width) =>
+          Math.abs(document.querySelector('#details')!.getBoundingClientRect().width - width) < 0.5,
+        priorVisibleDockWidth,
+      );
     }
     const deadline = Date.now() + 6000;
     let view = (await inspect())[0]!;

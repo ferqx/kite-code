@@ -4,6 +4,8 @@
 
 [createWorkspace](src/client/permissions-and-recovery.ts) 在用户主动添加项目时可携带 projectCommandId，首次仅信任项目。内部登记、恢复和后台工作应省略此字段。
 
+[会话目录](src/client/directory-and-files.ts)默认仍按原登记序号分页。Native 可指定工作区和 `order: 'recent'`，按侧栏活动顺序读取，后页返传本页 `upperSeq`、`snapshotCursor` 和 `nextAfterSeq`；此模式的 `seq` 是该快照内的页位置，不是持久登记号。快照变化时从该工作区的新首页重读。也可用 `sessionIds` 精确读取至多 50 个已知会话，SDK 拒绝请求范围外的响应行；Browser 目录不公开这两个选项。
+
 修改传输契约从 [Service schema](../../apps/service/src/http/schema/index.ts) 开始，用[生成器](../../scripts/generate-unified-api.ts)同步类型、校验器和 OpenAPI。验证见[浏览器](test/browser.test.ts)与 [SSE](test/sse.test.ts) 回归。
 
 ## 设计稿数据

@@ -367,6 +367,18 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     ),
     join(packageRoot, 'dist/storage/migrations/0010-session-project-instructions.sql'),
   );
+  copyFileSync(
+    new URL(
+      '../../../src/storage/migrations/0011-startup-foreign-key-indexes.sql',
+      import.meta.url,
+    ),
+    join(packageRoot, 'dist/storage/migrations/0011-startup-foreign-key-indexes.sql'),
+  );
+
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0012-approval-input-archive.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0012-approval-input-archive.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

@@ -565,6 +565,8 @@ console.log(JSON.stringify({storeId:meta.storeId,pending:pending.status,backupSt
           '0008-turn-context-estimates.sql',
           '0009-pending-turn-context.sql',
           '0010-session-project-instructions.sql',
+          '0011-startup-foreign-key-indexes.sql',
+          '0012-approval-input-archive.sql',
         ],
       });
     } finally {

@@ -1971,6 +1971,23 @@ for (const allSites of [false, true])
       expect(redirect()).toBe(true);
       contents.emit('did-navigate', {}, target);
       expect(await read()).toBe('browser_page_document_not_ready');
+      f.ports[0]!.waitForDocument = async () => true;
+      const port = f.ports[0]!;
+      const send = mock(port.send.bind(port));
+      port.send = send;
+      const state = (await f.host.request({
+        op: 'pageState',
+        leaseId: lease.leaseId,
+      })) as { navigation: number };
+      await expect(
+        f.host.request({
+          op: 'cdp',
+          leaseId: lease.leaseId,
+          method: 'Accessibility.getFullAXTree',
+          expectedNavigation: state.navigation,
+        }),
+      ).rejects.toThrow('browser_page_site_permission_revoked');
+      expect(send).not.toHaveBeenCalled();
     } finally {
       f.dispose();
     }

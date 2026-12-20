@@ -11,7 +11,7 @@ export function documentTemporaryRoot() {
 }
 
 /** The receipt names the actual saved source, whose delivery copy is collected separately. */
-export async function stageDocument(source: string, signal?: AbortSignal) {
+export async function stageDocument(source: string, signal?: AbortSignal, sourceIdentity?: string) {
   const configuredOutput = process.env.KITE_OUTPUT_DIR;
   if (!configuredOutput || !isAbsolute(configuredOutput))
     throw Error('document_output_directory_invalid');
@@ -19,7 +19,8 @@ export async function stageDocument(source: string, signal?: AbortSignal) {
   const fromJob = relative(dirname(output), absolutePath);
   if (!isAbsolute(fromJob) && fromJob !== '..' && !fromJob.startsWith(`..${sep}`))
     throw Error('document_requires_saved_source');
-  await exportDocument(absolutePath, join(output, basename(absolutePath)), signal);
+  if (sourceIdentity && absolutePath !== source) throw Error('document_source_changed');
+  await exportDocument(absolutePath, join(output, basename(absolutePath)), signal, sourceIdentity);
   const linkPath = process.platform === 'win32' ? absolutePath.replaceAll('\\', '/') : absolutePath;
   const markdownTarget = linkPath.replace(/[%<>&\\]/g, (character) =>
     encodeURIComponent(character),
@@ -72,7 +73,12 @@ export async function readBoundedDocument(
   }
 }
 /** Exclusive atomic publication. Partial bytes stay private; never overwrites an existing output. */
-export async function exportDocument(source: string, out: string, signal?: AbortSignal) {
+export async function exportDocument(
+  source: string,
+  out: string,
+  signal?: AbortSignal,
+  sourceIdentity?: string,
+) {
   signal?.throwIfAborted();
   const input = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   let directory: string | undefined;
@@ -82,6 +88,13 @@ export async function exportDocument(source: string, out: string, signal?: Abort
     const before = await input.stat({ bigint: true });
     if (!before.isFile() || before.size === 0n || before.size > BigInt(maximum))
       throw Error('document_source_invalid');
+    if (
+      sourceIdentity &&
+      (before.nlink !== 1n ||
+        sourceIdentity !==
+          `${before.dev}:${before.ino}:${before.size}:${before.mtimeNs}:${before.ctimeNs}`)
+    )
+      throw Error('document_source_changed');
     // Publish within the destination filesystem and sandbox write root. A private
     // sibling directory hides partial bytes without linking across Shell roots.
     directory = await mkdtemp(join(dirname(out), '.kite-export-'));

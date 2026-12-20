@@ -220,8 +220,21 @@ export function useDockEffects(sessionLayout: ReturnType<typeof useSessionLayout
     if (!direct) expandDetails();
     const group = contentGroupElement.current;
     if (!group || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (currentTabsScope.current === tabsScopeKey) expandDetails();
+    let width: number | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry?.contentRect.width;
+      if (next === undefined || next === width) return;
+      width = next;
+      if (currentTabsScope.current !== tabsScopeKey) return;
+      // The splitter already resizes an open, unmodified tab dock. Only
+      // reconcile an explicit saved width, a tool allocation or a collapse.
+      if (
+        dockWidth.current !== undefined ||
+        wideTool ||
+        activeChanges ||
+        detailsPanel.current?.isCollapsed()
+      )
+        expandDetails();
     });
     observer.observe(group);
     return () => observer.disconnect();
@@ -233,6 +246,10 @@ export function useDockEffects(sessionLayout: ReturnType<typeof useSessionLayout
     rightSidebarOpen,
     expandDetails,
     collapseDetails,
+    dockWidth,
+    wideTool,
+    activeChanges,
+    detailsPanel,
   ]);
   useEffect(() => {
     const group = panelGroupElement.current;

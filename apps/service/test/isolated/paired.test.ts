@@ -200,6 +200,34 @@ test.each([
   }
 }, 20_000);
 
+test('local preparation has its own budget before the HTTP connection begins', async () => {
+  const data = fixture();
+  let service: Awaited<ReturnType<typeof launchPairedService>> | undefined;
+  try {
+    service = await launchPairedService({
+      entrypoint,
+      profile: data.profile,
+      instanceId: 'slow-local-preparation',
+      buildId: 'fixture-build',
+      apiMajor: 1,
+      requiredCapabilities: ['commands', 'events'],
+      hostConfiguration: {
+        ...data.host('slow-local-preparation'),
+        startupPreparationDelayMs: 2_250,
+      },
+      startupTimeoutMs: 2_000,
+      bootstrapTimeoutMs: 10_000,
+    });
+    expect(service.bootstrap.storeId).toBeString();
+    expect(service.startupDiagnostic).toBeUndefined();
+    await service.close();
+    expect(await service.exited).toBe(0);
+  } finally {
+    await service?.close();
+    rmSync(data.root, { recursive: true, force: true });
+  }
+}, 15_000);
+
 test('actual default Store failure survives failed admission as a bounded diagnostic; external repair permits an explicit new launch', async () => {
   const data = fixture(),
     original = 'private database bytes /private/user credential session-content';

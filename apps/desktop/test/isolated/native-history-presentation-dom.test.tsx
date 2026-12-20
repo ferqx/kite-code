@@ -324,6 +324,87 @@ test('ordinary Native connection loss is visible while saved reading stays in pl
   }
 });
 
+for (const openingWindow of ['completed', 'active'] as const) {
+  test(`a newly added ${openingWindow} conversation reveals its saved rows together`, async () => {
+    const f = fixture(false, false, false, { openingWindow });
+    try {
+      await f.render(false, false);
+      await f.release('runs');
+      await f.release('tools');
+      await f.until(() => !!f.host.textContent?.includes('Other ready'));
+      await f.publishWindowConversation();
+      await f.select('Original');
+      await f.until(() => f.pendingHistoryReads() === 1);
+      const history = () => f.host.querySelector<HTMLElement>('.history-panel');
+      expect(history()?.hasAttribute('inert')).toBe(true);
+      expect(f.host.querySelector('[data-opening-layout-pending]')).not.toBeNull();
+      await f.releaseHistoryRead();
+      await f.until(() => history()?.hasAttribute('inert') === false);
+      expect(history()?.textContent).toContain('了解当前项目');
+      expect(history()?.textContent).toContain(final);
+      expect(history()?.textContent).not.toContain('Other ready');
+      if (openingWindow === 'completed') {
+        const elapsed = history()?.querySelector<HTMLButtonElement>(elapsedTrigger);
+        expect(elapsed?.getAttribute('aria-expanded')).toBe('false');
+        expect(elapsed?.textContent).toBe('用时 2 秒');
+        await act(async () => elapsed?.click());
+      }
+      const tools = history()?.querySelector<HTMLButtonElement>('.conversation-trace-trigger');
+      expect(tools?.textContent).toBe('读取了文件');
+      await act(async () => tools?.click());
+      expect(
+        [...history()!.querySelectorAll('.tool-step-target')].map(({ textContent }) => textContent),
+      ).toEqual(['file-1.ts', 'file-2.ts']);
+      expect(
+        f.requests.filter(
+          (request) => request.method === 'messages' && request.sessionId === 'root',
+        ),
+      ).toEqual([
+        expect.objectContaining({ window: true }),
+        expect.objectContaining({ window: true, beforeSeq: '5' }),
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+for (const nextStatus of ['completed', 'active'] as const) {
+  test(`returning to a previously active conversation waits for its newly saved ${nextStatus} tail`, async () => {
+    const f = fixture(false, false, false, { openingWindow: 'active' });
+    const updated = `Original hidden update: ${nextStatus}`;
+    const history = () => f.host.querySelector<HTMLElement>('.history-panel');
+    try {
+      await f.render(false, false);
+      await f.release('runs');
+      await f.release('tools');
+      await f.until(() => !!f.host.textContent?.includes('Other ready'));
+      await f.publishWindowConversation();
+      await f.select('Original');
+      await f.until(() => f.pendingHistoryReads() === 1);
+      await f.releaseHistoryRead();
+      await f.until(() => history()?.hasAttribute('inert') === false);
+      expect(history()?.textContent).toContain(final);
+      const original = history()?.querySelector('[data-message-id="final"]');
+
+      await f.select('Other session');
+      await f.until(() => !!history()?.textContent?.includes('Other ready'));
+      f.prepareUpdatedWindow(updated, nextStatus);
+      await f.select('Original');
+      await f.until(() => f.pendingHistoryReads() === 1);
+      expect(history()?.hasAttribute('inert')).toBe(true);
+      await f.releaseHistoryRead();
+      await f.until(() => history()?.hasAttribute('inert') === false);
+      expect(history()?.textContent).toContain(updated);
+      expect(history()?.textContent).not.toContain(final);
+      expect(history()?.textContent).not.toContain('Other ready');
+      expect(history()?.querySelector('[data-message-id="final"]')).toBe(original);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
 test('a cold Native view shows the verified baseline while newer streaming reads remain pending', async () => {
   const f = fixture(false, false, false, { historyCatchup: true });
   try {

@@ -383,6 +383,12 @@ export async function assembleProcessService(
       openSqliteStore({
         dataRoot: selected.dataRoot,
         profile: selected.profile,
+        // Only the verified formal Desktop host uses compact progress storage.
+        // Development, terminal and standalone hosts keep their existing detail.
+        ...(startup.runtimeProtection?.kind === 'native.candidate' &&
+        isDesktopPairedStartup(startup)
+          ? { compactApprovalInputHistory: true }
+          : {}),
       }),
     );
   } catch {

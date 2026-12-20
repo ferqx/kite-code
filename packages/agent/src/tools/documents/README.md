@@ -30,6 +30,8 @@ Excel 编辑后，先在工作副本上复核重要汇总格。内置 XLSX 技�
 
 成功结束的 Shell 将当前输出目录交给现有收集器。非零退出按原 Shell 结果处理，结果未知时先核原执行。需要重新导出时，从已核实的可用源文件出发，使用当前 Shell 的输出目录。 [交付 owner](../../business/output-collection.README.md)
 
+仅需保存在工作区时不必交付。成品已经写入本次任务的输出目录时，成功结束后由收集器处理，不需要再调用助手。要交付留在工作区的成品时，把生成和校验留在上一条 Shell，另开一条调用，仅传一个明确的工作区文件名，例如 PowerShell 的 `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER stage --input '最终报告.pptx'`，或 Git Shell／POSIX 的 `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input '最终报告.pptx'`。不要把校验脚本、环境赋值或条件分支和发布合在一条命令。宿主以准确源文件与当前 Job 的私有输出目录说明该次调用给审核模型；不把交付当成只读，也不授权其他文件、网络、Shell 语句或源文件变更。源身份变化、无效路径、保护目录、链接或工作区之外的源不会获得这条工作区交付能力；用户明确授权的其他位置沿原独立权限流程。交付成功以原会话形成的持久产物为准，不以命令的 stdout 单独为准。
+
 [稳定导出](document-export.ts)用打开的普通文件身份、固定字节上限、读前后 size/mtime/ctime 核验和目标父目录下私有临时子目录中的排他临时文件。fsync 后复查原路径身份，再在同一目标文件系统排他发布，已有同名目标保持原内容。失败或取消清理本次临时文件与目录。当前执行成功结束后的自动归档由 Shell 输出 owner 负责。
 
 [PDF adapter](pdf-command.ts)固定 pdf-lib 1.17.1 与 fontkit 1.1.0。create 使用 A4、固定字号、随包 Noto SansSC 的 wght=400 实例子集、真实字宽换行和显式页面，超限返回 layout_overflow。merge 和 edit 支持页面选择（拆分、删除、重排）、旋转、文字/PNG/JPEG 叠加及 text/checkbox/dropdown/option-list 表单；页面重组与表单填写不能同时指定。内置 PDF 技能优先提供随包助手的填表与归档命令，复选框使用 JSON 布尔值；可选的 Python 表单检查依赖以当前 Shell 已有能力为准。不支持任意正文原位编辑、自动重排、HTML 转 PDF 或复杂跨页表格。

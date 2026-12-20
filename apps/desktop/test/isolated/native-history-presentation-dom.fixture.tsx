@@ -41,6 +41,7 @@ export function fixture(
     openMessageFile?: () => Promise<NativeResult>;
     planningStop?: 'skip' | 'manual';
     skillStop?: boolean;
+    openingWindow?: 'active' | 'completed';
   } = {},
 ) {
   const dom = new JSDOM('<div id="root"></div>', {
@@ -84,11 +85,15 @@ export function fixture(
     createdAt: 1000,
     finishedAt: 3_601_000,
   };
-  let selected = 'root',
+  let selected = options.openingWindow ? 'other' : 'root',
     revision = 1,
     viewSelection = 1,
     historyEpoch = 0,
     holdSelection = false;
+  let newWindowAvailable = !options.openingWindow;
+  let windowStatus = options.openingWindow;
+  let windowCursor = 6;
+  let holdOpeningWindow = false;
   const historyReads: (() => void)[] = [];
   let historyTarget = 1;
   let releaseSelection: (() => void) | undefined;
@@ -137,10 +142,25 @@ export function fixture(
   const listeners = new Set<(event: NativeEvent) => void>();
   let currentPermission: 'accept_edits' | 'auto' | 'full' = 'auto';
   let permissionRevision = 0;
+  const directory = () => ({
+    storeId: 'store',
+    sessions: [
+      ...(newWindowAvailable ? [session] : []),
+      {
+        ...session,
+        id: 'other',
+        rootSessionId: 'other',
+        title: 'Other session',
+        nextSeq: '2',
+      },
+    ],
+    workspaces: [{ id: 'w', name: 'Workspace', rootUri: 'file:///workspace' }],
+  });
   const state = (): NativeState => ({
     generation: 1,
     backgroundUnavailable: connectionUnavailable,
     historyEpoch,
+    ...(options.openingWindow ? { directory: directory() } : {}),
     creationSubmissions: [],
     inputSubmissions: [],
     permissionSubmissions: [],
@@ -150,6 +170,13 @@ export function fixture(
       viewGeneration: revision,
       viewSelection,
       canReadModelOutput: false,
+      ...(options.openingWindow && selected === 'root'
+        ? {
+            canReadHistoryPreviews: true,
+            canReadConversationWindow: true,
+            historyCursor: String(windowCursor),
+          }
+        : {}),
       ...(options.historyCatchup && selected === 'root'
         ? {
             canReadHistoryPreviews: true,
@@ -184,20 +211,30 @@ export function fixture(
         nextSeq: selected === 'root' ? (options.lateChild ? '7' : nextSeq) : '2',
       },
       runs:
-        selected === 'root' && options.recentTail
+        selected === 'root' && options.openingWindow
           ? [
-              earlierRun,
               {
                 ...stoppedRun,
-                status: 'completed',
+                status: windowStatus === 'active' ? 'running' : 'completed',
+                isActive: windowStatus === 'active',
+                finishedAt: windowStatus === 'active' ? null : 3000,
                 reason: null,
-                createdAt: 1000,
-                finishedAt: 50563,
               },
             ]
-          : options.skillStop && selected === 'root'
-            ? [stoppedRun]
-            : [],
+          : selected === 'root' && options.recentTail
+            ? [
+                earlierRun,
+                {
+                  ...stoppedRun,
+                  status: 'completed',
+                  reason: null,
+                  createdAt: 1000,
+                  finishedAt: 50563,
+                },
+              ]
+            : options.skillStop && selected === 'root'
+              ? [stoppedRun]
+              : [],
       executions: [],
       interactions: [],
       interactionsAfterId: null,
@@ -285,6 +322,8 @@ export function fixture(
       },
     );
   }
+  if (options.openingWindow === 'active')
+    messages[messages.length - 1] = { ...messages.at(-1)!, status: 'incomplete' };
   if (options.skillStop) {
     messages[1] = message('process', 'assistant', '2', '先核对原来保存的工具结果。');
     messages[2] = { ...messages[2]!, content: '原技能读取失败。' };
@@ -380,22 +419,41 @@ export function fixture(
           return state();
         }
         case 'directory':
-          return {
-            storeId: 'store',
-            sessions: [
-              session,
-              {
-                ...session,
-                id: 'other',
-                rootSessionId: 'other',
-                title: 'Other session',
-                nextSeq: '2',
-              },
-            ],
-            workspaces: [{ id: 'w', name: 'Workspace', rootUri: 'file:///workspace' }],
-          };
+          return directory();
         case 'messages': {
           if (failHistory) throw Error('history_unavailable');
+          if (options.openingWindow && request.sessionId === 'root' && request.window) {
+            const continuation = request.beforeSeq !== undefined;
+            const page = {
+              messages: continuation ? messages.slice(0, -1) : [messages.at(-1)!],
+              highWaterSeq: request.upperSeq!,
+              nextAfterSeq: null,
+              window: {
+                snapshotCursor: String(windowCursor),
+                nextBeforeSeq: continuation ? null : messages.at(-1)!.seq,
+                ...(continuation ? {} : { openingInputs: [messages[0]!] }),
+                runs: [...(state().selection?.runs ?? [])],
+                tools: continuation
+                  ? ordinaryToolNumbers.map((number) => ({
+                      messageId: `tool-${number}`,
+                      executionId: `execution-${number}`,
+                      definitionId: 'files.read',
+                      definitionVersion: '4',
+                      status: 'succeeded' as const,
+                      resultRevision: '1',
+                      target: `file-${number}.ts`,
+                    }))
+                  : [],
+                executions: [],
+                reviews: [],
+              },
+            };
+            if (!continuation) {
+              if (!holdOpeningWindow) return page;
+              holdOpeningWindow = false;
+            }
+            return new Promise((resolve) => historyReads.push(() => resolve(page)));
+          }
           if (options.recentTail && request.sessionId === 'root') {
             const page = { messages, nextAfterSeq: null, highWaterSeq: request.upperSeq! };
             if (request.afterSeq !== '0') return page;
@@ -718,6 +776,25 @@ export function fixture(
     },
     releaseHistoryRead: () => act(async () => historyReads.shift()?.()),
     pendingHistoryReads: () => historyReads.length,
+    prepareUpdatedWindow(text: string, status: 'completed' | 'active') {
+      windowStatus = status;
+      windowCursor++;
+      holdOpeningWindow = true;
+      messages[messages.length - 1] = {
+        ...messages.at(-1)!,
+        content: text,
+        status: status === 'active' ? 'incomplete' : 'complete',
+      };
+    },
+    async publishWindowConversation() {
+      await act(async () => {
+        newWindowAvailable = true;
+        for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
+      });
+      await until(() =>
+        [...host.querySelectorAll('button')].some((button) => button.textContent === 'Original'),
+      );
+    },
     fail(reader: Reader, value = true) {
       if (reader === 'runs') failRuns = value;
       else failTools = value;

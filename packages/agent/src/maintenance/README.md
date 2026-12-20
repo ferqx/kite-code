@@ -10,6 +10,14 @@
 
 本机 macOS 的整轮只读回放覆盖 304 份私有模型归档，原正文 3.19 GiB。122 份可分块请求都重建并复核原 SHA，其余正文原样计入。按实际重复块、现有媒体文件、磁盘块取整及保守索引开销估算，新占用约 19 MiB。该估算不写入原 Profile。真实隔离 Profile 的读写、旧归档回收和原回执验证由上述回归覆盖。
 
+## 已完成审批输入的无损归档
+
+macOS 的显式离线入口 [maintainApprovalInputArchive](approval-input-archive.ts) 接受准确 Profile 与 Store。安装包侧的命令为 `maintenance approval-archive --data-root <root> --profile <name> --expected-store <id>`，默认只在一致私有副本上估算。升级到支持归档表的客户端后，明确指定 `--archive-mode archive` 才改选中 Profile；`expand` 可还原原事实全文。任一写入均持 Profile 排他锁；存在活跃 Run、未结算执行或已接收命令时不开始。当前不在启动或自动清理中调用，也不将本机验证外推到 Windows。
+
+只归档已成功的独立审批模型的进度事件中，跨进度重复且可完整核实的 `model_input.input`。事件游标、来源、材料引用、最终审批结果、输出、会话与附件不变。相同摘要须逐字节相等；每次回填须能重建事件原完整序列化字节。Reader 仍先做原 Store、会话、主体和精确证据检查。摘要、存储范围或字节损坏时拒绝该证据，不从当前输入补写。原归档和链接随完整数据库备份复制；只有原历史 GC 真正删除最后一个引用后才移走该私有块。
+
+`expand` 是无损内容回退，不是旧版二进制就地降级。旧版不接受新 schema；需要旧版时使用已核实的升级前备份，不能覆盖升级后的新会话。如果操作回报 `repackPending:true`，本轮逻辑归档已提交，但 SQLite 尚未释放文件体积；不得把它报成已经腾出磁盘。当前正式库未迁移，原型体积实测不等于正式发布资格。[真实审批流程](../../test/isolated/execution/authorization-check/compact-input-history.test.ts)核副本估算、归档冷读、主体隔离和还原冷读。
+
 ## Trajectory 原事实的维护
 
 完整数据库复制原样保留 `trajectory_fact_json`、事实中的原来源身份和 `trajectory_enabled_after_cursor`，包括未知新事实字节；维护不解释或回填历史。恢复仅沿原规则更换当前 Store、提高通知 floor 并结算活动行，不重写旧事实或格式边界。后续新事实由新 Store 的业务事务记录。

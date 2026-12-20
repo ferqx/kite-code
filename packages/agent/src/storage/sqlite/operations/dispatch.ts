@@ -526,6 +526,9 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
         limit: pageSize,
       } = args[0] as Parameters<Store['listStartupRecoveryTargets']>[0];
       this.identity(expectedStoreId);
+      // Keep recovery lookups on the existing per-session command indexes.
+      // SQLite can otherwise lead with command_work_authority (Store prefix
+      // only) and visit settled history even when there is nothing to recover.
       return this.rows(
         `WITH recoverable AS (
              SELECT r.session_id, r.id AS run_id FROM run r
@@ -537,11 +540,12 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
                AND r.session_id=p.root_session_id
              WHERE p.store_id=? AND r.origin_store_id=p.store_id AND r.status='interrupted'
            ), queued AS (
-             SELECT DISTINCT c.session_id FROM command c WHERE c.status='accepted'
+             SELECT DISTINCT c.session_id FROM session queued_session
+             CROSS JOIN command c ON c.session_id=queued_session.id WHERE c.status='accepted'
                AND c.subject_id=? AND ${ordinaryOwnerInput}
            ), archives AS (
-             SELECT DISTINCT child.root_id AS session_id FROM command c
-             JOIN session child ON child.id=c.session_id
+             SELECT DISTINCT child.root_id AS session_id FROM session child
+             CROSS JOIN command c ON c.session_id=child.id
              WHERE c.status='accepted' AND c.cancelled=0 AND c.cancel_requested_at IS NULL
                AND c.origin_store_id=? AND c.subject_id=? AND child.delete_requested=0
                AND ${outputCollectionCandidate}
@@ -551,8 +555,8 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
            )
            SELECT s.id,s.owner_generation,
              (SELECT min(run_id) FROM recoverable WHERE session_id=s.id HAVING count(DISTINCT run_id)=1) AS run_id
-           FROM targets t JOIN session s ON s.id=t.session_id
-           JOIN command c ON c.session_id=s.id AND c.kind='session.create'
+           FROM targets t CROSS JOIN session s ON s.id=t.session_id
+           CROSS JOIN command c ON c.session_id=s.id AND c.kind='session.create'
            WHERE s.id>? AND s.parent_id IS NULL AND s.root_id=s.id AND s.delete_requested=0
              AND c.subject_id=? AND c.origin_store_id=? AND (${publishedSessionCreation(this)}
                ${

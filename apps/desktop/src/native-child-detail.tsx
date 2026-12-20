@@ -750,6 +750,7 @@ export function NativeChildDetail({
               open,
               revision: snapshot?.bodyHash ?? handle,
               cache: reasoningBodies.current,
+              snapshot: activity.readActive ? snapshot : undefined,
               read:
                 snapshot && activity.readActive
                   ? async (signal) => {

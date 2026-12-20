@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelAdapter, type ModelEvent } from '@kite-ai/ai';
 import { createRuntime, type RuntimeOptions } from '../../../../src';
 import type { Permissions } from '../../../../src/extensions';
-import { openSqliteStore } from '../../../../src/sqlite';
+import { type OpenSqliteStoreOptions, openSqliteStore } from '../../../../src/sqlite';
 
 export const permissionSnapshot = {
   namespace: 'fixture.permissions',
@@ -32,9 +32,11 @@ export async function fixture(
   check: ModelAdapter,
   permissions?: Permissions,
   options: Partial<RuntimeOptions> = {},
+  storage: Pick<OpenSqliteStoreOptions, 'compactApprovalInputHistory'> = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-auto-review-')));
-  const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'new' });
+  const storeProfile = { dataRoot: join(root, 'data'), profile: 'new' };
+  const store = await openSqliteStore({ ...storeProfile, ...storage });
   let effects = 0;
   const model = createFixedModel([
     [
@@ -116,6 +118,7 @@ export async function fixture(
     runtime,
     model,
     expectedStoreId,
+    storeProfile,
     effects: () => effects,
     async close() {
       await runtime.close();

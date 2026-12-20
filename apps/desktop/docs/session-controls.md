@@ -175,6 +175,9 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 ## Native 项目会话目录
 
+
+长会话目录沿原侧栏滚动区虚拟化。单组超过 24 条已呈现记录时，只挂载视口附近的会话行，保留全部滚动高度；项目多时，短会话组距离视口较远则保留其位置，不挂载组内行。标题、原分组与顺序、展开状态和「显示更多」不变。所选、聚焦、有菜单或正在移动的会话仍有准确操作目标；方向键和 Home／End 按组内的原顺序跨过未挂载行，不改变会话状态。[列表入口](../../../packages/ui/src/desktop/sidebar-session-window.tsx) · [隔离回归](../../../packages/ui/test/isolated/desktop-sidebar-render.test.tsx)
+
 桌面首发由 [Main](../electron/conversation.ts) 以同一创建身份绑定首条输入。首条输入应用前，[Store 目录](../../../packages/agent/src/storage/sqlite/directory.ts)保留已发布会话列表，原准备草稿继续可恢复。首发失败或未知保留请求证据；进入会话和核销准备正文需原输入应用事实。
 
 [本机发送日志](../electron/private-data.ts)按命令 ID 保存原申请，没有累计发送次数或日志总字节数准入上限。已应用记录从发送待处理状态退出，保留按原 ID 查询能力。界面投影仅附带近期已应用记录。后续提交退出上一次已确认的内存状态，未知结果继续核对。保存新输入无需先查询旧轮次或清理记录。

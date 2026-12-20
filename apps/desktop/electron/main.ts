@@ -635,7 +635,11 @@ async function openCaller(): Promise<NativeCaller> {
               );
             },
           }
-        : {}),
+        : formalAssets && process.platform === 'darwin'
+          ? // Preparing packaged skills and opening an existing Store can use
+            // most of the old 10s before the local service advertises its port.
+            { bootstrapTimeoutMs: 30_000 }
+          : {}),
       desktopBrowser: browserPageChannel?.startup,
       ...(process.platform === 'win32' ? { windowsDesktop: true } : {}),
       profile,

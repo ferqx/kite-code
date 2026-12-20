@@ -81,7 +81,12 @@ try {
     const key = process.argv[i]!,
       value = process.argv[i + 1];
     if (
-      !['--input', '--out', ...(pdfRead ? ['--pages'] : [])].includes(key) ||
+      ![
+        '--input',
+        '--out',
+        ...(pdfRead ? ['--pages'] : []),
+        ...(command === 'stage' ? ['--source-identity'] : []),
+      ].includes(key) ||
       value === undefined ||
       options.has(key)
     )
@@ -115,7 +120,7 @@ try {
   try {
     const result =
       command === 'stage'
-        ? await stageDocument(input, controller.signal)
+        ? await stageDocument(input, controller.signal, options.get('--source-identity'))
         : pdfRead
           ? await readPdfForShell({
               input,

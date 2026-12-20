@@ -596,7 +596,14 @@ export type NativeFileRecoveryObservation = {
   detail: FileCheckpointDetail;
   boundary: FileCheckpointRecoveryBoundary;
 };
+export type NativeDirectoryPageAction =
+  | { kind: 'workspaces.more' }
+  | { kind: 'workspace.open' | 'workspace.close' | 'sessions.more'; workspaceId: string };
 export type NativeDirectory = {
+  paging?: {
+    workspacesMore: boolean;
+    workspaces: readonly { workspaceId: string; more: boolean }[];
+  };
   canStartProjectless?: boolean;
   storeId: string;
   canManageSessions?: boolean;
@@ -1324,7 +1331,13 @@ export type NativeRequest =
       generation: number;
       readId: string;
     }
-  | { method: 'attach' }
+  | {
+      method: 'attach';
+      sidebarPaging?: true;
+      restoreSidebarSelection?: { storeId: string; sessionId: string };
+    }
+  | { method: 'directory.page'; generation: number; action: NativeDirectoryPageAction }
+  | { method: 'directory.search'; generation: number }
   | {
       method: 'state' | 'directory' | 'detach' | 'workspace.pick';
       generation: number;
@@ -1597,6 +1610,7 @@ export interface ComputerFrame {
   issue?: 'permission' | 'unavailable';
 }
 export interface NativeBridge {
+  readonly sidebarPaging?: true;
   onComputerFrame?(listener: (frame: ComputerFrame) => void): () => void;
   registerDraftFlush?(
     listener: () => Promise<void>,

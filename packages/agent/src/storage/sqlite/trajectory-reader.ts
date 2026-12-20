@@ -14,9 +14,9 @@ import {
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type Json } from '../types';
+import { readApprovalInputFact } from './approval-input-archive';
 import { type ForkRunSource, forkHistory } from './fork-history';
 import type { SqliteOperations } from './operations';
-import type { TrajectoryBinding } from './trajectory-facts';
 import { sessionHistoryCollectedAt } from './workspace-removal';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -641,7 +641,7 @@ export function readTrajectoryBinding(
       )
     )
       throw new AgentError('trajectory_evidence_unavailable');
-    const fact = JSON.parse(String(row.trajectory_fact_json)) as { bindings?: TrajectoryBinding[] };
+    const fact = readApprovalInputFact(db.db, String(row.cursor), String(row.trajectory_fact_json));
     const refs = event.evidenceRefs.filter(
       (ref) => ref.evidenceId === query.evidenceId && ref.contentVersion === query.contentVersion,
     );

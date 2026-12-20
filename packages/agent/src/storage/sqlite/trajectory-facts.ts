@@ -346,17 +346,26 @@ export function recordTrajectoryFact(
           ? { operation: 'review' }
           : {}),
       } as unknown as Json;
-      bind('model_input', {
-        ...materialScope,
-        input: parsed(row.intent_json),
-        metadata: parsed(row.model_snapshot_json),
-        receiptInputHash: object(parsed(row.result_json))?.modelInputBodyHash ?? null,
-        dispatchAuthorization: parsed(row.dispatch_authorization_json),
-        authorizationCheck:
-          row.run_id === null && command!.kind === 'authorization.check'
-            ? { sourceIds: [String(row.origin_command_id), String(row.id)] }
-            : null,
-      });
+      // A formal desktop progress event keeps its exact output but need not
+      // duplicate the input evidence already recorded at dispatch. Terminal,
+      // other events and older facts keep their own immutable evidence.
+      if (
+        !db.compactApprovalInputHistory ||
+        sourceEventType !== 'authorization.check.partial' ||
+        row.run_id !== null ||
+        command!.kind !== 'authorization.check'
+      )
+        bind('model_input', {
+          ...materialScope,
+          input: parsed(row.intent_json),
+          metadata: parsed(row.model_snapshot_json),
+          receiptInputHash: object(parsed(row.result_json))?.modelInputBodyHash ?? null,
+          dispatchAuthorization: parsed(row.dispatch_authorization_json),
+          authorizationCheck:
+            row.run_id === null && command!.kind === 'authorization.check'
+              ? { sourceIds: [String(row.origin_command_id), String(row.id)] }
+              : null,
+        });
       const partial = db.row(
         'SELECT source_json FROM message WHERE id=? AND session_id=?',
         `partial_${row.id}`,

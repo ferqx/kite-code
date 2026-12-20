@@ -13,7 +13,7 @@
 
 Shell最终文件沿[宿主输出收集](src/business/output-collection.README.md)从每Job持久out目录归档到不可变Artifact；原turn索引、失败重试与Fork只读引用不增加模型调用。平台实际资格与故障限制见该owner，不能用隔离subprocess测试代替受管native验收。
 
-Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发构建与测试继续使用 Bun。运行时适配位于 SQLite Worker、系统进程与 I/O 端口，Agent 的执行、授权和恢复语义仍由原入口负责。 [Service](../../apps/service/README.md) · [SQLite 引擎](src/sqlite-engine.README.md) · [原生平台端口](src/platform/README.md)
+Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发构建与测试继续使用 Bun。运行时适配位于 SQLite Worker、系统进程与 I/O 端口，Agent 的执行、授权和恢复语义仍由原入口负责。当前格式的 Store 不在正常启动扫描历史外键；[存储边界](src/storage/README.md#trajectory-事实格式与一次性边界)区分普通打开、迁移、备份和恢复。 [Service](../../apps/service/README.md) · [SQLite 引擎](src/sqlite-engine.README.md) · [桌面启动恢复候选](src/storage/README.md#桌面启动恢复候选) · [原生平台端口](src/platform/README.md)
 
 配套桌面为每个活动 Run 持有一个执行共用 Loop 的 [Agent Loop Worker](src/run-loop-thread.ts)。模型请求及已恢复的原请求留在 Run 所有者，经事件交接长度续接、当前模型决策和准确工具调用身份。Tool 授权、批次准入和结算沿原绑定，已封存的回执按原身份交给恢复流程。取消会通知所属线程与在途批次，退出前等待已派发的效果结算。 [独立执行与恢复回归](test/isolated/execution/run-loop-thread.test.ts)
 

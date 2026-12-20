@@ -95,6 +95,15 @@ function head(db: SqliteOperations, sessionId: string) {
     : null;
 }
 
+function latestOutputSourceCursor(db: SqliteOperations, sessionId: string): string {
+  const event = db.row(
+    `SELECT cursor FROM change_event
+     WHERE scope_session_id=? AND (${sourceEvents}) ORDER BY cursor DESC LIMIT 1`,
+    sessionId,
+  );
+  return String(event?.cursor ?? 0);
+}
+
 function hasOutputRecords(db: SqliteOperations, sessionId: string) {
   return !!db.row(
     `SELECT 1 FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=?
@@ -222,7 +231,8 @@ export class OutputFileIndex {
 
   /** Read/write Store startup only: metadata backfill, never execution-owner acquisition.
    * Source event watermarks also catch writes made by an older producer since the last open.
-   * Scan the event frontier once, not once per historical Session or output page. */
+   * Seek backwards only in sessions that have output records; never scan the full history
+   * (including large unrelated diagnostic rows) just to find their source cursors. */
   initialize() {
     if (this.db.readonly) return;
     if (
@@ -232,13 +242,6 @@ export class OutputFileIndex {
       )
     )
       return;
-    const frontiers = new Map(
-      this.db
-        .rows(
-          `SELECT scope_session_id,MAX(cursor) AS cursor FROM change_event WHERE ${sourceEvents} GROUP BY scope_session_id`,
-        )
-        .map((row) => [String(row.scope_session_id), String(row.cursor)]),
-    );
     let after = '';
     for (;;) {
       const sessions = this.db.rows(
@@ -250,18 +253,13 @@ export class OutputFileIndex {
       );
       for (const session of sessions) {
         const sessionId = String(session.id);
-        const observed = frontiers.get(sessionId) ?? '0';
+        const observed = latestOutputSourceCursor(this.db, sessionId);
         const saved = head(this.db, sessionId);
         if (saved && BigInt(saved.sourceCursor) >= BigInt(observed)) continue;
         // Recheck both sides under the writer lock, including a peer's newer source fact.
         this.db.tx(() => {
           const prior = head(this.db, sessionId);
-          const sourceCursor = String(
-            this.db.row(
-              `SELECT COALESCE(MAX(cursor),0) AS cursor FROM change_event WHERE scope_session_id=? AND (${sourceEvents})`,
-              sessionId,
-            )!.cursor,
-          );
+          const sourceCursor = latestOutputSourceCursor(this.db, sessionId);
           if (prior && prior.sourceCursor === sourceCursor) return;
           refresh(this.db, sessionId, 'delivery/');
           put(this.db, sessionId, headKey, { format: 'output-delivery-index', sourceCursor });

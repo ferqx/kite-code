@@ -12,8 +12,14 @@ import type {
 import { NativeContextView } from '../src/native-context';
 import { NativeDiagnosticsProvider } from '../src/native-diagnostics';
 
-test('Native Context DOM drops late old body, closes only original read and forwards the exact active Include scope', async () => {
+function chineseDom() {
   const dom = new JSDOM('<div id="root"></div>');
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
+  return dom;
+}
+
+test('Native Context DOM drops late old body, closes only original read and forwards the exact active Include scope', async () => {
+  const dom = chineseDom();
   const prior = {
     window: globalThis.window,
     document: globalThis.document,
@@ -163,7 +169,7 @@ test('Native Context DOM drops late old body, closes only original read and forw
 });
 
 test('restored same-Session compression exposes its exact Model input shortcut without reading or mutating, while another Session preserves only the card', async () => {
-  const dom = new JSDOM('<div id="root"></div>');
+  const dom = chineseDom();
   const prior = {
     window: globalThis.window,
     document: globalThis.document,
@@ -272,7 +278,7 @@ test('restored same-Session compression exposes its exact Model input shortcut w
     expect(refreshed).toBe(0);
     await act(async () => render('other-session'));
     await act(async () => button('读取当前所选上下文')!.click());
-    expect(element.textContent).toContain('活动压缩记录 original-compression');
+    expect(element.textContent).toMatch(/活动压缩记录\s*original-compression/);
     expect(element.textContent).toContain('原会话 same-session');
     expect(button('查看此压缩的原模型输入')).toBeUndefined();
     expect(inspected).toEqual(['original-compression-model']);
@@ -288,7 +294,7 @@ test('restored same-Session compression exposes its exact Model input shortcut w
 });
 
 test('Native Context next history button preserves its Context page and retires a late window on Session switch', async () => {
-  const dom = new JSDOM('<div id="root"></div>');
+  const dom = chineseDom();
   const prior = {
     window: globalThis.window,
     document: globalThis.document,

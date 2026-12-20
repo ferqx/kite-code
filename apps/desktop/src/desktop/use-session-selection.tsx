@@ -460,15 +460,19 @@ export function useSessionSelection(
     void promise.then(finish, finish);
     return promise;
   }
-  async function readDirectory(): Promise<NativeDirectory | undefined> {
+  async function readDirectory(
+    action?: import('../native-bridge').NativeDirectoryPageAction,
+  ): Promise<NativeDirectory | undefined> {
     if (!bridge || readLifecycle.current.quitting) return;
     const current = generation.current,
       epoch = readLifecycle.current.epoch;
     try {
-      const value = await bridge.request({
-        method: 'directory',
-        generation: current,
-      });
+      const value = await bridge.request(
+        action
+          ? { method: 'directory.page', generation: current, action }
+          : { method: 'directory', generation: current },
+      );
+
       if (!isCurrentRead(current, epoch)) return;
       if (!value || !('workspaces' in value)) throw Error('native_directory_unavailable');
       acceptDirectory(value);
@@ -482,10 +486,11 @@ export function useSessionSelection(
       // Main's observer reset replaces this GET; the next directory state owns the display.
       const code = (cause as { code?: string; message?: string }).code ?? (cause as Error).message;
       if (code === 'directory_observation_changed') return;
-      setFailedReads((previous) => ({
-        ...previous,
-        directory: JSON.stringify([current, epoch]),
-      }));
+      if (!action)
+        setFailedReads((previous) => ({
+          ...previous,
+          directory: JSON.stringify([current, epoch]),
+        }));
       throw cause;
     }
   }

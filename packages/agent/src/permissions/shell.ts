@@ -88,6 +88,7 @@ import {
 import * as winComputer from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
 import { dispatchScopeLeaves } from './dispatch-scope';
+import { createDocumentDelivery } from './document-delivery';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { macosGitCandidates } from './macos-git';
 import { managedWorktreeWrites } from './managed-worktree';
@@ -835,6 +836,7 @@ export async function createShellConfiguration(input: {
       },
       git,
     );
+    const documents = await createDocumentDelivery(riskOptions, { ...options, outputCollection });
     type BoundReadLaunch = ReadLaunch & Partial<OfficeCliReadLaunch>;
     const readPlan = (
       ...args: Parameters<typeof workspaceReadPlan>
@@ -892,6 +894,7 @@ export async function createShellConfiguration(input: {
       directory: Awaited<ReturnType<typeof executionDirectory>>,
       classified: Awaited<ReturnType<typeof commandPolicy.classify>> | undefined,
       verifiedRead: BoundReadLaunch | undefined,
+      delivery = { proof: documents.inspect(value, directory.path) },
     ) {
       // A logical ensure key selects a new operation; it does not change this command's
       // authority. All execution semantics and private environment values remain hashed.
@@ -905,6 +908,7 @@ export async function createShellConfiguration(input: {
             definitionVersion: request.definitionVersion,
             configurationId: options.configurationId,
             command: value.command,
+            ...documents.fingerprint(delivery.proof),
             ...(verifiedRead && !windows ? { verifiedRead: verifiedRead.command } : {}),
             ...(verifiedRead?.officeCliDigest
               ? {
@@ -1355,6 +1359,9 @@ export async function createShellConfiguration(input: {
               ? undefined
               : ((windows ? undefined : confinedRead?.command) ??
                 readOnlySearchCommand(classified, searchShell));
+            const delivery = {
+              proof: documents.inspectForDispatch(parsed, directory.path, context.executionId),
+            };
             // Compare with the final Store-accepted authorization, not a later policy read.
             // This detects observed directory changes; it does not pin an OS directory handle.
             if (host || context.dispatchAuthorization) {
@@ -1370,6 +1377,7 @@ export async function createShellConfiguration(input: {
                 directory,
                 classified,
                 verifiedRead,
+                delivery,
               );
               const leaves = [
                 ...dispatchScopeLeaves(
@@ -1474,12 +1482,16 @@ export async function createShellConfiguration(input: {
                 ? await makeJob(directory.path, context.signal, staged, omitDesktop, roots)
                 : job;
             diagnostic?.mark('jobCreated');
+            const fixedDelivery = await documents.launch(delivery.proof);
             context.signal.throwIfAborted();
             dispatched = true;
             if (launch) readOnlyWindowsJobs.set(context.executionId, launch);
             try {
               const handle = await selectedJob.start(
-                { command: launch?.command ?? (staged ? command : (search ?? command)) },
+                {
+                  command:
+                    fixedDelivery ?? launch?.command ?? (staged ? command : (search ?? command)),
+                },
                 context,
               );
               handleOwners.set(handle, selectedJob);
@@ -1638,6 +1650,13 @@ export async function createShellConfiguration(input: {
           : native && !confinedNative
             ? nativeScope
             : value.executionScope;
+        const delivery = documents.review(
+          value,
+          directory.path,
+          reviewScope,
+          kind === 'job' ? request.executionId : undefined,
+        );
+        if (delivery) return delivery;
         const prepared = await preparer.prepare(value.command, reviewScope, request.signal);
         request.signal.throwIfAborted();
         // Report the same configured roots the confined launch already uses,
@@ -1832,6 +1851,11 @@ export async function createShellConfiguration(input: {
           request.signal,
           directory.path,
         );
+        if (
+          policy?.mode !== 'full' &&
+          documents.inspect(value, directory.path) === 'invalid-source'
+        )
+          return { hardAllowed: false, denialReason: 'document_delivery_source_invalid' };
         const ps = classified.powerShell;
         const scope =
           policy?.mode === 'full'

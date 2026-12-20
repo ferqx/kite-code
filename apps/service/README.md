@@ -6,6 +6,8 @@
 
 [项目注册](src/http/server/register-sessions.ts)接受可选的 projectCommandId。主动添加先解析真实目录并核对原工作区 ID。SQLite 在同一写事务内按规范目录 URI 选择或创建有效工作区，客户端使用返回的 ID。Service 通过[权限管理](src/permission-management.ts)初始化首次项目授权。普通注册不写信任。注册与控制写入仍是独立操作，权限写入未完成时不得仅凭目录存在推断授信。[宿主配置](src/configuration/create-bindings.ts)分类隔离数据根，Files 和检查点只消费传入的根及运行资产。
 
+正式桌面 [配对 Service](src/process-service.ts) 仅在制品运行边界核验通过后为原 Store 打开设置精简审批输入历史，独立 Service、开发桌面和终端保持原默认。它改变的是 [SQLite 事件写入](../../packages/agent/src/storage/README.md#正式桌面审批过程存储)，不是启动预算、模型决策或权限准入。
+
 ## 配置与会话
 
 2026-11-06，本机 macOS arm64／Bun1.4.4 使用当前配置 DeepSeek `deepseek-v4-flash`、同连接及现有凭据完成[授权性能对照](../../tests/e2e/live/model/README.md#授权复用与审核性能)。准确 scope 的两轮 high 后续调用由每轮2次审核／2张卡降为1次／1张卡，critical 均准确拒绝；14个检查完整完成、零 timeout。已完成检查 total P50/P95：受控旧 medium／10秒为1481/2144ms（n8），新 low／3秒为1502/2127ms（n6）；本批未证明单次模型判定 P50 更快，主要收益来自减少调用。早先 default offline 合成样本的256-token输出不足原失败，以及 sandbox／夹具失败均保留在该测试 owner；危险命令只进入隔离记录适配器，未实际执行，不代表客户端全过程或长期模型／平台资格。
@@ -224,7 +226,7 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 桌面端在原浏览器调用内[等待网页文字](src/browser-script/page-driver.ts)。[私有通道](src/desktop-browser.ts)沿原事件流请求当前导航代次的变化提示。先读取一次，后续提示合并后最多每 250 毫秒检查一次，安静时每 2 秒兜底，截止时复核。每次核实文档代次和网址，取消、失去控制及真实读取失败不折算为等待到期。网页出现验证提示时交回现有判断路径，不等待用户完成验证。
 
-结构化观察批次沿同一私有通道读取已控制任务页的当前网址和导航代次。已有观察的后续导航携带该网址和代次，Main 在实际派发位置比对。变化时返回与原请求配对的未派发回执。截图失败后仍须取得准确受控页的状态，才能将该失败归因于文档变化。 [Native transport 回归](test/isolated/desktop-browser-transport.test.ts)
+结构化观察批次沿同一私有通道读取已控制任务页的当前网址和导航代次。已有观察的后续导航携带该网址和代次，Main 在实际派发位置比对。变化时返回与原请求配对的未派发回执。截图失败后仍须取得准确受控页的状态，才能将该失败归因于文档变化。 [Native transport 回归](test/isolated/desktop-browser-transport.test.ts)。脚本页 AX 快照的单次同源读回及 Main 授权核查见[桌面浏览器控制边界](../desktop/docs/browser.md#后台网页与会话卡片)。
 
 授权期间再次跳转时，只有 Main 配对回执证明既有标签授权失败且未派发，Service 同时确认没有残留的授权预约，才允许重新读取原标签的最新地址并在地址实际改变时再试一次。原拒绝仍保留在原工具记录中。
 
@@ -293,6 +295,8 @@ Windows 桌面配套 Service 使用 Electron Node 时，在发出可用 Store �
 2026-12-05，Windows x64／Electron 44.3.0 开发构建使用默认 Node 24.20.0 配套 Service。沿用同一隔离 Profile、系统文件缓存、已优化的 Shell 链路和固定等待 200 ms 的本地模型，在两项优化实施前与审查修复后交错重启。冷启动每版 3 次，点击发送到首段回复可见中位数均为 3,550 ms，Run 到模型收到请求由 620 ms 降至 472 ms。三次词表初始化均在独立线程中完成且早于发送。同进程的新会话首条消息每版 9 次，回复可见中位数为 3,179 ms 和 3,092 ms，差值处于样本波动内。应用输入与摄取结果的阶段冷态中位数为 82 ms 和 34 ms，热态为 32 ms 和 16 ms。该阶段包含[原位置的 Job 水位复核](../../packages/agent/src/storage/sqlite/context/README.md)。
 
 同机另在读取配套 Service 的启动回执后立即向预建空会话发送首条输入，每版 3 次。发送到 HTTP 接纳中位数为 74 ms 和 79 ms，发送到模型收到请求中位数为 1,872 ms 和 1,853 ms。优化后三次 HTTP 接纳均在词表加载完成前返回。此项直接测量原配套进程的 HTTP 和模型链路，客户端绘制由上面的桌面样本覆盖。
+
+SSE 通知可以独立限制回补范围：[事件响应](src/event-feed.ts)接受可选游标容量，仅投影通知下界。超过窗口返回原 `cursor_expired` 并要求客户端建立新快照；已连接订阅不会发送越过缺口的检查点。持久 Store 下界、任务控制、历史消息与评测证据没有改变。此能力默认关闭，未启用时间或数据库删除策略。 [边界回归](test/isolated/multi-service.test.ts)
 
 同一 Service 的 SSE 订阅共享一次 Store 水位读取。本机接入和成功处理变更请求时均唤醒等待的订阅。请求处理中、有本机执行或读到新水位时使用 25 ms 间隔，空闲时逐步延长至 250 ms，其他进程写入也会在下一次探测时被发现。各订阅按自己的游标和范围读取原变更页，输出变更、检查点、重置和心跳。最后一条流关闭后停止探测。2026-12-01 Windows x64、Bun 1.4.4、本地 HTTP 与 SQLite 的两秒空闲观察中，1 条和 4 条流均未重复读取变更页，分别共享 11 次和 8 次水位读取。另一 Service 写入后，全量流收到原变更，范围外流收到相同游标的检查点。[跨 Service 回归](test/isolated/multi-service.test.ts)
 
@@ -502,6 +506,8 @@ heap／external／ArrayBuffer明显回落，但RSS仍较高，不能仅据此判
 `@kite-ai/service/paired` 提供 `launchPairedService`。调用者启动前通过只读 `@kite-ai/agent/profile` API 选定 profile，并传入选定 entrypoint、instance/build 身份、API major 和必要 capabilities。launcher 发送一行私有 startup JSON（最多 64 KiB），保持 stdin 作为独立父进程存活通道，并读取一行 bootstrap JSON（最多 16 KiB）。凭据和 token 不进入 argv、URL 或继承的模型凭据环境变量。Client 准入将 bootstrap 与认证 HTTP 身份和启动前选择逐项比较，不从响应推导预期 profile；启动失败只清理本次建立的 child。装配失败且资源已收束时，子进程取消并等待原 stdin 读取关闭，使仍在等待 bootstrap 的父进程及时收到失败。[配对回归](test/isolated/paired.test.ts)在父端管道保持打开时验证失败退出。
 
 [启动计时](src/startup-timing.ts)由 Desktop 开发 builder 的构建常量开启，在 Service stderr 记录 Shell 运行时、配置、Store、Runtime 与 HTTP 五个阶段的开始、完成／失败和单调时钟耗时。普通源码／正式 Service 不产生该日志，不提供环境变量或请求开关。可信 paired 调用者可传 `onStartupTiming` 读取严格闭合的阶段／状态／整数毫秒；每行最多256字符，拒绝额外字段、未知阶段和非法数值，超长行丢弃后继续读取。原始 stderr 仍只按原16KiB上限保留，不透传到开发终端；观察回调失败不改变准入、超时或所属子进程关闭。默认 bootstrap／连接等待仍各10秒，Desktop 开发宿主的有限期限归 [Desktop owner](../desktop/docs/input-and-startup.md#开发热更新与服务重载)。[真实配对与分片回归](test/isolated/paired-startup-timing.test.ts)核阶段顺序、私密字段拒绝、日志回调失败隔离及超时清理。
+
+Native 的 `/v1/session-directory` 可按单一工作区取近期页，或按原主体读取一组准确会话 ID。既有调用省略这两个选项时保持原顺序；实际快照、范围和页游标规则由 [Client 目录合同](../../packages/client/README.md)与[存储实现](../../packages/agent/src/storage/sqlite/directory.ts)共同约束。
 
 2026-11-05 Windows x64／Bun1.4.4：计时完整文件2项14断言通过，包含真实开发 builder 的冷启动和普通源码保持零阶段日志／空 stderr；原 paired 完整文件6项68断言通过。扩展执行的 [preparation cleanup](test/isolated/preparation-cleanup-ownership.test.ts)在数据不可用后提前退出并于父清理报 EPIPE，同一用例在 Git HEAD 原 Service 装配实现中复现；保留为既有 Windows 夹具失败，不计为本轮通过或完整恢复资格。
 

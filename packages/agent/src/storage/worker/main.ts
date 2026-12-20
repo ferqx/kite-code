@@ -217,12 +217,14 @@ function execute(request: WorkerRequest): void {
         access: ProfileAccess;
         readOnly: boolean;
         engine: SqliteEngineSelection | null;
+        compactApprovalInputHistory?: true;
       };
       if (input.engine === undefined) throw new AgentError('sqlite_engine_selection_invalid');
       if (input.engine) assertSelectedSqliteEngine(input.engine);
       operations = new SqliteOperations(
         openDatabase(input.access, input.readOnly, input.engine),
         input.readOnly,
+        input.compactApprovalInputHistory === true,
       );
       // Live requests yield between short native waits. Startup retains its own
       // bounded format/initialization checks before any request is admitted.

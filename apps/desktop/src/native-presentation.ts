@@ -101,6 +101,9 @@ export function desktopDirectory(
     );
     groups.set(session.workspaceId, items);
   }
+  const paged =
+    directory.paging &&
+    new Map(directory.paging.workspaces.map((page) => [page.workspaceId, page]));
   const workspaces: WorkspaceSummary[] = directory.workspaces.map((workspace) => {
     const items = groups.get(workspace.id) ?? [];
     groups.delete(workspace.id);
@@ -111,7 +114,8 @@ export function desktopDirectory(
       muted: workspace.rootUnavailable,
       sessions: items,
       sessionCount: items.length,
-      state: 'loaded',
+      ...(paged?.get(workspace.id)?.more ? { hasMoreSessions: true } : {}),
+      state: paged && !paged.has(workspace.id) ? 'idle' : 'loaded',
     };
   });
   // The two complete reads can straddle a newly registered Workspace. Keep its original Session visible.
@@ -218,6 +222,7 @@ export class NativeDirectoryProjection {
             previous.rootUri === workspace.rootUri &&
             previous.muted === workspace.muted &&
             previous.state === workspace.state &&
+            previous.hasMoreSessions === workspace.hasMoreSessions &&
             previous.sessionCount === workspace.sessionCount &&
             sessions === previous.sessions
             ? previous

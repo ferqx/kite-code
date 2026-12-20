@@ -86,6 +86,8 @@ test('built sqlite entry opens with its bundled Worker and SQL asset', async () 
         '0008-turn-context-estimates.sql',
         '0009-pending-turn-context.sql',
         '0010-session-project-instructions.sql',
+        '0011-startup-foreign-key-indexes.sql',
+        '0012-approval-input-archive.sql',
       ]);
       // A loaded Windows DLL remains mapped until process exit. Run the built file
       // capability in its own process so cleanup does not pretend it was unloaded.

@@ -4,6 +4,7 @@ import { browserTaskPage } from './native-browser-task-page.fixture';
 
 type ScriptScenario = {
   page: string;
+  navigationOnly?: boolean;
   model(input: {
     origin: string;
     messages: { role: string; content: unknown }[];
@@ -98,7 +99,9 @@ export async function runNativeBrowserFixture(scenario?: ScriptScenario | CodexS
           if (
             script &&
             request.method === 'GET' &&
-            ['/query', '/park', '/ambiguous', '/pending'].includes(pathname)
+            ['/query', '/park', '/ambiguous', '/pending', '/nav-race', '/nav-result'].includes(
+              pathname,
+            )
           ) {
             requests.push(pathname);
             return new Response(pathname === '/park' ? browserTaskPage : script.page, {
@@ -248,6 +251,7 @@ console.log('MARKER_VERIFIED');`,
       });
       return {
         origin: server.url.origin,
+        ...(script?.navigationOnly ? { args: ['navigation-only'] } : {}),
         unblock() {
           showRoute();
           release();

@@ -374,6 +374,7 @@ export interface SessionPageProps {
   actions: PageActions;
   onOpen?: (id: string) => void;
   onExpand?: (id: string) => void;
+  sidebarPaging?: import('../Sidebar').SidebarPagingActions;
   defaultExpanded?: boolean;
   composer?: ComposerProps;
   readOnlyReason?: string;

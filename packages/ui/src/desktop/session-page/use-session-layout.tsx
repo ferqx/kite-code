@@ -197,8 +197,7 @@ export function useSessionLayout({
   useLayoutEffect(() => {
     const group = contentGroupElement.current;
     if (!group) return;
-    const measure = () => {
-      const width = group.getBoundingClientRect().width;
+    const measure = (width = group.getBoundingClientRect().width) => {
       if (width <= 0) return; // A hidden window cannot establish its available space.
       const editor = canOverlayDetails && group.querySelector<HTMLElement>('#details');
       const overlay =
@@ -208,7 +207,14 @@ export function useSessionLayout({
         editor.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
       }
       setDetailsOverlay(overlay);
-      const fits = width >= SESSION_DOCK_MIN_WIDTH;
+      // Outer window resizes may temporarily hide a manually sized rail,
+      // but they never choose a replacement width for it.
+      const requested = dockWidth.current;
+      const required =
+        requested === undefined
+          ? SESSION_DOCK_MIN_WIDTH
+          : Math.max(SESSION_DOCK_MIN_WIDTH, Math.round(requested) + SESSION_CONTENT_MIN_WIDTH);
+      const fits = width >= required;
       if (!fits && !canOverlayDetails) {
         const focused = group.ownerDocument.activeElement;
         if (focused?.closest('#details, #details-resize')) {
@@ -225,8 +231,13 @@ export function useSessionLayout({
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(group);
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      // The observer has already measured the group, so don't synchronously
+      // force another layout just to compare its inline size to the fit limit.
+      measure(entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width);
+    });
+    observer.observe(group, { box: 'border-box' });
     return () => observer.disconnect();
   }, [canOverlayDetails, activeDock]);
   // Standalone pages can use their detail rail as an overlay on narrow windows.
@@ -282,12 +293,12 @@ export function useSessionLayout({
     if (preferred === undefined || !open || !panel || available < SESSION_DOCK_MIN_WIDTH)
       return false;
     const maxWidth = maxSize === '85%' ? available * 0.85 : Number.parseFloat(maxSize);
-    const width = Math.max(
-      RIGHT_SIDEBAR_MIN_WIDTH,
-      Math.min(preferred, available - SESSION_CONTENT_MIN_WIDTH, maxWidth),
-    );
-    if (Math.abs((panel.getSize().asPercentage * available) / 100 - width) > 0.5)
-      panel.resize(`${width}px`);
+    const width = Math.max(RIGHT_SIDEBAR_MIN_WIDTH, Math.min(Math.round(preferred), maxWidth));
+    // The fit observer hides the rail rather than assigning it an interim width.
+    if (available < width + SESSION_CONTENT_MIN_WIDTH) return true;
+    // The committed split already presents the saved pixel width while the
+    // library's percentages are catching up with the current group size.
+    if (Math.abs(panel.getSize().inPixels - width) > 0.5) panel.resize(`${width}px`);
     return true;
   }, []);
   useLayoutEffect(() => {

@@ -305,7 +305,7 @@ test('disconnect and feed close cancel even an SSE read awaiting its baseline', 
   const inputs: AbortSignal[] = [];
   const feed = createEventFeed(
     {
-      async getChanges(_input, signal) {
+      async getNotifications(_input, signal) {
         inputs.push(signal!);
         return new Promise<never>((_, reject) => {
           signal!.addEventListener('abort', () => reject(signal!.reason), { once: true });
@@ -345,7 +345,7 @@ test('a saturated SSE read closes at the last applied cursor without requesting 
   };
   const feed = createEventFeed(
     {
-      async getChanges() {
+      async getNotifications() {
         return { metadata, events: [] };
       },
       async getMetadata() {
@@ -657,3 +657,61 @@ test('subscription switching and an unread replay remain local while the owner i
     await data.close();
   }
 }, 15_000);
+
+test('a bounded notification window resets stale SSE without moving the durable history floor', async () => {
+  const metadata = {
+    storeId: 'store',
+    formatMajor: 1,
+    replayFloor: '5',
+    lastChangeCursor: '9007199254741999',
+    engine: { version: 'fixture', sourceId: 'fixture' },
+  };
+  const feed = createEventFeed(
+    {
+      async getNotifications() {
+        return { metadata: { ...metadata }, events: [] };
+      },
+      async getMetadata() {
+        return { ...metadata };
+      },
+    },
+    () => false,
+    256 * 1024,
+    10n,
+  );
+  const url = 'http://127.0.0.1/v1/events?storeId=store&after=';
+  let refusal: unknown;
+  try {
+    await feed.response(new Request(`${url}9007199254741988`), () => {});
+  } catch (error) {
+    refusal = error;
+  }
+  expect(refusal).toMatchObject({ status: 410, code: 'cursor_expired' });
+  const response = await feed.response(new Request(`${url}9007199254741989`), () => {});
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  try {
+    let body = '';
+    while (!body.includes('event: checkpoint')) {
+      const next = await reader.read();
+      if (next.done) throw Error('expected ready and checkpoint frames');
+      body += decoder.decode(next.value);
+    }
+    expect(body).toContain('"replayFloor":"9007199254741989"');
+    metadata.lastChangeCursor = '9007199254742010';
+    feed.wake();
+    let rest = '';
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      rest += decoder.decode(next.value);
+    }
+    expect(rest).toContain('event: reset');
+    expect(rest).toContain('"code":"cursor_expired"');
+    expect(rest).not.toContain('event: checkpoint');
+    expect(metadata.replayFloor).toBe('5');
+  } finally {
+    await reader.cancel();
+    await feed.close();
+  }
+}, 8000);

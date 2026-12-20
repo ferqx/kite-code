@@ -62,9 +62,11 @@ export class SqliteOperations {
   readonly hasStartupWorktrees: boolean;
   readonly hasTurnContextEstimates: boolean;
   readonly hasPendingTurnContext: boolean;
-  constructor(db: Database, readOnly: boolean) {
+  readonly compactApprovalInputHistory: boolean;
+  constructor(db: Database, readOnly: boolean, compactApprovalInputHistory = false) {
     this.db = this.timedDatabase(db);
     this.readonly = readOnly;
+    this.compactApprovalInputHistory = compactApprovalInputHistory;
     this.hasStartupWorktrees = !!this.row(
       "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='startup_worktree'",
     );

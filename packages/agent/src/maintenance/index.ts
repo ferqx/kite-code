@@ -1,4 +1,5 @@
 /** Explicit offline maintenance. Importing this entry does not open resources. */
+export { maintainApprovalInputArchive } from './approval-input-archive';
 export { createProfileBackup, inspectProfileBackup } from './backup';
 export {
   type CollectProfileGarbageInput,

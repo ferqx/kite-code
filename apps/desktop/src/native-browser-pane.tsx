@@ -264,7 +264,9 @@ export function NativeBrowserPane({
   const external = hasPageSurface(state);
   useLayoutEffect(() => {
     const node = viewport.current;
-    if (!host?.browserRequest || !node || (!presentationScope && !draft)) return;
+    // A local start tab has no WebContentsView to position. Don't subscribe to
+    // the whole Root layout until this tab actually owns a page surface.
+    if (!external || !host?.browserRequest || !node || (!presentationScope && !draft)) return;
     const originalDocument = node.ownerDocument;
     let stopped = false;
     let last = '';
@@ -505,7 +507,7 @@ export function NativeBrowserPane({
         if (frame !== undefined) cancelAnimationFrame(frame);
       }
     };
-  }, [id, host, owner, presentationScope, draft]);
+  }, [id, host, owner, presentationScope, draft, external]);
   const displayIntent = JSON.stringify([
     visible,
     external,

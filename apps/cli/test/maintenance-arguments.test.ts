@@ -105,3 +105,25 @@ test('model body compaction defaults to estimation and binds an explicit applica
   expect(() => parseCLIArguments([...args, '--apply'])).toThrow();
   expect(() => parseCLIArguments([...args, '--limit', '257'])).toThrow();
 });
+
+test('approval archive estimates by default, requires the exact Store and rejects unknown modes', () => {
+  const args = [
+    'maintenance',
+    'approval-archive',
+    '--data-root',
+    '/isolated/data',
+    '--profile',
+    'selected',
+  ];
+  const approved = [...args, '--expected-store', 'known-store'];
+  expect(parseCLIArguments(approved)).toMatchObject({
+    action: 'approval-archive',
+    mode: 'estimate',
+    expectedStoreId: 'known-store',
+  });
+  for (const mode of ['archive', 'expand']) {
+    expect(parseCLIArguments([...approved, '--archive-mode', mode])).toMatchObject({ mode });
+  }
+  expect(() => parseCLIArguments(args)).toThrow();
+  expect(() => parseCLIArguments([...approved, '--archive-mode', 'delete'])).toThrow();
+});

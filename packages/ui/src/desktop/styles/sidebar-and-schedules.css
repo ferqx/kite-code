@@ -1405,3 +1405,14 @@
     grid-area: auto;
   }
 }
+
+/* Match the ordinary directory's 32px controls and 2px navigation spacing. */
+.kite-client .sidebar-virtual-session-list {
+  position: relative;
+  overflow-anchor: none;
+}
+.kite-client .sidebar-virtual-row {
+  position: absolute;
+  inset-inline: 0;
+  height: 32px;
+}

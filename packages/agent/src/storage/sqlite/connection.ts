@@ -22,6 +22,10 @@ import { initializeDefaultSqliteEngine, type SqliteEngineSelection } from '../..
 import { constants, Database } from './driver';
 import { matchingSchema, supportedSchemas } from './migrations';
 import { type FileCheckStage, observeOwnerCheck } from './owner-check';
+import {
+  hasStartupForeignKeyViolations,
+  startupForeignKeyIndexMigration,
+} from './startup-foreign-keys';
 export const FORMAT_MAJOR = 1;
 export class StoreOpenError extends Error {
   readonly code: string;
@@ -310,7 +314,8 @@ export function initializeStoreSchema(database: Database): void {
     if (!current)
       throw new StoreOpenError('store_incompatible', 'Store migration identity is invalid.');
     const latest = supportedSchemas().at(-1)!;
-    for (const migration of latest.migrations.slice(current.migrations.length)) {
+    const remaining = latest.migrations.slice(current.migrations.length);
+    for (const migration of remaining) {
       database.exec(migration.sql);
       database.run('INSERT INTO schema_migration VALUES(?,?,?)', [
         migration.id,
@@ -320,8 +325,19 @@ export function initializeStoreSchema(database: Database): void {
     }
     if (matchingSchema(database)?.checksum !== latest.checksum)
       throw new StoreOpenError('store_incompatible', 'Store migration identity is invalid.');
-    if (database.query('PRAGMA foreign_key_check').get())
-      throw new StoreOpenError('store_incompatible', 'Store foreign keys are invalid.');
+    // Validating the supported schema is required on every open, but walking
+    // existing rows is a migration check. Ordinary writes still enforce foreign
+    // keys on this connection, and backup/restore validates its own snapshot.
+    if (remaining.length > 0) {
+      const indexOnly = remaining.every(
+        ({ id }) => id === startupForeignKeyIndexMigration || id === '0012-approval-input-archive',
+      );
+      const violation = indexOnly
+        ? hasStartupForeignKeyViolations(database)
+        : !!database.query('PRAGMA foreign_key_check').get();
+      if (violation)
+        throw new StoreOpenError('store_incompatible', 'Store foreign keys are invalid.');
+    }
     database.run('COMMIT');
   } catch (error) {
     try {

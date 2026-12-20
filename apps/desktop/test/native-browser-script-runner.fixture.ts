@@ -21,6 +21,10 @@ button { color:white; background:#116559 }
 </form>
 <script>
 const form=document.querySelector('form'), city=document.querySelector('#city'), receipt=document.querySelector('#receipt');
+if(location.pathname==='/nav-race'){
+  form.outerHTML='<button id="navigate" onclick="window.kiteRecoveryClicks=(window.kiteRecoveryClicks||0)+1">打开结果页</button>';
+}
+if(location.pathname==='/nav-result') form.outerHTML='<p>这是同源新文档的导航结果</p>';
 if(location.pathname==='/ambiguous') form.append(document.querySelector("button").cloneNode(true));
 form.addEventListener('submit',async e=>{
   e.preventDefault();
@@ -37,6 +41,7 @@ form.addEventListener('submit',async e=>{
 if (import.meta.main)
   await runNativeBrowserFixture({
     page,
+    navigationOnly: process.argv.includes('--navigation-only'),
     async model({ origin, messages, call, requests, response, later }) {
       const start = messages
         .map((row) => row.role === 'user' && String(row.content).includes('SCRIPT_'))
@@ -150,6 +155,26 @@ await browser.finish({result:counts.length});`,
         assert.equal(results.length, 2);
         assert.deepEqual(JSON.parse(latest), { value: 2, released: true });
         return end('目标重名，未提交。');
+      }
+      if (task.includes('SCRIPT_NAV_RECOVERY')) {
+        if (!results.length)
+          return script(
+            '打开并检查同源结果',
+            `
+const tab=await browser.open(${address('/nav-race')});
+await tab.getByRole("button",{name:"打开结果页"}).click();
+const observed=await tab.snapshot();
+if(!observed.snapshot.includes("这是同源新文档的导航结果") || observed.snapshot.includes("打开结果页"))
+  throw Error("wrong navigation observation");
+return await browser.finish({result:"新文档已核实"});`,
+          );
+        assert.equal(results.length, 1);
+        assert.deepEqual(JSON.parse(latest), {
+          value: '新文档已核实',
+          confirmedInputs: ['click'],
+          released: true,
+        });
+        return end('新文档结果已核实。');
       }
       if (task.includes('SCRIPT_STOP')) {
         assert.equal(results.length, 0);

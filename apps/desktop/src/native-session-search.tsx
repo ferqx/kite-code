@@ -4,7 +4,7 @@ import {
   searchSessions,
   sessionSearchDirectoryComplete,
 } from '@kite-ai/ui/desktop/session-search';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeSessionSearchBridge } from './native-session-search-bridge';
 
 export function UnavailableNativeSessionSearch({
@@ -107,4 +107,32 @@ export function NativeSessionSearch({
     }
   }, [bridge, requestId, resultId, complete, target, matches.length, resultPage, rows]);
   return null;
+}
+
+export function PagedNativeSessionSearch({
+  read,
+  ...props
+}: Parameters<typeof NativeSessionSearch>[0] & {
+  read: () => Promise<SessionSearchProps['workspaces']>;
+}) {
+  const [complete, setComplete] = useState<SessionSearchProps['workspaces'] | null>();
+  useEffect(() => {
+    let active = true;
+    void read().then(
+      (value) => {
+        if (active) setComplete(value);
+      },
+      () => {
+        if (active) setComplete(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [read]);
+  return complete === undefined ? null : complete === null ? (
+    <UnavailableNativeSessionSearch {...props} />
+  ) : (
+    <NativeSessionSearch {...props} workspaces={complete} />
+  );
 }

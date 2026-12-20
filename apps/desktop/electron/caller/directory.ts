@@ -21,6 +21,7 @@ import { mergeNativeModelRetryHistory, readNativeModelRetryHistory } from '../mo
 import { readSessionMarkdown } from '../session-markdown';
 import { observeProjectRoot } from './contracts';
 import type { NativeCaller } from './core';
+import { sidebarPages } from './sidebar-pages';
 
 export function requireCaller(this: NativeCaller) {
   if (!this.callerJournal) throw new ClientError('caller_storage_unavailable');
@@ -698,6 +699,35 @@ export function directoryState(this: NativeCaller): NativeDirectory | undefined 
     : undefined;
 }
 
+async function allDirectorySessions(
+  client: NativeCaller['client'],
+  signal: AbortSignal,
+  onSnapshot?: (cursor: string) => void,
+): Promise<NativeDirectory['sessions']> {
+  if (!client.serverInfo!.capabilities.includes('session_directory_activity'))
+    return client.listAllSessions({ signal });
+  return (await client.listAllSessionDirectory({ signal, onSnapshot })).map((item) => ({
+    ...item.session,
+    activity: item.activity,
+    ...(item.worktreeSource ? { worktreeSource: item.worktreeSource } : {}),
+  }));
+}
+
+export async function readSidebarSearchDirectory(this: NativeCaller): Promise<NativeDirectory> {
+  const generation = this.generation;
+  const storeId = this.client.serverInfo!.storeId!;
+  const signal = AbortSignal.timeout(15_000);
+  const [registered, sessions] = await Promise.all([
+    this.client.listAllWorkspaces({ signal }),
+    allDirectorySessions(this.client, signal),
+  ]);
+  this.assertGeneration(generation);
+  if (storeId !== this.client.serverInfo?.storeId || this.observationUnavailable)
+    throw new ClientError('directory_identity_conflict');
+  const directory = this.directoryState();
+  return { ...directory, storeId, workspaces: registered, sessions, paging: undefined };
+}
+
 export async function readDirectory(this: NativeCaller): Promise<NativeDirectory> {
   const generation = this.generation,
     epoch = this.directoryEpoch;
@@ -706,27 +736,30 @@ export async function readDirectory(this: NativeCaller): Promise<NativeDirectory
   const abort = new AbortController(),
     storeId = this.client.serverInfo!.storeId!;
   const promise = (async () => {
-    const registeredWorkspaces = await this.client.listAllWorkspaces({
-      signal: abort.signal,
-    });
+    const pager = sidebarPages(this);
+    const selected = this.controller.snapshot?.view.session;
+    const page = pager ? await pager.read(this.client, storeId, selected, abort.signal) : undefined;
+    const registeredWorkspaces =
+      page?.workspaces ??
+      (await this.client.listAllWorkspaces({
+        signal: abort.signal,
+      }));
     const projectRoots = this.localFileReferences
       ? Promise.all(registeredWorkspaces.map(observeProjectRoot))
       : registeredWorkspaces;
-    let snapshotCursor: string | undefined;
-    const sessions = this.client.serverInfo!.capabilities.includes('session_directory_activity')
-      ? (
-          await this.client.listAllSessionDirectory({
-            signal: abort.signal,
-            onSnapshot: (cursor) => {
-              snapshotCursor = cursor;
-            },
-          })
-        ).map((item) => ({
-          ...item.session,
-          activity: item.activity,
-          ...(item.worktreeSource ? { worktreeSource: item.worktreeSource } : {}),
-        }))
-      : await this.client.listAllSessions({ signal: abort.signal });
+    let snapshotCursor = page?.snapshotCursor;
+    let sessions =
+      page?.sessions ??
+      (await allDirectorySessions(this.client, abort.signal, (cursor) => {
+        snapshotCursor = cursor;
+      }));
+    if (
+      page &&
+      selected?.deletedAt === null &&
+      registeredWorkspaces.some(({ id }) => id === selected.workspaceId) &&
+      !sessions.some(({ id }) => id === selected.id)
+    )
+      sessions = [...sessions, selected];
     const workspaces: NativeDirectory['workspaces'] = await projectRoots;
     this.assertGeneration(generation);
     abort.signal.throwIfAborted();
@@ -736,12 +769,18 @@ export async function readDirectory(this: NativeCaller): Promise<NativeDirectory
     this.directorySnapshotCursor = observed;
     this.directorySessionIndexes = new Map(sessions.map((session, index) => [session.id, index]));
     for (const [id, cursor] of this.directoryNewSessions)
-      if (observed === undefined || cursor <= observed) this.directoryNewSessions.delete(id);
+      if (
+        (!page || this.directorySessionIndexes.has(id)) &&
+        (observed === undefined || cursor <= observed)
+      )
+        this.directoryNewSessions.delete(id);
     for (const [id, activity] of this.directoryMessageActivity)
       if (
-        observed === undefined ||
-        activity.cursor <= observed ||
-        (!this.directorySessionIndexes.has(id) && !this.directoryNewSessions.has(id))
+        (!page && observed === undefined) ||
+        (observed !== undefined &&
+          activity.cursor <= observed &&
+          (!page || this.directorySessionIndexes.has(id))) ||
+        (!page && !this.directorySessionIndexes.has(id) && !this.directoryNewSessions.has(id))
       )
         this.directoryMessageActivity.delete(id);
     const selectedWorkspace = this.controller.snapshot?.view.session.workspaceId;
@@ -753,6 +792,7 @@ export async function readDirectory(this: NativeCaller): Promise<NativeDirectory
     this.directory = {
       storeId,
       workspaces,
+      ...(page ? { paging: page.paging } : {}),
       sessions: this.applyDirectoryMessageActivity(sessions),
       canReadWebSearchSettings:
         this.client.serverInfo!.capabilities.includes('web_search_settings'),

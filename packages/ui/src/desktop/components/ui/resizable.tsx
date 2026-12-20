@@ -1,3 +1,4 @@
+import type { ComponentProps, ComponentType } from 'react';
 import * as ResizablePrimitive from 'react-resizable-panels';
 
 import { cn } from '../../lib/utils';
@@ -13,7 +14,15 @@ const ResizablePanelGroup = ({
   />
 );
 
-const ResizablePanel = ResizablePrimitive.Panel;
+type PanelProps = ComponentProps<typeof ResizablePrimitive.Panel>;
+// The pinned resizable library uses null, not undefined, to opt out of
+// a per-panel observer that reads every sibling's size on each window resize.
+const PanelWithoutImplicitObserver = ResizablePrimitive.Panel as ComponentType<
+  Omit<PanelProps, 'onResize'> & { onResize: PanelProps['onResize'] | null }
+>;
+const ResizablePanel = ({ onResize, ...props }: PanelProps) => (
+  <PanelWithoutImplicitObserver {...props} onResize={onResize ?? null} />
+);
 
 const ResizableHandle = (props: React.ComponentProps<typeof ResizablePrimitive.Separator>) => (
   <ResizablePrimitive.Separator data-slot="resizable-handle" {...props} />

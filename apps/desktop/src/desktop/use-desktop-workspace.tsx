@@ -226,7 +226,30 @@ export function useDesktopWorkspace(
       const keepPreparation = startupPhase.current === 'ready' && preparing;
       const previousSelection =
         selected.current === state?.selection?.session.id ? state?.selection : undefined;
-      const value = await bridge.request({ method: 'attach' });
+      let restoreSidebarSelection: { storeId: string; sessionId: string } | undefined;
+      if (bridge.sidebarPaging) {
+        try {
+          const saved = JSON.parse(window.localStorage.getItem('kite.sidebarSelection') ?? 'null');
+          if (
+            saved &&
+            [saved.storeId, saved.sessionId].every(
+              (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id),
+            )
+          )
+            restoreSidebarSelection = { storeId: saved.storeId, sessionId: saved.sessionId };
+        } catch {
+          // An old or unavailable desktop preference does not block startup.
+        }
+      }
+      const value = await bridge.request(
+        bridge.sidebarPaging
+          ? {
+              method: 'attach',
+              sidebarPaging: true,
+              ...(restoreSidebarSelection ? { restoreSidebarSelection } : {}),
+            }
+          : { method: 'attach' },
+      );
       if (!alive || startupEpoch !== readLifecycle.current.epoch) return;
       if (
         !value ||
@@ -277,6 +300,10 @@ export function useDesktopWorkspace(
         rememberedNewWorkspace === undefined &&
         !!value.selection &&
         !value.selection.session.deletedAt;
+      const preparingFirstDirectory =
+        bridge.sidebarPaging && restoredSelection
+          ? readDirectory().catch(() => undefined)
+          : undefined;
       if (restoredSelection && value.selection) {
         // A new Root/Caller generation has no usable history or model facts.
         // Rebuild readers for Main's activated selection before enabling the
@@ -286,7 +313,7 @@ export function useDesktopWorkspace(
       } else {
         setPreparing(true);
       }
-      const initialDirectory = await readDirectory();
+      const initialDirectory = (await preparingFirstDirectory) ?? (await readDirectory());
       if (
         alive &&
         startupEpoch === readLifecycle.current.epoch &&

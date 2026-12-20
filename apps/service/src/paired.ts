@@ -162,6 +162,8 @@ export interface PairedServiceOptions {
   desktopBrowser?: { readonly endpoint: string; readonly token: string };
   runtimeProtection?: RuntimeProtection;
   startupTimeoutMs?: number;
+  /** Optional local preparation budget; does not extend HTTP admission. */
+  bootstrapTimeoutMs?: number;
   /** Trusted host observation only; never forwards raw stderr or changes admission. */
   onStartupTiming?: (timing: ServiceStartupTiming) => void;
   /** Explicit hard stop for this owned child; ordinary close otherwise waits for durable drain. */
@@ -455,6 +457,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
   const close = () => closeOwnedChild(options.shutdownTimeoutMs);
   const closeFailedLaunch = () => closeOwnedChild(options.shutdownTimeoutMs ?? 5000);
   const bootstrapTimeoutMs =
+    options.bootstrapTimeoutMs ??
     options.startupTimeoutMs ??
     (process.platform === 'win32' && startup.runtimeProtection ? 60_000 : 10_000);
   try {

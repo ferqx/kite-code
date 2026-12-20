@@ -23,6 +23,7 @@ import { NativeMessageText } from '../native-message-text';
 import { readNativeModelOutput } from '../native-model-output';
 import { NativeModelOutputMessage } from '../native-model-output-message';
 import { useNativePageHistory } from '../native-page-history';
+import { rememberNativeReasoningSnapshot } from '../native-reasoning';
 import { nativeToolPresentationKey, readNativeAgentMessageBody } from '../native-tool-messages';
 import { type NativeToolRenderer, renderNativeToolGroup } from '../native-tool-renderer';
 import { nativeReplyKey } from '../native-transcript';
@@ -121,6 +122,7 @@ export function useMessagePresentation(
     history,
     setSidebarHost,
     setSearchHost,
+    reasoningBodies,
     setSessionHeaderHost,
     removingWorkspace,
     startupPhase,
@@ -741,7 +743,7 @@ export function useMessagePresentation(
               ? async ({ sessionId, executionId, signal }) => {
                   const current = state.generation,
                     nonce = viewIntent.current;
-                  return readNativeModelOutput({
+                  const snapshot = await readNativeModelOutput({
                     bridge,
                     generation: current,
                     expectedStoreId: selection.storeId,
@@ -755,6 +757,15 @@ export function useMessagePresentation(
                       viewIntent.current === nonce &&
                       selected.current === selection.session.id,
                   });
+                  rememberNativeReasoningSnapshot({
+                    scope: JSON.stringify([replyDisplayScope, reasoningAccessEpoch]),
+                    original: message,
+                    snapshot,
+                    revision: history.current?.inlineReasoningRevision(message),
+                    readEpoch: state.historyEpoch,
+                    cache: reasoningBodies.current,
+                  });
+                  return snapshot;
                 }
               : undefined
           }

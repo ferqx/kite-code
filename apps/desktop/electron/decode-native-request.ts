@@ -908,6 +908,40 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     method === 'webSearch.evidence'
   )
     validateSearchOperation(method, input);
+  if (method === 'attach' && input.sidebarPaging !== undefined && input.sidebarPaging !== true)
+    throw Error('invalid_native_request');
+  if (method === 'attach' && input.restoreSidebarSelection !== undefined) {
+    const restore = input.restoreSidebarSelection as Record<string, unknown> | null;
+    if (
+      input.sidebarPaging !== true ||
+      !restore ||
+      typeof restore !== 'object' ||
+      Array.isArray(restore)
+    )
+      throw Error('invalid_native_request');
+    exact(restore, ['storeId', 'sessionId']);
+    if (
+      ![restore.storeId, restore.sessionId].every(
+        (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id),
+      )
+    )
+      throw Error('invalid_native_request');
+  }
+  if (method === 'directory.page') {
+    const action = input.action as Record<string, unknown> | undefined;
+    if (!action || typeof action !== 'object' || Array.isArray(action))
+      throw Error('invalid_native_request');
+    if (action.kind === 'workspaces.more') exact(action, ['kind']);
+    else {
+      exact(action, ['kind', 'workspaceId']);
+      if (
+        !['workspace.open', 'workspace.close', 'sessions.more'].includes(String(action.kind)) ||
+        typeof action.workspaceId !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(action.workspaceId)
+      )
+        throw Error('invalid_native_request');
+    }
+  }
   if (method === 'trace.manage') decodeNativeTraceOperation(input.operation);
   if (method.startsWith('trajectory.') && method !== 'trajectory.cancel') {
     const schema =

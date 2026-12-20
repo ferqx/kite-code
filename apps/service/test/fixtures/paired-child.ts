@@ -4,13 +4,16 @@ import { createFixedModel } from '@kite-ai/ai';
 import { runServiceProcess } from '../../src/main';
 
 await runServiceProcess({
-  configure(startup) {
+  async configure(startup) {
     const configuration = startup.hostConfiguration as {
       ledger: string;
       entered: string;
       release: string;
       logToken?: boolean;
+      startupPreparationDelayMs?: number;
     };
+    if (configuration.startupPreparationDelayMs !== undefined)
+      await Bun.sleep(configuration.startupPreparationDelayMs);
     if (configuration.logToken) process.stderr.write(`${startup.token}\n`);
     const extension = defineExtension({
       id: 'fixture.paired',

@@ -745,7 +745,7 @@ test('a paginated history that fits opens from the top when its final prepend ar
   }
 });
 
-test('a short opening with a verified input paints before the gap and keeps its anchor as history grows', async () => {
+test('a short opening holds a projected input until the first viewport is filled by verified rows', async () => {
   const f = await fixture(7, true);
   const history = messages(7);
   try {
@@ -758,17 +758,22 @@ test('a short opening with a verified input paints before the gap and keeps its 
     });
     const viewport = f.viewport();
     const input = f.row('u-1');
-    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(true);
     expect(input?.getBoundingClientRect().top).toBe(0);
+    await f.render({
+      messages: [history[1]!, ...history.slice(-2)],
+    });
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(true);
     await f.render({
       messages: history,
       openingInputIds: undefined,
       historyStart: 'included',
       earlierHistoryPending: false,
     });
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
     expect(f.row('u-1')).toBe(input);
-    expect(viewport.scrollTop).toBe(30);
-    expect(input?.getBoundingClientRect().top).toBe(0);
+    expect(viewport.scrollTop).toBe(110);
+    expect(f.row('u-6')?.getBoundingClientRect().bottom).toBe(100);
   } finally {
     await f.close();
   }
@@ -776,6 +781,7 @@ test('a short opening with a verified input paints before the gap and keeps its 
 
 test('an input projected across a gap reveals its tools and prose together when the pages reach it', async () => {
   const f = await fixture(3, true);
+  f.setViewportHeight(55);
   const input: Message = {
     id: 'input',
     role: 'user',
@@ -829,6 +835,7 @@ test('an input projected across a gap reveals its tools and prose together when 
         </button>
       ),
     });
+    expect(f.viewport().scrollHeight).toBeGreaterThan(f.viewport().clientHeight);
     expect(f.viewport().hasAttribute('data-opening-layout-pending')).toBe(true);
     expect(needs.at(-1)).toBe(true);
     await f.unmount();
@@ -838,11 +845,115 @@ test('an input projected across a gap reveals its tools and prose together when 
     const viewport = f.viewport();
     expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(true);
     expect(needs.at(-1)).toBe(true);
-    await f.render({ openingInputIds: undefined });
+    await f.render({
+      openingInputIds: undefined,
+      historyStart: 'included',
+      earlierHistoryPending: false,
+    });
     expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
     expect(viewport.querySelector('[data-message-id="prose"]')?.textContent).toContain(prose.text);
     expect(viewport.querySelector('[data-saved-tool="tool"]')?.textContent).toBe(tool.text);
     expect(needs.at(-1)).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an active reopening assembles saved rows before reveal and then follows new deltas', async () => {
+  const f = await fixture(7, true);
+  const history = messages(7);
+  const active: Message = {
+    id: 'active',
+    role: 'assistant',
+    text: 'Already saved active text',
+    turnId: 'run',
+    settled: false,
+  };
+  try {
+    await f.render({
+      messages: [history[1]!, active],
+      openingInputIds: new Set(['u-1']),
+      turnActivity: { turnId: 'run', status: 'running' },
+      windowHistory: true,
+      historyStart: 'unconfirmed',
+      earlierHistoryPending: true,
+    });
+    expect(f.viewport().hasAttribute('data-opening-layout-pending')).toBe(true);
+    const current = { ...active, text: 'Already saved active text + arrived while opening' };
+    await f.render({ messages: [history[1]!, current] });
+    expect(f.viewport().hasAttribute('data-opening-layout-pending')).toBe(true);
+    await f.render({
+      messages: [...history.slice(-4), current],
+      openingInputIds: undefined,
+    });
+    const viewport = f.viewport();
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
+    expect(viewport.scrollTop).toBe(viewport.scrollHeight - viewport.clientHeight);
+    const original = viewport.querySelector('[data-message-id="active"]');
+    expect(original?.textContent).toContain(current.text);
+    expect(viewport.querySelectorAll('[data-message-id="active"]')).toHaveLength(1);
+    await f.render({
+      messages: [...history, { ...current, text: `${current.text} + new delta` }],
+      historyStart: 'included',
+      earlierHistoryPending: false,
+    });
+    expect(viewport.querySelector('[data-message-id="active"]')).toBe(original);
+    expect(original?.textContent).toContain('+ new delta');
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
+    expect(viewport.scrollTop).toBe(viewport.scrollHeight - viewport.clientHeight);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an already presented viewport notifies a new reader once without showing another gate', async () => {
+  const f = await fixture(2, true);
+  const oldNeeds: boolean[] = [];
+  const newNeeds: boolean[] = [];
+  try {
+    await f.render({
+      windowHistory: true,
+      historyStart: 'included',
+      onOpeningNeedsHistory: (needed) => oldNeeds.push(needed),
+    });
+    const viewport = f.viewport();
+    expect(oldNeeds).toEqual([false]);
+    await f.render({
+      earlierHistoryPending: true,
+      historyStart: 'unconfirmed',
+      onOpeningNeedsHistory: (needed) => newNeeds.push(needed),
+    });
+    await f.render({ messages: messages(3) });
+    expect(newNeeds).toEqual([false]);
+    expect(f.viewport()).toBe(viewport);
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a slow opening falls back once and late older rows retain the already shown message', async () => {
+  const f = await fixture(8, true);
+  const history = messages(8);
+  try {
+    await f.render({
+      messages: history.slice(-2),
+      windowHistory: true,
+      historyStart: 'unconfirmed',
+      earlierHistoryPending: true,
+    });
+    const viewport = f.viewport();
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 290));
+    });
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
+    const original = f.row('u-6');
+    expect(original?.getBoundingClientRect().top).toBe(0);
+    await f.render({ messages: history, historyStart: 'included', earlierHistoryPending: false });
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
+    expect(f.row('u-6')).toBe(original);
+    expect(viewport.scrollTop).toBe(viewport.scrollHeight - viewport.clientHeight);
   } finally {
     await f.close();
   }

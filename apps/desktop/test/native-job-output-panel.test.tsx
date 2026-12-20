@@ -71,6 +71,7 @@ async function fixture(
       IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
         .IS_REACT_ACT_ENVIRONMENT,
     };
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,

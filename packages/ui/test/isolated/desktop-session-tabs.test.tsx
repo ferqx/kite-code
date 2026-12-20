@@ -28,8 +28,11 @@ const matchMedia = (query: string) =>
         matches: false,
         media: query,
       })) as MediaQueryList;
+const observedResizeTargets = new Set<Element>();
 class TestResizeObserver {
-  observe() {}
+  observe(target: Element) {
+    observedResizeTargets.add(target);
+  }
   unobserve() {}
   disconnect() {}
 }
@@ -85,6 +88,7 @@ afterEach(async () => {
   root = undefined;
   document.body.innerHTML = '';
   viewport.matches = false;
+  observedResizeTargets.clear();
 });
 afterAll(() => {
   dom.window.close();
@@ -92,6 +96,26 @@ afterAll(() => {
     if (original) Object.defineProperty(globalThis, key, original);
     else Reflect.deleteProperty(globalThis, key);
   }
+});
+
+test('split panels only observe child resize when a consumer requests notifications', async () => {
+  const { ResizablePanel, ResizablePanelGroup } = await import(
+    '../../src/desktop/components/ui/resizable'
+  );
+  root = createRoot(document.body);
+  await act(() =>
+    root!.render(
+      <ResizablePanelGroup id="resize-observer-test">
+        <ResizablePanel id="no-resize-consumer" />
+        <ResizablePanel id="explicit-resize-consumer" onResize={() => {}} />
+      </ResizablePanelGroup>,
+    ),
+  );
+  expect(observedResizeTargets.has(document.getElementById('resize-observer-test')!)).toBe(true);
+  expect(observedResizeTargets.has(document.getElementById('no-resize-consumer')!)).toBe(false);
+  expect(observedResizeTargets.has(document.getElementById('explicit-resize-consumer')!)).toBe(
+    true,
+  );
 });
 
 let mounted = 0,

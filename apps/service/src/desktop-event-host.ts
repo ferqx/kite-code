@@ -91,7 +91,13 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
   let runtime: ReturnType<typeof createRuntime> | undefined;
   let artifacts: ArtifactStore | undefined;
   const shutdown = new AbortController();
-  const feed = createEventFeed(store, () => false);
+  const feed = createEventFeed(
+    {
+      getNotifications: (input, signal) => store.getChanges(input, signal),
+      getMetadata: (signal) => store.getMetadata(signal),
+    },
+    () => false,
+  );
   function observation() {
     if (runtime) return runtime;
     artifacts = createArtifactStore({ profile: input.profile, store: childStore });

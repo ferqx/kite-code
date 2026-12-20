@@ -21,13 +21,15 @@ import { openSqliteStore } from '../../../src/sqlite';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import { createShellExtension } from '../../../src/tools/shell';
 
+import { prepareDocumentDeliveryFixture } from './document-delivery.fixture';
+
 const finish = {
   type: 'finish',
   reason: 'stop',
   usage: { inputTokens: 1, outputTokens: 1 },
 } as const;
 async function fixture(
-  command: string | string[],
+  command: string | string[] | ((root: string) => Promise<string>),
   fault?: {
     afterRef?: number;
     beforeRef?: number;
@@ -96,6 +98,7 @@ async function fixture(
     },
     async dispose() {},
   };
+  if (typeof command === 'function') command = await command(root);
   const responses: ModelEvent[][] = [
     ...(typeof command === 'string' ? [command] : command).map((text, index) => [
       {
@@ -398,6 +401,40 @@ test('real Shell delivers two immutable files without another model call and cle
     await f.close();
   }
 }, 20000);
+test('standalone document staging delivers unchanged bytes into the persistent current-turn output', async () => {
+  const name = 'Editable report.pptx';
+  const payload = 'fixture preserved document bytes';
+  let source: string | undefined;
+  const f = await fixture(async (root) => {
+    const prepared = await prepareDocumentDeliveryFixture(root, name, payload);
+    source = prepared.source;
+    return prepared.command;
+  });
+  try {
+    await f.run();
+    const page = await f.wait((p) => p.items.length === 1 && p.collections[0]?.state === 'ready');
+    const item = page.items[0]!;
+    expect(item.name).toBe(name);
+    const record = await f.runtime.resolveOutputFile({ ...f.base, target: item });
+    expect(record.reference.scope).toEqual({ kind: 'session', id: 's' });
+    expect(
+      Buffer.from(
+        (
+          await f.runtime.readArtifact({
+            ...f.base,
+            refId: record.reference.id,
+            scope: record.reference.scope,
+          })
+        ).content,
+      ).toString(),
+    ).toBe(payload);
+    expect(await readFile(source!, 'utf8')).toBe(payload);
+    expect(f.starts).toBe(1);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
 for (const child of [false, true])
   test(`a prior unknown browser leaves successful ${child ? 'child' : 'root'} Shell output eligible`, async () => {
     const f = await fixture('printf finished > "$KITE_OUTPUT_DIR/report.txt"', {
@@ -1622,12 +1659,18 @@ test('legacy and older-writer facts never use a stale index; writable startup re
         "SELECT c.key FROM extension_record c JOIN execution e ON e.id=json_extract(c.json,'$.source.producerExecutionId') WHERE c.content_type='builtin.files.collection' ORDER BY e.completed_cursor DESC LIMIT 1",
       )
       .get()!;
+    let expectedOutputCursor = '';
     writer.tx(() => {
       writer.run(
         "UPDATE extension_record SET json=json_set(json,'$.state','failed') WHERE key=?",
         latest.key,
       );
       writer.event('s', `builtin.files/${latest.key}`, 'extension.record_updated');
+      expectedOutputCursor = writer.metadata().lastChangeCursor;
+      // Neither later non-output activity in this Session nor an unscoped
+      // source-shaped event is the file projection's watermark.
+      writer.event('s', 'unrelated', 'fixture.unrelated');
+      writer.event(null, 'unrelated-global', 'run.finished');
       writer.outputFileIndex.discard();
     });
     expect(outputIndexRows(db)).toEqual(initial);
@@ -1640,6 +1683,13 @@ test('legacy and older-writer facts never use a stale index; writable startup re
     const reopened = new SqliteOperations(db, false);
     const repaired = outputIndexRows(db);
     expect(repaired).toHaveLength(3);
+    expect(
+      db
+        .query(
+          "SELECT json_extract(json,'$.sourceCursor') AS head FROM extension_record WHERE key='output-index/state' AND scope_id='s'",
+        )
+        .get(),
+    ).toEqual({ head: expectedOutputCursor });
     const reads = countProjectionReads(reopened);
     expect(
       (reopened.call('queryOutputFiles', [f.base]) as { items: unknown[] }).items,

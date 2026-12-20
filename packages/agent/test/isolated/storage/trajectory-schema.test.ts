@@ -91,6 +91,8 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0008-turn-context-estimates',
       '0009-pending-turn-context',
       '0010-session-project-instructions',
+      '0011-startup-foreign-key-indexes',
+      '0012-approval-input-archive',
     ]);
     expect(
       db
@@ -167,6 +169,8 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0008-turn-context-estimates.sql',
       '0009-pending-turn-context.sql',
       '0010-session-project-instructions.sql',
+      '0011-startup-foreign-key-indexes.sql',
+      '0012-approval-input-archive.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -180,6 +184,8 @@ test.each([
   '0008-turn-context-estimates',
   '0009-pending-turn-context',
   '0010-session-project-instructions',
+  '0011-startup-foreign-key-indexes',
+  '0012-approval-input-archive',
 ])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {
@@ -215,5 +221,63 @@ test.each([
     expect(db.query('SELECT writing FROM recovery_audit_writer').get()).toEqual({ writing: 0 });
   } finally {
     db.close(true);
+  }
+});
+
+test.each([
+  false,
+  true,
+])('index-only startup upgrade preserves the prior marker or advances without rewriting history (orphan=%s)', async (orphan) => {
+  const f = legacyFixture();
+  try {
+    const schemas = supportedSchemas();
+    const latest = schemas.at(-1)!;
+    const previous = schemas.find(
+      (schema) => schema.migrations.at(-1)?.id === '0010-session-project-instructions',
+    )!;
+    const original = new Database(f.databasePath);
+    try {
+      for (const migration of previous.migrations.slice(1)) {
+        original.exec(migration.sql);
+        original.run('INSERT INTO schema_migration VALUES(?,?,?)', [
+          migration.id,
+          migration.checksum,
+          'fixture',
+        ]);
+      }
+      if (orphan) {
+        original.run('PRAGMA foreign_keys=OFF');
+        original.run("UPDATE change_event SET scope_session_id='missing' WHERE cursor=1");
+      }
+    } finally {
+      original.close();
+    }
+    const marker = join(f.path, 'profile.json');
+    writeFileSync(marker, JSON.stringify({ formatMajor: 1, schemaChecksum: previous.checksum }));
+    if (orphan)
+      await expect(openSqliteStore(f.profile)).rejects.toMatchObject({
+        code: 'store_incompatible',
+      });
+    else await (await openSqliteStore(f.profile)).close();
+    const checked = new Database(f.databasePath);
+    try {
+      expect(matchingSchema(checked)?.checksum).toBe(orphan ? previous.checksum : latest.checksum);
+      expect(JSON.parse(readFileSync(marker, 'utf8')).schemaChecksum).toBe(
+        orphan ? previous.checksum : latest.checksum,
+      );
+      expect(
+        checked.query('SELECT cursor,scope_session_id,payload_json FROM change_event').all(),
+      ).toEqual([
+        {
+          cursor: 1,
+          scope_session_id: orphan ? 'missing' : null,
+          payload_json: '  {"original":true}  ',
+        },
+      ]);
+    } finally {
+      checked.close();
+    }
+  } finally {
+    f.close();
   }
 });

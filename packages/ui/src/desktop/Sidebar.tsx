@@ -57,6 +57,7 @@ import {
   type SidebarSectionEntries,
   useSidebarMenu,
 } from './sidebar-menu';
+import { useSidebarSessionWindow } from './sidebar-session-window';
 import { sessionStatusLabel } from './status';
 import type { WorkspaceSummary } from './types';
 import { Button } from './ui';
@@ -95,7 +96,16 @@ function synchronizeSessionSpinners(node: HTMLElement | null) {
   }
 }
 
+export interface SidebarPagingActions {
+  readonly moreWorkspaces: boolean;
+  readonly page: (
+    action:
+      | { kind: 'workspaces.more' }
+      | { kind: 'workspace.open' | 'workspace.close' | 'sessions.more'; workspaceId: string },
+  ) => void;
+}
 export interface DirectoryProps {
+  paging?: SidebarPagingActions;
   searchTriggerHost?: HTMLElement | null;
   sessionSearch?: {
     scope: string;
@@ -342,6 +352,7 @@ const SessionRow = memo(function SessionRow({
   trackSessionMove,
   onOpenFolder,
   mutationBusy,
+  onMenuState,
 }: {
   session: SessionSummary;
   selected: boolean;
@@ -352,6 +363,7 @@ const SessionRow = memo(function SessionRow({
   trackSessionMove?: TrackSessionMove;
   onOpenFolder?: () => void;
   mutationBusy?: boolean;
+  onMenuState?: (id: string, open: boolean) => void;
 }) {
   const copy = useTranslation('common');
 
@@ -394,6 +406,11 @@ const SessionRow = memo(function SessionRow({
   } = useSidebarMenu(!hasMenu || mutationBusy, entries, () => setTooltipOpen(false));
   const menuVisible = active && hasMenu && !mutationBusy;
   const onContextMenu = hasMenu ? openAtPointer : undefined;
+  useLayoutEffect(() => {
+    if (!menuVisible) return;
+    onMenuState?.(session.sessionId, true);
+    return () => onMenuState?.(session.sessionId, false);
+  }, [menuVisible, onMenuState, session.sessionId]);
 
   useEffect(() => {
     if (open && (!hasMenu || mutationBusy)) changeOpen(false);
@@ -630,6 +647,8 @@ const SessionRow = memo(function SessionRow({
 
 type SessionListProps = {
   selected?: string;
+  movedSessionId?: string;
+  deferDistantGroups?: boolean;
   onOpen?: DirectoryProps['onOpen'];
   onManage?: PageActions['manageSession'];
   sessionMenu?: SessionMenuActions;
@@ -652,7 +671,16 @@ function SessionList({
   sessions: readonly SessionSummary[];
   children?: ReactNode;
 }) {
-  const list = useRef<HTMLElement>(null);
+  const virtual = sessions.length > 24;
+  const sessionWindow = useSidebarSessionWindow(
+    sessions,
+    virtual,
+    props.selected,
+    !!props.onOpen,
+    props.movedSessionId,
+    !!props.deferDistantGroups,
+  );
+  const retainInteractions = virtual || props.deferDistantGroups;
   const lastOrder = useRef(sessions);
   useLayoutEffect(() => {
     const previous = lastOrder.current;
@@ -660,35 +688,43 @@ function SessionList({
     // Moving a keyed row can restart its animation before animationstart fires.
     // Rejoin the document timeline before paint without remounting the spinner.
     if (!sessions.some((item, index) => item.sessionId !== previous[index]?.sessionId)) return;
-    synchronizeSessionSpinners(list.current);
-  }, [sessions]);
+    synchronizeSessionSpinners(sessionWindow.list.current);
+  }, [sessions, sessionWindow.list]);
   return (
     <SidebarNavigationList
-      ref={list}
+      ref={sessionWindow.list}
       aria-label={label}
       aria-busy={busy || undefined}
-      onKeyDown={navigateSessionRows}
+      onFocusCapture={retainInteractions ? sessionWindow.onFocusCapture : undefined}
+      onBlurCapture={retainInteractions ? sessionWindow.onBlurCapture : undefined}
+      onKeyDown={(event) => {
+        if (!sessionWindow.onKeyDown(event)) navigateSessionRows(event);
+      }}
     >
-      {sessions.map((session) => (
-        <SessionRow
-          key={session.sessionId}
-          session={session}
-          selected={props.selected === session.sessionId}
-          onOpen={session.pendingFirstSend ? undefined : props.onOpen}
-          onManage={session.pendingFirstSend ? undefined : props.onManage}
-          onOpenFolder={
-            !session.pendingFirstSend && props.selected === session.sessionId
-              ? props.onOpenFolder
-              : undefined
-          }
-          sessionMenu={session.pendingFirstSend ? undefined : props.sessionMenu}
-          sessionSections={props.sessionSections}
-          trackSessionMove={props.trackSessionMove}
-          mutationBusy={
-            props.sessionMutationBusy || props.pendingSessionMutationIds?.has(session.sessionId)
-          }
-        />
-      ))}
+      {sessionWindow.renderRows((index) => {
+        const session = sessions[index]!;
+        return (
+          <SessionRow
+            key={session.sessionId}
+            session={session}
+            selected={props.selected === session.sessionId}
+            onOpen={session.pendingFirstSend ? undefined : props.onOpen}
+            onManage={session.pendingFirstSend ? undefined : props.onManage}
+            onOpenFolder={
+              !session.pendingFirstSend && props.selected === session.sessionId
+                ? props.onOpenFolder
+                : undefined
+            }
+            sessionMenu={session.pendingFirstSend ? undefined : props.sessionMenu}
+            sessionSections={props.sessionSections}
+            trackSessionMove={props.trackSessionMove}
+            onMenuState={retainInteractions ? sessionWindow.setMenuOpen : undefined}
+            mutationBusy={
+              props.sessionMutationBusy || props.pendingSessionMutationIds?.has(session.sessionId)
+            }
+          />
+        );
+      })}
       {children}
     </SidebarNavigationList>
   );
@@ -928,19 +964,40 @@ const Workspace = memo(function Workspace({
   useLayoutEffect(() => {
     if (pendingFirstSession) openWorkspace();
   }, [openWorkspace, pendingFirstSession]);
+  const focusedSession = props.paging ? props.selected : undefined;
+  useLayoutEffect(() => {
+    if (focusedSession) openWorkspace();
+  }, [focusedSession, openWorkspace]);
   const sortedSessions = useMemo(() => sortSessions(projectSessions), [projectSessions]);
   const sessions = useMemo(
     () => sortedSessions.slice(0, visibleCount),
     [sortedSessions, visibleCount],
   );
+  const pageWorkspace = useCallback(
+    (kind: 'workspace.open' | 'workspace.close' | 'sessions.more') => {
+      for (const workspaceId of workspace.pagingWorkspaceIds ?? [workspace.id])
+        props.paging?.page({ kind, workspaceId });
+    },
+    [props.paging, workspace.id, workspace.pagingWorkspaceIds],
+  );
   const toggleExpanded = useCallback(() => {
     if (expanded) {
       setExpanded(false);
+      pageWorkspace('workspace.close');
     } else {
       openWorkspace();
-      if (workspace.state === 'idle') props.onExpand?.(workspace.id);
+      if (props.paging) pageWorkspace('workspace.open');
+      else if (workspace.state === 'idle') props.onExpand?.(workspace.id);
     }
-  }, [expanded, openWorkspace, workspace.state, workspace.id, props.onExpand]);
+  }, [
+    expanded,
+    openWorkspace,
+    workspace.state,
+    workspace.id,
+    props.onExpand,
+    props.paging,
+    pageWorkspace,
+  ]);
   return (
     <section
       className={
@@ -983,6 +1040,8 @@ const Workspace = memo(function Workspace({
           busy={workspace.state === 'loading'}
           sessions={sessions}
           selected={props.selected}
+          movedSessionId={props.movedSessionId}
+          deferDistantGroups={props.deferDistantGroups}
           onOpen={props.onOpen}
           onManage={props.onManage}
           sessionMenu={props.sessionMenu}
@@ -991,11 +1050,15 @@ const Workspace = memo(function Workspace({
           sessionMutationBusy={props.sessionMutationBusy}
           pendingSessionMutationIds={props.pendingSessionMutationIds}
         >
-          {projectSessions.length > visibleCount && (
+          {(projectSessions.length > visibleCount || workspace.hasMoreSessions) && (
             <SidebarNavigationButton
               variant="ghost"
               className="session-row session-load-more"
-              onClick={() => setVisibleCount((count) => count + 10)}
+              onClick={() => {
+                if (workspace.hasMoreSessions && projectSessions.length <= visibleCount)
+                  pageWorkspace('sessions.more');
+                setVisibleCount((count) => count + 10);
+              }}
             >
               {copy('showMore')}
             </SidebarNavigationButton>
@@ -1126,6 +1189,8 @@ export function Sidebar({
     }
   }, [organization, props.workspaces]);
   const sessionListProps: SessionListProps = {
+    movedSessionId: movedSession.current?.id,
+    deferDistantGroups: props.workspaces.length > 24,
     selected: props.selected,
     onOpen: props.onOpen,
     onManage: actions.manageSession,
@@ -1194,6 +1259,7 @@ export function Sidebar({
         busy={props.busy}
         mutationBusy={props.mutationBusy}
         defaultExpanded={props.defaultExpanded}
+        paging={workspace.projectless && !workspace.pagingWorkspaceIds ? undefined : props.paging}
         onManage={workspace.state === 'loaded' ? actions.manageSession : undefined}
         sessionMenu={workspace.state === 'loaded' ? actions.sessionMenu : undefined}
         onExpand={props.onExpand}
@@ -1414,6 +1480,15 @@ export function Sidebar({
                 expanded={!grouped || projectsExpanded}
               >
                 {projects}
+                {props.paging?.moreWorkspaces && (
+                  <SidebarNavigationButton
+                    variant="ghost"
+                    className="session-row session-load-more"
+                    onClick={() => props.paging?.page({ kind: 'workspaces.more' })}
+                  >
+                    {copy('showMore')}
+                  </SidebarNavigationButton>
+                )}
               </SidebarFold>
             </section>
             {projectless}

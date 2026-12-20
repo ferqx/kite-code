@@ -26,6 +26,7 @@ import type { DraftScope } from '../private-data';
 import { registerProjectlessWorkspace } from '../projectless-workspace';
 import { NativeUploadedFilePreview } from '../uploaded-file-preview';
 import type { NativeCaller } from './core';
+import { sidebarPages } from './sidebar-pages';
 
 export function messagePreviewScope(
   this: NativeCaller,
@@ -957,6 +958,7 @@ export async function prepareProjectlessWorkspace(
     throw new ClientError('projectless_workspace_unavailable');
   try {
     await registerProjectlessWorkspace(this.client, root, creation, check);
+    sidebarPages(this)?.include(workspaceId);
     const directory = await this.readDirectory();
     if (!directory.workspaces.some((row) => row.id === workspaceId)) await this.readDirectory();
     check();
@@ -983,6 +985,7 @@ export async function registerWorkspace(
     projectCommandId: randomUUID(),
   });
   this.assertGeneration(generation);
+  sidebarPages(this)?.include(result.id);
   return result;
 }
 

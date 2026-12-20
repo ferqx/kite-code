@@ -375,6 +375,7 @@ async function fixture(
     asyncLayouts,
     placements,
     commits,
+    presentationReaders: () => remeasures.size,
     menus,
     cancelledMenus,
     show,
@@ -708,8 +709,15 @@ test('a managed first navigation owns the visible pane before its URL commits', 
   try {
     await f.show();
     expect(f.layouts).toHaveLength(0);
+    expect(f.presentationReaders()).toBe(0);
+    expect(f.withdrawals).toHaveLength(0);
+    await f.resize(605, 395);
+    expect(f.layouts).toHaveLength(0);
+    expect(f.withdrawals).toHaveLength(0);
+    await f.resize(600, 400);
     expect(document.querySelector('.native-browser-start')).toBeNull();
     await f.update({ loading: true, pageToken: 'blank-tab-loading' });
+    expect(f.presentationReaders()).toBe(0);
     expect(f.layouts).toHaveLength(0);
     expect(document.querySelector('.native-browser-start')).toBeNull();
 
@@ -724,6 +732,7 @@ test('a managed first navigation owns the visible pane before its URL commits', 
         navigation: 2,
       },
     });
+    expect(f.presentationReaders()).toBe(1);
     expect(f.layouts.at(-1)).toMatchObject({
       id: 'page',
       pageToken: 'first-managed-navigation',

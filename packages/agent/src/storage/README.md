@@ -56,9 +56,25 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 [模型正文迁移](migrations/0003-model-body-parts.sql)在 Core 同一 major 下增加按原正文 SHA 和序号登记的物理块。原 `blob` 和 `blob_ref` 提供逻辑身份，分块只是私有存储布局。Worker 在短事务前逐段验证原始字节和实际文件身份，并在提交前复核路径与文件身份。原 schema 继续可只读打开。老正文回收使用独占 Profile 维护入口。 [维护与恢复](../maintenance/README.md#模型请求归档的分批回收)
 [连接 owner](sqlite/connection.ts)只在写入模式迁移，未知 schema/checksum 先拒绝。数据库提交后经私有 temporary、fsync 和原子 rename 发布新 Profile checksum；临时文件以可写句柄执行 fsync，兼容 Windows 的落盘要求。中断残留的旧 marker 仍由新程序核准确数据库，旧程序不能将新 schema 当旧格式读取。只读打开准确旧 baseline 不写库或 marker，也不承诺新增事实。
 
+当前格式的 Store 正常打开时仍核对文件所有权、Schema、迁移记录及可读元数据，但不扫描历史外键。写连接从打开时起保持 `PRAGMA foreign_keys=ON`，新写入继续受 SQLite 约束；已有孤儿记录不自动修复、不删除，也不能据此宣称库全量健康。实际发生格式迁移时仍在提交前核验外键；备份和恢复在各自维护边界独立查验物理完整性与外键。参见[普通打开与新写入回归](../../test/isolated/storage/startup-foreign-keys.test.ts)、[迁移回滚回归](../../test/isolated/storage/trajectory-schema.test.ts)和[备份校验回归](../../test/isolated/maintenance/backup.test.ts)。
+
 [格式回归](../../test/isolated/storage/trajectory-schema.test.ts)在 macOS／Bun 1.4.4 验证旧库只读字节保持、超过安全整数的精确格式边界、重开不移动、迁移失败完整回滚及明确资产清单；备份／恢复及 GC 保留范围归[维护 owner](../maintenance/README.md)。
 
 [原事实 owner](../trajectory/README.md)维护 Command／Run 原因、活动取消 phase、Context action／revision、Interaction 决定、Recovery 和 Files 回执材料的准确映射与验证范围。原事件出处和 Run／Execution／Operation／父实体出处分别封存；恢复只改变读取 Store，不能用当前行补写旧事实。原 [flow 回归](../../test/isolated/storage/trajectory-flow.test.ts)从真实事务、原 writer SIGKILL、取消、Interaction 和 child scope 验 Reader；schema／preflight／资产构建与完整材料、备份／恢复／GC 的本轮结果集中记录在该 owner，避免以格式迁移测试代替材料或生命周期资格。
+
+只执行 `0011-startup-foreign-key-indexes` 一步的升级，仍在原写事务内利用覆盖索引核对 `change_event`、`execution` 和 `command` 的对应外键：每组复合键任何一列为 NULL 时按 SQLite 规则跳过，比较以父列为左侧，只有 TEXT 亲和度和索引覆盖符合条件才使用快路径；未知结构仍由 SQLite 原语逐表检查。跨更早版本的数据迁移保留 SQLite 原全库检查。索引构建失败或关联不符时原事务回滚，既有库和旧 profile 标记不被替换；仅携带迁移前有效的恢复校验记录。
+
+### 桌面启动恢复候选
+
+[候选查询](sqlite/operations/dispatch.ts)按会话查待处理命令、按候选核对创建证据，避免 SQLite 只按 Store 前缀遍历已结算命令历史。继续使用已有命令索引，不增加迁移。活动 Run、恢复检查点、普通排队输入、子会话归档及启动工作树的准入条件、排序和分页语义不变；查询不写入、不接管会话，运行时仍按原所有权和取消规则恢复。参见[候选分页与工作树](../../test/isolated/storage/startup-worktree.test.ts)、[进程崩溃恢复](../../test/isolated/recovery/run-resume-group-runtime.test.ts)和[待归档输出恢复](../../test/isolated/execution/output-collection.test.ts)。
+
+[Native 侧栏目录](sqlite/directory.ts)按选定 Workspace 和主体先排候选 ID，再只为当前页投影完整活动和工作树事实；已固定或已归组的会话可按 ID 读取，仍使用原主体和发布条件。默认登记序号目录不变；近期分页的位置只在原快照内有效，不能用作全局删除证明或执行授权。[混合工作区与分页回归](../../test/isolated/storage/recent-workspace-directory.test.ts)覆盖活动顺序、跨主体排除、精确读取及快照失效。
+
+### 正式桌面审批过程存储
+
+[0012](migrations/0012-approval-input-archive.sql)只添加私有归档结构，兼容读取历史内联材料；启动不会自动重写任何事件。只有明确执行[离线压缩维护](../maintenance/README.md#已完成审批输入的无损归档)时，已成功审批的重复输入才移到压缩区。普通会话展示、订阅、最终结果与证据身份不改。
+
+已核验正式桌面制品打开主 Store 时，Service 通过 Worker 私有打开参数启用 `compactApprovalInputHistory`。仅新写入的 `authorization.check.partial` 不重复保存已在派发事件封存的 `model_input` 绑定；事件游标、实时订阅、原部分输出、最近可恢复执行记录、最终回执和证据不变。没有伪造指向其他事件的证据引用，开发桌面、终端与独立 Service 仍保持原详细写入，既有记录、会话和 SQLite 启动校验不改；没有迁移。参见[原 Store 回归](../../test/isolated/execution/authorization-check/compact-input-history.test.ts)：核两种写入、进行中进度与证据、最终回执，跨不同保留策略冷重开仍读原事件与材料。
 
 ## 回复完成与原工具未知
 
@@ -289,6 +305,8 @@ Run 的可选 `carrierExecutionId` 只来自原 Command、准确 child/report �
 Workspace 沿用原 profile 范围，核对 expectedStoreId；现有 Workspace 没有主体创建字段，不从 Session 推造所有权，合法空 Workspace 仍可列出。Session 仅列 root、未请求删除的记录，先核当前 Store 准入，再核对真实 `session.create` Command 的宿主主体；恢复保留的旧创建出处不要求等于当前 Store，并在 SQL 分页前执行 workspace 过滤。child 入口保持 Task/父视图的独立权限，不因目录分页扩大。旧 `listWorkspaces/listSessions` 是明确当前页内部接口，不能用它们的默认 100 项证明目录已经读完。
 
 [资料空间存储查询](sqlite/output-collection.ts)从主体的根会话沿原 carrier 查找可读的产物来源，扫描既有 delivery、兼容文本交付和 Fork 只读来源，按发布时间及稳定记录键分页。每会话输出索引的版本折叠面向会话摘要，资料空间保留仍登记的历史交付。目录移除在既有 `extension_record` 内以独立命名空间记录，按当前主体、原会话及交付记录键寻址。只在首个成功事务发出目录变化事件，查询在分页前过滤移除项。会话交付、原件引用及 Fork 来源仍沿原读取路径。
+
+可写启动的输出投影只对存在交付或集合的会话，按会话游标索引倒查最近一个产物来源事件；不再按整个 `change_event` 聚合。产物水位落后时仍在原写事务复读准确水位并重建对应投影，旧生产者写入、同会话无关事件和无会话事件不能让过期索引变成可用。可读契约和真实文件不变。
 
 [会话首屏文件投影](sqlite/conversation-outputs.ts)在消息窗口的原读事务内按 Run 读取现有交付索引。采纳文件元数据前核对主体、原来源和存储引用。折叠后的父子来源沿后台目录的原派发及 Run 校验。迟到或过期的派生索引留给独立读取，首屏查询无需重建它。兼容的旧文件沿同一文本交付及分页逻辑读取。
 

@@ -85,7 +85,7 @@ export class NativeHistory {
   private cursor?: string;
   private revision?: number;
   private observation: HistoryState['observation'] = 'pending';
-  private openingNeedsHistory = false;
+  private openingNeedsHistory?: boolean;
   private window?: NativeHistoryWindow;
   private reading: NativeHistoryReading = { messages: [] };
   private positions = new Map<string, number>();
@@ -152,7 +152,7 @@ export class NativeHistory {
     this.revision = undefined;
     this.cursor = undefined;
     this.observation = 'pending';
-    this.openingNeedsHistory = false;
+    this.openingNeedsHistory = undefined;
     this.window = undefined;
     if (this.run && this.scope) {
       this.run.canceled = true;
@@ -383,7 +383,14 @@ export class NativeHistory {
       const cold = !this.reading.messages.length;
       // A saved cursor may no longer be eligible in Main after the selection
       // changes. Restore the current live tail before any full scan fallback.
-      const readWindow = this.presentRecent && scope.window && (cold || target.live);
+      const behindWindow =
+        !!saved &&
+        (BigInt(saved.upperSeq) < BigInt(upperSeq) ||
+          (saved.cursor !== undefined &&
+            target.baselineCursor !== undefined &&
+            BigInt(saved.cursor) < BigInt(target.baselineCursor)));
+      const readWindow =
+        this.presentRecent && scope.window && (cold || target.live || behindWindow);
       const recentAfterSeq =
         this.presentRecent && scope.previews && cold ? recentHistoryAfterSeq(upperSeq) : undefined;
       if (readWindow || recentAfterSeq) {
@@ -551,15 +558,16 @@ export class NativeHistory {
               beforeSeq = next;
               if (
                 beforeSeq !== null &&
+                this.openingNeedsHistory !== false &&
                 shouldPresentEarlierHistory(
                   retained,
                   beforeSeq,
-                  this.openingNeedsHistory,
+                  this.openingNeedsHistory === true,
                   hasOpeningInput,
                 )
               ) {
-                // While the viewport needs rows, publish newly verified prose before EOF.
-                // A recovered original input can join an already readable tail.
+                // Only a not-yet-revealed viewport needs intermediate rows. Once
+                // presented, accumulate older history for one baseline update.
                 hasOpeningInput ||= retained.some(nativeHistoryUserInput);
                 const supplemental = openingInputs.filter(({ id }) => !ids.has(id));
                 const reading = [...supplemental, ...pages.slice().reverse().flat()];

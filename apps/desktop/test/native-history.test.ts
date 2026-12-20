@@ -424,6 +424,74 @@ test('a viewport waiting on layout receives an earlier reply before the fixed ba
   }
 });
 
+test('after first reveal, older input and tool pages join in one history update', async () => {
+  const reply: Message = {
+    id: 'reply',
+    sessionId: 's',
+    seq: '120',
+    runId: 'latest-run',
+    role: 'assistant',
+    status: 'complete',
+    content: 'Latest reply',
+  };
+  const tool: Message = { ...reply, id: 'tool', seq: '115', role: 'tool' };
+  const input: Message = { ...reply, id: 'input', seq: '110', role: 'user' };
+  const earlier = { ...reply, id: 'earlier', seq: '60', runId: 'earlier-run' };
+  const finish = Promise.withResolvers<void>();
+  const attempted: (string | undefined)[] = [];
+  const shown: string[][] = [];
+  const reader = new NativeHistory(
+    {
+      async request(request) {
+        if (request.method === 'messages.close') return null;
+        if (request.method !== 'messages' || !request.window) throw Error('unexpected_request');
+        attempted.push(request.beforeSeq);
+        if (request.beforeSeq === '110') await finish.promise;
+        const messages =
+          request.beforeSeq === '110'
+            ? [earlier]
+            : request.beforeSeq === '115'
+              ? [input]
+              : request.beforeSeq === '120'
+                ? [tool]
+                : [reply];
+        return {
+          messages,
+          highWaterSeq: '120',
+          nextAfterSeq: null,
+          window: {
+            snapshotCursor: '2',
+            nextBeforeSeq: request.beforeSeq === '110' ? null : messages[0]!.seq,
+            runs: [],
+            tools: [],
+            executions: [],
+            reviews: [],
+          },
+        };
+      },
+    } as NativeBridge,
+    (state) => {
+      if (!state.messages.length) return;
+      shown.push(state.messages.map(({ id }) => id));
+      reader.setOpeningNeedsHistory(JSON.stringify([1, 'store', 's', 1, 0]), false);
+    },
+    true,
+  );
+  try {
+    reader.select(1, { ...incrementalSelection(2, '120'), canReadConversationWindow: true });
+    await until(() => attempted.includes('110'));
+    expect(shown).toEqual([['reply']]);
+    const tail = reader.state.messages[0];
+    finish.resolve();
+    await until(() => reader.state.phase === 'complete');
+    expect(shown).toEqual([['reply'], ['earlier', 'input', 'tool', 'reply']]);
+    expect(reader.state.messages.at(-1)).toBe(tail);
+  } finally {
+    finish.resolve();
+    reader.dispose();
+  }
+});
+
 test('inline reasoning uses its own byte count and retains cursor fallback for older Services', async () => {
   const thought = {
     id: 'thought',

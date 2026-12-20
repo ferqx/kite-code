@@ -1074,6 +1074,12 @@ function SessionTabsHeader({
     const strip = tab?.parentElement;
     const selected = data.tabs.find(({ id }) => id === data.active);
     if (!visible || !selected || !tab || !strip) return;
+    // A single chip is capped at the strip's width in CSS. It cannot need
+    // horizontal scrolling; no geometry reads or observer on the new tab.
+    if (data.tabs.length === 1) {
+      strip.removeAttribute('data-overflowing');
+      return;
+    }
     // Opening a file can select a tab without moving keyboard focus. Reveal the
     // whole chip, including its close button, without scrolling its ancestors.
     const reveal = () => {

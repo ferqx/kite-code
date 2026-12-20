@@ -538,7 +538,11 @@ export function renderSessionPage(
               : undefined
       }
       retainedPresentation={
-        !!cachedComposer || (!!pendingReading && restoreInteractiveConversation)
+        // A cached live tail may have grown while another session was visible.
+        // Reuse its tree only after the current opening is admitted, not as
+        // an already-ready first frame.
+        !cachedComposer?.active &&
+        (!!cachedComposer || (!!pendingReading && restoreInteractiveConversation))
       }
       renderMessageContent={renderNativeMessage}
       onOpenMessageLink={openNativeWebLink}
@@ -794,7 +798,15 @@ export function renderSessionPage(
           : ''
       }
       mutationBusy={pending || !!removingWorkspace}
-      defaultExpanded
+      defaultExpanded={directory?.paging ? undefined : true}
+      sidebarPaging={
+        directory?.paging
+          ? {
+              moreWorkspaces: directory.paging.workspacesMore,
+              page: (action) => void report(() => readDirectory(action)),
+            }
+          : undefined
+      }
       actions={{
         newSession: () => prepareConversation(),
         resumeNewConversation: utilityView && preparing ? () => prepareConversation() : undefined,

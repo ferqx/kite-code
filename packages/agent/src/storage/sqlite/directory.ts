@@ -324,6 +324,30 @@ function worktreeSources(
   }
   return result;
 }
+const activityRunSortAt = `CASE WHEN r.is_active=1 THEN COALESCE(
+                (SELECT json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')
+                  FROM command input JOIN message m ON m.session_id=input.session_id AND m.seq>input.seq
+                  WHERE input.id=r.origin_command_id AND input.session_id=s.id
+                    AND m.run_id=r.id AND m.role='user' AND m.status='complete'
+                    AND m.fork_source_message_id IS NULL
+                    AND json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.originCommandId')=input.id
+                    AND json_type(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')='integer'
+                    AND json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt') BETWEEN 0 AND 8640000000000000
+                  ORDER BY m.seq LIMIT 1),
+                CASE WHEN r.started_at<>'' AND r.started_at NOT GLOB '*[^0-9]*'
+                  THEN CAST(r.started_at AS INTEGER) END
+              ) END`;
+const activityUpdatedAt = `CASE WHEN json_valid(e.payload_json) THEN
+                CASE WHEN json_extract(e.payload_json,'$.format')='kite.session-log'
+                  AND json_extract(e.payload_json,'$.version')=1
+                  AND json_type(e.payload_json,'$.version')='integer'
+                  AND json_type(e.payload_json,'$.occurredAt')='integer'
+                  THEN json_extract(e.payload_json,'$.occurredAt') END
+                END`;
+const activityEventJoin = `LEFT JOIN change_event e ON e.cursor=(SELECT cursor FROM change_event
+              WHERE scope_session_id=s.id AND type IN ('message.updated','session.forked')
+              ORDER BY cursor DESC LIMIT 1)`;
+
 /** Short read-only snapshot; rowid is the original persistent allocation order, never a JS number. */
 export function readDirectory(
   db: SqliteOperations,
@@ -338,6 +362,8 @@ export function readDirectory(
           'expectedStoreId',
           'subjectId',
           'workspaceId',
+          'order',
+          'sessionIds',
           'afterSeq',
           'upperSeq',
           'snapshotCursor',
@@ -353,6 +379,26 @@ export function readDirectory(
   try {
     const snapshotCursor = db.metadata().lastChangeCursor;
     const sessionInput = input as Parameters<Store['listSessionDirectory']>[0];
+    const recent = kind === 'session' && sessionInput.order === 'recent';
+    const exactIds = kind === 'session' ? sessionInput.sessionIds : undefined;
+    if (
+      exactIds !== undefined &&
+      (recent ||
+        typeof exactIds !== 'string' ||
+        exactIds.length > 6500 ||
+        !/^[A-Za-z0-9_-]{1,128}(?:,[A-Za-z0-9_-]{1,128}){0,49}$/.test(exactIds) ||
+        new Set(exactIds.split(',')).size !== exactIds.split(',').length)
+    )
+      throw new AgentError('invalid_page');
+    if (
+      kind === 'session' &&
+      sessionInput.order !== undefined &&
+      (!recent ||
+        !sessionInput.workspaceId ||
+        (BigInt(sequence(input.afterSeq, '0')) > 0n &&
+          (input.upperSeq === undefined || sessionInput.snapshotCursor === undefined)))
+    )
+      throw new AgentError('invalid_page');
     if (
       kind === 'session' &&
       sessionInput.snapshotCursor !== undefined &&
@@ -371,6 +417,39 @@ export function readDirectory(
       (typeof sessionInput.subjectId !== 'string' || !sessionInput.subjectId)
     )
       throw new AgentError('directory_scope_denied');
+    // After constraining the workspace and subject, rank lightweight ids before
+    // calculating expensive sidebar badges and provenance for just the page.
+    const recentKeys = recent
+      ? db
+          .rows(
+            `SELECT s.id FROM session s
+           LEFT JOIN run r ON r.session_id=s.id AND r.is_active=1
+           ${activityEventJoin}
+           WHERE s.workspace_id=? AND s.rowid<=? AND s.parent_id IS NULL AND s.delete_requested=0
+           AND EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.kind='session.create'
+             AND c.subject_id=? AND ${publishedSessionCreation(db)})
+           ORDER BY CASE WHEN r.is_active=1 THEN ${activityRunSortAt}
+             ELSE ${activityUpdatedAt} END DESC, s.rowid
+           LIMIT ? OFFSET ?`,
+            sessionInput.workspaceId!,
+            upperSeq,
+            sessionInput.subjectId,
+            limit + 1,
+            afterSeq,
+          )
+          .map((row) => String(row.id))
+      : undefined;
+    const roots = recentKeys
+      ? `SELECT s.*,CAST(CAST(p.key AS INTEGER)+CAST(? AS INTEGER)+1 AS TEXT) AS directory_seq
+         FROM json_each(?) p CROSS JOIN session s ON s.id=p.value`
+      : `SELECT s.*,CAST(s.rowid AS TEXT) AS directory_seq FROM ${
+          exactIds ? 'json_each(?) exact CROSS JOIN session s ON s.id=exact.value' : 'session s'
+        }
+         WHERE s.rowid>? AND s.rowid<=? AND s.parent_id IS NULL AND s.delete_requested=0
+         AND (? IS NULL OR s.workspace_id=?)
+         AND EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.kind='session.create' AND c.subject_id=?
+           AND ${publishedSessionCreation(db)})
+         ORDER BY s.rowid LIMIT ?`;
     const rows =
       kind === 'workspace'
         ? db.rows(
@@ -380,28 +459,9 @@ export function readDirectory(
             limit + 1,
           )
         : db.rows(
-            `WITH roots AS (
-              SELECT s.*,CAST(s.rowid AS TEXT) AS directory_seq FROM session s
-              WHERE s.rowid>? AND s.rowid<=? AND s.parent_id IS NULL AND s.delete_requested=0
-              AND (? IS NULL OR s.workspace_id=?)
-              AND EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.kind='session.create' AND c.subject_id=?
-                AND ${publishedSessionCreation(db)})
-              ORDER BY s.rowid LIMIT ?
-            ) SELECT s.*,r.id AS activity_run_id,r.status AS activity_run_status,r.is_active AS activity_run_active,
+            `WITH roots AS (${roots}) SELECT s.*,r.id AS activity_run_id,r.status AS activity_run_status,r.is_active AS activity_run_active,
               r.cancel_requested AS activity_run_cancel_requested,
-              CASE WHEN r.is_active=1 THEN COALESCE(
-                (SELECT json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')
-                  FROM command input JOIN message m ON m.session_id=input.session_id AND m.seq>input.seq
-                  WHERE input.id=r.origin_command_id AND input.session_id=s.id
-                    AND m.run_id=r.id AND m.role='user' AND m.status='complete'
-                    AND m.fork_source_message_id IS NULL
-                    AND json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.originCommandId')=input.id
-                    AND json_type(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')='integer'
-                    AND json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt') BETWEEN 0 AND 8640000000000000
-                  ORDER BY m.seq LIMIT 1),
-                CASE WHEN r.started_at<>'' AND r.started_at NOT GLOB '*[^0-9]*'
-                  THEN CAST(r.started_at AS INTEGER) END
-              ) END AS activity_run_sort_at,
+              ${activityRunSortAt} AS activity_run_sort_at,
               EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.status='accepted' AND c.cancelled=0 AND c.root_work_seq>s.stop_boundary
                 AND c.kind IN ('run.start','input.follow_up')) AS activity_queued,
               (SELECT COUNT(*) FROM interaction i WHERE i.presentation_session_id=s.id
@@ -427,28 +487,25 @@ export function readDirectory(
                     AND json_type(x.json,'$.stableResult.details.cwdChanged')='false'
                     AND json_extract(x.json,'$.stableResult.details.operation.ownerExecutionId')=json_extract(x.json,'$.ownerExecutionId')
                   ELSE 0 END) AS activity_created_worktree,
-              CASE WHEN json_valid(e.payload_json) THEN
-                CASE WHEN json_extract(e.payload_json,'$.format')='kite.session-log'
-                  AND json_extract(e.payload_json,'$.version')=1
-                  AND json_type(e.payload_json,'$.version')='integer'
-                  AND json_type(e.payload_json,'$.occurredAt')='integer'
-                  THEN json_extract(e.payload_json,'$.occurredAt') END
-                END AS activity_updated_at
+              ${activityUpdatedAt} AS activity_updated_at
             FROM roots s
             LEFT JOIN run r ON r.rowid=COALESCE(
               (SELECT rowid FROM run WHERE session_id=s.id AND is_active=1),
               (SELECT rowid FROM run WHERE session_id=s.id ORDER BY rowid DESC LIMIT 1)
             )
-            LEFT JOIN change_event e ON e.cursor=(SELECT cursor FROM change_event
-              WHERE scope_session_id=s.id AND type IN ('message.updated','session.forked')
-              ORDER BY cursor DESC LIMIT 1)
+            ${activityEventJoin}
             ORDER BY CAST(s.directory_seq AS INTEGER)`,
-            afterSeq,
-            upperSeq,
-            sessionInput.workspaceId ?? null,
-            sessionInput.workspaceId ?? null,
-            sessionInput.subjectId,
-            limit + 1,
+            ...(recentKeys
+              ? [afterSeq, JSON.stringify(recentKeys)]
+              : [
+                  ...(exactIds ? [JSON.stringify(exactIds.split(','))] : []),
+                  afterSeq,
+                  upperSeq,
+                  sessionInput.workspaceId ?? null,
+                  sessionInput.workspaceId ?? null,
+                  sessionInput.subjectId,
+                  limit + 1,
+                ]),
             sessionInput.subjectId,
             input.expectedStoreId,
           );

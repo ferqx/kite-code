@@ -32,6 +32,8 @@ export { storeEventNotificationName } from './storage/worker/event-notification'
 export type { DbTiming } from './storage/worker/timing';
 export interface OpenSqliteStoreOptions extends ProfileOptions {
   mode?: 'readwrite' | 'readonly';
+  /** Trusted host storage policy; does not change live output or authorization. */
+  compactApprovalInputHistory?: true;
   onTiming?: (observation: DbTiming) => void;
 }
 export type SqliteStorePreflight = import('./storage/sqlite/connection').StorePreflight;
@@ -309,6 +311,8 @@ export function sqliteStorageAssets() {
       new URL('./storage/migrations/0008-turn-context-estimates.sql', import.meta.url),
       new URL('./storage/migrations/0009-pending-turn-context.sql', import.meta.url),
       new URL('./storage/migrations/0010-session-project-instructions.sql', import.meta.url),
+      new URL('./storage/migrations/0011-startup-foreign-key-indexes.sql', import.meta.url),
+      new URL('./storage/migrations/0012-approval-input-archive.sql', import.meta.url),
     ]),
     preload: observer.preload,
     observerModules: observer.modules,
@@ -867,7 +871,14 @@ async function connectSqliteStore(
       }
     }
     const opened = (await request('open', [
-      { access: { ...access, lock: undefined }, readOnly: options.mode === 'readonly', engine },
+      {
+        access: { ...access, lock: undefined },
+        readOnly: options.mode === 'readonly',
+        engine,
+        ...(options.compactApprovalInputHistory === true && options.mode !== 'readonly'
+          ? { compactApprovalInputHistory: true }
+          : {}),
+      },
     ])) as Awaited<ReturnType<Store['getMetadata']>>;
     observer?.opened(opened.storeId);
     migration?.release();

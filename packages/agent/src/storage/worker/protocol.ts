@@ -24,6 +24,7 @@ export type WorkerRequest = { wireBytes?: number; cancelled?: Int32Array } & (
           access: Omit<ProfileAccess, 'lock'>;
           readOnly: boolean;
           engine: SqliteEngineSelection | null;
+          compactApprovalInputHistory?: true;
         },
       ];
     }

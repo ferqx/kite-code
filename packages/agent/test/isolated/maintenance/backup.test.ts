@@ -124,6 +124,25 @@ async function fixture(large = false) {
   };
 }
 
+test('offline backup does not publish a snapshot with a dangling historical reference', async () => {
+  const f = await fixture();
+  try {
+    f.db.run('PRAGMA foreign_keys=OFF');
+    f.db.run("UPDATE change_event SET scope_session_id='missing' WHERE cursor=1");
+    expect(f.db.query('PRAGMA foreign_key_check').all()).toHaveLength(1);
+    await failure(
+      createProfileBackup({ profile: f.profile, destinationRoot: f.destinationRoot }),
+      'backup_database_invalid',
+    );
+    expect(existsSync(f.destinationRoot) ? readdirSync(f.destinationRoot) : []).toEqual([]);
+    expect(f.db.query('SELECT scope_session_id FROM change_event WHERE cursor=1').get()).toEqual({
+      scope_session_id: 'missing',
+    });
+  } finally {
+    f.close();
+  }
+});
+
 test('offline backup captures WAL and complete 17MiB media with original business identity and raw data', async () => {
   const f = await fixture(true);
   try {
@@ -487,6 +506,8 @@ test('built maintenance leaf creates and inspects a backup from a consumer outsi
       '0008-turn-context-estimates.sql',
       '0009-pending-turn-context.sql',
       '0010-session-project-instructions.sql',
+      '0011-startup-foreign-key-indexes.sql',
+      '0012-approval-input-archive.sql',
       '0002-recovery-audit.sql',
       '0003-session-reconciliation.sql',
       '0004-pending-input-order.sql',

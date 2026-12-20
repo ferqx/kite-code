@@ -1646,6 +1646,17 @@ export class NativeBrowserPageHost {
       input.expectedNavigation !== page.control.navigation
     )
       throw hostError('browser_page_observation_changed');
+    const scopedSnapshot =
+      !setup &&
+      input.method === 'Accessibility.getFullAXTree' &&
+      input.expectedNavigation !== undefined &&
+      page.allowedOrigin !== undefined;
+    const verifySnapshotScope = () => {
+      if (page.allowedOrigin === 'revoked') throw hostError('browser_page_site_permission_revoked');
+      if (!this.allowsNavigation(page.port.id, this.pageState(page).url))
+        throw hostError('browser_page_cross_origin_blocked');
+    };
+    if (scopedSnapshot) verifySnapshotScope();
     const done = page.control.dispatch(lease, cursor, setup);
     try {
       if (
@@ -1671,7 +1682,20 @@ export class NativeBrowserPageHost {
       boundary.kind = readMethods.has(input.method) ? 'read_failed' : 'effect_unknown';
       const result = page.port.send(input.method, params);
       this.paint(page);
-      return await result;
+      const value = await result;
+      if (scopedSnapshot) {
+        if (
+          this.pages.get(page.port.id) !== page ||
+          page.lease !== lease ||
+          !page.control.matches(lease) ||
+          page.control.phase !== 'agent'
+        )
+          throw hostError('browser_page_lease_stale');
+        if (input.expectedNavigation !== page.control.navigation)
+          throw hostError('browser_page_observation_changed');
+        verifySnapshotScope();
+      }
+      return value;
     } catch (error) {
       const preflight = error instanceof Error ? unsentPreflights.get(error) : undefined;
       if (error instanceof Error) unsentPreflights.delete(error);

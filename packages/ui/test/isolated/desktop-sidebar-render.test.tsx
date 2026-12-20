@@ -571,3 +571,158 @@ test('unread status updates preserve the session row and its keyboard shortcut',
     await f.close();
   }
 });
+
+test('a long directory group keeps bounded rows while scrolling and keyboard focus reaches both ends', async () => {
+  const f = await fixture();
+  const { prototype } = dom.window.Element;
+  const height = Object.getOwnPropertyDescriptor(prototype, 'clientHeight')!;
+  const width = Object.getOwnPropertyDescriptor(prototype, 'clientWidth')!;
+  const scrollTo = Object.getOwnPropertyDescriptor(prototype, 'scrollTo');
+  const size = (node: Element) => node.getAttribute('data-slot') === 'scroll-area-viewport';
+  Object.defineProperties(prototype, {
+    clientHeight: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return size(this) ? 340 : height.get!.call(this);
+      },
+    },
+    clientWidth: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return size(this) ? 260 : width.get!.call(this);
+      },
+    },
+    scrollTo: {
+      configurable: true,
+      value(this: HTMLElement, options: ScrollToOptions) {
+        this.scrollTop = options.top ?? this.scrollTop;
+        this.dispatchEvent(new dom.window.Event('scroll'));
+      },
+    },
+  });
+  const sessions: WorkspaceSummary['sessions'] = Array.from({ length: 500 }, (_, index) => ({
+    sessionId: String(index),
+    displayName: `Session ${index}`,
+    sectionId: 'long',
+    status: 'idle',
+    pendingFirstSend: index === 498,
+  }));
+  const press = (button: HTMLButtonElement, key: string) =>
+    button.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true }));
+  try {
+    await f.render({
+      workspaces: [{ id: 'a', label: 'Workspace a', state: 'loaded', sessionCount: 500, sessions }],
+      selected: '250',
+      actions: { sessionSections: [{ id: 'long', name: '长目录' }] },
+    });
+    const list =
+      f.host.querySelector('[aria-label="长目录 会话"]') ??
+      f.row('0').closest('.sidebar-navigation-list')!;
+    const mounted = () => list.querySelectorAll('.session-heading').length;
+    const viewport = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    expect(mounted()).toBeLessThan(25);
+    expect(f.row('250').getAttribute('aria-current')).toBe('page');
+    expect(f.row('499')).toBeNull();
+    await act(async () => {
+      f.row('0').focus();
+      press(f.row('0'), 'End');
+    });
+    expect(document.activeElement).toBe(f.row('499'));
+    await act(async () => press(f.row('499'), 'ArrowUp'));
+    expect(document.activeElement).toBe(f.row('497'));
+    await act(async () => press(f.row('497'), 'Home'));
+    expect(document.activeElement).toBe(f.row('0'));
+    const focused = f.row('0');
+    await act(async () => {
+      viewport.scrollTop = 34 * 320;
+      viewport.dispatchEvent(new dom.window.Event('scroll'));
+    });
+    expect(mounted()).toBeLessThan(28);
+    expect(f.row('320')).not.toBeNull();
+    expect(f.row('0')).toBe(focused);
+    expect(f.row('250').getAttribute('aria-current')).toBe('page');
+    await act(async () => f.row('320').click());
+    expect(f.calls).toContain('open:320');
+  } finally {
+    await f.close();
+    Object.defineProperty(prototype, 'clientHeight', height);
+    Object.defineProperty(prototype, 'clientWidth', width);
+    if (scrollTo) Object.defineProperty(prototype, 'scrollTo', scrollTo);
+    else Reflect.deleteProperty(prototype, 'scrollTo');
+  }
+});
+
+test('a large project directory retains headings and offscreen height without mounting every short group', async () => {
+  const f = await fixture();
+  const slot = Object.getOwnPropertyDescriptor(dom.window, 'IntersectionObserver');
+  let callbacks = 0;
+  let active: { callback: IntersectionObserverCallback; targets: Set<Element> } | undefined;
+  class Observer {
+    readonly targets = new Set<Element>();
+    constructor(callback: IntersectionObserverCallback) {
+      callbacks++;
+      active = { callback, targets: this.targets };
+    }
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+    disconnect() {
+      this.targets.clear();
+    }
+  }
+  Object.defineProperty(dom.window, 'IntersectionObserver', {
+    configurable: true,
+    value: Observer,
+  });
+  const workspaces: WorkspaceSummary[] = Array.from({ length: 30 }, (_, index) => ({
+    id: `p${index}`,
+    label: `Project ${index}`,
+    state: 'loaded',
+    sessionCount: 5,
+    sessions: Array.from({ length: 5 }, (_, rank) => ({
+      sessionId: `p${index}-${rank}`,
+      displayName: `Session p${index}-${rank}`,
+      status: 'idle',
+    })),
+  }));
+  const sample = (keep: string) => {
+    const entry = active!;
+    entry.callback(
+      [...entry.targets].map(
+        (target) =>
+          ({
+            target,
+            isIntersecting:
+              target.closest<HTMLElement>('[data-workspace-id]')?.dataset.workspaceId === keep,
+          }) as IntersectionObserverEntry,
+      ),
+      {} as IntersectionObserver,
+    );
+  };
+  try {
+    await f.render({ workspaces, selected: 'p29-4' });
+    expect(callbacks).toBe(1);
+    expect(f.host.querySelectorAll('[data-workspace-id]')).toHaveLength(30);
+    expect(f.host.querySelectorAll('.session-heading')).toHaveLength(5);
+    const selected = f.row('p29-4');
+    await act(async () => sample('p0'));
+    expect(f.host.querySelectorAll('.session-heading')).toHaveLength(10);
+    expect(f.row('p29-4')).toBe(selected);
+    expect(selected.getAttribute('aria-current')).toBe('page');
+    expect(f.row('p5-0')).toBeNull();
+    expect(
+      f.host.querySelector<HTMLElement>('[data-workspace-id="p5"] nav > [aria-hidden="true"]')
+        ?.style.height,
+    ).toBe('168px');
+    await act(async () => sample('p5'));
+    expect(f.row('p5-0')).not.toBeNull();
+    expect(f.row('p0-0')).toBeNull();
+  } finally {
+    await f.close();
+    if (slot) Object.defineProperty(dom.window, 'IntersectionObserver', slot);
+    else Reflect.deleteProperty(dom.window, 'IntersectionObserver');
+  }
+});

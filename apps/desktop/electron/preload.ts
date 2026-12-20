@@ -263,6 +263,7 @@ const bridge: NativeBridge &
   NativeWindowBridge &
   NativeWindowMenuBridge &
   NativeStartupBridge = {
+  sidebarPaging: true,
   onComputerFrame(listener) {
     const receive = (
       _event: Electron.IpcRendererEvent,
