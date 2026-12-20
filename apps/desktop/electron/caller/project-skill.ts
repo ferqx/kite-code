@@ -100,7 +100,8 @@ export async function projectSkill(
   const config = await caller.client.getConfiguration('workspace', { storeId, workspaceId });
   check();
   const raw = config.raw;
-  const skills = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.skills : undefined;
+  const skills =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.skillSources : undefined;
   if (!Array.isArray(skills)) throw new ClientError('skill_catalogue_changed');
   const indices = skills.flatMap((skill, index) =>
     skill && typeof skill === 'object' && !Array.isArray(skill) && skill.id === skillId
@@ -152,7 +153,7 @@ export async function projectSkill(
       throw new ClientError('skill_catalogue_changed');
     check();
   }
-  const path = ['skills', index];
+  const path = ['skillSources', index];
   const commandId = randomUUID();
   const reply = await caller.client
     .patchConfiguration('workspace', {

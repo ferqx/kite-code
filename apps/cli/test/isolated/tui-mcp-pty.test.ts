@@ -12,7 +12,7 @@ import {
   requiresInteractionAttachment,
 } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
+
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import type { CLIServiceArtifact } from '../../host';
 import { verifyTerminalBundle } from '../../host/terminal-artifact';
@@ -37,42 +37,23 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
   const workspace = join(root, 'workspace');
   privateDirectory(join(root, 'build'));
   privateDirectory(workspace);
+  privateDirectory(join(workspace, '.kite-code'));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'development' });
-  let reviewCalls = 0;
-  const reviewTargets: string[] = [];
+  // Permission rechecks for the same execution must not create another approval target.
+  const approvalTargets = () => [
+    ...new Map(
+      readFileSync(join(root, 'approval-targets'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as [string, string]),
+    ).values(),
+  ];
   let calls = 0,
     rpc = 0;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    async fetch(request) {
-      const body = (await request.json()) as {
-        messages: { role: string; content: string | null }[];
-      };
-      const review = body.messages.some((message) => {
-        if (message.role !== 'user' || !message.content) return false;
-        try {
-          const payload = fixtureReviewRequest(message.content);
-          if (payload?.purpose !== 'authorization_check') return false;
-          reviewTargets.push(payload.target?.definitionId);
-          return true;
-        } catch {
-          return false;
-        }
-      });
-      if (review) {
-        reviewCalls++;
-        const delta = {
-          content: JSON.stringify({
-            decision: 'ask_user',
-            reason: 'explicit original operation approval',
-          }),
-        };
-        return new Response(
-          `data: ${JSON.stringify({ id: 'review', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
-          { headers: { 'content-type': 'text/event-stream' } },
-        );
-      }
+    fetch() {
       calls++;
       const delta =
         calls === 1 || calls === 3
@@ -159,23 +140,32 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
         workspace,
         dataRoot: profile.dataRoot,
         mcpUrl: remote.url.href,
-        reviewerBaseURL: `${provider.url.href}v1`,
+
         artifact,
       }),
       { mode: 0o600 },
     );
     privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-      mode: 0o600,
-    });
+    privateDirectory(join(join(root, 'home'), '.kite-code'));
+    writeFileSync(
+      join(join(root, 'home'), '.kite-code', 'kite-code.jsonc'),
+      '{"ui":{"language":"en-US"}}',
+      {
+        mode: 0o600,
+      },
+    );
     const configPath = join(profile.profilePath, 'config.jsonc'),
-      projectPath = join(workspace, 'kite-agent.jsonc');
+      projectPath = join(workspace, '.kite-code', 'kite-code.jsonc');
     writeFileSync(
       configPath,
-      `// USER COMMENT\n${JSON.stringify({ unknown: { keep: true }, modelId: 'fixed', tools: [{ id: 'files.write', definitionVersion: '3' }], models: [{ id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` }], mcp: [{ id: 'owned-server', enabled: false }] })}\n`,
+      `// USER COMMENT\n${JSON.stringify({ ui: { language: 'en-US' }, agent: { model: 'fixed:fixed', tools: { mode: 'selected', include: ['files.write'] }, mcp: { mode: 'none' } }, providers: { fixed: { type: 'openai-compatible', baseURL: `${provider.url.href}v1`, models: { fixed: {} } } } })}\n`,
       { mode: 0o600 },
     );
-    writeFileSync(projectPath, '// PROJECT COMMENT\n{"unknown":42}\n', { mode: 0o600 });
+    writeFileSync(
+      projectPath,
+      '// PROJECT COMMENT\n{"agent":{"compression":{"thresholdTokens":92000}}}\n',
+      { mode: 0o600 },
+    );
     const seed = await launchPairedService({
       profile,
       ...artifact,
@@ -215,7 +205,7 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
         expectedStoreId: storeId,
         commandId: 'ask',
         ifRevision: mode.revision,
-        mode: 'auto',
+        mode: 'accept_edits',
         makeDefault: false,
         ifDefaultRevision: mode.defaultRevision,
       });
@@ -233,6 +223,8 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
     } finally {
       await seed.close();
     }
+    // Seed trust with the built-in authority before attaching the isolated permission port.
+    writeFileSync(join(root, 'fixture-policy'), 'active', { mode: 0o600 });
     const access = acquireProfileAccess(profile);
     try {
       const draft = openTuiDraftFile({
@@ -526,10 +518,7 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
     expect(receipts.some((row) => row.stage === '/clear')).toBe(true);
     expect(receipts.some((row) => row.stage === '/draft-clear')).toBe(true);
     expect(calls).toBe(4);
-    // The explicit generic checker covers the two Files calls and the one
-    // user-confirmed selection Action. Reading and closing MCP panels add none.
-    expect(reviewCalls).toBe(3);
-    expect(reviewTargets).toEqual([
+    expect(approvalTargets()).toEqual([
       'files.write',
       'builtin.mcp.management/mcp.server.select',
       'files.write',
@@ -540,9 +529,11 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
     );
     expect(existsSync(join(workspace, 'effect-next.txt'))).toBe(false);
     expect(readFileSync(configPath, 'utf8')).toContain('// USER COMMENT');
-    expect(readFileSync(configPath, 'utf8')).toContain('"keep":true');
-    expect(readFileSync(configPath, 'utf8')).toContain('"enabled":true');
-    expect(readFileSync(projectPath, 'utf8')).toBe('// PROJECT COMMENT\n{"unknown":42}\n');
+    expect(readFileSync(configPath, 'utf8')).toContain('en-US');
+    expect(readFileSync(configPath, 'utf8')).toContain('owned-server');
+    expect(readFileSync(projectPath, 'utf8')).toBe(
+      '// PROJECT COMMENT\n{"agent":{"compression":{"thresholdTokens":92000}}}\n',
+    );
     const pid = Number(readFileSync(join(root, 'owned-pid'), 'utf8'));
     expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
     expect(() => process.kill(pid, 0)).toThrow();
@@ -577,7 +568,7 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
         expect.arrayContaining(historyIds),
       );
       expect(calls).toBe(4);
-      expect(reviewCalls).toBe(3);
+      expect(approvalTargets()).toHaveLength(3);
     } finally {
       await reopened.close();
     }

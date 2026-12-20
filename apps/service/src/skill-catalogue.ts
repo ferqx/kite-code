@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   AgentError,
@@ -9,14 +9,17 @@ import {
 import {
   type ConfigurationEdit,
   type JsonObject,
-  readConfigurationFile,
   resolveConfiguration,
+  resourceFilter,
+  resourceSelectionEdit,
 } from '@kite-ai/agent/config';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { createKnowledgeReadScope, KnowledgeReadCleanupError } from '@kite-ai/agent/sources';
 import type { z } from 'zod';
 import { effectiveDisabledSkills } from './computer-access';
+import { resolveSettings } from './configuration/resolve-settings';
 import { defaultConfiguration } from './configuration-defaults';
+import { readProject } from './configuration-document';
 import {
   SkillCataloguePageSchema,
   type SkillCatalogueQuerySchema,
@@ -30,7 +33,7 @@ import {
 import { discoverInstalledUserSkills, type InstalledUserSkill } from './installed-user-skills';
 import type { PermissionManagementPort } from './permission-management';
 import { createConfiguredSkillSource, disabledUserSkillIds } from './skill-source';
-import { type UserConfiguration, withoutProjectModels } from './user-configuration';
+import type { UserConfiguration } from './user-configuration';
 
 type Query = z.infer<typeof SkillCatalogueQuerySchema>;
 export type SkillCataloguePage = z.infer<typeof SkillCataloguePageSchema>;
@@ -186,21 +189,22 @@ export function createDefaultSkillCatalogueSource(options: {
       return unavailableSkillCatalogue(context, 'workspace_configuration_unavailable');
     }
     let effective: ReturnType<typeof resolveConfiguration>;
+    let skillAllowed: (id: string) => boolean;
     let disabledSkills: ReadonlySet<string>;
     try {
-      const user = options.userConfiguration.read().value;
-      disabledSkills = await effectiveDisabledSkills(
-        disabledUserSkillIds(user),
-        options.computerAccess,
-      );
-      effective = resolveConfiguration({
+      const user = options.userConfiguration.read();
+      const settings = resolveSettings({
         defaults: options.defaults ?? defaultConfiguration,
         user,
-        workspace: withoutProjectModels(
-          readConfigurationFile({ path: join(root, 'kite-agent.jsonc') }).value,
-        ),
+        project: readProject(root, options.userConfiguration.path),
         explicit: explicit(),
       });
+      skillAllowed = settings.allowedSkill;
+      disabledSkills = await effectiveDisabledSkills(
+        disabledUserSkillIds(user.value),
+        options.computerAccess,
+      );
+      effective = settings.effective;
     } catch {
       return unavailableSkillCatalogue(context, 'configuration_unavailable');
     }
@@ -219,6 +223,7 @@ export function createDefaultSkillCatalogueSource(options: {
       includeDisabledProjectMetadata: context.desktopPaired,
       profile,
       skills: effective.skills,
+      skillAllowed,
       disabledSkills,
       installedUserSkills: [
         ...(await discoverInstalledUserSkills(userRoot, options.agentsRoot)),
@@ -296,6 +301,7 @@ export function createDefaultSkillCatalogueSource(options: {
       userRoot,
       profile,
       skills: effective.skills,
+      skillAllowed: resourceFilter(user.resources.skills),
       disabledSkills: new Set([...disabledSkills, ...access]),
       installedUserSkills: await discoverInstalledUserSkills(userRoot, options.agentsRoot),
       toolIds,
@@ -385,25 +391,21 @@ export function createDefaultSkillCatalogueSource(options: {
       if (blocked.has('computer-use')) throw new AgentError('computer_access_required');
     }
     if (skill.enabled === context.enabled) return;
-    const disabled = new Set(disabledSkills);
-    const edits: ConfigurationEdit[] = [];
-    if (context.enabled) {
-      disabled.delete(skill.id);
-      const rawSkills = user.value.skills;
-      if (Array.isArray(rawSkills)) {
-        const index = rawSkills.findIndex(
+    const edits: ConfigurationEdit[] = [
+      resourceSelectionEdit('skills', user.resources.skills, skill.id, context.enabled),
+    ];
+    const registered = Array.isArray(user.value.skills)
+      ? user.value.skills.findIndex(
           (item) =>
             item &&
             typeof item === 'object' &&
             !Array.isArray(item) &&
             item.id === skill.id &&
             item.enabled === false,
-        );
-        if (index !== -1)
-          edits.push({ kind: 'set', path: ['skills', index, 'enabled'], value: true });
-      }
-    } else disabled.add(skill.id);
-    edits.push({ kind: 'set', path: ['disabledSkillIds'], value: [...disabled] });
+        )
+      : -1;
+    if (context.enabled && registered >= 0)
+      edits.push({ kind: 'set', path: ['skillSources', registered, 'enabled'], value: true });
     options.userConfiguration.update({
       ifMatch: user.etag,
       operations: edits,

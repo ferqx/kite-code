@@ -151,8 +151,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
               env: {},
             }
           : { type: 'http', url: remote.url.href }),
-        auth: { type: 'none' },
-        unknown: { private: 'RAW_PRIVATE_TRANSPORT_VALUE' },
+        ...(!options.stoppedStdio ? { auth: { type: 'none' } } : {}),
+        name: 'RAW_PRIVATE_TRANSPORT_VALUE',
       },
     },
   };
@@ -304,26 +304,28 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'local',
-      models: [
-        {
-          id: 'local',
-          provider: 'compatible',
-          model: 'local',
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: `${provider.url.href}v1`,
           credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
+          models: { local: {} },
         },
-      ],
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        ...(options.retiredToolConfigured ? [{ id: 'mcp.source.register' }] : []),
-      ],
-      ...(options.disabled ? { mcp: [] } : {}),
+      },
+      agent: { model: 'local:local', ...(options.disabled ? { mcp: { mode: 'none' } } : {}) },
     }),
   );
   // No static server registration or programmatic transport substitutes for the default factory.
   const makeHost = () =>
     createDefaultProcessConfiguration({
+      hostConfiguration: {
+        configuration: {
+          tools: [
+            { id: 'files.read', definitionVersion: '5' },
+            ...(options.retiredToolConfigured ? [{ id: 'mcp.source.register' }] : []),
+          ],
+        },
+      },
       userConfigurationPath: profile.profilePath + '/config.jsonc',
       profile,
       credentialBackend,
@@ -680,10 +682,7 @@ test('default selected source recovery rejects changed raw source before Model c
     const session = (await f.runtime.getSession('s'))!;
     const workspace = (await f.runtime.getWorkspace('w'))!;
     const before = f.credentialReads;
-    writeFileSync(
-      f.sourcePath,
-      JSON.stringify({ ...f.source, unknown: 'changed exact raw source' }),
-    );
+    writeFileSync(f.sourcePath, JSON.stringify(f.source, null, 2));
     let rejected: unknown;
     try {
       const unexpected = await f.host.resolveRecoveryRunConfiguration!({

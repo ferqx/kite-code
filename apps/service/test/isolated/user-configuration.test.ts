@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,7 +7,7 @@ import type { CompressionInput } from '@kite-ai/agent';
 import { createConfigurationSnapshot, type JsonObject } from '@kite-ai/agent/config';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { createSummaryCompressor } from '../../src/compression-configuration';
-import { providerConnectionId, providerSettingsFacts } from '../../src/model-providers';
+import { providerSettingsFacts } from '../../src/model-providers';
 import { createUserConfiguration } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -76,14 +76,12 @@ test('Codex preferences use the existing fields without materializing its provid
     });
     const savedText = readFileSync(f.path, 'utf8');
     const saved = JSON.parse(savedText.slice(savedText.indexOf('{')));
-    expect(Object.keys(saved.provider)).toEqual(['deepseek', 'qwen']);
-    expect(saved.model).toBe('codex-local-owned-account:actual-codex-second');
-    expect(saved.disabledModels).toContainEqual({
-      provider: 'codex-local-owned-account',
-      name: 'actual-codex-first',
+    expect(Object.keys(saved.providers)).toEqual(['deepseek', 'qwen', 'codex']);
+    expect(saved.agent.model).toBe('codex-local-owned-account:actual-codex-second');
+    expect(saved.providers.codex).toEqual({
+      models: { 'actual-codex-first': { enabled: false, options: { reasoningEffort: 'high' } } },
     });
-    expect(saved.modelOptions[String(models[first]!.id)]).toEqual({ reasoningEffort: 'high' });
-    expect(saved.provider.deepseek.apiKey).toBe('OWNED_PRIVATE_KEY');
+    expect(saved.providers.deepseek.credentialRef).toBe(deepKey);
     expect(savedText.startsWith('// keep user comment')).toBe(true);
     const after = source.read().value;
     expect((after.models as JsonObject[])[first]).toMatchObject({
@@ -125,7 +123,7 @@ test('local Codex effort enters the existing preference layer and an explicit mo
     ]);
     const saved = readFileSync(path, 'utf8');
     expect(JSON.parse(saved).provider).toBeUndefined();
-    expect(JSON.parse(saved).modelOptions[String(models[1]!.id)]).toEqual({
+    expect(JSON.parse(saved).providers.codex.models['actual-codex-second'].options).toEqual({
       reasoningEffort: 'low',
     });
   } finally {
@@ -168,7 +166,7 @@ test('a hand-written Codex protocol cannot seal a different protocol from its ac
     expect(() =>
       createConfigurationSnapshot(
         source.normalize({
-          provider: {
+          providers: {
             'codex-owned-account': {
               type: 'codex',
               protocol,
@@ -178,34 +176,44 @@ test('a hand-written Codex protocol cannot seal a different protocol from its ac
           },
         }),
       ),
-    ).toThrow('model_protocol_unsupported');
+    ).toThrow('invalid_configuration');
   }
 });
 
+const deepKey = 'credential:00000000-0000-0000-0000-000000000001';
+const qwenKey = 'credential:00000000-0000-0000-0000-000000000002';
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'kite-user-configuration-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-user-configuration-')));
   const { path, homeEnvironment } = ownedUserConfiguration(root);
   writeFileSync(
     path,
     '// keep user comment\n' +
       JSON.stringify(
         {
-          provider: {
+          providers: {
             deepseek: {
-              apiKey: 'OWNED_PRIVATE_KEY',
-              models: ['first', 'second'],
-              reasoning: false,
-              effort: 'high',
+              type: 'deepseek',
+              credentialRef: deepKey,
+              models: {
+                first: { options: { reasoningEffort: 'high' } },
+                second: { options: { reasoningEffort: 'high' } },
+              },
             },
             qwen: {
+              type: 'openai-compatible',
               baseURL: 'http://127.0.0.1:1234/v1',
-              apiKey: 'OWNED_QWEN_KEY',
-              models: [{ name: 'other', contextWindowTokens: 128000, maxOutputTokens: 2000 }],
-              modelKwargs: { temperature: 0.3 },
+              credentialRef: qwenKey,
+              models: {
+                other: {
+                  contextWindowTokens: 128000,
+                  maxOutputTokens: 2000,
+                  options: { temperature: 0.3 },
+                },
+              },
             },
           },
-          model: 'deepseek:first',
-          theme: 'dark',
+          agent: { model: 'deepseek:first' },
+          ui: { theme: 'dark' },
         },
         null,
         2,
@@ -234,30 +242,24 @@ test('one user file projects existing provider aliases and selection without exp
     expect(view.value.modelId).toBe(models[0]!.id);
     expect(models[0]!.options).toEqual({ reasoningEffort: 'high' });
     expect(models[2]!.provider).toBe('compatible');
-    expect(models[2]!.options).toEqual({ maxOutputTokens: 2000, temperature: 0.3 });
+    expect(models[2]!.options).toEqual({ temperature: 0.3 });
     expect(models[2]!.modelCapabilities).toEqual({
       contextWindowTokens: 128000,
       maxOutputTokens: 2000,
     });
     expect(JSON.stringify(view.value)).not.toContain('OWNED_');
-    expect(f.source.resolveCredential(String(models[0]!.credentialRef))).toBe('OWNED_PRIVATE_KEY');
-    expect(
-      f.source.resolveCredential('credential:00000000-0000-0000-0000-000000000000'),
-    ).toBeUndefined();
+    expect(models[0]!.credentialRef).toBe(deepKey);
+    expect(models[2]!.credentialRef).toBe(qwenKey);
   } finally {
     f.close();
   }
 });
-for (const metadata of [
-  { contextWindow: 1048576 },
-  { contextWindowTokens: 1048576 },
-  { contextWindow: 4096, contextWindowTokens: 1048576 },
-])
+for (const metadata of [{ contextWindowTokens: 1048576 }])
   test(`declared 1M window survives user normalization and applies its 80 percent trigger: ${JSON.stringify(metadata)}`, async () => {
     const f = fixture();
     try {
       const raw = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
-      raw.provider.deepseek.models = [{ name: 'first', ...metadata }];
+      raw.providers.deepseek.models = { first: metadata };
       writeFileSync(f.path, JSON.stringify(raw), { mode: 0o600 });
       const original = readFileSync(f.path, 'utf8');
       const before = f.source.read();
@@ -284,10 +286,9 @@ for (const metadata of [
         ).toBe(inputTokens >= 838861);
       f.source.update({
         ifMatch: before.etag,
-        operations: [{ kind: 'set', path: ['theme'], value: 'light' }],
+        operations: [{ kind: 'set', path: ['ui', 'theme'], value: 'light' }],
       });
-      expect(JSON.parse(readFileSync(f.path, 'utf8')).provider.deepseek.models[0]).toEqual({
-        name: 'first',
+      expect(JSON.parse(readFileSync(f.path, 'utf8')).providers.deepseek.models.first).toEqual({
         ...metadata,
       });
       expect(original).toContain('1048576');
@@ -302,7 +303,12 @@ test('malformed explicit context windows fail preflight instead of silently sele
     expect(() =>
       createConfigurationSnapshot(
         source.normalize({
-          provider: { deepseek: { models: [{ name: 'first', contextWindow }] } },
+          providers: {
+            deepseek: {
+              type: 'deepseek',
+              models: { first: { contextWindowTokens: contextWindow } },
+            },
+          },
         }),
       ),
     ).toThrow();
@@ -316,11 +322,15 @@ test('malformed explicit context windows fail preflight instead of silently sele
         },
       }),
     ),
-  ).toThrow('invalid_model_capabilities');
+  ).toThrow('invalid_configuration');
 });
 test('switch and default writes preserve the existing schema, comments, metadata and keys with exact byte CAS', () => {
   const f = fixture();
   try {
+    writeFileSync(
+      f.path,
+      readFileSync(f.path, 'utf8').replace('"first":', '// sibling model\n"first":'),
+    );
     const original = f.source.read(),
       models = original.value.models as JsonObject[];
     f.source.update({
@@ -341,16 +351,18 @@ test('switch and default writes preserve the existing schema, comments, metadata
     });
     const text = readFileSync(f.path, 'utf8');
     expect(text.startsWith('// keep user comment')).toBe(true);
-    const saved = JSON.parse(text.slice(text.indexOf('{')));
-    expect(saved.model).toBe('qwen:other');
-    expect(saved.disabledModels).toEqual([{ provider: 'deepseek', name: 'second' }]);
-    expect(saved.provider.deepseek.apiKey).toBe('OWNED_PRIVATE_KEY');
-    expect(saved.provider.qwen.models[0]).toEqual({
-      name: 'other',
+    expect(text).toContain('// sibling model');
+    const saved = JSON.parse(text.slice(text.indexOf('{')).replace('// sibling model', ''));
+
+    expect(saved.agent.model).toBe('qwen:other');
+    expect(saved.providers.deepseek.models.second.enabled).toBe(false);
+    expect(saved.providers.deepseek.credentialRef).toBe(deepKey);
+    expect(saved.providers.qwen.models.other).toEqual({
       contextWindowTokens: 128000,
       maxOutputTokens: 2000,
+      options: { temperature: 0.3 },
     });
-    expect(saved.theme).toBe('dark');
+    expect(saved.ui.theme).toBe('dark');
     expect(saved.models).toBeUndefined();
     expect(saved.modelId).toBeUndefined();
   } finally {
@@ -459,13 +471,12 @@ test('missing or invalid user configuration never falls back to a Profile config
   }
 });
 
-test('default updates retain nested selection shape and unrelated disabled routes', () => {
+test('default updates retain unrelated disabled routes', () => {
   const f = fixture();
   try {
     const text = readFileSync(f.path, 'utf8');
     const raw = JSON.parse(text.slice(text.indexOf('{')));
-    raw.model = { default: { provider: 'deepseek', name: 'first' } };
-    raw.disabledModels = [{ provider: 'temporarily-removed', name: 'remember-disabled' }];
+    raw.providers.qwen.models['remember-disabled'] = { enabled: false };
     writeFileSync(f.path, JSON.stringify(raw));
     const original = f.source.read();
     const models = original.value.models as JsonObject[];
@@ -474,8 +485,8 @@ test('default updates retain nested selection shape and unrelated disabled route
       operations: [{ kind: 'set', path: ['modelId'], value: models[2]!.id! }],
     });
     const saved = JSON.parse(readFileSync(f.path, 'utf8'));
-    expect(saved.model).toEqual({ default: { provider: 'qwen', name: 'other' } });
-    expect(saved.disabledModels).toEqual(raw.disabledModels);
+    expect(saved.agent.model).toBe('qwen:other');
+    expect(saved.providers.qwen.models['remember-disabled'].enabled).toBe(false);
   } finally {
     f.close();
   }
@@ -541,7 +552,7 @@ test('provider protocol round-trips through normalized edits without changing si
   const f = fixture();
   try {
     const raw = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
-    raw.provider.qwen.protocol = 'responses';
+    raw.providers.qwen.protocol = 'responses';
     writeFileSync(f.path, '// keep user comment\n' + JSON.stringify(raw), { mode: 0o600 });
     const original = f.source.read();
     const models = original.value.models as JsonObject[];
@@ -555,9 +566,9 @@ test('provider protocol round-trips through normalized edits without changing si
     const text = readFileSync(f.path, 'utf8');
     expect(text).toContain('// keep user comment');
     const saved = JSON.parse(text.replace('// keep user comment\n', ''));
-    expect(saved.provider.qwen.protocol).toBe('chat-completions');
-    expect(saved.provider.qwen.apiKey).toBe('OWNED_QWEN_KEY');
-    expect(saved.provider.deepseek).toEqual(raw.provider.deepseek);
+    expect(saved.providers.qwen.protocol).toBe('chat-completions');
+    expect(saved.providers.qwen.credentialRef).toBe(qwenKey);
+    expect(saved.providers.deepseek).toEqual(raw.providers.deepseek);
   } finally {
     f.close();
   }
@@ -567,13 +578,13 @@ test('provider-form model roles resolve routes, effort and purpose overrides to 
   const f = fixture();
   try {
     const raw = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
-    raw.modelRoles = {
+    raw.agent.modelRoles = {
       fast: {
         model: 'deepseek:second',
         reasoningEffort: 'low',
         purposes: {
-          sessionTitle: 'deepseek:first',
-          autoApproval: { model: { provider: 'qwen', name: 'other' }, reasoningEffort: 'high' },
+          sessionTitle: { model: 'deepseek:first' },
+          autoApproval: { model: 'qwen:other', reasoningEffort: 'high' },
         },
       },
     };
@@ -598,8 +609,8 @@ test('provider-form model roles resolve routes, effort and purpose overrides to 
     expect(createConfigurationSnapshot(view).configuration.modelRoles).toEqual(
       view.modelRoles as never,
     );
-    raw.modelRoles = { fast: { model: 'deepseek:second', reasoningEffort: 'low' } };
-    raw.providerEfforts = { [providerConnectionId(models[1]!)]: ['medium'] };
+    raw.agent.modelRoles = { fast: { model: 'deepseek:second', reasoningEffort: 'low' } };
+    raw.providers.deepseek.efforts = ['medium'];
     writeFileSync(f.path, `// keep user comment\n${JSON.stringify(raw, null, 2)}`, {
       mode: 0o600,
     });
@@ -633,11 +644,11 @@ test('provider-form role edits write raw route references while reads remain nor
       ],
     });
     const saved = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
-    expect(saved.modelRoles).toEqual({
+    expect(saved.agent.modelRoles).toEqual({
       fast: {
-        model: { provider: 'deepseek', name: 'second' },
+        model: 'deepseek:second',
         reasoningEffort: 'low',
-        purposes: { autoApproval: { model: { provider: 'qwen', name: 'other' } } },
+        purposes: { autoApproval: { model: 'qwen:other' } },
       },
     });
     expect(updated.value.modelRoles).toEqual({
@@ -653,83 +664,24 @@ test('provider-form role edits write raw route references while reads remain nor
     });
     expect(cleared.value.modelRoles).toBeUndefined();
     expect(
-      JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', '')).modelRoles,
+      JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', '')).agent
+        .modelRoles,
     ).toBeUndefined();
   } finally {
     f.close();
   }
 });
 
-test('assembly-form model roles use exact model IDs and reject unknown references or efforts', () => {
-  const root = mkdtempSync(join(tmpdir(), 'kite-model-roles-assembly-'));
-  try {
-    const { path } = ownedUserConfiguration(root);
-    const base = {
-      modelId: 'main',
-      models: [
-        {
-          id: 'main',
-          provider: 'compatible',
-          model: 'actual-main',
-          baseURL: 'http://127.0.0.1:1234/v1',
-        },
-        {
-          id: 'fast',
-          provider: 'compatible',
-          model: 'actual-fast',
-          baseURL: 'http://127.0.0.1:1234/v1',
-        },
-      ],
-    };
-    writeFileSync(
-      path,
-      JSON.stringify({
-        ...base,
-        modelRoles: {
-          fast: {
-            model: 'fast',
-            reasoningEffort: 'medium',
-            purposes: { sessionTitle: 'main', autoApproval: { model: 'fast' } },
-          },
-        },
-      }),
-      { mode: 0o600 },
-    );
-    const source = createUserConfiguration(path);
-    const view = source.read();
-    expect(view.value.modelRoles).toEqual({
-      fast: {
-        model: 'fast',
-        reasoningEffort: 'medium',
-        purposes: { sessionTitle: { model: 'main' }, autoApproval: { model: 'fast' } },
-      },
-    });
-    expect(createConfigurationSnapshot(view.value).configuration.modelRoles).toEqual(
-      view.value.modelRoles as never,
-    );
-    const updated = source.update({
-      ifMatch: view.etag,
-      operations: [
-        {
-          kind: 'set',
-          path: ['modelRoles'],
-          value: { fast: { model: 'main', purposes: { autoApproval: 'fast' } } },
-        },
-      ],
-    });
-    expect(updated.value.modelRoles).toEqual({
-      fast: { model: 'main', purposes: { autoApproval: { model: 'fast' } } },
-    });
-    for (const modelRoles of [
-      { fast: 'missing' },
-      { fast: { model: 'fast', reasoningEffort: 'unsupported' } },
-      { fast: { model: 'fast', purposes: { other: 'fast' } } },
-      { fast: { model: 'fast', extra: true } },
-    ]) {
-      writeFileSync(path, JSON.stringify({ ...base, modelRoles }), { mode: 0o600 });
-      expect(() => source.read()).toThrow('invalid_user_model_role');
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+test('reject retired file layouts, unknown role targets, unsupported efforts and inline keys', () => {
+  const source = createUserConfiguration();
+  for (const raw of [
+    { models: [], modelId: 'main' },
+    { provider: {} },
+    { model: 'foo:bar' },
+    { providers: { foo: { type: 'openai', apiKey: 'private' } } },
+    { agent: { modelRoles: { fast: { model: 'missing:model' } } } },
+    { agent: { modelRoles: { fast: { model: 'foo:bar', reasoningEffort: 'bad' } } } },
+  ]) {
+    expect(() => source.normalize(raw as unknown as JsonObject)).toThrow();
   }
 });

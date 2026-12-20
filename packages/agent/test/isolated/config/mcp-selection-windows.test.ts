@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fixturePermissions } from '../../../../../tests/fixtures/test-filesystem';
@@ -20,8 +20,9 @@ test.skipIf(process.platform !== 'win32')(
       const native = defaultWindowsPathSecurity()!;
       const profile = join(root, 'profile');
       privateDirectory(profile);
-      const userPath = join(profile, 'config.jsonc'),
-        workspacePath = join(root, 'kite-agent.jsonc');
+      mkdirSync(join(root, '.kite-code'));
+      const userPath = join(profile, 'kite-code.jsonc'),
+        workspacePath = join(root, '.kite-code', 'kite-code.jsonc');
       native.writePrivateFile(userPath, Buffer.from('{"unknown":1}'));
       writeFileSync(workspacePath, '// project untrusted\r\n{"unknown":2}\r\n');
       const options = {

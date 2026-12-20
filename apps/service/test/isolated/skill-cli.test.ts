@@ -145,8 +145,9 @@ test('project update requires a clean baseline, keeps comments and recovers an i
   try {
     const args = ['--scope', 'project'];
     const path = f.skill('demo', 'v1');
-    const cfg = join(f.dir, 'kite-agent.jsonc');
-    writeFileSync(cfg, '{ // preserve\n "skills":[] }');
+    mkdirSync(join(f.dir, '.kite-code'), { recursive: true });
+    const cfg = join(f.dir, '.kite-code', 'kite-code.jsonc');
+    writeFileSync(cfg, '{ // preserve\n "skillSources":[] }');
     const destination = join(f.projectRoot, 'demo');
     const initial = f.run('install', path, ...args).results[0];
     expect(initial.verified).toBe(true);
@@ -185,7 +186,8 @@ test('ambiguous registrations and a live document used as baseline cannot author
     const args = ['--scope', 'project'];
     const src = f.skill('guide', 'v1');
     expect(f.run('install', src, ...args).status).toBe('ok');
-    const cfg = join(f.dir, 'kite-agent.jsonc');
+    mkdirSync(join(f.dir, '.kite-code'), { recursive: true });
+    const cfg = join(f.dir, '.kite-code', 'kite-code.jsonc');
     const entry = { id: 'guide', path: '.agents/skills/guide' };
     const dest = join(f.projectRoot, 'guide', 'SKILL.md');
     f.skill('guide', 'v2');
@@ -196,7 +198,7 @@ test('ambiguous registrations and a live document used as baseline cannot author
       { id: 'alias', path: entry.path },
       { id: 'guide', path: 'other' },
     ]) {
-      writeFileSync(cfg, JSON.stringify({ skills: [entry, alias] }));
+      writeFileSync(cfg, JSON.stringify({ skillSources: [entry, alias] }));
       expect(f.run('verify', 'guide', ...args).reason).toBe('project_registration_conflict');
       expect(f.run('update', src, ...args).results[0].reason).toBe('project_registration_conflict');
       expect(readFileSync(dest, 'utf8')).toEndWith('v1');

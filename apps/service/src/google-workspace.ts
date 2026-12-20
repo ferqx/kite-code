@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AgentError } from '@kite-ai/agent';
 import {
@@ -62,6 +63,7 @@ export function createGoogleWorkspace(
       .digest('hex'),
   });
   const source = (storeId: string): McpSourceOptions => ({
+    userRoot: dirname(options.userConfigurationPath),
     profilePath: options.profile.profilePath,
     scope: {
       mode: 'user',

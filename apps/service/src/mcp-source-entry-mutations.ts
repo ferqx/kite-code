@@ -8,6 +8,7 @@ import {
   type McpSourceOptions,
   type McpSourceReadSet,
   mcpCanonical,
+  mcpProfileRootIdentity,
   readMcpSourceEntryPreview,
   readMcpSources,
   writeMcpSourceEntry,
@@ -20,6 +21,7 @@ import type {
   ToolResult,
 } from '@kite-ai/agent/extensions';
 import { unopenedRejection } from '@kite-ai/agent/mcp';
+import { fileServerId, mcpDocumentEntry } from '@kite-ai/agent/mcp-entry';
 import type {
   CommandRecord,
   ExecutionRecord,
@@ -310,13 +312,13 @@ function validReceipt(
     return (
       receipt.fallback === null &&
       target.name === mutation.name &&
-      target.serverId === `mcp-${hash({ name: mutation.name })}` &&
+      target.serverId === fileServerId(mutation.name, mutation.scope) &&
       target.rawEntryDigest ===
         hash({
           version: 1,
           name: mutation.name,
           raw: {
-            ...mutation.entry,
+            ...mcpDocumentEntry(mutation.entry),
             _kiteSourceCreation: { version: 1, operationId: identity.executionId },
           },
         }) &&
@@ -334,7 +336,7 @@ function validReceipt(
     receipt.fallback === null ||
     (mutation.scope === 'workspace' &&
       declaration(receipt.fallback, readSet.user.identity) &&
-      object(receipt.fallback).serverId === target.serverId &&
+      object(receipt.fallback).serverId === fileServerId(target.name as string, 'user') &&
       object(receipt.fallback).name === target.name)
   );
 }
@@ -357,6 +359,7 @@ function display(contentType: string, summary: string, payload: Record<string, J
 /** Ordinary Actions publish one declaration. Historical queries read original SQL facts only. */
 export function createMcpSourceEntryMutations(options: {
   runtime(): Host;
+  profilePath: string;
   profileAccessKey: string;
   observerSubjectId?: string;
   readSetSchema: JsonSchema;
@@ -768,7 +771,7 @@ export function createMcpSourceEntryMutations(options: {
               profileId: options.profileAccessKey,
               storeId: command.originStoreId,
               workspaceId: session.workspaceId,
-              profile: original.readSet.user.identity.rootIdentity,
+              profile: mcpProfileRootIdentity(options.profilePath),
               workspace: original.readSet.workspace?.identity.rootIdentity ?? null,
             }),
             sessionId: context.sessionId,

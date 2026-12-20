@@ -59,6 +59,7 @@ async function fixture() {
   const signal = new AbortController().signal;
   const source = {
     profilePath: profile.profilePath,
+    userRoot: profile.profilePath,
     scope: {
       mode: 'user' as const,
       profileId: profile.profileAccessKey,

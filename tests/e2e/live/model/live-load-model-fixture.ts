@@ -5,6 +5,7 @@ import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai
 import { createUserConfiguration, parseModelPreset } from '@kite-ai/service/configuration';
 import { createPhysicalObserver } from './live-physical-stream-observer';
 import { liveRequestBody } from './live-request-body';
+import { modelCredentialNamespace } from './profile-credentials';
 
 function check(condition: unknown, code: string): asserts condition {
   if (!condition) throw Error(`live_model_${code}`);
@@ -93,7 +94,10 @@ export async function createLiveLoadModelFixture(options: {
   metadata.protocol = protocol;
   metadata.settings = preset;
   const vault = createCredentialVault({
-    backend: createOsCredentialBackend({ service: 'kite-agent', accountNamespace: 'user-models' }),
+    backend: createOsCredentialBackend({
+      service: 'kite-agent',
+      accountNamespace: modelCredentialNamespace(),
+    }),
   });
   check(
     selected.credentialRef === undefined || typeof selected.credentialRef === 'string',
@@ -101,8 +105,7 @@ export async function createLiveLoadModelFixture(options: {
   );
   const apiKey =
     typeof selected.credentialRef === 'string'
-      ? (configuration.resolveCredential(selected.credentialRef) ??
-        (await vault.resolve(selected.credentialRef)))
+      ? await vault.resolve(selected.credentialRef)
       : undefined;
   const fetchProvider: typeof fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {

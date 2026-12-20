@@ -51,11 +51,6 @@ for (const mode of ['paired', 'shared'] as const)
     const userConfiguration = ownedUserConfiguration(join(root, 'home'));
     privateDirectory(profile.profilePath);
     privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(
-      join(profile.profilePath, 'ui', 'preferences.jsonc'),
-      JSON.stringify({ language: 'en-US', colorPreset: 'teal' }),
-      { mode: 0o600 },
-    );
     let calls = 0;
     const provider = Bun.serve({
       hostname: '127.0.0.1',
@@ -75,15 +70,15 @@ for (const mode of ['paired', 'shared'] as const)
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        ui: { language: 'en-US', colorPreset: 'teal' },
+        agent: { model: 'fixture:fixed' },
+        providers: {
+          fixture: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { fixed: {} },
           },
-        ],
+        },
       }),
       { mode: 0o600 },
     );
@@ -257,7 +252,7 @@ for (const mode of ['paired', 'shared'] as const)
       }
       if (client) await seedModel(client, storeId);
       const runner = join(repo, 'apps/cli/test/fixtures/tui-preferences-runner.ts');
-      const preferencePath = join(profile.profilePath, 'ui', 'preferences.jsonc');
+      const preferencePath = userConfiguration.path;
       const transcript = join(tmpdir(), `kite-tui-preferences-${mode}-${randomUUID()}.pty.log`);
       python = Bun.spawn(
         [

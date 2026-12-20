@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
-import { mcpCanonical } from '@kite-ai/agent/config';
+import { mcpCanonical, mcpProfileRootIdentity } from '@kite-ai/agent/config';
 import type { Json, QueryDefinition } from '@kite-ai/agent/extensions';
 import { unopenedRejection } from '@kite-ai/agent/mcp';
 import {
@@ -62,6 +62,7 @@ type Host = Pick<
 /** History only: never resolves current source files, Workspace paths, transports or credentials. */
 export function createMcpSourceResultQuery(options: {
   runtime(): Host;
+  profilePath: string;
   profileAccessKey: string;
   observerSubjectId?: string;
 }): QueryDefinition {
@@ -430,7 +431,7 @@ export function createMcpSourceResultQuery(options: {
         profileId: options.profileAccessKey,
         storeId: metadata.storeId,
         workspaceId: session?.workspaceId,
-        profile: object(object(readSet.user).identity).rootIdentity,
+        profile: mcpProfileRootIdentity(options.profilePath),
         workspace:
           readSet.workspace === null
             ? null

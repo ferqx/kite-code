@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import { resolveConfiguration } from './effective';
-import { type ConfigurationEdit, readConfigurationFile, updateConfigurationFile } from './files';
+import { readConfigurationFile, updateConfigurationFile } from './files';
+import {
+  readSelector,
+  resourceSelectionEdit,
+  selectedSources,
+  sourceReference,
+} from './resource-selection';
 import { ConfigurationError, type JsonObject } from './types';
 
 export const mcpCanonical = (value: unknown): string => {
@@ -17,6 +23,8 @@ export const mcpCanonical = (value: unknown): string => {
 export interface McpRegistry {
   revision: string;
   servers: readonly {
+    name?: string;
+    pluginId?: string;
     id: string;
     configDigest: string;
     transport: 'http' | 'stdio';
@@ -56,7 +64,10 @@ export function readMcpSelection(options: {
     registry.servers.some(
       (server) =>
         Object.keys(server).some(
-          (key) => !['id', 'configDigest', 'transport', 'source', 'admitted'].includes(key),
+          (key) =>
+            !['id', 'name', 'pluginId', 'configDigest', 'transport', 'source', 'admitted'].includes(
+              key,
+            ),
         ) ||
         Object.keys(server.source).some((key) => !['kind', 'id', 'revision'].includes(key)) ||
         !/^[A-Za-z0-9_-]{1,128}$/.test(server.id) ||
@@ -80,10 +91,12 @@ export function readMcpSelection(options: {
     registryRevision: registry.revision,
     scopeDigest: hash(options.sourceIdentity),
   };
+  const named = registry.servers.map((s) => ({ ...s, name: s.name ?? s.id }));
+  const userSelection = readSelector((user.value.agent as JsonObject | undefined)?.mcp);
+  const workspaceSelection = readSelector((workspace?.value.agent as JsonObject | undefined)?.mcp);
+  const allowed = selectedSources(named, userSelection, workspaceSelection);
   const effective = resolveConfiguration({
-    defaults: { mcp: [] },
-    user: user.value,
-    ...(workspace ? { workspace: workspace.value } : {}),
+    defaults: { mcp: named.map((s) => ({ id: s.id, enabled: allowed.has(s) })) },
     explicit,
   });
   return { user, workspace, explicit, registry, readSet, effective };
@@ -107,26 +120,13 @@ export function updateMcpSelection(
     return { state, server };
   };
   const { state, server } = observe();
-  const has = (value: JsonObject) =>
-    Array.isArray(value.mcp) &&
-    value.mcp.some(
-      (item) => !!item && typeof item === 'object' && !Array.isArray(item) && item.id === server.id,
-    );
-  if (
-    has(state.explicit) ||
-    (options.scope === 'user' && state.workspace && has(state.workspace.value))
-  )
-    throw new ConfigurationError('mcp_selection_overridden');
-  const target = options.scope === 'user' ? state.user : state.workspace;
-  if (!target) throw new ConfigurationError('workspace_missing');
-  const values = target.value.mcp;
-  const index = Array.isArray(values)
-    ? values.findIndex(
-        (item) =>
-          !!item && typeof item === 'object' && !Array.isArray(item) && item.id === server.id,
-      )
-    : -1;
-  const existing = index >= 0 ? (values as JsonObject[])[index] : undefined;
+  const workspaceRule = readSelector((state.workspace?.value.agent as JsonObject | undefined)?.mcp);
+  const reference = server.name ? sourceReference({ ...server, name: server.name }) : server.id;
+  const workspaceOverrides =
+    workspaceRule?.mode === 'all'
+      ? workspaceRule.exclude?.some((id) => id === reference || id === server.name)
+      : !!workspaceRule;
+  const existing = state.effective.mcp?.find((item) => item.id === server.id);
   if (
     options.enabled &&
     existing &&
@@ -135,20 +135,19 @@ export function updateMcpSelection(
         existing.definitionVersion !== server.configDigest))
   )
     throw new ConfigurationError('mcp_definition_version_unavailable');
-  const edit: ConfigurationEdit =
-    index >= 0
-      ? { kind: 'set', path: ['mcp', index, 'enabled'], value: options.enabled }
-      : Array.isArray(values)
-        ? {
-            kind: 'set',
-            path: ['mcp', values.length],
-            value: { id: server.id, enabled: options.enabled, configDigest: server.configDigest },
-          }
-        : {
-            kind: 'set',
-            path: ['mcp'],
-            value: [{ id: server.id, enabled: options.enabled, configDigest: server.configDigest }],
-          };
+  const has = (value: JsonObject) =>
+    Array.isArray(value.mcp) &&
+    value.mcp.some(
+      (item) => !!item && typeof item === 'object' && !Array.isArray(item) && item.id === server.id,
+    );
+  if (has(state.explicit) || (options.scope === 'user' && workspaceOverrides))
+    throw new ConfigurationError('mcp_selection_overridden');
+  const target = options.scope === 'user' ? state.user : state.workspace;
+  if (!target) throw new ConfigurationError('workspace_missing');
+  const name = server.name ?? server.id;
+  const selection = readSelector((target.value.agent as JsonObject | undefined)?.mcp);
+  const qualified = server.name ? sourceReference({ ...server, name }) : name;
+  const edit = resourceSelectionEdit('mcp', selection, name, options.enabled, qualified);
   return updateConfigurationFile({
     path: target.path,
     windowsPathPolicy: options.scope === 'user' ? 'private' : 'scope',

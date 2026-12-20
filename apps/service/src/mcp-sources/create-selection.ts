@@ -7,6 +7,7 @@ import {
   type McpSourceScope,
   mcpCanonical,
   type readMcpSources,
+  selectedSources,
 } from '@kite-ai/agent/config';
 import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
 import { McpAdapterError, mcpSourceConnectionJobId } from '@kite-ai/agent/mcp';
@@ -239,10 +240,12 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
   function select(capture: McpSourceCapture, input: McpSourceSelectionInput) {
     const available = new Map(capture.servers.map((server) => [server.id, server]));
     const chosen = new Map<string, McpSourceCapture['servers'][number]>();
+    const allowed = selectedSources(capture.servers, input.userSelection, input.workspaceSelection);
     if (!input.present) {
       const disabled = new Set(input.disabledUserServerIds ?? []);
       for (const server of capture.servers)
         if (
+          allowed.has(server) &&
           server.enabled &&
           server.admitted &&
           !(server.source.kind === 'user' && disabled.has(server.id))
@@ -259,7 +262,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
           throw new AgentError('mcp_configuration_not_host_selected');
         if (item.enabled === false) continue;
         const server = available.get(item.id)!;
-        if (!server.admitted || !server.enabled) continue; // a named selector cannot grant source admission
+        if (!allowed.has(server) || !server.admitted || !server.enabled) continue; // a named selector cannot grant source admission
         if (
           (item.configDigest !== undefined && item.configDigest !== server.configDigest) ||
           (item.definitionVersion !== undefined && item.definitionVersion !== server.configDigest)
@@ -272,7 +275,10 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       version: 1,
       scope: structuredClone(capture.scope),
       scopeDigest: capture.scopeDigest,
-      selection: { present: input.present, serverIds: servers.map((server) => server.id) },
+      selection: {
+        present: input.present || !!input.userSelection || !!input.workspaceSelection,
+        serverIds: servers.map((server) => server.id),
+      },
       servers,
       readSet: servers.length ? capture.readSet : null,
     });
@@ -480,6 +486,8 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       !Array.isArray(saved.selection?.serverIds)
     )
       throw new McpAdapterError('mcp_source_capture_unavailable');
+    if (saved.servers.some((server) => !server?.source || typeof server.name !== 'string'))
+      throw new McpAdapterError('mcp_source_scope_invalid');
     const picked = select({ ...observe(parent).capture, servers: saved.servers }, narrowing);
     const empty = picked.servers.length === 0;
     const state =

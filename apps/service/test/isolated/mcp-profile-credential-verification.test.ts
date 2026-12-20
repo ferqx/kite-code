@@ -125,6 +125,7 @@ test.each([
   const vault = createCredentialVault({ backend: createTemporaryCredentialBackend() });
   const options: McpSourceConfigurationOptions = {
     profile,
+    userRoot: profile.profilePath,
     runtime: () => {
       throw Error('not needed');
     },

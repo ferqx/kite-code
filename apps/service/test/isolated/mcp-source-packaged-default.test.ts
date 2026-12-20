@@ -6,7 +6,10 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { McpStdioProcessEvidence } from '@kite-ai/agent/mcp';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../fixtures/user-configuration-fixture';
 
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
   const deadline = Date.now() + 12000;
@@ -68,7 +71,8 @@ test('sealed default process discovers and executes owned stdio sources using pe
   expect(fixture.success).toBe(true);
   const serverPath = fixture.outputs[0]!.path;
   const ledger = join(root, 'owned-rpc');
-  const sourcePath = join(profile.profilePath, 'mcp.json');
+  privateDirectory(join(home, '.kite-code'));
+  const sourcePath = join(home, '.kite-code', 'mcp.json');
   writeFileSync(
     sourcePath,
     JSON.stringify({
@@ -78,9 +82,10 @@ test('sealed default process discovers and executes owned stdio sources using pe
           command: runtime,
           args: [serverPath, ledger],
           cwd: workspace,
-          env: { PACKAGED_VISIBLE: 'PRIVATE_OWNED_ENV_SENTINEL' },
-          auth: { type: 'none' },
-          unknown: 'PRIVATE_RAW_SOURCE_SENTINEL',
+          env: {
+            PACKAGED_VISIBLE: 'PRIVATE_OWNED_ENV_SENTINEL',
+            MARKER: 'PRIVATE_RAW_SOURCE_SENTINEL',
+          },
         },
       },
     }),
@@ -149,12 +154,7 @@ test('sealed default process discovers and executes owned stdio sources using pe
   });
   writeFileSync(
     ownedUserConfiguration(home).path,
-    JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
-    }),
+    JSON.stringify(localModelConfiguration(`${provider.url.href}v1`, { id: 'fixed' })),
   );
   let child: Awaited<ReturnType<typeof launchPairedService>> | undefined;
   let candidateAccess:

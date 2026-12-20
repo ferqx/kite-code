@@ -52,14 +52,16 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
     writeFileSync(
       file,
       JSON.stringify({
-        provider: {
+        providers: {
           official: {
-            type: compatible ? 'compatible' : 'openai',
+            type: compatible ? 'openai-compatible' : 'openai',
             protocol: 'responses',
             baseURL,
             credentialRef: api.id,
-            ...(effort === undefined ? {} : { effort }),
-            models: [selectedModel, 'unqualified-model'],
+            models: {
+              [selectedModel]: effort ? { options: { reasoningEffort: effort } } : {},
+              'unqualified-model': effort ? { options: { reasoningEffort: effort } } : {},
+            },
           },
           fallback: {
             type: 'deepseek',
@@ -67,14 +69,11 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
             credentialRef: deepseek.id,
           },
         },
-        model: `official:${model}`,
-        tools: delegate
-          ? [
-              { id: 'task.spawn', definitionVersion: '1' },
-              { id: 'files.read', definitionVersion: '5' },
-            ]
-          : [],
-        skills: [],
+        agent: {
+          model: `official:${model}`,
+          tools: { mode: 'all', exclude: delegate ? [] : ['task.spawn', 'files.read'] },
+          skills: { mode: 'none' },
+        },
       }),
       { mode: 0o600 },
     );
@@ -198,6 +197,14 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
     );
   const host = createDefaultProcessConfiguration({
     profile,
+    hostConfiguration: {
+      configuration: {
+        tools: [
+          { id: 'task.spawn', definitionVersion: '1' },
+          { id: 'files.read', definitionVersion: '5' },
+        ],
+      },
+    },
     userConfigurationPath: file,
     credentialBackend,
     webSearchFetch: relay('/test'),
@@ -236,9 +243,10 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       requiredCapabilities: ['web_search_test', 'web_search_settings', 'web_search_evidence'],
     },
   });
+  let active = 's';
   async function mode(value: 'auto' | 'full', key: string) {
-    const old = await permissions.readMode({ ...owner, sessionId: 's' });
-    await client.setPermissionMode('s', {
+    const old = await permissions.readMode({ ...owner, sessionId: active });
+    await client.setPermissionMode(active, {
       expectedStoreId,
       commandId: key,
       mode: value,
@@ -247,8 +255,20 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       ifDefaultRevision: old.defaultRevision,
     });
   }
+  // The first request seals the session's tool definitions. Exercise changed offerings in a new session.
+  async function freshSession(id: string, permission: 'auto' | 'full' = 'full') {
+    active = id;
+    await client.createSession({
+      expectedStoreId,
+      commandId: 'create-' + id,
+      sessionId: id,
+      workspaceId: 'w',
+      title: 'Search',
+    });
+    await mode(permission, 'mode-' + id);
+  }
   async function run(id: string, search = false) {
-    await client.startRun('s', {
+    await client.startRun(active, {
       kind: 'run.start',
       commandId: id,
       expectedStoreId,
@@ -270,7 +290,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
     await client.createSession({
       expectedStoreId,
       commandId: 'create',
-      sessionId: 's',
+      sessionId: active,
       workspaceId: 'w',
       title: 'Search',
     });
@@ -303,14 +323,14 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       },
       { lane: modelLane, native: false, ordinary: true, resultContainsSource: true },
     ]);
-    const firstSearch = (await client.getView('s')).executions.find(
+    const firstSearch = (await client.getView(active)).executions.find(
       (item) => item.definitionId === 'web.search',
     )!;
     expect(
       (
         await client.getWebSearchEvidence(firstSearch.id, {
           storeId: expectedStoreId,
-          sessionId: 's',
+          sessionId: active,
         })
       ).blocks,
     ).toMatchObject([
@@ -331,7 +351,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
         '/test',
         modelLane,
       ]);
-      const view = await client.getView('s');
+      const view = await client.getView(active);
       const rejectedRun = view.runs.find(
         (item) => item.originCommandId === 'unsupported-hosted-search',
       );
@@ -340,7 +360,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       )!;
       const evidence = await client.getWebSearchEvidence(rejectedSearch.id, {
         storeId: expectedStoreId,
-        sessionId: 's',
+        sessionId: active,
       });
       expect(evidence.blocks).toMatchObject([
         {
@@ -352,8 +372,9 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
         },
       ]);
       write(selectedModel, true);
+      await freshSession('delegated');
       rejectSearch = false;
-      await client.startRun('s', {
+      await client.startRun(active, {
         kind: 'run.start',
         commandId: 'delegate',
         expectedStoreId,
@@ -361,7 +382,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
         reasoningEffort: 'high',
       });
       await firstBatchEntered.promise;
-      const current = await store.getView('s');
+      const current = await store.getView(active);
       const modelSettings = await host.configurationManagement!(runtime).readModels({
         scope: 'user',
         expectedStoreId,
@@ -369,7 +390,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       const nextModel = modelSettings.models.find(({ model }) => model === 'unqualified-model')!;
       expect(nextModel.enabled && nextModel.configured).toBe(true);
       const original = current.runs.find(({ isActive }) => isActive)!;
-      await client.steer('s', {
+      await client.steer(active, {
         kind: 'input.steer',
         commandId: 'switch-model',
         expectedStoreId,
@@ -385,7 +406,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       for (const batch of [1, 2]) {
         const deadline = Date.now() + 10000;
         for (;;) {
-          const executions = await store.listExecutions('s');
+          const executions = await store.listExecutions(active);
           const spawns = executions.filter(
             ({ definitionId, runId, input }) =>
               definitionId === 'task.spawn' &&
@@ -421,7 +442,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
         [selectedModel, 'unqualified-model'].flatMap((model, index) =>
           Array.from({ length: 3 }, () => ({
             model,
-            tools: ['read_file', 'web_search'],
+            tools: ['read_file', 'web_search', 'search_tools', 'call_tool'],
             effort: index === 0 ? 'high' : 'medium',
           })),
         ),
@@ -433,10 +454,11 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       expect(unexpectedDestinations).toEqual([]);
       return;
     }
+    await freshSession('native');
     const settings = await client.getWebSearchSettings({ storeId: expectedStoreId });
     const input = {
       expectedStoreId,
-      sessionId: 's',
+      sessionId: active,
       commandId: 'test-connection',
       expectedReadSet: settings.readSet!,
     };
@@ -460,6 +482,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
     await client.testWebSearch(input);
     expect(wire.filter((w) => w.lane === '/test')).toHaveLength(2);
     const native = await run('qualified');
+
     expect(native?.kind).toBe('native');
     expect(wire.at(-1)).toMatchObject({
       lane: '/model',
@@ -468,14 +491,14 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       native: true,
       ordinary: false,
     });
-    const view = await client.getView('s');
+    const view = await client.getView(active);
     const qualifiedRun = view.runs.find((item) => item.originCommandId === 'qualified')!;
     const modelExecution = view.executions.find(
       (item) => item.kind === 'model' && item.runId === qualifiedRun.id,
     )!;
     const evidence = await client.getWebSearchEvidence(modelExecution.id, {
       storeId: expectedStoreId,
-      sessionId: 's',
+      sessionId: active,
     });
     expect(evidence.blocks.some((block) => block.sources.some((row) => row.url === source))).toBe(
       true,
@@ -485,10 +508,10 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
         (item) => item.runId === qualifiedRun.id && item.definitionId === 'web.search',
       ),
     ).toBe(false);
-    await mode('auto', 'tighten');
+    await freshSession('tighten', 'auto');
     expect((await run('auto'))?.kind).toBe('provider');
     expect(wire.at(-1)).toMatchObject({ lane: '/model', native: false, ordinary: true });
-    await mode('full', 'restore');
+    await freshSession('restore');
     write('unqualified-model');
     expect((await run('unknown-model'))?.kind).toBe('provider');
     expect(wire.at(-1)).toMatchObject({

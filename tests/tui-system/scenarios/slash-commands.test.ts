@@ -37,8 +37,7 @@ describe('TUI PTY System — Slash Commands', () => {
     server = createMockModelServer();
     workspace = createTestWorkspace({ configOverrides: { thinkingMode: 'max' } });
     // Keep this journey's original starting theme so Down selects purple.
-    const preferencePath = join(workspace.profilePath, 'ui', 'preferences.jsonc');
-    writeFileSync(preferencePath, JSON.stringify({ language: 'zh-CN', colorPreset: 'blue' }));
+
     server.setResponses([]);
     tui = await spawnReadyTui({
       cols: 120,
@@ -46,7 +45,9 @@ describe('TUI PTY System — Slash Commands', () => {
       mockServer: server,
       workspace,
     });
-    const project = JSON.parse(readFileSync(join(workspace.workspace, 'kite-agent.jsonc'), 'utf8'));
+    const project = JSON.parse(
+      readFileSync(join(workspace.workspace, '.kite-code', 'kite-code.jsonc'), 'utf8'),
+    );
     expect(project.models).toBeUndefined();
     expect(project.modelId).toBeUndefined();
     expect(screenContains(tui.viewport(), 'mock-model')).toBe(true);

@@ -71,7 +71,7 @@ test('default scoped Skill HTTP catalogue is complete, locally unavailable and s
   const userRoot = join(root, 'user');
   privateDirectory(userRoot);
   const configPath = join(userRoot, 'config.jsonc');
-  const config = { skills, tools: [] };
+  const config = { skillSources: skills, agent: { tools: { mode: 'none' } } };
   writeFileSync(configPath, JSON.stringify(config));
   let model = 0,
     vault = 0;

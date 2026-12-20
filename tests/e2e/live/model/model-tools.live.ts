@@ -24,6 +24,7 @@ import { createUserConfiguration, parseModelPreset } from '@kite-ai/service/conf
 import { liveCodeEvidence } from './live-code-evidence';
 import { summarizeLiveToolCalls } from './live-model-fixture';
 import { liveRequestBody } from './live-request-body';
+import { modelCredentialNamespace } from './profile-credentials';
 
 // This runner is deliberately excluded from default test discovery. Only synthetic
 // fixture content reaches the selected Provider; request bodies and keys stay in memory.
@@ -110,7 +111,10 @@ async function main() {
   report.protocol = protocol;
   report.settings = preset;
   const vault = createCredentialVault({
-    backend: createOsCredentialBackend({ service: 'kite-agent', accountNamespace: 'user-models' }),
+    backend: createOsCredentialBackend({
+      service: 'kite-agent',
+      accountNamespace: modelCredentialNamespace(),
+    }),
   });
   check(
     selected.credentialRef === undefined || typeof selected.credentialRef === 'string',
@@ -118,8 +122,7 @@ async function main() {
   );
   const apiKey =
     typeof selected.credentialRef === 'string'
-      ? (configuration.resolveCredential(selected.credentialRef) ??
-        (await vault.resolve(selected.credentialRef)))
+      ? await vault.resolve(selected.credentialRef)
       : undefined;
   const fetchProvider: typeof fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {

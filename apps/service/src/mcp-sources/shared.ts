@@ -75,6 +75,8 @@ export type Host = Pick<
   | 'getHostMutation'
 >;
 export interface McpSourceSelectionInput {
+  userSelection?: import('@kite-ai/agent/config').ResourceSelector;
+  workspaceSelection?: import('@kite-ai/agent/config').ResourceSelector;
   present: boolean;
   configurations: readonly NamedConfiguration[];
   /** Only trusted user configuration supplies these default exclusions, never project authority. */
@@ -87,7 +89,7 @@ export interface McpSourceCapture {
   scopeDigest: string;
   readSet: McpSourceReadSet;
   registryRevision: string;
-  servers: readonly (McpSourceServer & { configDigest: string | null })[];
+  servers: readonly (McpSourceServer & { pluginId?: string; configDigest: string | null })[];
 }
 export interface McpSelectedSourceSnapshot {
   version: 1;
@@ -165,6 +167,7 @@ export interface McpSourceConfigurationOptions {
   /** Actual HTTP observer identity supplied only by trusted composition. */
   observerSubjectId?: string;
   profile: ProfileSelection;
+  userRoot: string;
   runtime: () => Host;
   credentialVault: { resolve(ref: string): Promise<string> } & Partial<
     McpOAuthVault &

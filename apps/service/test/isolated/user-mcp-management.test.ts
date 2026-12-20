@@ -27,6 +27,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
 import { acquireFileLock } from '../../../../packages/agent/src/platform/locks';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { userSettings } from '../../src/configuration-document';
 import type {
   UserMcpOperationResult,
   UserMcpSettingsOperation,
@@ -38,7 +39,6 @@ import {
 import { createMcpSourceConfiguration } from '../../src/mcp-source-configuration';
 import { userMcpOAuthScope } from '../../src/user-mcp-credentials';
 import { createUserMcpManagement } from '../../src/user-mcp-management';
-import { disabledUserMcpSources } from '../../src/user-mcp-selection';
 
 const digest = (value: unknown) => createHash('sha256').update(mcpCanonical(value)).digest('hex');
 async function until<T>(read: () => Promise<T | null>): Promise<T> {
@@ -193,26 +193,29 @@ async function fixture(
                       : {}),
                   },
                 }
-              : { auth: { type: 'credential', profile: 'manual', credentialRef: credential.id } }),
+              : { auth: { type: 'credential', credentialRef: credential.id } }),
         },
       },
     }),
     { mode: 0o600 },
   );
-  writeFileSync(userConfigurationPath, '{\n// user selection\n"unknown":42\n}\n', { mode: 0o600 });
+  writeFileSync(userConfigurationPath, '{\n// user selection\n"ui":{"theme":"dark"}\n}\n', {
+    mode: 0o600,
+  });
   let agentAllowed = false;
   const permissionCalls: string[] = [];
   const sourceSelection = () => {
     const user = readConfigurationFile({ path: userConfigurationPath }).value;
     return {
-      present: Object.hasOwn(user, 'mcp'),
-      configurations: (user.mcp ?? []) as { id: string; enabled?: boolean }[],
-      disabledUserServerIds: disabledUserMcpSources(user),
+      present: false,
+      configurations: [],
+      userSelection: userSettings(user).agent?.mcp,
     };
   };
   const sources = actualRuntimeMcp
     ? createMcpSourceConfiguration({
         profile,
+        userRoot: profile.profilePath,
         runtime: () => runtime,
         credentialVault: vault,
         selection: sourceSelection,
@@ -387,7 +390,6 @@ test('custom HTTP headers and Bearer environment names reach the wire without pe
       url: initial.sources[0]!.address!,
       bearerTokenEnv: 'MCP_BEARER_TOKEN',
       headers: { 'X-Client': 'kite' },
-      headersFromEnv: { 'X-Api-Key': 'SERVICE_KEY' },
     };
     const saved = await f.mutate('custom-http-save', { kind: 'add', name: 'custom-http', entry });
     expect(saved.state).toBe('applied');
@@ -410,7 +412,7 @@ test('custom HTTP headers and Bearer environment names reach the wire without pe
         method: 'initialize',
         authorization: 'Bearer synthetic-env-bearer',
         client: 'kite',
-        key: 'synthetic-env-key',
+        key: null,
       },
     ]);
     const original = await f.runtime.getHostMutation({
@@ -884,6 +886,7 @@ test('global bind publishes an original HostMutation grant shared by real user s
     expect((await f.manager().read(f.identity)).sources[0]!.authentication.status).toBe('present');
     const binding = readMcpSources({
       profilePath: f.profile.profilePath,
+      userRoot: f.profile.profilePath,
       scope: {
         mode: 'user',
         profileId: f.profile.profileAccessKey,
@@ -915,6 +918,7 @@ test('global bind publishes an original HostMutation grant shared by real user s
       });
       const source = readMcpSources({
         profilePath: f.profile.profilePath,
+        userRoot: f.profile.profilePath,
         workspacePath: workspace,
         scope: {
           profileId: f.profile.profileAccessKey,
@@ -1263,6 +1267,7 @@ test('global Remove clears only the original local OAuth account and never revok
       f.expectedStoreId,
       readMcpSources({
         profilePath: f.profile.profilePath,
+        userRoot: f.profile.profilePath,
         scope: {
           mode: 'user',
           profileId: f.profile.profileAccessKey,
@@ -1377,6 +1382,7 @@ for (const projectName of ['projectOnly', 'global'])
       });
       const source = readMcpSources({
         profilePath: f.profile.profilePath,
+        userRoot: f.profile.profilePath,
         workspacePath: workspace,
         scope: {
           profileId: f.profile.profileAccessKey,
@@ -1449,6 +1455,7 @@ for (const projectName of ['projectOnly', 'global'])
         f
           .sources!.select(current, {
             present: true,
+            userSelection: { mode: 'selected', include: ['global:global'] },
             configurations: [{ id: userId, enabled: true }],
             disabledUserServerIds: [userId],
           })
@@ -1478,7 +1485,7 @@ for (const projectName of ['projectOnly', 'global'])
         (await f.manager().read(f.identity)).sources.find((server) => server.id === userId)!
           .enabled,
       ).toBe(true);
-      expect(f.sourceSelection().disabledUserServerIds).toEqual([]);
+      expect(f.sourceSelection().userSelection).toEqual({ mode: 'all', exclude: [] });
       expect(
         (await selected()).some(
           (server) => server.source.kind === 'workspace' && server.id === projectServer.id,
@@ -1499,19 +1506,21 @@ test('explicit MCP allowlists override default user exclusions; empty stays empt
     ).toBe('applied');
     const raw = readConfigurationFile({ path: f.userConfigurationPath }).value;
     expect(raw.mcp).toBeUndefined();
-    expect(raw.disabledUserMcpSources).toEqual([serverId]);
-    for (const mcp of [[], [{ id: serverId, enabled: true }]]) {
-      writeFileSync(f.userConfigurationPath, JSON.stringify({ ...raw, mcp }));
-      expect(f.sourceSelection().disabledUserServerIds).toEqual([]);
-      expect(f.sourceSelection().configurations).toEqual(mcp);
+    expect(raw.agent).toEqual({ mcp: { mode: 'all', exclude: ['global:global'] } });
+    for (const mcp of [[], ['global']]) {
+      writeFileSync(
+        f.userConfigurationPath,
+        JSON.stringify({ ...raw, agent: { mcp: { mode: 'selected', include: mcp } } }),
+      );
+      expect(f.sourceSelection().userSelection).toEqual({ mode: 'selected', include: mcp });
       expect((await f.manager().read(f.identity)).sources[0]!.enabled).toBe(mcp.length > 0);
     }
     expect(
       (await f.mutate('disable-explicit', { kind: 'enabled', serverId, enabled: false })).state,
     ).toBe('applied');
-    expect(readConfigurationFile({ path: f.userConfigurationPath }).value.mcp).toEqual([
-      { id: serverId, enabled: false },
-    ]);
+    expect(readConfigurationFile({ path: f.userConfigurationPath }).value.agent).toEqual({
+      mcp: { mode: 'selected', include: [] },
+    });
     expect(
       (await f.mutate('enable-explicit', { kind: 'enabled', serverId, enabled: true })).state,
     ).toBe('applied');
@@ -1521,9 +1530,6 @@ test('explicit MCP allowlists override default user exclusions; empty stays empt
       JSON.stringify({ disabledUserMcpSources: [serverId, serverId] }),
     );
     expect((await f.manager().read(f.identity)).errors).toEqual(['mcp_configuration_unavailable']);
-    expect(() => disabledUserMcpSources({ disabledUserMcpSources: ['workspace'] })).toThrow(
-      'mcp_configuration_unavailable',
-    );
   } finally {
     await f.close();
   }

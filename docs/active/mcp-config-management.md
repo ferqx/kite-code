@@ -11,6 +11,8 @@
 
 可见 Source Review、有限原决定读取、跨 Session 未确认冲突与离线 v10 资产已接入，当前合同见[项目来源决定与历史读取](#项目来源决定与历史读取)；本片源码外键盘和当前完整默认已验收，取舍与有限资格见[Source 决定](../../.agents/notes/implemented/architecture/2026-10-05-original-mcp-source-approval-intent-assets.md)。
 
+全局来源位于用户主配置旁的 `~/.kite-code/mcp.json`，所有 Profile 共享文件与修改锁。项目来源为 `.kite-code/mcp.json`。两级主文件中的 agent.mcp 按[资源选择规则](../../packages/agent/src/config/resource-selection.ts)取交集。限定来源只确定候选，当前 Store、Profile、工作区的认证与准入仍独立复核。Profile 备份不覆盖共享声明。
+
 新正式/default/CI已使用通用Service。trusted programmatic registry 提供 `mcp.servers` Query、`mcp.server.select` 普通 Action，以及准确原 live connection 的 `mcp.catalogue.refresh`；六字段 read-set 和实际 Workspace identity 进入文件锁/HostMutation复核，不由通用patch注册原始Server。默认用户来源是选定Profile/mcp.json，项目来源是canonical Workspace/.kite-code/mcp.json；同名项目声明即使disabled/invalid/pending/rejected仍遮蔽用户来源，不读旧全局home或转换旧数据。raw原文留宿主私人源，目录只保安全ID/transport/source/digest/status；批准来源、绑定凭据和实际连接分别是普通Action/Job，不授Tool权限。当前实现与实际三段Ask、漂移前零vault/RPC、默认源码外stdio及nested source child证据归[Service owner](../../apps/service/README.md)、[MCP owner](../../packages/agent/src/mcp/README.md)和[scoped提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)。OAuth/续期与四个普通认证Action已接入同一Vault，原申请及owned清理合同见[认证边界](mcp-authentication.md)。公开child冷恢复、系统浏览器/OAuth PTY及完整平台资格仍按实际证据核验。
 
 Windows 的项目来源发布在 host 明确选择的普通 Workspace scope 内通过原生 `writeScopeFile` 新建私有临时文件，持有原父 HANDLE，复核叶子 private ACL、单链接及路径身份并 Flush；不要求或修改工作区目录的私有 ACL。Profile 声明、批准／认证元数据和凭据继续采用私有父目录政策，工作区内容不因此成为授权。完整写入边界与反例归[配置 owner](../../packages/agent/src/config/README.md)和[Windows 路径 owner](../../packages/agent/src/platform/windows-path-security.README.md)。
@@ -141,6 +143,6 @@ Add、set_enabled 和 remove 都使用 Repository typed mutation 与 snapshot ex
 
 ## Profile MCP 原配置恢复
 
-离线 maintenance 以 closed v16收集实际 Profile `mcp.json`／`mcp-approvals.json`／`mcp-auth-bindings.json` 三 raw资产，至少一个 present才创建，旧 v2–v15不扩大。完整原文／缺失／proof与旧 Profile沿[maintenance owner](../../packages/agent/src/maintenance/README.md#profile-mcp-配置资产与-manifest-v16)保存，项目文件／Vault／locks排除。
+全局 `~/.kite-code/mcp.json` 独立于 Profile 备份，恢复单个 Profile 不读写全局声明。旧 Profile 内遗留的同名文件只作为私有历史资产保留，不再加载。离线 maintenance 以 closed v16收集实际 Profile `mcp.json`／`mcp-approvals.json`／`mcp-auth-bindings.json` 三 raw资产，至少一个 present才创建，旧 v2–v15不扩大。完整原文／缺失／proof与旧 Profile沿[maintenance owner](../../packages/agent/src/maintenance/README.md#profile-mcp-配置资产与-manifest-v16)保存，项目文件／Vault／locks排除。
 
 恢复的新 Store和 physical Profile继续现有完整 binding scope核验，无认证用户来源按原信任规则可用，项目和 credential旧决定不匹配；当前普通 Action／Question追加新记录，旧 proof保持原 Store／Session／Interaction。冷 source GET不连接、查 Vault或重放。源码外 installed CLI→默认 Service A/B/B-cold的实际范围与 credential transport未派发限制归 owner和[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07profile-mcp-配置备份恢复)。此新资产不扩大普通 caller grammar或把原申请升级为当前权限。

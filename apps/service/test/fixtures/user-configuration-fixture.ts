@@ -22,3 +22,14 @@ export function ownedUserConfiguration(home: string) {
     });
   return { path, homeEnvironment, spawnChild };
 }
+
+/** Minimal user document for a test-owned OpenAI-compatible endpoint. */
+export function localModelConfiguration(
+  baseURL: string,
+  { id = 'local', tools }: { id?: string; tools?: string[] } = {},
+) {
+  return {
+    providers: { [id]: { type: 'openai-compatible', baseURL, models: { [id]: {} } } },
+    agent: { model: id + ':' + id, ...(tools && { tools: { mode: 'selected', include: tools } }) },
+  };
+}

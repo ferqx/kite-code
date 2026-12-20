@@ -19,7 +19,6 @@ import {
   createOsCredentialBackend,
   type McpRegistry,
   type ModelConfiguration,
-  readConfigurationFile,
   resolveConfiguration,
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
@@ -53,6 +52,7 @@ import {
 import type { ChildRole } from '../child-configuration';
 import { CODEX_BASE_URL, createCodexLocalSource } from '../codex-auth';
 import { defaultConfiguration, ordinaryHostConfigurationDefaults } from '../configuration-defaults';
+import { readProject } from '../configuration-document';
 import { createConfigurationManagement } from '../configuration-management';
 import { controlSettings } from '../control-settings';
 import type { DesktopBrowserEndpoint } from '../desktop-browser';
@@ -75,8 +75,7 @@ import type { RegistryRuntime } from '../registry-python-runtime';
 import { resolveSessionExecutionRoot } from '../session-execution-root';
 import { skillCliRuntime } from '../skill-cli-runtime';
 import { createTaskConfiguration, defaultTaskRoles } from '../task-configuration';
-import { createUserConfiguration, withoutProjectModels } from '../user-configuration';
-import { disabledUserMcpSources } from '../user-mcp-selection';
+import { createUserConfiguration } from '../user-configuration';
 import { createVisualizeExtension } from '../visualize';
 import {
   createWebFetchConfiguration,
@@ -86,6 +85,7 @@ import { createSearchBindings } from '../web-search-bindings';
 import { createWebSearchTest } from '../web-search-test';
 import { readOnlyWorktreeBoundary } from '../worktree-host';
 import type { createRunBinding } from './create-run-binding';
+import { resolveSettings } from './resolve-settings';
 import { explicitConfiguration, type McpHostFactory } from './shared';
 
 export function createBindings(
@@ -151,7 +151,7 @@ export function createBindings(
       : (options.localCodex ??
         (options.userConfigurationPath === undefined ? createCodexLocalSource() : undefined));
   const userConfiguration = createUserConfiguration(options.userConfigurationPath, localCodex);
-  const controls = controlSettings(() => userConfiguration.read().value, options.computerAccess);
+  const controls = controlSettings(() => userConfiguration.read(), options.computerAccess);
   const codexProtectionPath = localCodex?.protectedAuthPath;
   const externalPermissionAuthority =
     options.permissions !== undefined || options.permissionPolicy !== undefined;
@@ -308,24 +308,7 @@ export function createBindings(
         accountNamespace: `profile-${options.profile.profileAccessKey}`,
       }),
   });
-  const userModelVault = options.credentialBackend
-    ? vault
-    : createCredentialVault({
-        backend: createOsCredentialBackend({
-          service: 'kite-agent',
-          accountNamespace: 'user-models',
-        }),
-      });
-  const modelVault: typeof vault = {
-    ...userModelVault,
-    async resolve(reference) {
-      return (
-        userConfiguration.resolveCredential(
-          typeof reference === 'string' ? reference : reference.id,
-        ) ?? (await userModelVault.resolve(reference))
-      );
-    },
-  };
+  const modelVault = vault;
   const mcpOptions =
     typeof options.mcp === 'function'
       ? options.mcp({ profile: Object.freeze({ ...options.profile }), credentialVault: vault })
@@ -443,7 +426,15 @@ export function createBindings(
     options.registryRuntime,
   );
   let oauthSerialLocks: NonNullable<RuntimeOptions['workspaceSerialLocks']> | undefined;
+  const readSettings = (root: string) =>
+    resolveSettings({
+      defaults: configurationDefaults,
+      user: userConfiguration.read(),
+      project: readProject(root, userConfiguration.path),
+      explicit: explicitConfiguration(explicit),
+    });
   const mcpSources = createMcpSourceConfiguration({
+    userRoot: dirname(userConfiguration.path),
     ...(options.observerSubjectId === undefined
       ? {}
       : { observerSubjectId: options.observerSubjectId }),
@@ -496,24 +487,7 @@ export function createBindings(
     ...(sourceOptions?.stdio ? { stdio: sourceOptions.stdio } : {}),
     oauth: { ...mcpNetworkOptions?.oauth, serialLocks: () => oauthSerialLocks },
     programmaticServerIds: (mcpOptions?.servers ?? []).map((server) => server.id),
-    selection: (_scope, workspaceRoot) => {
-      const user = userConfiguration.read().value;
-      const workspace = readConfigurationFile({
-        path: join(workspaceRoot, 'kite-agent.jsonc'),
-      }).value;
-      const current = explicitConfiguration(explicit);
-      return {
-        present: [user, workspace, current].some((layer) => Object.hasOwn(layer, 'mcp')),
-        disabledUserServerIds: disabledUserMcpSources(user),
-        configurations:
-          resolveConfiguration({
-            defaults: configurationDefaults,
-            user,
-            workspace: withoutProjectModels(workspace),
-            explicit: current,
-          }).mcp ?? [],
-      };
-    },
+    selection: (_scope, root) => readSettings(root).sourceSelection,
   });
   if (mcpOptions?.scopedSources) throw new AgentError('mcp_source_host_conflict');
   const mcp = createMcpConfiguration({
@@ -677,38 +651,18 @@ export function createBindings(
       const workspace = session && (await policyRuntime.getWorkspace(session.workspaceId));
       if (!workspace) return 'execution_scope_unavailable';
       const root = fileURLToPath(workspace.rootUri);
-      const user = userConfiguration.read().value;
-      const project = readConfigurationFile({ path: join(root, 'kite-agent.jsonc') }).value;
-      const current = explicitConfiguration(explicit);
-      const effective = resolveConfiguration({
-        defaults: configurationDefaults,
-        user,
-        workspace: withoutProjectModels(project),
-        explicit: current,
-      });
+      const settings = readSettings(root);
       const execution = await policyRuntime.getExecution(request.executionId);
       const command = execution && (await policyRuntime.getCommand(execution.originCommandId));
       if (!session || !command) return 'execution_scope_unavailable';
       const selectedSources = mcpSources.select(
         await mcpSources.capture({ command, session, workspace }),
-        {
-          present: [user, project, current].some((layer) => Object.hasOwn(layer, 'mcp')),
-          disabledUserServerIds: disabledUserMcpSources(user),
-          configurations: effective.mcp ?? [],
-        },
+        settings.sourceSelection,
       );
       const error =
         selectedSources.admissionError(request) ??
         mcp
-          .select(
-            effective.mcp?.filter(
-              (server) =>
-                mcpRegistry.servers.some((registered) => registered.id === server.id) ||
-                !/^mcp-[a-f0-9]{64}$/.test(server.id),
-            ),
-            [],
-            selectedSources.servers,
-          )
+          .select(settings.programmaticMcp(mcpRegistry.servers), [], selectedSources.servers)
           .admissionError(request);
       return error;
     },

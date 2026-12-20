@@ -314,25 +314,23 @@ describe('TUI persisted Runtime observers', () => {
     expect(workspace.configPath).toBe(join(workspace.home, '.kite-code', 'kite-code.jsonc'));
     expect(existsSync(join(workspace.profilePath, 'config.jsonc'))).toBe(false);
     expect(existsSync(join(workspace.workspace, '.kite-code', 'config.jsonc'))).toBe(false);
-    const project = JSON.parse(readFileSync(join(workspace.workspace, 'kite-agent.jsonc'), 'utf8'));
+    const project = JSON.parse(
+      readFileSync(join(workspace.workspace, '.kite-code', 'kite-code.jsonc'), 'utf8'),
+    );
     expect(project.models).toBeUndefined();
     expect(project.modelId).toBeUndefined();
-    expect(project.tools.length).toBeGreaterThan(0);
+    expect(project.agent.tools.include.length).toBeGreaterThan(0);
     expect(JSON.parse(readFileSync(workspace.configPath, 'utf8'))).toMatchObject({
-      modelId: 'fixture',
-      models: [
-        {
-          id: 'fixture',
-          provider: 'compatible',
-          model: 'fixture',
+      agent: { model: 'fixture:fixture' },
+      providers: {
+        fixture: {
+          type: 'openai-compatible',
+          models: { fixture: {} },
           baseURL: 'http://127.0.0.1:3210/v1',
         },
-      ],
+      },
+      ui: { language: 'zh-CN' },
     });
-    expect(
-      JSON.parse(readFileSync(join(workspace.profilePath, 'ui', 'preferences.jsonc'), 'utf8'))
-        .language,
-    ).toBe('zh-CN');
     expect(workspace.permissionMode).toBe('auto');
     expect(
       JSON.parse(readFileSync(join(workspace.workspace, '.kite-code', 'mcp.json'), 'utf8')),

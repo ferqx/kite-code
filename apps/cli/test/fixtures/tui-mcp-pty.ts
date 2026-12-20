@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { selectProfile } from '@kite-ai/agent/profile';
 import type { CLIServiceArtifact } from '../../host';
@@ -10,39 +10,52 @@ const settings = JSON.parse(readFileSync(join(import.meta.dir, 'settings.json'),
   workspace: string;
   dataRoot: string;
   mcpUrl: string;
-  reviewerBaseURL: string;
+
   artifact: CLIServiceArtifact;
 };
 if (!process.stdin.isTTY) {
   const { createDefaultProcessConfiguration } = await import('@kite-ai/service/configuration');
   const { runServiceProcess } = await import('@kite-ai/service/main');
   const { createMcpHttpTransportPort } = await import('@kite-ai/service/mcp-http-port');
-  const { createCompatibleModelBinding, createSdkModelAdapter } = await import('@kite-ai/ai/sdk');
-  const reviewer = createCompatibleModelBinding({
-    name: 'compatible',
-    protocol: 'chat-completions',
-    modelId: 'fixed',
-    baseURL: settings.reviewerBaseURL,
-  });
   appendFileSync(join(settings.root, 'startup-ledger'), 'service imports ready\n');
   await runServiceProcess({
     configure(startup) {
       appendFileSync(join(settings.root, 'startup-ledger'), 'configure reached\n');
       return createDefaultProcessConfiguration({
+        permissions: existsSync(join(settings.root, 'fixture-policy'))
+          ? {
+              async authorize(request) {
+                // The fixture needs genuine approval cards. Auto review cannot delegate to a human.
+                if (
+                  request.definitionId === 'files.write' ||
+                  request.definitionId === 'builtin.mcp.management/mcp.server.select'
+                ) {
+                  appendFileSync(
+                    join(settings.root, 'approval-targets'),
+                    JSON.stringify([request.executionId, request.definitionId]) + '\n',
+                  );
+                  return {
+                    allowed: false,
+                    revision: 'owned-ask',
+                    approval: {
+                      request: { effects: ['workspace_write'] },
+                      options: [
+                        {
+                          optionId: 'once',
+                          kind: 'once',
+                          presentation: { label: 'Only once', details: [] },
+                        },
+                      ],
+                    },
+                  };
+                }
+                return { allowed: true, revision: 'owned-read' };
+              },
+            }
+          : undefined,
         userConfigurationPath: selectProfile(startup.profile).profilePath + '/config.jsonc',
         profile: selectProfile(startup.profile),
         hostConfiguration: startup.hostConfiguration,
-        // This isolated MCP keeper needs independent task approval. The ordinary
-        // default deliberately permits workspace Files writes without a card.
-        authorizationCheck: {
-          id: 'fixture.mcp.task-review',
-          version: '1',
-          modelId: 'fixed',
-          model: createSdkModelAdapter({
-            models: new Map([['fixed', reviewer]]),
-            presets: new Map([['fixed', { maxOutputTokens: 256 }]]),
-          }),
-        },
         credentialBackend: {
           kind: 'temporary',
           async put() {

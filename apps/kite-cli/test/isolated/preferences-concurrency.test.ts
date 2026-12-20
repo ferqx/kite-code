@@ -21,7 +21,7 @@ test('independent TUI processes preserve concurrent preference fields', async ()
       }),
     ];
     await Promise.all(children.map(expectChildSuccess));
-    expect(parse(readFileSync(join(root, 'kite-code.jsonc'), 'utf8'))).toMatchObject({
+    expect(parse(readFileSync(join(root, 'kite-code.jsonc'), 'utf8')).ui).toMatchObject({
       language: 'zh-CN',
       colorPreset: 'violet',
     });

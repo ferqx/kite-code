@@ -256,13 +256,32 @@ export type SearchBindingChoice = { id: string; name: string };
 export const isSearchBindingId = (value: unknown): value is string =>
   typeof value === 'string' && /^bind-[0-9a-f]{64}$/.test(value);
 
-/** A legacy providerId refers to a retired independent account. It never selects a model connection. */
+// The public settings protocol uses opaque binding IDs. Files use the declaration key.
+function namedSearchId(id: string) {
+  return (
+    'bind-' +
+    createHash('sha256')
+      .update(JSON.stringify(['searchProviders', id]))
+      .digest('hex')
+  );
+}
 export function webSearchPreference(user: JsonObject): WebSearchSettings {
   const settings = record(user.webSearch === undefined ? { mode: 'auto' } : user.webSearch, [
     'mode',
     'providerId',
     'bindingId',
   ]);
+  if (
+    settings.mode === 'provider' &&
+    typeof settings.providerId === 'string' &&
+    settings.bindingId === undefined
+  )
+    return {
+      mode: 'provider',
+      providerId: isSearchBindingId(settings.providerId)
+        ? settings.providerId
+        : namedSearchId(settings.providerId),
+    };
   if (Object.hasOwn(settings, 'bindingId')) {
     if (
       settings.mode !== 'provider' ||
@@ -385,6 +404,12 @@ function accountLabel(provider: ResolvedProvider) {
 export function registeredSearchBindings(user: JsonObject) {
   const connections = userConnections(user);
   const bindings: { choice: SearchBindingChoice; provider: ResolvedProvider }[] = [];
+  if (Array.isArray(user.searchProviders)) {
+    for (const raw of user.searchProviders) {
+      const entry = provider(raw);
+      bindings.push({ choice: { id: namedSearchId(entry.id), name: entry.name }, provider: entry });
+    }
+  }
   const labels = new Set<string>();
   const reserved = new Set(['自动', '已关闭', '绑定不可用']);
   for (const provider of directChoices(user, connections).choices.values()) {
@@ -405,6 +430,15 @@ export function registeredSearchBindings(user: JsonObject) {
   return bindings;
 }
 
+export function searchDeclarationKey(user: JsonObject, id: string) {
+  if (Array.isArray(user.searchProviders)) {
+    for (const raw of user.searchProviders) {
+      const entry = provider(raw);
+      if (namedSearchId(entry.id) === id) return entry.id;
+    }
+  }
+  return id;
+}
 export function manualWebSearchConfiguration(user: JsonObject, bindingId: string) {
   const provider = registeredSearchBindings(user).find(
     ({ choice }) => choice.id === bindingId,

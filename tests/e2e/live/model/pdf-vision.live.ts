@@ -21,6 +21,7 @@ import {
 import { initializeLivePermissionFixture } from '../../../../apps/service/test/fixtures/live-permission-fixture';
 import { rasterPdf } from '../../../fixtures/pdf';
 import { privateDirectory } from '../../../fixtures/test-filesystem';
+import { modelCredentialNamespace } from './profile-credentials';
 
 // Explicit opt-in, synthetic bytes only. No credentials, endpoints, request bodies,
 // or raw provider errors enter the report. No fallback model/protocol or retry.
@@ -122,14 +123,16 @@ try {
   report.protocol = protocol;
   report.provider = selected.provider;
   const vault = createCredentialVault({
-    backend: createOsCredentialBackend({ service: 'kite-agent', accountNamespace: 'user-models' }),
+    backend: createOsCredentialBackend({
+      service: 'kite-agent',
+      accountNamespace: modelCredentialNamespace(),
+    }),
   });
   if (selected.credentialRef !== undefined && typeof selected.credentialRef !== 'string')
     throw Error('pdf_live_credential_invalid');
   const apiKey =
     typeof selected.credentialRef === 'string'
-      ? (config.resolveCredential(selected.credentialRef) ??
-        (await vault.resolve(selected.credentialRef)))
+      ? await vault.resolve(selected.credentialRef)
       : undefined;
   const statuses: number[] = [];
   const boundedFetch: typeof fetch = Object.assign(

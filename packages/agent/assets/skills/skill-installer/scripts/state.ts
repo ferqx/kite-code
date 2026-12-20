@@ -121,7 +121,9 @@ async function hasReceipt(target: Target, name: string, digest: string, key: str
 }
 async function configVersion(target: Target) {
   if (!target.project) return null;
-  const file = join(target.project, 'kite-agent.jsonc');
+  const file = join(target.project, '.kite-code', 'kite-code.jsonc');
+  const parent = await statMaybe(dirname(file));
+  if (parent && !parent.isDirectory()) throw Error('unsafe_config');
   const stat = await statMaybe(file);
   if (!stat) return null;
   if (!stat.isFile() || stat.nlink !== 1n || stat.size > 8n * 1024n * 1024n)

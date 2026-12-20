@@ -1,3 +1,4 @@
+import { fileServerId, mcpDocumentEntry } from '@kite-ai/agent/mcp-entry';
 import {
   type AgentClient,
   type Command,
@@ -251,7 +252,7 @@ function sourceMutation(
       (r.fallback !== null &&
         (input.scope !== 'workspace' ||
           !equal(r.fallback.source, input.expectedReadSet.user.identity) ||
-          r.fallback.serverId !== r.target.serverId ||
+          r.fallback.serverId !== fileServerId(r.target.name, 'user') ||
           r.fallback.name !== r.target.name))
     )
       fail();
@@ -264,12 +265,15 @@ function sourceMutation(
     } else if (
       r.fallback !== null ||
       r.target.name !== input.name ||
-      r.target.serverId !== `mcp-${hash({ name: input.name })}` ||
+      r.target.serverId !== fileServerId(input.name, input.scope) ||
       r.target.rawEntryDigest !==
         hash({
           version: 1,
           name: input.name,
-          raw: { ...input.entry, _kiteSourceCreation: { version: 1, operationId: e.id } },
+          raw: {
+            ...mcpDocumentEntry(input.entry),
+            _kiteSourceCreation: { version: 1, operationId: e.id },
+          },
         }) ||
       r.target.transport !== input.entry.type ||
       !r.target.enabled ||

@@ -33,10 +33,11 @@ test('source-free original MCP prepare and physical first GET loss survive calle
     evidence = temporaryDirectory('kite-mcp-cold-evidence-');
   const workspace = join(root, 'workspace');
   privateDirectory(workspace);
-  const projectPath = join(workspace, 'kite-agent.jsonc');
+  privateDirectory(join(workspace, '.kite-code'));
+  const projectPath = join(workspace, '.kite-code', 'kite-code.jsonc');
   writeFileSync(
     projectPath,
-    '// PROJECT COMMENT\n{"unknown":{"keep":true},"mcp":[{"id":"owned-server","enabled":true}]}\n',
+    '// PROJECT COMMENT\n{"agent":{"compression":{"thresholdTokens":92000},"mcp":{"mode":"selected","include":["owned-server"]}}}\n',
     { mode: 0o600 },
   );
   const dataRoot = join(root, 'data'),
@@ -45,7 +46,7 @@ test('source-free original MCP prepare and physical first GET loss survive calle
   const configPath = join(profile.profilePath, 'config.jsonc');
   writeFileSync(
     configPath,
-    '// USER COMMENT\n{"unknown":{"keep":true},"mcp":[{"id":"owned-server","enabled":true}]}\n',
+    '// USER COMMENT\n{"agent":{"compression":{"thresholdTokens":92000},"mcp":{"mode":"selected","include":["owned-server"]}}}\n',
     { mode: 0o600 },
   );
   let rpc = 0,
@@ -247,7 +248,7 @@ test('source-free original MCP prepare and physical first GET loss survive calle
     await until(async () => (existsSync(join(root, 'caller-stage')) ? true : undefined));
     await kill();
     expect((await cold(prepared)).phase).toBe('outcome_unknown');
-    expect(readFileSync(configPath, 'utf8')).toContain('"enabled":true');
+    expect(readFileSync(configPath, 'utf8')).toContain('"owned-server"');
     receipts.push({
       stage: 'prepared_cold',
       commandId: prepared.request.commandId,
@@ -327,11 +328,11 @@ test('source-free original MCP prepare and physical first GET loss survive calle
     expect(originalView.runs).toHaveLength(0);
     expect(originalView.executions.filter((row) => row.id === result.execution.id)).toHaveLength(1);
     expect(readFileSync(configPath, 'utf8')).toContain('// USER COMMENT');
-    expect(readFileSync(configPath, 'utf8')).toContain('"keep":true');
-    expect(readFileSync(configPath, 'utf8')).toContain('"enabled":true');
+    expect(readFileSync(configPath, 'utf8')).toContain('92000');
+    expect(readFileSync(configPath, 'utf8')).toContain('"owned-server"');
     expect(readFileSync(projectPath, 'utf8')).toContain('// PROJECT COMMENT');
-    expect(readFileSync(projectPath, 'utf8')).toContain('"keep":true');
-    expect(readFileSync(projectPath, 'utf8')).toContain('"enabled":false');
+    expect(readFileSync(projectPath, 'utf8')).toContain('92000');
+    expect(readFileSync(projectPath, 'utf8')).not.toContain('"owned-server"');
     receipts.push({
       stage: 'submitted_cold',
       storeId,

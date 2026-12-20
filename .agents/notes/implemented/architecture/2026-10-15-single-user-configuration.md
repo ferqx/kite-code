@@ -34,3 +34,5 @@ Service 的私有 [user-configuration](../../../../apps/service/src/user-configu
 现有测试的显式自有文件注入仍须保留，不能为缩小 diff 让测试回到真实 HOME 或给生产源增加 Profile 回退。跨 workspace 的 HOME／用户路径／paired spawner 只保留 [Service 测试辅助](../../../../apps/service/test/fixtures/user-configuration-fixture.ts)一份，由测试 subpath 共享；生产配置管理和 Skills 目录共用默认装配创建的适配器。Provider 新模型在同一批次分配身份，避免每个模型重复读取同一配置，仍按原读取集验证后发布。
 
 [用户源测试](../../../../apps/service/test/isolated/user-configuration.test.ts)验证现有格式、原字节 CAS、字段保留、无旧路径回退和实际配对默认 Service 跨 Profile 同源；[实际运行测试](../../../../apps/service/test/isolated/run-model-selection.test.ts)以自有 loopback Provider 核用户默认、保存后的下一轮、实际 key/模型请求与项目污染拒绝。[桌面 DOM](../../../../apps/desktop/test/isolated/native-model-settings-dom.test.tsx)验证自动加载和原交互。它们不授予真实远端 Provider、OS vault 或其他平台窗口/安装资格。产品定义见[模型与配置手册](../../../../docs/handbook/features/models-and-configuration.md)，装配和 API 细节归 [Service owner](../../../../apps/service/README.md)。
+
+[主配置与全局 MCP 决定](2026-12-20-kite-code-and-mcp-configuration.md)已调整当前配置字段与声明归属。用户级模型来源、Profile 授权隔离与旧私有文件保护继续适用。全局声明独立于 Profile 备份。

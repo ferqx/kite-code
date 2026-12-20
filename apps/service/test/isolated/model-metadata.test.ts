@@ -68,17 +68,16 @@ test('production paired Service freezes actual SDK settings and dispatch control
     writeFileSync(
       config,
       JSON.stringify({
-        modelId: id,
-        models: [
-          {
-            id,
-            provider: 'compatible',
-            model: `remote-${id}`,
+        agent: { model: 'test:remote-' + id, tools: { mode: 'none' } },
+        providers: {
+          test: {
+            type: 'openai-compatible',
             baseURL,
-            options: { temperature, topP: 0.8, maxOutputTokens: 17 },
+            models: {
+              ['remote-' + id]: { options: { temperature, topP: 0.8, maxOutputTokens: 17 } },
+            },
           },
-        ],
-        tools: [],
+        },
       }),
     );
   save('a', 0.1);

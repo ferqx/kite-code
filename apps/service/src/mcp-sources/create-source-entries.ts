@@ -714,6 +714,7 @@ export function createSourceEntries(
   }
   const entryMutations = createMcpSourceEntryMutations({
     runtime,
+    profilePath: profile.profilePath,
     profileAccessKey: profile.profileAccessKey,
     observerSubjectId: options.observerSubjectId,
     readSetSchema,
@@ -914,6 +915,7 @@ export function createSourceEntries(
       ...oauthActions.queries,
       createMcpSourceResultQuery({
         runtime,
+        profilePath: options.profile.profilePath,
         profileAccessKey: options.profile.profileAccessKey,
         observerSubjectId: options.observerSubjectId,
       }),
@@ -929,7 +931,10 @@ export function createSourceEntries(
             const source = await scope(context.sessionId),
               current = observe(source);
             payload = {
-              ...page(current.capture.servers, input),
+              ...page(
+                current.capture.servers.map(({ pluginId: _pluginId, ...entry }) => entry),
+                input,
+              ),
               readSet: current.capture.readSet,
               registryRevision: current.capture.registryRevision,
               errors: current.state.registry.errors,
@@ -1105,6 +1110,7 @@ export function createSourceEntries(
     }) {
       const sourceOptions: McpSourceOptions = {
         profilePath: profile.profilePath,
+        userRoot: options.userRoot,
         workspacePath: sourceScope.workspacePath,
         scope: {
           profileId: profile.profileAccessKey,
@@ -1126,6 +1132,8 @@ export function createSourceEntries(
           .filter((server) => server.configDigest !== null)
           .map((server) => ({
             id: server.id,
+            name: server.name,
+            ...(server.pluginId ? { pluginId: server.pluginId } : {}),
             configDigest: server.configDigest!,
             transport: server.transport!,
             source: {

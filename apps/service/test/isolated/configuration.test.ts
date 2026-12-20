@@ -29,7 +29,35 @@ import {
   ordinaryHostConfigurationDefaults,
 } from '../../src/configuration-defaults';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
+
+function testDocument(input: {
+  modelId: string;
+  models: { id: string; model: string; baseURL: string }[];
+  tools?: { id: string; enabled?: boolean; remove?: boolean }[];
+}) {
+  return JSON.stringify({
+    agent: {
+      model: input.modelId + ':remote-' + input.modelId,
+      ...(input.tools && {
+        tools: {
+          mode: 'all',
+          exclude: input.tools.filter((t) => t.enabled === false || t.remove).map((t) => t.id),
+        },
+      }),
+    },
+    providers: Object.fromEntries(
+      input.models.map(({ id, model, baseURL, ...rest }) => {
+        const { provider: _family, credentialRef, ...entry } = rest as JsonObject;
+        return [
+          id,
+          { type: 'openai-compatible', baseURL, credentialRef, models: { [model]: entry } },
+        ];
+      }),
+    ),
+  });
+}
 
 function reviewRequest(body: Record<string, unknown>) {
   if (Array.isArray(body.tools)) return undefined;
@@ -210,7 +238,7 @@ test('paired host streams saved attachments through scoped read_file and rejects
   try {
     writeFileSync(
       f.file,
-      JSON.stringify({ modelId: 'local', models: [model('local', provider.url.href)] }),
+      testDocument({ modelId: 'local', models: [model('local', provider.url.href)] }),
     );
     child = await launch(f);
     const client = child.handle.client,
@@ -461,7 +489,7 @@ async function pairedReadEdit(sameBatch: boolean) {
   let reader: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   try {
     const config = { modelId: 'local', models: [model('local', provider.url.href)] };
-    writeFileSync(f.file, JSON.stringify(config));
+    writeFileSync(f.file, testDocument(config));
     child = await launch(f);
     const trust = await child.handle.client.getWorkspaceTrust('workspace', {
       storeId: child.storeId,
@@ -609,7 +637,7 @@ async function pairedReadEdit(sameBatch: boolean) {
 
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         ...config,
         tools: [
           { id: 'files.read', enabled: false },
@@ -741,7 +769,7 @@ test('a degraded first turn does not freeze the reduced tool list after workspac
   try {
     writeFileSync(
       f.file,
-      JSON.stringify({ models: [model('chat', upstream.baseURL)], modelId: 'chat' }),
+      testDocument({ models: [model('chat', upstream.baseURL)], modelId: 'chat' }),
     );
     child = await launch(f);
     const client = child.handle.client;
@@ -795,7 +823,7 @@ test('an existing session completes a turn after its workspace moves, then uses 
   try {
     writeFileSync(
       f.file,
-      JSON.stringify({ models: [model('chat', upstream.baseURL)], modelId: 'chat' }),
+      testDocument({ models: [model('chat', upstream.baseURL)], modelId: 'chat' }),
     );
     child = await launch(f);
     const client = child.handle.client;
@@ -857,7 +885,7 @@ test('an existing session completes a turn after its workspace moves, then uses 
       expectedStoreId: child.storeId,
       commandId: 'edit-while-missing',
       kind: 'run.start',
-      modelId: 'chat',
+      modelId: routeId('chat', 'remote-chat'),
       content: 'Revised question while the directory is missing',
       edit: {
         messageId: original.id,
@@ -913,7 +941,7 @@ test('actual paired production Service binds per-Run route/options and immutable
   try {
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         modelId: 'a',
         models: [
           model('a', endpoint.baseURL, {
@@ -946,7 +974,7 @@ test('actual paired production Service binds per-Run route/options and immutable
     });
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         modelId: 'b',
         models: [
           model('b', endpoint.baseURL, {
@@ -978,12 +1006,12 @@ test('actual paired production Service binds per-Run route/options and immutable
     expect(JSON.stringify((await reader.getRun(oldRun.id))!.configuration)).toBe(snapshotBefore);
     const runs = (await reader.getView('session')).runs;
     expect(runs[0]!.configuration).toMatchObject({
-      modelId: 'a',
+      modelId: routeId('a', 'remote-a'),
       snapshot: {
         configuration: {
           models: expect.arrayContaining([
             expect.objectContaining({
-              id: 'a',
+              id: routeId('a', 'remote-a'),
               provider: 'compatible',
               model: 'remote-a',
               options: { temperature: 0.1, topP: 0.8, maxOutputTokens: 17, reasoningEffort: 'low' },
@@ -992,7 +1020,7 @@ test('actual paired production Service binds per-Run route/options and immutable
         },
       },
     });
-    expect(runs[1]!.configuration).toMatchObject({ modelId: 'b' });
+    expect(runs[1]!.configuration).toMatchObject({ modelId: routeId('b', 'remote-b') });
     expect(JSON.stringify(runs[1]!.configuration)).not.toBe(snapshotBefore);
     const calls = await child.handle.client.listModelInputs('session');
     expect(calls.items).toHaveLength(2);
@@ -1003,7 +1031,7 @@ test('actual paired production Service binds per-Run route/options and immutable
         adapter: {
           availability: 'available',
           settings: {
-            reasoningEffort: recorded.request.modelId === 'a' ? 'low' : 'high',
+            reasoningEffort: recorded.request.modelId === routeId('a', 'remote-a') ? 'low' : 'high',
           },
         },
       });
@@ -1024,7 +1052,7 @@ test('per-Run trusted explicit options override user models while project models
   try {
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         modelId: 'a',
         models: [
           model('a', endpoint.baseURL, { options: { temperature: 0.1, maxOutputTokens: 11 } }),
@@ -1037,7 +1065,12 @@ test('per-Run trusted explicit options override user models while project models
     );
     child = await launch(f, false, {
       configuration: {
-        models: [{ id: 'a', options: { temperature: 0.4, topP: 0.6, maxOutputTokens: 19 } }],
+        models: [
+          {
+            id: routeId('a', 'remote-a'),
+            options: { temperature: 0.4, topP: 0.6, maxOutputTokens: 19 },
+          },
+        ],
       },
     });
     await child.run('layers');
@@ -1075,31 +1108,31 @@ test('missing/bad/disabled/unknown/unsupported model configuration rejects only 
     expect((await child.handle.client.getView('session')).runs).toHaveLength(0);
     writeFileSync(
       f.file,
-      JSON.stringify({ modelId: 'a', models: [model('a', endpoint.baseURL, { enabled: false })] }),
+      testDocument({ modelId: 'a', models: [model('a', endpoint.baseURL, { enabled: false })] }),
     );
     expect(await child.run('disabled')).toMatchObject({
       status: 'rejected',
       receipt: { reason: 'model_unavailable' },
     });
-    writeFileSync(f.file, JSON.stringify({ modelId: 'a', models: [model('a', endpoint.baseURL)] }));
+    writeFileSync(f.file, testDocument({ modelId: 'a', models: [model('a', endpoint.baseURL)] }));
     expect(await child.run('unknown', 'not-registered')).toMatchObject({
       status: 'rejected',
       receipt: { reason: 'model_unavailable' },
     });
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         modelId: 'a',
         models: [model('a', endpoint.baseURL, { options: { arbitraryProviderOption: true } })],
       }),
     );
     expect(await child.run('unsupported')).toMatchObject({
       status: 'rejected',
-      receipt: { reason: 'unsupported_model_options' },
+      receipt: { reason: 'invalid_configuration' },
     });
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         modelId: 'a',
         models: [
           model('a', endpoint.baseURL, {
@@ -1110,7 +1143,7 @@ test('missing/bad/disabled/unknown/unsupported model configuration rejects only 
     );
     expect(await child.run('invalid-effort')).toMatchObject({
       status: 'rejected',
-      receipt: { reason: 'invalid_model_options' },
+      receipt: { reason: 'invalid_configuration' },
     });
     expect(endpoint.requests).toHaveLength(0);
     expect((await child.handle.client.getView('session')).executions).toHaveLength(0);
@@ -1121,7 +1154,7 @@ test('missing/bad/disabled/unknown/unsupported model configuration rejects only 
       targetCommandId: 'broken',
     });
     expect(cancelled.status).toBe('applied');
-    writeFileSync(f.file, JSON.stringify({ modelId: 'a', models: [model('a', endpoint.baseURL)] }));
+    writeFileSync(f.file, testDocument({ modelId: 'a', models: [model('a', endpoint.baseURL)] }));
     await child.run('repaired');
     await child.finished('repaired');
     expect(endpoint.requests).toHaveLength(1);
@@ -1140,7 +1173,7 @@ test('explicit temporary credentials remain private and a lost reference refuses
     const ref = 'credential:11111111-1111-4111-8111-111111111111';
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         modelId: 'a',
         models: [model('a', endpoint.baseURL, { credentialRef: ref })],
       }),
@@ -1157,7 +1190,7 @@ test('explicit temporary credentials remain private and a lost reference refuses
     );
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         modelId: 'a',
         models: [model('a', endpoint.baseURL, { credentialRef: lost.id })],
       }),
@@ -1198,13 +1231,13 @@ test('default permissions admit Model kind and deny an actual registered Tool wi
   try {
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         modelId: 'a',
         models: [model('a', endpoint.baseURL)],
         tools: [{ id: 'a', enabled: true }],
       }),
     );
-    child = await launch(f, true);
+    child = await launch(f, true, { configuration: { tools: [{ id: 'a' }] } });
     await child.run('typed-auth');
     await child.finished('typed-auth');
     reader = await openSqliteStore({
@@ -1255,7 +1288,7 @@ test('explicit recovery resolver preserves the persisted model selection and ref
     // Paired hosts inherit HTTP(S)/NO_PROXY only. Match that exact environment
     // when the embedded recovery host freezes its own model transport.
     for (const key of allProxyKeys) delete process.env[key];
-    writeFileSync(f.file, JSON.stringify(original));
+    writeFileSync(f.file, testDocument(original));
     // Both sides use the same explicit embedded host; ordinary process hosts
     // additionally select native tools and require their exact assets on recovery.
     child = await launch(f, true);
@@ -1291,9 +1324,9 @@ test('explicit recovery resolver preserves the persisted model selection and ref
     recoveryRuntime = createRuntime({ store: reader, permissions: host.permissions! });
     host.permissionManagement?.(recoveryRuntime);
     const input = { run, command, session, workspace, signal: new AbortController().signal };
-    writeFileSync(f.file, JSON.stringify({ ...original, modelId: 'b' }));
+    writeFileSync(f.file, testDocument({ ...original, modelId: 'b' }));
     binding = await host.resolveRecoveryRunConfiguration!(input);
-    expect(binding.modelId).toBe('a');
+    expect(binding.modelId).toBe(routeId('a', 'remote-a'));
     const saved = run.configuration as {
       snapshot: { digest: string; skillSelection: unknown; modelTransport: { digest: string } };
     };
@@ -1323,7 +1356,7 @@ test('explicit recovery resolver preserves the persisted model selection and ref
     binding = undefined;
     writeFileSync(
       f.file,
-      JSON.stringify({
+      testDocument({
         ...original,
         models: [
           model('a', endpoint.baseURL, {
@@ -1339,7 +1372,7 @@ test('explicit recovery resolver preserves the persisted model selection and ref
     });
     expect(credentialReads).toBe(0);
     expect(endpoint.requests).toHaveLength(1);
-    writeFileSync(f.file, JSON.stringify(original));
+    writeFileSync(f.file, testDocument(original));
     const aborted = new AbortController();
     aborted.abort();
     await expect(
@@ -1450,15 +1483,15 @@ test('user provider Responses protocol reaches the real runtime endpoint and nev
     writeFileSync(
       f.file,
       JSON.stringify({
-        provider: {
+        providers: {
           local: {
             type: 'openai-compatible',
             protocol: 'responses',
             baseURL: `${provider.url.href}v1`,
-            models: ['same-name'],
+            models: { 'same-name': {} },
           },
         },
-        model: 'local:same-name',
+        agent: { model: 'local:same-name' },
       }),
     );
     child = await launch(f);
@@ -1577,7 +1610,7 @@ test('ordinary paired host reads an external user-file reference through the uni
   try {
     writeFileSync(
       f.file,
-      JSON.stringify({ modelId: 'local', models: [model('local', provider.url.href)] }),
+      testDocument({ modelId: 'local', models: [model('local', provider.url.href)] }),
     );
     child = await launch(f);
     const client = child.handle.client,

@@ -26,6 +26,7 @@ import {
 import { ordinaryHostConfigurationDefaults } from '../../../../apps/service/src/configuration-defaults';
 import { buildTerminalBundle } from '../../../../scripts/release/terminal-bundle';
 import { liveCodeEvidence } from './live-code-evidence';
+import { modelCredentialNamespace } from './profile-credentials';
 
 type Row = Record<string, string | number | null>;
 function check(value: unknown, code: string): asserts value {
@@ -159,14 +160,13 @@ export async function runLiveNativeWindow(options: {
     const vault = createCredentialVault({
       backend: createOsCredentialBackend({
         service: 'kite-agent',
-        accountNamespace: 'user-models',
+        accountNamespace: modelCredentialNamespace(),
       }),
     });
     stage = 'credential_resolve';
     const apiKey =
       typeof selected.credentialRef === 'string'
-        ? (configuration.resolveCredential(selected.credentialRef) ??
-          (await vault.resolve(selected.credentialRef)))
+        ? await vault.resolve(selected.credentialRef)
         : undefined;
     stage = 'proxy';
     const upstream = selected.baseURL.replace(/\/$/, '');

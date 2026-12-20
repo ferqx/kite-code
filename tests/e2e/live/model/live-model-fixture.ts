@@ -19,6 +19,7 @@ import { createUserConfiguration, parseModelPreset } from '@kite-ai/service/conf
 import { CODEX_BASE_URL, createCodexLocalSource } from '../../../../apps/service/src/codex-auth';
 import { resolveModelTransport } from '../../../../apps/service/src/model-transport';
 import { liveRequestBody } from './live-request-body';
+import { modelCredentialNamespace } from './profile-credentials';
 
 function check(condition: unknown, code: string): asserts condition {
   if (!condition) throw Error(`live_model_${code}`);
@@ -220,7 +221,10 @@ export async function createLiveModelFixture(options: {
     )
     .digest('hex');
   const vault = createCredentialVault({
-    backend: createOsCredentialBackend({ service: 'kite-agent', accountNamespace: 'user-models' }),
+    backend: createOsCredentialBackend({
+      service: 'kite-agent',
+      accountNamespace: modelCredentialNamespace(),
+    }),
   });
   check(
     selected.credentialRef === undefined || typeof selected.credentialRef === 'string',
@@ -232,8 +236,7 @@ export async function createLiveModelFixture(options: {
   const apiKey =
     localCredentials?.apiKey ??
     (typeof selected.credentialRef === 'string'
-      ? (configuration.resolveCredential(selected.credentialRef) ??
-        (await vault.resolve(selected.credentialRef)))
+      ? await vault.resolve(selected.credentialRef)
       : undefined);
   const fetchProvider: typeof fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {

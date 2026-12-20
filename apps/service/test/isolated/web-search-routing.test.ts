@@ -176,11 +176,11 @@ async function runSearchWithWorkspace(
   writeFileSync(
     path,
     JSON.stringify({
-      model: 'local:local',
-      provider: {
+      agent: { model: 'local:local' },
+      providers: {
         local: {
           type: 'openai-compatible',
-          models: ['local'],
+          models: { local: {} },
           baseURL: `http://127.0.0.1:${main.port}/v1`,
         },
         research: {
@@ -190,7 +190,6 @@ async function runSearchWithWorkspace(
           credentialRef: credential.id,
         },
       },
-      tools: [{ id: 'web.search', definitionVersion: '1' }],
     }),
     { mode: 0o600 },
   );
@@ -521,7 +520,7 @@ test('derived routes bind without probing, and a changed credential or disabled 
       enabled,
     };
     return {
-      user: { ...legacy, modelId: model.id, models: [model] },
+      user: { ...legacy, webSearch: { mode: 'auto' }, modelId: model.id, models: [model] },
       model,
       scope,
       enabled: true,
@@ -605,15 +604,14 @@ for (const order of [
               type: 'deepseek',
               name: alias,
               baseURL: 'https://api.deepseek.com/v1',
-              models: ['deepseek-flash'],
+              models: { 'deepseek-flash': {} },
               credentialRef: (await vault.put(`fixture-${crypto.randomUUID()}`)).id,
             },
           ] as const,
       ),
     );
     const config = {
-      provider: Object.fromEntries(entries),
-      tools: [{ id: 'web.search', definitionVersion: '1' }],
+      providers: Object.fromEntries(entries),
     };
     writeFileSync(file, JSON.stringify(config), { mode: 0o600 });
     let sent = 0;
@@ -681,12 +679,15 @@ for (const order of [
         }
       }
       expect(await resolve('implicit')).toEqual({
-        modelId: ids.get(order[0])!,
+        modelId: ids.get('primary')!,
         route: { kind: 'none', reason: 'unconfigured' },
         selected: false,
         registered: false,
       });
-      writeFileSync(file, JSON.stringify({ ...config, model: 'primary:deepseek-flash' }));
+      writeFileSync(
+        file,
+        JSON.stringify({ ...config, agent: { model: 'primary:deepseek-flash' } }),
+      );
       const defaultRun = await resolve('declared-default');
       expect(defaultRun).toMatchObject({
         modelId: ids.get('primary'),

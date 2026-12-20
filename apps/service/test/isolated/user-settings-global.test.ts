@@ -25,11 +25,11 @@ test('user settings HTTP works in an empty Store and never reads project configu
   const configPath = join(user, 'config.jsonc');
   writeFileSync(
     configPath,
-    JSON.stringify({ skills: [{ id: 'user-skill', path: 'skills/global' }] }),
+    JSON.stringify({ skillSources: [{ id: 'user-skill', path: 'skills/global' }] }),
     { mode: 0o600 },
   );
   writeFileSync(
-    join(profile.profilePath, 'mcp.json'),
+    join(user, 'mcp.json'),
     JSON.stringify({
       mcpServers: { global: { type: 'http', url: 'https://mcp.example.test/mcp' } },
     }),
@@ -153,7 +153,10 @@ test('user settings HTTP works in an empty Store and never reads project configu
       }),
       { mode: 0o600 },
     );
-    writeFileSync(join(project, 'kite-agent.jsonc'), '{ invalid project configuration');
+    writeFileSync(
+      join(project, '.kite-code', 'kite-code.jsonc'),
+      '{ invalid project configuration',
+    );
     await runtime.createWorkspace({
       id: 'project',
       name: 'Project',

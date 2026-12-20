@@ -16,9 +16,19 @@ for await (const chunk of process.stdin) {
     const end = buffered.indexOf('\n');
     const line = buffered.slice(0, end);
     buffered = buffered.slice(end + 1);
-    const rpc = JSON.parse(line) as { id?: number; method: string; params?: unknown };
+    const rpc = JSON.parse(line) as { id?: number | string; method: string; params?: unknown };
     if (rpc.id === undefined) continue;
     appendFileSync(ledger, `${JSON.stringify(rpc)}\n`);
+    if (rpc.method === 'server/discover') {
+      process.stdout.write(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          error: { code: -32601, message: 'Method not found' },
+        }) + '\n',
+      );
+      continue;
+    }
     let result: unknown;
     if (rpc.method === 'initialize') {
       result = {

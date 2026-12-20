@@ -13,7 +13,7 @@ import { createDefaultProcessConfiguration } from '@kite-ai/service/configuratio
 import { presentedFileRead } from '../../../../packages/agent/test/fixtures/presented-file-read';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
-for (const mode of ['legacy-1m', 'default-256k', 'explicit-threshold'] as const)
+for (const mode of ['declared-1m', 'default-256k', 'explicit-threshold'] as const)
   test(`user provider window and compression threshold survive default SDK assembly: ${mode}`, async () => {
     const contextWindow = mode === 'default-256k' ? undefined : 1048576;
     const expectedWindow = contextWindow;
@@ -78,21 +78,27 @@ for (const mode of ['legacy-1m', 'default-256k', 'explicit-threshold'] as const)
     writeFileSync(
       configurationPath,
       JSON.stringify({
-        provider: {
+        providers: {
           ds: {
             type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
-            apiKey: 'OWNED_LOCAL_FIXTURE',
-            models: [{ name: 'deepseek-v4-flash', ...(contextWindow ? { contextWindow } : {}) }],
+
+            models: {
+              'deepseek-v4-flash': contextWindow ? { contextWindowTokens: contextWindow } : {},
+            },
           },
         },
-        model: 'ds:deepseek-v4-flash',
-        ...(shouldCompress ? { compression: { thresholdTokens: 32768 } } : {}),
-        tools: [{ id: 'files.read', definitionVersion: '5' }],
+        agent: {
+          model: 'ds:deepseek-v4-flash',
+          ...(shouldCompress ? { compression: { thresholdTokens: 32768 } } : {}),
+        },
       }),
     );
     const host = createDefaultProcessConfiguration({
       profile,
+      hostConfiguration: {
+        configuration: { tools: [{ id: 'files.read', definitionVersion: '5' }] },
+      },
       userConfigurationPath: configurationPath,
       credentialBackend: createTemporaryCredentialBackend(),
     });
@@ -242,7 +248,7 @@ for (const mode of ['legacy-1m', 'default-256k', 'explicit-threshold'] as const)
       // Cold historical estimates use the original Run, even after the user's file changes.
       writeFileSync(
         configurationPath,
-        JSON.stringify({ model: null, compression: { thresholdTokens: 1 } }),
+        JSON.stringify({ agent: { compression: { thresholdTokens: 1 } } }),
       );
       // A cold host can reuse the recorded presentation carried by the sealed request.
       const unavailableStore = await openSqliteStore({

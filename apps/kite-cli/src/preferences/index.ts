@@ -1,12 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  acquireConfigFileMutationLock,
-  replaceConfigFileAtomically,
-} from '@kite-ai/kite-local-runtime/config';
-import { applyEdits, modify, parse } from 'jsonc-parser';
-
+  ConfigurationError,
+  readConfigurationFile,
+  updateConfigurationFile,
+} from '@kite-ai/agent/config';
 /**
  * Preferences owned by the terminal client.  These values are deliberately
  * independent from the Service's provider/configuration authority: a TUI can
@@ -34,10 +32,10 @@ function clientConfigPath(): string {
 
 function readPreferences(path = clientConfigPath()): ClientPreferences | undefined {
   try {
-    if (!existsSync(path)) return undefined;
-    const value: unknown = parse(readFileSync(path, 'utf8'));
+    const value = readConfigurationFile({ path, windowsPathPolicy: 'private' }).value;
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-    const record = value as Record<string, unknown>;
+    const record = (value as { ui?: Record<string, unknown> }).ui;
+    if (!record) return undefined;
     return {
       ...(record.language === 'system' || record.language === 'zh-CN' || record.language === 'en-US'
         ? { language: record.language }
@@ -58,20 +56,27 @@ function readPreferences(path = clientConfigPath()): ClientPreferences | undefin
 }
 
 function writePreference(key: keyof ClientPreferences, value: string): boolean {
-  let lock: ReturnType<typeof acquireConfigFileMutationLock> | undefined;
-  try {
-    const path = clientConfigPath();
-    lock = acquireConfigFileMutationLock(path);
-    const source = existsSync(path) ? readFileSync(path, 'utf8') : '{}';
-    const formattingOptions = { insertSpaces: true, tabSize: 2, eol: '\n' as const };
-    const next = applyEdits(source, modify(source, [key], value, { formattingOptions }));
-    replaceConfigFileAtomically(path, next, 0o600);
-    return true;
-  } catch {
-    return false;
-  } finally {
-    lock?.release();
+  const path = clientConfigPath();
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      const doc = readConfigurationFile({ path, windowsPathPolicy: 'private' });
+      updateConfigurationFile({
+        path,
+        windowsPathPolicy: 'private',
+        ifMatch: doc.etag,
+        operations: [{ kind: 'set', path: ['ui', key], value }],
+      });
+      return true;
+    } catch (error) {
+      if (
+        !(error instanceof ConfigurationError) ||
+        !['configuration_conflict', 'configuration_busy'].includes(error.code)
+      )
+        return false;
+      Bun.sleepSync(5);
+    }
   }
+  return false;
 }
 
 export function loadUserLanguage(): LanguagePreference {

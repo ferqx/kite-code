@@ -87,7 +87,7 @@ async function main(settings: Settings) {
       db.close();
     }
   };
-  const preference = () => JSON.parse(readFileSync(settings.preferencePath, 'utf8'));
+  const preference = () => JSON.parse(readFileSync(settings.preferencePath, 'utf8')).ui;
   const color = (value: 'teal' | 'blue') => {
     assert.match(
       active.sinceAction(),

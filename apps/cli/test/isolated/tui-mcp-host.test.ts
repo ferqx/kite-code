@@ -86,6 +86,7 @@ async function fixture(source = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-tui-mcp-host-'))),
     workspace = join(root, 'workspace');
   privateDirectory(workspace);
+  privateDirectory(join(workspace, '.kite-code'));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
   const access = acquireProfileAccess({ dataRoot: join(root, 'data'), profile: 'owned' });
@@ -94,13 +95,17 @@ async function fixture(source = false) {
     acquireWriteLock: () => acquireProfileDataLock(access, 'tui_private'),
   });
   const configPath = join(profile.profilePath, 'config.jsonc'),
-    workspacePath = join(workspace, 'kite-agent.jsonc');
+    workspacePath = join(workspace, '.kite-code', 'kite-code.jsonc');
   writeFileSync(
     configPath,
-    '{\n// USER COMMENT\n"unknown":{"keep":true},"mcp":[{"id":"refresh","enabled":true}]}\n',
+    '{\n// USER COMMENT\n"ui":{"theme":"dark"},"agent":{"mcp":{"mode":"selected","include":["refresh"]}}}\n',
     { mode: 0o600 },
   );
-  writeFileSync(workspacePath, '{\n// PROJECT COMMENT\n"unknown":42}\n', { mode: 0o600 });
+  writeFileSync(
+    workspacePath,
+    '{\n// PROJECT COMMENT\n"agent":{"compression":{"thresholdTokens":42}}}\n',
+    { mode: 0o600 },
+  );
   let rpc = 0,
     credentialReads = 0,
     ask = false;
@@ -347,7 +352,7 @@ test('actual default MCP Query/selection keeps full source scope, saved receipt 
     expect(found.execution).toMatchObject({ kind: 'job', runId: null, status: 'succeeded' });
     expect((await port.read('a', signal)).items[0]!.selected).toBe(false);
     expect(readFileSync(f.configPath, 'utf8')).toContain('// USER COMMENT');
-    expect(readFileSync(f.configPath, 'utf8')).toContain('"keep":true');
+    expect(readFileSync(f.configPath, 'utf8')).toContain('"theme":"dark"');
     expect(readFileSync(f.workspacePath, 'utf8')).toContain('// PROJECT COMMENT');
     expect([f.rpc, f.credentialReads, f.posts]).toEqual([0, 0, 1]);
     expect((await f.client.getView('a')).runs).toHaveLength(0);
@@ -381,7 +386,7 @@ test('actual source CAS drift fails before effect and explicit approval waits wi
     const port = createTuiMcpPort(f.tracked, f.storeId, f.journal),
       signal = new AbortController().signal;
     const stale = intent(await port.read('a', signal), 'stale');
-    writeFileSync(f.configPath, '{"unknown":"new","mcp":[{"id":"refresh","enabled":true}]}', {
+    writeFileSync(f.configPath, '{"agent":{"mcp":{"mode":"selected","include":["refresh"]}}}', {
       mode: 0o600,
     });
     const unchanged = readFileSync(f.configPath, 'utf8');
@@ -404,7 +409,9 @@ test('actual source CAS drift fails before effect and explicit approval waits wi
       return cards.interactions.find((card) => card.kind === 'approval');
     });
     expect((await port.lookup(saved, signal)).phase).toBe('pending');
-    expect(readFileSync(f.workspacePath, 'utf8')).toContain('"unknown":42');
+    expect(readFileSync(f.workspacePath, 'utf8')).toContain(
+      '"agent":{"compression":{"thresholdTokens":42}}',
+    );
     expect(readFileSync(f.workspacePath, 'utf8')).not.toContain('"mcp"');
     if (requiresInteractionAttachment(pending)) await f.client.readInteractionAttachment(pending);
     await f.client.answerInteraction('a', pending.id, {
@@ -421,7 +428,7 @@ test('actual source CAS drift fails before effect and explicit approval waits wi
     expect(readFileSync(f.workspacePath, 'utf8')).toContain('// PROJECT COMMENT');
     expect(
       JSON.parse(readFileSync(f.workspacePath, 'utf8').replace(/^\/\/.*$/gm, '')),
-    ).toMatchObject({ unknown: 42 });
+    ).toMatchObject({ agent: { compression: { thresholdTokens: 42 } } });
     expect((await port.read('a', signal)).items[0]!.selected).toBe(false);
     expect([f.rpc, f.credentialReads, f.posts]).toEqual([0, 0, 2]);
   } finally {

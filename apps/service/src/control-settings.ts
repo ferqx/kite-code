@@ -3,9 +3,10 @@ import {
   type JsonObject,
   type NamedConfiguration,
   resolveConfiguration,
+  resourceFilter,
 } from '@kite-ai/agent/config';
 import type { ToolResult } from '@kite-ai/agent/extensions';
-import { disabledUserSkillIds } from './skill-source';
+import type { ConfigurationLayer } from './configuration-document';
 
 // The paired project's settings already allow discovery of disabled project metadata.
 // Keep those summaries in the model catalogue without promoting user or host paths.
@@ -37,10 +38,13 @@ export function projectCatalogueSkills(
   });
 }
 
-export function controlSettings(read: () => JsonObject, computerAccess?: () => Promise<boolean>) {
+export function controlSettings(
+  read: () => ConfigurationLayer,
+  computerAccess?: () => Promise<boolean>,
+) {
   function enabled(id: string) {
     try {
-      return !disabledUserSkillIds(read()).has(id);
+      return resourceFilter(read().resources.skills)(id);
     } catch {
       return false;
     }
@@ -52,7 +56,8 @@ export function controlSettings(read: () => JsonObject, computerAccess?: () => P
     if (id !== 'browser-use' && id !== 'computer-use') {
       try {
         const user = read();
-        if (!disabledUserSkillIds(user).has(id) && (!available || available(user))) return;
+        if (resourceFilter(user.resources.skills)(id) && (!available || available(user.value)))
+          return;
       } catch {
         return {
           outcome: 'failed',

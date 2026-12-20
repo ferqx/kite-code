@@ -71,6 +71,7 @@ export function createConfiguredSkillSource(
     skills?: readonly JsonObject[];
     installedUserSkills?: readonly InstalledUserSkill[];
     disabledSkills?: ReadonlySet<string>;
+    skillAllowed?: (id: string) => boolean;
     includeDisabledProjectMetadata?: boolean;
     toolIds: readonly string[];
     allowedCapabilities?: readonly string[];
@@ -150,7 +151,7 @@ export function createConfiguredSkillSource(
         const nextIds = new Map<string, string>();
         const nextDocuments = new Map<string, DocumentBinding>();
         for (const { id: builtinId, source: builtin } of builtins) {
-          const enabled = !disabled.has(builtinId);
+          const enabled = !disabled.has(builtinId) && options.skillAllowed?.(builtinId) !== false;
           const entry = (await builtin.list()).entries[0]!;
           const missingCapabilities = entry.requiredCapabilities.filter(
             (id) => !allowed.includes(id),
@@ -218,7 +219,10 @@ export function createConfiguredSkillSource(
         }[] = configured.map((skill) => {
           if (typeof skill.id !== 'string' || !skill.id || states.has(skill.id))
             throw new AgentError('invalid_skill_configuration');
-          const enabled = skill.enabled !== false && !disabled.has(skill.id);
+          const enabled =
+            skill.enabled !== false &&
+            !disabled.has(skill.id) &&
+            options.skillAllowed?.(skill.id) !== false;
           const state: ConfiguredSkillState = {
             id: skill.id,
             source: null,
@@ -273,7 +277,7 @@ export function createConfiguredSkillSource(
             configuredDocuments.has(pathKey(join(skill.path, 'SKILL.md')))
           )
             continue;
-          const enabled = !disabled.has(skill.id);
+          const enabled = !disabled.has(skill.id) && options.skillAllowed?.(skill.id) !== false;
           const state: ConfiguredSkillState = {
             id: skill.id,
             source: {

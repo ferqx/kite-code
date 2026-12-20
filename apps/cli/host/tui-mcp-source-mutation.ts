@@ -1,3 +1,4 @@
+import { fileServerId, mcpDocumentEntry } from '@kite-ai/agent/mcp-entry';
 import type { AgentClient, QueryResponse } from '@kite-ai/client';
 import type {
   TuiMcpSourceEntryDeclaration,
@@ -303,7 +304,7 @@ export function createTuiMcpSourceMutationPort(
         mcpCanonical(p.target.source) !== mcpCanonical(selected.identity) ||
         (p.fallback !== null &&
           (input.scope !== 'workspace' ||
-            p.fallback.serverId !== p.target.serverId ||
+            p.fallback.serverId !== fileServerId(p.target.name, 'user') ||
             p.fallback.name !== p.target.name ||
             mcpCanonical(p.fallback.source) !== mcpCanonical(input.expectedReadSet.user.identity)))
       )
@@ -462,7 +463,7 @@ export function createTuiMcpSourceMutationPort(
               (input.scope !== 'workspace' ||
                 mcpCanonical(r.fallback.source) !==
                   mcpCanonical(input.expectedReadSet.user.identity) ||
-                r.fallback.serverId !== r.target.serverId ||
+                r.fallback.serverId !== fileServerId(r.target.name, 'user') ||
                 r.fallback.name !== r.target.name))
           )
             throw invalid();
@@ -475,12 +476,15 @@ export function createTuiMcpSourceMutationPort(
           } else if (
             r.fallback !== null ||
             r.target.name !== input.name ||
-            r.target.serverId !== `mcp-${mcpSha({ name: input.name })}` ||
+            r.target.serverId !== fileServerId(input.name, input.scope) ||
             r.target.rawEntryDigest !==
               mcpSha({
                 version: 1,
                 name: input.name,
-                raw: { ...input.entry, _kiteSourceCreation: { version: 1, operationId: eid } },
+                raw: {
+                  ...mcpDocumentEntry(input.entry),
+                  _kiteSourceCreation: { version: 1, operationId: eid },
+                },
               }) ||
             r.target.transport !== input.entry.type ||
             !r.target.enabled ||

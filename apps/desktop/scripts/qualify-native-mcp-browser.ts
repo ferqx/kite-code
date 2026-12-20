@@ -465,6 +465,7 @@ try {
         createHash('sha256').update(mcpCanonical(value)).digest('hex');
       const source = readMcpSources({
         profilePath: profile.profilePath,
+        userRoot: join(home, '.kite-code'),
         workspacePath: workspaceRoot,
         scope: {
           profileId: profile.profileAccessKey,
@@ -494,13 +495,13 @@ try {
     assert.equal(locateOwnedScope(), undefined, 'setup must not seed the target');
   } else {
     writeFileSync(
-      join(profile.profilePath, 'mcp.json'),
+      join(home, '.kite-code', 'mcp.json'),
       JSON.stringify({
         mcpServers: {
           'window-oauth': {
             type: 'http',
             url: `${server.url.origin}/mcp`,
-            auth: { type: 'oauth', credentialRef: 'owned-native-browser', scopes: ['tools'] },
+            auth: { type: 'oauth', scopes: ['tools'] },
           },
         },
       }),
@@ -508,6 +509,7 @@ try {
     );
     const entry = readMcpSources({
       profilePath: profile.profilePath,
+      userRoot: join(home, '.kite-code'),
       scope: {
         mode: 'user',
         profileId: profile.profileAccessKey,

@@ -17,8 +17,11 @@ import {
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
 import { createPermissionManagement } from '../../src/permission-management';
+import { routeId } from '../../src/user-configuration';
 import { encodeFrames, responseFrames } from '../fixtures/responses-wire';
 import { userConfigurationPath } from '../fixtures/user-configuration-fixture';
+
+const runIdFor = (family: string) => routeId(family, 'actual-' + family);
 
 async function until<T>(
   read: () => Promise<T>,
@@ -170,7 +173,7 @@ async function fixture(
     },
   });
   const models = ['compatible', 'openai', 'deepseek', 'ollama'].map((family) => ({
-    id: family === 'compatible' ? 'a' : family,
+    id: runIdFor(family),
     provider: family,
     model: `actual-${family}`,
     baseURL: `http://127.0.0.1:${provider.port}/${family}/v1`,
@@ -180,7 +183,7 @@ async function fixture(
       : {}),
   }));
   const config = {
-    modelId: 'a',
+    modelId: runIdFor('compatible'),
     models,
     tools: delegateChild
       ? [
@@ -193,10 +196,32 @@ async function fixture(
   };
   privateDirectory(join(root, '.kite-code'));
   const file = userConfigurationPath(root);
-  writeFileSync(file, JSON.stringify(config));
+  const document = (
+    rows: Array<Omit<(typeof models)[number], 'options'> & { options?: object }>,
+  ) => ({
+    agent: { model: 'compatible:actual-compatible' },
+    providers: Object.fromEntries(
+      rows.map((m) => [
+        m.provider,
+        {
+          type: m.provider === 'compatible' ? 'openai-compatible' : m.provider,
+          baseURL: m.baseURL,
+          protocol: m.protocol,
+          credentialRef:
+            Reflect.get(m, 'credentialRef') ??
+            (['openai', 'deepseek'].includes(m.provider)
+              ? 'credential:00000000-0000-0000-0000-000000000001'
+              : undefined),
+          models: { [m.model]: m.options ? { options: m.options } : {} },
+        },
+      ]),
+    ),
+  });
+  writeFileSync(file, JSON.stringify(document(models)));
   let credentialReads = 0;
   const savedKeys = new Map<string, string>();
   const host = createDefaultProcessConfiguration({
+    hostConfiguration: { configuration: { tools: config.tools } },
     userConfigurationPath: file,
     profile,
     credentialBackend: {
@@ -211,7 +236,14 @@ async function fixture(
       },
     },
     permissions: { authorize: async () => ({ allowed: true, revision: 'trusted-fixture' }) },
-    child: [{ id: childSettings.role ?? 'worker', version: '1', modelId: 'openai', toolIds: [] }],
+    child: [
+      {
+        id: childSettings.role ?? 'worker',
+        version: '1',
+        modelId: runIdFor('openai'),
+        toolIds: [],
+      },
+    ],
     ...(delegateChild
       ? {
           // This model-selection fixture authorizes only its exact child and public spawn tool.
@@ -317,6 +349,7 @@ async function fixture(
     queueChildFollowUp(target: string) {
       queuedFollowUp = target;
     },
+    document,
     get credentialReads() {
       return credentialReads;
     },
@@ -337,6 +370,7 @@ async function fixture(
           view: await store.getView('s'),
         }),
         ({ command, view }) => {
+          if (command?.status === 'rejected') throw Error(JSON.stringify(command.receipt));
           const receipt = command?.receipt as { runId?: string } | null;
           return (
             command?.status === 'applied' &&
@@ -367,15 +401,15 @@ test('existing user configuration drives the catalog, saved selection and actual
     writeFileSync(
       f.file,
       JSON.stringify({
-        provider: {
+        providers: {
           custom: {
             type: 'openai-compatible',
             baseURL: endpoint,
-            apiKey: 'OWNED_INLINE_KEY',
-            models: ['user-first', 'user-second'],
+            credentialRef: 'credential:00000000-0000-0000-0000-000000000002',
+            models: { 'user-first': {}, 'user-second': {} },
           },
         },
-        model: 'custom:user-first',
+        agent: { model: 'custom:user-first' },
       }),
     );
     writeFileSync(
@@ -412,7 +446,7 @@ test('existing user configuration drives the catalog, saved selection and actual
     expect(JSON.stringify(read)).not.toContain('OWNED_INLINE_KEY');
     await f.submit('user-first', { kind: 'run.start', content: 'New task: hello' });
     expect(f.requests.at(-1)!.body.model).toBe('user-first');
-    expect(f.requests.at(-1)!.authorization).toBe('Bearer OWNED_INLINE_KEY');
+    expect(f.requests.at(-1)!.authorization).toBe('Bearer fixture');
     await manager.updateModels({
       scope: 'user',
       expectedStoreId: f.base.expectedStoreId,
@@ -421,10 +455,10 @@ test('existing user configuration drives the catalog, saved selection and actual
       expectedReadSet: read.readSet!,
       operation: { kind: 'default', modelId: read.models[1]!.id },
     });
-    expect(JSON.parse(readFileSync(f.file, 'utf8')).model).toBe('custom:user-second');
+    expect(JSON.parse(readFileSync(f.file, 'utf8')).agent.model).toBe('custom:user-second');
     await f.submit('user-second', { kind: 'run.start', content: 'New task: hello' });
     expect(f.requests.at(-1)!.body.model).toBe('user-second');
-    expect(f.credentialReads).toBe(0);
+    expect(f.credentialReads).toBe(2);
     const providers = await manager.readProviders({ expectedStoreId: f.base.expectedStoreId });
     const connection = providers.providers.find((provider) => provider.id === 'compatible')!
       .connections[0]!;
@@ -447,8 +481,10 @@ test('existing user configuration drives the catalog, saved selection and actual
       );
     expect((await saveProvider('keep-root-provider', 'keep')).state).toBe('applied');
     const kept = JSON.parse(readFileSync(f.file, 'utf8'));
-    expect(kept.provider.custom.apiKey).toBe('OWNED_INLINE_KEY');
-    expect(kept.provider.custom.models).toContain('new-disabled');
+    expect(kept.providers.custom.credentialRef).toBe(
+      'credential:00000000-0000-0000-0000-000000000002',
+    );
+    expect(Object.keys(kept.providers.custom.models)).toContain('new-disabled');
     expect(
       (
         await manager.readModels({ scope: 'user', expectedStoreId: f.base.expectedStoreId })
@@ -459,7 +495,7 @@ test('existing user configuration drives the catalog, saved selection and actual
     ).toBe('applied');
     const replaced = readFileSync(f.file, 'utf8');
     expect(replaced).not.toContain('OWNED_REPLACEMENT_KEY');
-    expect(JSON.parse(replaced).provider.custom.apiKey).toBeUndefined();
+    expect(JSON.parse(replaced).providers.custom.apiKey).toBeUndefined();
     await f.submit('user-after-key-save', { kind: 'run.start', content: 'New task: hello' });
     expect(f.requests.at(-1)!.authorization).toBe('Bearer OWNED_REPLACEMENT_KEY');
     await expect(
@@ -478,8 +514,8 @@ test('actual Files read cannot expose the user configuration outside the Profile
   const f = await fixture(false, true);
   try {
     const text = JSON.stringify({
-      ...f.config,
-      privateMarker: 'OWNED_USER_CONFIG_MUST_STAY_PRIVATE',
+      ...f.document(f.config.models),
+      ui: { colorPreset: 'OWNED_USER_CONFIG_MUST_STAY_PRIVATE' },
     });
     writeFileSync(f.file, text);
     const view = await f.submit('protected-user-configuration', {
@@ -501,7 +537,11 @@ test('explicit per-Run model chooses its actual provider route and name while de
   const f = await fixture();
   try {
     for (const family of ['openai', 'deepseek', 'ollama']) {
-      await f.submit(family, { kind: 'run.start', content: 'New task: hello', modelId: family });
+      await f.submit(family, {
+        kind: 'run.start',
+        content: 'New task: hello',
+        modelId: runIdFor(family),
+      });
       const executions = await f.store.listExecutions('s');
       const execution = executions.at(-1)!;
       const input = await f.store.getModelInputSnapshot({ ...f.base, executionId: execution.id });
@@ -522,7 +562,9 @@ test('explicit per-Run model chooses its actual provider route and name while de
       body: { model: 'actual-compatible' },
     });
     expect(f.requests.at(-1)!.body).not.toHaveProperty('reasoning_effort');
-    expect(JSON.parse(readFileSync(f.file, 'utf8'))).toEqual(f.config);
+    expect(JSON.parse(readFileSync(f.file, 'utf8'))).toEqual(
+      JSON.parse(JSON.stringify(f.document(f.config.models))),
+    );
   } finally {
     await f.close();
   }
@@ -537,7 +579,7 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
     const view = await f.submit('effort', {
       kind: 'run.start',
       content: 'New task: hello',
-      modelId: 'openai',
+      modelId: runIdFor('openai'),
       reasoningEffort: 'high',
     });
     const run = view.runs[0]!;
@@ -548,7 +590,8 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
       snapshot: { digest: string; configuration: { models: { id: string; options?: unknown }[] } };
     };
     expect(
-      snapshot.snapshot.configuration.models.find((model) => model.id === 'openai')!.options,
+      snapshot.snapshot.configuration.models.find((model) => model.id === runIdFor('openai'))!
+        .options,
     ).toEqual({ reasoningEffort: 'high' });
     const session = (await f.store.getSession('s'))!;
     const workspace = (await f.store.getWorkspace('w'))!;
@@ -564,12 +607,13 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
     binding = undefined;
     writeFileSync(
       f.file,
-      JSON.stringify({
-        ...f.config,
-        models: f.config.models.map((model) =>
-          model.id === 'openai' ? { ...model, options: { temperature: 0.5 } } : model,
+      JSON.stringify(
+        f.document(
+          f.config.models.map((m) =>
+            m.provider === 'openai' ? { ...m, options: { ...m.options, temperature: 0.5 } } : m,
+          ),
         ),
-      }),
+      ),
     );
     await rejectsCode(
       f.host.resolveRecoveryRunConfiguration!({
@@ -582,7 +626,7 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
       'recovery_configuration_changed',
     );
     expect(f.requests).toHaveLength(1);
-    writeFileSync(f.file, JSON.stringify(f.config));
+    writeFileSync(f.file, JSON.stringify(f.document(f.config.models)));
     const input = await f.store.getModelInputSnapshot({
       ...f.base,
       executionId: (await f.store.listExecutions('s'))[0]!.id,
@@ -591,14 +635,14 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
     await f.submit('ordinary', {
       kind: 'run.start',
       content: 'New task: hello',
-      modelId: 'openai',
+      modelId: runIdFor('openai'),
     });
     expect(f.requests[1]!.body.reasoning_effort).toBe('low');
     const current = await f.store.getSession('s');
     await f.submit('follow', {
       kind: 'input.follow_up',
       content: 'New task: hello',
-      modelId: 'openai',
+      modelId: runIdFor('openai'),
       reasoningEffort: 'minimal',
       afterRunId: null,
       contextSelectionId: current!.contextSelectionId,
@@ -607,7 +651,9 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
     expect((await f.store.getCommand('follow'))!.request).toMatchObject({
       reasoningEffort: 'minimal',
     });
-    expect(JSON.parse(readFileSync(f.file, 'utf8'))).toEqual(f.config);
+    expect(JSON.parse(readFileSync(f.file, 'utf8'))).toEqual(
+      JSON.parse(JSON.stringify(f.document(f.config.models))),
+    );
   } finally {
     await binding?.dispose?.();
     await f.close();
@@ -617,7 +663,13 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
 test('a selected model and effort take effect at an accepted steer in the same Run', async () => {
   const f = await fixture();
   // This embedded host explicitly selects the provider-specific image capability.
-  writeFileSync(f.file, JSON.stringify({ ...f.config, tools: [{ id: 'image.generate' }] }));
+  writeFileSync(
+    f.file,
+    JSON.stringify({
+      ...f.document(f.config.models),
+      agent: { tools: { mode: 'selected', include: ['image.generate'] } },
+    }),
+  );
   f.recordModelUsage();
   const firstResponse = Promise.withResolvers<void>();
   f.holdNextResponse(firstResponse.promise);
@@ -627,7 +679,7 @@ test('a selected model and effort take effect at an accepted steer in the same R
       expectedStoreId: f.base.expectedStoreId,
       commandId: 'first',
       content: 'Start this task',
-      modelId: 'openai',
+      modelId: runIdFor('openai'),
       reasoningEffort: 'high',
     });
     await until(
@@ -643,7 +695,7 @@ test('a selected model and effort take effect at an accepted steer in the same R
       targetRunId: original.id,
       contextSelectionId: session.contextSelectionId,
       content: 'Use the latest selection to continue',
-      modelId: 'a',
+      modelId: runIdFor('compatible'),
       reasoningEffort: 'low',
     });
     expect((await f.store.getCommand('guidance'))?.status).toBe('accepted');
@@ -660,7 +712,7 @@ test('a selected model and effort take effect at an accepted steer in the same R
     expect(run).toMatchObject({
       id: original.id,
       status: 'completed',
-      configuration: { modelId: 'a' },
+      configuration: { modelId: runIdFor('compatible') },
     });
     expect(f.requests.map(({ body }) => [body.model, body.reasoning_effort])).toEqual([
       ['actual-openai', 'high'],
@@ -668,7 +720,11 @@ test('a selected model and effort take effect at an accepted steer in the same R
     ]);
     expect(JSON.stringify(f.requests[1]?.body.messages)).toContain('Use the latest selection');
     expect(JSON.stringify(f.requests[0]!.body.tools ?? [])).toContain('generate_image');
-    expect(JSON.stringify(f.requests[1]!.body.tools ?? [])).not.toContain('generate_image');
+    // Existing sessions retain their tool prefix. The new route cannot call the previous provider's tool.
+    expect(f.requests[1]!.body.tools).toEqual(f.requests[0]!.body.tools);
+    expect(
+      (run!.configuration as { tools: { id: string }[] }).tools.map((t) => t.id),
+    ).not.toContain('image.generate');
     const [oldModel, newModel] = (await f.store.listExecutions('s')).filter(
       ({ kind }) => kind === 'model',
     );
@@ -702,11 +758,11 @@ test('a selected model and effort take effect at an accepted steer in the same R
     expect(oldEstimate.modelBindingDigest).not.toBe(newEstimate.modelBindingDigest);
     expect(defaultEstimate).not.toHaveProperty('modelBindingDigest');
     expect(oldEstimate).toMatchObject({
-      modelId: 'openai',
+      modelId: runIdFor('openai'),
       source: 'reported_baseline',
     });
     expect(newEstimate).toMatchObject({
-      modelId: 'a',
+      modelId: runIdFor('compatible'),
       source: 'reported_baseline',
     });
     expect((await f.client.getCommand('guidance')).receipt).not.toHaveProperty(
@@ -722,9 +778,9 @@ test('a selected model and effort take effect at an accepted steer in the same R
       signal: new AbortController().signal,
     });
     try {
-      expect(recovered.modelId).toBe('a');
+      expect(recovered.modelId).toBe(runIdFor('compatible'));
       expect(recovered.snapshot).toMatchObject({
-        modelSelection: { modelId: 'a', reasoningEffort: 'low' },
+        modelSelection: { modelId: runIdFor('compatible'), reasoningEffort: 'low' },
       });
     } finally {
       await recovered.dispose?.();
@@ -776,15 +832,16 @@ test('every provider sends configured and temporary effort regardless of model c
   try {
     writeFileSync(
       f.file,
-      JSON.stringify({
-        ...f.config,
-        models: f.config.models.map((model) => ({
-          ...model,
-          reasoningSupported: false,
-          options: { reasoningEffort: 'low' },
-          credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
-        })),
-      }),
+      JSON.stringify(
+        f.document(
+          f.config.models.map((model) => ({
+            ...model,
+            reasoningSupported: false,
+            options: { reasoningEffort: 'low' },
+            credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
+          })),
+        ),
+      ),
     );
     const original = readFileSync(f.file, 'utf8');
     const manager = f.host.configurationManagement!(f.runtime);
@@ -850,7 +907,7 @@ test('remote effort rejections retry the same model and effort until a definitiv
       {
         kind: 'run.start',
         content: 'New task: hello',
-        modelId: 'deepseek',
+        modelId: runIdFor('deepseek'),
         reasoningEffort: 'high',
       },
       35_000,
@@ -875,7 +932,7 @@ test('public spawn selects the trusted default child model without inheriting th
     await f.submit('root', {
       kind: 'run.start',
       content: 'delegate',
-      modelId: 'openai',
+      modelId: runIdFor('openai'),
       reasoningEffort: 'high',
     });
     const carrier = await until(
@@ -919,7 +976,7 @@ for (const configuredEffort of ['absent', 'high'] as const) {
       const originalParent = await f.submit('root-effort', {
         kind: 'run.start',
         content: 'New task: delegate the bounded assignment.',
-        modelId: 'a',
+        modelId: runIdFor('compatible'),
         reasoningEffort: 'low',
       });
       const carrier = await until(
@@ -946,7 +1003,7 @@ for (const configuredEffort of ['absent', 'high'] as const) {
       const nextParent = await f.submit('follow-child-effort', {
         kind: 'run.start',
         content: 'New task: continue the same collaborator once.',
-        modelId: 'a',
+        modelId: runIdFor('compatible'),
         reasoningEffort: 'low',
       });
       expect(nextParent.commandRun.status).toBe('completed');
@@ -988,7 +1045,7 @@ for (const configuredEffort of ['absent', 'high'] as const) {
       );
       expect(
         nextBinding.snapshot.configuration.configuration.models.find(
-          (model) => model.id === 'openai',
+          (model) => model.id === runIdFor('openai'),
         )!.options,
       ).toEqual(configuredEffort === 'absent' ? undefined : { reasoningEffort: 'high' });
       const childWire = f.requests.filter((request) => request.body.model === 'actual-openai');
@@ -1028,7 +1085,7 @@ test('a Chat parent keeps its protocol while its independent child uses a truste
     const view = await f.submit('parent-chat-child-responses', {
       kind: 'run.start',
       content: 'New task: hello',
-      modelId: 'a',
+      modelId: runIdFor('compatible'),
       reasoningEffort: 'high',
     });
     expect(view.commandRun.status).toBe('completed');
@@ -1042,12 +1099,12 @@ test('a Chat parent keeps its protocol while its independent child uses a truste
     const childRun = child.runs[0]!;
     expect(childRun.status, childRun.reason ?? undefined).toBe('completed');
     expect(childRun.configuration).toMatchObject({
-      modelId: 'openai',
+      modelId: runIdFor('openai'),
       snapshot: {
         configuration: {
           configuration: {
             models: expect.arrayContaining([
-              expect.objectContaining({ id: 'openai', protocol: 'responses' }),
+              expect.objectContaining({ id: runIdFor('openai'), protocol: 'responses' }),
             ]),
           },
         },

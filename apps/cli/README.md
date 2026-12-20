@@ -230,7 +230,7 @@ Windows x64 的开发 CLI 和安装版标准命令接入原生私有文件端口
 
 backup/restore/reconcile/GC 复用 Agent 外置 profile-use exclusive OS 锁；busy 非零退出且不结束所属进程。status 只输出 journal 观察，reconcile 绑定其中准确 restoreId/digest 和 complete/rollback；普通任务入口不会自动修复未完成 journal。失败只打印有限错误码，不输出 raw stack 或配置正文。
 
-当前 JSON 明确 `coverage.profileComplete:false`：包括SQLite、被引用不可变媒体，以及分别采集的实际config.jsonc原字节和Desktop私有UI一致副本；缺文件如实记录absent，TUI未提交文本由真实 `ui/tui.json` owner 纳入采集，终端显示偏好 `ui/preferences.jsonc` 也按完整原字节采集（含损坏 JSONC，不静默修复）。原配置可能含敏感内容，0600保存，不解析vault或自动redact。恢复保留旧目录，发布备份中实际存在的config/UI，保留原草稿和创建身份；credentials/vault及未采集私有文件仍缺失，不能把该命令解释为完整W19/profile资格。底层身份、fencing、目录发布与 engine/platform 资格见 [maintenance owner](../../packages/agent/src/maintenance/README.md)。
+当前 JSON 明确 `coverage.profileComplete:false`：包括SQLite、被引用不可变媒体，以及分别采集的实际config.jsonc原字节和Desktop私有UI一致副本；缺文件如实记录absent，TUI未提交文本由真实 `ui/tui.json` owner 纳入采集，遗留的 `ui/preferences.jsonc` 仍按完整原字节采集，当前用户主文件中的终端显示偏好不随 Profile 还原（含损坏 JSONC，不静默修复）。原配置可能含敏感内容，0600保存，不解析vault或自动redact。恢复保留旧目录，发布备份中实际存在的config/UI，保留原草稿和创建身份；credentials/vault及未采集私有文件仍缺失，不能把该命令解释为完整W19/profile资格。底层身份、fencing、目录发布与 engine/platform 资格见 [maintenance owner](../../packages/agent/src/maintenance/README.md)。
 
 `coverage.desktopUi.supportedUserVersions` 仍输出 DB1–9。实际备份资产及其闭合格式以选定 manifest 为准，DB11–13 对应 v21。源码外 maintenance fixture 沿正式 `packages:external` 构建公开入口并复制实际 npm 闭包，构造失败先确认 Store 关闭才清理所属目录。四个 argv 场景分别验证原字节、原身份、busy 和准确 journal 决定。
 
@@ -329,7 +329,7 @@ Ctrl+C 中止该客户端的查询等待并返回130；共享模式仅detach，�
 
 ## 开发 TUI 显示偏好
 
-`/theme` 与 `/language` 使用本机宿主 [tui-preferences.ts](host/tui-preferences.ts)，通过 UI 的有限 preference port 读写当前 profile 的 `ui/preferences.jsonc`。默认 `language: system`、`colorPreset: teal`、`theme: dark`；基础 `theme` 支持手工配置 dark/light。语言可选 system、zh-CN、en-US，配色可选 teal、blue、purple、cyan、mono。macOS 的 system 优先有界读取 AppleLanguages，再使用 Intl locale；其他平台使用 Intl。该新数据基线不读取旧用户目录，也不写模型用户文件 `~/.kite-code/kite-code.jsonc`。
+`/theme` 与 `/language` 使用本机宿主 [tui-preferences.ts](host/tui-preferences.ts)，通过 UI 的有限 preference port 读写用户 `~/.kite-code/kite-code.jsonc` 的 ui 对象。默认 `language: system`、`colorPreset: blue`、`theme: dark`；基础 `theme` 支持手工配置 dark/light。语言可选 system、zh-CN、en-US，配色可选 teal、blue、purple、cyan、mono。macOS 的 system 优先有界读取 AppleLanguages，再使用 Intl locale；其他平台使用 Intl。该新数据基线不读取旧用户目录，也不写模型用户文件 `~/.kite-code/kite-code.jsonc`。
 
 宿主持续持有 profile shared lease，读取和发布时核实原真实使用权、私有路径及文件；实际保存复用 configuration leaf 的稳定短文件锁、完整字节 SHA CAS、JSONC 单字段编辑和持久原子替换，保留无关字段与可保留注释。损坏、非法值、links、宽权限或失效 lease 局部拒绝。旧 revision 冲突不自动重试；另一个终端写入后需重新读取再明确选择。保存失败保留原显示值，发布后无法确认则报告有限 unknown 原因并允许重读。偏好文件纳入维护备份原字节资产，文件锁本身不进入备份。
 

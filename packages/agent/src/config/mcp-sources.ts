@@ -23,6 +23,7 @@ import {
 } from '../platform/locks';
 import { defaultWindowsPathSecurity, privateDirectory } from '../platform/windows-path-security';
 import {
+  fileServerId,
   isManagedPluginMcpApprovalProof,
   isMcpRegistryCredential,
   type ManagedPluginMcpApprovalProof,
@@ -30,6 +31,7 @@ import {
   type McpSourceEntry,
   managedPluginMcpServerId,
   managedPluginMcpSourcePathDigest,
+  mcpDocumentEntry,
   mcpReservedEnvironment,
   mcpSecretName,
   validateMcpSourceEntry,
@@ -97,6 +99,7 @@ export type ManagedPluginMcpSource = ManagedPluginMcpApprovalProof & { name: str
 export interface McpSourceOptions {
   /** Trusted host roots, not client supplied paths. No home discovery. */
   profilePath: string;
+  userRoot: string;
   workspacePath?: string;
   scope: McpSourceScope | McpUserSourceScope;
   /** Explicit finite non-secret variable supply; never process.env. */
@@ -290,6 +293,9 @@ function root(path: string, security?: WindowsPathSecurity, privateRoot = true) 
   }
   return { path: requested, identity: hash({ path: requested, dev: stat.dev, ino: stat.ino }) };
 }
+export function mcpProfileRootIdentity(path: string) {
+  return root(path, defaultWindowsPathSecurity()).identity;
+}
 function json(text: string): JsonObject {
   const errors: ParseError[] = [];
   const value: unknown = parse(text, errors, { allowTrailingComma: true });
@@ -428,7 +434,20 @@ function inspect(
     exists = raw.exists;
     etag = raw.etag;
     if (raw.text === null) fail('mcp_source_invalid_utf8');
-    return { path, identity, exists, etag, value: json(raw.text), error: null };
+    const value = json(raw.text);
+    if (path.endsWith('/mcp.json') || path.endsWith('\\mcp.json')) {
+      try {
+        JSON.parse(raw.text);
+      } catch {
+        fail('mcp_source_invalid');
+      }
+      if (
+        !closed(value, ['mcpServers']) ||
+        (value.mcpServers !== undefined && !record(value.mcpServers))
+      )
+        fail('mcp_source_invalid');
+    }
+    return { path, identity, exists, etag, value, error: null };
   } catch (error) {
     return {
       path,
@@ -563,7 +582,11 @@ function userOnlyFields(raw: unknown) {
     return Array.isArray(raw.envPassthrough) && raw.envPassthrough.length > 0;
   return (
     raw.type === 'http' &&
-    (raw.certificate !== undefined ||
+    ((record(raw.auth) &&
+      (raw.auth.type === 'bearer' ||
+        raw.auth.type === 'credential' ||
+        raw.auth.clientSecretRef !== undefined)) ||
+      raw.certificate !== undefined ||
       typeof raw.bearerTokenEnv === 'string' ||
       (record(raw.headersFromEnv) && Object.keys(raw.headersFromEnv).length > 0) ||
       (record(raw.headers) && Object.keys(raw.headers).length > 0))
@@ -580,12 +603,39 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
     if (text.includes('${') || !string(text)) fail('mcp_variable_unavailable');
     return text;
   };
-  const type = raw.type ?? 'stdio';
-  if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') fail('mcp_server_invalid');
-  if (raw.required !== undefined && typeof raw.required !== 'boolean') fail('mcp_server_invalid');
+  const type = raw.type;
+  const common = ['type', 'enabled', 'timeoutMs', 'name', '_kiteSourceCreation'];
+  const fields =
+    type === 'http'
+      ? ['url', 'headers', 'headersFromEnv', 'certificate', 'auth']
+      : ['command', 'args', 'env', 'envPassthrough', 'cwd'];
   if (
-    raw.timeout !== undefined &&
-    (typeof raw.timeout !== 'number' || !Number.isFinite(raw.timeout) || raw.timeout <= 0)
+    !closed(raw, [...common, ...fields]) ||
+    (raw.name !== undefined && !string(raw.name)) ||
+    (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') ||
+    (raw.timeoutMs !== undefined &&
+      (typeof raw.timeoutMs !== 'number' ||
+        !Number.isSafeInteger(raw.timeoutMs) ||
+        raw.timeoutMs < 1 ||
+        raw.timeoutMs > 60000))
+  )
+    fail('mcp_server_invalid');
+  if (record(raw.auth) && raw.auth.type === 'bearer') {
+    if (
+      !closed(raw.auth, ['type', 'tokenEnv']) ||
+      !string(raw.auth.tokenEnv) ||
+      raw.headersFromEnv !== undefined
+    )
+      fail('mcp_auth_unavailable');
+    raw = { ...raw, bearerTokenEnv: raw.auth.tokenEnv };
+    delete raw.auth;
+  }
+  if (
+    record(raw.env) &&
+    Array.isArray(raw.envPassthrough) &&
+    Object.keys(raw.env).some(
+      (key) => Array.isArray(raw.envPassthrough) && raw.envPassthrough.includes(key),
+    )
   )
     fail('mcp_server_invalid');
   let transport: JsonObject;
@@ -659,23 +709,19 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
   else if (
     type === 'http' &&
     auth.type === 'credential' &&
-    closed(auth, ['type', 'credentialRef', 'profile', 'header', 'scheme']) &&
+    closed(auth, ['type', 'credentialRef']) &&
     typeof auth.credentialRef === 'string' &&
-    credential.test(auth.credentialRef) &&
-    (auth.profile === undefined || string(auth.profile)) &&
-    (auth.header === undefined || auth.header === 'Authorization') &&
-    (auth.scheme === undefined || auth.scheme === 'Bearer')
+    credential.test(auth.credentialRef)
   ) {
     transport.auth = {
       type: 'credential',
       credentialRef: auth.credentialRef,
-      profile: auth.profile ?? 'default',
+      profile: 'default',
     };
   } else if (
     type === 'http' &&
     auth.type === 'oauth' &&
-    closed(auth, ['type', 'credentialRef', 'scopes', 'clientId', 'clientSecretRef']) &&
-    (auth.credentialRef === undefined || authText(auth.credentialRef, 128)) &&
+    closed(auth, ['type', 'scopes', 'clientId', 'clientSecretRef']) &&
     (auth.clientId === undefined || authText(auth.clientId, 2048)) &&
     (auth.clientSecretRef === undefined ||
       (typeof auth.clientSecretRef === 'string' && credential.test(auth.clientSecretRef))) &&
@@ -692,17 +738,26 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
   ) {
     transport.auth = {
       type: 'oauth',
-      profile: auth.credentialRef ?? 'oauth',
+      profile: 'oauth',
       scopes: auth.scopes ?? [],
       ...(auth.clientId === undefined ? {} : { clientId: auth.clientId }),
       ...(auth.clientSecretRef === undefined ? {} : { clientSecretRef: auth.clientSecretRef }),
     };
   } else fail('mcp_auth_unavailable');
-  if (raw.timeout !== undefined) transport.timeout = raw.timeout;
+  if (raw.timeoutMs !== undefined) transport.timeout = raw.timeoutMs;
   // No declaration may self-assert Tool effects, annotation trust or retry authority.
   for (const key of ['trust', 'enabledTools', 'disabledTools', 'tools'])
     if (raw[key] !== undefined) fail('mcp_policy_unavailable');
   return transport;
+}
+
+// Offline conversion must reject malformed entries before publishing any of them.
+export function validateMcpMigration(servers: JsonObject, scope: 'user' | 'workspace') {
+  for (const [name, entry] of Object.entries(servers)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) fail('mcp_server_invalid');
+    if (scope === 'workspace' && userOnlyFields(entry)) fail('mcp_user_configuration_required');
+    normalize(entry, {});
+  }
 }
 
 /** Validate host-projected declarations without changing legacy HTTP source identities. */
@@ -815,12 +870,18 @@ export function readMcpSources(
   const workspace = options.workspacePath
     ? root(options.workspacePath, options.windowsPathSecurity, false)
     : null;
+  // Resolve ancestor aliases (notably macOS /var) without following the configuration directory itself.
+  const requested = options.userRoot;
+  const userRoot = existsSync(dirname(requested))
+    ? join(realpathSync(dirname(requested)), basename(requested))
+    : requested;
   const persistentScopeDigest = hash({
     profileId: options.scope.profileId,
     storeId: options.scope.storeId,
     workspaceId: options.scope.workspaceId,
     profile: profile.identity,
-    workspace: workspace?.identity ?? null,
+    workspace:
+      workspace && join(workspace.path, '.kite-code') !== userRoot ? workspace.identity : null,
   });
   const scopeDigest = globalUser
     ? hash({ domain: 'kite-user-mcp-source-read-v1', persistentScopeDigest })
@@ -840,9 +901,17 @@ export function readMcpSources(
     pathDigest: hash(path),
     rootIdentity,
   });
-  const userPath = join(profile.path, 'mcp.json');
-  const workspacePath = workspace ? join(workspace.path, '.kite-code', 'mcp.json') : null;
-  const user = inspect(userPath, identity('user', userPath, profile.identity), options);
+  const userPath = join(userRoot, 'mcp.json');
+  const directory = existsSync(userRoot) ? root(userRoot, options.windowsPathSecurity) : undefined;
+  // Taking the first write lock may create the directory. For an absent declaration
+  // bind absence to its canonical path, then pin the directory as soon as a file exists.
+  const userIdentity =
+    directory && existsSync(userPath) ? directory.identity : hash({ path: userRoot, absent: true });
+  const workspacePath =
+    workspace && join(workspace.path, '.kite-code') !== userRoot
+      ? join(workspace.path, '.kite-code', 'mcp.json')
+      : null;
+  const user = inspect(userPath, identity('user', userPath, userIdentity), options);
   const project =
     workspace && workspacePath
       ? inspect(workspacePath, identity('workspace', workspacePath, workspace.identity), options)
@@ -904,12 +973,16 @@ export function readMcpSources(
   }[] = [...allNames].map((name) => {
     const document = projectServers && Object.hasOwn(projectServers, name) ? project! : user;
     return {
-      id: `mcp-${hash({ name })}`,
+      id: fileServerId(name, document.identity.kind),
       name,
       raw: document === project ? projectServers![name]! : userServers![name]!,
       source: document.identity,
     };
   });
+  for (const [name, raw] of Object.entries(userServers ?? {})) {
+    if (projectServers && Object.hasOwn(projectServers, name))
+      declarations.push({ id: fileServerId(name, 'user'), name, raw, source: user.identity });
+  }
   for (const plugin of plugins) {
     declarations.push({
       id: managedPluginMcpServerId(plugin.pluginId, plugin.name),
@@ -1279,7 +1352,7 @@ function entryDeclaration(
     reason = error instanceof ConfigurationError ? error.message : 'mcp_server_invalid';
   }
   return {
-    serverId: `mcp-${hash({ name })}`,
+    serverId: fileServerId(name, document.identity.kind),
     name,
     source: document.identity,
     rawEntryDigest: hash({ version: 1, name, raw }),
@@ -1321,7 +1394,7 @@ function sourceEntryPreview(
 function originalEntryName(document: McpSourceDocument, serverId: string): string {
   const names = document.value?.mcpServers;
   const matches = record(names)
-    ? Object.keys(names).filter((name) => `mcp-${hash({ name })}` === serverId)
+    ? Object.keys(names).filter((name) => fileServerId(name, document.identity.kind) === serverId)
     : [];
   if (matches.length !== 1) fail('mcp_source_entry_conflict');
   return matches[0]!;
@@ -1385,7 +1458,7 @@ export function writeMcpSourceEntry(
       throw error;
     }
     try {
-      normalize(mutation.entry, {});
+      normalize(mcpDocumentEntry(mutation.entry), {});
     } catch (error) {
       if (error instanceof ConfigurationError) throw error;
       fail('mcp_server_invalid');
@@ -1411,7 +1484,10 @@ export function writeMcpSourceEntry(
   if (!target) fail('mcp_source_scope_invalid');
   const added =
     mutation.kind === 'add'
-      ? { ...mutation.entry, _kiteSourceCreation: { version: 1, operationId: options.operationId } }
+      ? {
+          ...mcpDocumentEntry(mutation.entry),
+          _kiteSourceCreation: { version: 1, operationId: options.operationId },
+        }
       : null;
   const preview = (state: ReturnType<typeof readMcpSources>): McpSourceEntryPreview => {
     const document = mutation.scope === 'user' ? state.user : state.workspace;

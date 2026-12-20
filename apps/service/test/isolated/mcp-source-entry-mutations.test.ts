@@ -50,7 +50,7 @@ async function fixture(options: { mode?: 'full' | 'auto' | 'deny'; observer?: st
   privateDirectory(profile.profilePath);
   const user = join(profile.profilePath, 'mcp.json');
   const project = join(workspace, '.kite-code', 'mcp.json');
-  const originalUser = `// retained user comment\r\n{"env":{"UNRELATED":"${placeholder}"},"unknown":{"keep":true},"mcpServers":{"shared":{"type":"http","url":"https://controlled.invalid/user"}}}\r\n`;
+  const originalUser = `{"mcpServers":{"shared":{"type":"http","url":"https://controlled.invalid/user"},"unrelated":{"type":"stdio","command":"/bin/true","env":{"UNRELATED":"${placeholder}"}}}}\r\n`;
   writeFileSync(user, originalUser, { mode: 0o600 });
   writeFileSync(project, '{"mcpServers":{}}\n', { mode: 0o600 });
   let variables: Record<string, string> = { KEPT: 'original' };
@@ -348,7 +348,11 @@ test('default ordinary Add and Remove have independent Ask and exact shadow prev
     expect(obj(saved.receipt).operationId).toBe(added.id);
     expect(obj(saved.mutation).id).toBe(`mcp-entry-${added.id}`);
     const d = await f.directory();
-    const item = obj((d.items as Json[]).find((value) => obj(value).name === 'shared'));
+    const item = obj(
+      (d.items as Json[]).find(
+        (value) => obj(value).name === 'shared' && obj(obj(value).source).kind === 'workspace',
+      ),
+    );
     expect(item.reason).toBe('mcp_project_approval_pending');
     const preview = await f.query('mcp.source.entry.preview', {
       scope: 'workspace',
@@ -405,8 +409,10 @@ test('basic user STDIO Add stores a declaration without launch and same-layer du
     expect((await f.history('duplicate')).phase).toBe('failed');
     expect(readFileSync(f.user)).toEqual(before);
     expect(before.toString()).toContain(`"env":{"UNRELATED":"${placeholder}"}`);
-    expect(before.toString()).toContain('"unknown":{"keep":true}');
-    expect(before.toString()).toContain('// retained user comment\r\n');
+    expect(JSON.parse(before.toString()).mcpServers.shared.url).toBe(
+      'https://controlled.invalid/user',
+    );
+    expect(before.toString().endsWith('\r\n')).toBe(true);
     await f.noExecutionSideEffects();
   } finally {
     await f.close();

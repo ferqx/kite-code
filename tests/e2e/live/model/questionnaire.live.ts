@@ -13,6 +13,7 @@ import type { ModelAdapter, ModelRequest, ModelUsage } from '@kite-ai/ai';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { createUserConfiguration, parseModelPreset } from '@kite-ai/service/configuration';
 import { createWorkspaceAssembly } from '../../../../apps/service/src/assembly';
+import { modelCredentialNamespace } from './profile-credentials';
 
 // Explicit, isolated fixture only. No ordinary app switch can enable this driver.
 if (process.env.KITE_RUN_LIVE_QUESTIONNAIRE !== '1')
@@ -55,12 +56,14 @@ async function main() {
   const protocol = selected.protocol ?? 'chat-completions';
   check(protocol === 'chat-completions' || protocol === 'responses', 'protocol_invalid');
   const vault = createCredentialVault({
-    backend: createOsCredentialBackend({ service: 'kite-agent', accountNamespace: 'user-models' }),
+    backend: createOsCredentialBackend({
+      service: 'kite-agent',
+      accountNamespace: modelCredentialNamespace(),
+    }),
   });
   const apiKey =
     typeof selected.credentialRef === 'string'
-      ? (configuration.resolveCredential(selected.credentialRef) ??
-        (await vault.resolve(selected.credentialRef)))
+      ? await vault.resolve(selected.credentialRef)
       : undefined;
   const preset = parseModelPreset(selected.options);
   const fetchProvider: typeof fetch = Object.assign(

@@ -52,19 +52,33 @@ export {
   type McpSourceServer,
   type McpUserSourceCredentialBinding,
   type McpUserSourceScope,
+  mcpProfileRootIdentity,
   readMcpSourceEntryPreview,
   readMcpSources,
   userMcpSourceBinding,
+  validateMcpMigration,
   writeMcpSourceEntry,
   writeMcpSourceMetadata,
   writeUserMcpSourceCredentialBinding,
 } from './mcp-sources';
+export { migrateConfigurationFile } from './migration';
 export { validInitialModelSettings, validRemovedModelNames } from './model-settings';
 export {
   createOsCredentialBackend,
   type NativeCredentialEntry,
   type NativeCredentialFactory,
 } from './os-credentials';
+export {
+  isResourceSelector,
+  type ResourceRules,
+  type ResourceSelector,
+  readSelector,
+  resourceFilter,
+  resourceSelectionEdit,
+  selectedSources,
+  sourceReference,
+  toggleResource,
+} from './resource-selection';
 export {
   ConfigurationError,
   type ConfigurationSnapshot,

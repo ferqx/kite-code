@@ -1320,7 +1320,7 @@ export function decodeMcpSourceRemovalPreview(result: QueryResponse): McpSourceR
     if (
       target.source.kind !== 'workspace' ||
       fallback.source.kind !== 'user' ||
-      target.serverId !== fallback.serverId ||
+      target.serverId === fallback.serverId ||
       target.name !== fallback.name
     )
       throw mutationInvalid();

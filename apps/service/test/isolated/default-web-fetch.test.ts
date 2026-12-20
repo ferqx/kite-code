@@ -145,18 +145,19 @@ async function fixture(off = false, automatic = false, stockMode?: 'accept_edits
       );
     },
   });
-  const configuration: { modelId: string; models: unknown[]; tools: Record<string, unknown>[] } = {
-    modelId: 'local',
-    models: [
-      {
-        id: 'local',
-        provider: 'compatible',
-        model: 'local',
+  const configuration: Record<string, unknown> = {
+    providers: {
+      local: {
+        type: 'openai-compatible',
         baseURL: `http://127.0.0.1:${provider.port}/v1`,
+        models: { local: {} },
         ...(automatic ? { credentialRef: 'credential:12345678-1234-1234-1234-123456789abc' } : {}),
       },
-    ],
-    tools: [{ id: 'web_fetch', definitionVersion: '1' }],
+    },
+    agent: {
+      model: 'local:local',
+      tools: { mode: 'selected', include: ['ask_user', 'web_fetch'] },
+    },
   };
   const configPath = join(profile.profilePath, 'config.jsonc');
   const save = () => writeFileSync(configPath, JSON.stringify(configuration));
@@ -165,6 +166,7 @@ async function fixture(off = false, automatic = false, stockMode?: 'accept_edits
     ? { mode: 'off' as const }
     : { mode: 'allowlist' as const, hosts: ['fixture.test'] };
   const host = createDefaultProcessConfiguration({
+    hostConfiguration: { configuration: { tools: [{ id: 'web_fetch', definitionVersion: '1' }] } },
     userConfigurationPath: `${profile.profilePath}/config.jsonc`,
     profile,
     credentialBackend: {
@@ -555,11 +557,7 @@ test('JSONC cannot set Web resource options or stale definition versions; failur
       expect(result.command.status).toBe('rejected');
       expect(f.counts()).toEqual({ dns: 0, network: 0, provider: 0 });
       expect(result.execution).toBeUndefined();
-      expect(JSON.stringify(result.publicCommand.receipt)).toContain(
-        tool.definitionVersion === 'incorrect'
-          ? 'tool_definition_version_unavailable'
-          : 'unsupported_tool_options',
-      );
+      expect(JSON.stringify(result.publicCommand.receipt)).toContain('invalid_configuration');
     }
   } finally {
     await f.close();
@@ -743,11 +741,11 @@ test('default Service needs no proxy configuration, freezes the discovered exit 
       outcome: 'failed',
       content: 'web_proxy_protocol_unsupported',
     });
-    Object.assign(f.configuration, { webFetch: { proxy: f.proxyEndpoint } });
+    Object.assign(f.configuration, { network: { webFetch: { proxy: f.proxyEndpoint } } });
     f.save();
     const manual = await f.run('/complete');
     expect(manual.execution?.status).toBe('succeeded');
-    Object.assign(f.configuration, { webFetch: { proxy: 'socks5://127.0.0.1:1080' } });
+    Object.assign(f.configuration, { network: { webFetch: { proxy: 'socks5://127.0.0.1:1080' } } });
     f.save();
     const invalidBefore = f.requests.length;
     const invalidCredentials = f.credentialReads();
@@ -759,8 +757,9 @@ test('default Service needs no proxy configuration, freezes the discovered exit 
     expect(f.requests.length).toBe(invalidBefore);
     expect(f.credentialReads()).toBe(invalidCredentials);
     process.env.HTTPS_PROXY = f.proxyEndpoint;
+    mkdirSync(join(f.workspace, '.kite-code'), { recursive: true });
     writeFileSync(
-      join(f.workspace, 'kite-agent.jsonc'),
+      join(f.workspace, '.kite-code', 'kite-code.jsonc'),
       JSON.stringify({ webFetch: { proxy: 'direct' } }),
     );
     const before = f.requests.length;

@@ -15,7 +15,9 @@ async function configurationStamp(root: string) {
   try {
     const uri = new URL(root);
     if (uri.protocol !== 'file:' || (uri.hostname && uri.hostname !== 'localhost')) return;
-    const info = await lstat(join(fileURLToPath(uri), 'kite-agent.jsonc'), { bigint: true });
+    const info = await lstat(join(fileURLToPath(uri), '.kite-code', 'kite-code.jsonc'), {
+      bigint: true,
+    });
     if (info.isFile()) return [info.ino, info.ctimeNs, info.mtimeNs, info.size].join('/');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent';

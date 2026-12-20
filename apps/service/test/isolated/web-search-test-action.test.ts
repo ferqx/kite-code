@@ -312,24 +312,28 @@ test('the Service sends the test probe only to an explicitly selected DeepSeek a
   const accounts = ['primary', 'secondary'] as const;
   type Account = (typeof accounts)[number];
   const aliases = new Map<string, Account>();
-  const providers: Record<string, { type: string; credentialRef: string; models: string[] }> = {};
+  const providers: Record<
+    string,
+    { type: string; credentialRef: string; models: Record<string, object> }
+  > = {};
   for (const account of accounts) {
     const value = crypto.randomUUID();
     aliases.set(`Bearer ${value}`, account);
     providers[account] = {
       type: 'deepseek',
       credentialRef: (await vault.put(value)).id,
-      models: ['deepseek-flash'],
+      models: { 'deepseek-flash': {} },
     };
   }
   const configure = (selected?: Account) =>
     writeFileSync(
       file,
       JSON.stringify({
-        provider: providers,
-        ...(selected ? { model: `${selected}:deepseek-flash` } : {}),
-        tools: [],
-        skills: [],
+        providers,
+        agent: {
+          ...(selected ? { model: `${selected}:deepseek-flash` } : {}),
+          skills: { mode: 'none' },
+        },
       }),
       { mode: 0o600 },
     );

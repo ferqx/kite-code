@@ -345,8 +345,48 @@ export function translateOriginalTestConfig(input: Record<string, unknown> = {})
   };
   for (const key of ['modelId', 'models', 'tools', 'skills', 'mcp'])
     if (input[key] !== undefined) configuration[key] = input[key];
+  const entries = configuration.models as {
+    id: string;
+    model: string;
+    baseURL: string;
+    options?: unknown;
+  }[];
+  const selected = entries.find((m) => m.id === id) ?? entries[0]!;
+  const providers = Object.fromEntries(
+    entries.map((m) => [
+      m.id,
+      {
+        type: 'openai-compatible',
+        baseURL: m.baseURL,
+        models: { [m.model]: { options: m.options } },
+      },
+    ]),
+  );
+  const resources = Object.fromEntries(
+    ['tools', 'mcp'].flatMap((k) => {
+      const rows = configuration[k];
+      if (!Array.isArray(rows)) return [];
+      return [
+        [
+          k,
+          {
+            mode: 'selected',
+            include: rows
+              .filter((row) => row.enabled !== false)
+              .map((row) => (typeof row === 'string' ? row : row.id)),
+          },
+        ],
+      ];
+    }),
+  );
   return {
-    configuration,
+    configuration: {
+      providers,
+      agent: { model: selected.id + ':' + selected.model, ...resources },
+      ui: { language, colorPreset: 'blue' },
+      skillSources: configuration.skills,
+    },
+
     permissionMode: mode as TestWorkspace['permissionMode'],
     language: language as 'zh-CN' | 'en-US' | 'system',
   };
@@ -354,9 +394,8 @@ export function translateOriginalTestConfig(input: Record<string, unknown> = {})
 /** Project fixtures retain tools and extensions without user model routes. */
 export function translateOriginalProjectTestConfig(input: Record<string, unknown> = {}) {
   const configuration = translateOriginalTestConfig(input).configuration;
-  for (const key of ['models', 'modelId', 'provider', 'model', 'disabledModels', 'modelOptions'])
-    delete configuration[key];
-  return configuration;
+  const { model, ...agent } = configuration.agent;
+  return { agent, skillSources: configuration.skillSources };
 }
 export function createTestWorkspace(opts?: {
   files?: Record<string, string>;
@@ -373,11 +412,6 @@ export function createTestWorkspace(opts?: {
   privateDirectory(join(profile.profilePath, 'ui'));
   const configPath = ownedUserConfiguration(home).path;
   writeFileSync(configPath, JSON.stringify(translated.configuration, null, 2), { mode: 0o600 });
-  writeFileSync(
-    join(profile.profilePath, 'ui', 'preferences.jsonc'),
-    JSON.stringify({ language: translated.language, colorPreset: 'teal' }, null, 2),
-    { mode: 0o600 },
-  );
   for (const [path, content] of Object.entries(opts?.files ?? opts?.workspaceFiles ?? {})) {
     const target = join(workspace, path);
     mkdirSync(join(target, '..'), { recursive: true });
@@ -388,7 +422,7 @@ export function createTestWorkspace(opts?: {
   if (projectInput) {
     mkdirSync(projectDirectory, { recursive: true, mode: 0o700 });
     writeFileSync(
-      join(workspace, 'kite-agent.jsonc'),
+      join(projectDirectory, 'kite-code.jsonc'),
       JSON.stringify(translateOriginalProjectTestConfig(projectInput), null, 2),
       { mode: 0o600 },
     );
@@ -396,7 +430,7 @@ export function createTestWorkspace(opts?: {
   const mcp = opts?.configOverrides?.mcpServers;
   if (mcp && typeof mcp === 'object')
     writeFileSync(
-      join(profile.profilePath, 'mcp.json'),
+      join(home, '.kite-code', 'mcp.json'),
       JSON.stringify({ mcpServers: mcp }, null, 2),
       { mode: 0o600 },
     );

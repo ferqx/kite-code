@@ -1,13 +1,17 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
+import { dirname } from 'node:path';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import {
   type createCredentialVault,
   type McpPrivateSourceEntry,
   type McpSourceOptions,
   mcpCanonical,
+  type ResourceSelector,
   readConfigurationFile,
   readMcpSources,
+  resourceSelectionEdit,
+  selectedSources,
   updateConfigurationFile,
   userMcpSourceBinding,
   validateMcpSourceEntry,
@@ -33,6 +37,7 @@ import {
   type Tool,
 } from '@modelcontextprotocol/client';
 import { ListToolsResultSchema } from '@modelcontextprotocol/core';
+import { userSettings } from './configuration-document';
 import {
   type UserMcpOperationResult,
   UserMcpOperationResultSchema,
@@ -62,7 +67,6 @@ import {
 import { openMcpOAuthBrowser } from './mcp-oauth-browser';
 import { createMcpOAuthSession, type McpOAuthSessionOptions } from './mcp-oauth-session';
 import { acquireUserMcpOAuth, userMcpOAuthScope } from './user-mcp-credentials';
-import { disabledUserMcpSources } from './user-mcp-selection';
 
 export interface UserMcpIdentity {
   expectedStoreId: string;
@@ -257,6 +261,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
   function sourceOptions(): McpSourceOptions {
     if (!storeId) throw new AgentError('store_unavailable');
     return {
+      userRoot: dirname(options.userConfigurationPath),
       profilePath: profile.profilePath,
       scope: {
         mode: 'user',
@@ -276,16 +281,16 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       path: options.userConfigurationPath,
       windowsPathPolicy: 'private',
     });
-    if (
-      user.value.mcp !== undefined &&
-      (!Array.isArray(user.value.mcp) ||
-        user.value.mcp.some((entry) => !obj(entry).id || typeof obj(entry).id !== 'string'))
-    )
+    let selection: ResourceSelector | undefined;
+    try {
+      selection = userSettings(user.value).agent?.mcp;
+    } catch {
       throw new AgentError('mcp_configuration_unavailable');
-    disabledUserMcpSources(user.value);
+    }
     return {
       source,
       state,
+      selection,
       user,
       readSet: hash({
         source: state.readSet,
@@ -296,11 +301,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
   }
   function selected(observed: ReturnType<typeof observe>, entry: McpPrivateSourceEntry) {
     if (!entry.server.enabled) return false;
-    const selection = observed.user.value.mcp;
-    if (selection === undefined)
-      return !disabledUserMcpSources(observed.user.value).includes(entry.server.id);
-    const chosen = (selection as Json[]).find((item) => obj(item).id === entry.server.id);
-    return chosen !== undefined && obj(chosen).enabled !== false;
+    return selectedSources([entry.server], observed.selection).has(entry.server);
   }
   function active(observed: ReturnType<typeof observe>, entry: McpPrivateSourceEntry) {
     return preview()?.name === entry.server.name || selected(observed, entry);
@@ -920,26 +921,19 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
             }
           }
           if (op.kind === 'enabled') {
-            const current = observe(),
-              defaults = current.user.value.mcp === undefined;
-            const next: Json[] = defaults
-              ? disabledUserMcpSources(current.user.value).filter((id) => id !== op.serverId)
-              : (current.user.value.mcp as Json[]).filter((row) => obj(row).id !== op.serverId);
-            if (defaults) {
-              if (!op.enabled) next.push(op.serverId);
-              disabledUserMcpSources({ disabledUserMcpSources: next });
-            } else next.push({ id: op.serverId, enabled: op.enabled });
+            const current = observe();
+            const next = resourceSelectionEdit(
+              'mcp',
+              current.selection,
+              entry!.server.name,
+              op.enabled,
+              'global:' + entry!.server.name,
+            );
             updateConfigurationFile({
               path: options.userConfigurationPath,
               windowsPathPolicy: 'private',
               ifMatch: observed.user.etag,
-              operations: [
-                {
-                  kind: 'set',
-                  path: [defaults ? 'disabledUserMcpSources' : 'mcp'],
-                  value: next,
-                },
-              ],
+              operations: [next],
               validatePublication: () => {
                 signal.throwIfAborted();
                 if (hash(readMcpSources(current.source).readSet) !== hash(current.state.readSet))

@@ -266,49 +266,46 @@ test(
           command: process.execPath,
           args: [peerPath, ledger],
           cwd: workspace,
-          auth: { type: 'none' },
-          unknown: 'RAW_PRIVATE_SOURCE_SENTINEL',
+          env: { MARKER: 'RAW_PRIVATE_SOURCE_SENTINEL' },
         };
       const sourceBytes = Buffer.from(
-        '// complete original user source 原文🔐\r\n' +
-          JSON.stringify(
-            {
-              mcpServers: {
-                user: entry,
-                manual: {
-                  type: 'http',
-                  url: 'https://owned.invalid/mcp',
-                  auth: { type: 'credential', credentialRef, profile: 'owned-manual' },
-                  unknown: 'PRIVATE_MANUAL_SENTINEL',
-                },
+        JSON.stringify(
+          {
+            mcpServers: {
+              user: entry,
+              manual: {
+                type: 'http',
+                url: 'https://owned.invalid/mcp',
+                auth: { type: 'credential', credentialRef },
+                headers: { 'X-Label': 'PRIVATE_MANUAL_SENTINEL' },
               },
-              unknown: { original: 'unchanged' },
             },
-            null,
-            2,
-          ) +
-          '\r\n',
+          },
+          null,
+          2,
+        ) + '\r\n',
       );
-      writeFileSync(join(profile.profilePath, 'mcp.json'), sourceBytes, { mode: 0o600 });
+      privateDirectory(join(home, '.kite-code'));
+      const globalPath = join(home, '.kite-code', 'mcp.json');
+      writeFileSync(globalPath, sourceBytes, { mode: 0o600 });
+      const retiredBytes = Buffer.from('// archived private document\n{"mcpServers":{}}');
+      writeFileSync(join(profile.profilePath, 'mcp.json'), retiredBytes, { mode: 0o600 });
       const projectPath = join(workspace, '.kite-code/mcp.json'),
         projectBytes = Buffer.from(
-          '// original project remains outside Profile backup\n' +
-            JSON.stringify({ mcpServers: { project: entry } }, null, 2) +
-            '\n',
+          JSON.stringify({ mcpServers: { project: entry } }, null, 2) + '\n',
         );
       writeFileSync(projectPath, projectBytes, { mode: 0o600 });
       writeFileSync(
-        join(profile.profilePath, 'config.jsonc'),
+        join(home, '.kite-code', 'kite-code.jsonc'),
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
+          agent: { model: 'fixed:fixed' },
+          providers: {
+            fixed: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixed: {} },
             },
-          ],
+          },
         }),
         { mode: 0o600 },
       );
@@ -382,7 +379,7 @@ test(
       expect(existsSync(ledger)).toBe(false);
       expect(modelCalls).toBe(0);
       const originals = files.map(([, path]) => readFileSync(join(profile.profilePath, path)));
-      expect(originals[0]).toEqual(sourceBytes);
+      expect(originals[0]).toEqual(retiredBytes);
       expect(originals[1]!.toString()).toContain(oldApproval.card.id);
       expect(originals[2]!.toString()).toContain(oldBinding.card.id);
       expect(originals[2]!.toString()).toContain(credentialRef);
@@ -842,7 +839,8 @@ test(
       access.release();
       access = undefined;
       uninstallTerminalBundle(installed.root);
-      expect(readFileSync(join(profile.profilePath, 'mcp.json'))).toEqual(sourceBytes);
+      expect(readFileSync(join(profile.profilePath, 'mcp.json'))).toEqual(retiredBytes);
+      expect(readFileSync(globalPath)).toEqual(sourceBytes);
       console.log(
         JSON.stringify({
           stage: 'profile_mcp_restore',

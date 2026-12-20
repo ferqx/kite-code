@@ -8,7 +8,7 @@
  * sent via `terminal.write()`. Terminal resize via `terminal.resize()`.
  */
 
-import { realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -432,7 +432,11 @@ export function spawnTui(opts: PtyProcessOptions = {}): PtyProcess {
     const configFilePath = ownedUserConfiguration(opts.workspace.home).path;
     writeFileSync(configFilePath, userConfigStr);
     // Supported project tools and extensions.
-    writeFileSync(join(opts.workspace.workspace, 'kite-agent.jsonc'), projectConfigStr);
+    mkdirSync(join(opts.workspace.workspace, '.kite-code'), { recursive: true });
+    writeFileSync(
+      join(opts.workspace.workspace, '.kite-code', 'kite-code.jsonc'),
+      projectConfigStr,
+    );
   }
 
   const outputBuffer = createPtyOutputBuffer();

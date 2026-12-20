@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import {
@@ -22,6 +22,7 @@ import type {
 } from '@kite-ai/agent/extensions';
 import type { CapabilityDescription } from '@kite-ai/agent/permissions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
+import { projectPath } from './configuration-document';
 
 export const mcpManagementExtensionId = 'builtin.mcp.management';
 const actionId = 'mcp.server.select';
@@ -80,7 +81,7 @@ export function createMcpManagement(options: {
     return {
       scope,
       userPath: options.userConfigurationPath,
-      workspacePath: join(root, 'kite-agent.jsonc'),
+      workspacePath: projectPath(root, options.userConfigurationPath),
       sourceIdentity: mcpCanonical(scope),
       validateSource: () => {
         const current = lstatSync(lexical, { bigint: true });
@@ -304,7 +305,7 @@ export function createMcpManagement(options: {
                 items: state.registry.servers.map((server) => {
                   const path =
                     server.source.kind === 'user'
-                      ? join(options.profile.profilePath, 'mcp.json')
+                      ? join(dirname(options.userConfigurationPath), 'mcp.json')
                       : server.source.kind === 'workspace'
                         ? join(source.scope.workspacePath, '.kite-code', 'mcp.json')
                         : null;
@@ -382,7 +383,8 @@ export function createMcpManagement(options: {
                                 configured.definitionVersion !== server.configDigest))
                           ? 'mcp_definition_version_unavailable'
                           : null;
-                  return { ...server, selected, available: reason === null, reason };
+                  const { name: _name, pluginId: _pluginId, ...publicServer } = server;
+                  return { ...publicServer, selected, available: reason === null, reason };
                 }),
               },
               actions: [],

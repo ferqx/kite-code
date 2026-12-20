@@ -27,6 +27,7 @@ import {
 import { startService } from '../../src/index';
 import { selectTraceRuntimeAssetPaths } from '../../src/trace-runtime';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 function assets(root: string): NativeBrowserTransportOptions {
   // Native binaries are never dispatched in these composition tests.
@@ -236,12 +237,7 @@ async function fixture(browserEnabled: boolean | 'missing' = true, desktop = fal
       );
     },
   });
-  const configuration: JsonObject = {
-    modelId: 'local',
-    models: [
-      { id: 'local', provider: 'compatible', model: 'local', baseURL: `${provider.url.href}v1` },
-    ],
-  };
+  const configuration: JsonObject = localModelConfiguration(`${provider.url.href}v1`);
   const save = () => writeFileSync(file, JSON.stringify(configuration));
   save();
   const browser = assets(root);
@@ -416,7 +412,7 @@ test('default Service exposes one global Browser extension and selected native t
         .map((tool) => tool.id),
     ).toEqual(selectedBrowserIds);
     expect(existsSync(f.browser.runtimeDirectory!)).toBe(false);
-    f.configuration.tools = browserToolIds.map((id) => ({ id, enabled: false }));
+    (f.configuration.agent as JsonObject).tools = { mode: 'all', exclude: [...browserToolIds] };
     f.save();
     const before = f.requests.length;
     expect((await f.run()).run?.status).toBe('completed');
@@ -438,9 +434,7 @@ test('default Service exposes one global Browser extension and selected native t
     f.save();
     const invalid = await f.run();
     expect(invalid.command.status).toBe('rejected');
-    expect(JSON.stringify(invalid.command.receipt)).toContain(
-      'tool_definition_version_unavailable',
-    );
+    expect(JSON.stringify(invalid.command.receipt)).toContain('invalid_configuration');
     expect(existsSync(f.browser.runtimeDirectory!)).toBe(false);
   } finally {
     await f.close();
@@ -452,11 +446,10 @@ test.skipIf(process.platform !== 'darwin' || !!nativeBrowserUnavailableReason())
   async () => {
     const f = await fixture(true, true);
     try {
-      f.configuration.tools = [
-        { id: 'browser.execute', enabled: true },
-        { id: 'skills.load', enabled: true },
-        { id: 'skills.resource', enabled: true },
-      ];
+      (f.configuration.agent as JsonObject).tools = {
+        mode: 'selected',
+        include: ['browser.execute', 'skills.load', 'skills.resource'],
+      };
       f.save();
       f.emit({ name: 'load_skill', input: { skill_id: 'browser-use' } });
       expect((await f.run()).run?.status).toBe('completed');
@@ -490,10 +483,11 @@ test('raw user/workspace browser controls and Tool options never enter trusted h
     f.save();
     const user = await f.run();
     expect(user.command.status).toBe('rejected');
-    expect(JSON.stringify(user.command.receipt)).toContain('browser_configuration_host_owned');
+    expect(JSON.stringify(user.command.receipt)).toContain('invalid_configuration');
     delete f.configuration.browser;
     f.save();
-    const project = join(f.workspace, 'kite-agent.jsonc');
+    mkdirSync(join(f.workspace, '.kite-code'), { recursive: true });
+    const project = join(f.workspace, '.kite-code', 'kite-code.jsonc');
     writeFileSync(project, JSON.stringify({ browser: unsafe }));
     expect(JSON.stringify((await f.run()).command.receipt)).toContain(
       'browser_configuration_host_owned',
@@ -501,7 +495,7 @@ test('raw user/workspace browser controls and Tool options never enter trusted h
     rmSync(project);
     f.configuration.tools = [{ id: 'browser.open', options: unsafe }];
     f.save();
-    expect(JSON.stringify((await f.run()).command.receipt)).toContain('unsupported_tool_options');
+    expect(JSON.stringify((await f.run()).command.receipt)).toContain('invalid_configuration');
     expect(f.requests).toHaveLength(0);
     expect(existsSync(f.browser.runtimeDirectory!)).toBe(false);
   } finally {
@@ -513,7 +507,7 @@ test('Browser host fingerprint is preserved by recovery and a changed trusted li
   const f = await fixture();
   try {
     // Explicit selection preserves its host fingerprint even when this OS cannot launch.
-    f.configuration.tools = [{ id: 'browser.open' }];
+    (f.configuration.agent as JsonObject).tools = { mode: 'selected', include: ['browser.open'] };
     f.save();
     const { run } = await f.run();
     expect(run?.status).toBe('completed');
@@ -572,10 +566,26 @@ test('private Browser roots are protected from ordinary external file reads even
   }
 }, 20000);
 
+test('none also removes dynamic discovery tools from the first model request', async () => {
+  const f = await fixture(false);
+  try {
+    (f.configuration.agent as JsonObject).tools = { mode: 'none' };
+    f.save();
+    expect((await f.run()).run?.status).toBe('completed');
+    expect(f.requests.length).toBeGreaterThan(0);
+    for (const request of f.requests) expect(request.tools ?? []).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
 test('actual Full-mode dispatch cannot lift a disabled host Browser capability through user tool selection', async () => {
   const f = await fixture(false);
   try {
-    f.configuration.tools = [{ id: 'browser.execute', enabled: true }];
+    (f.configuration.agent as JsonObject).tools = {
+      mode: 'selected',
+      include: ['browser.execute', 'ask_user'],
+    };
     f.save();
     f.emit({
       name: 'browser_execute',
@@ -609,7 +619,10 @@ test('new browser tools stay outside the original session and a new session appl
         tool.function.name.startsWith('browser_'),
       ),
     ).toBe(false);
-    f.configuration.tools = [{ id: 'browser.execute', enabled: true }];
+    (f.configuration.agent as JsonObject).tools = {
+      mode: 'selected',
+      include: ['browser.execute', 'ask_user'],
+    };
     f.save();
     f.emit({
       name: 'browser_execute',
@@ -651,7 +664,10 @@ for (const [browserEnabled, reason] of [
   test(`a script browser call respects the page host ceiling: ${reason}`, async () => {
     const f = await fixture(browserEnabled);
     try {
-      f.configuration.tools = [{ id: 'browser.execute', enabled: true }];
+      (f.configuration.agent as JsonObject).tools = {
+        mode: 'selected',
+        include: ['browser.execute', 'ask_user'],
+      };
       f.save();
       f.emit({
         name: 'browser_execute',
@@ -674,14 +690,20 @@ for (const [browserEnabled, reason] of [
 test('a live control change blocks dispatch and preserves the same session model catalogue', async () => {
   const f = await fixture(false);
   try {
-    f.configuration.tools = [{ id: 'browser.execute' }, { id: 'skills.load' }];
+    (f.configuration.agent as JsonObject).tools = {
+      mode: 'selected',
+      include: ['browser.execute', 'skills.load'],
+    };
     f.save();
     const navigate = {
       name: 'browser_execute',
       input: { code: 'await browser.open("https://example.test/")' },
     };
     f.emit(navigate, () => {
-      f.configuration.disabledSkillIds = ['browser-use', 'computer-use'];
+      (f.configuration.agent as JsonObject).skills = {
+        mode: 'all',
+        exclude: ['browser-use', 'computer-use'],
+      };
       f.save();
     });
     expect((await f.run()).run?.status).toBe('completed');
@@ -701,7 +723,7 @@ test('a live control change blocks dispatch and preserves the same session model
         id === 'browser-use' ? 'Browser control is disabled' : 'Computer control is disabled',
       );
     }
-    f.configuration.disabledSkillIds = [];
+    (f.configuration.agent as JsonObject).skills = { mode: 'all', exclude: [] };
     f.save();
     f.emit(navigate);
     expect((await f.run()).run?.status).toBe('completed');
@@ -725,10 +747,16 @@ test.skipIf(process.platform !== 'darwin' || !!nativeBrowserUnavailableReason())
   async () => {
     const f = await fixture(true, true);
     try {
-      f.configuration.tools = [{ id: 'browser.execute' }, { id: 'skills.load' }];
+      (f.configuration.agent as JsonObject).tools = {
+        mode: 'selected',
+        include: ['browser.execute', 'skills.load'],
+      };
       const prefixes: unknown[] = [];
       for (const disabled of [false, true, false]) {
-        f.configuration.disabledSkillIds = disabled ? ['browser-use'] : [];
+        (f.configuration.agent as JsonObject).skills = {
+          mode: 'all',
+          exclude: disabled ? ['browser-use'] : [],
+        };
         f.save();
         const before = f.requests.length;
         f.emit({ name: 'load_skill', input: { skill_id: 'browser-use' } });

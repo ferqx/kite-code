@@ -95,6 +95,7 @@ async function fixture(
   let runtime!: ReturnType<typeof createRuntime>;
   const sources = createMcpSourceConfiguration({
     profile,
+    userRoot: profile.profilePath,
     runtime: () => runtime,
     credentialVault: {
       async resolve() {
@@ -607,6 +608,7 @@ test('strict Session derivation validates both real scopes and rejects same-name
   writeFileSync(path, raw);
   const parent = {
     profilePath,
+    userRoot: profilePath,
     workspacePath: a,
     scope: { profileId: 'profile', storeId: 'store', sessionId: 'parent', workspaceId: 'a' },
   };

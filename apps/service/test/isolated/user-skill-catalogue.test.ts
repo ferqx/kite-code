@@ -101,7 +101,7 @@ test('the paired skill switch updates only the selected global skill and exclude
   const install = join(f.userRoot, 'skills', 'notes');
   f.skill(install, 'notes');
   f.skill(join(f.userRoot, 'configured'), 'configured');
-  f.configure({ skills: [{ id: 'configured', path: 'configured', enabled: false }] });
+  f.configure({ skillSources: [{ id: 'configured', path: 'configured', enabled: false }] });
   const catalogue = f.source();
   const runtime = {
     getMetadata: () => f.runtime.getMetadata(),
@@ -186,7 +186,7 @@ test('user Skill document HTTP preview is authenticated, version bound and reado
   const f = fixture();
   f.skill(join(f.userRoot, 'guide'), 'guide', 'required-capabilities: [files.write]\n');
   f.configure({
-    skills: [
+    skillSources: [
       { id: 'guide', path: 'guide' },
       { id: 'disabled', path: '/never/read', enabled: false },
     ],
@@ -349,7 +349,11 @@ test('global Skills reads only merged user configuration and trusted user/Profil
   f.skill(join(f.profile.profilePath, 'skills', 'owned'), 'Owned profile');
   const projectRoot = join(f.root, 'project');
   f.skill(join(projectRoot, 'private'), 'PROJECT_METADATA_MUST_NOT_APPEAR');
-  writeFileSync(join(projectRoot, 'kite-agent.jsonc'), '{ malformed project configuration');
+  privateDirectory(join(projectRoot, '.kite-code'));
+  writeFileSync(
+    join(projectRoot, '.kite-code', 'kite-code.jsonc'),
+    '{ malformed project configuration',
+  );
   symlinkSync(
     projectRoot,
     join(f.userRoot, 'project-link'),
@@ -363,7 +367,7 @@ test('global Skills reads only merged user configuration and trusted user/Profil
     mcp: [],
   });
   f.configure({
-    skills: [
+    skillSources: [
       ...rows,
       { id: 'profile', path: join(f.profile.profilePath, 'skills', 'owned') },
       { id: 'project-denied', path: join(projectRoot, 'private') },
@@ -529,7 +533,7 @@ test('user Skill pages count UTF-8 bytes in entries and cursors at the page limi
   const f = fixture();
   f.skill(join(f.userRoot, 'guide'), '项目 "指南" \\ 路径 📘');
   f.configure({
-    skills: [
+    skillSources: [
       { id: 'a-guide', path: 'guide' },
       { id: 'b-team', path: 'missing', enabled: false },
     ],
@@ -564,7 +568,7 @@ test('user Skill pages count UTF-8 bytes in entries and cursors at the page limi
 
 test('malformed user JSONC is unavailable, cannot continue a previous revision, and recovers after correction', async () => {
   const f = fixture();
-  f.configure({ skills: [] });
+  f.configure({ skillSources: [] });
   const source = f.source();
   try {
     const initial = await source.listUser!(f.context);
@@ -580,7 +584,7 @@ test('malformed user JSONC is unavailable, cannot continue a previous revision, 
     await expect(
       source.listUser!({ ...f.context, revision: initial.revision }),
     ).rejects.toMatchObject({ code: 'skill_catalogue_changed' });
-    f.configure({ skills: [] });
+    f.configure({ skillSources: [] });
     expect((await source.listUser!(f.context)).revision).toBe(initial.revision);
   } finally {
     await source.dispose!();

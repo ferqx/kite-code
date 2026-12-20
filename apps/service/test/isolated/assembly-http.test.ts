@@ -22,6 +22,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
 import { skillFilePath } from '../../src/skill-file-reads';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 interface AssemblyObservation {
   stage(phase: string): void;
@@ -146,10 +147,8 @@ async function setup(
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'local',
-      models: [{ id: 'local', provider: 'compatible', model: 'local', baseURL: provider.baseURL }],
-      tools: tools.map((id) => ({ id })),
-      skills,
+      ...localModelConfiguration(provider.baseURL, { tools }),
+      skillSources: skills,
     }),
   );
   if (gate) writeFileSync(join(profile.profilePath, 'gate-enabled'), 'enabled');
@@ -485,7 +484,12 @@ test('skill installer writes a project skill and a fresh session discovers and l
     { name: 'load_skill', input: { skill_id: 'release-guide' } },
     undefined,
   ]);
-  const f = await setup(provider, ['skills.load']);
+  const f = await setup(provider, [
+    'skills.load',
+    'skills.search',
+    'mcp.sources.list',
+    'mcp.tools.search',
+  ]);
   const { client } = f.handle;
   const expectedStoreId = f.storeId;
   try {
@@ -511,9 +515,10 @@ test('skill installer writes a project skill and a fresh session discovers and l
       results: [{ name: 'release-guide', verified: true }],
     });
     expect(readFileSync(join(f.workspace, directory, 'SKILL.md'), 'utf8')).toBe(body);
-    expect(JSON.parse(readFileSync(join(f.workspace, 'kite-agent.jsonc'), 'utf8')).skills).toEqual([
-      { id: 'release-guide', path: directory },
-    ]);
+    expect(
+      JSON.parse(readFileSync(join(f.workspace, '.kite-code', 'kite-code.jsonc'), 'utf8'))
+        .skillSources,
+    ).toEqual([{ id: 'release-guide', path: directory }]);
     expect(existsSync(join(f.profile.profilePath, 'skills', 'release-guide'))).toBe(false);
     await client.createSession({
       sessionId: 'fresh',
@@ -612,7 +617,13 @@ test('paired Skills reuse exact instructions and let the model read project reso
     'assembly_skill_compaction',
   );
   observation.stage('test.begin');
-  const f = await setup(provider, ['skills.load', 'files.read'], [], false, observation);
+  const f = await setup(
+    provider,
+    ['skills.load', 'skills.search', 'mcp.sources.list', 'mcp.tools.search', 'files.read'],
+    [],
+    false,
+    observation,
+  );
   try {
     const skill = join(f.workspace, 'skills/guide');
     const body =
@@ -623,7 +634,7 @@ test('paired Skills reuse exact instructions and let the model read project reso
     writeFileSync(join(skill, 'scripts/helper.sh'), resource);
     const file = join(f.profile.profilePath, 'config.jsonc');
     const config = JSON.parse(readFileSync(file, 'utf8'));
-    config.skills = [{ id: 'guide', path: 'skills/guide' }];
+    config.skillSources = [{ id: 'guide', path: 'skills/guide' }];
     writeFileSync(file, JSON.stringify(config));
     const { client } = f.handle;
     const waitCompleted = async (commandId: string) => {
@@ -763,7 +774,7 @@ test('paired Skills reuse exact instructions and let the model read project reso
   // and shutdown. It must not consume the next operation's own wait budget.
 }, 45000);
 
-test('Skill dependency claims do not grant a host capability and unknown selected Tool refuses only its Run', async () => {
+test('Skill dependency claims do not grant a host capability and duplicate tool selection refuses only its Run', async () => {
   const provider = endpoint([{ name: 'load_skill', input: { skill_id: 'guide' } }]);
   const f = await setup(provider, ['skills.load'], []);
   try {
@@ -775,7 +786,7 @@ test('Skill dependency claims do not grant a host capability and unknown selecte
     );
     const file = join(f.profile.profilePath, 'config.jsonc');
     const config = JSON.parse(readFileSync(file, 'utf8'));
-    config.skills = [{ id: 'guide', path: 'skill' }];
+    config.skillSources = [{ id: 'guide', path: 'skill' }];
     writeFileSync(file, JSON.stringify(config));
     await run(f);
     const view = await finished(f);
@@ -786,17 +797,17 @@ test('Skill dependency claims do not grant a host capability and unknown selecte
     expect(JSON.stringify(view.runs[0]!.configuration)).toContain(
       '"allowedCapabilities":["skills.load"]',
     );
-    config.tools = [{ id: 'unknown.tool' }];
+    config.agent.tools = { mode: 'selected', include: ['unknown.tool', 'unknown.tool'] };
     writeFileSync(file, JSON.stringify(config));
     await f.handle.client.startRun('session', {
       commandId: 'unknown',
       kind: 'run.start',
-      content: 'New task: Refuse unknown Tool',
+      content: 'New task: Refuse invalid selection',
       expectedStoreId: f.storeId,
     });
     await until(async () => (await f.handle.client.getCommand('unknown')).status === 'rejected');
     expect(JSON.stringify(await f.handle.client.getCommand('unknown'))).toContain(
-      'tool_definition_unavailable',
+      'invalid_configuration',
     );
     expect(provider.requests).toHaveLength(2);
     expect((await f.handle.client.getView('session')).runs).toHaveLength(1);
@@ -887,7 +898,7 @@ test.each([
     writeFileSync(join(skill, 'reference.md'), 'Declared reference body.\n');
     const file = join(f.profile.profilePath, 'config.jsonc');
     const config = JSON.parse(readFileSync(file, 'utf8'));
-    config.skills = [{ id: 'guide', path: 'skill' }];
+    config.skillSources = [{ id: 'guide', path: 'skill' }];
     writeFileSync(file, JSON.stringify(config));
     await run(f);
     await finished(f);
@@ -965,7 +976,7 @@ test('a newly disabled file capability affects the next Run while an admitted wa
     await until(async () => existsSync(join(f.profile.profilePath, 'permission-entered')));
     const file = join(f.profile.profilePath, 'config.jsonc');
     const config = JSON.parse(readFileSync(file, 'utf8'));
-    config.tools = [{ id: 'files.write', enabled: false }];
+    config.agent.tools = { mode: 'all', exclude: ['files.write'] };
     writeFileSync(file, JSON.stringify(config));
     writeFileSync(join(f.profile.profilePath, 'permission-release'), 'release');
     const old = await finished(f);

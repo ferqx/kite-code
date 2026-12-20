@@ -19,6 +19,7 @@ import {
   createMcpSourceConfiguration,
   type McpSelectedSourceSnapshot,
 } from '../../src/mcp-source-configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
@@ -103,16 +104,16 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
     },
   });
   const config = {
-    modelId: 'parent',
-    models: ['parent', 'child'].map((id) => ({
-      id,
-      provider: 'compatible',
-      model: id,
-      baseURL: `${provider.url.href}v1`,
-      credentialRef: 'credential:11111111-1111-4111-8111-111111111111',
-    })),
-    tools: [{ id: 'fixture.delegate' }, { id: 'skills.load' }],
-    skills: [
+    agent: { model: 'test:parent' },
+    providers: {
+      test: {
+        type: 'openai-compatible',
+        models: { parent: {}, child: {} },
+        baseURL: `${provider.url.href}v1`,
+        credentialRef: 'credential:11111111-1111-4111-8111-111111111111',
+      },
+    },
+    skillSources: [
       { id: 'alpha', path: 'alpha' },
       { id: 'beta', path: 'beta' },
     ],
@@ -122,6 +123,9 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
   const configPath = join(userRoot, 'config.jsonc');
   writeFileSync(configPath, JSON.stringify(config));
   const host = createDefaultProcessConfiguration({
+    hostConfiguration: {
+      configuration: { tools: [{ id: 'fixture.delegate' }, { id: 'skills.load' }] },
+    },
     userConfigurationPath: configPath,
     agentsRoot: join(root, '.agents'),
     desktopVisuals,
@@ -145,7 +149,7 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
       {
         id: 'worker',
         version: '1',
-        modelId: 'child',
+        modelId: routeId('test', 'child'),
         toolIds: runlessTools ? ['fixture.delegate'] : ['fixture.delegate', 'skills.load'],
       },
     ],
@@ -556,7 +560,7 @@ test('parent marker is closed and exact inherited IDs never reinterpret a matchi
       workspaceRoot: f.workspace,
       profile: f.profile,
       toolIds: [],
-      skills: f.config.skills,
+      skills: f.config.skillSources,
       selectedSkills: ['alpha'],
       inheritedSkillIds: ['alpha'],
     });
@@ -570,7 +574,7 @@ test('parent marker is closed and exact inherited IDs never reinterpret a matchi
         workspaceRoot: f.workspace,
         profile: f.profile,
         toolIds: [],
-        skills: f.config.skills,
+        skills: f.config.skillSources,
         inheritedSkillIds: ['missing'],
       }),
     ).rejects.toMatchObject({ code: 'skill_not_discovered' });
@@ -579,7 +583,7 @@ test('parent marker is closed and exact inherited IDs never reinterpret a matchi
         workspaceRoot: f.workspace,
         profile: f.profile,
         toolIds: [],
-        skills: f.config.skills.map((v) => ({ ...v, enabled: false })),
+        skills: f.config.skillSources.map((v) => ({ ...v, enabled: false })),
         inheritedSkillIds: ['alpha'],
       }),
     ).rejects.toMatchObject({ code: 'skill_not_discovered' });
@@ -691,6 +695,7 @@ test('a trusted truly runless Action Tool bridge keeps explicit role model and n
     const workspace = (await f.store.getWorkspace('w'))!;
     const sources = createMcpSourceConfiguration({
       profile: f.profile,
+      userRoot: f.profile.profilePath,
       runtime: () => f.runtime,
       credentialVault: {
         async resolve() {
@@ -899,6 +904,7 @@ test('a trusted truly runless Action Tool bridge keeps explicit role model and n
       });
       const restored = createMcpSourceConfiguration({
         profile: f.profile,
+        userRoot: f.profile.profilePath,
         runtime: () => host,
         credentialVault: {
           async resolve() {
@@ -980,7 +986,7 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
       '---\nname: Needs\ndescription: missing ability\nrequired-capabilities: unavailable.tool\n---\nprivate body',
     );
     skills.push({ id: 'needs', path: 'needs' });
-    writeFileSync(f.configPath, JSON.stringify({ ...f.config, skills }));
+    writeFileSync(f.configPath, JSON.stringify({ ...f.config, skillSources: skills }));
     await f.runtime.submitCommand({
       ...f.base,
       commandId: 'explicit-bad',
@@ -1036,7 +1042,8 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
 test('live skill switches preserve the built-in catalogue and reject new reads in an existing session', async () => {
   const f = await fixture(false, true);
   try {
-    const project = join(f.workspace, 'kite-agent.jsonc');
+    mkdirSync(join(f.workspace, '.kite-code'), { recursive: true });
+    const project = join(f.workspace, '.kite-code', 'kite-code.jsonc');
     const personal = join(f.userRoot, 'skills', 'notes');
     mkdirSync(personal, { recursive: true });
     writeFileSync(
@@ -1069,9 +1076,18 @@ test('live skill switches preserve the built-in catalogue and reject new reads i
     const set = (enabled: boolean) => {
       writeFileSync(
         f.configPath,
-        JSON.stringify({ ...f.config, disabledSkillIds: enabled ? [] : [builtin, personalId] }),
+        JSON.stringify({
+          ...f.config,
+          agent: {
+            ...f.config.agent,
+            skills: { mode: 'all', exclude: enabled ? [] : [builtin, personalId] },
+          },
+        }),
       );
-      writeFileSync(project, JSON.stringify({ skills: [{ id: 'alpha', path: 'alpha', enabled }] }));
+      writeFileSync(
+        project,
+        JSON.stringify({ skillSources: [{ id: 'alpha', path: 'alpha', enabled }] }),
+      );
       const change = plugins.stageComponentToggle(
         plugin.id,
         plugin.revision,
@@ -1177,7 +1193,10 @@ test('search_tools type skill discovers new user Skills and withdraws disabled o
     expect(JSON.stringify(page)).not.toContain('SECRET_SKILL_BODY');
     writeFileSync(
       f.configPath,
-      JSON.stringify({ ...f.config, disabledSkillIds: ['user-skill.calendar'] }),
+      JSON.stringify({
+        ...f.config,
+        agent: { ...f.config.agent, skills: { mode: 'all', exclude: ['user-skill.calendar'] } },
+      }),
     );
     expect((await search({ query: 'calendar' })).items).toEqual([]);
     const shared = join(f.userRoot, '..', '.agents', 'skills', 'calendar');

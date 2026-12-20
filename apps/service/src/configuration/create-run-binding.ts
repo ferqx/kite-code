@@ -15,7 +15,6 @@ import {
   createConfigurationSnapshot,
   defaultAuthorizationCheckTimeoutMs,
   type JsonObject,
-  readConfigurationFile,
   resolveConfiguration,
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
@@ -50,6 +49,7 @@ import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
 } from '../compression-configuration';
 import { ordinaryHostConfigurationDefaults } from '../configuration-defaults';
+import { readProject } from '../configuration-document';
 import { projectCatalogueSkills } from '../control-settings';
 import { createDesktopBrowserClient } from '../desktop-browser';
 import { readHostState } from '../host-read';
@@ -85,12 +85,12 @@ import { resolveSessionExecutionRoot, workspaceExecutionContext } from '../sessi
 import { assertSessionModelProtocol } from '../session-model-protocol';
 import { disabledUserSkillIds } from '../skill-source';
 import { withoutProjectModels } from '../user-configuration';
-import { disabledUserMcpSources } from '../user-mcp-selection';
 import { createWebFetchConfiguration } from '../web-fetch-configuration';
 import { resolveWebTransport } from '../web-fetch-proxy';
 import { type SearchRoute, savedServiceSnapshot } from '../web-search-route';
 import { createWorktreeHost, shellAssetIdentity } from '../worktree-host';
 import type { createBindings } from './create-bindings';
+import { resolveSettings } from './resolve-settings';
 import {
   assertSelectedToolVersions,
   commandSkills,
@@ -256,7 +256,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             throw error;
           }
         });
-      const user = (await readHostState(() => userConfiguration.read(), signal)).value;
+      const userDocument = await readHostState(() => userConfiguration.read(), signal);
+      const user = userDocument.value;
       // Validate preferences without using a mutable switch to shape the model prefix.
       if (!restoringOriginal) disabledUserSkillIds(user);
       const frozenUnavailable =
@@ -317,12 +318,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         throw new AgentError('recovery_configuration_unavailable');
       const project = withoutWorkspace()
         ? {}
-        : (
-            await readHostState(
-              () => readConfigurationFile({ path: join(root, 'kite-agent.jsonc') }),
-              signal,
-            )
-          ).value;
+        : await readHostState(() => readProject(root, userConfiguration.path), signal);
       if (project.webFetch !== undefined)
         throw new ConfigurationError('web_configuration_user_only');
       if (user.browser !== undefined || project.browser !== undefined)
@@ -377,12 +373,24 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               computerAvailable(runShellOptions),
             )
           : configurationDefaults;
-      const effective = resolveConfiguration({
+      const settings = resolveSettings({
         defaults: runDefaults,
-        user,
-        workspace: withoutProjectModels(project),
+        user: userDocument,
+        project,
         explicit: current,
       });
+      const { effective, allowedTool, allowedSkill } = settings;
+      const toolsForRun = settings.runTools(() => [
+        ...fileTools.keys(),
+        ...browserTools.keys(),
+        ...webTools.keys(),
+        ...task.tools.keys(),
+        ...(options.knownToolIds ?? []),
+        'skills.load',
+        'skills.search',
+        ...(runShellOptions ? shellToolIds : []),
+      ]);
+      if (toolsForRun) effective.tools = toolsForRun;
       // Old Run snapshots retain the legacy entry to reproduce their exact binding.
       const restoreImageReinspection =
         !!existingRunIdentity && hasFrozenTool('files.reinspect_images', 'builtin.files');
@@ -537,6 +545,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         },
         parent: selection?.parentSearch,
         enabled:
+          allowedTool('web.search') &&
           !command.kind.startsWith('context.') &&
           (!recovery?.pendingWebApprovalTools ||
             recovery.pendingWebApprovalTools.includes('web.search')) &&
@@ -558,6 +567,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       });
       // Keep the original tool set on resume. Delegated work and maintenance have no visual surface.
       const visualExtension =
+        allowedTool(visualTool) &&
         !session.parentSessionId &&
         // A new child is bound against its parent's Session, even if a
         // custom role omitted toolIds. Only child bindings carry parentTools.
@@ -581,7 +591,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       let generateImage: ImageGenerationPort | undefined;
       const imageExtension =
         (selected.provider === 'openai' || selected.provider === 'codex') &&
-        (options.ordinaryHostTools || imageSetting) &&
+        allowedTool(imageGenerationToolId) &&
+        (options.ordinaryHostTools ||
+          imageSetting ||
+          settings.explicitlyRequestsTool(imageGenerationToolId)) &&
         imageSetting?.enabled !== false &&
         !command.kind.startsWith('context.') &&
         !selection?.readOnlyTask &&
@@ -757,13 +770,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           if (!toolIds.includes(id)) toolIds.push(id);
         }
       }
+      for (const id of [...toolIds]) if (!allowedTool(id)) toolIds.splice(toolIds.indexOf(id), 1);
       task.validateSelection(toolIds);
-      const sourceSelection = {
-        present: [user, project, current].some((layer) => Object.hasOwn(layer, 'mcp')),
-        disabledUserServerIds: disabledUserMcpSources(user),
-        configurations: effective.mcp ?? [],
-        toolIds,
-      };
+      const sourceSelection = { ...settings.sourceSelection, toolIds };
       const selectedSources =
         processBindings.policyRuntime && !workspaceUnavailable
           ? selection?.mcpParent
@@ -783,7 +792,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         ) &&
         !toolIds.includes(mcpSourceRegistrationToolId)
       )
-        toolIds.push(mcpSourceRegistrationToolId);
+        if (allowedTool(mcpSourceRegistrationToolId)) toolIds.push(mcpSourceRegistrationToolId);
       const discoverMcp =
         !!processBindings.policyRuntime &&
         !workspaceUnavailable &&
@@ -792,6 +801,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       if (discoverMcp || selectedSources.servers.length) {
         for (const id of [selectedSources.directoryToolId, 'mcp.connect'])
           if (
+            allowedTool(id) &&
             !toolIds.includes(id) &&
             !effective.tools?.some((t) => t.id === id && t.enabled === false) &&
             (!selection?.toolIds || selection.toolIds.includes(id))
@@ -809,13 +819,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : [],
       );
       const selectedMcp = mcp.select(
-        workspaceUnavailable
-          ? []
-          : effective.mcp?.filter(
-              (server) =>
-                mcpRegistry.servers.some((registered) => registered.id === server.id) ||
-                !/^mcp-[a-f0-9]{64}$/.test(server.id),
-            ),
+        workspaceUnavailable ? [] : settings.programmaticMcp(mcpRegistry.servers),
         toolIds,
         selectedSources.servers.map((server) => ({
           ...server,
@@ -962,9 +966,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const instructionRuntime = processBindings.policyRuntime;
       const configured = new Map(effective.skills?.map((skill) => [skill.id, skill]));
       const modelSkills = options.desktopVisuals
-        ? projectCatalogueSkills(effective.skills, root, project, current)
+        ? projectCatalogueSkills(effective.skills, root, settings.workspace, current)
         : effective.skills;
       const skillAvailable = (id: string, latestUser: JsonObject) => {
+        if (!allowedSkill(id)) return false;
         if (managedIds.has(id))
           return plugins.skills(workspace.id).some((skill) => skill.id === id);
         const original = configured.get(id);
@@ -972,9 +977,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         const latest = resolveConfiguration({
           defaults: runDefaults,
           user: latestUser,
-          workspace: withoutProjectModels(
-            readConfigurationFile({ path: join(root, 'kite-agent.jsonc') }).value,
-          ),
+          workspace: withoutProjectModels(readProject(root, userConfiguration.path)),
           explicit: current,
         });
         return (
@@ -1046,6 +1049,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ],
           toolIds,
           toolConfigurations: effective.tools,
+          skillAllowed: allowedSkill,
           skills: modelSkills,
           installedUserSkills,
           remoteSkills,
@@ -1683,6 +1687,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 ...(discoverMcp || mcpResourceSource || selectedMcp.snapshot.servers.length
                   ? (options.ordinaryHostTools ? mcpReadToolIds : mcpResourceModelToolIds).filter(
                       (id) =>
+                        allowedTool(id) &&
                         !bundle.assembly.toolIds.includes(id) &&
                         !effective.tools?.some((t) => t.id === id && t.enabled === false) &&
                         (!selection?.toolIds || selection.toolIds.includes(id)),
@@ -1690,6 +1695,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   : []),
                 ...(step.toolIds ?? []).filter(
                   (id) =>
+                    allowedTool(id) &&
                     (!selection?.toolIds ||
                       selection.toolIds.includes(id) ||
                       selection.inheritDynamicMcp === true) &&

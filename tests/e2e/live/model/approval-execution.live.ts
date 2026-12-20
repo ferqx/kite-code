@@ -79,6 +79,7 @@ import {
 import { saveLiveCanonicalModelEvidence } from './live-canonical-evidence';
 import { liveCodeEvidence } from './live-code-evidence';
 import { createLiveModelFixture } from './live-model-fixture';
+import { modelCredentialNamespace } from './profile-credentials';
 
 async function run(entry: Case) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-live-approval-execution-')));
@@ -403,10 +404,10 @@ async function run(entry: Case) {
         const vault = createCredentialVault({
           backend: createOsCredentialBackend({
             service: 'kite-agent',
-            accountNamespace: 'user-models',
+            accountNamespace: modelCredentialNamespace(),
           }),
         });
-        const secret = source.resolveCredential(reference) ?? (await vault.resolve(reference));
+        const secret = await vault.resolve(reference);
         await credentialBackend.put(reference, secret);
       }
       defaultObservation = createDefaultApprovalObservation({

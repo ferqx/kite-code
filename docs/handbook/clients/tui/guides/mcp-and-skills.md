@@ -120,22 +120,17 @@ Skills 作为按需知识使用；`/skills` 查看目录，CLI `--skill` 选择�
 
 ## 手工配置参考
 
-新正式入口的用户 MCP 文件位于选定 Profile 的 `mcp.json`，项目文件位于 `<工作区>/.kite-code/mcp.json`。不会自动读取旧全局 `~/.kite-code/mcp.json` 或转换旧数据。顶层 `mcpServers` 按 Server 名称保存配置。修改项目文件后仍需核实际来源批准，文件内容本身不是批准记录；同名项目声明即使不可用也遮蔽用户声明。
+用户 MCP 文件位于 `~/.kite-code/mcp.json`，项目文件位于 `<工作区>/.kite-code/mcp.json`。Profile 仅保存内部数据与授权。选择规则见[模型与配置](../../../features/models-and-configuration.md#mcp-服务定义)。顶层 `mcpServers` 按 Server 名称保存配置。修改项目文件后仍需核实际来源批准，文件内容本身不是批准记录；同名项目声明即使不可用也遮蔽用户声明。
 
 | 字段 | 用途 |
 | --- | --- |
 | `type` | stdio 或 http |
-| `enabled` / `required` | 是否启用／原配置标记；`required` 不再因 Provider 不可用而阻止普通对话 |
-| `command`、`args`、`cwd`、`env` | stdio 启动与环境 |
-| `url`、`headers` | HTTP 地址与请求头，避免直接存储真实秘密 |
-| `auth` | none、credential 或 oauth；使用凭据引用及对应认证参数 |
-| `enabledTools` / `disabledTools` | 允许或禁用指定工具 |
-| `tools` | 单工具配置；不能用配置宣称未知副作用是安全的 |
+| `name`、`enabled`、`timeoutMs` | 展示名默认取键，默认启用。超时默认 10000 毫秒，取值 1–60000 |
+| `command`、`args`、`cwd`、`env` | stdio 必须提供绝对命令路径。参数和非秘密环境默认空，工作目录可省略。仅全局可添加 envPassthrough |
+| `url`、`headers`、`headersFromEnv`、`certificate` | HTTP 需要地址。自定义请求头、环境变量映射和 HTTPS 证书仅全局可用 |
+| `auth.type` | none 关闭自动发现，oauth 支持 scopes 与 clientId。仅全局可用 bearer 的 tokenEnv、credential 的 credentialRef 和 OAuth 的 clientSecretRef |
 
-认证参数与敏感值优先通过提供的管理动作维护。项目声明改变后，旧批准不能自动适用于新命令、地址或环境。添加后先查看连接和工具清单，再执行具体任务。
-
-当前默认源接受 none、已独立绑定的有限 Bearer credential 和 OAuth metadata。OAuth 的 credentialRef 是 profile label，clientSecretRef 必须是 opaque credential:<uuid>；命名手工 secret、inline secret 或其他 header/scheme 不因此可用。省略 auth 的 HTTP 只有观察到当前准确来源的真实 401 后才允许显式 Login；none/manual 不升级。配置字段不会自动打开浏览器。当前安全来源与支持范围见[MCP 配置边界](../../../../active/mcp-config-management.md)。
-
+HTTP 省略认证时可在观察到当前准确来源的 401 后显式登录。非空 headersFromEnv 不与其他认证方式叠加。密钥和授权保存在当前 Profile。项目声明改变后需重新核对批准。通过主文件的 `agent.mcp` 选择来源，工具访问仍受权限和来源校验约束。详见[MCP 配置边界](../../../../active/mcp-config-management.md)。
 
 ## 原目录展示与动态 prompt 命令
 

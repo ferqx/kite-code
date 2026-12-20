@@ -242,7 +242,7 @@ else throw Error('owned_credential_operation_invalid');
           return Response.json({ jsonrpc: '2.0', id: row.id, result });
         },
       });
-      writeFileSync(userConfigurationPath(home), JSON.stringify({ models: [] }));
+      writeFileSync(userConfigurationPath(home), JSON.stringify({}));
       // Persist the exact owned identity before writing, including failed/partial puts.
       writeFileSync(
         join(root, 'credential-owned.json'),
@@ -253,13 +253,13 @@ else throw Error('owned_credential_operation_invalid');
       const prepared = credentialHost('put') as { persistence: string };
       expect(prepared.persistence).toBe('os');
       writeFileSync(
-        join(profile.profilePath, 'mcp.json'),
+        join(home, '.kite-code', 'mcp.json'),
         JSON.stringify({
           mcpServers: {
             'window-manual': {
               type: 'http',
               url: `${server.url.href.replace(/\/$/, '')}/mcp`,
-              auth: { type: 'credential', profile: 'owned-manual', credentialRef: credential.id },
+              auth: { type: 'credential', credentialRef: credential.id },
             },
           },
         }),

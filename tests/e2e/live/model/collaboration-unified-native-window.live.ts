@@ -36,6 +36,7 @@ import {
   type Scenario,
 } from './collaboration-unified-window-read';
 import { liveCodeEvidence } from './live-code-evidence';
+import { modelCredentialNamespace } from './profile-credentials';
 
 /** Explicit paid artifact. Ordinary packaged UI and real SDK/Provider, with response timing gates only. */
 export async function runLiveUnifiedNativeWindow(
@@ -497,13 +498,12 @@ export async function runLiveUnifiedNativeWindow(
     const vault = createCredentialVault({
       backend: createOsCredentialBackend({
         service: 'kite-agent',
-        accountNamespace: 'user-models',
+        accountNamespace: modelCredentialNamespace(),
       }),
     });
     const apiKey =
       typeof selected.credentialRef === 'string'
-        ? (configuration.resolveCredential(selected.credentialRef) ??
-          (await vault.resolve(selected.credentialRef)))
+        ? await vault.resolve(selected.credentialRef)
         : undefined;
     const upstream = selected.baseURL.replace(/\/$/, ''),
       controlToken = randomUUID();

@@ -206,6 +206,7 @@ export function createConfigurationSnapshot(
       'id',
       'enabled',
       'provider',
+      'providerName',
       'protocol',
       'model',
       'baseURL',

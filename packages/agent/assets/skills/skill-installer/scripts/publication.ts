@@ -239,16 +239,21 @@ function appendRegistration(
 ) {
   const { config, skills } = registration;
   const { text, path } = config;
-  const existing = config.value.skills !== undefined;
+  const existing = config.value.skillSources !== undefined;
   const candidate = applyEdits(
     text,
-    modify(text, existing ? ['skills', skills.length] : ['skills'], existing ? entry : [entry], {
-      formattingOptions: {
-        insertSpaces: true,
-        tabSize: 2,
-        eol: text.includes('\r\n') ? '\r\n' : '\n',
+    modify(
+      text,
+      existing ? ['skillSources', skills.length] : ['skillSources'],
+      existing ? entry : [entry],
+      {
+        formattingOptions: {
+          insertSpaces: true,
+          tabSize: 2,
+          eol: text.includes('\r\n') ? '\r\n' : '\n',
+        },
       },
-    }),
+    ),
   );
   if (Buffer.byteLength(candidate) > 1048576) throw Error('configuration_limit');
   guard();
@@ -309,7 +314,9 @@ function appendRegistration(
 
 function projectConfiguration(project: string) {
   if (!isAbsolute(project)) throw Error('invalid_project');
-  const path = join(project, 'kite-agent.jsonc');
+  const path = join(project, '.kite-code', 'kite-code.jsonc');
+  const parent = lstatSync(dirname(path), { throwIfNoEntry: false });
+  if (parent && !parent.isDirectory()) throw Error('unsafe_config');
   const initial = readConfig(path);
   const errors: ParseError[] = [];
   const value = parse(initial.text, errors, { allowTrailingComma: true }) as Record<
@@ -337,7 +344,7 @@ function projectConfiguration(project: string) {
     { allowTrailingComma: true },
   );
   const config = { path, ...initial, value };
-  const entries = config.value.skills === undefined ? [] : config.value.skills;
+  const entries = config.value.skillSources === undefined ? [] : config.value.skillSources;
   if (!Array.isArray(entries)) throw Error('invalid_project_skills');
   const skills = entries.map((entry): ProjectSkill => {
     if (
@@ -458,6 +465,9 @@ export async function publishSkill(input: {
   portableSkillDescription(name, document.contents);
   const conflict = (reason: string) => ({ status: 'conflict' as const, name, reason });
   const workspace = project === undefined ? undefined : await checkDirectory(project);
+  const configRoot = workspace
+    ? await ensureDirectory(join(workspace.path, '.kite-code'))
+    : undefined;
   const registration = workspace ? projectConfiguration(workspace.path) : undefined;
   const destination = join(input.root, name);
   let append = false;
@@ -497,6 +507,7 @@ export async function publishSkill(input: {
     }
     const entry = { id: name, path: `.agents/skills/${name}` };
     appendRegistration(workspace.path, registration, entry, () => {
+      if (configRoot) assertIdentity(configRoot);
       for (const directory of [workspace, root.parent, root.skills, target])
         assertIdentity(directory);
     });

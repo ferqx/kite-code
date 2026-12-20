@@ -39,6 +39,7 @@ function fixture() {
   privateDirectory(workspacePath);
   const options: McpSourceOptions = {
     profilePath,
+    userRoot: profilePath,
     workspacePath,
     scope: {
       profileId: 'profile',
@@ -78,7 +79,7 @@ test('custom user environment references remain private declarations and never g
     const http = {
       type: 'http',
       url: 'https://example.test/mcp',
-      bearerTokenEnv: 'MCP_TOKEN',
+
       headers: { 'X-Client': 'kite' },
       headersFromEnv: { 'X-Api-Key': 'SERVICE_KEY' },
     };
@@ -144,7 +145,7 @@ test('no sources creates no files/locks, registry is safe and private captures i
       mcpServers: { 'private.name': { ...source, unknown: { password: 'body-secret' } } },
     });
     const state = readMcpSources(f.options);
-    expect(state.registry.servers[0]!.admitted).toBe(true);
+    expect(state.registry.servers[0]!.admitted).toBe(false);
     expect(JSON.stringify(state.registry)).not.toContain('example.test');
     expect(JSON.stringify(state.registry)).not.toContain('body-secret');
     expect(state.entries[0]!.raw).toMatchObject({ unknown: { password: 'body-secret' } });
@@ -207,7 +208,7 @@ test('every project entry shadows user; approval does not connect and preserves 
     for (const raw of [{ ...source, enabled: false }, 1, source]) {
       f.put(f.project, { mcpServers: { local: raw } });
       const state = readMcpSources(f.options);
-      expect(state.registry.servers).toHaveLength(1);
+      expect(state.registry.servers).toHaveLength(2);
       expect(state.registry.servers[0]!.source.kind).toBe('workspace');
       expect(state.registry.servers[0]!.admitted).toBe(false);
     }
@@ -325,7 +326,7 @@ test('persistent approval reuses same Workspace in next Session; changed source/
       readMcpSources({ ...f.options, scope: { ...f.options.scope, storeId: 'new-store' } }).registry
         .servers[0]!.reason,
     ).toBe('mcp_project_approval_pending');
-    f.put(f.project, { mcpServers: { local: { ...source, unknown: true } } });
+    f.put(f.project, { mcpServers: { local: { ...source, name: 'Changed' } } });
     expect(readMcpSources(f.options).registry.servers[0]!.reason).toBe(
       'mcp_project_approval_pending',
     );

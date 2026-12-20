@@ -415,10 +415,11 @@ test('paired desktop lists registered project skills independently of session tr
       headers: { authorization: `Bearer ${service.bootstrap.token}` },
     });
   const install = () => {
+    mkdirSync(join(f.workspace, '.kite-code'), { recursive: true });
     mkdirSync(join(f.workspace, 'guide'));
     writeFileSync(
-      join(f.workspace, 'kite-agent.jsonc'),
-      JSON.stringify({ skills: [{ id: 'guide', path: 'guide' }] }),
+      join(f.workspace, '.kite-code', 'kite-code.jsonc'),
+      JSON.stringify({ skillSources: [{ id: 'guide', path: 'guide' }] }),
     );
     writeFileSync(
       join(f.workspace, 'guide', 'SKILL.md'),
@@ -446,8 +447,8 @@ test('paired desktop lists registered project skills independently of session tr
     await check();
     expect(await f.management.readTrust(identity)).toEqual(initial);
     writeFileSync(
-      join(f.workspace, 'kite-agent.jsonc'),
-      JSON.stringify({ skills: [{ id: 'guide', path: 'guide', enabled: false }] }),
+      join(f.workspace, '.kite-code', 'kite-code.jsonc'),
+      JSON.stringify({ skillSources: [{ id: 'guide', path: 'guide', enabled: false }] }),
     );
     const disabled = await list();
     expect(disabled.status).toBe(200);

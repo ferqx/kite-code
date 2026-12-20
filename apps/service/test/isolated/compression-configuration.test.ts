@@ -63,20 +63,16 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace } of [
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'fixed',
-        tools: [],
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        agent: { model: 'local:fixed', tools: { mode: 'none' } },
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
-            ...(knownWindow
-              ? { modelCapabilities: { contextWindowTokens: 32768, maxOutputTokens: 2048 } }
-              : {}),
+            models: {
+              fixed: knownWindow ? { contextWindowTokens: 32768, maxOutputTokens: 2048 } : {},
+            },
           },
-        ],
-        compression: { automatic: true, validateExpanded: true },
+        },
       }),
     );
     let preflights = 0,

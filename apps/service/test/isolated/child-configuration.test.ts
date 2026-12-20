@@ -16,6 +16,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { type ChildRole, createChildConfiguration } from '../../src/child-configuration';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function gate() {
@@ -112,6 +113,7 @@ function provider() {
 }
 async function fixture(
   options: {
+    childModel?: string;
     roles?: ChildRole[];
     desktopVisuals?: boolean;
     permissions?: Permissions;
@@ -132,19 +134,31 @@ async function fixture(
   privateDirectory(profile.profilePath);
   const a = provider(),
     b = provider();
-  const userPath = join(profile.profilePath, 'config.jsonc'),
-    projectPath = join(workspace, 'kite-agent.jsonc');
+  const userPath = join(profile.profilePath, 'config.jsonc');
+  const childModel = options.childModel ?? 'child-old';
   const configuration = {
-    modelId: 'parent',
-    models: [
-      { id: 'parent', provider: 'compatible', model: 'parent', baseURL: a.baseURL },
-      { id: 'child', provider: 'compatible', model: 'child-old', baseURL: a.baseURL },
-    ],
-    tools: ['fixture.delegate', ...(options.tools ?? ['files.read'])].map((id) => ({ id })),
+    providers: {
+      parent: { type: 'openai-compatible', baseURL: a.baseURL, models: { parent: {} } },
+      child: { type: 'openai-compatible', baseURL: a.baseURL, models: { [childModel]: {} } },
+    },
+    agent: {
+      model: 'parent:parent',
+      tools: {
+        mode: 'selected',
+        include: ['fixture.delegate', ...(options.tools ?? ['files.read']), 'visualize'],
+      },
+    },
   };
   writeFileSync(userPath, JSON.stringify(configuration));
-  const roles = options.roles ?? [
-    { id: 'worker', version: '7', modelId: 'child', toolIds: options.tools ?? ['files.read'] },
+  const roles: ChildRole[] = options.roles?.map((role) =>
+    role.modelId === 'child' ? { ...role, modelId: routeId('child', childModel) } : role,
+  ) ?? [
+    {
+      id: 'worker',
+      version: '7',
+      modelId: routeId('child', childModel),
+      toolIds: options.tools ?? ['files.read'],
+    },
   ];
   const permissions =
     options.permissions ??
@@ -298,7 +312,7 @@ async function fixture(
     b,
     workspace,
     userPath,
-    projectPath,
+
     configuration,
     base,
     get resolutions() {
@@ -392,9 +406,10 @@ test('one Model slot uses fresh SDK child binding and Workspace sources; a detac
       f.userPath,
       JSON.stringify({
         ...f.configuration,
-        models: f.configuration.models.map((model) =>
-          model.id === 'child' ? { ...model, model: 'child-new', baseURL: f.b.baseURL } : model,
-        ),
+        providers: {
+          ...f.configuration.providers,
+          child: { ...f.configuration.providers.child, baseURL: f.b.baseURL },
+        },
       }),
     );
     writeFileSync(join(f.workspace, 'AGENTS.md'), 'actual new Workspace instruction');
@@ -419,7 +434,7 @@ test('one Model slot uses fresh SDK child binding and Workspace sources; a detac
       ),
     );
     expect((await f.childDone(second.id)).status).toBe('succeeded');
-    expect(f.b.requests.every((request) => request.model === 'child-new')).toBe(true);
+    expect(f.b.requests.every((request) => request.model === 'child-old')).toBe(true);
     expect(f.b.requests.length).toBeGreaterThan(0);
     for (const request of f.b.requests) {
       expect(JSON.stringify(request.messages)).toContain('actual new Workspace instruction');
@@ -428,10 +443,10 @@ test('one Model slot uses fresh SDK child binding and Workspace sources; a detac
     expect(f.resolutions).toBe(2);
     expect(
       JSON.stringify((await f.store.getView(first.childSessionId!)).runs[0]!.configuration),
-    ).toContain('child-old');
+    ).toContain(f.a.baseURL);
     expect(
       JSON.stringify((await f.store.getView(second.childSessionId!)).runs[0]!.configuration),
-    ).toContain('child-new');
+    ).toContain(f.b.baseURL);
     expect(
       (await f.store.listExecutions(first.childSessionId!)).filter(
         (row) => row.definitionId === 'files.read' && row.status === 'succeeded',
@@ -539,6 +554,7 @@ test('each child Loop budgets its own actual tools and forecasts from unchanged 
 
 test('parent policy denies a child write despite fresh child registration and leaves the original file scope unchanged', async () => {
   const f = await fixture({
+    childModel: 'writer',
     tools: ['files.write'],
     permissions: {
       async authorize(request) {
@@ -547,8 +563,6 @@ test('parent policy denies a child write despite fresh child registration and le
     },
   });
   try {
-    f.configuration.models[1]!.model = 'writer';
-    writeFileSync(f.userPath, JSON.stringify(f.configuration));
     await f.submit();
     await f.runtime.waitForCommand('work', { timeoutMs: 7000 });
     const child = await f.child();
@@ -592,7 +606,7 @@ test('missing selected model and unknown/disabled child Tools fail before a chil
     });
     try {
       if (variant === 'disabled') {
-        f.configuration.tools = [{ id: 'fixture.delegate' }];
+        f.configuration.agent.tools.include = ['fixture.delegate'];
         writeFileSync(f.userPath, JSON.stringify(f.configuration));
       }
       await f.submit();
@@ -721,11 +735,13 @@ test('a detached child Job retains the fresh Workspace binding after both Runs f
       },
     ],
   };
-  const f = await fixture({ tools: ['files.read', 'fixture.launch'], extra });
+  const f = await fixture({
+    childModel: 'background',
+    tools: ['files.read', 'fixture.launch'],
+    extra,
+  });
   ledger = join(f.workspace, 'background.ledger');
   try {
-    f.configuration.models[1]!.model = 'background';
-    writeFileSync(f.userPath, JSON.stringify(f.configuration));
     await f.submit();
     await f.runtime.waitForCommand('work', { timeoutMs: 7000 });
     const child = await f.child();
@@ -757,8 +773,8 @@ test('trusted role carrier is an independent exact unknown-effect Job: Ask appro
           workspaceTrust: mode !== 'untrusted',
           revision: 'trusted-role-policy',
           allowed: [
-            { kind: 'model', definitionId: 'parent', definitionVersion: '1' },
-            { kind: 'model', definitionId: 'child', definitionVersion: '1' },
+            { kind: 'model', definitionId: routeId('parent', 'parent'), definitionVersion: '1' },
+            { kind: 'model', definitionId: routeId('child', 'child-old'), definitionVersion: '1' },
             ...(mode === 'only-model'
               ? []
               : [
@@ -849,11 +865,11 @@ test('an omitted role modelId inherits the actual parent identity rather than th
       f.userPath,
       JSON.stringify({
         ...f.configuration,
-        modelId: 'unrelated',
-        models: [
-          ...f.configuration.models,
-          { id: 'unrelated', provider: 'compatible', model: 'wrong', baseURL: f.b.baseURL },
-        ],
+        agent: { ...f.configuration.agent, model: 'unrelated:wrong' },
+        providers: {
+          ...f.configuration.providers,
+          unrelated: { type: 'openai-compatible', baseURL: f.b.baseURL, models: { wrong: {} } },
+        },
       }),
     );
     release.resolve();
@@ -861,7 +877,7 @@ test('an omitted role modelId inherits the actual parent identity rather than th
     const child = await f.child();
     expect((await f.childDone(child.id)).status).toBe('succeeded');
     expect((await f.store.getView(child.childSessionId!)).runs[0]!.configuration).toMatchObject({
-      modelId: 'parent',
+      modelId: routeId('parent', 'parent'),
       snapshot: { roleModelId: null },
     });
     expect(f.b.requests).toHaveLength(0);

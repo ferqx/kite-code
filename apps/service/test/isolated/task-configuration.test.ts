@@ -13,6 +13,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createPermissionManagement } from '../../src/permission-management';
 import { createTaskConfiguration } from '../../src/task-configuration';
+import { routeId } from '../../src/user-configuration';
 
 const explorationReport =
   '# Repository exploration\n\n- Read input.txt\n- Preserved the last line 雪🙂';
@@ -195,14 +196,17 @@ async function fixture(
     b = endpoint();
   const configurationPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
-    modelId: 'parent',
-    models: [
-      { id: 'parent', provider: 'compatible', model: 'parent', baseURL: a.baseURL },
-      { id: 'child', provider: 'compatible', model: 'child-v1', baseURL: a.baseURL },
-    ],
+    agent: { model: 'test:parent' },
+    providers: {
+      test: { type: 'openai-compatible', models: { parent: {} }, baseURL: a.baseURL },
+      child: { type: 'openai-compatible', models: { 'child-v1': {} }, baseURL: a.baseURL },
+    },
+  };
+  const available = {
     tools: [
       'task.spawn',
       'task.list',
+      ...(options.childReportText ? ['task.message', 'task.follow_up'] : []),
       ...(options.omitWaitTool ? [] : ['task.events']),
       'task.interrupt',
       'files.read',
@@ -216,6 +220,7 @@ async function fixture(
   let roleVersion = '1';
   function host() {
     return createDefaultProcessConfiguration({
+      hostConfiguration: { configuration: available },
       userConfigurationPath: profile.profilePath + '/config.jsonc',
       profile,
       child:
@@ -223,15 +228,30 @@ async function fixture(
           ? []
           : options.defaultRole
             ? undefined
-            : [{ id: 'worker', version: roleVersion, modelId: 'child', toolIds: ['files.read'] }],
+            : [
+                {
+                  id: 'worker',
+                  version: roleVersion,
+                  modelId: routeId('child', Object.keys(configuration.providers.child.models)[0]!),
+                  toolIds: ['files.read'],
+                },
+              ],
       permissionPolicy: {
         readPolicy: () => ({
           mode: options.mode ?? 'full',
           workspaceTrust: true,
           revision: 'trusted-task-host',
           allowed: [
-            { kind: 'model' as const, definitionId: 'parent', definitionVersion: '1' },
-            { kind: 'model' as const, definitionId: 'child', definitionVersion: '1' },
+            {
+              kind: 'model' as const,
+              definitionId: routeId('test', 'parent'),
+              definitionVersion: '1',
+            },
+            {
+              kind: 'model' as const,
+              definitionId: routeId('child', Object.keys(configuration.providers.child.models)[0]!),
+              definitionVersion: '1',
+            },
             { kind: 'tool' as const, definitionId: 'files.read', definitionVersion: '5' },
             ...['task.spawn', 'task.list', 'task.events', 'task.interrupt']
               .filter((id) => id !== (options.deny === 'task' ? 'task.spawn' : options.deny))
@@ -614,7 +634,10 @@ test('sessions have independent child slots and active Runs retain their origina
     },
   });
   changeLimit = (maxSubagents) =>
-    writeFileSync(f.configurationPath, JSON.stringify({ ...f.configuration, maxSubagents }));
+    writeFileSync(
+      f.configurationPath,
+      JSON.stringify({ ...f.configuration, agent: { ...f.configuration.agent, maxSubagents } }),
+    );
   try {
     changeLimit(2);
     await f.submit();
@@ -761,7 +784,10 @@ test.each([
     },
   });
   try {
-    writeFileSync(f.configurationPath, JSON.stringify({ ...f.configuration, maxSubagents: 1 }));
+    writeFileSync(
+      f.configurationPath,
+      JSON.stringify({ ...f.configuration, agent: { ...f.configuration.agent, maxSubagents: 1 } }),
+    );
     await f.submit('first', 'first assignment');
     await f.done('first');
     const first = await until(async () =>
@@ -810,7 +836,7 @@ test('a parent without the selected creation tool receives no child naming guida
       f.configurationPath,
       JSON.stringify({
         ...f.configuration,
-        tools: f.configuration.tools.filter((tool) => tool.id !== 'task.spawn'),
+        agent: { ...f.configuration.agent, tools: { mode: 'all', exclude: ['task.spawn'] } },
       }),
     );
     await f.submit();
@@ -895,7 +921,7 @@ test('JSONC cannot invent roles or Tool versions; no-role Task selection rejects
     await noRole.submit();
     const command = await noRole.done();
     expect(command.status).toBe('rejected');
-    expect(command.receipt).toMatchObject({ reason: 'task_role_unavailable' });
+    expect(command.receipt).toMatchObject({ reason: 'invalid_configuration' });
     expect(noRole.a.requests).toHaveLength(0);
   } finally {
     await noRole.close();
@@ -912,7 +938,7 @@ test('JSONC cannot invent roles or Tool versions; no-role Task selection rejects
     await version.submit();
     const command = await version.done();
     expect(command.status).toBe('rejected');
-    expect(command.receipt).toMatchObject({ reason: 'tool_definition_version_unavailable' });
+    expect(command.receipt).toMatchObject({ reason: 'invalid_configuration' });
     expect(version.a.requests).toHaveLength(0);
   } finally {
     await version.close();
@@ -994,8 +1020,8 @@ test('a new trusted role version and SDK route bind only new Run work; original 
       subjectId: f.base.subjectId,
     });
     const originalAssignment = originalDirectory.items[0]!.assignmentSource;
-    f.configuration.models[1]!.model = 'child-v2';
-    f.configuration.models[1]!.baseURL = f.b.baseURL;
+    Object.assign(f.configuration.providers.child, { models: { 'child-v2': {} } });
+    f.configuration.providers.child.baseURL = f.b.baseURL;
     writeFileSync(f.configurationPath, JSON.stringify(f.configuration));
     await f.reopen('2');
     await f.submit('second', 'New task: second');
@@ -1043,21 +1069,9 @@ test('a new trusted role version and SDK route bind only new Run work; original 
 test('selected collaboration tools expose closed SDK schemas and omit long reports from the directory', async () => {
   const reportTail = 'The original detailed report ends here 雪🙂';
   const longReport = `# Detailed report\n\n${'Verified repository evidence.\n'.repeat(2600)}\n${reportTail}`;
+  const ids = ['task.list', 'task.interrupt', 'task.events', 'task.message', 'task.follow_up'];
   const f = await fixture({ childReportText: longReport });
   try {
-    const ids = ['task.list', 'task.interrupt', 'task.events', 'task.message', 'task.follow_up'];
-    writeFileSync(
-      f.configurationPath,
-      JSON.stringify({
-        ...f.configuration,
-        tools: [
-          ...f.configuration.tools,
-          ...ids
-            .filter((id) => !f.configuration.tools.some((tool) => tool.id === id))
-            .map((id) => ({ id, definitionVersion: '1' })),
-        ],
-      }),
-    );
     await f.submit();
     await f.done();
     await f.childReport();

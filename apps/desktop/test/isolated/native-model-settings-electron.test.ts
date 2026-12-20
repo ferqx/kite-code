@@ -9,8 +9,10 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
 import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 
 function gate() {
   let release!: () => void, enter!: () => void;
@@ -39,7 +41,7 @@ async function bounded<T>(promise: Promise<T>, milliseconds = 15000) {
   }
 }
 test.skipIf(process.platform !== 'darwin')(
-  'actual Electron model Settings preserve held Run binding, CAS and original lost receipt across selection and cold restart',
+  'Electron model and MCP settings preserve held Runs, CAS, lost receipts and next-turn selection across restart',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-native-model-settings-')),
       barrier = gate();
@@ -65,7 +67,18 @@ test.skipIf(process.platform !== 'darwin')(
         title: id === 's' ? 'Native A' : 'Native B',
       });
     await store.close();
+    const ledger = join(root, 'rpc');
+    const peer = join(root, 'fixture-mcp.js');
+    const server = await Bun.build({
+      entrypoints: [
+        resolve(import.meta.dir, '../../../service/test/fixtures/mcp-source-packaged-server.ts'),
+      ],
+      target: 'bun',
+    });
+    if (!server.success) throw new AggregateError(server.logs);
+    writeFileSync(peer, await server.outputs[0]!.text(), { mode: 0o600 });
     let requests = 0;
+    const paths: string[] = [];
     const bodies: Record<string, unknown>[] = [];
     const provider = Bun.serve({
       hostname: '127.0.0.1',
@@ -90,9 +103,69 @@ test.skipIf(process.platform !== 'darwin')(
           await barrier.entered;
           return new Response('ok');
         }
+        paths.push(path);
         bodies.push((await request.json()) as Record<string, unknown>);
         requests++;
         const ordinal = requests;
+        if (ordinal >= 3) {
+          const body = bodies.at(-1)!;
+          const last = (body.messages as { role: string; content: string }[])
+            .filter((m) => m.role === 'tool')
+            .at(-1)?.content;
+          const remote = (body.tools as { function: { name: string } }[]).find((t) =>
+            t.function.name.includes('packaged_effect'),
+          );
+          console.info(
+            'Native model request',
+            ordinal,
+            body.model,
+            last?.slice(0, 350),
+            remote?.function.name,
+          );
+          const call =
+            ordinal === 3
+              ? { name: 'search_tools', input: { type: 'source' } }
+              : ordinal === 5
+                ? {
+                    name: 'search_tools',
+                    input: { server_name: 'window-demo', query: 'packaged_effect' },
+                  }
+                : ordinal === 6 && remote
+                  ? { name: remote.function.name, input: { value: 'exact' } }
+                  : undefined;
+          const delta = call
+            ? {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'test-' + ordinal,
+                    type: 'function',
+                    function: { name: call.name, arguments: JSON.stringify(call.input) },
+                  },
+                ],
+              }
+            : {
+                content:
+                  ordinal === 4
+                    ? 'DISABLED CHECK COMPLETE'
+                    : ordinal === 7
+                      ? 'COLD TOOL CHECK COMPLETE'
+                      : 'MCP LOOKUP FAILED',
+              };
+          const frame = (delta: unknown, finishReason: string | null) =>
+            'data: ' +
+            JSON.stringify({
+              id: 'test-' + ordinal,
+              object: 'chat.completion.chunk',
+              model: body.model,
+              choices: [{ index: 0, delta, finish_reason: finishReason }],
+            }) +
+            '\n\n';
+          return new Response(
+            frame(delta, null) + frame({}, call ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n',
+            { headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
         barrier.enter();
 
         const stream = new ReadableStream<Uint8Array>({
@@ -149,21 +222,15 @@ test.skipIf(process.platform !== 'darwin')(
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'A',
-        models: [
-          {
-            id: 'A',
-            provider: 'compatible',
-            model: 'fixed-A',
+        providers: {
+          lab: {
+            name: 'OpenAI-compatible',
+            type: 'openai-compatible',
             baseURL: `http://127.0.0.1:${provider.port}/v1`,
+            models: { 'fixed-A': {}, 'fixed-B': {} },
           },
-          {
-            id: 'B',
-            provider: 'compatible',
-            model: 'fixed-B',
-            baseURL: `http://127.0.0.1:${provider.port}/v1`,
-          },
-        ],
+        },
+        agent: { model: 'lab:fixed-A' },
       }),
     );
     const repository = resolve(import.meta.dir, '../../../..');
@@ -186,69 +253,22 @@ test.skipIf(process.platform !== 'darwin')(
       { testDiagnostics: true, nodeService: true },
     );
     directoryLink(join(repository, 'packages/agent/node_modules'), join(outdir, 'node_modules'));
-    const fixture = join(root, 'driver.ts'),
-      driverPath = join(root, 'driver.js');
-    writeFileSync(
-      fixture,
-      readFileSync(resolve(import.meta.dir, '../native-model-settings-electron.fixture.ts'), 'utf8')
-        .replace(
-          "'./native-root-page.fixture'",
-          JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-        )
-        .replace(
-          "'./native-settings-page.fixture'",
-          JSON.stringify(resolve(import.meta.dir, '../native-settings-page.fixture.ts')),
-        )
-        .replace(
-          "'../../../tests/fixtures/unified-agent/native-service-process'",
-          JSON.stringify(
-            resolve(
-              import.meta.dir,
-              '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-            ),
-          ),
-        )
-        .replace(
-          "'../../../tests/fixtures/loopback-model-environment'",
-          JSON.stringify(
-            resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-          ),
-        )
-        .replace(
-          "'./native-model-selection.fixture'",
-          JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-        )
-        .replace(
-          "import { _electron } from 'playwright';",
-          `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-        ),
-    );
-    directoryLink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'));
-    writeFileSync(
-      join(root, 'native-caller-body.fixture.ts'),
-      readFileSync(resolve(import.meta.dir, '../native-caller-body.fixture.ts'), 'utf8'),
-    );
-    const built = await Bun.build({
-      entrypoints: [fixture],
-      target: 'node',
-      format: 'esm',
-      outdir: root,
-      naming: 'driver.js',
-      packages: 'bundle',
-    });
-    if (!built.success) throw new AggregateError(built.logs, 'driver_build_failed');
+    // The isolated Service guardian resolves its external native FFI from the build root.
+    directoryLink(join(repository, 'node_modules'), join(root, 'node_modules'));
+    const driverPath = await buildNativeDriver(root, 'native-model-settings-electron.fixture.ts');
     const driver = Bun.spawn(
       [
         realpathSync(Bun.which('node')!),
         driverPath,
         outdir,
         root,
-        profile.dataRoot,
         storeId,
-        `127.0.0.1:${provider.port}`,
         electronExecutable,
         `http://127.0.0.1:${provider.port}`,
         serviceEntrypoint,
+        routeId('lab', 'fixed-A'),
+        routeId('lab', 'fixed-B'),
+        realpathSync(process.execPath),
       ],
       {
         stdout: 'pipe',
@@ -274,13 +294,41 @@ test.skipIf(process.platform !== 'darwin')(
     try {
       const exit = await bounded(driver.exited, 90000);
       const stderr = await stderrPromise;
+
       for (const line of stderr.split('\n'))
         if (line.startsWith('native_permission_attempt ')) console.error(line);
       if (exit !== 0) console.error(stderr.slice(0, 5000));
       expect(exit).toBe(0);
       const output = await stdoutPromise;
       expect(output).toContain('Native Model Settings Node assertions:');
-      expect(requests).toBe(2);
+      expect(requests).toBe(7);
+      expect(paths).toEqual([
+        ...Array(2).fill('/v1/chat/completions'),
+        ...Array(5).fill('/edited/v1/chat/completions'),
+      ]);
+      expect(bodies.map((b) => b.model)).toEqual(['fixed-A', ...Array(6).fill('fixed-B')]);
+      const result = (index: number) =>
+        (bodies[index]!.messages as { role: string; content: string }[])
+          .filter((m) => m.role === 'tool')
+          .at(-1)!.content;
+      expect(JSON.parse(result(3)).items).toEqual([]);
+      expect(result(5)).toContain('window-demo');
+      expect(result(6)).toContain('OWNED_PACKAGED_EFFECT_ONCE');
+      const { server: serverPid, guardian: guardianPid } = JSON.parse(
+        readFileSync(ledger + '.pid', 'utf8'),
+      );
+      for (const pid of [serverPid, guardianPid]) {
+        expect(Number.isSafeInteger(pid) && pid > 1).toBe(true);
+        expect(() => process.kill(pid, 0)).toThrow(/ESRCH|No such process/i);
+      }
+      const calls = readFileSync(ledger + '.effects', 'utf8')
+        .trim()
+        .split('\n');
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse(calls[0]!)).toMatchObject({
+        name: 'packaged_effect',
+        arguments: { value: 'exact' },
+      });
     } finally {
       barrier.release();
       driver.kill('SIGKILL');

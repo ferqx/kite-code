@@ -391,23 +391,26 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
       : {}),
     type: stdio ? 'stdio' : 'http',
     url: dns ? network.url.href.replace('127.0.0.1', 'owned.fixture.invalid') : network.url.href,
-    auth: credentialAuth
-      ? { type: 'credential', credentialRef: credential.id, profile: 'owned' }
-      : { type: 'none' },
-    unknown: { private: 'RAW_PRIVATE_VALUE' },
+    auth: credentialAuth ? { type: 'credential', credentialRef: credential.id } : { type: 'none' },
+    name: 'RAW_PRIVATE_VALUE',
   };
   const userPath = join(profile.profilePath, 'mcp.json');
-  if (!managedPlugin) writeFileSync(userPath, JSON.stringify({ mcpServers: { local: raw } }));
+  const declaration = stdio
+    ? { type: 'stdio', command: raw.command, args: raw.args, cwd: raw.cwd, env: raw.env }
+    : raw;
+  if (!managedPlugin)
+    writeFileSync(userPath, JSON.stringify({ mcpServers: { local: declaration } }));
   const projectPath = join(workspace, '.kite-code', 'mcp.json');
   if (project) {
     mkdirSync(join(workspace, '.kite-code'));
-    writeFileSync(projectPath, JSON.stringify({ mcpServers: { local: raw } }));
+    writeFileSync(projectPath, JSON.stringify({ mcpServers: { local: declaration } }));
   }
   let runtime!: ReturnType<typeof createRuntime>;
   let selection: McpSourceSelectionInput = { present: false, configurations: [] };
   let sourcePermission: 'allow' | 'deny' | 'ask' = 'allow';
   const sources = createMcpSourceConfiguration({
     profile,
+    userRoot: profile.profilePath,
     runtime: () => runtime,
     credentialVault: vault,
     selection: () => selection,

@@ -27,6 +27,7 @@ function fixture() {
   privateDirectory(workspacePath);
   const options: McpSourceOptions = {
     profilePath,
+    userRoot: profilePath,
     workspacePath,
     scope: { profileId: 'p', storeId: 'store', sessionId: 's', workspaceId: 'w' },
   };
@@ -257,20 +258,21 @@ test('remove and re-add identical project config cannot revive either old approv
   }
 });
 
-test('JSONC mutation preserves unrelated raw env, unknown fields, comments and CRLF', () => {
+test('strict JSON rejects comments and preserves unrelated declarations and CRLF', () => {
   const f = fixture();
   try {
     const text =
-      '// original\r\n{\r\n  "unknown": {"keep":true},\r\n  "mcpServers": {\r\n    // untouched\r\n    "other": {"type":"stdio","command":"/bin/true","env":{"LANG":"C"},"future":7}\r\n  }\r\n}\r\n';
+      '{\r\n  "mcpServers": {\r\n    "other": {"type":"stdio","command":"/bin/true","env":{"LANG":"C"},"future":7}\r\n  }\r\n}\r\n';
+    writeFileSync(f.user, '// comment\n' + text, { mode: 0o600 });
+    expect(readMcpSources(f.options).user.error).toBe('mcp_source_invalid');
     writeFileSync(f.user, text, { mode: 0o600 });
     f.mutate({ kind: 'add', scope: 'user', name: 'new', entry: http });
     const changed = readFileSync(f.user, 'utf8');
-    expect(changed).toContain('// original\r\n');
-    expect(changed).toContain('// untouched\r\n');
+    expect(JSON.parse(changed).mcpServers.new.url).toBe(http.url);
     expect(changed).toContain(
       '"other": {"type":"stdio","command":"/bin/true","env":{"LANG":"C"},"future":7}',
     );
-    expect(changed).toContain('"unknown": {"keep":true}');
+
     expect(changed.replaceAll('\r\n', '')).not.toContain('\n');
   } finally {
     f.close();
@@ -640,7 +642,7 @@ test('Unicode, whitespace and empty source keys remove by original ID while publ
         '"other":{"type":"stdio","command":"/bin/true","env":{"LANG":"C"},"future":9}';
       writeFileSync(
         f.user,
-        `// original\r\n{"keep":true,"mcpServers":{${JSON.stringify(name)}:${JSON.stringify(http)},${untouched}}}\r\n`,
+        `{"mcpServers":{${JSON.stringify(name)}:${JSON.stringify(http)},${untouched}}}\r\n`,
         { mode: 0o600 },
       );
       const state = readMcpSources(f.options);
@@ -663,7 +665,7 @@ test('Unicode, whitespace and empty source keys remove by original ID while publ
       expect(receipt.target).toEqual(preview.target);
       const text = readFileSync(f.user, 'utf8');
       expect(text).toContain(untouched);
-      expect(text).toContain('// original\r\n');
+      expect(text.endsWith('\r\n')).toBe(true);
       expect(readMcpSources(f.options).registry.servers.map((v) => v.name)).toEqual(['other']);
     }
   } finally {

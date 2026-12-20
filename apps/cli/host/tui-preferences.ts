@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   ConfigurationError,
@@ -44,9 +45,12 @@ function locale(value: string): 'zh-CN' | 'en-US' {
     return 'en-US';
   }
 }
-function preferences(value: JsonObject, revision: string, device: string): TuiPreferences {
+function preferences(document: JsonObject, revision: string, device: string): TuiPreferences {
+  const value = document.ui === undefined ? {} : document.ui;
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new TuiPreferenceError('tui_preferences_invalid');
   const language = value.language === undefined ? 'system' : value.language,
-    colorPreset = value.colorPreset === undefined ? 'teal' : value.colorPreset,
+    colorPreset = value.colorPreset === undefined ? 'blue' : value.colorPreset,
     theme = value.theme === undefined ? 'dark' : value.theme;
   if (
     !['system', 'zh-CN', 'en-US'].includes(String(language)) ||
@@ -105,10 +109,14 @@ function privatePath(path: string, directory: boolean, optional = false): boolea
 }
 
 /** The host holds profile access until close; UI receives neither paths nor arbitrary edits. */
-export function openTuiPreferenceFile(input: { access: ProfileAccess; deviceLocale?: string }) {
+export function openTuiPreferenceFile(input: {
+  access: ProfileAccess;
+  deviceLocale?: string;
+  home?: string;
+}) {
   const access = input.access;
-  const parent = join(access.profilePath, 'ui'),
-    path = join(parent, 'preferences.jsonc'),
+  const parent = join(realpathSync(input.home ?? homedir()), '.kite-code'),
+    path = join(parent, 'kite-code.jsonc'),
     device = input.deviceLocale ?? detectTuiDeviceLocale();
   let closed = false;
   const validate = () => {
@@ -145,7 +153,7 @@ export function openTuiPreferenceFile(input: { access: ProfileAccess; deviceLoca
           path,
           windowsPathPolicy: 'private',
           ifMatch: edit.expectedRevision,
-          operations: [{ kind: 'set', path: [edit.key], value: edit.value }],
+          operations: [{ kind: 'set', path: ['ui', edit.key], value: edit.value }],
           validateCandidate: (value) => {
             preferences(value, edit.expectedRevision, device);
           },

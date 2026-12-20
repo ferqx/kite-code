@@ -826,7 +826,8 @@ for (const modern of [false, true])
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
     privateDirectory(profile.profilePath);
     const configPath = join(profile.profilePath, 'config.jsonc');
-    const workspaceConfigPath = join(workspace, 'kite-agent.jsonc');
+    privateDirectory(join(workspace, '.kite-code'));
+    const workspaceConfigPath = join(workspace, '.kite-code', 'kite-code.jsonc');
     const tls = managedPluginCertificate(root);
     const wire: string[] = [];
     const uri = 'skill://example/summary/SKILL.md';
@@ -911,16 +912,14 @@ for (const modern of [false, true])
       },
     });
     const config = {
-      modelId: 'local',
-      models: [
-        {
-          id: 'local',
-          provider: 'compatible',
-          model: 'local',
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: 'http://127.0.0.1:9/v1',
           credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
+          models: { local: {} },
         },
-      ],
+      },
     };
     let service: Awaited<ReturnType<typeof startService>> | undefined;
     try {
@@ -1042,9 +1041,9 @@ for (const modern of [false, true])
       expect(wire).toEqual([]);
       for (const [user, project, available] of [
         [config, null, true],
-        [{ ...config, mcp: [] }, null, false],
-        [config, { mcp: [] }, false],
-        [config, { mcp: [{ id: serverId }] }, true],
+        [{ ...config, agent: { mcp: { mode: 'none' } } }, null, false],
+        [config, { agent: { mcp: { mode: 'none' } } }, false],
+        [config, { agent: { mcp: { mode: 'selected', include: ['managed'] } } }, true],
       ] as const) {
         writeFileSync(configPath, JSON.stringify(user));
         if (project) writeFileSync(workspaceConfigPath, JSON.stringify(project));
@@ -1262,7 +1261,7 @@ test.each([
   const f = await fixture(false, false, false, false, false, true);
   const serverId = managedPluginMcpServerId(managedFixturePluginId, 'local');
   const privateLookupError = 'fixture-resolver-private-diagnostic';
-  const reserved = '198.18.42.33';
+  const reserved = '192.0.2.33';
   f.controlDns(async () => {
     if (code === 'mcp_http_dns_unavailable') throw Error(privateLookupError);
     return [{ address: reserved, family: 4 }];
@@ -1536,6 +1535,7 @@ test('unbound standalone composition is pure zero-source authority even with act
       vault = 0;
     const unbound = createMcpSourceConfiguration({
       profile: f.profile,
+      userRoot: f.profile.profilePath,
       runtime: () => {
         hosts++;
         throw Error('host-unbound');

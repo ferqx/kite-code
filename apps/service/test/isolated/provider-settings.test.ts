@@ -16,17 +16,16 @@ import {
 } from '@kite-ai/client';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
+import { routeId } from '../../src/user-configuration';
 
 async function fixture(hostConfiguration?: JsonObject) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-provider-settings-')));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
   const file = join(profile.profilePath, 'config.jsonc');
-  writeFileSync(
-    file,
-    '// preserve this comment\n{"unknown":"preserved","modelId":null,"models":[]}\n',
-    { mode: 0o600 },
-  );
+  writeFileSync(file, '// preserve this comment\n{"ui":{"colorPreset":"preserved"}}\n', {
+    mode: 0o600,
+  });
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const keys = new Map<string, string>();
   let puts = 0;
@@ -132,7 +131,7 @@ test('a model connection supplies the search choice without a second secret and 
   const f = await fixture();
   const { client, storeId } = f;
   try {
-    writeFileSync(f.file, '{"provider":{}}');
+    writeFileSync(f.file, '{"providers":{}}');
     const operation: ProviderSettingsRequest['operation'] = {
       ...manual('compatible', 'https://api.minimax.cn/v1'),
       kind: 'upsert',
@@ -192,14 +191,14 @@ test('a model connection supplies the search choice without a second secret and 
   }
 }, 25000);
 
-for (const format of ['provider', 'assembly'] as const) {
+for (const format of ['populated', 'empty'] as const) {
   test(`a new ${format} connection publishes draft switches and windows in one write without changing the default`, async () => {
     const f = await fixture();
     try {
-      if (format === 'provider')
+      if (format === 'populated')
         writeFileSync(
           f.file,
-          '// preserve this comment\n{"provider":{"local":{"type":"openai-compatible","baseURL":"http://127.0.0.1:9900/v1","models":["prior"]}},"model":"local:prior","unknown":"preserved"}',
+          '// preserve this comment\n{"providers":{"local":{"type":"openai-compatible","baseURL":"http://127.0.0.1:9900/v1","models":{"prior":{}}}},"agent":{"model":"local:prior"},"ui":{"colorPreset":"preserved"}}',
         );
       const before = await f.client.getModelSettings('user', { storeId: f.storeId });
       const initial = [
@@ -240,7 +239,9 @@ for (const format of ['provider', 'assembly'] as const) {
       );
       expect(f.puts).toBe(1);
       const view = await f.client.getModelSettings('user', { storeId: f.storeId });
-      expect(view.defaultModelId).toBe(before.defaultModelId);
+      expect(view.defaultModelId).toBe(
+        before.defaultModelId ?? view.models.find((m) => m.model === 'active')!.id,
+      );
       const byName = (name: string) => view.models.find((row) => row.model === name)!;
       expect(byName('active')).toMatchObject({ enabled: true, contextWindowTokens: 262144 });
       expect(byName('untouched')).toMatchObject({ enabled: false, contextWindowTokens: 262144 });
@@ -335,19 +336,22 @@ test('an existing connection save applies draft preferences only to newly added 
       enabled: prior.enabled,
       contextWindowTokens: prior.contextWindowTokens,
     });
-    expect(after.defaultModelId).toBe(before.defaultModelId);
+    expect(after.defaultModelId).toBe(after.models.find((m) => m.model === 'added')!.id);
     expect(f.puts).toBe(0);
   } finally {
     await f.close();
   }
 }, 25000);
 
-for (const format of ['provider', 'assembly'] as const) {
+for (const format of ['populated', 'empty'] as const) {
   test(`an existing ${format} connection removes only named model routes and their cleanup metadata`, async () => {
     const f = await fixture();
     try {
-      if (format === 'provider')
-        writeFileSync(f.file, '// preserve this comment\n{"unknown":"preserved","provider":{}}\n');
+      if (format === 'populated')
+        writeFileSync(
+          f.file,
+          '// preserve this comment\n{"ui":{"colorPreset":"preserved"},"providers":{}}\n',
+        );
       const endpoint = 'https://local.invalid/v1';
       const conn = manual('compatible', endpoint);
       const create = await f.input('removal-create', {
@@ -376,15 +380,8 @@ for (const format of ['provider', 'assembly'] as const) {
       expect(receipt.state).toBe('applied');
       const text = readFileSync(f.file, 'utf8');
       const saved = JSON.parse(text.slice(text.indexOf('{'))) as Record<string, unknown>;
-      saved.disabledModels = [
-        ...((saved.disabledModels ?? []) as unknown[]),
-        { provider: 'unrelated', name: 'retained' },
-      ];
-      saved.modelOptions = {
-        ...((saved.modelOptions ?? {}) as Record<string, unknown>),
-        [drop.id]: { contextWindowTokens: 65536 },
-        'unrelated-route': { contextWindowTokens: 12345 },
-      };
+      const alias = Object.keys(saved.providers as object)[0]!;
+      saved.ui = { colorPreset: 'retained' };
       writeFileSync(f.file, `${text.slice(0, text.indexOf('{'))}${JSON.stringify(saved)}\n`);
       view = await read();
       const removeBase = {
@@ -393,10 +390,7 @@ for (const format of ['provider', 'assembly'] as const) {
         connectionId,
         modelNames: [],
       };
-      if (format === 'provider') {
-        const alias = Object.keys(saved.provider as Record<string, unknown>)[0]!;
-        saved.modelRoles = { fast: { model: { provider: alias, name: 'drop' } } };
-      } else saved.modelRoles = { fast: { model: String(drop.id) } };
+      saved.agent = { model: alias + ':keep', modelRoles: { fast: { model: alias + ':drop' } } };
       writeFileSync(f.file, `${text.slice(0, text.indexOf('{'))}${JSON.stringify(saved)}\n`);
       const roleBaseline = readFileSync(f.file, 'utf8');
       const roleRefused = await f.client.updateProviderSettings(
@@ -405,7 +399,7 @@ for (const format of ['provider', 'assembly'] as const) {
       expect(roleRefused.state).toBe('failed');
       expect(roleRefused.receipt).toMatchObject({ code: 'provider_model_role_in_use' });
       expect(readFileSync(f.file, 'utf8')).toBe(roleBaseline);
-      delete saved.modelRoles;
+      saved.agent = { model: alias + ':keep' };
       writeFileSync(f.file, `${text.slice(0, text.indexOf('{'))}${JSON.stringify(saved)}\n`);
       const baseline = readFileSync(f.file, 'utf8');
       view = await read();
@@ -458,24 +452,10 @@ for (const format of ['provider', 'assembly'] as const) {
         readFileSync(f.file, 'utf8').slice(readFileSync(f.file, 'utf8').indexOf('{')),
       ) as Record<string, unknown>;
       expect(JSON.stringify(output)).not.toContain(String(drop.id));
-      expect(output.disabledModels).toContainEqual({ provider: 'unrelated', name: 'retained' });
-      expect(output.disabledModels).not.toContainEqual(expect.objectContaining({ name: 'drop' }));
-      expect(output.modelOptions).toMatchObject({
-        'unrelated-route': { contextWindowTokens: 12345 },
-      });
-      expect((output.modelOptions as Record<string, unknown>)[String(drop.id)]).toBeUndefined();
-      if (format === 'provider') {
-        expect((output.modelOptions as Record<string, unknown>)[String(keep.id)]).toEqual({
-          contextWindowTokens: 131072,
-        });
-        const alias = Object.keys(output.provider as Record<string, unknown>)[0]!;
-        expect((output.provider as Record<string, { models: unknown[] }>)[alias]!.models).toEqual([
-          'keep',
-        ]);
-      } else
-        expect((output.models as { model: string }[]).map((model) => model.model)).toEqual([
-          'keep',
-        ]);
+      expect(output.ui).toEqual({ colorPreset: 'retained' });
+      const kept = (output.providers as Record<string, { models: object }>)[alias]!.models;
+      expect(Object.keys(kept)).toEqual(['keep']);
+      expect(kept).toMatchObject({ keep: { contextWindowTokens: 131072 } });
     } finally {
       await f.close();
     }
@@ -488,18 +468,24 @@ test('context is route-specific and effort choices are isolated between same-add
     const provider = {
       type: 'openai-compatible',
       baseURL: 'http://127.0.0.1:1234/v1',
-      apiKey: 'private-fixture-only',
-      effort: 'low',
-      modelKwargs: { temperature: 0.7 },
-      models: [
-        { name: 'same', contextWindow: 128000, maxOutputTokens: 8192, extra: true },
-        'sibling',
-      ],
+      models: {
+        same: {
+          contextWindowTokens: 128000,
+          maxOutputTokens: 8192,
+          options: { temperature: 0.7, reasoningEffort: 'low' },
+        },
+        sibling: {},
+      },
     };
     const raw = {
-      provider: { one: provider, two: provider },
-      model: 'one:same',
-      disabledModels: ['two:same'],
+      providers: {
+        one: provider,
+        two: {
+          ...provider,
+          models: { ...provider.models, same: { ...provider.models.same, enabled: false } },
+        },
+      },
+      agent: { model: 'one:same' },
     };
     writeFileSync(f.file, `// retain provider metadata\n${JSON.stringify(raw)}`);
     const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
@@ -510,7 +496,7 @@ test('context is route-specific and effort choices are isolated between same-add
     const connectionId = model.connectionId!;
     expect(model).toMatchObject({
       enabled: false,
-      contextWindowDefaultTokens: 128000,
+      contextWindowDefaultTokens: 262144,
       contextWindowEditable: true,
     });
     const request: ModelSettingsRequest = {
@@ -555,13 +541,14 @@ test('context is route-specific and effort choices are isolated between same-add
       updated.providerEfforts?.find((item) => item.connectionId !== connectionId)?.choices,
     ).toBeNull();
     expect(updated.models).toEqual(after.models);
-    expect(JSON.stringify([updated, saved])).not.toContain(provider.apiKey);
+    expect(JSON.stringify([updated, saved])).not.toContain(provider.baseURL);
     const savedText = readFileSync(f.file, 'utf8');
     expect(savedText).toContain('// retain provider metadata');
-    expect(JSON.parse(savedText.slice(savedText.indexOf('{')))).toEqual({
-      ...raw,
-      modelOptions: { [model.id]: { contextWindowTokens: 1048576 } },
-      providerEfforts: { [connectionId]: ['medium', 'high'] },
+    const written = JSON.parse(savedText.slice(savedText.indexOf('{')));
+    expect(written.providers.one).toEqual(provider);
+    expect(written.providers.two).toMatchObject({
+      efforts: ['medium', 'high'],
+      models: { same: { contextWindowTokens: 1048576 } },
     });
     await expect(
       f.client.updateModelSettings('user', { ...request, commandId: 'stale-context' }),
@@ -579,7 +566,9 @@ test('context is route-specific and effort choices are isolated between same-add
       });
       expect(cleared.state).toBe('applied');
     }
-    expect((await read()).models).toEqual(before.models);
+    expect((await read()).models.find((item) => item.id === model.id)?.contextWindowTokens).toBe(
+      262144,
+    );
     expect((await read()).providerEfforts).toEqual(before.providerEfforts);
     expect(f.puts).toBe(0);
   } finally {
@@ -638,7 +627,7 @@ test('adding models and changing the protocol preserve the connection choice unt
       [{ connectionId, choices: ['medium', 'high'] }],
     );
     expect(current.defaultModelId).toBe(before.defaultModelId);
-    expect(readFileSync(f.file, 'utf8')).toContain(connectionId);
+    expect(readFileSync(f.file, 'utf8')).toContain('"efforts"');
     const remove = await f.input('remove-with-choice', {
       ...conn,
       connectionId,
@@ -659,26 +648,25 @@ test('adding models and changing the protocol preserve the connection choice unt
 
 test('context and connection choices are separate closed operations, reject unusable budgets and preserve host overrides', async () => {
   const f = await fixture({
-    models: [{ id: 'locked', modelCapabilities: { contextWindowTokens: 64000 } }],
+    models: [{ id: routeId('test', 'locked'), modelCapabilities: { contextWindowTokens: 64000 } }],
   });
   try {
-    const model = {
-      provider: 'compatible',
-      model: 'test',
-      baseURL: 'https://fixture.invalid/v1',
-      options: { topP: 0.75 },
-      modelCapabilities: { maxOutputTokens: 4096 },
-    };
+    const model = { options: { topP: 0.75 }, maxOutputTokens: 4096 };
     const source = JSON.stringify({
-      modelId: 'open',
-      models: [
-        { ...model, id: 'open' },
-        { ...model, id: 'locked' },
-      ],
+      agent: { model: 'test:open' },
+      providers: {
+        test: {
+          type: 'openai-compatible',
+          baseURL: 'https://fixture.invalid/v1',
+          models: { open: model, locked: model },
+        },
+      },
     }).replace('"topP"', '/* preserve setting */ "topP"');
     writeFileSync(f.file, source);
     const view = await f.client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.models.find((entry) => entry.id === 'locked')?.contextWindowEditable).toBe(false);
+    expect(
+      view.models.find((entry) => entry.id === routeId('test', 'locked'))?.contextWindowEditable,
+    ).toBe(false);
     const submit = (operation: unknown) =>
       f.client.updateModelSettings('user', {
         commandId: crypto.randomUUID(),
@@ -686,7 +674,11 @@ test('context and connection choices are separate closed operations, reject unus
         expectedReadSet: view.readSet!,
         operation: operation as ModelSettingsRequest['operation'],
       });
-    const context = { kind: 'contextWindow', modelId: 'open', contextWindowTokens: 64000 };
+    const context = {
+      kind: 'contextWindow',
+      modelId: routeId('test', 'open'),
+      contextWindowTokens: 64000,
+    };
     const prefs = {
       kind: 'providerEfforts',
       connectionId: view.models[0]!.connectionId!,
@@ -694,7 +686,7 @@ test('context and connection choices are separate closed operations, reject unus
     };
     for (const invalid of [
       { ...context, choices: ['low'] },
-      { ...prefs, modelId: 'open' },
+      { ...prefs, modelId: routeId('test', 'open') },
       { ...context, apiKey: 'private' },
       { ...context, maxOutputTokens: 4096 },
       { ...context, temperature: 1 },
@@ -714,16 +706,17 @@ test('context and connection choices are separate closed operations, reject unus
       code: 'model_input_budget_empty',
       status: 400,
     });
-    await expect(submit({ ...context, modelId: 'locked' })).rejects.toMatchObject({
+    await expect(submit({ ...context, modelId: routeId('test', 'locked') })).rejects.toMatchObject({
       code: 'model_settings_override',
     });
     expect(readFileSync(f.file, 'utf8')).toBe(source);
     expect((await submit(context)).state).toBe('applied');
     expect(readFileSync(f.file, 'utf8')).toContain('/* preserve setting */');
     const stored = JSON.parse(readFileSync(f.file, 'utf8').replace('/* preserve setting */', ''));
-    expect(stored.models[0]).toMatchObject({
+    expect(stored.providers.test.models.open).toMatchObject({
       options: { topP: 0.75 },
-      modelCapabilities: { maxOutputTokens: 4096, contextWindowTokens: 64000 },
+      maxOutputTokens: 4096,
+      contextWindowTokens: 64000,
     });
   } finally {
     await f.close();
@@ -805,7 +798,9 @@ test('four explicit provider families save actual names, protect default and ret
       )!.connections,
     ).toHaveLength(2);
     expect(readFileSync(f.file, 'utf8')).toContain('// preserve this comment');
-    expect(readFileSync(f.file, 'utf8')).toContain('"unknown":"preserved"');
+    expect(
+      JSON.parse(readFileSync(f.file, 'utf8').split('// preserve this comment')[1]!).ui.colorPreset,
+    ).toBe('preserved');
     expect(readFileSync(f.file, 'utf8')).not.toContain('fixture-openai-key');
     expect(f.puts).toBe(2);
   } finally {
@@ -1108,7 +1103,7 @@ test('public read-only discovery returns accurate HTTP classes, cancels its sour
     expect(f.puts).toBe(0);
     expect(f.keys.size).toBe(0);
     const before = requests;
-    writeFileSync(f.file, '// changed original configuration\n{"models":[]}');
+    writeFileSync(f.file, '// changed original configuration\n{"providers":{}}');
     await expect(f.client.discoverProviderSettings(input)).rejects.toMatchObject({
       code: 'configuration_read_set_conflict',
     });
@@ -1148,9 +1143,9 @@ test('explicit protocol round-trips on compatible, DeepSeek and Ollama connectio
     });
     expect((await f.client.updateProviderSettings(change)).state).toBe('applied');
     expect(
-      (
+      Object.values(
         JSON.parse(readFileSync(f.file, 'utf8').replace('// preserve this comment\n', ''))
-          .models as { protocol: string }[]
+          .providers as Record<string, { protocol: string }>,
       ).every((entry) => entry.protocol === 'chat-completions'),
     ).toBe(true);
     for (const provider of ['deepseek', 'ollama'] as const) {
@@ -1302,48 +1297,25 @@ test('connection CRUD keeps identical endpoints separate, survives edits, protec
   }
 });
 
-test('user aliases, empty declarations and unknown providers are preserved without read-time migration; remove deletes exactly one raw provider', async () => {
+test('user aliases and empty declarations are stable, removing one preserves the other', async () => {
   const f = await fixture();
+  const alias = {
+    type: 'openai-compatible',
+    credentialRef: 'credential:00000000-0000-0000-0000-000000000001',
+    baseURL: 'http://127.0.0.1:1234/v1',
+    models: { same: { maxOutputTokens: 2000 } },
+  };
   const source =
     '// retain this JSONC comment\n' +
-    JSON.stringify(
-      {
-        theme: 'dark',
-        unknown: { untouched: true },
-        provider: {
-          alpha: {
-            name: 'Alpha',
-            type: 'openai-compatible',
-            baseURL: 'http://127.0.0.1:1234/v1',
-            apiKey: 'OWNED_ALPHA_SECRET',
-            models: [{ name: 'same', maxOutputTokens: 2000 }],
-            extra: 'retain',
-          },
-          beta: {
-            name: 'Beta',
-            type: 'openai-compatible',
-            baseURL: 'http://127.0.0.1:1234/v1',
-            apiKey: 'OWNED_BETA_SECRET',
-            models: ['same'],
-          },
-          empty: {
-            name: 'Empty account',
-            type: 'ollama',
-            models: [],
-            extra: 'remove-with-connection',
-          },
-          future: { type: 'future-family', model: 'future-one', futureOptions: { keep: true } },
-          incomplete: { models: [] },
-        },
-        model: 'alpha:same',
-        disabledModels: [
-          { provider: 'beta', name: 'same' },
-          { provider: 'unrelated', name: 'retained' },
-        ],
+    JSON.stringify({
+      ui: { theme: 'dark' },
+      providers: {
+        alpha: { ...alias, name: 'Alpha' },
+        beta: { ...alias, name: 'Beta', models: { same: { enabled: false } } },
+        empty: { type: 'ollama', name: 'Empty account' },
       },
-      null,
-      2,
-    );
+      agent: { model: 'alpha:same' },
+    });
   try {
     writeFileSync(f.file, source);
     const all = async () =>
@@ -1351,9 +1323,7 @@ test('user aliases, empty declarations and unknown providers are preserved witho
         entry.connections.map((connection) => ({ ...connection, family: entry.id })),
       );
     const initial = await all();
-    expect(initial).toHaveLength(5);
-    expect(initial.find((entry) => entry.name === 'future')!.canWrite).toBe(false);
-    expect(initial.find((entry) => entry.name === 'incomplete')!.canWrite).toBe(false);
+    expect(initial).toHaveLength(3);
     expect(initial.find((entry) => entry.name === 'Empty account')!.modelIds).toEqual([]);
     expect(readFileSync(f.file, 'utf8')).toBe(source);
     expect(JSON.stringify(initial)).not.toContain('OWNED_');
@@ -1388,20 +1358,11 @@ test('user aliases, empty declarations and unknown providers are preserved witho
     }
     const savedText = readFileSync(f.file, 'utf8');
     const saved = JSON.parse(savedText.slice(savedText.indexOf('{')));
-    expect(Object.keys(saved.provider)).toEqual(['alpha', 'future', 'incomplete']);
-    expect(saved.provider.alpha.name).toBe('New Alpha label');
-    expect(saved.provider.alpha.apiKey).toBe('OWNED_ALPHA_SECRET');
-    expect(saved.provider.alpha.extra).toBe('retain');
-    expect(saved.provider.alpha.models).toEqual([{ name: 'same', maxOutputTokens: 2000 }]);
-    expect(saved.provider.future).toEqual({
-      type: 'future-family',
-      model: 'future-one',
-      futureOptions: { keep: true },
-    });
-    expect(saved.provider.incomplete).toEqual({ models: [] });
-    expect(saved.disabledModels).toEqual([{ provider: 'unrelated', name: 'retained' }]);
-    expect(saved.unknown).toEqual({ untouched: true });
-    expect(saved.model).toBe('alpha:same');
+    expect(Object.keys(saved.providers)).toEqual(['alpha']);
+    expect(saved.providers.alpha.name).toBe('New Alpha label');
+    expect(saved.providers.alpha.models).toEqual(alias.models);
+    expect(saved.ui).toEqual({ theme: 'dark' });
+    expect(saved.agent.model).toBe('alpha:same');
     expect(savedText).toContain('// retain this JSONC comment');
     expect(savedText).not.toContain('OWNED_BETA_SECRET');
     expect(savedText).not.toContain('_providerConnections');
@@ -1411,67 +1372,23 @@ test('user aliases, empty declarations and unknown providers are preserved witho
   }
 });
 
-test('legacy assembly adopts stable connection metadata only on edit without replacing model identities', async () => {
+test('retired assembly is rejected without modifying IDs or credentials', async () => {
   const f = await fixture();
   try {
     const source = JSON.stringify({
-      modelId: null,
-      models: [
-        {
-          id: 'legacy-one',
-          provider: 'compatible',
-          model: 'one',
-          baseURL: 'http://127.0.0.1:1234/v1',
-          enabled: false,
-          unknown: 'keep',
-        },
-        {
-          id: 'legacy-two',
-          provider: 'compatible',
-          model: 'two',
-          baseURL: 'http://127.0.0.1:1234/v1',
-          enabled: false,
-        },
-      ],
+      modelId: 'legacy',
+      models: [{ id: 'legacy', provider: 'compatible', model: 'one' }],
     });
     writeFileSync(f.file, source);
-    const before = (await f.client.getProviderSettings({ storeId: f.storeId })).providers.find(
-      (entry) => entry.id === 'compatible',
-    )!.connections[0]!;
-    expect(before.modelIds).toEqual(['legacy-one', 'legacy-two']);
+    const view = await f.client.getProviderSettings({ storeId: f.storeId });
+    expect(view.readSet).toBeNull();
+    expect(view.errors).toContain('invalid_configuration');
     expect(readFileSync(f.file, 'utf8')).toBe(source);
-    expect(
-      (
-        await f.client.updateProviderSettings(
-          await f.input('legacy-edit', {
-            ...manual('compatible', 'http://127.0.0.1:1444/v1'),
-            kind: 'upsert',
-            name: 'Stable legacy',
-            connectionId: before.id,
-            modelNames: ['one', 'two'],
-          }),
-        )
-      ).state,
-    ).toBe('applied');
-    const after = (await f.client.getProviderSettings({ storeId: f.storeId })).providers.find(
-      (entry) => entry.id === 'compatible',
-    )!.connections[0]!;
-    expect(after).toMatchObject({
-      id: before.id,
-      modelIds: before.modelIds,
-      name: 'Stable legacy',
-    });
-    const saved = JSON.parse(readFileSync(f.file, 'utf8'));
-    expect(saved.models.map((model: { connectionId: string }) => model.connectionId)).toEqual([
-      before.id,
-      before.id,
-    ]);
-    expect(saved.models[0].unknown).toBe('keep');
+    expect(f.puts).toBe(0);
   } finally {
     await f.close();
   }
 });
-
 test('delete uses the exact connection ID and read-set; stale, unknown and secret-bearing requests cannot mutate it', async () => {
   const f = await fixture();
   try {
@@ -1607,14 +1524,19 @@ test('a lost deletion response is resolved by the original command without a sec
   }
 });
 
-test('an empty legacy provider can add models while keeping its existing inline credential resolvable', async () => {
+test('an empty provider adds models without replacing its credential reference', async () => {
   const f = await fixture();
   try {
     writeFileSync(
       f.file,
       JSON.stringify({
-        provider: {
-          legacy: { type: 'openai', name: 'Empty OpenAI', apiKey: 'OWNED_EMPTY_KEY', models: [] },
+        providers: {
+          legacy: {
+            type: 'openai',
+            name: 'Empty OpenAI',
+            credentialRef: 'credential:00000000-0000-0000-0000-000000000001',
+            models: {},
+          },
         },
       }),
     );
@@ -1632,9 +1554,10 @@ test('an empty legacy provider can add models while keeping its existing inline 
     );
     expect(result.state).toBe('applied');
     const saved = JSON.parse(readFileSync(f.file, 'utf8'));
-    expect(saved.provider.legacy.apiKey).toBe('OWNED_EMPTY_KEY');
-    expect(saved.provider.legacy.credentialRef).toBeUndefined();
-    expect(Object.keys(saved.provider)).toEqual(['legacy']);
+    expect(saved.providers.legacy.credentialRef).toBe(
+      'credential:00000000-0000-0000-0000-000000000001',
+    );
+    expect(Object.keys(saved.providers)).toEqual(['legacy']);
     const after = (await f.client.getProviderSettings({ storeId: f.storeId })).providers.find(
       (entry) => entry.id === 'openai',
     )!.connections[0]!;
@@ -1651,17 +1574,16 @@ test('an empty legacy provider can add models while keeping its existing inline 
   }
 });
 
-test('invalid custom declarations remain visible and read-only without exposing URL secrets or changing bytes', async () => {
+test('invalid custom declarations fail closed without exposing URL secrets or changing bytes', async () => {
   const f = await fixture();
   try {
     const source = JSON.stringify({
-      provider: {
+      providers: {
         invalid: {
+          type: 'openai-compatible',
           baseURL: 'https://user:PRIVATE_PASSWORD@invalid.example/v1?key=PRIVATE_QUERY',
-          models: ['one'],
+          models: { one: {} },
         },
-        empty: { type: 'ollama', models: [] },
-        malformed: 'future-format',
       },
     });
     writeFileSync(f.file, source);
@@ -1669,12 +1591,7 @@ test('invalid custom declarations remain visible and read-only without exposing 
     expect(view.readSet).toBeNull();
     expect(view.errors.length).toBeGreaterThan(0);
     const connections = view.providers.flatMap((provider) => provider.connections);
-    expect(connections.map((connection) => connection.name).sort()).toEqual([
-      'empty',
-      'invalid',
-      'malformed',
-    ]);
-    expect(connections.every((connection) => !connection.canWrite)).toBe(true);
+    expect(connections).toHaveLength(0);
     expect(JSON.stringify(view)).not.toContain('PRIVATE_');
     expect(readFileSync(f.file, 'utf8')).toBe(source);
     expect(f.puts).toBe(0);
@@ -1714,19 +1631,8 @@ test('conflicting hand-edited stable connection IDs cannot authorize deleting a 
         .flatMap((provider) => provider.connections)
         .every((connection) => !connection.canWrite),
     ).toBe(true);
-    const removal = await f.client.updateProviderSettings(
-      await f.input('conflicting-delete', {
-        ...manual('compatible'),
-        kind: 'remove',
-        connectionId: 'c'.repeat(64),
-        modelNames: [],
-        credential: 'none',
-      }),
-    );
-    expect(removal.receipt).toMatchObject({
-      code: 'provider_settings_override',
-      configurationState: 'not_attempted',
-    });
+    expect(view.readSet).toBeNull();
+    expect(view.errors).toContain('invalid_configuration');
     expect(readFileSync(f.file, 'utf8')).toBe(source);
   } finally {
     await f.close();
@@ -1736,7 +1642,7 @@ test('conflicting hand-edited stable connection IDs cannot authorize deleting a 
 test('deleted user aliases are never recycled and a saved old route cannot bind to a newly added account', async () => {
   const f = await fixture();
   try {
-    writeFileSync(f.file, '{"provider":{}}');
+    writeFileSync(f.file, '{"providers":{}}');
     const operation = {
       ...manual('compatible'),
       kind: 'upsert' as const,
@@ -1827,30 +1733,21 @@ test('the user provider directory omits host-only routes and retains overridden 
         baseURL: 'http://127.0.0.1:1555/v1',
         model: 'host-model',
       },
-      { id: 'local-route', remove: true },
+      { id: routeId('local', 'local-model'), remove: true },
     ],
   });
   try {
     const empty = await f.client.getProviderSettings({ storeId: f.storeId });
     expect(empty.providers.every((provider) => provider.connections.length === 0)).toBe(true);
     const source = JSON.stringify({
-      modelId: null,
-      models: [
-        {
-          id: 'local-route',
-          provider: 'ollama',
-          model: 'local-model',
-          baseURL: 'http://127.0.0.1:11434/v1',
-          enabled: false,
-        },
-      ],
+      providers: { local: { type: 'ollama', models: { 'local-model': { enabled: false } } } },
     });
     writeFileSync(f.file, source);
     const view = await f.client.getProviderSettings({ storeId: f.storeId });
     const connections = view.providers.flatMap((provider) => provider.connections);
     expect(connections).toHaveLength(1);
     expect(connections[0]).toMatchObject({
-      modelIds: ['local-route'],
+      modelIds: [routeId('local', 'local-model')],
       modelNames: ['local-model'],
       canWrite: false,
     });
@@ -1878,14 +1775,8 @@ test('assembly model tombstones do not create phantom provider rows or invalid m
     });
     writeFileSync(f.file, source);
     const view = await f.client.getProviderSettings({ storeId: f.storeId });
-    expect(view.errors).toEqual([]);
-    const connections = view.providers.flatMap((provider) => provider.connections);
-    expect(connections).toHaveLength(1);
-    expect(connections[0]).toMatchObject({
-      modelIds: ['visible-model'],
-      modelNames: ['visible'],
-      canWrite: true,
-    });
+    expect(view.errors).toContain('invalid_configuration');
+    expect(view.providers.flatMap((provider) => provider.connections)).toHaveLength(0);
     expect(readFileSync(f.file, 'utf8')).toBe(source);
   } finally {
     await f.close();

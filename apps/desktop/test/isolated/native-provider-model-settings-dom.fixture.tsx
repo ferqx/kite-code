@@ -284,6 +284,11 @@ export async function windowOption(f: Mounted, label: string) {
   );
   expect(option).toBeDefined();
   await press(f, option!, 'Enter');
+  // Let the closing select restore focus before opening the effort menu.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(f.dom.window.document.querySelector('[role=option]')).toBeNull();
 }
 
 export async function effortOptions(f: Mounted) {

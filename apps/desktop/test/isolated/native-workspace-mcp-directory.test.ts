@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
+import { fileServerId } from '@kite-ai/agent/mcp-entry';
 import type { AgentClient, McpSourceIdentity, McpSourceItem } from '@kite-ai/client';
 import { decodeNativeRequest } from '../../electron/decode-native-request';
-import { mcpSha } from '../../electron/mcp-journal';
 import { NativeMcpSettings } from '../../electron/mcp-settings';
 import type { NativeWorkspaceMcpRequest } from '../../src/mcp-bridge';
 import { isNativeSettingsReply, isNativeSettingsRequest } from '../../src/native-settings-bridge';
@@ -33,7 +33,7 @@ function source(
   enabled = true,
 ): McpSourceItem {
   return {
-    id: `mcp-${mcpSha(JSON.stringify({ name }))}`,
+    id: fileServerId(name, identity.kind === 'user' ? 'user' : 'workspace'),
     name,
     source: identity,
     rawEntryDigest: digest,

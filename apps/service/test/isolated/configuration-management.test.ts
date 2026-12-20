@@ -12,6 +12,7 @@ import { createClient } from '@kite-ai/client';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 async function setup() {
@@ -19,6 +20,7 @@ async function setup() {
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   const workspace = join(root, 'workspace');
   privateDirectory(workspace);
+  privateDirectory(join(workspace, '.kite-code'));
   privateDirectory(profile.profilePath);
   const userConfiguration = ownedUserConfiguration(join(root, 'home'));
   const launch = () =>
@@ -86,10 +88,7 @@ test('paired HTTP config CAS preserves comments/unknowns and same ID is durable 
   let second: Awaited<ReturnType<typeof f.launch>> | undefined;
   try {
     const file = f.userConfiguration.path;
-    writeFileSync(
-      file,
-      '// keep comment\n{"unknown":{"secret":"must-not-display"},"models":[{"id":"bad","model":{"secret":"malformed-known-field-secret"}}],"modelId":null}\n',
-    );
+    writeFileSync(file, '// keep comment\n/* must-not-display malformed-known-field-secret */{}\n');
     const view = await f.request('/v1/config/user');
     expect(view.status).toBe(200);
     expect(JSON.stringify(view.body)).not.toContain('must-not-display');
@@ -98,7 +97,7 @@ test('paired HTTP config CAS preserves comments/unknowns and same ID is durable 
       commandId: 'patch',
       expectedStoreId: f.storeId,
       ifMatch: view.body.etag,
-      operations: [{ kind: 'set', path: ['modelId'], value: 'new' }],
+      operations: [{ kind: 'set', path: ['agent', 'tools'], value: { mode: 'none' } }],
     };
     const applied = await f.request('/v1/config/user', 'PATCH', body);
     expect(applied.status).toBe(200);
@@ -123,7 +122,7 @@ test('paired HTTP config CAS preserves comments/unknowns and same ID is durable 
       (
         await f.request('/v1/config/user', 'PATCH', {
           ...body,
-          operations: [{ kind: 'set', path: ['modelId'], value: 'different' }],
+          operations: [{ kind: 'set', path: ['agent', 'tools'], value: { mode: 'all' } }],
         })
       ).status,
     ).toBe(409);
@@ -173,7 +172,7 @@ test('bad JSONC is readable as error and explicit exact-etag repair privately ba
       commandId: 'bad-patch',
       expectedStoreId: f.storeId,
       ifMatch: view.body.etag,
-      operations: [{ kind: 'set', path: ['modelId'], value: null }],
+      operations: [{ kind: 'set', path: ['agent', 'tools'], value: { mode: 'all' } }],
     });
     expect(patch.status).toBe(400);
     expect(readFileSync(file, 'utf8')).toBe(original);
@@ -181,7 +180,7 @@ test('bad JSONC is readable as error and explicit exact-etag repair privately ba
       commandId: 'repair',
       expectedStoreId: f.storeId,
       ifMatch: view.body.etag,
-      value: { modelId: null },
+      value: {},
     });
     expect(repaired.status).toBe(200);
     expect(repaired.body.state).toBe('applied');
@@ -196,10 +195,14 @@ test('bad JSONC is readable as error and explicit exact-etag repair privately ba
       expectedStoreId: f.storeId,
       workspaceId: 'workspace',
       ifMatch: projectView.body.etag,
-      operations: [{ kind: 'set', path: ['tools'], value: [{ id: 'registered', enabled: false }] }],
+      operations: [
+        { kind: 'set', path: ['agent', 'tools'], value: { mode: 'all', exclude: ['registered'] } },
+      ],
     });
     expect(project.status).toBe(200);
-    expect(readFileSync(join(f.workspace, 'kite-agent.jsonc'), 'utf8')).toContain('registered');
+    expect(readFileSync(join(f.workspace, '.kite-code', 'kite-code.jsonc'), 'utf8')).toContain(
+      'registered',
+    );
     expect((await f.request('/v1/config/workspace?workspaceId=missing')).status).toBe(404);
   } finally {
     await f.close();
@@ -209,7 +212,7 @@ test('bad JSONC is readable as error and explicit exact-etag repair privately ba
 test('workspace repair rejects model fields before filesystem effects and still repairs tools', async () => {
   const f = await setup();
   try {
-    const file = join(f.workspace, 'kite-agent.jsonc');
+    const file = join(f.workspace, '.kite-code', 'kite-code.jsonc');
     for (const original of [undefined, '{ broken']) {
       if (original !== undefined) writeFileSync(file, original);
       const view = await f.request('/v1/config/workspace?workspaceId=workspace');
@@ -237,7 +240,7 @@ test('workspace repair rejects model fields before filesystem effects and still 
       }
     }
     const view = await f.request('/v1/config/workspace?workspaceId=workspace');
-    const value = { tools: [{ id: 'registered', enabled: false }] };
+    const value = { agent: { tools: { mode: 'all', exclude: ['registered'] } } };
     const repaired = await f.request('/v1/config/workspace/repair', 'POST', {
       commandId: 'repair-project-tools',
       expectedStoreId: f.storeId,
@@ -331,19 +334,16 @@ test('HTTP-created credential binds the default Run and revoke only prevents fut
       expectedStoreId: f.storeId,
       ifMatch: view.body.etag,
       operations: [
-        { kind: 'set', path: ['modelId'], value: 'local' },
+        { kind: 'set', path: ['agent', 'model'], value: 'local:local' },
         {
           kind: 'set',
-          path: ['models'],
-          value: [
-            {
-              id: 'local',
-              provider: 'compatible',
-              model: 'local',
-              baseURL: `http://127.0.0.1:${endpoint.port}/v1`,
-              credentialRef: credential.body.receipt.opaqueRef,
-            },
-          ],
+          path: ['providers', 'local'],
+          value: {
+            type: 'openai-compatible',
+            models: { local: {} },
+            baseURL: `http://127.0.0.1:${endpoint.port}/v1`,
+            credentialRef: credential.body.receipt.opaqueRef,
+          },
         },
       ],
     });
@@ -584,7 +584,7 @@ test('Native configuration SDK keeps original CAS and cold receipts, with one co
     const file = f.userConfiguration.path;
     writeFileSync(
       file,
-      '// untouched comment\n{"network":{"proxy":"direct"},"unknown":{"secret":"PRIVATE_UNKNOWN"},"modelId":null,"models":[{"id":"local","provider":"compatible","model":"fixture","baseURL":"http://127.0.0.1/v1","options":{"reasoningEffort":"low","unknownSecret":"PRIVATE_OPTION"}}]}\n',
+      '// untouched comment\n/* PRIVATE_UNKNOWN PRIVATE_OPTION */{"network":{"proxy":"direct"},"providers":{"local":{"type":"openai-compatible","baseURL":"http://127.0.0.1/v1","models":{"fixture":{"options":{"reasoningEffort":"low"}}}}}}\n',
     );
     const user = await client.getConfiguration('user', { storeId: f.storeId });
     expect(user.raw).toMatchObject({ network: { proxy: 'direct' } });
@@ -598,7 +598,7 @@ test('Native configuration SDK keeps original CAS and cold receipts, with one co
       expectedStoreId: f.storeId,
       commandId: 'sdk-user',
       ifMatch: user.etag,
-      operations: [{ kind: 'set' as const, path: ['modelId'], value: 'selected' }],
+      operations: [{ kind: 'set' as const, path: ['agent', 'model'], value: 'local:fixture' }],
     };
     const promise = client.patchConfiguration('user', original);
     original.operations[0]!.value = 'caller alias';
@@ -621,7 +621,7 @@ test('Native configuration SDK keeps original CAS and cold receipts, with one co
       commandId: 'sdk-workspace',
       workspaceId: 'workspace',
       ifMatch: workspace.etag,
-      operations: [{ kind: 'set', path: ['tools'], value: [] }],
+      operations: [{ kind: 'set', path: ['agent', 'tools'], value: { mode: 'none' } }],
     });
     expect(project.workspaceId).toBe('workspace');
     const bad = '{"apiKey":"PRIVATE_REPAIR_SECRET",broken';
@@ -633,7 +633,7 @@ test('Native configuration SDK keeps original CAS and cold receipts, with one co
       expectedStoreId: f.storeId,
       commandId: 'sdk-repair',
       ifMatch: damaged.etag,
-      value: { modelId: null },
+      value: {},
     });
     expect(repaired.state).toBe('applied');
     expect(JSON.stringify(repaired)).not.toContain('PRIVATE_REPAIR_SECRET');
@@ -657,7 +657,7 @@ test('Native configuration SDK keeps original CAS and cold receipts, with one co
         expectedStoreId: f.storeId,
         commandId: 'sdk-drop',
         ifMatch: current.etag,
-        operations: [{ kind: 'set', path: ['modelId'], value: null }],
+        operations: [{ kind: 'set', path: ['agent', 'tools'], value: { mode: 'all' } }],
       }),
       'network_outcome_unknown',
     );
@@ -674,7 +674,7 @@ test('Native configuration SDK keeps original CAS and cold receipts, with one co
         expectedStoreId: f.storeId,
         commandId: 'sdk-bad-receipt',
         ifMatch: next.etag,
-        operations: [{ kind: 'set', path: ['modelId'], value: null }],
+        operations: [{ kind: 'set', path: ['agent', 'tools'], value: { mode: 'all' } }],
       }),
       'network_outcome_unknown',
     );
@@ -831,57 +831,45 @@ test('Settings model mutations enforce effective default and exact full read-set
     const path = f.userConfiguration.path;
     writeFileSync(
       path,
-      '// preserve model comments\n' +
+      '// preserve model comments PRIVATE_A PRIVATE_CONFIG\n' +
         JSON.stringify({
-          modelId: 'a',
-          unknown: { keep: 'PRIVATE_CONFIG' },
-          models: [
-            {
-              id: 'a',
-              provider: 'compatible',
-              model: 'fixture-a',
-              baseURL: 'http://127.0.0.1/v1',
-              enabled: true,
-              custom: 'PRIVATE_A',
-            },
-            {
-              id: 'b',
-              provider: 'compatible',
-              model: 'fixture-b',
-              baseURL: 'http://127.0.0.1/v1',
-              enabled: false,
-            },
-            {
-              id: 'c',
-              provider: 'compatible',
-              model: 'fixture-c',
-              baseURL: 'http://127.0.0.1/v1',
-              enabled: false,
-            },
-            {
-              id: 'invalid',
-              provider: 'unsupported',
-              model: 'bad',
-              baseURL: 'http://127.0.0.1/v1',
-            },
-          ],
+          agent: { model: 'a:fixture-a' },
+          providers: {
+            ...Object.fromEntries(
+              ['a', 'b', 'c'].map((id) => [
+                id,
+                {
+                  type: 'openai-compatible',
+                  baseURL: 'http://127.0.0.1/v1',
+                  models: { ['fixture-' + id]: { enabled: id === 'a' } },
+                },
+              ]),
+            ),
+            invalid: { type: 'openai', models: { bad: {} } },
+          },
         }) +
         '\n',
     );
     await client.connect();
     let view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.defaultModelId).toBe('a');
-    expect(view.models.find((m) => m.id === 'invalid')?.configured).toBe(false);
+    expect(view.defaultModelId).toBe(routeId('a', 'fixture-a'));
+    expect(view.models.find((m) => m.id === routeId('invalid', 'bad'))?.configured).toBe(false);
     expect(JSON.stringify(view)).not.toContain('127.0.0.1');
     expect(JSON.stringify(view)).not.toContain('PRIVATE_');
-    expect(view.models.find((m) => m.id === 'a')?.reasoningEffort).toBeNull();
-    expect(view.models.find((m) => m.id === 'a')?.reasoningEffortSupport).toBe('compatible_wire');
-    expect(view.models.find((m) => m.id === 'invalid')?.reasoningEffortChoices).toEqual([]);
-    expect(view.models.find((m) => m.id === 'a')).not.toHaveProperty('modelBindingDigest');
+    expect(view.models.find((m) => m.id === routeId('a', 'fixture-a'))?.reasoningEffort).toBeNull();
+    expect(
+      view.models.find((m) => m.id === routeId('a', 'fixture-a'))?.reasoningEffortSupport,
+    ).toBe('compatible_wire');
+    expect(
+      view.models.find((m) => m.id === routeId('invalid', 'bad'))?.reasoningEffortChoices,
+    ).toEqual([]);
+    expect(view.models.find((m) => m.id === routeId('a', 'fixture-a'))).not.toHaveProperty(
+      'modelBindingDigest',
+    );
     const settingsWithBindings = () =>
       client.getModelSettings('user', { storeId: f.storeId, includeModelBinding: 'true' });
     const beforeRebind = await settingsWithBindings();
-    const originalRoute = beforeRebind.models.find((m) => m.id === 'a')!;
+    const originalRoute = beforeRebind.models.find((m) => m.id === routeId('a', 'fixture-a'))!;
     expect(originalRoute.modelBindingDigest).toMatch(/^[a-f0-9]{64}$/);
     const originalConfiguration = readFileSync(path, 'utf8');
     try {
@@ -890,11 +878,13 @@ test('Settings model mutations enforce effective default and exact full read-set
         originalConfiguration.replace('http://127.0.0.1/v1', 'http://127.0.0.1:43210/v1'),
       );
       const rebound = await settingsWithBindings();
-      expect(rebound.models.find((m) => m.id === 'a')?.modelBindingDigest).not.toBe(
-        originalRoute.modelBindingDigest,
-      );
-      expect(rebound.models.find((m) => m.id === 'b')?.modelBindingDigest).toBe(
-        beforeRebind.models.find((m) => m.id === 'b')?.modelBindingDigest,
+      expect(
+        rebound.models.find((m) => m.id === routeId('a', 'fixture-a'))?.modelBindingDigest,
+      ).not.toBe(originalRoute.modelBindingDigest);
+      expect(
+        rebound.models.find((m) => m.id === routeId('b', 'fixture-b'))?.modelBindingDigest,
+      ).toBe(
+        beforeRebind.models.find((m) => m.id === routeId('b', 'fixture-b'))?.modelBindingDigest,
       );
     } finally {
       writeFileSync(path, originalConfiguration);
@@ -905,14 +895,18 @@ test('Settings model mutations enforce effective default and exact full read-set
       client.updateModelSettings('user', {
         ...effortBase,
         commandId: 'unsupported-effort',
-        operation: { kind: 'effort', modelId: 'invalid', reasoningEffort: 'high' },
+        operation: { kind: 'effort', modelId: routeId('invalid', 'bad'), reasoningEffort: 'high' },
       }),
       'model_reasoning_effort_unsupported',
     );
     const effortIntent = {
       ...effortBase,
       commandId: 'effort-high',
-      operation: { kind: 'effort' as const, modelId: 'a', reasoningEffort: 'high' as const },
+      operation: {
+        kind: 'effort' as const,
+        modelId: routeId('a', 'fixture-a'),
+        reasoningEffort: 'high' as const,
+      },
     };
     const effortReceipt = await client.updateModelSettings('user', effortIntent);
     expect(await client.updateModelSettings('user', effortIntent)).toEqual(effortReceipt);
@@ -928,10 +922,14 @@ test('Settings model mutations enforce effective default and exact full read-set
       'configuration_read_set_conflict',
     );
     view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.models.find((m) => m.id === 'a')?.reasoningEffort).toBe('high');
-    const projectPath = join(f.workspace, 'kite-agent.jsonc');
+    expect(view.models.find((m) => m.id === routeId('a', 'fixture-a'))?.reasoningEffort).toBe(
+      'high',
+    );
+    const projectPath = join(f.workspace, '.kite-code', 'kite-code.jsonc');
     const projectText = JSON.stringify({
-      models: [{ id: 'a', options: { reasoningEffort: 'low', temperature: 0.5 } }],
+      models: [
+        { id: routeId('a', 'fixture-a'), options: { reasoningEffort: 'low', temperature: 0.5 } },
+      ],
       modelId: 'project-only',
     });
     writeFileSync(projectPath, projectText);
@@ -945,7 +943,7 @@ test('Settings model mutations enforce effective default and exact full read-set
         workspaceId: 'workspace',
         commandId: 'workspace-effort-rejected',
         expectedReadSet: { ...view.readSet!, workspaceEtag: 'f'.repeat(64) },
-        operation: { kind: 'effort', modelId: 'a', reasoningEffort: 'low' },
+        operation: { kind: 'effort', modelId: routeId('a', 'fixture-a'), reasoningEffort: 'low' },
       }),
       'model_settings_user_scope_required',
     );
@@ -959,33 +957,35 @@ test('Settings model mutations enforce effective default and exact full read-set
         workspaceId: 'workspace',
         commandId: 'workspace-model-patch-rejected',
         ifMatch: projectConfig.etag,
-        operations: [{ kind: 'set', path: ['modelId'], value: 'a' }],
+        operations: [{ kind: 'set', path: ['modelId'], value: routeId('a', 'fixture-a') }],
       }),
       'model_settings_user_scope_required',
     );
     expect(readFileSync(projectPath, 'utf8')).toBe(projectText);
     expect(
       (await client.getModelSettings('user', { storeId: f.storeId })).models.find(
-        (model) => model.id === 'a',
+        (model) => model.id === routeId('a', 'fixture-a'),
       )?.reasoningEffort,
     ).toBe('high');
     let base = { expectedStoreId: f.storeId, expectedReadSet: view.readSet! };
     const disabledDefault = await client.updateModelSettings('user', {
       ...base,
       commandId: 'disable-default',
-      operation: { kind: 'enabled', modelId: 'a', enabled: false },
+      operation: { kind: 'enabled', modelId: routeId('a', 'fixture-a'), enabled: false },
     });
     expect(disabledDefault.state).toBe('applied');
     view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.defaultModelId).toBe('a');
-    expect(view.models.find((model) => model.id === 'a')?.enabled).toBe(false);
+    expect(view.defaultModelId).toBe(routeId('a', 'fixture-a'));
+    expect(view.models.find((model) => model.id === routeId('a', 'fixture-a'))?.enabled).toBe(
+      false,
+    );
     expect(disabledDefault.receipt).toHaveProperty('postReadSet', view.readSet);
     base = { expectedStoreId: f.storeId, expectedReadSet: view.readSet! };
     await failure(
       client.updateModelSettings('user', {
         ...base,
         commandId: 'disabled-default',
-        operation: { kind: 'default', modelId: 'b' },
+        operation: { kind: 'default', modelId: routeId('b', 'fixture-b') },
       }),
       'model_settings_model_disabled',
     );
@@ -993,14 +993,14 @@ test('Settings model mutations enforce effective default and exact full read-set
       client.updateModelSettings('user', {
         ...base,
         commandId: 'invalid-default',
-        operation: { kind: 'default', modelId: 'invalid' },
+        operation: { kind: 'default', modelId: routeId('invalid', 'bad') },
       }),
       'model_settings_model_unconfigured',
     );
     const enabled = await client.updateModelSettings('user', {
       ...base,
       commandId: 'enable-b',
-      operation: { kind: 'enabled', modelId: 'b', enabled: true },
+      operation: { kind: 'enabled', modelId: routeId('b', 'fixture-b'), enabled: true },
     });
     expect(enabled.kind).toBe('model_settings.update');
     view = await client.getModelSettings('user', { storeId: f.storeId });
@@ -1008,11 +1008,11 @@ test('Settings model mutations enforce effective default and exact full read-set
       expectedStoreId: f.storeId,
       commandId: 'default-b',
       expectedReadSet: view.readSet!,
-      operation: { kind: 'default' as const, modelId: 'b' },
+      operation: { kind: 'default' as const, modelId: routeId('b', 'fixture-b') },
     };
     const original = structuredClone(intent);
     const pending = client.updateModelSettings('user', intent);
-    intent.operation.modelId = 'invalid';
+    intent.operation.modelId = routeId('invalid', 'bad');
     const changed = await pending;
     expect(changed.modelSettings?.operation).toEqual(original.operation);
     expect(changed.ifMatch).toBe(original.expectedReadSet.userEtag);
@@ -1020,19 +1020,19 @@ test('Settings model mutations enforce effective default and exact full read-set
     await failure(
       client.updateModelSettings('user', {
         ...original,
-        operation: { kind: 'default', modelId: 'a' },
+        operation: { kind: 'default', modelId: routeId('a', 'fixture-a') },
       }),
       'host_mutation_conflict',
     );
     view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.defaultModelId).toBe('b');
-    expect(view.models.find((m) => m.id === 'b')?.enabled).toBe(true);
-    expect(view.models.find((m) => m.id === 'c')?.enabled).toBe(false);
+    expect(view.defaultModelId).toBe(routeId('b', 'fixture-b'));
+    expect(view.models.find((m) => m.id === routeId('b', 'fixture-b'))?.enabled).toBe(true);
+    expect(view.models.find((m) => m.id === routeId('c', 'fixture-c'))?.enabled).toBe(false);
     await client.updateModelSettings('user', {
       expectedStoreId: f.storeId,
       commandId: 'disable-a',
       expectedReadSet: view.readSet!,
-      operation: { kind: 'enabled', modelId: 'a', enabled: false },
+      operation: { kind: 'enabled', modelId: routeId('a', 'fixture-a'), enabled: false },
     });
     const text = readFileSync(path, 'utf8');
     expect(text).toContain('// preserve model comments');
@@ -1045,7 +1045,7 @@ test('Settings model mutations enforce effective default and exact full read-set
         expectedStoreId: f.storeId,
         commandId: 'stale-user',
         expectedReadSet: observedUser.readSet!,
-        operation: { kind: 'enabled', modelId: 'c', enabled: true },
+        operation: { kind: 'enabled', modelId: routeId('c', 'fixture-c'), enabled: true },
       }),
       'configuration_read_set_conflict',
     );
@@ -1055,11 +1055,13 @@ test('Settings model mutations enforce effective default and exact full read-set
         expectedStoreId: f.storeId,
         commandId: 'forged-digest',
         expectedReadSet: { ...actual.readSet!, effectiveDigest: '0'.repeat(64) },
-        operation: { kind: 'default', modelId: 'c' },
+        operation: { kind: 'default', modelId: routeId('c', 'fixture-c') },
       }),
       'configuration_read_set_conflict',
     );
-    expect(actual.models.find((model) => model.id === 'c')?.enabled).toBe(false);
+    expect(actual.models.find((model) => model.id === routeId('c', 'fixture-c'))?.enabled).toBe(
+      false,
+    );
     await f.handle.close();
     cold = await f.launch();
     const reader = makeClient(cold);
@@ -1074,6 +1076,8 @@ test('Settings model mutations enforce effective default and exact full read-set
   }
 }, 15000);
 
+const runA = routeId('local', 'actual-model-a'),
+  runB = routeId('local', 'actual-model-b');
 for (const mode of ['default', 'effort', 'contextWindow'] as const)
   test(`Settings ${mode} committed response loss preserves one mutation and held/new Run wire facts`, async () => {
     const f = await setup();
@@ -1159,22 +1163,17 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
       writeFileSync(
         f.userConfiguration.path,
         JSON.stringify({
-          modelId: 'a',
-          models: [
-            {
-              id: 'a',
-              provider: 'compatible',
-              model: 'actual-model-a',
-              options: { reasoningEffort: 'low', temperature: 0.25 },
+          agent: { model: 'local:actual-model-a' },
+          providers: {
+            local: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: {
+                'actual-model-a': { options: { reasoningEffort: 'low', temperature: 0.25 } },
+                'actual-model-b': {},
+              },
             },
-            {
-              id: 'b',
-              provider: 'compatible',
-              model: 'actual-model-b',
-              baseURL: `${provider.url.href}v1`,
-            },
-          ],
+          },
         }),
       );
       await client.connect();
@@ -1203,14 +1202,14 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
         expectedReadSet: settings.readSet!,
         operation:
           mode === 'default'
-            ? { kind: 'default' as const, modelId: 'b' }
+            ? { kind: 'default' as const, modelId: runB }
             : mode === 'contextWindow'
               ? {
                   kind: 'contextWindow' as const,
-                  modelId: 'a',
+                  modelId: runA,
                   contextWindowTokens: 131072,
                 }
-              : { kind: 'effort' as const, modelId: 'a', reasoningEffort: 'high' as const },
+              : { kind: 'effort' as const, modelId: runA, reasoningEffort: 'high' as const },
       };
       const error = await client.updateModelSettings('user', intent).catch((e: unknown) => e);
       expect((error as { code: string }).code).toBe('network_outcome_unknown');
@@ -1289,8 +1288,8 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
       for (const item of inputs.items)
         recorded.push(await f.handle.client.getModelInput('held', item.executionId));
       expect(recorded.map((snapshot) => snapshot.request.modelId)).toEqual([
-        'a',
-        mode === 'default' ? 'b' : 'a',
+        runA,
+        mode === 'default' ? runB : runA,
       ]);
       expect(recorded.every((snapshot) => snapshot.confirmation === 'succeeded')).toBe(true);
       await f.handle.close();
@@ -1301,11 +1300,11 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
         receipt,
       );
       expect((await reader.getModelSettings('user', { storeId: f.storeId })).defaultModelId).toBe(
-        mode === 'default' ? 'b' : 'a',
+        mode === 'default' ? runB : runA,
       );
       if (mode === 'contextWindow') {
         const fresh = await reader.getModelSettings('user', { storeId: f.storeId });
-        expect(fresh.models.find((model) => model.id === 'a')).toMatchObject({
+        expect(fresh.models.find((model) => model.id === runA)).toMatchObject({
           contextWindowTokens: 131072,
         });
       }
@@ -1325,8 +1324,8 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
     }
   }, 15000);
 
-for (const initialDefault of ['b', 'a'] as const)
-  test(`disabling ${initialDefault === 'a' ? 'default' : 'non-default'} A preserves its active Run and never silently replaces disabled routes`, async () => {
+for (const initialDefault of [runB, runA] as const)
+  test(`disabling ${initialDefault === runA ? 'default' : 'non-default'} A preserves its active Run and never silently replaces disabled routes`, async () => {
     const f = await setup();
     const requests: { model: string }[] = [];
     let release: (() => void) | undefined;
@@ -1381,13 +1380,16 @@ for (const initialDefault of ['b', 'a'] as const)
       writeFileSync(
         f.userConfiguration.path,
         JSON.stringify({
-          modelId: initialDefault,
-          models: ['a', 'b'].map((id) => ({
-            id,
-            provider: 'compatible',
-            model: `actual-model-${id}`,
-            baseURL: `${provider.url.href}v1`,
-          })),
+          agent: {
+            model: initialDefault === runA ? 'local:actual-model-a' : 'local:actual-model-b',
+          },
+          providers: {
+            local: {
+              type: 'openai-compatible',
+              baseURL: `${provider.url.href}v1`,
+              models: { 'actual-model-a': {}, 'actual-model-b': {} },
+            },
+          },
         }),
       );
       await f.handle.client.createSession({
@@ -1401,7 +1403,7 @@ for (const initialDefault of ['b', 'a'] as const)
         expectedStoreId: f.storeId,
         commandId: 'run-explicit-a',
         kind: 'run.start',
-        modelId: 'a',
+        modelId: runA,
         content: 'New task: Continue the partial response to completion',
       });
       await until(async () => requests.length === 1 && release !== undefined);
@@ -1422,7 +1424,7 @@ for (const initialDefault of ['b', 'a'] as const)
         expectedStoreId: f.storeId,
         commandId: 'disable-active-a',
         expectedReadSet: settings.readSet!,
-        operation: { kind: 'enabled' as const, modelId: 'a', enabled: false },
+        operation: { kind: 'enabled' as const, modelId: runA, enabled: false },
       };
       const applied = await f.handle.client.updateModelSettings('user', intent);
       expect(applied).toMatchObject({
@@ -1441,9 +1443,9 @@ for (const initialDefault of ['b', 'a'] as const)
         effectiveDigest: disabled.readSet!.effectiveDigest,
       });
       expect(disabled.defaultModelId).toBe(initialDefault);
-      expect(disabled.models.find((model) => model.id === 'a')?.enabled).toBe(false);
+      expect(disabled.models.find((model) => model.id === runA)?.enabled).toBe(false);
       expect(disabled.models.filter((model) => model.enabled).map((model) => model.id)).toEqual([
-        'b',
+        runB,
       ]);
       expect(requests.map((request) => request.model)).toEqual(['actual-model-a']);
       expect(await f.handle.client.getRun(original.id)).toEqual(original);
@@ -1469,17 +1471,17 @@ for (const initialDefault of ['b', 'a'] as const)
           originCommandId: original.originCommandId,
           rootWorkCommandId: original.rootWorkCommandId,
           rootWorkSeq: original.rootWorkSeq,
-          modelId: 'a',
+          modelId: runA,
           status: 'succeeded',
           confirmation: 'succeeded',
         });
         const input = await f.handle.client.getModelInput('disable-held', item.executionId);
-        expect(input.request.modelId).toBe('a');
+        expect(input.request.modelId).toBe(runA);
         expect(await f.handle.client.getExecution(item.executionId)).toMatchObject({
           originStoreId: f.storeId,
           sessionId: original.sessionId,
           runId: original.id,
-          definitionId: 'a',
+          definitionId: runA,
           status: 'succeeded',
           cancelRequestedAt: null,
         });
@@ -1488,7 +1490,7 @@ for (const initialDefault of ['b', 'a'] as const)
         expectedStoreId: f.storeId,
         commandId: 'new-disabled-a',
         kind: 'run.start',
-        modelId: 'a',
+        modelId: runA,
         content: 'New task: Explicit disabled model must be rejected',
       });
       await until(
@@ -1503,7 +1505,7 @@ for (const initialDefault of ['b', 'a'] as const)
       });
       expect(requests).toHaveLength(2);
       expect((await f.handle.client.getView('disable-held')).runs).toHaveLength(1);
-      if (initialDefault === 'a') {
+      if (initialDefault === runA) {
         const reject = async (commandId: string, modelId?: string) => {
           const count = requests.length;
           await f.handle.client.startRun('disable-held', {
@@ -1536,21 +1538,21 @@ for (const initialDefault of ['b', 'a'] as const)
           const after = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
           expect(result.state).toBe('applied');
           expect(result.receipt).toHaveProperty('postReadSet', after.readSet);
-          expect(after.defaultModelId).toBe('a');
+          expect(after.defaultModelId).toBe(runA);
           return after;
         };
         // B is still usable, but an omitted model must not silently replace disabled default A.
         await reject('new-disabled-default-a');
-        const allDisabled = await toggle('b', false);
+        const allDisabled = await toggle(runB, false);
         expect(allDisabled.models.every((model) => !model.enabled)).toBe(true);
         await reject('all-disabled-default-a');
-        await reject('all-disabled-explicit-b', 'b');
+        await reject('all-disabled-explicit-b', runB);
         await expect(
           f.handle.client.updateModelSettings('user', {
             expectedStoreId: f.storeId,
             commandId: 'disabled-b-cannot-be-default',
             expectedReadSet: allDisabled.readSet!,
-            operation: { kind: 'default', modelId: 'b' },
+            operation: { kind: 'default', modelId: runB },
           }),
         ).rejects.toMatchObject({ code: 'model_settings_model_disabled' });
         // Editing a connection preserves both disabled routes and the exact default identity.
@@ -1582,13 +1584,13 @@ for (const initialDefault of ['b', 'a'] as const)
         });
         expect(await f.handle.client.updateProviderSettings(edit)).toEqual(edited);
         const retained = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
-        expect(retained.defaultModelId).toBe('a');
+        expect(retained.defaultModelId).toBe(runA);
         expect(retained.models.map((model) => [model.id, model.enabled])).toEqual([
-          ['a', false],
-          ['b', false],
+          [runA, false],
+          [runB, false],
         ]);
         expect(requests).toHaveLength(2);
-        await toggle('a', true);
+        await toggle(runA, true);
         await f.handle.client.startRun('disable-held', {
           expectedStoreId: f.storeId,
           commandId: 're-enabled-default-a',
@@ -1597,12 +1599,12 @@ for (const initialDefault of ['b', 'a'] as const)
         });
         const restoredA = await finishedRun('re-enabled-default-a');
         expect(restoredA.status).toBe('completed');
-        await toggle('b', true);
+        await toggle(runB, true);
         await f.handle.client.startRun('disable-held', {
           expectedStoreId: f.storeId,
           commandId: 're-enabled-explicit-b',
           kind: 'run.start',
-          modelId: 'b',
+          modelId: runB,
           content: 'New task: Re-enabled B is available without replacing default A',
         });
         const restoredB = await finishedRun('re-enabled-explicit-b');
@@ -1615,10 +1617,10 @@ for (const initialDefault of ['b', 'a'] as const)
         ]);
         const inputs = await f.handle.client.listModelInputs('disable-held');
         expect(inputs.items.map((item) => [item.runId, item.modelId, item.status])).toEqual([
-          [original.id, 'a', 'succeeded'],
-          [original.id, 'a', 'succeeded'],
-          [restoredA.id, 'a', 'succeeded'],
-          [restoredB.id, 'b', 'succeeded'],
+          [original.id, runA, 'succeeded'],
+          [original.id, runA, 'succeeded'],
+          [restoredA.id, runA, 'succeeded'],
+          [restoredB.id, runB, 'succeeded'],
         ]);
         expect((await f.handle.client.getRun(original.id)).configuration).toEqual(
           original.configuration,
@@ -1641,9 +1643,9 @@ for (const initialDefault of ['b', 'a'] as const)
       ]);
       const inputs = await f.handle.client.listModelInputs('disable-held');
       expect(inputs.items.map((item) => [item.runId, item.modelId, item.status])).toEqual([
-        [original.id, 'a', 'succeeded'],
-        [original.id, 'a', 'succeeded'],
-        [next.id, 'b', 'succeeded'],
+        [original.id, runA, 'succeeded'],
+        [original.id, runA, 'succeeded'],
+        [next.id, runB, 'succeeded'],
       ]);
       expect((await f.handle.client.getRun(original.id)).configuration).toEqual(
         original.configuration,
@@ -1661,17 +1663,15 @@ test('effort read/write never resolves credentials or models and explicit option
   privateDirectory(profile.profilePath);
   const file = join(profile.profilePath, 'config.jsonc');
   const value = {
-    modelId: 'a',
-    models: [
-      {
-        id: 'a',
-        provider: 'compatible',
-        model: 'fixture',
+    agent: { model: 'local:fixture' },
+    providers: {
+      local: {
+        type: 'openai-compatible',
         baseURL: 'http://127.0.0.1:1/v1',
         credentialRef: 'credential:11111111-1111-4111-8111-111111111111',
-        options: { reasoningEffort: 'low', temperature: 0.2 },
+        models: { fixture: { options: { reasoningEffort: 'low', temperature: 0.2 } } },
       },
-    ],
+    },
   };
   writeFileSync(file, JSON.stringify(value));
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: 'test' });
@@ -1681,7 +1681,9 @@ test('effort read/write never resolves credentials or models and explicit option
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     hostConfiguration: {
-      configuration: { models: [{ id: 'a', options: { reasoningEffort: 'medium' } }] },
+      configuration: {
+        models: [{ id: routeId('local', 'fixture'), options: { reasoningEffort: 'medium' } }],
+      },
     },
     credentialBackend: {
       kind: 'temporary',
@@ -1739,7 +1741,7 @@ test('effort read/write never resolves credentials or models and explicit option
           expectedStoreId: storeId,
           expectedReadSet: observed.readSet!,
           commandId: `readonly-${reasoningEffort}`,
-          operation: { kind: 'effort', modelId: 'a', reasoningEffort },
+          operation: { kind: 'effort', modelId: routeId('local', 'fixture'), reasoningEffort },
         })
         .catch((e) => e);
       expect(error.code).toBe('model_settings_override');

@@ -88,6 +88,7 @@ async function fixture(observerSubjectId = 'owner') {
     drift = false;
   const sources = createMcpSourceConfiguration({
     profile,
+    userRoot: profile.profilePath,
     runtime: () => runtime,
     observerSubjectId,
     selection: () => ({ present: !selected, configurations: [] }),

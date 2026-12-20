@@ -62,7 +62,7 @@ test('an installed plugin exposes its declared shared files from the original ve
     );
     const binding = store.skills('w')[0]!;
     const { id } = binding;
-    const controls = controlSettings(() => ({}));
+    const controls = controlSettings(() => ({ value: {}, resources: {} }));
     const skillRefusal = (target: string) =>
       controls.refusal(target, () => store.skills('w').some((skill) => skill.id === target));
     const assembly = await createWorkspaceAssembly({

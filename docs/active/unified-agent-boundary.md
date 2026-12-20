@@ -545,7 +545,7 @@ TUI 模型设置同样通过专门公共 API，固定 user scope 和原读取集
 
 Skill知识目录属于Service宿主：公共只读目录和实际Run装配共用配置ID、canonical目标、正文version/digest及能力检查。单条坏项不阻未选择它的任务，显式选择和父原继承失效必须局部拒绝，不能静默换成同名项或扩大目录。目录metadata闭合，不外泄路径/正文/凭据；完整分页按原Store/Workspace/主体/信任与完整内容revision，变更后拒绝续页而不拼混。读取不启动Provider、Run、MCP或脚本；TUI面板的读取成功不能清SSEunknown。知识目录和单Run selectedSkills不替代旧Workflow activation/inline/fork/output/verification；Workflow 执行已退役。
 
-终端显示偏好由 CLI host 持有当前 profile 的 `ui/preferences.jsonc`，共享 UI 仅接收有限已确认值和单字段 CAS 保存 port。`/theme`、`/language` 不写 Service 配置、不提交业务 Command，不依赖 SSE freshness；更新呈现 context 保原 Session、草稿、审批和完整输出。原 profile shared authority 必须在读写发布时仍有效，文件由现有 configuration leaf 提供锁与原子发布；偏好原字节纳入维护备份。具体实现与失败行为由 [CLI owner](../../apps/cli/README.md#开发-tui-显示偏好) 负责。
+终端显示偏好由 CLI host 读写用户主文件 `~/.kite-code/kite-code.jsonc` 下的 `ui`，共享 UI 仅接收有限已确认值和单字段 CAS 保存 port。`/theme`、`/language` 仅写对应偏好字段，不提交业务 Command，不依赖 SSE freshness；更新呈现 context 保原 Session、草稿、审批和完整输出。原 profile shared authority 必须在读写发布时仍有效，文件由现有 configuration leaf 提供锁与原子发布；全局主文件不随 Profile 备份恢复。具体实现与失败行为由 [CLI owner](../../apps/cli/README.md#开发-tui-显示偏好) 负责。
 
 Native 原启动页的进入条件只消费当前 attach generation 与已经核实的首屏完整目录，不成为执行授权。初始化的明确重试只替换旧观察，Main 原 detach 释放所属读取和选择；迟到旧代次不进入新页面。已进入后的断线保留原内容和草稿，未知业务提交仍按原命令核实，不因重试启动页获得重放或 Service 控制资格。共享 UI、Core、公开 API 与私有格式保持；当前范围与分层证据归[Native owner](../../apps/desktop/docs/input-and-startup.md#原启动页与初始化重试)。
 

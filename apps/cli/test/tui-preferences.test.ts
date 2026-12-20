@@ -22,8 +22,8 @@ function fixture() {
     root,
     profile,
     access,
-    path: join(access.profilePath, 'ui/preferences.jsonc'),
-    open: (deviceLocale = 'en-GB') => openTuiPreferenceFile({ access, deviceLocale }),
+    path: join(root, '.kite-code', 'kite-code.jsonc'),
+    open: (deviceLocale = 'en-GB') => openTuiPreferenceFile({ access, deviceLocale, home: root }),
     close() {
       access.lock.release();
       rmSync(root, { recursive: true, force: true });
@@ -38,7 +38,7 @@ test('missing preferences resolve system locale without publication; real save/r
     expect(missing).toMatchObject({
       language: 'system',
       resolvedLanguage: 'zh-CN',
-      colorPreset: 'teal',
+      colorPreset: 'blue',
       theme: 'dark',
     });
     expect(missing.revision).toMatch(/^[a-f0-9]{64}$/);
@@ -59,7 +59,7 @@ test('missing preferences resolve system locale without publication; real save/r
     });
     b.close();
     const original =
-      '// preserve exact comment\n{"language":"system", "colorPreset":"purple", "theme":"light", "future":{"raw":"unchanged"}}\n';
+      '// preserve exact comment\n{"ui":{"language":"system", "colorPreset":"purple", "theme":"light"}, "future":{"raw":"unchanged"}}\n';
     writeFileSync(f.path, original, { mode: 0o600 });
     const c = f.open('en-US');
     const before = c.read();
@@ -113,7 +113,7 @@ test('stale revision and actual configuration lock reject once, preserving the c
       },
     });
     expect(checked).toBe(true);
-    expect(a.read().colorPreset).toBe('teal');
+    expect(a.read().colorPreset).toBe('blue');
     a.close();
     b.close();
     expect(() => a.read()).toThrow('tui_preferences_unavailable');
@@ -124,16 +124,16 @@ test('stale revision and actual configuration lock reject once, preserving the c
 test('malformed documents, invalid finite values and file/path authority failures never repair or overwrite original data', () => {
   const f = fixture();
   try {
-    privateDirectory(join(f.access.profilePath, 'ui'));
+    privateDirectory(join(f.root, '.kite-code'));
     for (const bytes of [
       '{broken',
-      '{"language":"other"}',
-      '{"colorPreset":"red"}',
-      '{"theme":"other"}',
-      '{"language":42}',
-      '{"language":null}',
-      '{"colorPreset":null}',
-      '{"theme":null}',
+      '{"ui":{"language":"other"}}',
+      '{"ui":{"colorPreset":"red"}}',
+      '{"ui":{"theme":"other"}}',
+      '{"ui":{"language":42}}',
+      '{"ui":{"language":null}}',
+      '{"ui":{"colorPreset":null}}',
+      '{"ui":{"theme":null}}',
     ]) {
       writeFileSync(f.path, bytes, { mode: 0o600 });
       const a = f.open();
@@ -169,14 +169,14 @@ test('malformed documents, invalid finite values and file/path authority failure
     );
     expect(readFileSync(outside, 'utf8')).toBe('{}');
     rmSync(f.path);
-    rmSync(join(f.access.profilePath, 'ui'), { recursive: true });
+    rmSync(join(f.root, '.kite-code'), { recursive: true });
     const other = join(f.root, 'other');
     privateDirectory(other);
-    directoryLink(other, join(f.access.profilePath, 'ui'));
+    directoryLink(other, join(f.root, '.kite-code'));
     expect(() => a.save({ expectedRevision: revision, key: 'language', value: 'en-US' })).toThrow(
       'tui_preferences_unavailable',
     );
-    expect(existsSync(join(other, 'preferences.jsonc'))).toBe(false);
+    expect(existsSync(join(other, 'kite-code.jsonc'))).toBe(false);
     a.close();
   } finally {
     f.close();
@@ -216,7 +216,7 @@ test('file owner seals the original profile access instead of following a caller
   const other = acquireProfileAccess({ ...f.profile, profile: 'other' });
   privateDirectory(other.profilePath);
   try {
-    const input = { access: f.access, deviceLocale: 'en-US' };
+    const input = { access: f.access, home: f.root, deviceLocale: 'en-US' };
     const file = openTuiPreferenceFile(input);
     const saved = file.save({
       expectedRevision: file.read().revision,

@@ -101,12 +101,13 @@ async function fixture(withPlugin = false) {
       return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
     },
   });
-  const user = join(profile.profilePath, 'mcp.json'),
+  privateDirectory(join(root, '.kite-code'));
+  const user = join(root, '.kite-code', 'mcp.json'),
     project = join(workspace, '.kite-code', 'mcp.json'),
-    config = join(profile.profilePath, 'config.jsonc');
+    config = join(root, '.kite-code', 'kite-code.jsonc');
   writeFileSync(
     user,
-    `// Native user comment\n${JSON.stringify({ unknown: { keep: true }, mcpServers: { original: { type: 'http', url: remote.url.href, auth: { type: 'none' } }, manual: { type: 'http', url: remote.url.href, auth: { type: 'credential', profile: 'owned-manual', credentialRef: 'credential:00000000-0000-0000-0000-000000000001' } } } })}\n`,
+    `${JSON.stringify({ mcpServers: { original: { type: 'http', url: remote.url.href, auth: { type: 'none' } }, manual: { type: 'http', url: remote.url.href, auth: { type: 'credential', credentialRef: 'credential:00000000-0000-0000-0000-000000000001' } } } })}\n`,
     { mode: 0o600 },
   );
   writeFileSync(
@@ -116,7 +117,7 @@ async function fixture(withPlugin = false) {
     }),
     { mode: 0o600 },
   );
-  writeFileSync(config, '// Native configuration comment\n{"models":[]}\n', { mode: 0o600 });
+  writeFileSync(config, '// Native configuration comment\n{}\n', { mode: 0o600 });
   if (withPlugin) {
     const encode = (body: unknown) => new TextEncoder().encode(JSON.stringify(body));
     createAgentPluginStore(profile.profilePath).install(
@@ -461,7 +462,7 @@ test('Native Main preserves verified authentication and runtime connection failu
       fact: { phase: 'failed' },
     });
     expect((await f.manager.lookup(connected.commandId)).error).toBe('mcp_oauth_login_required');
-    expect(f.wire).toEqual(['initialize']);
+    expect(f.wire).toEqual(['server/discover']);
     expect(f.browserLaunches).toBe(0);
     const login = await operate(f, { kind: 'login', serverId: source.id });
     expect(login).toMatchObject({ phase: 'failed', error: 'mcp_oauth_browser_unavailable' });
@@ -469,7 +470,7 @@ test('Native Main preserves verified authentication and runtime connection failu
     expect(JSON.stringify(login)).not.toContain('login.example.test');
     expect((await f.manager.lookup(login.commandId)).error).toBe('mcp_oauth_browser_unavailable');
     expect(f.browserLaunches).toBe(1);
-    expect(f.wire).toEqual(['initialize']);
+    expect(f.wire).toEqual(['server/discover']);
 
     await operate(f, {
       kind: 'add',
@@ -491,7 +492,7 @@ test('Native Main preserves verified authentication and runtime connection failu
       fact: { phase: 'failed', reason: 'mcp_connection_not_established' },
     });
     expect((await f.manager.lookup(failed.commandId)).error).toBe('mcp_connection_failed');
-    expect(f.wire).toEqual(['initialize', 'initialize']);
+    expect(f.wire).toEqual(['server/discover', 'server/discover', 'initialize']);
 
     const blockedUrl = 'https://198.18.42.33/mcp';
     const blocked = await operate(f, {
@@ -523,7 +524,7 @@ test('Native Main preserves verified authentication and runtime connection failu
     const reread = await f.manager.lookup(denied.commandId);
     expect(reread.error).toBe('mcp_http_destination_denied');
     expect(JSON.stringify(reread)).not.toContain(blockedUrl);
-    expect(f.wire).toEqual(['initialize', 'initialize']);
+    expect(f.wire).toEqual(['server/discover', 'server/discover', 'initialize']);
   } finally {
     await f.close();
   }
@@ -583,12 +584,12 @@ test('Native Main actual HTTP preserves source/selection/binding results, indepe
     expect(
       (await operate(f, { kind: 'remove', scope: 'workspace', serverId: added.id })).phase,
     ).toBe('completed');
-    expect(readFileSync(f.user, 'utf8')).toContain('Native user comment');
-    expect(readFileSync(f.user, 'utf8')).toContain('"keep":true');
+    expect(JSON.parse(readFileSync(f.user, 'utf8')).mcpServers.original.type).toBe('http');
+    expect(JSON.parse(readFileSync(f.user, 'utf8')).mcpServers.manual.auth.type).toBe('credential');
     const connected = await operate(f, { kind: 'connect', serverId: original.id });
     expect(connected.phase).toBe('completed');
     expect(connected.fact && 'ready' in connected.fact && connected.fact.ready?.toolCount).toBe(1);
-    expect(f.wire).toEqual(['initialize', 'tools/list']);
+    expect(f.wire).toEqual(['server/discover', 'initialize', 'tools/list']);
     const catalogue = await f.manager.read();
     expect(catalogue.snapshots).toHaveLength(1);
     const tools = await f.manager.tools(
@@ -610,7 +611,7 @@ test('Native Main actual HTTP preserves source/selection/binding results, indepe
     expect(offset).toBe(opened.bodyBytes);
     expect(JSON.parse(Buffer.concat(parts).toString('utf8')).description).toBe(fullDescription);
     f.manager.descriptorClose(readId);
-    expect(f.wire).toEqual(['initialize', 'tools/list']);
+    expect(f.wire).toEqual(['server/discover', 'initialize', 'tools/list']);
     const first = f.manager.descriptor(
       catalogue.observationId,
       tools.page.recordKey,

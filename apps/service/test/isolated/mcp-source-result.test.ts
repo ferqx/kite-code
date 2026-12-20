@@ -52,6 +52,7 @@ async function fixture(
   let lookups = 0;
   const sources = createMcpSourceConfiguration({
     profile,
+    userRoot: profile.profilePath,
     runtime: () => runtime,
     ...(observer === null ? {} : { observerSubjectId: observer }),
     credentialVault: {
@@ -229,6 +230,7 @@ test('cold source lookup proves shutdown cancellation of its original unanswered
           queries: [
             createMcpSourceResultQuery({
               runtime: () => runtime,
+              profilePath: f.profile.profilePath,
               profileAccessKey: f.profile.profileAccessKey,
               observerSubjectId: 'owner',
             }),

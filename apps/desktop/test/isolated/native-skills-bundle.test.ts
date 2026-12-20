@@ -150,26 +150,28 @@ test.skipIf(process.platform !== 'darwin')(
       writeFileSync(
         userConfigurationPath(home),
         JSON.stringify({
-          models: [],
-          skills: [...skills, { id: 'profile', path: join(profile.profilePath, 'skills/profile') }],
+          skillSources: [
+            ...skills,
+            { id: 'profile', path: join(profile.profilePath, 'skills/profile') },
+          ],
         }),
         { mode: 0o600 },
       );
+      privateDirectory(join(workspace, '.kite-code'));
+      privateDirectory(join(secondWorkspace, '.kite-code'));
       writeFileSync(
-        join(workspace, 'kite-agent.jsonc'),
+        join(workspace, '.kite-code', 'kite-code.jsonc'),
         JSON.stringify({
-          models: [],
-          skills: [{ id: 'project-only', path: 'private-project-skill' }],
+          skillSources: [{ id: 'project-only', path: 'private-project-skill' }],
         }),
         {
           mode: 0o600,
         },
       );
       writeFileSync(
-        join(secondWorkspace, 'kite-agent.jsonc'),
+        join(secondWorkspace, '.kite-code', 'kite-code.jsonc'),
         JSON.stringify({
-          models: [],
-          skills: [{ id: 'second', path: '.kite-code/skills/second' }],
+          skillSources: [{ id: 'second', path: '.kite-code/skills/second' }],
         }),
         { mode: 0o600 },
       );

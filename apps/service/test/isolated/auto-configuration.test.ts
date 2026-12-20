@@ -32,6 +32,7 @@ import { createRunModelAdapters } from '../../src/authorization-check-model';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { parseModelPreset } from '../../src/model-options';
 import { createPermissionManagement } from '../../src/permission-management';
+import { routeId } from '../../src/user-configuration';
 
 test('an opaque SDK binding without reasoning support omits the checker effort and output limit', () => {
   const opaque = createOpenAICompatible({ name: 'fixture', baseURL: 'http://127.0.0.1:9/v1' })(
@@ -218,18 +219,37 @@ async function fixture(
     })),
     tools: [{ id: 'files.write', definitionVersion: '3' }],
   };
-  writeFileSync(configurationPath, JSON.stringify(configuration));
+  const serialize = () =>
+    JSON.stringify({
+      agent: {
+        model: configuration.modelId + ':remote-' + configuration.modelId,
+        autoApproval: configuration.autoApproval,
+        modelRoles: configuration.modelRoles,
+      },
+      providers: Object.fromEntries(
+        configuration.models.map((m) => [
+          m.id,
+          {
+            type: 'openai-compatible',
+            baseURL: m.baseURL,
+            models: { [m.model]: { options: m.options, enabled: Reflect.get(m, 'enabled') } },
+          },
+        ]),
+      ),
+    });
+  writeFileSync(configurationPath, serialize());
   let policy: PermissionPolicySnapshot = {
     mode: 'auto',
     workspaceTrust: true,
     revision: 'actual-auto-1',
     allowed: [
-      { kind: 'model', definitionId: 'a', definitionVersion: '1' },
-      { kind: 'model', definitionId: 'b', definitionVersion: '1' },
+      { kind: 'model', definitionId: routeId('a', 'remote-a'), definitionVersion: '1' },
+      { kind: 'model', definitionId: routeId('b', 'remote-b'), definitionVersion: '1' },
       { kind: 'tool', definitionId: 'files.write', definitionVersion: '3' },
     ],
   };
   const host = createDefaultProcessConfiguration({
+    hostConfiguration: { configuration: { tools: configuration.tools } },
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     permissionPolicy: { readPolicy: () => policy },
@@ -357,7 +377,7 @@ async function fixture(
       releaseCheck?.();
     },
     writeConfiguration() {
-      writeFileSync(configurationPath, JSON.stringify(configuration));
+      writeFileSync(configurationPath, serialize());
     },
     async run(commandId = 'work', content = 'exact harmless file task', sessionId = 's') {
       if (commandId !== workId) {
@@ -531,7 +551,7 @@ test('a custom task policy retains the selected SDK reviewer, durable check and 
       (execution) => execution.kind === 'model' && execution.runId === null,
     )!;
     expect(check).toMatchObject({
-      definitionId: 'a',
+      definitionId: routeId('a', 'remote-a'),
       status: 'succeeded',
       parentExecutionId: expect.any(String),
     });
@@ -575,7 +595,7 @@ test('a custom task policy retains the selected SDK reviewer, durable check and 
       expect(model).toMatchObject({
         originCommandId: next.id,
         rootWorkCommandId: next.id,
-        definitionId: 'b',
+        definitionId: routeId('b', 'remote-b'),
       });
     expect(f.checks).toHaveLength(2);
     expect(f.checks[1]!.route).toBe('b');
@@ -591,9 +611,12 @@ test('a custom task policy retains the selected SDK reviewer, durable check and 
         command.request as { input: { checker: { id: string; version: string; modelId: string } } }
       ).input.checker;
     };
-    const [firstChecker, nextChecker] = await Promise.all([checker('a'), checker('b')]);
-    expect(firstChecker).toMatchObject({ id: 'builtin.auto', modelId: 'a' });
-    expect(nextChecker).toMatchObject({ id: 'builtin.auto', modelId: 'b' });
+    const [firstChecker, nextChecker] = await Promise.all([
+      checker(routeId('a', 'remote-a')),
+      checker(routeId('b', 'remote-b')),
+    ]);
+    expect(firstChecker).toMatchObject({ id: 'builtin.auto', modelId: routeId('a', 'remote-a') });
+    expect(nextChecker).toMatchObject({ id: 'builtin.auto', modelId: routeId('b', 'remote-b') });
     expect(firstChecker.version).not.toBe(nextChecker.version);
     // The first unavailable task-context uses the complete sealed request; the
     // later available compact projection omits transport identity from model material.
@@ -869,7 +892,7 @@ test('fast role routes default auto approval and its effort override while busin
   const f = await fixture('approve_once', {
     maxOutputTokens: 32,
     reasoningEffort: 'high',
-    modelRoles: { fast: { model: 'b', reasoningEffort: 'medium' } },
+    modelRoles: { fast: { model: 'b:remote-b', reasoningEffort: 'medium' } },
   });
   try {
     await f.run();
@@ -896,11 +919,11 @@ test('fast role routes default auto approval and its effort override while busin
     const check = (await f.store.listExecutions('s')).find(
       (execution) => execution.kind === 'model' && execution.runId === null,
     )!;
-    expect(check.definitionId).toBe('b');
+    expect(check.definitionId).toBe(routeId('b', 'remote-b'));
     const command = (await f.store.getCommand(check.originCommandId))!;
     expect(
       (command.request as { input: { checker: { modelId: string } } }).input.checker,
-    ).toMatchObject({ id: 'builtin.auto', modelId: 'b' });
+    ).toMatchObject({ id: 'builtin.auto', modelId: routeId('b', 'remote-b') });
     expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
   } finally {
     await f.close();
@@ -912,8 +935,8 @@ test('fast role purpose override wins over its base model and keeps the default 
     reasoningEffort: 'high',
     modelRoles: {
       fast: {
-        model: 'a',
-        purposes: { autoApproval: { model: 'b' } },
+        model: 'a:remote-a',
+        purposes: { autoApproval: { model: 'b:remote-b' } },
       },
     },
   });
@@ -935,7 +958,7 @@ test('fast role purpose override wins over its base model and keeps the default 
 
 test('disabled fast reviewer uses the current session model for approval before dispatch', async () => {
   const f = await fixture('approve_once', {
-    modelRoles: { fast: { model: 'b' } },
+    modelRoles: { fast: { model: 'b:remote-b' } },
   });
   try {
     Object.assign(f.configuration.models[1]!, { enabled: false });
@@ -956,7 +979,7 @@ for (const [status, answer] of [
 ] as const)
   test(`unavailable fast reviewer HTTP ${status} uses one session review: ${answer}`, async () => {
     const f = await fixture(answer, {
-      modelRoles: { fast: { model: 'b', reasoningEffort: 'medium' } },
+      modelRoles: { fast: { model: 'b:remote-b', reasoningEffort: 'medium' } },
       reasoningEffort: 'high',
       maxOutputTokens: 32,
       reviewerFailure: status,
@@ -970,7 +993,7 @@ for (const [status, answer] of [
         commandId: 'work',
         kind: 'run.start',
         content: 'exact harmless file task',
-        modelId: 'a',
+        modelId: routeId('a', 'remote-a'),
       });
       await f.done();
       expect(f.checks.map((check) => check.route)).toEqual(['b', 'a']);
@@ -982,9 +1005,9 @@ for (const [status, answer] of [
       const check = executions.find((row) => row.kind === 'model' && row.runId === null)!;
       expect(check.result).toMatchObject({
         reviewAttempts: [
-          expect.objectContaining({ modelId: 'b', status: 'failed' }),
+          expect.objectContaining({ modelId: routeId('b', 'remote-b'), status: 'failed' }),
           expect.objectContaining({
-            modelId: 'a',
+            modelId: routeId('a', 'remote-a'),
             sessionFallback: true,
             status: answer === 'failure' ? 'failed' : 'completed',
           }),
@@ -1005,7 +1028,7 @@ for (const [status, answer] of [
 
 for (const answer of ['reject', 'invalid', 'length'] as const)
   test(`a fast review returning ${answer} never seeks a different decision`, async () => {
-    const f = await fixture(answer, { modelRoles: { fast: { model: 'b' } } });
+    const f = await fixture(answer, { modelRoles: { fast: { model: 'b:remote-b' } } });
     try {
       await f.run();
       await f.done();
@@ -1018,7 +1041,7 @@ for (const answer of ['reject', 'invalid', 'length'] as const)
 
 test('one reviewer outage switches later checks in this Run and Session only', async () => {
   const f = await fixture('approve_once', {
-    modelRoles: { fast: { model: 'b' } },
+    modelRoles: { fast: { model: 'b:remote-b' } },
     reviewerFailure: 402,
     secondWrite: true,
   });
@@ -1044,7 +1067,7 @@ test('one reviewer outage switches later checks in this Run and Session only', a
 
 test('a rejection by the session reviewer leaves the route active without granting later writes', async () => {
   const f = await fixture('reject', {
-    modelRoles: { fast: { model: 'b' } },
+    modelRoles: { fast: { model: 'b:remote-b' } },
     reviewerFailure: 402,
   });
   try {
@@ -1062,7 +1085,7 @@ test('a rejection by the session reviewer leaves the route active without granti
 
 test('the session keeps its reviewer after reopening even when the fast provider recovers', async () => {
   const persistedRoot = realpathSync(mkdtempSync(join(tmpdir(), 'kite-reopen-auto-')));
-  const options = { persistedRoot, modelRoles: { fast: { model: 'b' } } };
+  const options = { persistedRoot, modelRoles: { fast: { model: 'b:remote-b' } } };
   try {
     const first = await fixture('approve_once', { ...options, reviewerFailure: 402 });
     try {

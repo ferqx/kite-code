@@ -28,7 +28,7 @@ const stage = (name: string, facts = {}) =>
 const workspace = join(home!, 'workspace');
 const userRoot = dirname(userConfiguration);
 const originalUser = readFileSync(userConfiguration, 'utf8');
-const originalProject = readFileSync(join(workspace, 'kite-agent.jsonc'), 'utf8');
+const originalProject = readFileSync(join(workspace, '.kite-code', 'kite-code.jsonc'), 'utf8');
 async function launch() {
   app = await _electron.launch({
     executablePath: electronExecutable,
@@ -215,7 +215,7 @@ try {
     .waitFor();
   await details('Refreshed metadata', ['OWNED_FILE_REFRESH_TAIL']);
   const edited = JSON.parse(originalUser);
-  edited.skills.push({ id: 'config-refresh', path: 'absent-refresh' });
+  edited.skillSources.push({ id: 'config-refresh', path: 'absent-refresh' });
   writeFileSync(userConfiguration, JSON.stringify(edited));
   await refresh(307);
   await details('config-refresh', ['config-refresh'], '需处理');
@@ -232,8 +232,11 @@ try {
   await panel()
     .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
     .waitFor();
-  writeFileSync(join(workspace, 'kite-agent.jsonc'), JSON.stringify({ models: [], skills: [] }));
-  writeFileSync(userConfiguration, JSON.stringify({ models: [], skills: [] }));
+  writeFileSync(
+    join(workspace, '.kite-code', 'kite-code.jsonc'),
+    JSON.stringify({ skillSources: [] }),
+  );
+  writeFileSync(userConfiguration, JSON.stringify({ skillSources: [] }));
   await retry.click();
   await complete(0);
   assert.equal(await builtinRows().count(), builtinCount);
@@ -244,11 +247,11 @@ try {
     0,
   );
   stage('configuration_unavailable_and_true_empty_distinguished');
-  writeFileSync(join(workspace, 'kite-agent.jsonc'), originalProject);
+  writeFileSync(join(workspace, '.kite-code', 'kite-code.jsonc'), originalProject);
   writeFileSync(userConfiguration, originalUser);
   await refresh(306);
   // Project JSONC is deliberately broken while the user directory stays readable.
-  writeFileSync(join(workspace, 'kite-agent.jsonc'), '{ malformed project config');
+  writeFileSync(join(workspace, '.kite-code', 'kite-code.jsonc'), '{ malformed project config');
   await refresh(306);
   const beforeSelection = await app!.evaluate(() => (globalThis as FixtureGlobals).skillsPhysical);
   assert.ok(

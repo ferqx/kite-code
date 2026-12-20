@@ -38,4 +38,4 @@ R 重新读取，K 查询原保存操作，Esc 放弃当前确认或关闭；Ctr
 
 `/theme`、`/language` 使用当前 profile 的终端偏好。上下选择，Enter 保存，Esc 关闭；Ctrl+C 请求取消原整轮任务并关闭本地面板，R 重读磁盘。只有保存成功才改变显示，失败保留原配色和语言并显示原因。若另一个终端已经修改文件，重新读取后再选择，不自动覆盖。
 
-配色为 teal、blue、purple、cyan、mono；语言为 system、简体中文、英文。system 使用设备语言，macOS 优先系统首选语言。选择跨会话保持，退出后重开同一 profile 可恢复。它不改变模型原文、工具正文、路径、命令、会话内容或权限，观察失联也不妨碍本机显示设置。偏好保存在新 profile 的 `ui/preferences.jsonc`，不读取旧用户配置。正式 Terminal 与 `bun run tui:dev` 使用同一显示和偏好实现，各自使用所选 profile。
+配色为 teal、blue、purple、cyan、mono；语言为 system、简体中文、英文。system 使用设备语言，macOS 优先系统首选语言。选择跨会话保持，退出后重开同一 profile 可恢复。它不改变模型原文、工具正文、路径、命令、会话内容或权限，观察失联也不妨碍本机显示设置。偏好保存在 `~/.kite-code/kite-code.jsonc` 的 `ui` 分组。正式 Terminal 与 `bun run tui:dev` 在同一用户目录下共享这些偏好，各 Profile 的会话、审批和凭据独立。

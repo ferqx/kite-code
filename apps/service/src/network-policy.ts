@@ -18,7 +18,7 @@ export async function readDesktopNetworkPolicy(
     !network ||
     typeof network !== 'object' ||
     Array.isArray(network) ||
-    Object.keys(network).some((key) => key !== 'proxy') ||
+    Object.keys(network).some((key) => key !== 'proxy' && key !== 'webFetch') ||
     (network.proxy !== undefined && network.proxy !== 'system' && network.proxy !== 'direct')
   )
     throw new Error('network_proxy_mode_invalid');

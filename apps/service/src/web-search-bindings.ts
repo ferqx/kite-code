@@ -20,6 +20,7 @@ import {
   automaticWebSearchConfiguration,
   freezeWebSearchProvider,
   manualWebSearchConfiguration,
+  parseWebSearchConfiguration,
   webSearchPreference,
 } from './web-search-configuration';
 import {
@@ -95,10 +96,25 @@ export function createSearchBindings(
         ? original.providerId
         : undefined;
     const preferred = original || model?.id === selectedModelId ? current : undefined;
+    const named =
+      original?.kind === 'provider' && Array.isArray(user.searchProviders)
+        ? user.searchProviders.find(
+            (row) =>
+              row &&
+              typeof row === 'object' &&
+              !Array.isArray(row) &&
+              row.id === original.providerId,
+          )
+        : undefined;
     const { webSearch: settings, searchProviders } =
-      !original && preference.mode === 'provider'
-        ? manualWebSearchConfiguration(user, preference.providerId)
-        : automaticWebSearchConfiguration(user, preferred, current);
+      named && original?.kind === 'provider'
+        ? parseWebSearchConfiguration({
+            searchProviders: [named],
+            webSearch: { mode: 'provider', providerId: original.providerId },
+          })
+        : !original && preference.mode === 'provider'
+          ? manualWebSearchConfiguration(user, preference.providerId)
+          : automaticWebSearchConfiguration(user, preferred, current);
     if (settings.mode === 'disabled') return { settings };
     const provider = searchProviders.find((entry) => settings.providerId === entry.id);
     const freeze = (item: Parameters<typeof freezeWebSearchProvider>[0]) => {

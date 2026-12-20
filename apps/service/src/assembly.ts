@@ -116,6 +116,7 @@ export async function createWorkspaceAssembly(options: {
     capture: () => Promise<ContextSource[]>,
   ) => Promise<ContextSource[]>;
   disabledSkills?: ReadonlySet<string>;
+  skillAllowed?: (id: string) => boolean;
   skillRefusal?: (id: string) => Promise<ToolResult | undefined>;
   workingEnvironment?: WorkingEnvironment;
   projectRoot?: string;

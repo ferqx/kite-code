@@ -480,7 +480,7 @@ test('project removal checks the preview identity, configuration receipt and dir
         getConfiguration: async () => ({
           etag,
           raw: {
-            skills: [
+            skillSources: [
               { id: 'guide', path: location },
               ...(shared ? [{ id: 'another', path: 'guide/SKILL.md' }] : []),
             ],
@@ -493,7 +493,7 @@ test('project removal checks the preview identity, configuration receipt and dir
         }),
         patchConfiguration: async (scope: string, input: { operations: unknown }) => {
           expect(scope).toBe('workspace');
-          expect(input.operations).toEqual([{ kind: 'remove', path: ['skills', 0] }]);
+          expect(input.operations).toEqual([{ kind: 'remove', path: ['skillSources', 0] }]);
           writes++;
           etag = 'after';
           return { state: 'applied', receipt: { etag } };
@@ -555,7 +555,7 @@ test('project removal checks the preview identity, configuration receipt and dir
 });
 
 test('project reads reuse unchanged roots, isolate failures and distinguish confirmed removal', async () => {
-  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { mkdirSync, mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
   const { pathToFileURL } = await import('node:url');
@@ -600,7 +600,8 @@ test('project reads reuse unchanged roots, isolate failures and distinguish conf
     roots.push({ id: 'two', name: 'Two', rootUri: pathToFileURL(join(root, 'other')).href });
     expect(await read()).toEqual(['one', 'two']);
     expect(reads).toEqual(['one', 'two']);
-    writeFileSync(join(root, 'kite-agent.jsonc'), '{}');
+    mkdirSync(join(root, '.kite-code'), { recursive: true });
+    writeFileSync(join(root, '.kite-code', 'kite-code.jsonc'), '{}');
     mode = 'failed';
     expect(await read()).toEqual(['one', 'two']);
     expect(reads).toEqual(['one', 'two', 'one']);

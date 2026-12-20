@@ -583,15 +583,21 @@ paired 测试使用真实 Bun child、固定 Model、显式外部效果 ledger �
 
 通用命令入口还接纳准确 `run.cancel`、`execution.cancel` 与 `session.cancel`，将显式目标和原 expected Store 传给对应公开 Runtime 方法，由宿主填主体并返回持久控制回执；不会替 Execution 请求选择当前活动 Run。draining 期间四种取消仍可用。跨 Service 测试证明：取消普通 Tool 后其 Run 可继续下一 Model Step，detached sibling 仍运行；明确 Run 取消保留 detached 后台工作；`session.cancel` 的 `includeBackground: true` 停止选中旧工作，并阻止已取消旧 Tool 接纳未来 child。后续明确新用户工作仍可用。拒绝的主体/Store 控制不创建命令或持久变更。
 
-默认装配通过 `@kite-ai/service/configuration` 导出 `createDefaultProcessConfiguration`。[用户配置源](src/user-configuration.ts)默认只读写 `~/.kite-code/kite-code.jsonc`，完整移除 Profile `config.jsonc` 的运行配置定位、创建和回退。`userConfigurationPath` 仅供可信嵌入宿主和自有测试夹具指定文件，不接受 HTTP、renderer 或 startup JSON 的路径输入。项目 `kite-agent.jsonc` 继续提供工具和扩展；默认 resolver 剔除其 `models/modelId/provider/model`。可信显式 startup 装配和 command 的准确模型选择仍受原验证。坏 JSONC 或不可用凭据仅拒绝相关 Run，bootstrap、History、Query 和取消保持可用；禁用、未知或不支持模型不回退其他 route。宿主追加 Extension 必须保留工厂返回的全局 registrations。
+[文件字段与校验](src/configuration-document.ts)负责用户与项目输入，用户模型目录映射为稳定运行路由。主文件以 providers、agent、network、ui、searchProviders 分组。skillSources 单独保存技能来源，agent.skills 决定可用范围。内部模型装配结构只用于宿主和运行快照。详见[模型与配置](../../docs/handbook/features/models-and-configuration.md#配置范围)。
+
+[配置解析](src/configuration/resolve-settings.ts)分别接收用户配置源的装配值和资源规则，校验项目文件后计算本次读取的有效配置。Skill 目录、Run 和 MCP 准入复核共用选择规则。只有用户可以显式选入宿主已注册但默认未选的工具，项目只能缩小范围。准入复核重新读取配置，冻结的 Run 绑定和调用时授权仍独立校验。
+
+默认装配通过 `@kite-ai/service/configuration` 导出 `createDefaultProcessConfiguration`。[用户配置源](src/user-configuration.ts)默认只读写 `~/.kite-code/kite-code.jsonc`，完整移除 Profile `config.jsonc` 的运行配置定位、创建和回退。`userConfigurationPath` 仅供可信嵌入宿主和自有测试夹具指定文件，不接受 HTTP、renderer 或 startup JSON 的路径输入。项目 `.kite-code/kite-code.jsonc` 只允许技能来源、资源选择、压缩与审核期限。越权字段拒绝。可信显式 startup 装配和 command 的准确模型选择仍受原验证。坏 JSONC 或不可用凭据仅拒绝相关 Run，bootstrap、History、Query 和取消保持可用；禁用、未知或不支持模型不回退其他 route。宿主追加 Extension 必须保留工厂返回的全局 registrations。
 
 用户配置父目录继续加入默认 Files 的读写保护；普通 Shell 不再自动加入该目录，Shell 在原已批准范围内可以访问配置，Files 不因此获得读写资格。用户设置 API 仍按独立读取集与原意图发布。
 
 默认装配只创建一个用户配置适配器，配置管理与 Skills 目录复用该实例。Provider 保存按本批新增名称一次读取原格式和分配稳定路由，不为每个模型重复读取文件；目标字节 ETag、完整 read-set、凭据存储与最终发布检查保持原顺序。用户文件路径只由[纯路径函数](src/user-configuration-path.ts) `userConfigurationPath(home)` 构造，默认用户源明确传入宿主 homedir，测试必须传入自有 HOME。跨 workspace 的 HOME、路径函数和配对子进程环境通过相对导入 Service 所属的[单一测试辅助](test/fixtures/user-configuration-fixture.ts)提供；源码外 Node 窗口 driver 接收调用方已经算好的同一路径，不引入 Service 测试包。测试辅助不进入产品装配或发行构建。直接指定文件的测试仍显式注入 `userConfigurationPath`，避免测试读取开发者的真实用户配置。
 
-用户配置源将现有 `provider.<alias>.models/type/protocol/baseURL/apiKey`、`model`（紧凑或嵌套 default route）、`disabledModels` 投影成 `{id,provider,providerName,protocol?,model,baseURL,credentialRef?,enabled?,options?}`。route ID 由原 alias/name 稳定生成，展示沿用 alias，协议 family 由显式 type 或已知 family 确定；自定义 alias 缺少 type 时使用 compatible。缺文件无内置模型目录；正式宿主另以本机已验证的登录与模型元数据补充只读来源。受支持的 provider effort、modelKwargs 的 temperature/topP/maxTokens/maxOutputTokens 与模型 metadata 参与 options；模型设置修改按准确字节 ETag 和完整 read-set CAS 转回原文件格式，保留注释、原模型 metadata、其他字段和未改 key。显式 `protocol` 支持 `chat-completions`／`responses`，缺省沿用 Chat Completions，OpenAI／兼容连接可显式选用 Responses，本机只读来源固定使用 Responses；模型名称和 URL 不选择协议，失败不跨协议回退。提供商设置读取返回有效协议，保存意图保留协议并通过原 CAS 写回 alias；连接身份区分 Responses 与 Chat Completions，既有 Chat Completions 连接 ID 保持。同一文件也支持可信宿主使用中立 models/modelId 形状，不引入另一配置路径。支持的运行 options 为 temperature（0–2）、topP（0–1）、maxOutputTokens（整数 1–1,000,000）和支持该 wire 的 reasoningEffort 闭集；配置可编码不表示远端模型可用。活动 Run 冻结已选路由与 options，后续 Run 重读。
+[离线迁移](scripts/migrate-configuration.ts)通过仓库命令 `bun run config:migrate` 显式运行。[旧格式转换](scripts/legacy-configuration.ts)只供此命令使用。预览无写入和凭据访问，执行时从本机旧 user-models 或旧文件导入模型密钥，校验目标 Profile 内新引用后才发布。不会删除旧凭据。写入有明确失败时撤销未发布的新引用，结果未知时保留供核实。先发布主配置，再发布 MCP，每个文件独立使用锁和读取版本。验证见[隔离测试](test/isolated/configuration-migration.test.ts)。
 
-模型凭据使用惰性 OS 后端 `service:kite-agent/accountNamespace:user-models`，与用户配置同为跨 Profile 用户级。已有 inline apiKey 仅由该私有源解析成瞬时 key，公开 DTO 与 Run snapshot 只含 opaque reference；读取列表不解析 key 或访问 vault。替换 key 时才保存 OS 引用并移除该 provider 的旧明文，不自动重写其他凭据。MCP 保持原 `profile-<profileAccessKey>` namespace。临时后端只可由可信宿主显式注入，不成为生产缺省；真实 OS 后端及平台资格单独验证。
+[配置文件解析](src/configuration-document.ts)分别校验用户和项目主文件。[用户配置源](src/user-configuration.ts)将 `providers.<alias>.models.<name>` 投影到内部模型目录。文件中的 `agent.model` 与角色路由使用 `alias:name`，配置管理和运行绑定沿用稳定的内部 ID。连接协议由提供商及显式 protocol 决定，禁止跨协议回退。设置编辑按原始 ETag 和完整读取集写回声明。命名搜索服务以配置键保存，设置接口只传递不透明的绑定 ID。模型选项支持 temperature、topP、maxOutputTokens、reasoningEffort，活动 Run 冻结已选路由与参数。
+
+模型和 MCP 的 OS 凭据均由当前 Profile 的 `service:kite-agent/accountNamespace:profile-<profileAccessKey>` 管理。主文件只保存 credentialRef。缺失时不能使用其他 Profile 的密钥。读取列表不解析密钥，公开 DTO 与 Run 快照不携带明文。临时后端只可由可信宿主显式注入。
 
 5 项配置集成测试启动真实 paired Bun Service 和本机 fake compatible stream 端点，验证真实 route/options 优先级、跨文件变更的旧 stream 绑定与不可变持久 SQLite 快照、坏/禁用/未知/不支持配置零 fallback、显式临时凭据的隐私与丢失、下一配置无效时取消原 stream，以及真实注册的同名 Tool 按 kind 拒绝。没有调用付费 Provider 或读取旧用户数据。
 
@@ -659,11 +665,11 @@ resolver 返回每 Run 的 `extensions`、`sources` 与 `dispose`。项目来源
 
 6 项定向测试包含真实独立 discovery 文件及 4 项 paired Service/SQLite/本机 compatible 端点场景：权限 barrier 中指令变化阻止旧文件写入并触发新的实际 Model 决策；Skill 正文/资源按需进入来源且不执行脚本；依赖与未知 Tool 选择局部失败；禁用 File Tool 只影响下一 Run，已准入等待 Run 保持原 binding 和快照。既有配置/vault 测试仍属于 owner 验证。
 
-默认 MCP 有两种可信来源。已有 programmatic `createDefaultProcessConfiguration({mcp})` 固定 Server 与合格 `transportPort` 保持独立；新增 [mcp-source-configuration.ts](src/mcp-source-configuration.ts) 从选定 Profile 的 `mcp.json` 和实际 canonical Workspace 的 `.kite-code/mcp.json` 捕获原始条目，复用唯一全局 `builtin.mcp` lifecycle。原始 URL、command/args/env、认证材料和 unknown 字段只留在 host 私人来源，普通 Run/Job/Model 与 Query 只有安全 ID、名称、来源身份、版本、摘要和准入事实。项目同名 disabled、坏项、pending 或 rejected 仍遮蔽用户项。JSONC `mcp` 只选择 `{id,enabled?,configDigest?,definitionVersion?}`；所有层均省略时选择已准入的有效来源，显式解析为空则选择零项，不能用选择动作批准来源。错误可选源不阻止无关 Files/Model；无合格 transport 的已选择静态 Server 仍在 Provider 前拒绝。
+默认 MCP 有两种可信来源。已有 programmatic `createDefaultProcessConfiguration({mcp})` 固定 Server 与合格 `transportPort` 保持独立；新增 [mcp-source-configuration.ts](src/mcp-source-configuration.ts) 从主配置同目录的全局 `mcp.json` 和实际 canonical Workspace 的 `.kite-code/mcp.json` 捕获原始条目，复用唯一全局 `builtin.mcp` lifecycle。原始 URL、command/args/env、认证材料和 unknown 字段只留在 host 私人来源，普通 Run/Job/Model 与 Query 只有安全 ID、名称、来源身份、版本、摘要和准入事实。项目同名 disabled、坏项、pending 或 rejected 仍遮蔽用户项。JSONC `agent.mcp` 按名称或来源限定引用选择；所有层均省略时选择已准入的有效来源，显式解析为空则选择零项，不能用选择动作批准来源。错误可选源不阻止无关 Files/Model；无合格 transport 的已选择静态 Server 仍在 Provider 前拒绝。
 
 [来源结果](src/mcp-source-result.ts)与[条目修改结果](src/mcp-source-entry-mutations.ts)在核对原执行、完整结果摘要及原 HostMutation 后，复用 [MCP 的未派发拒绝证明](../../packages/agent/src/mcp/README.md#强制重连持久发布与原事实)，使用原 Store 的派发与拒绝事实区分失败和未知，不依赖公开英文说明。已派发、缺证明或未知结果保持未知；adapter 自己拥有的完整 binding／receipt codec 与原取消证明继续独立校验，不能用相同错误码补造未执行事实。[来源结果回归](test/isolated/mcp-source-result.test.ts)和[条目修改回归](test/isolated/mcp-source-entry-mutations.test.ts)覆盖真实拒绝与伪同码反例。
 
-配置位置的专用只读展示由 [mcp-management.ts](src/mcp-management.ts) 的 `mcp.server.locations` v1 Query 提供，输入 `{}`。它复用 `sources()` 与 `readMcpSelection()`，返回同一真实 Store／Session／canonical Workspace 身份和完整 `readSet`，逐项附原 `serverId`／`configDigest` 及固定配置路径：Profile `mcp.json`、Workspace `.kite-code/mcp.json`。只有该路径的 canonical digest 与当前注册来源的 `pathDigest` 相等才返回路径；程序注册或无法核实位置返回 `null`。该有限路径展示不公开 URL、command、args、env、认证材料或文件正文，不读取任意客户端路径，不连接、读取凭据、调用 Model 或创建工作。它不进入选择 Action 的 canonical 输入、CAS 或权限依据。
+配置位置的专用只读展示由 [mcp-management.ts](src/mcp-management.ts) 的 `mcp.server.locations` v1 Query 提供，输入 `{}`。它复用 `sources()` 与 `readMcpSelection()`，返回同一真实 Store／Session／canonical Workspace 身份和完整 `readSet`，逐项附原 `serverId`／`configDigest` 及固定配置路径：用户目录 `~/.kite-code/mcp.json`、Workspace `.kite-code/mcp.json`。只有该路径的 canonical digest 与当前注册来源的 `pathDigest` 相等才返回路径；程序注册或无法核实位置返回 `null`。该有限路径展示不公开 URL、command、args、env、认证材料或文件正文，不读取任意客户端路径，不连接、读取凭据、调用 Model 或创建工作。它不进入选择 Action 的 canonical 输入、CAS 或权限依据。
 
 当前连接状态与已知能力数量由 [Agent MCP lifecycle](../../packages/agent/src/mcp/README.md#普通-server-选择与-live-工具目录刷新) 的只读 `mcp.server.status` Query 负责，Service 只装配现有 Extension。CLI Host 完整分页读取 `mcp.catalogue` 并严格核 scope／游标／重复记录；后续页失败不发布部分 live 集合。详情把真实已核状态、工具数量、配置位置和未读取资源／提示词数量的明确未知分别显示，不为展示自动调用远端 list、OAuth 或连接。实际来源、代次检查归 Agent owner，客户端展示和取消入口归 [TUI 手册](../../docs/handbook/clients/tui/guides/mcp-and-skills.md)。[Service 管理测试](test/isolated/mcp-management.test.ts)保同 scope／readSet、程序注册无物理路径与零额外 I/O；[CLI Host 测试](../cli/test/isolated/tui-mcp-host.test.ts)核完整分页、错误页／错误来源／取消不发布部分集合，以及当前真实来源位置与 foreign scope 拒绝。
 
@@ -1220,7 +1226,7 @@ Native 用户级设置使用独立 [user-mcp-management](src/user-mcp-management
 
 该 owner 管理来源增删／启停、已有引用绑定、认证状态与四项 OAuth 操作，以及设置连接／刷新／重连／断开。全局连接只允许 initialize、工具目录和必要协议控制，不执行 `tools/call`、资源读取或 Task。HTTP 复用正式网络边界，stdio 使用明确 user binding 的原 guardian；不是伪造 Session／Execution。服务结束时等待已启动操作并停止准确所属连接，停止未知保 unknown。设置页关闭仅释放 metadata reader，不停止连接或取消操作。正常有限操作直接返回结算结果，长认证按原 ID 查询与取消。
 
-未显式配置 `mcp` 时，用户启停仅保存 `disabledUserMcpSources` 排除集合，不把自动发现改成只含用户来源的 allowlist。[用户选择解析](src/user-mcp-selection.ts)只读取用户层并校验唯一的有限 Server ID；默认 Run／Action 选择只排除匹配的 user 来源，已批准的项目来源和项目同名遮蔽保持原资格，未批准项目不获准入。任一层显式 `mcp` 仍按原 allowlist 选择，空列表保持零项，用户旧排除集合不覆盖显式选择。重新启用只移除该用户排除；来源原文与认证摘要不因默认启停改变，新来源继续按原默认发现。
+用户启停在 `agent.mcp` 中修改全局限定引用。[来源选择](../../packages/agent/src/config/resource-selection.ts)按名称解析，项目与用户按来源身份取交集。未声明时默认 all，排除项保留自动发现。selected 模式只接纳 include 中列出的条目，空列表或 none 关闭全部。选择不改变连接声明、认证或批准。
 
 用户 Remove 对准确 OAuth owned scope 持有与 Run 共享的认证锁，先核后端可用与本地材料，再发布来源删除，最后只清理该本地账户；不撤销远端、不删除共享手工凭据或其他 owned scope。文件已发布而清理失败时，原 HostMutation 保留 `configuration:published` 与 `outcome_unknown`，原 ID 查询或重提不再次删除。[管理器回归](test/isolated/user-mcp-management.test.ts)覆盖真实项目批准后的默认启停、同名遮蔽、显式空／非空选择、认证材料保持、后端锁定、清理未知和其他账户隔离；合成后端结果不替代真实系统凭据库或跨平台资格。
 

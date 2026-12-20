@@ -51,17 +51,21 @@ async function fixture(transport: 'http' | 'stdio' = 'http', defaultMode?: 'regi
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-mcp-management-'))),
     workspace = join(root, 'workspace');
   mkdirSync(workspace);
+  mkdirSync(join(workspace, '.kite-code'));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'private' });
   privateDirectory(profile.profilePath);
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile }),
     expectedStoreId = (await store.getMetadata()).storeId;
   const configPath = join(profile.profilePath, 'config.jsonc'),
-    workspacePath = join(workspace, 'kite-agent.jsonc');
+    workspacePath = join(workspace, '.kite-code', 'kite-code.jsonc');
   writeFileSync(
     configPath,
-    '{\n// ORIGINAL COMMENT\n"unknown": {"preserve": true},\n"mcp":[{"id":"local","enabled":true}]\n}\n',
+    '{\n// ORIGINAL COMMENT\n"ui":{"theme":"dark"},\n"agent":{"mcp":{"mode":"selected","include":["local"]}}\n}\n',
   );
-  writeFileSync(workspacePath, '{// WORKSPACE COMMENT\n"unknown":42}\n');
+  writeFileSync(
+    workspacePath,
+    '{// WORKSPACE COMMENT\n"agent":{"compression":{"thresholdTokens":42}}}\n',
+  );
   const cataloguePath = join(root, 'catalogue.json'),
     ledger = join(root, 'wire.jsonl');
   const oldDescriptor = {
@@ -356,7 +360,7 @@ async function fixture(transport: 'http' | 'stdio' = 'http', defaultMode?: 'regi
         readStepCapabilities: async (input) => {
           const current = JSON.parse(readFileSync(configPath, 'utf8').replace(/\/\/[^\n]*/g, ''));
           const cached = await lifecycle.readStepCapabilities(input);
-          return current.mcp[0].enabled
+          return current.agent.mcp.include.includes('local')
             ? { ...cached, toolIds: ['mcp.connect', 'mcp.catalogue.refresh', ...cached.toolIds] }
             : { extensions: [], toolIds: [], snapshot: {} };
         },
@@ -620,7 +624,7 @@ test('actual Client directory is cold; selection CAS preserves JSONC/unknown fie
       receipt: { status: 'applied' },
     });
     expect(readFileSync(f.configPath, 'utf8')).toContain('// ORIGINAL COMMENT');
-    expect(readFileSync(f.configPath, 'utf8')).toContain('"preserve": true');
+    expect(readFileSync(f.configPath, 'utf8')).toContain('"theme":"dark"');
     expect(f.providerBodies).toHaveLength(0);
     expect(f.lookups).toBe(0);
     const stale = await f.invoke('mcp.server.select', input, 'a', true);
@@ -923,7 +927,7 @@ test('workspace selection preserves its own source; SQLite receipt failure after
     expect(selected.status).toBe('succeeded');
     expect(readFileSync(f.configPath, 'utf8')).toBe(user);
     expect(readFileSync(f.workspacePath, 'utf8')).toContain('// WORKSPACE COMMENT');
-    expect(readFileSync(f.workspacePath, 'utf8')).toMatch(/"unknown"\s*:\s*42/);
+    expect(readFileSync(f.workspacePath, 'utf8')).toMatch(/"thresholdTokens"\s*:\s*42/);
     expect(
       (
         await f.invoke(
@@ -978,7 +982,7 @@ test('workspace selection preserves its own source; SQLite receipt failure after
       scope: 'workspace',
       workspaceId: 'w',
     });
-    expect(readFileSync(f.workspacePath, 'utf8')).toContain('"enabled": true');
+    expect(readFileSync(f.workspacePath, 'utf8')).toMatch(/"exclude"\s*:\s*\[\s*\]/);
     const command = await f.runtime.getCommand(uncertain.originCommandId);
     expect(await f.client.getCommand(uncertain.originCommandId)).toMatchObject({
       id: command!.id,
@@ -1144,8 +1148,8 @@ for (const mode of ['registered', 'empty'] as const)
 test('directory distinguishes selected from available and exact original definition mismatch cannot be enabled by broad external permission', async () => {
   const f = await fixture();
   try {
-    const original = `{// ORIGINAL DEFINITION\n"mcp":[{"id":"local","enabled":true,"configDigest":"${'0'.repeat(64)}"}]}`;
-    writeFileSync(f.configPath, original);
+    const original = readFileSync(f.configPath, 'utf8');
+    f.explicit = { mcp: [{ id: 'local', enabled: true, configDigest: '0'.repeat(64) }] };
     expect((await f.query())[0]!.payload).toMatchObject({
       items: [
         {

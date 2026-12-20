@@ -20,6 +20,7 @@
   ],
   "scripts": {
     "agent": "bun run scripts/release/entrypoints/cli.ts",
+    "config:migrate": "bun apps/service/scripts/migrate-configuration.ts",
     "build": "bun run scripts/run-runtime-workspace-script.ts build",
     "test": "bun run scripts/run-default-tests.ts",
     "test:all": "bun run test",

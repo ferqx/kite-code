@@ -69,6 +69,7 @@ async function settleOwnedCall(change: Change) {
     | undefined;
   const sources = createMcpSourceConfiguration({
     profile,
+    userRoot: profile.profilePath,
     runtime: () => runtime!,
     credentialVault: {
       async resolve() {

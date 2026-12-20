@@ -1106,7 +1106,8 @@ test('a failed peer refresh has no recovery button and reopening settings reads 
     expect(f.panelHost.querySelectorAll('form')).toHaveLength(1);
     await f.openModels('其他模型');
     expect(f.toggle('unmapped').disabled).toBe(true);
-    expect(f.element.textContent).toContain('peer_model_read_unavailable');
+    expect(f.element.textContent).toContain('暂时无法读取或更新模型配置，请稍后重新打开设置。');
+    expect(f.element.textContent).not.toContain('peer_model_read_unavailable');
     expect(f.calls.filter((input) => input.method === 'settings.providers.save')).toHaveLength(1);
     expect(f.saved).toBe(1);
     expect(f.element.querySelector('[aria-label="重新读取提供商与模型配置"]')).toBeNull();

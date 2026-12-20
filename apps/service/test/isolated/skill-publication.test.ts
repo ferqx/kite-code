@@ -10,7 +10,6 @@ import {
   rmSync,
   statSync,
   unlinkSync,
-  watch,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,7 +22,8 @@ import {
 const fixture = () => {
   const project = realpathSync(mkdtempSync(join(tmpdir(), 'kite-skill-publication-')));
   const root = join(project, '.agents', 'skills');
-  const config = join(project, 'kite-agent.jsonc');
+  mkdirSync(join(project, '.kite-code'));
+  const config = join(project, '.kite-code', 'kite-code.jsonc');
   const name = 'local-notes';
   const files = [
     {
@@ -45,7 +45,10 @@ const fixture = () => {
 test('project publication preserves JSONC and exact binary resources, repairs missing registration without replacing files', async () => {
   const f = fixture();
   try {
-    writeFileSync(f.config, '{ // preserve this\n"skills":[{"id":"other","path":"other"},],}');
+    writeFileSync(
+      f.config,
+      '{ // preserve this\n"skillSources":[{"id":"other","path":"other"},],}',
+    );
     expect((await publishSkill(f.input)).status).toBe('installed');
     expect(readFileSync(f.config, 'utf8')).toContain('// preserve this');
     expect(await readProjectSkills(f.project)).toEqual([
@@ -73,7 +76,7 @@ test('disabled or conflicting project IDs and invalid snapshots never publish', 
       { id: 'local-notes', path: '.agents/skills/local-notes', enabled: false },
       { id: 'other', path: '.agents/skills/local-notes' },
     ]) {
-      writeFileSync(f.config, JSON.stringify({ skills: [row] }));
+      writeFileSync(f.config, JSON.stringify({ skillSources: [row] }));
       expect((await publishSkill(f.input)).status).toBe('conflict');
       expect(existsSync(f.root)).toBe(false);
     }
@@ -96,14 +99,14 @@ test.each([
   const f = fixture();
   mkdirSync(f.root, { recursive: true });
   const target = join(f.root, f.input.name);
-  const other = '// changed concurrently\n{"skills":[]}';
+  const other = '// changed concurrently\n{"skillSources":[]}';
   const files = [
     ...f.input.files,
     ...Array.from({ length: 90 }, (_, id) => ({ path: `refs/${id}`, bytes: Buffer.from('test') })),
   ];
   let replacement: bigint | undefined;
   let observed = false;
-  const watcher = watch(f.root, { recursive: true }, () => {
+  const watcher = setInterval(() => {
     if (observed || !existsSync(join(target, 'SKILL.md'))) return;
     observed = true;
     writeFileSync(f.config, other, { flag: 'wx' });
@@ -113,7 +116,7 @@ test.each([
       cpSync(backup, target, { recursive: true });
       replacement = statSync(target, { bigint: true }).ino;
     }
-  });
+  }, 1);
   try {
     const result = await publishSkill({ ...f.input, files }).catch((error: Error) => error.message);
     expect(observed).toBeTrue();
@@ -126,7 +129,7 @@ test.each([
       expect(existsSync(target)).toBeFalse();
     }
   } finally {
-    watcher.close();
+    clearInterval(watcher);
     f.clear();
   }
 });

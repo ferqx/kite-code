@@ -44,6 +44,7 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
   privateDirectory(evidence);
   const workspace = join(root, 'workspace');
   privateDirectory(workspace);
+  privateDirectory(join(workspace, '.kite-code'));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'development' });
   let rpc = 0;
   const remote = Bun.serve({
@@ -77,7 +78,7 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
     );
   let phase: 'warm' | 'cold' = 'warm';
   const configPath = join(profile.profilePath, 'config.jsonc');
-  const projectPath = join(workspace, 'kite-agent.jsonc');
+  const projectPath = join(workspace, '.kite-code', 'kite-code.jsonc');
   const journalPath = join(profile.profilePath, 'ui/mcp-selection-intents.json');
   try {
     const build = Bun.spawn(
@@ -134,12 +135,17 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
     privateDirectory(profile.profilePath);
     writeFileSync(
       configPath,
-      `// USER COMMENT\n${JSON.stringify({ unknown: { keep: true }, modelId: 'forbidden', models: [{ id: 'forbidden', provider: 'compatible', model: 'forbidden', baseURL: `${remote.url.href}v1` }], mcp: [{ id: 'owned-server', enabled: false }] })}\n`,
+      `// USER COMMENT\n${JSON.stringify({ ui: { language: 'en-US' }, agent: { model: 'forbidden:forbidden', tools: { mode: 'selected', include: ['files.write'] }, mcp: { mode: 'none' } }, providers: { forbidden: { type: 'openai-compatible', baseURL: `${remote.url.href}v1`, models: { forbidden: {} } } } })}\n`,
       { mode: 0o600 },
     );
-    writeFileSync(projectPath, '// PROJECT COMMENT\n{"unknown":42}\n', { mode: 0o600 });
+    writeFileSync(
+      projectPath,
+      '// PROJECT COMMENT\n{"agent":{"compression":{"thresholdTokens":92000}}}\n',
+      { mode: 0o600 },
+    );
     privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}\n', {
+    privateDirectory(join(root, '.kite-code'));
+    writeFileSync(join(root, '.kite-code', 'kite-code.jsonc'), '{"ui":{"language":"en-US"}}\n', {
       mode: 0o600,
     });
     const seed = await launchPairedService({
@@ -225,9 +231,7 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
                 await client.listInteractions('a', { storeId, state: 'pending', limit: 20 })
               ).interactions.find((row) => row.executionId === executionId),
             );
-            expect(readFileSync(configPath, 'utf8')).toContain(
-              `"enabled":${ordinal === 1 ? 'false' : 'true'}`,
-            );
+            expect(readFileSync(configPath, 'utf8').includes('owned-server')).toBe(ordinal !== 1);
             if (requiresInteractionAttachment(card)) await client.readInteractionAttachment(card);
             await client.answerInteraction('a', card.id, {
               expectedStoreId: storeId,
@@ -245,7 +249,7 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
             });
             expect(mutation.state).toBe('applied');
             expect(readFileSync(configPath, 'utf8')).toContain('// USER COMMENT');
-            expect(readFileSync(configPath, 'utf8')).toContain('"keep":true');
+            expect(readFileSync(configPath, 'utf8')).toContain('en-US');
             receipts.push({
               stage: path,
               storeId,
@@ -271,7 +275,7 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
             phase = 'cold';
             writeFileSync(
               configPath,
-              `// USER COMMENT\n${JSON.stringify({ unknown: { keep: true }, modelId: 'forbidden', models: [{ id: 'forbidden', provider: 'compatible', model: 'forbidden', baseURL: `${remote.url.href}v1` }], mcp: [] })}\n`,
+              `// USER COMMENT\n${JSON.stringify({ ui: { language: 'en-US' }, agent: { model: 'forbidden:forbidden', tools: { mode: 'selected', include: ['files.write'] }, mcp: { mode: 'none' } }, providers: { forbidden: { type: 'openai-compatible', baseURL: `${remote.url.href}v1`, models: { forbidden: {} } } } })}\n`,
               {
                 mode: 0o600,
               },
@@ -394,7 +398,9 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
       records: { intent: { request: { commandId: string } } }[];
     };
     expect(journal.records.map((row) => row.intent.request.commandId)).toEqual(originals);
-    expect(readFileSync(projectPath, 'utf8')).toBe('// PROJECT COMMENT\n{"unknown":42}\n');
+    expect(readFileSync(projectPath, 'utf8')).toBe(
+      '// PROJECT COMMENT\n{"agent":{"compression":{"thresholdTokens":92000}}}\n',
+    );
     writeFileSync(
       join(evidence, 'receipts.json'),
       JSON.stringify(

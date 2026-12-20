@@ -397,6 +397,7 @@ test.skipIf(process.platform !== 'win32')(
       );
       const options = {
         profilePath,
+        userRoot: profilePath,
         workspacePath: root,
         scope: { profileId: 'owned', storeId: 'store', sessionId: 's', workspaceId: 'w' },
       };

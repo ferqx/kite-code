@@ -24,6 +24,7 @@ import type { Json } from '@kite-ai/agent/extensions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { type ReasoningEffort, reasoningEffortLevels, reasoningEfforts } from '@kite-ai/ai';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from './compression-configuration';
+import { projectPath } from './configuration-document';
 import { modelBindingDigest, parseModelPreset } from './model-options';
 import {
   contextSettings,
@@ -315,7 +316,7 @@ function publicMutation(
 function redacted(value: JsonObject, userSource = false): JsonObject {
   const result: JsonObject = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (key === '_declaredDefaultModelIds') continue;
+    if (key.startsWith('_')) continue;
     // Desktop certificate checks need the same route as the paired transport.
     // Expose only the selected mode, never proxy addresses or credentials.
     if (
@@ -324,7 +325,7 @@ function redacted(value: JsonObject, userSource = false): JsonObject {
       entry &&
       typeof entry === 'object' &&
       !Array.isArray(entry) &&
-      Object.keys(entry).every((k) => k === 'proxy') &&
+      Object.keys(entry).every((k) => k === 'proxy' || k === 'webFetch') &&
       (entry.proxy === undefined || entry.proxy === 'direct' || entry.proxy === 'system')
     ) {
       result[key] = { proxy: entry.proxy ?? 'system' };
@@ -332,7 +333,10 @@ function redacted(value: JsonObject, userSource = false): JsonObject {
     }
     if (key === 'modelId')
       result[key] = typeof entry === 'string' || entry === null ? entry : '[invalid]';
-    else if (['models', 'tools', 'skills', 'mcp'].includes(key) && Array.isArray(entry))
+    else if (
+      ['models', 'tools', 'skills', 'skillSources', 'mcp'].includes(key) &&
+      Array.isArray(entry)
+    )
       result[key] = entry.map((item) => {
         if (!item || typeof item !== 'object' || Array.isArray(item)) return '[unsupported]';
         const projected: JsonObject = {};
@@ -558,7 +562,9 @@ export function createConfigurationManagement(options: {
       const uri = new URL(workspace.rootUri);
       if (uri.protocol !== 'file:' || (uri.hostname && uri.hostname !== 'localhost'))
         throw new Error();
-      return join(fileURLToPath(uri), 'kite-agent.jsonc');
+      const path = projectPath(fileURLToPath(uri), userPath);
+      if (!path) throw new AgentError('workspace_configuration_unavailable');
+      return path;
     } catch {
       throw new AgentError('workspace_configuration_unavailable');
     }
@@ -575,6 +581,8 @@ export function createConfigurationManagement(options: {
       )
         throw new ConfigurationError('invalid_model_configuration');
       createConfigurationSnapshot(resolveConfiguration({ defaults: { models: [model] } }));
+      if ((model.provider === 'openai' || model.provider === 'deepseek') && !model.credentialRef)
+        throw new ConfigurationError('credential_unavailable');
       const preset = parseModelPreset(model.options);
       if (model.provider === 'codex' && preset.maxOutputTokens !== undefined)
         throw new ConfigurationError('codex_model_options_unsupported');
@@ -775,9 +783,14 @@ export function createConfigurationManagement(options: {
           input.scope === 'user'
             ? inspected
             : inspectConfigurationFile({ path: userPath, windowsPathPolicy: 'private' });
-        const user = inspectedUser.value
-          ? { ...inspectedUser, value: userConfiguration.normalize(inspectedUser.value) }
-          : inspectedUser;
+        let user = inspectedUser;
+        if (inspectedUser.value) {
+          try {
+            user = { ...inspectedUser, value: userConfiguration.normalize(inspectedUser.value) };
+          } catch (error) {
+            user = { ...inspectedUser, value: null, error: publicError(error).code };
+          }
+        }
         const selected = input.scope === 'user' ? user : inspected;
         const errors = [selected.error, user.error].filter(
           (error): error is string => error !== null,
@@ -1694,7 +1707,12 @@ export function createConfigurationManagement(options: {
       if (
         input.operations.some(
           (operation) =>
-            !['modelId', 'models', 'tools', 'skills', 'mcp'].includes(String(operation.path[0])),
+            !(input.scope === 'workspace' && operation.path[0] === 'skillSources') &&
+            !(
+              operation.path[0] === 'agent' &&
+              ['tools', 'skills', 'mcp', 'model'].includes(String(operation.path[1]))
+            ) &&
+            !(input.scope === 'user' && operation.path[0] === 'providers'),
         )
       )
         throw new AgentError('unsupported_configuration_field');
@@ -1720,20 +1738,12 @@ export function createConfigurationManagement(options: {
             windowsPathPolicy: input.scope === 'user' ? 'private' : 'scope',
             ifMatch: input.ifMatch,
             operations: input.operations,
+            ...(input.scope === 'workspace' ? { validateCandidate: withoutProjectModels } : {}),
           }).etag,
         }),
       );
     },
     async repair(input) {
-      const repairsSearch =
-        Object.hasOwn(input.value, 'webSearch') || Object.hasOwn(input.value, 'searchProviders');
-      if (input.scope === 'workspace' && repairsSearch)
-        throw new AgentError('web_search_settings_user_scope_required');
-      if (repairsSearch)
-        writableWebSearchMode(
-          input.value.webSearch === undefined ? { mode: 'auto' } : input.value.webSearch,
-          input.value.searchProviders === undefined ? [] : input.value.searchProviders,
-        );
       if (
         input.scope === 'workspace' &&
         [
@@ -1747,6 +1757,8 @@ export function createConfigurationManagement(options: {
         ].some((key) => Object.hasOwn(input.value, key))
       )
         throw new AgentError('model_settings_user_scope_required');
+      if (input.scope === 'workspace') withoutProjectModels(input.value);
+      else userConfiguration.normalize(input.value);
       const path = await pathFor(input);
       return mutate(
         input,

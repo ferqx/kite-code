@@ -10,6 +10,7 @@ import { createClient } from '@kite-ai/client';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
+import { routeId } from '../../src/user-configuration';
 
 async function namingSettled(store: Store, sessionId: string) {
   const deadline = Date.now() + 3000;
@@ -92,15 +93,19 @@ for (const policy of [
       writeFileSync(
         config,
         JSON.stringify({
-          modelId: 'default',
-          tools: [],
-          models: ['default', 'selected'].map((id) => ({
-            id,
-            provider: 'compatible',
-            model: `actual-${id}`,
-            baseURL: `http://127.0.0.1:${provider.port}/v1`,
-            options: { temperature: 0.2, maxOutputTokens: 512 },
-          })),
+          agent: { model: 'local:actual-default', tools: { mode: 'none' } },
+          providers: {
+            local: {
+              type: 'openai-compatible',
+              baseURL: `http://127.0.0.1:${provider.port}/v1`,
+              models: Object.fromEntries(
+                ['default', 'selected'].map((id) => [
+                  'actual-' + id,
+                  { options: { temperature: 0.2, maxOutputTokens: 512 } },
+                ]),
+              ),
+            },
+          },
         }),
       );
       privateDirectory(profile.profilePath);
@@ -185,7 +190,7 @@ for (const policy of [
           commandId: 'work',
           kind: 'run.start',
           content: original,
-          modelId: 'selected',
+          modelId: routeId('local', 'actual-selected'),
         });
         await runtime.waitForCommand('work');
         if (policy === 'changed-title-model') {
@@ -194,17 +199,16 @@ for (const policy of [
           writeFileSync(
             config,
             JSON.stringify({
-              modelId: 'selected',
-              tools: [],
-              models: [
-                {
-                  id: 'selected',
-                  provider: 'compatible',
-                  model: 'replacement-with-the-same-id',
-                  baseURL: `http://127.0.0.1:${provider.port}/v1`,
-                  options: { temperature: 0.2, maxOutputTokens: 512 },
+              agent: { model: 'local:actual-selected', tools: { mode: 'none' } },
+              providers: {
+                local: {
+                  type: 'openai-compatible',
+                  baseURL: `http://127.0.0.1:${provider.port}/replacement/v1`,
+                  models: {
+                    'actual-selected': { options: { temperature: 0.2, maxOutputTokens: 512 } },
+                  },
                 },
-              ],
+              },
             }),
           );
           titleAdmission.release.resolve();
@@ -380,20 +384,18 @@ test.each([
   writeFileSync(
     config,
     JSON.stringify({
-      tools: [],
+      agent: { tools: { mode: 'none' } },
       ...(mode === 'ordinary'
         ? {
-            modelId: 'selected',
-            models: [
-              {
-                id: 'selected',
-                provider: 'compatible',
-                model: 'actual-selected',
+            providers: {
+              local: {
+                type: 'openai-compatible',
                 baseURL: `${provider.url.href}v1`,
+                models: { 'actual-selected': {} },
               },
-            ],
+            },
           }
-        : { models: [] }),
+        : {}),
     }),
   );
   privateDirectory(profile.profilePath);
@@ -570,36 +572,32 @@ test('a fast role sessionTitle purpose override routes naming with its own effor
   writeFileSync(
     config,
     JSON.stringify({
-      modelId: 'main',
-      tools: [],
-      models: [
-        {
-          id: 'main',
-          provider: 'compatible',
-          model: 'actual-main',
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: `http://127.0.0.1:${provider.port}/v1`,
-          options: { temperature: 0.2, maxOutputTokens: 512, reasoningEffort: 'high' },
+          models: {
+            'actual-main': {
+              options: { temperature: 0.2, maxOutputTokens: 512, reasoningEffort: 'high' },
+            },
+            'actual-fast': {
+              options: { temperature: 0.3, maxOutputTokens: 256, reasoningEffort: 'low' },
+            },
+            'actual-title': {
+              options: { temperature: 0.4, maxOutputTokens: 128, reasoningEffort: 'low' },
+            },
+          },
         },
-        {
-          id: 'fast',
-          provider: 'compatible',
-          model: 'actual-fast',
-          baseURL: `http://127.0.0.1:${provider.port}/v1`,
-          options: { temperature: 0.3, maxOutputTokens: 256, reasoningEffort: 'low' },
-        },
-        {
-          id: 'title',
-          provider: 'compatible',
-          model: 'actual-title',
-          baseURL: `http://127.0.0.1:${provider.port}/v1`,
-          options: { temperature: 0.4, maxOutputTokens: 128, reasoningEffort: 'low' },
-        },
-      ],
-      modelRoles: {
-        fast: {
-          model: 'fast',
-          reasoningEffort: 'medium',
-          purposes: { sessionTitle: { model: 'title', reasoningEffort: 'high' } },
+      },
+      agent: {
+        model: 'local:actual-main',
+        tools: { mode: 'none' },
+        modelRoles: {
+          fast: {
+            model: 'local:actual-fast',
+            reasoningEffort: 'medium',
+            purposes: { sessionTitle: { model: 'local:actual-title', reasoningEffort: 'high' } },
+          },
         },
       },
     }),
@@ -683,7 +681,7 @@ test('a fast role sessionTitle purpose override routes naming with its own effor
     const namingExecution = view.executions.find(
       (execution) => execution.kind === 'model' && execution.runId === null,
     )!;
-    expect(namingExecution.definitionId).toBe('title');
+    expect(namingExecution.definitionId).toBe(routeId('local', 'actual-title'));
   } finally {
     client.disposeNetwork();
     await service.close();

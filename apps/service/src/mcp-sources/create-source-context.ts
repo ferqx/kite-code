@@ -156,6 +156,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
     };
     const sourceOptions: McpSourceOptions = {
       profilePath: profile.profilePath,
+      userRoot: options.userRoot,
       workspacePath: root,
       scope: sourceScope,
       variables: options.variables?.() ?? {},
@@ -199,6 +200,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
       const transport = configuration(entry, source.root);
       let server = {
         ...entry.server,
+        ...(entry.managedPlugin ? { pluginId: entry.managedPlugin.pluginId } : {}),
         configDigest: transport
           ? createMcpAdapter({ id: entry.server.id, transport }).getCatalogue().configDigest
           : null,

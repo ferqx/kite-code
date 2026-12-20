@@ -334,3 +334,17 @@ export function validateMcpSourceEntry(
     if (new Set(names).size !== names.length) fail('mcp_headers_duplicate');
   } else fail();
 }
+
+export function fileServerId(name: string, scope: 'user' | 'workspace') {
+  return (
+    'mcp-' +
+    createHash('sha256')
+      .update(JSON.stringify(scope === 'workspace' ? { name, scope } : { name }))
+      .digest('hex')
+  );
+}
+export function mcpDocumentEntry(entry: McpSourceEntry) {
+  if (entry.type !== 'http' || !entry.bearerTokenEnv) return entry;
+  const { bearerTokenEnv, ...rest } = entry;
+  return { ...rest, auth: { type: 'bearer', tokenEnv: bearerTokenEnv } };
+}

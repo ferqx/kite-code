@@ -1,3 +1,4 @@
+import { fileServerId } from '@kite-ai/agent/mcp-entry';
 import {
   type AgentClient,
   ClientError,
@@ -317,7 +318,7 @@ export class NativeMcpSettings {
           if (
             item.source.kind !== 'workspace' ||
             !equal(item.source, page.readSet.workspace.identity) ||
-            item.id !== 'mcp-' + mcpSha(JSON.stringify({ name: item.name }))
+            item.id !== fileServerId(item.name, 'workspace')
           )
             continue;
           sources.push({

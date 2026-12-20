@@ -27,6 +27,7 @@ import { buildDevelopmentService } from '../../../../scripts/development/desktop
 import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink } from '../../../fixtures/test-filesystem';
 import { liveCodeEvidence } from './live-code-evidence';
+import { modelCredentialNamespace } from './profile-credentials';
 
 type Row = Record<string, string | number | null>;
 type Attempt = {
@@ -494,13 +495,12 @@ export async function runLiveSessionAnomalies(options: {
       vault = createCredentialVault({
         backend: createOsCredentialBackend({
           service: 'kite-agent',
-          accountNamespace: 'user-models',
+          accountNamespace: modelCredentialNamespace(),
         }),
       }),
       apiKey =
         typeof selected.credentialRef === 'string'
-          ? (configuration.resolveCredential(selected.credentialRef) ??
-            (await vault.resolve(selected.credentialRef)))
+          ? await vault.resolve(selected.credentialRef)
           : undefined,
       upstream = selected.baseURL.replace(/\/$/, ''),
       token = randomUUID();
