@@ -1,0 +1,224 @@
+import { strict as assert } from 'node:assert';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import type { NativeState } from '../../../apps/desktop/src/native-bridge';
+import { nativeRootPage } from '../../../apps/desktop/test/native-root-page.fixture';
+import { nativeServicePids } from './native-service-process';
+
+type ElectronApp = Parameters<typeof nativeRootPage>[0];
+type Page = Awaited<ReturnType<typeof nativeRootPage>>;
+// Poll the asynchronous IPC in the host: Playwright waitForFunction treats a
+// returned Promise as truthy before it resolves. Keep the original 10s boundary.
+async function selectedState(page: Page, matches: (state: NativeState) => boolean) {
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    const state = (await page.evaluate(
+      async () => await window.kiteNative!.request({ method: 'state', generation: 1 }),
+    )) as NativeState;
+    if (matches(state)) return state;
+    if (Date.now() >= deadline) throw Error('native_original_selection_timeout');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+const [launcher, home, control, originalStoreId, dependencies, runtime, entry] = process.argv.slice(
+  2,
+) as [string, string, string, string, string, string, string];
+const { _electron } = createRequire(dependencies)('playwright') as {
+  _electron: {
+    launch(input: {
+      executablePath: string;
+      args: string[];
+      cwd: string;
+      env: Record<string, string>;
+      timeout: number;
+      chromiumSandbox: boolean;
+    }): Promise<ElectronApp>;
+  };
+};
+const query = async (path: string, body?: unknown) => {
+  const response = await fetch(new URL(path, control), {
+    ...(body !== undefined
+      ? {
+          method: 'POST',
+          body: JSON.stringify(body),
+          headers: { 'content-type': 'application/json' },
+        }
+      : {}),
+  });
+  assert.equal(response.ok, true);
+  return response.json();
+};
+let app: ElectronApp | undefined, servicePid: number | undefined, page: Page | undefined;
+const children = () => nativeServicePids(app!.process().pid!, runtime, entry);
+process.on('SIGTERM', () => {
+  if (servicePid) {
+    try {
+      process.kill(servicePid, 'SIGKILL');
+    } catch {}
+  }
+  if (app) app.process().kill('SIGKILL');
+  process.exitCode = 1;
+});
+try {
+  // The rollback leg admits the actual installed PC only after explicit reconcile.
+  app = await _electron.launch({
+    executablePath: launcher,
+    args: [`--user-data-dir=${join(home, 'electron-data')}`],
+    cwd: home,
+    env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+    timeout: 10000,
+    chromiumSandbox: true,
+  });
+  page = await nativeRootPage(app, 10000);
+  await page.bringToFront();
+  page.setDefaultTimeout(10000);
+  await page.getByText('启动未完成：required_capability_missing', { exact: true }).waitFor();
+  assert.equal(children().length, 0);
+  const rollbackHeld = await query('snapshot');
+  assert.equal(rollbackHeld.profileExists, false);
+  assert.equal(rollbackHeld.coreExists, false);
+  const rollbackKilled = await query('kill', {});
+  assert.deepEqual(rollbackKilled.lockIdentity, rollbackHeld.lockIdentity);
+  const rolledBack = await query('reconcile', {
+    restoreId: rollbackKilled.journal.restoreId,
+    digest: rollbackKilled.digest,
+    decision: 'rollback',
+  });
+  assert.equal(rolledBack.storeId, originalStoreId);
+  assert.deepEqual(rolledBack.lockIdentity, rollbackHeld.lockIdentity);
+  await page.reload();
+  await page.getByRole('button', { name: 'Later current session', exact: true }).click();
+  const rollbackState = await selectedState(
+    page,
+    (current) =>
+      current.selection?.storeId === originalStoreId &&
+      current.selection.session.id === 's' &&
+      current.selection.session.title === 'Later current session',
+  );
+  assert.equal(rollbackState.selection?.storeId, originalStoreId);
+  assert.equal(rollbackState.selection?.session.id, 's');
+  assert.equal(rollbackState.selection?.session.title, 'Later current session');
+  const rollbackLive = children();
+  assert.equal(rollbackLive.length, 1);
+  servicePid = rollbackLive[0]!;
+  await app.close();
+  app = undefined;
+  assert.throws(() => process.kill(servicePid!, 0));
+  servicePid = undefined;
+  // Only after actual Service exit may the parent take EX and start the next restore.
+  const prepared = await query('prepare-complete', {});
+  assert.equal(prepared.prepared, true);
+  assert.deepEqual(prepared.lockIdentity, rollbackHeld.lockIdentity);
+  app = await _electron.launch({
+    executablePath: launcher,
+    args: [`--user-data-dir=${join(home, 'electron-data')}`],
+    cwd: home,
+    env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+    timeout: 10000,
+    chromiumSandbox: true,
+  });
+  page = await nativeRootPage(app, 10000);
+  await page.bringToFront();
+  page.setDefaultTimeout(10000);
+  assert.deepEqual(
+    await app.evaluate(
+      ({ app, webContents }, rendererURL) => ({
+        disabled: app.commandLine.hasSwitch('no-sandbox'),
+        windows: webContents
+          .getAllWebContents()
+          .filter((contents) => contents.getURL() === rendererURL)
+          .map((contents) => {
+            const prefs = Reflect.apply(
+              Reflect.get(contents, 'getLastWebPreferences'),
+              contents,
+              [],
+            ) as import('electron').WebPreferences;
+            return {
+              sandbox: prefs.sandbox,
+              contextIsolation: prefs.contextIsolation,
+              nodeIntegration: prefs.nodeIntegration,
+            };
+          }),
+      }),
+      page.url(),
+    ),
+    {
+      disabled: false,
+      windows: [{ sandbox: true, contextIsolation: true, nodeIntegration: false }],
+    },
+  );
+  // Store failure leaves the diagnostic Service without the PC's required business capabilities.
+  await page.getByText('启动未完成：required_capability_missing', { exact: true }).waitFor();
+  assert.equal(children().length, 0);
+  const held = await query('snapshot');
+  assert.equal(held.profileExists, false);
+  assert.equal(held.coreExists, false);
+  const killed = await query('kill', {});
+  assert.deepEqual(killed.lockIdentity, held.lockIdentity);
+  const rejection = await page.evaluate(async () => {
+    try {
+      await window.kiteNative!.request({ method: 'attach' });
+      return 'unexpected_attach';
+    } catch (error) {
+      return (error as Error).message;
+    }
+  });
+  assert.equal(rejection, 'required_capability_missing');
+  assert.equal(children().length, 0);
+  const blocked = await query('snapshot');
+  assert.equal(blocked.profileExists, false);
+  assert.equal(blocked.coreExists, false);
+  assert.deepEqual(blocked.lockIdentity, held.lockIdentity);
+  const restored = await query('reconcile', {
+    restoreId: killed.journal.restoreId,
+    digest: killed.digest,
+    decision: 'complete',
+  });
+  assert.notEqual(restored.storeId, originalStoreId);
+  assert.deepEqual(restored.lockIdentity, held.lockIdentity);
+  await page.reload();
+  await page.getByRole('button', { name: 'Original backup session', exact: true }).click();
+  const state = await selectedState(
+    page,
+    (current) =>
+      current.selection !== undefined &&
+      current.selection.storeId === restored.storeId &&
+      current.selection.session.id === 's' &&
+      current.selection.session.title === 'Original backup session',
+  );
+  assert.equal(state.selection?.storeId, restored.storeId);
+  assert.equal(state.selection?.session.id, 's');
+  assert.equal(state.selection?.session.title, 'Original backup session');
+  const live = children();
+  assert.equal(live.length, 1);
+  servicePid = live[0]!;
+  await app.close();
+  app = undefined;
+  assert.throws(() => process.kill(servicePid!, 0));
+  console.log(
+    JSON.stringify({
+      phase: 'installed_native_restore_interruption',
+      servicePid,
+      newStoreId: restored.storeId,
+      sameLock: held.lockIdentity,
+    }),
+  );
+  servicePid = undefined;
+} catch (cause) {
+  if (page)
+    try {
+      console.error(
+        JSON.stringify({
+          phase: 'installed_native_restore_failure',
+          startup: await page.evaluate(async () => ({
+            text: document.body.innerText.slice(0, 300),
+            readyState: document.readyState,
+            focused: document.hasFocus(),
+          })),
+        }),
+      );
+    } catch {}
+  throw cause;
+} finally {
+  if (app) await app.close();
+}

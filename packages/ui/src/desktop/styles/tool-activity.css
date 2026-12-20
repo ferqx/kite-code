@@ -1,0 +1,1630 @@
+.kite-client .tool-activity {
+  margin: 8px 0;
+}
+.kite-client .agent-turn {
+  min-width: 0;
+  margin: 8px 0 24px;
+}
+.kite-client .agent-turn[data-before-plan-review] {
+  margin-block-end: var(--conversation-block-gap);
+
+  & > .conversation-trace-turn:last-child {
+    & > .conversation-trace:last-child,
+    & > .agent-turn-body:last-child > .tool-activity:last-child,
+    & > .agent-turn-body:last-child > .message-group > .message.assistant {
+      margin-block-end: 0;
+    }
+
+    & > :is(.agent-turn-final, [data-reply-actions-pending]):last-child {
+      --reply-actions-trailing-gap: 0px;
+    }
+  }
+}
+.kite-client .conversation-turn-notice,
+.kite-client .conversation-reasoning-body {
+  color: var(--muted-foreground);
+}
+.kite-client .conversation-trace {
+  margin-block: 8px;
+}
+.kite-client .conversation-trace-trigger {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--button-radius);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+.kite-client .conversation-trace-line {
+  min-height: 32px;
+}
+.kite-client .conversation-trace-progress {
+  color: var(--foreground);
+  overflow: visible;
+}
+.kite-client .conversation-trace-progress > :is(path, g, circle) {
+  transform-box: fill-box;
+  transform-origin: center;
+  rotate: 0deg;
+  scale: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kite-client .conversation-trace-progress {
+    --trace-sparkle-cycle: 2.5s;
+  }
+  .kite-client .conversation-trace-star {
+    animation: conversation-trace-star-turn calc(var(--trace-sparkle-cycle) * 2) ease-in-out
+      infinite;
+  }
+  .kite-client .conversation-trace-spark {
+    animation: conversation-trace-spark-glow var(--trace-sparkle-cycle) ease-in-out infinite;
+  }
+  .kite-client .conversation-trace-dot {
+    animation: conversation-trace-dot-glow var(--trace-sparkle-cycle) ease-in-out infinite;
+  }
+}
+/* Two half-turns advance in the same direction, leaving a rest after each. */
+@keyframes conversation-trace-star-turn {
+  from {
+    rotate: 0deg;
+  }
+  18%,
+  50% {
+    rotate: 0.5turn;
+  }
+  68%,
+  to {
+    rotate: 1turn;
+  }
+}
+@keyframes conversation-trace-spark-glow {
+  0%,
+  42%,
+  66%,
+  100% {
+    opacity: 0.62;
+    scale: 1;
+  }
+  54% {
+    opacity: 1;
+    scale: 1.3;
+  }
+}
+@keyframes conversation-trace-dot-glow {
+  0%,
+  66%,
+  90%,
+  100% {
+    opacity: 0.62;
+    scale: 1;
+  }
+  78% {
+    opacity: 1;
+    scale: 1.5;
+  }
+}
+.kite-client .conversation-trace-line,
+.kite-client .conversation-turn-notice {
+  font-size: var(--conversation-text-size);
+}
+.kite-client .conversation-trace-line [data-slot="trace-title"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .conversation-trace-trigger:not(:disabled):hover .conversation-trace-line {
+  color: var(--foreground);
+}
+.kite-client .conversation-trace-line[data-status="error"] [data-slot="trace-title"] {
+  color: var(--destructive);
+}
+/* Center the icon closer to the glyphs with a font-relative margin. */
+.kite-client :where(.conversation-trace [data-trace-line])
+  > :is([data-slot="trace-icon"], .tool-activity-chevron, .tool-approval-icon),
+.kite-client :where(.conversation-trace-turn .agent-turn-summary) > .agent-turn-chevron {
+  margin-block-start: calc((1em - 1cap) / 2.5);
+}
+.kite-client .conversation-trace-steps[data-grouped] {
+  position: relative;
+  padding-inline-start: 21px;
+}
+.kite-client .conversation-trace-steps[data-grouped] [data-trace-line] {
+  padding-inline: 0;
+  column-gap: 6px;
+  line-height: 24px;
+}
+.kite-client
+  :is(.conversation-trace-line, .tool-activity-summary, .tool-activity-step)
+  > [data-slot="trace-icon"]:first-child {
+  inline-size: var(--ui-icon-size);
+  block-size: var(--ui-icon-size);
+}
+.kite-client .conversation-trace-steps .tool-activity,
+.kite-client [data-direct-trace-tool] > .tool-activity {
+  margin-block: 0;
+}
+.kite-client .reasoning-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kite-client .conversation-reasoning-body .typeset-chat {
+  --markdown-text-color: var(--muted-foreground);
+  padding: 0 4px 8px;
+  color: inherit;
+}
+.kite-client
+  .conversation-trace
+  .tool-activity-summary[data-status="error"]
+  :is(.tool-activity-marker-content, .tool-agent-name, .tool-agent-operation) {
+  color: var(--destructive);
+}
+.kite-client .agent-turn > .response-status {
+  margin-top: var(--conversation-block-gap);
+  line-height: 24px;
+}
+.kite-client
+  .agent-turn:has(
+    > .agent-turn-process[data-state="open"]
+      .agent-turn-process-messages
+      > .message-group:last-child
+      > .message.assistant
+  )
+  > .response-status {
+  margin-top: var(--message-meta-offset);
+}
+.kite-client
+  .agent-turn:has(> .response-status):has(
+    > .agent-turn-process[data-state="open"]
+      .agent-turn-process-messages
+      > .message-group:last-child
+      > .message.assistant
+  ) {
+  margin-bottom: 8px;
+}
+.kite-client .agent-turn > .response-status:first-child {
+  margin-top: 0;
+}
+.kite-client .agent-turn-summary-row {
+  box-shadow: inset 0 -1px var(--border);
+}
+.kite-client .agent-turn-summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  height: auto;
+  padding: var(--conversation-control-padding) 0;
+  justify-content: flex-start;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--muted-foreground);
+  text-align: left;
+  font-size: var(--conversation-text-size);
+  line-height: 24px;
+}
+/* Tool rows share their pointer treatment with the links and labels inside them. */
+.kite-client
+:is(
+  .agent-turn-summary,
+  .conversation-trace-trigger,
+  .tool-activity-summary,
+  .tool-activity-step,
+  .tool-child-detail
+) {
+  --control-hover: transparent;
+  --control-pressed: transparent;
+}
+.kite-client .agent-turn-summary-static,
+.kite-client .agent-turn-summary-static:hover {
+  width: 100%;
+  box-shadow: inset 0 -1px var(--border);
+  color: var(--muted-foreground);
+  cursor: default;
+}
+.kite-client .agent-turn-status-label {
+  font-weight: 400;
+}
+.kite-client
+  .agent-turn-summary:where(:is(:not(:disabled), [data-read-gated="true"]))
+  > .agent-turn-status-label:hover,
+.kite-client .agent-turn-summary:focus-visible > .agent-turn-status-label {
+  color: var(--foreground);
+}
+.kite-client :is(.agent-turn-chevron, .conversation-trace-chevron, .tool-activity-chevron) {
+  width: var(--ui-icon-size);
+  height: var(--ui-icon-size);
+  flex: none;
+}
+.kite-client .agent-turn-process-messages {
+  display: flex;
+  flex-direction: column;
+  padding: var(--conversation-block-gap) 0;
+}
+.kite-client .agent-turn-process-messages:has(> .tool-activity:first-child) {
+  padding-top: var(--conversation-mixed-gap);
+}
+.kite-client .agent-turn-process-messages:has(> .tool-activity:last-child) {
+  padding-bottom: var(--conversation-mixed-gap);
+}
+.kite-client .agent-turn-process-messages > * {
+  margin-block: 0;
+}
+.kite-client .agent-turn-process-messages > * + * {
+  margin-top: var(--conversation-block-gap);
+}
+.kite-client .agent-turn-process-messages .message.assistant {
+  margin-block: 0;
+}
+.kite-client .agent-turn:has(> .agent-turn-final) .agent-turn-process-messages,
+.kite-client .agent-turn:has(> .response-status) .agent-turn-process-messages {
+  padding-bottom: 0;
+}
+.kite-client .agent-turn-final .message.assistant {
+  margin: var(--conversation-block-gap) 0 var(--conversation-message-gap);
+  transition: margin-top var(--collapsible-collapse-duration) var(--collapsible-collapse-easing);
+}
+.kite-client .agent-turn-final:has(.message.assistant > .message-meta),
+.kite-client [data-reply-actions-pending] {
+  padding-block-end: calc(
+    var(--conversation-block-gap) +
+    var(--icon-button-size-sm) +
+    var(--reply-actions-trailing-gap, 8px)
+  );
+}
+.kite-client .agent-turn-final .message.assistant:has(> .message-meta),
+.kite-client [data-reply-actions-pending] > .message-group > .message.assistant {
+  margin-block-end: 0;
+}
+.kite-client .agent-turn-final .message.assistant > .message-meta {
+  position: absolute;
+  top: 100%;
+  margin-block-start: var(--conversation-block-gap);
+}
+.kite-client .conversation-trace-turn > .agent-turn-summary-row,
+.kite-client .conversation-trace-turn > .agent-turn-summary-static {
+  box-shadow: none;
+}
+.kite-client .agent-turn-running {
+  width: fit-content;
+  font-variant-numeric: tabular-nums;
+}
+.kite-client .conversation-trace-turn {
+  & > .agent-turn-summary-row > .agent-turn-summary,
+  & > .agent-turn-summary-static,
+  & > .conversation-turn-notice,
+  &
+    :where([data-direct-trace-tool], .agent-turn-body, .agent-turn-body > .message-group)
+    > :where(.tool-activity, .context-compacted)
+    > :is(.tool-activity-summary, .tool-activity-step, .conversation-trace-line),
+  &
+    :where([data-direct-trace-tool], .agent-turn-body)
+    > :where(.tool-activity)
+    > :where(.tool-activity-heading-row, .child-agent-creation-link)
+    > .tool-activity-summary,
+  & [data-direct-step] :where(.conversation-reasoning) .conversation-trace-line,
+  & :where(.conversation-trace) > .conversation-trace-trigger > .conversation-trace-line {
+    min-height: 0;
+    padding-block: 0;
+    line-height: var(--conversation-line-height);
+
+    & .tool-step-heading {
+      line-height: inherit;
+    }
+  }
+
+  & > .conversation-turn-notice {
+    display: block;
+  }
+
+  /* The turn or its open process segment supplies the space around each row. */
+  & > .conversation-trace,
+  & .agent-turn-body > .tool-activity,
+  & .agent-turn-body > .message-group > :is(.tool-activity, .context-compacted) {
+    margin-block: 0;
+  }
+
+  & > * + :is(.agent-turn-body, .conversation-trace, .browser-task, .conversation-turn-notice) {
+    margin-block-start: var(--conversation-block-gap);
+  }
+}
+.kite-client .conversation-trace-process {
+  display: flex;
+  flex-direction: column;
+  gap: var(--conversation-block-gap);
+  padding-block-start: var(--conversation-block-gap);
+
+  & > :is(.agent-turn-body, .conversation-trace),
+  & > .agent-turn-body > .message-group > .message:not(:has(> .message-meta)) {
+    margin-block: 0;
+  }
+
+  & > .agent-turn-body:empty {
+    display: none;
+  }
+
+  & > .agent-turn-body > .tool-activity + .tool-activity {
+    margin-block-start: var(--conversation-block-gap);
+  }
+}
+.kite-client .conversation-trace-turn > * + .agent-turn-body .message.assistant {
+  margin-block-start: 0;
+}
+.kite-client .conversation-trace-turn > .agent-turn-body:has(.message.assistant) {
+  & + .agent-turn-body:has(.message.user[data-input-kind="input.steer"]) {
+    margin-block-start: calc(var(--conversation-block-gap) * 2);
+  }
+
+  &
+    + .agent-turn-content
+    .conversation-trace-process:has(
+      > .agent-turn-body:first-child .message.user[data-input-kind="input.steer"]
+    ) {
+    padding-block-start: calc(var(--conversation-block-gap) * 2);
+  }
+}
+.kite-client .conversation-trace-turn + .conversation-trace-turn {
+  margin-block-start: var(--conversation-block-gap);
+}
+.kite-client .conversation-trace-turn[data-intermediate-reply] {
+  & > .agent-turn-final .message.assistant {
+    margin-block-end: 0;
+  }
+}
+.kite-client .conversation-trace-turn[data-conversation-turn-continuation] {
+  & > .agent-turn-body > .agent-result {
+    margin-block: 0;
+  }
+
+  & > .agent-turn-body + :is(.agent-turn-summary-row, .agent-turn-summary-static) {
+    margin-block-start: var(--conversation-block-gap);
+  }
+}
+.kite-client .agent-result-opening {
+  margin-block: 0;
+}
+.kite-client .agent-result-opening > .tool-activity-summary {
+  padding-inline-end: 8px;
+  background: var(--muted);
+}
+.kite-client .agent-result-opening .tool-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client
+  .conversation-trace-turn
+  > .agent-turn-body:has(> .agent-result-opening)
+  + :is(.agent-turn-summary-row, .agent-turn-summary-static) {
+  margin-block-start: var(--conversation-block-gap);
+}
+.kite-client .conversation-fork-divider > button[data-slot="button"] {
+  border: 0;
+  background: transparent;
+  color: var(--info-foreground);
+
+  &:disabled,
+  & > svg {
+    color: var(--muted-foreground);
+  }
+}
+
+.kite-client .conversation-turn-chain-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--button-radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+
+  &:hover {
+    color: var(--foreground);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  & > svg {
+    width: var(--ui-icon-size, 14px);
+    height: var(--ui-icon-size, 14px);
+  }
+}
+.kite-client
+  .conversation-trace-turn
+  > .agent-turn-body:not(:last-child)
+  .message.assistant[data-final-reply="false"] {
+  margin-block-end: 0;
+}
+.kite-client
+  .agent-turn:has(> .agent-turn-process[data-state="open"])
+  > .agent-turn-final
+  .message.assistant,
+.kite-client
+  .conversation-trace-turn.agent-turn-process[data-state="open"]
+  > .agent-turn-final
+  .message.assistant {
+  transition-duration: var(--collapsible-expand-duration);
+  transition-timing-function: var(--collapsible-expand-easing);
+}
+.kite-client
+  .agent-turn:has(
+    > .agent-turn-process[data-state="open"]
+      .agent-turn-process-messages
+      > .tool-activity:last-child
+  )
+  > .agent-turn-final
+  .message.assistant {
+  margin-top: var(--conversation-mixed-gap);
+}
+.kite-client
+  .agent-turn:has(
+    > .agent-turn-process[data-state="open"]
+      .agent-turn-process-messages
+      > .tool-activity:last-child
+  )
+  > .response-status {
+  margin-top: var(--conversation-mixed-gap);
+}
+.kite-client
+  :is(.reading-column, .conversation-entry, .agent-turn-process-messages)
+  > .tool-activity {
+  margin-block: 0;
+}
+.kite-client .reading-column > .message-group:has(> .message.assistant[data-final-reply="false"]),
+.kite-client
+  .conversation-entry
+  > .message-group:has(> .message.assistant[data-final-reply="false"]) {
+  margin-block: 0;
+}
+.kite-client .reading-column > .message-group > .message.assistant[data-final-reply="false"],
+.kite-client .conversation-entry > .message-group > .message.assistant[data-final-reply="false"] {
+  margin-bottom: 0;
+}
+.kite-client
+  :is(.reading-column, .conversation-entry, .agent-turn-process-messages)
+  > .tool-activity
+  + .tool-activity,
+.kite-client
+  .conversation-entry[data-entry-kind="tool"]
+  + .conversation-entry[data-entry-kind="tool"]
+  > .tool-activity {
+  margin-top: var(--conversation-tool-gap);
+}
+.kite-client
+  :is(.reading-column, .agent-turn-process-messages)
+  > .message-group:has(> .message.assistant)
+  + .tool-activity,
+.kite-client
+  :is(.reading-column, .agent-turn-process-messages)
+  > .tool-activity
+  + .message-group:has(> .message.assistant),
+.kite-client
+  .conversation-entry[data-entry-kind="assistant"]
+  + .conversation-entry[data-entry-kind="tool"]
+  > .tool-activity,
+.kite-client
+  .conversation-entry[data-entry-kind="tool"]
+  + .conversation-entry[data-entry-kind="assistant"]
+  > .message-group {
+  margin-top: var(--conversation-mixed-gap);
+}
+.kite-client
+  :is(.reading-column, .agent-turn-process-messages)
+  > .message-group:has(> .message.assistant)
+  + .message-group:has(> .message.assistant),
+.kite-client
+  .conversation-entry[data-entry-kind="assistant"]
+  + .conversation-entry[data-entry-kind="assistant"]
+  > .message-group {
+  margin-top: var(--conversation-block-gap);
+}
+.kite-client .tool-activity-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  height: auto;
+  padding: var(--conversation-control-padding) 0;
+  justify-content: flex-start;
+  border: 0;
+  border-radius: var(--button-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 24px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.kite-client .tool-activity-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kite-client .worktree-preparation [data-slot="spinner"] {
+  --loading-ring-size: 13px;
+}
+.kite-client .worktree-failure-summary {
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kite-client .worktree-failure-summary > p {
+  margin: 0;
+}
+.kite-client .worktree-preparation-actions {
+  --button-radius: 9999px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding-block-start: 8px;
+}
+.kite-client .tool-activity-content[data-state="closed"] .worktree-preparation-actions {
+  visibility: hidden;
+}
+.kite-client .worktree-log-step,
+.kite-client .worktree-log-command,
+.kite-client .worktree-log-line {
+  display: block;
+}
+.kite-client .worktree-log-step + .worktree-log-step {
+  margin-block-start: 8px;
+}
+.kite-client .worktree-log-command {
+  color: var(--foreground);
+}
+.kite-client .worktree-log-line[data-git-failed] {
+  color: var(--destructive);
+}
+.kite-client .tool-activity-heading-row > .tool-activity-summary {
+  min-width: 0;
+}
+.kite-client .tool-child-detail {
+  flex: none;
+  min-height: 28px;
+  padding-inline: 8px;
+  color: var(--muted-foreground);
+}
+.kite-client .tool-activity-summary:focus-visible {
+  outline: 2px solid var(--ring, var(--input));
+  outline-offset: 2px;
+}
+.kite-client [data-agent-message-send] > .tool-activity-summary:focus-visible {
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.kite-client .agent-message-details {
+  display: grid;
+  gap: 8px;
+  padding-block: 4px 8px;
+  color: var(--foreground);
+}
+.kite-client .agent-message-details .typeset-chat > :last-child {
+  margin-bottom: 0;
+}
+.kite-client .tool-activity-marker-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.kite-client [data-slot="marker-icon"].tool-activity-marker-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  line-height: 1;
+}
+.kite-client .tool-activity-kind-icon,
+.kite-client .tool-step-icon {
+  flex-shrink: 0;
+  color: inherit;
+}
+.kite-client [data-slot="marker-icon"] > .tool-activity-kind-icon {
+  display: block;
+  width: 1em;
+  height: 1em;
+}
+.kite-client .tool-activity-title,
+.kite-client .tool-step-target,
+.kite-client .tool-command {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .tool-activity-title {
+  flex-shrink: 0;
+}
+.kite-client .tool-activity-aggregate {
+  --tool-aggregate-max-height: 400px;
+}
+.kite-client .tool-command {
+  font-size: inherit;
+}
+.kite-client .tool-activity-steps > .tool-activity {
+  margin: 0;
+}
+.kite-client .tool-approval {
+  flex: none;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+.kite-client .tool-approval-application {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.kite-client .tool-approval-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 18px;
+  border-radius: var(--button-radius);
+}
+.kite-client .tool-approval-approved {
+  opacity: 0.65;
+}
+.kite-client .tool-approval-rejected {
+  color: var(--attention-foreground);
+}
+.kite-client .tool-approval-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.kite-client .tool-approval-icon:hover,
+.kite-client .tool-approval-icon:focus-visible {
+  opacity: 1;
+}
+.kite-client .tool-approval-icon:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-slot="tooltip-content"].tool-approval-tooltip {
+  font-size: 13px;
+  line-height: 18px;
+}
+.kite-client .tool-activity-aggregate > .tool-activity-summary .tool-activity-marker-content {
+  flex: 0 1 auto;
+  min-width: min(4em, 100%);
+}
+.kite-client .tool-activity-aggregate > .tool-activity-summary .tool-activity-title {
+  flex-shrink: 1;
+}
+.kite-client .managed-shell-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.kite-client .managed-shell-summary code {
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client
+  :is(.tool-activity-summary, .tool-activity-step)[data-status="error"]:not(.conversation-trace *),
+.kite-client
+  :is(.tool-activity-summary, .tool-activity-step)[data-status="error"]:not(
+    .conversation-trace *
+  ):is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--destructive);
+}
+.kite-client
+  :is(.tool-activity-summary, .tool-activity-step)[data-status="error"]
+  :is(.tool-approval:not(.tool-approval-rejected), .file-link) {
+  color: inherit;
+}
+.kite-client .tool-activity-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--conversation-tool-gap);
+  margin: 0;
+  padding: var(--conversation-tool-gap) 0 0;
+  list-style: none;
+}
+.kite-client .tool-activity-aggregate > .tool-activity-content .tool-activity-steps {
+  gap: 0;
+}
+.kite-client .tool-activity-steps :is(.tool-activity-summary, .tool-activity-step) {
+  min-height: 28px;
+  padding-block: 2px;
+}
+.kite-client .tool-activity-scroll {
+  /* Keep the 32px disclosure header inside the aggregate's total height. */
+  max-height: calc(var(--tool-aggregate-max-height) - 32px);
+  min-width: 0;
+}
+.kite-client[data-native-scrollbars],
+.kite-client[data-native-scrollbars] *,
+[data-slot="scroll-area-viewport"][data-native-scrollbars] {
+  scrollbar-width: thin;
+}
+.kite-client[data-native-scrollbars] ::-webkit-scrollbar,
+[data-slot="scroll-area-viewport"][data-native-scrollbars]::-webkit-scrollbar {
+  display: block;
+}
+.kite-client :where(.file-diff-sides, .questionnaire-header h3) {
+  scrollbar-width: thin;
+}
+[data-slot="scroll-area-viewport"][data-native-scrollbars] {
+  color-scheme: light;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+[data-theme="dark"] [data-slot="scroll-area-viewport"][data-native-scrollbars] {
+  color-scheme: dark;
+}
+.kite-client
+  :is(
+    .tool-activity-viewport,
+    .tool-detail-viewport,
+    .tool-diff-viewport,
+    .shell-output-viewport,
+    .subagent-process-viewport
+  )[data-native-scrollbars] {
+  border-inline-end: 0;
+  scrollbar-gutter: stable;
+}
+.kite-client
+  :is(
+    .tool-activity-viewport,
+    .tool-detail-viewport,
+    .tool-diff-viewport,
+    .shell-output-viewport,
+    .subagent-process-viewport
+  ) {
+  height: auto;
+  max-height: inherit;
+  /* At a detail boundary, continue scrolling its aggregate and conversation. */
+  overscroll-behavior: contain auto;
+  border-inline-end: var(--ui-scrollbar-width) solid transparent;
+}
+.kite-client
+  :is(
+    .tool-activity-viewport,
+    .tool-detail-viewport,
+    .tool-diff-viewport,
+    .shell-output-viewport,
+    .subagent-process-viewport
+  )
+  > div {
+  width: 100%;
+  table-layout: fixed;
+}
+.kite-client .collapsible-motion-content {
+  overflow: hidden;
+}
+.kite-client .collapsible-motion-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--collapsible-collapse-duration)
+    var(--collapsible-collapse-easing);
+}
+.kite-client .collapsible-motion-reveal-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.kite-client .sidebar-fold {
+  transition-property: grid-template-rows, visibility;
+}
+.kite-client .sidebar-fold[data-state="closed"] {
+  visibility: hidden;
+}
+.kite-client
+  :is(.tool-activity-content, .conversation-reasoning-body)
+  > .collapsible-motion-reveal
+  > .collapsible-motion-reveal-inner {
+  position: relative;
+  padding-inline-start: 24px;
+}
+.kite-client .conversation-trace-steps[data-grouped]::before,
+.kite-client
+  :is(.tool-activity-content, .conversation-reasoning-body)
+  > .collapsible-motion-reveal
+  > .collapsible-motion-reveal-inner::before {
+  --trace-guide-width: 1px;
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc((var(--ui-icon-size) - var(--trace-guide-width)) / 2);
+  inline-size: var(--trace-guide-width);
+  background: var(--border);
+  pointer-events: none;
+}
+.kite-client .sidebar-fold[data-state="open"],
+.kite-client .collapsible-motion-content[data-state="open"] > .collapsible-motion-reveal {
+  grid-template-rows: 1fr;
+  transition-duration: var(--collapsible-expand-duration);
+  transition-timing-function: var(--collapsible-expand-easing);
+}
+/* A disclosure starts its height transition once it has something to reveal. */
+.kite-client .collapsible-motion-content[data-state="open"]
+  > .collapsible-motion-reveal:has(> .collapsible-motion-reveal-inner:empty) {
+  grid-template-rows: 0fr;
+}
+.kite-client [data-direct-step][data-state="open"] > .collapsible-motion-reveal {
+  transition: none;
+}
+@starting-style {
+  .kite-client .collapsible-motion-content[data-state="open"] > .collapsible-motion-reveal {
+    grid-template-rows: 0fr;
+  }
+  .kite-client
+    .worktree-preparation
+    > .collapsible-motion-content[data-state="open"]
+    > .collapsible-motion-reveal {
+    grid-template-rows: 1fr;
+  }
+}
+.kite-client
+  :is(
+    .tool-activity,
+    .agent-turn-process,
+    .conversation-trace,
+    .conversation-reasoning
+  )[data-restored-expanded="true"]
+  > .collapsible-motion-content[data-state="open"]
+  > .collapsible-motion-reveal,
+.kite-client
+  .agent-turn-process[data-instant-open="true"]
+  > .collapsible-motion-content[data-state="open"]
+  > .collapsible-motion-reveal {
+  transition: none;
+}
+.kite-client .collapsible-motion-content[data-state="closed"] {
+  /* Radix Presence waits for animations, while the grid transition owns height. */
+  animation: collapsible-motion-collapse var(--collapsible-collapse-duration)
+    var(--collapsible-collapse-easing);
+}
+.kite-client .collapsible-motion-content[data-static-disclosure] {
+  animation: none;
+  & > .collapsible-motion-reveal {
+    display: block;
+    transition: none;
+  }
+}
+@keyframes collapsible-motion-collapse {
+  from {
+    visibility: visible;
+  }
+  to {
+    visibility: visible;
+  }
+}
+.kite-client .tool-activity-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--conversation-control-padding) 0;
+  min-height: 32px;
+  color: inherit;
+  min-width: 0;
+  font-size: inherit;
+}
+.kite-client .tool-step-content {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.kite-client .tool-step-heading {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 24px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.kite-client .tool-step-title {
+  font-weight: 400;
+  flex: none;
+}
+.kite-client [data-stable-file-tool] .tool-step-heading,
+.kite-client .tool-activity-marker-content[data-web-fetch] {
+  gap: 6px;
+}
+.kite-client [data-agent-message-send] :is(.tool-activity-title, .tool-step-title) {
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kite-client .tool-step-preview {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .tool-activity-summary > .tool-step-preview {
+  flex-shrink: 1;
+}
+.kite-client .tool-edit-heading[data-file-edit] .tool-label {
+  min-inline-size: 3em;
+}
+.kite-client .tool-activity .file-link {
+  height: auto;
+  line-height: inherit;
+  vertical-align: baseline;
+  color: inherit;
+  text-decoration: none;
+}
+.kite-client .tool-activity .file-link:hover,
+.kite-client .tool-activity .file-link:focus-visible {
+  text-decoration: underline;
+  background: transparent;
+}
+.kite-client .tool-activity-children:empty {
+  display: none;
+}
+.kite-client .subagent-process {
+  margin: 0;
+  max-height: 320px;
+}
+.kite-client .tool-activity-aggregate .subagent-process {
+  max-height: calc(var(--tool-aggregate-max-height) - 64px);
+}
+
+.kite-client .tool-detail {
+  margin: 0;
+  padding: 8px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  overflow: visible;
+}
+.kite-client .tool-mcp-source-list,
+.kite-client .tool-mcp-search-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.kite-client .tool-mcp-search-results {
+  display: grid;
+  gap: 8px;
+}
+.kite-client .tool-mcp-search-results > li {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.5;
+}
+.kite-client .tool-mcp-search-results > li > span:first-child {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.kite-client .tool-mcp-search-results > li > span + span {
+  font-size: 13px;
+}
+.kite-client .tool-mcp-search-results > li > span:first-child > span,
+.kite-client .tool-mcp-source-list span {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.kite-client .tool-detail-status {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.kite-client .tool-web-fetch-pages {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.kite-client .tool-web-fetch-pages > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  line-height: 20px;
+}
+
+.kite-client .tool-web-fetch-pages > li > span:last-child {
+  color: var(--muted-foreground);
+}
+
+.kite-client .tool-detail-scroll {
+  max-height: 320px;
+  min-width: 0;
+}
+.kite-client .tool-snapshot-scroll {
+  max-height: 480px;
+  min-width: 0;
+}
+.kite-client .tool-file-snapshot {
+  margin: 0;
+  overflow: visible;
+}
+.kite-client .tool-activity-aggregate .tool-detail-scroll {
+  /* Leave room for the aggregate header and the expanded tool's own row. */
+  max-height: calc(var(--tool-aggregate-max-height) - 64px);
+}
+.kite-client .turn-failure .tool-activity-title,
+.kite-client .turn-failure .tool-activity-marker-icon {
+  color: var(--destructive);
+}
+.kite-client .alert {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+  color: var(--foreground);
+  font-size: var(--conversation-text-size);
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+.kite-client .alert:has(> svg) {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.kite-client .alert > svg {
+  grid-column: 1;
+  grid-row: 1;
+  width: 20px;
+  height: 20px;
+  margin-block-start: calc((1lh - 20px) / 2);
+}
+.kite-client .alert > svg ~ :not(svg) {
+  grid-column: 2;
+}
+.kite-client .alert-title {
+  font-weight: var(--font-weight-semibold);
+}
+.kite-client .alert-description {
+  color: var(--muted-foreground);
+  white-space: pre-wrap;
+}
+.kite-client .alert-destructive {
+  border-color: var(--error-border);
+  background: var(--error-background);
+  color: var(--destructive);
+}
+.kite-client .turn-failure-details {
+  margin: 4px 0 8px;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.kite-client .turn-failure-details p {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+}
+.kite-client .turn-failure-details dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+}
+.kite-client .turn-failure-details dt {
+  color: var(--muted-foreground);
+}
+.kite-client .turn-failure-details dd {
+  margin: 0;
+}
+/* Keep the command header fixed while the output owns the scroll viewport. */
+.kite-client .shell-activity {
+  /* Do not let a nowrap command widen Radix's intrinsic table wrapper. */
+  contain: inline-size;
+}
+.kite-client .shell-activity > .tool-activity-summary .tool-activity-title {
+  font-weight: 400;
+}
+.kite-client .shell-activity > .tool-activity-summary .tool-command {
+  flex: 0 1 auto;
+  font: inherit;
+}
+.kite-client .shell-output {
+  position: relative;
+  margin: 4px 0 8px;
+  padding: 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+}
+.kite-client :is(.shell-output, .native-shell-detail, .native-job-output-records) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.kite-client .shell-output-header {
+  min-height: 32px;
+  align-items: flex-start;
+  padding: 4px 12px;
+}
+.kite-client .shell-output-title {
+  flex: 1;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+}
+.kite-client .shell-command-block {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font: 13px / 22px var(--font-mono, monospace);
+}
+.kite-client .shell-command-text {
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kite-client .tool-activity-steps > .tool-activity-step[data-stable-file-tool] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 24px;
+}
+.kite-client .shell-output pre {
+  margin: 0;
+  padding: 4px 12px 10px;
+  max-height: none;
+  overflow: visible;
+  mask-image: none;
+  animation: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px / 22px var(--font-mono, monospace);
+  color: var(--muted-foreground);
+}
+.kite-client .worktree-preparation-details pre {
+  padding-block: 8px;
+  line-height: 20px;
+}
+.kite-client .shell-command-preview-label {
+  font: 12px / 18px var(--font-ui);
+}
+.kite-client .shell-original-record {
+  padding: 4px 12px 10px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 22px;
+}
+.kite-client .shell-original-record > p {
+  margin: 0;
+}
+.kite-client .shell-failure-reason {
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kite-client .shell-prompt {
+  color: var(--muted-foreground);
+}
+.kite-client .shell-output-scroll {
+  max-height: 256px;
+  min-width: 0;
+}
+.kite-client .tool-activity-aggregate .shell-output-scroll {
+  /* Keep the output viewport inside the outer aggregate. */
+  max-height: calc(var(--tool-aggregate-max-height) - 148px);
+}
+.kite-client .shell-output [data-slot="code-block-code"] {
+  font: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+}
+.kite-client .shell-output-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  min-height: 32px;
+  padding: 4px 12px 6px;
+}
+.kite-client .shell-result {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.kite-client .shell-result-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.kite-client .tool-activity .diff-output {
+  max-height: none;
+  overflow: visible;
+  mask-image: none;
+  animation: none;
+  margin: 4px 0 8px;
+  border-radius: var(--radius);
+}
+.kite-client .tool-diff-scroll {
+  max-height: 440px;
+  min-width: 0;
+}
+.kite-client .tool-diff-scroll .diff-output {
+  max-height: none;
+  overflow: visible;
+  mask-image: none;
+  animation: none;
+}
+.kite-client .tool-activity .tool-diff-scroll {
+  max-height: 320px;
+}
+.kite-client .tool-activity-aggregate .tool-diff-scroll {
+  max-height: calc(var(--tool-aggregate-max-height) - 64px);
+}
+
+.kite-client .browser-task {
+  width: 100%;
+  min-width: 0;
+}
+.kite-client .browser-task-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--conversation-text-size);
+  line-height: var(--conversation-line-height);
+}
+.kite-client .browser-task-icon {
+  width: var(--ui-icon-size, 14px);
+  height: var(--ui-icon-size, 14px);
+}
+.kite-client .browser-task-card {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  gap: 12px;
+  width: min(100%, 360px);
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  text-align: start;
+  background: var(--control-hover);
+  color: var(--foreground);
+  container-type: inline-size;
+}
+.kite-client .browser-task-card:hover:not(:disabled) {
+  background: var(--control-selected);
+}
+.kite-client :is(.browser-task-heading, .browser-task-card):focus-visible {
+  outline: 2px solid var(--ring, var(--foreground));
+  outline-offset: 2px;
+}
+.kite-client .browser-task-details {
+  display: grid;
+  grid-template-columns: 32px auto minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  color: var(--muted-foreground);
+}
+.kite-client .browser-task-bar,
+.kite-client .browser-task-surface {
+  display: contents;
+  font-size: 12px;
+  line-height: 16px;
+}
+.kite-client .browser-task-surface svg {
+  grid-area: 1 / 1 / 3 / 2;
+  margin-inline-end: 8px;
+  justify-self: center;
+}
+.kite-client .browser-task-caption {
+  grid-area: 1 / 2 / 2 / -1;
+  color: var(--foreground);
+  min-height: 20px;
+}
+.kite-client .browser-task-screen {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.kite-client .browser-task-viewport {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--muted-foreground);
+  pointer-events: none;
+  isolation: isolate;
+}
+/* The pointer is relative to the actual image, excluding any letterboxing. */
+.kite-client .browser-task-frame {
+  position: relative;
+}
+.kite-client .browser-task-viewport img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100cqw;
+  max-height: 100cqh;
+}
+.kite-client .browser-task-pointer {
+  position: absolute;
+  display: flex;
+  transform-origin: top left;
+  transform: scale(0.8);
+  color: #007aff;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 55%)) drop-shadow(0 2px 3px rgb(0 0 0 / 32%));
+}
+.kite-client .browser-task-pointer-shape {
+  /* Align the arrow's tip at (1, 1) with the page action in every quadrant. */
+  transform: translate(-1px, -1px);
+}
+.kite-client .browser-task-pointer[data-phase="type"] .browser-task-pointer-shape {
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 0 1px white);
+}
+.kite-client .browser-task-caption {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: var(--font-weight-medium);
+}
+.kite-client .browser-task-caption bdi {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.kite-client .browser-task-status {
+  line-height: 16px;
+  min-height: 1lh;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--muted-foreground);
+}
+@container (width < 256px) {
+  .kite-client .browser-task-caption bdi {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+@container (width < 136px) {
+  .kite-client .browser-task-pointer {
+    transform: scale(0.6);
+  }
+}
+.kite-client .browser-task-card[data-live][data-state="running"] .browser-task-status {
+  color: var(--muted-foreground);
+}
+.kite-client
+  .browser-task-card:is([data-state="failed"], [data-state="partial"], [data-state="unknown"])
+  .browser-task-status {
+  color: var(--attention-foreground);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kite-client .browser-task-pointer {
+    transition:
+      left 160ms ease-out,
+      top 160ms ease-out;
+  }
+  .kite-client .browser-task-pointer[data-phase="press"]::before {
+    content: "";
+    position: absolute;
+    inset: -13px auto auto -13px;
+    width: 26px;
+    height: 26px;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    background: color-mix(in srgb, currentColor 20%, transparent);
+    animation: browser-task-press 380ms ease-out both;
+  }
+}
+@keyframes browser-task-press {
+  from {
+    transform: scale(0.3);
+  }
+  to {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+
+.kite-client .tool-mcp-result.shell-output {
+  min-width: 0;
+  margin-inline-end: 8px;
+}
+.kite-client .tool-mcp-result pre {
+  padding-block: 8px;
+}
+
+.kite-client .browser-task {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+}
+.kite-client .browser-task:not([data-compact]) > .browser-task-heading {
+  margin-top: var(--conversation-block-gap);
+}
+.kite-client .browser-task-heading {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  min-width: 0;
+  max-width: 100%;
+  flex-basis: 100%;
+  cursor: pointer;
+}
+.kite-client .browser-task-heading:hover {
+  color: var(--foreground);
+}
+.kite-client .browser-task-heading bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .browser-task-heading svg {
+  flex-shrink: 0;
+}
+.kite-client .browser-task[data-compact] .browser-task-card {
+  width: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  container-type: normal;
+  color: var(--muted-foreground);
+  font: inherit;
+}
+.kite-client .browser-task[data-compact] .browser-task-heading {
+  flex: 1;
+}
+.kite-client .browser-task[data-compact] :is(.browser-task-screen, .browser-task-details),
+.kite-client .browser-task-screen:has(.browser-panel-notice) .browser-task-viewport {
+  display: none;
+}
+.kite-client .browser-panel-notice {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  text-align: center;
+  color: var(--muted-foreground);
+  background: var(--background);
+  font-size: 12px;
+}
+.kite-client .browser-task-panel {
+  flex-basis: 100%;
+}
+.kite-client .browser-task-steps {
+  margin: var(--conversation-block-gap) 0 0 7px;
+  padding: 0 0 0 14px;
+  border-left: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: var(--conversation-text-size);
+  line-height: var(--conversation-line-height);
+}
+.kite-client .browser-task-steps li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.kite-client .browser-task-steps li + li {
+  margin-top: 6px;
+}
+
+.kite-client .browser-task[data-result] .browser-task-card {
+  max-width: 100%;
+  width: 300px;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 10px;
+}
+.kite-client .browser-task[data-result] .browser-task-screen {
+  transform-origin: left center;
+  width: min(78px, 30%);
+  flex-shrink: 0;
+  border-radius: 6px;
+}
+.kite-client .browser-task[data-result] .browser-task-details {
+  flex: 1;
+  grid-template-columns: 19px auto minmax(0, 1fr);
+  row-gap: 6px;
+}
+.kite-client .browser-task[data-result] .browser-task-status {
+  margin-inline-start: 8px;
+}
+.kite-client .browser-task[data-result] .browser-task-caption {
+  grid-column: 1 / -1;
+}
+.kite-client .browser-task[data-result] .browser-task-caption bdi {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kite-client .browser-task[data-result] .browser-task-surface svg {
+  grid-row: 2;
+  margin-inline-end: 5px;
+  width: 14px;
+  height: 14px;
+}
+
+.kite-client .computer-tool-observed {
+  color: var(--muted-foreground);
+  font-size: 0.9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client :is(.computer-tool-result, .computer-tool-log) {
+  margin: 3px 0;
+  max-height: 16rem;
+  padding: 8px 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--muted);
+  color: var(--foreground);
+  border-radius: 8px;
+  font: 0.9em / 1.55 var(--font-mono, monospace);
+}

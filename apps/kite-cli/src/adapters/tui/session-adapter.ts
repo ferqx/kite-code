@@ -4,6 +4,7 @@ import type {
   AgentPlan,
   ContextCompactionProgressPhase,
   ContextStatusSnapshot,
+  RuntimeBackgroundExecutionSnapshot,
   RuntimeCheckpointProjection,
   RuntimeCommandReceipt,
   RuntimeInteractionQueueProjection,
@@ -191,6 +192,15 @@ export interface TuiSessionFacade {
     requestedPhase?: AgentPhase,
     initialSkillActivations?: TuiInitialSkillActivation[],
   ): Promise<void>;
+  steerTask(
+    input: string,
+    onAccepted?: (identity: {
+      readonly inputId: string;
+      readonly runId: string;
+      readonly turnId: string;
+      readonly sequence: number;
+    }) => void,
+  ): Promise<void>;
   abort(): Promise<void>;
   setForeground(foreground: boolean): void;
   setInteractionMode(mode: 'accept_edits' | 'auto' | 'full'): void;
@@ -216,6 +226,28 @@ export interface TuiSessionRunDependencies {
 
 /** Closed client facade used by TUI code; no SessionManager passthrough. */
 export interface TuiRuntimeClientFacade {
+  /** Parent-scoped, display-only child reader. It never switches or registers a Runtime Session. */
+  readonly childSessionReader?: Readonly<{
+    list(
+      parentSessionId: string,
+      limit: number,
+      cursor?: import('@kite-ai/runtime-contract').RuntimeChildSessionCursor,
+    ): Promise<
+      Readonly<{
+        entries: readonly import('@kite-ai/runtime-contract').RuntimeChildSessionSummary[];
+        nextCursor?: import('@kite-ai/runtime-contract').RuntimeChildSessionCursor;
+      }>
+    >;
+    load(
+      parentSessionId: string,
+      childSessionId: string,
+    ): Promise<
+      Readonly<{
+        projection: import('@kite-ai/runtime-contract').RuntimeSessionProjection;
+        history: SessionData;
+      }>
+    >;
+  }>;
   submitUserAction(action: TuiSubmittedInteractionAction): Promise<void>;
   createSession(workspace: string): string;
   registerSession(
@@ -268,6 +300,10 @@ export interface TuiRuntimeClientFacade {
   ): Promise<RuntimeRewindPreviewProjection | null>;
   executeRewind(input: TuiRewindRequest): Promise<TuiRewindResult>;
   clearSessionCommandGrants(threadId: string): Promise<RuntimeCommandReceipt>;
+  listBackgroundExecutions(threadId: string): Promise<RuntimeBackgroundExecutionSnapshot>;
+  stopBackgroundExecution(
+    execution: import('@kite-ai/runtime-contract').RuntimeBackgroundExecutionProjection,
+  ): Promise<RuntimeCommandReceipt>;
 }
 
 export interface TuiRuntimeClientDependencies {

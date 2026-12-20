@@ -42,9 +42,10 @@ use windows::Win32::System::JobObjects::AssignProcessToJobObject;
 use windows::Win32::System::Threading::{
     CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
     InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread, TerminateProcess,
-    UpdateProcThreadAttribute, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+    UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
     EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    STARTUPINFOW,
 };
 
 const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
@@ -1075,6 +1076,7 @@ fn validate_environment_block(block: &[u16]) -> RestrictedTokenResult<()> {
 pub fn spawn_restricted_suspended_verified(
     token: &RestrictedToken,
     capabilities: &[CapabilitySid],
+    executable: &str,
     command_line: &str,
     cwd: &str,
     env_block: &[u16],
@@ -1088,6 +1090,7 @@ pub fn spawn_restricted_suspended_verified(
             "a valid restricted token is required",
         ));
     }
+    let application = wide(executable)?;
     let mut command = wide(command_line)?;
     let cwd = wide(cwd)?;
     validate_environment_block(env_block)?;
@@ -1116,7 +1119,7 @@ pub fn spawn_restricted_suspended_verified(
     let startup = STARTUPINFOEXW {
         StartupInfo: STARTUPINFOW {
             cb: size_of::<STARTUPINFOEXW>() as u32,
-            dwFlags: STARTF_USESTDHANDLES,
+            dwFlags: STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW,
             hStdInput: stdin_read,
             hStdOutput: stdout_write,
             hStdError: stderr_write,
@@ -1129,12 +1132,15 @@ pub fn spawn_restricted_suspended_verified(
     unsafe {
         CreateProcessAsUserW(
             token.handle,
-            None,
+            PCWSTR(application.as_ptr()),
             PWSTR(command.as_mut_ptr()),
             None,
             None,
             true,
-            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            CREATE_NO_WINDOW
+                | CREATE_SUSPENDED
+                | EXTENDED_STARTUPINFO_PRESENT
+                | CREATE_UNICODE_ENVIRONMENT,
             environment,
             PCWSTR(cwd.as_ptr()),
             &startup.StartupInfo,
@@ -1210,6 +1216,7 @@ pub fn spawn_restricted_in_job(
     token: &RestrictedToken,
     capabilities: &[CapabilitySid],
     job: HANDLE,
+    executable: &str,
     command_line: &str,
     cwd: &str,
     env_block: &[u16],
@@ -1226,6 +1233,7 @@ pub fn spawn_restricted_in_job(
     let mut process = spawn_restricted_suspended_verified(
         token,
         capabilities,
+        executable,
         command_line,
         cwd,
         env_block,
@@ -1253,6 +1261,7 @@ pub fn spawn_restricted_in_job(
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_current_user_in_job(
     job: HANDLE,
+    executable: &str,
     command_line: &str,
     cwd: &str,
     env_block: &[u16],
@@ -1266,6 +1275,7 @@ pub fn spawn_current_user_in_job(
             "Job handle is invalid",
         ));
     }
+    let application = wide(executable)?;
     let mut command = wide(command_line)?;
     let cwd = wide(cwd)?;
     validate_environment_block(env_block)?;
@@ -1292,7 +1302,7 @@ pub fn spawn_current_user_in_job(
     let startup = STARTUPINFOEXW {
         StartupInfo: STARTUPINFOW {
             cb: size_of::<STARTUPINFOEXW>() as u32,
-            dwFlags: STARTF_USESTDHANDLES,
+            dwFlags: STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW,
             hStdInput: stdin_read,
             hStdOutput: stdout_write,
             hStdError: stderr_write,
@@ -1304,12 +1314,15 @@ pub fn spawn_current_user_in_job(
     let environment = (!env_block.is_empty()).then_some(env_block.as_ptr().cast::<c_void>());
     unsafe {
         CreateProcessW(
-            None,
+            PCWSTR(application.as_ptr()),
             PWSTR(command.as_mut_ptr()),
             None,
             None,
             true,
-            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            CREATE_NO_WINDOW
+                | CREATE_SUSPENDED
+                | EXTENDED_STARTUPINFO_PRESENT
+                | CREATE_UNICODE_ENVIRONMENT,
             environment,
             PCWSTR(cwd.as_ptr()),
             &startup.StartupInfo,

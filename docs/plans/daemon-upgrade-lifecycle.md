@@ -17,7 +17,7 @@
 
 本次现场证据：当前 checkout 的旧 daemon 返回 `protocol_version_mismatch`；release client 曾将它分类为 unavailable，随后 dead cleanup 返回 alive。本次已修复错误分类与 Web 启动失败中止，并增加独立生命周期接口以支持跨业务版本停止与重启。
 
-设计时实现入口为 [release client](../../scripts/release/app-server-daemon.ts)、[daemon owner](../../apps/kite-service/src/app-server-daemon.ts)、[endpoint owner](../../apps/kite-service/src/native-endpoint.ts)。原 `server/status`、`server/shutdown` 依赖 Runtime initialize；shutdown 会取消活动执行。目标增加稳定生命周期入口和显式 restart，不改变 Session writer 的 Store authority，不恢复 manager、watcher 或 previous-build client。
+设计时实现入口为 [release client](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/scripts/release/app-server-daemon.ts)、[daemon owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/src/app-server-daemon.ts)、[endpoint owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/src/native-endpoint.ts)。原 `server/status`、`server/shutdown` 依赖 Runtime initialize；shutdown 会取消活动执行。目标增加稳定生命周期入口和显式 restart，不改变 Session writer 的 Store authority，不恢复 manager、watcher 或 previous-build client。
 
 设计时 TUI 手册将退出和取消区分为用户动作，但未完整说明自有服务退出对活动执行的影响；stdio transport 与 Service EOF 收尾表明自有进程不会作为共享 daemon 保留。本次已对照真实 PTY/子进程验证并补齐手册说明，明确自有服务与共享 daemon 的区别。
 
@@ -53,7 +53,7 @@
 
 客户端/服务配对兼容不等于共享数据兼容：旧 TUI、新 TUI、daemon 可能同时打开同一 installed profile。发布支持表必须分别覆盖客户端↔服务、生命周期、Web API、存储 schema/读写语义。允许新旧并存的升级必须验证双向读写语义与执行 fencing；格式不兼容的版本不得在正常启动时悄悄迁移，必须在可变存储打开前明确拒绝。本阶段不支持有破坏性存储变更的在线混跑；如未来需要迁移，必须单独设计所有访问者停机/独占与恢复流程，仅重启 daemon 不足以实现这一点。
 
-source profile 与 installed profile 的隔离保持现状，安装版不得把源码会话缺失误报成数据删除。卸载、磁盘回滚和进程退出分别说明；磁盘回滚不承诺新格式数据可由旧版读取，不能仅因 candidate 完整就宣称降级安全。
+source 与 installed 正式数据入口按会话连续性方案统一；历史 source profile 必须经有据归并，不能把未发现或未归并的会话显示为数据不存在。卸载、磁盘回滚和进程退出分别说明；磁盘回滚不承诺新格式数据可由旧版读取，不能仅因 candidate 完整就宣称降级安全。
 
 ## Web 在服务切换后的行为
 
@@ -136,7 +136,7 @@ restart 不是磁盘与进程的原子事务。CLI 在旧服务停止后崩溃�
 | 2：客户端启动与显式重启 | TUI/CLI 的自有与共享模式启动/退出/故障展示、candidate 固定与 Web 身份检查；release composition 负责目标预检、预期实例控制、等待、排他启动与结果；CLI 解析 restart/--cancel/status 展示；补齐初始化先后顺序 | TUI/Web 入门与连接恢复、CLI 参考、服务生命周期与排障、源码开发说明 |
 | 3：发布闭环 | candidate 安装/升级提示、默认 TUI/CLI 新旧版本并存及共享数据兼容、跨版本制品测试、三平台 endpoint/admission/process 验证；核对 release 文档中已退役自动换代描述 | release-control、open-source-first-release、release 测试入口与实际资格证据 |
 
-每阶段完成执行 iteration_complete 和 overengineering-check；已有上一阶段验证在输入不变时复用。阶段 1/2 不足以宣称跨版本发布通过。所有阶段完成后将当前事实归回产品/owner/active，移除此计划，ADR 保留决策历史。
+每阶段完成执行 iteration_complete；已有上一阶段验证在输入不变时复用。阶段 1/2 不足以宣称跨版本发布通过。所有阶段完成后将当前事实归回产品/owner/active，移除此计划；仍有长期指导价值的取舍由 Agent Notes 记录。
 
 ## 必要验收
 

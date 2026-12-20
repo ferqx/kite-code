@@ -1,0 +1,106 @@
+import { Database } from 'bun:sqlite';
+import { expect, test } from 'bun:test';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import { openSqliteStore } from '../../../src/sqlite';
+
+test('recent directory returns scoped display order and exact snapshot pages without changing ordinary ordering', async () => {
+  const dataRoot = temporaryDirectory('kite-recent-directory-');
+  const profile = 'default';
+  let store = await openSqliteStore({ dataRoot, profile });
+  try {
+    const { storeId: expectedStoreId } = await store.getMetadata();
+    const base = { expectedStoreId, subjectId: 'owner' };
+    const recent = { ...base, workspaceId: 'w', order: 'recent' as const };
+    for (const id of ['w', 'other'])
+      await store.createWorkspace({ expectedStoreId, id, rootUri: `file:///${id}`, name: id });
+
+    const sessions = [
+      ['old-resumed', 'w', 'owner', 300],
+      ['ordinary', 'w', 'owner', 200],
+      ['foreign-workspace', 'other', 'owner', 500],
+      ['other-subject', 'w', 'stranger', 600],
+      ['last-created', 'w', 'owner', 100],
+    ] as const;
+    for (const [sessionId, workspaceId, subjectId] of sessions) {
+      await store.createSession({
+        expectedStoreId,
+        sessionId,
+        workspaceId,
+        subjectId,
+        title: sessionId,
+        commandId: `create-${sessionId}`,
+      });
+    }
+    await store.close();
+    {
+      using raw = new Database(join(dataRoot, profile, 'core.db'));
+      for (const [sessionId, , , time] of sessions)
+        raw.run(
+          "UPDATE change_event SET type='message.updated',payload_json=? WHERE cursor=(SELECT MAX(cursor) FROM change_event WHERE scope_session_id=?)",
+          [JSON.stringify({ format: 'kite.session-log', version: 1, occurredAt: time }), sessionId],
+        );
+    }
+    store = await openSqliteStore({ dataRoot, profile });
+    const page = await store.listSessionDirectory({ ...recent, limit: 2 });
+    expect(
+      page.items.map(({ session, seq, activity }) => [session.id, seq, activity?.updatedAt]),
+    ).toEqual([
+      ['old-resumed', '1', 300],
+      ['ordinary', '2', 200],
+    ]);
+    expect(page.nextAfterSeq).toBe('2');
+    const cursor = {
+      afterSeq: page.nextAfterSeq!,
+      upperSeq: page.upperSeq,
+      snapshotCursor: page.snapshotCursor,
+    };
+    const next = await store.listSessionDirectory({ ...recent, ...cursor, limit: 2 });
+    expect(next.items.map(({ session, seq }) => [session.id, seq])).toEqual([
+      ['last-created', '3'],
+    ]);
+    expect(next.nextAfterSeq).toBeNull();
+    expect(
+      await store.listSessionDirectory({ ...recent, afterSeq: '2' }).then(
+        () => null,
+        (error) => error.code,
+      ),
+    ).toBe('invalid_page');
+    expect(
+      await store.listSessionDirectory({ ...base, order: 'recent' }).then(
+        () => null,
+        (error) => error.code,
+      ),
+    ).toBe('invalid_page');
+    const named = await store.listSessionDirectory({
+      ...base,
+      sessionIds: 'old-resumed,other-subject,foreign-workspace',
+    });
+    expect(named.items.map(({ session }) => session.id)).toEqual([
+      'old-resumed',
+      'foreign-workspace',
+    ]);
+    const unmodified = await store.listSessionDirectory({ ...base, workspaceId: 'w' });
+    expect(unmodified.items.map(({ session, seq }) => [session.id, seq])).toEqual([
+      ['old-resumed', '1'],
+      ['ordinary', '2'],
+      ['last-created', '5'],
+    ]);
+    await store.createWorkspace({
+      expectedStoreId,
+      id: 'new',
+      rootUri: 'file:///new',
+      name: 'new',
+    });
+    expect(
+      await store.listSessionDirectory({ ...recent, ...cursor }).then(
+        () => null,
+        (error) => error.code,
+      ),
+    ).toBe('directory_changed');
+  } finally {
+    await store.close();
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});

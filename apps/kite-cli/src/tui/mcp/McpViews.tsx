@@ -7,7 +7,7 @@ import {
   OverlaySection,
   OverlaySummary,
 } from '../components/OverlayPrimitives';
-import { useOverlayHeight } from '../hooks/useOverlayHeight';
+import { useOverlayHeight } from '../hooks/use-overlay-height';
 import { useTheme } from '../theme';
 import McpSelect from './McpSelect';
 import type { McpSelectOption, McpServerAction } from './model';

@@ -6,15 +6,15 @@
 
 Runtime 功能开关注册在 `apps/kite-service/src/config/features.ts`；CLI只保留显式拒绝已退役本地override的presentation parser。配置从用户级和项目级 `kite-code.jsonc` 的可选 `features` 对象读取；项目值覆盖用户值。
 
-当前公开 CLI 拒绝 `--feature`（包括 true/false），不能使用旧的单次运行覆盖示例。配置与 release composition 按各自边界解析已注册名称；实际默认值见 [features 源码](../../apps/kite-service/src/config/features.ts)。
+当前公开 CLI 拒绝 `--feature`（包括 true/false），不能使用旧的单次运行覆盖示例。配置与 release composition 按各自边界解析已注册名称；实际默认值见 [features 源码](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/src/config/features.ts)。
 
-新增开关必须默认 `false` 并覆盖两个取值的测试。Kite Code 未发布；当 current 路径成为唯一生产语义后，必须删除旧分支与对应 flag，不保留回滚 alias。只有 ADR 已接受且 production TUI 路径具有端到端覆盖时，开关才可默认 `true`。
+新增开关必须默认 `false` 并覆盖两个取值的测试。Kite Code 未发布；当 current 路径成为唯一生产语义后，必须删除旧分支与对应 flag，不保留回滚 alias。只有相关 Agent Note 已记录实施决定、当前 owner 文档与实现一致，且 production TUI 路径具有端到端覆盖时，开关才可默认 `true`。
 
-Production Runtime format 不受 feature flag 控制。当前 writer 直接使用 State 27/SAQ epoch；ADR-0138 的已知历史
+Production Runtime format 不受 feature flag 控制。当前 writer 直接使用 State 27/SAQ epoch；[Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md) 的已知历史
 source reader/import 是无开关的 session data compatibility boundary，不恢复旧 dispatch composition 或 runtime rollback flag。
 未知 profile 静默忽略。这项 format authority 不适用上面的普通功能 rollout 保留期。
 
-例外是 ADR-0007 已明确替换旧 MCP adapter，ADR-0020 已完成稳定按需加载。因此 `capabilityCatalog`、`mcpRuntimeBinding` 和 `toolSearch` 默认 `true`；关闭其中任一个仍只是 fail-closed 诊断覆盖，绝不能重新启用旧 MCP 执行路径。
+例外是 [Agent Note 0007](../../.agents/notes/implemented/architecture/2026-07-14-capability-bindings.md) 已明确替换旧 MCP adapter，[Agent Note 0020](../../.agents/notes/implemented/feature/2026-07-19-mcp-stable-on-demand-tool-loading.md) 已完成稳定按需加载。因此 `capabilityCatalog`、`mcpRuntimeBinding` 和 `toolSearch` 默认 `true`；关闭其中任一个仍只是 fail-closed 诊断覆盖，绝不能重新启用旧 MCP 执行路径。
 
 启用 `toolSearch` 后，MCP Tool 数量在 1–20 之间且其 schema 估算 token 未超过 disclosure budget 时可直接绑定；其他情况下，只有整体 catalog 仍适合该预算才直接披露，超出预算则通过仅含元数据的搜索按需加载。revision 匹配时已加载能力保留在会话中；Skill 披露仍按 Provider tool-call 支持与上下文预算独立决策。
 
@@ -31,7 +31,6 @@ Prompt 分层、项目指令快照、简洁工具契约、phase-stable builtin/M
 | `boundedCancellation` | `false` | 启用 descendant/process-tree 的有界清理资格；run deadline 由 `resourceBudget` 持久化并执行，不由该开关创建或关闭 |
 | `terminalOutcome` | `false` | 控制 CLI 的结构化 terminal presentation；持久化 outcome 始终保留 |
 | `executionBoundary` | `false` | 允许 composition root 消费 release-pinned `ExecutionBoundary`；开启本身不产生平台资格或边界 artifact |
-| `brokeredGit` | `false` | 请求 ADR-0097 typed Git surface；ADR-0131 后既有 native-deny qualification 失效，只有后续 ADR 与新鲜平台 evidence 建立不缩小 Workspace 的资格模型时才可生效 |
 | `networkBoundary` | `false` | 启用 sealed boundary 的逐 invocation DNS/redirect/endpoint admission；关闭时 production network 只能收紧为 `off` |
 | `releaseProfile` | `false` | 请求使用 artifact-pinned Release Profile；没有独立 artifact authority 时 true 不生效且 CLI 拒绝抬高 |
 | `observabilityMetrics` | `false` | 允许 artifact-authorized、用户已 consent 的无正文 metric exporter；普通 CLI 只能设为 false |
@@ -72,14 +71,7 @@ qualification registry。artifact 缺失/非法、Workspace 不匹配、实际�
 任一 backend 维度未强制时，生产 capability surface 全部关闭；审批不能恢复。当前批准 registry
 为空支持集，因此本 flag 不产生 production artifact 或可运行的 production shell/writer。
 
-`brokeredGit=true` 也不会单独披露 Git。composition 还必须注入精确
-`brokered-git-r1` capability surface、共享 protected-path evaluator 与 App Git process adapter，并通过
-后续 ADR 定义的新资格模型。ADR-0131 禁止为了资格重新添加 Workspace `.git` 名称级 deny；缺少任一项时 `gitInspect` 为 false；
-不得从 generic `process`/`read_only_only` 推断。ADR-0134 删除 raw Git token 的强制 broker routing并保留
-`git status`/无 patch `git log` 的 hardened read environment；ADR-0136 要求所有 raw Git 在进入该 environment
-前按 Full、Auto、Accept Edits 治理，不从 read-only grammar、Workspace target 或 local subcommand 推导免审
-授权。这些规则都不推导或冒充 `gitInspect` capability。当前三平台 brokered Git
-qualification 均为 excluded；它们与唯一 Prompt/工具契约路径相互独立。
+专用 `brokeredGit` 开关和 `gitInspect` 执行链已退役。Git 命令由 `shell_execute` 按普通 Shell 策略治理；普通 Workspace Trust 不解析或授权 linked worktree 外部 Git metadata；sandbox preparation 单独核验历史精确 grant，新外部调用继续受 Shell scope 审批约束。
 
 `networkBoundary` 同样按 user、project、CLI/App 的显式值 deny-wins 组合；全部未指定时默认
 关闭。关闭不能恢复旧 `allow_all`：production capability surface 的 network 轴被关闭，sealed
@@ -114,3 +106,5 @@ telemetry 也全部关闭。production composition 必须携带 registry 接受�
 压缩原因固定为 `manual | auto`。自动模式固定为 `off | shadow | live`：`off` 不判断，`shadow` 只计算 trigger eligibility 术语（触发资格）且不调用摘要模型、不写 checkpoint 术语（检查点），`live` 命中阈值后产生 `reason=auto`。默认 flag 术语（功能开关）为 `false`，且未配置 `autoMode` 时按 `off` 处理。
 
 通用 HTTP 400、其他 Provider 术语（模型供应商）失败、token ratio 术语（文本计量比例）或压缩失败都不会创建 hard block 术语（硬阻断）；用户可在会话恢复交互后自行执行 `/compact`。
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。

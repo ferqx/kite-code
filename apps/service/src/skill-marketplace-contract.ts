@@ -1,0 +1,61 @@
+export type SkillMarketplaceSelection = {
+  source: string;
+  skillId: string;
+};
+
+export type SkillMarketplaceInstallResult = {
+  status: 'installed' | 'already-installed';
+  name: string;
+};
+
+export const installedSkillIdPrefix = 'user-skill.';
+
+export type SkillMarketplaceUninstallSelection = {
+  skillId: string;
+  skillVersion: string;
+};
+
+export type SkillMarketplaceUninstallResult = {
+  status: 'uninstalled' | 'already-uninstalled';
+  skillId: string;
+};
+
+export function validSkillSlug(value: string) {
+  return (
+    /^[a-z\d](?:[a-z\d-]{0,62}[a-z\d])?$/.test(value) &&
+    !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|browser-use|computer-use)$/.test(value)
+  );
+}
+
+export function isSkillMarketplaceSelection(value: unknown): value is SkillMarketplaceSelection {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const { source, skillId } = value as Partial<SkillMarketplaceSelection>;
+  if (Object.keys(value).length !== 2 || typeof source !== 'string' || typeof skillId !== 'string')
+    return false;
+  const [owner, repo, ...extra] = source.split('/');
+  return (
+    extra.length === 0 &&
+    !!owner &&
+    /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(owner) &&
+    !!repo &&
+    /^[a-z\d_.-]{1,100}$/i.test(repo) &&
+    repo !== '.' &&
+    repo !== '..' &&
+    validSkillSlug(skillId)
+  );
+}
+
+export function isSkillMarketplaceUninstallSelection(
+  value: unknown,
+): value is SkillMarketplaceUninstallSelection {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const { skillId, skillVersion } = value as Partial<SkillMarketplaceUninstallSelection>;
+  return (
+    Object.keys(value).length === 2 &&
+    typeof skillId === 'string' &&
+    skillId.startsWith(installedSkillIdPrefix) &&
+    validSkillSlug(skillId.slice(installedSkillIdPrefix.length)) &&
+    typeof skillVersion === 'string' &&
+    /^[0-9a-f]{64}$/.test(skillVersion)
+  );
+}

@@ -49,6 +49,7 @@ describe('TUI PTY System — ask_user Escape', () => {
                         description: 'Use the Python runtime and ecosystem.',
                         recommended: false,
                       },
+                      { label: 'Go', description: 'Use the Go toolchain.' },
                     ],
                   },
                 ],
@@ -59,9 +60,7 @@ describe('TUI PTY System — ask_user Escape', () => {
       },
       {
         expectedRequest: {
-          toolResults: [
-            { toolCallId: 'call_1', contentIncludes: ['User input cancelled by user.'] },
-          ],
+          toolResults: [{ toolCallId: 'call_1', contentIncludes: ['execution_cancel_requested'] }],
         },
         message: { content: 'Continued after question cancellation.' },
       },

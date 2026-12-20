@@ -9,8 +9,10 @@
 `bun run --cwd apps/kite-web typecheck`、`bun run check:runtime-packages`、`bun run check:pre-release-architecture`、
 `bun run check:docs-impact`、`bun run check:docs`、`bun run typecheck`。
 
-相关：ADR-0147、ADR-0148、ADR-0152、ADR-0154、ADR-0155、ADR-0156、
+相关：[Agent Note 0154](../../.agents/notes/implemented/simplification/2026-08-30-pre-release-store9-clean-cutover.md)、
 [`本机 App Server 与 Durable Session Runtime`](app-server-local-runtime.md)。
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
 ## 当前拓扑
 
@@ -23,7 +25,7 @@ process/control/state与Coordinator production glue已经删除，不能由普�
 Workspace仍是Trust、配置、Skill、MCP、Sandbox、Controller与query scope，但不拥有独立进程、DB或idle lifecycle。
 `apps/kite-service/src/workspace-worker/`中仍被App Server消费的identity、Trust、effect与execution组件是in-process领域模块。
 
-ADR-0166的`kite-session.sqlite`多连接owner不取得Workspace process lock，以Session generation裁决writer，并允许同Workspace不同App
+[Agent Note 0166](../../.agents/notes/implemented/simplification/2026-09-02-decouple-app-server-process-from-durable-session-authority.md)的`kite-session.sqlite`多连接owner不取得Workspace process lock，以Session generation裁决writer，并允许同Workspace不同App
 Server写不同Session。KASD-03默认client已切入该owner；这不恢复Coordinator/Worker拓扑，旧Workspace lock与one-connection Store没有
 production caller。
 
@@ -63,5 +65,5 @@ daemon在发布endpoint ready前验证release composition提供的immutable stat
 
 unknown route、credential混用、Origin/Fetch Metadata错误、Directory scope漂移、History cursor/boundary失效、Controller generation漂移、
 Protocol/client-contract不兼容与process identity不确定继续fail closed。daemon build ID只作诊断；相同v2 exact protocol的不同build可连接，
-v1或unknown capability拒绝且不触发replace/stop。source与installed profile互不复用；这些规则不授权第二Service、第二Store、兼容BFF
+v1或unknown capability拒绝且不触发replace/stop。source与installed共用canonical Kite Home Store；checkout只决定配套代码与build identity；这些规则不授权第二Service、第二Store、兼容BFF
 或旧Coordinator恢复路径。

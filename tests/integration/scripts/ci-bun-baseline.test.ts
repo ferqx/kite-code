@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FORMAL_QUALIFICATION_BUN_VERSION } from '../../../scripts/runtime/verify-fault-soak-qualification';
+import { parse } from 'yaml';
 
 const repositoryRoot = join(import.meta.dir, '..', '..', '..');
 const workflowRoot = join(repositoryRoot, '.github', 'workflows');
+const FORMAL_QUALIFICATION_BUN_VERSION = '1.4.4';
+const TYPECHECK_BUN_VERSION = '1.4.4';
 
 describe('CI Bun baseline', () => {
   test('pins every third-party workflow action to an immutable current-runtime commit', () => {
@@ -15,6 +17,7 @@ describe('CI Bun baseline', () => {
       'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
       'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
       'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6',
+      'actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830',
     ]);
 
     for (const { name, source } of workflows) {
@@ -28,8 +31,9 @@ describe('CI Bun baseline', () => {
     }
   });
 
-  test('pins every setup-bun workflow to the formal qualification version', () => {
-    expect(FORMAL_QUALIFICATION_BUN_VERSION).toBe('1.4.0');
+  test('pins quality and runtime qualification to the compared Bun 1.4.4 baseline', () => {
+    expect(FORMAL_QUALIFICATION_BUN_VERSION).toBe('1.4.4');
+    expect(TYPECHECK_BUN_VERSION).toBe('1.4.4');
 
     const setupWorkflows = readdirSync(workflowRoot)
       .filter((name) => name.endsWith('.yml'))
@@ -38,9 +42,27 @@ describe('CI Bun baseline', () => {
 
     expect(setupWorkflows.length).toBeGreaterThan(0);
     for (const { name, source } of setupWorkflows) {
-      const versions = [...source.matchAll(/bun-version:\s*([^\s#]+)/gu)].map((match) => match[1]);
-      expect(versions, name).not.toEqual([]);
-      expect(new Set(versions), name).toEqual(new Set([FORMAL_QUALIFICATION_BUN_VERSION]));
+      const jobs = parse(source).jobs as Record<
+        string,
+        {
+          'runs-on': unknown;
+          strategy?: unknown;
+          steps?: { uses?: string; with?: Record<string, string> }[];
+        }
+      >;
+      let setupCount = 0;
+      for (const [jobName, job] of Object.entries(jobs)) {
+        const expected =
+          name === 'required.yml' && jobName === 'quality'
+            ? TYPECHECK_BUN_VERSION
+            : FORMAL_QUALIFICATION_BUN_VERSION;
+        for (const step of job.steps ?? []) {
+          if (!step.uses?.startsWith('oven-sh/setup-bun@')) continue;
+          setupCount++;
+          expect(step.with?.['bun-version'], name).toBe(expected);
+        }
+      }
+      expect(setupCount, name).toBeGreaterThan(0);
     }
   });
 
@@ -73,13 +95,14 @@ describe('CI Bun baseline', () => {
   test('keeps the native keyring workflow on the qualification-owned test path', () => {
     const workflow = readFileSync(join(workflowRoot, 'mcp-native-keyring-smoke.yml'), 'utf8');
     expect(workflow).toMatch(/push:\n\s+branches: \[main\]/u);
-    expect(workflow).toContain('tests/qualification/mcp-keyring-platform-smoke.test.ts');
+    expect(workflow).toContain('tests/isolated/unified-agent/native-credential-platform.test.ts');
+    expect(workflow).not.toContain('tests/qualification/mcp-keyring-platform-smoke.test.ts');
     expect(workflow).not.toContain('tests/mcp-keyring-platform-smoke.test.ts');
   });
 
   test('bounds platform jobs and keeps stdio owned by one workflow', () => {
     const expectedTimeouts = new Map([
-      ['execution-boundary-conformance.yml', 20],
+      ['execution-boundary-conformance.yml', 30],
       ['platform-capability-probe.yml', 30],
       ['runtime-stdio-smoke.yml', 15],
       ['runtime-transport-qualification.yml', 15],
@@ -103,15 +126,19 @@ describe('CI Bun baseline', () => {
   test('keeps execution-boundary triggers and commands on current test owners', () => {
     const workflow = readFileSync(join(workflowRoot, 'execution-boundary-conformance.yml'), 'utf8');
     const currentPaths = [
-      'apps/kite-service/test/policies/protected-path.test.ts',
-      'apps/kite-service/test/sandbox/network-boundary.test.ts',
-      'apps/kite-service/test/sandbox/network-boundary-concurrency.test.ts',
-      'tests/qualification/sandbox/process-tree-limit.test.ts',
-      'tests/isolated/workspace/worktree-controller.test.ts',
-      'tests/integration/builtin-runtime/mcp-transport-boundary.test.ts',
-      'packages/builtin-runtime/test/mcp-transport-boundary-concurrency.test.ts',
+      'packages/agent/test/isolated/jobs/confined-shell.test.ts',
+      'packages/agent/test/isolated/files/runtime.test.ts',
+      'packages/agent/test/isolated/execution/authorization-check.test.ts',
+      'apps/service/test/isolated/runtime-assets.test.ts',
+      'tests/isolated/unified-agent/formal-optional-capabilities.test.ts',
+      'tests/isolated/unified-agent/native-runtime-protection.test.ts',
     ];
     const retiredPaths = [
+      'apps/kite-service/',
+      'packages/builtin-runtime/',
+      'tests/qualification/sandbox/',
+      'tests/isolated/workspace/worktree-controller.test.ts',
+      'tests/integration/builtin-runtime/',
       'apps/kite-cli/test/policies/protected-path.test.ts',
       'apps/kite-cli/test/sandbox/network-boundary.test.ts',
       'apps/kite-cli/test/sandbox/network-boundary-concurrency.test.ts',
@@ -123,7 +150,10 @@ describe('CI Bun baseline', () => {
       'tests/mcp-transport-boundary-concurrency.test.ts',
     ];
 
-    for (const path of currentPaths) expect(workflow, path).toContain(path);
+    for (const path of currentPaths) {
+      expect(existsSync(join(repositoryRoot, path)), path).toBe(true);
+      expect(workflow, path).toContain(path);
+    }
     for (const path of retiredPaths) expect(workflow, path).not.toContain(path);
   });
 });

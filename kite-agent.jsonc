@@ -1,0 +1,12 @@
+{
+  "skills": [
+    {
+      "id": "code-simplification",
+      "path": ".agents/skills/code-simplification"
+    },
+    {
+      "id": "document-before-commit",
+      "path": ".agents/skills/document-before-commit"
+    }
+  ]
+}

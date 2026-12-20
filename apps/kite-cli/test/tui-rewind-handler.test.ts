@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { rewindFileOutcomeNotes } from '../src/tui/hooks/useRewindHandler';
+import { rewindFileOutcomeNotes } from '../src/tui/hooks/use-rewind-handler';
 
 describe('rewindFileOutcomeNotes', () => {
   test('does not claim there were no files when every restore failed', () => {

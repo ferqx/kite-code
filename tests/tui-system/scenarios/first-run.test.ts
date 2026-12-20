@@ -6,7 +6,7 @@
  * HTTP model discovery, cancellation, and persisted configuration.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { cleanupTuiSystemFixtures } from '../harness/fixture-lifecycle';
 import { createMockModelServer } from '../harness/fixtures';
 import { clearInput, submitCurrentInput, typeMaskedText, typeText } from '../harness/input-helpers';
@@ -47,7 +47,13 @@ describe('first-run — connection boundaries', () => {
         },
       },
     });
+    // A first-run fixture starts with the actual new configuration containing no models.
+    const configuration = JSON.parse(readFileSync(workspace.configPath, 'utf8'));
+    delete configuration.modelId;
+    configuration.models = [];
+    writeFileSync(workspace.configPath, JSON.stringify(configuration, null, 2));
     workspace.env.CI = 'true';
+    workspace.env.KITE_TUI_SYSTEM_TEMPORARY_CREDENTIALS = '1';
     workspace.env.DEEPSEEK_API_KEY = '';
     workspace.env.OPENAI_API_KEY = '';
   });
@@ -120,7 +126,8 @@ describe('first-run — connection boundaries', () => {
   test(
     'discovers local models, persists the full list, and completes setup',
     async () => {
-      server.setModelsResponse({ models: ['local-model-a', 'local-model-b'] });
+      // Exercise a real HTTP credential rejection; compatible endpoints may allow blank keys.
+      server.setModelsResponse({ status: 401 });
       const modelRequestBaseline = server.getModelRequests().length;
       await connectCustomEndpoint(server.baseURL);
 
@@ -140,6 +147,7 @@ describe('first-run — connection boundaries', () => {
       await waitForText(() => output(), '█', 5_000);
       await typeMaskedText(tui, 'local-key');
       await waitForText(() => output(), '*********', 5_000);
+      server.setModelsResponse({ status: 200, models: ['local-model-a', 'local-model-b'] });
       await submitCurrentInput(tui, {
         acceptWhen: (viewport) =>
           screenContains(viewport, 'Connecting to Custom endpoint') ||
@@ -161,6 +169,8 @@ describe('first-run — connection boundaries', () => {
       expect(savedConfig).toContain('local-model-a');
       expect(savedConfig).toContain('local-model-b');
       expect(savedConfig).toContain(server.baseURL);
+      expect(savedConfig).toContain('credential:');
+      expect(savedConfig).not.toContain('local-key');
       const modelRequests = server.getModelRequests().slice(modelRequestBaseline);
       expect(modelRequests.length).toBeGreaterThanOrEqual(2);
       expect(new Set(modelRequests)).toEqual(new Set([`${server.baseURL}/models`]));

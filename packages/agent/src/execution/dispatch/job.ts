@@ -1,0 +1,465 @@
+import type { JobDefinition, JobHandle, StopConfirmation, ToolResult } from '../../extensions';
+import { JobStartError } from '../../extensions';
+import {
+  beginWindowsShellDiagnostic,
+  bindWindowsShellDiagnostic,
+} from '../../jobs/windows-shell-diagnostics';
+import { canonicalJson } from '../../json';
+import {
+  AgentError,
+  type ExecutionRecord,
+  type Json,
+  type RequirementEvaluation,
+} from '../../storage/types';
+import { AuthorizationCheckUnavailableError } from '../authorization-check-feedback';
+import { isPublicAuthorizationDeniedError } from '../interactions';
+import { authorizationDeniedContent, type StandaloneScope } from './contracts';
+import type { UnifiedExecution } from './core';
+
+export async function job(
+  this: UnifiedExecution,
+  scope: StandaloneScope,
+  input: {
+    executionId: string;
+    definition: JobDefinition;
+    request: Json;
+    source: Json;
+    cancelWithParent: boolean;
+    resumedChild?: JobHandle | 'activation';
+  },
+): Promise<void> {
+  return this.liveScope(scope, input.executionId, (bound) => this.performJob(bound, input));
+}
+
+export async function performJob(
+  this: UnifiedExecution,
+  scope: StandaloneScope,
+  input: {
+    executionId: string;
+    definition: JobDefinition;
+    request: Json;
+    source: Json;
+    cancelWithParent: boolean;
+    resumedChild?: JobHandle | 'activation';
+  },
+): Promise<void> {
+  const { executionId, definition } = input;
+  const existing = await this.options.store.getExecution(executionId);
+  if (!existing) throw new AgentError('execution_not_found');
+  scope = { ...scope, requirements: existing.requirements };
+  const operation = scope.command.request as Record<string, Json> | null;
+  // Keep the legacy slot in the frozen adapter descriptor for history and
+  // recovery; it is not an admission permit for the built-in Shell Job.
+  const definitionResources = definition.resources;
+  const isBuiltinShellJob =
+    existing.kind === 'job' &&
+    scope.command.kind === 'operation.job' &&
+    operation?.extensionId === 'builtin.shell' &&
+    definition.id === 'shell.command' &&
+    definition.version === '1';
+  const resources =
+    isBuiltinShellJob && definitionResources?.slot === 'process'
+      ? definitionResources.serial
+        ? { serial: definitionResources.serial }
+        : undefined
+      : definitionResources;
+  if (input.resumedChild && input.resumedChild !== 'activation') {
+    const reference = input.resumedChild.reference as Record<string, Json>;
+    const run =
+      typeof reference.runId === 'string' && (await this.options.store.getRun(reference.runId));
+    if (
+      existing.kind !== 'job' ||
+      !existing.childSessionId ||
+      !run ||
+      !['dispatching', 'running'].includes(existing.status) ||
+      existing.ownerGeneration !== scope.owner.generation ||
+      existing.definitionId !== definition.id ||
+      existing.definitionVersion !== definition.version ||
+      reference.kind !== 'child_session' ||
+      reference.childSessionId !== existing.childSessionId ||
+      run.originCommandId !== `child-start-${existing.id}` ||
+      reference.commandId !== run.originCommandId ||
+      run.sessionId !== existing.childSessionId ||
+      canonicalJson(existing.input) !== canonicalJson(input.request) ||
+      (existing.reference !== null &&
+        canonicalJson(existing.reference) !== canonicalJson(input.resumedChild.reference))
+    )
+      throw new AgentError('child_recovery_changed');
+  } else if (input.resumedChild === 'activation') {
+    if (
+      existing.kind !== 'job' ||
+      !existing.childSessionId ||
+      existing.status !== 'dispatching' ||
+      existing.ownerGeneration !== scope.owner.generation ||
+      existing.definitionId !== definition.id ||
+      existing.definitionVersion !== definition.version ||
+      existing.reference !== null
+    )
+      throw new AgentError('child_recovery_changed');
+  } else
+    await this.prepare(scope, {
+      executionId,
+      stepId: `operation-${scope.command.id}`,
+      callId: scope.command.id,
+      kind: 'job',
+      definitionId: definition.id,
+      definitionVersion: definition.version,
+      input: input.request,
+      decisionSource: input.source,
+      cancelWithParent: input.cancelWithParent,
+    });
+  const shellDiagnostic =
+    isBuiltinShellJob && !input.resumedChild ? beginWindowsShellDiagnostic(executionId) : undefined;
+  let release: (() => void | Promise<void>) | undefined;
+  let handle: JobHandle | undefined =
+    input.resumedChild && input.resumedChild !== 'activation' ? input.resumedChild : undefined;
+  let attempted = Boolean(handle);
+  let observedTerminal = false;
+  let supervisionEnded = false;
+  let confirmation: StopConfirmation | undefined;
+  let cancellation: Promise<void> | undefined;
+  let result: ToolResult | undefined;
+  const cancel = () => {
+    if (!handle || cancellation) return;
+    cancellation = definition.cancel(handle).then(
+      (value) => {
+        confirmation = value;
+      },
+      () => {
+        confirmation = { status: 'unknown' };
+      },
+    );
+  };
+  const observe = async (terminalOnly = false) => {
+    if (!handle) throw new AgentError('child_handle_unavailable');
+    for await (const event of definition.observe(handle)) {
+      if (observedTerminal) throw new AgentError('job_event_after_terminal');
+      if (event.type === 'terminal') {
+        if (
+          !['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(event.result.outcome) ||
+          typeof event.result.content !== 'string'
+        )
+          throw new AgentError('invalid_job_result');
+        result = event.result;
+        if (result.modelImages !== undefined) throw new AgentError('job_images_unsupported');
+        if (result.modelContent) {
+          if (
+            result.modelContent.kind !== 'artifact' ||
+            result.modelContent.encoding !== 'utf-8' ||
+            !this.options.validateArtifacts
+          )
+            throw new AgentError('model_content_invalid');
+          await this.options.validateArtifacts(scope, [result.modelContent.reference]);
+        }
+        if (result.artifactRefs?.length) {
+          if (!this.options.validateArtifacts)
+            throw new AgentError('artifact_references_unavailable');
+          await this.options.validateArtifacts(scope, result.artifactRefs);
+        }
+        observedTerminal = true;
+        supervisionEnded = event.supervision === 'ended';
+        if (!supervisionEnded)
+          result = {
+            outcome: 'outcome_unknown',
+            content: 'job_stop_unconfirmed',
+            details: { actualResult: JSON.parse(JSON.stringify(event.result)) as Json },
+          };
+      } else if (!terminalOnly) {
+        const stream = event.type === 'progress' ? 'progress' : event.stream;
+        const content =
+          event.type === 'progress'
+            ? JSON.stringify(event.value)
+            : event.type === 'output'
+              ? event.content
+              : '';
+        await this.options.store.appendExecutionOutput({
+          expectedStoreId: scope.command.originStoreId,
+          owner: scope.owner,
+          executionId,
+          stream,
+          content,
+          ...(event.type === 'output_dropped' ? { droppedBytes: event.bytes } : {}),
+        });
+      }
+    }
+    if (!observedTerminal) throw new AgentError('job_terminal_missing');
+  };
+  try {
+    if (!input.resumedChild && definition.recovery && definition.reconcile) {
+      const extension = scope.bindings?.extensions.find((candidate) =>
+        candidate.jobs?.some(
+          (job) => job.id === definition.id && job.version === definition.version,
+        ),
+      );
+      if (!extension || !definition.recovery.version)
+        throw new AgentError('job_recovery_manifest_unavailable');
+      await this.options.store.sealJobRecoveryManifest({
+        expectedStoreId: scope.command.originStoreId,
+        owner: scope.owner,
+        executionId,
+        manifest: {
+          extensionId: extension.id,
+          extensionVersion: extension.version,
+          adapterId: definition.id,
+          adapterVersion: definition.version,
+          inputSchema: definition.inputSchema,
+          resources: (definition.resources ?? null) as Json,
+          recovery: {
+            version: definition.recovery.version,
+            configuration: structuredClone(definition.recovery.configuration),
+          },
+        },
+      });
+    }
+    let dispatchAuthorization: Awaited<ReturnType<UnifiedExecution['dispatch']>> | undefined;
+    if (input.resumedChild) {
+      const releaseAdmission = await this.options.admitJob?.(definition, scope);
+      let releaseResources: (() => void) | undefined;
+      release = () => {
+        releaseResources?.();
+        releaseAdmission?.();
+      };
+      releaseResources = await this.options.resources.acquire(
+        resources,
+        { sessionId: scope.command.sessionId, workspaceId: scope.workspaceId },
+        scope.signal,
+      );
+    } else {
+      const acquired = await this.acquireDispatch(
+        scope,
+        executionId,
+        definition.id,
+        definition.version,
+        input.request,
+        input.source,
+        resources,
+        {
+          kind: 'job',
+          ...(shellDiagnostic ? { onJobDiagnosticPhase: shellDiagnostic.mark } : {}),
+          admit: (signal) =>
+            this.options.admitJob?.(definition, { ...scope, signal }) ?? Promise.resolve(undefined),
+        },
+      );
+      release = acquired.release;
+      dispatchAuthorization = acquired.authorization;
+      shellDiagnostic?.mark('dispatchAccepted');
+    }
+    const releaseExecutionResources = release;
+    const releaseBinding = scope.bindings?.retain();
+    release = async () => {
+      releaseExecutionResources?.();
+      await releaseBinding?.();
+    };
+    scope.signal.throwIfAborted();
+    attempted = true;
+    handle =
+      (input.resumedChild !== 'activation' ? input.resumedChild : undefined) ??
+      (await definition.start(
+        input.request,
+        bindWindowsShellDiagnostic(
+          {
+            sessionId: scope.command.sessionId,
+            executionId,
+            signal: scope.signal,
+            dispatchAuthorization,
+          },
+          shellDiagnostic,
+        ),
+      ));
+    if (existing.status !== 'running' || !input.resumedChild)
+      await this.options.store.markRunning({
+        expectedStoreId: scope.command.originStoreId,
+        owner: scope.owner,
+        executionId,
+        reference: handle.reference,
+      });
+    shellDiagnostic?.mark('storeRunning');
+    scope.signal.addEventListener('abort', cancel, { once: true });
+    if (scope.signal.aborted) cancel();
+    await observe();
+    if (!supervisionEnded) {
+      cancel();
+      await cancellation;
+    }
+  } catch (error) {
+    if (error instanceof JobStartError) {
+      handle = error.handle;
+      if (!handle) attempted = false;
+    }
+    if (handle && !supervisionEnded) {
+      cancel();
+      await cancellation;
+    }
+    let observedChildCancellation = false;
+    if (error instanceof JobStartError && handle && !observedTerminal) {
+      try {
+        await observe(true);
+        observedChildCancellation = observedTerminal;
+      } catch {
+        /* Keep the original handle when its admission result remains unknown. */
+      }
+    }
+    if (
+      input.resumedChild &&
+      handle &&
+      scope.signal.aborted &&
+      !observedTerminal &&
+      (confirmation?.status === 'stopped' || confirmation?.status === 'already_finished')
+    ) {
+      try {
+        // Only trusted child supervision may read its original Run after a known stop.
+        // An external adapter's stop confirmation does not prove its business result.
+        await observe(true);
+        observedChildCancellation = observedTerminal && supervisionEnded;
+      } catch {
+        /* Preserve unknown when the original child result cannot be verified. */
+      }
+    }
+    if (!observedChildCancellation)
+      result = {
+        outcome: attempted ? 'outcome_unknown' : scope.signal.aborted ? 'cancelled' : 'failed',
+        content:
+          !attempted && error instanceof AuthorizationCheckUnavailableError
+            ? error.message
+            : !attempted && !input.resumedChild && isPublicAuthorizationDeniedError(error)
+              ? authorizationDeniedContent('job', error.reason)
+              : error instanceof AgentError
+                ? error.code
+                : error instanceof JobStartError
+                  ? error.message
+                  : 'job_failed',
+        details: {
+          adapterAttempted: attempted,
+          ...(error instanceof AuthorizationCheckUnavailableError
+            ? { code: error.code, authorizationCheck: error.check }
+            : {}),
+          ...(!attempted && !input.resumedChild && isPublicAuthorizationDeniedError(error)
+            ? { code: error.code, reason: error.reason }
+            : {}),
+          stopConfirmation: confirmation
+            ? (JSON.parse(JSON.stringify(confirmation)) as Json)
+            : null,
+        },
+      };
+  } finally {
+    scope.signal.removeEventListener('abort', cancel);
+    await cancellation;
+  }
+  try {
+    await this.finishJobResult(scope, existing, result!);
+  } finally {
+    try {
+      shellDiagnostic?.finish(result?.outcome ?? 'outcome_unknown');
+    } catch {}
+    if (
+      attempted &&
+      !supervisionEnded &&
+      confirmation?.status !== 'stopped' &&
+      confirmation?.status !== 'already_finished' &&
+      release
+    ) {
+      // An unconfirmed live process still owns its permit; a local error cannot invent exit.
+      this.unconfirmedJobs.set(executionId, { definition, handle, release });
+      release = undefined;
+    } else {
+      await this.disposeJob(executionId, definition, handle, release);
+    }
+  }
+}
+
+export async function finishJobResult(
+  this: UnifiedExecution,
+  scope: StandaloneScope,
+  execution: ExecutionRecord,
+  result: ToolResult,
+): Promise<void> {
+  const owner = {
+    expectedStoreId: scope.command.originStoreId,
+    owner: scope.owner,
+    executionId: execution.id,
+  };
+  for (;;) {
+    let requirements: RequirementEvaluation[] = [];
+    if (result.outcome === 'succeeded') {
+      try {
+        requirements = await this.requirements(scope, 'completion', execution.id);
+      } catch (error) {
+        result = {
+          outcome: 'failed',
+          content: error instanceof AgentError ? error.code : 'necessary_condition_failed',
+          details: { actualResult: JSON.parse(JSON.stringify(result)) as Json },
+        };
+      }
+    }
+    try {
+      await this.options.store.finishExecution({
+        ...owner,
+        status: result.outcome,
+        result: JSON.parse(JSON.stringify(result)) as Json,
+        requirements,
+      });
+      return;
+    } catch (error) {
+      if (
+        !execution.childSessionId ||
+        result.outcome !== 'succeeded' ||
+        !(error instanceof AgentError) ||
+        error.code !== 'child_execution_unsettled' ||
+        !this.options.waitForChange
+      )
+        throw error;
+    }
+    // Late work in the child Session can race the observer's last check. The failed
+    // transaction committed nothing; keep the original Job under this owner and retry its result.
+    for (;;) {
+      const snapshot = await this.options.store.inspectChildSettlement(owner);
+      if (snapshot.outcomeUnknown || snapshot.cancelRequested || scope.signal.aborted) {
+        const cancelled = snapshot.cancelRequested && !snapshot.pending && !snapshot.outcomeUnknown;
+        result = {
+          outcome: cancelled ? 'cancelled' : 'outcome_unknown',
+          content: cancelled ? 'cancel_requested' : 'child_settlement_unconfirmed',
+          ...(result.details !== undefined ? { details: result.details } : {}),
+        };
+        break;
+      }
+      if (!snapshot.pending) break;
+      try {
+        await this.options.waitForChange!(snapshot.cursor, scope.signal, 30000);
+      } catch (error) {
+        if (!scope.signal.aborted) throw error;
+      }
+    }
+  }
+}
+
+export async function disposeJob(
+  this: UnifiedExecution,
+  executionId: string,
+  definition: JobDefinition,
+  handle: JobHandle | undefined,
+  release: (() => void | Promise<void>) | undefined,
+) {
+  try {
+    if (handle) await definition.dispose(handle);
+  } catch (error) {
+    this.unconfirmedJobs.set(executionId, { definition, handle, release: release ?? (() => {}) });
+    throw error;
+  }
+  await release?.();
+}
+
+export async function stopUnconfirmedJobs(this: UnifiedExecution): Promise<void> {
+  await Promise.allSettled(
+    [...this.unconfirmedJobs].map(async ([id, job]) => {
+      if (!job.handle) return;
+      const confirmation = await job.definition.cancel(job.handle);
+      if (confirmation.status !== 'stopped' && confirmation.status !== 'already_finished') return;
+      await job.definition.dispose(job.handle);
+      await job.release();
+      this.unconfirmedJobs.delete(id);
+    }),
+  );
+  // A failed or unconfirmed cancel still owns the original handle and permit.
+  // The host must retain its Store/profile resources rather than claim exit.
+  if (this.unconfirmedJobs.size) throw new AgentError('shutdown_cleanup_unconfirmed');
+}

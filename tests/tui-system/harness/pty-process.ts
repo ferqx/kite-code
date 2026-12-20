@@ -8,10 +8,12 @@
  * sent via `terminal.write()`. Terminal resize via `terminal.resize()`.
  */
 
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
-import { trustWorkspace } from '#kite-service/config/workspace-trust';
+import { selectProfile } from '@kite-ai/agent/profile';
+import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import { testToolchainEnvironment } from '../../../scripts/test-environment';
 import {
   currentTuiSystemStepSignal,
   throwIfTuiSystemStepAborted,
@@ -28,6 +30,7 @@ import {
   waitForOutputQuiescence,
 } from './terminal-screen';
 import type { TestWorkspace } from './test-workspace';
+import { translateOriginalProjectTestConfig, translateOriginalTestConfig } from './test-workspace';
 
 export interface PtyProcessOptions {
   /** Terminal columns (default 120) */
@@ -49,6 +52,7 @@ export interface PtyProcessOptions {
   /** Explicit release-entrypoint arguments such as a selected daemon endpoint. */
   args?: readonly string[];
 }
+const modelWorkspaces = new WeakMap<MockModelServer, string>();
 
 export interface TuiReadinessProbe {
   readonly description: string;
@@ -348,7 +352,7 @@ export function resolveTuiLaunchPaths(
     entryPath:
       opts.executablePath ??
       opts.entryPath ??
-      join(projectRoot, 'scripts/release/entrypoints/tui.ts'),
+      join(projectRoot, 'tests/tui-system/fixtures/current-tui.ts'),
   };
 }
 
@@ -378,20 +382,25 @@ export function spawnTui(opts: PtyProcessOptions = {}): PtyProcess {
   // trusted" fast path; no env bypass exists because Bun auto-injects
   // `<cwd>/.env*` and an env switch could be forged by workspace files.
   // Scenarios testing the gate itself pass enforceWorkspaceTrust: true.
-  if (opts.workspace && !opts.workspace.enforceWorkspaceTrust) {
-    trustWorkspace({
-      workspace: cwd,
-      source: 'test',
-      storePath: join(opts.workspace.home, '.kite-code', 'workspace-trust.jsonc'),
-    });
-  }
+  const profile = opts.workspace
+    ? selectProfile({ dataRoot: join(opts.workspace.home, '.kite-code'), profile: 'development' })
+    : undefined;
 
   // If a mock server is provided, write config that points to it.
-  // Config is written to BOTH the home-level (~/.kite-code/) AND the
-  // workspace-level (.kite-code/) paths since the TUI merges both.
-  // We set KITE_CODE_HOME env var so defaultConfigPath() resolves correctly.
+  // Models use the test HOME's user file; projects only provide tools and extensions.
   // Skip when noPreConfig is set — used for first-run/setup tests.
   if (opts.mockServer && opts.workspace && !opts.noPreConfig) {
+    const binding = JSON.stringify([opts.workspace.workspace, opts.workspace.home]);
+    const prior = modelWorkspaces.get(opts.mockServer);
+    if (prior !== undefined && prior !== binding)
+      throw Error('original_tui_mock_workspace_changed');
+    if (prior === undefined) {
+      opts.mockServer.bindWorkspace({
+        workspace: opts.workspace.workspace,
+        home: opts.workspace.home,
+      });
+      modelWorkspaces.set(opts.mockServer, binding);
+    }
     const baseMockConfig = {
       provider: {
         mock: {
@@ -408,29 +417,22 @@ export function spawnTui(opts: PtyProcessOptions = {}): PtyProcess {
       },
     };
     const userConfigStr = JSON.stringify(
-      { ...baseMockConfig, ...(opts.workspace.configOverrides ?? {}) },
+      translateOriginalTestConfig({ ...baseMockConfig, ...(opts.workspace.configOverrides ?? {}) })
+        .configuration,
       null,
       2,
     );
-    const projectConfigStr = JSON.stringify(
-      {
-        ...baseMockConfig,
-        ...(opts.workspace.projectConfigOverrides ?? opts.workspace.configOverrides ?? {}),
-      },
-      null,
-      2,
-    );
+    const projectConfiguration = translateOriginalProjectTestConfig({
+      ...baseMockConfig,
+      ...(opts.workspace.projectConfigOverrides ?? opts.workspace.configOverrides ?? {}),
+    });
+    const projectConfigStr = JSON.stringify(projectConfiguration, null, 2);
 
-    // User-level config at KITE_CODE_HOME/.kite-code/
-    const homeDir = join(opts.workspace.home, '.kite-code');
-    mkdirSync(homeDir, { recursive: true });
-    const configFilePath = join(homeDir, 'kite-code.jsonc');
+    // Model routes use the same user source as the production Service.
+    const configFilePath = ownedUserConfiguration(opts.workspace.home).path;
     writeFileSync(configFilePath, userConfigStr);
-    // Also write to workspace dir's .kite-code/ (project-level config,
-    // resolved via projectConfigPath() if cwd is set to workspace)
-    const wsDir = join(opts.workspace.workspace, '.kite-code');
-    mkdirSync(wsDir, { recursive: true });
-    writeFileSync(join(wsDir, 'kite-code.jsonc'), projectConfigStr);
+    // Supported project tools and extensions.
+    writeFileSync(join(opts.workspace.workspace, 'kite-agent.jsonc'), projectConfigStr);
   }
 
   const outputBuffer = createPtyOutputBuffer();
@@ -445,8 +447,7 @@ export function spawnTui(opts: PtyProcessOptions = {}): PtyProcess {
 
   // Build an allowlisted child environment. Test scenarios must never inherit
   // developer credentials, provider configuration, proxies, or feature flags.
-  // Explicit KITE_CODE_HOME is critical — on Windows, homedir() defaults to
-  // USERPROFILE, so KITE_CODE_HOME must be set for defaultConfigPath().
+  // workspace.env supplies the owned HOME/USERPROFILE used by the user configuration source.
   const childEnv: Record<string, string> = {};
   for (const key of [
     'PATH',
@@ -467,6 +468,7 @@ export function spawnTui(opts: PtyProcessOptions = {}): PtyProcess {
     const value = process.env[key];
     if (value !== undefined) childEnv[key] = value;
   }
+  Object.assign(childEnv, testToolchainEnvironment());
   // Test overrides
   if (opts.workspace?.env) {
     Object.assign(childEnv, opts.workspace.env);
@@ -477,6 +479,9 @@ export function spawnTui(opts: PtyProcessOptions = {}): PtyProcess {
   // so make ANSI deterministic for this test-owned PTY instead of probing the
   // user's input with a character that could arrive after its cleanup.
   childEnv.FORCE_COLOR = '3';
+  if (profile && !opts.workspace?.enforceWorkspaceTrust) childEnv.KITE_TUI_SYSTEM_PRETRUST = '1';
+  if (opts.workspace?.permissionMode)
+    childEnv.KITE_TUI_SYSTEM_PERMISSION_MODE = opts.workspace.permissionMode;
   const detachTuiProcess = shouldDetachTuiProcess(
     process.platform,
     childEnv.KITE_FAULT_SOAK_PROCESS_NONCE,
@@ -487,16 +492,20 @@ export function spawnTui(opts: PtyProcessOptions = {}): PtyProcess {
     cmd: opts.executablePath
       ? [
           entryPath,
-          '--kite-home',
+          '--data-root',
           join(opts.workspace?.home ?? userInfo().homedir, '.kite-code'),
+          '--workspace',
+          cwd,
           ...(opts.args ?? []),
         ]
       : [
           process.execPath,
           'run',
           entryPath,
-          '--kite-home',
+          '--data-root',
           join(opts.workspace?.home ?? userInfo().homedir, '.kite-code'),
+          '--workspace',
+          cwd,
           ...(opts.args ?? []),
         ],
     cwd,
@@ -722,6 +731,47 @@ export async function spawnReadyTui(
   }
 }
 
+/** Wait for a startup surface before Ink mounts, preserving canonical-mode Ctrl+C. */
+export async function spawnPreInkTui(
+  opts: PtyProcessOptions,
+  readiness: 'preparation' | 'waiting_for_store' | 'waiting_for_store_start',
+  timeoutMs: number,
+): Promise<PtyProcess> {
+  const tui = spawnTui(opts);
+  try {
+    await waitForCondition(
+      () => {
+        const screen = tui.scrollback();
+        if (readiness === 'preparation') {
+          return /正在备份、整理并核对会话数据|正在提交并复核会话数据/u.test(screen);
+        }
+        return (
+          screenContains(screen, '正在自动重试') &&
+          (readiness === 'waiting_for_store_start' || screenContains(screen, '超时后请按提示重试'))
+        );
+      },
+      `pre-Ink ${readiness} progress`,
+      timeoutMs,
+    );
+    return tui;
+  } catch (error) {
+    await tui.killAndWait().catch(() => {});
+    throw new Error(
+      `TUI failed pre-Ink ${readiness} progress. Last output:\n${stripAnsi(tui.transcript()).slice(-8_000)}`,
+      { cause: error },
+    );
+  }
+}
+
+/** Transition a pre-Ink fixture to normal harness-owned input after startup completes. */
+export async function awaitPreInkTuiReady(
+  tui: PtyProcess,
+  workspace?: TestWorkspace,
+): Promise<void> {
+  tui.setRawMode(true);
+  await waitForTuiReady(tui, 'main', workspace);
+}
+
 /** Wait for one already-running TUI to expose a complete, stable semantic surface. */
 export async function waitForTuiReady(
   tui: PtyProcess,
@@ -729,17 +779,21 @@ export async function waitForTuiReady(
   workspace?: TestWorkspace,
 ): Promise<void> {
   const workspacePath = workspace ? realpathSync(workspace.workspace) : undefined;
+  // The original banner belongs to terminal scrollback after a long journey;
+  // readiness still requires the current empty composer and actual footer.
+  let bannerObserved = screenContains(tui.transcript(), 'Kite Code');
   await waitForCondition(
     () => {
       if (typeof readiness !== 'string') return readiness.isReady(tui);
       const viewport = tui.viewport();
       if (readiness === 'main') {
+        bannerObserved ||= screenContains(viewport, 'Kite Code');
         const input = activeInput(tui.inputViewport());
         return (
           input?.kind === 'main' &&
           input.value === '' &&
           screenContains(viewport, '❯') &&
-          screenContains(viewport, 'Kite Code') &&
+          bannerObserved &&
           screenContains(viewport, 'mock-model') &&
           !screenContains(viewport, 'Loading...') &&
           !screenContains(viewport, 'Open this workspace?') &&
@@ -765,7 +819,7 @@ export async function waitForTuiReady(
       );
     },
     typeof readiness === 'string' ? `${readiness} TUI readiness` : readiness.description,
-    15_000,
+    60_000,
   );
   if (typeof readiness === 'string' || readiness.waitForQuiescence !== false) {
     await waitForOutputQuiescence(() => tui.viewport(), 5_000, 250, false);

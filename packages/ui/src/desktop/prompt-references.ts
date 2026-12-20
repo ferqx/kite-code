@@ -1,0 +1,23 @@
+export type PromptReference = {
+  kind: 'file' | 'skill' | 'plugin';
+  id: string;
+  name: string;
+  detail?: string;
+  source?: 'builtin' | 'workspace' | 'user';
+  uri?: string;
+};
+export type PromptReferenceSearchEntry = PromptReference;
+export type PromptReferenceSearchResult = {
+  entries: readonly PromptReferenceSearchEntry[];
+  cacheable?: boolean;
+};
+export type PromptReferenceCache = Map<
+  string,
+  { revision: string; entries: readonly PromptReferenceSearchEntry[] }
+>;
+export {
+  addPromptReference,
+  joinPromptReferences,
+  type PromptCapabilityReference,
+  splitPromptReferences,
+} from '@kite-ai/plugins';

@@ -6,13 +6,15 @@
 
 验证：`bun run check:pre-release-architecture`、`bun run check:runtime-packages`、`bun run check:core-boundary`、`bun run typecheck`、`bun test packages/runtime-contract/test packages/runtime-spi/test packages/agent-kernel/test packages/runtime-host/test packages/builtin-runtime/test packages/runtime-storage-sqlite/test`、`bun run --cwd packages/kite-local-runtime test`、`bun run --cwd apps/kite-service test`、`bun run --cwd apps/kite-cli test`。
 
-相关：ADR-0128、ADR-0137、ADR-0138、ADR-0140、ADR-0142、ADR-0143、ADR-0152、ADR-0153；模块局部边界见各 workspace README。
+相关：[Agent Note 0128](../../.agents/notes/implemented/simplification/2026-08-23-pre-release-clean-cutover-module-boundaries.md)、[Agent Note 0137](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md)、[Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md)、[Agent Note 0140](../../.agents/notes/implemented/process/2026-08-26-workspace-documentation-authority-v2.md)、[Agent Note 0142](../../.agents/notes/implemented/feature/2026-08-26-runtime-server-client-protocol-boundary.md)、[Agent Note 0143](../../.agents/notes/implemented/bug-fix/2026-08-26-local-runtime-presentation-fidelity.md)；模块局部边界见各 workspace README。
 
 物理本机默认拓扑是每个TUI/CLI invocation一个parent-owned stdio App Server；source/installed按各自profile共享多连接
 `kite-session.sqlite`，同Session writer由generation/revision fence裁决，普通启动没有HTTP listener。显式`kite server start`可创建
 同一composition的多client Unix socket/Windows named-pipe daemon，但默认client不发现它。Workspace仍是逻辑admission/execution scope，
 不对应独立Worker进程或DB。旧 Service/Web 控制面不是当前运行入口。详见
 [`本机 App Server 与 Durable Session Runtime`](app-server-local-runtime.md)。
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
 ## 总览
 
@@ -33,6 +35,10 @@ Agent → Capability → Policy → Execution → Verification
 | Execution | Runtime Host lifecycle + Builtin concrete mechanisms + App composition | ack 后执行一次，形成 receipt/unknown/terminal，并完成 cleanup |
 | Verification | Builtin verifier + Kernel verification domain | 从 Receipt/Artifact/注入 port 形成 evidence，由 Kernel 决定通过、修复、重规划、补偿或 waiver |
 
+桌面 renderer 仅消费 Native owner 的环境无关 `/client/protocol` 组合及 Runtime/Protocol/App contracts，通过冻结的具名 preload bridge 连接 Electron main-owned 配套 Service；不能导入 Electron、Node/Bun、Native I/O、Host、Store 或 Service concrete source。Electron 主进程单独拥有窗口、项目/Git/编辑器和 stdio lifecycle，不取得 Runtime 业务 authority。当前实现与验证限制见[桌面 owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/README.md)。
+
+Web 与桌面共同消费[共享 React 页面](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/kite-client-ui/README.md)。共享包不依赖任何 Runtime、协议、Host、Native 或 app workspace；两个入口只注入各自真实数据与已授权操作。页面复用不扩大 Browser principal 权限，也不将展示状态提升为执行权威。
+
 ## Client Contract 与 SPI
 
 `@kite-ai/runtime-contract` 是 client-facing 的 App semantic contract，不是 wire protocol。command、query、可序列化 subscription spec、封闭 client event 与 projection 分别位于独立模块；presentation/capability/observability 只携带中立数据。Contract 不包含 Kernel state、Host lifecycle、Provider handle、SQLite 类型、wire envelope 或 TUI block。
@@ -41,11 +47,11 @@ Agent → Capability → Policy → Execution → Verification
 
 `@kite-ai/runtime-spi` 是 provider-neutral compile-time port。capability、execution、model context 与 module lifecycle 分文件定义；filesystem、sandbox、MCP、Subagent、Verification 与 Tool Pipeline 继续使用独立 domain port。SPI 不拥有具体 Builtin schema、Policy decision、Host session 或 App composition。
 
-## Runtime Server 与 Local Service client contract：十六个workspace、一个当前 concrete composition
+## Runtime Server 与 Local Service client contract：十八个workspace、一个当前 concrete composition
 
-Runtime package Gate当前检查十六个workspace（含private Web App）：`agent-api-contract`、`agent-api-client`、`runtime-contract`、`runtime-protocol`、`runtime-server`、
+Runtime package Gate当前检查十八个workspace（含 private Web、Desktop App 与共享 UI）：`agent-api-contract`、`agent-api-client`、`runtime-contract`、`runtime-protocol`、`runtime-server`、
 `runtime-client`、`kite-app-contract`、`kite-local-runtime`、`agent-kernel`、`runtime-spi`、`runtime-host`、
-`runtime-storage-sqlite`、`builtin-runtime`、`apps/kite-cli`、private `apps/kite-service`与`apps/kite-web`。核心graph不把Web App算作
+`runtime-storage-sqlite`、`builtin-runtime`、`apps/kite-cli`、private `apps/kite-service`、`apps/kite-web`、`apps/kite-desktop`与`kite-client-ui`。核心graph不把Web App算作
 Runtime composition owner；它们不是可互换Runtime。依赖和authority必须
 保持下列层级：
 
@@ -65,8 +71,12 @@ runtime-storage-sqlite ───────────────────
 builtin-runtime ──────────────────────────────────────────→ runtime-contract + runtime-spi
 apps/kite-cli ─────────────────────────────────────────────→ app-contract + local-runtime + client + contract
 apps/kite-service ─────────────────────────────────────────→ agent-api-contract + app-contract + local-runtime + client + server + host + builtin + sqlite + protocol + contract + spi
-apps/kite-web ─────────────────────────────────────────────→ agent-api-client + agent-api-contract
+kite-client-ui ────────────────────────────────────────────→ ∅（仅 React 与 Markdown 等展示依赖）
+apps/kite-web ─────────────────────────────────────────────→ agent-api-client + agent-api-contract + kite-client-ui
+apps/kite-desktop ─────────────────────────────────────────→ app-contract + local-runtime + client + contract + protocol + kite-client-ui
 ```
+
+主工具审批展示由 Service 的 `auto_review.requested/completed` 映射为封闭 `tool.review`，Contract、Protocol codec/mapper 和 Desktop live/history 保留同一 toolId 与审查状态；人工批准的可选 grant 只保留真实 approve_once／same_command。该链路只补充安全展示事实，既有审批 queue、授权与执行 owner 不变，技术异常转人工而非被 UI 推断为拒绝。
 
 `runtime-protocol` 拥有精确、browser-safe、framing-neutral 的 Runtime Protocol V2（JSON-RPC 2.0）DTO/codec、allowlist、schema 与 limits；不拥有 Runtime execution、listener、Workspace 或 client-state authority。`runtime-server` 只拥有 connection state、initialize/routing、subscription multiplexing、bounded outbound delivery 与 connection shutdown，并且 core 只接受 abstract duplex logical-message connection。它仅注入 `RuntimeAccess` 和 App-owned admission，不得创建 Host、Kernel、Builtin module、Store、SQLite reader 或 listener。`runtime-client` 拥有 request correlation、reconnect/resubscribe、generation/snapshot state 与 `RuntimeHistoryClient` interface；不依赖 Server concrete type、Host、storage 或 UI。
 
@@ -93,7 +103,7 @@ codec并实现Native connector；package不组合Store或Runtime业务owner；cl
 Runtime或Store；Browser read context直接复用同一`kite-session.sqlite` Directory/Runtime/History/Checkpoint authority。Agent context仍可由
 内部Worker carrier以query-only private Runtime logical connection承载。Web只依赖client与contract，不依赖Service或Runtime package。
 
-`apps/kite-service/src/composition.ts` 负责具体 Runtime 依赖组装。默认 App Server owner 先打开当前 profile 的 `kite-session.sqlite`，注入 Session Store、Builtin assembly、Host、Runtime Server、History 与 App Control。物理/逻辑版本和非默认 adapter 的范围只在[Storage 格式与入口](../../packages/runtime-storage-sqlite/README.md#格式与实际入口)完整维护。
+`apps/kite-service/src/composition.ts` 负责具体 Runtime 依赖组装。默认 App Server owner 先打开当前 profile 的 `kite-session.sqlite`，注入 Session Store、Builtin assembly、Host、Runtime Server、History 与 App Control。物理/逻辑版本和非默认 adapter 的范围只在[Storage 格式与入口](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/README.md#格式与实际入口)完整维护。
 
 一个 App Server process 可访问多个持久 Session，context 按完整 Project/Workspace identity 隔离；同一 Session 的多进程写入由持久 execution authority 裁决。不能把保留的 Worker factory 或旧 adapter 当成默认第二 writer，不使用 try-new-catch-old fallback。
 
@@ -126,7 +136,7 @@ Kernel 是唯一 state/event/reducer/scheduler authority：
 - Kernel 不读 clock、random、filesystem、network 或 Provider；Host 必须把 identity、time 与 observed facts 显式投影为 input；
 - schema/protocol/format 数字只作为 metadata 值，不作为类型或文件身份。
 
-State 只有一个当前写入 shape。当前 codec 继续读取同一 schema/epoch 内有明确白名单和测试的退休事件字段；ADR-0138 另外允许 exact 已知历史 profile 在选中单个会话后投影为当前 State。迁移只保留安全历史，清空 approval/grant/effect authority；未知格式在发现阶段静默忽略，不猜测、不改写。恢复 Session 时，State 的 Workspace path 与 Project digest 是不可拆分的 retained identity，不能与调用方当前 checkout 路径混合；Coordinator admission 必须先于 Session registry publication。checksum/revision/project/workspace identity 漂移、event tail 非法或 recovery evidence 不完整仍只让所属会话 fail closed。
+State 只有一个当前写入 shape。当前 codec 继续读取同一 schema/epoch 内有明确白名单和测试的退休事件字段；[Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md) 另外允许 exact 已知历史 profile 在选中单个会话后投影为当前 State。迁移只保留安全历史，清空 approval/grant/effect authority；未知格式在发现阶段静默忽略，不猜测、不改写。恢复 Session 时，State 的 Workspace path 与 Project digest 是不可拆分的 retained identity，不能与调用方当前 checkout 路径混合；Coordinator admission 必须先于 Session registry publication。checksum/revision/project/workspace identity 漂移、event tail 非法或 recovery evidence 不完整仍只让所属会话 fail closed。
 
 ## Capability、Policy 与 Tool Pipeline
 
@@ -144,7 +154,7 @@ Kernel 拥有 authorization、approval binding、resource admission 与 ToolOutc
 Host 的通用 event-batch admission 是 capability/Tool 终态屏障：任何直接 `tool.*` terminal 都会先闭合同一 Tool 下全部
 `recorded|running` capability invocation；App 中会间接终结 Tool 的 reviewer/approval producer 也必须在同一 batch 提供
 等价 terminal fact。该屏障按 Tool identity 匹配全部 invocation，不依赖可选 receipt 字段，也不能在 invariant 失败后用
-取消外层 turn 掩盖半终态。
+取消外层 turn 掩盖半终态。`turn.aborted` 使未结算的审批 Tool 隐式取消时，Host 在同一批次先补齐其活动 Capability 的 unknown 终态，保留未确认的外部结果。
 
 Filesystem mutation 必须在同一 acknowledged attempt 下提交 intent、mutation-ready、preimage Artifact 与 terminal observation；Subagent suspension 必须提交 parent attempt、private continuation Artifact、blocked Tool identity 与 exact review event。任何 clone、cross-parent、stale revision 或持久失败都在 dispatch/terminal 发布前 fail closed。
 
@@ -156,6 +166,7 @@ Runtime Host 按职责分为 `host/`、`lifecycle/`、`execution/`、`kernel-ada
 - 在 Provider work 前完成 attempt acknowledgement；
 - 管理 cancellation、cleanup barrier、effect lease 与 restart recovery；
 - 对 durable notification 保留 revision history，对 gap 返回 snapshot；ephemeral stream 使用 monotonic sequence；
+- 同 revision 的 model／封闭 Run lifecycle enrichment 由 Runtime Contract 定义，Host 与 Client 一致判定；已有 subscriber 收到无事件快照，retained replay 保留原始 event，事件内容漂移不得改写已发布事实。完整正文在订阅缺口后仍由 History 校准，projection 就绪不替代消息完整性；
 - 只翻译 Kernel facts，不解释具体工具结果、Prompt、Skill 或 MCP 业务语义；
 - 使用冻结 snapshot 创建一个 capability execution port，不提供 registry-taking alternate factory。
 
@@ -165,9 +176,9 @@ Builtin concrete operation modules位于 `git/model/planning/subagent/verificati
 
 App Session 的执行权威位于 Runtime Host；Service 只保留面向命令的局部适配：
 
-- `session-lifecycle` 管理列表、加载、删除与命名；
+- [Service composition](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/src/composition.ts) 通过 Runtime History 与 Store 快照提供 Session 列表、加载和事件读取；生命周期命令由 Host 与 Storage owner 受理；
 - `rewind-service` 管理 checkpoint preview/fork/restore；
-- `planning-mode-service` 只通过 live Kernel control 改变 planning；
+- [turn-command-decision](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/src/bootstrap/runtime/turn-command-decision.ts) 与 [turn-coordinator](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/src/bootstrap/runtime/turn-coordinator.ts) 通过 live Kernel control 生成 Plan 模式进入事件；
 - `context-compaction-service` 复用同一 Host control、Model Gateway、effect lease 与 storage ports；
 - `runtime-host/src/host/session-registry.ts` 管理每个 Session 的 mailbox、revision fencing、lifecycle 与 recovery；
 - Runtime Client/Service projection 形成 Session/TUI 可消费投影，Service 不再提供独立 legacy session-manager/session-runtime registry。
@@ -232,7 +243,7 @@ Approval rejection的durable settlement同样只由当前turn的事实决定：i
 
 ## SQLite storage
 
-`@kite-ai/runtime-storage-sqlite` 是 Host storage port 的 SQLite adapter。默认 App Server 使用 Session Store owner；物理格式、逻辑 epoch 与保留的旧布局见[Storage 入口表](../../packages/runtime-storage-sqlite/README.md#格式与实际入口)。不能把 adapter.ts 的旧 profile lifecycle 视为默认数据库 owner。
+`@kite-ai/runtime-storage-sqlite` 是 Host storage port 的 SQLite adapter。默认 App Server 使用 Session Store owner；物理格式、逻辑 epoch 与保留的旧布局见[Storage 入口表](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/README.md#格式与实际入口)。不能把 adapter.ts 的旧 profile lifecycle 视为默认数据库 owner。
 
 跨包不变量：
 
@@ -240,9 +251,9 @@ Approval rejection的durable settlement同样只由当前turn的事实决定：i
 - Session execution generation、revision 和 lease 校验在写入事务内完成；同一 applied command 的 State/event/snapshot/Run 与 scoped receipt 按所属事务原子提交。
 - receipt 以 scope/commandId/digest 识别原决定；close/delete 保留，fork 不复制 source receipt，不以 TTL 或容量裁剪破坏重放语义。
 - 读取不取得执行权限；Directory/History/Checkpoint 的投影不能取代严格 Session 恢复检查。恢复点顺序使用 durable event position，不按显示时间猜测。
-- 默认 Session Store 不自动导入旧文件；非默认 migration/compatibility reader 只能在其明确 profile 和调用范围内使用，不建立 dual write 或执行 fallback。
+- 默认 Session Store 的普通业务读取只接受当前格式；启动准备在独占维护与连续性校验下，才可将已验证的旧 Store 来源转换为私有候选并发布。准确来源、版本和失败边界以[本机 App Server Store 契约](app-server-local-runtime.md#store-与版本)为准；不建立 dual write 或执行 fallback。
 
-事务、Artifact、Run coverage、fork/rewind 与版本内检查的完整实现约束分别见[事务](../../packages/runtime-storage-sqlite/docs/transactions-and-state.md)、[恢复](../../packages/runtime-storage-sqlite/docs/authority-and-recovery.md)、[查询](../../packages/runtime-storage-sqlite/docs/queries-and-artifacts.md)。Ack、Receipt、terminal 与 cleanup 的顺序不得因 adapter 选择而改写。
+事务、Artifact、Run coverage、fork/rewind 与版本内检查的完整实现约束分别见[事务](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/transactions-and-state.md)、[恢复](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/authority-and-recovery.md)、[查询](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/queries-and-artifacts.md)。Ack、Receipt、terminal 与 cleanup 的顺序不得因 adapter 选择而改写。
 
 ## MCP、Subagent 与 Verification
 
@@ -254,10 +265,10 @@ Verification 只消费已提交 Receipt、Artifact 与注入的 Shell/MCP port�
 
 ## 完成与静态门禁
 
-生产命名使用领域职责；旧 alias、双路径、fallback dispatcher、版本 façade 与长期 allowlist 均禁止。当前架构由以下 Gate 共同验证：
+生产业务模块使用领域职责命名；旧 alias、双路径、fallback dispatcher、版本 façade 与长期 allowlist 均禁止。已验证旧 Store 的转换只属于 SQLite Store 启动维护 owner，旧写入者观测只属于迁移准入 owner；两者可以使用准确旧版本身份，但不能向普通业务读写、Host 或客户端扩散，也不能据此放宽其他生产源码的命名约束。当前架构由以下 Gate 共同验证：
 
-- `check:pre-release-architecture`：命名、目录、封闭 compatibility owner、唯一 composition root、Runtime→TUI、current SQLite writer 与 required domain files；Service raw log projector等必需源码不得命中通用`logs` ignore规则，必须显式纳入版本控制；
-- `check:runtime-packages`：十六个workspace、依赖图、exports、deep import、cycle 与唯一 concrete composition authority；
+- `check:pre-release-architecture`：生产业务命名、受控 Store 转换与迁移准入边界、唯一 composition root、Runtime→TUI、current SQLite writer 与 required domain files；它不能用泛化版本名豁免或永久例外清单掩盖新的兼容分叉。Service raw log projector 等必需源码不得命中通用 `logs` ignore 规则，必须显式纳入版本控制；
+- `check:runtime-packages`：十八个workspace、依赖图、exports、deep import、cycle 与唯一 concrete composition authority；
 - `check:core-boundary`：Kernel/Host/Builtin/App、filesystem、sandbox、Tool Pipeline 与 Model authority；
 - `check:docs-impact` / `check:docs`：实现与当前文档共同收敛。
 
@@ -265,4 +276,4 @@ Verification 只消费已提交 Receipt、Artifact 与注入的 Shell/MCP port�
 
 Package/App 的职责、允许依赖、公开入口与局部不变量由各自 README 拥有；本页只定义跨 workspace 的 Runtime
 authority 和依赖方向。TUI 展示与系统测试规范位于 `apps/kite-cli/docs/`，测试归属与默认执行位于
-`tests/README.md`。ADR、book、plan、completed、design、deprecated 和索引不替代 current authority。
+`tests/README.md`。Agent Notes、历史资料、计划和索引不替代 current authority。

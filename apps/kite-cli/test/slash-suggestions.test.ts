@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { findSlashCommandDefs, SLASH_COMMANDS } from '../src/tui/hooks/useSlashSuggestions';
+import { findSlashCommandDefs, SLASH_COMMANDS } from '../src/tui/hooks/use-slash-suggestions';
 
 describe('slash command suggestions', () => {
   test('suggests /mcp with its management hint', () => {
@@ -24,6 +24,7 @@ describe('slash command suggestions', () => {
       'export',
       'context',
       'status',
+      'background',
       'clear',
       'help',
       'exit',

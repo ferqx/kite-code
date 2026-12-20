@@ -4,9 +4,9 @@ import type {
   RuntimeClientEvent,
   RuntimeInteractionQueueProjection,
 } from '@kite-ai/runtime-contract';
-import { createInitialState } from '../src/tui/initialState';
+import { createInitialState } from '../src/tui/initial-state';
 import { eventReducer } from '../src/tui/reducers';
-import { handleClientEventAction } from '../src/tui/reducers/handleClientEvent';
+import { handleClientEventAction } from '../src/tui/reducers/handle-client-event';
 import type { OutputBlock, TuiRuntimeAuthorityProjection, TuiState } from '../src/tui/types';
 import { acceptedEnvelope } from './helpers/accepted-envelope';
 
@@ -254,7 +254,7 @@ describe('TUI projector convergence invariants', () => {
         expect.objectContaining({
           kind: 'subagent',
           subagentId: 'child-live-at-terminal',
-          status: 'cancelled',
+          status: 'suspended',
           presentationState: 'sealed',
         }),
       ]),

@@ -66,6 +66,7 @@ describe('TUI PTY System — Session Lifecycle', () => {
 
       // Wait for the mock model response
       await waitForText(() => tui.viewport(), 'First session response!', 15000);
+      await submitCommand(tui, '/session rename Message in session A');
 
       const output = tui.viewport();
       expect(screenContains(output, 'Message in session A')).toBe(true);
@@ -129,6 +130,7 @@ describe('TUI PTY System — Session Lifecycle', () => {
 
       // Wait for the second model response
       await waitForText(() => tui.viewport(), 'Second session response!', 15000);
+      await submitCommand(tui, '/session rename Message in session B');
       await waitForCondition(
         () => {
           const observation = observePersistedSessionIds(workspace);
@@ -197,7 +199,12 @@ describe('TUI PTY System — Session Lifecycle', () => {
         },
         'session selector to load both persisted sessions',
         10_000,
-      );
+      ).catch((error) => {
+        throw new Error(
+          `Original Session selector did not expose both durable Sessions. Viewport:\n${tui.viewport()}\nStore observation:\n${JSON.stringify(observePersistedSessionIds(workspace))}`,
+          { cause: error },
+        );
+      });
 
       const panelOutput = tui.viewport();
       expect(screenContains(panelOutput, '会话列表')).toBe(true);
@@ -262,7 +269,7 @@ describe('TUI PTY System — Session Lifecycle', () => {
 
       // Press D to trigger delete confirmation
       tui.write('D');
-      await waitForText(() => tui.viewport(), '确认', 5000);
+      await waitForText(() => tui.viewport(), '删除确认', 5000);
 
       const confirmOutput = tui.viewport();
       // Confirmation dialog should appear
@@ -343,7 +350,7 @@ describe('TUI PTY System — Session Lifecycle', () => {
 
       // Press D to trigger delete confirmation
       tui.write('D');
-      await waitForText(() => tui.viewport(), '确认', 5000);
+      await waitForText(() => tui.viewport(), '删除确认', 5000);
 
       const confirmOutput = tui.viewport();
       expect(screenContains(confirmOutput, '删除确认')).toBe(true);

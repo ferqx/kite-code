@@ -1,0 +1,257 @@
+.kite-client .generated-image-stage {
+  position: relative;
+  min-width: 0;
+}
+.kite-client .generated-images[data-multiple] {
+  --thumbnail-gutter: calc(var(--ui-scrollbar-width) + 2px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(clamp(36px, 18%, 60px) + var(--thumbnail-gutter));
+  gap: 10px;
+  width: min(100%, calc(338px + var(--thumbnail-gutter)));
+}
+.kite-client .generated-images[data-multiple] .generated-image-stage {
+  aspect-ratio: 1 / 1;
+}
+.kite-client .generated-images[data-multiple] .generated-image-slide {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+.kite-client .generated-image-slide[aria-hidden="true"] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.kite-client
+  .generated-images[data-multiple]
+  .generated-image-slide
+  > :is(.tool-activity, .tool-detail-status) {
+  width: 100%;
+  max-height: 100%;
+  margin: 0;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--card);
+  overflow-y: auto;
+}
+.kite-client .generated-image-rail {
+  position: relative;
+  max-height: 268px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.kite-client .generated-image-thumbnails {
+  position: absolute;
+  inset: 0;
+  padding-inline-end: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+}
+.kite-client .generated-image-thumbnails > button {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  aspect-ratio: 1;
+  width: min(100%, 60px);
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  background: var(--field-background);
+  cursor: pointer;
+}
+.kite-client .generated-image-thumbnails > button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2px solid transparent;
+}
+.kite-client .generated-image-thumbnails > button:hover::after {
+  border-color: var(--muted-foreground);
+}
+.kite-client .generated-image-thumbnails > button[aria-pressed="true"]::after {
+  border-color: #249dff;
+}
+.kite-client .generated-image-thumbnails > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -5px;
+}
+.kite-client .generated-image-thumbnails img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.kite-client .generated-image-thumbnails svg {
+  color: var(--destructive);
+}
+
+.kite-client .generated-image {
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--muted);
+}
+.kite-client .generated-images[data-multiple] .generated-image {
+  min-width: 100%;
+  height: 100%;
+  background: var(--card);
+}
+.kite-client .tool-activity > .image-generation-notice {
+  margin: 3px 0 0 20px;
+  max-width: 40em;
+  line-height: 1.55;
+}
+.kite-client .generated-image[data-pending] {
+  border-radius: 24px;
+}
+.kite-client .generated-image:is([data-pending], [data-revealing]) {
+  background: #f1f2f4;
+}
+.kite-client .generated-image[data-pending] .message-attachments {
+  visibility: hidden;
+}
+.kite-client .image-generation-progress {
+  position: absolute;
+  inset: 0;
+  color: #525861;
+}
+.kite-client .image-generation-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 6.5px 6.5px, currentColor, transparent 1.35px) 0 0 / 12px 12px;
+  opacity: 0.58;
+  mask-image: radial-gradient(ellipse 42% 32%, #000, rgb(0 0 0 / 72%) 32%, transparent);
+  mask-size: 170% 156%;
+  mask-position: 76% 36%;
+  mask-repeat: no-repeat;
+}
+.kite-client .image-generation-badge {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 86px;
+  padding: 0 14px;
+  border: 1px solid #dedfe2;
+  border-radius: 999px;
+  background: #fff;
+  color: #0068c5;
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 600;
+  height: 44px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.kite-client .image-generation-badge small {
+  font-size: 12px;
+  font-weight: 500;
+}
+.kite-client .image-generation-progress:not([aria-valuenow]) .image-generation-badge {
+  font-size: 14px;
+}
+:is(.dark, [data-theme="dark"]) .generated-image:is([data-pending], [data-revealing]) {
+  background: #2a2a2a;
+}
+:is(.dark, [data-theme="dark"]) .image-generation-progress {
+  color: #fff;
+}
+:is(.dark, [data-theme="dark"]) .image-generation-badge {
+  border-color: #393939;
+  background: #1c1c1c;
+  color: #249dff;
+}
+.kite-client .generated-image[data-revealing] .image-generation-progress {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kite-client .image-generation-progress::before {
+    animation: image-generation-wave 7s ease-in-out infinite alternate;
+  }
+  .kite-client .image-generation-progress[data-paused]::before,
+  .kite-client .generated-image-slide[aria-hidden="true"] .image-generation-progress::before {
+    animation-play-state: paused;
+  }
+  .kite-client .generated-image[data-revealing] {
+    transition:
+      width 360ms ease,
+      aspect-ratio 360ms ease,
+      border-radius 360ms ease;
+  }
+  .kite-client .generated-image[data-revealing] .message-attachments {
+    animation: generated-image-in 360ms ease;
+  }
+  .kite-client .generated-image[data-revealing] .image-generation-progress {
+    animation: generated-image-out 360ms ease;
+  }
+}
+@keyframes generated-image-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes generated-image-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes image-generation-wave {
+  0% {
+    mask-position: 76% 36%;
+  }
+  45% {
+    mask-position: 35% 65%;
+  }
+  72% {
+    mask-position: 23% 46%;
+  }
+  100% {
+    mask-position: 63% 30%;
+  }
+}
+.kite-client
+  .generated-image
+  :is(
+    .message-attachments,
+    .message-attachments-list,
+    .composer-attachment,
+    .composer-attachment-preview
+  ) {
+  width: 100%;
+  height: 100%;
+  flex-basis: 100%;
+  border: 0;
+  background: transparent;
+}
+.kite-client .generated-image .native-user-image img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.kite-client .generated-image :is(.message-attachments-navigation, .composer-attachment-name) {
+  display: none;
+}

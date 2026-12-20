@@ -1,0 +1,87 @@
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select[data-slot="native-select"],
+  select[data-slot="native-select"]::picker(select) {
+    appearance: base-select;
+  }
+
+  select[data-slot="native-select"] {
+    --native-select-max-height: min(280px, calc(50dvb - 24px));
+    --native-select-padding: var(--selection-panel-padding, 4px);
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    white-space: nowrap;
+  }
+
+  select[data-slot="native-select"]::picker(select) {
+    position-area: block-end span-all;
+    position-try-fallbacks: flip-block;
+    position-try-order: most-block-size;
+    justify-self: anchor-center;
+    inline-size: max-content;
+    min-inline-size: min(anchor-size(width), calc(100vi - 16px));
+    max-inline-size: calc(100vi - 16px);
+    margin: 4px 8px;
+    padding: var(--native-select-padding);
+    border: 1px solid var(--border);
+    border-radius: var(--selection-panel-radius, 16px);
+    background: var(--card);
+    color: var(--foreground);
+    box-shadow: var(--selection-panel-shadow);
+    overflow: hidden;
+  }
+
+  select[data-slot="native-select"] > optgroup {
+    display: block;
+    max-block-size: max(
+      0px,
+      calc(var(--native-select-max-height) - 2 * var(--native-select-padding) - 2px)
+    );
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+
+    @media (forced-colors: none) {
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+
+      @supports selector(::-webkit-scrollbar) {
+        scrollbar-width: auto;
+        scrollbar-color: auto;
+
+        &::-webkit-scrollbar {
+          width: var(--ui-scrollbar-width, 8px);
+        }
+
+        &::-webkit-scrollbar-button {
+          display: none;
+        }
+
+        &::-webkit-scrollbar-track {
+          background: transparent;
+        }
+
+        &::-webkit-scrollbar-thumb {
+          border: 1px solid transparent;
+          border-radius: 9999px;
+          background: var(--scrollbar-thumb);
+          background-clip: padding-box;
+        }
+
+        &::-webkit-scrollbar-thumb:hover {
+          background: var(--scrollbar-thumb-hover);
+          background-clip: padding-box;
+        }
+      }
+    }
+  }
+
+  select[data-slot="native-select"] > optgroup::before {
+    display: none;
+  }
+
+  select[data-slot="native-select"] option {
+    min-inline-size: 0;
+    border-radius: var(--selection-option-radius, 8px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

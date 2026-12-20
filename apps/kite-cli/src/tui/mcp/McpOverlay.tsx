@@ -9,7 +9,7 @@ import {
 } from 'react';
 import OverlayFrame, { type OverlayShortcut, OverlayShortcutBar } from '../components/OverlayFrame';
 import { OverlayEmptyState, OverlayMessage, OverlaySummary } from '../components/OverlayPrimitives';
-import { useOverlayHeight } from '../hooks/useOverlayHeight';
+import { useOverlayHeight } from '../hooks/use-overlay-height';
 import McpSelect from './McpSelect';
 import {
   type AddDraft,

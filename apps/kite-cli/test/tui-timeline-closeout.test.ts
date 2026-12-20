@@ -4,13 +4,13 @@ import type {
   RuntimeClientEvent,
   RuntimeClientInteraction,
 } from '@kite-ai/runtime-contract';
-import { createInitialState } from '../src/tui/initialState';
+import { createInitialState } from '../src/tui/initial-state';
 import {
   outputBlockVisualDigest,
   projectOutputBlockTimeline,
 } from '../src/tui/presentation/timeline';
 import { eventReducer } from '../src/tui/reducers';
-import { handleClientEventAction } from '../src/tui/reducers/handleClientEvent';
+import { handleClientEventAction } from '../src/tui/reducers/handle-client-event';
 import type { OutputBlock, TuiRuntimeAuthorityProjection, TuiState } from '../src/tui/types';
 import { acceptedEnvelope } from './helpers/accepted-envelope';
 

@@ -1,0 +1,951 @@
+.kite-client .web-search-sources {
+  font-size: var(--ui-text-size);
+  overflow-wrap: anywhere;
+  margin-block: 0.5rem;
+}
+.kite-client .web-search-sources,
+.kite-client .web-search-sources li {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.kite-client .web-search-sources ul {
+  padding-inline-start: 1.25em;
+}
+.kite-client .web-search-sources a {
+  text-decoration: underline;
+}
+
+/* Ordinary search is an inline reading trail, not a second results panel. */
+.kite-client .web-search-receipt {
+  margin: 0.13rem 0 0.32rem;
+  color: var(--foreground);
+}
+.kite-client .search-receipt-query,
+.kite-client .search-receipt-status {
+  display: block;
+  margin: 0 0 0.32rem;
+  color: var(--muted-foreground);
+}
+.kite-client .search-receipt-viewport {
+  height: auto;
+  max-height: 160px;
+  max-inline-size: 40rem;
+}
+.kite-client .web-search-receipt .search-receipt-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.32rem 0.42rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.kite-client .web-search-receipt .search-receipt-list > li {
+  min-width: 0;
+  margin: 0;
+}
+.kite-client .web-search-receipt .search-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.33rem;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0.13rem 0.52rem;
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  color: color-mix(in srgb, var(--foreground) 48%, var(--muted-foreground));
+  text-decoration: none;
+  font-size: 0.8rem;
+  line-height: 1.23rem;
+  font-weight: 400;
+}
+.kite-client .web-search-receipt .search-source-link:hover,
+.kite-client .web-search-receipt .search-source-link:focus-visible {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--foreground);
+}
+.kite-client .search-source-mark {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.kite-client .search-source-mark canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.kite-client .search-source-title {
+  min-width: 0;
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .search-receipt-viewport:focus-visible,
+.kite-client .web-search-receipt .search-source-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .kite-client .web-search-receipt .search-source-link {
+    color: LinkText;
+    text-decoration: underline;
+  }
+}
+
+/* Native provider settings: presentation only; connection and credential intent stays in the host. */
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) {
+  container: provider-settings / inline-size;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) svg {
+  width: var(--ui-icon-size, 14px);
+  height: var(--ui-icon-size, 14px);
+  flex: 0 0 auto;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-workspace {
+  display: grid;
+  gap: 24px;
+  align-items: start;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-directory {
+  min-width: 0;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 21px;
+  font-weight: 650;
+  line-height: 1;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-mark-compatible {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  letter-spacing: -2px;
+  padding-right: 2px;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  opacity: 0.55;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-badge.is-configured
+  .provider-status-dot {
+  background: var(--success);
+  opacity: 1;
+}
+.kite-client .desktop-settings .provider-panel-content {
+  container: provider-editor / inline-size;
+  max-width: none;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-editor-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-editor-heading
+  > div {
+  min-width: 0;
+  flex: 1;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-editor-heading
+  h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-editor-heading
+  p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-icon-button {
+  width: 30px;
+  min-height: 30px;
+  padding: 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-form-section {
+  padding: 0 0 20px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-form-section:last-child {
+  border-bottom: 0;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-form-section
+  h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 14px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-form-section
+  h4
+  svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-editor
+  .provider-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 7px;
+  margin: 0;
+  font-size: var(--ui-text-size);
+  font-weight: 400;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-form-section
+  > .provider-field
+  + .provider-field,
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-field-help
+  + .provider-field,
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-form-grid
+  + .provider-field {
+  margin-top: 14px;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-field-optional {
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 400;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-field
+  :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="textarea"]) {
+  width: 100%;
+  font-weight: 400;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-field
+  textarea {
+  resize: vertical;
+  min-height: 80px;
+  font-family: var(--font-mono);
+  font-size: var(--ui-text-size);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-field
+  :is(input, textarea)::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-field-help,
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-field-error {
+  margin: 7px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-field-error {
+  color: var(--destructive);
+}
+.kite-client .desktop-settings .provider-model-directory-header,
+.kite-client .desktop-settings .provider-model-directory-header .provider-model-directory-label {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 8px;
+  margin: 0;
+}
+.kite-client .desktop-settings .provider-model-directory-header {
+  justify-content: space-between;
+}
+.kite-client .desktop-settings .provider-model-directory {
+  max-height: 240px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 4px;
+  margin: 8px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.kite-client .desktop-settings .provider-model-directory .provider-model-directory-row {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  min-height: 30px;
+  padding: 4px 8px;
+  gap: 8px;
+  margin: 0;
+  cursor: pointer;
+  font-size: var(--ui-text-size);
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings .provider-model-directory input {
+  flex: none;
+  accent-color: var(--primary);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-editor-footer
+  > span {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-button.provider-save {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-button.provider-save:hover:not(:disabled) {
+  background: var(--primary);
+  opacity: 0.85;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-notice {
+  margin: 0 0 20px;
+  padding: 11px 14px;
+  border: 1px solid var(--info-border);
+  border-radius: 8px;
+  background: var(--info-background);
+  color: var(--info-foreground);
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-notice-error {
+  border-color: var(--error-border);
+  color: var(--destructive);
+  background: var(--error-background);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-notice-success {
+  border-color: color-mix(in srgb, var(--success) 75%, var(--card));
+  border-left: 3px solid var(--success);
+  background: var(--success-background);
+  color: var(--success);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-editor
+  > .provider-notice {
+  margin: 12px 22px;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-page-note {
+  margin: 24px 0 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+@container provider-settings (max-width: 420px) {
+  .kite-client
+    .desktop-settings
+    :is(.provider-settings, .catalogue-settings)
+    .provider-refresh
+    span {
+    display: none;
+  }
+}
+@container provider-editor (max-width: 360px) {
+  .kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-instance-list {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-instance {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 17px 4px;
+  border-bottom: 1px solid var(--border);
+}
+.kite-client .desktop-settings .provider-connection-heading {
+  display: contents;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-instance[data-selected] {
+  background: var(--control-selected);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-instance-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-instance-info
+  strong {
+  font-size: var(--ui-text-size);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-instance-info
+  > span {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-instance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-instance-actions
+  .provider-button {
+  min-height: 30px;
+  padding: 6px 9px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted-foreground);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-instance-actions
+  .provider-button:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--control-hover);
+  border-color: var(--border);
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-delete-link {
+  color: var(--destructive);
+}
+.kite-client .desktop-settings .provider-delete-link[aria-disabled="true"] {
+  opacity: 0.6;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-button.provider-remove {
+  background: var(--destructive-fill);
+  border-color: var(--destructive-fill);
+  color: white;
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-button.provider-remove:hover:not(:disabled) {
+  background: var(--destructive-fill-hover);
+  border-color: var(--destructive-fill-hover);
+}
+.kite-client
+  .desktop-settings
+  :is(.provider-settings, .catalogue-settings)
+  .provider-button.provider-remove:active:not(:disabled) {
+  background: var(--destructive-fill-pressed);
+  border-color: var(--destructive-fill-pressed);
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-empty {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 12px;
+  padding: 56px 20px;
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-empty > svg {
+  width: 28px;
+  height: 28px;
+  margin-bottom: 4px;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-empty h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-empty p {
+  margin: 0 0 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+@container provider-settings (max-width: 540px) {
+  .kite-client
+    .desktop-settings
+    :is(.provider-settings, .catalogue-settings)
+    .provider-page-actions {
+    justify-content: flex-start;
+  }
+  .kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-instance {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .kite-client
+    .desktop-settings
+    :is(.provider-settings, .catalogue-settings)
+    .provider-instance-info {
+    flex-basis: calc(100% - 50px);
+  }
+  .kite-client
+    .desktop-settings
+    :is(.provider-settings, .catalogue-settings)
+    .provider-instance
+    > .provider-badge {
+    margin-left: 46px;
+  }
+  .kite-client
+    .desktop-settings
+    :is(.provider-settings, .catalogue-settings)
+    .provider-instance-actions {
+    margin-left: auto;
+  }
+}
+
+/* Skills and MCP reuse the provider page, list, field and right-rail primitives. */
+.kite-client .desktop-settings .catalogue-settings .catalogue-section {
+  margin-bottom: 28px;
+}
+.kite-client .desktop-settings .catalogue-settings .provider-instance-info h4 {
+  margin: 0;
+  font-size: var(--ui-text-size);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings .catalogue-settings .catalogue-identifier {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .catalogue-settings .catalogue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.kite-client .desktop-settings .catalogue-settings .catalogue-actions .provider-button,
+.kite-client .desktop-settings .catalogue-settings .provider-form-section > .provider-button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  max-width: 100%;
+}
+.kite-client .desktop-settings .catalogue-settings .catalogue-pagination {
+  margin-top: 12px;
+}
+.kite-client .desktop-settings .settings-list-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.kite-client .desktop-settings .settings-list-row[data-selected]::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 50%;
+  width: 2px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--foreground);
+  opacity: 0.45;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.kite-client .desktop-settings .settings-list-row-trigger {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  gap: 10px 14px;
+  padding: 17px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+}
+.kite-client .desktop-settings .settings-list-row-trigger:hover:not(:disabled) {
+  background: transparent;
+}
+.kite-client .desktop-settings .settings-list-row-trigger:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.kite-client .desktop-settings .settings-list-row-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.kite-client .desktop-settings .settings-list-row-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-right: 4px;
+}
+.kite-client .desktop-settings .mcp-inline-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0 0 16px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .desktop-settings .mcp-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.kite-client .desktop-settings .mcp-form-row.is-pair {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.kite-client .desktop-settings .mcp-form-row > input {
+  width: 100%;
+  min-width: 0;
+}
+.kite-client .desktop-settings .mcp-settings .provider-form-grid.mcp-connection-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+.kite-client .desktop-settings .mcp-settings .mcp-form-add {
+  width: fit-content;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-inline-notice p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings .mcp-inline-notice[role="alert"] {
+  color: var(--destructive);
+}
+.kite-client .desktop-settings .mcp-settings .mcp-inline-notice .provider-button {
+  min-height: 24px;
+  padding: 2px 6px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 11px;
+}
+@container provider-settings (max-width: 540px) {
+  .kite-client .desktop-settings .settings-list-row-trigger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kite-client .desktop-settings .settings-list-row-status {
+    justify-content: flex-start;
+  }
+}
+.kite-client .desktop-settings .mcp-settings .mcp-detail-heading,
+.kite-client .desktop-settings .mcp-settings .mcp-detail-status,
+.kite-client .desktop-settings .mcp-settings .mcp-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-detail-heading {
+  justify-content: space-between;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-detail-status {
+  color: var(--muted-foreground);
+  font-size: var(--ui-text-size);
+}
+.kite-client .desktop-settings .mcp-detail-status .provider-badge {
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.kite-client .desktop-settings .mcp-detail-status .provider-badge.is-configured {
+  color: var(--success);
+}
+.kite-client .desktop-settings .mcp-settings .mcp-enable {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-tool-catalogue > h4 {
+  font-size: 0.875rem;
+  font-weight: var(--font-weight-semibold);
+}
+
+.kite-client .desktop-settings .mcp-settings .mcp-tool-count {
+  margin-left: 8px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-tool-list > li {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.kite-client .desktop-settings .mcp-settings .mcp-tool-list > li:first-child {
+  padding-top: 0;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-tool-list strong,
+.kite-client .desktop-settings .mcp-settings .mcp-confirm-name {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-tool-trigger {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-tool-list p {
+  font-size: var(--ui-text-size);
+  color: var(--muted-foreground);
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+}
+.kite-client .desktop-settings .catalogue-settings .catalogue-empty-note {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  padding: 16px 0;
+}
+.kite-client .desktop-settings .catalogue-settings pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: 10px;
+  line-height: 1.7;
+}
+.kite-client .desktop-settings .catalogue-settings .catalogue-details {
+  margin-top: 12px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.kite-client .desktop-settings .catalogue-settings .catalogue-details summary {
+  cursor: pointer;
+}
+.kite-client .desktop-settings .settings-catalogue-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.kite-client .desktop-settings .settings-catalogue-details {
+  font-size: var(--ui-text-size);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings .settings-catalogue-details dt {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  margin-top: 18px;
+}
+.kite-client .desktop-settings .settings-catalogue-details dd {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+}
+
+.kite-client .desktop-settings .catalogue-settings .provider-submissions {
+  margin-top: 28px;
+  border-top: 1px solid var(--border);
+  padding-top: 24px;
+}
+.kite-client .desktop-settings .catalogue-settings .provider-submission {
+  padding: 14px 16px;
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings .catalogue-settings .provider-submission p {
+  margin: 4px 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.kite-client .desktop-settings .catalogue-settings .provider-submission .provider-button {
+  margin-top: 12px;
+}
+.kite-client .desktop-settings .catalogue-settings .provider-submission-details {
+  margin-top: 10px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.kite-client .desktop-settings .catalogue-settings .provider-submission-details summary {
+  cursor: pointer;
+}
+
+/* A connection stays compact regardless of the size of its model catalogue. */
+.kite-client .desktop-settings .provider-model-feedback:empty {
+  display: none;
+}
+.kite-client .desktop-settings .settings-model-search {
+  min-width: 0;
+  background: transparent;
+}
+.kite-client .desktop-settings .connection-models-empty,
+.kite-client .desktop-settings .settings-model-search-empty {
+  margin: 0;
+  padding: 24px 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-align: center;
+}
+.kite-client .desktop-settings .settings-model-menu {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.kite-client .desktop-settings .settings-model-search-toolbar {
+  flex: 0 0 auto;
+  padding: 3px 3px 8px;
+}
+.kite-client .desktop-settings .settings-model-search {
+  width: 100%;
+}
+.kite-client .desktop-settings .settings-model-menu-scroll {
+  min-height: 0;
+  max-height: min(320px, calc(var(--radix-dropdown-menu-content-available-height, 400px) - 60px));
+}
+.kite-client .desktop-settings .settings-model-menu-viewport {
+  height: auto;
+  max-height: min(320px, calc(var(--radix-dropdown-menu-content-available-height, 400px) - 60px));
+  overscroll-behavior-y: contain;
+}

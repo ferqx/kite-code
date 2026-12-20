@@ -1,0 +1,404 @@
+.kite-plugin-page,
+.plugin-page-detail,
+.plugin-page-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.kite-plugin-page {
+  height: 100%;
+  color: var(--foreground);
+  background: var(--page-background);
+  container: plugin-page / inline-size;
+}
+.kite-storefront-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+/* Keep the list mounted to preserve search, tab state and the focus return target. */
+.kite-plugin-page:has(.plugin-page-editor:not(:empty)) > .kite-storefront-scroll,
+.plugin-page-detail:has(.plugin-page-editor:empty) {
+  display: none;
+}
+.kite-plugin-storefront.utility-page-content {
+  padding-block-end: 42px;
+  container-name: utility-page kite-storefront;
+}
+.kite-marketplace-loading {
+  display: grid;
+  min-block-size: 6rem;
+  place-items: center;
+  color: var(--muted-foreground);
+}
+.kite-marketplace-controls {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--page-background);
+  border-block-end: 1px solid var(--border);
+}
+.kite-client .kite-marketplace-toolbar-actions button {
+  min-height: 36px;
+}
+.kite-marketplace-controls .utility-page-filters {
+  background: transparent;
+  justify-content: flex-start;
+}
+.kite-marketplace-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.kite-marketplace-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  list-style: none;
+  padding: 0;
+  margin: 1.25rem 0 0;
+}
+.kite-marketplace-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.6rem 0.75rem;
+  align-items: center;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.92rem;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+.kite-marketplace-card:hover {
+  background: color-mix(in srgb, var(--control-hover) 60%, transparent);
+  border-color: color-mix(in srgb, var(--foreground) 16%, var(--border));
+}
+.kite-marketplace-card-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.85rem;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  text-align: start;
+  background: transparent;
+  cursor: pointer;
+}
+.kite-marketplace-card-entry:only-child {
+  grid-column: 1 / -1;
+}
+.kite-marketplace-card-entry::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 0.92rem;
+}
+.kite-marketplace-card-entry:focus-visible {
+  outline: none;
+}
+.kite-marketplace-card-entry:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.kite-marketplace-card-entry > svg {
+  color: var(--muted-foreground);
+}
+.kite-marketplace-card > .button,
+.kite-marketplace-card > [data-slot="button"] {
+  position: relative;
+  border-radius: 99px;
+  min-inline-size: 3.5rem;
+}
+/* Trailing controls must sit above the card button's full-row hit area. */
+.kite-marketplace-card > [data-slot="switch"] {
+  position: relative;
+}
+.kite-marketplace-card-copy {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.kite-marketplace-card-title {
+  display: flex;
+  min-inline-size: 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.6rem;
+}
+.kite-marketplace-card-title strong {
+  font-size: 0.96rem;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.45;
+}
+.kite-marketplace-card-title > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-marketplace-card-meta {
+  color: var(--muted-foreground);
+  font-size: 0.77rem;
+  line-height: 1.4;
+}
+.kite-marketplace-description {
+  color: var(--muted-foreground);
+  font-size: var(--ui-text-size);
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.kite-skill-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.72rem;
+  color: var(--prompt-skill-foreground, var(--foreground));
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.kite-plugin-empty,
+.kite-plugin-storefront .provider-empty {
+  text-align: center;
+  color: var(--muted-foreground);
+  margin-block: 3rem;
+}
+.kite-plugin-storefront .provider-empty h3 {
+  font: inherit;
+}
+.kite-plugin-page [role="alert"] {
+  color: var(--destructive);
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.kite-plugin-page .mcp-settings-embedded .catalogue-section {
+  padding-block-start: 1.25rem;
+}
+
+.plugin-page-detail {
+  --detail-gutter: max(calc(50% - 26rem), clamp(16px, 4%, 40px));
+  inline-size: calc(100% - 2 * var(--detail-gutter));
+  margin-inline: auto;
+}
+/* The article scrolls to the page edge. Skills scroll inside their reading pane. */
+.plugin-page-detail:has(.plugin-entry):not(:has(.skill-reading)) {
+  inline-size: 100%;
+}
+.plugin-page-editor > .plugin-entry:not(:has(> .skill-reading)) {
+  padding-inline: calc(var(--detail-gutter) + 0.25rem);
+}
+.kite-client .kite-plugin-page .plugin-page-editor > .native-settings-detail {
+  border: 0;
+}
+.kite-client .kite-plugin-page .plugin-page-editor .settings-page-heading {
+  margin: 0;
+}
+.kite-client .plugin-page-editor .right-sidebar-editor-footer:empty {
+  display: none;
+}
+.kite-client .plugin-page-editor .native-settings-detail-header {
+  padding: 1.75rem 0.25rem 1rem;
+  box-shadow: none;
+}
+.plugin-page-editor .native-settings-heading,
+.plugin-page-editor .native-settings-heading-copy {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+.plugin-page-editor .native-settings-heading {
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.plugin-page-editor .native-settings-heading-copy {
+  flex: 1;
+}
+.plugin-page-editor .native-settings-heading-copy > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kite-client .plugin-page-editor .native-settings-heading-copy h3 {
+  font-size: var(--ui-text-size);
+  color: var(--muted-foreground);
+  font-weight: 400;
+  margin: 0.25rem 0 0;
+  user-select: text;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.plugin-page-editor .native-settings-heading-copy .mcp-settings-service-icon {
+  flex: none;
+  inline-size: 3.25rem;
+  block-size: 3.25rem;
+  border-radius: 0.93rem;
+}
+.plugin-page-editor .mcp-settings-service-icon svg {
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+}
+.kite-client .plugin-page-editor .right-sidebar-content:not(:has(.right-sidebar-editor)) {
+  padding: 0;
+  overflow: auto;
+}
+.kite-client .plugin-page-editor .right-sidebar-editor-body {
+  padding: 0.25rem 0.25rem 2rem;
+}
+.kite-client .plugin-page-editor .right-sidebar-editor-footer {
+  padding: 0.9rem 0 1.15rem;
+  max-block-size: 48%;
+  overflow: auto;
+}
+.plugin-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-block-size: 0;
+  flex: 1;
+  padding: 1.75rem 0.25rem 2.5rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  font-size: var(--ui-text-size);
+  line-height: 1.55;
+}
+.plugin-entry > * {
+  flex: none;
+}
+.plugin-entry-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "icon identity actions";
+  align-items: center;
+  gap: 0.8rem 1rem;
+}
+.plugin-entry-heading > :is(.kite-plugin-identity, .kite-skill-icon) {
+  grid-area: icon;
+  align-self: start;
+  inline-size: 3.5rem;
+  block-size: 3.5rem;
+  border-radius: 1rem;
+}
+.plugin-entry-identity {
+  grid-area: identity;
+  min-width: 0;
+}
+.kite-client .plugin-entry-identity h2,
+.kite-client .plugin-page-editor .native-settings-heading .native-settings-heading-copy h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+  font-size: 1.625rem;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  outline: none;
+}
+.plugin-entry-summary {
+  margin: 0.32rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.9rem;
+  line-height: 1.58;
+  white-space: pre-line;
+}
+.plugin-entry-actions {
+  grid-area: actions;
+  justify-self: end;
+  align-self: start;
+  padding-block-start: 0.25rem;
+}
+.plugin-entry-actions:empty {
+  display: none;
+}
+.plugin-entry-confirm {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding-block: 1rem;
+  border-top: 1px solid var(--border);
+}
+@container plugin-page (max-width: 34rem) {
+  .kite-client .plugin-page-editor .native-settings-heading:has(.mcp-settings-service-icon) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.8rem;
+  }
+  .plugin-page-editor .native-settings-heading-copy:has(.mcp-settings-service-icon),
+  .plugin-page-editor .native-settings-heading-copy:has(.mcp-settings-service-icon) > div {
+    display: contents;
+  }
+  .plugin-page-editor .native-settings-detail-actions {
+    grid-area: 1 / 3;
+  }
+  .kite-client .plugin-page-editor .native-settings-heading-copy h3 {
+    grid-area: 2 / 1 / 3 / -1;
+    margin: 0;
+  }
+  .plugin-page-editor .native-settings-heading-copy .mcp-settings-service-icon,
+  .plugin-entry-heading > :is(.kite-plugin-identity, .kite-skill-icon) {
+    inline-size: 2.8rem;
+    block-size: 2.8rem;
+    border-radius: 0.82rem;
+  }
+  .plugin-entry-heading {
+    grid-template-areas: "icon identity actions" "summary summary summary";
+    gap: 0.8rem;
+  }
+  .plugin-entry-identity {
+    display: contents;
+  }
+  .plugin-entry-summary {
+    grid-area: summary;
+    margin: 0;
+  }
+  .plugin-entry {
+    gap: 1rem;
+  }
+  .kite-client .plugin-entry-identity h2 {
+    grid-area: identity;
+    font-size: 1.25rem;
+  }
+  .kite-client .plugin-page-editor .native-settings-heading .native-settings-heading-copy h2 {
+    font-size: 1.25rem;
+  }
+}
+@container kite-storefront (max-width: 47rem) {
+  .kite-marketplace-grid {
+    grid-template-columns: minmax(0, 1fr);
+    margin-block-start: 1rem;
+    gap: 0.65rem;
+  }
+}
+@container kite-storefront (max-width: 27rem) {
+  .kite-marketplace-card {
+    padding: 0.78rem;
+    column-gap: 0.45rem;
+  }
+  .kite-marketplace-card-entry {
+    gap: 0.6rem;
+  }
+  .kite-marketplace-toolbar-actions {
+    gap: 0.12rem;
+  }
+}
+@container plugin-page (max-width: 27rem) {
+  .kite-client .plugin-page-editor .right-sidebar-editor-footer {
+    gap: 0.25rem;
+    padding-block: 0.6rem;
+  }
+}

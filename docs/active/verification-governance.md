@@ -2,8 +2,18 @@
 
 状态：active
 读取时机：修改 `VerificationSpec`、验证策略、验证事件/效果、Scheduler 完成语义、Skill verifier、MCP 执行凭据、repair/waive/compensation 时。
-验证：`bun test packages/agent-kernel/test packages/builtin-runtime/test packages/runtime-host/test tests/verification tests/runtime`、`bun run typecheck`、`bun run check:core-boundary`。
-相关：ADR-0008。
+验证：既有正式路径用 `bun test packages/agent-kernel/test packages/builtin-runtime/test packages/runtime-host/test tests/verification tests/runtime` 与 `bun run check:core-boundary`；新通用路径用 `bun run test:unified-agent`、`bun run check:unified-agent-boundary`，类型检查用 `bun run typecheck`。实际范围见[实施证据](../plans/unified-agent-refactor-v1-progress.md)。
+相关：[Agent Note 0008](../../.agents/notes/implemented/testing/2026-07-14-verification-completion-semantics.md)。
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+
+## 通用 Agent 迁移状态
+
+下方 State/Kernel、VerificationSpec 与旧 events/effects 说明只保存历史机制；它们已退出正式/default/CI 调度，不能作为新 Agent 的装配入口或当前验证证据。新通用 required 义务使用[扩展 scoped 判定与最终事务 read-set](../../packages/agent/src/storage/sqlite/requirements/README.md)，Planning 与 [Skill Workflow](../../packages/agent/src/business/skill-workflow/README.md)分别持有自己的业务记录；Core 不新增业务状态机或自动重放副作用。
+
+Workflow 已交付 append-only attempts、普通 repair 及真实 accepted question 的 replan/waiver。原失败与完整输出保留，缺省调用始终指初次尝试；waiver只解除准确原 completion requirement，不把failed改成passed，不豁免权限或未知副作用。原 Store/Session/Run、要求版本、head/attempt/output digest、配置 verifier 和实际结果 proof 在接受与最终条件复核。来源、权限或取消变化拒绝旧答案；决定主体来自原持久 Interaction，业务采用时间不冒称精确用户回答时间。
+
+新 Service 的封存 policy、独立最低审批、真实 fork 和CLI/TUI普通question资格见[当前进度](../plans/unified-agent-refactor-v1-progress.md)。声明 compensation 已使用独立普通 Job：只有原 accepted question、原 Workspace 内声明与可信 macOS confined 后端均可核实时提供。完整原字节含二进制封存为只读副本，实际网络/fork/保护目录写拒绝；独立 minimum:user 审批与准确 operation/result revision 保持。补偿不改原 failed，未知停止保留代码与 unknown，不能 waiver。通用闭包安全读的 planned Job dispatch/approval CAS 与 completion/waiver 门禁分别核验；Core 没有 Skill 状态枚举。当前仅禁止派生子进程的本机 Bun 模式，其他 checkers、正式入口退役、完整恢复调用者和平台资格仍按 V1.3 闭合。
 
 ## 当前行为
 
@@ -65,7 +75,7 @@ Verification executor 的 Artifact reader 与 Tool receipt writer 必须来自�
 任何验证检查都不会启动模型，也不会用模型猜测缺失证据。Concrete Tool/Subagent runner import 由 App/Host static
 boundary 固定在 Pipeline dispatch adapter。
 
-所有验证状态变更只通过 `verification.*` Runtime events 进入 reducer。状态包含 attempts、repairAttempts、逐项 evidence digest、waiver 和 compensation 结果；Runtime schema 9 为旧 snapshot 补充空验证投影。
+所有验证状态变更只通过 `verification.*` Runtime events 进入 reducer。状态包含 attempts、repairAttempts、逐项 evidence digest、waiver 和 compensation 结果；Runtime schema 9 为旧 snapshot 补充空验证投影。新 `unboundedCumulativeUsage` 主 Run 和 `durationOnlyChildRun` 子 Run 的 `required` 验证可持续 repair／reverify，不因 `repair.maxAttempts` 或历史累计 repair 计数进入 `budget_exhausted`；旧有限 Run 的持久额度仍适用。已持久化为 `budget_exhausted`、且仅由旧 repair 额度耗尽造成的记录在升级后的无累计额度 Run 中可以恢复；spec 无效或另有诊断时仍不得绕过。实现见 [repair policy](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/agent-kernel/src/domains/verification/repair-policy.ts)、[reducer](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/agent-kernel/src/domains/verification/reducer.ts)和 [scheduler](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/agent-kernel/src/scheduler.ts)。
 
 ## 完成与恢复语义
 
@@ -76,8 +86,8 @@ stateDiagram-v2
     running --> passed: checks passed
     running --> failed: deterministic failure
     running --> inconclusive: evidence unavailable
-    failed --> repair_pending: budget available
-    inconclusive --> repair_pending: budget available
+    failed --> repair_pending: 可继续修复
+    inconclusive --> repair_pending: 可继续修复
     repair_pending --> running: repaired final produced
     failed --> budget_exhausted: budget exhausted
     inconclusive --> budget_exhausted: budget exhausted
@@ -92,8 +102,8 @@ stateDiagram-v2
 
 - `not_required` 不创建执行门禁；普通问答保持直接完成。
 - `best_effort` 会执行并记录结果，但失败或不确定不阻止 `emit_final`。
-- `required` 的 pending/running 会先产生 `run_verification`；failed/inconclusive 在 budget 内产生 `repair_verification`，把验证失败作为 Runtime system context 重新进入正常模型/工具/policy 链路。
-- budget 耗尽、compensated 但未重新验证等状态产生 `request_verification_decision`，在 CLI/TUI 请求用户选择 replan、compensation 或 waiver，不得发出 `run.completed`。
+- `required` 的 pending/running 会先产生 `run_verification`；failed/inconclusive 在当前 Run 仍可修复时产生 `repair_verification`，把验证失败作为 Runtime system context 重新进入正常模型/工具/policy 链路。无累计额度 Run 的该循环受执行期限、取消和实际安全／证据条件约束。
+- 历史有限 Run 的 repair 额度耗尽、compensated 但未重新验证等状态产生 `request_verification_decision`，在 CLI/TUI 请求用户选择 replan、compensation 或 waiver，不得发出 `run.completed`。
 - waiver、replan 和 compensation 只能由 `RuntimeUserAction` 入口产生。Waiver 必须包含理由并持久化 `actor: user`；模型没有 waiver event 或 effect 的生成入口。
 - compensation 只有在用户结构化请求后执行。Compensation 成功不等于原结果已验证，仍须 replan/reverify 或用户 waive。
 

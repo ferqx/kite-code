@@ -2,18 +2,19 @@ import { randomUUID } from 'node:crypto';
 import {
   type RuntimeClient,
   type RuntimeClientNotificationWithGeneration,
+  readCommandReceipt,
+  recoverSessionIfSafe,
   toAcceptedPresentationEnvelope,
 } from '@kite-ai/runtime-client';
 import type {
   AcceptedPresentationEnvelope,
   RuntimeAccessNotification,
   RuntimeCheckpointProjection,
+  RuntimeChildSessionCursor,
   RuntimeClientEvent,
   RuntimeClientInteraction,
-  RuntimeCommand,
   RuntimeCommandReceipt,
   RuntimeContextProjection,
-  RuntimeNotification,
   RuntimeRewindPreviewProjection,
   RuntimeSessionProjection,
 } from '@kite-ai/runtime-contract';
@@ -41,15 +42,27 @@ import type {
 } from '../adapters/tui/session-adapter';
 import { createTuiHistoryFacade } from '../runtime-client/tui-history-facade';
 import type { KiteRuntimeModeConnection } from './adapter';
+import {
+  interactionCommandForAction,
+  interactionFromEvent,
+  isIdentifier,
+  isProjectionActive,
+  isRunTerminalEvent,
+  isRuntimeNotification,
+  isSettlingEvent,
+  statusForRecord,
+  toContextStatusSnapshot,
+  withDeadline,
+} from './tui-client-interaction';
 
 const CANCEL_RETRY_LIMIT = 8;
-const RUN_WAIT_DEADLINE_MS = 30 * 60 * 1_000;
+const COMMAND_WAIT_DEADLINE_MS = 30 * 60 * 1_000;
 const PRESENTATION_FLUSH_DEADLINE_MS = 1_000;
 const RUN_IDLE_QUERY_INITIAL_DELAY_MS = 2_000;
 const RUN_IDLE_QUERY_MAX_DELAY_MS = 2_000;
 const INTERACTION_CONFLICT_RETRY_DEADLINE_MS = 1_000;
 
-interface NativeSessionRecord {
+export interface NativeSessionRecord {
   readonly threadId: string;
   readonly workspace: string;
   readonly interactions: Map<string, RuntimeClientInteraction>;
@@ -236,6 +249,49 @@ class NativeTuiRuntimeClient {
       ) => this.#getSnapshot(previous),
       listPersistedSessions: (query?: string) => this.#history.listPersistedSessions(query),
       loadPersistedSession: (sessionId: string) => this.#history.loadPersistedSession(sessionId),
+      childSessionReader: Object.freeze({
+        list: async (
+          parentSessionId: string,
+          limit: number,
+          cursor?: RuntimeChildSessionCursor,
+        ) => {
+          if (parentSessionId !== this.#activeId || !this.#sessions.has(parentSessionId))
+            throw new Error('Child Session list requires the active parent Session.');
+          const result = await this.#runtime.query({
+            schema: RUNTIME_QUERY_SCHEMA_,
+            type: 'list_child_sessions',
+            sessionId: parentSessionId,
+            limit,
+            ...(cursor ? { cursor } : {}),
+          });
+          if (result.status !== 'ok' || !result.childSessions)
+            throw new Error('Child Session list is unavailable.');
+          return Object.freeze({
+            entries: Object.freeze([...result.childSessions]),
+            ...(result.nextChildCursor ? { nextCursor: result.nextChildCursor } : {}),
+          });
+        },
+        load: async (parentSessionId: string, childSessionId: string) => {
+          if (parentSessionId !== this.#activeId || !this.#sessions.has(parentSessionId))
+            throw new Error('Child Session detail requires the active parent Session.');
+          const result = await this.#runtime.query({
+            schema: RUNTIME_QUERY_SCHEMA_,
+            type: 'get_child_session_projection',
+            sessionId: parentSessionId,
+            childSessionId,
+          });
+          const projection = result.status === 'ok' ? result.session : undefined;
+          if (!projection || projection.sessionId !== childSessionId)
+            throw new Error('Child Session detail is unavailable.');
+          const history = await this.#history.loadPersistedChildSession(
+            parentSessionId,
+            childSessionId,
+          );
+          if (parentSessionId !== this.#activeId || history.threadId !== childSessionId)
+            throw new Error('Child Session selection changed during read.');
+          return Object.freeze({ projection, history });
+        },
+      }),
       waitForSessionReady: (sessionId: string) => this.#waitForSessionReady(sessionId),
       removeRuntime: (sessionId: string) => this.#removeRuntime(sessionId),
       deletePersistedSession: (sessionId: string) => this.#deletePersistedSession(sessionId),
@@ -281,7 +337,35 @@ class NativeTuiRuntimeClient {
         this.#previewRewind(threadId, checkpointId),
       executeRewind: (input: TuiRewindRequest) => this.#executeRewind(input),
       clearSessionCommandGrants: (threadId: string) => this.#clearSessionCommandGrants(threadId),
+      listBackgroundExecutions: (threadId: string) => this.#listBackgroundExecutions(threadId),
+      stopBackgroundExecution: (
+        execution: import('@kite-ai/runtime-contract').RuntimeBackgroundExecutionProjection,
+      ) => this.#stopBackgroundExecution(execution),
     });
+  }
+
+  async #stopBackgroundExecution(
+    execution: import('@kite-ai/runtime-contract').RuntimeBackgroundExecutionProjection,
+  ): Promise<RuntimeCommandReceipt> {
+    const result = await this.#runtime.stopBackgroundExecution({
+      commandId: randomUUID(),
+      execution,
+    });
+    return result.receipt;
+  }
+
+  async #listBackgroundExecutions(
+    sessionId: string,
+  ): Promise<import('@kite-ai/runtime-contract').RuntimeBackgroundExecutionSnapshot> {
+    const result = await this.#runtime.query({
+      schema: 'kite.runtime-query.v1',
+      type: 'list_background_executions',
+      sessionId,
+    });
+    if (result.status !== 'ok' || !result.backgroundSnapshot) {
+      throw new Error('Runtime background execution snapshot is unavailable.');
+    }
+    return result.backgroundSnapshot;
   }
 
   #createSession(workspace: string): string {
@@ -323,6 +407,9 @@ class NativeTuiRuntimeClient {
       resolveReady = resolve;
       rejectReady = reject;
     });
+    // Admission runs before the prompt has a consumer for readiness. Keep an
+    // early rejection handled; later awaiters still receive the same error.
+    void readyPromise.catch(() => undefined);
     const record: NativeSessionRecord = {
       threadId,
       workspace,
@@ -368,7 +455,7 @@ class NativeTuiRuntimeClient {
   }
 
   async #createRemoteSession(record: NativeSessionRecord): Promise<void> {
-    const receipt = await this.#runtime.command({
+    const receipt = await this.#command({
       schema: RUNTIME_COMMAND_SCHEMA_,
       commandId: this.#nextCommandId(record.threadId, 'create'),
       type: 'create_session',
@@ -456,7 +543,7 @@ class NativeTuiRuntimeClient {
   async #ensureMutationAdmission(record: NativeSessionRecord): Promise<void> {
     const generation = this.#runtime.connectionGeneration;
     if (record.mutationAdmissionGeneration === generation) return;
-    const receipt = await this.#runtime.command({
+    const receipt = await this.#command({
       schema: RUNTIME_COMMAND_SCHEMA_,
       commandId: this.#nextCommandId(record.threadId, 'mutation-resume'),
       type: 'resume_session',
@@ -719,6 +806,7 @@ class NativeTuiRuntimeClient {
         requestedPhase?: import('@kite-ai/runtime-contract').AgentPhase,
         initialSkills?: TuiInitialSkillActivation[],
       ) => this.#runTask(record, task, dependencies, requestedPhase, initialSkills),
+      steerTask: (input, onAccepted) => this.#steerTask(record, input, onAccepted),
       abort: () => this.#requestCancel(record),
       setForeground: (foreground: boolean) => {
         record.foreground = foreground;
@@ -787,7 +875,7 @@ class NativeTuiRuntimeClient {
       }
       let expectedRevision = this.#revision(record);
       let receipt: RuntimeCommandReceipt | undefined;
-      const admissionDeadline = Date.now() + RUN_WAIT_DEADLINE_MS;
+      const admissionDeadline = Date.now() + COMMAND_WAIT_DEADLINE_MS;
       let busyRetryDelayMs = 100;
       while (!receipt) {
         const commandId = this.#nextCommandId(record.threadId, 'turn');
@@ -798,7 +886,7 @@ class NativeTuiRuntimeClient {
           // can receive the next subscription message before this async continuation
           // observes the accepted receipt.
           record.runProjectionRevisionFloor = expectedRevision + 1;
-          const result = await this.#runtime.command({
+          const result = await this.#command({
             schema: RUNTIME_COMMAND_SCHEMA_,
             commandId,
             type: 'start_turn',
@@ -926,7 +1014,7 @@ class NativeTuiRuntimeClient {
             ? receipt.originalRevision
             : expectedRevision + 1;
       this.#syncSnapshot(record);
-      await withDeadline(completion, RUN_WAIT_DEADLINE_MS, 'Runtime turn');
+      await completion;
       await this.#flushPresentationBounded();
     } catch (error) {
       const commandId =
@@ -971,10 +1059,7 @@ class NativeTuiRuntimeClient {
     if (record.agentLoopActive) await this.#waitForRemoteIdle(record);
   }
 
-  async #waitForRemoteIdle(
-    record: NativeSessionRecord,
-    deadline = Date.now() + RUN_WAIT_DEADLINE_MS,
-  ): Promise<void> {
+  async #waitForRemoteIdle(record: NativeSessionRecord, deadline = Infinity): Promise<void> {
     while (!this.#closed && Date.now() < deadline) {
       if (await this.#queryRemoteIdle(record)) return;
       if (record.projection?.currentRun?.status === 'recovery_required') {
@@ -1107,7 +1192,7 @@ class NativeTuiRuntimeClient {
   ): Promise<void> {
     await this.#waitForSessionReady(record.threadId);
     await this.#ensureMutationAdmission(record);
-    const receipt = await this.#runtime.command({
+    const receipt = await this.#command({
       schema: RUNTIME_COMMAND_SCHEMA_,
       commandId: this.#nextCommandId(record.threadId, 'mode'),
       type: 'set_interaction_mode',
@@ -1146,7 +1231,7 @@ class NativeTuiRuntimeClient {
         action,
       );
       if (!command) throw new Error('The Runtime interaction response does not match its request.');
-      const receipt = await this.#runtime.command(command);
+      const receipt = await this.#command(command);
       if (
         receipt.status === 'conflict' &&
         receipt.code === 'revision_conflict' &&
@@ -1281,7 +1366,7 @@ class NativeTuiRuntimeClient {
     for (let attempt = 0; attempt < CANCEL_RETRY_LIMIT; attempt += 1) {
       const commandId = this.#nextCommandId(record.threadId, 'cancel');
       record.cancelCommand = { state: 'submitting', runId, turnId, commandId };
-      const receipt = await this.#runtime.command({
+      const receipt = await this.#command({
         schema: RUNTIME_COMMAND_SCHEMA_,
         commandId,
         type: 'cancel_turn',
@@ -1358,7 +1443,7 @@ class NativeTuiRuntimeClient {
     if (!record) throw new Error(`Runtime session is unavailable: ${sessionId}`);
     await this.#cancelRuntimeOperations(sessionId);
     await this.#ensureMutationAdmission(record);
-    const receipt = await this.#runtime.command({
+    const receipt = await this.#command({
       schema: RUNTIME_COMMAND_SCHEMA_,
       commandId: this.#nextCommandId(sessionId, 'delete'),
       type: 'delete_session',
@@ -1437,6 +1522,46 @@ class NativeTuiRuntimeClient {
     return result.session ?? null;
   }
 
+  async #steerTask(
+    record: NativeSessionRecord,
+    input: string,
+    onAccepted?: (identity: {
+      readonly inputId: string;
+      readonly runId: string;
+      readonly turnId: string;
+      readonly sequence: number;
+    }) => void,
+  ): Promise<void> {
+    await this.#waitForSessionReady(record.threadId);
+    await this.#ensureMutationAdmission(record);
+    const projection = await this.#getSessionProjection(record.threadId);
+    const run = projection?.currentRun;
+    if (
+      !run?.activeTurnId ||
+      (run.status !== 'queued' && run.status !== 'running' && run.status !== 'waiting')
+    ) {
+      throw new Error('当前执行已结束，无法继续引导。');
+    }
+    const receipt = await this.#command({
+      schema: RUNTIME_COMMAND_SCHEMA_,
+      commandId: this.#nextCommandId(record.threadId, 'steer'),
+      type: 'steer_turn',
+      sessionId: record.threadId,
+      expectedRunId: run.runId,
+      expectedTurnId: run.activeTurnId,
+      input,
+    });
+    this.#assertApplied(receipt);
+    this.#recordRevision(record, receipt);
+    if (
+      (receipt.status !== 'applied' && receipt.status !== 'idempotent_replay') ||
+      !receipt.input
+    ) {
+      throw new Error('Runtime accepted steering without an input identity.');
+    }
+    onAccepted?.(receipt.input);
+  }
+
   async #listRewindCheckpoints(sessionId: string): Promise<readonly RuntimeCheckpointProjection[]> {
     this.#assertOpen();
     const result = await this.#runtime.query({
@@ -1483,7 +1608,7 @@ class NativeTuiRuntimeClient {
       resolve: resolveTerminal,
       reject: rejectTerminal,
     });
-    const receipt = await this.#runtime.command({
+    const receipt = await this.#command({
       schema: RUNTIME_COMMAND_SCHEMA_,
       commandId,
       type: 'rewind_session',
@@ -1499,7 +1624,7 @@ class NativeTuiRuntimeClient {
       record.rewindWaiters.delete(commandId);
       throw error;
     }
-    const outcome = await withDeadline(terminal, RUN_WAIT_DEADLINE_MS, 'Runtime rewind');
+    const outcome = await withDeadline(terminal, COMMAND_WAIT_DEADLINE_MS, 'Runtime rewind');
     if (outcome.status === 'failed') {
       throw new Error(`Runtime rewind failed: ${outcome.failureCode ?? 'execution_failed'}`);
     }
@@ -1526,7 +1651,7 @@ class NativeTuiRuntimeClient {
     if (!record) return undefined;
     await this.#waitForSessionReady(sessionId);
     await this.#ensureMutationAdmission(record);
-    const receipt = await this.#runtime.command({
+    const receipt = await this.#command({
       schema: RUNTIME_COMMAND_SCHEMA_,
       commandId: this.#nextCommandId(sessionId, 'fork'),
       type: 'fork_session',
@@ -1558,7 +1683,7 @@ class NativeTuiRuntimeClient {
     onProgress?.('preparing');
     const commandId = this.#nextCommandId(sessionId, 'compact');
     onCommand?.({ type: 'user.command_invoked', commandId, command: '/compact' });
-    const receipt = await this.#runtime.command({
+    const receipt = await this.#command({
       schema: RUNTIME_COMMAND_SCHEMA_,
       commandId,
       type: 'compact_session',
@@ -1576,7 +1701,7 @@ class NativeTuiRuntimeClient {
     await this.#waitForSessionReady(sessionId);
     const record = this.#sessions.get(sessionId)!;
     await this.#ensureMutationAdmission(record);
-    const receipt = await this.#runtime.command({
+    const receipt = await this.#command({
       schema: RUNTIME_COMMAND_SCHEMA_,
       commandId: this.#nextCommandId(sessionId, 'reset'),
       type: 'compact_session',
@@ -1615,7 +1740,7 @@ class NativeTuiRuntimeClient {
     await this.#waitForSessionReady(sessionId);
     const record = this.#sessions.get(sessionId)!;
     await this.#ensureMutationAdmission(record);
-    const receipt = await this.#runtime.command({
+    const receipt = await this.#command({
       schema: RUNTIME_COMMAND_SCHEMA_,
       commandId: this.#nextCommandId(sessionId, 'clear-grants'),
       type: 'clear_session_command_grants',
@@ -1673,223 +1798,43 @@ class NativeTuiRuntimeClient {
     return `tui-${operation}-${next}-${this.#commandNonce}-${sessionId}`;
   }
 
+  async #command(
+    command: import('@kite-ai/runtime-contract').RuntimeCommand,
+  ): Promise<RuntimeCommandReceipt> {
+    const generation = this.#runtime.connectionGeneration;
+    let receipt: RuntimeCommandReceipt;
+    try {
+      receipt = await this.#runtime.command(command);
+    } catch (error) {
+      const stored = await readCommandReceipt(this.#runtime, command).catch(() => undefined);
+      if (!stored) throw error;
+      receipt = stored;
+    }
+    if (
+      receipt.status !== 'rejected' ||
+      receipt.code !== 'session_recovery_required' ||
+      !('sessionId' in command) ||
+      command.type === 'recover_session'
+    )
+      return receipt;
+    const recovered = await recoverSessionIfSafe(
+      this.#runtime,
+      command.sessionId,
+      this.#nextCommandId(command.sessionId, 'recover'),
+    );
+    if (recovered?.status !== 'applied' && recovered?.status !== 'idempotent_replay')
+      return receipt;
+    if (this.#runtime.connectionGeneration !== generation)
+      throw new Error('连接已变化，请重新加载会话。');
+    return this.#runtime.command(command);
+  }
+
   #assertApplied(receipt: RuntimeCommandReceipt): void {
     if (receipt.status === 'applied' || receipt.status === 'idempotent_replay') return;
+    if (receipt.code === 'session_recovery_required' || receipt.code === 'session_cleanup_pending')
+      throw new Error(`会话需要恢复核对，旧执行清理尚未确认；不会重发旧操作。(${receipt.code})`);
+    if (receipt.code === 'external_outcome_unknown')
+      throw new Error('外部操作结果未知，请先核对实际结果；不会自动重跑。');
     throw new Error(`Runtime command rejected: ${receipt.code}`);
-  }
-}
-
-function isRuntimeNotification(value: RuntimeAccessNotification): value is RuntimeNotification {
-  return 'durability' in value;
-}
-
-function isProjectionActive(projection: RuntimeSessionProjection | undefined): boolean {
-  const run = projection?.currentRun;
-  return (
-    run?.status === 'queued' ||
-    run?.status === 'running' ||
-    run?.status === 'waiting' ||
-    run?.status === 'recovery_required'
-  );
-}
-
-function isRunTerminalEvent(
-  event: RuntimeClientEvent,
-): event is Extract<RuntimeClientEvent, { type: 'run.terminal' }> {
-  return event.type === 'run.terminal';
-}
-
-function isSettlingEvent(
-  event: RuntimeClientEvent,
-): event is Extract<RuntimeClientEvent, { interactionId: string }> {
-  return (
-    event.type === 'interaction.settled' ||
-    event.type === 'approval.granted' ||
-    event.type === 'approval.rejected' ||
-    event.type === 'input.answered' ||
-    event.type === 'input.cancelled' ||
-    event.type === 'plan.approved'
-  );
-}
-
-function interactionFromEvent(event: RuntimeClientEvent): RuntimeClientInteraction | undefined {
-  switch (event.type) {
-    case 'interaction.available':
-    case 'approval.queued':
-    case 'input.requested':
-    case 'plan.review_requested':
-    case 'provider.action':
-    case 'verification.status':
-      return event.interaction;
-    default:
-      return undefined;
-  }
-}
-
-function interactionCommandForAction(
-  sessionId: string,
-  commandId: string,
-  expectedRevision: number,
-  interaction: RuntimeClientInteraction,
-  action: TuiSubmittedInteractionAction,
-): Extract<RuntimeCommand, { readonly type: 'respond_interaction' }> | null {
-  const base = {
-    schema: RUNTIME_COMMAND_SCHEMA_,
-    commandId,
-    type: 'respond_interaction' as const,
-    sessionId,
-    // The interaction revision is part of the exact command identity as well as the CAS.
-    expectedRevision,
-  };
-  switch (interaction.kind) {
-    case 'approval': {
-      if (action.type !== 'approve' && action.type !== 'reject' && action.type !== 'cancel') {
-        return null;
-      }
-      return {
-        ...base,
-        interaction,
-        response: {
-          kind: 'approval',
-          decision: action.type === 'approve' ? action.grant : 'reject',
-        },
-      };
-    }
-    case 'input': {
-      if (action.type !== 'input' && action.type !== 'cancel') return null;
-      return {
-        ...base,
-        interaction,
-        response:
-          action.type === 'input' ? { kind: 'text', value: action.text } : { kind: 'input_cancel' },
-      };
-    }
-    case 'plan_review': {
-      if (action.type === 'plan_review_decision') {
-        return {
-          ...base,
-          interaction,
-          response: {
-            kind: 'plan_review',
-            decision:
-              action.decision.kind === 'approve'
-                ? action.decision.nextMode
-                : action.decision.kind === 'revise'
-                  ? 'feedback'
-                  : 'cancel',
-            ...(action.decision.kind === 'revise' ? { feedback: action.decision.feedback } : {}),
-          },
-        };
-      }
-      if (action.type !== 'cancel') return null;
-      return { ...base, interaction, response: { kind: 'plan_review', decision: 'cancel' } };
-    }
-    case 'provider_action': {
-      if (action.type === 'cancel') {
-        return {
-          ...base,
-          interaction,
-          response: { kind: 'provider_action', outcome: 'cancelled' },
-        };
-      }
-      if (action.type !== 'input' || !action.optionId) return null;
-      const outcome =
-        action.optionId === 'retry' || action.optionId === 'recover'
-          ? ('completed' as const)
-          : action.optionId === 'waive' || action.optionId === 'defer'
-            ? ('deferred' as const)
-            : action.optionId === 'cancel'
-              ? ('cancelled' as const)
-              : undefined;
-      return outcome
-        ? { ...base, interaction, response: { kind: 'provider_action', outcome } }
-        : null;
-    }
-    case 'verification': {
-      if (action.type !== 'cancel') return null;
-      return {
-        ...base,
-        interaction,
-        response: { kind: 'verification', decision: 'compensate', detail: 'Client cancelled.' },
-      };
-    }
-  }
-}
-
-function statusForRecord(
-  record: NativeSessionRecord,
-  previous?: SessionStatusProjection,
-): SessionStatusProjection {
-  const task = record.projection?.activeTask;
-  const cacheHitTokens = record.tokenStats.cacheHitTokens || previous?.cacheHitTokens || 0;
-  const cacheMissTokens = record.tokenStats.cacheMissTokens || previous?.cacheMissTokens || 0;
-  const totalTokens = record.tokenStats.totalTokens || previous?.totalTokens || 0;
-  const totalCacheTokens = cacheHitTokens + cacheMissTokens;
-  return {
-    phase: task?.phase ?? previous?.phase ?? 'building',
-    plan: null,
-    pendingPlan: null,
-    workspaceAccess: 'write',
-    cacheHitTokens,
-    cacheMissTokens,
-    cacheHitRate: totalCacheTokens > 0 ? cacheHitTokens / totalCacheTokens : 0,
-    totalTokens,
-    currentNode: null,
-    modelProvider: previous?.modelProvider ?? '',
-    modelName: previous?.modelName ?? '',
-    thinkingMode: record.thinkingLevel ?? previous?.thinkingMode ?? '',
-    reasoningEnabled: true,
-    retryState: previous?.retryState ?? null,
-    ...(record.context ? { contextSnapshot: toContextStatusSnapshot(record.context) } : {}),
-  };
-}
-
-function toContextStatusSnapshot(
-  context: RuntimeContextProjection,
-): NonNullable<SessionStatusProjection['contextSnapshot']> {
-  const totalInputTokens = context.usedTokens ?? 0;
-  const availableTokens = context.availableTokens;
-  const utilization =
-    availableTokens && availableTokens > 0 ? totalInputTokens / availableTokens : undefined;
-  return {
-    estimate: {
-      systemTokens: 0,
-      toolSchemaTokens: 0,
-      transcriptTokens: totalInputTokens,
-      summaryTokens: 0,
-      dynamicRuntimeTokens: 0,
-      framingTokens: 0,
-      totalInputTokens,
-    },
-    status:
-      utilization !== undefined && utilization >= 0.94
-        ? 'hard_limit'
-        : utilization !== undefined && utilization >= 0.8
-          ? 'warning'
-          : 'normal',
-    ...(availableTokens === undefined
-      ? {}
-      : { usableInputTokens: Math.max(0, availableTokens - totalInputTokens) }),
-    ...(utilization === undefined ? {} : { utilization }),
-  };
-}
-
-function isIdentifier(value: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,511}$/u.test(value);
-}
-
-async function withDeadline<T>(
-  promise: Promise<T>,
-  milliseconds: number,
-  label: string,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label} deadline exceeded.`)), milliseconds);
-  });
-  try {
-    return await Promise.race([promise, deadline]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
   }
 }

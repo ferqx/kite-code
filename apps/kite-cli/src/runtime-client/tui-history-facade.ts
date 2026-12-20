@@ -121,56 +121,63 @@ function historyEnvelopes(
   });
 }
 
+function sessionDataFromTranscript(transcript: RuntimeHistorySessionTranscript): SessionData {
+  const runtimeEvents = historyEnvelopes(transcript);
+  return {
+    threadId: transcript.session.sessionId,
+    messages: [],
+    runtimeEvents,
+    interrupt:
+      transcript.recovery === 'pending_interaction' ? recoveryInterrupt(runtimeEvents) : null,
+    modelProvider: transcript.session.model?.provider ?? '',
+    modelName: transcript.session.model?.name ?? '',
+    thinkingLevel: null,
+    plan: null,
+    interactionMode: transcript.interactionMode,
+    recovery: transcript.recovery,
+  };
+}
+
 /** TUI-only mapper; history remains display/recovery evidence, never settlement authority. */
 export function createTuiHistoryFacade(history: RuntimeHistoryClient): {
   listPersistedSessions(query?: string): Promise<SessionInfo[]>;
   loadPersistedSession(sessionId: string): Promise<SessionData | null>;
+  loadPersistedChildSession(parentSessionId: string, childSessionId: string): Promise<SessionData>;
 } {
   return Object.freeze({
     async listPersistedSessions(query = ''): Promise<SessionInfo[]> {
-      try {
-        const entries: SessionInfo[] = [];
-        let cursor: { readonly updatedAt: number; readonly sessionId: string } | undefined;
-        for (;;) {
-          const page = await history.listSessions({
-            limit: 100,
-            ...(cursor ? { cursor } : {}),
-            ...(query ? { query } : {}),
-          });
-          entries.push(
-            ...page.entries.map((session) => ({
-              threadId: session.sessionId,
-              name: session.displayName,
-              updatedAt: formatLocalDateTime(session.updatedAt),
-              needsSmartName: session.needsSmartName,
-            })),
-          );
-          if (!page.hasMore) return entries;
-          if (!page.nextCursor) throw new Error('Runtime history session cursor is invalid.');
-          cursor = page.nextCursor;
-        }
-      } catch {
-        // Discovery is advisory. An unavailable or corrupt current history
-        // never becomes an unsafe Store fallback.
-        return [];
+      const entries: SessionInfo[] = [];
+      let cursor: { readonly updatedAt: number; readonly sessionId: string } | undefined;
+      for (;;) {
+        const page = await history.listSessions({
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+          ...(query ? { query } : {}),
+        });
+        entries.push(
+          ...page.entries.map((session) => ({
+            threadId: session.sessionId,
+            name: session.displayName,
+            updatedAt: formatLocalDateTime(session.updatedAt),
+            needsSmartName: session.needsSmartName,
+          })),
+        );
+        if (!page.hasMore) return entries;
+        if (!page.nextCursor) throw new Error('Runtime history session cursor is invalid.');
+        cursor = page.nextCursor;
       }
     },
     async loadPersistedSession(sessionId: string): Promise<SessionData | null> {
       const transcript = await history.loadSession(sessionId);
-      const runtimeEvents = historyEnvelopes(transcript);
-      return {
-        threadId: transcript.session.sessionId,
-        messages: [],
-        runtimeEvents,
-        interrupt:
-          transcript.recovery === 'pending_interaction' ? recoveryInterrupt(runtimeEvents) : null,
-        modelProvider: transcript.session.model?.provider ?? '',
-        modelName: transcript.session.model?.name ?? '',
-        thinkingLevel: null,
-        plan: null,
-        interactionMode: transcript.interactionMode,
-        recovery: transcript.recovery,
-      };
+      return sessionDataFromTranscript(transcript);
+    },
+    async loadPersistedChildSession(parentSessionId: string, childSessionId: string) {
+      if (!history.loadChildSession)
+        throw new Error('Child Session History is unavailable in this Runtime.');
+      const transcript = await history.loadChildSession(parentSessionId, childSessionId);
+      if (transcript.session.sessionId !== childSessionId)
+        throw new Error('Child Session History identity changed.');
+      return sessionDataFromTranscript(transcript);
     },
   });
 }
