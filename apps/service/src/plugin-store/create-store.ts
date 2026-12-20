@@ -8,7 +8,7 @@ import {
   managedPluginMcpServerId,
 } from '@kite-ai/agent/mcp-entry';
 import { appBinding } from '@kite-ai/plugins/releases';
-import { appVersionForRevision } from '../agent-marketplace-apps';
+import { appVersionForRevision, isMarketplaceAppEntry } from '../agent-marketplace-apps';
 import { resolveRegistryPackageArguments } from '../agent-plugin-registry';
 import { pluginStdioEntry } from '../agent-plugin-stdio';
 import {
@@ -190,6 +190,38 @@ export function createStore(
     list(workspaceId?: string) {
       assertWorkspace(workspaceId);
       return records().map(installed);
+    },
+    // readCurrent has verified each marketplace app's exact MCP snapshot.
+    // Discovery returns no credentials or grants. Opening still checks the current installation.
+    profileApps() {
+      return records().flatMap((entry) => {
+        const appId = entry.marketplaceEntryId;
+        if (
+          !appId ||
+          !isMarketplaceAppEntry(appId) ||
+          entry.enabled === false ||
+          !entry.activation ||
+          !entry.credentialInstance ||
+          !appVersionForRevision(appId, entry.revision)
+        )
+          return [];
+        return entry.mcp.flatMap((component) => {
+          if (
+            component.transport !== 'streamable-http' ||
+            !component.endpoint ||
+            componentDisabled(entry, 'mcp', component.name)
+          )
+            return [];
+          return [
+            {
+              pluginId: entry.id,
+              appId,
+              serverId: managedPluginMcpServerId(entry.id, component.name),
+              name: component.name,
+            },
+          ];
+        });
+      });
     },
     registration(source: string, workspaceId?: string) {
       assertWorkspace(workspaceId);
@@ -721,8 +753,11 @@ export function createStore(
     },
     /** Completion reads a local receipt only; connection and credential operations require enablement. */
     pluginAccountBinding(pluginId: string, serverId: string, purpose?: 'completion') {
-      const record = read(pluginId);
-      if (record.kind !== 'ready') return;
+      // Marketplace entries require repositoryDirectory === id. Resolve that exact
+      // pointer instead of walking every repository owner for each account check.
+      if (!idPattern.test(pluginId)) return fail('plugin_id_invalid');
+      const record = pluginFiles.readCurrent(pluginId);
+      if (record.kind !== 'ready' || record.entry.id !== pluginId) return;
       const entry = record.entry;
       if (
         (purpose !== 'completion' && entry.enabled === false) ||
@@ -733,7 +768,8 @@ export function createStore(
         !appVersionForRevision(entry.marketplaceEntryId, entry.revision)
       )
         return;
-      const component = marketplaceMcp(entry).find(
+      // readCurrent has already verified the installed app's MCP bytes and fields.
+      const component = entry.mcp.find(
         (part) => managedPluginMcpServerId(entry.id, part.name) === serverId,
       );
       if (
@@ -885,7 +921,10 @@ export function createStore(
         .filter((entry) => entry.enabled !== false)
         .flatMap((entry) => {
           const identity = { pluginId: entry.id, revision: sourceRevision(entry, workspaceId) };
-          return installed(entry).mcp.flatMap<ManagedPluginMcpSource>((mcp) => {
+          const components = isMarketplaceAppEntry(entry.marketplaceEntryId)
+            ? entry.mcp
+            : installed(entry).mcp;
+          return components.flatMap<ManagedPluginMcpSource>((mcp) => {
             if (componentDisabled(entry, 'mcp', mcp.name)) return [];
             const source = { ...identity, name: mcp.name };
             if (mcp.transport === 'streamable-http' && mcp.endpoint)

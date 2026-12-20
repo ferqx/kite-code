@@ -289,6 +289,14 @@ test('real HTTP exposes projected facts, distinguishes initialization writes and
         { id: '0010-session-project-instructions' },
         { id: '0011-startup-foreign-key-indexes' },
         { id: '0012-approval-input-archive' },
+        { id: '0013-recovery-directory-indexes' },
+        { id: '0014-trajectory-evidence' },
+        { id: '0015-model-body-compression' },
+        { id: '0016-history-bodies' },
+        { id: '0017-request-bodies' },
+        { id: '0018-event-history' },
+        { id: '0019-indexed-facts' },
+        { id: '0020-event-lookup-indexes' },
       ]);
       expect(db.query('SELECT COUNT(*) AS count FROM command').get()).toEqual({ count: 0 });
     } finally {

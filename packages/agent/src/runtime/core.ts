@@ -9,7 +9,7 @@ import {
 import { ChangeWaits } from '../execution/change-waits';
 import { ChildSlots } from '../execution/child-slots';
 import { ControlObservation } from '../execution/control-observation';
-import { ExecutionResources, Semaphore } from '../execution/resources';
+import { ExecutionResources, hostResourceBudget, Semaphore } from '../execution/resources';
 import type { Extension, JobDefinition, ToolDefinition } from '../extensions';
 import { ExtensionHost } from '../extensions/host';
 import { LifecycleObservers, modelSettledEvent, modelStartedEvent } from '../extensions/lifecycle';
@@ -58,16 +58,11 @@ import * as runBindingOps from './run-binding';
 import * as sessionsOps from './sessions';
 import * as shutdownOps from './shutdown';
 
-const DESKTOP_MODEL_PREPARATION_SLOTS_PER_LANE = 10;
-
 export class AgentRuntime {
   readonly lifecycleObservers = new LifecycleObservers();
   readonly countContextObservationChunk = createContextObservationCounter();
   // Bound concurrent history materialization independently of Provider dispatch.
-  readonly desktopModelPreparation = {
-    main: new Semaphore(DESKTOP_MODEL_PREPARATION_SLOTS_PER_LANE),
-    child: new Semaphore(DESKTOP_MODEL_PREPARATION_SLOTS_PER_LANE),
-  };
+  readonly desktopModelPreparation: { main: Semaphore; child: Semaphore };
   readonly supportsSelectedSkills: boolean;
   readonly supportsInputImages: boolean;
   readonly supportsInputFiles: boolean;
@@ -193,6 +188,14 @@ export class AgentRuntime {
   shutdownCancellation?: Promise<void>;
   readonly options: RuntimeOptions;
   constructor(options: RuntimeOptions) {
+    const budget = hostResourceBudget();
+    const preparationSlots = options.modelPreparationConcurrency ?? budget.modelPreparation;
+    if (!Number.isInteger(preparationSlots) || preparationSlots < 1)
+      throw new AgentError('invalid_capacity');
+    this.desktopModelPreparation = {
+      main: new Semaphore(preparationSlots),
+      child: new Semaphore(preparationSlots),
+    };
     this.options = {
       ...options,
       toolBehaviors: createToolBehaviorRegistry({
@@ -338,7 +341,8 @@ export class AgentRuntime {
         this.verifyApprovalRequest(scope, executionId, saved, actual),
       prepareExecutionConfirmation: (scope, request, execution) =>
         this.prepareExecutionConfirmation(scope, request, execution),
-      authorizeParent: (scope, request, decision) => this.authorizeParent(scope, request, decision),
+      authorizeParent: (scope, request, decision, parentId) =>
+        this.authorizeParent(scope, request, decision, parentId),
       checkAuthorization: (scope, request, source, decision, verifyFreshReview) =>
         this.checkAuthorization(scope, request, source, decision, verifyFreshReview),
       waitForChange: (cursor, signal, timeoutMs) => {
@@ -352,7 +356,7 @@ export class AgentRuntime {
         this.extensionHost.conditionContext(scope, reference, onRecord, boundaryExecutionId),
       resources: new ExecutionResources(
         options.modelConcurrency,
-        options.processConcurrency,
+        options.processConcurrency ?? budget.process,
         options.workspaceSerialLocks,
       ),
       toolContext: (scope, definition, executionId, source) =>
@@ -377,8 +381,7 @@ export class AgentRuntime {
           if (observer) this.lifecycleObservers.publish(observer, event);
         }
       },
-      admitJob: (definition, scope) =>
-        this.childAdmissions.get(definition)?.(scope) ?? Promise.resolve(undefined),
+      jobAdmission: (definition) => this.childAdmissions.get(definition),
       validateArtifacts: async (scope, references) => {
         const command =
           'run' in scope

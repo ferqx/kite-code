@@ -28,6 +28,11 @@ type InspectionShell = Pick<WindowsPowerShell, 'systemDirectory' | 'executable' 
   Partial<Pick<WindowsPowerShell, 'engine'>>;
 
 class PowerShellInspectionCleanupError extends Error {}
+const discoveredPowerShell = new WeakSet<WindowsPowerShell>();
+
+export function isDiscoveredWindowsPowerShell(shell: WindowsPowerShell): boolean {
+  return discoveredPowerShell.has(shell);
+}
 
 async function confirmInspectionCleanup(cleanup: Promise<void>) {
   try {
@@ -88,7 +93,7 @@ export async function discoverWindowsPowerShell(): Promise<WindowsPowerShell> {
   const executable = await identifyPowerShellFile(
     join(directory, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
   );
-  const result = await runWindowsPowerShellInspection(
+  const result = await inspectCapturedPowerShell(
     { systemDirectory: directory, executable },
     inspectVersion,
     '',
@@ -256,7 +261,7 @@ export async function discoverWindowsPowerShell7(): Promise<WindowsPowerShell> {
         engine: engine!,
         installation,
       };
-      const result = await runWindowsPowerShellInspection(shell, inspectVersion, '');
+      const result = await inspectCapturedPowerShell(shell, inspectVersion, '');
       const [version, assembly, edition] = result.trim().split(/\r?\n/u);
       if (
         version &&
@@ -290,7 +295,9 @@ export async function discoverPreferredWindowsPowerShell(): Promise<WindowsPower
   }
   available.sort((first, second) => compareInstalledShellVersions(second.version, first.version));
   if (!available[0]) throw Error('windows_powershell_unavailable');
-  return available[0];
+  const selected = available[0];
+  discoveredPowerShell.add(selected);
+  return selected;
 }
 
 /** Fixed host inspection code. Model text is UTF-8 input data, never part of its arguments. */
@@ -300,7 +307,20 @@ export async function runWindowsPowerShellInspection(
   source: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  await verifyLaunchIdentitiesAsync(powerShellLaunchIdentities(shell), signal);
+  // AST inspection runs outside the sandbox. Authenticate its executable,
+  // without rereading the entire PowerShell installation for each command.
+  await verifyLaunchIdentitiesAsync([shell.executable], signal);
+  return inspectCapturedPowerShell(shell, inspection, source, signal);
+}
+
+// Discovery has just captured the executable and dependencies. Only its fixed
+// version probe can use those identities directly. Later AST probes verify anew.
+async function inspectCapturedPowerShell(
+  shell: InspectionShell,
+  inspection: string,
+  source: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const script = `
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'

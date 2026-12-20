@@ -25,7 +25,7 @@ async function capture(compact: boolean) {
     },
     undefined,
     {},
-    compact ? { compactApprovalInputHistory: true } : {},
+    compact ? { compactDesktopHistory: true } : {},
   );
   const scope = { storeId: f.expectedStoreId, sessionId: 's', subjectId: 'owner' };
   const events = async (store = f.store) => {
@@ -104,7 +104,7 @@ async function capture(compact: boolean) {
     try {
       const row = bytesDB
         .query<{ bytes: number }, []>(
-          "SELECT SUM(length(CAST(trajectory_fact_json AS BLOB))) AS bytes FROM change_event WHERE type='authorization.check.partial'",
+          "SELECT SUM(length(CAST(trajectory_fact_json AS BLOB))) AS bytes FROM recorded_event WHERE type='authorization.check.partial'",
         )
         .get()!;
       bytes = Number(row.bytes);
@@ -154,3 +154,48 @@ test('formal approval input history omits repeated input only, including across 
   expect(compact).toBeLessThan(full * 0.8);
   console.log(JSON.stringify({ fullBytes: full, compactBytes: compact }));
 }, 20_000);
+
+test('lean desktop review waits for approval and retains the decision after cold reopen', async () => {
+  const gate = Promise.withResolvers<void>();
+  const f = await fixture(
+    {
+      async *stream() {
+        yield { type: 'reasoning_delta', text: prefix };
+        await gate.promise;
+        yield { type: 'text_delta', text: decision };
+        yield finish;
+      },
+    },
+    undefined,
+    {},
+    { compactDesktopHistory: true, leanHistory: true },
+  );
+  try {
+    const check = await eventually(async () => {
+      const events = await f.store.getChanges({ after: '0', limit: 128 });
+      if (!events.events.some((e) => e.type === 'authorization.check.partial')) return null;
+      return (
+        (await f.store.listExecutions('s')).find((e) => e.kind === 'model' && e.runId === null) ??
+        null
+      );
+    });
+    expect(f.effects()).toBe(0);
+    gate.resolve();
+    await f.runtime.waitForCommand('work');
+    expect(f.effects()).toBe(1);
+    await f.runtime.close();
+    const cold = await openSqliteStore({ ...f.storeProfile, mode: 'readonly' });
+    try {
+      expect(await cold.getCommand(check.originCommandId)).toMatchObject({
+        kind: 'authorization.check',
+        status: 'applied',
+      });
+      expect((await cold.getExecution(check.id))?.result).toMatchObject({ content: decision });
+    } finally {
+      await cold.close();
+    }
+  } finally {
+    gate.resolve();
+    await f.close();
+  }
+}, 15000);

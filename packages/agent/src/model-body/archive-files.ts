@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
 import { readPublishedArtifactChunks } from '../artifacts-files';
 import { AgentError } from '../storage/types';
 import { assertModelBodyParts, type ModelBodyPart } from './parts';
@@ -17,6 +18,21 @@ export function* readModelBodyParts(
     return chunk;
   };
   for (const part of parts) {
+    if (part.rawSize !== undefined) {
+      // Verify the stored part to EOF before expanding it. A text part is at most 128 KiB.
+      const stored = Buffer.concat([
+        ...readPublishedArtifactChunks(profile, part.hash, String(part.size)),
+      ]);
+      let raw: Buffer;
+      try {
+        raw = inflateRawSync(stored, { maxOutputLength: part.rawSize });
+      } catch {
+        throw new AgentError('artifact_content_mismatch');
+      }
+      if (raw.length !== part.rawSize) throw new AgentError('artifact_content_mismatch');
+      yield emit(raw);
+      continue;
+    }
     let pending = Buffer.alloc(0);
     for (const chunk of readPublishedArtifactChunks(profile, part.hash, String(part.size))) {
       if (!part.base64) {

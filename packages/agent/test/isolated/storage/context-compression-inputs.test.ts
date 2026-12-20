@@ -359,9 +359,13 @@ test('attachment-only originals retain their unchanged references and unexpected
     operations.row = () => {
       throw Error('unexpected SQLite read failure');
     };
-    expect(() => originalCompressionInput(operations, raw, 'owner')).toThrow(
-      'unexpected SQLite read failure',
-    );
+    try {
+      expect(() => originalCompressionInput(operations, raw, 'owner')).toThrow(
+        'unexpected SQLite read failure',
+      );
+    } finally {
+      operations.releaseStatements();
+    }
   } finally {
     await f.close();
   }

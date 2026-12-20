@@ -356,7 +356,9 @@ let quitting = false,
   exitAllowed = false;
 let mainWindowReady = false,
   windowsActivationPending = false;
-let developmentReload: Promise<void> | undefined;
+let developmentReload: Promise<false | undefined> | undefined;
+let resumeDevelopmentClaims: (() => void) | undefined;
+let developmentShutdownUnconfirmed = false;
 let switchingService = false;
 let draftFlush: ReturnType<typeof createNativeDraftFlush> | undefined;
 let preparingQuit: Promise<void> | undefined;
@@ -872,14 +874,69 @@ async function reloadDevelopmentService(request: DevelopmentServiceReload) {
     serviceSha256: request.sha256,
     buildId: `development-${request.sha256}`,
   });
-  verifyNativeAsset(next.serviceEntrypoint, next.serviceSha256);
-  const reloading = (async () => {
-    const extras = [...extraWindows];
-    if (extras.length) {
-      const saved = await Promise.all(extras.map((extra) => extra.draftFlush.flush()));
+  const reloading = (async (): Promise<false | undefined> => {
+    const active = caller && paired;
+    const status =
+      !closingNativeResources && active
+        ? await active.idleShutdownStatus().catch((error) => {
+            if (!developmentShutdownUnconfirmed) throw error;
+            return undefined;
+          })
+        : 'idle';
+    if (status === undefined) return false;
+    const recoveredAdmission = developmentShutdownUnconfirmed && status === 'idle';
+    developmentShutdownUnconfirmed = false;
+    if (status === 'busy' || recoveredAdmission) {
+      resumeDevelopmentClaims?.();
+      resumeDevelopmentClaims = undefined;
+      return false;
+    }
+    verifyNativeAsset(next.serviceEntrypoint, next.serviceSha256);
+    const scheduler = status === 'sealed' || closingNativeResources ? undefined : scheduledTasks;
+    resumeDevelopmentClaims ??= scheduler?.pauseClaimsIfIdle();
+    if (scheduler && !resumeDevelopmentClaims) return false;
+    const drafts =
+      status === 'sealed'
+        ? []
+        : [draftFlush, ...[...extraWindows].map((extra) => extra.draftFlush)].filter(
+            (flush): flush is NonNullable<typeof flush> => !!flush?.required(),
+          );
+    let draining = false;
+    let shutdownUnknown = false;
+    try {
+      const saved = drafts.length ? await Promise.all(drafts.map((flush) => flush.flush())) : [];
       if (saved.some((value) => !value) || quitting) {
-        for (const extra of extras) extra.draftFlush.release();
         throw Error('native_extra_window_draft_unconfirmed');
+      }
+      // Service checks for work and seals admission atomically. A draft write,
+      // scheduled task or other caller can enter after the earlier status read.
+      if (
+        status !== 'sealed' &&
+        !closingNativeResources &&
+        active &&
+        !(await active.tryShutdownIfIdle())
+      )
+        return false;
+      draining = true;
+    } catch (error) {
+      shutdownUnknown =
+        error instanceof Error && 'code' in error && error.code === 'network_outcome_unknown';
+      if (!shutdownUnknown || !active) throw error;
+      // An acknowledgement can race the original Service's normal exit.
+      // Observe that owner only; never repeat an uncertain shutdown request.
+      const observed = await active.idleShutdownStatus().catch(() => undefined);
+      shutdownUnknown = observed === undefined;
+      if (shutdownUnknown) {
+        developmentShutdownUnconfirmed = true;
+        return false;
+      }
+      if (observed !== 'sealed') throw error;
+      draining = true;
+    } finally {
+      if (!draining && !shutdownUnknown) resumeDevelopmentClaims?.();
+      if (!shutdownUnknown) resumeDevelopmentClaims = undefined;
+      if (!draining) {
+        for (const draft of drafts) draft.release();
       }
     }
     switchingService = true;
@@ -891,10 +948,11 @@ async function reloadDevelopmentService(request: DevelopmentServiceReload) {
     await openCaller();
     if (!window || window.isDestroyed()) throw Error('native_window_unavailable');
     await window.loadURL(development.rendererUrl);
+    return undefined;
   })();
   developmentReload = reloading;
   try {
-    await reloading;
+    return await reloading;
   } finally {
     // The latch describes this in-flight reload, not its settled outcome.
     // Failed cleanup remains sticky in closeNativeResources; a later save
@@ -1234,7 +1292,9 @@ function createDesktopRoot(
       createView: () => createModalView('global-dialog'),
     });
     if (!secondary) globalDialogOwner = globalDialog;
-    globalDialog.prewarm();
+    // In Windows dev each hidden surface starts another Chromium renderer.
+    const prewarmModals = !(development && process.platform === 'win32');
+    if (prewarmModals) globalDialog.prewarm();
     createNativeImageDisplayHost({
       window,
       ipcMain: modalIpc.ipc,
@@ -1249,7 +1309,7 @@ function createDesktopRoot(
       createView: () => createModalView('image-gallery'),
     });
     if (!secondary) imageGalleryOwner = imageGallery;
-    imageGallery.prewarm();
+    if (prewarmModals) imageGallery.prewarm();
     const sessionSearch = createNativeSessionSearchHost({
       window,
       ipcMain: modalIpc.ipc,
@@ -1261,6 +1321,7 @@ function createDesktopRoot(
     });
     if (!secondary) sessionSearchOwner = sessionSearch;
     const settings = createNativeSettingsHost({
+      prewarm: prewarmModals,
       window,
       ipcMain: modalIpc.ipc,
       rootUrl: rendererUrl,

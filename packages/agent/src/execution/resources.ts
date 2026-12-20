@@ -1,8 +1,22 @@
+import { availableParallelism, totalmem } from 'node:os';
 import type { ResourceCapacity, ResourceRequest } from '../extensions';
 import { AgentError } from '../storage/types';
 import type { WorkspaceSerialLocks } from './resource-port';
 
 const noop = () => {};
+
+export function hostResourceBudget(
+  processors = availableParallelism(),
+  memoryBytes = Math.min(totalmem(), process.constrainedMemory() || Infinity),
+) {
+  const gibibyte = 1024 ** 3;
+  return {
+    // Leave headroom for the service and its concurrent in-process work.
+    process: Math.max(1, Math.min(Math.floor(processors / 2), Math.floor(memoryBytes / gibibyte))),
+    // Both lanes can fill at once. Budget at most one pair per GiB.
+    modelPreparation: Math.max(1, Math.min(processors, Math.floor(memoryBytes / gibibyte))),
+  };
+}
 
 export class Semaphore {
   private used = 0;
@@ -66,7 +80,11 @@ export class ExecutionResources {
   private titleWaiting = 0;
   private readonly process: Semaphore;
   private readonly workspace?: WorkspaceSerialLocks;
-  constructor(modelSlots?: number, processSlots = 4, workspace?: WorkspaceSerialLocks) {
+  constructor(
+    modelSlots?: number,
+    processSlots = hostResourceBudget().process,
+    workspace?: WorkspaceSerialLocks,
+  ) {
     if (
       (modelSlots !== undefined && (!Number.isInteger(modelSlots) || modelSlots < 1)) ||
       !Number.isInteger(processSlots) ||

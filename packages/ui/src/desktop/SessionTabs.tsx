@@ -205,7 +205,7 @@ type SessionTab =
     };
 type SessionTabsAction =
   | { readonly type: 'select' | 'close'; readonly id: string }
-  | { readonly type: 'add' | 'retryRestore' };
+  | { readonly type: 'add' };
 
 const tabIcons = {
   computer: ComputerIcon,
@@ -231,7 +231,6 @@ export interface SessionTabsModel {
   readonly restoring?: boolean;
   readonly restoreIssue?: boolean;
   readonly closeReveal?: number;
-  readonly retryRestore?: () => void;
   readonly tabs: readonly SessionTab[];
   /** Includes task pages whose tab was dismissed. Keep their readers mounted. */
   readonly mountedTabs?: readonly SessionTab[];
@@ -606,9 +605,6 @@ export function useSessionTabs(
 
   const presentations = useRef(new Map<string, TabPresentation>());
   const [state, setState] = useState(() => initialTabs(scope, !!restoreBrowser));
-  const [restoreAttempt, setRestoreAttempt] = useState(0);
-  const restoreEpoch = useRef(restoreAttempt);
-  restoreEpoch.current = restoreAttempt;
   const pending = useRef(browserPending);
   const restoreEnabled = !!restoreBrowser;
   const restoreAdmission = useRef('');
@@ -665,79 +661,78 @@ export function useSessionTabs(
   useEffect(() => {
     let cancelled = false;
     if (!restore.current) return;
-    const read = restore.current;
     const readScope = scope;
     const admission = JSON.stringify([scope, restoreKey, restoreEnabled]);
-    const attempt = restoreAttempt;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 500;
+    const isCurrent = () =>
+      !cancelled && latest.current.scope === readScope && restoreAdmission.current === admission;
     let timeout: ReturnType<typeof setTimeout> | undefined;
-    const result = Promise.race([
-      Promise.resolve().then(() => (cancelled ? null : read())),
-      new Promise<never>((_resolve, reject) => {
-        timeout = setTimeout(() => reject(Error('browser_restore_timeout')), 3000);
-      }),
-    ]);
-    void result
-      .then((page) => {
-        if (
-          cancelled ||
-          latest.current.scope !== readScope ||
-          restoreEpoch.current !== attempt ||
-          restoreAdmission.current !== admission
-        )
-          return;
-        const value = latest.current;
-        const pages = page?.pages ?? (page ? [page] : []);
-        const existingIds = new Set(value.tabs.map((tab) => tab.id));
-        const pagesById = new Map(pages.map((page) => [page.id, page]));
-        const additions = pages.filter((page) => !existingIds.has(page.id));
-        const activeId = page?.activeId ?? page?.id;
-        settledRestore.current = admission;
-        const next = {
-          ...value,
-          restoring: false,
-          restoreIssue: false,
-          restoredBrowserId: page?.id,
-          revealBrowserId:
-            page?.reveal && pages.some((page) => page.id === activeId) ? activeId : undefined,
-          ...(page
-            ? {
-                tabs: [
-                  ...value.tabs.map((tab) => {
-                    const restored = pagesById.get(tab.id);
-                    return restored ? { ...tab, title: restored.title } : tab;
-                  }),
-                  ...additions.map((page) => ({
-                    ...page,
-                    kind: 'browser' as const,
-                    ...(backgroundTab(readScope, page.id) ? { background: true } : {}),
-                  })),
-                ],
-                selected: existingIds.has(value.selected) ? value.selected : (activeId ?? ''),
-              }
-            : {}),
-        };
-        latest.current = next;
-        setState(next);
-      })
-      .catch(() => {
-        if (
-          cancelled ||
-          latest.current.scope !== readScope ||
-          restoreEpoch.current !== attempt ||
-          restoreAdmission.current !== admission
-        )
-          return;
-        settledRestore.current = admission;
-        const next = { ...latest.current, restoring: false, restoreIssue: true };
-        latest.current = next;
-        setState(next);
-      })
-      .finally(() => clearTimeout(timeout));
+    function attempt() {
+      const read = restore.current;
+      if (!read || !isCurrent()) return;
+      const result = Promise.race([
+        Promise.resolve().then(() => (cancelled ? null : read())),
+        new Promise<never>((_resolve, reject) => {
+          timeout = setTimeout(() => reject(Error('browser_restore_timeout')), 3000);
+        }),
+      ]);
+      void result
+        .then((page) => {
+          if (!isCurrent()) return;
+          const value = latest.current;
+          const pages = page?.pages ?? (page ? [page] : []);
+          const existingIds = new Set(value.tabs.map((tab) => tab.id));
+          const pagesById = new Map(pages.map((page) => [page.id, page]));
+          const additions = pages.filter((page) => !existingIds.has(page.id));
+          const activeId = page?.activeId ?? page?.id;
+          settledRestore.current = admission;
+          const next = {
+            ...value,
+            restoring: false,
+            restoreIssue: false,
+            restoredBrowserId: page?.id,
+            revealBrowserId:
+              page?.reveal && pages.some((page) => page.id === activeId) ? activeId : undefined,
+            ...(page
+              ? {
+                  tabs: [
+                    ...value.tabs.map((tab) => {
+                      const restored = pagesById.get(tab.id);
+                      return restored ? { ...tab, title: restored.title } : tab;
+                    }),
+                    ...additions.map((page) => ({
+                      ...page,
+                      kind: 'browser' as const,
+                      ...(backgroundTab(readScope, page.id) ? { background: true } : {}),
+                    })),
+                  ],
+                  selected: existingIds.has(value.selected) ? value.selected : (activeId ?? ''),
+                }
+              : {}),
+          };
+          latest.current = next;
+          setState(next);
+        })
+        .catch(() => {
+          if (!isCurrent()) return;
+          settledRestore.current = admission;
+          retry = setTimeout(attempt, delay);
+          delay = Math.min(delay * 2, 30_000);
+          if (latest.current.restoreIssue) return;
+          const next = { ...latest.current, restoring: false, restoreIssue: true };
+          latest.current = next;
+          setState(next);
+        })
+        .finally(() => clearTimeout(timeout));
+    }
+    attempt();
     return () => {
       cancelled = true;
+      clearTimeout(retry);
       clearTimeout(timeout);
     };
-  }, [scope, restoreAttempt, restoreKey, restoreEnabled]);
+  }, [scope, restoreKey, restoreEnabled]);
   const active = strip.some((tab) => tab.id === selected) ? selected : (strip[0]?.id ?? '');
   // Apply each mutation immediately so requests in the same commit share the latest tabs.
   const update = (
@@ -1016,14 +1011,6 @@ export function useSessionTabs(
     restoring: current.restoring || browserPending || restorePending,
     restoreIssue: current.restoreIssue,
     closeReveal: current.closeReveal,
-    retryRestore: () => {
-      if (!restore.current || latest.current.restoring) return;
-      intent.current++;
-      const next = { ...latest.current, restoring: true, restoreIssue: false };
-      latest.current = next;
-      setState(next);
-      setRestoreAttempt((value) => value + 1);
-    },
     tabs: strip,
     mountedTabs: tabs,
     revealTask,
@@ -1193,24 +1180,11 @@ function SessionTabsHeader({
   );
 }
 
-function SessionTabsRestoreStatus({ data, dispatch }: SessionTabsHeaderPresentation) {
+function SessionTabsRestoreStatus({ data }: SessionTabsHeaderPresentation) {
   const uiText = useTranslation('activity');
-
-  return (
-    <>
-      {data.restoring && data.tabs.length === 0 && (
-        <p role="status">{uiText('checkingRetainedPages')}</p>
-      )}
-      {data.restoreIssue && (
-        <div role="alert">
-          {uiText('retainedPagesUnverified')}
-          <Button type="button" variant="ghost" onClick={() => dispatch({ type: 'retryRestore' })}>
-            {uiText('recheckRetainedPages')}
-          </Button>
-        </div>
-      )}
-    </>
-  );
+  return data.restoring && data.tabs.length === 0 ? (
+    <p role="status">{uiText('checkingRetainedPages')}</p>
+  ) : null;
 }
 
 function dispatchTabsAction(
@@ -1232,9 +1206,6 @@ function dispatchTabsAction(
     }
     case 'add':
       owner.model.addBrowser();
-      break;
-    case 'retryRestore':
-      owner.model.retryRestore?.();
       break;
   }
 }

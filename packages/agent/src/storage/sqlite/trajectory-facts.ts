@@ -173,11 +173,13 @@ export function recordTrajectoryFact(
   sourceEventType: string,
   occurredAt: number,
   verification?: VerificationTrajectoryFact,
-): string | null {
+): RecordedTrajectoryFact | null {
   if (sessionId === null) return null;
-  const session = db.row('SELECT * FROM session WHERE id=?', sessionId);
-  if (!session) return null;
-  const meta = db.row('SELECT store_id,last_change_cursor FROM storage_meta WHERE singleton=1')!;
+  const meta = db.row(
+    'SELECT s.workspace_id,m.store_id,m.last_change_cursor FROM session s CROSS JOIN storage_meta m WHERE s.id=? AND m.singleton=1',
+    sessionId,
+  );
+  if (!meta) return null;
   const origin = { storeId: String(meta.store_id), cursor: String(meta.last_change_cursor) };
   const eventId = `te_${createHash('sha256').update(trajectoryIdentityPayload(origin)).digest('hex')}`;
   const bindings: TrajectoryBinding[] = [];
@@ -600,7 +602,11 @@ export function recordTrajectoryFact(
       );
     }
   } else if (/^(?:command\.|operation\.|input\.|context\.command_)/.test(sourceEventType)) {
-    row = db.row('SELECT * FROM command WHERE id=? AND session_id=?', objectId, sessionId);
+    row = db.row(
+      'SELECT id,kind,status,cancel_requested_at,origin_store_id,receipt_json FROM command WHERE id=? AND session_id=?',
+      objectId,
+      sessionId,
+    );
     if (row) {
       kind = 'command';
       attributes = { commandId: String(row.id), commandType: String(row.kind) };
@@ -609,7 +615,11 @@ export function recordTrajectoryFact(
       if (reason) attributes.reasonCode = reason;
     }
   } else if (sourceEventType.startsWith('run.')) {
-    row = db.row('SELECT * FROM run WHERE id=? AND session_id=?', objectId, sessionId);
+    row = db.row(
+      'SELECT id,status,origin_store_id,origin_command_id,root_work_command_id,root_work_seq,cancel_requested,is_active,reason FROM run WHERE id=? AND session_id=?',
+      objectId,
+      sessionId,
+    );
     if (row) {
       kind = 'run';
       attributes = {
@@ -718,7 +728,11 @@ export function recordTrajectoryFact(
     }
   }
   if (sourceEventType === 'session.recovered' || sourceEventType === 'session.reconciled') {
-    row = db.row('SELECT * FROM command WHERE id=? AND session_id=?', objectId, sessionId);
+    row = db.row(
+      'SELECT id,kind,status,cancel_requested_at,origin_store_id,receipt_json FROM command WHERE id=? AND session_id=?',
+      objectId,
+      sessionId,
+    );
     kind = 'recovery';
     attributes = { outcome: sourceEventType === 'session.recovered' ? 'interrupted' : 'unknown' };
   }
@@ -781,13 +795,16 @@ export function recordTrajectoryFact(
     : ['model', 'tool', 'job'].includes(kind)
       ? String(row!.id)
       : (compressionExecutionId ?? (row?.execution_id ? String(row.execution_id) : undefined));
-  const execution = executionId
-    ? db.row(
-        'SELECT origin_store_id,origin_command_id,run_id,parent_execution_id FROM execution WHERE id=? AND session_id=?',
-        executionId,
-        sessionId,
-      )
-    : null;
+  const execution =
+    kind === 'model' || kind === 'tool' || kind === 'job' || verification
+      ? row
+      : executionId
+        ? db.row(
+            'SELECT origin_store_id,origin_command_id,run_id,parent_execution_id FROM execution WHERE id=? AND session_id=?',
+            executionId,
+            sessionId,
+          )
+        : null;
   const runId = row?.run_id
     ? String(row.run_id)
     : kind === 'run'
@@ -795,9 +812,12 @@ export function recordTrajectoryFact(
       : execution?.run_id
         ? String(execution.run_id)
         : undefined;
-  const originalRun = runId
-    ? db.row('SELECT origin_store_id FROM run WHERE id=? AND session_id=?', runId, sessionId)
-    : null;
+  const originalRun =
+    kind === 'run'
+      ? row
+      : runId
+        ? db.row('SELECT origin_store_id FROM run WHERE id=? AND session_id=?', runId, sessionId)
+        : null;
   const operationId =
     kind === 'command' || kind === 'recovery'
       ? objectId
@@ -821,7 +841,7 @@ export function recordTrajectoryFact(
     eventId,
     sequence: origin.cursor,
     origin,
-    workspaceId: String(session.workspace_id),
+    workspaceId: String(meta.workspace_id),
     sessionId,
     sourceEventType,
     sourceRecordRevision:
@@ -848,10 +868,5 @@ export function recordTrajectoryFact(
     ...(originalCommand ? { operationOriginStoreId: String(originalCommand.origin_store_id) } : {}),
     ...(row?.attempt ? { attempt: Number(row.attempt) } : {}),
   });
-  return canonicalJson({
-    format: 'kite.trajectory-fact',
-    version: 1,
-    event: event as unknown as Json,
-    bindings: bindings as unknown as Json,
-  });
+  return { format: 'kite.trajectory-fact', version: 1, event, bindings };
 }

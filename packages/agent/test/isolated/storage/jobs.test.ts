@@ -19,10 +19,14 @@ async function rejected(promise: Promise<unknown>, code: string) {
   }
   expect((error as { code?: string } | undefined)?.code).toBe(code);
 }
-async function fixture() {
+async function fixture(compact = false) {
   const dataRoot = temporaryDirectory('kite-job-store-');
   chmodSync(dataRoot, 0o700);
-  const store = await openSqliteStore({ dataRoot, profile: 'test' });
+  const store = await openSqliteStore({
+    dataRoot,
+    profile: 'test',
+    ...(compact ? { compactDesktopHistory: true as const } : {}),
+  });
   const expectedStoreId = (await store.getMetadata()).storeId;
   await store.createWorkspace({ expectedStoreId, id: 'w', rootUri: 'file:///fixture', name: 'w' });
   await store.createSession({
@@ -145,8 +149,11 @@ async function dispatched(
   });
   return ref;
 }
-test('trajectory Job Evidence preserves original gap counters and retained preview after later coalescing', async () => {
-  const f = await fixture();
+test.each([
+  false,
+  true,
+])('trajectory Job Evidence preserves original gap counters and retained preview after later coalescing (compact: %s)', async (compact) => {
+  const f = await fixture(compact);
   let calls = 0;
   const runtime = createRuntime({
     store: f.store,

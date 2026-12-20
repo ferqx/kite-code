@@ -18,6 +18,7 @@ import type { FileEditBatchPlan } from '../../file-edit-batch-plan';
 import type { AuthorizationCheckBinding } from '../../runtime';
 import type {
   AutoAuthorizationEvidence,
+  ExecutionAdmission,
   ReadAuthorizationCheckInput,
   Store,
 } from '../../storage/port';
@@ -258,7 +259,7 @@ export interface ExecutionOptions {
   prepareExecutionConfirmation?: (
     scope: ToolScope,
     request: AuthorizationRequest,
-    execution: ExecutionRecord,
+    execution: ExecutionAdmission,
   ) => Promise<import('../../execution-confirmation').PreparedExecutionConfirmation | null>;
   waitForChange?: AuthorizationChangeWait;
   /** Internal observation after dispatch acknowledgement, before entering the adapter. */
@@ -279,6 +280,7 @@ export interface ExecutionOptions {
     scope: ToolScope,
     request: AuthorizationRequest,
     decision: import('../../extensions').PermissionDecision,
+    parentExecutionId: string | null,
   ) => Promise<AutoAuthorizationEvidence | null>;
   checkAuthorization?: (
     scope: ToolScope,
@@ -332,9 +334,8 @@ export interface ExecutionOptions {
     controller: AbortController,
   ) => () => void;
   /** Core-owned local child admission. Leaf Job adapters cannot supply this authority. */
-  admitJob?: (
+  jobAdmission?: (
     definition: JobDefinition,
-    scope: StandaloneScope,
-  ) => Promise<(() => void) | undefined>;
+  ) => ((scope: StandaloneScope) => Promise<() => void>) | undefined;
   validateArtifacts?: (scope: ToolScope, references: readonly ArtifactRef[]) => Promise<void>;
 }

@@ -2,6 +2,12 @@
 
 当前 Core Store 接纳 `formatMajor=1` 下明确列出的 `0001-baseline`、`0002-trajectory-facts` 与 `0003-model-body-parts` 对应的准确闭合迁移前缀及 schema/checksum，审核回执与范围授权均使用新版合同。backup／inspect／restore 不迁移或重标数据库；未受支持的历史结构或旧 Core 备份明确拒绝，原数据保持。下文 Desktop 私有 DB、manifest 和配置资产各自的格式语法不因此升级，也不提供旧 Run 的执行兼容。
 
+## 离线空间统计
+
+在仓库根目录执行 `bun scripts/operations/store-space.ts --snapshot <已关闭并完成检查点的备份副本路径>`。[统计脚本](../../../../scripts/operations/store-space.ts)使用 SQLite 的只读 immutable 模式和 dbstat，仅输出分组页数折算的字节数，不输出路径、正文或表内字段。仅对不再变化的独立数据库副本使用，不能用于正在运行的 Profile。有非空 WAL 或回滚日志时拒绝统计。大库遍历页结构需要 I/O，宜在空闲时运行。
+
+`reusableBytes` 是数据库内部可以再次分配的空页。`events_and_inline_evidence` 包含游标索引和旧内联证据，`event_history` 包含正式桌面分离保存的不可变历史，`packed_evidence` 包含压缩的轨迹材料和审核归档。`shared_history` 包含共享正文、事件及请求链接，相关索引计入 indexes。历史回收在清空命令请求时解除命令与执行参数链接，事件删除时级联解除事件链接，最后一个链接消失才删除正文。数据库空页可再利用，文件不一定立即缩小。统计不含外部附件、跟踪数据库、缓存和其他独立文件，不执行删除或压缩。
+
 ## 模型请求归档的分批回收
 
 [compactProfileModelBodies](model-body-compaction.ts)在选定 Profile 的现有排他锁内，估算或转换旧的大模型请求。估算从经过校验的私有 Core/WAL 副本查询并返回观察到的 Store ID，原数据库保持不变。应用时核同一 Store ID，按批读取并校验旧正文字节，写入缺失分块，验证分块能重建原长度与 SHA，随后提交布局，再复核并释放旧文件。提交后中断留下的原文件可在下次调用时核实并回收。仍被普通附件、执行输出或其他归档物理引用的原文件保持原样。结果分别记录原正文大小、新物理块字节和成功删除的原文件字节；估算不包含文件系统分配取整及 SQLite 索引变化。

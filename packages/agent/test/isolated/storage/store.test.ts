@@ -274,9 +274,12 @@ describe('real unified SQLite Store', () => {
         'change_event',
         'command',
         'context_snapshot',
+        'event_history',
         'execution',
         'execution_output',
         'extension_record',
+        'history_body',
+        'history_link',
         'host_mutation',
         'input_file_import',
         'interaction',
@@ -291,6 +294,7 @@ describe('real unified SQLite Store', () => {
         'recovery_audit_change',
         'recovery_audit_record',
         'recovery_audit_writer',
+        'request_link',
         'run',
         'schema_migration',
         'session',
@@ -299,6 +303,7 @@ describe('real unified SQLite Store', () => {
         'sqlite_sequence',
         'startup_worktree',
         'storage_meta',
+        'trajectory_evidence',
         'turn_context_estimate',
         'workspace',
       ]);
@@ -362,6 +367,18 @@ describe('real unified SQLite Store', () => {
       targetCommandId: 'second',
       subjectId: 'user',
     });
+    const cancelled = await store.readCancellationRequests({
+      commands: ['second', 'missing'],
+      executions: ['e', 'missing'],
+    });
+    expect(cancelled.commands).toEqual(['second']);
+    expect(cancelled.executions).toEqual(
+      (await store.getExecution('e'))?.cancelRequestedAt == null ? [] : ['e'],
+    );
+    const control = await store.readControlEvents({ after: '0', limit: 200 });
+    expect(control.events).toEqual(
+      (await store.getChanges({ after: '0', limit: 200 })).events.map(({ type }) => ({ type })),
+    );
     await rejects(
       store.markDispatching({
         expectedStoreId,

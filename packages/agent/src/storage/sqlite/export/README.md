@@ -1,5 +1,7 @@
 # Session 只读记录导出 owner
 
+命令请求、执行参数及子任务完成配置使用私有引用时，分块读取按原命令或执行身份还原指定字段，再按 UTF-8 字节偏移取片。长度和 SHA-256 与记录页描述符一致。普通内联正文继续由 SQLite 分块读取。[跨多字节边界回归](../../../../test/isolated/storage/context-compression-agent-inputs.test.ts)覆盖三种引用字段。
+
 [具名实现](../session-export.ts)和 [Runtime](../../../runtime.ts) 提供 `beginSessionExport`、`readSessionExportPage`、`readSessionExportText`、`verifySessionExport`。入口核固定 Store、真实 root Session 创建主体以及子 Session 的实际 child.start／carrier／parent 关系。公开直接 child 导出拒绝；从 root 导出其真实执行组。历史查询不获取 owner、不安装扩展、不读取当前 Provider/config/vault、不调用模型、恢复、消费结果或派发工作。
 
 Manifest 保存同一 Worker 读实例、业务变更水位、本 SQLite 连接的数据版本，以及闭合 section 的原持久 rowid 高水位和数量。`seq` 只表示该 section 的排序键，不是业务消息 seq；业务 seq 在对应 envelope 中另行保留。全部计数和水位采用 Decimal64。每页与最终验证在短只读事务重新核真实范围和完整 manifest；缺 section、改计数、Store／主体变化或观察到的提交使本次导出失败。换 Worker 或冷重开要重新 begin。没有长写事务、全库巨量 JSON 或新基础表。
@@ -12,7 +14,7 @@ Manifest 保存同一 Worker 读实例、业务变更水位、本 SQLite 连接�
 
 `extension_records` 同时保留原 `fork_provenance_json` 文本，供下载方识别已派生的历史来源而不重授执行资格；该字段与业务 `json` 使用相同的超过 64KiB 分块读取和 EOF/hash 校验，不隐去未来 provenance envelope。
 
-每页最多 200 条，默认 1MiB、最大 8MiB。原文本超过 64KiB 时由第一层真实字段的 `export_text` 引用替代，包含原字段、UTF-8 字节数和 SHA256；不能扫描用户 JSON 中同名对象当作引用。`readSessionExportText` 只接受该 section 已声明字段与实际原行，在同冻结读集下用 SQLite BLOB byte substring 返回最多 64KiB base64，完整 EOF/hash 才证明无损文本。页预算不足明确报错，不截断为完整记录。
+每页最多 200 条，默认 1MiB、最大 8MiB。原文本超过 64KiB 时由第一层真实字段的 `export_text` 引用替代，包含原字段、UTF-8 字节数和 SHA256；不能扫描用户 JSON 中同名对象当作引用。`readSessionExportText` 只接受该 section 已声明字段与实际原行，在同冻结读集下按逻辑原文字节返回最多 64KiB 的 base64 编码，完整 EOF/hash 才证明无损文本。页预算不足明确报错，不截断为完整记录。
 
 Artifact section 保存真实 blob_ref 与 blob 的 hash、大小、媒体类型、原 Store/Session/subject/scope。它不是正文已下载证明；完整 Model/Artifact 由已有准确原 scope reader 另行读取，并独立核 EOF/hash。Fork 的 `fork_source_message_id` 与压缩原来源必须通过已有 SQL origin reader 核关系，知道 hash、Part JSON 或 renderer 路径不授读取权。不能据 SQL footer 声称跨 DB／文件介质原子快照。此项不是备份、恢复、GC 或 namespace copy/rebuild。
 

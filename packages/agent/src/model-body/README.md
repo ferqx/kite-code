@@ -1,5 +1,7 @@
 # Model 完整正文交接
 
+正式桌面通过[归档写入](archive-storage.ts)优先复用已有完整文件或原分片。新模型正文的文本分片达到 4 KiB 且压缩后至少节省四分之一时，使用原始 DEFLATE。图片继续按原始二进制复用。part_size 和分片哈希对应物理字节，raw_size 仅记录压缩前的文本长度。[读取](archive-files.ts)先验证物理内容，再按记录长度限量解压并核对完整正文。对外引用的大小和摘要始终对应原文。见[备份和冷读](../../test/isolated/maintenance/model-body-compaction.test.ts)与[文件 Worker 回归](../../test/isolated/artifacts/stream.test.ts)。
+
 ## 工具视觉结果
 
 `computer.execute` 在独立视觉授权下可附带一张目标窗口 PNG，使用同一工具图片校验、投递及历史规则。普通辅助功能树结果和连续预览不携带图片。
@@ -16,7 +18,7 @@ Core 的 `ToolResult.modelContent` 是 `{kind:'artifact',reference,encoding:'utf
 
 完整正文读取优先使用[Artifact owner](../artifacts/README.md)的可选 `readReference` 端口，一次实时 scope 查询同时核完整原引用并完整验证文件。Runtime 仍独立复核 bytes 的 size/hash 和读取前后取消；[完整语义摘要](digest.ts)同样逐64KiB处理，在8ms或64块后让出真实事件循环，避免文件读取完成后的二次整块hash再阻塞宿主。取消沿同一原signal检查，完整摘要和原metadata相等后才展开；没有新入口的自定义端口保留原 metadata 查询及 `read` 回退。逐段引用、恢复后的原出处与当前连接准入保持，不跨调用缓存验证结果。
 
-大 Model 请求、决策来源与 Auto 请求使用版本 1 的中立 `ModelBodyReference`。支持分块归档的宿主对超过 16 KiB 的 [Model 请求](../runtime/model-storage.ts)提前使用不可变 Artifact，计划、派发和结算的轨迹复用同一正文引用。其余宿主的普通请求及其他原有 64 KiB 路径保持原阈值。阈值只决定存储方式，不是拒绝、截断或累计预算；完整 canonical JSON 保存在原 Session scope，新 ref ID 由原 Store／Session／subject／scope 和完整正文 hash 共同派生；同 scope 同字节保持幂等，不同 scope 共享 Blob 但不共用引用。私有与公开前缀保留，引用自身保存完整 hash，旧 ref 不重命名且仍按原 scope 读取。Model requestId/modelId 和实际 tools identity 留在有限持久 header。原始完整 sources/sourceIds 位于正文，header 保留必要来源 id/digest 与工具装配身份。每次实际 Provider I/O 前完整核 scope、metadata、字节大小、SHA256、严格 UTF-8、请求身份和工具身份并展开；读取取消、缺失能力、损坏或错误 scope 会阻止 Provider。成功 Model 回执另存实际 `result.modelInputBodyHash`，冷重开准确读取原 scope，不重新标 Store 或重放旧意图。
+大 Model 请求、决策来源与 Auto 请求使用版本 1 的中立 `ModelBodyReference`。支持分块归档的宿主对超过 16 KiB 的 [Model 请求](../runtime/model-storage.ts)提前使用不可变 Artifact，计划、派发和结算的轨迹复用同一正文引用。正式桌面也对超过 16 KiB 的决策来源使用该路径，保留审批依赖的来源索引。其余宿主的普通请求及其他原有 64 KiB 路径保持原阈值。阈值只决定存储方式，不是拒绝、截断或累计预算；完整 canonical JSON 保存在原 Session scope，新 ref ID 由原 Store／Session／subject／scope 和完整正文 hash 共同派生；同 scope 同字节保持幂等，不同 scope 共享 Blob 但不共用引用。私有与公开前缀保留，引用自身保存完整 hash，旧 ref 不重命名且仍按原 scope 读取。Model requestId/modelId 和实际 tools identity 留在有限持久 header。原始完整 sources/sourceIds 位于正文，header 保留必要来源 id/digest 与工具装配身份。每次实际 Provider I/O 前完整核 scope、metadata、字节大小、SHA256、严格 UTF-8、请求身份和工具身份并展开；读取取消、缺失能力、损坏或错误 scope 会阻止 Provider。成功 Model 回执另存实际 `result.modelInputBodyHash`，冷重开准确读取原 scope，不重新标 Store 或重放旧意图。
 
 完整模型请求使用[内容分块](parts.ts)作为私有物理存储。原 `model_body@1` 引用及回执继续绑定完整 canonical JSON 的长度和 SHA-256。文字采用内容确定边界分块，能逐字重编码为原 Base64 的图片直接复用原二进制 SHA；普通、内部和授权检查的完整 ModelRequest 共用写入。元数据、工具正文和人工审批正文沿各自原路径。读取先核原 Store、Session 和主体，再校验每个物理块并重建确切字节，最后复核完整请求。磁盘不足时以 `model_body_storage_full` 结束本次准备，模型适配器尚未派发。现有公有请求体格式和版本保持。
 

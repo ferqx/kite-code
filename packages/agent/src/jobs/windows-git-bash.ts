@@ -7,27 +7,51 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { constants, copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { constants, copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireFileLock, type FileLock, LockBusyError } from '../platform/locks';
 import { findExecutable } from '../platform/runtime';
 import { privateDirectory } from '../platform/windows-path-security';
+import { createGitTreeVerifier } from './git-tree-verification';
 import {
   launchIdentityAsync,
   mapAssetVerification,
+  verificationLimits,
   verifyLaunchIdentitiesAsync,
 } from './launch-identity';
 
+const verifyGitTree = createGitTreeVerifier();
+const stagedCaptures = new WeakMap<
+  object,
+  { shell: string; fullShell: string; digest: string | null }
+>();
+export function matchesStagedGitBash(
+  runtime: object,
+  shell: string,
+  fullShell: string,
+  digest?: string,
+) {
+  const captured = stagedCaptures.get(runtime);
+  return (
+    captured?.shell === shell &&
+    captured.fullShell === fullShell &&
+    (!digest || captured.digest === digest)
+  );
+}
 const gitBashFiles = ['bash.exe', 'ls.exe', 'msys-2.0.dll'];
 const compatibilityName = 'usr/bin/ktipc.dll';
 
 /** Keep file I/O bounded, and settle every in-flight write before reporting failure. */
-async function prepareFiles<T>(items: readonly T[], prepare: (item: T) => Promise<void>) {
+async function prepareFiles<T>(
+  items: readonly T[],
+  concurrency: number,
+  prepare: (item: T) => Promise<void>,
+) {
   let next = 0;
   let failed = false;
   const workers = await Promise.allSettled(
-    Array.from({ length: Math.min(8, items.length) }, async () => {
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
       while (!failed && next < items.length) {
         const item = items[next++]!;
         try {
@@ -112,28 +136,44 @@ export async function captureWindowsGitBashRuntime(
   )
     throw Error('windows_git_bash_asset_invalid');
   const program = programs[0]!.name;
+  const interpreter = Object.freeze({
+    canonical: shell,
+    digest: files.find((file) => file.name === 'usr/bin/bash.exe')!.sha256,
+  });
   const fullFiles = legacyFullCopy ? files : files.filter(({ name }) => name !== compatibilityName);
-  return {
+  const runtime = Object.freeze({
     git: join(root, program),
+    gitDigest: programs[0]!.sha256,
     fullGit: join(fullRoot, program),
+    interpreter,
     async verify(full: boolean, signal?: AbortSignal) {
       await verifyLaunchIdentitiesAsync(roots, signal);
       const base = full ? fullRoot : root;
-      await mapAssetVerification(
-        full ? fullFiles : files,
-        async (file, signal) => {
-          const fact = await launchIdentityAsync(join(base, file.name), true, signal);
-          if (
-            fact.digest !== (full ? file.sourceSha256 : file.sha256) ||
-            (full && !legacyFullCopy && fact.canonical !== file.source)
-          )
-            throw Error('windows_git_bash_asset_changed');
+      const selected = full ? fullFiles : files;
+      await verifyGitTree(
+        JSON.stringify(['runtime', base, full, legacyFullCopy, manifest.identity]),
+        selected.length,
+        async (offset, end, batchSignal) => {
+          await mapAssetVerification(
+            selected.slice(offset, end),
+            async (file, signal) => {
+              const fact = await launchIdentityAsync(join(base, file.name), true, signal);
+              if (
+                fact.digest !== (full ? file.sourceSha256 : file.sha256) ||
+                (full && !legacyFullCopy && fact.canonical !== file.source)
+              )
+                throw Error('windows_git_bash_asset_changed');
+            },
+            batchSignal,
+          );
         },
         signal,
       );
       await verifyLaunchIdentitiesAsync(roots, signal);
     },
-  };
+  });
+  stagedCaptures.set(runtime, { shell, fullShell, digest: manifestIdentity.digest });
+  return runtime;
 }
 /** Redirect only the private MSYS image's import descriptor, without changing
  * machine code, exports, the installed DLL, or its filesystem authority.
@@ -252,6 +292,7 @@ export async function stageWindowsGitBash(
 ) {
   if (process.platform !== 'win32' || process.arch !== 'x64' || !isAbsolute(stateRoot))
     throw Error('windows_shell_unqualified');
+  const concurrency = verificationLimits.warmup;
   const git = installedShell ?? findExecutable('git');
   if (!git) throw new WindowsGitBashUnavailable();
   const gitExecutable = realpathSync.native(git);
@@ -265,54 +306,59 @@ export async function stageWindowsGitBash(
     const stat = lstatSync(join(source, name));
     if (!stat.isFile() || stat.isSymbolicLink()) throw Error('windows_git_bash_asset_invalid');
   }
-  const collect = (directory: string): string[] => {
-    if (!existsSync(directory)) return [];
-    const result: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      if (entry.isSymbolicLink()) throw Error('windows_git_bash_asset_invalid');
-      if (entry.isDirectory()) result.push(...collect(path));
-      else if (entry.isFile()) result.push(path);
-      else throw Error('windows_git_bash_asset_invalid');
-    }
-    return result;
-  };
-  const paths = new Set([
-    ...readdirSync(source)
-      .filter((name) => /\.(dll|exe)$/i.test(name) && name.toLowerCase() !== 'ktipc.dll')
+  const paths = new Set(
+    (await readdir(source))
+      .filter((name) => name.toLowerCase() !== 'ktipc.dll' && /\.(dll|exe)$/i.test(name))
       .sort()
       .map((name) => join(source, name)),
-    ...['bin', 'libexec/git-core', 'share/git-core', 'etc'].flatMap((path) =>
-      collect(join(programRoot, path)),
-    ),
-    // Preserve shared system data at the runtime's original relative paths.
-    ...['usr/lib', 'usr/share/misc', 'etc/ssl'].flatMap((path) =>
-      collect(join(installation, path)),
-    ),
-    compatibility,
-  ]);
-  const files = await mapAssetVerification([...paths], async (path, signal) => {
-    const stat = await lstat(path);
-    if (!stat.isFile() || stat.isSymbolicLink()) throw Error('windows_git_bash_asset_invalid');
-    const identity = await launchIdentityAsync(path, true, signal);
-    if (identity.digest === null) throw Error('windows_git_bash_asset_invalid');
-    let sha256 = identity.digest;
-    if (path.toLowerCase().endsWith('msys-2.0.dll')) {
-      const original = await readFile(identity.canonical, { signal });
-      if (createHash('sha256').update(original).digest('hex') !== identity.digest)
-        throw Error('windows_git_bash_asset_changed');
-      sha256 = createHash('sha256').update(msysCompatibilityImage(original)).digest('hex');
+  );
+  const collect = async (directory: string) => {
+    const entries = await readdir(directory, { withFileTypes: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      },
+    );
+    for (const entry of entries) {
+      const path = join(directory, entry.name);
+      if (entry.isSymbolicLink()) throw Error('windows_git_bash_asset_invalid');
+      if (entry.isDirectory()) await collect(path);
+      else if (entry.isFile()) paths.add(path);
+      else throw Error('windows_git_bash_asset_invalid');
     }
-    return {
-      source: identity.canonical,
-      name:
-        path === compatibility
-          ? compatibilityName
-          : relative(installation, path).replaceAll('\\', '/'),
-      sourceSha256: identity.digest,
-      sha256,
-    };
-  });
+  };
+  for (const path of ['bin', 'libexec/git-core', 'share/git-core', 'etc'])
+    await collect(join(programRoot, path));
+  for (const path of ['usr/lib', 'usr/share/misc', 'etc/ssl'])
+    await collect(join(installation, path));
+  paths.add(compatibility);
+  const files = await mapAssetVerification(
+    [...paths],
+    async (path, signal) => {
+      const stat = await lstat(path);
+      if (!stat.isFile() || stat.isSymbolicLink()) throw Error('windows_git_bash_asset_invalid');
+      const identity = await launchIdentityAsync(path, true, signal);
+      if (identity.digest === null) throw Error('windows_git_bash_asset_invalid');
+      let sha256 = identity.digest;
+      if (path.toLowerCase().endsWith('msys-2.0.dll')) {
+        const original = await readFile(identity.canonical, { signal });
+        if (createHash('sha256').update(original).digest('hex') !== identity.digest)
+          throw Error('windows_git_bash_asset_changed');
+        sha256 = createHash('sha256').update(msysCompatibilityImage(original)).digest('hex');
+      }
+      return {
+        source: identity.canonical,
+        name:
+          path === compatibility
+            ? compatibilityName
+            : relative(installation, path).replaceAll('\\', '/'),
+        sourceSha256: identity.digest,
+        sha256,
+      };
+    },
+    undefined,
+    concurrency,
+  );
   const identity = createHash('sha256').update(JSON.stringify(files)).digest('hex');
   privateDirectory(stateRoot);
   const runtime = join(stateRoot, 'runtime', identity);
@@ -320,10 +366,10 @@ export async function stageWindowsGitBash(
   const installRuntime = async () => {
     // Create each parent once, rather than issuing recursive mkdir for every file.
     const directories = [...new Set(['tmp', ...files.map((file) => dirname(file.name))])];
-    await prepareFiles(directories, async (directory) => {
+    await prepareFiles(directories, concurrency, async (directory) => {
       await mkdir(join(runtime, directory), { recursive: true });
     });
-    await prepareFiles(files, async (file) => {
+    await prepareFiles(files, concurrency, async (file) => {
       const target = join(runtime, file.name);
       const stat = await lstat(target).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
@@ -347,9 +393,7 @@ export async function stageWindowsGitBash(
       if (
         !current.isFile() ||
         current.isSymbolicLink() ||
-        createHash('sha256')
-          .update(await readFile(target))
-          .digest('hex') !== file.sha256
+        (await launchIdentityAsync(target, true)).digest !== file.sha256
       )
         throw Error('windows_git_bash_asset_changed');
     });
@@ -407,35 +451,16 @@ export function isInstalledWindowsGitBashRuntimeForShell(runtime: object, shell:
   return installedGitBashCaptures.get(runtime) === shell;
 }
 
-/** Freeze the same original installation closure against which a fresh command is authorized. */
+/** New Runs bind only the native launch files. */
 export async function captureInstalledWindowsGitBashRuntime(shell: string, signal?: AbortSignal) {
   const selected = discoverGitInstallation(shell);
   if (!selected || !isAbsolute(shell) || join(selected.installation, 'usr/bin/bash.exe') !== shell)
     throw Error('windows_git_bash_asset_invalid');
-  const { installation, programRoot } = selected;
+  const { programRoot } = selected;
   const source = dirname(shell);
-  const paths: string[] = [];
-  const collect = (dir: string, recursive: boolean) => {
-    if (!existsSync(dir)) return;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      if (entry.isSymbolicLink()) throw Error('windows_git_bash_asset_invalid');
-      if (entry.isDirectory()) {
-        if (recursive) collect(path, true);
-      } else if (entry.isFile() && (recursive || /\.(exe|dll)$/iu.test(entry.name)))
-        paths.push(path);
-    }
-  };
-  collect(source, false);
-  for (const path of ['bin', 'libexec/git-core', 'share/git-core', 'etc'])
-    collect(join(programRoot, path), true);
-  for (const path of ['usr/lib', 'usr/share/misc', 'etc/ssl'])
-    collect(join(installation, path), true);
   const git = join(programRoot, 'bin/git.exe');
-  if (![shell, join(source, 'msys-2.0.dll'), git].every((path) => paths.includes(path)))
-    throw Error('windows_git_bash_asset_invalid');
   const facts = await mapAssetVerification(
-    [...new Set(paths)].sort(),
+    [shell, join(source, 'msys-2.0.dll'), git].sort(),
     async (path, signal) => {
       const fact = await launchIdentityAsync(path, true, signal);
       if (fact.canonical !== path) throw Error('windows_git_bash_asset_invalid');
@@ -444,18 +469,18 @@ export async function captureInstalledWindowsGitBashRuntime(shell: string, signa
     signal,
   );
   const identity = createHash('sha256').update(JSON.stringify(facts)).digest('hex');
+  const launchIdentities = Object.freeze(facts.map((fact) => Object.freeze(fact)));
   const runtime = Object.freeze({
     git,
     fullGit: git,
     identity,
+    launchIdentities,
+    verifyLaunch(signal: AbortSignal) {
+      return verifyLaunchIdentitiesAsync(facts, signal);
+    },
     verifyStagedSources(sourceDigests: ReadonlyMap<string, string>) {
       if (facts.some(({ canonical, digest }) => sourceDigests.get(canonical) !== digest))
         throw Error('windows_git_bash_asset_changed');
-    },
-    async verify(_full: boolean, signal?: AbortSignal) {
-      // The verified helper admits bounded batches; retain every original file identity.
-      for (let i = 0; i < facts.length; i += 100)
-        await verifyLaunchIdentitiesAsync(facts.slice(i, i + 100), signal);
     },
   });
   installedGitBashCaptures.set(runtime, shell);

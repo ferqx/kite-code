@@ -16,6 +16,7 @@ interface ReadContext {
   cwd: string;
   shell: string;
   git?: string;
+  rgPath?: string;
   common?: string;
   protectedPaths: readonly string[];
 }
@@ -328,9 +329,11 @@ function leaf(ctx: ReadContext, argv: readonly string[]) {
   if (!programs.has(name) && !['pwd', 'ls', 'date', 'rg'].includes(name)) return;
   const paths = operands(name, args);
   // diff can derive another filename from a directory and the other operand.
-  if (!paths || !paths.every((path) => path === '-' || local(ctx, path, name === 'diff'))) return;
-  if (process.platform === 'win32') return windowsBashRead({ argv }, ctx.shell, ctx.git)?.command;
-  if (!programs.has(name)) return readOnlySearchLeaf(argv, ctx.shell);
+  if (!paths?.every((path) => path === '-' || local(ctx, path, name === 'diff'))) return;
+  if (process.platform === 'win32')
+    return windowsBashRead({ argv }, ctx.shell, ctx.git, ctx.rgPath)?.command;
+  if (!programs.has(name))
+    return readOnlySearchLeaf(argv, ctx.shell, false, ctx.rgPath ? () => ctx.rgPath! : undefined);
   return systemCommand(name, args);
 }
 
@@ -361,17 +364,23 @@ export function workspaceShellRead(ctx: ReadContext, expression?: LiteralRead): 
   }
 }
 
-function hasPipeline(node: LiteralRead): boolean {
-  return (
-    !('argv' in node) &&
-    (node.operator === '|' || hasPipeline(node.left) || hasPipeline(node.right))
-  );
+export function readUsesRipgrep(node: LiteralRead): boolean {
+  if ('argv' in node) return /^(?:.*[\\/])?rg(?:\.exe)?$/i.test(node.argv[0] ?? '');
+  return readUsesRipgrep(node.left) || readUsesRipgrep(node.right);
+}
+
+function containsGit(node: LiteralRead): boolean {
+  if ('argv' in node) return node.argv[0] === 'git' || node.argv[0] === 'git.exe';
+  return containsGit(node.left) || containsGit(node.right);
 }
 
 type GitAsset = { path: string; digest: string };
 export type ReadLaunch = {
+  pair?: { status: string; search: string; operator: ';' | '&&' };
+  continuation?: boolean;
   command: string;
   pinRipgrep?: 'command' | 'script';
+  usesRipgrep?: boolean;
   git?: GitAsset & { argv?: readonly string[] };
 };
 type Classification = Awaited<
@@ -406,19 +415,54 @@ export function createReadPlanner(base: Omit<ReadContext, 'cwd'>, windowsGit?: G
       if (!ps.readOnly) return;
       if (ps.gitQuery) {
         if (!git || !ps.literalArgv || !workspaceShellRead(ctx, { argv: ps.literalArgv })) return;
-        return { command: source, git: { ...git, argv: ps.gitQuery } };
+        return { command: source, usesRipgrep: false, git: { ...git, argv: ps.gitQuery } };
       }
-      return { command: source, ...(ps.pinRipgrep ? { pinRipgrep: ps.pinRipgrep } : {}) };
+      return {
+        command: source,
+        usesRipgrep: !!(ps.usesRipgrep || ps.pinRipgrep),
+        ...(ps.pinRipgrep ? { pinRipgrep: ps.pinRipgrep } : {}),
+      };
     }
 
-    const usesGit = classified.plainCommands?.some(
-      ([name]) => name === 'git' || name === 'git.exe',
-    );
-    // Windows Git runs with a two-process ceiling. A pipeline would need more.
-    if (git && usesGit && classified.readExpression && hasPipeline(classified.readExpression))
-      return;
-    const command = workspaceShellRead(ctx, classified.readExpression);
+    if (classified.discardedSearch) {
+      const search = workspaceShellRead(ctx, { argv: classified.discardedSearch });
+      return search ? { command: search + ' >/dev/null', usesRipgrep: true } : undefined;
+    }
+    const expression = classified.readExpression;
+    if (!expression) return;
+    const usesGit = git && containsGit(expression);
+    // MSYS needs a fork child as well as Bash and native Git when Bash must
+    // resume a list. Only a standalone query fits the two-process read Job.
+    if (usesGit && !('argv' in expression)) {
+      const { left, right, operator } = expression;
+      if (
+        process.platform !== 'win32' ||
+        !git ||
+        !ctx.rgPath ||
+        (operator !== ';' && operator !== '&&') ||
+        !('argv' in left) ||
+        !('argv' in right) ||
+        !/^(git|git\.exe)$/.test(left.argv[0] ?? '') ||
+        left.argv[1] !== 'status' ||
+        !/^(rg|rg\.exe)$/.test(right.argv[0] ?? '')
+      )
+        return;
+      const status = workspaceShellRead(ctx, left),
+        search = workspaceShellRead(ctx, right);
+      if (!status || !search) return;
+      return {
+        command: status + ' ' + operator + ' ' + search,
+        git,
+        usesRipgrep: true,
+        pair: { status, search, operator },
+      };
+    }
+    const command = workspaceShellRead(ctx, expression);
     if (!command) return;
-    return { command, ...(usesGit && git ? { git } : {}) };
+    return {
+      command,
+      ...(process.platform === 'win32' ? { usesRipgrep: readUsesRipgrep(expression) } : {}),
+      ...(usesGit && git ? { git } : {}),
+    };
   };
 }

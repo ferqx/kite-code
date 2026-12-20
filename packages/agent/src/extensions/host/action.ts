@@ -1725,12 +1725,28 @@ export function actionContext(
           }
           if (Date.now() >= deadline) return finishObservation('timeout');
           if (page.events.length) continue;
-          const updates = await this.options.waitForChange(
-            cursor,
-            scope.signal,
-            Math.min(30000, deadline - Date.now()),
-          );
-          if (updates.length) cursor = updates.at(-1)!.cursor;
+          // Streaming text cannot complete a dispatch or deliver mail. Keep the
+          // original recheck deadline even under continuous streaming.
+          const recheckAt = Math.min(deadline, Date.now() + 30000);
+          let updates: Awaited<ReturnType<NonNullable<ExtensionHostOptions['waitForChange']>>>;
+          do {
+            updates = await this.options.waitForChange(
+              cursor,
+              scope.signal,
+              recheckAt - Date.now(),
+            );
+            if (!updates.length) break;
+            const previous = BigInt(cursor);
+            cursor = updates.at(-1)!.cursor;
+            if (
+              !updates.every(
+                (event, index) =>
+                  event.type === 'message.updated' &&
+                  BigInt(event.cursor) === previous + BigInt(index + 1),
+              )
+            )
+              break;
+          } while (Date.now() < recheckAt);
           for (const event of updates) {
             if (event.sessionId !== scope.command.sessionId) continue;
             if (!waitForAll && event.type === 'human.input_registered')

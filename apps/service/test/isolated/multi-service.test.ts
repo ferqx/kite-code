@@ -301,6 +301,57 @@ test('the last closed stream cancels its shared watermark read', async () => {
   }
 });
 
+test('committed SSE batches preserve scope, recover gaps and enforce the replay floor', async () => {
+  const metadata = {
+    storeId: 'store',
+    formatMajor: 1,
+    replayFloor: '0',
+    lastChangeCursor: '0',
+    engine: { version: 'fixture', sourceId: 'fixture' },
+  };
+  const change = (cursor: string, sessionId: string | null = 'selected') => ({
+    cursor,
+    sessionId,
+    objectId: 'message',
+    revision: cursor,
+    type: 'message.updated',
+    payload: null,
+  });
+  const getNotifications = mock(async ({ after }: { after: string }) =>
+    after === '0'
+      ? { metadata, events: [] }
+      : { metadata: { ...metadata, lastChangeCursor: '5' }, events: [change('4'), change('5')] },
+  );
+  const getMetadata = mock(async () => metadata);
+  const feed = createEventFeed({ getNotifications, getMetadata }, () => false);
+  try {
+    const response = await feed.response(
+      new Request('http://127.0.0.1/v1/events?storeId=store&sessionId=selected'),
+      () => {},
+    );
+    const reader = response.body!.getReader();
+    const frame = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await frame()).toContain('event: ready');
+    const packet = { storeId: 'store', replayFloor: '0' };
+    feed.publish({ ...packet, events: [change('1'), change('2', 'other'), change('3', null)] });
+    expect(await frame()).toContain('id: 1\nevent: change');
+    expect(await frame()).toContain('id: 3\nevent: checkpoint');
+    expect(getNotifications).toHaveBeenCalledTimes(1);
+    expect(getMetadata).not.toHaveBeenCalled();
+    feed.publish({ ...packet, events: [change('5')] });
+    expect(await frame()).toContain('id: 4\nevent: change');
+    expect(await frame()).toContain('id: 5\nevent: change');
+    expect(getNotifications.mock.calls[1]![0]).toMatchObject({
+      after: '3',
+      sessionIds: ['selected'],
+    });
+    feed.publish({ ...packet, replayFloor: '6', events: [change('6')] });
+    expect(await frame()).toContain('cursor_expired');
+  } finally {
+    await feed.close();
+  }
+});
+
 test('disconnect and feed close cancel even an SSE read awaiting its baseline', async () => {
   const inputs: AbortSignal[] = [];
   const feed = createEventFeed(
@@ -715,3 +766,66 @@ test('a bounded notification window resets stale SSE without moving the durable 
     await feed.close();
   }
 }, 8000);
+
+test.each([
+  false,
+  true,
+])('desktop Store worker delivers a live SSE change without replay, then reconnects from SQLite (lean %p)', async (lean) => {
+  const dataRoot = realpathSync(mkdtempSync(join(tmpdir(), 'kite-live-store-')));
+  const store = await openSqliteStore({
+    dataRoot: join(dataRoot, 'data'),
+    profile: 'test',
+    compactDesktopHistory: true,
+    ...(lean ? { leanHistory: true as const } : {}),
+  });
+  const read = mock((input: Parameters<typeof store.getChanges>[0]) => store.getChanges(input));
+  // Freeze polling at the baseline so only the worker notification can deliver live data.
+  let baseline = await store.getMetadata();
+  const feed = createEventFeed(
+    { getNotifications: read, getMetadata: async () => baseline },
+    () => false,
+  );
+  try {
+    const expectedStoreId = (await store.getMetadata()).storeId;
+    await store.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      name: 'isolated',
+      rootUri: pathToFileURL(dataRoot).href,
+    });
+    baseline = await store.getMetadata();
+    const after = baseline.lastChangeCursor;
+    const connect = async () => {
+      const response = await feed.response(
+        new Request('http://localhost/v1/events?storeId=' + expectedStoreId + '&after=' + after),
+        () => {},
+      );
+      const reader = response.body!.getReader();
+      const frame = async () => new TextDecoder().decode((await reader.read()).value);
+      expect(await frame()).toContain('event: ready');
+      return { reader, frame };
+    };
+    const first = await connect();
+    await store.createSession({
+      expectedStoreId,
+      workspaceId: 'w',
+      sessionId: 'session',
+      subjectId: 'actor',
+      commandId: 'create',
+      title: 'private fixture',
+    });
+    const live = await first.frame();
+    expect(live).toContain('session.created');
+    expect(live).not.toContain('private fixture');
+    expect(read).toHaveBeenCalledTimes(1);
+    await first.reader.cancel();
+    const retry = await connect();
+    expect(await retry.frame()).toBe(live);
+    expect(read).toHaveBeenCalledTimes(2);
+    await retry.reader.cancel();
+  } finally {
+    await feed.close();
+    await store.close();
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});

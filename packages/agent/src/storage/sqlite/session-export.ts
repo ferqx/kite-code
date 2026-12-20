@@ -364,6 +364,38 @@ function verify(db: SqliteOperations, input: Scope, expected: SessionExportManif
     throw new AgentError('export_changed');
   return actual;
 }
+// These three columns can contain a private storage envelope. Use the same
+// owner-aware row decoder as page export, only for the selected compact field.
+// Canonical inline JSON has no leading whitespace and stays on SQLite substr.
+function logicalChunk(
+  db: SqliteOperations,
+  d: Descriptor,
+  field: string,
+  sessionId: string,
+  seq: string,
+  offset: string,
+  limit: number,
+) {
+  const execution =
+    d.table === 'execution t' && (field === 'intent_json' || field === 'after_turn_json');
+  if (!execution && !(d.table === 'command t' && field === 'request_json')) return null;
+  const row = db.row(
+    `SELECT t.id,${execution ? 't.origin_command_id,' : ''}t.${field} FROM ${d.table}
+    WHERE ${d.scope} AND t.rowid=? AND substr(t.${field},1,1)=' '`,
+    sessionId,
+    seq,
+  );
+  if (!row) return null;
+  const text = row[field];
+  if (typeof text !== 'string') throw new AgentError('export_invalid_page');
+  const bytes = Buffer.from(text);
+  if (BigInt(offset) > BigInt(bytes.length)) throw new AgentError('export_invalid_page');
+  return {
+    value_type: 'text',
+    bytes: BigInt(bytes.length),
+    chunk: bytes.subarray(Number(offset), Number(offset) + limit),
+  };
+}
 export function callSessionExport(
   db: SqliteOperations,
   method:
@@ -390,15 +422,17 @@ export function callSessionExport(
         throw new AgentError('export_invalid_page');
       const upper = current.sections.find((s) => s.section === input.section)!.highWaterSeq;
       if (BigInt(seq) > BigInt(upper) || seq === '0') throw new AgentError('export_invalid_page');
-      const row = db.db
-        .query(
-          `SELECT typeof(t.${textInput.field}) AS value_type,length(CAST(t.${textInput.field} AS BLOB)) AS bytes,substr(CAST(t.${textInput.field} AS BLOB),?,?) AS chunk FROM ${d.table} WHERE ${d.scope} AND t.rowid=?`,
-        )
-        .get(BigInt(afterByte) + 1n, limitBytes, input.sessionId, seq) as {
-        value_type: string;
-        bytes: bigint;
-        chunk: Uint8Array;
-      } | null;
+      const row =
+        logicalChunk(db, d, textInput.field, input.sessionId, seq, afterByte, limitBytes) ??
+        (db.db
+          .query(
+            `SELECT typeof(t.${textInput.field}) AS value_type,length(CAST(t.${textInput.field} AS BLOB)) AS bytes,substr(CAST(t.${textInput.field} AS BLOB),?,?) AS chunk FROM ${d.table} WHERE ${d.scope} AND t.rowid=?`,
+          )
+          .get(BigInt(afterByte) + 1n, limitBytes, input.sessionId, seq) as {
+          value_type: string;
+          bytes: bigint;
+          chunk: Uint8Array;
+        } | null);
       if (row?.value_type !== 'text' || BigInt(afterByte) > BigInt(row.bytes))
         throw new AgentError('export_invalid_page');
       const next = BigInt(afterByte) + BigInt(row.chunk.byteLength);

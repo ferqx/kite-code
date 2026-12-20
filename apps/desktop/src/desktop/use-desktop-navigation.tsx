@@ -100,7 +100,6 @@ export function useDesktopNavigation(
     draftRevision,
     consumedDraft,
     readLifecycle,
-    startupPhase,
     settingsRevision,
     directory,
     preparing,
@@ -380,11 +379,19 @@ export function useDesktopNavigation(
         targetCommandId: scopedActiveRun.originCommandId,
       },
     });
-    await bridge.request({
+    const result = (await bridge.request({
       method: 'caller.submit',
       generation: state.generation,
       commandId,
-    });
+    })) as NativeCallerMetadata;
+    if (result?.phase === 'unknown')
+      showOperationMessage(
+        displayText('activity', 'stopUnconfirmedCheckOriginalRequestWithoutResubmitting', [
+          commandId,
+        ]),
+      );
+    if (result?.phase === 'rejected')
+      showOperationMessage(displayText('activity', 'stopNotSubmittedStateOrPermissionsChanged'));
   }
   function trimSavedDrafts(target: string) {
     const pinned = new Set([
@@ -583,14 +590,11 @@ export function useDesktopNavigation(
   }
   const promptReferenceCache = useRef<PromptReferenceCache>(new Map());
   const [referenceFocusRevision, setReferenceFocusRevision] = useState(0);
-  const refreshProjectRoots = useEffectEvent(() => {
-    if (startupPhase.current === 'ready' && state?.localFileReferences && !settingsOpen)
-      void readDirectory().catch(() => {});
-  });
+  // Focus invalidates file suggestions. Project registration and selection
+  // are observed separately and must not be reloaded for a focus change.
   useEffect(() => {
     const invalidate = () => {
       setReferenceFocusRevision((value) => value + 1);
-      refreshProjectRoots();
     };
     window.addEventListener('focus', invalidate);
     return () => window.removeEventListener('focus', invalidate);

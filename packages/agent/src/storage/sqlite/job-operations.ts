@@ -30,11 +30,18 @@ function owned(
   expectedStoreId: string,
   owner: OwnerRef,
   executionId: string,
+  outputOnly = false,
 ) {
   db.identity(expectedStoreId);
-  db.owner(owner);
-  const execution = db.row('SELECT * FROM execution WHERE id=?', executionId);
-  if (execution) db.owner(owner, String(execution.session_id));
+  const execution = db.row(
+    outputOnly
+      ? `SELECT session_id, owner_generation, origin_store_id, kind, state, dispatched, output_seq,
+                adapter_id, definition_version, origin_command_id, output_bytes, output_budget_exhausted
+         FROM execution WHERE id=?`
+      : 'SELECT * FROM execution WHERE id=?',
+    executionId,
+  );
+  db.owner(owner, execution ? String(execution.session_id) : owner.sessionId);
   if (!execution || String(execution.owner_generation) !== owner.generation)
     throw new AgentError('owner_changed');
   if (execution.origin_store_id !== expectedStoreId) throw new AgentError('operation_unverifiable');
@@ -71,7 +78,7 @@ export function callJob(
   if (method === 'appendExecutionOutput') {
     const input = args[0] as Parameters<Store['appendExecutionOutput']>[0];
     return db.tx(() => {
-      const execution = owned(db, input.expectedStoreId, input.owner, input.executionId);
+      const execution = owned(db, input.expectedStoreId, input.owner, input.executionId, true);
       const toolProgress =
         execution.kind === 'tool' &&
         input.stream === 'progress' &&
@@ -82,7 +89,7 @@ export function callJob(
         !['stdout', 'stderr', 'progress'].includes(input.stream)
       )
         throw new AgentError('invalid_execution_output');
-      const size = new TextEncoder().encode(input.content).byteLength;
+      const size = Buffer.byteLength(input.content);
       if (size > 32768) throw new AgentError('output_chunk_too_large');
       const retainedCost = executionOutputCost(input.content);
       const dropped = decimal(input.droppedBytes ?? '0');
@@ -90,7 +97,7 @@ export function callJob(
       if (BigInt(execution.output_seq!) >= max) throw new AgentError('sequence_exhausted');
       const seq = BigInt(execution.output_seq!) + 1n;
       const prior = db.row(
-        'SELECT * FROM execution_output WHERE execution_id=? AND stream=? AND is_gap=1',
+        'SELECT seq,dropped_bytes FROM execution_output WHERE execution_id=? AND stream=? AND is_gap=1',
         input.executionId,
         input.stream,
       );
@@ -152,12 +159,13 @@ export function callJob(
         );
       }
       db.event(String(execution.session_id), input.executionId, 'execution.output');
+      // A coalesced gap keeps its first sequence. Use the primary key even on a long stream.
       return output(
         db.row(
-          'SELECT * FROM execution_output WHERE execution_id=? AND stream=? AND through_seq=?',
+          'SELECT * FROM execution_output WHERE execution_id=? AND stream=? AND seq=?',
           input.executionId,
           input.stream,
-          seq,
+          gap && prior ? prior.seq! : seq,
         )!,
       );
     });
@@ -225,7 +233,7 @@ export function finishJobDelivery(
 ): void {
   if (execution.kind !== 'job') return;
   const command = db.row(
-    'SELECT kind,request_json FROM command WHERE id=?',
+    'SELECT id,kind,request_json FROM command WHERE id=?',
     execution.origin_command_id!,
   );
   if (!['operation.job', 'operation.agent'].includes(String(command?.kind))) return;

@@ -1034,7 +1034,7 @@ test('a new browser restore key rechecks the retained tab without inserting a st
     'new-task-browser-request',
     'failed-browser-request',
   ]);
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('保留页面尚未核实');
+  expect(document.body.textContent).not.toContain('保留页面尚未核实');
   expect(document.querySelector('[data-browser-id="retained-page"]')).toBe(page);
   expect(document.querySelector<HTMLButtonElement>('[aria-label="新建标签页"]')!.disabled).toBe(
     true,
@@ -1043,7 +1043,7 @@ test('a new browser restore key rechecks the retained tab without inserting a st
     [...document.querySelectorAll('button')].some(
       (button) => button.textContent === '重查保留页面',
     ),
-  ).toBe(true);
+  ).toBe(false);
 });
 
 test('a fresh browser task adds its restored page beside the original tab and scope restoration keeps the selected page', async () => {

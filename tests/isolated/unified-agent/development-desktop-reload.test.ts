@@ -411,6 +411,60 @@ test('reload queue coalesces saves, waits for the previous update and recovers f
   expect(calls).toBe(3);
 });
 
+test('a deferred acknowledgement retries while open and settles when Service becomes idle', async () => {
+  const request = { id: 'a'.repeat(32), sha256: 'b'.repeat(64) };
+  let emit!: ReadableStreamDefaultController<Uint8Array>;
+  let writes = 0;
+  const stdout = new ReadableStream<Uint8Array>({
+    start(controller) {
+      emit = controller;
+    },
+  });
+  const channel = createDesktopReloadChannel({
+    stdin: {
+      write() {
+        writes++;
+        const reply = {
+          kind: 'service.reloaded',
+          id: request.id,
+          ok: writes < 3 ? 'deferred' : true,
+        };
+        emit.enqueue(new TextEncoder().encode(`${JSON.stringify(reply)}\n`));
+      },
+      flush() {},
+    },
+    stdout,
+    exited: new Promise<number>(() => {}),
+  });
+  const failures: unknown[] = [];
+  const settled = Promise.withResolvers<void>();
+  const queue = createDesktopReloadQueue({
+    debounceMs: 1,
+    retryMs: 2,
+    failed: (error) => {
+      failures.push(error);
+      settled.reject(error);
+    },
+    async reload() {
+      const result = await channel.reload(request);
+      if (result === undefined) settled.resolve();
+      return result;
+    },
+  });
+  try {
+    queue.changed();
+    await settled.promise;
+    await Bun.sleep(10);
+    expect(writes).toBe(3);
+    expect(failures).toEqual([]);
+  } finally {
+    await queue.close();
+    channel.stop();
+    emit.close();
+    await channel.read;
+  }
+});
+
 test('only matching reload acknowledgement releases a restart; an unknown outcome fences later reloads', async () => {
   let emit: ReadableStreamDefaultController<Uint8Array> | undefined;
   const writes: string[] = [];

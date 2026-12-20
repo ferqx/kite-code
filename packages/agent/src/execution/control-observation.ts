@@ -16,8 +16,8 @@ export class ControlObservation {
   private cursor: string | undefined;
   private revision = 0;
   private observedRevision = -1;
-  private readonly store: Pick<Store, 'getMetadata' | 'getChanges'>;
-  constructor(store: Pick<Store, 'getMetadata' | 'getChanges'>) {
+  private readonly store: Pick<Store, 'getMetadata' | 'readControlEvents'>;
+  constructor(store: Pick<Store, 'getMetadata' | 'readControlEvents'>) {
     this.store = store;
   }
 
@@ -37,7 +37,7 @@ export class ControlObservation {
       required = true;
     } else {
       try {
-        const page = await this.store.getChanges({ after: this.cursor, limit: pageLimit });
+        const page = await this.store.readControlEvents({ after: this.cursor, limit: pageLimit });
         cursor = page.metadata.lastChangeCursor;
         // A bounded page may hide a later control event. Scan instead of allowing
         // output backlog to delay cancellation, then resume at this snapshot's head.

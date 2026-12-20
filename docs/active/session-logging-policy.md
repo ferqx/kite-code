@@ -10,11 +10,23 @@
 
 ## 当前实现与历史记录范围
 
-当前会话日志由 [Agent Store](../../packages/agent/src/storage/sqlite/session-logs.README.md)在既有 `change_event` 中记录有限私有 metadata，经 [Service](../../apps/service/README.md)提供读取。本页下文描述的 SessionLogCollector、JSONL writer、lease、retention 和旧 Runtime 事件投影属于已删除的旧 Session Logger；不能将这些机制视作当前实现或继续运行旧 smoke 脚本。隐私、授权与恢复边界仍按当前 owner 和适用跨包合同核对。
+正式桌面默认走[精简写入](../../packages/agent/src/storage/README.md#生产精简模式)。保留业务记录和可补读的通知游标，跳过逐事件轨迹及私有材料。查询未封存的范围时按现有 missing_fact 语义报告缺失，不从当前状态补造历史。完整记录适用于开发客户端和[隔离评测](../development/agent-release-evaluations/README.md)。下述轨迹布局适用于历史数据和仍启用详细采集的写入方。
 
-[Trajectory Reader](../../packages/agent/src/trajectory/README.md)是独立历史接口，在原 change_event 的独立事实列封存准确历史，保留原 Session Log 五字段 envelope、payload 与通知 floor 合同；不将 SessionLogPage 改名冒充完整轨迹。事件页无跨请求 lease，逐页核主体／范围，Evidence 才持分块资源。独立 Trace 消费及外发需要自己的 grant，按[观测隐私边界](observability-privacy-operations.md#用户授权的-trace-产品通道)核对，普通历史读取不隐式授权外发。
+旧版正式桌面的[轨迹证据](../../packages/agent/src/storage/README.md)复用同一事件已记录的标识和输出水位。[模型正文与决策来源](../../packages/agent/src/model-body/README.md)可按分片无损压缩。已有历史按原版本读取。升级不扫描重写历史正文，也不自动清除既有日志。评估占用需分别计算数据库页（包含索引和可复用页）与去重后的外部文件，不累加逻辑引用大小。
+
+[Store 迁移 0014](../../packages/agent/src/storage/migrations/0014-trajectory-evidence.sql)将适合压缩的新轨迹证据与常读事件摘要分开存储。历史事件、原审批证明和回放范围保持不变。统计占用时需将事件与内联证据、压缩材料、执行状态、索引及数据库空页分别核算，不能将消息表之外的全部空间视为可删除日志。见[离线空间统计](../../packages/agent/src/maintenance/README.md#离线空间统计)。
+
+当前会话日志由 [Agent Store](../../packages/agent/src/storage/sqlite/session-logs.README.md)记录有限私有 metadata，先前正式桌面的 [0018](../../packages/agent/src/storage/migrations/0018-event-history.sql) 新记录由游标关联不可变历史，旧行保留内联格式，经 [Service](../../apps/service/README.md)提供读取。本页下文描述的 SessionLogCollector、JSONL writer、lease、retention 和旧 Runtime 事件投影属于已删除的旧 Session Logger；不能将这些机制视作当前实现或继续运行旧 smoke 脚本。隐私、授权与恢复边界仍按当前 owner 和适用跨包合同核对。
+
+[Trajectory Reader](../../packages/agent/src/trajectory/README.md)是独立历史接口，按原事件游标封存准确历史，保留原 Session Log 五字段 envelope、payload 与通知 floor 合同；不将 SessionLogPage 改名冒充完整轨迹。事件页无跨请求 lease，逐页核主体／范围，Evidence 才持分块资源。独立 Trace 消费及外发需要自己的 grant，按[观测隐私边界](observability-privacy-operations.md#用户授权的-trace-产品通道)核对，普通历史读取不隐式授权外发。
 
 轨迹工作台的完整前缀索引只保规范安全事件、关系、时间、有限 usage／压缩 accounting、原 owner 封存的闭合第一方 display 和准确材料引用；display 仅包含有界公开消息摘要、显式工具执行描述、安全目标与准确关联，不展开请求、输出或私有 checkpoint。筛选、元数据搜索与概述不读取完整正文，也不把这些元数据复制成 Session Logger 内容。原 Tool 的公开执行参数通过独立 `tool_input` 材料在原事务封存，工具 typed 结果只经原定义／版本白名单投影；它们不扩大旧日志 metadata allowlist，不包含 Model 请求封装、Job 程序或恢复清单。界面移除生命周期列表不删除原事件、phase、修订、材料或导出，旧记录也不从当前业务行追补。新材料／旧 V1 与授权负向边界由[兼容回归](../../apps/service/test/isolated/trajectory-workbench-compat.test.ts)核验，完整协议与投影归[Trajectory owner](../../packages/trajectory/README.md)。
+
+[0016 共享历史正文](../../packages/agent/src/storage/README.md#正式桌面的共享历史正文)保留已封存事件、版本和逐次取证能力。正文仅在原作用域授权后按事件读取。相同摘要不授予跨会话访问。离线回收按最后一个引用释放。评测使用[独立账户与评测工作区](../development/agent-release-evaluations/README.md)，不从日用库识别并删除疑似评测数据。
+
+[0017 请求引用](../../packages/agent/src/storage/migrations/0017-request-bodies.sql)允许命令、执行及历史取证共用不可变输入。事件读取按封存版本展开引用，不从最新会话或当前工具定义补齐。回收同时核对事件和请求两类归属。正常升级只改变后续写入。
+
+正式桌面 [0019](../../packages/agent/src/storage/migrations/0019-indexed-facts.sql) 复用同一游标的封存字段。历史身份不依赖当前会话状态。升级不批量转换已有正文，备份与读取兼容旧行和新行。
 
 ## 旧 Session Logger 实现背景
 

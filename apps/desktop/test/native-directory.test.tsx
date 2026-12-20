@@ -489,7 +489,7 @@ test('sidebar sorts published sessions by persisted time on refresh and cold ope
   }
 });
 
-test('concurrent sessions keep their opening message order until each Run settles', () => {
+test('concurrent sessions keep their opening message order even after each Run settles', () => {
   const { directory } = projectionFixture();
   const session = directory.sessions[0]!;
   const other = {
@@ -544,7 +544,7 @@ test('concurrent sessions keep their opening message order until each Run settle
     [refreshing, ['Other', session.title]],
     [cold, ['Other', session.title]],
     [legacy, ['Other', session.title]],
-    [projection.project(directoryWith(settled, otherUpdated)), [session.title, 'Other']],
+    [projection.project(directoryWith(settled, otherUpdated)), ['Other', session.title]],
     [projection.project(directoryWith(settled, otherSettled)), ['Other', session.title]],
   ] as const) {
     const dom = new JSDOM(

@@ -415,7 +415,37 @@ export interface ConversationReadLanes {
   close(): Promise<void>;
 }
 
+/** Facts needed by the permission gate; no intent, output, or model configuration. */
+export type ExecutionAdmission = Pick<
+  ExecutionRecord,
+  | 'id'
+  | 'attempt'
+  | 'callId'
+  | 'kind'
+  | 'definitionId'
+  | 'definitionVersion'
+  | 'sessionId'
+  | 'runId'
+  | 'originStoreId'
+  | 'originCommandId'
+  | 'rootWorkCommandId'
+  | 'rootWorkSeq'
+  | 'interactionBinding'
+  | 'parentExecutionId'
+  | 'cancelWithParent'
+> & { parentHasInteraction: boolean };
+
 export interface Store {
+  readControlEvents(input: { after: string; limit: number }): Promise<{
+    metadata: StoreMetadata;
+    events: { type: string }[];
+  }>;
+  readCancellationRequests(input: { commands: string[]; executions: string[] }): Promise<{
+    commands: string[];
+    executions: string[];
+  }>;
+  readRunRequirements(id: string): Promise<RequirementRef[] | null>;
+  readExecutionAdmission(id: string): Promise<ExecutionAdmission | null>;
   registerHumanInput(
     input: import('./human-work-control').RegisterHumanInput,
   ): Promise<CommandRecord>;

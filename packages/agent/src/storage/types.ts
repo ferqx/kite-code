@@ -1118,7 +1118,7 @@ export interface SessionDirectoryActivity {
     id: string;
     status: RunRecord['status'];
     isActive: boolean;
-    /** Stable opening time for ordering the active root Run in the desktop sidebar. */
+    /** Latest local user message or fork time, independent of Run completion. */
     sortAt?: number;
   } | null;
   queued: boolean;

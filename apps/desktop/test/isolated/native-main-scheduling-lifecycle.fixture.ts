@@ -54,6 +54,15 @@ type Service = {
   closed: boolean;
   bootstrap: { storeId: string };
   exited: Promise<number>;
+  busy?: boolean;
+  busyOnShutdown?: boolean;
+  shutdownUnknown?: boolean;
+  sealedBeforeAck?: boolean;
+  sealed?: boolean;
+  statusUnavailableAfterShutdown?: boolean;
+  idleShutdownAttempts: number;
+  idleShutdownStatus(): Promise<'busy' | 'idle' | 'sealed'>;
+  tryShutdownIfIdle(): Promise<boolean>;
   close(): Promise<void>;
 };
 
@@ -136,7 +145,8 @@ export async function mainFixture(
     AgentClient,
     { clock: ScheduledTaskClock; timers: Map<unknown, () => void> }
   >();
-  let open!: () => Promise<unknown>, reload!: (request: DevelopmentServiceReload) => Promise<void>;
+  let open!: () => Promise<unknown>;
+  let reload!: (request: DevelopmentServiceReload) => Promise<false | undefined>;
   let profileCalls = 0;
   const connected = deferred<Socket>(),
     mainConnection = deferred<Socket>(),
@@ -427,6 +437,21 @@ export async function mainFixture(
         closed: false,
         bootstrap: { storeId: 'store' },
         exited: Promise.resolve(0),
+        idleShutdownAttempts: 0,
+        async idleShutdownStatus() {
+          if (service.statusUnavailableAfterShutdown && service.idleShutdownAttempts)
+            throw Error('fixture_status_unavailable');
+          return service.sealed ? 'sealed' : service.busy ? 'busy' : 'idle';
+        },
+        async tryShutdownIfIdle() {
+          service.idleShutdownAttempts++;
+          if (service.sealedBeforeAck) service.sealed = true;
+          if (service.shutdownUnknown)
+            throw Object.assign(Error('network_outcome_unknown'), {
+              code: 'network_outcome_unknown',
+            });
+          return !service.busyOnShutdown;
+        },
         client: {
           serverInfo: { storeId: 'store' },
           async createSession(input: NativeCreation['input']) {
@@ -791,9 +816,21 @@ export async function mainFixture(
                 path: 'native-cli',
                 namespace: 'finite-native-cli',
               }));
+              const browserSource = (name: string) =>
+                JSON.stringify(
+                  fileURLToPath(
+                    new URL(
+                      `../../../../packages/agent/src/tools/browser/${name}.ts`,
+                      import.meta.url,
+                    ),
+                  ),
+                );
               builder.onLoad({ filter: /.*/, namespace: 'finite-native-cli' }, () => ({
                 loader: 'js',
                 contents: `
+            export { browserWaitMaximumMs } from ${browserSource('page-api')};
+            export { verificationPrompt } from ${browserSource('script-verification')};
+            export function nativeBrowserUnavailableReason() { return undefined; }
             export class BrowserTransportError extends Error {}
             export function createNativeBrowserTransport() {
               let end;

@@ -14,6 +14,7 @@ import {
   ListToolsResultSchema,
   ReadResourceResultSchema,
 } from '@modelcontextprotocol/core';
+import { Semaphore } from '../execution/resources';
 import type { JobDefinition, Json, ToolContext, ToolDefinition, ToolResult } from '../extensions';
 import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
 import { bindMcpLabel, bindToolInputValidator } from '../tool-behavior';
@@ -218,12 +219,14 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       throw new McpAdapterError('invalid_mcp_configuration');
   }
   const identity = digest({ id: serverId, configuration });
+  const scopeLimit = 512;
   const leases = new Set<object>();
   let closed = false;
   let clientTask: Promise<Client> | undefined;
   let current: Client | undefined;
   let dead = false;
   let generation = 0;
+  let connectionEnded = new AbortController();
   let catalogueGeneration = 0;
   type Cache = {
     tools: readonly Tool[];
@@ -353,6 +356,9 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       throw error;
     }
   }
+  const slots = new Semaphore(concurrency);
+  const shutdown = new AbortController();
+  // Queued callers also keep the connection alive until they settle.
   let inflight = 0;
   let closeTask: Promise<void> | undefined;
   const idle = new Set<() => void>();
@@ -362,6 +368,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
   }
   async function disconnect() {
     generation++;
+    connectionEnded.abort();
     invalidateCatalogue();
     const client = current;
     current = undefined;
@@ -372,6 +379,9 @@ export function createMcpAdapter(options: McpAdapterOptions) {
   async function connection() {
     if (closed) throw new McpAdapterError('mcp_adapter_closed');
     if (clientTask && !dead) return clientTask;
+    connectionEnded.abort();
+    const ended = new AbortController();
+    connectionEnded = ended;
     dead = false;
     const ticket = ++generation;
     clientTask = (async () => {
@@ -397,6 +407,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       client.onclose = () => {
         if (current === client) {
           dead = true;
+          ended.abort();
           invalidateCatalogue();
         }
       };
@@ -427,6 +438,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
           throw new McpAdapterError('mcp_scope_released');
         return client;
       } catch (error) {
+        ended.abort();
         await client.close().catch(() => {});
         if (generation === ticket) {
           clientTask = undefined;
@@ -456,14 +468,43 @@ export function createMcpAdapter(options: McpAdapterOptions) {
     })();
     return clientTask;
   }
-  async function request<T>(work: () => Promise<T>): Promise<T> {
-    if (inflight >= concurrency) throw new McpAdapterError('mcp_request_capacity');
+  async function dispatchRequest<T>(
+    work: () => Promise<T>,
+    signal?: AbortSignal,
+    scope?: AbortSignal,
+    recheck?: () => void,
+  ): Promise<T> {
+    // Bound pending callers by the existing scope budget, independently of wire slots.
+    if (inflight >= concurrency + scopeLimit) throw new McpAdapterError('mcp_request_capacity');
+    let release = slots.tryAcquire();
     inflight++;
     try {
+      if (!release) {
+        const original = generation;
+        const deadline = AbortSignal.timeout(timeout);
+        const ended = connectionEnded.signal;
+        const signals = [shutdown.signal, ended, deadline];
+        if (signal) signals.push(signal);
+        if (scope) signals.push(scope);
+        const waiting = AbortSignal.any(signals);
+        try {
+          release = await slots.acquire(waiting);
+          waiting.throwIfAborted();
+        } catch {
+          if (signal?.aborted) throw new McpAdapterError('mcp_cancelled_before_call');
+          if (closed) throw new McpAdapterError('mcp_adapter_closed');
+          if (scope?.aborted) throw new McpAdapterError('mcp_scope_released');
+          if (ended.aborted) throw new McpAdapterError('mcp_catalogue_stale');
+          throw new McpAdapterError('mcp_request_capacity');
+        }
+        if (original !== generation || dead) throw new McpAdapterError('mcp_catalogue_stale');
+        recheck?.();
+      }
       const value = await work();
       bounded(value);
       return value;
     } finally {
+      release?.();
       inflight--;
       if (!inflight) {
         for (const wake of idle) wake();
@@ -496,22 +537,23 @@ export function createMcpAdapter(options: McpAdapterOptions) {
     captureSkillReader() {
       const captured = cache;
       if (!captured) return;
+      const check = () => {
+        if (
+          closed ||
+          dead ||
+          cache !== captured ||
+          current !== captured.client ||
+          captured.connectionGeneration !== generation
+        )
+          throw new McpAdapterError('mcp_catalogue_stale');
+        options.assertFresh?.();
+      };
       return captureSkillReader(captured.client, {
         items,
         maximum,
         timeout,
-        request,
-        check() {
-          if (
-            closed ||
-            dead ||
-            cache !== captured ||
-            current !== captured.client ||
-            captured.connectionGeneration !== generation
-          )
-            throw new McpAdapterError('mcp_catalogue_stale');
-          options.assertFresh?.();
-        },
+        check,
+        request: (work) => dispatchRequest(work, undefined, undefined, check),
       });
     },
     async readPluginCatalogue(
@@ -542,12 +584,16 @@ export function createMcpAdapter(options: McpAdapterOptions) {
         captured.catalogueGeneration,
         captured.digest,
       ]);
-      return request(() =>
-        discovery.read(client, captured.tools, snapshot, query, {
-          signal,
-          timeout,
-          assertCurrent: check,
-        }),
+      return dispatchRequest(
+        () =>
+          discovery.read(client, captured.tools, snapshot, query, {
+            signal,
+            timeout,
+            assertCurrent: check,
+          }),
+        signal,
+        undefined,
+        check,
       );
     },
     isReadyIdle() {
@@ -573,11 +619,15 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       });
     },
     scope(scopeId: string) {
-      if (closed || !scopeId || scopeId.length > 256 || leases.size >= 512)
+      if (closed || !scopeId || scopeId.length > 256 || leases.size >= scopeLimit)
         throw new McpAdapterError('invalid_mcp_scope');
       const lease = { scopeId };
       leases.add(lease);
       let released = false;
+      const stopWaiting = new AbortController();
+      function request<T>(work: () => Promise<T>, signal?: AbortSignal) {
+        return dispatchRequest(work, signal, stopWaiting.signal, check);
+      }
       let releaseTask: Promise<void> | undefined;
       function check(assertFresh = assertSourceFresh) {
         if (released || closed) throw new McpAdapterError('mcp_scope_released');
@@ -836,7 +886,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                       CallToolResultSchema,
                       { timeout, signal: context.signal },
                     );
-                  });
+                  }, context.signal);
                   if (context.signal.aborted)
                     return {
                       outcome: 'outcome_unknown',
@@ -1053,7 +1103,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                       ListToolsResultSchema,
                       { timeout, signal: options.signal },
                     );
-                  });
+                  }, options.signal);
                   receivedPage = true;
                   return { values: page.tools, nextCursor: page.nextCursor };
                 });
@@ -1239,7 +1289,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                     assertFresh(options.signal);
                     attempted = true;
                     return work();
-                  });
+                  }, options.signal);
                 const client = captured!.client;
                 const rpcOptions = { timeout, signal: options.signal };
                 const result =
@@ -1329,6 +1379,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
         release() {
           if (releaseTask) return releaseTask;
           released = true;
+          stopWaiting.abort();
           leases.delete(lease);
           releaseTask = (async () => {
             await Promise.all([...schemaBindings.values()].map(closeSchema));
@@ -1343,6 +1394,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
     close() {
       if (closeTask) return closeTask;
       closed = true;
+      shutdown.abort();
       leases.clear();
       closeTask = disconnect();
       return closeTask;

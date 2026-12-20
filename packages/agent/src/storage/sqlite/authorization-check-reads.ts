@@ -44,8 +44,9 @@ export function authorizationRecordedReads(
   const versions = new Map<string, string>();
   const windows = new Set<string>();
   const selected: Json[] = [];
+  const readVersions = new Map<string, Set<string>>();
   for (const row of db.rows(
-    `SELECT e.*,r.config_json AS read_config FROM execution e JOIN run r ON r.id=e.run_id AND r.session_id=e.session_id JOIN command c ON c.id=e.origin_command_id WHERE e.kind='tool' AND e.adapter_id='files.read' AND e.definition_version IN ('4','5') AND e.state='succeeded' AND e.dispatched=1 AND e.session_id=? AND e.origin_store_id=? AND e.root_work_command_id=? AND e.root_work_seq=? AND c.subject_id=? AND c.origin_store_id=e.origin_store_id AND r.origin_store_id=e.origin_store_id AND r.root_work_command_id=e.root_work_command_id AND r.root_work_seq=e.root_work_seq ORDER BY e.completed_cursor DESC,e.rowid DESC`,
+    `SELECT e.id,e.run_id,e.definition_version,e.result_revision,e.decision_source_json,e.result_json FROM execution e JOIN run r ON r.id=e.run_id AND r.session_id=e.session_id JOIN command c ON c.id=e.origin_command_id WHERE e.kind='tool' AND e.adapter_id='files.read' AND e.definition_version IN ('4','5') AND e.state='succeeded' AND e.dispatched=1 AND e.session_id=? AND e.origin_store_id=? AND e.root_work_command_id=? AND e.root_work_seq=? AND c.subject_id=? AND c.origin_store_id=e.origin_store_id AND r.origin_store_id=e.origin_store_id AND r.root_work_command_id=e.root_work_command_id AND r.root_work_seq=e.root_work_seq ORDER BY e.completed_cursor DESC,e.rowid DESC`,
     target.session_id!,
     target.origin_store_id!,
     target.root_work_command_id!,
@@ -60,18 +61,28 @@ export function authorizationRecordedReads(
       )
         continue;
     }
-    const tools = parse(row.read_config)?.tools;
-    if (
-      !Array.isArray(tools) ||
-      !tools.some((tool) => {
-        const definition = object(tool);
-        return (
-          definition?.id === 'files.read' &&
-          definition.version === row.definition_version &&
-          definition.extensionId === 'builtin.files'
-        );
-      })
-    )
+    // A single Run may contribute many file pages. Read its tool definitions once
+    // in this authorization snapshot, without copying the config into every row.
+    const runId = String(row.run_id);
+    let versionsForRun = readVersions.get(runId);
+    if (!versionsForRun) {
+      const config = db.row('SELECT config_json FROM run WHERE id=?', runId);
+      const tools = config && parse(config.config_json)?.tools;
+      versionsForRun = new Set<string>();
+      if (Array.isArray(tools)) {
+        for (const tool of tools) {
+          const definition = object(tool);
+          if (
+            definition?.id === 'files.read' &&
+            definition.extensionId === 'builtin.files' &&
+            typeof definition.version === 'string'
+          )
+            versionsForRun.add(definition.version);
+        }
+      }
+      readVersions.set(runId, versionsForRun);
+    }
+    if (typeof row.definition_version !== 'string' || !versionsForRun.has(row.definition_version))
       continue;
     const result = parse(row.result_json);
     if (result?.outcome !== 'succeeded' || typeof result.content !== 'string') continue;

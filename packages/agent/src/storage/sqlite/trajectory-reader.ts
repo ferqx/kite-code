@@ -15,8 +15,10 @@ import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type Json } from '../types';
 import { readApprovalInputFact } from './approval-input-archive';
+import { expandEvent } from './event-storage';
 import { type ForkRunSource, forkHistory } from './fork-history';
 import type { SqliteOperations } from './operations';
+import { trajectoryBindings } from './trajectory-evidence';
 import { sessionHistoryCollectedAt } from './workspace-removal';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -164,6 +166,7 @@ function columns(hasFacts: boolean): string {
 }
 /** Scan each retained Session once per page, then enforce the exact Run bounds. */
 function retainedEvents(
+  db: SqliteOperations,
   sessionId: string,
   history: readonly ForkRunSource[],
   upper: string,
@@ -171,17 +174,17 @@ function retainedEvents(
 ) {
   const cursors = [BigInt(after), BigInt(upper)];
   const args: (string | bigint)[] = [sessionId, ...cursors];
-  const local = `SELECT e.*,NULL AS fork_run_id,NULL AS fork_store_id FROM change_event e
+  const local = `SELECT e.*,NULL AS fork_run_id,NULL AS fork_store_id FROM ${db.recordedEvents} e
     WHERE e.scope_session_id=? AND e.cursor>? AND e.cursor<=?`;
   if (history.length === 0) return { sql: local, args };
   const inherited = `SELECT e.*,r.run_id AS fork_run_id,r.store_id AS fork_store_id
-    FROM fork_sessions s CROSS JOIN change_event e
+    FROM fork_sessions s CROSS JOIN ${db.recordedEvents} e
       ON e.scope_session_id=s.session_id AND e.cursor<=s.upper_cursor
     CROSS JOIN fork_runs r
       ON r.session_id=s.session_id AND e.cursor<=r.upper_cursor
       AND r.run_id=CASE WHEN e.type IN ('run.started','run.finished','run.interrupted') THEN e.object_id
         ELSE COALESCE(
-          CASE WHEN json_valid(e.trajectory_fact_json) THEN json_extract(e.trajectory_fact_json,'$.event.runId') END,
+          CASE WHEN json_valid(e.${db.factLookup}) THEN json_extract(e.${db.factLookup},'$.event.runId') END,
           CASE WHEN e.type LIKE 'execution.%' OR e.type LIKE 'action.%' OR e.type LIKE 'authorization.%'
               THEN (SELECT x.run_id FROM execution x WHERE x.id=e.object_id AND x.session_id=e.scope_session_id)
             WHEN e.type LIKE 'message.%'
@@ -211,7 +214,7 @@ function scan(
   upper: string,
   count: number,
 ): Row[] {
-  const scope = retainedEvents(sessionId, history, upper, after);
+  const scope = retainedEvents(db, sessionId, history, upper, after);
   return db.rows(
     `SELECT ${columns(hasFacts)} FROM (${scope.sql}) ORDER BY cursor LIMIT ?`,
     ...scope.args,
@@ -342,7 +345,7 @@ function decode(
   let decoded: ReturnType<typeof decodeTrajectoryEvent>;
   try {
     decoded = decodeTrajectoryEvent(
-      typeof row.event_json === 'string' ? JSON.parse(row.event_json) : null,
+      typeof row.event_json === 'string' ? expandEvent(JSON.parse(row.event_json)) : null,
     );
   } catch {
     return fallback(row, scope, workspaceId, integrity, 'corrupt_fact');
@@ -412,7 +415,13 @@ export function openTrajectory(
       integrity = initialIntegrity();
     // Coverage is a finite SQL summary of retained format/provenance, not an eager replay.
     // Semantic validation belongs to each bounded event page; no reader or coverage ledger is stored.
-    const fact = source.hasFacts ? 'trajectory_fact_json' : 'NULL';
+    // Scope checks on inherited rows still use the full original provenance.
+    const indexed = db.factLookup === 'lookup_fact';
+    const fact = !source.hasFacts
+      ? 'NULL'
+      : indexed
+        ? 'CASE WHEN fork_run_id IS NULL THEN lookup_fact ELSE trajectory_fact_json END'
+        : 'trajectory_fact_json';
     const filterSql: string[] = [];
     const filterValues: string[] = [];
     if (query.runId !== undefined) {
@@ -429,16 +438,16 @@ export function openTrajectory(
       );
       filterValues.push(...query.eventKinds);
     }
-    const scope = retainedEvents(query.sessionId, source.history, source.upper);
+    const scope = retainedEvents(db, query.sessionId, source.history, source.upper);
     const summary = db.row(
       `WITH retained AS (
-      SELECT cursor,type,scope_session_id,fork_run_id,fork_store_id,${fact} AS fact FROM (${scope.sql})
+      SELECT cursor,type,scope_session_id,fork_run_id,fork_store_id,${indexed ? 'fork_run_id IS NULL AND indexed_fact=1' : '0'} AS compact,${fact} AS fact FROM (${scope.sql})
     ), classified AS (
       SELECT cursor,fact,json_valid(fact) AS valid,
-        CASE WHEN json_valid(fact) THEN json_extract(fact,'$.format') END AS format,
-        CASE WHEN json_valid(fact) THEN json_extract(fact,'$.version') END AS version,
-        CASE WHEN json_valid(fact) THEN json_extract(fact,'$.event.schema') END AS event_schema,
-        CASE WHEN json_valid(fact) THEN json_extract(fact,'$.event.schemaVersion') END AS event_version,
+        CASE WHEN compact THEN 'kite.trajectory-fact' WHEN json_valid(fact) THEN json_extract(fact,'$.format') END AS format,
+        CASE WHEN compact THEN 1 WHEN json_valid(fact) THEN json_extract(fact,'$.version') END AS version,
+        CASE WHEN compact THEN 'kite.trajectory' WHEN json_valid(fact) THEN json_extract(fact,'$.event.schema') END AS event_schema,
+        CASE WHEN compact THEN 1 WHEN json_valid(fact) THEN json_extract(fact,'$.event.schemaVersion') END AS event_version,
         CASE WHEN json_valid(fact) THEN json_extract(fact,'$.event.runId') END AS run_id,
         CASE WHEN json_valid(fact) THEN json_extract(fact,'$.event.executionId') END AS execution_id,
         CASE WHEN json_valid(fact) THEN json_extract(fact,'$.event.kind') END AS kind,
@@ -611,11 +620,11 @@ export function readTrajectoryBinding(
     bounds(query.atCursor, query.upperCursor, source.upper);
     if (!source.hasFacts) throw new AgentError('trajectory_evidence_unavailable');
     const inherited = new Map(source.history.map((run) => [run.runId, run]));
-    const retained = retainedEvents(query.sessionId, source.history, query.atCursor);
+    const retained = retainedEvents(db, query.sessionId, source.history, query.atCursor);
     const rows = db.rows(
       `SELECT ${columns(true)},trajectory_fact_json FROM (${retained.sql})
-       WHERE CASE WHEN json_valid(trajectory_fact_json)
-         THEN json_extract(trajectory_fact_json,'$.event.eventId') END=? LIMIT 2`,
+       WHERE CASE WHEN json_valid(${db.factLookup})
+         THEN json_extract(${db.factLookup},'$.event.eventId') END=? LIMIT 2`,
       ...retained.args,
       query.eventId,
     );
@@ -645,16 +654,17 @@ export function readTrajectoryBinding(
     const refs = event.evidenceRefs.filter(
       (ref) => ref.evidenceId === query.evidenceId && ref.contentVersion === query.contentVersion,
     );
-    const bindings = Array.isArray(fact.bindings)
-      ? fact.bindings.filter(
+    if (refs.length !== 1) throw new AgentError('trajectory_evidence_unavailable');
+    const material = trajectoryBindings(db.db, String(row.cursor), { ...fact, event });
+    const bindings = Array.isArray(material)
+      ? material.filter(
           (binding) =>
             binding &&
             binding.evidenceId === query.evidenceId &&
             binding.contentVersion === query.contentVersion,
         )
       : [];
-    if (refs.length !== 1 || bindings.length !== 1)
-      throw new AgentError('trajectory_evidence_unavailable');
+    if (bindings.length !== 1) throw new AgentError('trajectory_evidence_unavailable');
     const binding = bindings[0]!;
     if (
       binding.kind !== refs[0]!.kind ||

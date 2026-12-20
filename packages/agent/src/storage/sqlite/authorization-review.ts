@@ -158,23 +158,21 @@ export function executionAuthorizationObservation(
     const checks =
       typeof pointer === 'string'
         ? db.rows(
-            "SELECT e.* FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE c.kind='authorization.check' AND e.parent_execution_id=? AND e.id=?",
+            "SELECT e.id,e.state,json_extract(c.request_json,'$.input.policyRevision') AS revision FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE c.kind='authorization.check' AND e.parent_execution_id=? AND e.id=?",
             target.id!,
             pointer,
           )
         : db.rows(
-            "SELECT e.* FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE c.kind='authorization.check' AND e.parent_execution_id=? LIMIT 2",
+            "SELECT e.id,e.state,json_extract(c.request_json,'$.input.policyRevision') AS revision FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE c.kind='authorization.check' AND e.parent_execution_id=? LIMIT 2",
             target.id!,
           );
     if (checks.length === 1) {
-      const check = checks[0]!,
-        command = db.row('SELECT request_json FROM command WHERE id=?', check.origin_command_id!)!;
-      const payload = object(object(JSON.parse(String(command.request_json))).input!);
+      const check = checks[0]!;
       const value = authorizationCheckFact(
         db,
         String(target.id),
         String(check.id),
-        String(payload.policyRevision),
+        String(check.revision),
         true,
       );
       observed.check = {
@@ -182,7 +180,7 @@ export function executionAuthorizationObservation(
         status: check.state as ExecutionStatus,
         decision: value.result.decision,
         reason: value.result.reason,
-        requireApproval: payload.requireApproval === true,
+        requireApproval: value.payload.requireApproval === true,
       };
     }
   } catch {

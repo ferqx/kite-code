@@ -34,11 +34,102 @@ import { chinesePagedPdf, simplePdf } from '../../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import {
+  decisionExecution,
+  decisionSession,
+  decisionStoreId,
+  withDecisionRoot,
+} from '../../src/permission-observation';
 import { planningSnapshotDigest } from '../../src/planning-configuration';
-import { inspectExecutionRoot, previousWorktreePath } from '../../src/session-execution-root';
+import {
+  inspectExecutionRoot,
+  previousWorktreePath,
+  resolveDecisionRoot,
+  resolveSessionExecutionRoot,
+} from '../../src/session-execution-root';
 import { createWorktreeHost } from '../../src/worktree-host';
 import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+
+test('same-epoch execution root reuses the snapshot but rejects a concurrent change', async () => {
+  const physical = await inspectExecutionRoot(pathToFileURL(process.cwd()).href);
+  const binding = {
+    sessionId: 's',
+    workspaceId: 'w',
+    epoch: '1',
+    effectiveRootUri: physical.rootUri,
+    identity: physical.identity,
+  };
+  const input = { sessionId: 's', executionId: 'e', epoch: '1' };
+  const reads: unknown[] = [];
+  let change = false;
+  const runtime = {
+    async getSessionExecutionRoot(query: unknown) {
+      reads.push(query);
+      return change && reads.length === 2 ? { ...binding, epoch: '2' } : binding;
+    },
+    async getExecution() {
+      return { sessionId: 's', decisionSource: { executionRoot: binding } };
+    },
+  } as unknown as AgentRuntime;
+  expect((await resolveSessionExecutionRoot(runtime, input)).binding).toEqual(binding);
+  expect(reads).toEqual([{ sessionId: 's' }, { sessionId: 's' }]);
+  reads.length = 0;
+  await withDecisionRoot(runtime, input, async () => {
+    const [a, b] = await Promise.all([
+      resolveDecisionRoot(runtime, input),
+      resolveDecisionRoot(runtime, input),
+    ]);
+    expect(a).toBe(b);
+    expect(reads).toHaveLength(2);
+    await resolveDecisionRoot(runtime, { ...input, executionId: 'other' });
+    expect(reads).toHaveLength(4);
+  });
+  reads.length = 0;
+  change = true;
+  await expect(
+    withDecisionRoot(runtime, input, () => resolveDecisionRoot(runtime, input)),
+  ).rejects.toMatchObject({
+    code: 'execution_root_changed',
+  });
+});
+
+test('permission reads are shared only within the exact authorization and expire for async descendants', async () => {
+  const calls = { session: 0, execution: 0, store: 0 };
+  const runtime = {
+    async getSession() {
+      return { id: String(++calls.session) };
+    },
+    async getExecution() {
+      return { id: String(++calls.execution) };
+    },
+    async getMetadata() {
+      return { storeId: String(++calls.store) };
+    },
+  } as unknown as AgentRuntime;
+  const scope = { sessionId: 's', executionId: 'e' };
+  const read = () =>
+    Promise.all([
+      decisionSession(runtime, 's'),
+      decisionExecution(runtime, 'e'),
+      decisionStoreId(runtime),
+    ]);
+  const next = Promise.withResolvers<void>();
+  let late!: Promise<unknown>;
+  await withDecisionRoot(runtime, scope, async () => {
+    await Promise.all([read(), read()]);
+    expect(calls).toEqual({ session: 1, execution: 1, store: 1 });
+    await decisionSession(runtime, 'other');
+    await decisionExecution(runtime, 'other');
+    expect(calls).toEqual({ session: 2, execution: 2, store: 1 });
+    late = next.promise.then(read);
+  });
+  next.resolve();
+  await late;
+  expect(calls).toEqual({ session: 3, execution: 3, store: 2 });
+  await withDecisionRoot(runtime, scope, read);
+  expect(calls).toEqual({ session: 4, execution: 4, store: 3 });
+});
 
 const native = process.platform === 'darwin' ? test : test.skip;
 const onWindows = process.platform === 'win32' && process.arch === 'x64';

@@ -27,8 +27,6 @@ import {
   mergeNativeHistoryRows,
   mergeNativeHistoryWindow,
   nativeHistoryStart,
-  nativeHistoryUserInput,
-  shouldPresentEarlierHistory,
 } from './native-history-pages';
 import {
   prepareNativeHistoryOpening,
@@ -643,7 +641,7 @@ export function useNativeEnvironment({
     queued: boolean;
     full: boolean;
     awaitingParent?: true;
-    openingNeedsHistory: boolean;
+    earlierRequested?: string;
     directoryFacts?: Facts;
     queuedDirectoryFacts?: Facts;
     facts?: NativeBackgroundChild;
@@ -973,7 +971,8 @@ export function useNativeEnvironment({
             if (!childRequest.isCurrent()) return;
             if (
               recent &&
-              (recent.openingInputs?.length ||
+              ((deferredBodies && recent.beforeSeq && recent.historyCursor !== undefined) ||
+                recent.openingInputs?.length ||
                 recent.messages.some(
                   (message) =>
                     (message.role === 'assistant' || message.role === 'user') &&
@@ -1015,70 +1014,50 @@ export function useNativeEnvironment({
                 job.facts?.historyCursor !== undefined
               )
                 void runChildChanges(job);
-              let beforeSeq = job.facts?.historyStart === 'unconfirmed' ? recent.beforeSeq : null;
-              let snapshot = recent.historyCursor;
-              let hasOpeningInput = job.facts?.messages.some(nativeHistoryUserInput) ?? false;
-              const earlierPages: NativeBackgroundChild[] = [];
-              while (deferredBodies && beforeSeq && job.facts?.presentation?.window) {
-                const page = await readEnvironmentChild(
-                  {
-                    ...childRequest,
-                    preview: true,
-                    deferredBodies,
-                    earlier: {
-                      beforeSeq,
-                      upperSeq: recent.upperSeq,
-                      contextSelectionId: recent.session.contextSelectionId,
-                    },
-                  },
-                  target,
-                  observed,
-                ).catch(() => undefined);
-                if (!childRequest.isCurrent()) return;
-                if (
-                  !page ||
-                  page.beforeSeq === undefined ||
-                  page.historyCursor === undefined ||
-                  (snapshot !== undefined && BigInt(page.historyCursor) < BigInt(snapshot))
-                )
-                  break;
-                beforeSeq = page.beforeSeq;
-                snapshot = page.historyCursor;
-                const publish = shouldPresentEarlierHistory(
-                  page.messages,
-                  beforeSeq,
-                  job.openingNeedsHistory,
-                  hasOpeningInput,
-                );
-                const prepared = prepareNativeHistoryOpening(
-                  { storeId, sessionId: job.sessionId },
-                  page.messages,
-                  job.abort.signal,
-                  publish && job.openingNeedsHistory,
-                );
-                if (prepared) await prepared;
-                if (!childRequest.isCurrent()) return;
-                const previous = job.facts;
-                if (
-                  !previous ||
-                  previous.session.contextSelectionId !== page.session.contextSelectionId
-                )
-                  break;
-                earlierPages.push(page);
-                if (!publish) continue;
-                hasOpeningInput ||= page.messages.some(nativeHistoryUserInput);
-                // Staged pages add their rows and corresponding tool facts in the same commit.
-                const reading = prependChildPages(previous, earlierPages, removedDuringRead);
-                earlierPages.length = 0;
-                job.facts = reading;
-                rememberChild(job, reading, job.observedAt ?? Date.now());
-                setChild((current) =>
-                  current?.scope === job.scope && job.facts === reading
-                    ? { ...current, facts: reading }
-                    : current,
-                );
-              }
             }
+          }
+          const prior = job.facts;
+          const beforeSeq = prior?.beforeSeq;
+          const earlier = beforeSeq && job.earlierRequested === beforeSeq;
+          if (!earlier) job.earlierRequested = undefined;
+          if (earlier && deferredBodies && prior.historyCursor !== undefined) {
+            const page = await readEnvironmentChild(
+              {
+                ...childRequest,
+                preview: true,
+                deferredBodies,
+                earlier: {
+                  beforeSeq,
+                  upperSeq: prior.upperSeq,
+                  contextSelectionId: prior.session.contextSelectionId,
+                },
+              },
+              target,
+              observed,
+            );
+            if (!childRequest.isCurrent()) return;
+            if (
+              page.beforeSeq === undefined ||
+              page.historyCursor === undefined ||
+              BigInt(page.historyCursor) < BigInt(prior.historyCursor)
+            )
+              throw new ClientError('background_child_history_mismatch');
+            await prepareNativeHistoryOpening(
+              { storeId, sessionId: job.sessionId },
+              page.messages,
+              job.abort.signal,
+              true,
+            );
+            if (!childRequest.isCurrent() || !job.facts) return;
+            const reading = prependChildPages(job.facts, [page], removedDuringRead);
+            job.earlierRequested = undefined;
+            job.facts = reading;
+            rememberChild(job, reading, job.observedAt ?? Date.now());
+            setChild((current) =>
+              current?.scope === job.scope && job.facts === reading
+                ? { ...current, facts: reading }
+                : current,
+            );
           }
           const previousDisplay = job.facts;
           if (!job.changesStarted && previousDisplay?.historyCursor !== undefined)
@@ -1092,11 +1071,16 @@ export function useNativeEnvironment({
             if (!previousDisplay) throw new ClientError('background_child_unavailable');
             return;
           }
+          const bounded =
+            deferredBodies &&
+            previousDisplay?.beforeSeq &&
+            previousDisplay.historyStart === 'unconfirmed' &&
+            previousDisplay.historyCursor !== undefined;
           const verified = await readEnvironmentChild(
             {
               ...childRequest,
-              incremental: !full,
-              previous: !full ? previousDisplay : undefined,
+              incremental: !full && !earlier,
+              previous: bounded || (!full && !earlier) ? previousDisplay : undefined,
               deferredBodies,
             },
             target,
@@ -1127,7 +1111,13 @@ export function useNativeEnvironment({
             reading = mergeChildMessages(verified, currentDisplay, updated, [...removedDuringRead]);
           }
           const result = retainChildDisplay(reading, currentDisplay);
-          const unblocked = job.changesBlocked !== undefined;
+          // Catch up from a recalibrated cursor or a new notice. Replaying
+          // the same failed cursor without either would loop indefinitely.
+          const unblocked =
+            job.changesBlocked !== undefined &&
+            (job.changesQueued ||
+              (result.historyCursor !== undefined &&
+                BigInt(result.historyCursor) > BigInt(job.changesBlocked)));
           job.changesBlocked = undefined;
           job.facts = result;
           job.observedAt = observedAt;
@@ -1359,7 +1349,6 @@ export function useNativeEnvironment({
       queued: true,
       // The same live selection can continue its previously verified stable prefix.
       full: !canPreviewChild || retained?.scope !== scope,
-      openingNeedsHistory: !retained && !resumed,
       cached: retained,
       facts: retained?.facts ?? resumed,
       observedAt: retained?.observedAt ?? (resumed ? displayed?.child.observedAt : undefined),
@@ -1778,9 +1767,18 @@ export function useNativeEnvironment({
         job &&
         job.scope === scope &&
         job.sessionId === sessionId &&
-        job.executionId === executionId
-      )
-        job.openingNeedsHistory = needed;
+        job.executionId === executionId &&
+        needed &&
+        job.facts?.beforeSeq &&
+        job.facts.historyCursor !== undefined &&
+        job.facts.historyStart === 'unconfirmed' &&
+        !job.earlierRequested &&
+        !child?.error
+      ) {
+        job.earlierRequested = job.facts.beforeSeq;
+        job.queued = true;
+        void runChild(job);
+      }
     },
     agentActivities:
       display?.agents ??

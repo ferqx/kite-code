@@ -1,7 +1,8 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { semanticDigest } from '../../../src/json';
 import { openSqliteStore } from '../../../src/sqlite';
@@ -14,11 +15,13 @@ import type {
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import { boundWorktreeConfiguration } from '../../../src/storage/sqlite/worktree-authorization';
 
-const original = { rootUri: 'file:///source', identity: { dev: '1', ino: '10' } };
+const sourcePath = resolve('/source');
+const linkedPath = resolve('/linked');
+const original = { rootUri: pathToFileURL(sourcePath).href, identity: { dev: '1', ino: '10' } };
 const target = {
-  rootUri: 'file:///linked',
+  rootUri: pathToFileURL(linkedPath).href,
   identity: { dev: '1', ino: '20' },
-  requestedPath: '/linked',
+  requestedPath: linkedPath,
 };
 async function rejected(promise: Promise<unknown>, code: string) {
   expect(await promise.catch((error) => error)).toMatchObject({ code });
@@ -240,13 +243,13 @@ test('prepare alone grants nothing; successful Tool publication atomically switc
       (
         await f.store.listSessionExecutionRoots({
           expectedStoreId: f.expectedStoreId,
-          target: '/linked',
+          target: linkedPath,
         })
       ).occupiedPath;
-    expect(await occupied()).toBe('/linked');
+    expect(await occupied()).toBe(linkedPath);
     const finish = f.terminal(intent.executionId, next);
     await f.store.finishExecution(finish);
-    expect(await occupied()).toBe('/linked');
+    expect(await occupied()).toBe(linkedPath);
     const cursor = (await f.store.getMetadata()).lastChangeCursor;
     await f.store.finishExecution(finish);
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
@@ -527,7 +530,7 @@ test('target occupancy retains unsettled Jobs after exit and ignores 10,001 unre
     const occupancy = async (target: string) =>
       (await f.store.listSessionExecutionRoots({ expectedStoreId: f.expectedStoreId, target }))
         .occupiedPath;
-    expect(await occupancy('/linked')).toBe('/linked');
+    expect(await occupancy(linkedPath)).toBe(linkedPath);
     expect(listed.roots).toContainEqual(next);
     expect(listed.roots).toContainEqual(restored);
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
@@ -546,8 +549,8 @@ test('target occupancy retains unsettled Jobs after exit and ignores 10,001 unre
     f.physical.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10001)
       INSERT INTO session(id,workspace_id,root_id,title,context_selection_id)
       SELECT 'bounded-'||i,'w','bounded-'||i,'bounded','selection-'||i FROM n`);
-    expect(await occupancy('/linked')).toBeUndefined();
-    expect(await occupancy('/source')).toBe('/source');
+    expect(await occupancy(linkedPath)).toBeUndefined();
+    expect(await occupancy(sourcePath)).toBe(sourcePath);
   } finally {
     await f.close();
   }
@@ -661,7 +664,7 @@ test('worktree child authorization uses its original host-sealed Step cwd, not s
     await f.store.finishExecution(f.terminal(intent.executionId, next));
     const later = await f.tool('later-worktree', 'exit', '1');
     const originalConfiguration = {
-      sourceCwd: '/source',
+      sourceCwd: sourcePath,
       identity: 'original',
       defaultRoot: '/default',
       git: { path: '/git', sha256: 'fixed' },
@@ -671,14 +674,14 @@ test('worktree child authorization uses its original host-sealed Step cwd, not s
       assets: [{ path: '/worker', digest: 'fixed' }],
     };
     const run = {
-      snapshot: { shell: { cwd: '/source', assets: { gitWorktree: originalCapture } } },
+      snapshot: { shell: { cwd: sourcePath, assets: { gitWorktree: originalCapture } } },
     };
-    const configuration = { ...originalConfiguration, sourceCwd: '/linked', identity: 'rebound' };
+    const configuration = { ...originalConfiguration, sourceCwd: linkedPath, identity: 'rebound' };
     const modelSource = {
       executionRoot: next,
       capabilitySnapshot: {
         executionRoot: next,
-        shell: { cwd: '/linked', assets: { gitWorktree: { ...originalCapture, configuration } } },
+        shell: { cwd: linkedPath, assets: { gitWorktree: { ...originalCapture, configuration } } },
       },
     };
     const source = {
@@ -698,7 +701,7 @@ test('worktree child authorization uses its original host-sealed Step cwd, not s
     const db = new SqliteOperations(f.physical, true);
     const parent = () => db.row('SELECT * FROM execution WHERE id=?', later.executionId)!;
     expect(boundWorktreeConfiguration(db, parent(), run)).toEqual(configuration);
-    expect(originalConfiguration.sourceCwd).toBe('/source');
+    expect(originalConfiguration.sourceCwd).toBe(sourcePath);
     const corruptions = [
       { ...modelSource, executionRoot: { ...next, epoch: '0' } },
       {
@@ -720,7 +723,7 @@ test('worktree child authorization uses its original host-sealed Step cwd, not s
         capabilitySnapshot: {
           ...modelSource.capabilitySnapshot,
           shell: {
-            cwd: '/linked',
+            cwd: linkedPath,
             assets: {
               gitWorktree: {
                 ...originalCapture,
@@ -763,7 +766,7 @@ test('an already planned destructive Tool fences a new root reservation across S
     await f.planned(
       'remove-other',
       'tool',
-      { action: 'remove', path: '/linked' },
+      { action: 'remove', path: linkedPath },
       {},
       'git.worktree',
     );

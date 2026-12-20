@@ -89,6 +89,7 @@ export function useConversationViewport(
     restoredMarkerSignature,
     activeTurnId,
     missingEarlierHistory,
+    onEarlierHistory,
     messages,
     committedPlainHistory,
     messageSignatures,
@@ -883,12 +884,20 @@ export function useConversationViewport(
               aria-busy={loading || openingLayoutPending || busy}
               inert={openingLayoutPending || undefined}
               tabIndex={0}
-              onWheelCapture={releasePreviewAnchor}
+              onWheelCapture={(event) => {
+                releasePreviewAnchor();
+                if (event.deltaY < 0 && event.currentTarget.scrollTop <= 1) onEarlierHistory?.();
+              }}
               onTouchMoveCapture={releasePreviewAnchor}
               onPointerDownCapture={(event) => {
                 if (event.target === viewport.current) releasePreviewAnchor();
               }}
               onKeyDownCapture={(event) => {
+                if (
+                  event.currentTarget.scrollTop <= 1 &&
+                  ['Home', 'PageUp', 'ArrowUp'].includes(event.key)
+                )
+                  onEarlierHistory?.();
                 if (restoringRows || firstMountedRow) {
                   if (
                     ['Home', 'Tab'].includes(event.key) ||
@@ -933,6 +942,7 @@ export function useConversationViewport(
                 const follow = remaining <= 1;
                 const top = element.scrollTop;
                 const delta = top - reading.current.top;
+                if (delta < 0 && top <= 96) onEarlierHistory?.();
                 const scrollPastWindow =
                   virtualRows &&
                   ((virtualRows.from > 0 &&

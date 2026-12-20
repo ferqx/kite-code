@@ -6,6 +6,7 @@ import {
 } from './compression-display';
 import { conversationHistoryWhere } from './context-selection-operations';
 import type { SqliteOperations } from './operations';
+import { intentBytesSql } from './request-bodies';
 import {
   agentCompletionWakeSql,
   dispatchHasBatchStatusSql,
@@ -485,7 +486,7 @@ export function readPublicMessageWindow(
             .rows(
               `SELECT m.id, length(CAST(m.source_json AS BLOB)) +
          COALESCE(CASE WHEN e.kind='tool' THEN min(98304,
-           COALESCE(length(CAST(e.result_json AS BLOB)),0) + COALESCE(length(CAST(e.intent_json AS BLOB)),0) +
+           COALESCE(length(CAST(e.result_json AS BLOB)),0) + COALESCE(${intentBytesSql('e.intent_json')},0) +
            COALESCE(length(CAST(e.decision_source_json AS BLOB)),0)) END,0) AS bytes
        FROM message m LEFT JOIN execution e ON e.id=json_extract(m.source_json,'$.sourceIds[0]')
        WHERE m.id IN (${ids.map(() => '?').join(',')})`,

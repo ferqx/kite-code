@@ -1,4 +1,5 @@
-use std::{env, path::PathBuf, process::Command};
+use kite_windows_runner::sha256_reader;
+use std::{env, fs::File, path::PathBuf, process::Command};
 
 fn run() -> Result<i32, Box<dyn std::error::Error>> {
     let launcher = env::current_exe()?;
@@ -29,7 +30,13 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         return Err("documents_arguments_invalid".into());
     };
 
+    // Only the document launcher needs Electron for ordinary Shell jobs.
+    let expected = env::var("KITE_DOCUMENTS_NODE_SHA256")?;
+    if sha256_reader(File::open(&runtime)?)? != expected {
+        return Err("documents_node_changed".into());
+    }
     let status = Command::new(runtime)
+        .env_remove("KITE_DOCUMENTS_NODE_SHA256")
         .env_remove("NODE_PATH")
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_COMPILE_CACHE")

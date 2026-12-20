@@ -32,7 +32,10 @@ export async function fixture(
   check: ModelAdapter,
   permissions?: Permissions,
   options: Partial<RuntimeOptions> = {},
-  storage: Pick<OpenSqliteStoreOptions, 'compactApprovalInputHistory'> = {},
+  storage: Pick<
+    OpenSqliteStoreOptions,
+    'compactApprovalInputHistory' | 'compactDesktopHistory' | 'leanHistory'
+  > = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-auto-review-')));
   const storeProfile = { dataRoot: join(root, 'data'), profile: 'new' };

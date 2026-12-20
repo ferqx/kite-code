@@ -15,12 +15,12 @@ function fixture() {
     lastChangeCursor: String(events.length),
     engine: { version: 'fixture', sourceId: 'fixture' },
   });
-  const store: Pick<Store, 'getMetadata' | 'getChanges'> = {
+  const store: Pick<Store, 'getMetadata' | 'readControlEvents'> = {
     async getMetadata() {
       reads.push('metadata');
       return metadata();
     },
-    async getChanges(input) {
+    async readControlEvents(input) {
       reads.push(input.after);
       if (failure) throw failure;
       if (BigInt(input.after) < BigInt(floor)) throw new AgentError('cursor_expired');

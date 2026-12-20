@@ -18,7 +18,7 @@ import {
 import { transferAuthorizationCheckOwnership } from './authorization-check';
 import { verifyFirstActivation } from './child-first-activation';
 import { assertConfigurationReads } from './child-operations';
-import { assertNoExecutionGroupFence } from './execution-group-safety';
+import { activeGroupExecutionIdsSql, assertNoExecutionGroupFence } from './execution-group-safety';
 import { applyInputWork } from './input-operations';
 import { interactionRecord } from './interaction-operations';
 import { identity as modelIdentity, sessionScope } from './model-input-operations';
@@ -570,7 +570,7 @@ function attachGroup(
   );
   for (const child of root.children) allowed.add(child.carrier.id);
   for (const execution of db.rows(
-    "SELECT e.* FROM execution e LEFT JOIN session s ON s.id=e.session_id WHERE (s.root_id=? OR e.root_session_id=?) AND e.state IN('planned','dispatching','running','outcome_unknown')",
+    `SELECT e.* FROM execution e WHERE e.id IN (${activeGroupExecutionIdsSql})`,
     input.sessionId,
     input.sessionId,
   ))

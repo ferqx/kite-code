@@ -34,6 +34,86 @@ import {
 } from './fixture';
 
 export function registerStatusTests() {
+  test('automatic Shell check stays visible across the initial receipt and clears on dispatch', async () => {
+    const f = fixture();
+    const tool = statusExecution('shell.execute', 'succeeded');
+    const job: Execution = {
+      ...statusExecution('shell.command', 'planned'),
+      kind: 'job',
+      runId: null,
+      parentExecutionId: tool.id,
+      authorization: {
+        dispatched: false,
+        check: {
+          executionId: 'review',
+          status: 'running',
+          decision: 'unavailable',
+          reason: 'check',
+          requireApproval: false,
+        },
+      },
+    };
+    const receipt: Message = {
+      id: 'receipt',
+      role: 'tool',
+      sessionId: 's',
+      runId: 'run',
+      seq: '1',
+      status: 'complete',
+      sourceIds: [tool.id],
+      content: JSON.stringify({ output: '' }),
+    };
+    const fact: NativeToolMessageFact = {
+      messageId: 'receipt',
+      executionId: tool.id,
+      definitionId: 'shell.execute',
+      definitionVersion: '1',
+      status: 'succeeded',
+      resultRevision: '1',
+      shellResultVerified: true,
+      shellInput: {
+        operation: 'execute',
+        command: 'example',
+        commandOffset: 0,
+        commandNextOffset: null,
+      },
+      shellJobExecutionId: job.id,
+      shellOutputReceipt: { jobStatus: 'planned' },
+      shellSession: {
+        jobExecutionId: job.id,
+        starterExecutionId: tool.id,
+        sessionId: 1,
+        terminal: false,
+        end: { afterSeq: '0', offset: 0 },
+      },
+    };
+    const render = async (current: Execution) => {
+      const projected = desktopTranscript({
+        messages: [receipt],
+        runs: statusSelection([tool]).runs,
+        tools: [fact],
+        executions: [tool, current],
+        storeId: 'store',
+        sessionId: 's',
+      }).messages.find((m) => m.id === receipt.id)!;
+      await act(async () => f.root.render(<NativeToolMessage message={projected} />));
+      return projected;
+    };
+    try {
+      expect((await render(job)).approval?.state).toBe('checking');
+      expect(f.host.querySelector('.tool-approval-icon[aria-label="正在自动审批"]')).not.toBeNull();
+      expect(f.host.textContent).not.toContain('等待执行');
+      expect((await render({ ...job, parentExecutionId: 'other' })).approval).toBeUndefined();
+      expect(
+        (await render({ ...job, status: 'dispatching', authorization: { dispatched: true } })).shell
+          ?.jobStatus,
+      ).toBe('dispatching');
+      expect(f.host.querySelector('.tool-approval-icon')).toBeNull();
+    } finally {
+      await f.close();
+    }
+  });
+
   test('a verified MCP name replaces its generic title in place without closing the original result', async () => {
     const f = fixture();
     const fact = {

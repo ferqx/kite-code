@@ -315,8 +315,6 @@ export default {
     'バックグラウンドで操作を継続します。チャットのカードから復元できます。',
   'closeBrowser': 'ブラウザーを閉じる',
   'checkingRetainedPages': '保持ページを確認中…',
-  'retainedPagesUnverified': '保持ページは未確認です。',
-  'recheckRetainedPages': '保持ページを再確認',
   'section': 'セクション',
   'couldNotOpenMenuTryAgain': 'メニューを開けません。再試行してください。',
   'creatingWorktree': 'ワークツリーを作成中',

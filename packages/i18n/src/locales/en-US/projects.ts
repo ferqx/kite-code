@@ -317,8 +317,6 @@ export default {
     'Keep agent running in background. Click the chat card to restore.',
   'closeBrowser': 'Close browser',
   'checkingRetainedPages': 'Checking retained pages…',
-  'retainedPagesUnverified': 'Couldn’t verify the saved pages.',
-  'recheckRetainedPages': 'Recheck retained pages',
   'section': 'Section',
   'couldNotOpenMenuTryAgain': 'Could not open menu. Try again.',
   'creatingWorktree': 'Creating worktree',

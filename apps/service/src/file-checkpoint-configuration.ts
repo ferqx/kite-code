@@ -129,7 +129,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     if (assets.length > 128 || assets.some((path) => !isAbsolute(path) || path.length > 4096))
       fail('checkpoint_runtime_assets_invalid');
     const paths = new Set(['.git']);
-    for (const path of [...containers, ...assets]) {
+    for (const path of new Set([...containers, ...assets])) {
       const actual = await canonicalProtection(resolve(path));
       const within = relative(root, actual);
       if (within === '' || isRelativeDescendant(relative(actual, root)))

@@ -46,19 +46,25 @@ Ordinary builtin Shell publishes its stable prefix live and buffers a bounded su
 
 ## 默认 Windows Git Bash
 
+配套桌面的 Git Bash 和 PowerShell 共用同一沙箱状态目录下的[一次性 Runner 池](windows-runner-pool.ts)。空闲进程在 Runner 安装目录等待请求，不创建工作区权限、Shell 或命令。宿主完成原有授权和资产检查后，以匹配的可执行路径、摘要及进程环境领取一个仍存活的备用进程。预热池沿用启动时核验的 Runner 摘要，补充进程时仅比对文件身份和修改信息，不重新读取清单或整个可执行文件。没有匹配项即冷启动。每个 Runner 只受理一个请求，实际 cwd、环境、访问范围和取消仍使用该调用自己的请求和句柄。池耗尽不限制运行中命令数。[领取和回收测试](../../test/isolated/jobs/windows-runner-pool.test.ts)
+
+Windows Runner 已排队的相邻同流输出可以合并到 32 KiB，不能跨越其他流、丢失记录或终态。首段输出无需等待后续数据。
+
 `start` 仅在原 runner READY 核验与 GO 写入确认后返回；此前不进入 Core running。失败准入通过 `JobStartError` 交回原 handle，Core 观察原终态并清理，未知清理仍保 handle、资源及 binding，不能丢失后仅保一个无法停止的空引用。已确认零派发的准备失败携带无 handle 的明确事实，Core 保存失败并释放资源。原协议与版本不变。
 
-Windows Git Shell 绑定从 PATH 中 Git 安装定位的原装 usr/bin/bash.exe。原装进程要求 full_access / internet 并拒绝提升权限的宿主。Auto 下，默认工作区范围的调用经实际 Job 授权后，按绑定安装和已核验兼容库准备私有运行时，复核原始资产与副本后以受限令牌派发。普通命令使用工作区写入范围，可核实的读取固定到副本中的程序并使用只读文件范围。沿用原 V7 READY/GO、进程监督、取消和结果语义。准备失败不转原装运行。发现选项不执行 Bash，也不准备副本。
+Windows Git Shell 绑定从 PATH 中 Git 安装定位的原装 usr/bin/bash.exe。原装进程要求 full_access / internet 并拒绝提升权限的宿主。Auto 下，默认工作区范围的调用经实际 Job 授权后，按绑定安装和已核验兼容库准备私有运行时，复用预热副本以受限令牌派发。普通命令使用工作区写入范围，可核实的读取固定到副本中的程序并使用只读文件范围。沿用原 V7 READY/GO、进程监督、取消和结果语义。准备失败不转原装运行。发现选项不执行 Bash，也不准备副本。
 
-同一轮 Shell 配置捕获一次原装 Git Bash 文件身份，原装 Job 复用该捕获。Job 核对捕获所属的解释器与原配置摘要，实际派发前重新核验原安装文件身份、摘要及本次工作目录。按显式工作目录重建 Job 时沿用同一捕获，并在派发时复核新目录。每次新装配重新捕获当时的安装。 [捕获实现](windows-git-bash.ts) · [原装 Job 回归](../../test/isolated/jobs/windows-native-bash.test.ts)
+同一轮 Shell 配置只捕获原装 Bash、MSYS 和 Git 主程序身份，原装 Job 复用该捕获。新轮次不递归读取 Git 安装目录。Job 核对捕获所属的解释器与原配置摘要，原装命令派发前核对本次工作目录及 Runner 文件身份，Runner 核对并固定解释器 EXE。普通命令使用的其余工具由 Shell 实际运行并回报退出状态，启动前不逐项检查其余辅助程序或数据。按显式工作目录重建 Job 时沿用同一捕获，并在派发时复核新目录。桌面 Service 启动或主动刷新安装信息时捕获。 [捕获实现](windows-git-bash.ts) · [原装 Job 回归](../../test/isolated/jobs/windows-native-bash.test.ts)
 
-`createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获和每次派发复核均异步等待。完整文件校验共用进程内8个读取名额，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存启动所需的内容证明。Windows 桌面 Service 在 HTTP 就绪后后台准备受限 Git Bash 副本；同一配置的会话共享副本准备结果。每次派发仍核对本次授权绑定的源安装、准备结果的准确清单摘要和目标副本，失败不退回原装权限。
+`createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获异步等待。文件校验在模块初始化时按系统可用逻辑处理器数的一半向下取整，至少两个读取名额；进程内共享该容量，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存启动所需的内容证明。仍需完整校验的兼容路径对相同安装身份或同一路径、清单与模式的副本采用[分批校验](git-tree-verification.ts)。只有批次开始前已加入的请求可共享本批读取，晚到者回绕补读，每个请求覆盖全部文件。单个取消不撤销其他请求，最后一个取消等待当前读取收尾。[并发回归](../../test/isolated/jobs/git-tree-verification.test.ts)Windows 桌面 Service 就绪后[后台预热](windows-git-bash-preparation.ts)，安装树异步枚举，预热并发为同一总容量的 75% 向下取整，其余名额可供前台校验使用。源文件读取和副本准备共用该并发设置，不限制实际命令数。已有同摘要副本只补齐缺失文件，完整核验后共享同一份清单与启动路径。提前到达的命令等待同一结果，单个取消仅结束该调用的等待。失败后本次绑定的命令保持失败，后续新绑定可重新准备。原地升级改变启动文件摘要时，新绑定共享一次重新准备，已绑定的命令不切换版本。关闭等待当前 profile 已登记的准备及其派生的升级预热收尾。[等待与取消回归](../../test/isolated/jobs/windows-git-bash-preparation.test.ts)受限派发从绑定的清单直接取得解释器路径和摘要。Service 不再逐命令读取解释器、依赖 DLL、Git、ripgrep 及受限副本工具。预热后这些辅助文件的变化可能在启动前不被发现。没有宿主绑定清单的兼容副本仍整树检查。校验失败不退回原装权限。
+
+Windows Shell 的派发计时从 Job 计划写入后开始。首次进入授权、策略调用开始与返回、可选审核开始与返回、最终派发写入开始分别记录累计毫秒数。未经过的阶段不填值，策略阶段总时间可能包含等待审核和授权重试。
 
 配对的 Windows 桌面 Service 将 Shell 的派发、启动验证、Runner 响应、首个输出和退出清理时间写入私有 profile 下的 `windows-sandbox/shell-diagnostics/latest.jsonl`。每个 Job 一条，最多 200 条且快照不超过 64 KiB；超过五秒仍在执行时记录当前阶段，之后最多每十五秒更新原条目，结束后覆盖，不叠加。新结果最多每两秒写一批。只保留阶段相对时间、Job ID、结果、字节计数和资源摘要，不存命令、参数、目录或输出。Service 记录自身 RSS 采样峰值和此 Job 期间整个 Service 的 CPU（并发时不可相加）；Windows 原生 Job 由 OS 提供 Runner 和整棵受管进程树的累计 CPU、峰值提交内存和进程总数，不与 Service 或 Renderer 混加。Runner READY 不是 Bash 子进程启动的证明；新版 Runner 另外记录本次 GO 后 ACL 准备完毕和子进程启动的耗时。旧 Runner 没有这两项时不填零。记录不可用不影响任务。SHA 分块之间按8ms／64步预算主动交还事件循环，避免已完成 I/O 的连续微任务继续阻塞其他会话。排队与读取检查点接受原取消信号；失败停止领取新文件、取消兄弟读取，等待已开始 I/O 和原 FD 关闭后才返回。关闭无法确认时保原 FileHandle 及名额，不把它当已释放；进程池和 Shell 状态复用均未引入。[异步校验回归](../../test/isolated/jobs/launch-identity-async.test.ts)核短读、空文件、尾部变更、增长／截断／替换、读取失败、排队／读取中取消、失败批次收尾、关闭未知的全局上限，以及连续完成的读取确实交还事件循环。
 
-每批已捕获资产的复核也通过这 8 个读取名额并发进行。2026-12-09，Windows x64／Bun 1.4.4，基线 `fae4e2761` 与本次修改各对同一 Git for Windows 安装测量 6 次完整闭包复核，中位耗时从 2,235 ms 降至 878 ms。该测量只含安装文件复核。新增回归确认复核实际重叠、取消等待已开始的读取关闭、未开始的文件保持未打开，以及修改过的尾部资产仍会被拒绝。
+每批已捕获资产的复核也使用同一动态容量。2026-12-09，Windows x64／Bun 1.4.4，基线 `fae4e2761` 与本次修改各对同一 Git for Windows 安装测量 6 次完整闭包复核，中位耗时从 2,235 ms 降至 878 ms。该测量只含安装文件复核。新增回归确认复核实际重叠、取消等待已开始的读取关闭、未开始的文件保持未打开，以及修改过的尾部资产仍会被拒绝。
 
-同一派发批次中的完全相同资产证明只读取一次。PowerShell 的已配置解释器与运行时清单可同时登记同一原路径。比较原路径、规范路径、设备、文件标识、模式及摘要，任何一项不同仍独立核验。每次派发重新读取完整内容。[同批重复、不同别名与下次变更回归](../../test/isolated/jobs/launch-identity-async.test.ts)
+同一派发批次中的完全相同资产证明只读取一次。PowerShell 的已配置解释器与运行时清单可同时登记同一原路径。比较原路径、规范路径、设备、文件标识、模式及摘要，任何一项不同仍独立核验。要求完整复核的调用仍读取完整内容。[同批重复、不同别名与下次变更回归](../../test/isolated/jobs/launch-identity-async.test.ts)
 
 同机用真实 PowerShell 解析器和 Windows Runner、完全访问模式及 4 个 process 名额交替对照。每轮由固定模型分别在主和单个子会话发出一批两条 `exec_command`。PowerShell 7.6.9 和 Windows PowerShell 5.1.26100.10068 各对照 3 轮。基线和候选均核实批内两个 Job 同时处于 `running`，共 48 次 Job 均成功。主阶段从提交到两个 Job 就绪的中位耗时分别为 2,066 → 1,912 ms 和 1,534 → 1,474 ms。子阶段从释放主 Job 到两个子 Job 就绪分别为 2,718 → 2,641 ms 和 1,995 → 1,977 ms，含父模型后续决策和派发。当时用户实际长会话的 Windows PowerShell 队列另受共享 process 名额和长任务占用影响。已保存派发事件可核对历史 Job 时间区间，精确的名额取得和释放时间需要独立采样。
 
@@ -80,7 +86,7 @@ Windows 已核实停止的失败或取消 Shell 在原 Job 处置时可清理已
 
 已结算的 Windows Shell Job 从有限 stderr 尾部读取可识别的命令查找诊断。PowerShell 从命令未找到的异常记录报告具体名称，包含 `SilentlyContinue` 后仍有记录的探测。Git Bash 使用执行或 `type` 的原查找报错，也可用独立字面量 `command -v NAME`（含尾随 `|| true`）的空输出和结束状态识别未命中。脚本最终状态和退出码保持原值，单靠退出码或任意复合脚本的空输出不推断未命中。路径核对基于本次启动 PATH、Windows 用户／系统 App Paths 的默认值和 `KITE_SHELL_TOOL_DIRS` 中按分号声明的绝对目录。只检查精确文件名与常见可执行扩展，读取本地固定磁盘的文件属性，遇到重解析点即停止该路径的检查。原 Job 保存至多八个候选及来源，后续调用沿当前 Shell 授权。 [查找实现](windows-command-lookup.ts) [Windows 原生回归](../../test/isolated/jobs/windows-command-lookup.test.ts)
 
-OfficeCLI 1.0.161 与 ripgrep 15.2.0 同放在包内 `platform/process/tools`。源码安装和 Agent 构建共用资产准备入口，按 Windows x64、macOS arm64／x64、Linux glibc x64／arm64 选择上游发行资产并核对大小和 SHA-256。rg 解包后还会核对可执行文件的大小和 SHA-256，源码运行直接读取已校验的本地缓存。工具和许可证齐备后写入清单，macOS 签名后将实际摘要写回同一清单。Service 校验包内文件，在既有工具目录 PATH 生效的同一 Shell 中运行，系统提示词记录由同一资产确认的 rg 版本。 [资产准备](prepare-shell-tools.ts) [本地开发](../../../../docs/development/local-development.md) [运行时](ripgrep.ts) [随包工具回归](../../test/isolated/jobs/ripgrep-package.test.ts)
+OfficeCLI 1.0.161 与 ripgrep 15.2.0 同放在包内 `platform/process/tools`。源码安装和 Agent 构建共用资产准备入口，按 Windows x64、macOS arm64／x64、Linux glibc x64／arm64 选择上游发行资产并核对大小和 SHA-256。rg 解包后还会核对可执行文件的大小和 SHA-256，源码运行直接读取已校验的本地缓存。工具和许可证齐备后写入清单，macOS 签名后将实际摘要写回同一清单。Service 绑定包内文件。Windows 已确认不使用 rg 的只读计划跳过派发时的 rg 文件读取，不额外把工具目录加入 PATH。搜索、动态命令和未确认的计划仍验证 rg 后再提供工具路径，系统提示词记录由同一资产确认的 rg 版本。 [资产准备](prepare-shell-tools.ts) [本地开发](../../../../docs/development/local-development.md) [运行时](ripgrep.ts) [随包工具回归](../../test/isolated/jobs/ripgrep-package.test.ts)
 
 Runner 按完整转义命令行的 UTF-8 字节数选择 Git Bash 启动方式。实机 Git Bash 的 `-c` 参数在约 8 KiB 时已经出现截断。完整命令行小于 8 KiB 的脚本作为 `bash -c` 参数，其余脚本先通过本次私有标准输入管道完整接收，再由 Bash 执行。启动路径会核实脚本已送达。进入用户脚本时，标准输入已到 EOF，用户脚本可使用重定向、管道或 here-document 给子程序传入数据。实机回归覆盖低于 Win32 上限的多字节 here-document，以及超长脚本中的引号、退出码和原 Job 清理。 [Windows Job 回归](../../test/isolated/jobs/windows-shell.test.ts)
 
@@ -90,7 +96,7 @@ Linux Shell 的启动目录独立于可写根。固定 Git Worker 的额外目�
 
 历史受限 Bash 夹具的[准备层](windows-git-bash.ts)从宿主 `PATH` 选中的 `git.exe` 定位安装，在该安装内识别 Bash、真实 Git 和配套 `libexec/git-core`。若 `PATH` 指向启动器，安装内须有唯一完整的程序树。Git Bash 启动时依次查找内置 rg、所选 Bash 目录、对应 Git `bin` 和继承路径。只读及工作区写入进程使用采用 [IPC 兼容层](../../../../native/windows-msys-compat/README.md)的副本，以满足受限令牌下的 MSYS 信号管道访问。完整文件范围使用原安装，其 MSYS 对象空间与受限副本分开。Windows Shell 构建携带 Runner、兼容 DLL 与内置 rg。未知关闭保 owner，冷读取不从 PID 重建或重跑。
 
-旧受限后端的 `stageWindowsGitBash` 是兼容夹具准备入口；当前普通 Git Bash 的 `windowsShellAssets` 不调用它。源文件读取所得的摘要用于核实同一安装，受限副本准备和完整内容校验最多并行 8 个文件。一个跨进程独占文件锁保护同一摘要目录内的副本和清单，竞争者最多等待 30 秒。准备保留已有文件，排他创建缺失文件，失败时等待已开始的读写结算后释放锁。此前已绑定到旧 Full 副本的低层调用继续核对原路径和摘要。 [准备并发与失败回归](../../test/isolated/jobs/windows-git-bash-race.test.ts)
+旧受限后端的 `stageWindowsGitBash` 是兼容夹具准备入口；当前普通 Git Bash 的 `windowsShellAssets` 不调用它。源文件读取所得的摘要用于核实同一安装，受限副本准备和完整内容校验使用上述预热并发额度。一个跨进程独占文件锁保护同一摘要目录内的副本和清单，竞争者最多等待 30 秒。准备保留已有文件，排他创建缺失文件，失败时等待已开始的读写结算后释放锁。此前已绑定到旧 Full 副本的低层调用继续核对原路径和摘要。 [准备并发与失败回归](../../test/isolated/jobs/windows-git-bash-race.test.ts)
 
 `windowsShellAssets` 准备 Git Bash 后在有时限的 `read_only` 原生 Job 中读取已选副本的 `$BASH_VERSION`。只有成功结算并校验的版本才进入模型目录。版本未读到且原 Job 已确认关闭时，方言仍可用。模型目录在装配时读取 Windows 用户默认区域，双流由 Job 适配器按 UTF-8 解码。 [Windows 用户区域 API](https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-getuserdefaultlocalename)
 
@@ -110,7 +116,7 @@ Linux Shell 的启动目录独立于可写根。固定 Git Worker 的额外目�
 
 22 条可核验业务输入快照均为 OpenAI／Responses／`gpt-6-luna`／high，并携带实际方言与通用进程指引；另 9 条输入快照读取返回 `model_input_hash_mismatch`，保留为独立核验限制，不计为 Shell 执行失败。本轮未改审批、执行审核或客户端，核对的 1,704 个已跟踪文件内容哈希保持一致。以上仅覆盖本机 Windows x64 开发制品与完全访问，不扩大工作区受限管道或安装发布资格。
 
-`shell.command@1` 及其承载的 `git_worktree` 子步骤不再受 Kite 逐会话 Shell 槽或 `processConcurrency` 限制。授权和取消按原持久 Job 寻址，关闭未知时仍保留原句柄、绑定及清理责任。旧冻结描述符仍可比对，不作为调度许可。通用进程任务继续按 `processConcurrency` 调度（默认 4）；资产校验的有界读资源和每次命令的原生进程树权限另计，不是 Shell Job 数量限制。[Shell 并行与资源隔离回归](../../test/isolated/tools/shell/process-capacity.test.ts) · [Service 压测](../../../../apps/service/README.md#默认-shell-装配)
+`shell.command@1` 及其承载的 `git_worktree` 子步骤不再受 Kite 逐会话 Shell 槽或 `processConcurrency` 限制。授权和取消按原持久 Job 寻址，关闭未知时仍保留原句柄、绑定及清理责任。旧冻结描述符仍可比对，不作为调度许可。通用进程任务继续按 `processConcurrency` 调度（默认取可用逻辑处理器数的一半与内存限额的整 GiB 数的较小值，向下取整且至少为 1）；资产校验的有界读资源和每次命令的原生进程树权限另计，不是 Shell Job 数量限制。[Shell 并行与资源隔离回归](../../test/isolated/tools/shell/process-capacity.test.ts) · [Service 压测](../../../../apps/service/README.md#默认-shell-装配)
 
 2026-12-09 Windows 安装态候选实测一个主 Agent 和同一父会话下两个子 Agent，各发起五条 PowerShell。三组均有四条真实运行、一条等待。逐组释放槽位后，只有所属会话的下一条命令启动。15 条命令的原输出和清理均核实，客户端正常退出。真实 Store 回归另覆盖两个主会话同时饱和、同根兄弟并行、排队取消和实际清理结束后归还原槽位。[调度回归](../../test/isolated/tools/shell/process-capacity.test.ts)
 
@@ -122,9 +128,11 @@ Linux Shell 的启动目录独立于可写根。固定 Git Worker 的额外目�
 
 ## Windows 桌面 PowerShell 回退
 
+发现 PowerShell 时，固定版本探测直接使用刚读取的程序和依赖身份。后续 AST 解析前核对宿主解释器 EXE，命令启动由 Runner 固定解释器，不重复读取依赖 DLL。
+
 Windows 桌面的 [PowerShell 探测](windows-powershell.ts)从 `GetSystemDirectoryW` 定位系统版本，同时枚举本机 `PowerShellCore/InstalledVersions` 的 32／64 位安装登记、系统 `Program Files/PowerShell` 的实际子目录及系统程序目录内的启动 `PATH` 项。候选不固定安装 ID、目录版本或主版本号；逐个核对实际 `pwsh.exe`、引擎和主要 .NET 启动资产，以无 Profile 的固定命令读取真实版本、edition 和解析器位置。系统版本与全部可用独立运行时按[数值版本](installed-shell-version.ts)比较，选择最高版本；同一数字版本的正式版高于预发布版。安装目录与关键文件经解析后须仍位于原路径，工作区、仅位于用户目录的命令别名和未登记的用户目录解压版不参加宿主解释器探测。旧 `discoverWindowsPowerShell7` 导出名仅为兼容，发现逻辑不限于 7。[PowerShell 的 Windows 安装方式](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows)
 
-候选无法启动、安装不完整或版本核验失败时，继续检查其余候选。探测进程一旦启动，超时由原进程所有者关闭。关闭结果未知时将错误返回给设置与装配调用方。并发发现等待全部已启动探测结算，不能以回退掩盖关闭未知。设置和新 PowerShell 装配重新发现本机版本，不复用过期结果；版本排序和本机最高选择见[排序回归](../../test/isolated/jobs/installed-shell-version.test.ts)与[原生策略回归](../../test/isolated/permissions/powershell-command-policy.test.ts)。
+候选无法启动、安装不完整或版本核验失败时，继续检查其余候选。探测进程一旦启动，超时由原进程所有者关闭。关闭结果未知时将错误返回给设置与装配调用方。并发发现等待全部已启动探测结算，不能以回退掩盖关闭未知。桌面 Service 启动时探测版本，设置页主动刷新安装信息，普通 Run 使用当前结果；版本排序和本机最高选择见[排序回归](../../test/isolated/jobs/installed-shell-version.test.ts)与[原生策略回归](../../test/isolated/permissions/powershell-command-policy.test.ts)。
 
 每个命令由 [Windows Job 适配器](windows-shell.ts)固定解释器、范围和资产。Git Bash 与独立 PowerShell 运行时使用 V7 已有的运行时目录字段，来自对应本机环境准备结果；系统 Desktop 运行时由 [原生 Runner](../../../../native/windows-sandbox-runner/src/main.rs)定位系统路径。布局差异依据已核验的安装描述处理，不按固定版本拆分授权或 Job 生命周期。Runner 核对选中的 EXE 摘要并保持原读句柄到进程创建。模型配置使用同次探测的版本与 edition，审批分析从所选安装取得 AST。按会话装配归 [Service owner](../../../../apps/service/README.md#默认-shell-装配)。
 
@@ -133,6 +141,10 @@ Runner 以非交互、无 Profile 方式直接启动 PowerShell。脚本经所�
 复合脚本按 PowerShell `-Command` 的顶层作用域执行，脚本里的函数能访问本次调用的 `$script:` 变量。Runner 在原 AST 的各根执行块内部通过 `finally` 捕获结束时的 `$?`，避免 dot-source 调用返回后重置成功状态；保持原参数、顶层作用域、提前 `return` 和显式 `exit`。根块按实际 AST 能力识别，不按版本号分支。末尾未处理的原生失败及管道失败按 PowerShell 语义返回 1；后续语句主动处理非零可正常成功，独立原生命令仍透传实际退出码。 [PowerShell 作用域](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_scopes?view=powershell-5.1) [Windows Job 回归](../../test/isolated/jobs/windows-shell.test.ts) [安装版本退出码对照](../../test/isolated/jobs/windows-powershell-exit.test.ts)
 
 Runner 从 PowerShell AST 识别独立命令，再按实际 Job 内的命令解析确认原生应用。原生应用的非零码进入原 Job 回执。固定内置 `rg` 的单条调用也显式传递 `$LASTEXITCODE`。未捕获的命令找不到和应用启动异常分别返回 127 和 126，并记录原错误类型及消息。复合脚本和动态调用可检查 `$LASTEXITCODE` 并显式决定退出状态。成品继续按原 Job 的成功终态归档。见 [Windows Job 回归](../../test/isolated/jobs/windows-shell.test.ts)和[文件交付](../business/output-collection.README.md)。
+
+Windows Bash 的 `git status` 加 `rg` 只读组合由 [分段适配器](../permissions/windows-read-pair.ts) 按单个逻辑 Job 顺序执行。第一段确认退出并清理后再启动第二段，`&&` 遇到非零退出即停止，`;` 允许普通非零退出后继续。取消、派发未确认或清理未知时不追加执行。
+
+Windows Git Bash 为受管工作树准备 PowerShell 时，同一进程内的并发与后续 Run 共用首次成功的版本探测。探测失败可重试，启动工作树进程前仍核对原可执行文件和依赖。桌面端更换版本后可重新打开 Shell 设置或重启 Service。
 
 各后端的独立 Git 查询均固定 Git 可执行文件，并沿原 Runner 请求把活动进程数限制为解释器和一个 Git 进程。Git Bash 查询与工作树操作使用运行时清单提供的真实 Git 路径，PowerShell 优先使用已发现 Git for Windows 的真实程序，避免 PATH 包装器引入额外进程。适配器移除继承的 Git 环境选项，再关闭 Git 协议和交互提示。项目配置要求运行外部 clean filter 等助手时，Git 可能报告助手启动失败。原 stdout、stderr 和退出码照常保存。
 

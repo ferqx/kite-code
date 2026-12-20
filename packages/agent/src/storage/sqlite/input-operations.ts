@@ -425,7 +425,7 @@ export function assertInputBoundary(
   }
   if (
     db.row(
-      `SELECT id FROM command WHERE cancelled=0 AND kind ${toolBatch ? "= 'result.include'" : "IN ('input.steer','result.include')"} AND input_target_run_id=? AND status='accepted' LIMIT 1`,
+      `SELECT id FROM command WHERE cancelled=0 AND kind IN ('input.steer','result.include')${toolBatch ? " AND kind='result.include'" : ''} AND input_target_run_id=? AND status='accepted' LIMIT 1`,
       runId,
     ) ||
     (!toolBatch && run && hasPendingAgentMail(db, runId, String(run.session_id)))

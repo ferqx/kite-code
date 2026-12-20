@@ -60,10 +60,16 @@ export function executionBehaviorManifest(
     if (!current.parent_execution_id) return { configuration: null, bindings: [] };
     if (seen.has(String(current.id)) || seen.size >= 64) return fail();
     seen.add(String(current.id));
-    const parent = db.row('SELECT * FROM execution WHERE id=?', current.parent_execution_id);
+    const parent = db.row(
+      'SELECT id,kind,session_id,origin_store_id,root_session_id,root_work_command_id,root_work_seq,run_id,origin_command_id,parent_execution_id,adapter_id,definition_version,call_id,intent_json,decision_source_json FROM execution WHERE id=?',
+      current.parent_execution_id,
+    );
     if (!parent || !scope(current, parent)) return fail();
     const source = parse(current.decision_source_json);
-    const command = db.row('SELECT * FROM command WHERE id=?', current.origin_command_id!);
+    const command = db.row(
+      'SELECT id,kind,status,session_id,origin_store_id,root_work_command_id,root_work_seq,request_json,request_digest,receipt_json FROM command WHERE id=?',
+      current.origin_command_id!,
+    );
     if (
       !command ||
       command.session_id !== current.session_id ||
@@ -122,7 +128,10 @@ export function executionBehaviorManifest(
     }
     current = parent;
   }
-  const run = db.row('SELECT * FROM run WHERE id=?', current.run_id);
+  const run = db.row(
+    'SELECT session_id,origin_store_id,config_json FROM run WHERE id=?',
+    current.run_id,
+  );
   if (
     !run ||
     run.session_id !== target.session_id ||

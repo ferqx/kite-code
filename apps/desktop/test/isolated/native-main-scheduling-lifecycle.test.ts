@@ -374,25 +374,48 @@ for (const barrier of ['launch', 'profile'] as const) {
   }, 15000);
 }
 
-test('Main reload drains the original scheduler creation before closing its database and Service', async () => {
+test('Main leaves the original caller and scheduler open until Service atomically accepts idle shutdown', async () => {
+  const f = await mainFixture('none');
+  try {
+    await f.open();
+    const original = f.services[0]!;
+    original.busy = true;
+    expect(await f.reload(replacement)).toBe(false);
+    expect(original.idleShutdownAttempts).toBe(0);
+    original.busy = false;
+    original.busyOnShutdown = true;
+    expect(await f.reload(replacement)).toBe(false);
+    expect(original.idleShutdownAttempts).toBe(1);
+    expect(original.closed).toBe(false);
+    expect(f.resources[0]!.closed).toBe(false);
+    expect(f.services).toHaveLength(1);
+    original.busyOnShutdown = false;
+    await f.reload(replacement);
+    expect(original.idleShutdownAttempts).toBe(2);
+    expect(original.closed).toBe(true);
+    expect(f.services).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Main reload lets an original scheduled claim finish creation and start before sealing Service', async () => {
   const f = await mainFixture('creation');
   try {
     await f.open();
     await f.entered;
     const original = f.runners[0]!;
-    let reloaded = false;
-    const reload = f.reload(replacement).then(() => {
-      reloaded = true;
-    });
-    await f.runnerStopping;
-    expect(reloaded).toBe(false);
+    expect(await f.reload(replacement)).toBe(false);
+    expect(f.services[0]!.idleShutdownAttempts).toBe(0);
     expect(f.services[0]!.closed).toBe(false);
     expect(f.resources[0]!.closed).toBe(false);
     f.release();
-    await reload;
+    await original.tick();
+    await f.reload(replacement);
     await f.runners[1]!.tick();
     expect(f.posts.filter((post) => post.service === 1).map((post) => post.kind)).toEqual([
       'create',
+      'start',
     ]);
     expect(f.resources[0]!.closed).toBe(true);
     expect(f.services[0]!.closed).toBe(true);
@@ -408,6 +431,67 @@ test('Main reload drains the original scheduler creation before closing its data
     await f.close();
   }
 }, 15000);
+
+test('Main adopts an already sealed Service immediately after an acknowledgement loss', async () => {
+  const f = await mainFixture('none');
+  try {
+    await f.open();
+    const original = f.services[0]!;
+    original.shutdownUnknown = true;
+    original.sealedBeforeAck = true;
+    await f.reload(replacement);
+    expect(original.idleShutdownAttempts).toBe(1);
+    expect(original.closed).toBe(true);
+    expect(f.services).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Main defers while the shutdown outcome is unknown and adopts the original sealed Service on retry', async () => {
+  const f = await mainFixture('none');
+  try {
+    await f.open();
+    const original = f.services[0]!;
+    original.shutdownUnknown = true;
+    original.statusUnavailableAfterShutdown = true;
+    expect(await f.reload(replacement)).toBe(false);
+    expect(await f.reload(replacement)).toBe(false);
+    expect(original.idleShutdownAttempts).toBe(1);
+    expect(original.closed).toBe(false);
+    expect(f.services).toHaveLength(1);
+    original.sealed = true;
+    original.statusUnavailableAfterShutdown = false;
+    await f.reload(replacement);
+    expect(original.idleShutdownAttempts).toBe(1);
+    expect(original.closed).toBe(true);
+    expect(f.services).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Main resumes scheduled claims when a deferred shutdown check confirms open admission', async () => {
+  const f = await mainFixture('none');
+  try {
+    await f.open();
+    const original = f.services[0]!;
+    const runner = f.runners[0]!;
+    original.shutdownUnknown = true;
+    original.statusUnavailableAfterShutdown = true;
+    expect(await f.reload(replacement)).toBe(false);
+    await expect(runner.runNow('scheduled')).rejects.toThrow('service_draining');
+    original.statusUnavailableAfterShutdown = false;
+    expect(await f.reload(replacement)).toBe(false);
+    // The fixture already has a scheduled run. Admission reaches the normal
+    // duplicate-claim check once the reload releases its pause.
+    await expect(runner.runNow('scheduled')).rejects.toThrow('scheduled_task_not_started');
+    expect(original.idleShutdownAttempts).toBe(1);
+    expect(original.closed).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
 
 test('Main failed replacement renderer load releases only its settled reload latch for a later exact reload', async () => {
   const f = await mainFixture('none', false, false, true, 1, false, 2);

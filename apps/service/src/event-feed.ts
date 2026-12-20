@@ -1,6 +1,12 @@
+import { BroadcastChannel } from 'node:worker_threads';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
+import { storeEventNotificationName } from '@kite-ai/agent/sqlite';
 import { createEventWatermark } from './event-watermark';
 import { schemas } from './http/schema';
+
+const committed = schemas.StreamReady.omit({ highWaterCursor: true }).extend({
+  events: schemas.Change.array().min(1),
+});
 
 export class EventFeedFailure extends Error {
   readonly code: string;
@@ -28,12 +34,13 @@ export function createEventFeed(
     throw new EventFeedFailure('invalid_notification_budget', 400);
   // This watermark belongs to transport only. Never advance the Store's
   // semantic replay floor, which is shared by control, history and evidence reads.
-  function notificationFloor(metadata: Awaited<ReturnType<AgentRuntime['getEventWatermark']>>) {
+  function notificationFloor(metadata: { replayFloor: string; lastChangeCursor: string }) {
     const retained = BigInt(metadata.replayFloor);
     if (replayEventBudget === undefined) return retained;
     const bounded = BigInt(metadata.lastChangeCursor) - replayEventBudget;
     return bounded > retained ? bounded : retained;
   }
+  let notifications: BroadcastChannel | undefined;
   const shutdown = new AbortController();
   const active = new Set<Promise<unknown>>();
   const track = <T>(task: Promise<T>) => {
@@ -43,6 +50,14 @@ export function createEventFeed(
     return task;
   };
   const watermark = createEventWatermark((signal) => track(reader.getMetadata(signal)), busy);
+  function publish(packet: unknown) {
+    const parsed = committed.safeParse(packet);
+    if (!parsed.success) return watermark.wake();
+    const { events } = parsed.data;
+    for (let i = 1; i < events.length; i++)
+      if (BigInt(events[i]!.cursor) !== BigInt(events[i - 1]!.cursor) + 1n) return watermark.wake();
+    watermark.publish({ ...parsed.data, lastChangeCursor: events.at(-1)!.cursor });
+  }
   const response = async (request: Request, noIdleTimeout: () => void) => {
     shutdown.signal.throwIfAborted();
     const query = new URL(request.url).searchParams;
@@ -69,6 +84,12 @@ export function createEventFeed(
     if (baseline.metadata.storeId !== storeId) throw new EventFeedFailure('store_changed', 410);
     if (BigInt(scanCursor) < notificationFloor(baseline.metadata))
       throw new EventFeedFailure('cursor_expired', 410);
+    // Subscribe only to the Store verified by the authorized durable baseline.
+    if (!notifications) {
+      notifications = new BroadcastChannel(storeEventNotificationName(baseline.metadata.storeId));
+      notifications.onmessage = (message) => publish(message.data);
+      notifications.unref();
+    }
     noIdleTimeout();
     const stream = new ReadableStream<Uint8Array>(
       {
@@ -97,7 +118,13 @@ export function createEventFeed(
                 )
               )
                 return;
-              let page = baseline;
+              let page: {
+                metadata: Pick<
+                  typeof baseline.metadata,
+                  'storeId' | 'replayFloor' | 'lastChangeCursor'
+                >;
+                events: typeof baseline.events;
+              } = baseline;
               let heartbeatAt = Date.now();
               while (!signal.aborted) {
                 if (page.metadata.storeId !== storeId) {
@@ -138,6 +165,20 @@ export function createEventFeed(
                   }
                   const head = await watermark.next(signal);
                   if (!head) break;
+                  // Check global continuity before filtering. A missed commit or an
+                  // overlapping packet is recovered by the durable scoped scan below.
+                  if (head.events && BigInt(head.events[0]!.cursor) === BigInt(scanCursor) + 1n) {
+                    page = {
+                      metadata: head,
+                      events: sessionIds.length
+                        ? head.events.filter(
+                            (event) =>
+                              event.sessionId !== null && sessionIds.includes(event.sessionId),
+                          )
+                        : head.events,
+                    };
+                    continue;
+                  }
                   if (head.storeId !== storeId || head.lastChangeCursor === scanCursor) {
                     page = { metadata: head, events: [] };
                     continue;
@@ -181,8 +222,10 @@ export function createEventFeed(
 
   return {
     response,
+    publish,
     wake: watermark.wake,
     async close() {
+      notifications?.close();
       shutdown.abort(new EventFeedFailure('service_draining', 503));
       await Promise.allSettled(active);
     },

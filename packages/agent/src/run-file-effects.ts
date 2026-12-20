@@ -21,6 +21,7 @@ export type RunFileEffect =
     }
   | {
       kind: 'publish-model-body';
+      compress?: boolean;
       profilePath: string;
       content: Uint8Array;
       images: readonly string[];

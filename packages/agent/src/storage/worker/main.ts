@@ -202,9 +202,11 @@ function execute(request: WorkerRequest): void {
     else workerChannel.postMessage({ ...message, timing });
     if (!message.error && tracked?.eventWritten && timing.commitMs !== undefined) {
       try {
-        notifications?.postMessage(null);
+        notifications?.postMessage(tracked.pendingChanges ?? null);
       } catch {
         /* Readers also poll the committed watermark. */
+      } finally {
+        tracked.pendingChanges = undefined;
       }
     }
   };
@@ -218,6 +220,8 @@ function execute(request: WorkerRequest): void {
         readOnly: boolean;
         engine: SqliteEngineSelection | null;
         compactApprovalInputHistory?: true;
+        compactDesktopHistory?: true;
+        leanHistory?: true;
       };
       if (input.engine === undefined) throw new AgentError('sqlite_engine_selection_invalid');
       if (input.engine) assertSelectedSqliteEngine(input.engine);
@@ -225,13 +229,19 @@ function execute(request: WorkerRequest): void {
         openDatabase(input.access, input.readOnly, input.engine),
         input.readOnly,
         input.compactApprovalInputHistory === true,
+        input.compactDesktopHistory === true,
+        input.leanHistory === true,
       );
       // Live requests yield between short native waits. Startup retains its own
       // bounded format/initialization checks before any request is admitted.
       if (!input.readOnly) operations.db.run('PRAGMA busy_timeout=25');
       const metadata = operations.metadata();
-      if (!input.readOnly && process.platform === 'win32' && !process.versions.bun) {
+      if (
+        !input.readOnly &&
+        (input.compactDesktopHistory || (process.platform === 'win32' && !process.versions.bun))
+      ) {
         notifications = new BroadcastChannel(storeEventNotificationName(metadata.storeId));
+        operations.publishChanges = input.compactDesktopHistory === true;
         notifications.unref();
       }
       post({ id, result: metadata });

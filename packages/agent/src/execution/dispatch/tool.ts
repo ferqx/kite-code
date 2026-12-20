@@ -23,7 +23,7 @@ import {
   isPublicAuthorizationDeniedError,
 } from '../interactions';
 import { createProgressWriter } from '../progress';
-import { ToolDispatchCancelledError } from '../tool-dispatch-admission';
+import { independentRead, ToolDispatchCancelledError } from '../tool-dispatch-admission';
 import {
   authorizationDeniedContent,
   DesktopWebApprovalPaused,
@@ -454,15 +454,13 @@ export async function performTool(
     }),
   );
   try {
-    if ('run' in scope) await scope.toolAdmission?.wait();
+    const admission = 'run' in scope ? scope.toolAdmission : undefined;
+    if (!admission?.read || resuming) await admission?.wait();
     const batchSeal = fileEditBatchSeal(source);
     if (batchSeal && (!('run' in scope) || scope.fileEditBatch?.digest !== batchSeal.digest))
       throw new AgentError('file_edit_batch_binding_changed');
     if (!resuming) {
-      const references =
-        'run' in scope
-          ? (await this.options.store.getRun(scope.run.id))?.requirements
-          : scope.requirements;
+      let references = 'run' in scope ? undefined : scope.requirements;
       for (const extension of scope.bindings?.extensions ?? []) {
         const governance = extension.mutationGovernance;
         if (
@@ -471,6 +469,8 @@ export async function performTool(
           )
         )
           continue;
+        if ('run' in scope && references === undefined)
+          references = (await this.options.store.getRun(scope.run.id))?.requirements;
         const reference = references?.find(
           (ref) =>
             ref.extensionId === extension.id && ref.requirementId === governance.requirementId,
@@ -509,10 +509,18 @@ export async function performTool(
         input,
         signal: scope.signal,
       };
-      const policy = await (scope.bindings?.permissions ?? this.options.permissions).authorize(
-        request,
-      );
-      if (policy.allowed || policy.approval || policy.check) {
+      const permissions = scope.bindings?.permissions ?? this.options.permissions;
+      let policy = await permissions.authorize(request);
+      const ordinaryRead =
+        behavior.workspaceRead &&
+        definition.id === 'files.read' &&
+        definition.version === '5' &&
+        independentRead(policy, definition.id, definition.version);
+      if (!ordinaryRead && admission?.read) {
+        await admission.wait();
+        policy = await permissions.authorize(request);
+      }
+      if (!ordinaryRead && (policy.allowed || policy.approval || policy.check)) {
         await this.requirements(scope, 'dispatch', executionId);
         await scope.checkFreshness?.();
         scope.signal.throwIfAborted();
@@ -536,9 +544,27 @@ export async function performTool(
     };
     let context: ActionContext;
     let dispatchAuthorization: Awaited<ReturnType<UnifiedExecution['dispatch']>> | undefined;
+    // Preserve the v1 binding, but dispatch built-in image reads through the bounded
+    // process pool without acquiring the old runtime-wide serial lock.
+    const resources =
+      definition.id === 'files.view_images' &&
+      definition.version === '1' &&
+      definition.resources?.slot === 'process' &&
+      definition.resources.serial?.scope === 'runtime' &&
+      definition.resources.serial.key === 'files.view_images' &&
+      scope.bindings?.extensions.some(
+        (extension) =>
+          extension.id === 'builtin.files' &&
+          extension.version === '1' &&
+          extension.tools?.some(
+            (tool) => tool.id === definition.id && tool.version === definition.version,
+          ),
+      )
+        ? { slot: 'process' as const }
+        : definition.resources;
     if (resuming) {
       release = await this.options.resources.acquire(
-        definition.resources,
+        resources,
         { sessionId: work.sessionId, workspaceId: scope.workspaceId },
         scope.signal,
       );
@@ -551,7 +577,7 @@ export async function performTool(
         definition.version,
         input,
         source,
-        definition.resources,
+        resources,
         { prepare: prepareContext },
       );
       release = acquired.release;
@@ -563,7 +589,7 @@ export async function performTool(
     const requestInteractionWithReceipt = this.interactionRequesterWithReceipt(
       scope,
       executionId,
-      definition.resources,
+      resources,
     );
     const requestInteraction = async (input: {
       kind: 'question' | 'plan_review';

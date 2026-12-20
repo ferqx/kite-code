@@ -15,9 +15,11 @@ import {
 } from './child-first-activation';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
 import { record as extensionRecord, verifyNamespace } from './extension-operations';
+import { childEnvelope, saveBody } from './history-bodies';
 import { applyInputWork } from './input-operations';
 import { sealAfterTurn } from './job-report-operations';
 import type { SqliteOperations } from './operations';
+import { commandText, intentText } from './request-bodies';
 import { inheritSessionExecutionRoot } from './session-execution-root';
 
 /** A closed display envelope; arbitrary custom inputs retain their original JSON body. */
@@ -373,6 +375,12 @@ export function ensureAgent(
             parent.run_id!,
             input.sessionId,
           )?.requirements_json;
+    const bodyHash = db.compactDesktopHistory
+      ? saveBody(db.db, configuration as unknown as Json)
+      : undefined;
+    const subscription = afterTurn
+      ? { ...(afterTurn as Record<string, Json>), configuration: null }
+      : null;
     db.allocateSessionSequence(input.sessionId);
     const seq = db.row('SELECT next_seq FROM session WHERE id=?', input.sessionId)!.next_seq;
     db.run(
@@ -383,7 +391,12 @@ export function ensureAgent(
       'operation.agent',
       origin.subject_id,
       digest(request),
-      canonicalJson(request),
+      commandText(
+        db,
+        commandId,
+        bodyHash ? { ...request, childConfiguration: null, afterTurn: subscription } : request,
+        bodyHash,
+      ),
       canonicalJson({ commandId, executionId, childSessionId }),
       originStoreId,
       origin.root_work_command_id,
@@ -392,6 +405,8 @@ export function ensureAgent(
       input.sessionId,
       input.operationKey,
     );
+    if (bodyHash)
+      db.run('INSERT INTO history_link(command_id,digest) VALUES(?,?)', commandId, bodyHash);
     const display = displayInput(input.request.input);
     if (!reusedChild) {
       db.run(
@@ -453,7 +468,7 @@ export function ensureAgent(
         (body as { [key: string]: Json }).kind as string,
         origin.subject_id,
         digest(body),
-        canonicalJson(body),
+        commandText(db, id, body),
         status,
         canonicalJson({ sessionId: childSessionId, executionId }),
         originStoreId,
@@ -476,8 +491,10 @@ export function ensureAgent(
       `agent/${configuration.id}`,
       configuration.version,
       childSessionId,
-      canonicalJson(configuration as unknown as Json),
-      canonicalJson(input.request.input),
+      bodyHash
+        ? childEnvelope(bodyHash, { id: configuration.id, version: configuration.version })
+        : canonicalJson(configuration as unknown as Json),
+      intentText(db, executionId, input.request.input),
       parent.decision_source_json,
       input.owner.generation,
       input.sessionId,
@@ -487,7 +504,7 @@ export function ensureAgent(
     if (afterTurn)
       db.run(
         'UPDATE execution SET after_turn_json=? WHERE id=?',
-        canonicalJson(afterTurn),
+        bodyHash && subscription ? childEnvelope(bodyHash, subscription) : canonicalJson(afterTurn),
         executionId,
       );
     if (continuation) {

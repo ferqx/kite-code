@@ -207,6 +207,8 @@ export interface StepCapabilities {
 }
 
 export type StepCapabilitiesReader = (input: {
+  /** Recheck an existing decision without starting new app connections. */
+  readonly revalidateOnly?: true;
   readonly command: Readonly<CommandRecord>;
   readonly run: Readonly<RunRecord>;
   readonly session: Readonly<SessionRecord>;
@@ -374,6 +376,11 @@ export class ModelHistoryCache<T> {
 }
 
 export type RunBinding = {
+  assertStepScope?: (
+    tools: ReadonlyMap<string, ToolDefinition>,
+    jobs: ReadonlyMap<string, JobDefinition>,
+    extensions: readonly Extension[],
+  ) => void;
   nativeWebSearch?: ScopedBindings['nativeWebSearch'];
   verifiedSessionCompressionTarget?: true;
   compressor?: ContextCompressor;
@@ -482,6 +489,8 @@ export interface RuntimeOptions {
    * when set. Omitted means no local permit cap for either path. */
   modelConcurrency?: number;
   processConcurrency?: number;
+  /** Maximum simultaneous context preparations per main or child Worker lane. */
+  modelPreparationConcurrency?: number;
   workspaceSerialLocks?: WorkspaceSerialLocks;
   sources?: ContextSources;
   artifacts?: ArtifactContentStore;

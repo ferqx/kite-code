@@ -225,7 +225,7 @@ export function inspectSessionReconciliation(
         input.sessionId,
       ) ||
       db.row(
-        "SELECT id FROM execution WHERE root_session_id=? AND owner_generation=? AND state IN('planned','dispatching','running')",
+        "SELECT id FROM execution WHERE root_session_id=? AND owner_generation=? AND state IN('planned','dispatching','running','outcome_unknown') AND state<>'outcome_unknown'",
         input.sessionId,
         BigInt(input.expectedOwnerGeneration),
       )
@@ -285,7 +285,7 @@ export function reconcileSession(db: SqliteOperations, input: Input): SessionRec
       input.sessionId,
     );
     const executions = db.rows(
-      "SELECT * FROM execution WHERE root_session_id=? AND owner_generation=? AND state IN('planned','dispatching','running') ORDER BY id LIMIT 4097",
+      "SELECT * FROM execution WHERE root_session_id=? AND owner_generation=? AND state IN('planned','dispatching','running','outcome_unknown') AND state<>'outcome_unknown' ORDER BY id LIMIT 4097",
       input.sessionId,
       BigInt(input.expectedOwnerGeneration),
     );
@@ -302,7 +302,7 @@ export function reconcileSession(db: SqliteOperations, input: Input): SessionRec
       throw new AgentError('sequence_exhausted');
     const generation = String(BigInt(session.owner_generation!) + 1n);
     const unknowns = db.rows(
-      "SELECT id FROM execution WHERE root_session_id=? AND state='outcome_unknown' ORDER BY id LIMIT 4097",
+      "SELECT id FROM execution WHERE root_session_id=? AND state IN('planned','dispatching','running','outcome_unknown') AND state='outcome_unknown' ORDER BY id LIMIT 4097",
       input.sessionId,
     );
     const partials = db.rows(

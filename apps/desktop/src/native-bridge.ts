@@ -734,6 +734,7 @@ export type NativeShellOutputChange = Omit<NativeHistoryChange, 'kind'> & {
 };
 
 export type NativeEvent =
+  | { readonly kind: 'environment.changed'; readonly generation: number; readonly revision: number }
   | NativeWorkspaceChangeEvent
   | NativePluginProgress
   | NativeHistoryChange
@@ -755,6 +756,18 @@ export type NativeEvent =
 
 export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  if ('kind' in value && value.kind === 'environment.changed') {
+    const event = value as Partial<Extract<NativeEvent, { kind: 'environment.changed' }>>;
+    if (
+      Object.keys(value).length === 3 &&
+      Number.isSafeInteger(event.generation) &&
+      event.generation! >= 1 &&
+      Number.isSafeInteger(event.revision) &&
+      event.revision! >= 1
+    )
+      return { kind: value.kind, generation: event.generation!, revision: event.revision! };
+    return;
+  }
   if ('kind' in value && value.kind === 'settings.plugins.progress')
     return decodePluginProgress(value);
   if (

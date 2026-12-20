@@ -1,68 +1,113 @@
-import { stageWindowsGitBash } from './windows-git-bash';
+import { setImmediate as yieldToHost } from 'node:timers/promises';
+import {
+  captureWindowsGitBashRuntime,
+  type InstalledWindowsGitBashRuntime,
+  stageWindowsGitBash,
+} from './windows-git-bash';
 
-type Stage = typeof stageWindowsGitBash;
-
-/** Only the prepared path is shared; it is never proof that a launch is still valid. */
-export function createWindowsGitBashPreparation(stage: Stage = stageWindowsGitBash) {
-  type Result = Awaited<ReturnType<Stage>>;
-  let current: { key: string; work: Promise<Result> } | undefined;
+/** Startup owns the copy. Each binding gets a waiter, never a second writer. */
+export function createWindowsGitBashPreparation<T>(
+  stage: (root: string, compatibility: string, shell: string) => Promise<T>,
+) {
+  let current: { key: string; work: Promise<T> } | undefined;
+  const active = new Map<Promise<T>, string>();
   return {
-    async prepare(
+    async drain(stateRoot: string) {
+      await Promise.allSettled(
+        [...active].filter(([, root]) => root === stateRoot).map(([work]) => work),
+      );
+    },
+    start(
       stateRoot: string,
       compatibility: string,
       shell: string,
-      validate?: (candidate: Result) => void,
-      signal?: AbortSignal,
-    ): Promise<Result> {
-      signal?.throwIfAborted();
+      matches?: (value: T) => boolean,
+    ) {
       const key = JSON.stringify([stateRoot, compatibility, shell]);
-      const lookup = async (mayRefresh: boolean): Promise<Result> => {
-        signal?.throwIfAborted();
-        let entry = current;
-        const reused = entry?.key === key;
-        if (!entry || !reused) {
-          const work = Promise.resolve().then(() => stage(stateRoot, compatibility, shell));
-          const pending = { key, work };
-          current = entry = pending;
-          void work.catch(() => {
-            if (current === pending) current = undefined;
-          });
-        }
-        const result = await waitForPreparation(entry.work, signal);
-        signal?.throwIfAborted();
-        try {
-          validate?.(result);
-        } catch (error) {
-          // An observed change invalidates only this candidate. One refresh
-          // may recover, but still has to match the original authorization.
-          if (current === entry) current = undefined;
-          if (reused && mayRefresh) return lookup(false);
-          throw error;
-        }
-        return result;
-      };
-      return lookup(true);
+      function begin() {
+        const work = yieldToHost().then(() => stage(stateRoot, compatibility, shell));
+        current = { key, work };
+        active.set(work, stateRoot);
+        // Existing waiters see the original failure. A new binding can retry.
+        void work.then(
+          () => active.delete(work),
+          () => {
+            active.delete(work);
+            if (current?.work === work) current = undefined;
+          },
+        );
+        return work;
+      }
+      const prior = current?.key === key ? current.work : undefined;
+      // Only a new binding can refresh a successful but obsolete generation.
+      // Existing commands keep their original waiter, including on failure.
+      const work = !prior
+        ? begin()
+        : !matches
+          ? prior
+          : prior.then((value) => {
+              if (matches(value)) return value;
+              if (current?.work === prior) return begin();
+              return current?.key === key ? current.work : value;
+            });
+      if (prior && matches) {
+        // A refresh can begin after shutdown snapshots the active generations.
+        active.set(work, stateRoot);
+        void work.then(
+          () => active.delete(work),
+          () => active.delete(work),
+        );
+      }
+      return (signal?: AbortSignal) => waitForPreparation(work, signal);
     },
   };
 }
 
-function waitForPreparation<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+async function waitForPreparation<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return work;
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    if (signal.aborted) onAbort();
-    void work.then(
-      (result) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(result);
-      },
-      (error) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error);
-      },
-    );
-  });
+  signal.throwIfAborted();
+  const cancelled = Promise.withResolvers<never>();
+  const onAbort = () => cancelled.reject(signal.reason);
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await Promise.race([work, cancelled.promise]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
 }
 
-export const windowsGitBashPreparation = createWindowsGitBashPreparation();
+const preparation = createWindowsGitBashPreparation(async (root, compatibility, shell) => {
+  const staged = await stageWindowsGitBash(root, compatibility, shell);
+  const runtime = await captureWindowsGitBashRuntime(
+    staged.shell,
+    staged.fullShell,
+    undefined,
+    staged.manifestDigest,
+  );
+  return { ...staged, runtime };
+});
+
+export const windowsGitBashPreparation = {
+  drain: preparation.drain,
+  start(
+    root: string,
+    compatibility: string,
+    shell: string,
+    binding?: {
+      native: InstalledWindowsGitBashRuntime;
+      compatibilityDigest: string;
+    },
+  ) {
+    return preparation.start(
+      root,
+      compatibility,
+      shell,
+      binding &&
+        (({ sourceDigests }) =>
+          sourceDigests.get(compatibility) === binding.compatibilityDigest &&
+          binding.native.launchIdentities.every(
+            ({ canonical, digest }) => sourceDigests.get(canonical) === digest,
+          )),
+    );
+  },
+};

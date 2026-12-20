@@ -18,6 +18,7 @@ import {
   enableWindowsShellDiagnostics,
   linuxShellInitAsset,
   shellSupervisorAsset,
+  startWindowsRunnerPool,
   windowsGitBashPreparation,
   windowsShellAssets,
   withBundledRipgrep,
@@ -59,6 +60,7 @@ import { desktopModelHost } from './desktop-model-host';
 import { createDesktopShellEnvironments } from './desktop-shell';
 import { createDesktopStartupWorktreeCoordinator } from './desktop-startup-worktree-coordinator';
 import { createDesktopWorktreeSettings } from './desktop-worktree-settings';
+import { desktopHistoryOptions } from './evaluation-profile';
 import { startService } from './index';
 import type { McpEnvironmentReader } from './mcp-launch-configuration';
 import { assertMcpSourceStdioAssetsClosed } from './mcp-source-configuration';
@@ -153,6 +155,7 @@ export interface ProcessServiceOptions {
   subjectId?: string;
   beforeResourceClose?: () => Promise<void>;
   desktopWorkerEntrypoint?: URL;
+  desktopEventWorkerEntrypoint?: URL;
 }
 
 /** Standard development hosts share one service module and protect both actual entries. */
@@ -195,7 +198,13 @@ export async function assembleProcessService(
   let runtimeAssetAccess: { release(): void } | undefined;
   let runtimeAssets = startup.runtimeProtection
     ? []
-    : [...defaultRuntimeAssets(entrypoint), ...Object.values(selectTraceRuntimeAssetPaths())];
+    : [
+        ...defaultRuntimeAssets(entrypoint),
+        ...[options.desktopWorkerEntrypoint, options.desktopEventWorkerEntrypoint]
+          .filter((workerEntry): workerEntry is URL => workerEntry?.protocol === 'file:')
+          .map((workerEntry) => fileURLToPath(workerEntry)),
+        ...Object.values(selectTraceRuntimeAssetPaths()),
+      ];
   if (startup.runtimeProtection && process.platform === 'win32') {
     try {
       const actual = {
@@ -259,7 +268,7 @@ export async function assembleProcessService(
   let registryRuntime: RegistryRuntime | undefined;
   let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   let desktopShell: ReturnType<typeof createDesktopShellEnvironments> | undefined;
-  let shell: ShellConfigurationOptions | undefined;
+  let shell: Awaited<ReturnType<typeof packagedShellAssets>>;
   const windowsDesktop =
     !configure && startup.windowsDesktop && process.platform === 'win32' && process.arch === 'x64';
   try {
@@ -297,7 +306,7 @@ export async function assembleProcessService(
         );
     if (windowsDesktop)
       desktopShell = createDesktopShellEnvironments((backend) =>
-        packagedShellAssets(selected, backend, false, true),
+        packagedShellAssets(selected, backend, false, true, shell),
       );
     configuration = await measureServiceStartup('configuration', async () => {
       const configured = configure
@@ -373,8 +382,10 @@ export async function assembleProcessService(
   } = configuration;
   let runtime: ReturnType<typeof createRuntime> | undefined;
   let startupWorktree: ReturnType<typeof createDesktopStartupWorktreeCoordinator> | undefined;
-  let shellWarmup: Promise<void> | undefined;
+  let closeRunnerPool: (() => Promise<void>) | undefined;
   let closeShellDiagnostics: (() => void) | undefined;
+  const compactDesktopHistory =
+    startup.runtimeProtection?.kind === 'native.candidate' && isDesktopPairedStartup(startup);
   let artifacts: ReturnType<typeof createArtifactStore> | undefined;
   let workspaceSerialLocks: ReturnType<typeof createWorkspaceSerialLocks> | undefined;
   let trace: ProfileTraceRuntime | undefined;
@@ -383,12 +394,7 @@ export async function assembleProcessService(
       openSqliteStore({
         dataRoot: selected.dataRoot,
         profile: selected.profile,
-        // Only the verified formal Desktop host uses compact progress storage.
-        // Development, terminal and standalone hosts keep their existing detail.
-        ...(startup.runtimeProtection?.kind === 'native.candidate' &&
-        isDesktopPairedStartup(startup)
-          ? { compactApprovalInputHistory: true }
-          : {}),
+        ...desktopHistoryOptions(compactDesktopHistory, selected.dataRoot),
       }),
     );
   } catch {
@@ -405,6 +411,7 @@ export async function assembleProcessService(
           artifacts = createArtifactStore({
             profile: selected,
             store,
+            compactModelBodies: compactDesktopHistory,
             runFileWorkers: isDesktopPairedStartup(startup) && process.platform === 'win32',
           });
         } catch (error) {
@@ -526,8 +533,12 @@ export async function assembleProcessService(
           ? createOutputPreviews(runtime, selected.profilePath, subjectId)
           : undefined,
         beforeResourceClose: async () => {
+          await closeRunnerPool?.();
           await startupWorktree?.close();
-          await shellWarmup;
+          if (desktopPair && windowsDesktop) {
+            const stateRoot = join(selected.profilePath, 'windows-sandbox');
+            await windowsGitBashPreparation.drain(stateRoot);
+          }
           await registryRuntime?.close();
           await trace?.close();
           assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
@@ -706,27 +717,22 @@ export async function assembleProcessService(
     if (isDesktopPairedStartup(startup)) runtime?.startDesktopRecovery(subjectId);
     startupWorktree?.start();
     const windows = shell?.windows;
+    // Start the other backend without delaying readiness. A failed probe can retry on demand.
+    if (desktopShell && shell) void desktopShell.warm(shell).catch(() => {});
+    if (desktopPair && windows && shell?.verifiedRunner)
+      closeRunnerPool = startWindowsRunnerPool(shell.verifiedRunner, windows.stateRoot);
     if (desktopPair && windows)
       closeShellDiagnostics = enableWindowsShellDiagnostics(windows.stateRoot);
-    if (desktopPair && windows?.kind === 'native-git-bash' && windows.confinedBashCompatibility) {
-      const { stateRoot, confinedBashCompatibility, fullShellExecutable } = windows;
-      shellWarmup = new Promise<void>((resolve) => setImmediate(resolve))
-        .then(() =>
-          windowsGitBashPreparation.prepare(
-            stateRoot,
-            confinedBashCompatibility,
-            fullShellExecutable,
-          ),
-        )
-        .then(
-          () => {},
-          // Retried by the first actual command with its own authorization and failure reporting.
-          () => {},
-        );
-    }
+    if (desktopPair && windows?.kind === 'native-git-bash' && windows.confinedBashCompatibility)
+      windowsGitBashPreparation.start(
+        windows.stateRoot,
+        windows.confinedBashCompatibility,
+        windows.fullShellExecutable,
+      );
     return service;
   } catch (error) {
     try {
+      await closeRunnerPool?.();
       assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
       await trace?.close();
       await startupWorktree?.close();
@@ -788,7 +794,13 @@ async function packagedShellAssets(
   preference: DesktopShellPreference,
   macosGui = false,
   windowsDesktop = false,
-): Promise<ShellConfigurationOptions | undefined> {
+  initial?: ShellConfigurationOptions,
+): Promise<
+  | (ShellConfigurationOptions & {
+      verifiedRunner?: Awaited<ReturnType<typeof windowsShellAssets>>['verifiedRunner'];
+    })
+  | undefined
+> {
   if (!['darwin', 'linux', 'win32'].includes(process.platform)) return;
   let supervisorPath: string;
   let windows: Awaited<ReturnType<typeof windowsShellAssets>> | undefined;
@@ -813,6 +825,20 @@ async function packagedShellAssets(
       throw error;
     return;
   }
+  // The Service generation already resolved its own helper locations and PATH.
+  // Rediscover the selected interpreter, not unrelated Office and CLI binaries.
+  if (windows && initial) {
+    return {
+      ...initial,
+      configurationId:
+        windows.windows.kind === 'powershell'
+          ? 'default.windows-powershell'
+          : 'default.windows-host-shell-v1',
+      supervisorPath,
+      shellExecutable: windows.shell,
+      windows: windows.windows,
+    };
+  }
   const bubblewrap = process.platform === 'linux' ? findExecutable('bwrap') : undefined;
   if (process.platform === 'linux' && !bubblewrap) return;
   const helper = await verifyDocumentHelper().catch(() => undefined);
@@ -827,6 +853,7 @@ async function packagedShellAssets(
     'KITE_DOCUMENTS_BUN',
     'KITE_DOCUMENTS_HELPER',
     'KITE_DOCUMENTS_NODE',
+    'KITE_DOCUMENTS_NODE_SHA256',
     'KITE_OFFICE_SKILLS_DIR',
     'KITE_OFFICE_CLI',
     'KITE_AGENT_DESKTOP',
@@ -865,7 +892,7 @@ async function packagedShellAssets(
     supervisorPath,
     bunExecutable: process.execPath,
     shellExecutable: windows?.shell ?? '/bin/sh',
-    ...(windows ? { windows: windows.windows } : {}),
+    ...(windows ? { windows: windows.windows, verifiedRunner: windows.verifiedRunner } : {}),
     ...(bubblewrap ? { linux: { bubblewrapPath: realpathSync.native(bubblewrap) } } : {}),
     host: {
       controlBase: profile.coordinationPath,

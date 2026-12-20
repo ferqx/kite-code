@@ -379,6 +379,38 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     new URL('../../../src/storage/migrations/0012-approval-input-archive.sql', import.meta.url),
     join(packageRoot, 'dist/storage/migrations/0012-approval-input-archive.sql'),
   );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0013-recovery-directory-indexes.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0013-recovery-directory-indexes.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0014-trajectory-evidence.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0014-trajectory-evidence.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0015-model-body-compression.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0015-model-body-compression.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0016-history-bodies.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0016-history-bodies.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0017-request-bodies.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0017-request-bodies.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0018-event-history.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0018-event-history.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0019-indexed-facts.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0019-indexed-facts.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0020-event-lookup-indexes.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0020-event-lookup-indexes.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

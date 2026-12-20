@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { chmodSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../src/artifacts';
@@ -10,11 +11,14 @@ import type { EnsureOperationInput } from '../../../src/storage/port';
 import { originalCompressionInput } from '../../../src/storage/sqlite/compression-inputs';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 
-async function fixture() {
+async function fixture(compact = false, payload = '', collaboration = false) {
   const dataRoot = temporaryDirectory('kite-first-activation-proof-');
   chmodSync(dataRoot, 0o700);
   const profile = { dataRoot, profile: 'test' };
-  const store = await openSqliteStore(profile);
+  const store = await openSqliteStore({
+    ...profile,
+    ...(compact ? { compactDesktopHistory: true as const } : {}),
+  });
   const expectedStoreId = (await store.getMetadata()).storeId;
   await store.createWorkspace({
     expectedStoreId,
@@ -40,7 +44,7 @@ async function fixture() {
   const owner = (await store.acquireSessionOwner('root', 'original'))!;
   const configuration = {
     modelId: 'fixed',
-    snapshot: { value: null, authorizationCheck: null },
+    snapshot: { value: payload || null, authorizationCheck: null },
     authorizationCheck: null,
     toolBehaviors: [],
     maxConcurrentSubagents: 3,
@@ -57,7 +61,7 @@ async function fixture() {
     initialize: true,
   });
   const modelInput = {
-    messages: [],
+    messages: payload ? [{ role: 'user', content: payload }] : [],
     modelId: 'fixed',
     requestId: 'model',
     tools: [
@@ -153,6 +157,7 @@ async function fixture() {
     originCommandId: 'work',
     parentExecutionId: 'parent',
     operationKey: 'original-child',
+    ...(collaboration ? { collaborationCompletion: true as const } : {}),
     request: {
       kind: 'agent',
       configurationId: 'worker',
@@ -262,8 +267,11 @@ async function dispatchAndActivate(
     freshness: { checked: true, source: f.source },
   });
 }
-test('proven downward Agent instructions survive repeated compression and cold reads without human authority', async () => {
-  const f = await fixture();
+test.each([
+  false,
+  true,
+])('proven downward Agent instructions survive repeated compression and cold reads without human authority', async (compact) => {
+  const f = await fixture(compact, 'sealed child configuration'.repeat(600));
   try {
     // The genuine initial producer used this exact string in its sealed child.start input.
     const initial = await dispatchAndActivate(f, f.original);
@@ -698,3 +706,151 @@ test('a genuine newer parent work can steer its older child, while altered sourc
     await f.close();
   }
 });
+
+test('formal Store shares child configuration and changing model evidence across owners', async () => {
+  const payload = Array.from({ length: 650 }, (_, i) =>
+    JSON.stringify({ id: i, version: 1, description: 'test tool for isolated measurements ' + i }),
+  ).join('\n');
+  async function measure(compact: boolean) {
+    const f = await fixture(compact, payload);
+    const root = join(f.profile.dataRoot, 'test');
+    const artifacts = createArtifactStore({
+      profile: f.profile,
+      store: f.store,
+      compactModelBodies: compact,
+    });
+    try {
+      const attachment = Buffer.alloc(19000, 42);
+      await artifacts.publish({
+        expectedStoreId: f.expectedStoreId,
+        sessionId: 'root',
+        subjectId: 'owner',
+        scope: { kind: 'session', id: 'root' },
+        refId: 'test-file',
+        mediaType: 'application/octet-stream',
+        content: attachment,
+      });
+      expect((await f.store.ensureOperation(f.request)).executionId).toBe(f.original.executionId);
+      expect((await f.store.getExecution(f.original.executionId!))?.childConfiguration).toEqual(
+        f.request.childConfiguration,
+      );
+      await artifacts.close();
+      await f.store.close();
+      const file = join(root, 'core.db');
+      const database = statSync(file).size;
+      const external = readdirSync(join(root, 'blobs'), {
+        recursive: true,
+        encoding: 'utf8',
+      }).reduce((n, name) => {
+        const s = statSync(join(root, 'blobs', name));
+        return n + (s.isFile() ? s.size : 0);
+      }, 0);
+      expect(external).toBe(attachment.length);
+      expect(statSync(file + '-wal', { throwIfNoEntry: false })?.size ?? 0).toBe(0);
+      using db = new Database(file, { readonly: true });
+      if (compact) {
+        expect(
+          db.query('SELECT 1 FROM history_link WHERE command_id=?').get(f.original.commandId),
+        ).toBeTruthy();
+        expect(
+          db
+            .query(
+              'SELECT digest FROM history_link WHERE cursor IS NOT NULL GROUP BY digest HAVING COUNT(*)>1',
+            )
+            .get(),
+        ).toBeTruthy();
+      }
+      const pages = db
+        .query(
+          "SELECT name,pgsize FROM dbstat WHERE aggregate=TRUE AND name IN ('command','execution','change_event','history_body','history_link','trajectory_evidence')",
+        )
+        .all();
+      console.log({ compact, database, external, total: database + external, pages });
+      return database + external;
+    } finally {
+      await artifacts.close();
+      await f.close();
+    }
+  }
+  const before = await measure(false);
+  const after = await measure(true);
+  expect(after).toBeLessThan(before);
+}, 20000);
+
+test('cold child completion restores its original subscription and command digest', async () => {
+  const f = await fixture(true, 'child setup'.repeat(600), true);
+  try {
+    const cold = await openSqliteStore({ ...f.profile, mode: 'readonly' });
+    try {
+      const execution = await cold.getExecution(f.original.executionId!);
+      const command = await cold.getCommand(f.original.commandId);
+      expect(await semanticDigest(command!.request)).toBe(command!.requestDigest);
+      expect(execution?.afterTurn).toMatchObject({
+        kind: 'agent_completion',
+        configuration: f.request.childConfiguration,
+      });
+      expect(command?.request).toMatchObject({
+        childConfiguration: f.request.childConfiguration,
+        afterTurn: execution?.afterTurn,
+      });
+    } finally {
+      await cold.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('compact export chunks match logical command, execution and completion descriptors', async () => {
+  const f = await fixture(true, 'abc中文'.repeat(8200), true);
+  try {
+    const scope = { expectedStoreId: f.expectedStoreId, sessionId: 'root', subjectId: 'owner' };
+    const manifest = await f.store.beginSessionExport(scope);
+    const seen = new Set<string>();
+    for (const section of ['commands', 'executions'] as const) {
+      const { records } = await f.store.readSessionExportPage({ ...scope, manifest, section });
+      for (const { seq, record } of records) {
+        if (!record || typeof record !== 'object' || Array.isArray(record))
+          throw Error('invalid record');
+        for (const [field, descriptor] of Object.entries(record)) {
+          if (
+            !descriptor ||
+            typeof descriptor !== 'object' ||
+            Array.isArray(descriptor) ||
+            descriptor.kind !== 'export_text'
+          )
+            continue;
+          if (typeof descriptor.byteLength !== 'string' || typeof descriptor.sha256 !== 'string')
+            throw Error('invalid descriptor');
+          seen.add(field);
+          const hash = createHash('sha256');
+          let count = 0,
+            afterByte: string | undefined;
+          do {
+            const chunk = await f.store.readSessionExportText({
+              ...scope,
+              manifest,
+              section,
+              seq,
+              field,
+              afterByte,
+              limitBytes: 32767,
+            });
+            expect(chunk.byteLength).toBe(descriptor.byteLength);
+            const bytes = Buffer.from(chunk.contentBase64, 'base64');
+            expect(bytes.length).toBeLessThanOrEqual(32767);
+            hash.update(bytes);
+            count += bytes.length;
+            afterByte = chunk.nextAfterByte ?? undefined;
+          } while (afterByte);
+          expect(String(count)).toBe(descriptor.byteLength);
+          expect(hash.digest('hex')).toBe(descriptor.sha256);
+        }
+      }
+    }
+    for (const key of ['request_json', 'intent_json', 'after_turn_json'])
+      expect(seen.has(key)).toBe(true);
+  } finally {
+    await f.close();
+  }
+}, 15000);

@@ -6,7 +6,7 @@ import { NativeCaller } from '../../electron/native-caller';
 import { decodeNativeRequest } from '../../electron/native-ipc';
 import type { NativeBackgroundPage } from '../../src/background-bridge';
 import { composeBrowserDraft } from '../../src/browser-annotation-content';
-import type { NativeRequest, NativeState } from '../../src/native-bridge';
+import { decodeNativeEvent, type NativeRequest, type NativeState } from '../../src/native-bridge';
 import { backgroundItem } from '../background-item.fixture';
 import { memoryPrivateData } from '../private-data.fixture';
 import { client, waitForCallerState } from './fixture';
@@ -22,7 +22,7 @@ export function registerSubmissionTests() {
     item.execution = { ...item.execution, sessionId: 's1', rootSessionId: 's1' };
     item.childSession = { ...item.childSession!, parentSessionId: 's1', rootSessionId: 's1' };
     connection.listAllBackgroundExecutions = async () => [structuredClone(item)];
-    let emit!: (sessionId: string) => Promise<void>, reset!: () => void;
+    let emit!: (sessionId: string, type?: string) => Promise<void>, reset!: () => void;
     let acknowledged = 0,
       directories = 0,
       selectedReads = 0,
@@ -40,12 +40,12 @@ export function registerSubmissionTests() {
       get: () => (acknowledged ? { storeId: 'store', sequence: String(acknowledged) } : undefined),
     });
     connection.observe = async (options) => {
-      emit = async (sessionId) => {
+      emit = async (sessionId, type = 'message.updated') => {
         await options.onChange({
           cursor: String(acknowledged + 1),
           sessionId,
           objectId: 'message',
-          type: 'message.updated',
+          type,
           revision: '1',
           payload: null,
         } as never);
@@ -74,7 +74,12 @@ export function registerSubmissionTests() {
       }
       return getView(id);
     };
-    const caller = new NativeCaller(connection, () => {});
+    let notifications = 0;
+    const notices: unknown[] = [];
+    const caller = new NativeCaller(connection, (event) => {
+      if (event.kind === 'changed') notifications++;
+      if (event.kind === 'environment.changed') notices.push(decodeNativeEvent(event));
+    });
     try {
       await caller.invoke({ method: 'attach' });
       await caller.invoke({ method: 'select', generation: 1, sessionId: 's1' });
@@ -107,12 +112,25 @@ export function registerSubmissionTests() {
       expect(caller.state().selectedEnvironmentRevision).toBe(
         before.selectedEnvironmentRevision! + 1,
       );
+      const beforeNotify = notifications;
+      await emit('child', 'execution.running');
+      expect(notifications).toBe(beforeNotify);
+      expect(notices).toEqual([
+        {
+          kind: 'environment.changed',
+          generation: 1,
+          revision: before.selectedEnvironmentRevision! + 2,
+        },
+      ]);
+      expect(caller.state().selectedEnvironmentRevision).toBe(
+        before.selectedEnvironmentRevision! + 2,
+      );
       expect(selectedReads).toBe(readsBefore);
       hold = true;
       await emit('s1');
       await held;
       const during = caller.state();
-      expect(during.selectedEnvironmentRevision).toBe(before.selectedEnvironmentRevision! + 2);
+      expect(during.selectedEnvironmentRevision).toBe(before.selectedEnvironmentRevision! + 3);
       expect(during.selection!.permissionUnavailable).toBe(true);
       expect(during.environmentReadUnavailable).toBe(false);
       release();
@@ -123,7 +141,7 @@ export function registerSubmissionTests() {
       reset();
       expect(caller.state().environmentReadUnavailable).toBe(true);
       expect(caller.state().historyEpoch).toBe(before.historyEpoch! + 1);
-      expect(connection.lastAppliedCursor).toEqual({ storeId: 'store', sequence: '102' });
+      expect(connection.lastAppliedCursor).toEqual({ storeId: 'store', sequence: '103' });
       expect(connection.writes).toBe(0);
     } finally {
       release();

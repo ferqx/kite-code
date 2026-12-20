@@ -424,7 +424,7 @@ export function resetCompression(
     const run = db.row('SELECT * FROM run WHERE id=?', input.runId);
     if (!run) throw new AgentError('run_not_found');
     const command = db.row(
-      'SELECT kind,request_json FROM command WHERE id=?',
+      'SELECT id,kind,request_json FROM command WHERE id=?',
       run.origin_command_id!,
     );
     if (command?.kind !== 'context.compression.reset')

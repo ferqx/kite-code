@@ -5,7 +5,10 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
-import { enableWindowsShellDiagnostics } from '../../../src/jobs/windows-shell';
+import {
+  enableWindowsShellDiagnostics,
+  pushWindowsShellFrame,
+} from '../../../src/jobs/windows-shell';
 import {
   beginWindowsShellDiagnostic,
   bindWindowsShellDiagnostic,
@@ -109,6 +112,9 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           const trace = beginWindowsShellDiagnostic(id)!;
           bindWindowsShellDiagnostic(context, trace);
           expect(windowsShellDiagnostic(context)).toBe(trace);
+          trace.mark('policyStarted');
+          trace.mark('policyReturned');
+          trace.mark('storeDispatchStarted');
           trace.mark('dispatchAccepted');
           trace.mark('runnerReady');
           trace.output(17);
@@ -132,7 +138,13 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         outputBytes: 17,
         droppedBytes: 3,
         status: 'succeeded',
-        elapsedAtMs: { dispatchAccepted: expect.any(Number), runnerReady: expect.any(Number) },
+        elapsedAtMs: {
+          policyStarted: expect.any(Number),
+          policyReturned: expect.any(Number),
+          storeDispatchStarted: expect.any(Number),
+          dispatchAccepted: expect.any(Number),
+          runnerReady: expect.any(Number),
+        },
         service: {
           samples: 2,
           peakRssBytes: expect.any(Number),
@@ -188,3 +200,23 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
   },
   13_000,
 );
+
+test('queued Windows output shares bounded writes without crossing streams or gaps', () => {
+  const frames: Parameters<typeof pushWindowsShellFrame>[0] = [];
+  const write = (content: string, stream: 'stdout' | 'stderr' = 'stdout') =>
+    pushWindowsShellFrame(frames, { type: 'output', stream, content }, Buffer.byteLength(content));
+  const block = '🙂'.repeat(2048);
+  for (let i = 0; i < 4; i++) write(block);
+  expect(frames).toEqual([
+    { bytes: 32768, event: { type: 'output', stream: 'stdout', content: block.repeat(4) } },
+  ]);
+  write('next');
+  write('error', 'stderr');
+  write('a');
+  pushWindowsShellFrame(frames, { type: 'output_dropped', stream: 'stdout', bytes: '20' }, 0);
+  write('b');
+  expect(frames.map((f) => f.bytes)).toEqual([32768, 4, 5, 1, 0, 1]);
+  const detached = frames.pop()!;
+  write('c');
+  expect(detached.event).toMatchObject({ content: 'b' });
+});

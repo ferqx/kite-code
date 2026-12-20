@@ -604,7 +604,7 @@ export function commitStartupWorktree(db: SqliteOperations, input: CommitStartup
         return changed();
       if (attempt.code === startupWorktreeContinuedLocally) {
         const previous = db.row(
-          "SELECT request_json FROM command WHERE id=? AND session_id=? AND subject_id=? AND origin_store_id=? AND kind='run.start'",
+          "SELECT id,request_json FROM command WHERE id=? AND session_id=? AND subject_id=? AND origin_store_id=? AND kind='run.start'",
           commandId,
           attempt.sessionId,
           attempt.subjectId,

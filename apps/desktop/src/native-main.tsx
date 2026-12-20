@@ -2,6 +2,7 @@ import { NativeButton } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { releaseReactMeasures } from './development-measures';
 import { installNativeInputModality } from './native-input-modality';
 import { NativeStartupFrame } from './native-startup-frame';
 
@@ -11,6 +12,13 @@ import './native-startup.css';
 import '@kite-ai/ui/desktop/style.css';
 
 declare const __KITE_DESKTOP_TEST_DIAGNOSTICS__: boolean;
+
+if (process.env.NODE_ENV === 'development') {
+  const observer = new PerformanceObserver((list) =>
+    releaseReactMeasures(list.getEntries(), performance),
+  );
+  observer.observe({ type: 'measure', buffered: true });
+}
 
 document.documentElement.dataset.nativeWindow = 'true';
 installNativeInputModality(document);

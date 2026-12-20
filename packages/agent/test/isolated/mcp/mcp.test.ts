@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel } from '@kite-ai/ai';
+import { InMemoryTransport } from '@modelcontextprotocol/client';
 import type { ToolContext } from '../../../src/extensions';
 import { defineExtension } from '../../../src/extensions';
 import { createMcpAdapter } from '../../../src/mcp';
@@ -407,8 +408,10 @@ test('MCP bounds pending requests and catalogue pagination; disconnect cannot in
     await expect(scope.snapshotTools()).rejects.toMatchObject({ code: 'mcp_cursor_repeated' });
     const call = tool.execute({ value: 'disconnect' }, context());
     await until(() => readFileSync(f.ledger, 'utf8').includes('effect:'));
-    await expect(scope.listPrompts()).rejects.toMatchObject({ code: 'mcp_request_capacity' });
+    const queued = scope.listPrompts().catch((error) => error);
+    await Bun.sleep(10);
     await f.adapter.close();
+    expect(await queued).toMatchObject({ code: 'mcp_adapter_closed' });
     expect(await call).toMatchObject({
       outcome: 'outcome_unknown',
       details: { remoteStopConfirmed: false },
@@ -420,6 +423,94 @@ test('MCP bounds pending requests and catalogue pagination; disconnect cannot in
     ).toHaveLength(1);
   } finally {
     await f.close();
+  }
+});
+
+test('MCP queues excess calls, cancels a waiter before dispatch and releases capacity in order', async () => {
+  const f = setup(true, { maxInFlight: 1 });
+  try {
+    const scope = f.adapter.scope('queued');
+    const tool = (await scope.snapshotTools())[0]!;
+    const first = tool.execute({ value: 'first' }, context());
+    await until(() => readFileSync(f.ledger, 'utf8').includes('effect:'));
+    const stop = new AbortController();
+    const cancelled = tool.execute({ value: 'cancelled' }, context(stop.signal));
+    const second = tool.execute({ value: 'second' }, context());
+    const other = f.adapter.scope('other');
+    const pending = other.listPrompts();
+    await Bun.sleep(15);
+    stop.abort();
+    await other.release();
+    await expect(pending).rejects.toMatchObject({ code: 'mcp_scope_released' });
+    expect(await cancelled).toMatchObject({ outcome: 'cancelled' });
+    expect(readFileSync(f.ledger, 'utf8')).not.toContain('second');
+    writeFileSync(f.gate, 'release');
+    expect((await first).outcome).toBe('succeeded');
+    expect((await second).outcome).toBe('succeeded');
+    const ledger = readFileSync(f.ledger, 'utf8');
+    expect(ledger).not.toContain('cancelled');
+    expect(ledger.match(/effect:/g)).toHaveLength(2);
+    await scope.release();
+  } finally {
+    await f.close();
+  }
+});
+
+test('MCP disconnect settles queued calls while host admission still holds the slot', async () => {
+  const [client, server] = InMemoryTransport.createLinkedPair();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let wireCalls = 0;
+  server.onmessage = (message) => {
+    if (!('method' in message) || !('id' in message)) return;
+    let result: Record<string, unknown>;
+    if (message.method === 'initialize') {
+      result = {
+        protocolVersion: '2025-11-25',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'local', version: '1' },
+      };
+    } else if (message.method === 'tools/list') {
+      result = { tools: [descriptor] };
+    } else {
+      wireCalls++;
+      result = { content: [] };
+    }
+    void server.send({ jsonrpc: '2.0', id: message.id!, result });
+  };
+  await server.start();
+  const adapter = createMcpAdapter({
+    id: 'fixture',
+    transport: { type: 'http', url: 'http://protocol-only.invalid/mcp' },
+    createTransport: async () => client,
+    limits: { maxInFlight: 1 },
+    async admitToolCall() {
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const scope = adapter.scope('disconnect');
+    const [tool] = await scope.snapshotTools();
+    const first = tool!.execute({ value: 'first' }, context());
+    await entered.promise;
+    const pending = tool!.execute({ value: 'pending' }, context());
+    await Bun.sleep(0);
+    await server.close();
+    expect(await Promise.race([pending, Bun.sleep(500).then(() => 'still waiting')])).toMatchObject(
+      {
+        outcome: 'failed',
+        content: 'mcp_catalogue_stale',
+        details: { adapterAttempted: false },
+      },
+    );
+    release.resolve();
+    expect(await first).toMatchObject({ outcome: 'failed', content: 'mcp_catalogue_stale' });
+    expect(wireCalls).toBe(0);
+    await scope.release();
+  } finally {
+    release.resolve();
+    await adapter.close();
   }
 });
 

@@ -30,6 +30,31 @@ const assetIdentity = (value: Json) => {
   return { ...facts, configuration: stable };
 };
 
+type ResolvedRoot = Pick<
+  Awaited<ReturnType<typeof resolveSessionExecutionRoot>>,
+  'root' | 'binding'
+>;
+
+export function childUsesSameCheckout(parent: ResolvedRoot | undefined, child: ResolvedRoot) {
+  return Boolean(
+    parent?.binding.identity &&
+      child.binding.sessionId !== parent.binding.sessionId &&
+      child.root === parent.root &&
+      child.binding.workspaceId === parent.binding.workspaceId &&
+      child.binding.identity?.dev === parent.binding.identity.dev &&
+      child.binding.identity?.ino === parent.binding.identity.ino,
+  );
+}
+
+// Older records include a Git tree digest. Preserve it as historical data only.
+export function shellSnapshotForHistory(current: Json, saved?: Json): Json {
+  const oldDigest = object(object(saved)?.assets)?.windowsNativeUserProcess;
+  const shell = object(current);
+  const assets = object(shell?.assets);
+  if (typeof oldDigest !== 'string' || !assets) return current;
+  return { ...shell, assets: { ...assets, windowsNativeUserProcess: oldDigest } };
+}
+
 // A new child turn uses its own current checkout. Compare installation
 // and policy facts separately from the independently verified directory.
 export function shellAssetIdentity(snapshot: Json) {

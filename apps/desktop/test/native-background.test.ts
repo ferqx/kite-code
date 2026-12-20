@@ -4,6 +4,7 @@ import type { Execution, Message } from '@kite-ai/client';
 import { NativeBackground } from '../electron/background';
 import { readNativeBackgroundChild } from '../src/native-background';
 import type { NativeBridge } from '../src/native-bridge';
+import { nativeShellJobProgress } from '../src/tool-messages-bridge';
 import { backgroundItem } from './background-item.fixture';
 import { registerDirectoryTests } from './native-background/directory.cases';
 import { fixture, pendingChildDirectoryFixture } from './native-background/fixture';
@@ -1023,6 +1024,39 @@ test('exact child snapshots collect live Shell command fragments within the adde
     toolInput: undefined,
   };
   executions.push(model, { ...model, id: 'approval-model', parentExecutionId: 'live-shell-0' });
+  const job: Execution = {
+    ...model,
+    id: 'job-live',
+    kind: 'job',
+    runId: null,
+    parentExecutionId: 'live-shell-0',
+    definitionId: 'shell.command',
+    status: 'running',
+  };
+  const launch = {
+    executionId: 'live-shell-0',
+    jobExecutionId: job.id,
+    sessionId: job.sessionId,
+    originStoreId: job.originStoreId,
+    runId: model.runId,
+  };
+  const dispatching = { ...job, status: 'dispatching' as const };
+  expect(nativeShellJobProgress([dispatching], launch)).toEqual({ jobStatus: 'dispatching' });
+  expect(nativeShellJobProgress([dispatching, job], launch)).toEqual({ jobStatus: 'running' });
+  expect(
+    nativeShellJobProgress([{ ...dispatching, parentExecutionId: 'other' }], launch),
+  ).toBeUndefined();
+  expect(
+    nativeShellJobProgress(
+      [{ ...dispatching, authorization: { ...job.authorization!, dispatched: false } }],
+      launch,
+    ),
+  ).toBeUndefined();
+  executions.push(
+    job,
+    { ...job, id: 'unrelated-job', parentExecutionId: 'foreign' },
+    { ...job, id: 'other-job', sessionId: 'other-child' },
+  );
   const rows: Message[] = [];
   f.port.getView = async () =>
     ({
@@ -1055,6 +1089,9 @@ test('exact child snapshots collect live Shell command fragments within the adde
       environment: { rootSessionId: 'root', viewSelection: 1 },
     });
     expect(body.presentation!.liveTools).toHaveLength(3);
+    expect(body.presentation!.executions.filter((e) => e.kind === 'job')).toMatchObject([
+      { id: 'job-live', status: 'running', runId: null },
+    ]);
     expect(body.presentation!.executions.filter((entry) => entry.kind === 'model')).toMatchObject([
       {
         id: model.id,

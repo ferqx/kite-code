@@ -6,6 +6,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 [命令读取](sqlite/operations/commands.ts)在 `waitForCommand` 等待尚未启动的根会话扩展操作时核对未知效果。即使原 owner 仍在监督其他工作，受阻操作也返回 `recovery_required`。普通读取保留原 accepted 事实，取消中的命令、已启动执行和有独立证明的输出收集不走该分支。
 
+写入执行输出后，按执行、输出流和起始序号组成的主键取回该段。合并丢失区间时保留原起始序号，结束序号仍表示最新进度。
+
 ## 桌面会话读队列
 
 配套桌面的 Runtime 在 Service 启动时初始化主会话与子会话的只读 WAL 连接。两个连接各有 SQLite Worker 和队列。会话状态、历史页和变更按已核实的 Session 层级分流。窗口请求按有无子派发选择队列，所属层级、父子关系、派发、消息水位和上下文选择由窗口事务核实。窗口成功后，有界路由缓存保留当前 Store 内不可变的 Session 层级，游标读可直接进入对应只读 Worker。未识别的 Session 由原 Store 核对，实际读取仍验证原会话和水位。带父会话和准确执行 ID 的子详情来源查询进入子会话队列。窗口事务批量取得可用于公开正文投影的输入解释来源，Runtime 仍核对原命令摘要、会话与 Store 身份以及回执。SQLite 写入、归档登记和执行受理使用配套 Service 的原 Store。两条只读队列在 Service 退出时排空并关闭。 [读队列](../sqlite.ts) · [窗口事务](sqlite/operations.ts)
@@ -19,6 +21,8 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 按 ID 读取单次执行、会话窗口（含延迟回执）与会话状态在同一次读取中从可用的原 Run 配置[提取 MCP 显示信息](sqlite/mcp-display.ts)。新调用从实际代理定义保存名称、标题、配置摘要和版本，投影时同时校验选中来源、配置摘要、版本和名称哈希，首次加载也可显示标题。没有调用标签的历史记录沿用原 Run 工具快照。只给匹配的工具执行附加服务名、工具名与可选应用标识。轻量状态沿用首尾 Run 配置的读取范围。投影不回写执行、修改授权材料或查询远端。
 
 ## 当前会话执行根
+
+执行根查询在同一条 SQL 中读取会话所属工作区、默认目录和指定代次记录。缺少记录时只允许使用隐式的零代次，已有记录仍需检查来源和内容。
 
 [桌面首发工作树](sqlite/startup-worktree.ts)由独立的[受支持迁移](migrations/0005-startup-worktrees.sql)保存尝试、目标根、启动意图和终态，Store major 仍为 1。预留事务保存实际 Session、准确尝试和无 Run 的用户消息，目录与公开历史随事务提交即可读取。受理事务核原 Store／主体、候选根与 epoch、取消和会话占用，原子写当前执行根、`run.start` 受理和移交回执。候选根的工作副本按准确尝试准备，移交前纳入删除占用保护。默认工作树目录保存在[当前 Store 的宿主偏好](sqlite/desktop-worktree-settings.ts)，Service 将实际采用的目录随原尝试封存，后续偏好变更只影响新提交。
 
@@ -70,11 +74,15 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 
 [Native 侧栏目录](sqlite/directory.ts)按选定 Workspace 和主体先排候选 ID，再只为当前页投影完整活动和工作树事实；已固定或已归组的会话可按 ID 读取，仍使用原主体和发布条件。默认登记序号目录不变；近期分页的位置只在原快照内有效，不能用作全局删除证明或执行授权。[混合工作区与分页回归](../../test/isolated/storage/recent-workspace-directory.test.ts)覆盖活动顺序、跨主体排除、精确读取及快照失效。
 
+## 生产精简模式
+
+[Service](../../../../apps/service/src/evaluation-profile.ts)只为正式配对桌面的日用库同时启用 leanHistory 和 compactDesktopHistory。前者跳过轨迹写入，后者继续复用命令、执行及子任务正文。每次提交保留 change_event 的顺序、作用域、对象和必要的通知载荷。消息和分支保留原始时间，交互、审批决定、用户停止及恢复保留必要元数据。业务状态与检查点保留在原表，继续由它们支持展示、取消和恢复。通知游标仍用于重连和执行关系核实，不按时间清理。精简事件没有历史证据，不能用最新状态回填。详见[合成对照](../../test/isolated/storage/evaluation-history.test.ts)及[审批回归](../../test/isolated/execution/authorization-check/compact-input-history.test.ts)。
+
 ### 正式桌面审批过程存储
 
 [0012](migrations/0012-approval-input-archive.sql)只添加私有归档结构，兼容读取历史内联材料；启动不会自动重写任何事件。只有明确执行[离线压缩维护](../maintenance/README.md#已完成审批输入的无损归档)时，已成功审批的重复输入才移到压缩区。普通会话展示、订阅、最终结果与证据身份不改。
 
-已核验正式桌面制品打开主 Store 时，Service 通过 Worker 私有打开参数启用 `compactApprovalInputHistory`。仅新写入的 `authorization.check.partial` 不重复保存已在派发事件封存的 `model_input` 绑定；事件游标、实时订阅、原部分输出、最近可恢复执行记录、最终回执和证据不变。没有伪造指向其他事件的证据引用，开发桌面、终端与独立 Service 仍保持原详细写入，既有记录、会话和 SQLite 启动校验不改；没有迁移。参见[原 Store 回归](../../test/isolated/execution/authorization-check/compact-input-history.test.ts)：核两种写入、进行中进度与证据、最终回执，跨不同保留策略冷重开仍读原事件与材料。
+此前仅启用 `compactDesktopHistory` 的写入路径仍可读取和测试。新写入的 `authorization.check.partial` 不重复保存已在派发事件封存的 `model_input` 绑定；事件游标、实时订阅、原部分输出、最近可恢复执行记录、最终回执和证据不变。没有伪造指向其他事件的证据引用，开发桌面、终端与独立 Service 仍保持原详细写入，既有记录、会话和 SQLite 启动校验不改。参见[原 Store 回归](../../test/isolated/execution/authorization-check/compact-input-history.test.ts)：核两种写入、进行中进度与证据、最终回执，跨不同保留策略冷重开仍读原事件与材料。
 
 ## 回复完成与原工具未知
 
@@ -166,7 +174,37 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 准确 owner 单次执行确认使用原 approval Interaction 和封存 binding；最终 `markDispatching` 事务核原 accepted revision／once 答案、Store／Session／work／generation、定义／attempt／输入、来源和必要 refs。内部 Job 另核实际直接父执行、附着取消、原 operation key 和完整封闭步骤输入，并拒绝同一步骤被另一已派发执行消费。证明不跨 scope、Run 或兄弟调用借用；外层派发的当前权限、来源、条件及控制读集检查继续执行。完整实现入口、有限范围和反例归 [Interaction owner](sqlite/interactions/README.md)，Core 等待与资源边界归 [Agent owner](../../README.md#入口与职责)。
 
+[0013](migrations/0013-recovery-directory-indexes.sql)为输出收集恢复、收集记录分页、工作树来源、用户输入和 Fork 时间增加五个局部索引。首次写入打开时随既有迁移事务建索引，旧库只读打开不写入。执行组检查和恢复分别按记录的根与会话归属查找活动执行，合并后按执行 ID 去重。任一路径命中都保留。[迁移与查询计划测试](../../test/isolated/storage/trajectory-schema.test.ts)
+
+[0014](migrations/0014-trajectory-evidence.sql)增加按事件游标关联的 `trajectory_evidence`。新事件在原事务中保存可查询的轨迹摘要和引用，较大的证据集合满足[压缩条件](sqlite/trajectory-evidence.ts)时分开存放。升级只建空表，不读取并重写旧证据。旧内联、已归档审批输入和新记录可混合读取。删除所属事件时外键级联清除对应证据。仅当原恢复审计有效时迁移才承接其 schema cookie。参见[恢复和级联测试](../../test/isolated/storage/trajectory-schema.test.ts)及[轨迹回放测试](../../test/isolated/storage/trajectory-reader.test.ts)。
+
+[运行时取消轮询](../runtime/commands.ts)按原游标仅取事件类型。需要确认时，一条 SQL 按本次登记的 Command 和 Execution ID 读取取消标记，只返回命中的 ID。未读取到记录不会被当作取消，查询失败不推进游标。多次登记同一命令时，对本次快照中的每个控制器分别通知。[控制观察回归](../../test/isolated/execution/control-observation.test.ts)
+
+正式桌面新写入的[轨迹材料](sqlite/trajectory-evidence.ts)按同一事件的非脱敏引用顺序保存值，引用身份与 Job 输出水位从该事件还原。读取仍核对授权和摘要，不查询后续业务状态。[0015](migrations/0015-model-body-compression.sql)仅为模型分片增加可空的 raw_size，旧行无需改写。既有整文件、普通分片和压缩分片可混合读取。
+
+### 正式桌面的共享历史正文
+
+[0016](migrations/0016-history-bodies.sql)只增加空表、索引和最后引用回收触发器。旧库只读兼容，写入升级不重编码已有正文。正式桌面复用原有 compactDesktopHistory 入口，命令、执行和完成通知中 2 KiB 至 8 MiB 的同一子 Agent 配置由所属命令绑定一份[不可变正文](sqlite/history-bodies.ts)。SQL 仍直接读取任务归属与通知字段。读取配置时同时核对命令身份及摘要，返回原规范 JSON，沿用原请求摘要、授权和恢复判断。完整模型请求与附件仍按原 Artifact 规则保存。
+
+轨迹证据按顶层字段分离相同大小范围内的正文，采用 16 KiB 分块，末尾不足 2 KiB 时并入前块。块按原始字节 SHA-256 共享，仅在体积减小时压缩。每条事件独立保存块次序和材料版本，按该事件链接的主键顺序解析局部序号。禁止重新排列链接。事件、链接与正文同事务写入。读取沿用事件授权和最终材料摘要，不从其他游标或实时状态补齐。见[冷读和损坏检查](../../test/isolated/storage/trajectory-reader.test.ts)、[父子投递与空间对照](../../test/isolated/storage/context-compression-agent-inputs.test.ts)和[迁移与回收](../../test/isolated/storage/trajectory-schema.test.ts)。
+
+[0017](migrations/0017-request-bodies.sql)为正式桌面新增[请求正文与参数引用](sqlite/request-bodies.ts)。普通启动、跟进和引导命令按 content 引用，操作及子任务启动按 input 引用。Execution 的大对象参数在投影后至少节省 1 KiB 才拆分，保留 SQL 筛选字段并按原字节数计算视图预算。2 KiB 至 8 MiB 的固定输入与轨迹按整份规范 JSON 共享，流式证据仍按块保存。链接与实际命令或执行 ID 及摘要一起核对。两类链接都解除后才能回收。旧格式原样读取，迁移不重写旧记录。
+
+[事件编码](sqlite/event-storage.ts)保留查询范围、序号和原始版本。相同来源的 Store 标识用位标记表示，证据 ID 按原事件 ID、种类、内容版本推导。读取详情前仍校验原始材料摘要。[合成评测](../../test/isolated/storage/evaluation-history.test.ts)验证冷读、流式版本、正文复用，并汇总关闭后的数据库、索引和独立附件大小。
+
+### 正式桌面的事件索引
+
+[0020](migrations/0020-event-lookup-indexes.sql)在 change_event 上为执行完成和 Agent 邮件就绪建立部分索引。等待时从索引核对水位，游标已追平时略过事件页查询。消息更新另按会话、对象和游标建立部分索引，首次写入消息无需倒查同会话其他对象。两个索引均不含正文，不改变保留范围与重放语义。
+
+[0018](migrations/0018-event-history.sql)把原正式桌面完整轨迹拆成 change_event 游标索引和同一游标指向的不可变 event_history。旧列只保留兼容占位。时间、日志字段和轨迹在原事务内封存，历史材料仍按证据版本授权读取。recorded_event 视图兼容旧内联行。升级不扫描重写已有正文。回收只删除所属索引行，关联历史和证据随之级联释放。目录读取沿用原消息时间语义。
+
+[Worker](worker/main.ts)在提交成功后投递本次请求的公开变更，回滚、需要补查输出归属和超出通知批次的情况交给游标补读。内存通知无重放职责。见[回滚和冷读回归](../../test/isolated/storage/session-logs.test.ts)。
+
+[0019](migrations/0019-indexed-facts.sql)仅对标记为 indexed_fact 的完整轨迹省略固定格式、游标、会话、事件类型和时间副本。recorded_event 从同一不可变索引和历史列还原，序号转为十进制字符串。原始 Store 标识与 Run 来源完全一致时才复用，恢复或分支中的不同来源独立保留。证据定位和本会话覆盖统计直接使用 lookup_fact，继承范围仍核对完整来源。旧行不重写。见[迁移与游标回归](../../test/isolated/storage/trajectory-schema.test.ts)和[隔离评测](../../test/isolated/storage/evaluation-history.test.ts)。
+
 ## 只读授权观察
+
+派发使用 `readRunRequirements` 和 `readExecutionAdmission` 读取本次要求、执行身份及交互关联，避免附带整个运行配置、模型输入和输出。只有父执行存在交互关联时才为执行确认读取父记录。授权继承仍由原命令和派发证据核实，写入时继续核对控制版本、取消及所有权。两项读取只在 Store 内部使用。
 
 [审核派发](sqlite/authorization-check.ts)在检查排队结束后，按当前会话读取内部审核命令关联的已派发模型记录。任一次 `reviewAttempts` 带有 `sessionFallback: true` 时，后续内置审核直接选用本轮绑定的会话模型。该标记不保存凭据或固定历史模型，不继承父会话或其他会话的记录，也不构成批准。重开后继续使用原记录，已派发的检查不重新发送。[会话切换回归](../../../../apps/service/test/isolated/auto-configuration.test.ts)
 
@@ -316,7 +354,7 @@ Session 每项附有限 `activity`：准确 active Run 优先、否则 latest Ru
 
 活动 Run 的目录摘要另含可选 `executionOwner: held/unheld/unknown`，由 [Store adapter](../sqlite.ts) 在 SQL 快照后，对准确 root Session 的既有排他锁做同步 shared probe。探针只读打开现存私有锁文件，不创建文件、不写 owner generation、不结算历史；确定争用才返回 held，缺失／校验或系统错误保 unknown，成功取得并释放才返回 unheld。释放失败保原锁并使读取失败，不能伪造 unheld。锁观察与 SQL 快照分开，held 不证明模型仍在推进，unheld 不证明外部资源清理完成；恢复／派发继续核原合同。无 active Run 的历史和独立未结算 Job 不增加此字段。
 
-目录按当前页根会话走既有会话游标索引，从最新事件向前找首条消息更新或 Fork 记录。Run 先走唯一活动索引，再按会话查最新一条。两处均读取原事务，避免为目录摘要聚合整个会话历史。最新记录时间无效时保持未知。`activity.run.sortAt` 只在活动 Run 中提供，优先使用与原命令和 Run 绑定的第一条根会话输入消息时间，兼容使用该 Run 已保存的开始时间。桌面侧栏在执行期间用它排序，消息活动时间保持独立。 [目录回归](../../../../tests/isolated/unified-agent/directory.test.ts)
+目录按当前页根会话走既有会话游标索引，从最新事件向前找首条消息更新或 Fork 记录。Run 先走唯一活动索引，再按会话查最新一条。两处均读取原事务，避免为目录摘要聚合整个会话历史。最新记录时间无效时保持未知。`activity.run.sortAt` 与项目最近页按同一规则取最后一条已保存、非继承的用户消息时间，首次输入前可使用 Fork 创建时间。运行结束保留该值，消息活动时间独立更新。 [目录回归](../../../../tests/isolated/unified-agent/directory.test.ts)
 
 2026-12-09 在 Windows x64／Bun 1.4.4 的同一 SQLite 内存库中，对照 `fae4e2761` 和新查询。64 个根会话、每个 10,000 条合成事件，其中 32 个活动 Run 含发起消息。预热后交替运行各 13 次，核对每次目录结果及新增的活动排序时间。目录页读取中位数由 80.31 ms 降到 2.57 ms，约 31 倍。耗时仅覆盖 SQLite 查询与目录投影。
 
@@ -425,6 +463,10 @@ Host 自动封存 prepare 中 session namespace 的 `records.get/list` 完整原
 `listBackgroundExecutions` 的可选 `includeSourceTool:true` 在原目录事务中投影直接父 Tool 的 `sourceTool:{id,definitionId,definitionVersion,background?,continued?,agentTarget?}`，连接同 Session、原 origin Store 和 root work 的 Tool。准确的父 shell.execute@1 原输入可证明 `background:true`。其持久回执返回数字会话、准确指向原 Job 且当时仍活动时投影 `continued:true`。内置创建子 Agent 的原 carrier 由同一 scope 的创建命令序号投影 `agentTarget`，与协作工具使用的稳定目标一致。目录不输出输入、结果、引用或授权正文。默认或显式 false 时不增加该字段，既有闭合目录响应保持。父级不是 Tool、缺少可核实来源或旧响应无此字段时，不补造来源。来源是只读事实，不授予操作权；Desktop 可由准确的后台启动或会话交回事实展示原命令。缺失来源时保留原目录语义，`cancelWithParent` 只表示取消边。SQL 格式和原 Job 生命周期保持。
 
 带有 `rootSessionId` 的目录读取可选 `projection=children` 或 `projection=environment`。前者读取子任务载体，后者另外读取由原 Shell 来源证明的后台命令，包括已打开的 Shell 页签仍需核对的终态。SQL 在分页前应用投影条件。固定游标、主体和父子证据仍由同一读事务校验。默认完整列表和精确执行读取沿原合同。
+
+待处理输出收集按根会话树查找已接受命令。派发和恢复检查保留未结束执行的完整局部索引条件，再区分运行中与结果未知，避免按执行 ID 遍历无关历史。解析子任务归属时，同次读取复用已取得的来源命令，仍核实首次启动和后续派发凭据。
+
+限定根会话的后台目录分页先确定可见会话，再按会话和 rowid 范围读取执行记录，避免每次刷新扫描其他根的历史。指定单个执行或跨根浏览仍按原查询计划读取。授权材料中，同一 Run 的多个已读文件在一次读取内共用该 Run 的文件工具版本集合，不跨请求复用授权结论。
 
 `listBackgroundExecutions` 在短只读事务按原 Execution rowid 的 Decimal64 顺序读取全部 `kind=job`，包括普通 Job、child/task carrier 和后代 Session 内的 Job。先按真实 root `session.create` 主体、原 source／root-work Command 主体、出处与序号、实际 parent ancestry 全程未删除状态与可选 Workspace/root/Execution 过滤，再按固定 upper 和最多200项分页；后代还核原 child-start request 与 carrier、来源和根工作绑定。当前 Store 用于准入；旧来源只在 root creator 原出处已经不同于当前 Store 的准确恢复根内接纳，不为普通根放宽来源。重复恢复保留期间各 Store 的真实来源。`limit+1` 判定准确 EOF。只返回原身份、状态、attempt、result revision、delivery、取消事实和有限 Session/Run metadata，不读取大 input/result/config/reference 正文。runless Job 的 `run` 沿原 parent Execution 链找到原父 Run；`childRun` 只查 `child-start-{execution.id}`，原 child-start Command／request 必须准确绑定载体，已有 reference runId 必须一致，不选择最新 Run。
 

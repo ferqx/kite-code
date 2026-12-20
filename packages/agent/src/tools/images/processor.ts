@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import * as nodeModule from 'node:module';
 import { dirname } from 'node:path';
 import { fileURLToPath, type URL as NodeURL, pathToFileURL } from 'node:url';
+import { hostResourceBudget } from '../../execution/resources';
 import { matchesImageType } from '../../input-images';
 import { desktopAsset } from '../../platform/desktop-assets';
 import {
@@ -90,33 +91,54 @@ export class ImageProcessCleanupError extends AgentError {
   }
 }
 const retained = new Set<object>();
-let busy = false,
+const imageSlots = hostResourceBudget().process;
+let active = 0,
+  exclusive = false,
   uncertain = false;
-const waiters = new Set<() => void>();
-async function acquire(signal: AbortSignal) {
-  for (;;) {
-    signal.throwIfAborted();
-    if (uncertain) throw new ImageProcessCleanupError(undefined);
-    if (!busy) {
-      busy = true;
-      return;
+const waiters = new Set<{
+  view: boolean;
+  admit: () => void;
+  reject: (error: unknown) => void;
+}>();
+function drainWaiters() {
+  for (const waiter of waiters) {
+    if (uncertain) {
+      waiter.reject(new ImageProcessCleanupError(undefined));
+      continue;
     }
-    await new Promise<void>((resolve, reject) => {
-      const wake = () => {
-        waiters.delete(wake);
-        signal.removeEventListener('abort', abort);
-        resolve();
-      };
-      const abort = () => {
-        waiters.delete(wake);
-        signal.removeEventListener('abort', abort);
-        reject(signal.reason);
-      };
-      waiters.add(wake);
-      signal.addEventListener('abort', abort, { once: true });
-      if (signal.aborted) abort();
-    });
+    // An exclusive request at the head stops new views until the pool drains.
+    if (active > 0 && (!waiter.view || exclusive || active >= imageSlots)) break;
+    active++;
+    exclusive = !waiter.view;
+    waiter.admit();
   }
+}
+async function acquire(signal: AbortSignal, view: boolean) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const remove = () => {
+      waiters.delete(waiter);
+      signal.removeEventListener('abort', abort);
+    };
+    const abort = () => {
+      waiter.reject(signal.reason);
+      drainWaiters();
+    };
+    const waiter = {
+      view,
+      admit: () => {
+        remove();
+        resolve();
+      },
+      reject: (error: unknown) => {
+        remove();
+        reject(error);
+      },
+    };
+    waiters.add(waiter);
+    signal.addEventListener('abort', abort, { once: true });
+    drainWaiters();
+  });
 }
 async function collect(
   stream: AsyncIterable<Uint8Array>,
@@ -145,9 +167,10 @@ function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {})
     read: (signal: AbortSignal) => Promise<T>,
     signal: AbortSignal,
   ) => {
-    await acquire(signal); // The queue retains no image bytes or native decoder.
+    await acquire(signal, keepFormat);
     let confirmed = true;
     try {
+      signal.throwIfAborted();
       const timeout = options.timeoutMs ?? imageTimeoutMs;
       if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > imageTimeoutMs)
         throw new AgentError('image_timeout_invalid');
@@ -171,6 +194,7 @@ function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {})
       try {
         const source = await read(controller.signal);
         controller.signal.throwIfAborted();
+        if (uncertain) throw new ImageProcessCleanupError(undefined);
         if (!source.bytes.length) throw new AgentError('image_invalid');
         if (source.bytes.length > imageInputBytes) throw new AgentError('image_input_too_large');
         const result = await execute(source.bytes, asset, controller.signal, keepFormat);
@@ -186,8 +210,8 @@ function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {})
       }
       throw error;
     } finally {
-      if (confirmed) busy = false;
-      for (const wake of waiters) wake();
+      if (confirmed && --active === 0) exclusive = false;
+      drainWaiters();
     }
   };
 }

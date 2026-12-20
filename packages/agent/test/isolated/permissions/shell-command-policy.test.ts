@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   cpSync,
@@ -15,6 +15,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { withBundledRipgrep } from '@kite-ai/agent/jobs/shell';
 import { createShellCommandPolicy, readOnlySearchCommand } from '@kite-ai/agent/permissions/shell';
+import { Parser } from 'web-tree-sitter';
 import { windowsBashRead } from '../../../src/permissions/shell-search';
 
 test('literal search uses bundled rg through Bash with quoted arguments and no ambient rg configuration', async () => {
@@ -287,6 +288,24 @@ test.skipIf(process.platform === 'win32')(
   },
 );
 
+test('one Bash binding shares syntax across Tool and Job, never approval or mutable caller data', async () => {
+  const policy = await createShellCommandPolicy({ cwd: '/tmp/work', shellExecutable: '/bin/bash' });
+  const parse = spyOn(Parser.prototype, 'parse');
+  try {
+    const tool = await policy.classify('git status --short');
+    (tool.plainCommands![0] as string[])[0] = 'mutated';
+    const job = await policy.classify('git status --short');
+    expect(job.plainCommands).toEqual([['git', 'status', '--short']]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    await expect(policy.classify('git status --short', AbortSignal.abort())).rejects.toThrow();
+    await policy.classify('pwd');
+    await policy.classify('git status --short');
+    expect(parse).toHaveBeenCalledTimes(3);
+  } finally {
+    parse.mockRestore();
+  }
+});
+
 test('loads the real packaged Bash WASM and accepts only literal argv sequences', async () => {
   const policy = await createShellCommandPolicy({
     cwd: '/tmp/kite-workspace',
@@ -504,7 +523,7 @@ test('retains POSIX critical-system denial for ambiguous double-slash paths', as
   expect((await policy.classify('rm -f ./hosts')).hardDenied).toBe('shell_critical_system_removal');
 });
 
-test('rejects changed original parser assets without touching installed dependencies', async () => {
+test('uses the bound parser after asset removal and rejects changed sources on assembly', async () => {
   const root = mkdtempSync(join(tmpdir(), 'kite-shell-parser-'));
   try {
     const modules = join(root, 'node_modules');
@@ -541,10 +560,17 @@ test('rejects changed original parser assets without touching installed dependen
     expect((await policy.classify('printf hello')).plainCommands).toEqual([['printf', 'hello']]);
     const grammar = policy.assets.find((asset) => asset.path.endsWith('tree-sitter-bash.wasm'))!;
     writeFileSync(grammar.path, Buffer.concat([readFileSync(grammar.path), Buffer.from([0])]));
-    await expect(policy.classify('printf hello')).rejects.toMatchObject({
-      code: 'shell_parser_asset_changed',
-    });
+    await expect(
+      isolated.createShellCommandPolicy({ cwd: root, shellExecutable: '/bin/sh' }),
+    ).rejects.toMatchObject({ code: 'shell_parser_asset_unavailable' });
     rmSync(grammar.path);
+    await expect(policy.classify('printf again')).resolves.toMatchObject({
+      plainCommands: [['printf', 'again']],
+    });
+    const cancelled = new Error('classification cancelled');
+    await expect(policy.classify('printf again', AbortSignal.abort(cancelled))).rejects.toBe(
+      cancelled,
+    );
     await expect(
       isolated.createShellCommandPolicy({ cwd: root, shellExecutable: '/bin/sh' }),
     ).rejects.toMatchObject({ code: 'shell_parser_asset_unavailable' });

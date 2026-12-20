@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, statfsSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
+import { deflateRawSync } from 'node:zlib';
 import { publishPhysicalArtifact } from '../artifact-publication';
 import { artifactPath } from '../artifacts-files';
 import { assertNoSymlinkPath } from '../platform/profile';
@@ -36,24 +37,46 @@ export async function publishModelBodyParts(
   content: Buffer,
   images: readonly string[],
   signal?: AbortSignal,
+  compress = false,
 ) {
   signal?.throwIfAborted();
   const hash = createHash('sha256').update(content).digest('hex');
   const size = String(content.length);
+  if (compress && modelBodyPartExists(profile, { hash, size: content.length, base64: false }))
+    return { hash, size };
   const unique = new Map<string, Buffer>();
   const parts: ModelBodyPart[] = [];
   let newBytes = 0;
   for (const item of splitModelBody(content, images)) {
     signal?.throwIfAborted();
-    parts.push(item.part);
-    if (unique.has(item.part.hash)) continue;
-    if (!modelBodyPartExists(profile, item.part)) {
-      newBytes += item.part.size;
-      unique.set(item.part.hash, item.bytes);
+    let { part, bytes } = item;
+    if (unique.has(part.hash) || modelBodyPartExists(profile, part)) {
+      parts.push(part);
+      continue;
+    }
+    if (compress && !part.base64 && bytes.length >= 4096) {
+      const packed = deflateRawSync(bytes, { level: 1 });
+      if (packed.length <= bytes.length * 0.75) {
+        part = {
+          hash: createHash('sha256').update(packed).digest('hex'),
+          size: packed.length,
+          rawSize: bytes.length,
+          base64: false,
+        };
+        bytes = packed;
+      }
+    }
+    parts.push(part);
+    if (
+      part.rawSize === undefined ||
+      (!unique.has(part.hash) && !modelBodyPartExists(profile, part))
+    ) {
+      newBytes += part.size;
+      unique.set(part.hash, bytes);
     }
   }
   assertModelBodyParts(parts, size);
-  requireModelBodySpace(profile, newBytes);
+  if (newBytes) requireModelBodySpace(profile, newBytes);
   try {
     for (const [expected, bytes] of unique) {
       const written = await publishPhysicalArtifact(profile, [bytes], signal);

@@ -6,6 +6,7 @@ import type { Json } from '@kite-ai/agent/extensions';
 import type { PermissionMode } from '@kite-ai/agent/permissions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import type { HostMutationRecord, PermissionGrantPage } from '@kite-ai/agent/storage';
+import { decisionSession, decisionStoreId } from './permission-observation';
 import { inspectExecutionRoot } from './session-execution-root';
 
 interface Identity {
@@ -147,14 +148,14 @@ export function createPermissionManagement(options: {
   options = { ...options, profile: Object.freeze({ ...options.profile }) };
   async function runtime(input: Identity) {
     if (!options.runtime) throw new AgentError('store_unavailable');
-    if ((await options.runtime.getMetadata()).storeId !== input.expectedStoreId)
+    if ((await decisionStoreId(options.runtime)) !== input.expectedStoreId)
       throw new AgentError('store_mismatch');
     if (!input.subjectId || input.subjectId.length > 256) throw new AgentError('invalid_subject');
     return options.runtime;
   }
   async function session(input: Identity & { sessionId: string }) {
     const host = await runtime(input),
-      selected = await host.getSession(input.sessionId);
+      selected = await decisionSession(host, input.sessionId);
     if (!selected || selected.deletedAt !== null) throw new AgentError('session_not_found');
     return { host, session: selected };
   }
@@ -310,18 +311,21 @@ export function createPermissionManagement(options: {
     },
     async readMode(input) {
       const { host, session: selected } = await session(input);
-      const inherited = await host.readHostControl({
-        expectedStoreId: input.expectedStoreId,
-        subjectId: input.subjectId,
-        kind: 'permission.mode',
-        scope: `session:${selected.rootSessionId}`,
-      });
-      const defaults = await host.readHostControl({
-        expectedStoreId: input.expectedStoreId,
-        subjectId: input.subjectId,
-        kind: 'permission.mode',
-        scope: 'user',
-      });
+      const readModeAt = (scope: string) =>
+        host.readHostControl({
+          expectedStoreId: input.expectedStoreId,
+          subjectId: input.subjectId,
+          kind: 'permission.mode',
+          scope,
+        });
+      const [local, global] = await Promise.allSettled([
+        readModeAt('session:' + selected.rootSessionId),
+        readModeAt('user'),
+      ]);
+      if (local.status === 'rejected') throw local.reason;
+      if (global.status === 'rejected') throw global.reason;
+      const inherited = local.value,
+        defaults = global.value;
       const defaultMode = defaults.record ? mode(object(defaults.record.safeRequest).mode) : 'auto';
       return {
         storeId: input.expectedStoreId,

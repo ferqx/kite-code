@@ -35,10 +35,18 @@ export function createNativeCallerGenerationOwner(): () => number {
   return () => ++generation;
 }
 
-// These Store events update only the Execution record. Run and interaction
-// transitions have their own events and still refresh the directory.
-export const executionOnlyChanges = new Set([
+// These detail events leave sidebar membership, ordering and badges unchanged.
+// Run, queue and interaction transitions have their own notifications.
+export const directoryNeutralChanges = new Set([
   'execution.planned',
   'execution.dispatching',
   'execution.running',
+  'execution.finished',
+  'operation.accepted',
+  'action.planned',
+  'action.finished',
+  'context.result_included',
+  'context.command_applied',
+  'run.requirements_initializing',
+  'run.requirements_initialized',
 ]);

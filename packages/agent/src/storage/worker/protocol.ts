@@ -25,6 +25,8 @@ export type WorkerRequest = { wireBytes?: number; cancelled?: Int32Array } & (
           readOnly: boolean;
           engine: SqliteEngineSelection | null;
           compactApprovalInputHistory?: true;
+          compactDesktopHistory?: true;
+          leanHistory?: true;
         },
       ];
     }
@@ -121,6 +123,10 @@ export const storeMethods: readonly (keyof Store)[] = [
   'commitMutationCheck',
   'initializeRunRecord',
   'getRun',
+  'readControlEvents',
+  'readCancellationRequests',
+  'readRunRequirements',
+  'readExecutionAdmission',
   'getRunAtSettledExecution',
   'readPendingResumeModelSelection',
   'applyResumeModelConfiguration',

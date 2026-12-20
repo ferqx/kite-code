@@ -496,6 +496,60 @@ export function nativeShellJobMatches(
   );
 }
 
+export function childPresentationExecutions(
+  rows: readonly Execution[],
+  storeId: string,
+  sessionId: string,
+  runs: ReadonlyMap<string, unknown>,
+) {
+  const scoped = rows.filter(
+    (e) =>
+      (e.kind === 'tool' || (e.kind === 'model' && e.parentExecutionId == null)) &&
+      e.sessionId === sessionId &&
+      e.originStoreId === storeId &&
+      e.runId !== null &&
+      runs.has(e.runId),
+  );
+  const parents = new Map(scoped.map((e) => [e.id, e]));
+  return [
+    ...scoped,
+    ...rows.filter(
+      (e) => e.kind === 'job' && childShellJobMatches(e, parents.get(e.parentExecutionId ?? '')),
+    ),
+  ];
+}
+
+/** A Shell Job belongs to its Tool even when the Job has no direct Run id. */
+export function childShellJobMatches(job: NativeToolExecution, parent?: NativeToolExecution) {
+  return (
+    !!parent &&
+    parent.kind === 'tool' &&
+    parent.definitionVersion === '1' &&
+    (parent.definitionId === 'shell.execute' || parent.definitionId === 'shell.launch') &&
+    job.parentExecutionId === parent.id &&
+    nativeShellJobMatches(job, {
+      executionId: parent.id,
+      jobExecutionId: job.id,
+      sessionId: parent.sessionId,
+      originStoreId: parent.originStoreId,
+      runId: parent.runId,
+    })
+  );
+}
+
+export function nativeShellJobProgress(
+  jobs: readonly NativeToolExecution[],
+  launch: ShellLaunchIdentity,
+) {
+  let dispatched = false;
+  for (const job of jobs) {
+    if (!nativeShellJobMatches(job, launch) || job.authorization?.dispatched === false) continue;
+    if (job.status === 'running') return { jobStatus: 'running' as const };
+    if (job.status === 'dispatching') dispatched = true;
+  }
+  return dispatched ? { jobStatus: 'dispatching' as const } : undefined;
+}
+
 export function nativeShellJobSettlement(
   job: NativeToolExecution | undefined,
   tool: ShellLaunchIdentity,

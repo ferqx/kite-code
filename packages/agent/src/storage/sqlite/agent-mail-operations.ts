@@ -112,7 +112,7 @@ function project(row: Row): AgentMessage {
 /** Only the exact internally sealed follow-up can adopt old unbound intent. */
 function adoption(db: SqliteOperations, runId: string, sessionId: string): Row | null {
   const successor = db.row(
-    'SELECT r.*,c.kind,c.receipt_json,c.request_json,c.mail_adoption_upper_seq,c.mail_adoption_cursor,c.subject_id FROM run r JOIN command c ON c.id=r.origin_command_id WHERE r.id=? AND r.session_id=?',
+    'SELECT r.*,c.id AS request_owner_id,c.kind,c.receipt_json,c.request_json,c.mail_adoption_upper_seq,c.mail_adoption_cursor,c.subject_id FROM run r JOIN command c ON c.id=r.origin_command_id WHERE r.id=? AND r.session_id=?',
     runId,
     sessionId,
   );

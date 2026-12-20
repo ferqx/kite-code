@@ -23,6 +23,7 @@ import {
 } from '../permission-grants';
 import type {
   AutoAuthorizationEvidence,
+  ExecutionAdmission,
   ReadAuthorizationCheckInput,
   Store,
 } from '../storage/port';
@@ -43,6 +44,11 @@ import {
   FileEditBatchRequiresIndependentReview,
   modeControlsChanged,
 } from './authorization-refresh';
+import {
+  canCommitShellRead,
+  independentRead,
+  type ToolDispatchAdmission,
+} from './tool-dispatch-admission';
 
 function handoffDetail(reason: string | undefined) {
   switch (reason) {
@@ -150,17 +156,28 @@ export class QuestionCancelledError extends AgentError {
   }
 }
 
+export type AdmissionPhase =
+  | 'gateEntered'
+  | 'policyStarted'
+  | 'policyReturned'
+  | 'reviewStarted'
+  | 'reviewReturned';
 export interface InteractionScope {
+  onAdmissionPhase?: (phase: AdmissionPhase) => void;
+  /** Direct reads validate context at dispatch. Other decisions validate before review too. */
+  onDirectRead?: () => void;
+  readAdmission?: ToolDispatchAdmission;
   final?: boolean;
   fileEditBatch?: FileEditBatchPlan;
   resourcesHeldByAncestor?: boolean;
   executionConfirmation?: PreparedExecutionConfirmation | null;
   prepareExecutionConfirmation?: (
-    execution: ExecutionRecord,
+    execution: ExecutionAdmission,
   ) => Promise<PreparedExecutionConfirmation | null>;
   authorizeParent?: (
     request: AuthorizationRequest,
     decision: PermissionDecision,
+    parentExecutionId: string | null,
   ) => Promise<AutoAuthorizationEvidence | null>;
   previousCheck?: ReadAuthorizationCheckInput;
   previousPolicy?: PermissionDecision;
@@ -576,13 +593,44 @@ export class InteractionGate {
     source: Json,
   ): Promise<AcceptedAuthorization> {
     scope.signal.throwIfAborted();
+    scope.onAdmissionPhase?.('gateEntered');
     await scope.checkpoint?.();
-    await scope.checkFreshness?.();
+    if (!scope.onDirectRead) await scope.checkFreshness?.();
+    const admissionRevision = scope.readAdmission?.read?.revision;
     const cursor = (await this.store.getMetadata()).lastChangeCursor;
+    scope.onAdmissionPhase?.('policyStarted');
     let decision = await this.permissions.authorize(request);
+    scope.onAdmissionPhase?.('policyReturned');
     scope.signal.throwIfAborted();
-    const execution = await this.store.getExecution(scope.executionId);
+    const execution = await this.store.readExecutionAdmission(scope.executionId);
     if (!execution) throw new AgentError('execution_not_found');
+    if (scope.readAdmission?.read) {
+      if (
+        !execution.interactionBinding &&
+        independentRead(decision, request.definitionId, request.definitionVersion)
+      ) {
+        await scope.readAdmission.read.wait();
+        // A preceding non-read (including an approval) retired while we were checking.
+        if (admissionRevision !== scope.readAdmission.read.revision)
+          return this.authorizeOnce({ ...scope, readAdmission: undefined }, request, source);
+      } else {
+        // A preceding approval may outlive this speculative policy observation.
+        // Re-enter the normal gate after it settles, before opening any interaction.
+        await scope.readAdmission.wait();
+        if (decision.check || decision.approval || execution.interactionBinding)
+          return this.authorizeOnce({ ...scope, readAdmission: undefined }, request, source);
+      }
+      scope.signal.throwIfAborted();
+    }
+    const deferFreshness =
+      scope.onDirectRead &&
+      !execution.interactionBinding &&
+      !scope.executionConfirmation &&
+      !scope.previousCheck &&
+      !scope.previousPolicy &&
+      (request.kind === 'tool' || request.kind === 'job') &&
+      canCommitShellRead(decision, request.kind, request.sessionId);
+    if (scope.onDirectRead && !deferFreshness) await scope.checkFreshness?.();
     if (scope.fileEditBatch && decision.check) throw new FileEditBatchRequiresIndependentReview();
     const confirmation =
       scope.executionConfirmation ??
@@ -590,6 +638,7 @@ export class InteractionGate {
         ? await scope.prepareExecutionConfirmation?.(execution)
         : null);
     scope.signal.throwIfAborted();
+    if (confirmation && deferFreshness) await scope.checkFreshness?.();
     if (confirmation)
       return this.confirmExecution(
         { ...scope, executionConfirmation: confirmation },
@@ -698,13 +747,16 @@ export class InteractionGate {
         );
       throw new AgentError('authorization_check_binding_changed');
     }
-    if (!execution.interactionBinding && decision.allowed) return decision;
+    if (!execution.interactionBinding && decision.allowed) {
+      if (deferFreshness) scope.onDirectRead?.();
+      return decision;
+    }
     if (
       !execution.interactionBinding &&
       scope.authorizeParent &&
       (decision.approval || decision.check)
     ) {
-      const inherited = await scope.authorizeParent(request, decision);
+      const inherited = await scope.authorizeParent(request, decision, execution.parentExecutionId);
       scope.signal.throwIfAborted();
       if (inherited)
         return { ...decision, allowed: true, policyEvidenceId: inherited.policyEvidenceId };
@@ -760,6 +812,7 @@ export class InteractionGate {
             throw new AgentError('context_refresh_required');
         };
         try {
+          scope.onAdmissionPhase?.('reviewStarted');
           const reviewed =
             (await Promise.race([
               scope.check(decision, controller.signal, verifyFreshReview),
@@ -770,6 +823,7 @@ export class InteractionGate {
                 cursor,
               ),
             ])) ?? undefined;
+          scope.onAdmissionPhase?.('reviewReturned');
           if (reviewed && 'policyEvidenceId' in reviewed) policyEvidence = reviewed;
           else reference = reviewed;
         } catch (error) {
@@ -1193,7 +1247,7 @@ export class InteractionGate {
       };
       const informationPermission = await observePermission();
       const requiredRefs = execution.runId
-        ? (await this.store.getRun(execution.runId))?.requirements
+        ? await this.store.readRunRequirements(execution.runId)
         : execution.requirements;
       if (!requiredRefs) throw new AgentError('run_not_found');
       const interaction = await this.store.requestInteraction({

@@ -64,6 +64,7 @@ export class ScheduledTaskRunner {
   private readonly clock: ScheduledTaskClock;
   private timer?: unknown;
   private stopped = true;
+  private claimsPaused = false;
   private work?: Promise<void>;
   private readonly active = new Map<string, Promise<void>>();
   private readonly manual = new Set<Promise<unknown>>();
@@ -236,6 +237,7 @@ export class ScheduledTaskRunner {
   }
   private async runManual(id: string) {
     if (this.stopped) throw Error('scheduled_runner_stopped');
+    if (this.claimsPaused) throw Error('service_draining');
     const task = this.data.scheduledTasks().find((item) => item.id === id);
     if (task) this.assertStore(task.storeId);
     if (
@@ -262,6 +264,7 @@ export class ScheduledTaskRunner {
         )
     )
       throw Error('scheduled_task_history_unverified');
+    if (this.claimsPaused) throw Error('service_draining');
     const run = this.data.claimScheduledTask(id, this.clock.now(), {
       manual: true,
       storeId: this.client.serverInfo?.storeId,
@@ -275,6 +278,13 @@ export class ScheduledTaskRunner {
     if (!this.stopped) return;
     this.stopped = false;
     void this.tick().catch(() => {});
+  }
+  pauseClaimsIfIdle(): (() => void) | undefined {
+    if (this.active.size || this.manual.size || this.claimsPaused) return undefined;
+    this.claimsPaused = true;
+    return () => {
+      this.claimsPaused = false;
+    };
   }
   async stop() {
     this.stopped = true;
@@ -361,7 +371,7 @@ export class ScheduledTaskRunner {
     // Observation yields to the host; refresh the binding before claiming due work.
     this.syncLocalClock();
     for (const task of this.data.scheduledTasks()) {
-      if (this.stopped) return;
+      if (this.stopped || this.claimsPaused) return;
       if (!task.enabled || task.nextRunAt === null || task.nextRunAt > this.clock.now()) continue;
       if (task.storeId !== this.client.serverInfo?.storeId) continue;
       const run = this.data.claimScheduledTask(task.id, this.clock.now(), {

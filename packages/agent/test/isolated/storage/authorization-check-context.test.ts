@@ -1071,7 +1071,16 @@ test('recorded reads select only literal task/command files in this Session, lat
     const config = JSON.parse(
       String(f.operations.row("SELECT config_json FROM run WHERE id='child-run'")!.config_json),
     );
+    const originalRow = f.operations.row.bind(f.operations);
+    let configReads = 0;
+    f.operations.row = (sql, ...args) => {
+      if (sql === 'SELECT config_json FROM run WHERE id=?' && args[0] === 'child-run')
+        configReads++;
+      return originalRow(sql, ...args);
+    };
     const material = f.read('read-target');
+    f.operations.row = originalRow;
+    expect(configReads).toBe(1);
     const reads = material.recordedReads as Record<string, Json>[];
     expect(reads.map((entry) => entry.executionId)).toEqual([
       'new-job',

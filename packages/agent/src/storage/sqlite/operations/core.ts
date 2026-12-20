@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
 import { canonicalJson } from '../../../json';
 import { recordedTokenUsage } from '../../../token-usage';
 import { assertFileEditBatchMember, fileEditBatchSeal } from '../../file-edit-batch';
 import type { AcceptCommandInput, Store } from '../../port';
+import type { ChangeEvent } from '../../types';
 import {
   AgentError,
   type CommandRecord,
@@ -26,6 +26,7 @@ import { compressionDisplay } from '../compression-display';
 import { validateMessageEdit } from '../context-selection-operations';
 import { bindDesktopShell } from '../desktop-shell';
 import type { Database, Statement } from '../driver';
+import { restoreChildFields } from '../history-bodies';
 import { type HumanInputPage, humanInputDisplay } from '../human-input-display';
 import { recordHumanCommandRejection } from '../human-work-control';
 import { assertHumanRunHandoff } from '../human-work-handoff';
@@ -38,13 +39,13 @@ import {
 import { childReportCarrier } from '../job-report-operations';
 import { outputCollectionWorkSequence } from '../output-collection';
 import { OutputFileIndex } from '../output-file-index';
-import { drizzle } from '../queries';
 import { closeReconciledHistory } from '../reconciliation-admission';
 import { RecoveryAudit } from '../recovery-audit';
 import { matchesStoppedModelProof, stoppedModelHistory } from '../recovery-history';
+import { commandText, restoreRequests } from '../request-bodies';
 import { assertRequirementReadSet } from '../requirement-read-set';
-import { storageMeta } from '../schema';
-import { sessionLogEnvelope } from '../session-logs';
+import { leanChangePayload, notificationPayload, sessionLogEnvelope } from '../session-logs';
+import { encodeTrajectoryFact } from '../trajectory-evidence';
 import { recordTrajectoryFact, type VerificationTrajectoryFact } from '../trajectory-facts';
 import { recordPendingTurnContext, saveTurnContext } from '../turn-context-estimates';
 import { sessionHistoryCollectedAt, workspaceRemoval } from '../workspace-removal';
@@ -59,14 +60,36 @@ export class SqliteOperations {
   readonly statements = new Set<Statement>();
   readonly recoveryAudit: RecoveryAudit;
   readonly outputFileIndex: OutputFileIndex;
+  readonly factLookup: 'lookup_fact' | 'trajectory_fact_json';
+  readonly recordedEvents: 'recorded_event' | 'change_event';
   readonly hasStartupWorktrees: boolean;
   readonly hasTurnContextEstimates: boolean;
   readonly hasPendingTurnContext: boolean;
   readonly compactApprovalInputHistory: boolean;
-  constructor(db: Database, readOnly: boolean, compactApprovalInputHistory = false) {
+  readonly compactDesktopHistory: boolean;
+  readonly leanHistory: boolean;
+  constructor(
+    db: Database,
+    readOnly: boolean,
+    compactApprovalInputHistory = false,
+    compactDesktopHistory = false,
+    leanHistory = false,
+  ) {
     this.db = this.timedDatabase(db);
     this.readonly = readOnly;
-    this.compactApprovalInputHistory = compactApprovalInputHistory;
+    this.compactDesktopHistory = compactDesktopHistory;
+    this.leanHistory = leanHistory;
+    this.compactApprovalInputHistory = compactApprovalInputHistory || compactDesktopHistory;
+    this.recordedEvents = this.row(
+      "SELECT 1 FROM sqlite_schema WHERE type='view' AND name='recorded_event'",
+    )
+      ? 'recorded_event'
+      : 'change_event';
+    this.factLookup =
+      this.recordedEvents === 'recorded_event' &&
+      this.row("SELECT 1 FROM pragma_table_info('event_history') WHERE name='indexed_fact'")
+        ? 'lookup_fact'
+        : 'trajectory_fact_json';
     this.hasStartupWorktrees = !!this.row(
       "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='startup_worktree'",
     );
@@ -84,6 +107,12 @@ export class SqliteOperations {
   sqlDurationMs = 0;
   commitMs: number | undefined;
   eventWritten = false;
+  // A request-local handoff, never replayed after an error or savepoint rollback.
+  publishChanges = false;
+  pendingChanges:
+    | { storeId: string; replayFloor: string; events: ChangeEvent[] }
+    | null
+    | undefined;
   mayWaitForWriter = false;
   transactionFailure: Error | undefined;
   assertAvailable(): void {
@@ -143,6 +172,7 @@ export class SqliteOperations {
     this.sqlDurationMs = 0;
     this.commitMs = undefined;
     this.eventWritten = false;
+    this.pendingChanges = undefined;
   }
   getTiming(): { sqlDurationMs: number; commitMs?: number } {
     return {
@@ -176,6 +206,8 @@ export class SqliteOperations {
           return (...args: unknown[]) =>
             measure(String(args[0]), () => {
               this.assertAvailable();
+              if (this.publishChanges && /^ROLLBACK/i.test(String(args[0])))
+                this.pendingChanges = null;
               return Reflect.apply(value, target, args);
             });
         if (key === 'query' || key === 'prepare')
@@ -222,12 +254,19 @@ export class SqliteOperations {
     // Operation-owned statements are finalized before ACK; do not cache finalized wrappers.
     const query = this.db.prepare<Row, (string | number | bigint | null)[]>(sql);
     (query as typeof query & { safeIntegers(value: boolean): typeof query }).safeIntegers(true);
-    return query.get(...args);
+    const row = query.get(...args);
+    if (row) restoreRequests(this.db, row);
+    return row && restoreChildFields(this.db, row);
   }
   rows(sql: string, ...args: (string | number | bigint | null)[]): Row[] {
     const query = this.db.prepare<Row, (string | number | bigint | null)[]>(sql);
     (query as typeof query & { safeIntegers(value: boolean): typeof query }).safeIntegers(true);
-    return query.all(...args);
+    const rows = query.all(...args);
+    for (const row of rows) {
+      restoreRequests(this.db, row);
+      restoreChildFields(this.db, row);
+    }
+    return rows;
   }
   run(sql: string, ...args: (string | number | bigint | null | undefined)[]): void {
     this.db.run(
@@ -291,7 +330,11 @@ export class SqliteOperations {
     if (!session || session.parent_id === null) return null;
     let start: Row | null = null;
     if (runId) {
-      const run = this.row('SELECT * FROM run WHERE id=? AND session_id=?', runId, session.id!);
+      const run = this.row(
+        'SELECT origin_command_id FROM run WHERE id=? AND session_id=?',
+        runId,
+        session.id!,
+      );
       start = run && this.row('SELECT * FROM command WHERE id=?', run.origin_command_id!);
     } else if (
       command.agent_carrier_execution_id !== null &&
@@ -313,14 +356,14 @@ export class SqliteOperations {
           throw new AgentError('invalid_operation_parent');
         visited.add(parentId);
         const parent = this.row(
-          'SELECT * FROM execution WHERE id=? AND session_id=?',
+          'SELECT run_id,parent_execution_id FROM execution WHERE id=? AND session_id=?',
           parentId,
           session.id!,
         );
         if (!parent) throw new AgentError('invalid_operation_parent');
         if (parent.run_id !== null) {
           const run = this.row(
-            'SELECT * FROM run WHERE id=? AND session_id=?',
+            'SELECT origin_command_id FROM run WHERE id=? AND session_id=?',
             parent.run_id!,
             session.id!,
           );
@@ -330,7 +373,10 @@ export class SqliteOperations {
         parentId = parent.parent_execution_id === null ? null : String(parent.parent_execution_id);
       }
       if (!start && !visited.size) {
-        const run = this.row('SELECT * FROM run WHERE session_id=? AND is_active=1', session.id!);
+        const run = this.row(
+          'SELECT origin_command_id FROM run WHERE session_id=? AND is_active=1',
+          session.id!,
+        );
         start = run && this.row('SELECT * FROM command WHERE id=?', run.origin_command_id!);
       }
     }
@@ -418,7 +464,7 @@ export class SqliteOperations {
     }
     if (runId) {
       const run = this.row(
-        'SELECT * FROM run WHERE id=? AND session_id=?',
+        'SELECT origin_command_id,is_active,cancel_requested FROM run WHERE id=? AND session_id=?',
         runId,
         command.session_id!,
       );
@@ -434,7 +480,10 @@ export class SqliteOperations {
       if (visited.has(current) || visited.size >= 64)
         throw new AgentError('invalid_cancel_relation');
       visited.add(current);
-      const execution = this.row('SELECT * FROM execution WHERE id=?', current);
+      const execution = this.row(
+        'SELECT id,session_id,owner_generation,origin_store_id,child_session_id,cancel_with_parent,dispatched,origin_command_id,cancel_requested,run_id,parent_execution_id FROM execution WHERE id=?',
+        current,
+      );
       if (!execution || String(execution.owner_generation) !== owner.generation)
         throw new AgentError('invalid_operation_parent');
       this.owner(owner, String(execution.session_id));
@@ -478,42 +527,118 @@ export class SqliteOperations {
     payload: Json = null,
     verification?: VerificationTrajectoryFact,
   ): void {
-    if (
-      BigInt(
-        this.row('SELECT last_change_cursor FROM storage_meta WHERE singleton=1')!
-          .last_change_cursor!,
-      ) >= 9223372036854775807n
-    )
-      throw new AgentError('sequence_exhausted');
+    const head = this.row(
+      'SELECT last_change_cursor,store_id,replay_floor FROM storage_meta WHERE singleton=1',
+    )!;
+    const next = BigInt(head.last_change_cursor!) + 1n;
+    if (next > 9223372036854775807n) throw new AgentError('sequence_exhausted');
     this.run('UPDATE storage_meta SET last_change_cursor=last_change_cursor+1 WHERE singleton=1');
-    const envelope = sessionLogEnvelope(this, session, object, type, payload);
-    const occurredAt = (envelope as { occurredAt: number }).occurredAt;
+    let envelope: Json;
+    if (this.leanHistory) {
+      envelope = leanChangePayload(this, session, object, type, payload);
+      this.run(
+        'INSERT INTO change_event(cursor,scope_session_id,object_id,revision,type,payload_json) VALUES(?,?,?,0,?,?)',
+        next,
+        session,
+        object,
+        type,
+        canonicalJson(envelope),
+      );
+    } else {
+      envelope = this.recordHistory(session, object, type, payload, verification, next);
+    }
+    this.outputFileIndex.note(session, object, type);
+    if (this.publishChanges && this.pendingChanges !== null) {
+      const value = notificationPayload(session, type, envelope);
+      // Output ownership is resolved from the committed index. Fall back to the durable feed.
+      if (
+        (session && type === 'extension.record_updated' && value === null) ||
+        (this.pendingChanges?.events.length ?? 0) >= 100
+      )
+        this.pendingChanges = null;
+      else {
+        this.pendingChanges ??= {
+          storeId: String(head.store_id),
+          replayFloor: String(head.replay_floor),
+          events: [],
+        };
+        this.pendingChanges.events.push({
+          cursor: String(next),
+          sessionId: session,
+          objectId: object,
+          type,
+          revision: '0',
+          payload: value,
+        });
+      }
+    }
+    this.eventWritten = true;
+  }
+  private recordHistory(
+    session: string | null,
+    object: string,
+    type: string,
+    payload: Json,
+    verification: VerificationTrajectoryFact | undefined,
+    next: bigint,
+  ) {
+    const full = sessionLogEnvelope(this, session, object, type, payload);
+
+    const { occurredAt } = full;
+    const separate = this.compactDesktopHistory && this.recordedEvents === 'recorded_event';
+    const links = new Map<string, number>();
+    const fact = encodeTrajectoryFact(
+      recordTrajectoryFact(this, session, object, type, occurredAt, verification),
+      this.compactDesktopHistory,
+      { db: this.db, links, indexed: separate && this.factLookup === 'lookup_fact' },
+    );
     this.run(
       'INSERT INTO change_event(cursor,scope_session_id,object_id,revision,type,payload_json,trajectory_fact_json) SELECT last_change_cursor,?,?,0,?,?,? FROM storage_meta WHERE singleton=1',
       session,
       object,
       type,
-      canonicalJson(envelope),
-      recordTrajectoryFact(this, session, object, type, occurredAt, verification),
+      separate ? 'null' : canonicalJson(full),
+      separate ? null : fact.json,
     );
-    this.outputFileIndex.note(session, object, type);
-    this.eventWritten = true;
+    if (separate) {
+      const snapshot = full.snapshot;
+      this.run(
+        'INSERT INTO event_history(cursor,occurred_at,category,recorded_status,details_json,model_id,input_digest,payload_json,trajectory_fact_json,indexed_fact) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        next,
+        occurredAt,
+        snapshot.category,
+        snapshot.recordedStatus,
+        canonicalJson(snapshot.details),
+        snapshot.modelExecutionId,
+        snapshot.modelInputDigest,
+        canonicalJson(payload),
+        fact.json,
+        fact.indexed ? 1 : null,
+      );
+    }
+    for (const digest of links.keys())
+      this.run(
+        'INSERT INTO history_link(cursor,digest) SELECT last_change_cursor,? FROM storage_meta WHERE singleton=1',
+        digest,
+      );
+    if (fact.compressed)
+      this.db.run(
+        'INSERT INTO trajectory_evidence(cursor,raw_bytes,compressed) SELECT last_change_cursor,?,? FROM storage_meta WHERE singleton=1',
+        [fact.length, fact.compressed],
+      );
+    return full;
   }
   metadata() {
-    const selected = drizzle(this.db)
-      .select()
-      .from(storageMeta)
-      .where(eq(storageMeta.singleton, 1))
-      .get()!;
-    const row = this.row('SELECT * FROM storage_meta WHERE singleton=1')!;
-    if (selected.storeId !== row.store_id) throw new AgentError('metadata_conflict');
-    const engine = this.row('SELECT sqlite_version() AS version,sqlite_source_id() AS source')!;
+    const row = this.row(
+      'SELECT store_id,format_major,replay_floor,last_change_cursor,sqlite_version() AS version,sqlite_source_id() AS source FROM storage_meta WHERE singleton=1',
+    );
+    if (!row) throw new AgentError('metadata_conflict');
     return {
       storeId: String(row.store_id),
       formatMajor: Number(row.format_major),
       replayFloor: String(row.replay_floor),
       lastChangeCursor: String(row.last_change_cursor),
-      engine: { version: String(engine.version), sourceId: String(engine.source) },
+      engine: { version: String(row.version), sourceId: String(row.source) },
     };
   }
   session(row: Row): SessionRecord {
@@ -572,10 +697,17 @@ export class SqliteOperations {
   runRecord(row: Row): RunRecord {
     const visited = new Set<string>();
     const carrierFor = (run: Row, subject?: string): string | undefined => {
+      // Only these two command identities can establish a carrier below.
+      // Ordinary user turns need neither the request body nor its attached input.
+      const originId = String(run.origin_command_id);
+      if (!originId.startsWith('child-start-') && !originId.startsWith('report-')) return;
       const runId = String(run.id);
       if (visited.size >= 64 || visited.has(runId)) return;
       visited.add(runId);
-      const command = this.row('SELECT * FROM command WHERE id=?', run.origin_command_id!);
+      const command = this.row(
+        'SELECT id,seq,kind,status,session_id,origin_store_id,root_work_command_id,root_work_seq,subject_id,request_json,request_digest,agent_carrier_execution_id,agent_source_execution_id,after_run_id,input_context_selection_id FROM command WHERE id=?',
+        run.origin_command_id!,
+      );
       if (
         !command ||
         command.session_id !== run.session_id ||
@@ -598,7 +730,10 @@ export class SqliteOperations {
       if (command.kind === 'job.report') {
         const result =
           typeof request.executionId === 'string'
-            ? this.row('SELECT * FROM execution WHERE id=?', request.executionId)
+            ? this.row(
+                'SELECT id,origin_command_id,after_turn_json,origin_store_id,result_revision,session_id,root_work_command_id,root_work_seq FROM execution WHERE id=?',
+                request.executionId,
+              )
             : null;
         let binding: Record<string, Json> | undefined;
         try {
@@ -623,7 +758,10 @@ export class SqliteOperations {
           typeof request.parentRunId !== 'string'
         )
           return;
-        const parent = this.row('SELECT * FROM run WHERE id=?', request.parentRunId);
+        const parent = this.row(
+          'SELECT id,origin_command_id,session_id,origin_store_id,root_work_command_id,root_work_seq FROM run WHERE id=?',
+          request.parentRunId,
+        );
         if (
           !parent ||
           parent.session_id !== run.session_id ||
@@ -641,10 +779,24 @@ export class SqliteOperations {
             ? command.agent_carrier_execution_id
             : undefined;
       if (typeof carrierId !== 'string' || command.id !== `child-start-${carrierId}`) return;
-      const carrier = this.row('SELECT * FROM execution WHERE id=?', carrierId);
-      const session = this.row('SELECT * FROM session WHERE id=?', run.session_id!);
+      const carrier = this.row(
+        `SELECT id,kind,origin_command_id,session_id,child_session_id,root_session_id,
+          origin_store_id,root_work_command_id,root_work_seq,parent_execution_id,predecessor_execution_id,
+          CASE WHEN predecessor_execution_id IS NOT NULL THEN child_configuration_json END AS child_configuration_json,
+          CASE WHEN predecessor_execution_id IS NOT NULL THEN intent_json END AS intent_json
+         FROM execution WHERE id=?`,
+        carrierId,
+      );
+      const session = this.row('SELECT parent_id,root_id FROM session WHERE id=?', run.session_id!);
       const source = carrier
-        ? this.row('SELECT * FROM command WHERE id=?', carrier.origin_command_id!)
+        ? this.row(
+            `SELECT id,seq,kind,session_id,origin_store_id,root_work_command_id,root_work_seq,subject_id,request_digest,
+               CASE WHEN json_valid(request_json) THEN
+                 CASE WHEN json_type(request_json,'$.firstActivation') IS NOT NULL THEN request_json END
+               ELSE request_json END AS request_json
+             FROM command WHERE id=?`,
+            carrier.origin_command_id!,
+          )
         : null;
       if (
         !carrier ||
@@ -668,7 +820,7 @@ export class SqliteOperations {
         return;
       if (command.kind === 'input.follow_up') {
         const predecessor = this.row(
-          `SELECT r.* FROM run r JOIN execution p ON p.id=? AND p.child_session_id=r.session_id
+          `SELECT r.id,r.context_selection_id FROM run r JOIN execution p ON p.id=? AND p.child_session_id=r.session_id
            WHERE r.id=? AND r.session_id=? AND r.origin_command_id='child-start-'||p.id
            AND r.origin_store_id=? AND p.origin_store_id=r.origin_store_id
            AND p.session_id=? AND p.root_session_id=?`,
@@ -688,7 +840,14 @@ export class SqliteOperations {
           return;
       }
       try {
-        verifyFirstActivation(this, carrier, command);
+        // A regular child has neither a predecessor nor a first-activation proof.
+        // Only the proof path needs the large configuration and original operation body.
+        if (
+          source.request_json !== null ||
+          request.firstActivation !== undefined ||
+          (command.kind === 'child.start' && carrier.predecessor_execution_id !== null)
+        )
+          verifyFirstActivation(this, carrier, command, source);
       } catch {
         return;
       }
@@ -1003,7 +1162,7 @@ export class SqliteOperations {
       return messages;
     const times = new Map<string, number>();
     for (const row of this.rows(
-      `SELECT object_id,payload_json FROM change_event WHERE cursor IN (
+      `SELECT object_id,payload_json FROM ${this.recordedEvents} WHERE cursor IN (
         SELECT MIN(cursor) FROM change_event WHERE type='message.updated'
         AND (SELECT replay_floor FROM storage_meta WHERE singleton=1)=0
         AND object_id IN (${missing.map(() => '?').join(',')}) GROUP BY object_id
@@ -1347,7 +1506,7 @@ export class SqliteOperations {
       (request as { kind: string }).kind,
       input.subjectId,
       digest,
-      canonicalJson(request),
+      commandText(this, input.commandId, request),
       status,
       canonicalJson(receipt),
       this.metadata().storeId,

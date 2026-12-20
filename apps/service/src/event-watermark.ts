@@ -1,6 +1,9 @@
 import type { AgentRuntime } from '@kite-ai/agent';
 
-type Watermark = Awaited<ReturnType<AgentRuntime['getMetadata']>>;
+type Watermark = Pick<
+  Awaited<ReturnType<AgentRuntime['getMetadata']>>,
+  'storeId' | 'lastChangeCursor' | 'replayFloor'
+> & { events?: Awaited<ReturnType<AgentRuntime['getChanges']>>['events'] };
 
 /** One durable watermark read wakes all local streams, including for writes by other processes. */
 export function createEventWatermark(
@@ -85,5 +88,14 @@ export function createEventWatermark(
     schedule();
   }
 
-  return { next, wake };
+  function publish(head: Watermark) {
+    if (!waiters.size) return;
+    clearTimeout(timer);
+    timer = undefined;
+    urgent = false;
+    reading?.abort();
+    for (const finish of waiters.keys()) finish(head);
+  }
+
+  return { next, wake, publish };
 }

@@ -226,7 +226,7 @@ export function createShellToolBehaviors(options: {
                   },
                 }
               : {}),
-            async grantOffers(request, mode): Promise<GrantCandidate[]> {
+            async grantOffers(request, mode, describedCommandDigest): Promise<GrantCandidate[]> {
               // The attached Mac Tool alone knows the full exact command identity.
               // Do not offer a less specific Job range or a detached range that cannot
               // cover both stages in Request Approval. Auto is unchanged.
@@ -242,7 +242,8 @@ export function createShellToolBehaviors(options: {
               )
                 return [];
 
-              const commandDigest = await options.commandDigest(request);
+              const commandDigest =
+                describedCommandDigest ?? (await options.commandDigest(request));
               if (!commandDigest) return [];
               const input =
                 request.input && typeof request.input === 'object' && !Array.isArray(request.input)

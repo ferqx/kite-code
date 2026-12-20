@@ -24,6 +24,7 @@ import { recentConversationWindowRows } from '../src/native-bridge';
 import { readNativeHistoryChangeBatch } from '../src/native-history-pages';
 import type { NativeOpeningOutputs } from '../src/output-files-bridge';
 import {
+  childPresentationExecutions,
   type NativeToolMessageFact,
   nativeExecutionWindowLimit,
   nativeRunFact,
@@ -1440,20 +1441,12 @@ export class NativeBackground {
           executions: [
             ...mergeNativeModelRetryHistory(
               modelHistory?.executions ?? [],
-              final.executions
-                .filter(
-                  (execution) =>
-                    (execution.kind === 'tool' ||
-                      (execution.kind === 'model' && execution.parentExecutionId == null)) &&
-                    execution.sessionId === childId &&
-                    execution.originStoreId === lease.scope.storeId &&
-                    execution.runId !== null &&
-                    runs.has(execution.runId),
-                )
-                .map((execution) => ({
+              childPresentationExecutions(final.executions, lease.scope.storeId, childId, runs).map(
+                (execution) => ({
                   ...nativeToolExecution(execution, receiptRuns.get(execution.runId ?? '')),
                   parentExecutionId: execution.parentExecutionId ?? null,
-                })),
+                }),
+              ),
             ),
           ],
         };

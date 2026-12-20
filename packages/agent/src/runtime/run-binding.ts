@@ -349,10 +349,12 @@ export async function readRunCapabilities(
   binding: RunBinding,
   signal: AbortSignal,
   originalSnapshot?: Json,
+  revalidateOnly = false,
 ) {
   if (!binding.readStepCapabilities) return null;
   signal.throwIfAborted();
   const value = await binding.readStepCapabilities({
+    ...(revalidateOnly ? { revalidateOnly: true as const } : {}),
     command: freeze(structuredClone(command)),
     run: freeze(structuredClone(run)),
     session: freeze(structuredClone(session)),
@@ -424,6 +426,7 @@ export async function readRunCapabilities(
     binding.modelHiddenToolIds,
     value.toolBehaviors ?? binding.toolBehaviors,
   );
+  binding.assertStepScope?.(selected.definitions, selected.jobs, selected.extensions);
   const facts: Json = {
     snapshot,
     toolBehaviors: selected.toolBehaviors.map(

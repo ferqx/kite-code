@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { ripgrepAsset } from '../jobs/ripgrep';
 import { gitQuery } from './git-read';
 import type { LiteralRead } from './shell-command-policy';
@@ -82,10 +82,13 @@ export function readOnlyRipgrepPaths(args: readonly string[]): string[] | undefi
 export function readOnlySearchCommand(
   classification: { readonly readOnlyCommands: readonly (readonly string[])[] | null },
   shellExecutable: string,
+  rgPath?: string,
 ) {
   const commands = classification.readOnlyCommands;
   if (!commands?.length) return;
-  const rewritten = commands.map((command) => readOnlySearchLeaf(command, shellExecutable));
+  const rewritten = commands.map((command) =>
+    readOnlySearchLeaf(command, shellExecutable, false, () => (rgPath ??= ripgrepAsset())),
+  );
   if (rewritten.some((command) => command === undefined)) return;
   return rewritten.join(' && ');
 }
@@ -94,10 +97,16 @@ export function readOnlySearchLeaf(
   command: readonly string[],
   shellExecutable: string,
   windows = false,
+  resolveRipgrep: () => string = ripgrepAsset,
 ) {
   const [name, ...args] = command;
-  const rg = ripgrepAsset();
-  if (name === 'rg' || name === 'rg.exe' || name === rg) {
+  if (
+    name === 'rg' ||
+    name === 'rg.exe' ||
+    (name && isAbsolute(name) && /^rg(?:\.exe)?$/i.test(basename(name)))
+  ) {
+    const rg = resolveRipgrep();
+    if (name !== 'rg' && name !== 'rg.exe' && name !== rg) return;
     const paths = readOnlyRipgrepPaths(args);
     if (!paths || (windows && !windowsLiteralArguments(paths))) return;
     return [quote(rg.replaceAll('\\', '/')), '--no-config', ...args.map(quote)].join(' ');
@@ -163,6 +172,7 @@ export function windowsBashRead(
   expression: LiteralRead,
   shell: string,
   git: string | undefined,
+  rgPath?: string,
 ): { command: string; gitQuery?: true } | undefined {
   if ('argv' in expression) {
     const [name, ...args] = expression.argv;
@@ -185,7 +195,7 @@ export function windowsBashRead(
         };
       return;
     }
-    const search = readOnlySearchLeaf(expression.argv, shell, true);
+    const search = readOnlySearchLeaf(expression.argv, shell, true, () => rgPath ?? ripgrepAsset());
     if (search) return { command: search };
     if (!name || !Object.hasOwn(textOptions, name)) return;
     const options = textOptions[name]!;
@@ -206,8 +216,8 @@ export function windowsBashRead(
     const executable = join(dirname(shell), `${name}.exe`).replaceAll('\\', '/');
     return { command: [quote(executable), ...args.map(quote)].join(' ') };
   }
-  const left = windowsBashRead(expression.left, shell, git);
-  const right = windowsBashRead(expression.right, shell, git);
+  const left = windowsBashRead(expression.left, shell, git, rgPath);
+  const right = windowsBashRead(expression.right, shell, git, rgPath);
   if (!left || !right || (expression.operator === '|' && (left.gitQuery || right.gitQuery))) return;
   return {
     command: `${left.command} ${expression.operator} ${right.command}`,

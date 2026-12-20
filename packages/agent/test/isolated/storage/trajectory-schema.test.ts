@@ -9,6 +9,15 @@ import {
 } from '../../../../../tests/fixtures/test-filesystem';
 import { defaultWindowsPathSecurity } from '../../../src/platform/windows-path-security';
 import { openSqliteStore, preflightSqliteStore, sqliteStorageAssets } from '../../../src/sqlite';
+import { activeGroupExecutionIdsSql } from '../../../src/storage/sqlite/execution-group-safety';
+import {
+  childEnvelope,
+  readLinkedBody,
+  restoreChildFields,
+  restoreEvidence,
+  saveBody,
+  shareEvidence,
+} from '../../../src/storage/sqlite/history-bodies';
 import { matchingSchema, supportedSchemas } from '../../../src/storage/sqlite/migrations';
 
 function legacyFixture(cursor = '9007199254740993') {
@@ -93,6 +102,14 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0010-session-project-instructions',
       '0011-startup-foreign-key-indexes',
       '0012-approval-input-archive',
+      '0013-recovery-directory-indexes',
+      '0014-trajectory-evidence',
+      '0015-model-body-compression',
+      '0016-history-bodies',
+      '0017-request-bodies',
+      '0018-event-history',
+      '0019-indexed-facts',
+      '0020-event-lookup-indexes',
     ]);
     expect(
       db
@@ -171,6 +188,14 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0010-session-project-instructions.sql',
       '0011-startup-foreign-key-indexes.sql',
       '0012-approval-input-archive.sql',
+      '0013-recovery-directory-indexes.sql',
+      '0014-trajectory-evidence.sql',
+      '0015-model-body-compression.sql',
+      '0016-history-bodies.sql',
+      '0017-request-bodies.sql',
+      '0018-event-history.sql',
+      '0019-indexed-facts.sql',
+      '0020-event-lookup-indexes.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -186,6 +211,14 @@ test.each([
   '0010-session-project-instructions',
   '0011-startup-foreign-key-indexes',
   '0012-approval-input-archive',
+  '0013-recovery-directory-indexes',
+  '0014-trajectory-evidence',
+  '0015-model-body-compression',
+  '0016-history-bodies',
+  '0017-request-bodies',
+  '0018-event-history',
+  '0019-indexed-facts',
+  '0020-event-lookup-indexes',
 ])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {
@@ -280,4 +313,240 @@ test.each([
   } finally {
     f.close();
   }
+});
+
+test('recovery, sidebar and event lookups seek partial indexes without sorting', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const migration of supportedSchemas().at(-1)!.migrations) db.exec(migration.sql);
+    const seek = (index: string, query: string) => {
+      const plan = db.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${query}`).all();
+      const searches = plan.filter(({ detail }) => detail.startsWith('SEARCH '));
+      expect(searches.map(({ detail }) => detail).join(' ')).toContain(index);
+      expect(plan.some(({ detail }) => detail.includes('TEMP B-TREE'))).toBe(false);
+    };
+    seek(
+      'change_event_message_update',
+      `SELECT cursor,scope_session_id,object_id,type,trajectory_fact_json FROM recorded_event
+       WHERE scope_session_id='local' AND object_id='new' AND type='message.updated'
+       ORDER BY cursor DESC LIMIT 1`,
+    );
+    const agentEvents = `FROM change_event v WHERE v.scope_session_id='local'
+      AND v.type IN ('execution.finished','agent.message_ready')`;
+    seek('COVERING INDEX change_event_agent_wait', `SELECT MAX(v.cursor) ${agentEvents}`);
+    seek(
+      'COVERING INDEX change_event_agent_wait',
+      `SELECT v.cursor,v.type,v.object_id ${agentEvents} AND v.cursor>0 ORDER BY v.cursor LIMIT 100`,
+    );
+    seek(
+      'execution_collect_recovery',
+      `SELECT * FROM execution WHERE root_session_id='root' AND id>'last'
+       AND adapter_id='builtin.files/collect'
+       AND state IN('planned','dispatching','running','outcome_unknown','failed','cancelled')
+       ORDER BY id LIMIT 50`,
+    );
+    seek(
+      'collection_recovery_page',
+      `SELECT r.key,r.scope_id,r.json FROM extension_record r JOIN session s ON s.id=r.scope_id
+       WHERE r.extension_id='builtin.files' AND r.scope_kind='session'
+       AND r.content_type='builtin.files.collection' AND r.fork_provenance_json IS NULL
+       AND s.root_id='root' AND r.key>'last' ORDER BY r.key LIMIT 50`,
+    );
+    seek(
+      'worktree_source_target (extension_id=? AND scope_kind=? AND origin_store_id=? AND <expr>=?',
+      `SELECT json FROM extension_record WHERE extension_id='builtin.shell' AND scope_kind='session'
+       AND content_type='application/vnd.kite.git-worktree-operation+json' AND content_version=1
+       AND origin_store_id='local' AND fork_provenance_json IS NULL
+       AND json_extract(CASE WHEN json_valid(json) THEN json END,'$.plan.targetPath') IN ('a','b')`,
+    );
+    seek(
+      'message_local_user_latest',
+      `SELECT source_json FROM message WHERE session_id='local' AND role='user'
+       AND status='complete' AND fork_source_message_id IS NULL ORDER BY seq DESC LIMIT 1`,
+    );
+    seek(
+      'change_event_fork_latest',
+      `SELECT payload_json FROM change_event WHERE scope_session_id='local'
+       AND type='session.forked' ORDER BY cursor DESC LIMIT 1`,
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('group boundaries include both root claims once and exclude unrelated or settled executions', () => {
+  using db = new Database(':memory:');
+  db.exec(`CREATE TABLE session(id TEXT PRIMARY KEY,root_id TEXT);
+    CREATE TABLE execution(id TEXT PRIMARY KEY,session_id TEXT,root_session_id TEXT,state TEXT);
+    INSERT INTO session VALUES ('child','a'),('other','b');
+    INSERT INTO execution VALUES ('both','child','a','running'),('lineage','child','b','planned'),
+      ('recorded','other','a','dispatching'),('missing','gone','a','outcome_unknown'),
+      ('foreign','other','b','running'),('done','child','a','succeeded');`);
+  expect(
+    db
+      .query(`SELECT id FROM execution WHERE id IN (${activeGroupExecutionIdsSql}) ORDER BY id`)
+      .values('a', 'a')
+      .flat(),
+  ).toEqual(['both', 'lineage', 'missing', 'recorded']);
+});
+
+test('trajectory evidence belongs to one live change event and expires with it', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec('PRAGMA foreign_keys=ON');
+    const { migrations } = supportedSchemas().find(
+      (version) => version.migrations.at(-1)?.id === '0014-trajectory-evidence',
+    )!;
+    for (const migration of migrations.slice(0, -1)) db.exec(migration.sql);
+    db.exec(
+      "INSERT INTO change_event(cursor,object_id,revision,type,payload_json) VALUES(42,'id',1,'test','{}')",
+    );
+    db.exec(migrations.at(-1)!.sql);
+    const evidence = db.query('SELECT cursor FROM trajectory_evidence');
+    expect(evidence.all()).toEqual([]);
+    const insert = db.query("INSERT INTO trajectory_evidence VALUES(?,2,X'0102')");
+    expect(() => insert.run(43)).toThrow();
+    insert.run(42);
+    expect(() => insert.run(42)).toThrow();
+    expect(evidence.all()).toEqual([{ cursor: 42 }]);
+    db.exec('DELETE FROM change_event WHERE cursor=42');
+    expect(evidence.all()).toEqual([]);
+    expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test('model body compression migration preserves legacy text and binary parts', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec('PRAGMA foreign_keys=ON');
+    const { migrations } = supportedSchemas().find(
+      (version) => version.migrations.at(-1)?.id === '0015-model-body-compression',
+    )!;
+    for (const migration of migrations.slice(0, -1)) db.exec(migration.sql);
+    db.exec(`
+      INSERT INTO blob VALUES('body',12,'fixture');
+      INSERT INTO model_body_part VALUES('body',0,'text',8,0),('body',1,'binary',3,1);
+    `);
+    db.exec(migrations.at(-1)!.sql);
+    db.exec("INSERT INTO model_body_part VALUES('body',2,'compressed',10,0,32)");
+    expect(
+      db
+        .query('SELECT part_hash,part_size,base64,raw_size FROM model_body_part ORDER BY ordinal')
+        .all(),
+    ).toEqual([
+      { part_hash: 'text', part_size: 8, base64: 0, raw_size: null },
+      { part_hash: 'binary', part_size: 3, base64: 1, raw_size: null },
+      { part_hash: 'compressed', part_size: 10, base64: 0, raw_size: 32 },
+    ]);
+    expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test('shared history rejects foreign child configuration and releases only the final owner', () => {
+  using db = new Database(':memory:');
+  db.exec(
+    'PRAGMA foreign_keys=ON; CREATE TABLE execution(id TEXT PRIMARY KEY);CREATE TABLE command(id TEXT PRIMARY KEY);CREATE TABLE change_event(cursor INTEGER PRIMARY KEY);CREATE TABLE recovery_audit_writer(singleton,writing);CREATE TABLE recovery_audit(schema_cookie,version,store_id);CREATE TABLE storage_meta(store_id,singleton);',
+  );
+  db.exec(
+    supportedSchemas()
+      .at(-1)!
+      .migrations.find((m) => m.id === '0016-history-bodies')!.sql,
+  );
+  db.exec(
+    supportedSchemas()
+      .at(-1)!
+      .migrations.find((m) => m.id === '0017-request-bodies')!.sql,
+  );
+  db.exec(
+    "INSERT INTO command VALUES('a'),('b'); INSERT INTO execution VALUES('e'); INSERT INTO change_event VALUES(1),(2)",
+  );
+  const fixed = { instructions: 'long input'.repeat(3000) };
+  const digest = saveBody(db, fixed)!;
+  const owners = new Map<string, number>();
+  shareEvidence(db, [{ input: fixed }], owners);
+  expect([...owners.keys()]).toEqual([digest]);
+  db.run("INSERT INTO request_link(execution_id,digest) VALUES('e',?)", [digest]);
+  db.run('INSERT INTO history_link(cursor,digest) VALUES(1,?)', [digest]);
+  db.run("INSERT INTO request_link(command_id,digest) VALUES('a',?)", [digest]);
+  expect(() => readLinkedBody(db, 'command_id', 'b', digest)).toThrow('history_body_invalid');
+  db.exec('DELETE FROM history_link WHERE cursor=1;DELETE FROM execution');
+  expect(readLinkedBody(db, 'command_id', 'a', digest)).toEqual(fixed);
+  db.exec('DELETE FROM request_link');
+  expect(db.query('SELECT 1 FROM history_body WHERE digest=?').get(digest)).toBeNull();
+  const a = saveBody(db, { id: 'a', data: 'A'.repeat(4000) })!;
+  const b = saveBody(db, { id: 'b', data: 'B'.repeat(4000) })!;
+  db.run("INSERT INTO history_link(command_id,digest) VALUES('a',?),('b',?)", [a, b]);
+  const get = (digest: string) =>
+    restoreChildFields(db, {
+      origin_command_id: 'a',
+      child_configuration_json: childEnvelope(digest, {}),
+    });
+  expect(() => get(b)).toThrow('history_body_invalid');
+  expect(JSON.parse(String(get(a).child_configuration_json)).id).toBe('a');
+  db.run("UPDATE history_body SET content=x'00' WHERE digest=?", [a]);
+  expect(() => get(a)).toThrow();
+  db.exec("DELETE FROM command WHERE id='a'");
+  expect(() => get(a)).toThrow('history_body_invalid');
+  const original = '🙂'.repeat(10000);
+  for (const cursor of [1, 2]) {
+    const material = [{ body: original + cursor }];
+    const links = new Map<string, number>();
+    const fields = shareEvidence(db, material, links);
+    for (const digest of links.keys())
+      db.run('INSERT INTO history_link(cursor,digest) VALUES(?,?)', [cursor, digest]);
+    restoreEvidence(db, String(cursor), fields, material);
+    expect(material[0]!.body).toBe(original + cursor);
+  }
+  const shared = db
+    .query<{ digest: string }, []>(
+      'SELECT digest FROM history_link GROUP BY digest HAVING count(*)>1',
+    )
+    .get()!.digest;
+  db.exec('DELETE FROM change_event WHERE cursor=1');
+  expect(db.query('SELECT 1 FROM history_body WHERE digest=?').get(shared)).toBeTruthy();
+  db.exec('DELETE FROM change_event; DELETE FROM command');
+  expect(db.query('SELECT 1 FROM history_body').get()).toBeNull();
+});
+
+test('indexed facts preserve 0018 rows and exact decimal cursors on migration', () => {
+  using db = new Database(':memory:');
+  const steps = supportedSchemas().find(
+    (schema) => schema.migrations.at(-1)?.id === '0019-indexed-facts',
+  )!.migrations;
+  for (const step of steps.slice(0, -1)) db.exec(step.sql);
+  db.exec(
+    "INSERT INTO change_event(cursor,object_id,revision,type,payload_json) VALUES(1,'a',0,'original','null'),(9007199254740993,'b',0,'new','null')",
+  );
+  const legacy = JSON.stringify({
+    format: 'kite.trajectory-fact',
+    version: 1,
+    event: { sequence: '1', origin: { storeId: 'original', cursor: '1' } },
+  });
+  db.run(
+    "INSERT INTO event_history(cursor,occurred_at,category,details_json,payload_json,trajectory_fact_json) VALUES(1,11,'command','{}','null',?)",
+    [legacy],
+  );
+  db.exec(steps.at(-1)!.sql);
+  expect(db.query('SELECT trajectory_fact_json FROM recorded_event WHERE cursor=1').get()).toEqual({
+    trajectory_fact_json: legacy,
+  });
+  db.run(
+    "INSERT INTO event_history(cursor,occurred_at,category,details_json,payload_json,trajectory_fact_json,indexed_fact) VALUES(9007199254740993,12,'command','{}','null',?,1)",
+    [JSON.stringify({ event: { origin: { storeId: 'other' } } })],
+  );
+  const row = db
+    .query<{ trajectory_fact_json: string }, []>(
+      'SELECT trajectory_fact_json FROM recorded_event WHERE cursor>1',
+    )
+    .get()!;
+  expect(JSON.parse(row.trajectory_fact_json).event).toMatchObject({
+    sequence: '9007199254740993',
+    origin: { storeId: 'other', cursor: '9007199254740993' },
+    sourceEventType: 'new',
+    occurredAt: 12,
+  });
 });

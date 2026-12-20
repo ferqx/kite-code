@@ -4,7 +4,12 @@ import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
-import { createToolDispatchBatch } from '../../../src/execution/tool-dispatch-admission';
+import { UnifiedExecution } from '../../../src/execution/dispatch/core';
+import {
+  canCommitShellRead,
+  createToolDispatchBatch,
+  independentRead,
+} from '../../../src/execution/tool-dispatch-admission';
 import type { ToolDefinition } from '../../../src/extensions';
 import { createPermissionPolicy } from '../../../src/permissions';
 import { openAgentLoopThread } from '../../../src/run-loop-thread';
@@ -544,5 +549,214 @@ test('a ready second file advances without crossing an approval or the next tool
     a.resolve();
     b.resolve();
     batch.finish();
+  }
+});
+
+test('independent reads overlap after authorization but never cross a pending approval or release a write', async () => {
+  const ids = ['file', 'shell', 'review', 'later', 'write'];
+  const ctrl = new AbortController();
+  const batch = createToolDispatchBatch(
+    ids,
+    ctrl.signal,
+    (reason) => ctrl.abort(reason),
+    undefined,
+    new Set(ids.slice(0, 4)),
+  );
+  const [file, shell, review, later, write] = ids.map((id) => batch.forCall(id)!);
+  let started = false,
+    mutated = false;
+  const waiting = later!.read!.wait().then(() => {
+    started = true;
+  });
+  const writing = write!.wait().then(() => {
+    mutated = true;
+  });
+  file!.read!.authorized();
+  await shell!.read!.wait();
+  shell!.read!.authorized();
+  await review!.read!.wait();
+  expect(started).toBe(false);
+  shell!.dispatched();
+  file!.dispatched();
+  await review!.wait();
+  expect(started).toBe(false);
+  review!.settled({ outcome: 'failed', content: 'approval_denied' }, undefined, false);
+  await waiting;
+  expect(mutated).toBe(false);
+  later!.dispatched();
+  await writing;
+  expect(mutated).toBe(true);
+  batch.finish();
+});
+test('read overlap requires exact unanimous read-only policy and no review', () => {
+  const capability = {
+    kind: 'tool',
+    definitionId: 'files.read',
+    definitionVersion: '5',
+    effects: ['read'],
+    safeRead: true,
+    hardAllowed: true,
+  };
+  const decision = {
+    allowed: true,
+    revision: '1',
+    snapshot: {
+      namespace: 'builtin.permissions',
+      version: '1',
+      data: { mode: 'auto', capability },
+    },
+  };
+  expect(independentRead(decision, 'files.read', '5')).toBe(true);
+  expect(independentRead({ ...decision, approval: { request: null } }, 'files.read', '5')).toBe(
+    false,
+  );
+  expect(independentRead(decision, 'shell.execute', '1')).toBe(false);
+  const snapshot = {
+    namespace: 'agent.permission-intersection',
+    version: '1',
+    data: {
+      policies: ['parent', 'child'].map((scope) => ({
+        scope,
+        allowed: true,
+        revision: '1',
+        snapshot: decision.snapshot,
+      })),
+    },
+  };
+  expect(independentRead({ ...decision, snapshot }, 'files.read', '5')).toBe(true);
+  snapshot.data.policies[1]!.snapshot = {
+    ...decision.snapshot,
+    data: { mode: 'auto', capability: { ...capability, safeRead: false } },
+  };
+  expect(independentRead({ ...decision, snapshot }, 'files.read', '5')).toBe(false);
+});
+
+function directShellDecision(): import('../../../src/execution/interactions').AcceptedAuthorization {
+  return {
+    allowed: true,
+    revision: '1',
+    snapshot: {
+      namespace: 'builtin.permissions',
+      version: '1',
+      data: {
+        mode: 'auto',
+        capability: {
+          kind: 'job',
+          definitionId: 'shell.command',
+          definitionVersion: '1',
+          safeRead: true,
+          hardAllowed: true,
+          effects: ['read'],
+        },
+      },
+    },
+    controlReads: [
+      { kind: 'session.execution_root', scope: 'session:s', revision: '0' },
+      { kind: 'workspace.trust', scope: 'workspace:w', revision: '1' },
+      { kind: 'permission.mode', scope: 'session:s', revision: '1' },
+      { kind: 'permission.mode', scope: 'user', revision: '0' },
+    ],
+  };
+}
+
+test('direct Shell dispatch requires both mode revisions, exact root, trust, and no inherited approval', () => {
+  const decision = directShellDecision();
+  expect(canCommitShellRead(decision, 'job', 's')).toBe(true);
+  expect(canCommitShellRead(decision, 'tool', 's')).toBe(false);
+  expect(canCommitShellRead(decision, 'job', 'other')).toBe(false);
+  for (const missing of decision.controlReads!)
+    expect(
+      canCommitShellRead(
+        { ...decision, controlReads: decision.controlReads!.filter((r) => r !== missing) },
+        'job',
+        's',
+      ),
+    ).toBe(false);
+  for (const challenge of [
+    { interactionId: 'human' },
+    { checkExecutionId: 'auto' },
+    { policyEvidenceId: 'parent' },
+    { materialReviewed: true as const },
+    { approval: { request: null } },
+    { check: { request: null } },
+  ])
+    expect(canCommitShellRead({ ...decision, ...challenge }, 'job', 's')).toBe(false);
+});
+
+test('a direct Shell Tool and Job each authorize once and independently commit their control revisions', async () => {
+  for (const immediate of [true, false]) {
+    const calls: string[] = [];
+    const committed: string[] = [];
+    const store = {
+      getMetadata: async () => ({ lastChangeCursor: '0' }),
+      readExecutionAdmission: async (id: string) => ({
+        id,
+        sessionId: 's',
+        interactionBinding: null,
+      }),
+      readRunRequirements: async () => [],
+      markDispatching: async (input: {
+        executionId: string;
+        authorization: { controlReads: unknown };
+      }) => {
+        expect(input.authorization.controlReads).toEqual(directShellDecision().controlReads);
+        committed.push(input.executionId);
+      },
+    };
+    const permissions = {
+      immediateShellReads: immediate,
+      async authorize(request: { kind: string; definitionId: string }) {
+        calls.push(request.kind);
+        const decision = directShellDecision();
+        if (request.kind === 'tool')
+          decision.snapshot = {
+            namespace: 'builtin.permissions',
+            version: '1',
+            data: {
+              mode: 'auto',
+              capability: {
+                kind: 'tool',
+                definitionId: request.definitionId,
+                definitionVersion: '1',
+                safeRead: true,
+                hardAllowed: true,
+                effects: ['read'],
+              },
+            },
+          };
+        return decision;
+      },
+    };
+    const host = new UnifiedExecution({ store, permissions } as unknown as ConstructorParameters<
+      typeof UnifiedExecution
+    >[0]);
+    for (const kind of ['tool', 'job'] as const) {
+      const work = {
+        id: kind,
+        sessionId: 's',
+        originStoreId: 'store',
+        originCommandId: 'origin',
+        requirements: [],
+      };
+      const scope = {
+        ...(kind === 'tool' ? { run: work } : { command: work }),
+        bindings: { permissions },
+        signal: new AbortController().signal,
+        owner: {},
+      };
+      const acquired = await host.acquireDispatch(
+        scope as unknown as Parameters<typeof host.acquireDispatch>[0],
+        kind,
+        kind === 'tool' ? 'shell.execute' : 'shell.command',
+        '1',
+        { command: 'pwd' },
+        null,
+        undefined,
+        { kind },
+      );
+      acquired.release();
+    }
+    expect(committed).toEqual(['tool', 'job']);
+    expect(calls).toEqual(immediate ? ['tool', 'job'] : ['tool', 'tool', 'job', 'job']);
   }
 });

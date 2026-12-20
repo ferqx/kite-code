@@ -15,7 +15,6 @@ import type {
 import { JobStartError } from '../extensions';
 import { dlopen, ptr } from '../platform/native-ffi';
 import {
-  startWindowsOwnedChild,
   type WindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
@@ -31,7 +30,7 @@ import {
 } from './launch-identity';
 import { type BundledOfficeCliInvocation, windowsBundledOfficeLaunch } from './officecli-runtime';
 import { prepareShellOutputCollection, type ShellOutputCollection } from './output-collection';
-import { ripgrepAsset } from './ripgrep';
+import { bundledRipgrepPath, verifyRipgrepDigest } from './ripgrep';
 import type { TrustedWorkerLaunch } from './shell';
 import type { HostShellExecutionScopeResolver } from './shell-scope';
 import { windowsCommandLookup } from './windows-command-lookup';
@@ -41,14 +40,16 @@ import {
   discoverInstalledWindowsGitBash,
   type InstalledWindowsGitBashRuntime,
   isInstalledWindowsGitBashRuntimeForShell,
+  matchesStagedGitBash,
   WindowsGitBashUnavailable,
+  windowsGitProgram,
 } from './windows-git-bash';
 import {
   discoverPreferredWindowsPowerShell,
-  powerShellLaunchIdentities,
   type WindowsPowerShell,
   windowsSystemDirectory,
 } from './windows-powershell';
+import { acquireWindowsRunner, runnerStamp } from './windows-runner-pool';
 import {
   enableWindowsShellDiagnosticPublisher,
   parseNativeShellPreparation,
@@ -172,6 +173,7 @@ export async function windowsShellAssets(
   preference: DesktopShellPreference = 'git-bash',
 ): Promise<{
   runner: string;
+  verifiedRunner: { executable: string; stamp: string; digest: string };
   shell: string;
   windows: WindowsShellBackend & { stateRoot: string };
 }> {
@@ -189,14 +191,28 @@ export async function windowsShellAssets(
     Object.keys(manifest.files).sort().join(',') !== 'kite-windows-runner.exe,ktipc.dll'
   )
     throw Error('windows_shell_asset_invalid');
+  const runner = join(root, 'kite-windows-runner.exe');
+  const verifiedRunner = {
+    executable: runner,
+    stamp: runnerStamp(runner),
+    digest: manifest.files['kite-windows-runner.exe'],
+  };
   for (const [file, hash] of Object.entries(manifest.files))
     if (digest(join(root, file)) !== hash) throw Error('windows_shell_asset_changed');
-  const runner = join(root, 'kite-windows-runner.exe');
   const powerShellAssets = async (gitExecutable?: string) => {
     const powerShell = await discoverPreferredWindowsPowerShell();
+    if (gitExecutable) {
+      try {
+        gitExecutable = windowsGitProgram(gitExecutable);
+      } catch {
+        // Optional Git integration must not prevent PowerShell from starting.
+        gitExecutable = undefined;
+      }
+    }
     privateDirectory(stateRoot);
     return {
       runner,
+      verifiedRunner,
       shell: powerShell.executable.canonical,
       windows: { kind: 'powershell' as const, stateRoot, powerShell, gitExecutable },
     };
@@ -212,6 +228,7 @@ export async function windowsShellAssets(
     privateDirectory(stateRoot);
     return {
       runner,
+      verifiedRunner,
       shell: bash.shell,
       windows: {
         kind: 'native-git-bash',
@@ -277,8 +294,26 @@ export function windowsUserLocale(): string | undefined {
     return undefined;
   }
 }
+type PendingFrame = { event: JobEvent; bytes: number };
+
+/** Only adjacent bytes still waiting for the observer can share a Store write. */
+export function pushWindowsShellFrame(queue: PendingFrame[], event: JobEvent, bytes: number) {
+  const tail = queue.at(-1);
+  if (
+    event.type === 'output' &&
+    tail?.event.type === 'output' &&
+    tail.event.stream === event.stream &&
+    tail.bytes + bytes <= 32 * 1024
+  ) {
+    tail.event.content += event.content;
+    tail.bytes += bytes;
+  } else {
+    queue.push({ event, bytes });
+  }
+}
+
 interface State {
-  queue: { event: JobEvent; bytes: number }[];
+  queue: PendingFrame[];
   bytes: number;
   gaps: Map<'stdout' | 'stderr', JobEvent & { type: 'output_dropped' }>;
   wake?: () => void;
@@ -295,9 +330,12 @@ export type WindowsShellOptions = WindowsShellBackend & {
   expectedNativeRuntimeIdentity?: string;
   /** Exact manifest produced by trusted staging, never a command argument. */
   expectedStagedManifestDigest?: string;
+  confinedOnly?: boolean;
   nativeWorktreePowerShell?: WindowsPowerShell;
   env: Readonly<Record<string, string>>;
   supervisorPath: string;
+  expectedSupervisorDigest?: string;
+  expectedSupervisorStamp?: string;
   shellExecutable: string;
   stateRoot: string;
   controlBase: string;
@@ -308,10 +346,15 @@ export type WindowsShellOptions = WindowsShellBackend & {
         network: 'none';
       };
   maxQueuedBytes?: number;
+  /** Bundled rg digest bound by the outer Shell configuration. */
+  expectedRipgrep?: { path: string; digest: string };
+  expectedGit?: { path: string; digest: string };
   /** Host-verified read execution details, never taken from Job input. */
   readOnlyLaunch?: (context: JobContext) =>
     | {
+        continuation?: boolean;
         pinRipgrep?: 'command' | 'script';
+        usesRipgrep?: boolean;
         officeCli?: BundledOfficeCliInvocation;
         git?: { path: string; digest: string; argv?: readonly string[] };
       }
@@ -326,10 +369,16 @@ export type WindowsShellOptions = WindowsShellBackend & {
 export async function createWindowsShellJob(
   input: WindowsShellOptions,
   signal?: AbortSignal,
-  /** The trusted capture from this Shell configuration. start still verifies the installation. */
+  /** The trusted capture from this Shell configuration. The Runner pins the interpreter. */
   installedRuntime?: InstalledWindowsGitBashRuntime,
+  stagedRuntime?: Awaited<ReturnType<typeof captureWindowsGitBashRuntime>>,
 ): Promise<JobDefinition> {
-  const regular = await createWindowsShellJobBackend(input, signal, installedRuntime);
+  const regular = await createWindowsShellJobBackend(
+    input,
+    signal,
+    installedRuntime,
+    stagedRuntime,
+  );
   if (input.kind !== 'native-git-bash' || !input.trustedWorkerLaunch) return regular;
   const owners = new WeakMap<JobHandle, JobDefinition>();
   // Only the typed, host-owned git.worktree phase uses the existing confined PowerShell
@@ -381,11 +430,12 @@ async function createWindowsShellJobBackend(
   input: WindowsShellOptions,
   signal?: AbortSignal,
   installedRuntime?: InstalledWindowsGitBashRuntime,
+  stagedRuntime?: Awaited<ReturnType<typeof captureWindowsGitBashRuntime>>,
 ): Promise<JobDefinition> {
   const options = { ...input, env: { ...input.env } };
   const workspaceRoot = options.workspaceRoot ?? options.cwd;
   const powerShell = options.kind === 'powershell' ? options.powerShell : undefined;
-  const search = ripgrepAsset();
+  const search = options.expectedRipgrep?.path ?? bundledRipgrepPath();
   if (
     process.platform !== 'win32' ||
     process.arch !== 'x64' ||
@@ -402,32 +452,35 @@ async function createWindowsShellJobBackend(
     ].every(isAbsolute)
   )
     throw Error('windows_shell_unqualified');
-  const assets = await mapAssetVerification(
-    [
-      options.supervisorPath,
-      options.shellExecutable,
-      options.kind === 'powershell' ? search : options.fullShellExecutable,
-    ],
-    (path, signal) => launchIdentityAsync(path, true, signal),
-    signal,
-  );
   const roots = await mapAssetVerification(
     [...new Set([options.cwd, workspaceRoot, options.controlBase])],
     (path, signal) => launchIdentityAsync(path, false, signal),
     signal,
   );
+  if (
+    stagedRuntime &&
+    options.kind !== 'powershell' &&
+    !matchesStagedGitBash(
+      stagedRuntime,
+      options.shellExecutable,
+      options.fullShellExecutable,
+      options.expectedStagedManifestDigest,
+    )
+  )
+    throw Error('windows_git_bash_asset_changed');
   const bashRuntime =
     options.kind === 'powershell'
       ? undefined
       : options.kind === 'native-git-bash'
         ? (installedRuntime ??
           (await captureInstalledWindowsGitBashRuntime(options.shellExecutable, signal)))
-        : await captureWindowsGitBashRuntime(
+        : (stagedRuntime ??
+          (await captureWindowsGitBashRuntime(
             options.shellExecutable,
             options.fullShellExecutable,
             signal,
             options.expectedStagedManifestDigest,
-          );
+          )));
   if (
     options.kind === 'native-git-bash' &&
     (!bashRuntime ||
@@ -436,6 +489,65 @@ async function createWindowsShellJobBackend(
       options.expectedNativeRuntimeIdentity !== bashRuntime.identity)
   )
     throw Error('windows_git_bash_identity_required');
+  const nativeFacts = bashRuntime && 'identity' in bashRuntime ? bashRuntime.launchIdentities : [];
+  const confined = options.confinedOnly;
+  if (
+    confined &&
+    (options.kind !== 'bash' ||
+      !stagedRuntime ||
+      !options.expectedStagedManifestDigest ||
+      !options.expectedSupervisorDigest ||
+      !options.expectedRipgrep)
+  )
+    throw Error('windows_git_bash_asset_invalid');
+  const supervisorStamp = options.expectedSupervisorStamp ?? runnerStamp(options.supervisorPath);
+  if (
+    confined &&
+    !options.expectedSupervisorStamp &&
+    digest(options.supervisorPath) !== options.expectedSupervisorDigest
+  )
+    throw Error('shell_asset_changed');
+  const paths = confined
+    ? []
+    : [
+        options.supervisorPath,
+        options.shellExecutable,
+        ...(options.kind === 'powershell' ? [] : [options.fullShellExecutable]),
+        ...(options.expectedRipgrep ? [] : [search]),
+      ];
+  const captured = await mapAssetVerification(
+    [...new Set(paths)],
+    async (path, signal) => {
+      const bound =
+        path === options.supervisorPath &&
+        options.expectedSupervisorStamp &&
+        options.expectedSupervisorDigest
+          ? { canonical: path, digest: options.expectedSupervisorDigest }
+          : nativeFacts.find((fact) => fact.path === path);
+      return [
+        path,
+        bound ??
+          (path === powerShell?.executable.canonical
+            ? powerShell.executable
+            : await launchIdentityAsync(path, true, signal)),
+      ] as const;
+    },
+    signal,
+  );
+  const byPath = new Map(captured);
+  const assets = paths.map((path) => byPath.get(path)!);
+  if (
+    !confined &&
+    options.expectedSupervisorDigest !== undefined &&
+    assets[0]!.digest !== options.expectedSupervisorDigest
+  )
+    throw Error('shell_asset_changed');
+  if (!options.expectedRipgrep) {
+    const searchIdentity = assets.at(-1)!;
+    if (searchIdentity.canonical !== search || !searchIdentity.digest)
+      throw Error('ripgrep_asset_changed');
+    await verifyRipgrepDigest(searchIdentity.digest, signal);
+  }
   if (powerShell && assets[1]!.canonical !== powerShell.executable.canonical)
     throw Error('windows_powershell_asset_invalid');
   const states = new WeakMap<JobHandle, State>();
@@ -474,10 +586,11 @@ async function createWindowsShellJobBackend(
             value.command.length > 262144
           )
             throw Error('invalid_shell_input');
-          await verifyLaunchIdentitiesAsync(
-            [...assets, ...roots, ...(powerShell ? powerShellLaunchIdentities(powerShell) : [])],
-            context.signal,
-          );
+          // The Runner pins the executable using the digest from the binding.
+          // Keep path authority and the out-of-sandbox supervisor separate.
+          await verifyLaunchIdentitiesAsync(roots, context.signal);
+          if (runnerStamp(options.supervisorPath) !== supervisorStamp)
+            throw Error('shell_asset_changed');
           diagnostic?.mark('hostAssetsVerified');
           const scope = options.executionScope(context);
           if (options.kind === 'native-git-bash') {
@@ -491,9 +604,35 @@ async function createWindowsShellJobBackend(
           }
           const readOnly =
             scope.filesystem === 'read_only' ? options.readOnlyLaunch?.(context) : undefined;
-          await bashRuntime?.verify(scope.filesystem === 'full_access', context.signal);
+          if (confined && scope.filesystem !== 'workspace_write' && !readOnly)
+            throw Error('shell_dispatch_scope_unavailable');
+          // Only legacy, unbound copies need a full tree check. Warm copies
+          // already carry the interpreter digest from the accepted manifest.
+          if (
+            bashRuntime &&
+            !('identity' in bashRuntime) &&
+            (!stagedRuntime ||
+              !options.expectedStagedManifestDigest ||
+              scope.filesystem === 'full_access')
+          )
+            await bashRuntime.verify(scope.filesystem === 'full_access', context.signal);
           diagnostic?.mark('launchRuntimeVerified');
-          if (readOnly?.git) {
+          if (
+            readOnly?.git &&
+            !(
+              options.expectedGit?.path === readOnly.git.path &&
+              options.expectedGit.digest === readOnly.git.digest
+            ) &&
+            !nativeFacts.some(
+              (fact) => fact.path === readOnly.git!.path && fact.digest === readOnly.git!.digest,
+            ) &&
+            !(
+              options.expectedStagedManifestDigest &&
+              stagedRuntime &&
+              readOnly.git.path === stagedRuntime.git &&
+              readOnly.git.digest === stagedRuntime.gitDigest
+            )
+          ) {
             const git = readOnly.git;
             const current = await launchIdentityAsync(git.path, true, context.signal);
             if (current.canonical !== git.path || current.digest !== git.digest)
@@ -507,7 +646,7 @@ async function createWindowsShellJobBackend(
           }
           context.signal.throwIfAborted();
           const fullBash = !powerShell && scope.filesystem === 'full_access';
-          const shell = fullBash ? assets[2]! : assets[1]!;
+          const shell = fullBash ? assets[2]! : (stagedRuntime?.interpreter ?? assets[1]!);
           if (!powerShell && basename(shell.canonical).toLowerCase() !== 'bash.exe')
             throw Error('windows_git_bash_required');
           const trusted = options.trustedWorkerLaunch?.(value.command, context);
@@ -522,12 +661,13 @@ async function createWindowsShellJobBackend(
       const invocation = `kitecode.${randomBytes(16).toString('hex')}`;
       const temp = realpathSync.native(mkdtempSync(join(options.controlBase, 'shell-')));
       const tempIdentity = launchIdentity(temp);
-      const collection = options.outputCollection
-        ? await prepareShellOutputCollection(options.outputCollection, context, {
-            runtimeTemp: tempIdentity,
-            cleanup: () => removeRuntimeTempAsync(tempIdentity),
-          })
-        : undefined;
+      const collection =
+        options.outputCollection && !readOnly?.continuation
+          ? await prepareShellOutputCollection(options.outputCollection, context, {
+              runtimeTemp: tempIdentity,
+              cleanup: () => removeRuntimeTempAsync(tempIdentity),
+            })
+          : undefined;
       const cleanup = collection ? async () => {} : () => removeRuntimeTempAsync(tempIdentity);
       const env = { ...(trusted?.env ?? options.env), ...collection?.env };
       const inheritedPath = Object.hasOwn(env, 'PATH')
@@ -552,7 +692,7 @@ async function createWindowsShellJobBackend(
         TMP: temp,
         HOME: env.HOME ?? env.USERPROFILE ?? temp,
         PATH: [
-          dirname(search),
+          ...(readOnly?.usesRipgrep === false ? [] : [dirname(search)]),
           ...(bashRuntime
             ? [
                 dirname(shell.canonical),
@@ -666,18 +806,12 @@ async function createWindowsShellJobBackend(
       };
       let owner: WindowsOwnedChild;
       try {
-        owner = startWindowsOwnedChild({
-          executable: options.supervisorPath,
-          argv: [],
-          cwd: options.cwd,
-          env: Object.fromEntries(
-            Object.entries({
-              ...process.env,
-              KITE_WINDOWS_RESTRICTED_TOKEN_STATE_DIR: options.stateRoot,
-            }).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-          ),
-          stdin: 'pipe',
-        });
+        owner = acquireWindowsRunner(
+          options.supervisorPath,
+          options.stateRoot,
+          options.cwd,
+          options.expectedSupervisorDigest,
+        );
         diagnostic?.mark('runnerSpawned');
       } catch (error) {
         if (error instanceof WindowsOwnedChildStartError) {
@@ -744,7 +878,7 @@ async function createWindowsShellJobBackend(
           }
         } else {
           if (event.type === 'output') state.gaps.delete(event.stream);
-          state.queue.push({ event, bytes });
+          pushWindowsShellFrame(state.queue, event, bytes);
           state.bytes += bytes;
         }
         state.wake?.();

@@ -24,21 +24,28 @@ function requests(directory: string): { actor: 'parent' | 'child'; request: Mode
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 }
-function spawnFixture(directory: string) {
+function spawnFixture(directory: string, lean: boolean) {
   return Bun.spawn(
-    [process.execPath, join(import.meta.dir, 'child-message-resume-fixture.ts'), directory],
+    [
+      process.execPath,
+      join(import.meta.dir, 'child-message-resume-fixture.ts'),
+      directory,
+      lean ? 'lean' : 'full',
+    ],
     { stdout: 'pipe', stderr: 'pipe' },
   );
 }
 for (const drift of ['none', 'description', 'schema', 'snapshot'] as const)
-  test(`real cold current child recovery ${drift === 'none' ? 'preserves its planned effect and original Model' : `rejects unrelated ${drift} drift`}`, async () => {
+  test.each(
+    drift === 'none' ? [false, true] : [false],
+  )(`real cold current child recovery ${drift === 'none' ? 'preserves its planned effect and original Model' : `rejects unrelated ${drift} drift`} (lean %p)`, async (lean) => {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-child-message-resume-')));
     let process_: ReturnType<typeof spawnFixture> | undefined;
     let stdout: Promise<string> | undefined, stderr: Promise<string> | undefined;
     let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
     let runtime: ReturnType<typeof createRuntime> | undefined;
     try {
-      process_ = spawnFixture(directory);
+      process_ = spawnFixture(directory, lean);
       stdout = new Response(process_.stdout).text();
       stderr = new Response(process_.stderr).text();
       await until(
@@ -87,7 +94,10 @@ for (const drift of ['none', 'description', 'schema', 'snapshot'] as const)
       expect(await stdout).toBe('');
       expect(await stderr).toBe('');
       const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
-      store = await openSqliteStore(profile);
+      store = await openSqliteStore({
+        ...profile,
+        ...(lean ? { compactDesktopHistory: true as const, leanHistory: true as const } : {}),
+      });
       expect(await store.getExecution(originalModel.id)).toEqual(originalModel);
       runtime = createRuntime({
         store,

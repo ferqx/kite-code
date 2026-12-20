@@ -5,7 +5,7 @@ import type { Json } from '@kite-ai/agent/extensions';
 import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { selectProfile } from '@kite-ai/agent/profile';
 import type { DesktopShellPreference } from '@kite-ai/agent/storage';
-import { createClient, createServiceLifecycleClient } from '@kite-ai/client';
+import { ClientError, createClient, createServiceLifecycleClient } from '@kite-ai/client';
 import { z } from 'zod';
 import {
   bootstrapLimitBytes,
@@ -406,11 +406,21 @@ export async function launchPairedService(options: PairedServiceOptions) {
   let closing: Promise<void> | undefined;
   let client: ReturnType<typeof createClient> | undefined;
   let lifecycle: ReturnType<typeof createServiceLifecycleClient> | undefined;
+  let idleShutdownAccepted = false;
+  let idleShutdownUnknown = false;
+  let childExitCode: number | undefined;
+  void exited.then(
+    (code) => {
+      childExitCode = code;
+    },
+    () => {},
+  );
   const closeOwnedChild = (timeoutMs?: number) => {
     if (closing) return closing;
     closing = (async () => {
       // Explicit Desktop close must reach the original Service before its liveness pipe ends.
-      await lifecycle?.shutdown('cancel', { signal: AbortSignal.timeout(2000) }).catch(() => {});
+      if (!idleShutdownAccepted)
+        await lifecycle?.shutdown('cancel', { signal: AbortSignal.timeout(2000) }).catch(() => {});
       lifecycle?.disposeNetwork();
       client?.disposeNetwork();
       try {
@@ -926,6 +936,33 @@ export async function launchPairedService(options: PairedServiceOptions) {
       },
       get startupDiagnostic() {
         return parseServiceStartupDiagnostic(stderr);
+      },
+      async idleShutdownStatus() {
+        if (!lifecycle || closing) throw new PairedServiceError('service_draining');
+        if (idleShutdownAccepted || (idleShutdownUnknown && childExitCode === 0)) {
+          idleShutdownAccepted = true;
+          return 'sealed' as const;
+        }
+        const status = await lifecycle.getStatus({ signal: AbortSignal.timeout(2000) });
+        if (idleShutdownUnknown && (status.state === 'draining' || status.state === 'closed')) {
+          idleShutdownAccepted = true;
+          return 'sealed' as const;
+        }
+        if (status.state !== 'accepting') throw new PairedServiceError('service_draining');
+        return status.busy ? ('busy' as const) : ('idle' as const);
+      },
+      async tryShutdownIfIdle() {
+        if (!lifecycle || closing) throw new PairedServiceError('service_draining');
+        try {
+          await lifecycle.shutdown('if_idle', { signal: AbortSignal.timeout(2000) });
+          idleShutdownAccepted = true;
+          return true;
+        } catch (error) {
+          if (error instanceof ClientError && error.code === 'lifecycle_busy') return false;
+          if (error instanceof ClientError && error.code === 'network_outcome_unknown')
+            idleShutdownUnknown = true;
+          throw error;
+        }
       },
       close,
     };

@@ -11,6 +11,7 @@ import { modelReconnectInProgress, nativeModelConnections } from './native-model
 import { desktopMessages, desktopUserText, nativeReasoningSource } from './native-presentation';
 import { nativeReadDeadline } from './native-read-deadline';
 import {
+  authorizationApproval,
   desktopToolMessage,
   desktopToolPresentation,
   nativeShellInputPresentation,
@@ -24,6 +25,7 @@ import {
   type NativeToolMessageFact,
   nativeRunFact,
   nativeShellJobMatches,
+  nativeShellJobProgress,
   nativeShellJobSettlement,
   presentableRun,
 } from './tool-messages-bridge';
@@ -1120,7 +1122,10 @@ export function desktopTranscript({
     const shell = factMessage?.shell;
     if (fact?.shellSession && shell?.jobStatus) shellPages.set(message.id, fact.shellSession);
     if (fact?.shellStop && shell?.jobStatus) shellStops.set(message.id, fact.shellStop);
-    let jobUpdate: NativeToolMessageFact['shellJobSettlement'] | { jobStatus: 'running' };
+    let jobUpdate:
+      | NativeToolMessageFact['shellJobSettlement']
+      | { jobStatus: 'running' | 'dispatching' };
+    let jobReview: DesktopMessage['approval'];
     let jobCancelRequested = false;
     if (fact?.shellJobExecutionId && shell?.jobExecutionId && run && !message.originMessage) {
       const launch = {
@@ -1140,21 +1145,30 @@ export function desktopTranscript({
         .find(Boolean);
       // A zero-wait receipt can predate dispatch. The read-only observation
       // carries the Job's state even when it omits authorization details.
+      if (!jobUpdate && fact.shellSession && shell.jobStatus === 'planned' && jobs)
+        jobUpdate = nativeShellJobProgress(jobs, launch);
+      // A zero-wait Tool receipt can also arrive before the Job's Auto check.
       if (
         !jobUpdate &&
+        !jobCancelRequested &&
+        run.isActive &&
         fact.shellSession &&
         shell.jobStatus === 'planned' &&
-        jobs?.some(
+        !fact.authorization?.human
+      ) {
+        const current = jobs?.find(
           (job) =>
             nativeShellJobMatches(job, launch) &&
-            job.status === 'running' &&
-            job.authorization?.dispatched !== false,
-        )
-      )
-        jobUpdate = { jobStatus: 'running' };
+            job.status === 'planned' &&
+            !job.authorization?.dispatched,
+        );
+        const review = authorizationApproval(current?.authorization);
+        if (review?.state === 'checking') jobReview = review;
+      }
     }
     const result: DesktopMessage = {
       ...(factMessage ?? model),
+      ...(jobReview ? { approval: jobReview, settled: false } : {}),
       ...(factMessage?.toolName === 'browser_execute' &&
       fact?.browserWaitExpired &&
       fact.authorization?.dispatched !== false &&

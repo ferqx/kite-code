@@ -1,5 +1,9 @@
 # 权限策略与 Shell 授权
 
+Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。普通 Shell 派发不重读工作树 Worker 的解释器，工作树 Worker 启动前仍核验，文档启动器在实际使用 Electron 时核对摘要。PowerShell 装配可复用同次探测中已核对的文件身份和摘要，独立状态检查、外部解析与进程启动仍核验实际文件。命令分类复用绑定的 rg 路径。Windows Job 仅对已证明不调用 rg 的只读计划省略 rg 读取。受限 Git Bash 使用已绑定的源摘要匹配预热结果，启动前只核对实际使用的副本和 Runner。见[派发资产测试](../../test/isolated/permissions/shell-dispatch-assets.test.ts)。
+
+Windows Git Bash 的只读 Git 快速路径限单条查询。组合命令需要 Bash 保留解释器并派生中间进程，超过只读 Job 的两个活动进程上限，因此整个表达式沿普通权限流程处理。见[工作区只读规划](workspace-shell-read.ts)。
+
 [能力映射](capabilities.ts)将 `builtin.visualize` 的 `visualize` 首版限定为会话内部记录写入。它不授予文件写入或网络访问，也不作为通用只读工具下放给子任务。[交互计划中的使用范围](../business/planning/README.md)由原登记身份和本轮约束共同决定。
 
 2026-11-07 先前单次执行确认差量：[确认](../../test/isolated/execution/execution-confirmation.test.ts)、[嵌套委托](../../test/isolated/extensions/nested-actions.test.ts)、[Auto等待](../../test/isolated/execution/auto-policy-waits.test.ts)、[计时](../../test/isolated/execution/authorization-timing.test.ts)及[运行中模式](../../test/isolated/execution/live-permission-mode.test.ts)五个整文件57项／405断言通过。默认 FileRestore 与信息回归25项／316断言通过；最后仅排队 Job 的成功父状态与 ToolContext 祖先事实透传变化，不进入 FileRestore 自身 Action 的证明分支，按差量复用其1项／80断言。证据核三模式 owner 人批、独立策略不支持时零卡、有限步骤及一次消费、跨 scope 拒借、取消、硬拒绝、原 SQL 篡改、真实单槽排队与两层持槽 failfast。不新增表、Store 方法、执行循环或版本。
@@ -56,7 +60,9 @@ Auto 的内置 Shell 由安全分类器直放或进入审核。新审核只产�
 
 宿主 Shell 在工作区写入模式的审核材料中列明工作区根和既有、已核验的关联工作树共享 Git 元数据写入根，参与审核材料绑定。该字段是执行能力上限，不是实际写入清单或用户授权；只读启动可进一步收窄。未核验的元数据目录不披露，普通沙箱与用户的禁写要求不变。
 
-原装 Git Bash 配置同时捕获安装文件，并在启用 `git.worktree` 时探测工作树 worker 使用的 PowerShell。两项准备结算后封存配置，PowerShell 不可用时沿原工作树不可用结果处理。探测关闭结果未知时，装配按原错误结束。 [Windows Job](../jobs/README.md#默认-windows-git-bash)
+同一 Bash 解析器和固定工作目录内，Tool、Job 和启动阶段可复用最近一条不超过 8192 个字符的相同命令的语法结果。调用方拿到独立副本，工作目录检查、读取计划、审批及最终授权仍各自执行。解析器销毁后不跨绑定复用。[语法复用回归](../../test/isolated/permissions/shell-command-policy.test.ts)
+
+原装 Git Bash 配置复用同一次捕获的 Bash、MSYS 和 Git 摘要，并核对文件身份、大小和可执行性。启用 `git.worktree` 时同时探测工作树 worker 使用的 PowerShell，PowerShell 不可用时沿原工作树不可用结果处理。探测关闭结果未知时，装配按原错误结束。普通 Windows Job 沿用预热摘要，工作树 worker 仍单独复核所需资产。 [Windows Job](../jobs/README.md#默认-windows-git-bash)
 
 Windows Auto 将未能静态确认效果的 PowerShell 交给同一 Shell 风险审核。单一字面量路径的 PowerShell 脚本调用可提供有界正文。原 Tool 与准确自身 Job 共用经核实的风险批准，派发时复核工作目录、范围和已审核文件。 [Windows 原生 Service 回归](../../../../apps/service/test/isolated/windows-shell-auto.test.ts)
 
@@ -194,7 +200,7 @@ Shell 与私有文件适配器的最终证明共用内部 [dispatch-scope](dispa
 
 [shell-command-policy.ts](shell-command-policy.ts) 使用本包固定 `tree-sitter-bash 0.25.1` 与 `web-tree-sitter 0.25.10` WASM。有限字面量 AST 与危险扫描分开，保原 cwd 分支预算与资产完整性校验；动态或不透明命令不取得安全证明，由实际系统范围约束，越界失败不自动扩权重跑。两个公开 entry 均进入本包 build；正式制品按 Agent manifest 复制完整解析依赖。
 
-[shell.ts](shell.ts) 的配置捕获与每次派发前资产重核使用 [Jobs 的有界异步完整校验](../jobs/README.md#默认-windows-git-bash)，rg 与解析器资产同样逐次重核，不因异步化跳过。派发复核接原 Job 取消信号，失败或取消等待已开始的读取关闭后才报告未派发；Windows 工厂也须等待捕获完成。解析器 WASM 加载和后续内容重核均异步，已加载实例的来源摘要守卫及危险命令规则保持。装配入口可传可信取消信号；Service 恢复装配传原恢复信号，普通 Run 装配不虚构新的取消来源。
+[shell.ts](shell.ts) 的配置捕获与需要单独复核的可执行资产使用 [Jobs 的有界异步完整校验](../jobs/README.md#默认-windows-git-bash)。派发复核接原 Job 取消信号，失败或取消等待已开始的读取关闭后才报告未派发；Windows 工厂也须等待捕获完成。Bash 策略装配时异步读取并绑定解析器 WASM 的来源摘要，以该次读取的字节加载运行时和语法。每次分类使用已加载的内存实例；重新装配时来源文件缺失或摘要变化则拒绝。装配入口可传可信取消信号；Service 恢复装配传原恢复信号，普通 Run 装配不虚构新的取消来源。
 
 绝对分析路径保自身语义：盘符及反斜杠 UNC 按 Windows 解析，POSIX 绝对路径按 POSIX 解析，相对 cwd 才使用宿主实际目录。POSIX 的 `//etc` 保原系统目录归一化和极危险拒绝，不因测试宿主或 UNC 猜测改变结果；已确认的 Windows UNC cwd 在后续命令中保持其语义。三端共享测试同时核盘符危险目标和 POSIX 双斜杠拒绝，支持 Shell 清单、审批模式及危险路径集合保持；这些纯解析结果不补齐 Windows 实际 Shell 后端资格。
 
@@ -202,7 +208,7 @@ Shell 与私有文件适配器的最终证明共用内部 [dispatch-scope](dispa
 
 Windows 桌面 PowerShell 使用[所选安装的 AST 解析器](powershell-command-policy.ts)，配合 5.1 或 7 的语言语法。解析器只接收脚本文本，识别默认别名、字面命令与路径、输出重定向和已知网络操作。只有不带路径的名称和对应系统模块限定的 cmdlet 可按已知 PowerShell 命令分析。`rg` 识别不带路径的 `rg`／`rg.exe` 或固定的包内路径，`-f` 与 `--file` 的模式文件也参与范围检查。已识别的系统委托无法通过 Shell 准入。字面联网和工作区外写入必须有各自范围。请求批准模式对未确认的作用范围要求本次人工审批；Auto 沿风险审核，Full 不因静态分析不确定增加人工审批。Tool 与自身 Job 各自核验当前有效模式，Full 的两层检查均可正常放行。通用权限层的独立人工要求、父子上限、硬拒绝和系统限制保持。效果判定和命令摘要使用同一份分析和目录身份。批准绑定当前解释器、分析资产、命令、目录与请求范围，派发时独立复核，并与最终批准的身份及父子范围核对。模式取舍见 [Full 修复](../../../../.agents/notes/implemented/bug-fix/2026-11-18-powershell-full-uncertain-approval.md)，实际执行、审批与取消证据归 [Windows active](../../../../docs/active/windows-shell-sandbox.md)。
 
-同一 Service 的父、子和步骤权限策略可复用同一已核实解释器对相同命令生成的语法结构，进程内最多保留 32 条不超过 8192 字符的命令。每次使用都完整复核解释器及依赖身份，并按本次工作区、工作目录、实际路径及权限重算效果。缓存只含词法结构和解析结果。 [原生解析回归](../../test/isolated/permissions/powershell-command-policy.test.ts)核对两个独立策略用一次解析，各有自己的工作区结论，资产复核失败仍拒绝。
+同一 Service 的父、子和步骤权限策略可复用同一已核实解释器对相同命令生成的语法结构，进程内最多保留 32 条不超过 8192 字符的命令。命中语法缓存时按本次工作区、工作目录、实际路径及权限重算效果。启动宿主 AST 解析器前只核对解释器 EXE，实际命令由 Runner 核对解释器 EXE，均不逐次重读整套依赖。缓存只含词法结构和解析结果。 [原生解析回归](../../test/isolated/permissions/powershell-command-policy.test.ts)核对两个独立策略用一次解析，各有自己的工作区结论，资产复核失败仍拒绝启动新解析进程。
 
 [真实 pending approval SIGKILL 回归](../../test/isolated/recovery/live-approval-crash.test.ts)在审批卡和原 planned Tool 已耐久后杀死自有进程（核 SIGKILL/137），只读重开保持原卡/Run/执行和 cursor、模型 ledger 不增长。随后持久根模式由请求批准改为 Full，冷 Runtime 观察仍不准备 Provider；错误主体显式恢复被拒，准确原 Run 显式恢复才读取当前 applied control revision、同事务失效旧卡并派发原 Tool。外置 ledger 核原效果一次、已成功原 Model 不重放、重复同一恢复不增效果；原 request/source 不变、answer 仍 null，唯一失效回执保准确原revision/当前controls。该 fixture只验证这一实际进程丢失与模式变化边界，不替代其他平台或所有自动审核崩溃场景。
 

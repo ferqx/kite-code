@@ -33,6 +33,14 @@ export function supportedSchemas(
       '0010-session-project-instructions',
       '0011-startup-foreign-key-indexes',
       '0012-approval-input-archive',
+      '0013-recovery-directory-indexes',
+      '0014-trajectory-evidence',
+      '0015-model-body-compression',
+      '0016-history-bodies',
+      '0017-request-bodies',
+      '0018-event-history',
+      '0019-indexed-facts',
+      '0020-event-lookup-indexes',
     ]) {
       const sql = readFileSync(new URL(`./${id}.sql`, baseline), 'utf8');
       const checksum = createHash('sha256').update(sql).digest('hex');

@@ -10,13 +10,14 @@ import {
 import { createArtifactStore } from '../../../src/artifacts';
 import { runFileEffects } from '../../../src/run-file-effects';
 import { openAgentLoopThread } from '../../../src/run-loop-thread';
+import { publishBody, sealSource } from '../../../src/runtime/model-storage';
 import { openSqliteStore } from '../../../src/sqlite';
 
-async function fixture(runFileWorkers = false) {
+async function fixture(runFileWorkers = false, compactModelBodies = false) {
   const root = temporaryDirectory('kite-artifact-stream-');
   const profile = { dataRoot: root, profile: 'new' };
   const store = await openSqliteStore(profile);
-  const artifacts = createArtifactStore({ profile, store, runFileWorkers });
+  const artifacts = createArtifactStore({ profile, store, runFileWorkers, compactModelBodies });
   const expectedStoreId = (await store.getMetadata()).storeId;
   await store.createWorkspace({
     expectedStoreId,
@@ -170,5 +171,76 @@ test('Run file work round trips bytes while SQL retains scoped admission and reg
     } finally {
       await close();
     }
+  }
+});
+
+test('formal file worker stores only compressed model text and verifies cold logical bytes', async () => {
+  const { artifacts, input, store, close } = await fixture(true, true);
+  const worker = openAgentLoopThread({ sessionId: input.sessionId, runId: 'compact-body' });
+  const body = Buffer.from(JSON.stringify({ metadata: 'metadata text 中文'.repeat(1500) }));
+  const hash = createHash('sha256').update(body).digest('hex');
+  const scope = { ...input, refId: 'model-body-' + hash, mediaType: 'application/json' };
+  const effects: string[] = [];
+  try {
+    await runFileEffects.run(
+      () => (effect, signal) => {
+        effects.push(effect.kind);
+        return worker.fileWork(effect, signal);
+      },
+      async () => {
+        const ref = await artifacts.publishModelBody({ ...scope, content: body, images: [] });
+        expect(ref.hash).toBe(hash);
+        const parts = await store.getModelBodyParts({ ...scope, hash });
+        expect(parts.some((part) => part.rawSize)).toBe(true);
+        expect(parts.reduce((n, p) => n + p.size, 0)).toBeLessThan(body.length / 4);
+        expect(
+          Buffer.from(
+            await artifacts.readReference({
+              reference: ref,
+              expectedStoreId: input.expectedStoreId,
+            }),
+          ),
+        ).toEqual(body);
+        expect(effects).toEqual(['publish-model-body', 'read-artifact']);
+        const runtime = {
+          options: { artifacts, store },
+          publishBody,
+        } as unknown as ThisParameterType<typeof sealSource>;
+        const target = {
+          command: {
+            originStoreId: input.expectedStoreId,
+            sessionId: input.sessionId,
+            subjectId: input.subjectId,
+          },
+          signal: new AbortController().signal,
+        } as unknown as Parameters<typeof sealSource>[0];
+        const source = {
+          kind: 'model_request',
+          sources: [{ id: 'a', digest: hash, content: 'a'.repeat(20000) }],
+          sourceIds: ['a'],
+        };
+        const sealed = (await sealSource.call(runtime, target, source)) as unknown as {
+          sources: unknown[];
+          sourceIds: string[];
+          sourceBody: { reference: typeof ref };
+        };
+        expect(sealed.sources).toEqual([{ id: 'a', digest: hash }]);
+        expect(sealed.sourceIds).toEqual(['a']);
+        expect(
+          JSON.parse(
+            Buffer.from(
+              await artifacts.readReference({
+                reference: sealed.sourceBody.reference,
+                expectedStoreId: input.expectedStoreId,
+              }),
+            ).toString(),
+          ),
+        ).toEqual(source);
+        expect(effects.slice(2)).toEqual(['publish-model-body', 'read-artifact']);
+      },
+    );
+  } finally {
+    await worker.close();
+    await close();
   }
 });

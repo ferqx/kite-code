@@ -206,6 +206,15 @@ export function executionGuard(db: SqliteOperations, execution: Row): ExecutionG
     throw new AgentError('execution_group_guard_invalid');
   return guard;
 }
+// Both the recorded root and the session lineage count, even if they disagree.
+// IN removes duplicates while each branch can seek its own active-row index.
+export const activeGroupExecutionIdsSql = `
+  SELECT id FROM execution WHERE root_session_id=?
+    AND state IN ('planned','dispatching','running','outcome_unknown')
+  UNION ALL
+  SELECT x.id FROM session s CROSS JOIN execution x ON x.session_id=s.id
+    WHERE s.root_id=? AND x.state IN ('planned','dispatching','running','outcome_unknown')`;
+
 /** A committed guarded carrier remains a fence through crash/unknown, not just while hot. */
 export function assertNoExecutionGroupFence(
   db: SqliteOperations,
@@ -215,8 +224,8 @@ export function assertNoExecutionGroupFence(
   const { root } = actualRoot(db, sessionId);
   const rows = finite(
     db.rows(
-      `SELECT e.* FROM execution e LEFT JOIN session s ON s.id=e.session_id
-    WHERE (s.root_id=? OR e.root_session_id=?) AND e.state IN ('planned','dispatching','running','outcome_unknown') AND e.state!='planned' AND json_type(e.decision_source_json,'$.guard') IS NOT NULL ORDER BY e.id LIMIT 8193`,
+      `SELECT e.* FROM execution e WHERE e.id IN (${activeGroupExecutionIdsSql})
+    AND e.state!='planned' AND json_type(e.decision_source_json,'$.guard') IS NOT NULL ORDER BY e.id LIMIT 8193`,
       root.id!,
       root.id!,
     ),
@@ -238,7 +247,10 @@ export function readExecutionGroupSafety(
   );
   if (creator?.subject_id !== input.subjectId) throw new AgentError('execution_group_scope_denied');
   if (input.boundaryCommandId) {
-    const command = db.row('SELECT * FROM command WHERE id=?', input.boundaryCommandId);
+    const command = db.row(
+      'SELECT session_id,subject_id,origin_store_id FROM command WHERE id=?',
+      input.boundaryCommandId,
+    );
     if (
       !command ||
       command.session_id !== input.sessionId ||

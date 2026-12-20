@@ -86,7 +86,10 @@ export function createLoopContext(
       bindings: ScopedBindings;
     };
     capabilityFingerprint: string | undefined;
-    readCapabilities: (originalSnapshot?: Json) => ReturnType<AgentRuntime['readRunCapabilities']>;
+    readCapabilities: (
+      originalSnapshot?: Json,
+      revalidateOnly?: boolean,
+    ) => ReturnType<AgentRuntime['readRunCapabilities']>;
     checkCapabilities: (fingerprint: string | undefined) => Promise<void>;
     failureStreak: ToolFailureStreak;
     completionGuidance: Map<string, string>;
@@ -215,12 +218,37 @@ export function createLoopContext(
           for (const call of batch) fileBatches.set(call.id, state);
         }
       }
+      // Same-path dependencies, restored calls and mixed write batches keep the original ordering.
+      const reads =
+        calls.length > 1 &&
+        !recoveredResponse &&
+        !fileOrder?.waits.size &&
+        calls.every((call) => {
+          if (call.model?.error) return false;
+          if (call.name === 'files.read')
+            return (
+              fileOrder?.readiness.has(call.id) &&
+              scope.bindings.tools.get(call.name)?.version === '5'
+            );
+          return (
+            call.name === 'shell.execute' &&
+            scope.bindings.tools.get(call.name)?.version === '1' &&
+            scope.bindings.extensions.some(
+              (e) =>
+                e.id === 'builtin.shell' &&
+                e.tools?.some((t) => t.id === call.name && t.version === '1'),
+            )
+          );
+        })
+          ? new Set(calls.map((call) => call.id))
+          : undefined;
       const current = orderedToolAdmission
         ? createToolDispatchBatch(
             calls.map((call) => call.id),
             signal,
             cancel,
             fileOrder?.readiness,
+            reads,
           )
         : undefined;
       liveRun.toolAdmission = current;
@@ -1028,7 +1056,7 @@ export function createLoopContext(
           return true;
         };
         const checkToolSources = async (executionId?: string) => {
-          const capabilities = await readCapabilities();
+          const capabilities = await readCapabilities(undefined, true);
           if (capabilities && capabilities.fingerprint !== decisionCapabilities) {
             // A saved Web approval still binds this exact network effect when
             // its original project disappears. New decisions use fresh capabilities.

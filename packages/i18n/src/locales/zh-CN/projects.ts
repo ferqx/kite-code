@@ -301,8 +301,6 @@ export default {
   'keepAgentRunningInBackgroundClickThe': '移至后台，Agent 将继续操作。点击会话卡片可恢复。',
   'closeBrowser': '关闭浏览面板',
   'checkingRetainedPages': '正在核对保留页面…',
-  'retainedPagesUnverified': '保留页面尚未核实。',
-  'recheckRetainedPages': '重查保留页面',
   'section': '分区',
   'couldNotOpenMenuTryAgain': '无法打开菜单，请重试。',
   'creatingWorktree': '正在创建工作树',

@@ -409,11 +409,12 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
           parentSnapshot: empty.snapshot,
         },
       });
-      const validate = async (sessionId: string, runId?: string) => {
+      const validate = async (sessionId: string, runId?: string, capture = false) => {
         const child = await scope(sessionId);
         const run = runId
           ? await parent.host.getRun(runId)
           : (await parent.host.getView(sessionId)).runs.find((value) => value.isActive);
+        if (capture && !run?.isActive) throw new McpAdapterError('mcp_source_scope_invalid');
         const candidate = run && selectedSourceSnapshot(run.configuration);
         let ancestor = candidate;
         for (let depth = 0; ancestor && depth < 32; depth++) {
@@ -443,7 +444,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
           async capture(request: Parameters<ContextSources['capture']>[0]) {
             if (request.workspaceId !== parent.workspace.id)
               throw new McpAdapterError('mcp_source_scope_invalid');
-            await validate(request.sessionId);
+            await validate(request.sessionId, request.runId, true);
             return [];
           },
         },
@@ -523,7 +524,12 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
         parentSnapshot: structuredClone(saved),
       },
     });
-    const validate = async (sessionId: string, runId?: string, descendant = false) => {
+    const validate = async (
+      sessionId: string,
+      runId?: string,
+      descendant = false,
+      lineageOnly = false,
+    ) => {
       if (!snapshot.servers.length) return null;
       const [child, knownRun] = await Promise.all([
         scope(sessionId),
@@ -531,7 +537,8 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       ]);
       const view = runId ? null : await child.host.getView(sessionId);
       const active = runId ?? view!.runs.find((run) => run.isActive)?.id;
-      const run = knownRun ?? (active ? await child.host.getRun(active) : null);
+      const run = runId ? knownRun : active ? await child.host.getRun(active) : null;
+      if (!descendant && !run?.isActive) throw new McpAdapterError('mcp_source_scope_invalid');
       const candidate = run ? selectedSourceSnapshot(run.configuration) : undefined;
       let exact = !!candidate && hash(candidate) === hash(snapshot);
       let ancestor = candidate;
@@ -547,7 +554,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
         candidate.selection.serverIds.some((id) => !snapshot.selection.serverIds.includes(id))
       )
         throw new McpAdapterError('mcp_source_scope_invalid');
-      return inherited(child, run, candidate);
+      return inherited(child, run, candidate, 0, lineageOnly);
     };
     return {
       ...picked,
@@ -555,7 +562,14 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       async assertExecutionScope(request: AuthorizationRequest) {
         const [own] = await Promise.all([
           parent.host.getExecution(request.executionId),
-          validate(request.sessionId, request.runId ?? undefined, true),
+          validate(
+            request.sessionId,
+            request.runId ?? undefined,
+            true,
+            request.definitionId === 'shell.command' ||
+              request.definitionId === 'shell.execute' ||
+              request.definitionId === 'files.read',
+          ),
         ]);
         if (
           !own ||
@@ -568,7 +582,9 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       sources: {
         async capture(request: Parameters<ContextSources['capture']>[0]) {
           if (!snapshot.servers.length) return [];
-          const state = await validate(request.sessionId);
+          // This context source returns no tools or grants. Check the carrier
+          // chain here; actual MCP dispatch still verifies the full read set.
+          const state = await validate(request.sessionId, request.runId, false, true);
           if (!state || request.workspaceId !== state.capture.scope.workspaceId)
             throw new McpAdapterError('mcp_source_scope_invalid');
           return [];
@@ -683,6 +699,12 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       ancestor = await host.getExecution(ancestor.parentExecutionId);
     }
     return false;
+  }
+  function observeLineage(source: Awaited<ReturnType<typeof scope>>) {
+    return observe({
+      ...source,
+      sourceOptions: { ...source.sourceOptions, managedPluginSources: undefined },
+    });
   }
   async function inherited(
     source: Awaited<ReturnType<typeof scope>>,
@@ -823,7 +845,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
         hash(request.childConfiguration) !== hash(carrier.childConfiguration)
       )
         throw new McpAdapterError('mcp_source_scope_invalid');
-      const now = observe(source);
+      const now = observeLineage(source);
       return {
         ...now,
         snapshot: seal({
@@ -844,9 +866,9 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       // source bytes or read-set authority. Validate every persisted link first.
       if (proof.parentSnapshot.inheritance)
         await inherited(parent, parentRun!, proof.parentSnapshot, depth + 1, true);
-      else if (proof.parentSnapshot.scopeDigest !== observe(parent).capture.scopeDigest)
+      else if (proof.parentSnapshot.scopeDigest !== observeLineage(parent).capture.scopeDigest)
         throw new McpAdapterError('mcp_source_capture_unavailable');
-      const now = observe(source);
+      const now = observeLineage(source);
       return {
         ...now,
         snapshot: seal({

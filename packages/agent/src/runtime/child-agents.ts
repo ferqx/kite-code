@@ -58,6 +58,9 @@ export function childPermissions(
           return false;
       return true;
     },
+    ...(policies.every((policy) => policy.immediateShellReads)
+      ? { immediateShellReads: true as const }
+      : {}),
     toolDispatchOrder: parent.toolDispatchOrder ?? child?.toolDispatchOrder,
     async reuseRevision(_request, capability, candidate, decision) {
       const binding = decision.grantOffers
@@ -599,19 +602,10 @@ export function childDefinition(
     },
   };
   if (template.binding.readStepCapabilities) {
-    const read = template.binding.readStepCapabilities;
-    configured.binding.readStepCapabilities = async (input) => {
-      const selected = await read(input);
-      const bound = this.runDefinitions(
-        selected.extensions,
-        selected.toolIds,
-        template.binding.modelHiddenToolIds,
-      );
-      assertParentTools(bound.definitions, bound.extensions);
-      assertParentJobs(bound.jobs, bound.extensions);
-      // The configured Run policy already contains the captured parent ceiling.
-      // readRunCapabilities intersects it with each selected Step policy.
-      return selected;
+    configured.binding.assertStepScope = (tools, jobs, extensions) => {
+      template.binding.assertStepScope?.(tools, jobs, extensions);
+      assertParentTools(tools, extensions);
+      assertParentJobs(jobs, extensions);
     };
   }
   let released = false;

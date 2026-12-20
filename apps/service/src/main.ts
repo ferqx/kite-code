@@ -114,7 +114,7 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
     stop.signal.throwIfAborted();
     service = await assembleProcessService(startup, {
       ...options,
-      desktopWorkerEntrypoint: new URL(import.meta.url),
+      desktopWorkerEntrypoint: options.desktopWorkerEntrypoint ?? new URL(import.meta.url),
       beforeResourceClose: async () => {
         await eventHost?.close();
         await options.beforeResourceClose?.();
@@ -127,13 +127,16 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
         isDesktopPairedStartup(startup) &&
         service.bootstrap.storeId
       ) {
-        eventHost = await openDesktopEventHost(new URL(import.meta.url), {
-          kind: 'desktop-event-feed',
-          profile: startup.profile,
-          storeId: service.bootstrap.storeId,
-          token: startup.token,
-          subjectId: options.subjectId ?? 'local-user',
-        }).catch(() => undefined);
+        eventHost = await openDesktopEventHost(
+          options.desktopEventWorkerEntrypoint ?? new URL(import.meta.url),
+          {
+            kind: 'desktop-event-feed',
+            profile: startup.profile,
+            storeId: service.bootstrap.storeId,
+            token: startup.token,
+            subjectId: options.subjectId ?? 'local-user',
+          },
+        ).catch(() => undefined);
       }
       const bootstrap = `${JSON.stringify({ ...service.bootstrap, eventEndpoint: eventHost?.endpoint })}\n`;
       if (Buffer.byteLength(bootstrap) > bootstrapLimitBytes)

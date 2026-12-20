@@ -326,6 +326,25 @@ export function collectHistory(db: Database, plan: HistoryCollectionPlan, now: n
           `DELETE FROM extension_record WHERE scope_kind='session' AND scope_id IN (${members})`,
           [id],
         );
+        if (
+          db.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='history_link'").get()
+        )
+          db.run(
+            `DELETE FROM history_link WHERE command_id IN (SELECT id FROM command WHERE session_id IN (${members}))`,
+            [id],
+          );
+        if (
+          db.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='request_link'").get()
+        ) {
+          db.run(
+            `DELETE FROM request_link WHERE command_id IN (SELECT id FROM command WHERE session_id IN (${members}))`,
+            [id],
+          );
+          db.run(
+            `DELETE FROM request_link WHERE execution_id IN (SELECT id FROM execution WHERE session_id IN (${members}))`,
+            [id],
+          );
+        }
         db.run(
           `UPDATE command SET request_json='null',run_resume_lease_json=NULL,job_recovery_lease_json=NULL,
                 mail_received_message_id=NULL WHERE session_id IN (${members})`,

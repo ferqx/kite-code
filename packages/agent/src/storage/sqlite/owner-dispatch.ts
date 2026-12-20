@@ -42,12 +42,13 @@ export function listPendingOutputCollectionCommands(
   maximum: number,
   descendantsOnly = false,
 ): Row[] {
+  // Start at session_group, not every command in this Store.
   const accepted: Row[] = [];
   const storeId = db.metadata().storeId;
   let after = '';
   for (;;) {
     const page = db.rows(
-      "SELECT c.* FROM command c JOIN session s ON s.id=c.session_id WHERE s.root_id=? AND s.delete_requested=0 AND c.origin_store_id=? AND c.id>? AND c.status='accepted' AND c.cancelled=0 AND c.cancel_requested_at IS NULL AND " +
+      "SELECT c.* FROM session s CROSS JOIN command c ON c.session_id=s.id WHERE s.root_id=? AND s.delete_requested=0 AND c.origin_store_id=? AND c.id>? AND c.status='accepted' AND c.cancelled=0 AND c.cancel_requested_at IS NULL AND " +
         outputCollectionCandidate +
         (descendantsOnly ? ' AND s.id<>s.root_id' : '') +
         ' ORDER BY c.id LIMIT 256',
@@ -181,16 +182,17 @@ function hasUnsettledOwnerExecution(
   storeId: string,
   effects: 'all' | 'live' | 'unknown' | 'manual-compression',
 ) {
-  const states = {
-    all: "('planned','dispatching','running','outcome_unknown')",
-    live: "('planned','dispatching','running')",
-    unknown: "('outcome_unknown')",
-    'manual-compression': "('outcome_unknown')",
-  };
+  // SQLite needs the exact partial-index predicate even for a subset of states.
+  const filter =
+    effects === 'all'
+      ? ''
+      : effects === 'live'
+        ? " AND e.state<>'outcome_unknown'"
+        : " AND e.state='outcome_unknown'";
   let after = '';
   for (;;) {
     const executions = db.rows(
-      `SELECT e.* FROM execution e WHERE e.root_session_id=? AND e.id>? AND e.state IN ${states[effects]} AND (e.origin_store_id=? OR NOT EXISTS(SELECT 1 FROM command WHERE session_id=? AND kind='session.create' AND origin_store_id<>?)) AND ${verifiedJobProofPredicate('e')} ORDER BY e.id LIMIT 50`,
+      `SELECT e.* FROM execution e WHERE e.root_session_id=? AND e.id>? AND e.state IN('planned','dispatching','running','outcome_unknown')${filter} AND (e.origin_store_id=? OR NOT EXISTS(SELECT 1 FROM command WHERE session_id=? AND kind='session.create' AND origin_store_id<>?)) AND ${verifiedJobProofPredicate('e')} ORDER BY e.id LIMIT 50`,
       rootId,
       after,
       storeId,

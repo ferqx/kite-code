@@ -91,6 +91,7 @@ export interface TrustedToolBehavior extends ToolBehaviorBinding {
   grantOffers?(
     request: AuthorizationRequest,
     mode?: import('./permissions').PermissionMode,
+    describedCommandDigest?: string,
   ): Promise<readonly GrantCandidate[]>;
 }
 const key = (value: CapabilityBinding) =>

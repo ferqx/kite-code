@@ -95,6 +95,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly effects: readonly CapabilityEffect[];
   readonly hardAllowed: boolean;
   readonly safeRead: boolean;
+  /** Scheduling only. The Windows Job still needs its own authorization. */
+  readonly readOnlyShellHandoff?: true;
   /** Trusted builtin record-only operation; never applies to arbitrary/custom Task effects. */
   readonly internalRecordOnly?: true;
   /** Host-registered builtin browser operations need no review or approval in any mode. */
@@ -651,6 +653,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     ? { desktopApplication: description.desktopApplication }
                     : {}),
                   safeRead: description.safeRead,
+                  ...(description.readOnlyShellHandoff ? { readOnlyShellHandoff: true } : {}),
                   ...(description.autoReviewKey
                     ? { autoReviewKey: description.autoReviewKey }
                     : {}),

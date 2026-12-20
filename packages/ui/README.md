@@ -924,7 +924,7 @@ TUI Markdown 根布局约束实际正文列宽，普通及流式回复的长段�
 
 TUI `/skills` 仅查看普通 Skill 知识目录；不再提供 Workflow 资格、激活按钮或动态 Skill 执行命令。刷新、详情和读取取消保留，MCP prompt 命令继续由独立目录提供。实现与键盘回归见 [Skills panel](src/tui/skills-panel.tsx) 和 [目录测试](test/tui/skills.test.tsx)。
 
-Native宿主可给`useSessionTabs`提供只读保留页恢复回调：恢复期间不分配新Tab，3秒超时或失败保持明确未核实并只由用户重查；A-B-A旧回复也不覆盖新状态。没有标签时显示“正在核对保留页面…”，已有标签因新的恢复key再次核实时继续原读取和分配门禁，但不向现有标签内容前插入正常流提示，避免推移已保留浏览器的工具栏与视口；真实恢复失败仍显示错误和原重查入口。[真实组件回归](test/isolated/desktop-session-tabs.test.tsx)通过held恢复请求核读取次数、pending门禁、原Tab／toolbar／viewport节点及布局子节点保持，并保留新reading scope的首次等待和真实失败断言；该DOM证据不代证Native像素。恢复不导航或取消Job，关闭旧UI只通知宿主隐藏/关闭，由Main租约决定保留。当前入口归[SessionTabs](src/desktop/SessionTabs.tsx)，跨层mock与实机资格归[Native候选](../../apps/desktop/docs/browser.md#普通页面控制租约候选2026-10-27未发布)。
+Native宿主可给`useSessionTabs`提供只读保留页恢复回调：恢复期间不分配新Tab，读取失败或超过 3 秒时在后台自动重试，间隔从 500 毫秒逐次加倍，最长 30 秒。恢复成功、切换作用域或卸载后停止原重试；A-B-A旧回复也不覆盖新状态。没有标签时显示“正在核对保留页面…”，已有标签因新的恢复key再次核实时继续原读取和分配门禁，但不向现有标签内容前插入正常流提示，避免推移已保留浏览器的工具栏与视口。恢复失败时保留原布局，不显示未核实提示和重查按钮。[真实组件回归](test/isolated/desktop-session-tabs.test.tsx)通过held恢复请求核读取次数、pending门禁、原Tab／toolbar／viewport节点及布局子节点保持，并保留新reading scope的首次等待和真实失败断言；该DOM证据不代证Native像素。恢复不导航或取消Job，关闭旧UI只通知宿主隐藏/关闭，由Main租约决定保留。当前入口归[SessionTabs](src/desktop/SessionTabs.tsx)，跨层mock与实机资格归[Native候选](../../apps/desktop/docs/browser.md#普通页面控制租约候选2026-10-27未发布)。
 
 保留的[SessionPage](src/desktop/SessionPage.tsx)切换tabs scope时，在layout阶段取消旧右栏的待执行布局，按目标已确认的右栏意图直接布局；loading／browserPending／restore未决时不把空tabs当作用户关闭。左侧导航独立管理宽度过渡。自动reveal与已有页请求在layout阶段采用；reveal去重只限当前scope的一次激活，返回原scope可重新接纳，而用户显式收起的记忆仍保留。任务编辑器退休不再另排一次无目标的collapse，由当前右栏意图统一决定。上述[回归](test/isolated/desktop-session-page-render.test.tsx)通过受控RAF和真实Group／Panel核提交前收栏、旧动作取消、未决原页恢复、目标详情、显式关闭和独立导航动画；原生连续画面与灰带限制仍归Desktop owner。
 

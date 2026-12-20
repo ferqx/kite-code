@@ -22,6 +22,17 @@ export class SidebarPages {
   private nextAction?: NativeDirectoryPageAction;
   private workspacePrefix?: WorkspacePrefix;
   private readonly sessionPrefixes = new Map<string, SessionPrefix>();
+  private readonly candidates = new Set<string>();
+
+  observeSession(id: string) {
+    this.candidates.add(id);
+  }
+
+  resetMembership() {
+    this.sessionPrefixes.clear();
+    this.candidates.clear();
+  }
+
   private pendingAction = Promise.resolve<unknown>(undefined);
 
   queue<T>(work: () => Promise<T>) {
@@ -80,7 +91,19 @@ export class SidebarPages {
     this.workspacePrefix = { workspaces: workspaces.slice(), page: workspacePage };
 
     const named: NativeDirectory['sessions'] = [];
-    const ids = [...new Set(namedIds.filter((id) => /^[A-Za-z0-9_-]{1,128}$/.test(id)))];
+    // Refresh badges by id. A new or off-page root can change one project's membership.
+    const candidates = [...this.candidates];
+    const visibleIds = [...this.sessionPrefixes.values()].flatMap((p) =>
+      p.sessions.map((s) => s.id),
+    );
+    const ids = [
+      ...new Set(
+        [...namedIds, ...visibleIds, ...candidates].filter((id) =>
+          /^[A-Za-z0-9_-]{1,128}$/.test(id),
+        ),
+      ),
+    ];
+    let cursor: string | undefined;
     for (let i = 0; i < ids.length; i += 50) {
       const scope = ids.slice(i, i + 50);
       const response = await client.listSessionDirectory(
@@ -91,6 +114,8 @@ export class SidebarPages {
         },
         { signal },
       );
+      if (cursor === undefined || BigInt(response.snapshotCursor) < BigInt(cursor))
+        cursor = response.snapshotCursor;
       named.push(
         ...response.items.map((item) => ({
           ...item.session,
@@ -99,10 +124,22 @@ export class SidebarPages {
         })),
       );
     }
+    const byId = new Map(named.map((row) => [row.id, row]));
+    for (const id of candidates) {
+      this.candidates.delete(id);
+      const row = byId.get(id);
+      if (!row) continue;
+      const prefix = this.sessionPrefixes.get(row.workspaceId);
+      if (prefix?.page.nextAfterSeq && !row.activity?.run && row.activity?.updatedAt === null)
+        continue;
+      if (prefix && !prefix.sessions.some((s) => s.id === id))
+        this.sessionPrefixes.delete(row.workspaceId);
+    }
+    const pinned = named.filter((row) => namedIds.includes(row.id));
     // The remembered selection is a direct read, not membership in page one.
     const extras = new Set([
       ...this.expanded.keys(),
-      ...named.map((s) => s.workspaceId),
+      ...pinned.map((s) => s.workspaceId),
       ...(selected ? [selected.workspaceId] : []),
     ]);
     for (const workspaceId of extras) {
@@ -128,26 +165,37 @@ export class SidebarPages {
     for (let i = 0; i < visible.length; i += 3) {
       scoped.push(
         ...(await Promise.all(
-          visible
-            .slice(i, i + 3)
-            .map(({ id }) =>
-              this.sessions(
-                client,
-                storeId,
-                id,
-                this.expanded.get(id)!,
-                signal,
-                action?.kind === 'sessions.more' && action.workspaceId === id
-                  ? this.sessionPrefixes.get(id)
-                  : undefined,
-              ),
-            ),
+          visible.slice(i, i + 3).map(({ id }) => {
+            const prefix = this.sessionPrefixes.get(id);
+            const more = action?.kind === 'sessions.more' && action.workspaceId === id;
+            if (
+              prefix &&
+              !more &&
+              prefix.sessions.every((s) => byId.get(s.id)?.workspaceId === id)
+            ) {
+              const sessions = prefix.sessions.map((s) => byId.get(s.id)!);
+              return {
+                workspaceId: id,
+                sessions,
+                more: prefix.page.nextAfterSeq !== null,
+                cursor: cursor ?? workspacePage.snapshotCursor,
+              };
+            }
+            return this.sessions(
+              client,
+              storeId,
+              id,
+              this.expanded.get(id)!,
+              signal,
+              more ? prefix : undefined,
+            );
+          }),
         )),
       );
     }
     const sessions = [
       ...new Map(
-        [...named, ...scoped.flatMap((scope) => scope.sessions)].map((session) => [
+        [...pinned, ...scoped.flatMap((scope) => scope.sessions)].map((session) => [
           session.id,
           session,
         ]),

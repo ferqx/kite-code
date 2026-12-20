@@ -145,8 +145,12 @@ function bound(
   const review = payload.review ? object(payload.review) : null;
   const identity = object(payload.checker);
   const targetBinding = object(payload.target);
-  const original = db.row('SELECT * FROM command WHERE id=?', target.origin_command_id!);
-  const rootWork = db.row('SELECT * FROM command WHERE id=?', target.root_work_command_id!);
+  const originSql = 'SELECT id,subject_id,origin_store_id,request_json FROM command WHERE id=?';
+  const original = db.row(originSql, target.origin_command_id!);
+  const rootWork =
+    target.origin_command_id === target.root_work_command_id
+      ? original
+      : db.row(originSql, target.root_work_command_id!);
   const receipt = object(JSON.parse(String(command.receipt_json)));
   if (
     !original ||
@@ -201,7 +205,19 @@ export function authorizationCheckSourceTarget(
   allowUnsealed = false,
 ): Row | null {
   try {
-    const value = bound(db, check, true);
+    return sourceTarget(db, check, allowUnsealed, bound(db, check, true));
+  } catch {
+    return null;
+  }
+}
+// Reuse the binding only within the same synchronous Store operation.
+function sourceTarget(
+  db: SqliteOperations,
+  check: Row,
+  allowUnsealed: boolean,
+  value: ReturnType<typeof bound>,
+): Row | null {
+  try {
     if (check.intent_json === 'null') return allowUnsealed ? value.target : null;
     const input = object(verifyModelBody(db, JSON.parse(String(check.intent_json)), check));
     const receipt = object(JSON.parse(String(value.command.receipt_json)));
@@ -770,12 +786,17 @@ export function persistAuthorizationCheckPartial(
     db.event(String(check.session_id), String(check.id), 'authorization.check.partial');
   });
 }
-function answerFromResult(db: SqliteOperations, check: Row, result: Record<string, Json>) {
+function answerFromResult(
+  db: SqliteOperations,
+  check: Row,
+  result: Record<string, Json>,
+  binding: ReturnType<typeof bound>,
+) {
   if (result.finishReason !== 'stop' || canonicalJson(result.toolCalls ?? []) !== '[]')
     throw new AgentError('authorization_check_output_invalid');
   const intent = object(JSON.parse(String(check.intent_json))),
     body = bodyReference(intent.body);
-  const { payload, target } = bound(db, check, true);
+  const { payload, target } = binding;
   if (body && result.modelInputBodyHash !== body.reference.hash)
     throw new AgentError('model_body_receipt_invalid');
   const receipt = authorizationCheckOutput(result.authorizationCheckOutput);
@@ -971,9 +992,10 @@ export function finishAuthorizationCheck(
       });
     }
     if (input.status === 'succeeded') {
-      const { payload } = bound(db, check);
+      const binding = bound(db, check);
+      const { payload } = binding;
       db.ancestors(input.owner, input.executionId);
-      if (!check.dispatched || !authorizationCheckSourceTarget(db, check))
+      if (!check.dispatched || !sourceTarget(db, check, false, binding))
         throw new AgentError('execution_not_dispatched');
       if (result.modelOutput) {
         const output = verifyModelOutput(db, result.modelOutput, check);
@@ -987,7 +1009,7 @@ export function finishAuthorizationCheck(
         )
           throw new AgentError('model_output_conflict');
       }
-      answerFromResult(db, check, result);
+      answerFromResult(db, check, result, binding);
       if (
         payload.stopOnTimeout === true &&
         Date.now() >= Number(object(payload.timeout).deadlineAt)
@@ -1030,7 +1052,8 @@ export function authorizationCheckFact(
 ) {
   const check = db.row('SELECT * FROM execution WHERE id=?', checkId);
   if (!check) throw new AgentError('authorization_check_unverifiable');
-  const { payload, target, command } = bound(db, check, observation);
+  const binding = bound(db, check, observation);
+  const { payload, target, command } = binding;
   // A reviewer may still finish recording an older decision; it cannot authorize dispatch.
   if (
     !observation &&
@@ -1065,9 +1088,14 @@ export function authorizationCheckFact(
       dispatch.inputDigest !== hash(JSON.parse(String(check.intent_json)))
     )
       throw new AgentError('authorization_check_unverifiable');
-    if (!authorizationCheckSourceTarget(db, check))
+    if (!sourceTarget(db, check, false, binding))
       throw new AgentError('authorization_check_unverifiable');
-    const answer = answerFromResult(db, check, object(JSON.parse(String(check.result_json))));
+    const answer = answerFromResult(
+      db,
+      check,
+      object(JSON.parse(String(check.result_json))),
+      binding,
+    );
     result = answer
       ? {
           ...answer,

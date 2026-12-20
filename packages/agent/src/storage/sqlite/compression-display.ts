@@ -24,7 +24,7 @@ export function compressionDisplay(
   )
     return;
   const execution = db.row(
-    "SELECT * FROM execution WHERE id=? AND session_id=? AND run_id=? AND kind='model'",
+    "SELECT id,origin_store_id,state,decision_source_json FROM execution WHERE id=? AND session_id=? AND run_id=? AND kind='model'",
     source.sourceIds[0],
     row.session_id!,
     row.run_id!,
@@ -33,7 +33,7 @@ export function compressionDisplay(
   const decision = JSON.parse(String(execution.decision_source_json)) as { compressionId?: string };
   if (typeof decision?.compressionId !== 'string') return;
   const snapshot = db.row(
-    "SELECT * FROM context_snapshot WHERE id=? AND session_id=? AND kind IN('compression_pending','compression')",
+    "SELECT kind,request_json FROM context_snapshot WHERE id=? AND session_id=? AND kind IN('compression_pending','compression')",
     decision.compressionId,
     row.session_id!,
   );

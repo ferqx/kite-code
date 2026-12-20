@@ -112,11 +112,14 @@ export function inspectPath(path: string, directory?: boolean): void {
   if (process.platform === 'win32') {
     try {
       const security = defaultWindowsPathSecurity()!;
-      security.verifyPath(path);
+      // verifyScopeDirectory already checks every ancestor before opening the directory.
+      if (directory === true) security.verifyScopeDirectory(path);
+      else security.verifyPath(path);
       // Opening the actual entry also rejects dangling/non-symlink reparse points.
       const stat = lstatSync(path);
-      if (stat.isDirectory()) security.verifyScopeDirectory(path);
-      else if (stat.isFile()) {
+      if (stat.isDirectory()) {
+        if (directory !== true) security.verifyScopeDirectory(path);
+      } else if (stat.isFile()) {
         // verifyPath uses native FILE_ATTRIBUTE_REPARSE_POINT for existing entries.
         // A dangling entry must not slip through its existence test.
         if (!samePath(realpathSync(path), path))

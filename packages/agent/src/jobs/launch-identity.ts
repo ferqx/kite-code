@@ -22,12 +22,20 @@ import {
   rmdir,
   unlink,
 } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { Semaphore } from '../execution/resources';
 
 // Shared across asynchronous launch-asset checks in this process, independent of Job slots.
-const verificationSlots = new Semaphore(8);
+export function verificationConcurrency(processors: number) {
+  const total = Math.max(2, Math.floor(processors / 2));
+  return { total, warmup: Math.floor(total * 0.75) };
+}
+
+// Both limits use the same processor snapshot for the life of the semaphore.
+export const verificationLimits = Object.freeze(verificationConcurrency(availableParallelism()));
+const verificationSlots = new Semaphore(verificationLimits.total);
 const cleanupSlots = new Semaphore(4);
 const uncancelledVerification = new AbortController().signal;
 const unclosedVerificationFiles = new Set<FileHandle>();
@@ -62,6 +70,7 @@ export async function mapAssetVerification<T, R>(
   items: readonly T[],
   read: (item: T, signal: AbortSignal, index: number) => Promise<R>,
   signal?: AbortSignal,
+  parallelism = verificationLimits.total,
 ): Promise<R[]> {
   const batch = new AbortController();
   const abort = () => batch.abort(signal?.reason);
@@ -71,16 +80,19 @@ export async function mapAssetVerification<T, R>(
   let next = 0;
   try {
     await Promise.all(
-      Array.from({ length: Math.min(8, items.length) }, async () => {
-        while (!batch.signal.aborted && next < items.length) {
-          const index = next++;
-          try {
-            results[index] = await read(items[index]!, batch.signal, index);
-          } catch (error) {
-            batch.abort(error);
+      Array.from(
+        { length: Math.min(verificationLimits.total, parallelism, items.length) },
+        async () => {
+          while (!batch.signal.aborted && next < items.length) {
+            const index = next++;
+            try {
+              results[index] = await read(items[index]!, batch.signal, index);
+            } catch (error) {
+              batch.abort(error);
+            }
           }
-        }
-      }),
+        },
+      ),
     );
     batch.signal.throwIfAborted();
     return results;

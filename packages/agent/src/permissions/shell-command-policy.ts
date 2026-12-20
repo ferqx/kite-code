@@ -3,8 +3,8 @@ import { readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Language, type Node, Parser } from 'web-tree-sitter';
-import { launchIdentityAsync, mapAssetVerification } from '../jobs/launch-identity';
-import { ripgrepAsset } from '../jobs/ripgrep';
+import { mapAssetVerification } from '../jobs/launch-identity';
+import { bundledRipgrepPath } from '../jobs/ripgrep';
 import type { WindowsPowerShell } from '../jobs/windows-powershell';
 import { desktopAsset } from '../platform/desktop-assets';
 import { AgentError } from '../storage/types';
@@ -376,6 +376,7 @@ export async function createShellCommandPolicy(input: {
     powerShell?: PowerShellClassification;
     /** Literal operands and operators alone do not confer permission. */
     readExpression?: LiteralRead;
+    discardedSearch?: readonly string[];
     officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
   }>;
 }> {
@@ -383,7 +384,7 @@ export async function createShellCommandPolicy(input: {
     const policy = createPowerShellCommandPolicy(
       input.powerShell,
       input.cwd,
-      ripgrepAsset(),
+      bundledRipgrepPath(),
       input.windowsRead?.gitAvailable,
     );
     return {
@@ -450,20 +451,19 @@ export async function createShellCommandPolicy(input: {
   const supported = ['bash', 'zsh', 'sh', 'dash', 'bash.exe', 'sh.exe'].includes(
     basename(input.shellExecutable).toLowerCase(),
   );
+  // Tool, Job and launch often parse identical Bash text. Keep only the last
+  // syntax result of this fixed parser and cwd, never the permission decision.
+  type Syntax = Awaited<
+    ReturnType<Awaited<ReturnType<typeof createShellCommandPolicy>>['classify']>
+  >;
+  let last: { command: string; syntax: Syntax } | undefined;
   return {
     assets,
     async classify(command, signal) {
-      try {
-        for (const asset of assets) {
-          const current = await launchIdentityAsync(asset.path, true, signal);
-          if (current.canonical !== asset.path || current.digest !== asset.digest)
-            throw Error('changed');
-        }
-      } catch {
-        signal?.throwIfAborted();
-        throw new AgentError('shell_parser_asset_changed');
-      }
+      signal?.throwIfAborted();
+      // The runtime and grammar use the bytes bound during policy assembly.
       if (!supported) return { plainCommands: null, readOnlyCommands: null, hardDenied: null };
+      if (last?.command === command) return structuredClone(last.syntax);
       const parser = new Parser();
       try {
         parser.setLanguage(language);
@@ -493,6 +493,21 @@ export async function createShellCommandPolicy(input: {
           // This one host-owned variable is only a candidate for the packaged
           // OfficeCLI proof. It is never a general literal or process grant.
           const sole = tree.rootNode.childCount === 1 ? tree.rootNode.firstChild : null;
+          // Recognize only a standalone Bash search with a literal null sink.
+          // Keep redirections out of the generic read-only command path.
+          const discardedSearch =
+            process.platform === 'win32' &&
+            input.windowsRead &&
+            !tree.rootNode.hasError &&
+            sole?.type === 'redirected_statement' &&
+            sole.childCount === 2 &&
+            sole.firstChild?.type === 'command' &&
+            sole.lastChild?.type === 'file_redirect' &&
+            /^1?>[ \t]*\/dev\/null$/u.test(sole.lastChild.text) &&
+            commands.length === 1 &&
+            /^(rg|rg\.exe)$/u.test(exact[0]?.[0] ?? '')
+              ? exact[0]
+              : undefined;
           const officeCliConfiguredAlias =
             sole?.firstNamedChild?.type === 'command_name' &&
             /^"\$(?:KITE_OFFICE_CLI|\{KITE_OFFICE_CLI\})"$/u.test(sole.firstNamedChild.text);
@@ -504,7 +519,7 @@ export async function createShellCommandPolicy(input: {
             officeCliArgv && /(?:^|[\\/])officecli(?:[.]exe)?$/iu.test(officeCliArgv[0]!)
               ? { argv: officeCliArgv, configuredAlias: officeCliConfiguredAlias }
               : undefined;
-          return {
+          const syntax = {
             plainCommands:
               plain && exact.every((words) => words !== null)
                 ? (exact as readonly (readonly string[])[])
@@ -514,8 +529,11 @@ export async function createShellCommandPolicy(input: {
               tree.rootNode.lastChild?.type === ';' ? null : readOnlyCommands(expression),
             hardDenied,
             ...(expression ? { readExpression: expression } : {}),
+            ...(discardedSearch ? { discardedSearch } : {}),
             ...(officeCli ? { officeCli } : {}),
           };
+          if (command.length <= 8192) last = { command, syntax: structuredClone(syntax) };
+          return syntax;
         } finally {
           tree.delete();
         }

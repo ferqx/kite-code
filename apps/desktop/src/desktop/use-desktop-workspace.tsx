@@ -136,6 +136,10 @@ export function useDesktopWorkspace(
   } = desktopState;
   const { report, refresh, isCurrentRead, readSelection, readDirectory, apply, select } =
     sessionSelection;
+  const [environmentNotice, setEnvironmentNotice] = useState<{
+    generation: number;
+    revision: number;
+  }>();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Startup retries replace only this bridge observation; other facts are read through refs.
   useEffect(() => {
@@ -177,6 +181,14 @@ export function useDesktopWorkspace(
         generation.current > 0 &&
         event.generation === generation.current
       ) {
+        if (event.kind === 'environment.changed') {
+          setEnvironmentNotice((previous) =>
+            previous?.generation === event.generation && previous.revision >= event.revision
+              ? previous
+              : event,
+          );
+          return;
+        }
         if (event.kind === 'planMode.closed') {
           const key = imageScope(event.storeId, event.sessionId);
           if (!loadedPlanModes.current.has(key)) {
@@ -1310,7 +1322,13 @@ export function useDesktopWorkspace(
     childDisplay,
     childPaused: settingsOpen || (!childReading && selectionHandoff),
     preview: environmentPreview,
-    revision: state?.selectedEnvironmentRevision ?? state?.environmentRevision ?? 0,
+    // Main advances this counter across selections within one caller generation.
+    revision: Math.max(
+      state?.selectedEnvironmentRevision ?? state?.environmentRevision ?? 0,
+      environmentNotice && environmentNotice.generation === state?.generation
+        ? environmentNotice.revision
+        : 0,
+    ),
     holdDirectory: pauseParentHistoryMetadata || (!environmentVisible && deferOpeningMetadata),
     unavailable:
       state?.environmentReadUnavailable ??

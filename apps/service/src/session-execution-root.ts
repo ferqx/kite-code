@@ -6,6 +6,7 @@ import type { Json, ToolContext, ToolResult } from '@kite-ai/agent/extensions';
 import { dispatchScopeLeaves } from '@kite-ai/agent/permissions';
 import { inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
 import type { SessionExecutionRoot } from '@kite-ai/agent/storage';
+import { decisionExecution, decisionRoot } from './permission-observation';
 import { planningSnapshotDigest } from './planning-configuration';
 
 const object = (value: unknown): Record<string, Json> | null =>
@@ -107,12 +108,12 @@ async function selectedExecutionRoot(
 ) {
   const current = await runtime.getSessionExecutionRoot({ sessionId: input.sessionId });
   let selected =
-    input.epoch === undefined
+    input.epoch === undefined || input.epoch === current.epoch
       ? current
       : await runtime.getSessionExecutionRoot({ sessionId: input.sessionId, epoch: input.epoch });
   let sealedIdentity: Record<string, Json> | null = null;
   if (input.executionId) {
-    const execution = await runtime.getExecution(input.executionId);
+    const execution = await decisionExecution(runtime, input.executionId);
     if (!execution || execution.sessionId !== input.sessionId)
       throw new AgentError('execution_root_scope_mismatch');
     const root = object(object(execution.decisionSource)?.executionRoot);
@@ -125,10 +126,14 @@ async function selectedExecutionRoot(
       )
         throw new AgentError('execution_root_scope_mismatch');
       sealedIdentity = object(root.identity);
-      selected = await runtime.getSessionExecutionRoot({
-        sessionId: input.sessionId,
-        epoch: root.epoch,
-      });
+      if (selected.epoch !== root.epoch)
+        selected =
+          root.epoch === current.epoch
+            ? current
+            : await runtime.getSessionExecutionRoot({
+                sessionId: input.sessionId,
+                epoch: root.epoch,
+              });
       if (selected.effectiveRootUri !== root.effectiveRootUri)
         throw new AgentError('execution_root_changed');
     }
@@ -136,6 +141,23 @@ async function selectedExecutionRoot(
   if (input.requireCurrent !== false && selected.epoch !== current.epoch)
     throw new AgentError('execution_root_changed');
   return { selected, current, sealedIdentity };
+}
+
+export function resolveDecisionRoot(
+  runtime: AgentRuntime,
+  request: { sessionId: string; executionId: string },
+) {
+  const scope = decisionRoot.getStore();
+  const { sessionId, executionId } = request;
+  if (
+    !scope ||
+    scope.runtime !== runtime ||
+    scope.sessionId !== sessionId ||
+    scope.executionId !== executionId
+  )
+    return resolveSessionExecutionRoot(runtime, { sessionId, executionId });
+  scope.value ??= resolveSessionExecutionRoot(runtime, { sessionId, executionId });
+  return scope.value;
 }
 
 export async function resolveSessionExecutionRoot(
@@ -157,9 +179,10 @@ export async function resolveSessionExecutionRoot(
     (sealedIdentity.dev !== physical.identity.dev || sealedIdentity.ino !== physical.identity.ino)
   )
     throw new AgentError('execution_root_changed');
-  const latest = await runtime.getSessionExecutionRoot({ sessionId: input.sessionId });
-  if (input.requireCurrent !== false && latest.epoch !== current.epoch)
-    throw new AgentError('execution_root_changed');
+  if (input.requireCurrent !== false) {
+    const latest = await runtime.getSessionExecutionRoot({ sessionId: input.sessionId });
+    if (latest.epoch !== current.epoch) throw new AgentError('execution_root_changed');
+  }
   const binding: SessionExecutionRoot = { ...selected, identity: physical.identity };
   const revision = createHash('sha256')
     .update(

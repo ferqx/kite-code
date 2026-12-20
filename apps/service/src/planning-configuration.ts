@@ -12,6 +12,7 @@ import type {
   InteractionRecord,
   RunRecord,
 } from '@kite-ai/agent/storage';
+import { decisionExecution, decisionStoreId } from './permission-observation';
 
 export type PlanningIntent = { readonly mode: 'plan' | 'revision' } | null;
 const object = (value: Json | undefined): value is Record<string, Json> =>
@@ -427,11 +428,13 @@ export async function readPlanningPermissionState(
   identity: PlanningRunIdentity,
   revisionOnly = false,
 ): Promise<PlanningState> {
-  const execution = await runtime.getExecution(request.executionId);
-  const metadata = await runtime.getMetadata();
-  const boundRun = await runtime.getRun(identity.runId);
+  const [execution, storeId, boundRun] = await Promise.all([
+    decisionExecution(runtime, request.executionId),
+    decisionStoreId(runtime),
+    runtime.getRun(identity.runId),
+  ]);
   if (
-    metadata.storeId !== originStoreId ||
+    storeId !== originStoreId ||
     !boundRun ||
     boundRun.sessionId !== identity.sessionId ||
     boundRun.originStoreId !== originStoreId ||
@@ -469,8 +472,7 @@ export async function readPlanningPermissionState(
     const output = model && object(model.result) ? model.result : null;
     const calls = output?.modelToolCalls ?? output?.toolCalls;
     if (
-      !model ||
-      model.kind !== 'model' ||
+      model?.kind !== 'model' ||
       model.status !== 'succeeded' ||
       model.originStoreId !== originStoreId ||
       model.sessionId !== execution.sessionId ||
@@ -524,10 +526,7 @@ export async function readPlanningPermissionState(
     sessionId: identity.sessionId,
     async getRun(id) {
       if (id !== identity.runId) throw new AgentError('planning_run_scope_unavailable');
-      const run = await runtime.getRun(id);
-      if (run && (run.sessionId !== identity.sessionId || run.originStoreId !== originStoreId))
-        throw new AgentError('planning_run_scope_unavailable');
-      return run;
+      return boundRun;
     },
     async getExecution(id) {
       const actual = await runtime.getExecution(id);

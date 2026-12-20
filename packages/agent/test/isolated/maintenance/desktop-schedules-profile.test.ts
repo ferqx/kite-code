@@ -191,6 +191,14 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
         '0010-session-project-instructions',
         '0011-startup-foreign-key-indexes',
         '0012-approval-input-archive',
+        '0013-recovery-directory-indexes',
+        '0014-trajectory-evidence',
+        '0015-model-body-compression',
+        '0016-history-bodies',
+        '0017-request-bodies',
+        '0018-event-history',
+        '0019-indexed-facts',
+        '0020-event-lookup-indexes',
       ]);
       coreChecksum = schema.checksum;
       originalAudits = sourceCore.query('SELECT * FROM recovery_audit ORDER BY run_id').all();

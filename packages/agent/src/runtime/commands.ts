@@ -636,38 +636,24 @@ export function watchControls(this: AgentRuntime) {
 export async function pollControls(this: AgentRuntime) {
   await this.changeWaits.poll();
   await this.controlObservation.poll(async () => {
-    const reads: PromiseSettledResult<void>[] = [];
-    reads.push(
-      ...(await Promise.allSettled(
-        [...this.active].map(async ([id, live]) => {
-          const command = await this.options.store.getCommand(id);
-          if (command?.cancelRequestedAt !== null && command?.cancelRequestedAt !== undefined)
-            live.controller.abort(new AgentError('cancel_requested'));
-        }),
-      )),
-    );
-    reads.push(
-      ...(await Promise.allSettled(
-        [...this.activeExecutions].map(async ([id, live]) => {
-          const execution = await this.options.store.getExecution(id);
-          if (execution?.cancelRequestedAt !== null && execution?.cancelRequestedAt !== undefined)
-            live.controller.abort(new AgentError('execution_cancel_requested'));
-        }),
-      )),
-    );
-    reads.push(
-      ...(await Promise.allSettled(
-        [...this.jobReconcileControllers, ...this.runResumeControllers].map(
-          async ([id, controller]) => {
-            const command = await this.options.store.getCommand(id);
-            if (command?.cancelRequestedAt !== null && command?.cancelRequestedAt !== undefined)
-              controller.abort(new AgentError('cancel_requested'));
-          },
-        ),
-      )),
-    );
-    const failed = reads.find((read) => read.status === 'rejected');
-    if (failed?.status === 'rejected') throw failed.reason;
+    // Snapshot the handles, so a replacement registered during the read is checked on its own tick.
+    const commands = [
+      ...Array.from(this.active, ([id, live]) => [id, live.controller] as const),
+      ...this.jobReconcileControllers,
+      ...this.runResumeControllers,
+    ];
+    const executions = [...this.activeExecutions];
+    if (!commands.length && !executions.length) return;
+    const cancelled = await this.options.store.readCancellationRequests({
+      commands: [...new Set(commands.map(([id]) => id))],
+      executions: executions.map(([id]) => id),
+    });
+    const commandIds = new Set(cancelled.commands);
+    const executionIds = new Set(cancelled.executions);
+    for (const [id, controller] of commands)
+      if (commandIds.has(id)) controller.abort(new AgentError('cancel_requested'));
+    for (const [id, live] of executions)
+      if (executionIds.has(id)) live.controller.abort(new AgentError('execution_cancel_requested'));
   });
   for (const [sessionId, purpose] of this.pendingSessions) {
     if (this.closing) return;

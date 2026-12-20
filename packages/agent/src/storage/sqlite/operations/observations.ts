@@ -19,7 +19,8 @@ import { interactionRecord } from '../interaction-operations';
 import { mcpLabelSql, projectMcpDisplay } from '../mcp-display';
 import { readMessageChanges } from '../message-changes';
 import { outputChangeRunId } from '../output-file-index';
-import { getSessionLogs, messageChangePayload, unwrapChangePayload } from '../session-logs';
+import { intentBytesSql } from '../request-bodies';
+import { getSessionLogs, notificationPayload } from '../session-logs';
 import { openTrajectory, readTrajectoryBinding, readTrajectoryEvents } from '../trajectory-reader';
 import {
   agentSpawnBatches,
@@ -91,7 +92,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           ? this.rows(
               `WITH candidates AS (
                SELECT execution.*, CASE WHEN COALESCE(length(CAST(result_json AS BLOB)), 0)
-                + COALESCE(length(CAST(intent_json AS BLOB)), 0)
+                + COALESCE(${intentBytesSql('intent_json')}, 0)
                  + COALESCE(length(CAST(decision_source_json AS BLOB)), 0) > ? THEN 1 END AS deferred
                FROM execution WHERE kind='tool' AND id IN (${toolIds.map(() => '?').join(',')})
                ) SELECT id, session_id, run_id, origin_command_id, origin_store_id,
@@ -358,7 +359,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
                 parent_execution_id, child_session_id, cancel_with_parent, call_id, kind, adapter_id,
                 definition_version, state, cancel_requested_at, result_revision, delivery, delivery_reason, dispatched,
                 CASE WHEN kind='tool' AND ${active} AND adapter_id NOT LIKE 'shell.%'
-                  AND length(CAST(intent_json AS BLOB))<=2048
+                  AND ${intentBytesSql('intent_json')}<=2048
                   AND (adapter_id!='task.events' OR (
                     definition_version='1'
                     AND json_extract(decision_source_json,'$.kind')='model_decision'
@@ -589,6 +590,24 @@ export function callObservations(this: SqliteOperations, method: string, args: u
       return readTrajectoryEvents(this, args[0] as Parameters<Store['readTrajectoryEvents']>[0]);
     case 'readTrajectoryBinding':
       return readTrajectoryBinding(this, args[0] as Parameters<Store['readTrajectoryBinding']>[0]);
+    case 'readCancellationRequests': {
+      const { commands, executions } = args[0] as Parameters<Store['readCancellationRequests']>[0];
+      // A single SQLite snapshot for the owned handles. Payloads and receipts never cross the worker.
+      const hits = this.rows(
+        `SELECT 'command' AS kind,c.id FROM json_each(?) i CROSS JOIN command c ON c.id=i.value
+         WHERE c.cancel_requested_at IS NOT NULL
+         UNION ALL
+         SELECT 'execution',e.id FROM json_each(?) i CROSS JOIN execution e ON e.id=i.value
+         WHERE e.cancel_requested_at IS NOT NULL`,
+        JSON.stringify(commands),
+        JSON.stringify(executions),
+      );
+      return {
+        commands: hits.filter((row) => row.kind === 'command').map((row) => String(row.id)),
+        executions: hits.filter((row) => row.kind === 'execution').map((row) => String(row.id)),
+      };
+    }
+    case 'readControlEvents':
     case 'getChanges': {
       this.db.run('BEGIN');
       try {
@@ -598,12 +617,21 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           throw new AgentError('invalid_cursor');
         if (BigInt(after) > BigInt(meta.lastChangeCursor)) throw new AgentError('cursor_ahead');
         if (BigInt(after) < BigInt(meta.replayFloor)) throw new AgentError('cursor_expired');
+        if (method === 'readControlEvents') {
+          const events = this.rows(
+            'SELECT type FROM change_event WHERE cursor>? ORDER BY cursor LIMIT ?',
+            after,
+            limit(input.limit),
+          );
+          this.db.run('COMMIT');
+          return { metadata: meta, events };
+        }
         const scopes = input.sessionIds as string[] | undefined;
         const filter = scopes
           ? ` AND scope_session_id IN (${scopes.map(() => '?').join(',') || 'NULL'})`
           : '';
         const events = this.rows(
-          `SELECT cursor,scope_session_id,object_id,revision,type,payload_json FROM change_event WHERE cursor>?${filter} ORDER BY cursor LIMIT ?`,
+          `SELECT cursor,scope_session_id,object_id,revision,type,payload_json FROM ${this.recordedEvents} WHERE cursor>?${filter} ORDER BY cursor LIMIT ?`,
           after,
           ...(scopes ?? []),
           limit(input.limit),
@@ -612,10 +640,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           const objectId = String(row.object_id);
           const type = String(row.type);
           const saved = parse(row.payload_json);
-          let payload =
-            sessionId && type === 'message.updated'
-              ? messageChangePayload(saved)
-              : unwrapChangePayload(saved);
+          let payload = notificationPayload(sessionId, type, saved);
           if (payload === null && sessionId && type === 'extension.record_updated') {
             const outputRunId = outputChangeRunId(this, sessionId, objectId);
             if (outputRunId) payload = { outputRunId };

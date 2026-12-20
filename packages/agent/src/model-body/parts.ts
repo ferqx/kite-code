@@ -5,6 +5,8 @@ export interface ModelBodyPart {
   hash: string;
   size: number;
   base64: boolean;
+  /** Present only for deflated private text. size and hash always describe stored bytes. */
+  rawSize?: number;
 }
 
 export const archivedModelBodyId = /^model-body-[a-f0-9]{64}$/;
@@ -74,10 +76,15 @@ export function assertModelBodyParts(parts: readonly ModelBodyPart[], size: stri
       !Number.isSafeInteger(part.size) ||
       part.size <= 0 ||
       typeof part.base64 !== 'boolean' ||
+      (part.rawSize !== undefined &&
+        (part.base64 ||
+          !Number.isSafeInteger(part.rawSize) ||
+          part.rawSize <= part.size ||
+          part.rawSize > maxPart)) ||
       (!part.base64 && part.size > maxPart)
     )
       throw new AgentError('model_body_archive_invalid');
-    const bytes = BigInt(part.size);
+    const bytes = BigInt(part.rawSize ?? part.size);
     total += part.base64 ? ((bytes + 2n) / 3n) * 4n : bytes;
   }
   if (total !== BigInt(size)) throw new AgentError('model_body_archive_invalid');

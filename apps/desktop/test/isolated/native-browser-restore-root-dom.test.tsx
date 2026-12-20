@@ -337,7 +337,6 @@ test('real NativeDesktop never restores A into the immediately presented B tree 
       }
     });
     expect(events.filter((value) => value.startsWith('restore:'))).toHaveLength(settledRestores);
-    observer.disconnect();
     expect(insertedStatuses).toEqual([]);
     expect(insertedRestoreIssues).toEqual([]);
     expect(host.querySelector('.native-browser-page')).toBe(originalPage);
@@ -350,14 +349,15 @@ test('real NativeDesktop never restores A into the immediately presented B tree 
           control: { ...newLease.control!, browserId: 'failed-read-lease-a' },
         });
     });
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('保留页面尚未核实');
+    expect(host.textContent).not.toContain('保留页面尚未核实');
+    expect(host.textContent).not.toContain('重查保留页面');
     expect(host.querySelector('.native-browser-page')).toBe(originalPage);
-    const retry = [...host.querySelectorAll('button')].find(
-      (node) => node.textContent === '重查保留页面',
+    await until(
+      () => events.filter((value) => value.startsWith('restore:')).length === settledRestores + 2,
     );
-    expect(retry).toBeDefined();
-    await flush(() => retry!.click());
-    await until(() => !host.textContent?.includes('保留页面尚未核实'));
+    expect(host.querySelector('.native-browser-viewport')).toBe(originalViewport);
+    observer.disconnect();
+    expect(insertedRestoreIssues).toEqual([]);
     settledRestores += 2;
     expect(events.filter((value) => value.startsWith('restore:'))).toHaveLength(settledRestores);
     expect(host.querySelector('.native-browser-page')).toBe(originalPage);

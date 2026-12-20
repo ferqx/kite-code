@@ -36,19 +36,28 @@ test('recent directory returns scoped display order and exact snapshot pages wit
     await store.close();
     {
       using raw = new Database(join(dataRoot, profile, 'core.db'));
-      for (const [sessionId, , , time] of sessions)
+      for (const [sessionId, , , time] of sessions) {
+        raw.run(
+          "INSERT INTO message(id,session_id,seq,role,status,source_json) VALUES(?,?,1,'user','complete',?)",
+          [
+            sessionId,
+            sessionId,
+            JSON.stringify({ createdAt: sessionId === 'ordinary' ? 400 : time }),
+          ],
+        );
         raw.run(
           "UPDATE change_event SET type='message.updated',payload_json=? WHERE cursor=(SELECT MAX(cursor) FROM change_event WHERE scope_session_id=?)",
           [JSON.stringify({ format: 'kite.session-log', version: 1, occurredAt: time }), sessionId],
         );
+      }
     }
     store = await openSqliteStore({ dataRoot, profile });
     const page = await store.listSessionDirectory({ ...recent, limit: 2 });
     expect(
       page.items.map(({ session, seq, activity }) => [session.id, seq, activity?.updatedAt]),
     ).toEqual([
-      ['old-resumed', '1', 300],
-      ['ordinary', '2', 200],
+      ['ordinary', '1', 200],
+      ['old-resumed', '2', 300],
     ]);
     expect(page.nextAfterSeq).toBe('2');
     const cursor = {

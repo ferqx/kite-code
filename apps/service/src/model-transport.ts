@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { AgentError } from '@kite-ai/agent';
+import { AgentError } from '@kite-ai/agent/storage';
 import { WebFetchError } from '@kite-ai/agent/web-fetch';
 import { Agent, type Dispatcher, ProxyAgent } from 'undici';
-import { bypassed, type NetworkPolicy, proxyForNetworkPolicy } from './network-policy';
+import { bypassed, type NetworkPolicy, proxyForNetworkPolicy } from './network-routing';
 import { systemWebProxy } from './web-fetch-proxy';
 
 type Proxy = Awaited<ReturnType<typeof systemWebProxy>>;
@@ -136,4 +136,29 @@ export async function resolveModelTransport(
       { preconnect: (inputs.fetch ?? globalThis.fetch).preconnect },
     ),
   };
+}
+
+const openCodeGoBaseURL = 'https://opencode.ai/inference/go/openai/v1';
+
+/** OpenCode Go requires a stable conversation identifier on its current inference route. */
+export function providerModelFetch(baseURL: string, sessionId: string, transport: typeof fetch) {
+  if (baseURL.replace(/\/$/, '') !== openCodeGoBaseURL) return transport;
+  const session = `ses_${createHash('sha256').update(sessionId).digest('hex')}`;
+  return Object.assign(
+    (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (
+        url.href !== `${openCodeGoBaseURL}/chat/completions` &&
+        url.href !== `${openCodeGoBaseURL}/responses`
+      )
+        return Promise.reject(new AgentError('invalid_provider_endpoint'));
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      headers.set('user-agent', 'Kite-Code');
+      headers.set('x-opencode-session', session);
+      return transport(input, { ...init, headers, redirect: 'manual' });
+    },
+    { preconnect: transport.preconnect },
+  );
 }

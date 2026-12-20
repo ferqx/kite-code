@@ -78,7 +78,7 @@ export function confirmCancelledAgentStart(
       AND json_extract(start.request_json,'$.parentExecutionId')=carrier.id
       AND json_extract(start.receipt_json,'$.outcome')='cancelled_before_apply'
       AND NOT EXISTS (SELECT 1 FROM run WHERE origin_command_id=start.id)
-      AND EXISTS (SELECT 1 FROM change_event change JOIN command stop
+      AND EXISTS (SELECT 1 FROM ${db.recordedEvents} change JOIN command stop
         ON stop.id=json_extract(change.payload_json,'$.payload.userStopCommandId')
         WHERE change.scope_session_id=parent.session_id AND change.object_id=parent.id
           AND change.type='run.cancel_requested' AND stop.status='applied'
@@ -469,13 +469,13 @@ export function stableAgentsBody(
   );
   const items = identities.slice(0, limit).map((identity) => {
     const first = db.row(
-      `SELECT c.request_json ${base} AND s.id=? ORDER BY c.seq LIMIT 1`,
+      `SELECT c.id,c.request_json ${base} AND s.id=? ORDER BY c.seq LIMIT 1`,
       ...args,
       identity.id!,
     )!;
     const current = db.row(
       `SELECT c.*,e.id AS carrier_id,e.state AS carrier_state,e.reference_json,e.result_json,
-      e.child_configuration_json,e.child_session_id,s.context_selection_id ${base} AND s.id=? ORDER BY c.seq DESC LIMIT 1`,
+      e.origin_command_id,e.child_configuration_json,e.child_session_id,s.context_selection_id ${base} AND s.id=? ORDER BY c.seq DESC LIMIT 1`,
       ...args,
       identity.id!,
     )!;
@@ -669,7 +669,7 @@ export function listAgentEvents(db: SqliteOperations, input: ListAgentEventsInpu
     const predicate = `FROM change_event v LEFT JOIN execution e ON e.id=v.object_id
       LEFT JOIN command c ON c.id=e.origin_command_id
       LEFT JOIN command m ON m.id=v.object_id AND m.kind='agent.message'
-      WHERE v.scope_session_id=? AND (
+      WHERE v.scope_session_id=? AND v.type IN ('execution.finished','agent.message_ready') AND (
        (v.type='execution.finished' AND e.child_session_id IS NOT NULL AND c.kind='operation.agent'
         AND c.extension_id=? AND c.subject_id=? AND c.origin_store_id=? AND e.origin_store_id=c.origin_store_id)
        OR (v.type='agent.message_ready' AND m.mail_target_session_id=? AND m.subject_id=? AND m.origin_store_id=?
@@ -695,12 +695,15 @@ export function listAgentEvents(db: SqliteOperations, input: ListAgentEventsInpu
     const water = String(observedWater > floor ? observedWater : floor);
     if (after > BigInt(observation ? metadata.lastChangeCursor : water))
       throw new AgentError(observation ? 'receipt_unverifiable' : 'invalid_cursor');
-    const rows = db.rows(
-      `SELECT v.cursor,v.type,e.child_session_id,e.state,e.id AS carrier_id,c.id AS command_id,c.operation_key,m.session_id AS sender_session ${predicate} AND v.cursor>? ORDER BY v.cursor LIMIT ?`,
-      ...args,
-      after,
-      limit,
-    );
+    const rows =
+      after >= observedWater
+        ? []
+        : db.rows(
+            `SELECT v.cursor,v.type,e.child_session_id,e.state,e.id AS carrier_id,c.id AS command_id,c.operation_key,m.session_id AS sender_session ${predicate} AND v.cursor>? ORDER BY v.cursor LIMIT ?`,
+            ...args,
+            after,
+            limit,
+          );
     const events = rows.map((row) => ({
       seq: String(row.cursor),
       agentId: String(

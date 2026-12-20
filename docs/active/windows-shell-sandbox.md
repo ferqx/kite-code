@@ -16,11 +16,13 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 2026-11-30，Windows x64 用本机 Terminal 候选内的 Electron 44.3.0、Node 24.20.0 和配套 Runner V7，分别执行 Git Bash 与 PowerShell 的工作区写入和工作区外写入。两种工作区写入退出 0，均收到了实际输出。两种工作区外写入退出 1，目标文件均未创建。四个原 Job 都确认整树停止和暂存清理。Bun 驱动的 [Shell 原生回归](../../packages/agent/test/isolated/jobs/windows-shell.test.ts)另覆盖网络隔离范围、取消、宿主 EOF 和异常退出。[Service Auto 回归](../../apps/service/test/isolated/windows-shell-auto.test.ts)串行复验三例通过，覆盖两种 Shell 的审核及受限 PowerShell 的批准、拒绝和取消。原生 Shell 进程与单独的 Service 审批回归各按实际宿主取证。 [原 Windows Job 的 Node 回归](../../tests/isolated/unified-agent/windows-native-runtime.test.ts)
 
+无资源等待、无审批且当前策略直接允许的内置只读 Shell 可在各自的 Tool 和 Job 授权后直接提交。提交事务仍核对权限版本，Job 独立判定运行范围，进程启动仍由 Windows Runner 执行。
+
 Windows Git Shell 在 Auto 下由实际 Shell Job 核准默认范围和原装进程调用。受限运行时来自本次绑定的 Git 安装，默认允许工作区写入并使用离线环境，可核实的只读调用使用只读文件范围。原装进程按当前 Windows 用户的实际文件和网络能力审核，模型批准即满足逐项审批。高风险须核明授权与范围，待人工决定时零派发。严重风险和审核技术失败均终止。请求批准模式的原装进程由准确 Job 收取一次人工确认。受限准备失败不回退到原装执行，打开设置不运行 Bash。
 
 2026-12-07，Windows x64／Bun 1.4.4，以受控审核模型和真实 Service／SQLite／Shell 串行运行 [原装 Git Shell](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)与[受限 Git Bash 和 PowerShell](../../apps/service/test/isolated/windows-shell-auto.test.ts)，四例通过。原装完整范围在等待审核时零派发，批准后向隔离目录准确写入一次，确认清理。高风险、严重风险和超时均无人工卡及未授权效果。受限只读查询、工作区范围和请求批准模式按原回归观察。本轮未重建正式安装制品。
 
-原装 Git Bash 在同一轮装配中共用安装捕获。实际 Job 启动仍沿该捕获复核安装与本次目录。启用工作树工具时，并行探测其使用的 PowerShell，关闭结果待确认时保留装配失败。 [Windows Job](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)
+桌面 Service 启动时准备原装 Git Bash 安装信息和 PowerShell 版本，主、子会话及后续 Run 共用结果。设置页主动检查安装时更新后续装配，已派发的命令保留原绑定。普通 Shell 派发沿用绑定的解释器摘要、Git 和 ripgrep 路径。Service 核对工作目录和 Runner 文件身份，Runner 在创建进程前核对并固定解释器 EXE。Service 不逐命令读取 Bash、PowerShell、MSYS、IPC 库、Git 工具或 ripgrep 的内容。预热后对 DLL 和辅助程序的原地修改可能在本次运行中生效，普通命令的辅助程序变化由运行结果反映，不保证执行前发现。启用工作树工具时，并行探测其使用的 PowerShell，关闭结果待确认时保留装配失败。 [Windows Job](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)
 
 2026-11-28，Windows x64 的真实 Service／SQLite 以受控审核器验证 `date +%A` 只审核一次、零人工审批、实际输出星期、退出 0 并确认清理。带重定向的日期命令判为高风险，等待原卡期间文件没有变化，拒绝后仍无写入。严重风险零卡并拒绝，原装进程批准、任务取消及冷读也经过同一夹具。[原装 Git Shell 回归](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)
 
@@ -60,7 +62,7 @@ Windows 的通用命令查找使用原 Job 中可核实的查找结果，候选�
 
 2026-11-17 Windows x64 的独立 Kite 开发制品与本地受控 Provider 观察了设置读取、保存、首条消息接管、原会话继续和冷重开。启动环境中的 PowerShell 7.6.9 可选，保存后新会话执行 7.6.9，原会话继续执行 5.1.26100.10066。移除测试启动环境中的 7 路径后，设置提示回退，新会话执行 5.1.26100.10066。Provider 收到四个 Run 对应的实际版本，四条原生 Job 都返回 0 并确认进程树停止和清理。7 专属语法、实际版本输出和受限 Job 的[原生回归](../../packages/agent/test/isolated/permissions/powershell-command-policy.test.ts)独立通过。
 
-Git Bash 准备入口核实本机安装并异步准备一份受限运行时。只读与工作区写入使用该副本，完整文件范围直接使用原安装的 Bash。V7 Runner 按所选路径和解释器摘要启动。派发前核实所选路径的登记资产。实现与本机回归归 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。
+Windows 桌面 Service 就绪后在后台准备一份受限运行时。预热期间的受限命令等待同一结果，单个取消不打断准备；准备失败时不执行命令，不扩大权限。只读与工作区写入使用该副本，完整文件范围直接使用原安装的 Bash。V7 Runner 按所选路径和解释器摘要启动。受限启动使用副本校验返回的 Bash 身份，独立核实 Runner。仅在宿主确认只读计划不使用 rg 时省去其派发校验，动态命令和搜索仍核对绑定的工具。原地升级导致启动文件摘要变化时，新绑定共享一次重新准备。实现与本机回归归 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。
 
 2026-11-19，Windows x64／Bun 1.4.4／Git for Windows 2.56.1，分别通过构建后的 `windowsShellAssets` 和原生 Job 检查只读、工作区写入和完整文件范围下的两种联网设置。实际 Shell 映射证实完整文件范围启动原安装，受限范围使用私有副本。`file` 四次均能识别 PNG，区外写入仅在完整文件范围成功，四个 Job 均确认原进程树停止。以同一 V7 Runner 对照，两个原安装入口均在受限令牌下报 MSYS 信号管道 Win32 5。`bash.exe` 和原 MSYS DLL 的源摘要保持一致。 [实际 Job 回归](../../packages/agent/test/isolated/jobs/windows-shell.test.ts)
 
@@ -78,11 +80,11 @@ Git Bash 根据宿主 `PATH` 的 Git 和同一安装内的实际运行时确定�
 
 同日以 Electron 44.3.0 的 Native 源码开发制品和正常 Renderer 路径复测四组。持续观察提交、失败后等待、草稿输入、最终回复、文件可见及冷重开。每组只显示一个用户消息和最终回复，保留执行中输入的草稿。失败阶段无成品卡，后续成功 Job 的文件卡出现后正常重读。两次 Main 均正常退出，冷重开没有再次请求模型。验证范围为 Windows 源码开发制品及固定模型响应，正式安装资格沿原发布流程。
 
-Job 只有在 READY 核验与 GO 写入确认后进入 running。失败准入仍把原 handle 交回 Core，清理未知时保留停止能力与资源。确认未派发的准备失败正常释放资源。运行时以原 manifest 固定所选副本的完整文件摘要，每次派发重核。Runner 的 ACL 账本同步、关闭写句柄后再原子发布。Windows 临时访问或共享冲突仅在200ms内重试原替换，持续失败保留原账本并拒绝启动。连续替换、短冲突恢复与持续冲突零损坏由 [原生回归](../../native/windows-sandbox-runner/src/direct_workspace.rs)核验。
+Job 只有在 READY 核验与 GO 写入确认后进入 running。失败准入仍把原 handle 交回 Core，清理未知时保留停止能力与资源。确认未派发的准备失败正常释放资源。后台准备核实完整副本并读取清单。受限命令复用准备结果，启动前核验清单、关键文件和免审工具。Runner 的 ACL 账本同步、关闭写句柄后再原子发布。Windows 临时访问或共享冲突仅在200ms内重试原替换，持续失败保留原账本并拒绝启动。连续替换、短冲突恢复与持续冲突零损坏由 [原生回归](../../native/windows-sandbox-runner/src/direct_workspace.rs)核验。
 
 派发前完整资产校验已改为有界、可取消的异步读取，主动交还事件循环；取消和失败等待已开始读取关闭，确认零业务派发后才结算。多会话共享读取名额但独立持有校验状态，B 的读取未完成不会阻止 A 取消或 C 执行。每条命令仍创建独立 Bash／Job，不复用活进程；资源上限、完整身份与 SHA 守卫及本机回归归 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)，正式调度证据归 [Service](../../apps/service/README.md#默认-shell-装配)。
 
-同一解释器解析相同 PowerShell 命令可跨同一 Service 的权限层复用语法结构。每次判定复核解释器身份及本次工作区范围，沿原授权、派发与进程监督结算。 [权限 owner](../../packages/agent/src/permissions/README.md#权限策略与-shell-授权)
+同一解释器解析相同 PowerShell 命令可跨同一 Service 的权限层复用语法结构。语法命中时重算本次工作区范围，启动解析器或执行命令前核验解释器身份，沿原授权、派发与进程监督结算。 [权限 owner](../../packages/agent/src/permissions/README.md#权限策略与-shell-授权)
 
 同日扩大到32会话后，真实排队／32条同时执行、单独取消及准确关闭通过，完整校验保持进程内8路上限。随后按确认范围优化新鲜配置／权限检查调度、纯模型 schema 编译复用及 Windows 临时目录异步清理；无 profiler 的相同32会话夹具中，默认4槽最大心跳约1608→598ms，显式32槽约2858→553ms，原执行／取消／全关闭断言保持。会话锁路径、Store 序列化及 Artifact 持久发布仍有峰值，完整链路的响应性缺口尚未全部消除，不能据此宣称几十会话始终不卡。完整比较、实现 owner 与复现入口归 [Service](../../apps/service/README.md#默认-shell-装配)；正式默认并发、完整校验及逐条独立执行保持，没有引入进程池。
 
@@ -95,6 +97,10 @@ Job 只有在 READY 核验与 GO 写入确认后进入 running。失败准入仍
 配套 Service 通过固定的 Node 原生绑定调用 Win32。PowerShell、Git Bash、Git Worktree 和文档 helper 继续使用 Runner V7 与所属 Job。工作区加联网范围仍使用受限令牌，依赖系统 Schannel 的工具受该令牌的兼容性约束。 [Node 原生绑定](../../packages/agent/src/platform/native-ffi.ts)
 
 统一环境路径、后台隐藏窗口、可取消的工作区准备及未完成权限传播恢复归 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。PowerShell 与 Git Bash 的已核实只读调用使用现有 Runner V7 的 `read_only`，不加入可写工作区 capability。Git 查询还以原 Job 的活动进程上限阻止第三个进程。可写准备取消不能把部分继承标为完成，也不能忽略本次临时 ACL 撤销失败。已有业务进程继续核原完整 Job。
+
+Windows Git Bash 中，单条字面 `rg` 搜索可使用 `>/dev/null` 或 `1>/dev/null`。仅在解析树确认单个标准输出重定向、搜索参数和路径全部满足只读规则时，才由宿主固定程序和空设备。其他重定向仍进入普通权限判断。
+
+Windows Git Bash 的 `git status` 与 `rg` 两段字面命令仅在 `;` 或 `&&` 连接且逐段满足只读策略时按只读组合处理。授权绑定两段规范命令及连接符。两段分别进入离线只读沙箱，Git 段保留进程数上限，失败不回退重跑原脚本。
 
 业务允许／拒绝只由统一权限与计划／角色上限决定。Tool 和真实 Job 按各自原身份授权；runner 只消费最终 markDispatching 接纳的父／子范围交集，不按默认范围覆盖批准，也不再安装独立命令拒绝脚本。范围外的 OS 访问失败、坏协议／资产身份及清理未知仍按执行事实报告，不构成新的业务审批。批准外部写入后，完整文件范围可实际执行；不因它位于 Workspace 外在 Shell 层再拒一次。
 
@@ -196,6 +202,8 @@ Full 正交：Planning + Full 可直接执行但仍保留 Plan lifecycle。只�
 后复活。
 
 ## 当前 backend 选择
+
+配套桌面可预先创建尚未接收请求的 Windows Runner，空闲时不发出 READY。领取后仍由原 Job 发送请求、核验 READY、确认未取消并发送 GO。不得复用已收到命令的进程、权限令牌或工作区授权。备用进程不足时直接启动，收到请求后不因失败重发。
 
 旧架构的 V6 Windows runtime 使用以下 outcome：
 

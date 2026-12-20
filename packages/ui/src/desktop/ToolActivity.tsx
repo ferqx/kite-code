@@ -652,10 +652,12 @@ export function ToolActivity({
           : (renderChildren(message.id.slice(5), !shell || open, message.id) ?? null);
     return projectedChildren;
   };
-  const approval = grouped ? undefined : approvalLabel(message);
-  const pendingReview = messages.some(
+  const reviewing = messages.find(
     (item) => !executionUnconfirmed(item) && !item.settled && automaticChecking(item),
   );
+  const pendingReview = !!reviewing;
+  const approvalMessage = grouped ? reviewing : message;
+  const approval = approvalMessage && approvalLabel(approvalMessage);
   const requestedApplication =
     !grouped && pendingReview ? message.shell?.guiApplicationName : undefined;
   const summaryTraceStatus =
@@ -857,9 +859,9 @@ export function ToolActivity({
           {uiText('requestedApp', [requestedApplication])}
         </span>
       )}
-      {approval && (
+      {approval && approvalMessage && (
         <ToolApproval
-          message={message}
+          message={approvalMessage}
           label={approval}
           insideSummary={canExpand || !!childDetail || followUp || multiplePages}
           summaryFocused={approvalFocused}
@@ -964,7 +966,9 @@ export function ToolActivity({
                   </Button>
                 )}
               </TraceTitle>
-              {approval && <ToolApproval message={message} label={approval} />}
+              {approval && approvalMessage && (
+                <ToolApproval message={approvalMessage} label={approval} />
+              )}
             </div>
           </TraceLine>
         ) : canExpand || ((multiplePages || followUp) && !directTraceDetails) ? (

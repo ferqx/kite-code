@@ -156,6 +156,41 @@ function sortSessions(sessions: readonly SessionSummary[]) {
   return sorted;
 }
 
+// Retain only the ordering inputs and permutation. Status and title updates
+// still render the newest rows without running the comparator again.
+function sameFirstSort(a: SessionSummary['localFirstSort'], b: SessionSummary['localFirstSort']) {
+  if (a === b) return true;
+  if (!a || !b || a.sentAt !== b.sentAt || a.earlierSessions.size !== b.earlierSessions.size)
+    return false;
+  for (const id of a.earlierSessions) if (!b.earlierSessions.has(id)) return false;
+  return true;
+}
+
+function createSessionOrder() {
+  let keys: Pick<SessionSummary, 'sessionId' | 'updatedAt' | 'localFirstSort'>[] = [];
+  let order: number[] = [];
+  return (rows: readonly SessionSummary[]) => {
+    if (
+      rows.length !== keys.length ||
+      rows.some(
+        (row, i) =>
+          row.sessionId !== keys[i]!.sessionId ||
+          row.updatedAt !== keys[i]!.updatedAt ||
+          !sameFirstSort(row.localFirstSort, keys[i]!.localFirstSort),
+      )
+    ) {
+      keys = rows.map(({ sessionId, updatedAt, localFirstSort }) => ({
+        sessionId,
+        updatedAt,
+        localFirstSort,
+      }));
+      const indexes = new Map(rows.map((row, index) => [row, index]));
+      order = sortSessions(rows).map((row) => indexes.get(row)!);
+    }
+    return order.map((index) => rows[index]!);
+  };
+}
+
 function navigateSessionRows(event: KeyboardEvent<HTMLElement>) {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
   const buttons = Array.from(
@@ -905,7 +940,9 @@ function ManagedSectionHeading({
 function organizeSessionDirectory(
   workspaces: readonly WorkspaceSummary[],
   sections: readonly SessionSection[],
+  ordered: ReturnType<typeof createSessionOrder>,
 ) {
+  const grouped: SessionSummary[] = [];
   const pinned: SessionSummary[] = [];
   const groups = new Map(sections.map((section) => [section.id, [] as SessionSummary[]]));
   const unreadSections = new Set<string>();
@@ -917,17 +954,19 @@ function organizeSessionDirectory(
       if (session.sectionId && session.hasUnreadTurn) unreadSections.add(session.sectionId);
       const destination = session.pinned ? pinned : groups.get(session.sectionId ?? '');
       if (!destination) return true;
-      destination.push(session);
+      grouped.push(session);
       return false;
     });
     if (ungrouped.length !== workspace.sessions.length)
       projectSessions.set(workspace.id, ungrouped);
   }
+  for (const session of ordered(grouped))
+    (session.pinned ? pinned : groups.get(session.sectionId!)!).push(session);
   return {
-    pinned: sortSessions(pinned),
+    pinned,
     sections: sections.map((section) => ({
       ...section,
-      sessions: sortSessions(groups.get(section.id) ?? []),
+      sessions: groups.get(section.id) ?? [],
       hasUnread: unreadSections.has(section.id),
     })),
     projectSessions,
@@ -968,7 +1007,8 @@ const Workspace = memo(function Workspace({
   useLayoutEffect(() => {
     if (focusedSession) openWorkspace();
   }, [focusedSession, openWorkspace]);
-  const sortedSessions = useMemo(() => sortSessions(projectSessions), [projectSessions]);
+  const ordered = useMemo(createSessionOrder, []);
+  const sortedSessions = useMemo(() => ordered(projectSessions), [ordered, projectSessions]);
   const sessions = useMemo(
     () => sortedSessions.slice(0, visibleCount),
     [sortedSessions, visibleCount],
@@ -1142,12 +1182,13 @@ export function Sidebar({
   const trackSessionMove = useCallback<TrackSessionMove>((id, trigger) => {
     movedSession.current = { id, trigger };
   }, []);
+  const ordered = useMemo(createSessionOrder, []);
   const organization = useMemo(
     () =>
       actions.sessionSections
-        ? organizeSessionDirectory(props.workspaces, actions.sessionSections)
+        ? organizeSessionDirectory(props.workspaces, actions.sessionSections, ordered)
         : undefined,
-    [actions.sessionSections, props.workspaces],
+    [actions.sessionSections, props.workspaces, ordered],
   );
   useLayoutEffect(() => {
     const trigger = removedSectionTrigger.current;

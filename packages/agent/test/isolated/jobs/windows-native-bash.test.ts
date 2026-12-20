@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'n
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { setImmediate } from 'node:timers/promises';
 import {
   type JobContext,
   type JobEvent,
@@ -22,7 +21,6 @@ async function cancelExplicitWorkdirRecheck(
   authority: Awaited<ReturnType<typeof createShellConfiguration>>,
   cwd: string,
   control: string,
-  git: string,
 ) {
   const job = authority.extensions
     .flatMap((extension) => extension.jobs ?? [])
@@ -64,63 +62,25 @@ async function cancelExplicitWorkdirRecheck(
   }).authorize(request);
   expect(accepted.allowed).toBe(true);
 
-  // The outer dispatch checks Bash and its DLL. The new workdir backend
-  // opens this Git executable during pre-launch verification of the shared capture.
-  const opened = Promise.withResolvers<fs.FileHandle>();
-  const release = Promise.withResolvers<void>();
-  const open = fs.open;
-  const opening = spyOn(fs, 'open').mockImplementation(async (path, ...args) => {
-    const handle = await open(path, ...args);
-    if (path === git) {
-      opened.resolve(handle);
-      await release.promise;
-    }
-    return handle;
-  });
-  let settled = false;
+  // Cancel during asynchronous workdir preparation without relying on a Git file read.
   let unexpectedHandle: JobHandle | undefined;
-  const attempt = job
-    .start(input, { ...request, dispatchAuthorization: accepted })
-    .then(
-      (handle) => {
-        unexpectedHandle = handle;
-        return handle;
-      },
-      (error: unknown) => {
-        if (error instanceof JobStartError) unexpectedHandle = error.handle;
-        return error;
-      },
-    )
-    .finally(() => {
-      settled = true;
-    });
+  const attempt = job.start(input, { ...request, dispatchAuthorization: accepted }).then(
+    (handle) => {
+      unexpectedHandle = handle;
+      return handle;
+    },
+    (error: unknown) => {
+      if (error instanceof JobStartError) unexpectedHandle = error.handle;
+      return error;
+    },
+  );
   try {
-    const handle = await Promise.race([
-      opened.promise,
-      attempt.then(() => {
-        throw Error('native_asset_recheck_missing');
-      }),
-    ]);
-    const reads = spyOn(handle, 'read');
-    try {
-      controller.abort(new Error('cancelled_during_native_assets'));
-      await setImmediate();
-      expect(settled).toBe(false);
-      release.resolve();
-      expect(await attempt).toMatchObject({
-        name: 'JobStartError',
-        message: 'cancelled_during_native_assets',
-        handle: undefined,
-      });
-      expect(reads).not.toHaveBeenCalled();
-      expect(handle.fd).toBe(-1);
-    } finally {
-      reads.mockRestore();
-    }
+    controller.abort(new Error('cancelled_during_workdir'));
+    expect(await attempt).toMatchObject({
+      name: 'JobStartError',
+      handle: undefined,
+    });
   } finally {
-    release.resolve();
-    await attempt;
-    opening.mockRestore();
     if (unexpectedHandle) await job.dispose(unexpectedHandle);
   }
   expect(existsSync(join(cwd, input.workdir, 'cancelled.txt'))).toBe(false);
@@ -213,7 +173,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       );
     }
     expect(existsSync(join(cwd, 'detached.txt'))).toBe(false);
-    await cancelExplicitWorkdirRecheck(authority, cwd, control, installed.git);
+    await cancelExplicitWorkdirRecheck(authority, cwd, control);
     const context = (id: string): JobContext => ({
       executionId: id,
       sessionId: 'owned',
@@ -245,31 +205,20 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         opened.mockRestore();
       }
     })();
-    const open = fs.open;
-    const missingGit = spyOn(fs, 'open').mockImplementation((path, ...args) => {
-      if (path === installed.git) return Promise.reject(new Error('fixture_installation_changed'));
-      return open(path, ...args);
-    });
-    try {
-      await expect(
-        native.start({ command: 'printf forbidden > changed.txt' }, context('changed')),
-      ).rejects.toMatchObject({
-        name: 'JobStartError',
-        message: 'fixture_installation_changed',
-        handle: undefined,
+    const dispatchReads = spyOn(fs, 'open');
+    const first = await native
+      .start(
+        {
+          command:
+            "printf 'owned' > ../approved.txt; /usr/bin/cygpath -w /usr/bin/bash.exe; git --version",
+        },
+        context('approved'),
+      )
+      .finally(() => {
+        const paths = dispatchReads.mock.calls.map(([path]) => path);
+        dispatchReads.mockRestore();
+        for (const asset of installed.launchIdentities) expect(paths).not.toContain(asset.path);
       });
-      expect(existsSync(join(cwd, 'changed.txt'))).toBe(false);
-      expect(readdirSync(control)).toEqual([]);
-    } finally {
-      missingGit.mockRestore();
-    }
-    const first = await native.start(
-      {
-        command:
-          "printf 'owned' > ../approved.txt; /usr/bin/cygpath -w /usr/bin/bash.exe; git --version",
-      },
-      context('approved'),
-    );
     const stream: JobEvent[] = [];
     for await (const event of native.observe(first)) stream.push(event);
     await native.dispose(first);

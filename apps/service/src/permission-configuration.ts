@@ -43,12 +43,13 @@ import type { createMcpSourceConfiguration } from './mcp-source-configuration';
 import { mcpToolPermissionDescription } from './mcp-tool-permissions';
 import { isSupportedModelProvider } from './model-providers';
 import { createPermissionManagement, type PermissionManagementPort } from './permission-management';
+import { decisionSession, withDecisionRoot } from './permission-observation';
 import {
   readBoundPlanningSuccessor,
   readLatestApprovedPlan,
   readPlanningPermissionState,
 } from './planning-configuration';
-import { resolveSessionExecutionRoot } from './session-execution-root';
+import { resolveDecisionRoot } from './session-execution-root';
 import type { createTaskConfiguration } from './task-configuration';
 import type { createWebFetchConfiguration } from './web-fetch-configuration';
 import { webSearchTestActionId, webSearchTestExtensionId } from './web-search-test';
@@ -253,28 +254,35 @@ export function createDefaultPermissionConfiguration(options: {
         subjectId: command.subjectId,
       };
     }
-    const selected = await policyRuntime.getSession(original.sessionId);
+    const selected = await decisionSession(policyRuntime, original.sessionId);
     if (!selected) throw new AgentError('session_not_found');
     // Every decision observes the same mode, trust and session version.
     // Directory-independent effects require no filesystem authority.
     const scope = `workspace:${selected.workspaceId}`;
-    const mode = await managed.readMode(original);
     const physical = unavailableWorkspace === undefined;
-    const binding = physical
-      ? await resolveSessionExecutionRoot(policyRuntime, request)
-      : undefined;
-    const root =
-      binding?.binding ??
-      (await policyRuntime.getSessionExecutionRoot({ sessionId: request.sessionId }));
-    const project =
+    // Independent reads within this decision only. Drain every reader before
+    // releasing the binding and keep the previous error precedence.
+    const [modeRead, bindingRead, projectRead] = await Promise.allSettled([
+      managed.readMode(original),
+      physical ? resolveDecisionRoot(policyRuntime, request) : undefined,
       physical || isWorktreeExit(request)
-        ? await managed.readTrust({
+        ? managed.readTrust({
             workspaceOnly: true,
             expectedStoreId: original.expectedStoreId,
             subjectId: original.subjectId,
             workspaceId: selected.workspaceId,
           })
-        : undefined;
+        : undefined,
+    ]);
+    if (modeRead.status === 'rejected') throw modeRead.reason;
+    if (bindingRead.status === 'rejected') throw bindingRead.reason;
+    const mode = modeRead.value;
+    const binding = bindingRead.value;
+    const root =
+      binding?.binding ??
+      (await policyRuntime.getSessionExecutionRoot({ sessionId: request.sessionId }));
+    if (projectRead.status === 'rejected') throw projectRead.reason;
+    const project = projectRead.value;
     const saved =
       !project && unavailableWorkspace === 'independent-tools'
         ? await policyRuntime.readHostControl({
@@ -635,9 +643,9 @@ export function createDefaultPermissionConfiguration(options: {
       ),
     });
     const shellRegistries = new WeakMap<typeof shell, typeof toolBehaviorRegistry>();
-    shellRegistries.set(shell, toolBehaviorRegistry);
-    const shellBehavior = async (request: AuthorizationRequest) => {
-      const selected = (await input.shellForRequest?.(request)) ?? shell;
+    // The general registry resolves the execution root for independent calls.
+    // Here we already selected it, including for a delegated child.
+    const shellBehavior = (selected: typeof shell, request: AuthorizationRequest) => {
       let registry = shellRegistries.get(selected);
       if (!registry) {
         registry = createToolBehaviorRegistry({
@@ -653,15 +661,17 @@ export function createDefaultPermissionConfiguration(options: {
       return registry.get(request);
     };
     type DescriptionView = 'ordinary' | 'planning';
-    type RefineCapability = (
-      request: AuthorizationRequest,
-      view: DescriptionView,
-      policy?: Readonly<PermissionPolicySnapshot>,
-    ) =>
-      | Partial<CapabilityDescription>
-      | null
-      | undefined
-      | Promise<Partial<CapabilityDescription> | null | undefined>;
+    type RefineCapability =
+      | 'shell'
+      | ((
+          request: AuthorizationRequest,
+          view: DescriptionView,
+          policy?: Readonly<PermissionPolicySnapshot>,
+        ) =>
+          | Partial<CapabilityDescription>
+          | null
+          | undefined
+          | Promise<Partial<CapabilityDescription> | null | undefined>);
     const actual = new Map<
       string,
       { description: CapabilityDescription; refine?: RefineCapability }
@@ -672,8 +682,6 @@ export function createDefaultPermissionConfiguration(options: {
         description,
         refine,
       });
-    const refineShell: RefineCapability = async (request, _view, policy) =>
-      ((await input.shellForRequest?.(request)) ?? shell).describeRequest(request, policy);
     const refineTask: RefineCapability = (request, view) =>
       view === 'ordinary' ? describeDefaultTask(request) : undefined;
     const describeRegistered = async (
@@ -697,7 +705,14 @@ export function createDefaultPermissionConfiguration(options: {
         const mcpDescription = mcpSources.describe(request) ?? selectedMcp.describe(request);
         return mcpDescription ? mcpToolPermissionDescription(mcpDescription) : null;
       }
-      const refinement = await entry.refine?.(request, view, policy);
+      // Resolve the original execution root once for both parts of this description.
+      // Final authorization and the dispatch read set remain independent.
+      const selectedShell =
+        entry.refine === 'shell' ? ((await input.shellForRequest?.(request)) ?? shell) : undefined;
+      const refinement =
+        typeof entry.refine === 'function'
+          ? await entry.refine(request, view, policy)
+          : await selectedShell?.describeRequest(request, policy);
       const { kind, definitionId, definitionVersion, ...facts } = refinement ?? {};
       if (
         (kind !== undefined && kind !== entry.description.kind) ||
@@ -718,20 +733,28 @@ export function createDefaultPermissionConfiguration(options: {
       const description = mcpOwned
         ? mcpToolPermissionDescription(registeredDescription)
         : registeredDescription;
-      const behavior =
-        entry.refine === refineShell
-          ? await shellBehavior(request)
-          : toolBehaviorRegistry.get(request);
-      // Planning's metadata-only read has no candidate consumer. Real policy reads
-      // retain candidates even when that policy already allows the operation.
+      const behavior = selectedShell
+        ? shellBehavior(selectedShell, request)
+        : toolBehaviorRegistry.get(request);
+      // A native read-only handoff only schedules the Job. That Job owns
+      // the executable grant, so the Tool has no prefix candidate to resolve.
       const grantOffers =
         policy !== undefined &&
         behavior?.grantOffers &&
         description.hardAllowed &&
         !description.requiresApproval &&
         !description.safeRead &&
+        !description.readOnlyShellHandoff &&
         !(behavior.autoReview === 'none' && policy?.mode === 'auto')
-          ? await behavior.grantOffers(request, policy.mode)
+          ? await behavior.grantOffers(
+              request,
+              policy.mode,
+              selectedShell &&
+                (request.definitionId === 'shell.execute' ||
+                  request.definitionId === 'shell.command')
+                ? refinement?.commandDigest
+                : undefined,
+            )
           : undefined;
       return {
         ...description,
@@ -816,7 +839,7 @@ export function createDefaultPermissionConfiguration(options: {
         return !shellOwned ? { autoReview: 'none' } : {};
       };
       const refine: RefineCapability | undefined = shellOwned
-        ? refineShell
+        ? 'shell'
         : extension === files.extension
           ? async (request, _view, policy) => {
               if (input.workspaceUnavailable?.()) {
@@ -1002,6 +1025,16 @@ export function createDefaultPermissionConfiguration(options: {
         );
         if (requirePlan && state.status === 'disabled')
           throw new AgentError('planning_run_obligation_unavailable');
+        // These branches of permissionGate depend only on the planning state.
+        // The ordinary policy has already classified the exact command.
+        if (state.status === 'disabled' || state.status === 'approved' || request.kind === 'model')
+          return planning.permissionGate({
+            request,
+            state,
+            identity,
+            planFileEdit: false,
+            capability: null,
+          });
         const description = await describeRegistered(request, 'planning');
         return planning.permissionGate({
           request,
@@ -1017,6 +1050,14 @@ export function createDefaultPermissionConfiguration(options: {
       },
     });
     const permissions: RuntimeOptions['permissions'] = {
+      ...(!authority.permissions &&
+      !authority.permissionPolicy &&
+      !options.externalPermissionAuthority &&
+      !requirePlan &&
+      !input.interactivePlan &&
+      !input.revisionOnly
+        ? { immediateShellReads: true as const }
+        : {}),
       toolDispatchOrder: planningPermissions.toolDispatchOrder,
       consumesExecutionConfirmation:
         planningPermissions.consumesExecutionConfirmation?.bind(planningPermissions),
@@ -1098,7 +1139,9 @@ export function createDefaultPermissionConfiguration(options: {
             revision: 'mcp-registered-tool-1',
             reason: 'tool_not_available',
           };
-        const authorized = await planningPermissions.authorize(request);
+        const authorized = await withDecisionRoot(options.readRuntime(), request, () =>
+          planningPermissions.authorize(request),
+        );
         const checkRequest = authorized.check?.request;
         const serverIdentity = selectedMcp.connectionIdentity(request);
         const decision =

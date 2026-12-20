@@ -407,6 +407,8 @@ Browser 配置使用的 guardian locator 在本次开发 Service 的 JS 入口�
 
 Main／preload及其IPC投影变更，包括被 Main 导入打包的 `src` 共享 helper（如 [tool-request-target](../src/tool-request-target.ts)），必须退出并重新启动`desktop:dev`，沿新启动构建加载；只刷新页面或新建会话不会替换旧主进程。重新启动沿原development profile读取已保存会话，不需重新提问或重跑工具；进程内未发送内容须按原草稿边界保留。完整操作边界归[本地开发](../../../docs/development/local-development.md)。
 
+开发热重载在定时任务正在提交或 Service 忙时返回 deferred，不关闭现有窗口、调用方或任务。Service 的关闭回执丢失且状态无法核实时，暂停领取并返回 deferred。父端每两秒重试同一候选，有新保存时才重新构建。Main 在此期间只查询原 Service。确认原 Service 已停止接纳工作后接管，确认仍接纳工作时恢复定时任务领取，下一轮再检查能否切换。Main 在保存草稿后通过已有的 if_idle 接口原子确认空闲并停止接纳新工作；若有任务抢先进入，释放草稿屏障并继续等待。见[重载队列测试](../../../tests/isolated/unified-agent/development-desktop-reload.test.ts)和[Main 生命周期测试](../test/isolated/native-main-scheduling-lifecycle.test.ts)。
+
 [Main重载](../electron/main.ts)的developmentReload只表示本次在途更新，成功或失败结算后均释放自身latch，原失败照实返回；不把Renderer load失败伪装成更新成功。[父控制通道](../../../scripts/development/desktop-reload.ts)收到准确匹配的`ok:false`只拒绝本次pending，后续新的明确保存才可提交新版本，不自动重投原版本。Main下一次仍先走原close门禁：closingNativeResources的原失败保持sticky，switchingService和quitting继续拒绝不安全开启，未知cleanup不会因新保存被改成已确认。ACK缺失、身份不符后没有匹配回执、断线、停止或timeout仍锁存通道未知／停止，不自动切换或重发。
 
 2026-10-30，macOS arm64／Bun1.4.2，`3c45bbb0c`加当前浏览器工作树：`bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-main-scheduling-lifecycle.test.ts tests/isolated/unified-agent/development-desktop-reload.test.ts`完整两文件48项通过、3项Windows平台跳过、547断言，Desktop类型、根`tsc --noEmit`与定向Biome通过。新增用例先复现settled失败永久占位，再核实际保存队列→认证TCP→reload响应的明确失败、下一新保存和停止零重发，以及原cleanup unknown、quitting和SIGTERM等待准确Service资源。这些是原Main模块的受控端口、构建与loopback证据，没有启动真实客户端或模型，不能补造此前退出unknown的正常回执。

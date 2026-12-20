@@ -677,8 +677,14 @@ export function NativeChildDetail({
           historyStart={facts?.historyStart}
           openingInputIds={openingInputIds}
           earlierHistoryPending={facts?.preview === true && detail?.loading === true}
+          onEarlierHistory={
+            readingActive && facts?.beforeSeq && detail?.executionId
+              ? () => onOpeningNeedsHistory?.(sessionId, detail.executionId!, true)
+              : undefined
+          }
           onOpeningNeedsHistory={(needed) => {
-            if (detail?.executionId) onOpeningNeedsHistory?.(sessionId, detail.executionId, needed);
+            if (readingActive && detail?.executionId)
+              onOpeningNeedsHistory?.(sessionId, detail.executionId, needed);
           }}
           retainedPresentation={!!facts && !!detail?.loading}
           selected

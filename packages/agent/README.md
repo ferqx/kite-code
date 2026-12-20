@@ -37,6 +37,10 @@ Windows 配套桌面的 Run Worker 执行已核实引用的存档整读、在内
 
 ## 工具反馈与任务质量
 
+Shell Tool 负责提交，Job 负责启动进程。两者独立授权。默认宿主的只读调用若无需资源或审批等待，且具备执行根、信任和两级模式版本，可在本次授权后直接进入派发检查。提交前仍核对上下文、必要条件和取消状态，Store 在同一事务核对控制版本。需要等待、人工确认、模型审核、授权复用或自定义策略时保留独立复核。
+
+仅包含不同路径的内置文件读取和 Shell 执行的批次可并行核对权限。各层策略一致确认只读后，后项不必等待前项完成派发。Windows 原生 Shell 的只读交接标记只用于工具调度，Job 仍独立进行权限、审批与沙箱核对。同路径、恢复和混合写入批次保留既有顺序。仅注册子任务准入的 Job 等待相应名额。无资源队列且无子任务准入的 Job 不创建资源等待监听，仍执行派发前的授权核对。
+
 默认 Service 通过 [SessionPrefix](src/runtime/session-prefix.ts) 复用首份主请求的系统消息和常驻工具定义，按当前分支接续已发送的消息。工作区失效时按步骤快照临时过滤原工具表，正常轮次仍能复用原始绑定。内置计划工具按当前 Run 选择，前一轮没有计划也能进入新计划，退出后不保留额外工具。无法按原顺序匹配前缀时以 `session_prefix_mismatch` 停止发送，缺失首份工具表或绑定时以 `session_prefix_unavailable` 停止恢复。压缩后以摘要和保留片段继续追加。执行仍核对当前绑定和授权。工作树切换时，当前目录和对应根指令随用户角色的目录更新一起追加。冷恢复若已有封存前缀，首次文件读取校验也恢复原前缀，不以局部读取初始化系统段。
 
 模型返回采用[独立呈现边界](src/model-tools.README.md#结果呈现)：工作区读取集中呈现关键事实及范围，成功 child Source 前置原文证据再给完整报告；原 Store、消息与 Artifact 保持不变。实际呈现先进入预算、压缩及输入封存，未知版本或形状保留原格式。该变化的固定模型配对效果与剩余语义错误由任务质量 owner 记录，不改变完成状态或权限。
@@ -373,7 +377,7 @@ MCP 连接 Job 的生命周期可能覆盖整个会话，不占普通 Shell 的�
 
 Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍有 holder 或 waiter 的原 Semaphore。最后许可归还或没有取得许可的取消结束后，核空闲和 Map 中的原对象身份再删除键；handoff 继续保留预留许可，迟到重复 release 不能删除同 key 的新 owner。serial→slot 获取和逆序释放保持，未确认 Job 仍保留其原 permit。
 
-内置 Shell Job 不再使用逐会话或 Runtime 共用的并发槽，可信宿主显式设置的 `processConcurrency`（默认 4）也不限制 Shell。该参数仍管理使用该资源的非 Shell 任务。默认内置浏览器不占此额度。跨轮次仍按持久 Job 的原会话和执行标识处理授权、取消与清理。[Shell 并行与资源隔离回归](test/isolated/tools/shell/process-capacity.test.ts)
+内置 Shell Job 不再使用逐会话或 Runtime 共用的并发槽，可信宿主显式设置的 `processConcurrency`（默认取可用逻辑处理器数的一半与内存限额的整 GiB 数中的较小值，向下取整且至少为 1）也不限制 Shell。该参数仍管理使用该资源的非 Shell 任务。默认内置浏览器不占此额度。跨轮次仍按持久 Job 的原会话和执行标识处理授权、取消与清理。[Shell 并行与资源隔离回归](test/isolated/tools/shell/process-capacity.test.ts)
 
 [真实串行资源回归](test/isolated/resources/serial.test.ts)沿公共 Runtime／SQLite 完成普通 Tool 的完整结果、第二 Run 取消后的原 unknown 事实和冷只读原 View／metadata／cursor，另用同一原 owner 核排队取消、独立键、handoff、旧 release 与新 owner。空闲索引归还不代表原 RSS 或整个 Runtime 资源资格。
 

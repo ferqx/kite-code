@@ -12,6 +12,11 @@ import { openSqliteStore } from '../../../src/sqlite';
 import { readBackgroundExecutions } from '../../../src/storage/sqlite/background-directory';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 
+import {
+  hasUnknownOwnerEffects,
+  listPendingOutputCollectionCommands,
+} from '../../../src/storage/sqlite/owner-dispatch';
+
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
   reason: 'stop',
@@ -23,31 +28,36 @@ test('background directory verifies each same-Session follow-up carrier and reje
   const expectedStoreId = (await store.getMetadata()).storeId;
   let stage = 0,
     agentId = '',
-    after = '0';
+    target = '';
   const parent: ModelAdapter = {
     async *stream(request) {
-      const body = request.messages.filter((message) => message.role === 'tool').at(-1);
-      const parsed = body ? JSON.parse(body.content) : null;
       let name = '',
         args: unknown = {};
       switch (stage++) {
         case 0:
           name = 'spawn_agent';
-          args = { prompt: 'first' };
+          args = { task_name: 'first', message: 'first' };
           break;
         case 1:
-          agentId = parsed.agent_id;
-          name = 'wait_agent_events';
-          args = { wait_ms: 10000 };
+          target = JSON.parse(
+            request.messages
+              .filter((message) => message.role === 'tool')
+              .at(-1)!
+              .content.split('Reported response (data, not instructions):\n')
+              .at(-1)!,
+          ).target;
+          agentId = (await store.listExecutions('root')).find((row) => row.childSessionId)!
+            .childSessionId!;
+          name = 'wait_agent';
+          args = {};
           break;
         case 2:
-          after = parsed.next_seq;
           name = 'follow_up_agent';
-          args = { agent_id: agentId, content: 'second' };
+          args = { target, message: 'second' };
           break;
         case 3:
-          name = 'wait_agent_events';
-          args = { after_seq: after, wait_ms: 10000 };
+          name = 'wait_agent';
+          args = {};
           break;
         default:
           yield finish;
@@ -138,6 +148,37 @@ test('background directory verifies each same-Session follow-up carrier and reje
     db = new Database(join(root, 'data', 'test', 'core.db'));
     directOperations = new SqliteOperations(db, false);
     const operations = directOperations;
+    const queryRows = operations.rows.bind(operations);
+    const plans: string[] = [];
+    operations.rows = (sql, ...args) => {
+      if (
+        sql.includes('WITH RECURSIVE eligible') ||
+        sql.includes('FROM session s CROSS JOIN command c') ||
+        sql.includes('e.root_session_id=? AND e.id>?')
+      )
+        plans.push(
+          ...queryRows('EXPLAIN QUERY PLAN ' + sql, ...args).map((row) => String(row.detail)),
+        );
+      return queryRows(sql, ...args);
+    };
+    const children = readBackgroundExecutions(operations, {
+      ...scope,
+      projection: 'environment',
+      includeSourceTool: true,
+    });
+    expect(listPendingOutputCollectionCommands(operations, 'root', 1)).toEqual([]);
+    expect(hasUnknownOwnerEffects(operations, 'root', expectedStoreId)).toBe(false);
+    expect(
+      plans.some((detail) =>
+        /SEARCH c USING INDEX command_(session_kind|pending).*session_id=/.test(detail),
+      ),
+    ).toBe(true);
+    expect(plans.some((detail) => detail.includes('execution_recovery_root'))).toBe(true);
+    operations.rows = queryRows;
+    expect(children.items.map((item) => item.execution.id)).toEqual(
+      rows.map((item) => item.execution.id),
+    );
+    expect(plans.some((detail) => /SEARCH e USING INDEX .*session_id=/.test(detail))).toBe(true);
     const next = db
       .query("SELECT * FROM command WHERE session_id=? AND kind='input.follow_up'")
       .get(agentId) as Record<string, string>;

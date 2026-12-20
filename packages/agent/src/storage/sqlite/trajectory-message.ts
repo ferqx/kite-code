@@ -3,6 +3,7 @@ import { trajectoryEventSchema, trajectoryIdentityPayload } from '@kite-ai/traje
 import { isImageObservation } from '../../execution/image-window';
 import { canonicalJson } from '../../json';
 import type { Json } from '../types';
+import { expandEvent } from './event-storage';
 import type { SqliteOperations } from './operations';
 import { startupWorktreeMessageId } from './startup-worktree';
 
@@ -362,12 +363,12 @@ export function trajectoryMessage(
     return null;
   let messageOriginStoreId: string | undefined;
   const prior = db.row(
-    "SELECT cursor,scope_session_id,object_id,type,trajectory_fact_json FROM change_event WHERE scope_session_id=? AND object_id=? AND type='message.updated' ORDER BY cursor DESC LIMIT 1",
+    `SELECT cursor,scope_session_id,object_id,type,trajectory_fact_json FROM ${db.recordedEvents} WHERE scope_session_id=? AND object_id=? AND type='message.updated' ORDER BY cursor DESC LIMIT 1`,
     sessionId,
     message.id!,
   );
   const fact = json(prior?.trajectory_fact_json);
-  const original = trajectoryEventSchema.safeParse(fact?.event);
+  const original = trajectoryEventSchema.safeParse(expandEvent(fact?.event));
   if (
     fact?.format === 'kite.trajectory-fact' &&
     fact.version === 1 &&

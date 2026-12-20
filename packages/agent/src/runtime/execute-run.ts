@@ -212,7 +212,8 @@ export async function executeRunWithThread(
             : undefined;
         let applied = 0;
         // One owner serializes safe checkpoints; the final dispatch/finish transaction closes races.
-        for (let batch = 0; batch < 4; batch++) {
+        // Steer is applied only outside a Tool batch. Keep the mailbox and cancellation checkpoints.
+        for (let batch = 0; !toolBatchActive && batch < 4; batch++) {
           const page =
             (batch === 0 ? intake?.inputs : undefined) ??
             (await this.options.store.getPendingInputQueue({
@@ -465,8 +466,8 @@ export async function executeRunWithThread(
           workspaceId: session.workspaceId,
         })
       : null;
-    const readCapabilities = (originalSnapshot?: Json) =>
-      this.readRunCapabilities(command, run, session, binding, controller.signal, originalSnapshot);
+    const readCapabilities = (saved?: Json, verify = false) =>
+      this.readRunCapabilities(command, run, session, binding, controller.signal, saved, verify);
     const selectCapabilities = async (originalSnapshot?: Json) => {
       const current = await readCapabilities(originalSnapshot);
       if (!current) return;
@@ -487,7 +488,7 @@ export async function executeRunWithThread(
       };
     };
     const checkCapabilities = async (fingerprint: string | undefined) => {
-      const current = await readCapabilities();
+      const current = await readCapabilities(undefined, true);
       if (current && current.fingerprint !== fingerprint)
         throw new AgentError('capability_refresh_required');
     };
@@ -1651,7 +1652,7 @@ export async function executeRunWithThread(
             inboxVersion !== preparationInboxVersion
           )
             continue complete;
-          const preparedCapabilities = await readCapabilities();
+          const preparedCapabilities = await readCapabilities(undefined, true);
           if (
             (preparedCapabilities &&
               preparedCapabilities.fingerprint !== preparationCapabilities) ||

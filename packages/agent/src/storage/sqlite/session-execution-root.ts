@@ -63,7 +63,7 @@ function fail(code = 'execution_root_unverifiable'): never {
 }
 function session(db: SqliteOperations, sessionId: string) {
   const row = db.row(
-    'SELECT s.*,w.root_uri FROM session s JOIN workspace w ON w.id=s.workspace_id WHERE s.id=?',
+    'SELECT s.id,s.workspace_id,s.parent_id,w.root_uri FROM session s JOIN workspace w ON w.id=s.workspace_id WHERE s.id=?',
     sessionId,
   );
   if (!row) fail('session_not_found');
@@ -76,7 +76,9 @@ function read(db: SqliteOperations, sessionId: string, key: string): unknown {
     sessionId,
     key,
   );
-  if (!row) return undefined;
+  return row ? decodeRootRecord(row) : undefined;
+}
+function decodeRootRecord(row: Row): unknown {
   if (
     row.content_type !== contentType ||
     Number(row.content_version) !== 1 ||
@@ -139,12 +141,19 @@ export function getSessionExecutionRoot(
 ): SessionExecutionRoot {
   if (!exact(input, ['sessionId', 'epoch']) || (input.epoch !== undefined && !decimal(input.epoch)))
     fail();
-  const row = session(db, input.sessionId);
-  const saved = read(
-    db,
-    input.sessionId,
+  const row = db.row(
+    `SELECT s.id,s.workspace_id,w.root_uri,r.extension_id,r.content_type,r.content_version,
+            r.origin_store_id,r.fork_provenance_json,r.json
+     FROM session s JOIN workspace w ON w.id=s.workspace_id
+     LEFT JOIN extension_record r ON r.extension_id=? AND r.scope_kind='host'
+       AND r.scope_id=s.id AND r.key=?
+     WHERE s.id=?`,
+    namespace,
     input.epoch === undefined ? 'current' : `epoch:${input.epoch}`,
+    input.sessionId,
   );
+  if (!row) fail('session_not_found');
+  const saved = row.extension_id === null ? undefined : decodeRootRecord(row);
   if (saved !== undefined) return binding(saved, row, input.epoch);
   if (input.epoch !== undefined && input.epoch !== '0') fail('execution_root_epoch_unavailable');
   return {

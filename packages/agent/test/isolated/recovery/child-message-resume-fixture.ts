@@ -136,7 +136,12 @@ if (import.meta.main) {
   if (!directory) throw Error('Explicit disposable child-message recovery root required.');
   for (const name of ['models', 'effects']) writeFileSync(join(directory, name), '');
   const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
-  const store = await openSqliteStore(profile);
+  const store = await openSqliteStore({
+    ...profile,
+    ...(process.argv[3] === 'lean'
+      ? { compactDesktopHistory: true as const, leanHistory: true as const }
+      : {}),
+  });
   const expectedStoreId = (await store.getMetadata()).storeId;
   const runtime = createRuntime({
     store,

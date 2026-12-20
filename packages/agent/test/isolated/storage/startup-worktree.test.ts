@@ -778,9 +778,11 @@ test('a racing stop affects only the original accepted input and never rolls bac
   }
 });
 
+const localRequest = { ...request, content: 'long local instruction '.repeat(150) };
 test('continuing in the project fences the ready worktree and adopts the same first message', async () => {
+  const request = localRequest;
   const f = await fixture();
-  const peer = await openSqliteStore(f.options);
+  const peer = await openSqliteStore({ ...f.options, compactDesktopHistory: true });
   const { store, attempt, scope, source } = f;
   const commandId = 'continue-in-project';
   const local = {
@@ -794,7 +796,7 @@ test('continuing in the project fences the ready worktree and adopts the same fi
     await store.reserveStartupWorktree({ ...attempt, content: request.content });
     const [authored] = await store.listMessages(scope.sessionId);
     if (!authored) throw Error('missing authored message');
-    const ready = await f.ready(attempt.commandId);
+    const ready = await f.ready(attempt.commandId, request);
     const switching = await peer.cancelStartupWorktree({
       ...attempt,
       cancellationCommandId: commandId,

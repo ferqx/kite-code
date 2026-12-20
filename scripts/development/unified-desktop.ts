@@ -267,6 +267,7 @@ export async function runDevelopmentDesktop(
   let sourceWatcher: Awaited<ReturnType<typeof startDevelopmentServiceWatcher>> | undefined;
   let watchError: Error | undefined;
   let sourceChanged = false;
+  let sourceRevision = 0;
   try {
     const runtimeStartedAt = performance.now();
     const macosRuntime =
@@ -291,6 +292,7 @@ export async function runDevelopmentDesktop(
       signal: watchAbort.signal,
       changed(event, file) {
         if (!isDevelopmentServiceSourceEvent(root, event, file)) return;
+        sourceRevision++;
         if (reloadQueue) reloadQueue.changed();
         else sourceChanged = true;
       },
@@ -371,22 +373,41 @@ export async function runDevelopmentDesktop(
     channel = await control.attach(child.exited);
     reportTiming('Electron and Service handshake ready', launchStartedAt);
     if (watchError) throw watchError;
+    let deferred:
+      | { build: Awaited<ReturnType<typeof buildDevelopmentService>>; revision: number }
+      | undefined;
     reloadQueue = createDesktopReloadQueue({
-      async reload() {
+      async reload(): Promise<false | undefined> {
         channel!.assertAvailable();
-        if (developmentSourceSha256(root) === sourceSha256) return;
-        const fresh = await buildDevelopmentService(root, outdir, nodeExecutable);
+        const revision = sourceRevision;
+        if (deferred && deferred.revision !== revision) {
+          removeGeneration(deferred.build.id);
+          deferred = undefined;
+        }
+        if (!deferred && developmentSourceSha256(root) === sourceSha256) return;
+        const fresh =
+          deferred?.build ?? (await buildDevelopmentService(root, outdir, nodeExecutable));
+        deferred = undefined;
         serviceGenerations.add(fresh.id);
         if (fresh.sourceSha256 === sourceSha256) {
           removeGeneration(fresh.id);
           return;
         }
-        sourceSha256 = undefined;
-        await channel!.reload({ id: fresh.id, sha256: fresh.sha256 });
+        const result = await channel!
+          .reload({ id: fresh.id, sha256: fresh.sha256 })
+          .catch((error) => {
+            sourceSha256 = undefined;
+            throw error;
+          });
+        if (result === false) {
+          deferred = { build: fresh, revision };
+          return false;
+        }
         sourceSha256 = fresh.sourceSha256;
         // Main accepts the replacement only after the previous Service has drained.
         for (const id of serviceGenerations) if (id !== fresh.id) removeGeneration(id);
         process.stdout.write('[desktop:dev] Service updated; page reloaded.\n');
+        return undefined;
       },
       failed(error) {
         process.stderr.write(

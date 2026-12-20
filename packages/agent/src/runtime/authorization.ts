@@ -27,8 +27,12 @@ import type { AuthorizationRequest, PermissionDecision } from '../extensions';
 import { canonicalJson, semanticDigest } from '../json';
 import { semanticDigestBytes } from '../model-body/digest';
 import { captureModelRequestMetadata, modelMetadataJson } from '../model-snapshot';
-import type { AutoAuthorizationEvidence, ReadAuthorizationCheckInput } from '../storage/port';
-import { AgentError, type ExecutionRecord, type Json } from '../storage/types';
+import type {
+  AutoAuthorizationEvidence,
+  ExecutionAdmission,
+  ReadAuthorizationCheckInput,
+} from '../storage/port';
+import { AgentError, type Json } from '../storage/types';
 import type { ReviewPreparation, TrustedToolBehavior } from '../tool-behavior';
 import { freeze } from './contracts';
 import type { AgentRuntime } from './core';
@@ -654,7 +658,7 @@ export async function prepareExecutionConfirmation(
   this: AgentRuntime,
   scope: ToolScope,
   request: AuthorizationRequest,
-  execution: ExecutionRecord,
+  execution: ExecutionAdmission,
 ): Promise<import('../execution-confirmation').PreparedExecutionConfirmation | null> {
   if (request.kind === 'model') return null;
   const behaviors = scope.bindings?.toolBehaviors ?? this.options.toolBehaviors ?? [];
@@ -665,7 +669,7 @@ export async function prepareExecutionConfirmation(
       value.capability.definitionVersion === request.definitionVersion,
   );
   if (request.kind !== 'job' && !behavior?.executionConfirmation) return null;
-  if (execution.parentExecutionId && request.kind === 'job') {
+  if (execution.parentExecutionId && execution.parentHasInteraction && request.kind === 'job') {
     const parent = await this.options.store.getExecution(execution.parentExecutionId);
     const interaction =
       parent?.interactionBinding &&

@@ -81,14 +81,23 @@ import {
   compressionModelPreference,
   hasCompressionArchiveTools,
 } from '../session-compression-model';
-import { resolveSessionExecutionRoot, workspaceExecutionContext } from '../session-execution-root';
+import {
+  resolveDecisionRoot,
+  resolveSessionExecutionRoot,
+  workspaceExecutionContext,
+} from '../session-execution-root';
 import { assertSessionModelProtocol } from '../session-model-protocol';
 import { disabledUserSkillIds } from '../skill-source';
 import { withoutProjectModels } from '../user-configuration';
 import { createWebFetchConfiguration } from '../web-fetch-configuration';
 import { resolveWebTransport } from '../web-fetch-proxy';
 import { type SearchRoute, savedServiceSnapshot } from '../web-search-route';
-import { createWorktreeHost, shellAssetIdentity } from '../worktree-host';
+import {
+  childUsesSameCheckout,
+  createWorktreeHost,
+  shellAssetIdentity,
+  shellSnapshotForHistory,
+} from '../worktree-host';
 import type { createBindings } from './create-bindings';
 import { resolveSettings } from './resolve-settings';
 import {
@@ -898,6 +907,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           worktreeHost,
         });
       const shell = await makeShell(root);
+      const shellSnapshot = shellSnapshotForHistory(
+        shell.snapshot as unknown as Json,
+        recovery?.shellSnapshot,
+      );
       const policyShells = new Map<string, Promise<typeof shell>>([[root, Promise.resolve(shell)]]);
       const shellForRequest = async (
         request: import('@kite-ai/agent/extensions').AuthorizationRequest,
@@ -905,7 +918,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         if (!processBindings.policyRuntime || withoutWorkspace()) return shell;
         // A parent policy still constrains a child, but must describe that child's
         // exact, Store-bound filesystem root rather than the parent's old cwd.
-        const scoped = await resolveSessionExecutionRoot(processBindings.policyRuntime, {
+        const scoped = await resolveDecisionRoot(processBindings.policyRuntime, {
           sessionId: request.sessionId,
           executionId: request.executionId,
         });
@@ -1197,8 +1210,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               !!pendingWeb ||
               !options.shellForSession ||
               recovery.shellSnapshot === undefined ||
-              shellIdentity(shell.snapshot as unknown as Json) ===
-                shellIdentity(recovery.shellSnapshot),
+              shellIdentity(shellSnapshot) === shellIdentity(recovery.shellSnapshot),
             transport:
               recovery.modelTransportSnapshot === null ||
               planningSnapshotDigest(modelTransport.snapshot) ===
@@ -1422,7 +1434,23 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             else
               for (const request of requests)
                 append(await assembly.sources.capture(request, sourceSelection));
-            for (const request of requests) append(await selectedSources.sources.capture(request));
+            // This MCP source verifies only the Session/Run/Workspace lineage.
+            // Core binds each request to the same Run. Never share across scopes.
+            const first = requests[0];
+            if (
+              first &&
+              first.runId &&
+              requests.every(
+                (request) =>
+                  request.sessionId === first.sessionId &&
+                  request.runId === first.runId &&
+                  request.workspaceId === first.workspaceId,
+              )
+            )
+              append(await selectedSources.sources.capture(first));
+            else
+              for (const request of requests)
+                append(await selectedSources.sources.capture(request));
             if (reference) append([reference]);
             if (mcpResourceSource) append([mcpResourceSource]);
             if (readOnlyTaskSource) append([structuredClone(readOnlyTaskSource)]);
@@ -1454,7 +1482,12 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           let pending = epochBundles.get(key);
           if (!pending) {
             pending = (async () => {
-              const nextShell = await makeShell(bound.root);
+              // The child ID is allocated after this Run's initial Shell capture.
+              // Epochs are local to a session. Keep the child assembly and policy distinct
+              // even when it starts on the same checkout as its parent.
+              const nextShell = childUsesSameCheckout(rootSelection, bound)
+                ? shell
+                : await makeShell(bound.root);
               const nextAssembly = await makeAssembly(
                 bound.root,
                 nextShell,
@@ -1608,6 +1641,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               !Array.isArray(saved.executionRoot)
                 ? saved.executionRoot
                 : undefined;
+            // Live revalidation omits the original Step. Carry forward the Run's
+            // historical digest while rebuilding all current Shell facts.
+            const historicalShell = saved
+              ? saved.shell
+              : savedServiceSnapshot(input.run.configuration)?.shell;
             const stepContext =
               processBindings.policyRuntime && !workspaceUnavailable
                 ? await workspaceExecutionContext(
@@ -1705,7 +1743,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               snapshot: {
                 catalogue: step.snapshot,
                 ...(workspaceUnavailable ? { workspaceUnavailable: true } : {}),
-                shell: bundle.shell.snapshot as unknown as Json,
+                shell: shellSnapshotForHistory(
+                  bundle.shell.snapshot as unknown as Json,
+                  historicalShell,
+                ),
                 ...(bound ? { executionRoot: bound.binding as unknown as Json } : {}),
               },
               ...(bound ? { executionRoot: bound.binding } : {}),
@@ -1763,7 +1804,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               sources: selectedSources.snapshot,
               ...(toolLabels.length ? { toolLabels } : {}),
             },
-            shell: shell.snapshot,
+            shell: shellSnapshot,
             web: assembly.toolIds.includes('web_fetch') ? runWeb.snapshotFor(batchFetch) : null,
             ...(recovery && !recovery.browserSnapshotPresent
               ? {}

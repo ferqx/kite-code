@@ -512,6 +512,55 @@ export async function invokeMessages(
       };
       break;
     case 'caller.prepare': {
+      if (request.intent.kind === 'command.cancel' && !this.controller.snapshot) {
+        // A routine refresh drops the writable snapshot temporarily. The retained
+        // selection only identifies the candidate. Verify its live Run before saving.
+        const { intent, sessionId } = request;
+        const selection = this.selection,
+          epoch = this.historyEpoch;
+        const retained = this.lastView;
+        const check = async () => {
+          this.assertGeneration(request.generation);
+          if (
+            this.closed ||
+            this.selected !== sessionId ||
+            this.selection !== selection ||
+            this.historyEpoch !== epoch ||
+            this.observationUnavailable ||
+            this.permissionUnavailable
+          )
+            throw new ClientError('native_selection_changed');
+        };
+        await check();
+        const run = retained?.snapshot.view.runs.find(
+          (r) => r.isActive && r.originCommandId === intent.targetCommandId,
+        );
+        if (
+          !retained ||
+          retained.selection !== selection ||
+          retained.historyEpoch !== epoch ||
+          retained.snapshot.sessionId !== sessionId ||
+          !run ||
+          run.sessionId !== sessionId ||
+          run.originStoreId !== intent.expectedStoreId
+        )
+          throw new ClientError('native_run_unavailable');
+        const live = await this.client.getRun(run.id);
+        if (
+          !live.isActive ||
+          live.id !== run.id ||
+          live.originStoreId !== intent.expectedStoreId ||
+          live.sessionId !== sessionId ||
+          live.originCommandId !== intent.targetCommandId
+        )
+          throw new ClientError('native_run_unavailable');
+        const view = await this.client.getSessionState(sessionId);
+        if (view.session.contextSelectionId !== retained.snapshot.view.session.contextSelectionId)
+          throw new ClientError('native_selection_changed');
+        const row = await this.requireCaller().prepare(sessionId, intent, undefined, check, view);
+        result = this.callerMetadata(row);
+        break;
+      }
       if (commandsWithoutWorkspace.has(request.intent.kind)) this.writableScope(request.sessionId);
       else this.availableWorkspaceScope(request.sessionId);
       const row = await this.requireCaller().prepare(

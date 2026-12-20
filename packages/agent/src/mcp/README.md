@@ -50,7 +50,7 @@ UnifiedExecution 在规划工具调用和提出审批前，通过已注册的准
 
 可信 HTTP 端口可在创建传输之前证明 DNS 解析失败、候选地址被拒绝或首次绑定时刷新授权已明确失效。Core 只在 scoped HTTP `open` 的私有调用边界接受[这类证明](errors.ts)，沿原未打开连接的持久终态提供明确失败。普通错误、取消、未确认打开以及迟到句柄仍按各自生命周期处理。见[来源回归](../../../../apps/service/test/isolated/mcp-source-configuration.test.ts)和[凭据绑定回归](../../../../apps/service/test/isolated/mcp-http-oauth-ownership.test.ts)。
 
-连接 Job 不占 Shell 的短任务 process slot，避免默认四条空闲长连接耗尽普通执行许可。连接自身的 key、scope、权限、原 Job 监督和真实 stop 证明保持独立；移除共享槽位声明不授予 wire 权限，也不把未知停止当成释放。[资源组合回归](../../test/isolated/resources/serial.test.ts)使用实际 MCP/Shell factory 和资源管理器验证长连接持有期间 Shell 与另一连接可继续申请，而普通 Shell 的并发上限与等待取消仍生效。
+连接 Job 不占 Shell 的短任务 process slot，避免空闲长连接耗尽普通执行许可。连接自身的 key、scope、权限、原 Job 监督和真实 stop 证明保持独立；移除共享槽位声明不授予 wire 权限，也不把未知停止当成释放。[资源组合回归](../../test/isolated/resources/serial.test.ts)使用实际 MCP/Shell factory 和资源管理器验证长连接持有期间 Shell 与另一连接可继续申请，而普通 Shell 的并发上限与等待取消仍生效。
 
 Marketplace 切换时，[连接生命周期](lifecycle.ts)可为可信配对宿主同步保留准确的旧连接。它只接受该插件在当前 Store 和工作区内已经就绪、原来源版本匹配、当前没有网络请求且没有其他切换或停止在途的连接。保留使同一连接范围暂停发起新请求或建立连接。发布明确失败时可撤销保留，原连接继续使用。发布成功后，原生命周期在事务外停止准确的旧传输，最多等待两秒取得原清理通知，再读回持久的停止证明。未知停止和缺少证明继续保留原范围；用户显式建立连接时会复核原停止，随后沿当前来源的审批流程。真实 Core 回归覆盖错误版本、另一会话连接仍可用、在途请求、原停止记录延迟与未知停止。[生命周期回归](../../test/isolated/mcp/lifecycle.test.ts) · [Store 发布门禁](../storage/README.md#marketplace-发布与任务接纳)
 
@@ -62,7 +62,7 @@ Marketplace 卸载按 Store 和插件 ID 隔离新连接、在途开启和后续
 
 具名只读接口为 `listResources`、`readResource(uri)`、`listPrompts` 和 `getPrompt(name,args)`。结果是远端来源数据，不自动成为 system instruction 或 executable Action。调用与认证失败局部返回；错误 server 不影响历史读取或无 MCP 的普通 Agent。
 
-默认单消息/HTTP response body 1 MiB（可配置至 64 MiB）、目录最多 1024 项/32 页、在途请求 16、每请求 10 秒；scope 与 stdio 排队写入也有上限。重复分页 cursor、超限和无效帧准确拒绝，不静默裁剪有效目录。HTTP 长 SSE response 达到总 body 上限会终止该连接，不能据此确认远端 effect。stdlib [bounded transport](transport.ts) 不使用 SDK 的无界 stdio ReadBuffer；后台排空 stderr，不转发未处理日志或秘密。stdio close 清本 adapter 拥有的直接客户端进程，不宣称取消远端工作或 POSIX 后代监督资格。
+默认单消息/HTTP response body 1 MiB（可配置至 64 MiB）、目录最多 1024 项/32 页、每连接在途请求 16、最多再排队 512 个，排队与请求分别默认限时 10 秒。排队期间可取消，释放作用域或关闭连接适配器会撤销对应等待，连接断开时立即结束该连接上尚未派发的排队请求并返回 `mcp_catalogue_stale`，取得名额后再核对连接状态；scope 与 stdio 排队写入也有上限。重复分页 cursor、超限和无效帧准确拒绝，不静默裁剪有效目录。HTTP 长 SSE response 达到总 body 上限会终止该连接，不能据此确认远端 effect。stdlib [bounded transport](transport.ts) 不使用 SDK 的无界 stdio ReadBuffer；后台排空 stderr，不转发未处理日志或秘密。stdio close 清本 adapter 拥有的直接客户端进程，不宣称取消远端工作或 POSIX 后代监督资格。
 
 [stdio/HTTP 真实本机测试](../../test/isolated/mcp/mcp.test.ts)覆盖按需连接、scope 共享/释放、目录更新/移除的快照版本、资源/Prompt、取消/失联未知事实、有界 frame/目录/请求，以及实际 UnifiedExecution 的权限与持久 provenance。全部模型为固定本机 fixture。完整 OAuth/credential UI、远端 tasks/reconcile、默认配置装配和发行资格仍由相应 owner/计划处理；直接 adapter 默认对 required tasks 返回明确不支持；普通 lifecycle 的 live Task Job 适配见下文，不伪造完整 task 平台。
 

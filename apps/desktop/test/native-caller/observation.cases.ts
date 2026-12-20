@@ -1137,6 +1137,34 @@ export function registerObservationTests() {
       await notify('s', 55); // older Service sends a null payload
       await waitForCallerState(caller, () => time() === 180);
       expect(directoryReads).toBe(initialReads + 2);
+      let cursor = 55;
+      for (const type of [
+        'execution.finished',
+        'operation.accepted',
+        'action.planned',
+        'action.finished',
+        'context.result_included',
+        'context.command_applied',
+        'run.requirements_initializing',
+        'run.requirements_initialized',
+        'extension.record_updated',
+      ]) {
+        await observe.onChange({
+          ...sessionChange('child', String(++cursor)),
+          type,
+          objectId: 'builtin.files/collector',
+          payload: null,
+        });
+      }
+      await Bun.sleep(180);
+      expect(directoryReads).toBe(initialReads + 2);
+      await observe.onChange({
+        ...sessionChange('s', String(++cursor)),
+        type: 'extension.record_updated',
+        objectId: 'builtin.shell/git-worktree/key',
+        payload: null,
+      });
+      await waitForCallerState(caller, () => directoryReads === initialReads + 3);
     } finally {
       release();
       await caller.close();

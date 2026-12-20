@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import type { Message, ModelOutputSnapshot } from '@kite-ai/client';
 import { parseDesktopMarkdown } from '@kite-ai/ui/desktop/markdown';
 import { JSDOM } from 'jsdom';
@@ -8,6 +8,7 @@ import { ConversationActivityContext } from '../../../../packages/ui/src/convers
 import { Conversation } from '../../../../packages/ui/src/desktop/Conversation';
 import { ConversationCache } from '../../../../packages/ui/src/desktop/ConversationCache';
 import { MessageContent } from '../../../../packages/ui/src/desktop/MessageContent';
+import { DesktopMarkdownParseCache } from '../../../../packages/ui/src/desktop/markdown-parse-cache';
 import { controlCacheAccounting } from '../../../../packages/ui/test/conversation-cache-accounting.fixture';
 import { NativeModelOutputMessage } from '../../src/native-model-output-message';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
@@ -425,6 +426,25 @@ test('verified replies stay visible while the shared Agent Worker recovers forma
       '正文 3',
     ]);
     expect(host.textContent).not.toContain('PREVIEW');
+    const lookup = spyOn(DesktopMarkdownParseCache.prototype, 'get');
+    try {
+      await act(async () =>
+        root.render(
+          replies.map(({ message, snapshot }) => (
+            <NativeModelOutputMessage
+              key={message.id}
+              message={{ ...message }}
+              storeId={snapshot.storeId}
+              verifiedSnapshot={{ ...snapshot }}
+            />
+          )),
+        ),
+      );
+      expect(lookup).not.toHaveBeenCalled();
+      expect(host.querySelectorAll('table')).toHaveLength(3);
+    } finally {
+      lookup.mockRestore();
+    }
   } finally {
     await act(async () => root.unmount());
     restoreLayout();

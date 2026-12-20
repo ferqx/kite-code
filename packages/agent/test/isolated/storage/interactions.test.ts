@@ -16,10 +16,14 @@ async function rejected(work: Promise<unknown>, code: string) {
   }
   expect((error as { code?: string })?.code).toBe(code);
 }
-async function fixture() {
+async function fixture(lean = false) {
   const dataRoot = temporaryDirectory('kite-interactions-');
   chmodSync(dataRoot, 0o700);
-  const profile = { dataRoot, profile: 'test' };
+  const profile = {
+    dataRoot,
+    profile: 'test',
+    ...(lean ? { leanHistory: true as const, compactDesktopHistory: true as const } : {}),
+  };
   const store = await openSqliteStore(profile);
   const expectedStoreId = (await store.getMetadata()).storeId;
   await store.createWorkspace({ expectedStoreId, id: 'w', rootUri: 'file:///fixture', name: 'w' });
@@ -332,8 +336,11 @@ test('request/answer rollback, late cancellation history, generation and wrong S
     await f.cleanup();
   }
 });
-test('saved answer survives Worker loss, exact acceptance rejects changed params/source/plan and fences prior owner', async () => {
-  const f = await fixture();
+test.each([
+  false,
+  true,
+])('saved answer survives Worker loss, exact acceptance rejects changed params/source/plan and fences prior owner (lean %p)', async (lean) => {
+  const f = await fixture(lean);
   let reopened: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   try {
     const modelInput = { messages: [], modelId: 'fixed' };

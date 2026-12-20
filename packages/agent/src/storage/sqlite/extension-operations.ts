@@ -15,6 +15,7 @@ import {
   outputCollectionCommandEffect,
   registerOutputCollectionAtTerminal,
 } from './output-collection';
+import { commandText, intentText } from './request-bodies';
 
 type Method =
   | 'getExtensionRecord'
@@ -443,7 +444,7 @@ export function callExtension(db: SqliteOperations, method: Method, args: unknow
           `operation.${input.request.kind}`,
           originCommand.subject_id,
           requestDigest,
-          canonicalJson(request),
+          commandText(db, id, request),
           canonicalJson({ commandId: id }),
           origin,
           originCommand.root_work_command_id,
@@ -481,7 +482,7 @@ export function callExtension(db: SqliteOperations, method: Method, args: unknow
             id,
             input.request.definitionId,
             input.request.definitionVersion,
-            canonicalJson(input.request.input),
+            intentText(db, executionId, input.request.input),
             parent.decision_source_json,
             input.owner.generation,
             input.sessionId,

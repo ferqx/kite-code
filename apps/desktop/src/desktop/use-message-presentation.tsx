@@ -387,9 +387,20 @@ export function useMessagePresentation(
       updateMessageForks((revision) => revision + 1);
     }
   }
-  const fileTargetsById = new Map(fileTargets.entries.map((target) => [target.messageId, target]));
-  const displayedFileTargetsById = new Map(
-    fileTargets.displayEntries.map((target) => [target.messageId, target]),
+  const liveToolsById = useMemo(
+    () => new Map(liveTools.map((tool) => [tool.message.id, tool.execution])),
+    [liveTools],
+  );
+  const fileTargetsById = useMemo(
+    () => new Map(fileTargets.entries.map((target) => [target.messageId, target])),
+    [fileTargets.entries],
+  );
+  const displayedFileTargetsById = useMemo(
+    () =>
+      fileTargets.displayEntries === fileTargets.entries
+        ? fileTargetsById
+        : new Map(fileTargets.displayEntries.map((target) => [target.messageId, target])),
+    [fileTargets.displayEntries, fileTargets.entries, fileTargetsById],
   );
   const isVerifiedFileTarget = (target: NativeFileChange) => {
     const current = fileTargetsById.get(target.messageId);
@@ -958,7 +969,7 @@ export function useMessagePresentation(
     if (plan?.status === 'completed' && state && selection) {
       const original = messagesById.get(plan.id);
       const origin = original?.originMessage ?? original;
-      const live = liveTools.find((entry) => entry.message.id === plan.id)?.execution;
+      const live = liveToolsById.get(plan.id);
       const reviewExecution =
         live ??
         executionRecords?.find(
@@ -1240,7 +1251,7 @@ export function useMessagePresentation(
     });
     return renderReview ? renderReview(rendered) : rendered;
   };
-  const liveToolsById = new Map(liveTools.map((tool) => [tool.message.id, tool.execution]));
+
   const sharedHistoryFacts = [
     bridge,
     replyDisplayScope,

@@ -1,5 +1,8 @@
 import { AgentError } from '@kite-ai/agent';
-import type { ShellConfigurationOptions } from '@kite-ai/agent/permissions/shell';
+import {
+  type ShellConfigurationOptions,
+  warmNativeGitBash,
+} from '@kite-ai/agent/permissions/shell';
 import type { DesktopShellBackend, DesktopShellPreference, Store } from '@kite-ai/agent/storage';
 import { z } from 'zod';
 
@@ -33,7 +36,7 @@ export type DesktopShellSettingsPort = {
 
 type ShellBackend = Exclude<DesktopShellPreference, 'auto'>;
 
-/** Join concurrent discovery, but recheck installed versions for a new assembly. */
+/** One discovery per Service backend. Only explicit settings reads refresh installed versions. */
 export function createDesktopShellEnvironments(
   load: (backend: ShellBackend) => Promise<ShellConfigurationOptions | undefined>,
 ) {
@@ -41,12 +44,26 @@ export function createDesktopShellEnvironments(
     'git-bash' | 'powershell',
     Promise<ShellConfigurationOptions | undefined>
   >();
-  function get(backend: 'git-bash' | 'powershell') {
+  const ready = new Map<'git-bash' | 'powershell', ShellConfigurationOptions | undefined>();
+  function remember(
+    backend: 'git-bash' | 'powershell',
+    value: ShellConfigurationOptions | undefined,
+  ) {
+    ready.set(backend, value);
+    if (value?.windows?.kind === 'native-git-bash') {
+      warmNativeGitBash(value.windows, value.shellExecutable, () => get('powershell'));
+    }
+    return value;
+  }
+  function get(backend: 'git-bash' | 'powershell', refresh = false) {
+    if (!refresh && ready.has(backend)) return Promise.resolve(ready.get(backend));
     let result = assets.get(backend);
     if (!result) {
-      result = load(backend).finally(() => {
-        assets.delete(backend);
-      });
+      result = load(backend)
+        .then((value) => remember(backend, value))
+        .finally(() => {
+          assets.delete(backend);
+        });
       assets.set(backend, result);
     }
     return result;
@@ -56,7 +73,7 @@ export function createDesktopShellEnvironments(
     return (await get('powershell')) ? 'powershell' : 'unavailable';
   }
   async function availability() {
-    const results = await Promise.allSettled([get('git-bash'), get('powershell')]);
+    const results = await Promise.allSettled([get('git-bash', true), get('powershell', true)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     const gitBash = results[0].status === 'fulfilled' ? results[0].value : undefined;
     const powerShell = results[1].status === 'fulfilled' ? results[1].value : undefined;
@@ -74,6 +91,12 @@ export function createDesktopShellEnvironments(
     };
   }
   return {
+    warm(initial: ShellConfigurationOptions | undefined) {
+      // Automatic startup already tried Git Bash before falling back to PowerShell.
+      remember('git-bash', initial?.windows?.kind === 'native-git-bash' ? initial : undefined);
+      if (initial?.windows?.kind === 'powershell') ready.set('powershell', initial);
+      return get('powershell');
+    },
     async forSession(store: Store, rootSessionId: string) {
       const backend = await store.readSessionDesktopShell(rootSessionId);
       if (backend === null) return (await get('git-bash')) ?? get('powershell');

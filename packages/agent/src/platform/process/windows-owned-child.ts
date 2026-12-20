@@ -39,6 +39,8 @@ export interface WindowsOwnedChild {
   readonly stdout: AsyncIterable<Uint8Array>;
   readonly stderr: AsyncIterable<Uint8Array>;
   readonly exited: Promise<number>;
+  /** Only a standby process may be claimed. Check the retained HANDLE, never a recycled PID. */
+  claimStandby?(): boolean;
   writeStdin(bytes: Uint8Array): Promise<void>;
   endStdin(): Promise<void>;
   stop(options: { graceMs: number }): Promise<WindowsOwnedChildEvidence>;
@@ -234,6 +236,7 @@ export function startWindowsOwnedChild(input: {
   cwd: string;
   env: Readonly<Record<string, string>>;
   stdin: 'pipe' | 'ignore';
+  standby?: true;
   /** Optional limits for a trusted, fixed one-shot helper. Ordinary consumers keep their limits. */
   maxMemoryBytes?: number;
   maxProcesses?: number;
@@ -956,21 +959,41 @@ export function startWindowsOwnedChild(input: {
   } finally {
     if (attributeReady) api.DeleteProcThreadAttributeList(ptr(attribute!));
   }
-  const exited = (async () => {
+  // Idle Runners block on their first pipe read. Do not poll each idle HANDLE every 5 ms.
+  const observeExit = async () => {
     while (!rootExit()) await delay();
     // Natural root exit owns the same descendant stop path as explicit cancellation.
     void stop({ graceMs: 0 }).catch(() => {});
     return exitCode!;
-  })();
-  void exited.catch(() => {
-    closeUnknown = true;
-  });
+  };
+  let watching: Promise<number> | undefined;
+  const watch = () => {
+    if (!watching) {
+      watching = observeExit();
+      void watching.catch(() => {
+        closeUnknown = true;
+      });
+    }
+    return watching;
+  };
+  if (!input.standby) watch();
   return Object.freeze({
     pid,
     rootCreationTime: born,
     stdout: output(stdoutHandle),
     stderr: output(stderrHandle),
-    exited,
+    get exited() {
+      return watch();
+    },
+    ...(input.standby
+      ? {
+          claimStandby() {
+            if (watching || stopping || closed || closeUnknown || rootExit()) return false;
+            watch();
+            return true;
+          },
+        }
+      : {}),
     readEvidence: snapshot,
     readResourceUsage() {
       if (closed || closeUnknown) return;

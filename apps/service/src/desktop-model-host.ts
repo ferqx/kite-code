@@ -1,8 +1,9 @@
 import { type MessagePort, Worker } from 'node:worker_threads';
-import { AgentError, type RuntimeOptions } from '@kite-ai/agent';
+import type { RuntimeOptions } from '@kite-ai/agent';
 import { developmentWorkspaceLoader } from '@kite-ai/agent/platform-runtime';
 import { openModelPartialLane, shouldCheckpointModel } from '@kite-ai/agent/sqlite';
 import type { Store } from '@kite-ai/agent/storage';
+import { AgentError } from '@kite-ai/agent/storage';
 import {
   ModelAccessError,
   type ModelAdapter,
@@ -19,9 +20,8 @@ import {
   createSdkModelAdapter,
   type SdkModelPreset,
 } from '@kite-ai/ai/sdk';
-import { providerModelFetch } from './model-providers';
 import { type CompressionSession, modelRequestCompression } from './model-request-compression';
-import { resolveModelTransport } from './model-transport';
+import { providerModelFetch, resolveModelTransport } from './model-transport';
 
 type PortableBinding = {
   identityOnly?: boolean;

@@ -90,6 +90,12 @@ export function readBackgroundExecutions(
       afterSeq = decimal(input.afterSeq, '0');
     if (BigInt(upperSeq) > BigInt(highWaterSeq) || BigInt(afterSeq) > BigInt(upperSeq))
       throw new AgentError('invalid_page');
+    // For one root, drive the lookup from its eligible sessions. Starting at
+    // execution.rowid scans unrelated history on every desktop refresh.
+    const directory =
+      input.rootSessionId !== undefined && input.executionId === undefined
+        ? 'eligible s CROSS JOIN execution e ON e.session_id=s.id'
+        : 'execution e JOIN eligible s ON s.id=e.session_id';
     const rows = db.rows(
       `WITH RECURSIVE eligible(id,root_id,workspace_id,restored) AS (
         SELECT r.id,r.id,r.workspace_id,creator.origin_store_id<>? FROM session r JOIN command creator ON creator.session_id=r.id AND creator.kind='session.create'
@@ -129,8 +135,8 @@ export function readBackgroundExecutions(
          AND json_extract(origin_tool.result_json,'$.details.ref.sessionId')=e.session_id
          AND json_extract(origin_tool.result_json,'$.details.ref.originStoreId')=e.origin_store_id
          THEN 1 END AS source_tool_continued,
-      CAST(e.rowid AS TEXT) AS directory_seq FROM execution e
-      JOIN eligible s ON s.id=e.session_id JOIN command source ON source.id=e.origin_command_id AND source.session_id=e.session_id
+      CAST(e.rowid AS TEXT) AS directory_seq FROM ${directory}
+      JOIN command source ON source.id=e.origin_command_id AND source.session_id=e.session_id
       LEFT JOIN execution origin_tool ON origin_tool.id=e.parent_execution_id AND origin_tool.kind='tool'
       AND origin_tool.session_id=e.session_id AND origin_tool.origin_store_id=e.origin_store_id
       AND origin_tool.root_work_command_id=e.root_work_command_id AND origin_tool.root_work_seq=e.root_work_seq

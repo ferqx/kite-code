@@ -42,6 +42,7 @@ async function execute(work: RunFileEffect, signal: AbortSignal) {
         Buffer.from(buffer, byteOffset, byteLength),
         work.images,
         signal,
+        work.compress,
       );
     }
   }

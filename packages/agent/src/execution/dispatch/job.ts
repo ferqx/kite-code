@@ -212,8 +212,9 @@ export async function performJob(
       });
     }
     let dispatchAuthorization: Awaited<ReturnType<UnifiedExecution['dispatch']>> | undefined;
+    const admit = this.options.jobAdmission?.(definition);
     if (input.resumedChild) {
-      const releaseAdmission = await this.options.admitJob?.(definition, scope);
+      const releaseAdmission = await admit?.(scope);
       let releaseResources: (() => void) | undefined;
       release = () => {
         releaseResources?.();
@@ -236,8 +237,7 @@ export async function performJob(
         {
           kind: 'job',
           ...(shellDiagnostic ? { onJobDiagnosticPhase: shellDiagnostic.mark } : {}),
-          admit: (signal) =>
-            this.options.admitJob?.(definition, { ...scope, signal }) ?? Promise.resolve(undefined),
+          ...(admit ? { admit: (signal) => admit({ ...scope, signal }) } : {}),
         },
       );
       release = acquired.release;

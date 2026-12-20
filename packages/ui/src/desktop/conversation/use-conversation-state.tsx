@@ -45,6 +45,7 @@ export function useConversationState({
   openingInputIds,
   earlierHistoryPending = false,
   onOpeningNeedsHistory,
+  onEarlierHistory,
   initialPresentationPending = false,
   retainedPresentation = false,
   onPresentationReady,
@@ -89,6 +90,7 @@ export function useConversationState({
   openingInputIds?: ReadonlySet<string>;
   /** Earlier rows are still being read for the displayed window. */
   earlierHistoryPending?: boolean;
+  onEarlierHistory?: () => void;
   onOpeningNeedsHistory?: (needed: boolean) => void;
   /** First mount waits for host-owned grouping; an already readable tree stays live. */
   initialPresentationPending?: boolean;
@@ -783,6 +785,7 @@ export function useConversationState({
     turnActivity,
     openingInputIds,
     missingEarlierHistory,
+    onEarlierHistory,
     renderToolActivity,
     expanded,
     restoredExpanded,

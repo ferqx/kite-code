@@ -40,6 +40,7 @@ export function createNativeSettingsHost(options: {
   createView: () => WebContentsView;
   theme: () => 'light' | 'dark';
   higherModalActive: () => boolean;
+  prewarm?: boolean;
   onOpen?: () => void;
   openRepository?: (url: string) => void;
 }) {
@@ -90,7 +91,14 @@ export function createNativeSettingsHost(options: {
     event.senderFrame === root.mainFrame &&
     event.senderFrame?.url.split('#')[0] === options.rootUrl;
   const prewarm = (event: IpcMainEvent, ...args: unknown[]) => {
-    if (args.length || !rootSender(event) || state || !surface.available()) return;
+    if (
+      options.prewarm === false ||
+      args.length ||
+      !rootSender(event) ||
+      state ||
+      !surface.available()
+    )
+      return;
     void surface.prepare().catch(() => {});
   };
   const present = (event: IpcMainEvent, value: unknown, opening: unknown) => {

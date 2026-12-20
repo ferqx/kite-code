@@ -22,7 +22,13 @@ export function verifyHostControlDispatch(
     )
   )
     throw new AgentError('execution_root_read_required');
-  verifyHostControlReads(db, execution, input.expectedStoreId, input.authorization.controlReads);
+  verifyControls(
+    db,
+    execution,
+    input.expectedStoreId,
+    input.authorization.controlReads,
+    root.epoch,
+  );
 }
 export function verifyHostControlReads(
   db: SqliteOperations,
@@ -30,26 +36,31 @@ export function verifyHostControlReads(
   expectedStoreId: string,
   reads: readonly PermissionControlRead[] | undefined,
 ): void {
+  verifyControls(db, execution, expectedStoreId, reads);
+}
+function verifyControls(
+  db: SqliteOperations,
+  execution: Row,
+  expectedStoreId: string,
+  reads: readonly PermissionControlRead[] | undefined,
+  epoch?: string,
+): void {
   if (reads === undefined) return; // Explicit injected policies need not read persistent controls.
   if (!Array.isArray(reads) || reads.length > 4)
     throw new AgentError('invalid_permission_control_reads');
   if (!reads.length) return;
-  const command = db.row('SELECT * FROM command WHERE id=?', execution.origin_command_id!);
-  const session = db.row('SELECT * FROM session WHERE id=?', execution.session_id!);
-  const root =
-    session && db.row('SELECT * FROM session WHERE id=? AND parent_id IS NULL', session.root_id!);
-  const commandSession = command && db.row('SELECT * FROM session WHERE id=?', command.session_id!);
-  if (
-    !command ||
-    !session ||
-    !root ||
-    !commandSession ||
-    command.origin_store_id !== expectedStoreId ||
-    execution.origin_store_id !== expectedStoreId ||
-    commandSession.root_id !== root.id ||
-    commandSession.workspace_id !== session.workspace_id ||
-    root.workspace_id !== session.workspace_id
-  )
+  const binding = db.row(
+    `SELECT c.subject_id, s.id, s.workspace_id, s.root_id
+     FROM command c
+     JOIN session s ON s.id=?
+     JOIN session root ON root.id=s.root_id AND root.parent_id IS NULL AND root.workspace_id=s.workspace_id
+     JOIN session owner ON owner.id=c.session_id AND owner.root_id=root.id AND owner.workspace_id=s.workspace_id
+     WHERE c.id=? AND c.origin_store_id=?`,
+    execution.session_id!,
+    execution.origin_command_id!,
+    expectedStoreId,
+  );
+  if (!binding || execution.origin_store_id !== expectedStoreId)
     throw new AgentError('permission_control_scope_denied');
   const seen = new Set<string>();
   for (const read of reads) {
@@ -71,24 +82,27 @@ export function verifyHostControlReads(
     if (seen.has(identity)) throw new AgentError('invalid_permission_control_reads');
     seen.add(identity);
     if (read.kind === 'session.execution_root') {
-      if (read.scope !== `session:${session.id}`)
+      if (read.scope !== `session:${binding.id}`)
         throw new AgentError('permission_control_scope_denied');
-      if (getSessionExecutionRoot(db, { sessionId: String(session.id) }).epoch !== read.revision)
+      if (
+        (epoch ?? getSessionExecutionRoot(db, { sessionId: String(binding.id) }).epoch) !==
+        read.revision
+      )
         throw new AgentError('permission_control_changed');
       continue;
     }
     if (read.kind === 'permission.mode') {
-      if (read.scope !== 'user' && read.scope !== `session:${root.id}`)
+      if (read.scope !== 'user' && read.scope !== `session:${binding.root_id}`)
         throw new AgentError('permission_control_scope_denied');
       if (read.scope !== 'user') {
         const creator = db.row(
-          "SELECT * FROM command WHERE session_id=? AND kind='session.create'",
-          root.id!,
+          "SELECT subject_id FROM command WHERE session_id=? AND kind='session.create'",
+          binding.root_id!,
         );
-        if (!creator || creator.subject_id !== command.subject_id)
+        if (!creator || creator.subject_id !== binding.subject_id)
           throw new AgentError('permission_control_scope_denied');
       }
-    } else if (read.scope !== `workspace:${session.workspace_id}`)
+    } else if (read.scope !== `workspace:${binding.workspace_id}`)
       throw new AgentError('permission_control_scope_denied');
     // Same definition as readHostControl, including user default selected across roots.
     const current =
@@ -96,12 +110,12 @@ export function verifyHostControlReads(
         ? db.row(
             "SELECT rowid AS revision FROM host_mutation WHERE origin_store_id=? AND subject_id=? AND kind='permission.mode' AND state='applied' AND json_extract(safe_request_json,'$.makeDefault')=1 ORDER BY rowid DESC LIMIT 1",
             expectedStoreId,
-            command.subject_id!,
+            binding.subject_id!,
           )
         : db.row(
             "SELECT rowid AS revision FROM host_mutation WHERE origin_store_id=? AND subject_id=? AND kind=? AND scope=? AND state='applied' ORDER BY rowid DESC LIMIT 1",
             expectedStoreId,
-            command.subject_id!,
+            binding.subject_id!,
             read.kind,
             read.scope,
           );

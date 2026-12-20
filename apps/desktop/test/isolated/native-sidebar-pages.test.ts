@@ -54,7 +54,9 @@ const fixture = () => {
       });
       const items = (
         sessionIds
-          ? sessionIds.split(',').map((id) => row(id, 'w-3'))
+          ? sessionIds
+              .split(',')
+              .map((id) => row(id, id.split('-s-')[0] === id ? 'w-3' : id.split('-s-')[0]!))
           : Array.from({ length: Math.min(limit, 21 - start) }, (_, i) =>
               row(`${workspaceId}-s-${start + i + 1}`, workspaceId!),
             )
@@ -99,6 +101,15 @@ test('cold sidebar reads one project page and only the remembered project sessio
     workspaces: [{ workspaceId: 'w-21', more: true }],
   });
 
+  requests.length = 0;
+  pages.observeSession('w-21-s-2');
+  await read();
+  await read();
+  expect(requests.filter((q) => q.order === 'recent')).toHaveLength(0);
+  pages.observeSession('w-21-s-19');
+  await read();
+  await read();
+  expect(requests.filter((q) => q.order === 'recent')).toHaveLength(1);
   requests.length = 0;
   pages.action({ kind: 'workspace.close', workspaceId: 'w-21' });
   pages.action({ kind: 'workspace.open', workspaceId: 'w-2' });

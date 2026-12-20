@@ -204,7 +204,7 @@ class Surface {
   setBackgroundColor() {}
 }
 
-function fixture({ failFirstCreation = false } = {}) {
+function fixture({ failFirstCreation = false, prewarm = true } = {}) {
   const root = new Surface(rootUrl);
   const browser = new Surface('https://example.test');
   const preview = new Surface('file:///kite/preview.html');
@@ -242,6 +242,7 @@ function fixture({ failFirstCreation = false } = {}) {
   const external: string[] = [];
   let creations = 0;
   const host = createNativeSettingsHost({
+    prewarm,
     window: window as unknown as NativeRootWindow,
     ipcMain: ipc as unknown as IpcMain,
     rootUrl,
@@ -311,6 +312,21 @@ function fixture({ failFirstCreation = false } = {}) {
     actions: () => root.webContents.sent(nativeSettingsActionChannel),
   };
 }
+
+test('on-demand settings skip idle creation and still open on first request', async () => {
+  const f = fixture({ prewarm: false });
+  try {
+    f.prewarm();
+    expect(f.creations()).toBe(0);
+    f.open(state);
+    expect(f.creations()).toBe(1);
+    f.ready();
+    await Bun.sleep(0);
+    expect(f.layer.visible).toBeTrue();
+  } finally {
+    f.host.dispose();
+  }
+});
 
 test('settings prewarm loads the hidden surface without admitting input or data', async () => {
   const f = fixture();

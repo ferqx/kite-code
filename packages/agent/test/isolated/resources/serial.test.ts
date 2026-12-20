@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
-import { ExecutionResources } from '../../../src/execution/resources';
+import { ExecutionResources, hostResourceBudget } from '../../../src/execution/resources';
 import type { ResourceRequest } from '../../../src/extensions';
 import { createShellJob } from '../../../src/jobs/shell';
 import { createMcpLifecycle } from '../../../src/mcp';
@@ -61,11 +61,21 @@ test.each([
   next();
 });
 
+test('host CPU and memory bound default capacity while an explicit process limit wins', () => {
+  const gibibyte = 1024 ** 3;
+  expect(hostResourceBudget(64, 512 * 1024 ** 2)).toEqual({ process: 1, modelPreparation: 1 });
+  expect(hostResourceBudget(4, 64 * gibibyte)).toEqual({ process: 2, modelPreparation: 4 });
+  expect(hostResourceBudget(128, 128 * gibibyte)).toEqual({ process: 64, modelPreparation: 128 });
+  expect(hostResourceBudget(128, 48.5 * gibibyte)).toEqual({ process: 48, modelPreparation: 48 });
+  expect(new ExecutionResources(undefined, 3).capacity.process).toBe(3);
+});
+
 test('no default model or title queue, and cancellation still rejects both admissions', async () => {
   const resources = new ExecutionResources();
   const scope = { sessionId: 'scope', workspaceId: 'workspace' };
-  expect(resources.capacity).toEqual({ process: 4 });
-  expect(JSON.parse(JSON.stringify(resources.capacity))).toEqual({ process: 4 });
+  const expectedCapacity = { process: hostResourceBudget().process };
+  expect(resources.capacity).toEqual(expectedCapacity);
+  expect(JSON.parse(JSON.stringify(resources.capacity))).toEqual(expectedCapacity);
   const signal = AbortSignal.timeout(500);
   const held: (() => void)[] = [];
   try {
@@ -168,7 +178,7 @@ test('ordinary serial Tool completion and cancellation preserve original cold re
               resources: { serial: { scope: 'session', key: 'ordinary' }, slot: 'process' },
               async execute(_input, context) {
                 expect(context.resourceCapacity).toBe(resources.capacity);
-                expect(context.resourceCapacity).toEqual({ process: 4 });
+                expect(context.resourceCapacity).toEqual({ process: hostResourceBudget().process });
                 expect(Object.isFrozen(context.resourceCapacity)).toBe(true);
                 toolCalls++;
                 if (toolCalls === 2) {

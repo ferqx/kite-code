@@ -5,7 +5,6 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  bundledRipgrepAsset,
   createLinuxHostShellJob,
   createMacosHostShellJob,
   createShellJob,
@@ -35,18 +34,15 @@ import {
   verifyLaunchIdentitiesAsync,
 } from '../jobs/launch-identity';
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
-import {
-  captureInstalledWindowsGitBashRuntime,
-  captureWindowsGitBashRuntime,
-  type stageWindowsGitBash,
-  windowsGitProgram,
-} from '../jobs/windows-git-bash';
+import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
+import { captureWindowsGitBashRuntime, windowsGitProgram } from '../jobs/windows-git-bash';
 import { windowsGitBashPreparation } from '../jobs/windows-git-bash-preparation';
 import {
-  discoverPreferredWindowsPowerShell,
+  isDiscoveredWindowsPowerShell,
   powerShellLaunchIdentities,
   type WindowsPowerShell,
 } from '../jobs/windows-powershell';
+import { runnerStamp } from '../jobs/windows-runner-pool';
 import { type WindowsShellBackend, windowsUserLocale } from '../jobs/windows-shell';
 import { windowsShellDiagnostic } from '../jobs/windows-shell-diagnostics';
 import {
@@ -98,8 +94,13 @@ import {
   assertShellConfiguration,
   asset,
   inspectShellAssets,
+  prepareNativeGitBash,
   type ShellAsset,
+  shellDispatchAssets,
+  shellWorkerExecutableAsset,
+  verifyShellDispatchAssets,
 } from './shell-assets';
+
 import { createShellCommandPolicy } from './shell-command-policy';
 import {
   acceptedScopeLeaves,
@@ -110,7 +111,9 @@ import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence'
 import { shellExplorationPresentation } from './shell-presentation';
 import { createShellRiskPreparer, type ShellRiskSnapshot } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
+import { windowsReadPair } from './windows-read-pair';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
+import { workerEnvironment } from './worktree-worker-environment';
 export interface ShellConfigurationOptions {
   /** Trusted platform assembly; command input cannot choose an OS boundary. */
   readonly platform: 'darwin' | 'linux' | 'win32';
@@ -172,42 +175,11 @@ function commandRequest(request: AuthorizationRequest, scoped: boolean) {
   );
 }
 /** Allowlist is applied before the guardian, shell, or worker interpreter can execute. */
-function workerEnvironment(options: ShellConfigurationOptions, git: string, bun: string) {
-  const result: Record<string, string> = {};
-  const allowed = new Set(
-    options.platform === 'win32'
-      ? [
-          'SYSTEMROOT',
-          'WINDIR',
-          'COMSPEC',
-          'USERPROFILE',
-          'LOCALAPPDATA',
-          'HOMEDRIVE',
-          'HOMEPATH',
-          'HOME',
-          'TEMP',
-          'TMP',
-        ]
-      : ['HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ'],
-  );
-  for (const [key, value] of Object.entries(options.env).sort(([a], [b]) => a.localeCompare(b)))
-    if (allowed.has(options.platform === 'win32' ? key.toUpperCase() : key)) result[key] = value;
-  result.PATH =
-    options.platform === 'win32'
-      ? [
-          dirname(git),
-          dirname(bun),
-          dirname(options.shellExecutable),
-          join(result.SystemRoot ?? result.SYSTEMROOT ?? 'C:\\Windows', 'System32'),
-        ].join(';')
-      : '/usr/bin:/bin:/usr/sbin:/sbin';
-  return Object.freeze(result);
-}
 async function worktreeAssets(
   options: ShellConfigurationOptions,
   cwd: string,
   bun: ShellAsset,
-  windowsGitPath: string | undefined,
+  windowsGit: string | ShellAsset | undefined,
   signal?: AbortSignal,
   launcher?: { kind: 'powershell'; powerShell: WindowsPowerShell } | { kind: 'desktop-startup' },
 ) {
@@ -270,13 +242,13 @@ async function worktreeAssets(
       throw new AgentError('worktree_asset_changed');
     const candidates =
       options.platform === 'win32'
-        ? windowsGitPath
-          ? [windowsGitPath]
+        ? typeof windowsGit === 'string'
+          ? [windowsGit]
           : []
         : options.platform === 'darwin'
           ? await macosGitCandidates()
           : ['/usr/bin/git', '/bin/git'];
-    let git: ShellAsset | undefined;
+    let git = typeof windowsGit === 'object' ? windowsGit : undefined;
     for (const candidate of candidates) {
       try {
         git = await asset(candidate, true, signal);
@@ -433,7 +405,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
   assertShellConfiguration(options);
   const windows = options.windows;
   const [supervisor, bun, shell, bubblewrap] = windows
-    ? [undefined, await asset(options.bunExecutable, true, signal)]
+    ? [undefined, await shellWorkerExecutableAsset(options.bunExecutable, signal)]
     : await inspectShellAssets(options, signal);
   if (!bun || (!windows && (!supervisor || !shell)))
     throw new AgentError('worktree_worker_unavailable');
@@ -659,26 +631,6 @@ export type DesktopStartupWorktreeWorker = Awaited<
   ReturnType<typeof createDesktopStartupWorktreeWorker>
 >;
 
-async function prepareNativeGitBash(shell: string, needsWorktree: boolean, signal?: AbortSignal) {
-  signal?.throwIfAborted();
-  const [runtime, worker] = await Promise.allSettled([
-    captureInstalledWindowsGitBashRuntime(shell, signal),
-    needsWorktree ? discoverPreferredWindowsPowerShell() : undefined,
-  ]);
-  signal?.throwIfAborted();
-  if (
-    worker.status === 'rejected' &&
-    worker.reason instanceof Error &&
-    worker.reason.message === 'windows_powershell_inspection_close_unknown'
-  )
-    throw worker.reason;
-  if (runtime.status === 'rejected') throw runtime.reason;
-  return {
-    runtime: runtime.value,
-    worker: worker.status === 'fulfilled' ? worker.value : undefined,
-  };
-}
-
 export async function createShellConfiguration(input: {
   desktopPreview?: DesktopPreview;
   desktopVisual?: import('../tools/computer-vision').DesktopVisual;
@@ -721,32 +673,66 @@ export async function createShellConfiguration(input: {
   try {
     const cwd = await realpath(input.workspaceRoot);
     if (!(await lstat(cwd)).isDirectory()) throw new AgentError('shell_workspace_unavailable');
-    const assets = await inspectShellAssets(options, input.signal);
-    const [supervisor, bun, shell, extra] = assets;
-    const bubblewrap = options.platform === 'linux' ? extra : undefined;
-    if (!supervisor || !bun || !shell) throw new AgentError('shell_asset_unavailable');
-    // PowerShell may have a standalone Git installation. Git Bash uses the
-    // real binary inside the same staged closure as its interpreter.
+    const needsWorktree = selected.includes('git.worktree');
     const windows = options.windows;
     const installed =
       windows?.kind === 'native-git-bash'
-        ? await prepareNativeGitBash(shell.path, selected.includes('git.worktree'), input.signal)
+        ? await prepareNativeGitBash(
+            serializableOptions.windows!,
+            options.shellExecutable,
+            needsWorktree,
+            input.signal,
+          )
         : undefined;
     const native = installed?.runtime;
+    const discoveredPowerShell =
+      serializableOptions.windows?.kind === 'powershell' &&
+      isDiscoveredWindowsPowerShell(serializableOptions.windows.powerShell)
+        ? powerShellLaunchIdentities(serializableOptions.windows.powerShell)
+        : undefined;
+    const supervisorStamp = windows ? runnerStamp(options.supervisorPath) : undefined;
+    const assets = await inspectShellAssets(
+      options,
+      input.signal,
+      native?.launchIdentities ?? discoveredPowerShell,
+    );
+    const [supervisor, bun, shell, extra] = assets;
+    const bubblewrap = options.platform === 'linux' ? extra : undefined;
+    if (!supervisor || !bun || !shell) throw new AgentError('shell_asset_unavailable');
     const nativeWorker = installed?.worker;
     const nativeScope = { filesystem: 'full_access', network: 'internet' } as const;
     const confinedBashCompatibility =
       windows?.kind === 'native-git-bash' ? windows.confinedBashCompatibility : undefined;
-    const bashRuntime =
-      native ??
-      (windows && windows.kind !== 'powershell'
+    const waitForBash =
+      native && windows && confinedBashCompatibility
+        ? windowsGitBashPreparation.start(
+            windows.stateRoot,
+            confinedBashCompatibility,
+            shell.path,
+            {
+              native,
+              compatibilityDigest: assets.find(({ path }) => path === confinedBashCompatibility)!
+                .digest,
+            },
+          )
+        : undefined;
+    const configuredStagedRuntime =
+      windows && windows.kind !== 'native-git-bash' && windows.kind !== 'powershell'
         ? await captureWindowsGitBashRuntime(shell.path, windows.fullShellExecutable, input.signal)
-        : undefined);
+        : undefined;
+    const bashRuntime = native ?? configuredStagedRuntime;
     const gitPath = windows?.kind === 'powershell' ? windows.gitExecutable : bashRuntime?.git;
     let git: ShellAsset | undefined;
     if (gitPath) {
       try {
-        git = await asset(bashRuntime ? gitPath : windowsGitProgram(gitPath), true, input.signal);
+        git = configuredStagedRuntime
+          ? { path: configuredStagedRuntime.git, digest: configuredStagedRuntime.gitDigest }
+          : await asset(
+              native || discoveredPowerShell ? gitPath : windowsGitProgram(gitPath),
+              true,
+              input.signal,
+              native?.launchIdentities,
+            );
       } catch {
         input.signal?.throwIfAborted();
       }
@@ -758,14 +744,14 @@ export async function createShellConfiguration(input: {
       ...(options.windows ? { windowsRead: { gitAvailable: !!git } } : {}),
       signal: input.signal,
     });
-    const ripgrep = bundledRipgrepAsset();
-    const searchAsset = await asset(ripgrep.executable, true, input.signal);
-    const worktree = selected.includes('git.worktree')
+    const searchAsset = await asset(bundledRipgrepPath(), true, input.signal);
+    const ripgrepVersion = await verifyRipgrepDigest(searchAsset.digest, input.signal);
+    const worktree = needsWorktree
       ? await worktreeAssets(
           options,
           cwd,
           bun,
-          bashRuntime?.fullGit ?? git?.path,
+          native ? git : (bashRuntime?.fullGit ?? git?.path),
           input.signal,
           nativeWorker ? { kind: 'powershell', powerShell: nativeWorker } : undefined,
         )
@@ -815,7 +801,11 @@ export async function createShellConfiguration(input: {
       classify: (command: string, signal: AbortSignal, directory: string) =>
         commandPolicy.classify(command, signal, directory),
       rewritten: async (command: string) =>
-        readOnlySearchCommand(await commandPolicy.classify(command), shell.path) !== undefined,
+        readOnlySearchCommand(
+          await commandPolicy.classify(command),
+          shell.path,
+          searchAsset.path,
+        ) !== undefined,
     };
     const riskPreparer = createShellRiskPreparer(riskOptions);
     const readWrites = () => (host ? input.readGitWrites?.(cwd) : undefined);
@@ -831,6 +821,7 @@ export async function createShellConfiguration(input: {
         root: cwd,
         shell: shell.path,
         git: queryGit,
+        rgPath: searchAsset.path,
         common: gitWrites?.[0]?.path,
         protectedPaths: riskOptions.protectedPaths,
       },
@@ -909,7 +900,9 @@ export async function createShellConfiguration(input: {
             configurationId: options.configurationId,
             command: value.command,
             ...documents.fingerprint(delivery.proof),
-            ...(verifiedRead && !windows ? { verifiedRead: verifiedRead.command } : {}),
+            ...(verifiedRead && (!windows || verifiedRead.pair)
+              ? { verifiedRead: verifiedRead.command }
+              : {}),
             ...(verifiedRead?.officeCliDigest
               ? {
                   officeCliDigest: verifiedRead.officeCliDigest,
@@ -1047,7 +1040,7 @@ export async function createShellConfiguration(input: {
         ? { linux: { bubblewrapPath: bubblewrap.path, initExecutable: supervisor.path } }
         : {}),
     };
-    type StagedBash = Awaited<ReturnType<typeof stageWindowsGitBash>>;
+    type StagedBash = Awaited<ReturnType<NonNullable<typeof waitForBash>>>;
     const desktopCli = options.env.KITE_AGENT_DESKTOP ?? host?.desktopCli;
     const usesDesktop = (command: string) =>
       command.startsWith('computer_execute ') ||
@@ -1065,6 +1058,8 @@ export async function createShellConfiguration(input: {
       slotProof?: string,
     ) => {
       const env = { ...options.env };
+      if (windows && env.KITE_DOCUMENTS_NODE === options.bunExecutable)
+        env.KITE_DOCUMENTS_NODE_SHA256 = bun.digest;
       if (windows || omitDesktop)
         for (const key of Object.keys(env))
           if (key.toUpperCase() === 'KITE_AGENT_DESKTOP') delete env[key];
@@ -1086,6 +1081,7 @@ export async function createShellConfiguration(input: {
               ...(staged
                 ? {
                     kind: 'bash' as const,
+                    confinedOnly: true,
                     shellExecutable: staged.shell,
                     fullShellExecutable: staged.fullShell,
                     expectedStagedManifestDigest: staged.manifestDigest,
@@ -1100,6 +1096,10 @@ export async function createShellConfiguration(input: {
               workspaceRoot: cwd,
               worktreeRoots,
               controlBase: host.controlBase,
+              expectedSupervisorDigest: supervisor.digest,
+              expectedSupervisorStamp: supervisorStamp,
+              expectedRipgrep: searchAsset,
+              expectedGit: git,
               readOnlyLaunch: (context) => readOnlyWindowsJobs.get(context.executionId),
               executionScope: (context) => {
                 const scope = executionScope(context, !!staged);
@@ -1114,6 +1114,7 @@ export async function createShellConfiguration(input: {
               ? AbortSignal.any([input.signal, jobSignal])
               : (jobSignal ?? input.signal),
             staged ? undefined : native,
+            staged?.runtime ?? configuredStagedRuntime,
           )
         : options.platform === 'linux' && bubblewrap && host
           ? createLinuxHostShellJob({
@@ -1212,23 +1213,31 @@ export async function createShellConfiguration(input: {
             context.signal.throwIfAborted();
             if (context.dispatchAuthorization?.materialReviewed && reviewedScripts)
               await reviewedScripts.preparer.verify(reviewedScripts.snapshots, context.signal);
-            const actual = await mapAssetVerification(
-              assets,
-              (item, signal, index) =>
-                asset(item.path, index !== 0 || options.platform !== 'darwin', signal),
-              context.signal,
-            );
-            if (actual.some((item, index) => item.digest !== assets[index]!.digest))
-              throw new AgentError('shell_asset_changed');
-            if ((await asset(searchAsset.path, true, context.signal)).digest !== searchAsset.digest)
-              throw new AgentError('shell_asset_changed');
-            context.signal.throwIfAborted();
             const command =
               value && typeof value === 'object' && !Array.isArray(value)
                 ? value.command
                 : undefined;
             if (typeof command !== 'string') throw new AgentError('invalid_shell_arguments');
             const worker = worktree?.profile && parseWorkerCommand(command, worktree.configuration);
+            const launchAssets = shellDispatchAssets(
+              assets,
+              windows ? bun.path : undefined,
+              powerShell ? commandPolicy.assets.length : 0,
+              !!worker,
+              windows?.kind,
+              confinedBashCompatibility,
+            );
+            await verifyShellDispatchAssets(
+              launchAssets,
+              options.platform !== 'darwin',
+              context.signal,
+            );
+            if (
+              !windows &&
+              (await asset(searchAsset.path, true, context.signal)).digest !== searchAsset.digest
+            )
+              throw new AgentError('shell_asset_changed');
+            context.signal.throwIfAborted();
             if (worker) {
               if (!host && worker.phase !== 'list')
                 throw new AgentError('worktree_permission_denied');
@@ -1355,10 +1364,11 @@ export async function createShellConfiguration(input: {
             // OfficeCLI launch when the accepted scope supplies a private TMPDIR.
             const confinedRead =
               verifiedRead?.officeCliDigest && !defaultShellScope(scope) ? undefined : verifiedRead;
-            const search = parsed.gui
-              ? undefined
-              : ((windows ? undefined : confinedRead?.command) ??
-                readOnlySearchCommand(classified, searchShell));
+            const search =
+              parsed.gui || read || confinedNative
+                ? undefined
+                : ((windows ? undefined : confinedRead?.command) ??
+                  readOnlySearchCommand(classified, searchShell, searchAsset.path));
             const delivery = {
               proof: documents.inspectForDispatch(parsed, directory.path, context.executionId),
             };
@@ -1409,40 +1419,21 @@ export async function createShellConfiguration(input: {
             let staged: StagedBash | undefined;
             let launch = read;
             if (native && confinedNative) {
-              if (!confinedBashCompatibility || !windows)
-                throw new AgentError('windows_shell_asset_unavailable');
+              if (!waitForBash) throw new AgentError('windows_shell_asset_unavailable');
+              staged = await waitForBash(context.signal);
+              native.verifyStagedSources(staged.sourceDigests);
               const compatibility = assets.find(({ path }) => path === confinedBashCompatibility);
-              staged = await windowsGitBashPreparation.prepare(
-                windows.stateRoot,
-                confinedBashCompatibility,
-                shell.path,
-                ({ sourceDigests }) => {
-                  native.verifyStagedSources(sourceDigests);
-                  if (
-                    !compatibility ||
-                    sourceDigests.get(compatibility.path) !== compatibility.digest
-                  )
-                    throw new AgentError('shell_asset_changed');
-                },
-                context.signal,
-              );
+              if (
+                !compatibility ||
+                staged.sourceDigests.get(compatibility.path) !== compatibility.digest
+              )
+                throw new AgentError('shell_asset_changed');
               diagnostic?.mark('stageReady');
-              await native.verify(true, context.signal);
-              diagnostic?.mark('sourceVerified');
-              const pinnedGit = read?.git
-                ? await asset(
-                    (
-                      await captureWindowsGitBashRuntime(
-                        staged.shell,
-                        staged.fullShell,
-                        context.signal,
-                        staged.manifestDigest,
-                      )
-                    ).git,
-                    true,
-                    context.signal,
-                  )
-                : undefined;
+              const stagedRuntime = staged.runtime;
+              const pinnedGit = read?.git && {
+                path: stagedRuntime.git,
+                digest: stagedRuntime.gitDigest,
+              };
               if (pinnedGit && pinnedGit.digest !== read?.git?.digest)
                 throw new AgentError('shell_asset_changed');
               if (read) {
@@ -1477,10 +1468,12 @@ export async function createShellConfiguration(input: {
               executionScope(context, !!staged).filesystem === 'workspace_write'
                 ? directory.gitWrites
                 : undefined;
-            const selectedJob =
+            let selectedJob =
               roots || staged || parsed.workdir !== undefined || omitDesktop
                 ? await makeJob(directory.path, context.signal, staged, omitDesktop, roots)
                 : job;
+            if (launch?.pair)
+              selectedJob = windowsReadPair(selectedJob, launch, readOnlyWindowsJobs);
             diagnostic?.mark('jobCreated');
             const fixedDelivery = await documents.launch(delivery.proof);
             context.signal.throwIfAborted();
@@ -1534,7 +1527,7 @@ export async function createShellConfiguration(input: {
       const locale = windows ? windowsUserLocale() : undefined;
       workingEnvironment = {
         platform: options.platform,
-        ripgrepVersion: ripgrep.version,
+        ripgrepVersion,
         shell: !windows
           ? { kind: 'posix', executable: options.shellExecutable }
           : windows.kind === 'powershell'
@@ -1579,7 +1572,6 @@ export async function createShellConfiguration(input: {
           parser: [...commandPolicy.assets],
           ripgrep: searchAsset,
           ...(git ? { windowsReadGit: git } : {}),
-          ...(native ? { windowsNativeUserProcess: native.identity } : {}),
           ...(worktree
             ? {
                 gitWorktree: {
@@ -1881,7 +1873,7 @@ export async function createShellConfiguration(input: {
         const verifiedRead = host
           ? plan
           : defaultShellScope(value.executionScope) &&
-            readOnlySearchCommand(classified, shell.path);
+            readOnlySearchCommand(classified, shell.path, searchAsset.path);
         const nativeAutoConfined =
           native &&
           confinedBashCompatibility &&
@@ -1942,6 +1934,13 @@ export async function createShellConfiguration(input: {
             : native
               ? {
                   windowsNativeUserProcess: true as const,
+                  ...(verifiedRead &&
+                  request.kind === 'tool' &&
+                  policy?.mode === 'auto' &&
+                  confinedBashCompatibility &&
+                  value.cancellation !== 'detached'
+                    ? { readOnlyShellHandoff: true as const }
+                    : {}),
                   safeRead: false,
                   effects: ['process', 'external', 'network'] as const,
                   executionScope: nativeScope,
@@ -1995,5 +1994,6 @@ export async function createShellConfiguration(input: {
     throw new AgentError('shell_asset_unavailable');
   }
 }
+export { warmNativeGitBash } from './shell-assets';
 export { createShellCommandPolicy } from './shell-command-policy';
 export { readOnlySearchCommand } from './shell-search';

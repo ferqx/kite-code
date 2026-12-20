@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -14,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel } from '@kite-ai/ai';
+import { privateDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../src/artifacts';
 import { artifactPath } from '../../../src/artifacts-files';
 import { canonicalJson } from '../../../src/json';
@@ -27,6 +29,7 @@ import { requireModelBodySpace } from '../../../src/model-body/archive-storage';
 import { selectProfile } from '../../../src/profile';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
+import { modelBodyParts } from '../../../src/storage/sqlite/model-body-parts';
 import type { ArtifactReference } from '../../../src/storage/types';
 
 function mediaBytes(profile: string) {
@@ -278,3 +281,109 @@ test('insufficient space ends the original Run before Provider dispatch and keep
     rmSync(dir, { recursive: true, force: true });
   }
 }, 15_000);
+
+test('formal private model text uses smaller physical parts while images, attachments, backup and cold reads remain exact', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kite-formal-text-')));
+  const profile = { dataRoot: join(dir, 'data'), profile: 'source' };
+  const path = selectProfile(profile).profilePath;
+  try {
+    const store = await openSqliteStore({ ...profile, compactDesktopHistory: true });
+    const artifacts = createArtifactStore({ profile, store, compactModelBodies: true });
+    const expectedStoreId = (await store.getMetadata()).storeId;
+    const scope = { kind: 'session' as const, id: 's' };
+    const common = { expectedStoreId, sessionId: 's', subjectId: 'owner', scope };
+    const image = randomBytes(19000);
+    const data = image.toString('base64');
+    const bytes = Buffer.from(
+      canonicalJson({
+        modelId: 'test',
+        requestId: '1',
+        tools: [],
+        messages: [
+          {
+            role: 'user',
+            content: '中文 fixture '.repeat(6000),
+            images: [{ mediaType: 'image/png', data }],
+          },
+        ],
+      }),
+    );
+    let reference: ArtifactReference;
+    try {
+      await store.createWorkspace({
+        expectedStoreId,
+        id: 'w',
+        name: 'test',
+        rootUri: pathToFileURL(dir).href,
+      });
+      await store.createSession({
+        expectedStoreId,
+        workspaceId: 'w',
+        sessionId: 's',
+        commandId: 'create',
+        subjectId: 'owner',
+        title: 'fixture',
+      });
+      const attachment = await artifacts.publish({
+        ...common,
+        refId: 'attachment',
+        mediaType: 'image/png',
+        content: image,
+      });
+      expect(readFileSync(artifactPath(path, attachment.hash))).toEqual(image);
+      const legacy = Buffer.from(JSON.stringify({ text: 'old body '.repeat(16000) }));
+      const original = {
+        ...common,
+        refId: 'model-body-' + digest(legacy),
+        mediaType: 'application/json',
+        content: legacy,
+      };
+      await artifacts.publish(original);
+      const baseline = mediaBytes(path);
+      expect((await artifacts.publishModelBody({ ...original, images: [] })).hash).toBe(
+        digest(legacy),
+      );
+      expect(mediaBytes(path)).toBe(baseline);
+      reference = await artifacts.publishModelBody({
+        ...common,
+        refId: 'model-body-' + digest(bytes),
+        mediaType: 'application/json',
+        content: bytes,
+        images: [data],
+      });
+      expect(reference.hash).toBe(digest(bytes));
+      expect(reference.size).toBe(String(bytes.length));
+      expect(mediaBytes(path) - baseline).toBeLessThan(bytes.length / 4);
+      using db = new Database(join(path, 'core.db'), { readonly: true });
+      const parts = modelBodyParts(db, reference.hash);
+      expect(parts.some((part) => part.rawSize && part.rawSize > part.size)).toBe(true);
+      expect(
+        parts.some(
+          (part) => part.base64 && part.hash === attachment.hash && part.rawSize === undefined,
+        ),
+      ).toBe(true);
+      expect(digest(await artifacts.readReference({ expectedStoreId, reference }))).toBe(
+        reference.hash,
+      );
+    } finally {
+      await artifacts.close();
+      await store.close();
+    }
+    const backupRoot = join(dir, 'backup');
+    privateDirectory(backupRoot);
+    const backup = await createProfileBackup({ profile, destinationRoot: backupRoot });
+    expect(mediaBytes(backup.directory)).toBe(mediaBytes(path));
+    const cold = await openSqliteStore({ ...profile, mode: 'readonly' });
+    const reader = createArtifactStore({ profile, store: cold });
+    try {
+      expect(digest(await reader.readReference({ expectedStoreId, reference }))).toBe(
+        digest(bytes),
+      );
+    } finally {
+      await reader.close();
+      await cold.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20000);

@@ -21,10 +21,13 @@ async function rejection(work: Promise<unknown>, code: string) {
   expect(error).toMatchObject({ code });
 }
 
-async function fixture() {
+async function fixture(compact = false) {
   const dataRoot = temporaryDirectory('kite-trajectory-reader-');
   const profile = { dataRoot, profile: 'reader' },
-    store = await openSqliteStore(profile);
+    store = await openSqliteStore({
+      ...profile,
+      ...(compact ? { compactDesktopHistory: true as const } : {}),
+    });
   const storeId = (await store.getMetadata()).storeId;
   await store.createWorkspace({
     expectedStoreId: storeId,
@@ -379,3 +382,119 @@ test('pre-enable readonly schema decodes only sealed old fields and keeps covera
     db.close(true);
   }
 });
+
+test.each([false, true])(
+  'packed evidence stays private, atomic and retrievable after reopening, with bounded corruption handling' +
+    ' (compact: %s)',
+  async (compact) => {
+    const f = await fixture(compact);
+    try {
+      await f.append('pack');
+      const expectedStoreId = f.scope.storeId;
+      const owner = (await f.store.acquireSessionOwner('s', 'host'))!;
+      const run = await f.store.startRun({
+        expectedStoreId,
+        owner,
+        commandId: 'pack',
+        configuration: {},
+      });
+      const text = 'PRIVATE_LONG_EVIDENCE_中文'.repeat(500);
+      const plan = () =>
+        f.store.planExecution({
+          expectedStoreId,
+          owner,
+          sessionId: 's',
+          runId: run.id,
+          originCommandId: 'pack',
+          executionId: 'pack-model',
+          kind: 'model',
+          definitionId: 'fixed',
+          definitionVersion: '1',
+          stepId: 'step',
+          callId: 'pack-model',
+          input: {
+            modelId: 'fixed',
+            requestId: 'original',
+            messages: [{ role: 'user', content: text }],
+            tools: [],
+          },
+          decisionSource: {},
+        });
+      const before = await f.store.getMetadata();
+      f.db.exec(
+        `CREATE TRIGGER reject_pack BEFORE INSERT ON ${compact ? 'history_link' : 'trajectory_evidence'} BEGIN SELECT RAISE(ABORT, 'injected'); END`,
+      );
+      const rejected = await plan().then(
+        () => false,
+        () => true,
+      );
+      expect(rejected).toBe(true);
+      expect(await f.store.getMetadata()).toEqual(before);
+      expect(await f.store.getExecution('pack-model')).toBeNull();
+      f.db.exec('DROP TRIGGER reject_pack');
+      await plan();
+      const { upperCursor } = await f.store.openTrajectory(f.scope);
+      const page = await f.store.readTrajectoryEvents({
+        ...f.scope,
+        afterCursor: '0',
+        upperCursor,
+      });
+      const event = page.events.find((row) => row.executionId === 'pack-model')!;
+      const ref = event.evidenceRefs.find((r) => r.kind === 'model_input')!;
+      const input = {
+        ...f.scope,
+        upperCursor,
+        atCursor: event.sequence,
+        eventId: event.eventId,
+        evidenceId: ref.evidenceId,
+        contentVersion: ref.contentVersion,
+      };
+      const packed = f.db
+        .query<{ bytes: number; raw: number; fact: string }, [string]>(
+          compact
+            ? 'SELECT raw_bytes AS raw,length(content) AS bytes,trajectory_fact_json AS fact FROM recorded_event JOIN history_link USING(cursor) JOIN history_body USING(digest) WHERE cursor=?'
+            : 'SELECT raw_bytes AS raw,length(compressed) AS bytes,trajectory_fact_json AS fact FROM change_event JOIN trajectory_evidence USING(cursor) WHERE cursor=?',
+        )
+        .get(event.sequence)!;
+      expect(packed.bytes).toBeLessThan(packed.raw / 2);
+      expect(packed.fact).not.toContain('PRIVATE_LONG_EVIDENCE');
+      expect(JSON.stringify(page)).not.toContain('PRIVATE_LONG_EVIDENCE');
+      await f.store.close();
+      const reader = await openSqliteStore({ ...f.profile, mode: 'readonly' });
+      try {
+        expect(JSON.stringify((await reader.readTrajectoryBinding(input)).binding.value)).toContain(
+          text,
+        );
+        await rejection(
+          reader.readTrajectoryBinding({ ...input, sessionId: 'other' }),
+          'trajectory_evidence_unavailable',
+        );
+        f.db.run(
+          compact
+            ? "UPDATE history_body SET content=x'0000' WHERE digest IN (SELECT digest FROM history_link WHERE cursor=?)"
+            : "UPDATE trajectory_evidence SET compressed=x'0000' WHERE cursor=?",
+          [event.sequence],
+        );
+        await rejection(reader.readTrajectoryBinding(input), 'trajectory_evidence_unavailable');
+        expect(
+          await reader.readTrajectoryEvents({ ...f.scope, afterCursor: '0', upperCursor }),
+        ).toEqual(page);
+      } finally {
+        await reader.close();
+      }
+      f.db.exec('PRAGMA foreign_keys=ON');
+      f.db.run('DELETE FROM change_event WHERE cursor=?', [event.sequence]);
+      expect(
+        f.db
+          .query(
+            compact
+              ? 'SELECT 1 FROM history_link WHERE cursor=?'
+              : 'SELECT 1 FROM trajectory_evidence WHERE cursor=?',
+          )
+          .get(event.sequence),
+      ).toBeNull();
+    } finally {
+      await f.close();
+    }
+  },
+);

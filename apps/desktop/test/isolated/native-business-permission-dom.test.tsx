@@ -36,6 +36,7 @@ test('plan review hides permissions while ordinary questions retain their scoped
   } satisfies Session;
   let kind: 'plan_review' | 'question' = 'plan_review';
   let permissionUnavailable = false;
+  let viewLoading = false;
   let mode: PermissionModeState['mode'] = 'accept_edits',
     revision = 1;
   const card = (): Interaction => ({
@@ -64,6 +65,7 @@ test('plan review hides permissions while ordinary questions retain their scoped
   });
   const state = (): NativeState => ({
     generation: 1,
+    localFileReferences: true,
     creationSubmissions: [],
     inputSubmissions: [],
     permissionSubmissions: [],
@@ -75,6 +77,7 @@ test('plan review hides permissions while ordinary questions retain their scoped
       canReadModelOutput: false,
       session,
       permissionUnavailable,
+      viewLoading,
       permissions: {
         observationId: revision,
         mode: {
@@ -131,6 +134,7 @@ test('plan review hides permissions while ordinary questions retain their scoped
   });
   const mutations: { mode: PermissionModeState['mode']; observationId: number }[] = [],
     cancellations: string[] = [];
+  let directoryReads = 0;
   let answers = 0,
     confirmations = 0,
     watcher: (() => void) | undefined;
@@ -145,6 +149,7 @@ test('plan review hides permissions while ordinary questions retain their scoped
     async request(input) {
       if (input.method === 'attach' || input.method === 'state' || input.method === 'select')
         return state();
+      if (input.method === 'directory') directoryReads++;
       if (input.method === 'directory')
         return {
           storeId: 'store',
@@ -282,6 +287,18 @@ test('plan review hides permissions while ordinary questions retain their scoped
     await settle();
     expect(state().selection!.permissions!.mode.mode).toBe('auto');
     expect(answers).toBe(0);
+    const beforeFocus = directoryReads;
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event('blur'));
+      dom.window.dispatchEvent(new dom.window.Event('focus'));
+    });
+    await settle();
+    expect(directoryReads).toBe(beforeFocus);
+    // The original Run remains confirmed while the controller refreshes.
+    viewLoading = true;
+    permissionUnavailable = true;
+    await act(async () => watcher?.());
+    await settle();
     const stop = document.querySelector<HTMLButtonElement>('[aria-label="停止任务"]');
     expect(stop).not.toBeNull();
     expect(stop!.disabled).toBe(false);

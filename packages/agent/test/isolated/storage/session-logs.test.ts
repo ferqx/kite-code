@@ -2,8 +2,9 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { BroadcastChannel } from 'node:worker_threads';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
-import { openSqliteStore } from '../../../src/sqlite';
+import { openSqliteStore, storeEventNotificationName } from '../../../src/sqlite';
 import { readSessionLogs } from '../../../src/storage/session-logs';
 import type { Json } from '../../../src/storage/types';
 
@@ -15,10 +16,14 @@ async function rejection(promise: Promise<unknown>) {
   }
   throw Error('expected rejection');
 }
-async function fixture() {
+async function fixture(compact = false) {
   const dataRoot = temporaryDirectory('kite-core-session-log-');
   chmodSync(dataRoot, 0o700);
-  const store = await openSqliteStore({ dataRoot, profile: 'owned' });
+  const store = await openSqliteStore({
+    dataRoot,
+    profile: 'owned',
+    ...(compact ? { compactDesktopHistory: true as const } : {}),
+  });
   const expectedStoreId = (await store.getMetadata()).storeId;
   await store.createWorkspace({
     expectedStoreId,
@@ -561,3 +566,93 @@ test('actual Runtime sealed input navigation survives cold readonly without Mode
     await f.close();
   }
 }, 30000);
+
+test('desktop event bus publishes only committed public changes and cold replay matches', async () => {
+  const f = await fixture(true);
+  const channel = new BroadcastChannel(storeEventNotificationName(f.input.expectedStoreId));
+  const packets: unknown[] = [];
+  try {
+    const after = (await f.store.getMetadata()).lastChangeCursor;
+    const next = new Promise<void>((resolve) => {
+      channel.onmessage = (e) => {
+        packets.push(e.data);
+        resolve();
+      };
+    });
+    f.db.exec(
+      "CREATE TRIGGER fail_index BEFORE INSERT ON event_history BEGIN SELECT RAISE(ABORT,'rollback'); END",
+    );
+    await rejection(f.append(1));
+    expect((await f.store.getMetadata()).lastChangeCursor).toBe(after);
+    f.db.exec('DROP TRIGGER fail_index');
+    await f.append(2);
+    await Promise.race([next, Bun.sleep(750)]);
+    const changes = await f.store.getChanges({ after, limit: 100 });
+    expect(packets).toEqual([
+      {
+        storeId: f.input.expectedStoreId,
+        replayFloor: changes.metadata.replayFloor,
+        events: changes.events,
+      },
+    ]);
+    expect(JSON.stringify(packets)).not.toContain('PRIVATE_RAW_INPUT_SECRET');
+    expect(
+      f.db
+        .query(
+          "SELECT 1 FROM change_event WHERE trajectory_fact_json IS NOT NULL OR payload_json LIKE '%snapshot%'",
+        )
+        .get(),
+    ).toBeNull();
+    expect(() => f.db.exec('DELETE FROM event_history')).toThrow('owned_event_history');
+    expect(() => f.db.exec("UPDATE event_history SET payload_json='null'")).toThrow(
+      'immutable_event_history',
+    );
+    const reader = await openSqliteStore({
+      dataRoot: f.dataRoot,
+      profile: 'owned',
+      mode: 'readonly',
+    });
+    try {
+      expect(await reader.getChanges({ after, limit: 100 })).toEqual(changes);
+      expect((await reader.getSessionLogs(f.input)).entries.length).toBeGreaterThan(0);
+    } finally {
+      await reader.close();
+    }
+  } finally {
+    channel.close();
+    await f.close();
+  }
+});
+
+test('legacy and indexed events replay together after a desktop switches writing strategy', async () => {
+  const f = await fixture();
+  try {
+    await f.append(8);
+    const writer = await openSqliteStore({
+      dataRoot: f.dataRoot,
+      profile: 'owned',
+      compactDesktopHistory: true,
+    });
+    try {
+      await writer.acceptCommand({
+        expectedStoreId: f.input.expectedStoreId,
+        sessionId: 's',
+        subjectId: 'actor',
+        commandId: 'work-9',
+        request: { kind: 'run.start', content: 'isolated' },
+      });
+      const logs = await f.store.getSessionLogs(f.input);
+      expect(
+        logs.entries.filter((e) => e.type === 'command.accepted').map((e) => e.objectId),
+      ).toEqual(['work-8', 'work-9']);
+      const replay = await writer.getChanges({ after: '0', sessionIds: ['s'] });
+      expect(
+        replay.events.filter((e) => e.type === 'command.accepted').map((e) => e.objectId),
+      ).toEqual(['work-8', 'work-9']);
+    } finally {
+      await writer.close();
+    }
+  } finally {
+    await f.close();
+  }
+});

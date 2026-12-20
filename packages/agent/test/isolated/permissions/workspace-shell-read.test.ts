@@ -3,8 +3,89 @@ import { execFileSync } from 'node:child_process';
 import { linkSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import type { JobDefinition } from '../../../src/extensions';
 import { createShellCommandPolicy } from '../../../src/permissions/shell-command-policy';
-import { workspaceShellRead } from '../../../src/permissions/workspace-shell-read';
+import { windowsReadPair } from '../../../src/permissions/windows-read-pair';
+import {
+  createReadPlanner,
+  workspaceShellRead,
+} from '../../../src/permissions/workspace-shell-read';
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows Bash permits only independently verified status and search steps in a Git read pair',
+  async () => {
+    const root = realpathSync.native(temporaryDirectory('kite-git-read-'));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      const shell = join(root, 'bash.exe');
+      const git = { path: join(root, 'git.exe'), digest: 'a'.repeat(64) };
+      const policy = await createShellCommandPolicy({
+        cwd: root,
+        shellExecutable: shell,
+        windowsRead: { gitAvailable: true },
+      });
+      const plan = createReadPlanner(
+        { root, shell, rgPath: join(root, 'rg.exe'), protectedPaths: [] },
+        git,
+      );
+      const read = async (source: string) =>
+        plan(source, await policy.classify(source), root, {
+          filesystem: 'workspace_write',
+          network: 'none',
+        });
+      const queries = [
+        'git status --short --branch',
+        'git worktree list --porcelain',
+        'git log -5 --oneline',
+      ];
+      for (const query of queries) expect((await read(query))?.git).toEqual(git);
+      expect(await read(queries.join(' && '))).toBeUndefined();
+      expect(await read('git.exe status; pwd')).toBeUndefined();
+      expect(await read('git status || git branch')).toBeUndefined();
+      expect(await read('git status | head -1')).toBeUndefined();
+      expect(await read('pwd && pwd')).toBeDefined();
+      writeFileSync(join(root, 'package.json'), '{}');
+      const rg = 'rg -n -C 1 "release:windows-setup" package.json';
+      for (const suffix of [' >/dev/null', ' > /dev/null', ' 1>/dev/null']) {
+        const plan = await read(rg + suffix);
+        expect(plan?.command).toEndWith(' >/dev/null');
+        expect(plan?.usesRipgrep).toBe(true);
+      }
+      for (const suffix of [
+        ' >log',
+        ' >>/dev/null',
+        ' >/dev/null >log',
+        ' >"$OUT"',
+        ' >/dev/null; pwd',
+        ' 2>/dev/null',
+      ])
+        expect(await read(rg + suffix)).toBeUndefined();
+      expect(await read('rg --pre=echo needle package.json >/dev/null')).toBeUndefined();
+      expect(await read('rg needle ../outside >/dev/null')).toBeUndefined();
+      mkdirSync(join(root, 'scripts'));
+      for (const op of [';', '&&'] as const) {
+        const pair = await read(
+          'git status --short ' + op + ' rg -n "windows-setup|native_build" scripts',
+        );
+        expect(pair?.pair?.operator).toBe(op);
+        expect(pair?.pair?.status).toContain('git.exe');
+        expect(pair?.pair?.search).toContain('rg.exe');
+      }
+      for (const command of [
+        'git status; rg -n needle ../outside',
+        'git status; rg --pre=echo needle scripts',
+        'git status; rg needle scripts; pwd',
+        'git status; rg needle scripts > log',
+        'git status; rg "$(pwd)" scripts',
+        'git reset --hard; rg needle scripts',
+        'git status | rg needle scripts',
+      ])
+        expect(await read(command)).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test.skipIf(process.platform === 'win32')(
   'only complete literal queries bound to the selected checkout can skip review',
@@ -257,3 +338,82 @@ test.skipIf(process.platform !== 'win32')(
     }
   },
 );
+
+test('verified read pair orders output, short-circuits and stops on cancellation or missing dispatch', async () => {
+  async function run(operator: ';' | '&&', code: number, mode = 'normal') {
+    const trace: string[] = [];
+    const controller = new AbortController();
+    const bindings = new Map();
+    const backend: JobDefinition = {
+      id: 'test',
+      version: '1',
+      description: 'test',
+      inputSchema: { type: 'object', properties: {} },
+      async start(_input, ctx) {
+        const { command } = bindings.get(ctx.executionId);
+        trace.push('start ' + command);
+        return { reference: command };
+      },
+      async *observe(handle) {
+        const exitCode = handle.reference === 'status' ? code : 0;
+        yield { type: 'output', stream: 'stdout', content: String(handle.reference) };
+        yield {
+          type: 'terminal',
+          supervision: 'ended',
+          result: {
+            outcome: exitCode ? 'failed' : 'succeeded',
+            content: 'done',
+            details: {
+              cleanupConfirmed: true,
+              exitCode,
+              ...(mode === 'unconfirmed' ? {} : { executionCwd: 'root' }),
+            },
+          },
+        };
+      },
+      async cancel() {
+        return { status: 'stopped' };
+      },
+      async dispose(handle) {
+        trace.push('dispose ' + handle.reference);
+        if (mode === 'cancel') controller.abort();
+      },
+    };
+    const adapter = windowsReadPair(
+      backend,
+      { command: 'pair', pair: { status: 'status', search: 'rg', operator } },
+      bindings,
+    );
+    const handle = await adapter.start(
+      {},
+      { executionId: 'e', sessionId: 's', signal: controller.signal },
+    );
+    for await (const event of adapter.observe(handle)) {
+      if (event.type === 'terminal') trace.push(event.result.outcome);
+      if (event.type === 'output') trace.push(event.content);
+    }
+    await adapter.dispose(handle);
+    expect(bindings.size).toBe(0);
+    return trace;
+  }
+  const both = [
+    'start status',
+    'status',
+    'dispose status',
+    'start rg',
+    'rg',
+    'succeeded',
+    'dispose rg',
+  ];
+  expect(await run(';', 1)).toEqual(both);
+  expect(await run('&&', 0)).toEqual(both);
+  const stopped = ['start status', 'status', 'failed', 'dispose status'];
+  expect(await run('&&', 1)).toEqual(stopped);
+  expect(await run(';', 1, 'unconfirmed')).toEqual(stopped);
+  expect(await run(';', 0, 'cancel')).toEqual([
+    'start status',
+    'status',
+    'dispose status',
+    'cancelled',
+  ]);
+});

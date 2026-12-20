@@ -202,15 +202,18 @@ function NativeMarkdownBody({
     snapshot: NonNullable<typeof verified>;
     markdown: NonNullable<ReturnType<typeof nativePreparedMarkdown>>;
   }>();
+  // A cache hit clones the entire syntax tree. Reuse the committed parse when
+  // observation refreshes replace snapshot objects without changing the source.
+  const prepared = (() => {
+    if (retained) return previous.prepared;
+    if (!asynchronous) return undefined;
+    if (previous?.prepared?.text === displayed) return previous.prepared;
+    if (formatted && formatted.snapshot === verified) return formatted.markdown;
+    const tree = getDesktopMarkdownParse(displayed);
+    return tree ? { text: displayed, tree } : undefined;
+  })();
   useEffect(() => {
-    if (
-      !verified ||
-      !asynchronous ||
-      !allowPreparation ||
-      suspended ||
-      getDesktopMarkdownParse(displayed)
-    )
-      return;
+    if (!verified || !asynchronous || !allowPreparation || suspended || prepared) return;
     const cancellation = new AbortController();
     const owner = new NativeMarkdownOwner(cancellation.signal, (text, signal) =>
       prepareAgentMarkdown({ storeId, sessionId: message.sessionId }, text, signal),
@@ -226,20 +229,21 @@ function NativeMarkdownBody({
         // The complete, verified text remains readable even when formatting is unavailable.
       });
     return () => cancellation.abort();
-  }, [verified, asynchronous, allowPreparation, suspended, displayed, storeId, message.sessionId]);
+  }, [
+    verified,
+    asynchronous,
+    allowPreparation,
+    suspended,
+    displayed,
+    storeId,
+    message.sessionId,
+    prepared,
+  ]);
   const webSearchAnchors = useNativeSearchAnchors(
     displayed,
     !retained && verified?.output.complete ? verified.executionId : undefined,
     evidence,
   );
-  const cached = asynchronous ? getDesktopMarkdownParse(displayed) : undefined;
-  const prepared = retained
-    ? previous.prepared
-    : formatted && formatted.snapshot === verified
-      ? formatted.markdown
-      : cached
-        ? { text: displayed, tree: cached }
-        : undefined;
   const plain = retained ? previous.plain : asynchronous && !prepared;
   useLayoutEffect(() => {
     committed.current = {

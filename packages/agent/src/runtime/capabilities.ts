@@ -299,12 +299,10 @@ export async function authorizeParent(
   scope: ToolScope,
   request: AuthorizationRequest,
   decision: PermissionDecision,
+  parentExecutionId: string | null,
 ): Promise<AutoAuthorizationEvidence | null> {
-  if (request.kind !== 'job') return null;
-  const execution = await this.options.store.getExecution(request.executionId);
-  const parent = execution?.parentExecutionId
-    ? await this.options.store.getExecution(execution.parentExecutionId)
-    : null;
+  if (request.kind !== 'job' || !parentExecutionId) return null;
+  const parent = await this.options.store.getExecution(parentExecutionId);
   if (parent?.kind !== 'tool') return null;
   const behavior = (scope.bindings?.toolBehaviors ?? this.options.toolBehaviors ?? []).find(
     (value) =>

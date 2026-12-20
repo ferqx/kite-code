@@ -127,7 +127,7 @@ function worktreeSources(
     WHERE x.extension_id='builtin.shell' AND x.scope_kind='session' AND x.content_type='application/vnd.kite.git-worktree-operation+json'
       AND x.content_version=1 AND x.origin_store_id=? AND x.fork_provenance_json IS NULL
       AND EXISTS(SELECT 1 FROM command creator WHERE creator.session_id=s.id AND creator.kind='session.create' AND creator.subject_id=?)
-      AND CASE WHEN json_valid(x.json) THEN json_extract(x.json,'$.plan.targetPath') IN (${[...targets.keys()].map(() => '?').join(',')}) ELSE 0 END`,
+      AND json_extract(CASE WHEN json_valid(x.json) THEN x.json END,'$.plan.targetPath') IN (${[...targets.keys()].map(() => '?').join(',')})`,
     storeId,
     subjectId,
     ...targets.keys(),
@@ -324,19 +324,20 @@ function worktreeSources(
   }
   return result;
 }
-const activityRunSortAt = `CASE WHEN r.is_active=1 THEN COALESCE(
-                (SELECT json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')
-                  FROM command input JOIN message m ON m.session_id=input.session_id AND m.seq>input.seq
-                  WHERE input.id=r.origin_command_id AND input.session_id=s.id
-                    AND m.run_id=r.id AND m.role='user' AND m.status='complete'
-                    AND m.fork_source_message_id IS NULL
-                    AND json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.originCommandId')=input.id
-                    AND json_type(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')='integer'
-                    AND json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt') BETWEEN 0 AND 8640000000000000
-                  ORDER BY m.seq LIMIT 1),
-                CASE WHEN r.started_at<>'' AND r.started_at NOT GLOB '*[^0-9]*'
-                  THEN CAST(r.started_at AS INTEGER) END
-              ) END`;
+function eventTimeSql(db: SqliteOperations, alias: 'f' | 'e', legacy: string) {
+  return db.recordedEvents === 'recorded_event'
+    ? `COALESCE(${alias}.indexed_time,${legacy})`
+    : legacy;
+}
+// Replies, tool events and automatic continuations must never advance the sidebar.
+const activityRunSortAt = (db: SqliteOperations) => `COALESCE(
+  (SELECT json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')
+   FROM message m WHERE m.session_id=s.id AND m.role='user' AND m.status='complete'
+     AND m.fork_source_message_id IS NULL ORDER BY m.seq DESC LIMIT 1),
+  (SELECT ${eventTimeSql(db, 'f', "json_extract(CASE WHEN json_valid(f.payload_json) THEN f.payload_json END,'$.occurredAt')")}
+   FROM ${db.recordedEvents} f WHERE f.scope_session_id=s.id AND f.type='session.forked'
+   ORDER BY f.cursor DESC LIMIT 1)
+)`;
 const activityUpdatedAt = `CASE WHEN json_valid(e.payload_json) THEN
                 CASE WHEN json_extract(e.payload_json,'$.format')='kite.session-log'
                   AND json_extract(e.payload_json,'$.version')=1
@@ -344,7 +345,9 @@ const activityUpdatedAt = `CASE WHEN json_valid(e.payload_json) THEN
                   AND json_type(e.payload_json,'$.occurredAt')='integer'
                   THEN json_extract(e.payload_json,'$.occurredAt') END
                 END`;
-const activityEventJoin = `LEFT JOIN change_event e ON e.cursor=(SELECT cursor FROM change_event
+const activityEventJoin = (
+  db: SqliteOperations,
+) => `LEFT JOIN ${db.recordedEvents} e ON e.cursor=(SELECT cursor FROM change_event
               WHERE scope_session_id=s.id AND type IN ('message.updated','session.forked')
               ORDER BY cursor DESC LIMIT 1)`;
 
@@ -423,13 +426,10 @@ export function readDirectory(
       ? db
           .rows(
             `SELECT s.id FROM session s
-           LEFT JOIN run r ON r.session_id=s.id AND r.is_active=1
-           ${activityEventJoin}
            WHERE s.workspace_id=? AND s.rowid<=? AND s.parent_id IS NULL AND s.delete_requested=0
            AND EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.kind='session.create'
              AND c.subject_id=? AND ${publishedSessionCreation(db)})
-           ORDER BY CASE WHEN r.is_active=1 THEN ${activityRunSortAt}
-             ELSE ${activityUpdatedAt} END DESC, s.rowid
+           ORDER BY ${activityRunSortAt(db)} DESC, s.rowid
            LIMIT ? OFFSET ?`,
             sessionInput.workspaceId!,
             upperSeq,
@@ -461,7 +461,7 @@ export function readDirectory(
         : db.rows(
             `WITH roots AS (${roots}) SELECT s.*,r.id AS activity_run_id,r.status AS activity_run_status,r.is_active AS activity_run_active,
               r.cancel_requested AS activity_run_cancel_requested,
-              ${activityRunSortAt} AS activity_run_sort_at,
+              ${activityRunSortAt(db)} AS activity_run_sort_at,
               EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.status='accepted' AND c.cancelled=0 AND c.root_work_seq>s.stop_boundary
                 AND c.kind IN ('run.start','input.follow_up')) AS activity_queued,
               (SELECT COUNT(*) FROM interaction i WHERE i.presentation_session_id=s.id
@@ -487,13 +487,13 @@ export function readDirectory(
                     AND json_type(x.json,'$.stableResult.details.cwdChanged')='false'
                     AND json_extract(x.json,'$.stableResult.details.operation.ownerExecutionId')=json_extract(x.json,'$.ownerExecutionId')
                   ELSE 0 END) AS activity_created_worktree,
-              ${activityUpdatedAt} AS activity_updated_at
+              ${eventTimeSql(db, 'e', activityUpdatedAt)} AS activity_updated_at
             FROM roots s
             LEFT JOIN run r ON r.rowid=COALESCE(
               (SELECT rowid FROM run WHERE session_id=s.id AND is_active=1),
               (SELECT rowid FROM run WHERE session_id=s.id ORDER BY rowid DESC LIMIT 1)
             )
-            ${activityEventJoin}
+            ${activityEventJoin(db)}
             ORDER BY CAST(s.directory_seq AS INTEGER)`,
             ...(recentKeys
               ? [afterSeq, JSON.stringify(recentKeys)]

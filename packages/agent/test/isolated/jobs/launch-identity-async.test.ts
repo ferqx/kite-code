@@ -32,7 +32,11 @@ import * as fs from 'node:fs';
 import * as io from 'node:fs/promises';
 import {mock} from 'bun:test';
 const original={...io}, root=${JSON.stringify(root)}, scenario=${JSON.stringify(scenario)};
-const path=root+'/binary', payload=Buffer.alloc(2*1024*1024+37,97);
+const concurrencyCase=['cancel-queued','close-failure','batch-failure','parallel-verification'].includes(scenario);
+const path=root+'/binary', payload=Buffer.alloc(concurrencyCase?256:2*1024*1024+37,97);
+const processors=10, capacity=processors/2;
+const os={...await import('node:os')};
+mock.module('node:os',()=>({...os,availableParallelism:()=>processors}));
 payload[payload.length-1]=121;fs.writeFileSync(path,payload,{mode:0o600});
 let tracking=false,mutated=false,opened=0,peak=0,reads=[],buffers=new Set(),live=new Set();
 let hold=false,release,started=0,unknown,yieldObserved=false;
@@ -96,35 +100,35 @@ if(scenario==='sizes-and-short-reads'){
  hold=false;release();await assert.rejects(pending,error=>error===reason);assert.equal(live.size,0);
  assert.equal((await launchIdentityAsync(path,true)).digest,createHash('sha256').update(payload).digest('hex'));
 }else if(scenario==='cancel-queued'){
- hold=true;const active=Array.from({length:8},()=>launchIdentityAsync(path,true));
- await until(()=>started===8);assert.equal(peak,8);
+ hold=true;const active=Array.from({length:capacity},()=>launchIdentityAsync(path,true));
+ await until(()=>started===capacity);assert.equal(peak,capacity);
  const abort=new AbortController(),reason=Error('cancel-queued-original');
  const queued=launchIdentityAsync(path,true,abort.signal);abort.abort(reason);
- await assert.rejects(queued,error=>error===reason);assert.equal(opened,8,'a cancelled waiter must not open a file');
+ await assert.rejects(queued,error=>error===reason);assert.equal(opened,capacity,'a cancelled waiter must not open a file');
  let admitted=false;const next=launchIdentityAsync(path,true).then(value=>{admitted=true;return value;});
- await Bun.sleep(10);assert.equal(admitted,false);assert.equal(opened,8);
- hold=false;release();await Promise.all([...active,next]);assert.ok(peak<=8);assert.equal(live.size,0);
+ await Bun.sleep(10);assert.equal(admitted,false);assert.equal(opened,capacity);
+ hold=false;release();await Promise.all([...active,next]);assert.ok(peak<=capacity);assert.equal(live.size,0);
 }else if(scenario==='close-failure'){
  await assert.rejects(launchIdentityAsync(path,true),/confined_launch_close_unknown/);
  assert.equal(live.size,1,'retain the original unknown FD');
- hold=true;const active=Array.from({length:7},()=>launchIdentityAsync(path,true));
- await until(()=>started===7);assert.equal(peak,8);
+ hold=true;const active=Array.from({length:capacity-1},()=>launchIdentityAsync(path,true));
+ await until(()=>started===capacity-1);assert.equal(peak,capacity);
  const abort=new AbortController();const queued=launchIdentityAsync(path,true,abort.signal);
- await Bun.sleep(10);assert.equal(opened,8,'unknown close must retain its resource permit');
+ await Bun.sleep(10);assert.equal(opened,capacity,'unknown close must retain its resource permit');
  abort.abort(Error('cancel-after-unknown'));await assert.rejects(queued,/cancel-after-unknown/);
  hold=false;release();await Promise.all(active);assert.equal(live.size,1);
  await unknown.close();live.delete(unknown);
 }else if(scenario==='batch-failure'){
  hold=true;let failed=false,settled=false;
- const pending=mapAssetVerification(Array.from({length:24},(_,i)=>i),async(i,signal)=>{
-  if(i===7){await until(()=>started===7);failed=true;throw Error('batch-original');}
+ const pending=mapAssetVerification(Array.from({length:capacity*3},(_,i)=>i),async(i,signal)=>{
+  if(i===capacity-1){await until(()=>started===capacity-1);failed=true;throw Error('batch-original');}
   return await launchIdentityAsync(path,true,signal);
  });
  pending.then(()=>settled=true,()=>settled=true);
  await until(()=>failed);await Bun.sleep(10);
- assert.equal(settled,false);assert.equal(live.size,7);assert.equal(opened,7);
+ assert.equal(settled,false);assert.equal(live.size,capacity-1);assert.equal(opened,capacity-1);
  hold=false;release();await assert.rejects(pending,/batch-original/);
- assert.equal(opened,7,'failed batch stops claiming later work');assert.equal(live.size,0);
+ assert.equal(opened,capacity-1,'failed batch stops claiming later work');assert.equal(live.size,0);
  assert.equal((await launchIdentityAsync(path,true)).digest,createHash('sha256').update(payload).digest('hex'));
 }else if(scenario==='duplicate-launch-proofs'){
  const fact=await launchIdentityAsync(path,true), alias=await launchIdentityAsync(root+'/./binary',true);
@@ -137,7 +141,7 @@ if(scenario==='sizes-and-short-reads'){
  fs.writeFileSync(path,Buffer.alloc(payload.length,112));
  await assert.rejects(verifyLaunchIdentitiesAsync([fact,{...fact}]),/confined_launch_changed/);
 }else if(scenario==='parallel-verification'){
- const paths=Array.from({length:10},(_,index)=>root+'/binary-'+index);
+ const paths=Array.from({length:capacity+2},(_,index)=>root+'/binary-'+index);
  for(const path of paths)fs.writeFileSync(path,'fixture');
  const facts=await Promise.all(paths.map(path=>launchIdentityAsync(path,true)));
  opened=0;peak=0;hold=true;
@@ -145,12 +149,12 @@ if(scenario==='sizes-and-short-reads'){
  const pending=verifyLaunchIdentitiesAsync(facts,abort.signal);
  pending.then(()=>settled=true,()=>settled=true);
  try{
-  await until(()=>started===8);assert.equal(peak,8);assert.equal(opened,8);
+  await until(()=>started===capacity);assert.equal(peak,capacity);assert.equal(opened,capacity);
   abort.abort(reason);await Bun.sleep(10);
   assert.equal(settled,false,'in-flight reads must close before verification settles');
  }finally{hold=false;release();}
  await assert.rejects(pending,error=>error===reason);
- assert.equal(opened,8,'cancellation must prevent the remaining opens');assert.equal(live.size,0);
+ assert.equal(opened,capacity,'cancellation must prevent the remaining opens');assert.equal(live.size,0);
  await verifyLaunchIdentitiesAsync(facts);
  fs.writeFileSync(paths.at(-1),'changed');
  await assert.rejects(verifyLaunchIdentitiesAsync(facts),/confined_launch_changed/);

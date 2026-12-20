@@ -22,6 +22,7 @@ test('sibling-only directory reads preserve each cached child and resume its own
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   const root = createRoot(dom.window.document.getElementById('root')!);
+  let rejectedDeltas = 0;
   const facts = [1, 2].map((index): NativeBackgroundChild => {
     const item = backgroundItem(index, true);
     const sessionId = `child-${index}`;
@@ -61,6 +62,8 @@ test('sibling-only directory reads preserve each cached child and resume its own
   });
   const reading = { rootSessionId: 'root', storeId: 'store', viewSelection: 1 };
   const releaseDelta = Promise.withResolvers<void>();
+  const earlier: string[] = [];
+  const verified: string[] = [];
   const previews: string[] = [];
   const cursors: string[] = [];
   let selected = 0;
@@ -90,14 +93,22 @@ test('sibling-only directory reads preserve each cached child and resume its own
       const original = facts[index]!;
       let body = original;
       if (request.preview) {
-        previews.push(original.session.id);
+        if (request.earlier) earlier.push(request.earlier.beforeSeq);
+        else previews.push(original.session.id);
         body = {
           ...original,
           preview: true,
-          beforeSeq: null,
+          beforeSeq: index === 0 && !request.earlier ? '2' : null,
+          messages:
+            index !== 0
+              ? original.messages
+              : request.earlier
+                ? original.messages.slice(0, 1)
+                : original.messages.slice(1),
           presentation: { ...original.presentation!, window: true },
         };
       } else if (request.changes) {
+        if (index === 1 && ++rejectedDeltas <= 2) throw new Error('background_child_invalid');
         const after = request.changes.afterCursor;
         const advance = returning && after === '10' && index === 0;
         if (advance) {
@@ -112,6 +123,7 @@ test('sibling-only directory reads preserve each cached child and resume its own
         };
       } else if (request.cursor) {
         const afterSeq = request.cursor.afterSeq;
+        verified.push(afterSeq);
         body = {
           ...original,
           afterSeq,
@@ -166,9 +178,24 @@ test('sibling-only directory reads preserve each cached child and resume its own
   try {
     await act(async () => root.render(<Harness index={0} />));
     await until(() => shown() === 'Reply 1' && environment.child?.loading === false);
+    expect(earlier).toEqual([]);
+    expect([...new Set(verified)]).toEqual(['1']);
+    expect(environment.child?.facts?.historyStart).toBe('unconfirmed');
+    await act(async () => {
+      const request = () =>
+        environment.setChildOpeningNeedsHistory('child-1', facts[0]!.item.execution.id, true);
+      request();
+      request();
+    });
+    await until(() => environment.child?.facts?.historyStart === 'included');
+    expect(earlier).toEqual(['2']);
+    expect(environment.child?.facts?.messages).toEqual(facts[0]!.messages);
     selected = 1;
     await act(async () => root.render(<Harness index={1} />));
     await until(() => shown() === 'Reply 2' && environment.child?.loading === false);
+    // A rejected delta is covered by the full read, with no immediate retry.
+    await until(() => rejectedDeltas > 0 && !environment.child?.loading);
+    expect(rejectedDeltas).toBe(1);
     selected = 0;
     returning = true;
     await act(async () => root.render(<Harness index={0} />));

@@ -67,7 +67,7 @@ export function cancel(db: SqliteOperations, input: CancelCommandInput | CancelW
 
 export function userStopCommand(db: SqliteOperations, runId: string): string | undefined {
   const row = db.row(
-    `SELECT stop.id FROM run r JOIN change_event e ON e.object_id=r.id AND e.scope_session_id=r.session_id
+    `SELECT stop.id FROM run r JOIN ${db.recordedEvents} e ON e.object_id=r.id AND e.scope_session_id=r.session_id
      JOIN command stop ON stop.id=json_extract(e.payload_json,'$.payload.userStopCommandId')
      JOIN command origin ON origin.id=r.origin_command_id
      WHERE r.id=? AND r.cancel_requested=1 AND e.type='run.cancel_requested'

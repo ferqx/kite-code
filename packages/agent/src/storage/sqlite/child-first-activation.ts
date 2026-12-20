@@ -130,9 +130,13 @@ export function prepareFirstActivation(
 }
 
 /** Exact read-only proof, shared by activation, mailbox adoption and cold recovery. */
-export function verifyFirstActivation(db: SqliteOperations, carrier: Row, start: Row) {
+export function verifyFirstActivation(
+  db: SqliteOperations,
+  carrier: Row,
+  start: Row,
+  origin = db.row('SELECT * FROM command WHERE id=?', carrier.origin_command_id!),
+) {
   const request = body(start);
-  const origin = db.row('SELECT * FROM command WHERE id=?', carrier.origin_command_id!);
   const operation = origin && body(origin);
   if (
     request.firstActivation === undefined &&

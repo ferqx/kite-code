@@ -11,6 +11,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { resolveMarketplaceApp } from '../../src/agent-marketplace-apps';
 import { createAgentPluginStore } from '../../src/agent-plugin-store';
+import { createMcpConfiguration } from '../../src/mcp-configuration';
 import type { McpSourceConfigurationOptions } from '../../src/mcp-sources/shared';
 import { createPluginAccounts } from '../../src/plugin-accounts';
 import { createProfileAppConnections } from '../../src/profile-app-connections';
@@ -123,6 +124,7 @@ test.each([
     },
   });
   const vault = createCredentialVault({ backend: createTemporaryCredentialBackend() });
+  let enumerations = 0;
   const options: McpSourceConfigurationOptions = {
     profile,
     userRoot: profile.profilePath,
@@ -130,7 +132,10 @@ test.each([
       throw Error('not needed');
     },
     credentialVault: vault,
-    profileApps: () => [{ appId: entryId, pluginId: plugin.id, serverId, name: slug }],
+    profileApps: () => {
+      enumerations++;
+      return store.profileApps();
+    },
     pluginAccountBinding: store.pluginAccountBinding,
     pluginConnectionChecks: store,
   };
@@ -153,7 +158,42 @@ test.each([
   const account = accounts({ ...scope, operation: 'status' }, async () => {});
   if (!account.bearer) throw Error('wrong account mode');
   try {
+    expect(store.profileApps()).toEqual([
+      { appId: entryId, pluginId: plugin.id, serverId, name: slug },
+    ]);
     await owner.start(storeId);
+    expect(enumerations).toBe(1);
+    expect(await owner.selected(storeId, ['unknown-a', 'unknown-b'])).toEqual([]);
+    expect(enumerations).toBe(2);
+    const selection = createMcpConfiguration({
+      servers: [],
+      scopedSources: {
+        async resolve() {
+          throw Error('unexpected connection');
+        },
+      },
+    }).select(
+      [],
+      ['mcp.connect'],
+      [
+        {
+          id: serverId,
+          configDigest: 'a'.repeat(64),
+          rawEntryDigest: 'b'.repeat(64),
+          plugin: true,
+        },
+      ],
+      new Map([[serverId, saved.installation]]),
+      owner,
+    );
+    await selection.readStepCapabilities({
+      session: { id: 'session' },
+      run: { id: 'run' },
+      command: { originStoreId: storeId },
+      signal: controller.signal,
+      revalidateOnly: true,
+    } as unknown as Parameters<typeof selection.readStepCapabilities>[0]);
+    expect(enumerations).toBe(2);
     expect(owner.ready(storeId, plugin.id, serverId)).toBeFalse();
     expect(subjects).toEqual([]);
     const read = async () => account.read(controller.signal);

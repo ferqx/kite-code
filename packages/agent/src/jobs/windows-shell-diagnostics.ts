@@ -3,9 +3,15 @@ import type { JobContext } from '../extensions';
 const maxSnapshotBytes = 64 * 1024;
 const maxRows = 200;
 const phases = [
+  'gateEntered',
+  'policyStarted',
+  'policyReturned',
+  'reviewStarted',
+  'reviewReturned',
   'policyResolved',
   'resourcesReady',
   'authorizationResolved',
+  'storeDispatchStarted',
   'dispatchAccepted',
   'adapterEnter',
   'classificationDone',

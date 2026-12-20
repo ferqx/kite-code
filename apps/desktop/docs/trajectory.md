@@ -60,7 +60,9 @@ CDP重载后曾出现原生窗口／View均报告可见而文档为hidden，原�
 
 2026-11-09，Windows x64／Bun1.4.4，`4a527742c` 加当前工作树：Controller、Native caller、执行 scope、历史和会话五份完整文件在宿主共109项／986断言通过；两份 transcript／history-presentation DOM 完整文件共49项／970断言通过。可控权限 gate 证明它未释放时原 Run completed 与较新同 Run running 均可发布，旧 selection 仍不含权限；突发事件最大在途 View GET 为1，当前选择未追赶外会话水位。旧链路同 gate 下151ms观察窗内零后继 View GET；新链路单样本执行发布约0.4ms，只是本地替身的因果证据，不是实际 Service／Provider 启动预算或性能分布。最终渲染微调已按上述两份完整 DOM 文件复验；这是早期受控gate结果；后续可见窗口过程已在前述段落归位，不扩展安装版、远端模型或其他平台资格。
 
-[NativeDirectoryProjection](../src/native-presentation.ts)将活动 Run 的 `activity.run.sortAt` 传给 Sidebar，兼容缺少该字段的目录。终态后传已保存的 `activity.updatedAt`。Fork 使用存储层已记录的创建事件时间，后续消息更新接管排序。刷新和重开沿用目录返回的同一时间。已有可读历史基线并且 Main 确认当前选择及权限时，权限选择器可在后续消息补读期间提交。服务端仍用原权限观察号和版本确认写入。[目录回归](../test/native-directory.test.tsx)覆盖发布时间、刷新和重开的排序。
+同一条已验证回复在刷新快照时，如果作用域和正文都没变，沿用已提交的 Markdown 语法树，避免从缓存再次复制。正文或消息范围改变时仍按原校验和可见性条件准备新内容。[回复刷新回归](../test/isolated/native-model-output-cache-dom.test.tsx)
+
+[NativeDirectoryProjection](../src/native-presentation.ts)将运行中和已结束 Run 的 `activity.run.sortAt` 传给 Sidebar。该时间只随本会话保存用户输入推进，Fork 在首次发送前使用分支创建时间。旧目录缺少该字段时保留原兼容逻辑。刷新和重开沿用目录返回的同一时间。已有可读历史基线并且 Main 确认当前选择及权限时，权限选择器可在后续消息补读期间提交。服务端仍用原权限观察号和版本确认写入。[目录回归](../test/native-directory.test.tsx)覆盖发布时间、刷新和重开的排序。
 
 2026-11-09轨迹类型筛选简化：移除顶栏轮次／调用／子调用三个按钮，筛选菜单只保留消息、思考、工具、子 Agent、自动压缩、审批六类。旧时长、轮次、层级条件在Panel归一化为全部，避免隐藏筛选；childAgents缺省开启，普通工具和子Agent独立控制，局部折叠与准确材料继续保留。DOM26项897断言、Workbench与统计17项140断言、UI663／Desktop1426文件类型和定向Biome通过。生产组件通过实际浏览器菜单与子Agent／工具切换观察，重新勾选恢复原12行，证据`type-filter-manual-review.json`；此为隔离桥组件验证，未取得安装态Electron或真实Provider资格。预览服务已停止。本机原始证据已缺失。
 ## 执行轨迹与离线窗口

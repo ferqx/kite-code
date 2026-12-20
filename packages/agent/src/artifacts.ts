@@ -45,6 +45,7 @@ export interface ArtifactPublishInput extends ArtifactReadInput {
   mediaType: string;
 }
 export interface ArtifactStore {
+  readonly compactModelBodies?: boolean;
   publish(input: ArtifactPublishInput & { content: Uint8Array }): Promise<ArtifactReference>;
   publishModelBody(
     input: ArtifactPublishInput & { content: Buffer; images: readonly string[] },
@@ -67,6 +68,7 @@ export function createArtifactStore(options: {
   profile: ProfileOptions;
   store: Store;
   runFileWorkers?: boolean;
+  compactModelBodies?: boolean;
 }): ArtifactStore {
   const access = acquireProfileAccess(options.profile);
   const fileWork = () => (options.runFileWorkers ? runFileEffects.getStore()?.() : undefined);
@@ -449,6 +451,7 @@ export function createArtifactStore(options: {
     return Buffer.concat(chunks);
   }
   return {
+    compactModelBodies: options.compactModelBodies,
     publishModelBody(input) {
       const { content, images, signal, ...metadata } = input;
       if (
@@ -465,10 +468,22 @@ export function createArtifactStore(options: {
         const worker = fileWork();
         const blob = worker
           ? await worker(
-              { kind: 'publish-model-body', profilePath: access.profilePath, content, images },
+              {
+                kind: 'publish-model-body',
+                profilePath: access.profilePath,
+                content,
+                images,
+                compress: options.compactModelBodies,
+              },
               signal,
             )
-          : await publishModelBodyParts(access.profilePath, content, images, signal);
+          : await publishModelBodyParts(
+              access.profilePath,
+              content,
+              images,
+              signal,
+              options.compactModelBodies,
+            );
         signal?.throwIfAborted();
         try {
           return await options.store.registerArtifact({ ...sealed, ...blob });

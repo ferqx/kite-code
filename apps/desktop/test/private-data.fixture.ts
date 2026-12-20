@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite';
+import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   canonicalFileRecoveryIntent,
@@ -88,7 +89,7 @@ export function memoryPrivateData(): PrivateData {
   }
   const read = (scope: DraftScope) =>
     drafts.get(JSON.stringify(scope)) ?? {
-      id: JSON.stringify(scope),
+      id: createHash('sha256').update(JSON.stringify(scope)).digest('hex'),
       ...scope,
       content: '',
       revision: 0,

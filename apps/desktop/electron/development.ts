@@ -101,7 +101,7 @@ export function parseDevelopmentServiceReload(value: unknown): DevelopmentServic
 export function serveDevelopmentReload(input: {
   stream: NodeJS.ReadableStream;
   reply: (line: string) => void;
-  reload: (request: DevelopmentServiceReload) => Promise<void>;
+  reload: (request: DevelopmentServiceReload) => Promise<void> | Promise<false | undefined>;
 }): () => void {
   let buffer = '',
     busy = false,
@@ -125,7 +125,7 @@ export function serveDevelopmentReload(input: {
       } catch {
         continue;
       }
-      const reply = (ok: boolean) =>
+      const reply = (ok: boolean | 'deferred') =>
         input.reply(`${JSON.stringify({ kind: 'service.reloaded', id: request.id, ok })}\n`);
       if (busy) {
         reply(false);
@@ -135,7 +135,7 @@ export function serveDevelopmentReload(input: {
       void input
         .reload(request)
         .then(
-          () => reply(true),
+          (result) => reply(result === false ? 'deferred' : true),
           () => reply(false),
         )
         .finally(() => {

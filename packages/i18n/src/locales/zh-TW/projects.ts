@@ -303,8 +303,6 @@ export default {
   'keepAgentRunningInBackgroundClickThe': '移至背景，Agent 將繼續操作。點選對話卡片可復原。',
   'closeBrowser': '關閉瀏覽面板',
   'checkingRetainedPages': '正在核對保留頁面…',
-  'retainedPagesUnverified': '保留頁面尚未確認。',
-  'recheckRetainedPages': '重查保留頁面',
   'section': '分區',
   'couldNotOpenMenuTryAgain': '無法開啟選單，請重試。',
   'creatingWorktree': '正在建立工作樹',

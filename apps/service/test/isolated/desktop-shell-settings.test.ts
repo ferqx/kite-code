@@ -13,6 +13,29 @@ import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures
 import { createDesktopShellEnvironments, desktopShellSettingsPath } from '../../src/desktop-shell';
 import { startService } from '../../src/index';
 
+test('desktop startup shares one discovery across main, child, and sequential Shell bindings', async () => {
+  const probes: string[] = [];
+  const ps = { configurationId: 'ps' } as ShellConfigurationOptions;
+  const git = {
+    configurationId: 'git',
+    shellExecutable: 'fixture',
+    windows: { kind: 'native-git-bash' },
+  } as ShellConfigurationOptions;
+  const environments = createDesktopShellEnvironments(async (backend) => {
+    probes.push(backend);
+    return ps;
+  });
+  const store = {
+    readSessionDesktopShell: async (id: string) => (id === 'ps' ? 'powershell' : 'git-bash'),
+  } as unknown as Parameters<typeof environments.forSession>[0];
+  const warm = environments.warm(git);
+  for (const id of ['main', 'child', 'ps', 'ps', 'main'])
+    expect(await environments.forSession(store, id)).toBe(id === 'ps' ? ps : git);
+  await warm;
+  expect(await environments.settings(store).selection()).toBe('git-bash');
+  expect(probes).toEqual(['powershell']);
+});
+
 test('desktop Shell preference binds new roots atomically and survives cold reopening', async () => {
   const root = realpathSync(temporaryDirectory('kite-desktop-shell-settings-'));
   const profile = selectProfile({ dataRoot: root, profile: 'shell' });

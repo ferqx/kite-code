@@ -1,8 +1,8 @@
-import { BroadcastChannel, type MessagePort, Worker } from 'node:worker_threads';
+import { type MessagePort, Worker } from 'node:worker_threads';
 import { AgentError, createRuntime } from '@kite-ai/agent';
 import { type ArtifactStore, createArtifactStore } from '@kite-ai/agent/artifacts';
 import { developmentWorkspaceLoader } from '@kite-ai/agent/platform-runtime';
-import { createSqliteReadLane, storeEventNotificationName } from '@kite-ai/agent/sqlite';
+import { createSqliteReadLane } from '@kite-ai/agent/sqlite';
 import type { PrivateStartup } from './bootstrap';
 import { conversationWindowResponse } from './conversation-window';
 import { createEventFeed, EventFeedFailure } from './event-feed';
@@ -87,7 +87,6 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
   const store = eventLane.store;
   const childStore = childLane.store;
   let listener: FetchListener | undefined;
-  let notifications: BroadcastChannel | undefined;
   let runtime: ReturnType<typeof createRuntime> | undefined;
   let artifacts: ArtifactStore | undefined;
   const shutdown = new AbortController();
@@ -120,7 +119,6 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
   }
   async function release() {
     shutdown.abort(new EventFeedFailure('service_draining', 503));
-    notifications?.close();
     const http = await Promise.allSettled([feed.close(), listener?.stop(true)]);
     const owner = await Promise.allSettled([runtime?.close() ?? artifacts?.close()]);
     const readers = await Promise.allSettled([store.close(), childStore.close()]);
@@ -131,9 +129,6 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
       throw new AggregateError(failures, 'desktop_event_host_cleanup_unconfirmed');
   }
   try {
-    notifications = new BroadcastChannel(storeEventNotificationName(input.storeId));
-    notifications.onmessage = feed.wake;
-    notifications.unref();
     let address = '';
     const problem = (code: string, status: number) =>
       Response.json({ code, message: code }, { status });

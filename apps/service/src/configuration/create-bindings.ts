@@ -23,7 +23,7 @@ import {
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import { filesNativeAssets, imageAssets, pdfAssets } from '@kite-ai/agent/files';
-import { ripgrepAsset } from '@kite-ai/agent/jobs/shell';
+import { bundledRipgrepPath } from '@kite-ai/agent/jobs/shell';
 import { type McpLifecycleOptions, mcpSchemaWorkerAssets } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import type { PermissionPolicyOptions } from '@kite-ai/agent/permissions';
@@ -314,17 +314,31 @@ export function createBindings(
       ? options.mcp({ profile: Object.freeze({ ...options.profile }), credentialVault: vault })
       : options.mcp;
   let policyRuntime: AgentRuntime | undefined;
-  const runtimeAssets = () => {
-    const storage = sqliteStorageAssets();
-    const extractor = webExtractorAssets();
+  // Discover the installed dependencies once per Service, not once per file
+  // authorization. Files still resolves each protected path in the current workspace.
+  let mediaPaths: readonly string[] | undefined;
+  const mediaAssetPaths = () => {
     const pdf = pdfAssets();
     const image = imageAssets();
+    return [
+      pdf.worker,
+      pdf.checksum,
+      ...pdf.dependencies,
+      image.child,
+      image.checksum,
+      ...image.dependencies,
+    ];
+  };
+  const runtimeAssets = () => {
+    mediaPaths ??= mediaAssetPaths();
+    const storage = sqliteStorageAssets();
+    const extractor = webExtractorAssets();
     const compilers = [mcpSchemaWorkerAssets()];
     return [
       ...(codexProtectionPath === undefined ? [] : [codexProtectionPath]),
       process.execPath,
       fileURLToPath(import.meta.url),
-      ripgrepAsset(),
+      bundledRipgrepPath(),
       ...filesNativeAssets().map((asset) => fileURLToPath(asset)),
       fileURLToPath(storage.module),
       fileURLToPath(storage.worker),
@@ -345,12 +359,7 @@ export function createBindings(
         ? [options.mcpSources.stdio.guardianPath, options.mcpSources.stdio.bunExecutable]
         : []),
       ...(options.webFetch?.extractor ? [] : [extractor.worker, extractor.checksum]),
-      pdf.worker,
-      pdf.checksum,
-      ...pdf.dependencies,
-      image.child,
-      image.checksum,
-      ...image.dependencies,
+      ...mediaPaths,
       browser.privateDirectory,
       ...browser.runtimeAssets,
       ...(options.runtimeAssets ?? []),
@@ -455,22 +464,7 @@ export function createBindings(
       }
       return descriptions;
     },
-    profileApps: () =>
-      plugins.list().flatMap((plugin) =>
-        plugin.mcp.flatMap((component) => {
-          const serverId = managedPluginMcpServerId(plugin.id, component.name);
-          return plugins.pluginAccountBinding(plugin.id, serverId)
-            ? [
-                {
-                  pluginId: plugin.id,
-                  appId: plugin.marketplaceEntryId,
-                  serverId,
-                  name: component.name,
-                },
-              ]
-            : [];
-        }),
-      ),
+    profileApps: plugins.profileApps,
     pluginAccountBinding: plugins.pluginAccountBinding,
     registryPluginCredential: plugins.registryCredential,
     registryPackageConfiguration: plugins.registryPackageConfiguration,

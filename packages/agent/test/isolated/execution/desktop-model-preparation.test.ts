@@ -2,15 +2,20 @@ import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { createFixedModel } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import { hostResourceBudget } from '../../../src/execution/resources';
 import { AgentRuntime } from '../../../src/runtime/core';
 import { openSqliteStore } from '../../../src/sqlite';
 
-test('desktop model preparation admits ten main and ten child operations independently', async () => {
+test.each([
+  undefined,
+  2,
+])('desktop model preparation bounds both lanes independently (override %s)', async (override) => {
   const dataRoot = temporaryDirectory('kite-desktop-model-preparation-');
   const store = await openSqliteStore({ dataRoot, profile: 'preparation' });
   const runtime = new AgentRuntime({
     store,
     model: createFixedModel([]),
+    modelPreparationConcurrency: override,
     permissions: {
       async authorize() {
         return { allowed: false, revision: 'fixture' };
@@ -20,9 +25,10 @@ test('desktop model preparation admits ten main and ten child operations indepen
   const controller = new AbortController();
   const held: (() => void)[] = [];
   try {
+    const capacity = override ?? hostResourceBudget().modelPreparation;
     const { main, child } = runtime.desktopModelPreparation;
     for (const lane of [main, child]) {
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < capacity; i++) {
         const release = lane.tryAcquire();
         expect(release).toBeFunction();
         if (release) held.push(release);
@@ -43,7 +49,7 @@ test('desktop model preparation admits ten main and ten child operations indepen
     held[0]?.();
     held.push(await pendingMain);
     expect(childAdmitted).toBe(false);
-    held[10]?.();
+    held[capacity]?.();
     held.push(await pendingChild);
     expect(childAdmitted).toBe(true);
     expect(main.tryAcquire()).toBeUndefined();

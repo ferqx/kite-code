@@ -17,6 +17,7 @@ export interface ArtifactReferenceReadInput {
 }
 /** Host I/O port; the core imports no filesystem implementation. */
 export interface ArtifactContentStore {
+  readonly compactModelBodies?: boolean;
   /** Optional host streaming transport, with the same publication and cancellation guarantees. */
   publishStream?(
     input: ArtifactReadInput & {

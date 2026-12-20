@@ -6,18 +6,18 @@ import type {
 } from '../../extensions';
 import { canonicalJson, semanticDigest } from '../../json';
 import { InputSchemaCompiler } from '../../schema-cache';
-import type { ReadAuthorizationCheckInput, Store } from '../../storage/port';
+import type { ExecutionAdmission, ReadAuthorizationCheckInput, Store } from '../../storage/port';
 import {
   AgentError,
-  type ExecutionRecord,
   type Json,
   type RequirementEvaluation,
   type RequirementRecordRead,
   type RequirementRef,
 } from '../../storage/types';
 import { AuthorizationRefreshRequired, modeControlsChanged } from '../authorization-refresh';
-import { type AcceptedAuthorization, InteractionGate } from '../interactions';
+import { type AcceptedAuthorization, type AdmissionPhase, InteractionGate } from '../interactions';
 import type { ExecutionResources } from '../resources';
+import { independentRead } from '../tool-dispatch-admission';
 import * as actionOps from './action';
 import {
   ConditionSnapshotChangedError,
@@ -68,7 +68,8 @@ export class UnifiedExecution {
             authorizeParent: (
               request: AuthorizationRequest,
               decision: import('../../extensions').PermissionDecision,
-            ) => this.options.authorizeParent!(scope, request, decision),
+              parentExecutionId: string | null,
+            ) => this.options.authorizeParent!(scope, request, decision, parentExecutionId),
           }
         : {}),
       ...(this.options.sealApprovalRequest
@@ -116,6 +117,8 @@ export class UnifiedExecution {
     request: AuthorizationRequest,
     source: Json,
     final = false,
+    onDirectRead?: () => void,
+    onAdmissionPhase?: (phase: AdmissionPhase) => void,
   ): Promise<AcceptedAuthorization> {
     const gate = scope.bindings?.permissions
       ? new InteractionGate(
@@ -133,11 +136,16 @@ export class UnifiedExecution {
         {
           ...this.interactionScope(scope, request.executionId),
           final,
+          onDirectRead,
+          onAdmissionPhase,
+          ...(!final && request.kind === 'tool' && 'run' in scope && scope.toolAdmission?.read
+            ? { readAdmission: scope.toolAdmission }
+            : {}),
           ...(executionConfirmation
             ? { executionConfirmation: { proof: executionConfirmation } }
             : this.options.prepareExecutionConfirmation
               ? {
-                  prepareExecutionConfirmation: (execution: ExecutionRecord) =>
+                  prepareExecutionConfirmation: (execution: ExecutionAdmission) =>
                     this.options.prepareExecutionConfirmation!(scope, request, execution),
                 }
               : {}),
@@ -246,10 +254,10 @@ export class UnifiedExecution {
     allowUnsatisfied = false,
   ) {
     if ('run' in scope) {
-      const current = await this.options.store.getRun(scope.run.id);
+      const current = await this.options.store.readRunRequirements(scope.run.id);
       if (!current) throw new AgentError('run_not_found');
       // New obligations strengthen future boundaries; a stale in-memory Run cannot omit them.
-      scope.run.requirements = current.requirements;
+      scope.run.requirements = current;
     }
     const references = (
       'run' in scope ? scope.run.requirements : (scope.requirements ?? [])
@@ -342,7 +350,9 @@ export class UnifiedExecution {
       string,
       import('../../storage/types').RequirementExecutionSafetyRead[]
     >();
-    const execution = executionId ? await this.options.store.getExecution(executionId) : null;
+    const execution = executionId
+      ? await this.options.store.readExecutionAdmission(executionId)
+      : null;
     const work = identity(scope);
     if (executionId && (!execution || execution.sessionId !== work.sessionId))
       throw new AgentError('requirement_scope_mismatch');
@@ -480,8 +490,8 @@ export class UnifiedExecution {
   ): Promise<boolean> {
     const work = identity(scope);
     if ('run' in scope) {
-      const current = await this.options.store.getRun(scope.run.id);
-      const refs = (current?.requirements ?? []).filter(
+      const current = await this.options.store.readRunRequirements(scope.run.id);
+      const refs = (current ?? []).filter(
         (ref) => ref.phase === observation.phase || ref.phase === 'both',
       );
       const keys = (values: RequirementRef[]) =>
@@ -566,7 +576,12 @@ export class UnifiedExecution {
       hostAuthorization?: AcceptedAuthorization;
       prepare?: () => Promise<Prepared>;
       onJobDiagnosticPhase?: (
-        phase: 'policyResolved' | 'resourcesReady' | 'authorizationResolved',
+        phase:
+          | AdmissionPhase
+          | 'policyResolved'
+          | 'resourcesReady'
+          | 'authorizationResolved'
+          | 'storeDispatchStarted',
       ) => void;
     } = {},
   ) {
@@ -579,8 +594,22 @@ export class UnifiedExecution {
       onJobDiagnosticPhase,
     } = options;
     const work = identity(scope);
+    // No adapter can run here. Assemble the host context ahead of the gate so
+    // a direct read has no asynchronous preparation between authorization and commit.
+    const immediate =
+      !resources &&
+      !admit &&
+      !hostAuthorization &&
+      definitionVersion === '1' &&
+      ((kind === 'tool' && definitionId === 'shell.execute') ||
+        (kind === 'job' && definitionId === 'shell.command')) &&
+      scope.bindings?.permissions?.immediateShellReads === true;
     for (;;) {
-      const cursor = (await this.options.store.getMetadata()).lastChangeCursor;
+      // No slot, serial key or host queue means there is no resource wait to observe.
+      const cursor =
+        !hostAuthorization && (resources || admit)
+          ? (await this.options.store.getMetadata()).lastChangeCursor
+          : undefined;
       const request = {
         kind,
         sessionId: work.sessionId,
@@ -591,7 +620,32 @@ export class UnifiedExecution {
         input,
         signal: scope.signal,
       };
-      const decision = hostAuthorization ?? (await this.authorize(scope, request, source));
+      const context = immediate && prepare ? await prepare() : undefined;
+      let direct = false;
+      const decision =
+        hostAuthorization ??
+        (await this.authorize(
+          scope,
+          request,
+          source,
+          false,
+          immediate
+            ? () => {
+                direct = true;
+              }
+            : undefined,
+          onJobDiagnosticPhase,
+        ));
+      if (
+        kind === 'tool' &&
+        'run' in scope &&
+        scope.toolAdmission?.read &&
+        !decision.interactionId &&
+        !decision.checkExecutionId &&
+        !decision.executionConfirmation &&
+        independentRead(decision, definitionId, definitionVersion)
+      )
+        scope.toolAdmission.read.authorized();
       onJobDiagnosticPhase?.('policyResolved');
       let releaseAdmission: (() => void) | undefined;
       let releaseResources: (() => void) | undefined;
@@ -602,65 +656,67 @@ export class UnifiedExecution {
         releaseAdmission = undefined;
       };
       try {
-        const controller = new AbortController();
-        const abort = () => controller.abort(scope.signal.reason);
-        scope.signal.addEventListener('abort', abort, { once: true });
-        if (scope.signal.aborted) abort();
-        const gate = new InteractionGate(
-          this.options.store,
-          scope.bindings?.permissions ?? this.options.permissions,
-          this.options.waitForChange,
-        );
-        try {
-          await Promise.race([
-            (async () => {
-              releaseAdmission = await admit?.(controller.signal);
-              controller.signal.throwIfAborted();
-              const acquire = () =>
-                this.options.resources.acquire(
-                  resources,
-                  {
-                    sessionId: work.sessionId,
-                    workspaceId: scope.workspaceId,
-                  },
-                  controller.signal,
-                );
-              const group =
-                'run' in scope &&
-                kind === 'tool' &&
-                resources?.serial?.scope === 'workspace' &&
-                resources.serial.key === 'files.mutation' &&
-                !resources.slot
-                  ? scope.fileMutationBatch
-                  : undefined;
-              releaseResources = group
-                ? await group.acquire(acquire, controller.signal)
-                : await acquire();
-              if (controller.signal.aborted) {
-                release();
+        if (resources || admit) {
+          const controller = new AbortController();
+          const abort = () => controller.abort(scope.signal.reason);
+          scope.signal.addEventListener('abort', abort, { once: true });
+          if (scope.signal.aborted) abort();
+          const gate = new InteractionGate(
+            this.options.store,
+            scope.bindings?.permissions ?? this.options.permissions,
+            this.options.waitForChange,
+          );
+          try {
+            await Promise.race([
+              (async () => {
+                releaseAdmission = await admit?.(controller.signal);
                 controller.signal.throwIfAborted();
-              }
-            })().catch((error) => {
-              release();
-              throw error;
-            }),
-            ...(hostAuthorization
-              ? []
-              : [
-                  gate.policyChanged(
-                    { ...this.interactionScope(scope, executionId), signal: controller.signal },
-                    { ...request, signal: controller.signal },
-                    decision,
-                    cursor,
-                  ),
-                ]),
-          ]);
-        } finally {
-          controller.abort();
-          scope.signal.removeEventListener('abort', abort);
+                const acquire = () =>
+                  this.options.resources.acquire(
+                    resources,
+                    {
+                      sessionId: work.sessionId,
+                      workspaceId: scope.workspaceId,
+                    },
+                    controller.signal,
+                  );
+                const group =
+                  'run' in scope &&
+                  kind === 'tool' &&
+                  resources?.serial?.scope === 'workspace' &&
+                  resources.serial.key === 'files.mutation' &&
+                  !resources.slot
+                    ? scope.fileMutationBatch
+                    : undefined;
+                releaseResources = group
+                  ? await group.acquire(acquire, controller.signal)
+                  : await acquire();
+                if (controller.signal.aborted) {
+                  release();
+                  controller.signal.throwIfAborted();
+                }
+              })().catch((error) => {
+                release();
+                throw error;
+              }),
+              ...(cursor === undefined
+                ? []
+                : [
+                    gate.policyChanged(
+                      { ...this.interactionScope(scope, executionId), signal: controller.signal },
+                      { ...request, signal: controller.signal },
+                      decision,
+                      cursor,
+                    ),
+                  ]),
+            ]);
+          } finally {
+            controller.abort();
+            scope.signal.removeEventListener('abort', abort);
+          }
         }
         onJobDiagnosticPhase?.('resourcesReady');
-        const prepared = prepare ? await prepare() : undefined;
+        const prepared = immediate ? context : prepare ? await prepare() : undefined;
         const authorization = await this.dispatch(
           scope,
           executionId,
@@ -670,8 +726,9 @@ export class UnifiedExecution {
           source,
           kind,
           onStoreCancellation,
-          hostAuthorization,
+          direct ? decision : hostAuthorization,
           onJobDiagnosticPhase ? () => onJobDiagnosticPhase('authorizationResolved') : undefined,
+          onJobDiagnosticPhase ? () => onJobDiagnosticPhase('storeDispatchStarted') : undefined,
         );
         return { release, authorization, prepared };
       } catch (error) {
@@ -755,6 +812,7 @@ export class UnifiedExecution {
     onStoreCancellation?: () => void,
     hostAuthorization?: AcceptedAuthorization,
     onAuthorizationResolved?: () => void,
+    onStoreDispatch?: () => void,
   ) {
     const work = identity(scope);
     scope.signal.throwIfAborted();
@@ -818,6 +876,7 @@ export class UnifiedExecution {
       const shutdown = this.options.dispatchAdmission?.(scope.signal);
       if (shutdown) await shutdown;
       scope.signal.throwIfAborted();
+      onStoreDispatch?.();
       await this.options.store.markDispatching(dispatchInput);
     } catch (error) {
       if (error instanceof AgentError && error.code === 'cancelled_before_dispatch')

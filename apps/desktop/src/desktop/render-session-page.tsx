@@ -1525,7 +1525,7 @@ export function renderSessionPage(
                       (historyState.phase !== 'complete' && !draftViewReady) ||
                       !!selection.viewLoading,
                     permission: !permissionHistoryReady,
-                    cancel: historyState.phase !== 'complete' || !!selection.viewLoading,
+                    cancel: historyState.phase !== 'complete',
                   },
                   sessionLoading,
                   sending,

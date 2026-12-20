@@ -309,8 +309,6 @@ export default {
     '에이전트가 백그라운드에서 계속 작업합니다. 채팅 카드로 복원하세요.',
   'closeBrowser': '브라우저 닫기',
   'checkingRetainedPages': '보관된 페이지 확인 중…',
-  'retainedPagesUnverified': '보관된 페이지 미확인.',
-  'recheckRetainedPages': '보관된 페이지 다시 확인',
   'section': '섹션',
   'couldNotOpenMenuTryAgain': '메뉴를 열 수 없습니다. 다시 시도하세요.',
   'creatingWorktree': '작업 트리 생성 중',

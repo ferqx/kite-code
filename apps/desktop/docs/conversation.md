@@ -272,6 +272,8 @@ Windows 的[集成终端 Shell](../src/native-shell-settings.tsx)复用设置下
 
 [NativeToolPresentation](../src/native-tool-messages.tsx)同时保留完整行及该行此前准入的准确展示 fact，父会话与[只读子详情](../src/native-child-detail.tsx)在回到原scope、当前metadata仍待核验时沿用同一工具类型，避免先画通用图标再替换。fact 只在原展示键和原消息ID一致时复用，与完整行共同计入既有有界缓存；来源冲突、输入未完成、bridge／generation 重置及缺失记录均撤销。它只支持已核实展示：文件打开仍取 fresh fileTargets，子详情导航须有当前工具 fact，图片新读还须当前 fact 已完成核验，不从缓存描述授予操作资格。[回执实际DOM](../test/isolated/native-tool-receipt-render-dom.test.tsx)核已知、混合和图片工具的多次快速往返、核验挂起／接管、原SVG身份及图片新读门禁；[来源回归](../test/isolated/native-tool-targets-dom.test.tsx)核准确身份和撤销。
 
+[消息展示](../src/desktop/use-message-presentation.tsx)按输入数组复用文件目标和实时工具映射。开发窗口在性能观察器收到 React 组件与调度记录后[按名称释放](../src/development-measures.ts)，避免流式更新期间时间轴长期保留组件属性差异。生产窗口不安装此观察器。
+
 主会话与子详情共用工具形态和待核对轮次的判断。重读暂时缺少同一回执时，沿用已确认的展示行、状态和分组身份。实时工具的起始顺序只在原分组内使用。已归档的其他轮次工具也构成排序边界。子 Agent 启动等待期间保留原位置，首个可见行直接使用已确认的名称与工作状态。已存在的审批、失败和结果未知仍按原工具回执出现。分支继承轮次的开头或工具事实尚待补读时，原回复和「用时」开关先可使用。展开后等待原轮次结构核实，再提交其中的工具组。已经打开的组保留原位显示。[工具行回归](../test/isolated/native-tool-messages-dom.test.tsx) · [活动顺序回归](../test/isolated/native-live-tool-aggregation-dom.test.tsx)
 
 2026-12-10，在真实 Windows Electron、配套 Service 和 SQLite 中用「测试浏览器自动化（分支）」的隔离副本复测。修复前有 100 个采样帧只显示部分工具，随后在同一展开过程中换成完整分组。修复后的常规回放和推迟早期分页、执行回执的回放共核对 1,050 个工具可见帧和 12 次回切。工具组从首次出现起保持同一形态，子 Agent 行各次回切保留原节点，纵向偏移为 0 CSS px。通过实际点击打开的普通组回切后仍展开。常规回放从选择会话到首次取到展开工具组约 970 ms，受控延迟回放约 1,759 ms，均包含测试中的一次过程展开点击。

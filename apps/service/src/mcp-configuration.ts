@@ -234,6 +234,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                 (id) => selectedServerIds.includes(id) && clientApps.has(id),
               ),
               clientApps,
+              input.revalidateOnly,
             ),
           })
         : { extensions: [], toolIds: [], snapshot: { mcp: [] } };

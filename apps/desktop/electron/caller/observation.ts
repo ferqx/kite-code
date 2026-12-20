@@ -3,8 +3,9 @@ import { type DesktopSnapshot, permissionChangeAffectsView } from '../../src/con
 import type { NativeCreation, NativeState } from '../../src/native-bridge';
 import type { NativeBrowserRestoreScope } from '../../src/native-browser-bridge';
 import { nativeOutputRecord } from '../output-display-versions';
-import { executionOnlyChanges } from './contracts';
+import { directoryNeutralChanges } from './contracts';
 import type { NativeCaller } from './core';
+import { sidebarPages } from './sidebar-pages';
 
 export async function startObservation(this: NativeCaller) {
   if (this.stream) return;
@@ -101,6 +102,8 @@ export async function startObservation(this: NativeCaller) {
           reconnect: false,
           ...(startAfter ? { startAfter } : acknowledged ? { cursor: acknowledged } : {}),
           onReady: async (ready) => {
+            if (resumeCommitted || readySeen || resynchronize)
+              sidebarPages(this)?.resetMembership();
             if (resumeCommitted) {
               resumeCommitted = false;
               // The admitted sidecar validated the original Store and last applied cursor.
@@ -255,6 +258,13 @@ export async function startObservation(this: NativeCaller) {
               BigInt(change.cursor) > this.directorySnapshotCursor
             )
               this.directoryNewSessions.set(change.sessionId, BigInt(change.cursor));
+            if (
+              change.sessionId &&
+              (change.type === 'session.created' ||
+                change.type === 'session.forked' ||
+                change.type === 'run.started')
+            )
+              sidebarPages(this)?.observeSession(change.sessionId);
             const messageUpdate = change.type === 'message.updated' && !!change.sessionId;
             const hasMessageChanges =
               this.client.serverInfo?.capabilities.includes('message_changes');
@@ -450,12 +460,13 @@ export async function startObservation(this: NativeCaller) {
               };
               this.changed();
             }
-            if (
-              !changedSession ||
-              change.payload !== null ||
-              !executionOnlyChanges.has(change.type)
-            )
-              this.scheduleDirectoryRefresh();
+            const detailOnly =
+              changedSession &&
+              change.payload === null &&
+              (directoryNeutralChanges.has(change.type) ||
+                (change.type === 'extension.record_updated' &&
+                  !change.objectId.startsWith('builtin.shell/')));
+            if (!detailOnly) this.scheduleDirectoryRefresh();
             const executionChange =
               change.sessionId === this.selected &&
               (change.type.startsWith('run.') || change.type.startsWith('execution.'));
@@ -516,8 +527,17 @@ export async function startObservation(this: NativeCaller) {
             }
             // Creation is conservative: the next exact root directory establishes
             // a new descendant's membership. Known descendants need no foreign View GET.
-            if (affectsEnvironment && !messageHistory && !childHistory)
+            if (affectsEnvironment && !messageHistory && !childHistory) {
               this.selectedEnvironmentRevision++;
+              // A descendant's detail event schedules neither a root
+              // View read nor a directory refresh. Publish its revision now.
+              if (detailOnly && changedSession !== this.selected && !this.closed)
+                this.emit({
+                  kind: 'environment.changed',
+                  generation: this.generation,
+                  revision: this.selectedEnvironmentRevision,
+                });
+            }
           },
           onReset: () => {
             resumeCommitted = false;

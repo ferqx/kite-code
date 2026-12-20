@@ -619,6 +619,8 @@ export interface PermissionDecision {
   };
 }
 export interface Permissions {
+  /** Host opt-in: unchallenged Shell reads can commit immediately against the Store's control revisions. */
+  readonly immediateShellReads?: true;
   /** Trusted owner policy; model/configuration data cannot select this scheduling contract. */
   readonly toolDispatchOrder?: 'model';
   authorize(request: AuthorizationRequest): Promise<PermissionDecision>;

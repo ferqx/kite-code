@@ -10,7 +10,11 @@ import type { NativeBridge } from './native-bridge';
 import { decodeNativeChildHistory } from './native-child-history-decode';
 import { nativeHistoryStart } from './native-history-pages';
 import { NativeAgentReadWorkers, type NativeReadWorkerScope } from './native-read-worker';
-import { nativeToolMessagePageBytes, presentableRun } from './tool-messages-bridge';
+import {
+  childShellJobMatches,
+  nativeToolMessagePageBytes,
+  presentableRun,
+} from './tool-messages-bridge';
 
 const decimal = (value: string) => {
   if (!/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > 9223372036854775807n)
@@ -202,14 +206,26 @@ export async function readNativeBackgroundChild(
   const changeCursor = input.changes ? previous?.historyCursor : undefined;
   if (input.changes && changeCursor === undefined)
     throw new ClientError('background_child_history_mismatch');
-  const incremental = !!(
+  // Recheck controls and receipts only for the loaded suffix. Standalone
+  // opening inputs may precede it by thousands of rows.
+  const windowStart =
     !input.changes &&
-    input.incremental &&
-    previous &&
-    (!previous.preview || previous.historyStart === 'included') &&
+    input.deferredBodies &&
     input.environment &&
-    !previous.presentation?.unavailable
-  );
+    previous?.historyStart === 'unconfirmed' &&
+    previous.historyCursor !== undefined
+      ? previous.beforeSeq
+      : undefined;
+  const incremental =
+    !!windowStart ||
+    !!(
+      !input.changes &&
+      input.incremental &&
+      previous &&
+      (!previous.preview || previous.historyStart === 'included') &&
+      input.environment &&
+      !previous.presentation?.unavailable
+    );
   if (
     previous &&
     (previous.session.id !== childId ||
@@ -221,7 +237,9 @@ export async function readNativeBackgroundChild(
     throw new ClientError('background_child_history_mismatch');
   const preview = !incremental && !!input.environment && input.preview === true;
   let afterSeq = '0';
-  if (incremental && previous) {
+  if (windowStart) {
+    afterSeq = String(BigInt(windowStart) - 1n);
+  } else if (incremental && previous) {
     const activeRuns = new Set(
       previous.presentation?.runs.filter((run) => run.isActive).map((run) => run.id),
     );
@@ -515,13 +533,14 @@ export async function readNativeBackgroundChild(
       throw new ClientError('background_child_history_mismatch');
     if (body.presentation) {
       const { runs, tools, executions } = body.presentation;
+      const byId = new Map(Array.isArray(executions) ? executions.map((e) => [e.id, e]) : []);
       if (
         !Array.isArray(runs) ||
         !Array.isArray(tools) ||
         !Array.isArray(executions) ||
         new Set(runs.map((run) => run.id)).size !== runs.length ||
         new Set(tools.map((tool) => tool.messageId)).size !== tools.length ||
-        new Set(executions.map((execution) => execution.id)).size !== executions.length ||
+        byId.size !== executions.length ||
         runs.some((run) => !presentableRun(run, input.storeId, childId!)) ||
         tools.some((tool) => {
           const message = messages.get(tool.messageId);
@@ -532,13 +551,14 @@ export async function readNativeBackgroundChild(
             message.sourceIds[0] !== tool.executionId
           );
         }) ||
-        executions.some(
-          (execution) =>
-            (execution.kind !== 'tool' &&
-              (execution.kind !== 'model' || execution.parentExecutionId !== null)) ||
-            execution.sessionId !== childId ||
-            execution.originStoreId !== input.storeId ||
-            !runs.some((run) => run.id === execution.runId),
+        executions.some((execution) =>
+          execution.kind === 'job'
+            ? !childShellJobMatches(execution, byId.get(execution.parentExecutionId ?? ''))
+            : (execution.kind !== 'tool' &&
+                (execution.kind !== 'model' || execution.parentExecutionId !== null)) ||
+              execution.sessionId !== childId ||
+              execution.originStoreId !== input.storeId ||
+              !runs.some((run) => run.id === execution.runId),
         )
       )
         throw new ClientError('background_child_history_mismatch');
@@ -823,6 +843,10 @@ export async function readNativeBackgroundChild(
         body.session.contextSelectionId !== previous.session.contextSelectionId
       )
         throw new ClientError('background_child_history_mismatch');
+      if (windowStart) {
+        body.beforeSeq = windowStart;
+        body.openingInputs = previous.openingInputs;
+      }
       const prefix = previous.messages.filter(
         (message) => decimal(message.seq) <= decimal(body.afterSeq!),
       );
@@ -875,7 +899,9 @@ export async function readNativeBackgroundChild(
         ];
       }
     }
-    if (!changes) body.historyStart = preview ? nativeHistoryStart(body.beforeSeq) : 'included';
+    if (!changes)
+      body.historyStart =
+        preview || body.beforeSeq ? nativeHistoryStart(body.beforeSeq) : 'included';
     return body;
   } finally {
     input.signal.removeEventListener('abort', abort);

@@ -329,10 +329,20 @@ export function initializeStoreSchema(database: Database): void {
     // existing rows is a migration check. Ordinary writes still enforce foreign
     // keys on this connection, and backup/restore validates its own snapshot.
     if (remaining.length > 0) {
-      const indexOnly = remaining.every(
-        ({ id }) => id === startupForeignKeyIndexMigration || id === '0012-approval-input-archive',
+      const supportsStartupForeignKeyCheck = remaining.every(
+        ({ id }) =>
+          id === startupForeignKeyIndexMigration ||
+          id === '0012-approval-input-archive' ||
+          id === '0013-recovery-directory-indexes' ||
+          id === '0014-trajectory-evidence' ||
+          id === '0015-model-body-compression' ||
+          id === '0016-history-bodies' ||
+          id === '0017-request-bodies' ||
+          id === '0018-event-history' ||
+          id === '0019-indexed-facts' ||
+          id === '0020-event-lookup-indexes',
       );
-      const violation = indexOnly
+      const violation = supportsStartupForeignKeyCheck
         ? hasStartupForeignKeyViolations(database)
         : !!database.query('PRAGMA foreign_key_check').get();
       if (violation)

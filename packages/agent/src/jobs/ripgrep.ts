@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -82,17 +83,20 @@ export function packagedToolDirectory(): string | undefined {
   return join(root, 'platform/process/tools');
 }
 
-/** Resolve a prepared executable without searching the user's PATH or downloading. */
-export function bundledRipgrepAsset(): { executable: string; version: string } {
+/** Resolve the packaged path without accepting a PATH lookup. Not an execution proof. */
+export function bundledRipgrepPath(): string {
   const release = ripgrepReleaseAsset();
   const directory = packagedToolDirectory();
   const path = directory ? join(directory, release.executable) : ripgrepCachePath(release);
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile())
     throw Error('ripgrep_asset_unavailable');
-  const executable = realpathSync.native(path);
-  const digest = createHash('sha256').update(readFileSync(executable)).digest('hex');
-  if (directory) {
-    const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
+  return realpathSync.native(path);
+}
+
+function checkDigest(digest: string, manifestText?: string) {
+  const release = ripgrepReleaseAsset();
+  if (manifestText !== undefined) {
+    const manifest = JSON.parse(manifestText);
     // macOS distribution signing updates the executable digest in this manifest.
     if (
       manifest.platform !== process.platform ||
@@ -106,7 +110,27 @@ export function bundledRipgrepAsset(): { executable: string; version: string } {
   } else if (digest !== release.sha256) {
     throw Error('ripgrep_asset_changed');
   }
-  return { executable, version: release.version };
+  return release.version;
+}
+
+export async function verifyRipgrepDigest(digest: string, signal?: AbortSignal) {
+  const directory = packagedToolDirectory();
+  return checkDigest(
+    digest,
+    directory
+      ? await readFile(join(directory, 'manifest.json'), { encoding: 'utf8', signal })
+      : undefined,
+  );
+}
+
+export function bundledRipgrepAsset(): { executable: string; version: string } {
+  const executable = bundledRipgrepPath();
+  const directory = packagedToolDirectory();
+  const version = checkDigest(
+    createHash('sha256').update(readFileSync(executable)).digest('hex'),
+    directory ? readFileSync(join(directory, 'manifest.json'), 'utf8') : undefined,
+  );
+  return { executable, version };
 }
 
 export function ripgrepAsset(): string {

@@ -183,9 +183,10 @@ export function createProfileAppConnections(
       // A receipt is presentation evidence, never permission to use an app.
     }
   }
-  async function ensure(id: string) {
+  type App = ReturnType<NonNullable<McpSourceConfigurationOptions['profileApps']>>[number];
+  async function ensure(id: string, apps?: readonly App[]) {
     if (closed || !storeId) throw unavailable();
-    const app = options.profileApps?.().find((item) => item.serverId === id);
+    const app = (apps ?? options.profileApps?.())?.find((item) => item.serverId === id);
     const binding = app && options.pluginAccountBinding?.(app.pluginId, id);
     const old = slots.get(id);
     if (old) {
@@ -223,7 +224,8 @@ export function createProfileAppConnections(
     async start(id: string) {
       if (closed || (storeId && storeId !== id)) throw unavailable();
       storeId = id;
-      await Promise.allSettled((options.profileApps?.() ?? []).map((app) => ensure(app.serverId)));
+      const apps = options.profileApps?.() ?? [];
+      await Promise.allSettled(apps.map((app) => ensure(app.serverId, apps)));
     },
     async reconcile(pluginId: string) {
       for (const [id, slot] of slots) {
@@ -233,9 +235,10 @@ export function createProfileAppConnections(
         )
           await retire(id, slot);
       }
-      for (const app of options.profileApps?.() ?? [])
+      const apps = options.profileApps?.() ?? [];
+      for (const app of apps)
         if (app.pluginId === pluginId && !slots.has(app.serverId))
-          void ensure(app.serverId).catch(() => {});
+          void ensure(app.serverId, apps).catch(() => {});
     },
     async changed(id: string, signal?: AbortSignal) {
       const slot = slots.get(id);
@@ -346,8 +349,16 @@ export function createProfileAppConnections(
       // A slow application cannot hold up every other tool. The Service retains
       // the handshake even when the requesting step stops waiting.
       const result = new Map<string, Active>();
+      // Discovery is shared only by this synchronous batch. Each connection still verifies its live binding.
+      let apps: ReturnType<NonNullable<McpSourceConfigurationOptions['profileApps']>> | undefined;
+      try {
+        if (!existingOnly) apps = options.profileApps?.() ?? [];
+      } catch {
+        // An unavailable catalogue contributes no selected connections.
+        return [];
+      }
       const pending = ids.map(async (id) => {
-        const active = await (existingOnly ? slots.get(id)?.opening : ensure(id));
+        const active = await (existingOnly ? slots.get(id)?.opening : ensure(id, apps));
         if (!active) return;
         const slot = slots.get(id);
         if (

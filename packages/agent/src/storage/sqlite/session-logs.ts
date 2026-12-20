@@ -121,6 +121,13 @@ export function unwrapChangePayload(value: Json): Json {
   return Object.hasOwn(value, 'payload') ? value.payload! : null;
 }
 
+/** Live delivery and cursor replay must expose exactly the same public fields. */
+export function notificationPayload(session: string | null, type: string, saved: Json) {
+  return session && type === 'message.updated'
+    ? messageChangePayload(saved)
+    : unwrapChangePayload(saved);
+}
+
 /** The directory and the durable message notification share one stored timestamp. */
 export function messageChangePayload(value: Json): Json {
   const original = unwrapChangePayload(value);
@@ -151,17 +158,12 @@ function modelNavigation(db: SqliteOperations, sessionId: string, execution: Row
       execution.origin_command_id!,
     );
     if (!command) return null;
-    const session = sessionScope(db, {
+    const scope = {
       expectedStoreId: db.metadata().storeId,
       sessionId,
       subjectId: String(command.subject_id),
-    });
-    identity(
-      db,
-      { expectedStoreId: db.metadata().storeId, sessionId, subjectId: String(command.subject_id) },
-      session,
-      execution,
-    );
+    };
+    identity(db, scope, sessionScope(db, scope), execution);
     const input = JSON.parse(String(execution.intent_json)) as Json;
     const metadata = JSON.parse(String(execution.model_snapshot_json)) as Json;
     if (!obj(input) || input.requestId !== execution.id || input.modelId !== execution.adapter_id)
@@ -214,6 +216,40 @@ function modelProof(execution: Row): string {
     )
     .digest('hex');
 }
+/** Retain the cursor and business notification, without collecting trajectory evidence. */
+export function leanChangePayload(
+  db: SqliteOperations,
+  session: string | null,
+  object: string,
+  type: string,
+  payload: Json,
+): Json {
+  if (
+    type.startsWith('interaction.') ||
+    (type.startsWith('authorization.') && type !== 'authorization.check.partial') ||
+    type === 'session.recovered' ||
+    type === 'session.reconciled' ||
+    type === 'run.cancel_requested'
+  ) {
+    return sessionLogEnvelope(db, session, object, type, payload);
+  }
+  if (type !== 'message.updated' && type !== 'session.forked' && payload === null) return null;
+  // Message ordering and replay use the original append time. Keep the existing public envelope.
+  return {
+    format: 'kite.session-log',
+    version: 1,
+    occurredAt: Date.now(),
+    payload,
+    snapshot: {
+      category: category(type),
+      recordedStatus: null,
+      details: {},
+      modelExecutionId: null,
+      modelInputDigest: null,
+    },
+  };
+}
+
 /** Trusted event owner captures only finite metadata, never the original payload as presentation. */
 export function sessionLogEnvelope(
   db: SqliteOperations,
@@ -221,14 +257,22 @@ export function sessionLogEnvelope(
   objectId: string,
   type: string,
   payload: Json,
-): Json {
+) {
   const details: SessionLogDetails = {};
   let status: string | null = null,
     modelExecutionId: string | null = null;
   const kind = category(type);
   let row: Row | null | undefined;
   if (session && (kind === 'execution' || type.startsWith('action.'))) {
-    row = db.row('SELECT * FROM execution WHERE id=? AND session_id=?', objectId, session);
+    row = db.row(
+      `SELECT id,session_id,run_id,origin_command_id,origin_store_id,root_session_id,root_work_command_id,
+        root_work_seq,kind,adapter_id,definition_version,attempt,state,
+        CASE WHEN kind='model' AND run_id IS NOT NULL THEN intent_json END AS intent_json,
+        CASE WHEN kind='model' AND run_id IS NOT NULL THEN model_snapshot_json END AS model_snapshot_json
+       FROM execution WHERE id=? AND session_id=?`,
+      objectId,
+      session,
+    );
     if (row) {
       if (id(row.id)) details.executionId = row.id;
       if (id(row.run_id)) details.runId = row.run_id;
@@ -244,7 +288,13 @@ export function sessionLogEnvelope(
     }
   } else if (session && ['command', 'run', 'interaction', 'message'].includes(kind)) {
     // Table names are closed Core record kinds, never caller SQL or extension payload.
-    row = db.row(`SELECT * FROM ${kind} WHERE id=? AND session_id=?`, objectId, session);
+    const fields =
+      kind === 'interaction'
+        ? 'id,run_id,execution_id,state'
+        : kind === 'message'
+          ? 'id,run_id,status'
+          : 'id,status';
+    row = db.row(`SELECT ${fields} FROM ${kind} WHERE id=? AND session_id=?`, objectId, session);
     if (row) {
       status = statuses.has(String(row.status ?? row.state))
         ? String(row.status ?? row.state)
@@ -381,7 +431,7 @@ export function getSessionLogs(
       json_extract(payload_json,'$.occurredAt') AS occurred_at,json_extract(payload_json,'$.snapshot') AS snapshot,
       json_type(payload_json,'$.version') AS version_type,json_type(payload_json,'$.occurredAt') AS time_type,
       (SELECT COUNT(*) FROM json_each(payload_json)) AS key_count
-      FROM change_event WHERE scope_session_id=? AND cursor>? AND cursor<=? ORDER BY cursor LIMIT ?`,
+      FROM ${db.recordedEvents} WHERE scope_session_id=? AND cursor>? AND cursor<=? ORDER BY cursor LIMIT ?`,
       input.sessionId,
       String(after),
       String(upper),

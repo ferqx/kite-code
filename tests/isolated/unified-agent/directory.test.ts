@@ -16,7 +16,7 @@ import {
   buildWorkerCommand,
   digest,
   parseGitWorktreeInput,
-  resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
   type WorktreePlan,
   type WorktreeRequest,
 } from '../../../packages/agent/src/tools/git-worktree/protocol';
@@ -368,7 +368,7 @@ test('actual Core activity follows message clocks independently of mode, rename,
       queued: true,
       run: { id: first.id, status: 'completed', isActive: false },
     });
-    expect((await activity()).run?.sortAt).toBeUndefined();
+    expect((await activity()).run?.sortAt).toBe(opening.createdAt);
     const second = await store.startRun({
       expectedStoreId,
       owner,
@@ -767,7 +767,7 @@ test('worktree navigation provenance requires a unique visible original create a
     const seed = async (sessionId: string, key: string, implicit = false) => {
       const defaultRoot = join(root, 'default-worktrees');
       const createdPath = implicit
-        ? resolveDefaultWorktreeTarget({ defaultRoot, sourceCwd: sourcePath, sessionId, key })
+        ? resolveToolWorktreeTarget({ defaultRoot, sourceCwd: sourcePath, sessionId, key })
         : targetPath;
       const commandId = `work-${key}`,
         toolId = `tool-${key}`;

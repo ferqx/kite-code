@@ -283,11 +283,15 @@ function native() {
     const handles: (bigint | number)[] = [];
     const security = defaultWindowsPathSecurity()!;
     try {
+      // Existing directories form one contiguous chain. Its deepest path
+      // covers all ancestors. Each held handle still verifies its identity,
+      // reparse flag and ACL, and the file is checked again before and after IO.
+      if (!create) security.verifyPath(paths[paths.length - 1]!);
       for (const path of paths) {
-        if (create && !existsSync(path)) privateDirectory(path);
-        // Walk the same no-reparse ancestry. Verify identity and the private
-        // DACL on the retained directory and its independent path probe below.
-        security.verifyPath(path);
+        if (create) {
+          if (!existsSync(path)) privateDirectory(path);
+          security.verifyPath(path);
+        }
         // Deny DELETE sharing while held: retained target ancestry cannot be moved away.
         const handle = open(path, 0x200a0, 3);
         handles.push(handle);

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { win32 } from 'node:path';
-import { verifyLaunchIdentitiesAsync } from '../jobs/launch-identity';
 import {
   powerShellLaunchIdentities,
   runWindowsPowerShellInspection,
@@ -108,7 +107,7 @@ type Syntax = {
   officeCliPlain?: boolean;
 };
 // Competing parent, child and step policies can assess the same exact command.
-// Share only bounded syntax. Scope and interpreter identity are checked per call.
+// The syntax key binds the parser identity. Recompute scope on every call.
 const syntaxCache = new Map<string, Syntax>();
 type PathUse = 'read' | 'write' | 'remove';
 type PathInput = { value: string; use: PathUse };
@@ -509,6 +508,7 @@ export interface PowerShellClassification extends PowerShellAssessment {
   /** Investigation hints only. Never establish native execution semantics or a safe read. */
   readonly literalArgv?: readonly string[];
   readonly reviewFiles?: ReturnType<typeof reviewFileCandidates>;
+  readonly usesRipgrep?: true;
   readonly pinRipgrep?: 'command' | 'script';
   readonly gitQuery?: readonly string[];
   readonly officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
@@ -554,8 +554,6 @@ export function createPowerShellCommandPolicy(
             throw new AgentError('shell_parser_asset_changed');
           throw new AgentError('shell_parser_failed');
         }
-      } else {
-        await verifyLaunchIdentitiesAsync(identities, signal);
       }
       signal?.throwIfAborted();
       let uncertain = !syntax.simple || !within(workspace, cwd);
@@ -564,6 +562,7 @@ export function createPowerShellCommandPolicy(
       let denial = syntax.valid ? null : 'shell_command_syntax_invalid';
       const paths: PathInput[] = [];
       let pinRipgrep = false;
+      let usesRipgrep = false;
       let gitQuery: readonly string[] | undefined;
       for (const invocation of syntax.commands) {
         if (!invocation.name) {
@@ -596,6 +595,7 @@ export function createPowerShellCommandPolicy(
           if (!operands) uncertain = true;
           else {
             for (const value of operands) if (value !== '-') paths.push({ value, use: 'read' });
+            usesRipgrep = true;
             pinRipgrep ||= bare;
           }
         } else if (gitAvailable && bare && ['git', 'git.exe'].includes(name)) {
@@ -723,6 +723,7 @@ export function createPowerShellCommandPolicy(
         ...(single?.name && args ? { literalArgv: [single.name, ...args] } : {}),
         ...(reviewFiles ? { reviewFiles } : {}),
         ...(officeCli ? { officeCli } : {}),
+        ...(readOnly && usesRipgrep ? { usesRipgrep: true as const } : {}),
         ...(readOnly && pinRipgrep
           ? {
               pinRipgrep:

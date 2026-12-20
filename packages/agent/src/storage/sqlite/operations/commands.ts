@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { canonicalJson } from '../../../json';
 import { fileEditBatchSeal } from '../../file-edit-batch';
-import type { Store } from '../../port';
+import type { ExecutionAdmission, Store } from '../../port';
 import { AgentError, type Json, type OwnerRef, type RequirementRef } from '../../types';
 import { readOriginalAgentReport } from '../agent-result-display';
 import { verifyAuthorizationCheckDispatch } from '../authorization-check';
@@ -67,6 +67,7 @@ import {
   verifyPermissionGrantDispatch,
 } from '../permission-grants';
 import { assertContextRefreshPlan } from '../recovery-audit-validation';
+import { intentText } from '../request-bodies';
 import { readFirstSessionRun } from '../session-first-run';
 import { manageSession } from '../session-management-operations';
 import { readLatestBusinessModelPreference } from '../session-model-preference';
@@ -405,6 +406,42 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
         throw new AgentError('run_configuration_unverifiable');
       return this.runRecord({ ...run, config_json: earlier?.configuration ?? run.config_json! });
     }
+    case 'readRunRequirements': {
+      const row = this.row('SELECT requirements_json FROM run WHERE id=?', String(args[0]));
+      return row ? parse(row.requirements_json) : null;
+    }
+    case 'readExecutionAdmission': {
+      const row = this.row(
+        `SELECT id,attempt,call_id,kind,adapter_id,definition_version,session_id,run_id,
+          origin_store_id,origin_command_id,root_work_command_id,root_work_seq,
+          interaction_binding_json,parent_execution_id,cancel_with_parent,
+          EXISTS (SELECT 1 FROM execution parent WHERE parent.id=execution.parent_execution_id AND parent.interaction_binding_json IS NOT NULL) AS parent_interaction
+          FROM execution WHERE id=?`,
+        String(args[0]),
+      );
+      if (!row) return null;
+      return {
+        id: String(row.id),
+        attempt: Number(row.attempt),
+        callId: String(row.call_id),
+        kind: row.kind as ExecutionAdmission['kind'],
+        definitionId: String(row.adapter_id),
+        definitionVersion: String(row.definition_version),
+        sessionId: String(row.session_id),
+        runId: row.run_id === null ? null : String(row.run_id),
+        originStoreId: String(row.origin_store_id),
+        originCommandId: String(row.origin_command_id),
+        rootWorkCommandId: String(row.root_work_command_id),
+        rootWorkSeq: String(row.root_work_seq),
+        interactionBinding: parse(
+          row.interaction_binding_json,
+        ) as ExecutionAdmission['interactionBinding'],
+        parentExecutionId:
+          row.parent_execution_id === null ? null : String(row.parent_execution_id),
+        cancelWithParent: Boolean(row.cancel_with_parent),
+        parentHasInteraction: Boolean(row.parent_interaction),
+      } satisfies ExecutionAdmission;
+    }
     case 'getRun': {
       const row = this.row(
         `SELECT run.*, ${compressionResetRunSql} AS compression_reset FROM run WHERE id=?`,
@@ -581,7 +618,7 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
           input.definitionId,
           input.definitionVersion,
           'planned',
-          canonicalJson(input.input),
+          intentText(this, input.executionId, input.input, input.definitionId),
           canonicalJson(input.decisionSource),
           input.owner.generation,
           parentId,

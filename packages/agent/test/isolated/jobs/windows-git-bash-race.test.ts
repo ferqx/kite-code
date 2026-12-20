@@ -1,17 +1,23 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { matchesStagedGitBash } from '../../../src/jobs/windows-git-bash';
+import { windowsGitBashPreparation } from '../../../src/jobs/windows-git-bash-preparation';
+import { createWindowsShellJob } from '../../../src/jobs/windows-shell';
 
 const fixture = fileURLToPath(new URL('./windows-git-bash-race.fixture.ts', import.meta.url));
 function installation() {
@@ -40,10 +46,122 @@ function installation() {
   write('git/mingw64/libexec/git-core/git-remote-http.exe', 'helper');
   write('git/usr/bin/bash.exe', 'bash');
   write('git/usr/bin/ls.exe', 'ls');
+  write('git/usr/bin/unused.dll', 'unused');
+  write('git/mingw64/bin/unused.dll', 'unused');
   write('git/usr/bin/msys-2.0.dll', pe);
   write('ktipc.dll', 'compatibility');
   return root;
 }
+test.skipIf(process.platform !== 'win32')(
+  'background warmup publishes one verified runtime for concurrent and later commands',
+  async () => {
+    const root = realpathSync.native(installation());
+    const state = join(root, 'state');
+    try {
+      const args = [state, join(root, 'ktipc.dll'), join(root, 'git/usr/bin/bash.exe')] as const;
+      const wait = windowsGitBashPreparation.start(...args);
+      const [first, second] = await Promise.all([
+        wait(),
+        windowsGitBashPreparation.start(...args)(),
+      ]);
+      expect(second).toBe(first);
+      expect(
+        matchesStagedGitBash(first.runtime, first.shell, first.fullShell, first.manifestDigest),
+      ).toBeTrue();
+      expect(
+        matchesStagedGitBash(
+          { ...first.runtime },
+          first.shell,
+          first.fullShell,
+          first.manifestDigest,
+        ),
+      ).toBeFalse();
+      expect(first.runtime.interpreter).toEqual({
+        canonical: first.shell,
+        digest: createHash('sha256').update(readFileSync(first.shell)).digest('hex'),
+      });
+      expect(await wait()).toBe(first);
+      expect(readdirSync(join(state, 'runtime'))).toHaveLength(1);
+    } finally {
+      await windowsGitBashPreparation.drain(state);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'win32')(
+  'confined dispatch reuses warmed files and rejects a changed supervisor before spawn',
+  async () => {
+    const root = realpathSync.native(installation());
+    const state = join(root, 'state');
+    const source = join(root, 'git/usr/bin/bash.exe');
+    const signal = new AbortController().signal;
+    try {
+      const staged = await windowsGitBashPreparation.start(
+        state,
+        join(root, 'ktipc.dll'),
+        source,
+      )();
+      const runner = join(root, 'runner.exe');
+      writeFileSync(runner, 'runner');
+      // The installed interpreter and rg are unavailable. Neither is used by pwd.
+      rmSync(source);
+      let usesRipgrep = false;
+      const job = await createWindowsShellJob(
+        {
+          kind: 'bash',
+          confinedOnly: true,
+          cwd: root,
+          stateRoot: state,
+          controlBase: root,
+          env: {},
+          supervisorPath: runner,
+          expectedSupervisorDigest: createHash('sha256').update('runner').digest('hex'),
+          shellExecutable: staged.shell,
+          fullShellExecutable: staged.fullShell,
+          expectedStagedManifestDigest: staged.manifestDigest,
+          expectedRipgrep: { path: join(root, 'missing-rg.exe'), digest: '0'.repeat(64) },
+          executionScope: () => ({ filesystem: 'read_only', network: 'none' }),
+          readOnlyLaunch: () => ({ usesRipgrep }),
+          trustedWorkerLaunch: () => {
+            throw Error('fixture_before_spawn');
+          },
+        },
+        signal,
+        undefined,
+        staged.runtime,
+      );
+      const start = () =>
+        job.start(
+          { command: usesRipgrep ? 'rg --files' : 'pwd' },
+          { signal, sessionId: 'fixture', executionId: 'fixture' },
+        );
+      const opened = spyOn(fsPromises, 'open');
+      try {
+        const calls = await Promise.allSettled([start(), start()]);
+        for (const result of calls) {
+          expect(result.status).toBe('rejected');
+          if (result.status === 'rejected')
+            expect(result.reason.message).toBe('fixture_before_spawn');
+        }
+        await expect(start()).rejects.toThrow('fixture_before_spawn');
+        expect(opened.mock.calls).toHaveLength(0);
+      } finally {
+        opened.mockRestore();
+      }
+      usesRipgrep = true;
+      // Missing tools are reported by the Shell, with no extra host-side probe.
+      await expect(start()).rejects.toThrow('fixture_before_spawn');
+      usesRipgrep = false;
+      writeFileSync(runner, 'tampered');
+      await expect(start()).rejects.toThrow('shell_asset_changed');
+    } finally {
+      await windowsGitBashPreparation.drain(state);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 function start(root: string, role: string, target = '', failure = '') {
   const child = spawn(process.execPath, [fixture, root, role, target, failure], {
     stdio: ['pipe', 'pipe', 'pipe'],

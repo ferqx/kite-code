@@ -34,6 +34,8 @@ export interface OpenSqliteStoreOptions extends ProfileOptions {
   mode?: 'readwrite' | 'readonly';
   /** Trusted host storage policy; does not change live output or authorization. */
   compactApprovalInputHistory?: true;
+  compactDesktopHistory?: true;
+  leanHistory?: true;
   onTiming?: (observation: DbTiming) => void;
 }
 export type SqliteStorePreflight = import('./storage/sqlite/connection').StorePreflight;
@@ -313,6 +315,14 @@ export function sqliteStorageAssets() {
       new URL('./storage/migrations/0010-session-project-instructions.sql', import.meta.url),
       new URL('./storage/migrations/0011-startup-foreign-key-indexes.sql', import.meta.url),
       new URL('./storage/migrations/0012-approval-input-archive.sql', import.meta.url),
+      new URL('./storage/migrations/0013-recovery-directory-indexes.sql', import.meta.url),
+      new URL('./storage/migrations/0014-trajectory-evidence.sql', import.meta.url),
+      new URL('./storage/migrations/0015-model-body-compression.sql', import.meta.url),
+      new URL('./storage/migrations/0016-history-bodies.sql', import.meta.url),
+      new URL('./storage/migrations/0017-request-bodies.sql', import.meta.url),
+      new URL('./storage/migrations/0018-event-history.sql', import.meta.url),
+      new URL('./storage/migrations/0019-indexed-facts.sql', import.meta.url),
+      new URL('./storage/migrations/0020-event-lookup-indexes.sql', import.meta.url),
     ]),
     preload: observer.preload,
     observerModules: observer.modules,
@@ -875,6 +885,12 @@ async function connectSqliteStore(
         access: { ...access, lock: undefined },
         readOnly: options.mode === 'readonly',
         engine,
+        ...(options.leanHistory === true && options.mode !== 'readonly'
+          ? { leanHistory: true }
+          : {}),
+        ...(options.compactDesktopHistory === true && options.mode !== 'readonly'
+          ? { compactDesktopHistory: true }
+          : {}),
         ...(options.compactApprovalInputHistory === true && options.mode !== 'readonly'
           ? { compactApprovalInputHistory: true }
           : {}),

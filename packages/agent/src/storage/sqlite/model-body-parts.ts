@@ -8,12 +8,21 @@ export function hasModelBodyParts(db: Database): boolean {
 }
 
 export function modelBodyParts(db: Database, hash: string): ModelBodyPart[] {
-  return db
-    .query<{ hash: string; size: number; base64: number }, [string]>(
-      'SELECT part_hash AS hash,part_size AS size,base64 FROM model_body_part WHERE body_hash=? ORDER BY ordinal',
-    )
-    .all(hash)
-    .map((row) => ({ ...row, base64: row.base64 === 1 }));
+  return (
+    db
+      // The pre-0015 table has no raw_size column. Read either layout without a schema probe per part.
+      .query<
+        { part_hash: string; part_size: number; base64: number; raw_size?: number | null },
+        [string]
+      >('SELECT * FROM model_body_part WHERE body_hash=? ORDER BY ordinal')
+      .all(hash)
+      .map((row) => ({
+        hash: row.part_hash,
+        size: row.part_size,
+        base64: row.base64 === 1,
+        ...(row.raw_size == null ? {} : { rawSize: row.raw_size }),
+      }))
+  );
 }
 
 export function saveModelBodyParts(
@@ -22,9 +31,22 @@ export function saveModelBodyParts(
   parts: readonly ModelBodyPart[],
 ): void {
   if (db.query('SELECT 1 FROM model_body_part WHERE body_hash=? LIMIT 1').get(hash)) return;
-  const insert = db.query('INSERT INTO model_body_part VALUES(?,?,?,?,?)');
+  // Offline packing may write plain parts to a supported pre-0015 snapshot.
+  const compressed = parts.some((part) => part.rawSize !== undefined);
+  const insert = db.query(
+    compressed
+      ? 'INSERT INTO model_body_part(body_hash,ordinal,part_hash,part_size,base64,raw_size) VALUES(?,?,?,?,?,?)'
+      : 'INSERT INTO model_body_part(body_hash,ordinal,part_hash,part_size,base64) VALUES(?,?,?,?,?)',
+  );
   for (const [ordinal, part] of parts.entries())
-    insert.run(hash, ordinal, part.hash, part.size, Number(part.base64));
+    insert.run(
+      hash,
+      ordinal,
+      part.hash,
+      part.size,
+      Number(part.base64),
+      ...(compressed ? [part.rawSize ?? null] : []),
+    );
 }
 
 /** SQL predicates for both compaction and backup. Public file/Job consumers need raw bytes at the hash path. */

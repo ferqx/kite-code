@@ -41,17 +41,23 @@ function delegationContent(input: Json): string {
 }
 
 /** Retention is context, not authorization. Follow the sealed downward delegation only. */
-function agentCompressionInput(db: SqliteOperations, row: Row, subjectId: string): boolean {
+function agentCompressionInput(
+  db: SqliteOperations,
+  row: Row,
+  subjectId: string,
+  child: Row,
+): boolean {
   const body = object(row.source_json);
   if (!Array.isArray(body.sourceIds) || typeof body.sourceIds[0] !== 'string') return false;
   const command = db.row('SELECT * FROM command WHERE id=?', body.sourceIds[0]);
-  const run = db.row('SELECT * FROM run WHERE id=? AND session_id=?', row.run_id!, row.session_id!);
-  const child = db.row('SELECT * FROM session WHERE id=?', row.session_id!);
+  const run = db.row(
+    'SELECT id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,context_selection_id FROM run WHERE id=? AND session_id=?',
+    row.run_id!,
+    row.session_id!,
+  );
   if (
     !command ||
     !run ||
-    !child ||
-    child.parent_id === null ||
     command.status !== 'applied' ||
     !intact(command) ||
     command.session_id !== child.id ||
@@ -65,7 +71,10 @@ function agentCompressionInput(db: SqliteOperations, row: Row, subjectId: string
     (body.sourceIds.length !== 2 || typeof body.sourceIds[1] !== 'string')
   )
     return false;
-  const start = db.row('SELECT * FROM command WHERE id=?', run.origin_command_id!);
+  const start =
+    run.origin_command_id === command.id
+      ? command
+      : db.row('SELECT * FROM command WHERE id=?', run.origin_command_id!);
   const carrier = db.row(
     'SELECT * FROM execution WHERE child_session_id=? AND id=?',
     child.id!,
@@ -93,13 +102,16 @@ function agentCompressionInput(db: SqliteOperations, row: Row, subjectId: string
     return false;
   const operation = db.row('SELECT * FROM command WHERE id=?', carrier.origin_command_id!);
   const source = db.row(
-    'SELECT * FROM execution WHERE id=?',
+    'SELECT id,kind,session_id,origin_store_id,origin_command_id,dispatched,run_id,root_session_id,root_work_command_id,root_work_seq FROM execution WHERE id=?',
     command.kind === 'child.start'
       ? carrier.parent_execution_id!
       : command.agent_source_execution_id!,
   );
   const sourceCommand =
-    source && db.row('SELECT * FROM command WHERE id=?', source.origin_command_id!);
+    source &&
+    (source.origin_command_id === operation?.id
+      ? operation
+      : db.row('SELECT * FROM command WHERE id=?', source.origin_command_id!));
   if (
     !operation ||
     !intact(operation) ||
@@ -123,7 +135,12 @@ function agentCompressionInput(db: SqliteOperations, row: Row, subjectId: string
   // The parent may deliberately address an older collaborator from newer work.
   // Compare each side to its own sealed Run/Command, never the two works together.
   const sourceRun =
-    source.run_id === null ? null : db.row('SELECT * FROM run WHERE id=?', source.run_id!);
+    source.run_id === null
+      ? null
+      : db.row(
+          'SELECT session_id,origin_store_id,root_work_command_id,root_work_seq FROM run WHERE id=?',
+          source.run_id!,
+        );
   if (
     !sameWork(source, sourceCommand) ||
     (source.run_id !== null &&
@@ -156,7 +173,7 @@ function agentCompressionInput(db: SqliteOperations, row: Row, subjectId: string
   }
   if (command.kind === 'child.start') {
     try {
-      verifyFirstActivation(db, carrier, start);
+      verifyFirstActivation(db, carrier, start, operation);
     } catch (error) {
       if (
         error instanceof SyntaxError ||
@@ -232,10 +249,14 @@ export function originalCompressionInput(
       : selected;
     const page = row === selected ? rootPage : undefined;
     if (!page) {
-      if (agentCompressionInput(db, row, subjectId)) return {};
-      // A damaged Agent marker must not downgrade child input to direct human admission.
-      if (db.row('SELECT parent_id FROM session WHERE id=?', row.session_id!)?.parent_id !== null)
-        return null;
+      const session = db.row(
+        'SELECT id,parent_id,root_id FROM session WHERE id=?',
+        row.session_id!,
+      );
+      if (!session) return null;
+      // A child never falls through to human admission. Root inputs need no carrier reads.
+      if (session.parent_id !== null)
+        return agentCompressionInput(db, row, subjectId, session) ? {} : null;
     }
     const body = object(row.source_json);
     if (
@@ -249,7 +270,11 @@ export function originalCompressionInput(
       : db.row('SELECT * FROM command WHERE id=?', body.sourceIds[0]);
     const run = page
       ? page.runs.get(String(row.run_id))
-      : db.row('SELECT * FROM run WHERE id=? AND session_id=?', row.run_id!, row.session_id!);
+      : db.row(
+          'SELECT id,session_id,origin_store_id,origin_command_id,context_selection_id FROM run WHERE id=? AND session_id=?',
+          row.run_id!,
+          row.session_id!,
+        );
     if (
       !command ||
       !run ||

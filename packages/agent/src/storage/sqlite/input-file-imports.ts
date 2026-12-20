@@ -105,7 +105,7 @@ export function readBoundInputFileInTransaction(
     throw new AgentError('input_file_scope_denied');
   const commandId = imported.boundCommandId;
   const command = ops.row(
-    'SELECT session_id,subject_id,origin_store_id,kind,request_json FROM command WHERE id=?',
+    'SELECT id,session_id,subject_id,origin_store_id,kind,request_json FROM command WHERE id=?',
     commandId,
   );
   if (

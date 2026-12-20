@@ -42,6 +42,7 @@ export { bundledOfficeCliAsset } from './officecli-runtime';
 export type { ShellOutputCollection } from './output-collection';
 export {
   bundledRipgrepAsset,
+  bundledRipgrepPath,
   ripgrepAsset,
   withBundledRipgrep,
 } from './ripgrep';
@@ -55,6 +56,7 @@ export {
 export { stageWindowsGitBash } from './windows-git-bash';
 export { windowsGitBashPreparation } from './windows-git-bash-preparation';
 export { verifyWindowsPowerShell } from './windows-powershell';
+export { startWindowsRunnerPool } from './windows-runner-pool';
 export {
   createWindowsShellJob,
   enableWindowsShellDiagnostics,

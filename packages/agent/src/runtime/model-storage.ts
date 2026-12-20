@@ -262,9 +262,10 @@ export async function publishBody(
     signal: scope.signal,
   };
   const archive = this.options.artifacts.publishModelBody;
+  const compact = this.options.artifacts.compactModelBodies;
   const images =
-    archive && purpose === 'model-body' && content.byteLength >= 64 * 1024
-      ? archivedRequestImages(value)
+    archive && purpose === 'model-body' && content.byteLength >= (compact ? 4096 : 64 * 1024)
+      ? (archivedRequestImages(value) ?? (compact ? [] : undefined))
       : undefined;
   const reference =
     images && archive
@@ -433,7 +434,8 @@ export async function sealSource(
       ...(toolBatchSize === undefined ? {} : { toolBatchSize }),
     };
   }
-  if (Buffer.byteLength(canonicalJson(source)) <= 64 * 1024) return source;
+  const inlineLimit = this.options.artifacts?.compactModelBodies ? 16 * 1024 : 64 * 1024;
+  if (Buffer.byteLength(canonicalJson(source)) <= inlineLimit) return source;
   if (!source || typeof source !== 'object' || Array.isArray(source))
     throw new AgentError('model_source_invalid');
   const body = await this.publishBody(scope, source);

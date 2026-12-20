@@ -110,7 +110,7 @@ function acceptedQuestions(
   const evidence: Json[] = [];
   const seen = new Set<string>();
   for (const row of db.rows(
-    `SELECT i.*,e.intent_json,e.root_work_command_id,a.id AS command_id,a.seq AS command_seq,
+    `SELECT i.*,e.id AS intent_owner_id,e.intent_json,e.root_work_command_id,a.id AS command_id,a.seq AS command_seq,
             a.request_json AS answer_request,a.request_digest AS answer_digest,
             m.id AS answer_message_id,q.id AS question_message_id
      FROM execution e
@@ -258,8 +258,7 @@ function selectedShellResults(
   const results: Json[] = [];
   for (const row of db.rows(
     `SELECT m.id AS message_id,e.id,e.adapter_id,e.run_id,e.call_id,e.result_revision,
-       json_extract(e.intent_json,'$.command') AS command,
-       json_extract(e.intent_json,'$.shellId') AS shell_id,
+       e.intent_json,
        json_extract(e.decision_source_json,'$.executionRoot.effectiveRootUri') AS root_uri,
        json_extract(m.source_json,'$.content') AS content
      FROM execution e
@@ -297,7 +296,8 @@ function selectedShellResults(
     ...selection.args,
   )) {
     if (typeof row.content !== 'string') continue;
-    const input = row.adapter_id === 'shell.execute' ? row.command : row.shell_id;
+    const intent = object(parse(row.intent_json));
+    const input = row.adapter_id === 'shell.execute' ? intent?.command : intent?.shellId;
     if (typeof input !== 'string' && typeof input !== 'bigint' && typeof input !== 'number')
       continue;
     results.push({

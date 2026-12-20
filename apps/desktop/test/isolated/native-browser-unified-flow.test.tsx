@@ -780,7 +780,7 @@ test('ordinary input stays available during Main and Service automation and only
     dom.window.close();
   }
 });
-test('restoration ignores old A replies after A-B-A, blocks allocation until verified and keeps a failed read retry explicit', async () => {
+test('restoration ignores old A replies after A-B-A, blocks allocation until verified and retries failed and timed out reads automatically', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/',
     pretendToBeVisual: true,
@@ -799,7 +799,9 @@ test('restoration ignores old A replies after A-B-A, blocks allocation until ver
   const closed: string[] = [];
   const originalTimer = globalThis.setTimeout;
   let timeOut!: () => void;
+  const delays: number[] = [];
   globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+    if (args[1] === 500 || args[1] === 1000) delays.push(args[1]);
     if (args[1] === 3000) timeOut = args[0] as () => void;
     return originalTimer(...args);
   }) as typeof setTimeout;
@@ -837,11 +839,16 @@ test('restoration ignores old A replies after A-B-A, blocks allocation until ver
     });
     expect(model!.tabs).toHaveLength(0);
     expect(reads).toHaveLength(3);
-    await act(async () => model!.retryRestore!());
+    await act(async () => {
+      await Bun.sleep(550);
+    });
     expect(reads).toHaveLength(4);
     await act(async () => timeOut());
     expect(model!.restoreIssue).toBe(true);
-    await act(async () => model!.retryRestore!());
+    await act(async () => {
+      await Bun.sleep(1050);
+    });
+    expect(delays).toEqual([500, 1000]);
     expect(reads).toHaveLength(5);
     await act(async () => reads[4]!.resolve({ id: 'a-new', title: 'A retained' }));
     await act(async () => reads[3]!.resolve({ id: 'a-timeout', title: 'late timed out read' }));
@@ -856,6 +863,15 @@ test('restoration ignores old A replies after A-B-A, blocks allocation until ver
     await act(() => model!.closeTab('a-new'));
     expect(model!.tabs).toHaveLength(0);
     expect(closed).toEqual(['a-new']);
+    await act(async () => root.render(<Harness scope="c" />));
+    await act(async () => reads[5]!.reject(Error('unavailable')));
+    await act(async () => root.render(<Harness scope="d" />));
+    await act(async () => reads[6]!.resolve(null));
+    await act(async () => {
+      await Bun.sleep(550);
+    });
+    expect(reads).toHaveLength(7);
+    expect(model!.restoreIssue).toBe(false);
   } finally {
     await act(() => root.unmount());
     globalThis.setTimeout = originalTimer;

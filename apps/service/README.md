@@ -1,12 +1,22 @@
 # 本机 Agent Service
 
+[事件流](src/event-feed.ts)先按已授权的 Store 和游标建立基线，再经内存广播接收提交后的公开变更。连续批次先核全局游标再按 Session 过滤并发出检查点。漏包、重叠、跨进程写入和重连沿用持久增量读取，传输窗口不改变数据库重放下限。[隔离测试](test/isolated/multi-service.test.ts)覆盖真实 Worker 与 SSE、作用域、慢订阅和断线补读。
+
+配对且通过 native.candidate 保护的正式桌面由 [Service](src/process-service.ts)默认开启 [Store 精简模式](../../packages/agent/src/storage/README.md#生产精简模式)和[模型正文压缩](../../packages/agent/src/model-body/README.md)。开发桌面、独立 Service 及[评测启动器](../../scripts/release/launch-evaluation.ts)创建且标记匹配的专用目录继续记录完整轨迹。评测标记只选择记录方式，不改变工具权限、沙箱或调试入口。
+
+配套 Windows 桌面 Service 就绪后异步启动[一次性 Runner 池](../../packages/agent/src/jobs/windows-runner-pool.ts)。备用进程只等待首个请求，数量随可用逻辑处理器、空闲内存及近期需求调整。空池时原调用直接启动新 Runner。关闭 Service 时停止补充并回收备用进程，已领取的 Runner 仍由原命令负责。
+
+Windows 桌面 Service 就绪后在后台准备一份受限 Git Bash 副本。需要它的命令等待同一结果，PowerShell 不等待。重新选择解释器时沿用本代 Service 的 Office、文档工具及 PATH 位置，实际执行仍核验所需资产。旧记录中的 Git 安装树摘要仅保留为历史数据，恢复不会扫描本机 Git 目录重建或核对该摘要。恢复原步骤及派发前刷新沿用一致的历史字段，当前执行文件仍取自本次绑定。当前命令的授权和实际启动仍按[Shell 运行规则](../../packages/agent/src/jobs/README.md)执行。
+
+Windows 子 Agent 在同一 Run 初次装配与子会话绑定之间，如果工作区、根路径和目录身份一致，可复用已捕获的 Shell。父子会话的 epoch 独立计数，子会话仍独立装配工具与权限，实际启动仍逐次验明资产。每次权限决定并行读取模式、执行根与信任，等待所有读取结束，派发事务继续核对各自版本。见[运行绑定](src/configuration/create-run-binding.ts)和[权限配置](src/permission-configuration.ts)。
+
 从[服务入口](src/index.ts)进入 [HTTP 服务](src/http/server/create-server.ts)。会话请求归[会话路由](src/http/server/register-sessions.ts)，资源归[资源路由](src/http/server/register-resources.ts)，服务启停归[生命周期](src/http/server/register-lifecycle.ts)。对外数据结构归[同源 schema](src/http/schema/index.ts)。请求行为见 [HTTP 回归](test/isolated/http.test.ts)。
 
 [配置入口](src/configuration.ts)连接[配置构建](src/configuration/create-configuration.ts)与[单次运行绑定](src/configuration/create-run-binding.ts)。MCP 来源和本机插件分别从[来源配置](src/mcp-source-configuration.ts)和[插件存储](src/agent-plugin-store.ts)进入。
 
 [项目注册](src/http/server/register-sessions.ts)接受可选的 projectCommandId。主动添加先解析真实目录并核对原工作区 ID。SQLite 在同一写事务内按规范目录 URI 选择或创建有效工作区，客户端使用返回的 ID。Service 通过[权限管理](src/permission-management.ts)初始化首次项目授权。普通注册不写信任。注册与控制写入仍是独立操作，权限写入未完成时不得仅凭目录存在推断授信。[宿主配置](src/configuration/create-bindings.ts)分类隔离数据根，Files 和检查点只消费传入的根及运行资产。
 
-正式桌面 [配对 Service](src/process-service.ts) 仅在制品运行边界核验通过后为原 Store 打开设置精简审批输入历史，独立 Service、开发桌面和终端保持原默认。它改变的是 [SQLite 事件写入](../../packages/agent/src/storage/README.md#正式桌面审批过程存储)，不是启动预算、模型决策或权限准入。
+精简模式只改变新增历史的记录粒度。审批判定、执行回执、恢复和旧历史读取仍走原路径。
 
 ## 配置与会话
 
@@ -22,6 +32,8 @@
 
 开发 CLI/TUI、只读 Web 和 Desktop 使用 Electron 内置的 Node.js 运行 Service。Desktop 的 Main 使用当前候选的同一 Electron 启动独立配套 Service。开发 CLI 启动的共享 daemon 使用同一 Node 运行时。Bun 继续负责构建和测试。 [本地开发](../../docs/development/local-development.md)
 
+Windows 桌面开发制品在同代 Service 中分别构建并核验模型流与事件 Worker 入口，并把两个文件纳入沙箱保护路径。模型流只导入所需的存储错误类型和网络路由，不再通过 Agent 根入口加载整个执行环境。模型流继续按尝试创建与回收，事件 Worker 由配套 Service 持有至关停。 [开发制品](../../scripts/development/desktop-reload.ts) · [模型流入口](src/desktop-model-worker.ts) · [事件入口](src/desktop-event-worker.ts)
+
 桌面用户可在网络设置显式跳过应用与 MCP 目标的 TLS 校验。偏好由 Main 写入当前 Profile，按 Store 分开，源配置不能指定。传输只在开启时跳过目标校验，发送前重新检查开关，关闭后旧的未验证连接不能再发送请求。OAuth、代理本身及其他网络调用继续校验证书。
 
 [证书设置](src/mcp-certificate-trust.ts)只保存是否跳过校验。[HTTP 传输](src/mcp-http-port.ts)默认验证 HTTPS 目标，旧版指纹记录和来源里的证书不能提供额外信任。直连和代理隧道遵循同一开关。见[本机 HTTPS 回归](test/isolated/mcp-http-port.test.ts)。
@@ -29,6 +41,8 @@
 [连接管理器](src/mcp-connection-manager.ts)为每个所有者独立管理连接。应用和用户设置复用认证策略、OAuth 凭据提供器、工具发现前后校验和关闭去重。关闭结果不明时保留原连接，禁止直接替换。应用按安装实例校验，用户设置按原来源和操作校验，只读取目录。[注册凭据标头](src/mcp-registry-headers.ts)只核验并写入已绑定的标头，不能改写地址、方法或正文。
 
 内置应用 OAuth 写入或删除结果未知时，[原操作查询](src/plugin-authorization-handler.ts)在同一安装和账号锁下核对[凭据存储](../../packages/agent/src/config/README.md)的实际结果。确认后更新原回执并刷新或关闭连接。核对不重发授权或撤销请求，不能用本地记录推断远端撤销或资源清理成功。
+
+应用发现按批次读取一次已验证的安装记录。桌面应用按固定的 Marketplace 安装 ID 直接核对账号绑定，不扫描其他插件的 owner 文件。普通工具派发复核仅检查已有的应用连接，不重新枚举应用或发起连接。子 Agent 的本地 Shell 和文件读取保留任务归属与作用域检查。上下文采集优先使用执行核心绑定的 Run ID，同一批请求只有在会话、Run 和工作区均相同时才共用一次来源归属检查。实际 MCP 调用另行核对原来源、安装实例和凭据。
 
 标准 MCP 应用由[应用声明](../../packages/plugins/src/catalogue/standard-mcp.ts)生成目录和固定发布记录。[账号层](src/plugin-accounts.ts)按已核验安装绑定选择自动、OAuth 或 Bearer。自动模式下，未保存凭据时由[应用连接](src/profile-app-connections.ts)匿名握手，不构造令牌。服务返回 401 后，[认证处理](src/plugin-authorization-handler.ts)仅在用户的连接操作中使用挑战信息继续 OAuth。后台恢复不打开浏览器。匿名就绪与凭据存在分别报告，工具仍按调用权限执行。回归见[独立账号测试](test/isolated/plugin-authorization.fixture.ts)。
 
@@ -50,7 +64,7 @@ Windows 配套 Node Service 另外持有已提交事件的回环只读宿主。�
 
 带准确父会话和派发身份的子详情首窗也可由已提交事件宿主读取。主、子使用同一窗口投影和预算，Fork 来源在窗口事务内核实。已绑定子详情遇到普通 SSE 传输结束时，Native 可先从已应用游标向独立宿主续接。游标失效或 Store 身份变化按原基线重新核对。 [窗口响应](src/conversation-window.ts) · [Native 观察与续接](../desktop/electron/native-caller.ts)
 
-Run Worker 退出会取消所属模型和工具效果。由 Service 等待已派发效果结算并释放许可，故障沿原 Run 身份结算。工具内部交接只传循环决策字段，持久回执保留正文及来源。桌面主、子各有 10 个独立的模型历史准备名额，并继续使用各自的只读 WAL 队列；同类请求超出名额时等待，待组装结束或提前退出即释放许可，网络派发不占上下文准备名额。长流交还 Service 写入后，失败或停止时收尾提交已收到的尾段。 [Run Worker](../../packages/agent/src/run-loop-thread.ts) · [执行宿主](../../packages/agent/src/runtime.ts) · [流式提交](../../packages/agent/src/execution/index.ts)
+Run Worker 退出会取消所属模型和工具效果。由 Service 等待已派发效果结算并释放许可，故障沿原 Run 身份结算。工具内部交接只传循环决策字段，持久回执保留正文及来源。桌面主、子分别拥有独立的模型历史准备名额，默认取可用逻辑处理器数与内存限额的整 GiB 数中的较小值，至少为 1，可通过 modelPreparationConcurrency 指定，并继续使用各自的只读 WAL 队列；同类请求超出名额时等待，待组装结束或提前退出即释放许可，网络派发不占上下文准备名额。长流交还 Service 写入后，失败或停止时收尾提交已收到的尾段。 [Run Worker](../../packages/agent/src/run-loop-thread.ts) · [执行宿主](../../packages/agent/src/runtime.ts) · [流式提交](../../packages/agent/src/execution/index.ts)
 
 Windows 配套 Node Service 的普通、可搬移 SDK 模型连接把已封存请求交给独立 Worker。原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文与本地执行共用[保存条件](../../packages/agent/src/model-checkpoint.ts)，首段正文立即提交，后续按已保存长度合并，结束时提交剩余正文。检查点通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、本机 OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
 
@@ -67,6 +81,8 @@ Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发�
 同两份日志再次以五种边界分开暂停复验。分块索引在改前全部进入 writer，本轮 805 次均由模型历史和估算的只读线程执行。其他存档引用路径仍使用原登记读取，整段样本中的 writer 引用查询数有所上升。四个目标 Run 均持久化为完成，最后一个模型效果返回到终态为 93–431 毫秒。
 
 ## 会话执行工作树
+
+一次授权内，权限模式、信任和计划检查共享同一 Runtime、会话和执行对应的身份读取。权限策略、Shell 描述和风险审核共用该执行的目录核对结果。授权返回时释放本次读取，即使异步任务仍在继续，也不能复用旧决定。不同执行、不同 Runtime 及下一次授权各自读取。默认权限策略可为无等待的只读 Shell 启用直接派发。Tool 和 Job 分别授权，SQLite 在派发事务内复核执行根代次、权限模式及信任版本。外部权限策略和计划约束仍保留分阶段复核。图像和 PDF 依赖的安装路径清单在 Service 首次使用时生成，文件访问仍按当次路径解析保护范围。
 
 [模型请求装配](src/configuration/create-run-binding.ts)从登记 Workspace 取得项目路径，[工作区装配](src/assembly.ts)按当前会话执行根和已确认的操作目录核对 Git 工作树。模型与桌面共用[同仓检出及 HEAD 核验](../../packages/agent/src/tools/git-worktree/execution-root.ts)。Shell 信息取自当前装配，权限模式由会话已有的只读入口提供。外部权限接管或查询失败时省略模式。环境快照不替代任何授权检查。子目录向上定位最近的 Git 检出，其他检出需与项目共用 Git 元数据且指针双向一致。没有有效候选时使用默认执行目录所属检出，非 Git 目录的内部核验结果为 null，模型上下文省略工作树字段。见[同轮真实 Git 与请求回归](test/isolated/session-execution-root.test.ts)。
 
@@ -300,7 +316,7 @@ SSE 通知可以独立限制回补范围：[事件响应](src/event-feed.ts)接�
 
 同一 Service 的 SSE 订阅共享一次 Store 水位读取。本机接入和成功处理变更请求时均唤醒等待的订阅。请求处理中、有本机执行或读到新水位时使用 25 ms 间隔，空闲时逐步延长至 250 ms，其他进程写入也会在下一次探测时被发现。各订阅按自己的游标和范围读取原变更页，输出变更、检查点、重置和心跳。最后一条流关闭后停止探测。2026-12-01 Windows x64、Bun 1.4.4、本地 HTTP 与 SQLite 的两秒空闲观察中，1 条和 4 条流均未重复读取变更页，分别共享 11 次和 8 次水位读取。另一 Service 写入后，全量流收到原变更，范围外流收到相同游标的检查点。[跨 Service 回归](test/isolated/multi-service.test.ts)
 
-Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell 类型；命中原创建收据直接返回。自动选择时按 Git Bash、PowerShell 的顺序探测，在发现第一个可用类型后执行原创建事务并复核当时的偏好。设置页仍读取两类安装信息。Windows x64 同机连续 7 次命中 Git Bash，实际类型探测中位耗时从 447 ms 降至 45 ms。[Shell 设置和重试回归](test/isolated/desktop-shell-settings.test.ts)
+Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell 类型；命中原创建收据直接返回。自动选择沿用启动时的 Git Bash 或 PowerShell，原创建事务仍复核当时的偏好。Service 后台预热另一种可用解释器，主会话、子会话及后续 Run 共享探测结果。设置页显式读取或保存时重新检查安装变化。Windows x64 同机连续 7 次命中 Git Bash，实际类型探测中位耗时从 447 ms 降至 45 ms。[Shell 设置和重试回归](test/isolated/desktop-shell-settings.test.ts)
 
 同机分别用修改前后的 SDK、Service 和 SQLite 连续创建 24 个会话，每个会话提交一轮到 10 ms 本地模型。显式标题关闭自动命名，自动 Shell 使用本机安装发现，计时截止 SDK 读到完成状态。按最近观测分位取 P50／P95（毫秒），创建请求从 853／993 降至 138／202，创建到读到完成从 1377／1800 降至 445／831。首份输出持久化到 Run 完成从 29／48 降至 21／30，随后 SDK 读到完成从 14／23 升至 15／26，包含 20 ms 的命令状态轮询。此测量覆盖本机服务链路，未计入客户端绘制和打包资产验签。
 
@@ -894,7 +910,7 @@ host Job.start 失败仅将固定非秘密适配器码交给原 Core outcome_unk
 
 Shell Extension 属于每 Run 的真实绑定：`shell.launch` 经普通 Tool 派发再 `operations.ensure` 创建准确 `shell.command@1`，Tool 批准不免除 Job 的独立权限复核、持久派发与原 supervision；Auto 对准确同一语义可复用原审核依据，不再重复调用审核模型。正式 host 的可选 `permissions:{filesystem:'workspace_write'|'full_access',network:'none'|'internet'}` 是准确本次范围请求，省略时为 Workspace/无网络；Tool 原样传 Job，低层 Job 仍只消费 `{command}`。请求批准可直接派发默认范围的不透明 Shell，外部写入/网络由人工审批；Auto 使用原真实 reviewer，Full 普通范围为 Full/Internet，固定危险拒绝先执行。Core `markDispatching` 接受权限/controlReads 后传原 `dispatchAuthorization`；Service 从 `builtin.permissions@1` 的可信 executionScope 逐维求父子交集。旧可信无 scope 叶只保 mode ceiling：Full 为 Full/Internet，其他为 Workspace/无网络，不据人类批准扩大旧调用。空、未知或损坏策略拒绝。原 allowed=false 可表示最终接纳的审批挑战，快照本身不能签发授权。
 
-[Agent Shell 命令分析](../../packages/agent/src/permissions/shell-command-policy.ts) 使用固定官方 `web-tree-sitter`/`tree-sitter-bash` WASM，只接受有限字面量 AST；不透明命令不证明安全。独立扫描原关键系统删除/Git 固定拒绝，语法错误后仍扫描前面的字面量命令，未知参数保原位置；不声称识别全部动态危险程序或 Windows 原生语法。解析资产 canonical path/SHA 进入配置与 command digest，每次授权和真正 Job.start 重核，并加入只读资产。相同命令授权还绑定准确 scope、cwd/env、配置、执行资产和现行控制读集；失败不自动扩大范围重放。原 explicit 无 host 工厂继续原 POSIX 语义，不取得正式范围资格。
+[Agent Shell 命令分析](../../packages/agent/src/permissions/shell-command-policy.ts) 使用固定官方 `web-tree-sitter`/`tree-sitter-bash` WASM，只接受有限字面量 AST；不透明命令不证明安全。独立扫描原关键系统删除/Git 固定拒绝，语法错误后仍扫描前面的字面量命令，未知参数保原位置；不声称识别全部动态危险程序或 Windows 原生语法。解析资产 canonical path/SHA 进入配置与 command digest，并加入只读资产。Bash 分类使用装配时已验证并加载的 WASM 字节，不重复读取磁盘文件。实际启动的外部程序仍在派发时核验。相同命令授权还绑定准确 scope、cwd/env、配置、执行资产和现行控制读集；失败不自动扩大范围重放。原 explicit 无 host 工厂继续原 POSIX 语义，不取得正式范围资格。
 
 read/wait 只读原执行，沿用分页游标、高水位和 gap；wait 超时不停止。stop 只提交原取消，默认 macOS 使用真实 coalition 全树停止证明，显式 POSIX 仍只用原组证明；unknown 不改写成功。原 Command 重试不启动新进程，新父 Execution 不能重绑同 key。后台原 binding 的 Core lease 保持到监督收尾，后续配置/新 Run 不覆盖原快照；cold GET 保持原输出与终态且不启动旧 handle。
 
