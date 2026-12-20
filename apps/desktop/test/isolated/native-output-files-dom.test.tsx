@@ -85,6 +85,10 @@ test('new browser tabs show session tools below search with saved attachments an
     ).toBe(0);
   };
   try {
+    f.host.ownerDocument.defaultView?.localStorage.setItem(
+      'kite.desktop.summary-visibility',
+      'closed',
+    );
     await f.render();
     expect(f.query('[aria-label="预览 上传文档.docx"]')).not.toBeNull();
     expect(

@@ -182,6 +182,7 @@ export function useMessagePresentation(
   const {
     scheduledDetailId,
     messagesById,
+    retainedFirstMessage,
     toolFactsById,
     planReviewRows,
     agentGroups,
@@ -211,7 +212,9 @@ export function useMessagePresentation(
   const renderNativeAttachments: NonNullable<SessionPageProps['renderMessageAttachments']> = (
     model,
   ) => {
-    const message = messagesById.get(model.id);
+    const currentMessage = messagesById.get(model.id);
+    const message =
+      currentMessage ?? (retainedFirstMessage?.id === model.id ? retainedFirstMessage : undefined);
     if (model.role === 'user' && !message?.images?.length && !message?.files?.length) {
       const firstPending =
         firstVisible &&
@@ -259,7 +262,10 @@ export function useMessagePresentation(
         openFile={outputFiles.openUpload}
         localFileReferences={state.localFileReferences}
         readAvailable={
-          !selection.viewLoading && historyState.phase === 'complete' && !directory?.unavailable
+          !!currentMessage &&
+          !selection.viewLoading &&
+          historyState.phase === 'complete' &&
+          !directory?.unavailable
         }
       />
     );
@@ -560,9 +566,11 @@ export function useMessagePresentation(
           viewIntent.current === intent,
       );
     }
-    const message = messagesById.get(model.id);
+    const currentMessage = messagesById.get(model.id);
+    const message =
+      currentMessage ?? (retainedFirstMessage?.id === model.id ? retainedFirstMessage : undefined);
     const firstPending = firstVisible && !firstSaved && model.id === firstSubmission.commandId;
-    const openable = messageReadAvailable;
+    const openable = !!currentMessage && messageReadAvailable;
     if (
       message?.deferredText &&
       (model.shell || model.toolName === 'shell_execute') &&

@@ -42,13 +42,9 @@ export function useDockEffects(sessionLayout: ReturnType<typeof useSessionLayout
     scrollbarProbe,
     sessionViewElement,
     mainPanelElement,
-    hasSummary,
+    measureSummaryDock,
     environmentMode,
     updateEnvironmentFit,
-    previousEnvironmentFits,
-    previousEnvironmentMode,
-    environmentFits,
-    setEnvironmentPreference,
   } = sessionLayout;
 
   useLayoutEffect(() => {
@@ -298,7 +294,7 @@ export function useDockEffects(sessionLayout: ReturnType<typeof useSessionLayout
   useLayoutEffect(() => {
     const element = sessionViewElement;
     const panel = mainPanelElement.current;
-    if (!hasSummary || !element || !panel) return;
+    if (!measureSummaryDock || !element || !panel) return;
     const update = (width?: number) => {
       if (environmentMode === 'overlay') {
         const bounds = panel.getBoundingClientRect();
@@ -324,20 +320,11 @@ export function useDockEffects(sessionLayout: ReturnType<typeof useSessionLayout
     observer.observe(panel, { box: 'border-box' });
     if (environmentMode === 'overlay') observer.observe(element, { box: 'border-box' });
     return () => observer.disconnect();
-  }, [mainPanelElement, sessionViewElement, hasSummary, environmentMode, updateEnvironmentFit]);
-  useLayoutEffect(() => {
-    const previouslyFit = previousEnvironmentFits.current;
-    const previousMode = previousEnvironmentMode.current;
-    previousEnvironmentFits.current = environmentFits;
-    previousEnvironmentMode.current = environmentMode;
-    if (!previouslyFit || environmentFits || previousMode !== 'docked') return;
-    // Restore automatic docking when enough space becomes available again.
-    setEnvironmentPreference('default');
   }, [
-    previousEnvironmentFits,
-    previousEnvironmentMode,
-    environmentFits,
+    mainPanelElement,
+    sessionViewElement,
+    measureSummaryDock,
     environmentMode,
-    setEnvironmentPreference,
+    updateEnvironmentFit,
   ]);
 }

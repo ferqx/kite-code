@@ -405,13 +405,11 @@ export function renderSessionPage(
       }
       sidebarSelected={firstSidebarSelection}
       hideSessionPanels={hideSessionPanels}
-      initiallyClosedSummaryScope={
-        !preparationPage && !utilityView && firstVisible
-          ? JSON.stringify([
-              firstSubmission.creation.expectedStoreId,
-              firstSubmission.creation.sessionId,
-            ])
-          : undefined
+      reserveSummaryDock={
+        hideSessionPanels &&
+        !!firstVisible &&
+        !firstSubmission.worktree &&
+        firstSubmission.result?.phase !== 'failed'
       }
       selected={
         !utilityView && !preparationPage
@@ -489,7 +487,6 @@ export function renderSessionPage(
       }
       forkDivider={pendingReading ? undefined : forkDivider}
       hideEmptyWelcome={
-        !!visibleFirstPreparation ||
         (!preparing && rejectedInputs.size > 0) ||
         firstWorktreeVisible ||
         (firstVisible && firstSubmission.result?.phase === 'failed')

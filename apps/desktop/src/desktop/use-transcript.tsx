@@ -1,4 +1,4 @@
-import { ClientError, type Interaction } from '@kite-ai/client';
+import { ClientError, type Interaction, type Message } from '@kite-ai/client';
 import {
   InteractionCard,
   isMcpSourceReview,
@@ -15,7 +15,7 @@ import {
   useTranslation,
 } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   nativeAgentActivityForSpawn,
   nativeAgentActivityForTool,
@@ -79,6 +79,8 @@ export function useTranscript(
     directory,
     inputDeliveries,
     firstSubmission,
+    firstOpenPage,
+    pageIntent,
     firstSendRows,
     historyState,
     selected,
@@ -169,6 +171,30 @@ export function useTranscript(
     firstSidebarSelection,
   } = conversationInput;
   const firstVisible = firstSubmission && inputVisible;
+  const firstInputScope =
+    firstVisible &&
+    !firstSubmission.worktree &&
+    firstOpenPage.current === pageIntent.current &&
+    !utilityView &&
+    !transcriptUnavailable &&
+    historyState.phase !== 'unavailable' &&
+    !directory?.unavailable &&
+    !state?.callerUnavailable &&
+    !state?.backgroundUnavailable
+      ? JSON.stringify([state?.generation, pageIntent.current, firstSubmission.commandId])
+      : undefined;
+  // A same-page history refresh can omit the saved input while its Run stays visible.
+  // Retain only this presented row, separately from the sources used for actions.
+  const firstInputRow = useRef<
+    { scope: string; row: DesktopMessage; message: Message } | undefined
+  >(undefined);
+  const retainedFirstInput =
+    firstInputScope &&
+    firstInputRow.current?.scope === firstInputScope &&
+    firstInputRow.current.row.turnId &&
+    firstInputRow.current.row.turnId === transcript.turnActivity?.turnId
+      ? firstInputRow.current
+      : undefined;
 
   const messageModels = useMemo(() => {
     const creationUpper = executionObservation?.session.nextSeq ?? selection?.session.nextSeq;
@@ -346,7 +372,11 @@ export function useTranscript(
     }
     if (
       firstVisible &&
-      !firstSaved &&
+      (!firstSaved ||
+        (retainedFirstInput &&
+          !models.some(
+            (row) => row.role === 'user' && row.presentationKey === firstSubmission.commandId,
+          ))) &&
       (firstSubmission.result?.phase !== 'failed' ||
         (firstSubmission.worktreeSessionCreated &&
           displayedFirstWorktreeStatus === 'failed' &&
@@ -354,19 +384,21 @@ export function useTranscript(
       !firstWorktreeInputWithdrawn &&
       !rejectedInputs.has(firstSubmission.commandId)
     ) {
-      const pending = nativePendingInputMessage(
-        firstSubmission.commandId,
-        {
-          storeId: firstSubmission.creation.expectedStoreId,
-          sessionId: firstSubmission.creation.sessionId,
-          kind: 'run.start',
-          text: firstSubmission.text,
-        },
-        !firstSubmission.worktree && firstInputConfirmed
-          ? 'accepted'
-          : (firstSubmission.result?.phase ?? 'sending'),
-        selection,
-      );
+      const pending =
+        retainedFirstInput?.row ??
+        nativePendingInputMessage(
+          firstSubmission.commandId,
+          {
+            storeId: firstSubmission.creation.expectedStoreId,
+            sessionId: firstSubmission.creation.sessionId,
+            kind: 'run.start',
+            text: firstSubmission.text,
+          },
+          !firstSubmission.worktree && firstInputConfirmed
+            ? 'accepted'
+            : (firstSubmission.result?.phase ?? 'sending'),
+          selection,
+        );
       const ownTurn = pending.turnId
         ? models.findIndex((model) => model.turnId === pending.turnId)
         : -1;
@@ -439,6 +471,7 @@ export function useTranscript(
     displayMessages,
     firstVisible,
     firstSaved,
+    retainedFirstInput,
     firstInputConfirmed,
     firstHasAttachments,
     firstWorktreeMessage,
@@ -473,6 +506,18 @@ export function useTranscript(
     if (pendingEdit && !savedEdit) values.set(pendingEdit.message.id, pendingEdit.message);
     return values;
   }, [displayMessages, pendingEdit, savedEdit]);
+  useLayoutEffect(() => {
+    if (firstInputRow.current?.scope !== firstInputScope) firstInputRow.current = undefined;
+    if (!firstInputScope || !firstSubmission) return;
+    const row = messageModels.find(
+      (row) =>
+        row.role === 'user' &&
+        !row.pendingSave &&
+        row.presentationKey === firstSubmission.commandId,
+    );
+    const message = row && messagesById.get(row.id);
+    if (row && message) firstInputRow.current = { scope: firstInputScope, row, message };
+  }, [firstInputScope, firstSubmission, messageModels, messagesById]);
   const toolFactsById = useMemo(
     () => new Map(toolMessages.entries.map((fact) => [fact.messageId, fact])),
     [toolMessages.entries],
@@ -1749,6 +1794,7 @@ export function useTranscript(
     scheduledTaskProps,
     scheduledDetailId,
     messagesById,
+    retainedFirstMessage: retainedFirstInput?.message,
     toolFactsById,
     planReviewRows,
     agentGroups,

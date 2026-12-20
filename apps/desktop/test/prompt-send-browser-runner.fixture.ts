@@ -422,6 +422,93 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
   }
 }
 
+async function verifySummaryLayout() {
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1600, height: 850 } });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(new URL('?message-fork', server.url).toString());
+    const panel = page.locator('.client-main-panel');
+    const summary = panel.locator('#session-environment-information');
+    const reply = page.locator('[data-message-id="original-reply"]');
+    const composer = page.locator('[role="textbox"].prompt-editor, textarea.prompt-editor');
+    const summaryToggle = page.locator('button.environment-information-toggle');
+    const waitForMode = (mode: 'docked' | 'overlay' | 'closed') =>
+      page.waitForFunction(
+        (expected) =>
+          document.querySelector('.client-main-panel')?.getAttribute('data-environment-mode') ===
+          expected,
+        mode,
+      );
+    await waitForMode('docked');
+    await reply.waitFor();
+    await composer.fill('保留当前草稿');
+    const summaryCard = await summary.elementHandle();
+    const replyNode = await reply.elementHandle();
+    const composerNode = await composer.elementHandle();
+    const visibility = await panel.evaluateHandle((element) => {
+      const modes = new Set<string | null>();
+      const observer = new MutationObserver(() =>
+        modes.add(element.getAttribute('data-environment-mode')),
+      );
+      observer.observe(element, { attributes: true, attributeFilter: ['data-environment-mode'] });
+      return () => {
+        observer.disconnect();
+        return [...modes];
+      };
+    });
+    for (const [width, mode] of [
+      [1120, 'overlay'],
+      [1600, 'docked'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 850 });
+      await waitForMode(mode);
+      assert.equal(
+        await summary.evaluate((node, original) => node === original, summaryCard),
+        true,
+      );
+      assert.equal(await reply.evaluate((node, original) => node === original, replyNode), true);
+      assert.equal(
+        await composer.evaluate((node, original) => node === original, composerNode),
+        true,
+      );
+      assert.equal(await promptText(composer), '保留当前草稿');
+      assert.equal(await composer.evaluate((node) => node === document.activeElement), true);
+      const box = (await summary.boundingBox())!;
+      const inputBox = (await composer.boundingBox())!;
+      if (mode === 'overlay') assert.ok(box.y + box.height < inputBox.y);
+    }
+    const browserToggle = page.getByRole('button', { name: '浏览面板', exact: true });
+    await browserToggle.click();
+    await waitForMode('overlay');
+    assert.equal(await summary.evaluate((node, original) => node === original, summaryCard), true);
+    assert.equal(await promptText(composer), '保留当前草稿');
+    await browserToggle.click();
+    await waitForMode('docked');
+    assert.deepEqual(await visibility.evaluate((stop) => stop()), ['overlay', 'docked']);
+    await visibility.dispose();
+
+    await summaryToggle.click();
+    await waitForMode('closed');
+    await page.getByRole('button', { name: 'Session B', exact: true }).click();
+    await page.locator('[data-message-id="other-reply"]').waitFor();
+    await waitForMode('closed');
+    await page.reload();
+    await waitForMode('closed');
+    await page.setViewportSize({ width: 1120, height: 850 });
+    await summaryToggle.click();
+    await waitForMode('overlay');
+    await page.reload();
+    await waitForMode('overlay');
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    await reply.waitFor();
+    await waitForMode('overlay');
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function verifyMessageFork(theme: 'dark' | 'light') {
   const page = await browser.newPage({
     colorScheme: theme,
@@ -450,6 +537,7 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     const visibleSummary = page.locator(`[data-environment-mode="${mode}"]`).locator(summary);
     await later.waitFor();
     await model.waitFor();
+    if (theme === 'light') await page.getByRole('button', { name: '隐藏会话摘要' }).click();
     assert.equal(await divider.count(), 0);
     const folder = summary.getByRole('button', { name: 'Workspace，在文件管理器中打开' });
     const originalProcess = page.getByRole('button', { name: /^用时/ });
@@ -680,7 +768,6 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     assert.equal(await process.getAttribute('aria-expanded'), 'false');
     await branchInput.getByText('分支附件.pdf', { exact: true }).waitFor();
     await branchInput.getByRole('button', { name: '预览图片：分支图片.png' }).waitFor();
-    if (theme === 'light') await page.getByRole('button', { name: '显示会话摘要' }).click();
     await folder.waitFor();
     await summary.locator('[title="1242 / 8000 tokens"]').waitFor();
     assert.equal(await folder.textContent(), originalDirectory);
@@ -903,6 +990,9 @@ try {
     await verifyQueuedGuidance('active');
     await verifyQueuedGuidance('finishing');
     console.log(JSON.stringify({ guidanceCases: 2, artifact }));
+  } else if (process.argv.includes('--summary-layout')) {
+    await verifySummaryLayout();
+    console.log(JSON.stringify({ summaryLayoutCases: 1 }));
   } else if (process.argv.includes('--message-fork')) {
     await verifyMessageFork('dark');
     await verifyMessageFork('light');
