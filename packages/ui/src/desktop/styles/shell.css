@@ -809,7 +809,7 @@ body {
     padding-left: 0;
     margin-top: 0;
   }
-  .sidebar-sessions > nav {
+  .sidebar-sessions nav {
     flex: 1;
     min-height: 0;
     padding: 4px;

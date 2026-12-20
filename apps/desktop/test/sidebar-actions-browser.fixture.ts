@@ -503,6 +503,10 @@ async function verifySessionSidebarOrganization(
       if (key) await toggle.press(key);
       else await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+      if (expanded)
+        await expect
+          .poll(() => content.evaluate((element) => element.getBoundingClientRect().height))
+          .toBeGreaterThan(0);
       assert.equal(await content.evaluate((element: HTMLElement) => element.inert), !expanded);
       await expect
         .poll(() => content.evaluate((element) => element.getAnimations().length))
@@ -676,6 +680,81 @@ async function verifySessionSidebarOrganization(
     assert.ok(positions[1]!.first < 0);
     assert.equal(positions[1]!.last, 0);
     assert.deepEqual(positions[2], positions[0]);
+    // Use a color absent from the sidebar to detect row pixels in compositor frames.
+    const scrollProbe = await page.addStyleTag({
+      content: `.workspace-directory > [data-slot="scroll-area-viewport"] { height: 56px; }
+        .workspace-directory :is(.session-row, .space-row) { background: #ff00ff !important; }`,
+    });
+    const viewportBounds = (await directory.boundingBox())!;
+    const frames: string[] = [];
+    const cdp = await page.context().newCDPSession(page);
+    cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
+      frames.push(data);
+      void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+    });
+    try {
+      await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+      await page.mouse.move(viewportBounds.x + 65, viewportBounds.y + 39);
+      await page.evaluate(() => {
+        // Wheel input can keep moving the sidebar while renderer work delays a paint.
+        setTimeout(() => {
+          const end = performance.now() + 300;
+          while (performance.now() < end) {}
+        }, 0);
+      });
+      for (const amount of [20, 20, 22, 28, -20, -25, -45]) await page.mouse.wheel(0, amount);
+      await directory.evaluate(async () => {
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      });
+    } finally {
+      await cdp.send('Page.stopScreencast');
+      await cdp.detach();
+      await scrollProbe.evaluate((element) => element.parentNode?.removeChild(element));
+      await directory.evaluate((viewport) => (viewport.scrollTop = 0));
+    }
+    const paints = await page.evaluate(
+      async ({ samples, bounds }) => {
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d', { willReadFrequently: true })!;
+        return Promise.all(
+          samples.map(async (base64) => {
+            const img = new Image();
+            img.src = `data:image/png;base64,${base64}`;
+            await img.decode();
+            const scale = img.width / window.innerWidth;
+            canvas.width = Math.ceil(60 * scale);
+            canvas.height = Math.ceil(56 * scale);
+            context.drawImage(
+              img,
+              -Math.round((bounds.x + 30) * scale),
+              -Math.round(bounds.y * scale),
+            );
+            const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+            const magentaRows = new Set<number>();
+            for (let index = 0; index < data.length; index += 4) {
+              if (data[index]! > 240 && data[index + 1]! < 20 && data[index + 2]! > 240)
+                magentaRows.add(Math.floor(index / (4 * canvas.width)) / scale);
+            }
+            return [...magentaRows];
+          }),
+        );
+      },
+      { samples: frames, bounds: viewportBounds },
+    );
+    assert.ok(
+      paints.some((rows) => rows.some((y) => y >= 28)),
+      'Expected painted scrolling rows',
+    );
+    assert.ok(
+      new Set(paints.map((rows) => rows.join(','))).size > 1,
+      'Expected changing scroll frames',
+    );
+    assert.ok(
+      paints.every((rows) => rows.every((y) => y >= 27)),
+      JSON.stringify(paints),
+    );
+
     await keepOriginalView();
     const expectTransparentHeading = async (toggle: Locator) => {
       await expect(toggle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -932,6 +1011,70 @@ async function verifySessionSidebarOrganization(
     await expect(row('Session B（分支）')).toBeVisible();
     await expect(sessionRow('Session B（分支）')).toHaveAttribute('aria-current', 'page');
     await expect(row('Session B')).toBeVisible();
+    await page.evaluate(() => {
+      const fixture = window.sessionShellFixture;
+      for (let index = 0; index < 27; index++) fixture.registerSession(`fold-session-${index}`);
+      const request = fixture.bridge.request.bind(fixture.bridge);
+      let open = true;
+      const paged = (directory: import('../src/native-bridge').NativeDirectory) => ({
+        ...directory,
+        sessions: open ? directory.sessions : [],
+        paging: {
+          workspacesMore: false,
+          workspaces: open ? [{ workspaceId: 'w', more: false }] : [],
+        },
+      });
+      fixture.bridge.request = async (input) => {
+        if (input.method === 'directory.page') {
+          open = input.action.kind !== 'workspace.close';
+          if (!open) {
+            const project = document.querySelector('[data-workspace-id="w"] > .sidebar-fold')!;
+            project.setAttribute(
+              'data-close-height',
+              String(project.getBoundingClientRect().height),
+            );
+          }
+          const directory = await request({ method: 'directory', generation: input.generation });
+          return directory && 'workspaces' in directory ? paged(directory) : directory;
+        }
+        const result = await request(input);
+        if (result && 'workspaces' in result) return paged(result);
+        if (result && 'directory' in result && result.directory)
+          return { ...result, directory: paged(result.directory) };
+        return result;
+      };
+      fixture.publish();
+    });
+    await expect(workspaceToggle).toBeVisible();
+    const workspaceContent = await foldContent(workspaceToggle);
+    const more = workspaceContent.locator('.session-load-more');
+    await more.click();
+    await more.click();
+    await expect(workspaceContent.locator('.sidebar-virtual-session-list')).toBeAttached();
+
+    // Reverse a close while it is still in flight. The page must stay mounted.
+    await workspaceToggle.evaluate(async (button: HTMLButtonElement) => {
+      button.click();
+      await new Promise(requestAnimationFrame);
+      button.click();
+    });
+    await expect(workspaceToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(workspaceContent.locator('.sidebar-virtual-session-list')).toBeAttached();
+    await expect
+      .poll(() => workspaceContent.evaluate((element) => element.getAnimations().length))
+      .toBe(0);
+    assert.equal(await workspaceContent.getAttribute('data-close-height'), null);
+
+    await verifyFoldMotion(workspaceToggle, false);
+    await expect(workspaceContent).toHaveAttribute('data-close-height', '0');
+    await expect(workspaceContent.locator('.session-heading')).toHaveCount(0);
+    await verifyFoldMotion(workspaceToggle, true, 'Enter');
+    await expect(workspaceContent.locator('.session-heading').first()).toBeVisible();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await workspaceContent.evaluate((element) => element.removeAttribute('data-close-height'));
+    await workspaceToggle.press('Enter');
+    await expect(workspaceContent).toHaveAttribute('data-close-height', '0');
+    await expect(workspaceContent.locator('.session-heading')).toHaveCount(0);
     assert.deepEqual(errors, []);
     return { colorScheme, groupPlacement, targetOperations };
   } finally {
