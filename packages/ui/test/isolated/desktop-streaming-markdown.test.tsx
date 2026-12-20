@@ -135,11 +135,11 @@ async function fixture({ assistant = false } = {}) {
     reveals,
     highlights,
     frames,
-    tick(ms: number) {
+    tick(ms: number, timestampLag = 0) {
       now += ms;
       const callbacks = [...frames.values()];
       frames.clear();
-      for (const callback of callbacks) callback(now);
+      for (const callback of callbacks) callback(now - timestampLag);
     },
     textProps,
     reduce(value: boolean) {
@@ -703,6 +703,44 @@ test('a long settled reply keeps its measured blocks, links and text mounted dur
     expect(opening.style.contentVisibility).toBe('');
     expect(opening.style.overflowClipMargin).toBe('');
     expect(f.host.textContent).toContain('续写');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a growing code fence stays literal until closed and earlier prose retains its node', async () => {
+  const f = await fixture();
+  try {
+    const prefix = 'Stable paragraph\n\n';
+    const fence = '```';
+    await f.render(`${prefix}${fence}js\nconst a = 1;`);
+    const paragraph = f.host.querySelector('p')!;
+    const code = f.host.querySelector('pre code')!;
+    expect(code.textContent).toContain('const a');
+    expect(code.children.length).toBe(0);
+    await f.render(`${prefix}${fence}js\nconst a = 1;\nconst b = 2;\n${fence}`);
+    expect(f.host.querySelector('pre code') === code).toBe(true);
+    expect(code.children.length).toBeGreaterThan(0);
+    expect(f.host.querySelector('p') === paragraph).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a single new grapheme traverses the full opacity range before retiring', async () => {
+  const f = await fixture();
+  try {
+    await f.render('已有段落');
+    await f.render('已有段落字');
+    const level = () => [...f.highlights.entries()].find(([, ranges]) => ranges.size)?.[0];
+    for (let i = 0; i < 6; i++) {
+      if (i) f.tick(20, 8);
+      if (i === 1) await f.render('已有段落字\n');
+      expect(level()).toBe(`kite-reveal-${i}`);
+    }
+    f.tick(20);
+    expect(f.highlights.size).toBe(0);
+    expect(f.reveals.map(({ text }) => text)).toEqual(['字']);
   } finally {
     await f.close();
   }

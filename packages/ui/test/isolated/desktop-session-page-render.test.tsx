@@ -84,7 +84,7 @@ test('a new page presents its first message tree and composer together, includin
       grouping = false,
       tasks = false,
       preview = false,
-      holdMs?: number,
+      hold?: 'frame',
     ) =>
       act(async () =>
         root.render(
@@ -104,7 +104,7 @@ test('a new page presents its first message tree and composer together, includin
             ]}
             loading={loading}
             initialPresentationPending={grouping}
-            initialPresentationHoldMs={holdMs}
+            initialPresentationHold={hold}
             synchronizePresentation
             retainedPresentation={preview}
             conversationCache={
@@ -174,22 +174,22 @@ test('a new page presents its first message tree and composer together, includin
       expect(host.querySelector('.composer') === currentComposer).toBe(true);
       expect(composer !== null).toBe(true);
 
-      await show('reply-ready', false, false, false, false, 250);
+      await show('reply-ready', false, false, false, false, 'frame');
       expect(pending()).toBe(true);
       expect(host.textContent).toContain('Body reply-ready');
       await show('reply-ready');
       expect(pending()).toBe(false);
-      await show('reply-ready', false, false, false, false, 250);
+      await show('reply-ready', false, false, false, false, 'frame');
       expect(pending()).toBe(false);
 
-      await show('reply-slow', false, false, false, false, 250);
+      await show('reply-slow', false, false, false, false, 'frame');
       expect(pending()).toBe(true);
       await act(async () => {
-        await Bun.sleep(270);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       });
       expect(pending()).toBe(false);
 
-      await show('reply-warm', false, false, false, true, 250);
+      await show('reply-warm', false, false, false, true, 'frame');
       expect(pending()).toBe(false);
       expect(frames.every((frame) => frame.history === frame.footer)).toBe(true);
     } finally {

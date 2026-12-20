@@ -112,7 +112,10 @@ export class ModelOutputWriter {
   private calls = 0;
   private pendingKind: 'text' | 'reasoning' = 'text';
   private pending = '';
-  private lastTextAt = 0;
+  private pendingPieces = 0;
+  get hasPendingText() {
+    return this.pending.length > 0;
+  }
   constructor(
     privateScope: ModelOutputScope,
     publish: (value: Json) => Promise<ArtifactReference>,
@@ -162,7 +165,6 @@ export class ModelOutputWriter {
   async text(kind: 'text' | 'reasoning', text: string) {
     for (let offset = 0; offset < text.length; offset += 32768)
       await this.append({ kind, text: text.slice(offset, offset + 32768) });
-    if (text) this.lastTextAt = Date.now();
   }
   /** Never publish a separate Artifact and SQLite checkpoint for each token. */
   async delta(kind: 'text' | 'reasoning', text: string) {
@@ -176,14 +178,15 @@ export class ModelOutputWriter {
       return;
     }
     this.pending += text;
-    if (first || this.pending.length >= 32768 || Date.now() - this.lastTextAt >= 250)
-      await this.flush();
+    this.pendingPieces++;
+    if (first || this.pending.length >= 32768 || this.pendingPieces >= 32) await this.flush();
   }
   async flush() {
     const text = this.pending;
     if (!text) return;
     // A failed publish may have committed. Never replay the same delta on error.
     this.pending = '';
+    this.pendingPieces = 0;
     await this.text(this.pendingKind, text);
   }
   /** Opaque adapter state, never displayed as reasoning or used as authority. */
@@ -212,6 +215,55 @@ export class ModelOutputWriter {
         text: json.slice(offset, offset + 32768),
         last: offset + 32768 >= json.length,
       });
+  }
+}
+
+// Batch nearby network fragments, up to 32 pieces per write. When the
+// producer pauses, checkpoint the tail without waiting for another token.
+// Only the consumer writes, even if the next event arrives during publication.
+export async function* checkpointModelStream<T>(
+  events: AsyncIterable<T>,
+  writer: () => ModelOutputWriter | undefined,
+  signal: AbortSignal,
+  stopSource: AbortController,
+) {
+  const iterator = events[Symbol.asyncIterator]();
+  let done = false;
+  try {
+    for (;;) {
+      const output = writer();
+      signal.throwIfAborted();
+      const next = iterator.next();
+      if (output?.hasPendingText) {
+        const idle = Promise.withResolvers<void>();
+        // This is a quiet-period deadline, reset by each incoming fragment.
+        // Display never waits for it, and continuous input hits the size/count bound.
+        const timer = setTimeout(() => idle.resolve(), 16);
+        try {
+          if ((await Promise.race([next, idle.promise])) === undefined) {
+            signal.throwIfAborted();
+            try {
+              await output.flush();
+            } catch (error) {
+              // Async generators queue return() behind the outstanding next().
+              stopSource.abort(error);
+              throw error;
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      const item = await next;
+      signal.throwIfAborted();
+      if (item.done) {
+        done = true;
+        return;
+      }
+      yield item.value;
+    }
+  } finally {
+    if (!done) await iterator.return?.();
   }
 }
 

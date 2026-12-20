@@ -80,7 +80,14 @@ test.skipIf(process.platform !== 'darwin')(
             send({ content: 'PUBLIC_STAGE_PROSE: I will read the isolated file.' });
           else if (stage === 'stage-code') send({ content: ' Checking `windows_setup' });
           else if (stage === 'stage-end') send({ content: '_native_build_failed` and retrying.' });
-          else if (stage === 'tool-reasoning')
+          else if (stage === 'stage-single') send({ content: '新' });
+          else if (stage === 'stage-burst') {
+            for (let i = 0; i < 180; i++) {
+              send({ content: i % 30 === 0 ? '\n\nFrame ' : '字' });
+              await Bun.sleep(6);
+            }
+            send({ content: ' BURST_END' });
+          } else if (stage === 'tool-reasoning')
             send({
               reasoning_content: `PRIVATE_REASONING_SENTINEL_TOOL_MODEL\n${'核对工具结果。\n'.repeat(60)}`,
             });
@@ -105,6 +112,7 @@ test.skipIf(process.platform !== 'darwin')(
             active!.close();
             active = undefined;
           } else if (stage === 'body') send({ content: 'PUBLIC_LIVE_PREFIX' });
+          else if (stage === 'inline-append') send({ content: ' additional inline text' });
           else if (stage === 'later-reasoning')
             send({ reasoning_content: ' PRIVATE_REASONING_SENTINEL_AFTER_BODY' });
           else if (stage === 'finish') {

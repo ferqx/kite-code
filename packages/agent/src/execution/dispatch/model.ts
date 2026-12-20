@@ -16,7 +16,11 @@ import {
 } from '../../model-attempt';
 import { bodyReference } from '../../model-body';
 import { shouldCheckpointModel } from '../../model-checkpoint';
-import { type ModelOutputReference, ModelOutputWriter } from '../../model-output';
+import {
+  checkpointModelStream,
+  type ModelOutputReference,
+  ModelOutputWriter,
+} from '../../model-output';
 import { captureModelRequestMetadata, modelMetadataJson } from '../../model-snapshot';
 import { createModelToolSurface } from '../../model-tools';
 import { AgentError, type ExecutionRecord, type Json, type ToolCall } from '../../storage/types';
@@ -289,6 +293,15 @@ export async function performModel(
     | undefined;
   let recordedUsage: Json | undefined;
   let remote: Awaited<ReturnType<NonNullable<ExecutionOptions['openModelStream']>>> = null;
+  let liveReply: ReturnType<NonNullable<ExecutionOptions['openReplyPreview']>> | undefined;
+  const closePreview = () => {
+    try {
+      liveReply?.close();
+    } catch {
+      /* A display failure cannot affect settlement. */
+    }
+    liveReply = undefined;
+  };
   let localPartialsStarted = false;
   try {
     const actualRequest = this.options.openModelInput
@@ -372,6 +385,8 @@ export async function performModel(
     modelInvoked = true;
     const boundRequest = await boundModelHistory(modelRequest, model);
     scope.signal.throwIfAborted();
+    const stopSource = new AbortController();
+    const streamSignal = AbortSignal.any([scope.signal, stopSource.signal]);
     if (!nativeSent && !windowScope && !scope.imageAvailabilityProjection && !scope.compressionId)
       remote =
         (await this.options.openModelStream?.(
@@ -384,13 +399,35 @@ export async function performModel(
             runId: scope.run.id,
             executionId,
           },
-          scope.signal,
+          streamSignal,
         )) ?? null;
-    for await (const event of remote?.events ??
+    if (!observation && !scope.compressionId && !scope.imageAvailabilityProjection) {
+      try {
+        liveReply = this.options.openReplyPreview?.(
+          {
+            expectedStoreId: scope.run.originStoreId,
+            sessionId: scope.run.sessionId,
+            runId: scope.run.id,
+            executionId,
+          },
+          scope.signal,
+        );
+      } catch {
+        /* The durable transcript remains available. */
+      }
+    }
+    const stream =
+      remote?.events ??
       model.stream(boundRequest, {
-        signal: scope.signal,
+        signal: streamSignal,
         session: { storeId: scope.run.originStoreId, sessionId: scope.run.sessionId },
-      })) {
+      });
+    for await (const event of checkpointModelStream(
+      stream,
+      () => output,
+      streamSignal,
+      stopSource,
+    )) {
       if (finish) throw new AgentError('model_event_after_finish');
       const contentStarted =
         event.type === 'text_delta' && event.text.length > 0 && content.length === 0;
@@ -405,6 +442,13 @@ export async function performModel(
       } else if (event.type === 'text_delta') {
         if (event.text.length) firstOutput ??= 'content';
         content += event.text;
+        if (liveReply && event.text) {
+          try {
+            liveReply.update(content);
+          } catch {
+            closePreview();
+          }
+        }
         if (output) await output.delta('text', event.text);
       } else if (event.type === 'reasoning_delta') {
         if (event.text.length) firstOutput ??= 'reasoning';
@@ -697,6 +741,7 @@ export async function performModel(
     if (error instanceof ModelAccessError) throw new AgentError(error.code);
     throw error;
   } finally {
+    closePreview();
     release?.();
   }
 }

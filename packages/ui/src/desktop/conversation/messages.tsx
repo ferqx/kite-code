@@ -14,6 +14,7 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
 } from 'react';
@@ -899,9 +900,11 @@ export const ConversationTurnElementContext = createContext<
 
 export const ConversationTurnEntry = memo(function ConversationTurnEntry({
   children,
+  ref: measure,
   ...props
 }: ComponentProps<'div'>) {
   const ref = useRef<HTMLDivElement>(null);
+  useImperativeHandle(measure, () => ref.current!, []);
   return (
     <div {...props} ref={ref}>
       <ConversationTurnElementContext value={ref}>{children}</ConversationTurnElementContext>

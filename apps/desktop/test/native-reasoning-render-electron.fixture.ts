@@ -748,13 +748,109 @@ try {
     'legitimate phase prose visible',
   );
   assert.equal(await page.locator('.agent-turn-final').count(), 0);
-  // The artifact writer batches small deltas until the next token after 250 ms.
-  await page.waitForTimeout(300);
+  // Read each suffix without another provider event to flush the artifact writer.
   await step('stage-code');
   await until(content, (value) => value.includes('windows_setup'), 'partial inline code');
-  await page.waitForTimeout(300);
   await step('stage-end');
   await until(content, (value) => value.includes('and retrying.'), 'completed inline code');
+  // Isolate one grapheme from the preceding reveal. Observe computed paint
+  // on the live native row, including the final return to ordinary text.
+  await page.waitForTimeout(150);
+  const sampleOne = page.evaluate(async () => {
+    const levels: number[] = [];
+    const deadline = performance.now() + 3000;
+    while (performance.now() < deadline) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const row = document.querySelector('.message.assistant');
+      if (!row?.textContent?.endsWith('新')) continue;
+      let level = 6;
+      for (const [name, highlight] of CSS.highlights) {
+        if (!name.startsWith('kite-reveal-')) continue;
+        for (const range of highlight) {
+          if (
+            row.contains(range.startContainer) &&
+            range.startContainer.textContent?.slice(range.startOffset, range.endOffset) === '新'
+          )
+            level = Number(name.at(-1));
+        }
+      }
+      if (levels.at(-1) !== level) levels.push(level);
+      if (level === 6) break;
+    }
+    return levels;
+  });
+  await step('stage-single');
+  const levels = await sampleOne;
+  console.log('native_single_glyph', levels);
+  const sampleBurst = page.evaluate(async () => {
+    const times: number[] = [];
+    const opacitySteps = new Set<number>();
+    const tailSizes: number[] = [];
+    let animatedFrames = 0;
+    let prefixReplayed = false;
+    const lengths: number[] = [];
+    const thought = document.querySelector('.conversation-reasoning > button');
+    const until = performance.now() + 5000;
+    while (performance.now() < until) {
+      const time = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      const body = document.querySelector('.message.assistant')?.textContent ?? '';
+      if (!thought?.isConnected) throw Error('thought_replaced_during_burst');
+      let faded = 0;
+      for (const [name, highlight] of CSS.highlights) {
+        if (!name.startsWith('kite-reveal-')) continue;
+        for (const range of highlight) {
+          const node = range.startContainer;
+          const origin = node.parentElement;
+          if (!origin?.closest('.message.assistant')) continue;
+          const color = getComputedStyle(origin, `::highlight(${name})`).color;
+          const alpha =
+            color.match(/\/\s*([\d.]+)\s*\)$/) ??
+            color.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/);
+          const opacity = alpha ? Number(alpha[1]) : 1;
+          opacitySteps.add(opacity);
+          if (opacity < 1) faded += range.endOffset - range.startOffset;
+          if (
+            node.textContent
+              ?.slice(range.startOffset, range.endOffset)
+              .includes('PUBLIC_STAGE_PROSE')
+          )
+            prefixReplayed = true;
+        }
+      }
+      if (faded > 0) animatedFrames++;
+      tailSizes.push(faded);
+      times.push(time);
+      lengths.push(body.length);
+      if (body.includes('BURST_END')) break;
+    }
+    const gaps = times
+      .slice(1)
+      .map((time, i) => time - times[i]!)
+      .sort((a, b) => a - b);
+    return {
+      opacitySteps: [...opacitySteps],
+      animatedFrames,
+      prefixReplayed,
+      peakTail: Math.max(...tailSizes),
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      frames: times.length,
+      updates: new Set(lengths).size,
+      milliseconds: times.at(-1)! - times[0]!,
+      p95: gaps[Math.floor(gaps.length * 0.95)],
+      max: gaps.at(-1),
+      regressed: lengths.some((v, i) => i > 0 && v < lengths[i - 1]!),
+    };
+  });
+  await step('stage-burst');
+  const burst = await sampleBurst;
+  console.log('native_reply_frames', JSON.stringify(burst));
+  if (!burst.reduced) {
+    assert.ok(levels.length >= 4 && levels[0]! <= 1 && levels.at(-1) === 6);
+    assert.ok(levels.every((level, index) => !index || level > levels[index - 1]!));
+    assert.ok(burst.animatedFrames > 0 && burst.opacitySteps.length >= 4 && !burst.prefixReplayed);
+  }
+  assert.ok(burst.updates > 12 && !burst.regressed);
+  assert.ok((await content()).includes('BURST_END'));
   await waitForDisclosure(page.locator('.conversation-trace'));
   await setPhase('tool');
   await step('tool');
@@ -988,6 +1084,23 @@ try {
   );
   assert.equal(await page.locator('.agent-turn-final').count(), 0);
   assert.equal(await page.locator('.message-copy[aria-label="复制本轮Agent回复"]').count(), 0);
+  const liveParagraph = await page
+    .locator('.message.assistant')
+    .last()
+    .locator('p')
+    .first()
+    .elementHandle();
+  await step('inline-append');
+  await until(
+    content,
+    (value) => value.includes('additional inline text'),
+    'inline reply suffix visible',
+  );
+  assert.ok(
+    await liveParagraph!.evaluate(
+      (node) => node.isConnected && node.textContent?.includes('additional inline text'),
+    ),
+  );
   await step('later-reasoning');
   await page.waitForTimeout(400);
   assert.equal(await toolHeading.textContent(), '检查了文件读取了文件');
@@ -1023,6 +1136,12 @@ try {
     'one final reply',
   );
   await until(content, (value) => value.includes('PUBLIC_FINAL_REPLY'), 'final body visible');
+  assert.ok(
+    await liveParagraph!.evaluate(
+      (node) => node.isConnected && node.textContent?.includes('additional inline text'),
+    ),
+    'final reply keeps the streaming paragraph',
+  );
   assert.equal(await timer.count(), 0);
   await setPhase('settled');
   await page.waitForTimeout(800);

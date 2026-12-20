@@ -121,7 +121,6 @@ export function useTranscript(
     inputQueue,
     environment,
     executionUnconfirmed,
-    savedHistorySelection,
     scopedActiveRun,
     planDocuments,
     lastPlanDocument,
@@ -585,11 +584,8 @@ export function useTranscript(
     );
   }
   let latestFinalReply: (typeof messageModels)[number] | undefined;
-  let latestReadableTurn: string | undefined;
   for (let index = messageModels.length - 1; index >= 0; index--) {
     const message = messageModels[index]!;
-    if (message.role === 'assistant' || message.role === 'user')
-      latestReadableTurn ??= message.turnId;
     if (
       message.role === 'assistant' &&
       message.finalReply &&
@@ -628,11 +624,6 @@ export function useTranscript(
     !state?.callerUnavailable &&
     !state?.backgroundUnavailable &&
     !directory?.unavailable;
-  const waitingForRecentToolRows =
-    !!savedHistorySelection &&
-    historyObservation === 'recent' &&
-    latestReadableTurn !== undefined &&
-    pendingTraceToolTurns?.has(latestReadableTurn);
   const historyIncludesPlanReview = useMemo(
     () =>
       executionRecords?.some(
@@ -1760,7 +1751,6 @@ export function useTranscript(
     historyIncludesPlanReview,
     waitingForFirstReplyBody,
     waitingForFirstToolRows,
-    waitingForRecentToolRows,
     pendingTraceToolTurns,
     standaloneAgentWait,
     waitingForAgents,

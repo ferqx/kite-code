@@ -155,6 +155,7 @@ export async function invoke(
       'settings.skills.openFile',
       'settings.skills.reveal',
       'settings.skills.uninstall',
+      'reply.preview',
       'jobOutput.open',
       'jobOutput.next',
       'jobOutput.close',
@@ -1021,6 +1022,55 @@ export async function invoke(
       background.childImageClose(request.readId);
       result = null;
       break;
+    case 'reply.preview': {
+      const admitted = () => {
+        const snapshot = this.messageReadSnapshot();
+        const message = this.observedMessages.get(request.messageId);
+        return (
+          !this.closed &&
+          !this.permissionUnavailable &&
+          !this.observationUnavailable &&
+          this.generation === request.generation &&
+          this.selection === request.viewSelection &&
+          this.historyEpoch === request.historyEpoch &&
+          this.selected === request.sessionId &&
+          this.client.serverInfo?.capabilities.includes('model_outputs') &&
+          snapshot?.sessionId === request.sessionId &&
+          !snapshot.workspaceUnavailable &&
+          snapshot.view.storeId === request.expectedStoreId &&
+          message?.role === 'assistant' &&
+          (message.content.length > 0 ||
+            !!(message.outputBody && message.outputBody.contentBytes !== '0')) &&
+          !message.originMessage &&
+          !message.compression &&
+          !message.agentMessage &&
+          !message.agentResult &&
+          message.contentFormat !== 'unsupported' &&
+          message.outputBody?.readAvailability !== 'unsupported' &&
+          message.sessionId === request.sessionId &&
+          message.runId === request.runId &&
+          message.sourceIds?.length === 1 &&
+          message.sourceIds[0] === request.executionId &&
+          (!message.outputBody || message.outputBody.executionId === request.executionId) &&
+          message.status
+        );
+      };
+      const end = { kind: 'reply.preview', text: '', done: true } as const;
+      const status = admitted();
+      if (!this.readReplyPreview || !status) return null;
+      if (status !== 'incomplete') return end;
+      const preview = await this.readReplyPreview({
+        expectedStoreId: request.expectedStoreId,
+        sessionId: request.sessionId,
+        runId: request.runId,
+        executionId: request.executionId,
+        offset: request.offset,
+      });
+      const current = admitted();
+      if (!current) return null;
+      // A saved response can reach Main before its matching renderer commit.
+      return current === 'incomplete' ? preview : end;
+    }
     case 'jobOutput.open':
       result = await this.jobOutput.open(request);
       break;

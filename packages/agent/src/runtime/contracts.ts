@@ -469,6 +469,7 @@ export interface RuntimeOptions {
   conversationReads?: import('../storage/port').ConversationReadLanes;
   /** Paired desktop can recover optional projections after committing Run outcomes. */
   deferTurnContext?: boolean;
+  openReplyPreview?: import('../execution').ExecutionOptions['openReplyPreview'];
   openModelStream?: import('../execution').ExecutionOptions['openModelStream'];
   openRunLoop?(identity: { sessionId: string; runId: string }): {
     run(context: LoopContext): Promise<void>;

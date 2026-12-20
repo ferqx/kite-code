@@ -455,3 +455,94 @@ test('verified replies stay visible while the shared Agent Worker recovers forma
     }
   }
 });
+
+test('live text belongs to one row, survives lagging checkpoints and hands off without publishing copy data', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  const restoreLayout = prepareDesktopDom(dom);
+  const previous = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const host = dom.window.document.getElementById('root')!;
+  const root = createRoot(host);
+  const frames = new Map<number, FrameRequestCallback>();
+  dom.window.requestAnimationFrame = (fn) => {
+    frames.set(1, fn);
+    return 1;
+  };
+  dom.window.cancelAnimationFrame = (id) => {
+    frames.delete(id);
+  };
+  let reads = 0;
+  const body = 'One two three';
+  const bridge = {
+    async request() {
+      return { kind: 'reply.preview' as const, done: reads++ > 0, text: body };
+    },
+  };
+  const published: string[] = [];
+  const scope = {
+    generation: 1,
+    viewSelection: 1,
+    historyEpoch: 0,
+    expectedStoreId: 'store',
+    sessionId: 's',
+    runId: 'r',
+    executionId: 'e',
+    messageId: 'm',
+  };
+  let parentRenders = 0;
+  function Row({ content, complete }: { content: string; complete: boolean }) {
+    parentRenders++;
+    return (
+      <ConversationActivityContext value={{ resume: 0, readActive: true }}>
+        <NativeModelOutputMessage
+          message={{
+            id: 'm',
+            sessionId: 's',
+            runId: 'r',
+            sourceIds: ['e'],
+            seq: '1',
+            role: 'assistant',
+            status: complete ? 'complete' : 'incomplete',
+            content,
+          }}
+          storeId="store"
+          replyPreview={complete ? undefined : { scope: { ...scope }, bridge }}
+          onContent={(text) => {
+            if (text) published.push(text);
+          }}
+        />
+      </ConversationActivityContext>
+    );
+  }
+  const render = (content: string, complete = false) =>
+    act(async () => root.render(<Row content={content} complete={complete} />));
+  try {
+    await render('One');
+    const paragraph = host.querySelector('p');
+    expect(host.textContent).toBe('One');
+    await act(async () => frames.get(1)!(0));
+    expect(host.textContent).toBe(body);
+    expect(parentRenders).toBe(1);
+    expect(published).toEqual([]);
+    await render('One two');
+    expect(host.textContent).toBe(body);
+    expect(reads).toBe(2);
+    await render('One two three four', true);
+    expect(host.querySelector('p')).toBe(paragraph);
+    expect(host.textContent).toBe('One two three four');
+  } finally {
+    await act(async () => root.unmount());
+    restoreLayout();
+    dom.window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

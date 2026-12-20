@@ -312,7 +312,6 @@ export function renderSessionPage(
     historyIncludesPlanReview,
     waitingForFirstReplyBody,
     waitingForFirstToolRows,
-    waitingForRecentToolRows,
     messagesById,
     pendingTraceToolTurns,
     standaloneAgentWait,
@@ -528,14 +527,10 @@ export function renderSessionPage(
       onOpeningNeedsHistory={onOpeningNeedsHistory}
       synchronizePresentation={!preparing && !frame.preparation && !(firstVisible && !firstSaved)}
       onConversationPresented={onConversationPresented}
-      initialPresentationHoldMs={
-        historyState.window
-          ? undefined
-          : waitingForFirstReplyBody || waitingForFirstToolRows
-            ? 250
-            : waitingForRecentToolRows
-              ? 120
-              : undefined
+      initialPresentationHold={
+        !historyState.window && (waitingForFirstReplyBody || waitingForFirstToolRows)
+          ? 'frame'
+          : undefined
       }
       retainedPresentation={
         // A cached live tail may have grown while another session was visible.

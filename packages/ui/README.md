@@ -274,11 +274,11 @@ Composer 在原停止按钮内使用 Hugeicons `StopIcon` 的实心方块，填�
 
 返回已经完整测量的长会话时，[Conversation](src/desktop/Conversation.tsx)核对行身份顺序、正文区宽度和窗口像素比例，先挂载原阅读位置附近的正文，并沿已测量高度保持整段时间线的滚动范围。原阅读锚点在首帧前同步定位，其余行在首帧后逐步挂载。正在回复但行身份保持一致时沿用同一分批布局，并在当前提交内对齐最新回复或原手动锚点。滚动或点击消息标记可优先挂载目标附近的行，键盘 Tab 和全选先接齐整段 DOM。尺寸或行身份不匹配、存在显式焦点时，沿完整挂载恢复。测量提示按会话读取范围独立限额，只记录行号、尺寸和位置。[阅读与全选回归](test/isolated/desktop-conversation-window-dom.test.tsx) · [几何提示与锚点](src/desktop/conversation-window.ts)
 
-宿主可通过 `initialPresentationPending` 延迟尚未呈现的 Conversation 首次内容提交，让已保存消息和结构事实同时进入原轮次布局；UI不读取或推断轮次／工具事实。第一次可读 layout commit 后该标记不再遮住正文，普通流式更新、缓存恢复和阅读滚动继续原行为；换 readingKey 或DOM淘汰后重新挂载才重新等待。Native的失败、缓存及首条输入豁免由 [Desktop owner](../../apps/desktop/docs/conversation.md#原轮次阅读聚合与问答回执)负责；[阅读滚动回归](test/isolated/desktop-conversation-scroll.test.tsx)核首次等待、后续更新、重新挂载及原滚动生命周期。
+宿主指定 `initialPresentationHold="frame"` 时，最迟在下一帧解除该项等待。宿主可通过 `initialPresentationPending` 延迟尚未呈现的 Conversation 首次内容提交，让已保存消息和结构事实同时进入原轮次布局；UI不读取或推断轮次／工具事实。第一次可读 layout commit 后该标记不再遮住正文，普通流式更新、缓存恢复和阅读滚动继续原行为；换 readingKey 或DOM淘汰后重新挂载才重新等待。Native的失败、缓存及首条输入豁免由 [Desktop owner](../../apps/desktop/docs/conversation.md#原轮次阅读聚合与问答回执)负责；[阅读滚动回归](test/isolated/desktop-conversation-scroll.test.tsx)核首次等待、后续更新、重新挂载及原滚动生命周期。
 
 [SessionPage](src/desktop/SessionPage.tsx)的 `synchronizePresentation` 将初次消息和 footer 作为同一可见提交；[Conversation](src/desktop/Conversation.tsx)完成布局后回报准确 scope／readingKey，旧页回调不能提前放开新页。宿主已有同会话只读输入区快照时传 `retainedPresentation`，现存缓存树恢复即可立即一起显示，不等待后台读取。可在获准的原会话及匹配几何下回显之前可视区的文字，完整正文完成布局后在同一位置接管。长回复缓存其可见段落，阅读区和输入区各自恢复已核对的内容。只读可视区回显保留长任务消息的折叠外观，可供辅助功能读取。Native 命中时恢复可交互的原树，网页恢复和读取资格继续独立核对。已经显示的同页普通刷新不重新隐藏；未启用屏障时同样记录准确的页面身份，同 scope 首发历史接管随后启用屏障，不重新隐藏 history／footer 或临时施加 inert。身份变化立即撤销该豁免，新会话仍按原规则等待。footer 几何由前置 sibling 的 layout effect 在缓存消息恢复滚动前确定，避免首帧以旧输入区高度夹紧阅读位置。ResizeObserver 继续跟随实际尺寸变化。缓存预算及 `readActive`／`interactive` 准入保持，显示快照不授予读取或写入资格。[页面回归](test/isolated/desktop-session-page-render.test.tsx)核对冷页、完整缓存、长会话可视区回显、仅输入区缓存以及正式正文接管；Native 过程证据见 [Desktop owner](../../apps/desktop/docs/conversation.md#会话消息渲染验证)。
 
-`initialPresentationHoldMs` 仅延后尚未呈现的历史和输入区，已挂载的正文读取器在等待期间仍可工作。宿主撤下等待或达到期限后，同一页面沿原首屏回调显示。Native 启用 `restoreInteractive`，主会话和准确子标签的缓存命中均接回原 React 树。`localActive` 放行已核实文字的复制和本地开合，`readActive` 负责新正文、媒体和文件读取。待核实选择中的缓存按钮只有本地开合与复制能接收激活。其余宿主可沿用可视区的只读回显。`onConversationPresented` 可用于给当前正文之后的附属读取排期。
+`initialPresentationHold="frame"` 仅延后尚未呈现的历史和输入区，已挂载的正文读取器在等待期间仍可工作。宿主撤下等待或下一帧到达后，同一页面沿原首屏回调显示。Native 启用 `restoreInteractive`，主会话和准确子标签的缓存命中均接回原 React 树。`localActive` 放行已核实文字的复制和本地开合，`readActive` 负责新正文、媒体和文件读取。待核实选择中的缓存按钮只有本地开合与复制能接收激活。其余宿主可沿用可视区的只读回显。`onConversationPresented` 可用于给当前正文之后的附属读取排期。
 
 准备期的 history／footer 共用 `presentationStyle`，同时设置 `visibility:hidden` 和父层 `opacity:0`，并沿原 `inert` 关闭交互。按钮的 `transition-all` 会过渡继承的 visibility，使父层已隐藏时子控件短暂保持可见；父层透明度将整个子树一起停止绘制，几何测量与原 DOM 继续保留。完成准备后同步撤下此样式；缓存已就绪和普通刷新沿原显示路径。验证逐项核对子控件的 computed visibility 及祖先透明度，原仅检查 Composer 父节点的结果不足以排除残影；修前／修后及真实开发窗口证据归上述 Desktop owner。
 
@@ -328,7 +328,9 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 2026-11-05，Windows x64／Bun1.4.4，截图准确原文和相邻标点反例在旧实现两项均失败；修复后正文扩展、缓存、流式、Worker构建／owner和输入编辑六文件37项／1551断言通过，UI／Desktop类型通过。`bun packages/ui/scripts/build-desktop.ts --outdir=.cache/markdown-cjk-build`通过，新插件无残余bare import且包含许可；实际Worker在无DOM／Node的VM中保留CJK强调。隔离生产组件页面逐步观察未闭合→补齐→追加→完成→prepared历史重开、深浅主题与340px窄列，截图原段三处粗体一致且无多余星号／横向溢出，锁定依赖包含插件要求的共享serializer更新，原编辑器回归已覆盖；未重建完整Native安装制品，不代表其他客户端或平台资格。本机原始证据已缺失。
 
-[增量展示](src/desktop/incremental-markdown.tsx)保留整条消息的固定GFM／公式解析与语义处理，再为生成元素设置无DOM包装的memo边界；比较实际内容、属性及图表围栏闭合状态。只读态忽略源码位置与一次性渐显提示，编辑态同时比较文本源码坐标，防止后续点击落到旧位置。未变化的段落、列表项、表格、链接和代码组件跳过渲染；追加中的元素仅更新变化分支，后补引用、脚注与标题目标仍按完整上下文校正。代码围栏闭合状态从当前源码派生到该块，不再通过整条源码Context使所有代码组件重新渲染；操作能力Context仍按当前准入更新。
+[流式正文分段](src/desktop/streaming-markdown-blocks.ts)在确认段落独立后复用最多 128 个前置段落。标题、引用、列表、公式、围栏等上下文相关内容和其后正文共同解析，带来源标注或行内提及的消息沿用完整源码。未闭合的末尾代码块先展示原文，闭合或终态再高亮。Native 预览的活动部分达到 8,192 个码元时经已有 Worker 准备语法树，仍由展示层执行链接与 HTML 策略。
+
+[增量展示](src/desktop/incremental-markdown.tsx)沿用固定GFM／公式解析与语义处理，为生成元素设置无DOM包装的memo边界；比较实际内容、属性及图表围栏闭合状态。只读态忽略源码位置与一次性渐显提示，编辑态同时比较文本源码坐标，防止后续点击落到旧位置。未变化的段落、列表项、表格、链接和代码组件跳过渲染；追加中的元素仅更新变化分支，后补引用、脚注与标题目标仍按完整上下文校正。代码围栏闭合状态从当前源码派生到该块，不再通过整条源码Context使所有代码组件重新渲染；操作能力Context仍按当前准入更新。
 
 `MessageContent.streamingReveal:false`只使本次自动全文初次填充静态显示，仍记录`streaming`连续性供后续追加；不改变正文来源、读取或复制资格。Native自动正文版本交接的只读保留归[Desktop owner](../../apps/desktop/docs/conversation.md#会话消息渲染验证)，共享Web/TUI不新增该保留策略。
 
@@ -336,11 +338,11 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 普通IPC历史读取会先撤销读取资格、完成后再交付同一消息的新正文。渐显只要求当前读取已准入，连续追加的依据是上一次已显示的同挂载正文，不要求上一次`readActive`也为true；否则实际跨任务读取会把所有追加动画关闭。首次历史、非追加纠正和Activity隐藏／重连仍清除连续性；当前不可读时不播放，不恢复任何读取或操作资格。
 
-宿主以 `streaming:true` 标记实际 Agent 流式预览，以 `false` 交接其完成预览。静态正文及显式完整读取省略标记。[绘制层渐显](src/desktop/streaming-text-reveal.ts)以每条回复一个进度推进，同一提交的各行内节点按顺序共同组成尾部。最晚 48 个完整字素保留至多 120ms 的过渡，较旧文字先变清。一个 Document 复用六个 CSS Custom Highlight 和一组固定样式，活跃回复仅移动自己的 `StaticRange` 边界。固定样式只匹配当前持有绘制范围的文字节点，离开尾部后撤下标记。未变范围继续复用，透明度从正文到尾端依次降低。主文本、链接、次要标题和提示等沿自身 Markdown 前景色。每条活动回复至多一个浏览器采帧回调，尾部收清或隐藏时释放该回复范围和监听。缺少 `StaticRange` 或 Highlight 接口时直接显示正文。
+宿主以 `streaming:true` 标记实际 Agent 流式预览，以 `false` 交接其完成预览。静态正文及显式完整读取省略标记。[绘制层渐显](src/desktop/streaming-text-reveal.ts)以每条回复一个进度推进，同一提交的各行内节点按顺序共同组成尾部。最晚 48 个完整字素保留至多 120ms 的过渡，较旧文字先变清。透明度同时考虑尾部位置和字素已经显示的时间。只追加一个字素时从最低档逐步变清。独立换行或空白分片不会提前结束渐显。一个 Document 复用六个 CSS Custom Highlight 和一组固定样式，活跃回复仅移动自己的 `StaticRange` 边界。固定样式只匹配当前持有绘制范围的文字节点，离开尾部后撤下标记。未变范围继续复用，透明度从正文到尾端依次降低。主文本、链接、次要标题和提示等沿自身 Markdown 前景色。每条活动回复至多一个浏览器采帧回调，尾部收清或隐藏时释放该回复范围和监听。缺少 `StaticRange` 或 Highlight 接口时直接显示正文。
 
 普通文字每个节点保留连续的 Text，通过 layout effect 和 `appendData` 同步提交正文，读者选区保持原 live Range。普通格式空白沿原文本保留，代码等直接可读的内容结束它前面的渐显。各批只延长当前尾部，原字素透明度单调增加。减少动态效果、纠正和卸载撤销所属的待绘制范围。
 
-长文字仍只在原文与解码位置一一对应时，以2048个UTF-16单位为目标在完整字素边界分段；含实体或转义的位置转换保留原节点与准确源码范围。后补组合字符或emoji直接采用完整字素，不保留半字绘制范围。代码、公式及图表沿原组件更新；隐藏、暂停读取、首次历史、非追加纠正与Activity重连不重播旧字，末次流式追加仍可渐显。DOM缓存沿原文字／节点预算保留，不积累字素包装节点；绘制记录仅保留未完成的短时动画。原整文解析、当前读取准入和完整正文复制资格保持。取舍见[单一渐显尾部决定](../../.agents/notes/implemented/architecture/2026-12-10-desktop-streaming-tail.md)。
+长文字仍只在原文与解码位置一一对应时，以2048个UTF-16单位为目标在完整字素边界分段；含实体或转义的位置转换保留原节点与准确源码范围。后补组合字符或emoji直接采用完整字素，不保留半字绘制范围。代码、公式及图表沿原组件更新；隐藏、暂停读取、首次历史、非追加纠正与Activity重连不重播旧字，末次流式追加仍可渐显。DOM缓存沿原文字／节点预算保留，不积累字素包装节点；绘制记录仅保留未完成的短时动画。保留整文语义、当前读取准入和完整正文复制资格。取舍见[单一渐显尾部决定](../../.agents/notes/implemented/architecture/2026-12-10-desktop-streaming-tail.md)。
 
 [流式回归](test/isolated/desktop-streaming-markdown.test.tsx)核实际React跳过渲染、旧DOM／选区保留、后补语法、末次追加、减少动态效果、缓存Activity重连和Unicode；[代码复制](test/isolated/desktop-code-block.test.tsx)、[正文复制](test/isolated/desktop-message-copy.test.tsx)与[阅读滚动](test/isolated/desktop-conversation-scroll.test.tsx)继续核原边界。生产Native组件的连续帧与交付范围归[Desktop owner](../../apps/desktop/docs/conversation.md#会话消息渲染验证)。取舍见[增量渲染Note](../../.agents/notes/implemented/architecture/2026-10-24-desktop-incremental-markdown.md)。
 
@@ -429,13 +431,13 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [新对话](src/desktop/NewConversation.tsx)只为宿主确认有提交或本地分支的 Git 项目展示分支与「更多设置」。工具栏分支和设置中的起始分支共用选择器，各自保留所选值。起始分支菜单将实际检出的分支合并到顶部的「当前分支」项，收起时显示分支名。设置内的悬停底色只绘制在可操作的选择框上，开关所在行保持透明，键盘聚焦显示描边。[SessionPage](src/desktop/SessionPage.tsx) 在宿主证实实际会话已创建时，使用真实会话的侧栏和标题并收起输入框上方的新对话设置。[首发工作树工具行](src/desktop/WorktreePreparationActivity.tsx)显示该次尝试的创建进度、取消进度或结果，并在展开内容提供「取消」。后台资源回收阶段沿用该次取消或失败结果。首轮接管使用同一消息与工具行的展示身份。工作树创建和取消由[Desktop owner](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)负责。
 
-[Conversation](src/desktop/Conversation.tsx) 的消息视口使用 shadcn/ui Message Scroller。启用窗口历史时，Conversation 测量已挂载的行并管理滚动留白，沿原消息身份恢复阅读位置。其他历史继续使用 Message Scroller 自带的内容容器，可通过 `content-visibility` 推迟已知行高的离屏布局。首次构建长历史先挂载近期条目，较早的条目以可中断的 React 更新逐批插入。插入时跟随最新内容的视口留在尾部，手动阅读时保持当前消息的位置。键盘全选及消息刻度可立即补齐尚未挂载的已读条目。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。实际窗口验证见 [Desktop owner](../../apps/desktop/docs/conversation.md#大会话首次构建)。
+[Conversation](src/desktop/Conversation.tsx) 的消息视口使用 shadcn/ui Message Scroller。启用窗口历史时，[TanStack Virtual](src/desktop/conversation/use-conversation-virtualizer.ts) 按稳定条目身份确定挂载范围、测量行高并提供总高度。Message Scroller 提供视口和内容容器，Conversation 统一写入滚动位置并按原消息恢复锚点。其他历史可通过 `content-visibility` 推迟已知行高的离屏布局。首次构建长历史先挂载近期条目，较早的条目以可中断的 React 更新逐批插入。插入时跟随最新内容的视口留在尾部，手动阅读时保持当前消息的位置。键盘全选及消息刻度可立即补齐尚未挂载的已读条目。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。实际窗口验证见 [Desktop owner](../../apps/desktop/docs/conversation.md#大会话首次构建)。
 
 会话工具、思考和轮次详情共用按展开状态挂载的内容。首开和恢复只为实际展开的内容建立 DOM，避免挂载时同步查询折叠动画样式。触发器关联同一内容 ID。打开短会话中的工具时保存当时的阅读位置，后续正文首次撑满视口也保持原位置，用户回到底部可恢复跟随。 [折叠内容](src/desktop/DeferredProcessContent.tsx) · [桌面回归](test/isolated/desktop-deferred-process.test.tsx)
 
 [阅读位置](src/desktop/conversation-window.ts)优先跟随视口顶部正在阅读的内容。顶部落在处理过程时，思考详情随后补齐也保持该过程的位置。顶部落在正文时，按原消息身份恢复。[滚动处理](src/desktop/conversation/use-conversation-state.tsx)让尚未投递的手动滚动先确定新位置，避免尺寸观察或流式更新抢先写回旧位置。首屏测量结束后，[输出文件卡](src/desktop/OutputFiles.tsx)只在自身数量发生变化时请求校正。[锚点回归](test/isolated/desktop-conversation-window.test.ts) · [滚动回归](test/isolated/desktop-conversation-scroll.test.tsx)
 
-启用双向窗口的长会话按行身份维护实测高度，挂载当前视口与前后各约一屏。快速滚动沿运动方向再扩展约一屏，原生滑块越过已挂载范围时同步补齐。宽度变化后旧行高暂供离屏区估算，挂载后按小数像素重测。后到的输出附件改变原行高度，手动阅读继续使用附件出现前的消息锚点，已经贴底的视口随新高度贴底。聚焦行及文本选区覆盖的行保留在树中。已有思维链的折叠容器在后续步骤暂未核实期间继续使用原开合状态。[行高与锚点](src/desktop/conversation-window.ts) · [思维链](src/desktop/ConversationTrace.tsx)
+桌面会话从首次挂载起按视口和邻近条目显示。活动轮次在远离视口时单独保留，未选中的中间历史无需连带挂载。原生滑块越过已挂载范围时同步补齐。宽度变化后旧行高暂供离屏区估算，挂载后按小数像素重测。后到的输出附件改变原行高度，手动阅读继续使用附件出现前的消息锚点，已经贴底的视口随新高度贴底。聚焦行及文本选区覆盖的行保留在树中。已有思维链的折叠容器在后续步骤暂未核实期间继续使用原开合状态。[行高与锚点](src/desktop/conversation-window.ts) · [思维链](src/desktop/ConversationTrace.tsx)
 
 分支继承轮次可以在过程结构核实期间使用原回复与过程开关。过早展开会保留所选开合状态，较早的同轮记录与工具事实到齐后发布工具组。已有可读过程沿原展开状态，等待确定归属的子 Agent 行只参与原位置划分。[过程呈现回归](test/isolated/desktop-conversation-presentation.test.tsx)
 

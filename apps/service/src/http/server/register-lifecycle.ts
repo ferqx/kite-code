@@ -1,4 +1,5 @@
 import { AgentError } from '@kite-ai/agent';
+import { replyPreviewPath, replyPreviewRequest } from '../../desktop-reply-preview';
 import {
   desktopShellSaveSchema,
   desktopShellSettingsPath,
@@ -102,6 +103,18 @@ export function registerLifecycle(
   } = serviceHost;
   const { management, permissionScopeId } = resources;
 
+  if (options.desktopPaired && options.replyPreviews && runtime) {
+    const previews = options.replyPreviews;
+    app.post(replyPreviewPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(context.req.raw, replyPreviewRequest, 4096);
+      // The live dispatch map requires an exact Store, Session, Run and Execution match.
+      return context.json(await previews.read(input, context.req.raw.signal));
+    });
+  }
   app.get('/v1/host-mutations/:id', async (context) => {
     const raw = context.req.queries();
     const query = schemas.HostMutationQuery.safeParse(

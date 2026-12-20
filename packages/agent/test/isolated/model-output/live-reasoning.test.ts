@@ -53,9 +53,22 @@ test('small live reasoning prefix is publicly readable before finish without rel
       }
     },
   };
+  const previews: string[] = [];
+  const closed: string[] = [];
   const runtime = createRuntime({
     store,
     model,
+    openReplyPreview({ executionId }) {
+      return {
+        update(text) {
+          previews.push(text);
+          if (text === 'actual final') throw Error('detached display');
+        },
+        close() {
+          closed.push(executionId);
+        },
+      };
+    },
     permissions: {
       async authorize() {
         return { allowed: true, revision: 'fixture' };
@@ -138,6 +151,7 @@ test('small live reasoning prefix is publicly readable before finish without rel
       firstOutput: 'reasoning',
       inlineReasoningBytes: prefix.reasoningBytes,
     });
+    expect(previews).toEqual([]);
     release();
     await runtime.waitForCommand('work');
     expect((await runtime.readModelOutput({ ...scope, executionId })).output).toMatchObject({
@@ -150,6 +164,9 @@ test('small live reasoning prefix is publicly readable before finish without rel
     const finalMessage = await originalMessage();
     expect(finalMessage?.firstOutput).toBe('reasoning');
     expect(finalMessage).not.toHaveProperty('inlineReasoningBytes');
+    expect(previews).toEqual(['actual final', 'done']);
+    expect(closed[0]).toBe(executionId);
+    expect(new Set(closed).size).toBe(2);
     expect(active).toBe(0);
   } finally {
     releaseFirst();

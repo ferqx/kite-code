@@ -12,6 +12,7 @@ type Node = {
   data?: Record<string, unknown>;
   position?: { start: { offset?: number }; end: { offset?: number } };
 };
+export const StreamingCodeContext = createContext(false);
 export const StreamingTextRevealContext = createContext<StreamingTextReveal | undefined>(undefined);
 
 /** Source locations and reveal hints do not change an already rendered element. */
@@ -134,8 +135,14 @@ export function incrementalMarkdown({
         };
       }
       if (node.type !== 'element') return node;
-      if (node.tagName === 'pre')
-        node.data = { ...node.data, closedFence: isClosedDiagramFence(source, node.position) };
+      if (node.tagName === 'pre') {
+        const closedFence = isClosedDiagramFence(source, node.position);
+        node.data = {
+          ...node.data,
+          closedFence,
+          pendingCode: !closedFence && end !== undefined && !source.slice(end).trim(),
+        };
+      }
       // Code adapters consume literal children; KaTeX owns its generated math subtree.
       const classes = node.properties?.className;
       if (

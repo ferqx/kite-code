@@ -42,6 +42,10 @@ async function fixture(count = 220, holdAnimationFrames = false) {
       resizeObservers.delete(this);
     }
   }
+  Object.defineProperty(dom.window, 'ResizeObserver', {
+    value: ResizeObserverStub,
+    configurable: true,
+  });
   for (const [key, value] of Object.entries({
     window: dom.window,
     document: dom.window.document,
@@ -542,7 +546,8 @@ test('ordinary desktop history reserves all read row heights before the first wh
     await f.render({ windowHistory: true });
     const viewport = f.viewport();
     const total = viewport.scrollHeight;
-    expect(f.row('u-0')).toBeDefined();
+    expect(f.row('u-0')).toBeUndefined();
+    expect(f.rows().length).toBeLessThan(30);
     expect(total).toBe(60 * 30);
 
     await act(async () =>
@@ -569,7 +574,7 @@ test('a few tall turns enter the viewport window at their measured heights and k
     await f.scroll(2035);
     const anchor = f.row('u-4')!;
     expect(anchor.getBoundingClientRect().top).toBe(-35);
-    expect(f.rows()).toHaveLength(12);
+    expect(f.rows().length).toBeLessThan(12);
 
     await act(() => f.resize());
     expect(f.row('u-4')).toBe(anchor);
@@ -933,7 +938,7 @@ test('an already presented viewport notifies a new reader once without showing a
 });
 
 test('a slow opening falls back once and late older rows retain the already shown message', async () => {
-  const f = await fixture(8, true);
+  const f = await fixture(8);
   const history = messages(8);
   try {
     await f.render({
@@ -945,7 +950,7 @@ test('a slow opening falls back once and late older rows retain the already show
     const viewport = f.viewport();
     expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(true);
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 290));
+      await new Promise<number>((resolve) => f.dom.window.requestAnimationFrame(resolve));
     });
     expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
     const original = f.row('u-6');
@@ -1066,6 +1071,9 @@ test('late output attachments reserve their fractional height and keep the reade
     expect(f.row('u-211')).toBe(anchor);
     expect(anchor.getBoundingClientRect().top).toBe(-7);
     expect(viewport.scrollHeight - previousHeight).toBe(55.25);
+    await f.scroll(0);
+    expect(viewport.querySelector('[data-fixture-outputs]')).toBeNull();
+    expect(viewport.scrollHeight - previousHeight).toBe(55.25);
   } finally {
     await f.close();
   }
@@ -1116,6 +1124,41 @@ test('continuous history defers closed turn tools until expansion', async () => 
     expect(summary.getAttribute('aria-expanded')).toBe('true');
     expect(toolCalls).toBe(1);
     expect(f.host.querySelector('[data-host-tools]')!.textContent).toBe('Tool records 30');
+  } finally {
+    await f.close();
+  }
+});
+
+test('an active streaming row stays mounted across distant reads without mounting the intervening history', async () => {
+  const f = await fixture(220);
+  const prefix = messages(220);
+  const reply: Message = {
+    id: 'live',
+    role: 'assistant',
+    turnId: 'run',
+    text: 'First',
+    settled: false,
+  };
+  const live = () => f.host.querySelector('[data-message-id="live"]');
+  try {
+    await f.render({
+      windowHistory: true,
+      messages: [...prefix, reply],
+      turnActivity: { turnId: 'run', status: 'running' },
+    });
+    const original = live();
+    expect(original).not.toBeNull();
+    await f.scroll(0);
+    expect(f.row('u-0')).toBeTruthy();
+    expect(f.row('u-110')).toBeUndefined();
+    expect(live()).toBe(original);
+    await f.render({ messages: [...prefix, { ...reply, text: 'First and second' }] });
+    expect(f.viewport().scrollTop).toBe(0);
+    expect(live()).toBe(original);
+    expect(live()?.textContent).toContain('First and second');
+    expect(f.rows().length).toBeLessThan(30);
+    await f.render({ messages: [...prefix, { ...reply, settled: true }], turnActivity: undefined });
+    expect(live()).toBeNull();
   } finally {
     await f.close();
   }

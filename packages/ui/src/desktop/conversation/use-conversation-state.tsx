@@ -36,7 +36,6 @@ import type {
 
 // Button visibility is independent of the 1px tolerance for resuming follow.
 const jumpVisibilityThreshold = 96;
-const openingHistoryHoldMs = 250;
 
 export function useConversationState({
   messages: incomingMessages,
@@ -172,7 +171,7 @@ export function useConversationState({
   const [openingViewportReady, setOpeningViewportReady] = useState(false);
   const missingEarlierHistory = historyStart === 'unconfirmed';
   const [restoreRows, setRestoreRows] = useState(() => {
-    const layout = preserveReadingAnchor ? initialReading?.rowLayout : undefined;
+    const layout = !windowHistory && preserveReadingAnchor ? initialReading?.rowLayout : undefined;
     if (!layout) return;
     const top = initialReading!.follow ? layout.rowEnd : initialReading!.top;
     return { layout, ...conversationRowRange(layout, top) };
@@ -193,7 +192,9 @@ export function useConversationState({
   const savedRowLayout = useRef<ConversationRowLayout | undefined>(initialReading?.rowLayout);
   const measuringCompleteHistory = useRef(true);
   const [showAllHistory, setShowAllHistory] = useState(false);
-  const [windowPosition, setWindowPosition] = useState(initialReading?.top ?? 0);
+  const saveVirtualLayout = useRef<(() => ConversationRowLayout | undefined) | undefined>(
+    undefined,
+  );
   const restoreAllRows = useCallback(() => {
     flushSync(() => {
       setShowAllHistory(true);
@@ -234,7 +235,10 @@ export function useConversationState({
   // The retained DOM still carries the measured row heights. Reconnect the
   // per-row observers once its current reader is admitted to receive changes.
   const observeRowSizes =
-    measureOffscreenRows && !restoringRows && (readingResume === 0 || activity.readActive);
+    !windowHistory &&
+    measureOffscreenRows &&
+    !restoringRows &&
+    (readingResume === 0 || activity.readActive);
   const diagnostics = useDesktopDiagnostics();
   const previousResume = useRef(readingResume);
   const viewport = useRef<HTMLDivElement>(null);
@@ -272,13 +276,15 @@ export function useConversationState({
   const openingActive = incomingTurnActivity !== undefined;
   useEffect(() => {
     if (!openingLayoutPending || loading || initialPresentationPending) return;
-    const timer = setTimeout(() => {
+    const view = viewport.current?.ownerDocument.defaultView;
+    if (!view) return;
+    const frame = view.requestAnimationFrame(() => {
       const element = viewport.current;
       if (element && !openingActive)
         shortOpeningAnchor.current = captureConversationScrollAnchor(element) ?? undefined;
       setOpeningViewportReady(true);
-    }, openingHistoryHoldMs);
-    return () => clearTimeout(timer);
+    });
+    return () => view.cancelAnimationFrame(frame);
   }, [openingLayoutPending, loading, initialPresentationPending, openingActive]);
   useLayoutEffect(() => {
     if (loading || initialPresentationPending) return;
@@ -624,7 +630,10 @@ export function useConversationState({
       if (!presented.current || !currentMessages.current?.length) return;
       save.current(
         pruneReadingState(
-          { ...reading.current, rowLayout: savedRowLayout.current },
+          {
+            ...reading.current,
+            rowLayout: saveVirtualLayout.current?.() ?? savedRowLayout.current,
+          },
           currentMessages.current,
           currentTurn.current,
         ),
@@ -822,7 +831,7 @@ export function useConversationState({
     restoringRows,
     reading,
     following,
-    windowPosition,
+    saveVirtualLayout,
     viewport,
     content,
     scrollAfterResize,
@@ -835,7 +844,6 @@ export function useConversationState({
     setFirstRowKey,
     restoreRows,
     setRestoreRows,
-    setWindowPosition,
     messageNavigation,
     plainHistoryFacts,
     activeTurnId,

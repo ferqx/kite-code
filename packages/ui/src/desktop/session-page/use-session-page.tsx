@@ -373,11 +373,11 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     !props.retainedPresentation &&
     !presentation.ready &&
     !presentation.holdExpired
-      ? props.initialPresentationHoldMs
+      ? props.initialPresentationHold
       : undefined;
   useEffect(() => {
     if (!presentationHold) return;
-    const timer = setTimeout(() => {
+    const frame = requestAnimationFrame(() => {
       if (presentationGuard.current.activation !== activation || presentationGuard.current.ready)
         return;
       setPresentation((previous) =>
@@ -385,8 +385,8 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           ? previous
           : { activation, ready: false, holdExpired: true },
       );
-    }, presentationHold);
-    return () => clearTimeout(timer);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [presentationHold, activation]);
   presentationGuard.current = {
     activation,

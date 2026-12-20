@@ -1206,6 +1206,22 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   )
     throw Error('invalid_native_request');
   if (
+    method === 'reply.preview' &&
+    (!resourceId(input.expectedStoreId) ||
+      !resourceId(input.sessionId) ||
+      !resourceId(input.runId) ||
+      !resourceId(input.messageId) ||
+      !resourceId(input.executionId) ||
+      !Number.isSafeInteger(input.viewSelection) ||
+      Number(input.viewSelection) < 1 ||
+      !Number.isSafeInteger(input.historyEpoch) ||
+      Number(input.historyEpoch) < 0 ||
+      !Number.isSafeInteger(input.offset) ||
+      Number(input.offset) < 0 ||
+      Number(input.offset) > 1048576)
+  )
+    throw Error('invalid_native_request');
+  if (
     method === 'modelOutput.open' &&
     input.messageId !== undefined &&
     !resourceId(input.messageId)

@@ -1012,7 +1012,10 @@ export function useConversationProjection(
           resultNotices.length === 0 &&
           !inputTurns.has(entry.turnId)
         )
-          return { content: turnOutputs, turnStatus: 'completed' };
+          return {
+            content: <Fragment key={entry.key}>{turnOutputs}</Fragment>,
+            turnStatus: 'completed',
+          };
         const turnKey = `turn:${entry.turnId}:complete`;
         const traceLayoutPending =
           windowHistory &&

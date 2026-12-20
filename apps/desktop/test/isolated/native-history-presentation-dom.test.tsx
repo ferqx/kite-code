@@ -325,7 +325,7 @@ test('ordinary Native connection loss is visible while saved reading stays in pl
 });
 
 for (const openingWindow of ['completed', 'active'] as const) {
-  test(`a newly added ${openingWindow} conversation reveals its saved rows together`, async () => {
+  test(`a newly added ${openingWindow} conversation keeps its visible tail while older rows arrive`, async () => {
     const f = fixture(false, false, false, { openingWindow });
     try {
       await f.render(false, false);
@@ -336,10 +336,24 @@ for (const openingWindow of ['completed', 'active'] as const) {
       await f.select('Original');
       await f.until(() => f.pendingHistoryReads() === 1);
       const history = () => f.host.querySelector<HTMLElement>('.history-panel');
-      expect(history()?.hasAttribute('inert')).toBe(true);
-      expect(f.host.querySelector('[data-opening-layout-pending]')).not.toBeNull();
+      await act(async () => {
+        await new Promise<number>((resolve) =>
+          f.host.ownerDocument.defaultView!.requestAnimationFrame(resolve),
+        );
+      });
+      expect(history()?.hasAttribute('inert')).toBe(false);
+      expect(history()?.textContent).toContain(final);
+      expect(history()?.textContent).not.toContain('Other ready');
+      const viewport = history()?.querySelector('.conversation-viewport');
       await f.releaseHistoryRead();
-      await f.until(() => history()?.hasAttribute('inert') === false);
+      await f.until(
+        () =>
+          !!history()?.querySelector(
+            openingWindow === 'completed' ? elapsedTrigger : '.conversation-trace-trigger',
+          ),
+      );
+      expect(history()?.querySelector('.conversation-viewport')).toBe(viewport);
+      expect(history()?.hasAttribute('inert')).toBe(false);
       expect(history()?.textContent).toContain('了解当前项目');
       expect(history()?.textContent).toContain(final);
       expect(history()?.textContent).not.toContain('Other ready');
@@ -383,6 +397,7 @@ for (const nextStatus of ['completed', 'active'] as const) {
       await f.select('Original');
       await f.until(() => f.pendingHistoryReads() === 1);
       await f.releaseHistoryRead();
+      await f.until(() => !!history()?.querySelector('.conversation-trace-trigger'));
       await f.until(() => history()?.hasAttribute('inert') === false);
       expect(history()?.textContent).toContain(final);
       const original = history()?.querySelector('[data-message-id="final"]');
@@ -525,6 +540,16 @@ test('recent history gives the last saved turn its disclosure, footer and tool p
     await f.until(() => !!f.host.querySelector(elapsedTrigger));
     const reply = f.host.querySelector('.agent-turn-final');
     const elapsed = f.host.querySelector<HTMLButtonElement>(elapsedTrigger)!;
+    await act(async () => {
+      await new Promise<number>((resolve) =>
+        f.host.ownerDocument.defaultView!.requestAnimationFrame(resolve),
+      );
+    });
+    expect(f.host.querySelector('.history-panel')?.hasAttribute('inert')).toBe(false);
+    expect(f.host.querySelector('.conversation-footer')?.hasAttribute('inert')).toBe(false);
+    expect(f.pending('tools')).toBe(1);
+    expect(elapsed.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.querySelector('.conversation-trace-trigger')).toBeNull();
     expect(elapsed.textContent).toContain('用时 49 秒');
     expect(
       [...f.host.querySelectorAll('.agent-turn-summary')].map((row) => row.textContent),
@@ -533,8 +558,11 @@ test('recent history gives the last saved turn its disclosure, footer and tool p
     expect(f.host.querySelector('.user-message-body')?.textContent).toBe('结论如何');
     await act(async () => elapsed.click());
     const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
+    expect(trace.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.querySelector('button.tool-activity-summary')).toBeNull();
     await act(async () => trace.click());
     expect(trace.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.textContent).not.toContain('正在读取工具结果');
     const tool = f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
     expect(tool.disabled).toBe(false);
     await act(async () => tool.click());
@@ -565,7 +593,7 @@ test('recent history gives the last saved turn its disclosure, footer and tool p
 });
 
 for (const outcome of ['receipt', 'read failure', 'slow read', 'catchup'] as const) {
-  test(`cold stopped history with a saved tool uses one bounded first presentation: ${outcome}`, async () => {
+  test(`cold stopped history with a saved tool presents by the next frame: ${outcome}`, async () => {
     const f = fixture(outcome === 'read failure', false, false, {
       skillStop: true,
       historyCatchup: outcome === 'catchup',
@@ -584,11 +612,18 @@ for (const outcome of ['receipt', 'read failure', 'slow read', 'catchup'] as con
       await f.until(
         () => f.pending('tools') === 1 && !!f.host.querySelector('[data-turn-status="cancelled"]'),
       );
-      expect(f.host.querySelector('.history-panel')?.hasAttribute('inert')).toBe(true);
-      expect(pending()).toBe(true);
+      // Polling the fixture may already have crossed the first animation frame.
+      const firstViewport = f.host.querySelector('.conversation-viewport');
       expect(failedSkill()).toBe(false);
       if (outcome !== 'slow read') await f.release('tools');
-      await f.until(() => !pending());
+      await act(async () => {
+        await new Promise<number>((resolve) =>
+          f.host.ownerDocument.defaultView!.requestAnimationFrame(resolve),
+        );
+      });
+      expect(pending()).toBe(false);
+      expect(f.host.querySelector('.history-panel')?.hasAttribute('inert')).toBe(false);
+      expect(f.host.querySelector('.conversation-viewport')).toBe(firstViewport);
       expect(f.host.textContent).toContain('先核对原来保存的工具结果。');
       expect(f.host.textContent).toContain('你已停止');
       expect(failedSkill()).toBe(outcome === 'receipt' || outcome === 'catchup');

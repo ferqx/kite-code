@@ -325,6 +325,7 @@ export class AgentRuntime {
           throw new AgentError('service_shutdown');
         }),
       artifacts: options.artifacts,
+      openReplyPreview: options.openReplyPreview,
       openModelStream: options.openModelStream,
       toolBehaviors: this.options.toolBehaviors,
       sealModelInput: (scope, request) => this.sealModelInput(scope, request),

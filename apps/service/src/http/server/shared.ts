@@ -22,6 +22,7 @@ export interface ServiceOptions {
   /** Missing only when the explicit host could not open its Store. */
   runtime?: AgentRuntime;
   /** Trusted paired launch only. */
+  replyPreviews?: ReturnType<typeof import('../../desktop-reply-preview').desktopReplyPreviews>;
   desktopPaired?: boolean;
   /** Trusted host cleanup after HTTP admission seals, before Runtime resources close. */
   beforeResourceClose?: () => Promise<void>;

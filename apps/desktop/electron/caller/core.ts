@@ -202,6 +202,9 @@ export class NativeCaller {
   outputLibraryRefreshDeadline?: number;
   readonly outputLibraryThumbnails = new OutputLibraryThumbnails();
   readonly outputDisplayVersions = new NativeOutputDisplayVersions();
+  readonly readReplyPreview?: Awaited<
+    ReturnType<typeof import('@kite-ai/service/paired').launchPairedService>
+  >['readReplyPreview'];
   observedMessages = new Map<string, Message>();
   readonly messageEdit: NativeMessageEdit;
   readonly historyResume = new NativeMessageHistoryResume();
@@ -307,7 +310,9 @@ export class NativeCaller {
     worktreesChanged?: () => void,
     projectlessRoot?: string,
     trashProjectSkill?: NativeCaller['trashProjectSkill'],
+    readReplyPreview?: NativeCaller['readReplyPreview'],
   ) {
+    this.readReplyPreview = readReplyPreview;
     this.trashProjectSkill = trashProjectSkill;
     this.projectlessRoot = projectlessRoot;
     this.setUserSkillEnabled = setUserSkillEnabled;

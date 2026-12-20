@@ -680,6 +680,14 @@ export function useMessagePresentation(
       message.contentFormat !== 'unsupported'
     )
       return null;
+    const readableAssistant =
+      !settingsOpen &&
+      !selection.viewLoading &&
+      !selection.permissionUnavailable &&
+      !state.backgroundUnavailable &&
+      !directory?.unavailable &&
+      !message.originMessage &&
+      message.role === 'assistant';
     const observedTerminal = terminalObserved(message);
     const interruptedReply =
       message.role === 'assistant' &&
@@ -709,14 +717,38 @@ export function useMessagePresentation(
           ])}
           message={message}
           storeId={selection.storeId}
+          replyPreview={
+            bridge &&
+            selection.viewSelection &&
+            selection.canReadModelOutput &&
+            readableAssistant &&
+            !executionUnconfirmed &&
+            !observedTerminal &&
+            !message.compression &&
+            !message.agentResult &&
+            ((message.status === 'incomplete' && !interruptedReply) ||
+              (message.status === 'complete' && message.outputBody?.complete)) &&
+            message.runId &&
+            message.sessionId === selection.session.id &&
+            message.sourceIds?.length === 1 &&
+            message.outputBody?.readAvailability !== 'unsupported'
+              ? {
+                  bridge,
+                  scope: {
+                    generation: state.generation,
+                    viewSelection: selection.viewSelection,
+                    historyEpoch: state.historyEpoch ?? 0,
+                    expectedStoreId: selection.storeId,
+                    sessionId: message.sessionId,
+                    messageId: message.id,
+                    executionId: message.sourceIds[0]!,
+                    runId: message.runId,
+                  },
+                }
+              : undefined
+          }
           readVerifiedLiveWindow={
-            !settingsOpen &&
-            !selection.viewLoading &&
-            !selection.permissionUnavailable &&
-            !state.backgroundUnavailable &&
-            !directory?.unavailable &&
-            !message.originMessage &&
-            message.role === 'assistant' &&
+            readableAssistant &&
             message.status === 'incomplete' &&
             historyObservation === 'recent' &&
             historyState.window?.messages.includes(message) === true
