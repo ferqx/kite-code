@@ -85,6 +85,7 @@ export function useConversationProjection(
     renderTurnOutputs,
     windowHistory,
     committedOpenTurns,
+    deferredTools,
     pendingTraceToolTurns,
     committedTraceProcesses,
     renderReasoning,
@@ -1177,6 +1178,16 @@ export function useConversationProjection(
           if (collapsible && previous?.collapsible) previous.blocks.push(block);
           else segments.push({ start: index, blocks: [block], collapsible });
         }
+        // An ordinary folded historical process needs only a disclosure. The
+        // owning host supplies verified rows when it is opened or restored.
+        if (
+          lastTurnEntry &&
+          completed &&
+          finalGroup &&
+          (deferredTools?.turns.has(entry.turnId) || pendingTraceToolTurns?.has(entry.turnId)) &&
+          !segments.some((segment) => segment.collapsible)
+        )
+          segments.push({ start: blocks.length, blocks: [], collapsible: true });
         const showFailureFallback =
           !terminal?.suppressFailureNotice && !detailedFailureTurns.has(entry.turnId);
         const waitingNotice = lastTurnEntry
@@ -1830,6 +1841,7 @@ export function useConversationProjection(
         timing?.turnStartedAtMs,
         timing?.turnFinishedAtMs,
         lastEntryByTurn.get(turnId ?? '') === entry,
+        turnId && deferredTools?.turns.has(turnId),
         turnId && pendingTraceToolTurns?.has(turnId),
         !!turnId && inputTurns.has(turnId),
         missingEarlierHistory && !!turnId && !contiguousInputTurns.has(turnId),
@@ -1876,6 +1888,7 @@ export function useConversationProjection(
     renderTurnDetails,
     renderToolActivity,
     traceTurns,
+    deferredTools,
     pendingTraceToolTurns,
     renderReasoning,
     historyEntryFacts,

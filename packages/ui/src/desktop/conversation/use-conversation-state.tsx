@@ -75,6 +75,7 @@ export function useConversationState({
   focusMessage,
   renderToolActivity,
   traceTurns = false,
+  deferredTools,
   pendingTraceToolTurns,
   renderReasoning,
   forkDivider,
@@ -157,6 +158,11 @@ export function useConversationState({
   renderToolActivity?: (messages: readonly Message[], state: ToolActivityState) => ReactNode;
   /** Native conversation: group consecutive reasoning and tools around public prose. */
   traceTurns?: boolean;
+  /** Saved tool runs requiring presentation facts only after visibility or disclosure. */
+  deferredTools?: {
+    turns: ReadonlyMap<string, 'open' | 'visible'>;
+    request: (ids: readonly string[]) => void;
+  };
   /** Saved Turns with receipts whose first presentation is still being verified. */
   pendingTraceToolTurns?: ReadonlySet<string>;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
@@ -167,6 +173,16 @@ export function useConversationState({
 }) {
   const traceContentId = useId();
   const presented = useRef(false);
+  // Warm readers restore their saved anchor. Only a fresh native reader starts
+  // at the end, and only once its first real rows have mounted.
+  const [openAtEnd] = useState(
+    () =>
+      windowHistory &&
+      !initialReading &&
+      !restoreViewport &&
+      !retainedPresentation &&
+      !focusMessage,
+  );
   const readyHistoryListener = useRef<typeof onOpeningNeedsHistory>(undefined);
   const [openingViewportReady, setOpeningViewportReady] = useState(false);
   const missingEarlierHistory = historyStart === 'unconfirmed';
@@ -811,6 +827,8 @@ export function useConversationState({
     renderTurnOutputs,
     windowHistory,
     committedOpenTurns,
+    deferredTools,
+    toolReadActive: activity.readActive,
     pendingTraceToolTurns,
     committedTraceProcesses,
     renderReasoning,
@@ -828,6 +846,7 @@ export function useConversationState({
     showAllHistory,
     focusMessage,
     openingLayoutPending,
+    openAtEnd,
     restoringRows,
     reading,
     following,

@@ -4,7 +4,9 @@ import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeFileChange } from './file-changes-bridge';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
+import { historyPublication } from './native-history-publication';
 import { nativeReadDeadline } from './native-read-deadline';
+import { sameToolHistory } from './native-tool-facts';
 import { sameToolReceipt } from './native-tool-messages';
 
 type FileTargetRead = { receipt: Message; entry?: NativeFileChange };
@@ -44,10 +46,13 @@ export function useNativeFileTargets({
     historyEpoch,
     includeRead,
   ]);
+  const source = useRef(messages);
+  if (!sameToolHistory(source.current, messages)) source.current = messages;
+  const toolHistory = source.current;
   const receipts = useMemo(
     () =>
       hasSelection
-        ? messages.filter((message) => {
+        ? toolHistory.filter((message) => {
             if (
               message.role !== 'tool' ||
               message.status !== 'complete' ||
@@ -63,7 +68,7 @@ export function useNativeFileTargets({
             }
           })
         : [],
-    [hasSelection, messages, includeRead],
+    [hasSelection, toolHistory, includeRead],
   );
   const eligible = useRef(receipts);
   if (
@@ -115,6 +120,9 @@ export function useNativeFileTargets({
     }
     if (suspended) return;
     publish(true);
+    const publication = historyPublication(() => {
+      if (active) publish(true);
+    });
     void (async () => {
       const pending = candidates.filter((receipt) => {
         const previous = current.read.get(receipt.id);
@@ -155,15 +163,18 @@ export function useNativeFileTargets({
             receipt,
             entry: page.entries.find((entry) => entry.messageId === receipt.id),
           });
-        publish(true);
+        publication.schedule();
       }
+      publication.cancel();
       if (active) publish(false);
     })().catch(() => {
+      publication.cancel();
       if (active)
         publish(false, displayText('content', 'someToolRecordsAreUnavailableFileOperations'));
     });
     return () => {
       active = false;
+      publication.cancel();
       if (readId)
         void bridge.request({ method: 'fileChanges.close', generation, readId }).catch(() => {});
     };

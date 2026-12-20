@@ -143,6 +143,7 @@ export function useConversationInput(
     compressionProgress,
     manualCompressionNotice,
     toolMessages,
+    historyTools,
     executionRecords,
     manualCompressionCommands,
     rejectedManualCompression,
@@ -956,6 +957,11 @@ export function useConversationInput(
   }, [firstSaved, firstInputIdentity]);
   const failureNoticesSince = failureNoticeWindow.current;
   const displayLanguage = useLanguage();
+  const projectedMessages = useMemo(
+    () =>
+      historyTools.hasOmitted ? displayMessages.filter(historyTools.include) : displayMessages,
+    [displayMessages, historyTools],
+  );
   const freshTranscript = useMemo(() => {
     if (!readingParent || !selection) {
       transcriptProjection.current.clear();
@@ -997,8 +1003,8 @@ export function useConversationInput(
       );
     return transcriptProjection.current.project(bridge, boundary, verifiedReplyRevision, {
       messages: scopedRuns.size
-        ? displayMessages.filter((message) => !waitingForCompressionView(message))
-        : displayMessages,
+        ? projectedMessages.filter((message) => !waitingForCompressionView(message))
+        : projectedMessages,
       runs: runMessages.runs,
       tools: toolMessages.entries,
       pendingToolMessages: toolMessages.pendingMessageIds,
@@ -1027,6 +1033,7 @@ export function useConversationInput(
     bridge,
     readingParent,
     displayMessages,
+    projectedMessages,
     runMessages.runs,
     toolMessages.entries,
     toolMessages.pendingMessageIds,
@@ -1105,9 +1112,9 @@ export function useConversationInput(
         bridge,
         boundary: transcriptBoundary,
         key: transcriptKey,
-        messages: displayMessages,
+        messages: projectedMessages,
         replies: verifiedReplyBodies.current.size
-          ? displayMessages.map((message) =>
+          ? projectedMessages.map((message) =>
               verifiedReplyBodies.current.get(JSON.stringify([replyDisplayScope, message.id])),
             )
           : [],
@@ -1120,7 +1127,7 @@ export function useConversationInput(
       bridge,
       transcriptBoundary,
       transcriptKey,
-      displayMessages,
+      projectedMessages,
       replyDisplayScope,
       verifiedReplyRevision,
       freshTranscript,

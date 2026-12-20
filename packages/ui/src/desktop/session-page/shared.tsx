@@ -348,6 +348,7 @@ export interface SessionPageProps {
   renderMessageActions?: (message: Message) => ReactNode;
   renderToolActivity?: (messages: readonly Message[], state: ToolActivityState) => ReactNode;
   traceTurns?: boolean;
+  deferredTools?: React.ComponentProps<typeof Conversation>['deferredTools'];
   pendingTraceToolTurns?: React.ComponentProps<typeof Conversation>['pendingTraceToolTurns'];
   openingInputIds?: ReadonlySet<string>;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;

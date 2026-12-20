@@ -180,6 +180,7 @@ export function renderSessionPage(
     pendingReading,
     runMessages,
     toolMessages,
+    historyTools,
     fileTargets,
     waitingForPlanReview,
     choiceIdentity,
@@ -595,6 +596,7 @@ export function renderSessionPage(
       historyEntryFacts={historyEntryFacts}
       plainHistoryFacts={plainHistoryFacts}
       traceTurns
+      deferredTools={historyTools.disclosure}
       pendingTraceToolTurns={pendingTraceToolTurns}
       renderReasoning={(model, open) => {
         const message = model.reasoningSource && messagesById.get(model.reasoningSource);

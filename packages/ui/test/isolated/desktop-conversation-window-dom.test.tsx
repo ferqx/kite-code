@@ -1163,3 +1163,23 @@ test('an active streaming row stays mounted across distant reads without mountin
     await f.close();
   }
 });
+
+test('cold async history gives the scroller its first content only when real rows arrive', async () => {
+  const f = await fixture(0);
+  try {
+    await f.render({ windowHistory: true, loading: true, messages: [] });
+    const viewport = f.viewport();
+    expect(viewport.querySelector('.reading-column')).toBeNull();
+    await f.render({ loading: false, messages: messages(220) });
+    expect(f.viewport()).toBe(viewport);
+    expect(viewport.hasAttribute('data-pending-scroll')).toBe(false);
+    expect(viewport.scrollTop).toBe(viewport.scrollHeight - viewport.clientHeight);
+    expect(f.row('u-219')).toBeDefined();
+    expect(f.row('u-0')).toBeUndefined();
+    await f.scroll(100);
+    await f.render({ messages: messages(221) });
+    expect(viewport.scrollTop).toBe(100);
+  } finally {
+    await f.close();
+  }
+});

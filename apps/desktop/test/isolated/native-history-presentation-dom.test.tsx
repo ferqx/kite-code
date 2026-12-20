@@ -1317,3 +1317,64 @@ test('late verified child directory updates its direct row without replacing exp
     await f.close();
   }
 });
+
+test('closed saved reads wait for the process and retain their verified facts when reopened', async () => {
+  const f = fixture(false, false, false, { foldedReads: true });
+  const requests = () => f.requests.filter((r) => r.method === 'toolMessages.list');
+  const elapsed = () => f.host.querySelector<HTMLButtonElement>(elapsedTrigger);
+  try {
+    await f.render(false);
+    await f.release('runs');
+    await f.until(
+      () => !!elapsed() && f.host.querySelector('.history-panel')?.hasAttribute('inert') === false,
+    );
+    const header = elapsed()!;
+    const reply = f.host.querySelector('[data-message-id="final"]');
+    expect(reply).not.toBeNull();
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(requests()).toHaveLength(0);
+    await act(async () => header.click());
+    await f.until(() => f.pending('tools') === 1);
+    expect(requests()[0]).toMatchObject({ messageIds: ['tool-1', 'tool-2'] });
+    expect(elapsed()).toBe(header);
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    await f.release('tools');
+    await f.until(() => !!f.host.querySelector('.conversation-trace-trigger'));
+    expect(elapsed()).toBe(header);
+    expect(f.host.querySelector('[data-message-id="final"]')).toBe(reply);
+    await act(async () => header.click());
+    await act(async () => header.click());
+    expect(requests()).toHaveLength(1);
+    expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toContain(
+      '读取了文件',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('a delayed saved tool cannot reopen a closed process or replace its reply', async () => {
+  const f = fixture(false, false, false, { foldedReads: true });
+  try {
+    await f.render(false);
+    await f.release('runs');
+    await f.until(() => !!f.host.querySelector(elapsedTrigger));
+    const header = f.host.querySelector<HTMLButtonElement>(elapsedTrigger)!;
+    const reply = f.host.querySelector('[data-message-id="final"]');
+    await act(async () => header.click());
+    await f.until(() => f.pending('tools') === 1);
+    await act(async () => header.click());
+    await f.release('tools');
+    expect(header.isConnected).toBe(true);
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.querySelector('.conversation-trace-trigger')).toBeNull();
+    expect(f.host.querySelector('[data-message-id="final"]')).toBe(reply);
+    await act(async () => header.click());
+    expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toContain(
+      '读取了文件',
+    );
+    expect(f.requests.filter((r) => r.method === 'toolMessages.list')).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});

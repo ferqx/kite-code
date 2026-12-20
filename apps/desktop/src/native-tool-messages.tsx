@@ -10,6 +10,7 @@ import { nativeLiveAgentWaitDispatchIds } from './native-agent-activity';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { NativeDisplayCache, sameNativeDisplayValue } from './native-display-cache';
 import type { NativeHistoryWindow } from './native-history';
+import { historyPublication } from './native-history-publication';
 import { nativeReadDeadline } from './native-read-deadline';
 import {
   emptyToolFacts,
@@ -980,9 +981,15 @@ export function useNativeToolMessages({
     });
     // Mark the new read as pending now; retaining the last error would report
     // loading=false and let background recovery restart this in-flight request.
-    publish();
+    if (pending.length) publish();
+    let readError = false;
+    const publication = historyPublication(() => {
+      if (active)
+        publish(
+          readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
+        );
+    });
     void (async () => {
-      let readError = false;
       const batches: Message[][] = [];
       if (savedSelection?.canReadHistoryPreviews) {
         pending.reverse();
@@ -1130,9 +1137,15 @@ export function useNativeToolMessages({
                 shellJobRevision: shellJobRevision(message, fact),
               });
             }
-            publish(
-              readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
-            );
+            if (
+              Object.keys(next).length ||
+              (savedSelection?.canReadHistoryPreviews &&
+                messages === batches[0] &&
+                !commandOffsets &&
+                batches.length > 1)
+            )
+              publication.flush();
+            else publication.schedule();
             commandOffsets = next;
             batch = batch.filter((message) => Object.hasOwn(next, message.id));
           } while (batch.length && active);
@@ -1173,20 +1186,17 @@ export function useNativeToolMessages({
               inputReadFailed: true,
             });
           }
-          publish(
-            readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
-          );
+          publication.flush();
         }
       }
-      if (active)
-        publish(
-          readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
-        );
+      publication.flush();
     })().catch(() => {
+      publication.cancel();
       if (active) publish(displayText('activity', 'someToolStatesCouldNotBeVerified'));
     });
     return () => {
       active = false;
+      publication.cancel();
       if (readId)
         void bridge.request({ method: 'toolMessages.close', generation, readId }).catch(() => {});
     };

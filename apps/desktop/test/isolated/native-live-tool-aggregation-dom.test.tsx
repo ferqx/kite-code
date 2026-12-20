@@ -748,10 +748,14 @@ test('Native owner reconciliation stops live tool activity while retaining confi
     expect(f.host.querySelector('[data-status="pending"]')).not.toBeNull();
     expect(f.host.textContent).toContain('已请求停止，等待执行结果。');
     const original = f.facts();
+    const stop = f.host.querySelector<HTMLButtonElement>('button[aria-label="停止任务"]')!;
+    expect(stop.disabled).toBe(false);
     for (const owner of ['unheld', 'unknown'] as const) {
       await f.observeExecutionOwner(owner);
       expect(f.host.querySelectorAll('.response-status')).toHaveLength(0);
-      expect(f.host.querySelectorAll('button[aria-label="停止任务"]')).toHaveLength(0);
+      expect(f.host.querySelector('button[aria-label="停止任务"]') === stop).toBe(true);
+      expect(stop.disabled).toBe(true);
+      stop.click();
       expect(f.host.querySelectorAll('.tool-activity .shimmer')).toHaveLength(0);
       expect(f.host.querySelectorAll('.tool-activity [data-status="running"]')).toHaveLength(0);
       expect(f.host.querySelectorAll('.tool-activity [data-status="pending"]')).toHaveLength(0);
@@ -783,12 +787,16 @@ test('Native directory read failure cannot revive unconfirmed activity and stale
   try {
     await f.render();
     await f.start();
+    const stop = f.host.querySelector<HTMLButtonElement>('button[aria-label="停止任务"]')!;
+    expect(stop.disabled).toBe(false);
     for (const owner of ['unheld', 'unknown', 'held'] as const) {
       await f.observeExecutionOwner(owner);
       await f.observeDirectoryUnavailable(true);
       expect(f.host.querySelectorAll('.response-status')).toHaveLength(0);
       expect(f.host.querySelectorAll('.tool-activity.is-running')).toHaveLength(0);
-      expect(f.host.querySelectorAll('button[aria-label="停止任务"]')).toHaveLength(0);
+      expect(f.host.querySelector('button[aria-label="停止任务"]') === stop).toBe(true);
+      expect(stop.disabled).toBe(true);
+      stop.click();
       expect(f.host.textContent).not.toContain('执行状态待核实');
       expect(f.host.textContent).not.toContain('上次确认状态');
       expect(f.host.textContent).not.toContain('状态待核对');

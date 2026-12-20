@@ -57,6 +57,7 @@ export function useConversationViewport(
     focusMessage,
     preserveReadingAnchor,
     openingLayoutPending,
+    openAtEnd,
     restoringRows,
     reading,
     following,
@@ -76,6 +77,7 @@ export function useConversationViewport(
     messageNavigation,
     plainHistoryFacts,
     traceTurns,
+    deferredTools,
     pendingTraceToolTurns,
     diagnostics,
     openFile,
@@ -581,6 +583,74 @@ export function useConversationViewport(
     retainedEntries,
     plainHistory,
   ]);
+  useEffect(() => {
+    const root = viewport.current;
+    const column = content.current;
+    if (
+      !conversationState.toolReadActive ||
+      !deferredTools?.turns.size ||
+      !root ||
+      !column ||
+      loading ||
+      showAllHistory ||
+      openingLayoutPending
+    )
+      return;
+    const requested = new Set<string>();
+    const targets = new Map<Element, string[]>();
+    const Observer = root.ownerDocument.defaultView?.IntersectionObserver;
+    // Overscan and transient measurement rows are not evidence of visibility.
+    // Explicit expansion and restored open processes take priority over observation.
+    for (const node of column.children) {
+      const index = Number(node.getAttribute('data-index'));
+      if (!node.hasAttribute('data-index') || index === forkIndex) continue;
+      for (const { turnId } of visibleEntries[
+        forkIndex >= 0 && index > forkIndex ? index - 1 : index
+      ] ?? []) {
+        if (!turnId) continue;
+        const mode = deferredTools.turns.get(turnId);
+        if (!mode) continue;
+        if (traceProcesses.get(`turn:${turnId}:complete`)?.open) requested.add(turnId);
+        else if (mode === 'visible') {
+          if (!Observer) requested.add(turnId);
+          else targets.set(node, [...(targets.get(node) ?? []), turnId]);
+        }
+      }
+    }
+    if (requested.size) deferredTools.request([...requested]);
+    if (!Observer || !targets.size) return;
+    let active = true;
+    const observer = new Observer(
+      (changes) => {
+        if (!active || !root.isConnected || root.closest('[hidden], [inert]')) return;
+        const ids = new Set(
+          changes.flatMap((change) =>
+            change.isIntersecting && change.intersectionRatio > 0
+              ? (targets.get(change.target) ?? [])
+              : [],
+          ),
+        );
+        if (ids.size) deferredTools.request([...ids]);
+      },
+      { root },
+    );
+    for (const node of targets.keys()) observer.observe(node);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [
+    conversationState.toolReadActive,
+    deferredTools,
+    viewport,
+    content,
+    loading,
+    showAllHistory,
+    openingLayoutPending,
+    visibleEntries,
+    forkIndex,
+    traceProcesses,
+  ]);
   const markerKeys = JSON.stringify(markers.map((marker) => marker.key));
   // Refresh the targets when the mounted input identities change or the cached DOM reconnects.
   // biome-ignore lint/correctness/useExhaustiveDependencies: The staged range determines which of the same message markers are attached.
@@ -809,7 +879,10 @@ export function useConversationViewport(
     ConversationOutputLayoutContext.Provider,
     { value: synchronizeScroll },
     <ClipboardWriteContext.Provider value={writeClipboardText}>
-      <MessageScroller.Provider defaultScrollPosition="start" scrollEdgeThreshold={1}>
+      <MessageScroller.Provider
+        defaultScrollPosition={openAtEnd ? 'end' : 'start'}
+        scrollEdgeThreshold={1}
+      >
         <div className="conversation-container">
           <MessageScroller.Root className="conversation">
             <MessageScroller.Viewport
@@ -921,41 +994,45 @@ export function useConversationViewport(
               }}
             >
               <MessageScroller.Content role="presentation">
-                <div
-                  ref={content}
-                  className="reading-column"
-                  data-measure-rows={measureOffscreenRows || undefined}
-                  data-windowed-history={windowHistory || undefined}
-                >
-                  {!loading &&
-                    (empty && !entryContent.length && !forkDivider && emptyState !== null ? (
-                      <div className="welcome">
-                        <h1>
-                          {emptyState?.title ??
-                            (selected ? uiText('startWithAnIdea') : uiText('continueYourWork'))}
-                        </h1>
-                        <p>
-                          {emptyState?.detail ??
-                            (selected
-                              ? uiText('describeYourGoalOrAProblemTo')
-                              : connected
-                                ? uiText('selectAChatOrCreateOneFor')
-                                : uiText('chooseALocalProjectAndConnectModels'))}
-                        </p>
-                      </div>
-                    ) : (
-                      <>
-                        {!!stagedRows?.from && (
-                          <div
-                            aria-hidden="true"
-                            style={{ height: stagedRows.layout.offsets[stagedRows.from] }}
-                          />
-                        )}
-                        {renderedRows}
-                      </>
-                    ))}
-                </div>
-                <div ref={previewTail} aria-hidden="true" />
+                {(!openAtEnd || !loading) && (
+                  <>
+                    <div
+                      ref={content}
+                      className="reading-column"
+                      data-measure-rows={measureOffscreenRows || undefined}
+                      data-windowed-history={windowHistory || undefined}
+                    >
+                      {!loading &&
+                        (empty && !entryContent.length && !forkDivider && emptyState !== null ? (
+                          <div className="welcome">
+                            <h1>
+                              {emptyState?.title ??
+                                (selected ? uiText('startWithAnIdea') : uiText('continueYourWork'))}
+                            </h1>
+                            <p>
+                              {emptyState?.detail ??
+                                (selected
+                                  ? uiText('describeYourGoalOrAProblemTo')
+                                  : connected
+                                    ? uiText('selectAChatOrCreateOneFor')
+                                    : uiText('chooseALocalProjectAndConnectModels'))}
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            {!!stagedRows?.from && (
+                              <div
+                                aria-hidden="true"
+                                style={{ height: stagedRows.layout.offsets[stagedRows.from] }}
+                              />
+                            )}
+                            {renderedRows}
+                          </>
+                        ))}
+                    </div>
+                    <div ref={previewTail} aria-hidden="true" />
+                  </>
+                )}
               </MessageScroller.Content>
             </MessageScroller.Viewport>
             {navigationOverflow && markers.length > 0 && (

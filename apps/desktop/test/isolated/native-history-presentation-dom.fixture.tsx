@@ -37,6 +37,7 @@ export function fixture(
     unavailableModel?: boolean;
     drafts?: Readonly<Record<string, string>>;
     recentTail?: boolean;
+    foldedReads?: boolean;
     permissionDuringCatchup?: boolean;
     openMessageFile?: () => Promise<NativeResult>;
     planningStop?: 'skip' | 'manual';
@@ -274,6 +275,13 @@ export function fixture(
         : final,
     ),
   ];
+  if (options.foldedReads) {
+    messages[1] = {
+      ...message('read-model', 'assistant', '2', ''),
+      toolCalls: [1, 2].map((i) => ({ id: `call-${i}`, name: 'files.read', arguments: '{}' })),
+    };
+    for (const i of [1, 2]) messages[i + 1] = { ...messages[i + 1]!, toolCallId: `call-${i}` };
+  }
   if (options.recentTail)
     for (const [index, saved] of messages.entries()) {
       messages[index] = {

@@ -334,6 +334,18 @@ async function windowJourney(page: Page, folder: string) {
     (id) => /^[um]-large-[0-9]+$/.test(id),
   );
   const turnCount = source.length / 2;
+  // This legacy fixture deliberately lacks tool definitions in the history.
+  // A visible turn needs its own metadata to distinguish standalone cards.
+  const waitForReceipts = (index: number) =>
+    page.waitForFunction(
+      (id) =>
+        window.initialRenderFixture.events.some(
+          (event) => event.kind === 'tools:metadata' && event.messageIds?.includes(id),
+        ),
+      `tool-large-${index}-0`,
+      { timeout: 5000 },
+    );
+  if (toolsPerTurn) await waitForReceipts(turnCount - 1);
   const waitForTurnFiles = (index: number) =>
     page.waitForFunction(
       (id) =>
@@ -400,7 +412,25 @@ async function windowJourney(page: Page, folder: string) {
   assert.equal(first.top, 0);
   steps.push({ phase: 'oldest', snapshot: first });
   if (toolsPerTurn) {
-    steps.push({ phase: 'select-all', selection: await checkLoadedSelection(page) });
+    await waitForReceipts(0);
+    const firstTurn = page.locator('.agent-turn').first();
+    const disclosure = firstTurn.locator('button.agent-turn-summary');
+    await disclosure.click();
+    await firstTurn.locator('.conversation-trace-trigger').first().waitFor({ timeout: 5000 });
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+    await disclosure.click();
+    const metadata = await page.evaluate(() =>
+      window.initialRenderFixture.events
+        .filter((e) => e.kind === 'tools:metadata')
+        .flatMap((e) => e.messageIds ?? []),
+    );
+    assert.equal(new Set(metadata).size, metadata.length, 'reread the same saved receipt');
+    if (turnCount > 100) assert.ok(metadata.length < (turnCount * toolsPerTurn) / 2);
+    steps.push({
+      phase: 'select-all',
+      metadata: metadata.length,
+      selection: await checkLoadedSelection(page),
+    });
     return steps;
   }
   const jump = page.getByRole('button', { name: '回到最新消息', exact: true });
@@ -965,11 +995,21 @@ try {
             .filter((event) => event.kind === 'tools:metadata' && event.sessionId === 'large')
             .flatMap((event) => event.messageIds ?? []),
         );
-        assert.equal(
-          toolsObserved.size,
-          turns * toolsPerTurn,
-          'tool metadata was missing or raw history was truncated',
+        const allTools = Array.from({ length: turns }, (_, turn) =>
+          Array.from({ length: toolsPerTurn }, (_, tool) => `tool-large-${turn}-${tool}`),
+        ).flat();
+        assert.ok(
+          allTools.every((id) => sourceMessageIds.has(id)),
+          'raw tool history was truncated',
         );
+        assert.ok(toolsObserved.size <= allTools.length);
+        if (turns > 20) {
+          assert.ok(
+            toolsObserved.size < allTools.length / 2,
+            'cold opening read offscreen tool metadata',
+          );
+          assert.ok(!toolsObserved.has('tool-large-0-0'));
+        }
         const folded = await page.evaluate(() => ({
           open: document.querySelectorAll(
             '.conversation-viewport .agent-turn-process[data-state="open"]',

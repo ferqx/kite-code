@@ -431,11 +431,13 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [新对话](src/desktop/NewConversation.tsx)只为宿主确认有提交或本地分支的 Git 项目展示分支与「更多设置」。工具栏分支和设置中的起始分支共用选择器，各自保留所选值。起始分支菜单将实际检出的分支合并到顶部的「当前分支」项，收起时显示分支名。设置内的悬停底色只绘制在可操作的选择框上，开关所在行保持透明，键盘聚焦显示描边。[SessionPage](src/desktop/SessionPage.tsx) 在宿主证实实际会话已创建时，使用真实会话的侧栏和标题并收起输入框上方的新对话设置。[首发工作树工具行](src/desktop/WorktreePreparationActivity.tsx)显示该次尝试的创建进度、取消进度或结果，并在展开内容提供「取消」。后台资源回收阶段沿用该次取消或失败结果。首轮接管使用同一消息与工具行的展示身份。工作树创建和取消由[Desktop owner](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)负责。
 
-[Conversation](src/desktop/Conversation.tsx) 的消息视口使用 shadcn/ui Message Scroller。启用窗口历史时，[TanStack Virtual](src/desktop/conversation/use-conversation-virtualizer.ts) 按稳定条目身份确定挂载范围、测量行高并提供总高度。Message Scroller 提供视口和内容容器，Conversation 统一写入滚动位置并按原消息恢复锚点。其他历史可通过 `content-visibility` 推迟已知行高的离屏布局。首次构建长历史先挂载近期条目，较早的条目以可中断的 React 更新逐批插入。插入时跟随最新内容的视口留在尾部，手动阅读时保持当前消息的位置。键盘全选及消息刻度可立即补齐尚未挂载的已读条目。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。实际窗口验证见 [Desktop owner](../../apps/desktop/docs/conversation.md#大会话首次构建)。
+[Conversation](src/desktop/Conversation.tsx) 的消息视口使用 shadcn/ui Message Scroller。启用窗口历史时，[TanStack Virtual](src/desktop/conversation/use-conversation-virtualizer.ts) 按稳定条目身份确定挂载范围、测量行高并提供总高度。Message Scroller 提供视口和内容容器。首次打开窗口历史时，等消息准备好再挂载消息列与尾部占位，使用 `defaultScrollPosition="end"` 和仅作用于视口的 `data-pending-scroll` 样式完成初始定位。已有阅读位置或定向跳转时使用 `start`，由 Conversation 恢复锚点。后续滚动写入归 Conversation。其他历史可通过 `content-visibility` 推迟已知行高的离屏布局。首次构建长历史先挂载近期条目，较早的条目以可中断的 React 更新逐批插入。插入时跟随最新内容的视口留在尾部，手动阅读时保持当前消息的位置。键盘全选及消息刻度可立即补齐尚未挂载的已读条目。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。实际窗口验证见 [Desktop owner](../../apps/desktop/docs/conversation.md#大会话首次构建)。
 
 会话工具、思考和轮次详情共用按展开状态挂载的内容。首开和恢复只为实际展开的内容建立 DOM，避免挂载时同步查询折叠动画样式。触发器关联同一内容 ID。打开短会话中的工具时保存当时的阅读位置，后续正文首次撑满视口也保持原位置，用户回到底部可恢复跟随。 [折叠内容](src/desktop/DeferredProcessContent.tsx) · [桌面回归](test/isolated/desktop-deferred-process.test.tsx)
 
 [阅读位置](src/desktop/conversation-window.ts)优先跟随视口顶部正在阅读的内容。顶部落在处理过程时，思考详情随后补齐也保持该过程的位置。顶部落在正文时，按原消息身份恢复。[滚动处理](src/desktop/conversation/use-conversation-state.tsx)让尚未投递的手动滚动先确定新位置，避免尺寸观察或流式更新抢先写回旧位置。首屏测量结束后，[输出文件卡](src/desktop/OutputFiles.tsx)只在自身数量发生变化时请求校正。[锚点回归](test/isolated/desktop-conversation-window.test.ts) · [滚动回归](test/isolated/desktop-conversation-scroll.test.tsx)
+
+[会话视口](src/desktop/conversation/use-conversation-viewport.tsx)通过 `deferredTools` 接收需要按可见范围或按展开读取的轮次。仅观察允许读取的当前会话，预挂载和全选不会让整段历史发起工具读取。恢复已展开的过程时直接请求对应轮次。
 
 桌面会话从首次挂载起按视口和邻近条目显示。活动轮次在远离视口时单独保留，未选中的中间历史无需连带挂载。原生滑块越过已挂载范围时同步补齐。宽度变化后旧行高暂供离屏区估算，挂载后按小数像素重测。后到的输出附件改变原行高度，手动阅读继续使用附件出现前的消息锚点，已经贴底的视口随新高度贴底。聚焦行及文本选区覆盖的行保留在树中。已有思维链的折叠容器在后续步骤暂未核实期间继续使用原开合状态。[行高与锚点](src/desktop/conversation-window.ts) · [思维链](src/desktop/ConversationTrace.tsx)
 
