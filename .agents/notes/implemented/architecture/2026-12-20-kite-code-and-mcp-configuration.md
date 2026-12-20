@@ -250,14 +250,9 @@ headersFromEnv 非空时禁止 bearer、credential、oauth。声明不能指定 
 
 Profile 继续保存会话、审批、连接、认证绑定和运行数据。全局声明独立于 Profile 备份恢复，恢复单个 Profile 不覆盖其他 Profile 共用文件。保留[原备份决定](../../implemented/architecture/2026-10-07-profile-mcp-configuration-assets.md)的私有资产保护与恢复后重新准入，调整声明归属。旧配置不兼容不等于放宽历史数据保护。
 
-### 显式离线迁移
-
-跨设备升级时可从源码仓库运行[一次性迁移命令](../../../../apps/service/scripts/migrate-configuration.ts)。预览只解析本机配置，显式 `--apply` 才能导入当前设备旧凭据并发布。全局与项目分别执行，已有全局服务文件优先。旧凭据库与独立来源文件保持原状，原地替换前保存私有原文备份，备份可能含明文。每个文件分别比较版本和原子写入，主文件先于服务声明。凭据、授权和登录态不经 Git 同步。[隔离迁移测试](../../../../apps/service/test/isolated/configuration-migration.test.ts)核对预览、重复执行、并发修改、来源隔离与错误保留。
-
 ## Alternatives considered
 
-- 启动时静默改写可能把错误 Profile 的服务提升到全局，也会在普通读取时访问系统凭据库。显式迁移允许升级时自动转换一次，日常解析保持单一格式。
-
+- 已移除旧格式的离线转换命令。只维护当前格式，避免将某个 Profile 的私有服务误导入全局配置或从旧凭据库复制密钥。
 - 独立 providers.json 能独立分发模型目录，但增加文件间同步。用户选择主文件保留 providers。
 - 纯数组短，但无法同时明确表达未来新增资源是否自动加入和排除规则，采用统一选择器。
 - 所有引用强制写来源更明确，但普通配置冗长。默认名称，必要时限定来源。

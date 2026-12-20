@@ -751,15 +751,6 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
   return transport;
 }
 
-// Offline conversion must reject malformed entries before publishing any of them.
-export function validateMcpMigration(servers: JsonObject, scope: 'user' | 'workspace') {
-  for (const [name, entry] of Object.entries(servers)) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) fail('mcp_server_invalid');
-    if (scope === 'workspace' && userOnlyFields(entry)) fail('mcp_user_configuration_required');
-    normalize(entry, {});
-  }
-}
-
 /** Validate host-projected declarations without changing legacy HTTP source identities. */
 function managedPlugins(options: McpSourceOptions): ManagedPluginMcpSource[] {
   let selected: readonly ManagedPluginMcpSource[];

@@ -609,8 +609,6 @@ paired 测试使用真实 Bun child、固定 Model、显式外部效果 ledger �
 
 默认装配只创建一个用户配置适配器，配置管理与 Skills 目录复用该实例。Provider 保存按本批新增名称一次读取原格式和分配稳定路由，不为每个模型重复读取文件；目标字节 ETag、完整 read-set、凭据存储与最终发布检查保持原顺序。用户文件路径只由[纯路径函数](src/user-configuration-path.ts) `userConfigurationPath(home)` 构造，默认用户源明确传入宿主 homedir，测试必须传入自有 HOME。跨 workspace 的 HOME、路径函数和配对子进程环境通过相对导入 Service 所属的[单一测试辅助](test/fixtures/user-configuration-fixture.ts)提供；源码外 Node 窗口 driver 接收调用方已经算好的同一路径，不引入 Service 测试包。测试辅助不进入产品装配或发行构建。直接指定文件的测试仍显式注入 `userConfigurationPath`，避免测试读取开发者的真实用户配置。
 
-[离线迁移](scripts/migrate-configuration.ts)通过仓库命令 `bun run config:migrate` 显式运行。[旧格式转换](scripts/legacy-configuration.ts)只供此命令使用。预览无写入和凭据访问，执行时从本机旧 user-models 或旧文件导入模型密钥，校验目标 Profile 内新引用后才发布。不会删除旧凭据。写入有明确失败时撤销未发布的新引用，结果未知时保留供核实。先发布主配置，再发布 MCP，每个文件独立使用锁和读取版本。验证见[隔离测试](test/isolated/configuration-migration.test.ts)。
-
 [配置文件解析](src/configuration-document.ts)分别校验用户和项目主文件。[用户配置源](src/user-configuration.ts)将 `providers.<alias>.models.<name>` 投影到内部模型目录。文件中的 `agent.model` 与角色路由使用 `alias:name`，配置管理和运行绑定沿用稳定的内部 ID。连接协议由提供商及显式 protocol 决定，禁止跨协议回退。设置编辑按原始 ETag 和完整读取集写回声明。命名搜索服务以配置键保存，设置接口只传递不透明的绑定 ID。模型选项支持 temperature、topP、maxOutputTokens、reasoningEffort，活动 Run 冻结已选路由与参数。
 
 模型和 MCP 的 OS 凭据均由当前 Profile 的 `service:kite-agent/accountNamespace:profile-<profileAccessKey>` 管理。主文件只保存 credentialRef。缺失时不能使用其他 Profile 的密钥。读取列表不解析密钥，公开 DTO 与 Run 快照不携带明文。临时后端只可由可信宿主显式注入。

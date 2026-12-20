@@ -24,8 +24,6 @@
 
 模型连接位于 `providers.<别名>`，模型目录位于该连接的 `models` 对象。全局默认模型使用 `agent.model`，例如 `local:qwen3:32b`。密钥通过系统凭据库管理，文件仅保存引用。工具、技能和 MCP 选择分别位于 `agent.tools`、`agent.skills`、`agent.mcp`。字段取值和覆盖规则见[配置范围](../../../features/models-and-configuration.md#配置范围)。
 
-仍使用旧的 `provider` 或顶层 `models[]` 时，在仓库根目录执行 `bun run config:migrate` 预览并按[一次性迁移旧配置](../../../features/models-and-configuration.md#一次性迁移旧配置)转换。
-
 ## 统一入口设置
 
 `bun run tui:dev` 和正式 TUI 的 `/model`、`/effort`、首次配置统一使用用户级模型 API，不按 Workspace 保存。所有配置可用的模型均提供完整 effort 档位，实际请求发送 `reasoning_effort`；模型服务决定如何处理。清除 override 后以重读事实为准。操作见[模型设置](../guides/models-and-settings.md#统一-tui-的模型设置)。

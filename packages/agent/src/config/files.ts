@@ -218,9 +218,7 @@ function writeTemporary(path: string, bytes: Uint8Array, privateParent = true): 
   }
 }
 /** Host-supplied scope path only. No configuration discovery or legacy fallback. */
-export function readConfigurationFile(
-  options: ConfigurationFileOptions & { strictJson?: boolean },
-): ConfigurationDocument {
+export function readConfigurationFile(options: ConfigurationFileOptions): ConfigurationDocument {
   options = {
     ...options,
     windowsPathSecurity: options.windowsPathSecurity ?? defaultWindowsPathSecurity(),
@@ -228,13 +226,6 @@ export function readConfigurationFile(
   const path = hostPath(options.path);
   windowsConfigPath(path, options, true);
   const raw = readRaw(path, limit(options), options.windowsPathPolicy === 'private');
-  if (options.strictJson) {
-    try {
-      JSON.parse(raw.text);
-    } catch {
-      throw new ConfigurationError('invalid_json');
-    }
-  }
   return { path, exists: raw.exists, etag: raw.etag, value: parseDocument(raw.text) };
 }
 /** Validate before format adaptation as well as file publication; performs no I/O. */
@@ -400,28 +391,9 @@ export function inspectConfigurationFile(options: ConfigurationFileOptions): {
   }
 }
 
-type Replacement = ConfigurationFileOptions & { ifMatch: string; value: JsonObject };
 /** Explicit repair only; preserves a private bounded copy of the exact invalid original. */
-export function repairConfigurationFile(options: Replacement) {
-  return replaceDocument(options);
-}
-
-/** Offline host only. The caller validates the target schema before publication. */
-export function migrateConfigurationFile(
-  options: Replacement & { backupDirectory: string; checkSources: () => void },
-) {
-  const name = basename(options.path);
-  if (name !== 'kite-code.jsonc' && name !== 'mcp.json')
-    throw new ConfigurationError('invalid_configuration_path');
-  return replaceDocument(options, {
-    backupDirectory: options.backupDirectory,
-    checkSources: options.checkSources,
-  });
-}
-
-function replaceDocument(
-  options: Replacement,
-  migration?: { backupDirectory: string; checkSources: () => void },
+export function repairConfigurationFile(
+  options: ConfigurationFileOptions & { ifMatch: string; value: JsonObject },
 ): ConfigurationDocument & { readonly backupRef: string } {
   options = {
     ...options,
@@ -430,7 +402,7 @@ function replaceDocument(
   const requested = hostPath(options.path);
   const maxBytes = limit(options);
   object(options.value);
-  if (!migration || basename(requested) !== 'mcp.json') assertNoCredentialBody(options.value);
+  assertNoCredentialBody(options.value);
   if (!/^[0-9a-f]{64}$/.test(options.ifMatch))
     throw new ConfigurationError('invalid_configuration_edit');
   const text = `${JSON.stringify(options.value, null, 2)}\n`;
@@ -439,65 +411,53 @@ function replaceDocument(
   let temporary: string | undefined;
   let published = false;
   try {
-    if (migration) configurationParent(dirname(requested), options);
     const parent = realpathSync(dirname(requested));
     const path = join(parent, basename(requested));
     windowsConfigPath(path, options);
     lock = acquireFileLock(`${path}.lock`, 'exclusive', options.windowsPathSecurity);
     const original = readRaw(path, maxBytes, options.windowsPathPolicy === 'private');
     if (original.etag !== options.ifMatch) throw new ConfigurationError('configuration_conflict');
-    if (migration) {
+    let invalid = false;
+    try {
       parseDocument(original.text);
-      migration.checkSources();
-    } else {
-      let invalid = false;
-      try {
-        parseDocument(original.text);
-      } catch (error) {
-        invalid = error instanceof ConfigurationError && error.code === 'invalid_jsonc';
-      }
-      if (!original.exists || !invalid)
-        throw new ConfigurationError('configuration_repair_not_required');
+    } catch (error) {
+      invalid = error instanceof ConfigurationError && error.code === 'invalid_jsonc';
     }
-    if (original.exists) {
-      const backupDirectory = migration?.backupDirectory ?? join(parent, '.config-repair-backups');
-      if (!existsSync(backupDirectory))
-        privateDirectory(backupDirectory, options.windowsPathSecurity);
-      const directory = lstatSync(backupDirectory);
-      if (
-        !directory.isDirectory() ||
-        directory.isSymbolicLink() ||
-        (process.platform !== 'win32' &&
-          ((directory.mode & 0o077) !== 0 ||
-            (process.getuid && directory.uid !== process.getuid())))
-      )
+    if (!original.exists || !invalid)
+      throw new ConfigurationError('configuration_repair_not_required');
+    const backupDirectory = join(parent, '.config-repair-backups');
+    if (!existsSync(backupDirectory))
+      privateDirectory(backupDirectory, options.windowsPathSecurity);
+    const directory = lstatSync(backupDirectory);
+    if (
+      !directory.isDirectory() ||
+      directory.isSymbolicLink() ||
+      (process.platform !== 'win32' &&
+        ((directory.mode & 0o077) !== 0 || (process.getuid && directory.uid !== process.getuid())))
+    )
+      throw new ConfigurationError('configuration_path_unsafe');
+    defaultWindowsPathSecurity()?.verifyDirectory(backupDirectory);
+    const backup = join(backupDirectory, `${basename(path)}.${original.etag}.invalid.jsonc`);
+    if (!existsSync(backup)) {
+      if (readdirSync(backupDirectory).length >= 16)
+        throw new ConfigurationError('configuration_backup_limit');
+      writeTemporary(backup, original.bytes);
+    } else {
+      if (readRaw(backup, maxBytes, true).etag !== original.etag)
         throw new ConfigurationError('configuration_path_unsafe');
-      defaultWindowsPathSecurity()?.verifyDirectory(backupDirectory);
-      const backup = join(
-        backupDirectory,
-        `${basename(path)}.${original.etag}.${migration ? 'original' : 'invalid'}.jsonc`,
-      );
-      if (!existsSync(backup)) {
-        if (readdirSync(backupDirectory).length >= 16)
-          throw new ConfigurationError('configuration_backup_limit');
-        writeTemporary(backup, original.bytes);
-      } else {
-        if (readRaw(backup, maxBytes, true).etag !== original.etag)
-          throw new ConfigurationError('configuration_path_unsafe');
-        if (process.platform !== 'win32') chmodSync(backup, 0o600);
+      if (process.platform !== 'win32') chmodSync(backup, 0o600);
+    }
+    if (process.platform !== 'win32') {
+      const backupFd = openSync(backupDirectory, constants.O_RDONLY);
+      try {
+        fsyncSync(backupFd);
+      } finally {
+        closeSync(backupFd);
       }
-      if (process.platform !== 'win32') {
-        const backupFd = openSync(backupDirectory, constants.O_RDONLY);
-        try {
-          fsyncSync(backupFd);
-        } finally {
-          closeSync(backupFd);
-        }
-      }
-      if (options.windowsPathSecurity) {
-        options.windowsPathSecurity.secureFile(backup);
-        options.windowsPathSecurity.verifyFile(backup);
-      }
+    }
+    if (options.windowsPathSecurity) {
+      options.windowsPathSecurity.secureFile(backup);
+      options.windowsPathSecurity.verifyFile(backup);
     }
     temporary = join(parent, `.${basename(path)}.${randomUUID()}.tmp`);
     writeTemporary(temporary, Buffer.from(text, 'utf8'), options.windowsPathPolicy === 'private');
@@ -508,7 +468,6 @@ function replaceDocument(
       windowsConfigPath(path, options);
     }
     if (options.windowsPathSecurity) options.windowsPathSecurity.secureFile(temporary);
-    migration?.checkSources();
     renameSync(temporary, path);
     published = true;
     temporary = undefined;
@@ -525,9 +484,7 @@ function replaceDocument(
     if (published) throw new ConfigurationError('configuration_publication_uncertain');
     if (error instanceof ConfigurationError) throw error;
     if (error instanceof LockBusyError) throw new ConfigurationError('configuration_busy');
-    throw new ConfigurationError(
-      published ? 'configuration_publication_uncertain' : 'configuration_unavailable',
-    );
+    throw new ConfigurationError('configuration_unavailable');
   } finally {
     if (temporary)
       try {

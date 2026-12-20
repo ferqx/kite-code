@@ -56,12 +56,10 @@ export {
   readMcpSourceEntryPreview,
   readMcpSources,
   userMcpSourceBinding,
-  validateMcpMigration,
   writeMcpSourceEntry,
   writeMcpSourceMetadata,
   writeUserMcpSourceCredentialBinding,
 } from './mcp-sources';
-export { migrateConfigurationFile } from './migration';
 export { validInitialModelSettings, validRemovedModelNames } from './model-settings';
 export {
   createOsCredentialBackend,
