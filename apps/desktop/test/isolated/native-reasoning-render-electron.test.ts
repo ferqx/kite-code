@@ -15,6 +15,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
 import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
 import { buildNativeDriver } from '../native-driver-build.fixture';
@@ -77,8 +78,12 @@ test.skipIf(process.platform !== 'darwin')(
             send({ reasoning_content: 'PRIVATE_REASONING_SENTINEL '.repeat(20000) });
           else if (stage === 'stage-prose')
             send({ content: 'PUBLIC_STAGE_PROSE: I will read the isolated file.' });
+          else if (stage === 'stage-code') send({ content: ' Checking `windows_setup' });
+          else if (stage === 'stage-end') send({ content: '_native_build_failed` and retrying.' });
           else if (stage === 'tool-reasoning')
-            send({ reasoning_content: 'PRIVATE_REASONING_SENTINEL_TOOL_MODEL' });
+            send({
+              reasoning_content: `PRIVATE_REASONING_SENTINEL_TOOL_MODEL\n${'核对工具结果。\n'.repeat(60)}`,
+            });
           else if (stage === 'tool' || stage === 'pure-tool') {
             send(
               {
@@ -139,16 +144,14 @@ test.skipIf(process.platform !== 'darwin')(
       writeFileSync(
         configuration.path,
         JSON.stringify({
-          modelId: 'fixture',
-          models: [
-            {
-              id: 'fixture',
-              provider: 'compatible',
-              model: 'fixture',
+          providers: {
+            lab: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixture: {} },
             },
-          ],
-          tools: [{ id: 'files.read', definitionVersion: '5' }],
+          },
+          agent: { model: 'lab:fixture', tools: { mode: 'selected', include: ['files.read'] } },
         }),
       );
       const repository = resolve(import.meta.dir, '../../../..');
@@ -187,6 +190,7 @@ test.skipIf(process.platform !== 'darwin')(
           root,
           electron,
           provider.url.href.replace(/\/$/, ''),
+          routeId('lab', 'fixture'),
         ],
         {
           stdin: 'ignore',

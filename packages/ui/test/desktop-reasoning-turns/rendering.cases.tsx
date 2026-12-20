@@ -51,7 +51,7 @@ export function registerRenderingTests() {
 
   test.each([
     1200, 6400,
-  ])('reasoning body of %ipx opens and closes without sizing or animation', async (height) => {
+  ])('reasoning body of %ipx uses the same exit lifecycle without measuring height', async (height) => {
     await withConversationRoot(async (host, root) => {
       const messages: Message[] = [
         { ...user('input'), turnId: 'run' },
@@ -87,11 +87,17 @@ export function registerRenderingTests() {
       await act(async () => toggle.click());
       const body = toggle.nextElementSibling!;
       Object.defineProperty(body, 'clientHeight', { value: height });
-      body.getAnimations = () => {
-        throw Error('static disclosure must not wait for an animation');
-      };
+      const exit = Promise.withResolvers<void>();
+      body.getAnimations = () => [
+        {
+          animationName: 'collapsible-motion-collapse',
+          finished: exit.promise,
+        } as unknown as Animation,
+      ];
       await act(async () => toggle.click());
-      expect(body.hasAttribute('data-static-disclosure')).toBe(true);
+      expect(body.hasAttribute('inert')).toBe(true);
+      expect(body.textContent).toBe('思考正文');
+      await act(async () => exit.resolve());
       expect(body.hasAttribute('hidden')).toBe(true);
       expect(body.textContent).toBe('');
       expect(toggle.getAttribute('aria-expanded')).toBe('false');

@@ -269,9 +269,6 @@ export function ConversationTrace({
       {grouped && notice}
       <DeferredProcessContent
         trace
-        staticLayout={steps.every(
-          (step) => step.settled && (step.role === 'thinking' || step.status === 'completed'),
-        )}
         id={panelId}
         data-direct-step={!grouped || undefined}
         open={grouped ? open : 'inline'}
@@ -358,7 +355,6 @@ export function ConversationTrace({
                   {canRead && (
                     <DeferredProcessContent
                       trace
-                      staticLayout={step.settled}
                       id={reasoningPanelId}
                       open={reasoningOpen}
                       className="conversation-reasoning-body"

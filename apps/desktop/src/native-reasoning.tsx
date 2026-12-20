@@ -4,7 +4,7 @@ import { startTransition, useEffect, useRef, useState } from 'react';
 import { NativeDisplayCache } from './native-display-cache';
 
 const immediateReasoningChars = 32 * 1024;
-const completedReadFeedbackDelayMs = 180;
+const readFeedbackDelayMs = 180;
 
 type ReadAttempt = { revision: string; settled: boolean; retry: number };
 
@@ -34,7 +34,7 @@ export class NativeReasoningCache extends NativeDisplayCache<NativeReasoningBody
   }
 }
 
-function reasoningIdentity(scope: string, original: Message, revision?: string) {
+export function nativeReasoningIdentity(scope: string, original: Message, revision?: string) {
   return {
     key: JSON.stringify([
       scope,
@@ -101,7 +101,7 @@ export function rememberNativeReasoningSnapshot({
   readEpoch?: number;
   cache: NativeDisplayCache<NativeReasoningBody>;
 }) {
-  const identity = reasoningIdentity(scope, original, revision);
+  const identity = nativeReasoningIdentity(scope, original, revision);
   const verified = verifiedReasoningSnapshot({
     original,
     snapshot,
@@ -134,7 +134,7 @@ export function renderNativeReasoning({
 }) {
   // A paused reader can retain verified text; an explicit capability revocation cannot.
   if (!authorized || !original) return null;
-  const identity = reasoningIdentity(scope, original, revision);
+  const identity = nativeReasoningIdentity(scope, original, revision);
   return (
     <NativeReasoning
       key={identity.key}
@@ -296,14 +296,16 @@ export function NativeReasoning({
       : undefined;
   const readable = readActive && available;
   const loading = readable && !problem;
-  const showDelay = settled && open && loading && !bodyText;
-  const feedbackKey = showDelay ? JSON.stringify([revision, readEpoch, retry]) : undefined;
+  // A reasoning step may be finished while its model is still streaming prose.
+  // Keep one feedback deadline across revisions of the same open read.
+  const showDelay = open && loading && !bodyText;
+  const feedbackKey = showDelay ? JSON.stringify([bodyKey, readEpoch, retry]) : undefined;
   useEffect(() => {
     if (feedbackKey === undefined) {
       setSlowRead(undefined);
       return;
     }
-    const timer = setTimeout(() => setSlowRead(feedbackKey), completedReadFeedbackDelayMs);
+    const timer = setTimeout(() => setSlowRead(feedbackKey), readFeedbackDelayMs);
     return () => clearTimeout(timer);
   }, [feedbackKey]);
 

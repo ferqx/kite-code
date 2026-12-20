@@ -524,6 +524,8 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
     expect(reads).toBe(0);
     available = true;
     await render();
+    expect(feedback()).toBeUndefined();
+    await act(async () => Bun.sleep(200));
     expect(feedback()).toBe('loading');
     await fail();
     expect(feedback()).toBe('unavailable');

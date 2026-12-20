@@ -75,6 +75,7 @@ export interface ToolActivityState {
 
 export type TraceProcessPresentation = {
   open: boolean;
+  liveProcess?: boolean;
   liveReply?: { key: string; headerVisible: boolean };
 };
 

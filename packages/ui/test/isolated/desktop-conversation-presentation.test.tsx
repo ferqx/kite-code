@@ -902,15 +902,18 @@ for (const withTrace of [false, true]) {
   });
 }
 
-test('completed tool views ignore unrelated streaming updates but honor own disclosure and evidence', async () => {
+test.each([
+  'completed',
+  'failed',
+] as const)('%s tool views ignore unrelated streaming updates but honor own disclosure and evidence', async (status) => {
   const question: Message = { id: 'ask', role: 'user', text: 'Question', settled: true };
   const tool: Message = {
     id: 'search',
     role: 'tool',
     turnId: 'run',
-    toolName: 'web_search',
-    text: 'Search',
-    status: 'completed',
+    toolName: status === 'failed' ? 'shell_execute' : 'web_search',
+    text: status === 'failed' ? 'exit 1' : 'Search',
+    status,
     settled: true,
   };
   const live: Message = {
@@ -997,5 +1000,84 @@ test('final reply metadata uses reserved turn padding with or without output fil
     expect(dom.window.getComputedStyle(footer).position).toBe('absolute');
   } finally {
     dom.window.close();
+  }
+});
+
+test('a receipt gap between trace steps and prose keeps the open failed shell and reasoning mounted', async () => {
+  const messages: Message[] = [
+    { id: 'ask', role: 'user', text: 'Question', settled: true },
+    {
+      id: 'thought',
+      role: 'thinking',
+      turnId: 'run',
+      reasoningSource: 'model',
+      text: '',
+      settled: true,
+    },
+    {
+      id: 'shell',
+      role: 'tool',
+      turnId: 'run',
+      toolName: 'shell_execute',
+      text: 'failed',
+      status: 'failed',
+      settled: true,
+      shell: {
+        operation: 'execute',
+        command: 'exit 1',
+        output: 'saved output',
+        exitCode: 1,
+        jobStatus: 'failed',
+      },
+    },
+  ];
+  const f = await fixture(messages, false);
+  const turnActivity = { turnId: 'run', status: 'running' } as const;
+  try {
+    await f.render({ traceTurns: true, turnActivity, renderReasoning: () => <p>thought text</p> });
+    for (const selector of [
+      '.conversation-trace > button',
+      '.conversation-reasoning > button',
+      '.shell-activity button[aria-expanded]',
+    ]) {
+      await act(async () => f.host.querySelector<HTMLButtonElement>(selector)!.click());
+    }
+    const output = f.host.querySelector('.shell-output-viewport')!;
+    const thought = f.host.querySelector('.conversation-reasoning-body')!;
+    expect(output.textContent).toContain('saved output');
+    expect(thought.textContent).toContain('thought text');
+    output.scrollTop = 42;
+    const prose: Message = {
+      id: 'reply',
+      role: 'assistant',
+      turnId: 'run',
+      text: 'Phase',
+      settled: false,
+    };
+    const nextShell: Message = {
+      id: 'next',
+      role: 'tool',
+      turnId: 'run',
+      toolName: 'shell_execute',
+      text: 'running',
+      shell: { operation: 'execute', command: 'git status', jobStatus: 'running' },
+      status: 'running',
+      settled: false,
+    };
+    const steps = [...messages, nextShell];
+    for (const update of [
+      { turnActivity: undefined },
+      { turnActivity, messages: steps },
+      { messages: [...steps, prose] },
+      { messages: [...steps, { ...prose, text: 'Phase two' }] },
+    ]) {
+      await f.render(update);
+      expect(f.host.querySelector('.shell-output-viewport') === output).toBe(true);
+      expect(output.scrollTop).toBe(42);
+      expect(f.host.querySelector('.conversation-reasoning-body') === thought).toBe(true);
+      expect(thought.getAttribute('data-state')).toBe('open');
+    }
+  } finally {
+    await f.close();
   }
 });

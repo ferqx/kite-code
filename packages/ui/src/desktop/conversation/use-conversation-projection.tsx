@@ -719,7 +719,7 @@ export function useConversationProjection(
           group.every(
             (row) =>
               row.role === 'tool' &&
-              row.status === 'completed' &&
+              (row.status === 'completed' || row.status === 'failed') &&
               row.settled &&
               !row.executionUnconfirmed &&
               !row.preparationWorktree &&
@@ -1027,18 +1027,19 @@ export function useConversationProjection(
           !finalGroup && lastMessage?.role === 'assistant'
             ? (lastMessage.presentationKey ?? lastMessage.id)
             : undefined;
-        // A settled text snapshot can precede both the activity and final reply
-        // facts. Retain only the already shown same body; do not infer status.
-        const awaitingReplyReceipt =
-          !!liveReplyKey &&
-          previousProcess?.liveReply?.key === liveReplyKey &&
+        // Activity may briefly disappear after a tool receipt or text snapshot.
+        // Preserve the committed parent without inferring a running status.
+        const awaitingActivity =
           lastTurnEntry &&
-          !terminalStatus &&
+          !ended &&
           !sealed &&
-          !unsuccessful &&
           !entry.intermediateReply &&
           !agentSummaryContinuation &&
           (!activity || activity.unavailable);
+        const awaitingReplyReceipt =
+          awaitingActivity && !!liveReplyKey && previousProcess?.liveReply?.key === liveReplyKey;
+        const retainProcess =
+          ongoing || awaitingReplyReceipt || (awaitingActivity && previousProcess?.liveProcess);
         const holdReplyHeader = awaitingReplyReceipt && previousProcess?.liveReply?.headerVisible;
         const showElapsed = lastTurnEntry && ended && (!sealed || finishedDuration !== undefined);
         const shared = sharedTurnSummaries.get(entry.key);
@@ -1226,7 +1227,7 @@ export function useConversationProjection(
         const hasProcess =
           !agentSummaryContinuation &&
           lastTurnEntry &&
-          (sealed || showElapsed || ongoing || awaitingReplyReceipt) &&
+          (sealed || showElapsed || retainProcess) &&
           segments.some((segment) => segment.collapsible);
         const canToggleProcess = hasProcess && !unsuccessful;
         const pendingChildren = blocks.some(
@@ -1236,9 +1237,10 @@ export function useConversationProjection(
           unsuccessful ||
           (expanded[turnKey] ?? (pendingChildren || (previousProcess?.open ?? ongoing)));
         if (!agentSummaryContinuation && lastTurnEntry) {
-          if (ongoing || showElapsed || awaitingReplyReceipt)
+          if (showElapsed || retainProcess)
             traceProcesses.set(turnKey, {
               open,
+              liveProcess: !!(hasProcess && retainProcess),
               ...(liveReplyKey && !unsuccessful && (ongoing || awaitingReplyReceipt)
                 ? {
                     liveReply: {
@@ -1542,8 +1544,7 @@ export function useConversationProjection(
               data-instant-open={
                 (hasProcess &&
                   (unsuccessful ||
-                    ((ongoing || pendingChildren || awaitingReplyReceipt) &&
-                      expanded[turnKey] === undefined))) ||
+                    ((retainProcess || pendingChildren) && expanded[turnKey] === undefined))) ||
                 undefined
               }
               data-restored-expanded={

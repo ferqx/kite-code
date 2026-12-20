@@ -23,7 +23,7 @@ import { NativeMessageText } from '../native-message-text';
 import { readNativeModelOutput } from '../native-model-output';
 import { NativeModelOutputMessage } from '../native-model-output-message';
 import { useNativePageHistory } from '../native-page-history';
-import { rememberNativeReasoningSnapshot } from '../native-reasoning';
+import { nativeReasoningIdentity, rememberNativeReasoningSnapshot } from '../native-reasoning';
 import { nativeToolPresentationKey, readNativeAgentMessageBody } from '../native-tool-messages';
 import { type NativeToolRenderer, renderNativeToolGroup } from '../native-tool-renderer';
 import { nativeReplyKey } from '../native-transcript';
@@ -1297,6 +1297,16 @@ export function useMessagePresentation(
       ...sharedHistoryFacts,
       ...rows.flatMap((row) => {
         const original = messagesById.get(row.reasoningSource ?? row.id);
+        // Prose and public reasoning share a source message, but only a change
+        // to the reasoning reader's own identity or revision invalidates its row.
+        if (original && row.reasoningSource) {
+          const { key, revision } = nativeReasoningIdentity(
+            replyDisplayScope,
+            original,
+            history.current?.inlineReasoningRevision(original),
+          );
+          return [key, revision, original.sessionId, original.outputBody?.readAvailability];
+        }
         const facts: unknown[] = [original];
         if (canForkReply(row, original))
           facts.push(
@@ -1317,8 +1327,6 @@ export function useMessagePresentation(
             );
         }
         if (original && row.role === 'assistant') facts.push(terminalObserved(original));
-        if (original && row.reasoningSource)
-          facts.push(history.current?.inlineReasoningRevision(original));
         if (row.role === 'tool') {
           const tool = toolFactsById.get(row.id);
           const live = liveToolsById.get(row.id);
@@ -1337,7 +1345,7 @@ export function useMessagePresentation(
             child?.sessionId,
             !!child && childReadAvailable,
             JSON.stringify(live),
-            !!live && executionUnconfirmed,
+            (!!live || !!row.shell) && executionUnconfirmed,
             !!live && !!(selection?.viewLoading || selection?.permissionUnavailable),
           );
           if (row.preparationWorktree) {

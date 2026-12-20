@@ -690,6 +690,13 @@ export function ToolActivity({
       !!message.text ||
       (imageOnly && !!renderImages) ||
       (hasChildren?.(message) ?? Boolean(getChildren())));
+  // Closing must not mount a different receipt (or a new aggregate member)
+  // just to animate it out. The next open uses the latest membership.
+  const disclosed = useRef<readonly string[]>([]);
+  const showDetail = Boolean(open && canExpand);
+  useLayoutEffect(() => {
+    if (showDetail) disclosed.current = messages.map((item) => item.presentationKey ?? item.id);
+  }, [showDetail, messages]);
   const preheat = deferredProcessPreheat(
     canExpand && !open && parentDisclosureOpen && !unverified && !metadataPending
       ? () => preheatToolDetails(messages)
@@ -875,7 +882,7 @@ export function ToolActivity({
     </>
   );
   return (
-    <TraceCollapsible asChild open={Boolean(open && canExpand)} onOpenChange={onToggle}>
+    <TraceCollapsible asChild open={showDetail} onOpenChange={onToggle}>
       <article
         className={`message tool-activity${imageOnly ? ' tool-image-activity' : ''}${grouped ? ' tool-activity-aggregate' : ''}${shell ? ' shell-activity' : ''}${agent ? ' child-agent-activity' : ''}${running || pendingReview ? ' is-running' : ''}`}
         data-agent-message-send={
@@ -992,13 +999,20 @@ export function ToolActivity({
         {!agent && !summaryOnly && (
           <DeferredProcessContent
             trace
-            staticLayout={messages.every(
-              (row) => row.settled && row.status === 'completed' && !row.executionUnconfirmed,
-            )}
             id={panelId}
             className="tool-activity-content"
-            open={Boolean(open && canExpand)}
+            open={showDetail}
             render={() => {
+              if (
+                !canExpand ||
+                (!showDetail &&
+                  (messages.length !== disclosed.current.length ||
+                    messages.some(
+                      (item, index) =>
+                        (item.presentationKey ?? item.id) !== disclosed.current[index],
+                    )))
+              )
+                return null;
               // Successful image receipts contain internal metadata, never a text result.
               if (imageOnly && messages.every((item) => item.status === 'completed'))
                 return imageThumbnails();

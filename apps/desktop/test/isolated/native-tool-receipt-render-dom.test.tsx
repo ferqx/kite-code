@@ -1416,6 +1416,13 @@ for (const output of ['', 'command output\n'])
       expect(card?.querySelector('.shell-console-output')?.textContent).toBe(output);
       expect(card?.querySelector('.shell-failure-reason')?.textContent).toBe('原 Shell 启动失败');
       expect(card?.textContent).not.toContain('重试');
+      const viewport = card!.querySelector('.shell-output-viewport')!;
+      viewport.scrollTop = 32;
+      await f.appendReply();
+      expect(f.host.querySelector('.shell-output')).toBe(card);
+      expect(card!.querySelector('.shell-output-viewport')).toBe(viewport);
+      expect(viewport.scrollTop).toBe(32);
+      expect(card!.querySelector('.shell-console-output')?.textContent).toBe(output);
       expect(f.requests.filter((request) => request.method === 'messages.text')).toEqual([]);
       await f.toggle();
       expect(f.host.textContent).not.toContain('原 Shell 启动失败');
