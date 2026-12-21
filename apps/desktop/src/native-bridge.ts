@@ -642,6 +642,12 @@ export type NativeWorktreePreparation = {
   attachmentSessionId?: string;
   hasAttachments?: boolean;
 };
+/** Applied settings commands are observations, not new mutation authority. */
+export type NativeSettingsCommit = {
+  generation: number;
+  storeId: string;
+  commandIds: readonly string[];
+};
 export type NativeState = {
   readonly conversationWorktrees?: readonly (NonNullable<NativeConversationResult['worktree']> & {
     commandId: string;

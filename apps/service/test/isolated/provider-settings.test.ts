@@ -150,7 +150,7 @@ for (const format of ['populated', 'empty'] as const) {
           ...request,
           operation: { ...operation, connectionId: byName('active').connectionId! },
         }),
-      ).rejects.toMatchObject({ code: 'invalid_request' });
+      ).rejects.toMatchObject({ code: 'host_mutation_conflict' });
       expect(f.puts).toBe(1);
       expect(
         (

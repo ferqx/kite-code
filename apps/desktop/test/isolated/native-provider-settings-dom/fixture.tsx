@@ -367,7 +367,9 @@ export function unknownDeletionFixture(
             bridge={bridge}
             generation={generation}
             submissions={[]}
-            onSaved={() => saved++}
+            onSaved={() => {
+              saved++;
+            }}
             editorControl={editorControl}
           />,
         ),
@@ -479,7 +481,9 @@ export function recoveryProvider(
             selection={selected}
             submissions={submissions}
             panelHost={f.panelHost}
-            onSaved={() => saved++}
+            onSaved={() => {
+              saved++;
+            }}
             onRecovered={() => recovered++}
             onError={onError}
           />,

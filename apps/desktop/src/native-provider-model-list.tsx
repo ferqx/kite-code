@@ -26,6 +26,7 @@ type Props = {
   searchRef?: RefObject<HTMLInputElement | null>;
   importedRevision?: number;
   emptyText?: string;
+  summaryText?: string;
 };
 
 /** Identical list and keyboard behaviour for unsaved drafts and existing connections. */
@@ -43,6 +44,7 @@ export function NativeProviderModelList({
   searchRef: externalSearch,
   importedRevision,
   emptyText,
+  summaryText,
 }: Props) {
   const settingsCopy = useTranslation('settings');
 
@@ -89,7 +91,8 @@ export function NativeProviderModelList({
           <span aria-live="polite">
             {typeof updateResult === 'string'
               ? updateResult
-              : settingsCopy('item01Enabled', { 0: String(enabled), 1: String(models.length) })}
+              : (summaryText ??
+                settingsCopy('item01Enabled', { 0: String(enabled), 1: String(models.length) }))}
           </span>
         </h3>
         {refresh && !addingActive && (

@@ -183,7 +183,9 @@ export function fixture(
             storeId="store"
             providerSubmissions={providerSubmissions}
             modelSubmissions={modelSubmissions}
-            onSaved={() => saved++}
+            onSaved={() => {
+              saved++;
+            }}
             onModelWritingChange={onModelWritingChange}
             panelHost={panelHost}
           />

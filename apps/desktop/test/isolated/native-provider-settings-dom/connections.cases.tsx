@@ -142,7 +142,9 @@ export function registerConnectionsTests() {
             bridge={bridge}
             generation={1}
             submissions={[]}
-            onSaved={() => applied++}
+            onSaved={() => {
+              applied++;
+            }}
           />,
         ),
       );
@@ -747,7 +749,9 @@ export function registerConnectionsTests() {
             bridge={bridge}
             generation={1}
             submissions={[]}
-            onSaved={() => applied++}
+            onSaved={() => {
+              applied++;
+            }}
           />,
         ),
       );
@@ -898,7 +902,9 @@ export function registerConnectionsTests() {
                 bridge={bridge}
                 generation={1}
                 submissions={[]}
-                onSaved={() => applied++}
+                onSaved={() => {
+                  applied++;
+                }}
               />,
             ),
           );

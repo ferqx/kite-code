@@ -1,6 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { DesktopEditor } from './file-changes-bridge';
-import type { NativeBridge, NativeRequest, NativeResult } from './native-bridge';
+import type {
+  NativeBridge,
+  NativeRequest,
+  NativeResult,
+  NativeSettingsCommit,
+} from './native-bridge';
 import {
   isNativeSettingsRequest,
   isProfilePluginRequest,
@@ -61,7 +66,7 @@ export function NativeSettingsRoot({
   onClose(): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
-  onSaved(): void;
+  onSaved(commit?: NativeSettingsCommit): void;
   onUnavailable(): void;
 }) {
   const [instanceId] = useState(() => crypto.randomUUID());
@@ -199,7 +204,7 @@ export function NativeSettingsRoot({
             port.reply(instanceId, action.requestId, { ok: false, code });
           }
         })();
-      } else if (action.type === 'saved') current.onSaved();
+      } else if (action.type === 'saved') current.onSaved(action.commit);
       else if (action.type === 'editor') current.onEditorChange(action.editor);
       else if (action.type === 'theme') current.onThemeChange(action.theme);
       else {

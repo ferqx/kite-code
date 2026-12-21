@@ -44,7 +44,9 @@ function Settings({
       onClose={() => port.action(instanceId, { type: 'close' })}
       onEditorChange={(editor) => port.action(instanceId, { type: 'editor', editor })}
       onThemeChange={(theme) => port.action(instanceId, { type: 'theme', theme })}
-      onSaved={() => port.action(instanceId, { type: 'saved' })}
+      onSaved={(commit) =>
+        port.action(instanceId, { type: 'saved', ...(commit ? { commit } : {}) })
+      }
     />
   );
 }

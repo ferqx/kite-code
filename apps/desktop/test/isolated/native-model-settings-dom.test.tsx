@@ -878,6 +878,9 @@ test('the default model can be disabled and re-enabled, including an all-disable
     await act(async () => f.toggle('b').click());
     await act(async () => f.toggle('broken').click());
     expect(current.models.every((model) => !model.enabled)).toBe(true);
+    expect(f.toggle('broken').disabled).toBe(true);
+    expect(f.toggle('broken').title).toBe('配置不完整');
+    await act(async () => f.toggle('broken').click());
     expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(4);
     expect(f.element.querySelectorAll('[role="switch"]:checked')).toHaveLength(0);
     expect(current.defaultModelId).toBe('a');

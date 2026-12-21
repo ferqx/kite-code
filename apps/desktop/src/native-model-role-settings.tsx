@@ -6,6 +6,7 @@ import type {
   NativeModelSettingsSubmission,
   NativeProviderSubmission,
   NativeReasoningEffort,
+  NativeSettingsCommit,
   NativeSettingsRequestPort,
   NativeSettingsSelection,
 } from './native-bridge';
@@ -261,7 +262,7 @@ export function NativeModelRoleSettingsPage({
   storeId?: string;
   modelSubmissions: readonly NativeModelSettingsSubmission[];
   providerSubmissions: readonly NativeProviderSubmission[];
-  onSaved?: () => void | Promise<void>;
+  onSaved?: (commit: NativeSettingsCommit) => void | Promise<void>;
   onModelWritingChange?: (writing: boolean) => void;
 }) {
   const settingsCopy = useTranslation('settings');

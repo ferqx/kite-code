@@ -434,9 +434,22 @@ export class NativeProviderSettings {
         })
     )
       throw new ClientError('network_outcome_unknown');
-    entry.state.phase =
-      receipt.state === 'applied' ? 'applied' : receipt.state === 'failed' ? 'failed' : 'unknown';
     const status = receipt.receipt as Record<string, unknown>;
+    // A terminal service receipt may leave a credential write uncertain while
+    // proving that configuration publication was never attempted. Nothing can
+    // settle that old write through repeated GETs. Keep its separate outcome,
+    // but release the configuration gate so a user can explicitly reconnect.
+    // Unknown configuration publication itself remains blocked.
+    const publicationNotAttempted =
+      receipt.state === 'outcome_unknown' &&
+      status.status === 'outcome_unknown' &&
+      status.configurationState === 'not_attempted';
+    entry.state.phase =
+      receipt.state === 'applied'
+        ? 'applied'
+        : receipt.state === 'failed' || publicationNotAttempted
+          ? 'failed'
+          : 'unknown';
     if (status.credentialState !== undefined)
       entry.state.credentialState =
         status.credentialState as NativeProviderSubmission['credentialState'];
@@ -452,6 +465,11 @@ export class NativeProviderSettings {
     );
     if (!entry) throw new ClientError('configuration_intent_missing');
     if (entry.promise) return entry.promise;
+    // Once the original terminal receipt has been verified and the durable
+    // pending row removed, a duplicate lookup is a local read, not a second
+    // persistence transaction. Otherwise it can reopen a settled settings gate.
+    if (entry.state.phase === 'applied' || entry.state.phase === 'failed')
+      return Promise.resolve(structuredClone(entry.state));
     entry.promise = this.client
       .getHostMutation(commandId, { storeId: entry.input.expectedStoreId })
       .then((receipt) => {

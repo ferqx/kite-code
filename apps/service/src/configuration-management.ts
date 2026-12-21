@@ -1222,13 +1222,24 @@ export function createConfigurationManagement(options: {
       if (operation.initialModelSettings && options.runtime) {
         if ((await options.runtime.getMetadata()).storeId !== input.expectedStoreId)
           throw new AgentError('store_mismatch');
-        const existingNames = new Set(
-          ((rawModels().user.value.models ?? []) as JsonObject[])
-            .filter((entry) => providerConnectionId(entry) === operation.connectionId)
-            .map((entry) => entry.model),
-        );
-        if (operation.initialModelSettings.some((row) => existingNames.has(row.name)))
-          throw new AgentError('invalid_request');
+        // State-dependent draft validation applies only to fresh commands.
+        // A successful add has already made its draft rows existing; replay
+        // must consult the original mutation identity, not reject that state.
+        const prior = await options.runtime.getHostMutation(input);
+        if (!prior) {
+          const fresh = rawModels();
+          // Stale candidates belong to the normal durable read-set conflict
+          // path, not to a misleading invalid-draft error.
+          if (canonical(fresh.readSet) === canonical(input.expectedReadSet)) {
+            const existingNames = new Set(
+              ((fresh.user.value.models ?? []) as JsonObject[])
+                .filter((entry) => providerConnectionId(entry) === operation.connectionId)
+                .map((entry) => entry.model),
+            );
+            if (operation.initialModelSettings.some((row) => existingNames.has(row.name)))
+              throw new AgentError('invalid_request');
+          }
+        }
       }
       return mutate(
         input,

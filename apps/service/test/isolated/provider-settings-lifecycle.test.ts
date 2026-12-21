@@ -39,8 +39,21 @@ test('an existing connection save applies draft preferences only to newly added 
     ).rejects.toMatchObject({ code: 'invalid_request' });
     expect(readFileSync(f.file, 'utf8')).toBe(original);
     expect(f.puts).toBe(0);
-    const receipt = await f.client.updateProviderSettings(await f.input('existing-add', operation));
+    const addRequest = await f.input('existing-add', operation);
+    const receipt = await f.client.updateProviderSettings(addRequest);
     expect(receipt).toMatchObject({ state: 'applied', providerSettings: { operation } });
+    // A lost reply can be replayed with the same command after the draft
+    // model becomes an existing row. A different command is stale instead.
+    expect(await f.client.updateProviderSettings(addRequest)).toEqual(receipt);
+    expect(
+      await f.client.updateProviderSettings({
+        ...addRequest,
+        commandId: 'existing-add-stale',
+      }),
+    ).toMatchObject({
+      state: 'failed',
+      receipt: { code: 'configuration_read_set_conflict' },
+    });
     const after = await read();
     expect(after.models.find((model) => model.model === 'added')).toMatchObject({
       connectionId: prior.connectionId,
@@ -61,6 +74,7 @@ test('an existing connection save applies draft preferences only to newly added 
 test('public discovery reads the actual provider once, writes no credential/configuration/mutation, then publishes exact discovered names without another RPC', async () => {
   const f = await fixture();
   let requests = 0;
+  let catalogue = ['alpha', 'beta'];
   const secret = 'hot-discovery-key';
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -68,7 +82,7 @@ test('public discovery reads the actual provider once, writes no credential/conf
     fetch(request) {
       requests++;
       expect(request.headers.get('authorization')).toBe(`Bearer ${secret}`);
-      return Response.json({ data: [{ id: 'alpha' }, { id: 'beta' }] });
+      return Response.json({ data: catalogue.map((id) => ({ id })) });
     },
   });
   try {
@@ -100,7 +114,11 @@ test('public discovery reads the actual provider once, writes no credential/conf
       expectedStoreId: f.storeId,
       expectedReadSet,
       commandId: 'publish-discovered',
-      operation: { ...operation, modelNames: result.modelNames },
+      operation: {
+        ...operation,
+        modelNames: result.modelNames,
+        initialModelSettings: [{ name: 'alpha', enabled: true, contextWindowTokens: 131072 }],
+      },
       secret,
     });
     expect(saved.state).toBe('applied');
@@ -132,6 +150,69 @@ test('public discovery reads the actual provider once, writes no credential/conf
       }),
     ).rejects.toMatchObject({ code: 'provider_discovery_endpoint_mismatch' });
     expect(requests).toBe(2);
+    const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
+    const initial = await read();
+    const alpha = initial.models.find((row) => row.model === 'alpha')!;
+    const beta = initial.models.find((row) => row.model === 'beta')!;
+    expect(alpha).toMatchObject({ enabled: true, contextWindowTokens: 131072 });
+    expect(beta.enabled).toBe(false);
+    await f.client.updateModelSettings('user', {
+      commandId: 'preserve-alpha-effort',
+      expectedStoreId: f.storeId,
+      expectedReadSet: initial.readSet!,
+      operation: { kind: 'effort', modelId: alpha.id, reasoningEffort: 'high' },
+    });
+    // A provider may temporarily omit a known model; refresh only appends
+    // candidates. Existing route IDs, options, and explicit switches persist.
+    catalogue = ['beta', 'gamma'];
+    const fresh = (await f.client.getProviderSettings({ storeId: f.storeId })).readSet!;
+    const refreshed = await f.client.discoverProviderSettings({
+      ...keep,
+      expectedReadSet: fresh,
+    });
+    expect(refreshed.modelNames).toEqual(['beta', 'gamma']);
+    expect(requests).toBe(3);
+    const refreshRequest = {
+      ...keep,
+      expectedReadSet: refreshed.readSet,
+      commandId: 'publish-refresh',
+      operation: {
+        ...keep.operation,
+        modelNames: refreshed.modelNames,
+        initialModelSettings: [{ name: 'gamma', enabled: true }],
+      },
+    };
+    const refresh = await f.client.updateProviderSettings(refreshRequest);
+    expect(refresh.state).toBe('applied');
+    expect(await f.client.updateProviderSettings(refreshRequest)).toEqual(refresh);
+    expect(requests).toBe(3);
+    expect(f.puts).toBe(1);
+    const after = await read();
+    expect(after.models.map((row) => row.model).sort()).toEqual(['alpha', 'beta', 'gamma']);
+    expect(after.models.find((row) => row.id === alpha.id)).toMatchObject({
+      enabled: true,
+      contextWindowTokens: 131072,
+      reasoningEffort: 'high',
+    });
+    expect(after.models.find((row) => row.id === beta.id)?.enabled).toBe(false);
+    expect(after.models.find((row) => row.model === 'gamma')?.enabled).toBe(true);
+    expect(after.defaultModelId).toBe(initial.defaultModelId);
+    const enable = await f.client.updateModelSettings('user', {
+      commandId: 'enable-beta',
+      expectedStoreId: f.storeId,
+      expectedReadSet: after.readSet!,
+      operation: { kind: 'enabled', modelId: beta.id, enabled: true },
+    });
+    const enabled = await read();
+    expect(enable.receipt).toMatchObject({ postReadSet: enabled.readSet });
+    expect(
+      enabled.models
+        .filter((row) => row.enabled)
+        .map((row) => row.model)
+        .sort(),
+    ).toEqual(['alpha', 'beta', 'gamma']);
+    expect(f.puts).toBe(1);
+    expect(requests).toBe(3);
   } finally {
     provider.stop(true);
     await f.close();

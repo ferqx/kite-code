@@ -3,6 +3,7 @@ import type { Execution, Interaction, Message, Run } from '@kite-ai/client';
 import { act } from 'react';
 import type {
   NativeBridge,
+  NativeModelSettingsSubmission,
   NativeRequest,
   NativeResult,
   NativeState,
@@ -11,6 +12,58 @@ import { promptValue } from '../../native-page-dom.fixture';
 import { chatRunConfiguration, fixture, NativeDesktop } from './fixture';
 
 export function registerSettingsTests() {
+  test('a late applied model enable after settings dismissal invalidates the real root picker without losing the draft', async () => {
+    const f = fixture();
+    const receipt: NativeModelSettingsSubmission = {
+      kind: 'settings.models.submission',
+      storeId: 'store',
+      commandId: 'late-enable',
+      observationId: 1,
+      scope: 'user',
+      phase: 'applied',
+      operation: { kind: 'enabled', modelId: 'fresh', enabled: true },
+    };
+    const fresh = {
+      id: 'fresh',
+      provider: 'compatible',
+      model: 'Fresh model',
+      enabled: true,
+      configured: true,
+      diagnostics: [],
+    };
+    const reads = () => f.calls.filter((call) => call.method === 'input.models.read').length;
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('Original A');
+      await f.edit('keep unsent', '当前会话私有草稿');
+      await f.click('打开设置');
+      await f.click('关闭设置');
+      await f.until(() => !f.host.querySelector('.desktop-settings-dialog'));
+      const before = reads();
+      await f.publishModelSettings([receipt], [fresh]);
+      await f.until(() => reads() > before);
+      const after = reads();
+      await f.publishModelSettings([receipt], [fresh]);
+      expect(reads()).toBe(after);
+      await f.until(() => !f.host.querySelector('[data-model-trigger]')?.hasAttribute('disabled'));
+      await act(async () =>
+        f.host.querySelector<HTMLButtonElement>('[data-model-trigger]')!.click(),
+      );
+      await act(async () =>
+        f.host.querySelector<HTMLButtonElement>('[aria-label^="选择模型，当前 "]')!.click(),
+      );
+      await f.until(() => !!f.host.querySelector('[aria-label="选择模型 fresh"]'));
+      await act(async () =>
+        f.host.querySelector<HTMLButtonElement>('[aria-label="选择模型 fresh"]')!.click(),
+      );
+      expect(f.host.querySelector('[data-model-trigger]')?.getAttribute('aria-label')).toContain(
+        'Fresh model',
+      );
+      expect(promptValue(f.input('当前会话私有草稿')!)).toBe('keep unsent');
+    } finally {
+      await f.close();
+    }
+  });
   test('changing language retains the editor, draft and settings navigation', async () => {
     const f = fixture();
     try {

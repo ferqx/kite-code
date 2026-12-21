@@ -846,6 +846,53 @@ test('Native Provider delete persists its original identity, locks scheduling on
   expect(gets).toHaveLength(0);
   expect(await cold.lookup(writes[0]!.commandId)).toMatchObject({ phase: 'applied' });
   expect(() => cold.assertSchedulingAllowed()).not.toThrow();
+  expect(await cold.lookup(writes[0]!.commandId)).toMatchObject({ phase: 'applied' });
   expect(gets).toEqual([writes[0]!.commandId]);
   expect(writes).toHaveLength(1);
+});
+
+test('known unattempted provider publication releases gate without replaying an uncertain key write', async () => {
+  const data = memoryPrivateData();
+  const scope = () => ({ generation: 1, selection: 1, storeId: 'store' });
+  const writes: ProviderSettingsRequest[] = [];
+  const client = {
+    getProviderSettings: async () => structuredClone(view),
+    updateProviderSettings: async (input: ProviderSettingsRequest) => {
+      writes.push(structuredClone(input));
+      return writes.length === 1
+        ? {
+            ...receipt(input),
+            state: 'outcome_unknown',
+            receipt: {
+              status: 'outcome_unknown',
+              code: 'credential_unavailable',
+              credentialState: 'outcome_unknown',
+              configurationState: 'not_attempted',
+            },
+          }
+        : receipt(input);
+    },
+  } as unknown as AgentClient;
+  const reader = new NativeProviderSettings(client, scope, () => {}, data);
+  const original = await reader.read();
+  expect(await reader.submit(original.observationId, operation, 'synthetic-first')).toMatchObject({
+    phase: 'failed',
+    error: 'credential_unavailable',
+    credentialState: 'outcome_unknown',
+    configurationState: 'not_attempted',
+  });
+  expect(data.configurations()).toHaveLength(0);
+  expect(() => reader.submit(original.observationId, operation, 'synthetic-first')).toThrow(
+    'configuration_intent_consumed',
+  );
+  const next = await reader.read();
+  expect(await reader.submit(next.observationId, operation, 'synthetic-replacement')).toMatchObject(
+    {
+      phase: 'applied',
+      configurationState: 'published',
+    },
+  );
+  expect(writes).toHaveLength(2);
+  expect(writes[0]!.commandId).not.toBe(writes[1]!.commandId);
+  expect(JSON.stringify(reader.submissions)).not.toContain('synthetic-');
 });
