@@ -289,6 +289,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
         }[] = [];
         const value = {
           session: this.session(session),
+          sessionUsage: this.observedSessionTokenUsage(meta.storeId, id, meta.lastChangeCursor),
           forkOrigin: readForkOrigin(this, session),
           forkModel: readForkModel(this, session),
           ...(compressionContextUsage ? { compressionContextUsage } : {}),

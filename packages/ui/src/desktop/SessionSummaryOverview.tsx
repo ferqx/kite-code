@@ -255,13 +255,16 @@ export function SessionSummaryOverview({
           {meterValue !== undefined && (
             <meter
               aria-label={uiText('contextUsage')}
-              aria-valuetext={usage.percentage}
+              aria-valuetext={usage.previousEstimate ? usage.label : usage.percentage}
               min={0}
               max={capacity}
               value={meterValue}
             />
           )}
         </div>
+        {usage.budgetDescription && (
+          <div className="summary-secondary">{usage.budgetDescription}</div>
+        )}
         {context?.reportedBaseline && breakdown && (
           <div className="summary-secondary" data-context-breakdown-basis="local-estimate">
             {uiText('contextBreakdownLocalEstimate')}

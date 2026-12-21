@@ -1,6 +1,8 @@
 import type { ModelAdapter, ModelMessage } from '@kite-ai/ai';
 import {
   type ContextOverflowRecovery,
+  confirmedInlineImageInput,
+  confirmedInlineToolImages,
   inputTokens,
   selectCompressionCoverage,
   shortenSummaryHistory,
@@ -13,8 +15,10 @@ import type {
 } from '../context';
 import {
   estimateModelContext,
+  type FinalContextBudgetRefusal,
   projectModelContextAsync,
   runtimeModelInputLimit,
+  verifiedFinalContextRefusal,
 } from '../context-estimate';
 import { latestSkillReceipts, skillReceiptMessage } from '../context-skill-receipts';
 import type { ScopedBindings } from '../execution';
@@ -133,6 +137,7 @@ export function createCompression(
     trigger: 'manual' | 'automatic',
     overflow?: ContextOverflowRecovery,
     signal = controller.signal,
+    refusal?: FinalContextBudgetRefusal,
   ) => {
     signal.throwIfAborted();
     const compressor = liveRun.selectedCompressor;
@@ -187,7 +192,7 @@ export function createCompression(
       },
       scope.bindings.tools,
     );
-    const presented = surface.request;
+    let presented = surface.request;
     if (scope.sessionPrefix)
       presented.tools = [...scope.sessionPrefix.budgetTools(surface, scope.bindings)];
     const tokenBaseline = await this.readTokenBaseline(
@@ -197,17 +202,49 @@ export function createCompression(
       command.subjectId,
       signal,
     );
-    const inputProjection = await projectModelContextAsync(presented, tokenBaseline, signal);
+    const refused = verifiedFinalContextRefusal(
+      refusal,
+      liveRun.run,
+      presented,
+      runtimeModelInputLimit(
+        liveRun.run.configuration,
+        liveRun.modelId,
+        liveRun.windowBudget?.usableInputTokens,
+      ),
+    );
+    if (refused)
+      presented = { ...presented, ...refused.request, tools: [...refused.request.tools] };
+    const presentedBaseline = refused
+      ? refused.projection.source === 'local_estimate'
+        ? undefined
+        : refused.baseline
+      : tokenBaseline;
+    const inputProjection =
+      refused?.projection ?? (await projectModelContextAsync(presented, tokenBaseline, signal));
     const conversation = scope.sessionPrefix
       ? liveRun.selectedHistory
       : modelHistory(liveRun.captured, projected);
     let retainImagesFrom: bigint | undefined;
     if (trigger === 'automatic') {
+      // The immutable successful input receipt proves which inline tool images
+      // were actually presented, not that the Model understood their pixels.
+      // Require the same Run/selection and current compression checkpoint.
+      const prior =
+        tokenBaseline && (await this.options.store.getExecution(tokenBaseline.executionId));
+      const deliveredInline = confirmedInlineImageInput(
+        tokenBaseline,
+        prior,
+        liveRun.run,
+        session.id,
+        session.contextSelectionId,
+        liveRun.compressionSummaryMessages,
+      );
+
       for (const [index, position] of (liveRun.historySnapshot.positions ?? []).entries()) {
         const message = conversation[index];
         if (position.runId !== liveRun.run.id || message?.role !== 'tool') continue;
         const hasPendingImage =
-          message.images?.length ||
+          (message.images?.length && !confirmedInlineToolImages(message, deliveredInline)) ||
           (message.sourceIds?.length === 1 && unconfirmed.has(message.sourceIds[0]!));
         if (!hasPendingImage) continue;
         const seq = BigInt(position.seq);
@@ -331,7 +368,7 @@ export function createCompression(
       ...(overflow ? { recoveringOverflow: true as const } : {}),
       modelId: liveRun.modelId,
       tools: freeze(structuredClone(presented.tools)),
-      tokenBaseline: freeze(tokenBaseline),
+      tokenBaseline: freeze(presentedBaseline),
       sources: freeze(structuredClone(liveRun.captured)),
       trigger,
       focus,

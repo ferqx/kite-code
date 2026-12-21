@@ -186,6 +186,8 @@ export interface ExecutionScope {
   overflowRecovery?: import('../../compression-window').ContextOverflowRecovery;
   /** Exact host input budget applies to all model dispatch phases. */
   contextInputLimit?: number;
+  /** Core-verified prepared business projection and settled provider receipt; transient, never supplied by a Tool. */
+  preparedContextBudget?: import('../../context-estimate').PreparedContextBudget;
   compressionId?: string;
   /** Original receipt to recheck when the summary replaces its history. */
   workspaceActivityId?: string;

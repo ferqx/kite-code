@@ -16,8 +16,11 @@ import type {
   SourceRequest,
 } from '../context';
 import {
+  contextBudgetBinding,
   estimateModelContext,
+  FinalContextBudgetRefusal,
   frozenModelInputLimit,
+  type PreparedContextBudget,
   projectModelContextAsync,
   runtimeModelInputLimit,
 } from '../context-estimate';
@@ -55,6 +58,7 @@ import {
 } from '../storage/types';
 import {
   type FileBatch,
+  freeze,
   type ImageObservationGuidance,
   type RunExecutionCheckpoint,
   type RunHistorySnapshot,
@@ -125,6 +129,7 @@ export function createLoopContext(
       overflow?: ContextOverflowRecovery,
       skipAutomatic?: boolean,
       signal?: AbortSignal,
+      refusal?: FinalContextBudgetRefusal,
     ) => Promise<ModelMessage[]>;
     checkFreshness: () => Promise<void>;
     modelTools: () => {
@@ -275,10 +280,13 @@ export function createLoopContext(
           canonicalJson(outputLengthContinuation(tail.sourceIds[0]!) as unknown as Json)
           ? tail.sourceIds[0]!
           : undefined;
-      const retryMessages = async (overflow?: ContextOverflowRecovery) => {
+      const retryMessages = async (
+        overflow?: ContextOverflowRecovery,
+        refusal?: FinalContextBudgetRefusal,
+      ) => {
         // Refresh persisted history, current human input, capabilities and Sources
         // normally. Only the loop's non-persistent length suffix is restored.
-        const fresh = await messages(overflow, false, signal);
+        const fresh = await messages(overflow, false, signal, refusal);
         if (!lengthSourceId) return fresh;
         const source = await this.options.store.getExecution(lengthSourceId);
         const result = source?.result;
@@ -424,6 +432,7 @@ export function createLoopContext(
       };
       let current = request;
       let attempt = 0;
+      let localBudgetReplanned = false;
       let modelRetry = liveRun.recoveredModelRetry;
       liveRun.recoveredModelRetry = undefined;
       let overflowRecovery = liveRun.recoveredOverflow?.recovery;
@@ -740,6 +749,7 @@ export function createLoopContext(
             liveRun.modelId,
             liveRun.windowBudget?.usableInputTokens,
           );
+          let preparedContextBudget: PreparedContextBudget | undefined;
           if (overflowRecovery || usableInput !== undefined) {
             const surface = createModelToolSurface(actual, scope.bindings.tools);
             const sizedRequest = surface.request;
@@ -759,7 +769,16 @@ export function createLoopContext(
                 command.subjectId,
                 signal,
               );
-              const projection = await projectModelContextAsync(sizedRequest, baseline, signal);
+              // Freeze the exact token surface before retaining its observation.
+              // If final dispatch transforms the surface it must reproject.
+              const prepared = freeze(sizedRequest);
+              const projection = await projectModelContextAsync(prepared, baseline, signal);
+              preparedContextBudget = freeze({
+                binding: contextBudgetBinding(liveRun.run, prepared.modelId, usableInput),
+                request: prepared,
+                baseline,
+                projection,
+              });
               if (projection.totalInputTokens > usableInput)
                 throw new AgentError('compression_insufficient_space');
             }
@@ -772,6 +791,7 @@ export function createLoopContext(
               checkFreshness: query ? freshImageScope : checkFreshness,
               ...(wireWindow ? { imageWindow: wireWindow } : {}),
               ...(usableInput === undefined ? {} : { contextInputLimit: usableInput }),
+              preparedContextBudget,
               ...(selectedForRequest.length
                 ? {
                     imageAvailabilityProjection: true as const,
@@ -801,6 +821,41 @@ export function createLoopContext(
             (await this.options.store.getExecution(actual.requestId))
           )
             liveRun.recoveredContextRefreshOf = undefined;
+          // The final canonical wire may differ from the earlier projection after
+          // native surface preparation. Re-enter ordinary automatic compression
+          // once, but only on the actual local, never-dispatched refusal. Never
+          // describe this as a provider overflow or replay a started request.
+          if (
+            error instanceof FinalContextBudgetRefusal &&
+            error.executionId === actual.requestId &&
+            !localBudgetReplanned &&
+            !wireWindow &&
+            !overflowRecovery &&
+            liveRun.windowBudget
+          ) {
+            const rejected = await this.options.store.getExecution(actual.requestId);
+            const result = rejected?.result as Record<string, Json> | null | undefined;
+            if (
+              rejected?.kind === 'model' &&
+              rejected.status === 'failed' &&
+              rejected.runId === liveRun.run.id &&
+              rejected.sessionId === liveRun.run.sessionId &&
+              rejected.originStoreId === liveRun.run.originStoreId &&
+              !rejected.authorization?.dispatched &&
+              result?.code === 'compression_insufficient_space' &&
+              result.dispatchCommitted === false
+            ) {
+              localBudgetReplanned = true;
+              current = {
+                ...current,
+                requestId: crypto.randomUUID(),
+                messages: await retryMessages(undefined, error),
+                tools: modelTools(),
+              };
+              attempt++;
+              continue;
+            }
+          }
           if (ModelContextOverflowError.isInstance(error)) {
             signal.throwIfAborted();
             if (wireWindow || overflowRecovery) throw new AgentError('model_context_overflow');

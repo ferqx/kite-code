@@ -312,6 +312,7 @@ export type NativeContextUsage = {
   reportedBaseline?: true;
   modelBindingDigest?: string;
   contextWindowTokens?: number;
+  usableInputTokens?: number;
   breakdown?: ContextEstimate['breakdown'];
 };
 export type NativeContextUsagePage = {

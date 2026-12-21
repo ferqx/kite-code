@@ -10,6 +10,7 @@ import {
   projectContextObservationAsync,
   sameContextMessage,
 } from '../context-estimate';
+import { readExecutionToolOwner } from '../execution/definition-owner';
 import type { ToolDefinition } from '../extensions';
 import { canonicalJson } from '../json';
 import type { LocalImageSource } from '../model-body/image-delivery';
@@ -303,6 +304,9 @@ export async function projectContextEstimate(
     recordedTools.set(id, message);
   }
   const estimateImages = new Map<string, LocalImageSource>();
+  // The exact older seal remains the measured baseline. Only an active current
+  // observation may rebuild verified new MCP visual/text presentation.
+  const liveMcpSources = !fork && !seed && run.isActive ? new Set<string>() : undefined;
   const skillResultIds = includeBreakdown ? new Set<string>() : undefined;
   const history = await this.modelMessages(
     input.sessionId,
@@ -319,7 +323,7 @@ export async function projectContextEstimate(
     undefined,
     undefined,
     definitions,
-    { recordedTools, skillResultIds },
+    { recordedTools, skillResultIds, liveMcpSources },
     frozenModelInputLimit(run.configuration, saved.request.modelId),
     estimateImages,
     undefined,
@@ -353,7 +357,8 @@ export async function projectContextEstimate(
     const original = savedTools.get(
       canonicalJson({ sourceIds: [...message.sourceIds], callId: message.toolCallId ?? null }),
     );
-    if (original !== undefined && original !== message.content)
+    const liveMcp = message.sourceIds.length === 1 && liveMcpSources?.has(message.sourceIds[0]!);
+    if (original !== undefined && original !== message.content && !liveMcp)
       throw new AgentError('context_estimate_unavailable');
     if (original === undefined || unavailablePresentations.size > 0) {
       for (const id of message.sourceIds) {
@@ -364,8 +369,18 @@ export async function projectContextEstimate(
         const captured = configured?.tools?.find(
           (tool) => tool.id === receipt.definitionId && tool.version === receipt.definitionVersion,
         );
+        const sealedBinding =
+          liveMcp &&
+          saved.metadata.assembly?.tools.find(
+            (tool) =>
+              tool.id === receipt.definitionId &&
+              tool.definitionVersion === receipt.definitionVersion,
+          );
+        const validBinding =
+          sealedBinding &&
+          (await readExecutionToolOwner(this.options.store, receipt)) === sealedBinding.extensionId;
         if (
-          (original === undefined && !captured) ||
+          (original === undefined && !captured && !validBinding) ||
           unavailablePresentations.has(receipt.definitionId)
         )
           throw new AgentError('context_estimate_unavailable');

@@ -49,7 +49,7 @@ test('pure chrome retains observed facts, original interaction content and compl
   expect(truncateDisplayWidth('safe\u001b[2J', 30)).toBe('safe\\u001b[2J');
 });
 
-test('footer displays current Context estimate independently from cumulative recorded usage', () => {
+test('footer never treats a last request receipt or cumulative tokens as current occupancy', () => {
   const context = {
     source: 'model_input' as const,
     storeId: 'store',
@@ -58,16 +58,6 @@ test('footer displays current Context estimate independently from cumulative rec
     executionId: 'model',
     modelId: 'actual',
     bodyHash: 'a'.repeat(64),
-    estimate: {
-      systemTokens: 10,
-      transcriptTokens: 30,
-      toolSchemaTokens: 10,
-      framingTokens: 10,
-      totalInputTokens: 60,
-    },
-    providerSafetyMarginTokens: 1024,
-    usableInputTokens: 6000,
-    utilization: 0.01,
   };
   const footer = render(
     <TuiFooter
@@ -77,47 +67,25 @@ test('footer displays current Context estimate independently from cumulative rec
     />,
   );
   try {
-    expect(footer.lastFrame()).toContain('1% context');
+    expect(footer.lastFrame()).not.toContain('% context');
     expect(footer.lastFrame()).not.toContain('100.0k');
   } finally {
     footer.unmount();
   }
-  const unknown = render(
-    <TuiFooter
-      modelName="actual"
-      context={{ ...context, utilization: undefined, usableInputTokens: undefined }}
-    />,
-  );
-  try {
-    expect(unknown.lastFrame()).toContain('60 context est.');
-    expect(unknown.lastFrame()).not.toContain('% context');
-  } finally {
-    unknown.unmount();
-  }
   for (const reportedInputTokens of [0, 2345]) {
     const measured = render(
-      <TuiFooter
-        modelName="actual"
-        context={{
-          ...context,
-          reportedInputTokens,
-          utilization: undefined,
-          usableInputTokens: undefined,
-        }}
-      />,
+      <TuiFooter modelName="actual" context={{ ...context, reportedInputTokens }} />,
     );
     try {
       expect(measured.lastFrame()).toContain(
-        `${reportedInputTokens === 0 ? '0' : '2.3k'} context measured`,
+        `${reportedInputTokens === 0 ? '0' : '2.3k'} last actual input`,
       );
       expect(measured.lastFrame()).not.toContain('context est.');
-      expect(measured.lastFrame()).not.toContain('60 context');
     } finally {
       measured.unmount();
     }
   }
 });
-
 test('footer identifies next-request forecast separately from actual last input and cumulative usage', () => {
   const rendered = render(
     <TuiFooter
@@ -135,11 +103,14 @@ test('footer identifies next-request forecast separately from actual last input 
         measuredInputTokens: 100,
         estimatedInputTokens: 35,
         totalInputTokens: 135,
+        contextWindowTokens: 500,
+        usableInputTokens: 400,
+        utilization: 135 / 400,
       }}
     />,
   );
   try {
-    expect(rendered.lastFrame()).toContain('135 next context est.');
+    expect(rendered.lastFrame()).toContain('135 next context est. (27% full window)');
     expect(rendered.lastFrame()).not.toContain('999');
   } finally {
     rendered.unmount();

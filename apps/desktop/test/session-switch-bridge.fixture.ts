@@ -240,6 +240,17 @@ export function sessionSwitchBridge(
                   },
                 }
               : {}),
+            ...(options.cacheMetrics === false
+              ? {}
+              : {
+                  sessionUsage: {
+                    executionCount: 1,
+                    inputTokens: 100,
+                    cachedInputTokens: selected === 'a' ? 70 : 30,
+                    missingInputCount: 0,
+                    missingOutputCount: 0,
+                  },
+                }),
             runs: [run()],
             executions: [],
             interactions: [],

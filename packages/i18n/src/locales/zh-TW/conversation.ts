@@ -280,6 +280,7 @@ export default {
   'composerContextUsage': '上下文佔用{0}',
   'loadingContextUsage': '正在讀取上下文佔用',
   'contextUsageUnknown': '上下文佔用未知',
+  'previousEstimatedContext': '上次上下文估算 {0}（待更新）；{1}',
   'estimatedContext': '上下文估算 {0}；{1}',
   'reportedContext': '上下文實測基準 + 增量估算 {0}；{1}',
   'cacheHitRate': '快取命中率',

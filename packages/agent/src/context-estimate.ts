@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Json, ModelMessage, ModelRequest, ModelTool } from '@kite-ai/ai';
 import { skillCatalogueSourceIds } from './context';
 import { canonicalJson } from './json';
+import { AgentError, type RunRecord } from './storage/types';
 
 /** Default presentation and compression window when a configured model declares none. */
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 256 * 1024;
@@ -37,6 +38,54 @@ export interface ContextProjectionInput {
     skillResultIds?: ReadonlySet<string>;
     runtimeState?: ModelMessage;
   };
+}
+
+/** Transient, immutable projection of the complete prepared token surface. */
+export interface PreparedContextBudget {
+  binding: string;
+  request: ContextProjectionInput['request'];
+  baseline?: ContextTokenBaseline;
+  projection: ContextTokenProjection;
+}
+
+/** Process-local evidence of an actual local refusal; never a provider overflow. */
+export class FinalContextBudgetRefusal extends AgentError {
+  readonly executionId: string;
+  readonly prepared: PreparedContextBudget;
+  readonly final: PreparedContextBudget;
+  readonly inputLimit: number;
+  constructor(
+    executionId: string,
+    prepared: PreparedContextBudget,
+    final: PreparedContextBudget,
+    inputLimit: number,
+  ) {
+    super('compression_insufficient_space');
+    this.executionId = executionId;
+    this.prepared = prepared;
+    this.final = final;
+    this.inputLimit = inputLimit;
+  }
+}
+
+export function verifiedFinalContextRefusal(
+  refusal: FinalContextBudgetRefusal | undefined,
+  run: Parameters<typeof contextBudgetBinding>[0],
+  request: ContextProjectionInput['request'],
+  inputLimit: number | undefined,
+): PreparedContextBudget | undefined {
+  if (!refusal || inputLimit === undefined || refusal.inputLimit !== inputLimit) return;
+  const binding = contextBudgetBinding(run, request.modelId, inputLimit);
+  if (
+    refusal.prepared.binding !== binding ||
+    refusal.final.binding !== binding ||
+    refusal.final.request.modelId !== request.modelId ||
+    !Number.isSafeInteger(refusal.final.projection.totalInputTokens) ||
+    refusal.final.projection.totalInputTokens <= inputLimit ||
+    !sameContextBudgetInput(request, refusal.prepared.request)
+  )
+    return;
+  return refusal.final;
 }
 
 export interface ContextProjectionResult {
@@ -183,27 +232,19 @@ export function projectModelContext(
       message.role === 'assistant' &&
       message.sourceIds?.length === 1 &&
       message.sourceIds[0] === baseline.executionId &&
+      simpleOpaqueResponses(message, request.modelId) &&
       typeof baseline.outputTokens === 'number' &&
       Number.isSafeInteger(baseline.outputTokens) &&
       baseline.outputTokens >= 0
     ) {
-      // The exact newly appended assistant receipt already measured its visible and hidden output.
+      // Only retained opaque reasoning can need the original measured output allowance.
       const visible = estimateModelContext(
         { messages: [{ ...message, continuation: undefined }], tools: [] },
         undefined,
         undefined,
         countChunk,
       ).estimate.totalInputTokens;
-      const semantic =
-        message.continuation === undefined || simpleOpaqueResponses(message, request.modelId)
-          ? visible
-          : estimateModelContext(
-              { messages: [message], tools: [], modelId: request.modelId },
-              undefined,
-              undefined,
-              countChunk,
-            ).estimate.totalInputTokens;
-      return sum + Math.max(semantic, baseline.outputTokens + 4);
+      return sum + Math.max(visible, baseline.outputTokens + 4);
     }
     return (
       sum +
@@ -244,6 +285,20 @@ export const sameContextMessage = (a: ModelMessage, b: ModelMessage) =>
     return other?.id === call.id && other.name === call.name && other.arguments === call.arguments;
   }) &&
   JSON.stringify(a.sourceIds ?? []) === JSON.stringify(b.sourceIds ?? []);
+/** Reuse a projection only for identical inputs to the shared token policy. */
+export function sameContextBudgetInput(
+  a: ContextProjectionInput['request'],
+  b: ContextProjectionInput['request'],
+): boolean {
+  return (
+    a.modelId === b.modelId &&
+    canonicalJson(JSON.parse(JSON.stringify(a.tools)) as Json) ===
+      canonicalJson(JSON.parse(JSON.stringify(b.tools)) as Json) &&
+    a.messages.length === b.messages.length &&
+    a.messages.every((message, index) => sameContextMessage(message, b.messages[index]!))
+  );
+}
+
 /** Approximate cl100k accounting of the saved request, never Provider billing or admission. */
 export interface ContextTokenEstimate {
   systemTokens: number;
@@ -433,6 +488,27 @@ export function runtimeModelInputLimit(
     : hostLimit === undefined
       ? declared
       : Math.min(declared, hostLimit);
+}
+
+/** Route/selection and effective window proof for reuse within one dispatch. */
+export function contextBudgetBinding(
+  run: Pick<
+    RunRecord,
+    'id' | 'sessionId' | 'originStoreId' | 'contextSelectionId' | 'configuration'
+  >,
+  modelId: string,
+  inputLimit: number,
+): string {
+  return canonicalJson([
+    run.originStoreId,
+    run.sessionId,
+    run.id,
+    run.contextSelectionId ?? null,
+    modelId,
+    frozenTokenModelBinding(run.configuration, modelId) ?? null,
+    frozenTokenModel(run.configuration, modelId) ?? null,
+    inputLimit,
+  ]);
 }
 
 export function frozenTokenModel(configuration: unknown, modelId?: string) {

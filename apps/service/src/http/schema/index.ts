@@ -324,12 +324,21 @@ const ConversationWindowSchema = z.object({
     }),
   ),
 });
+const RecordedTokenUsageSchema = z.strictObject({
+  executionCount: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  outputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  cachedInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  missingInputCount: z.number().int().nonnegative(),
+  missingOutputCount: z.number().int().nonnegative(),
+});
 export const SessionViewSchema = z.object({
   session: schemas.Session.extend({
     /** Read-only ownership facts from the same fixed Store view; never a recovery grant. */
     ownerInstanceId: id.nullable().optional(),
     ownerGeneration: sequence.optional(),
   }),
+  sessionUsage: RecordedTokenUsageSchema.optional(),
   forkOrigin: z.object({ sourceSessionId: id, sourceUpperSeq: sequence }).optional(),
   forkModel: forkModel.optional(),
   runs: z.array(schemas.Run),
@@ -753,14 +762,7 @@ export const apiSchemas = {
   BrowserRunFacts: BrowserRunFactsSchema,
   SelectedContextPage: SelectedContextPageSchema,
   ContextEstimate: z.strictObject({
-    cumulativeUsage: z.strictObject({
-      executionCount: z.number().int().nonnegative(),
-      inputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
-      outputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
-      cachedInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
-      missingInputCount: z.number().int().nonnegative(),
-      missingOutputCount: z.number().int().nonnegative(),
-    }),
+    cumulativeUsage: RecordedTokenUsageSchema,
     storeId: id,
     sessionId: id,
     runId: id,

@@ -3,8 +3,15 @@ import { currentLanguage, displayText } from './i18n';
 import { formatTokenQuantity } from './token-quantity';
 
 export type ContextUsage = Readonly<
-  Partial<Pick<ContextEstimate, 'totalInputTokens' | 'contextWindowTokens' | 'breakdown'>> & {
+  Partial<
+    Pick<
+      ContextEstimate,
+      'totalInputTokens' | 'contextWindowTokens' | 'usableInputTokens' | 'breakdown'
+    >
+  > & {
     reportedBaseline?: true;
+    /** Visible previous projection while a newer exact scope is being read. */
+    previousEstimate?: true;
   }
 >;
 
@@ -34,6 +41,17 @@ export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
     used !== undefined && capacity !== undefined ? Math.min(used, capacity) : undefined;
   const fillPercentage =
     meterValue !== undefined && capacity !== undefined ? (meterValue / capacity) * 100 : undefined;
+  const previousEstimate = usage?.previousEstimate === true && used !== undefined;
+  const usableInputTokens = usage?.usableInputTokens;
+  const budgetPercentage =
+    !previousEstimate &&
+    used !== undefined &&
+    usableInputTokens !== undefined &&
+    Number.isSafeInteger(usableInputTokens) &&
+    usableInputTokens > 0
+      ? formatContextPercentage(used / usableInputTokens)
+      : undefined;
+
   const usedLabel =
     used === undefined ? displayText('activity', 'unknown') : formatTokenQuantity(used);
   const capacityLabel =
@@ -44,12 +62,23 @@ export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
     meterValue,
     fillPercentage,
     percentage,
+    previousEstimate,
+    budgetDescription:
+      budgetPercentage === undefined
+        ? undefined
+        : displayText('activity', 'contextInputBudgetUsage', [budgetPercentage]),
     label:
-      percentage ??
+      (previousEstimate
+        ? displayText('activity', 'previousContextEstimate', [percentage ?? usedLabel])
+        : percentage) ??
       (loading ? displayText('activity', 'loading') : displayText('activity', 'unknown')),
     details: displayText(
       'activity',
-      usage?.reportedBaseline ? 'reportedTotalTokens' : 'estimatedTotalTokens',
+      previousEstimate
+        ? 'previousEstimatedTotalTokens'
+        : usage?.reportedBaseline
+          ? 'reportedTotalTokens'
+          : 'estimatedTotalTokens',
       [usedLabel, capacityLabel],
     ),
     exactTokens: `${used ?? displayText('activity', 'unknown')} / ${capacity ?? displayText('activity', 'unknown')} tokens`,

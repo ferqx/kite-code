@@ -748,7 +748,7 @@ export async function readContextEstimate(
   }
   if (!this.options.deferTurnContext) {
     if (atTurnEnd) throw new AgentError('context_estimate_unavailable');
-    return this.forecastContextEstimate(scope, includeBreakdown, signal);
+    return present(await this.forecastContextEstimate(scope, includeBreakdown, signal));
   }
   const pending = await store.readPendingTurnContext(scope);
   signal?.throwIfAborted();

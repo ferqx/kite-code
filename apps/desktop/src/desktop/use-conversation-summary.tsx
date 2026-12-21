@@ -498,15 +498,12 @@ export function useConversationSummary(
   }, [setUsagePresentation, usagePresentationScope]);
   const pauseUsageReads = pauseParentHistoryMetadata || deferOpeningMetadata;
   const cacheMetrics = useNativeCacheMetrics({
-    bridge,
-    suspended: settingsOpen,
-    pauseReads: pauseUsageReads,
     generation: state?.generation ?? generation.current,
-    selection: displayedSelection,
+    selection: displayedSelection ? state?.selection : undefined,
+    executionObservation,
     historyEpoch: state?.historyEpoch ?? 0,
-    messages,
-    historyComplete: historyState.phase === 'complete',
-    observationRevision: selection?.viewGeneration ?? 0,
+    suspended: settingsOpen || !!state?.callerUnavailable || !!state?.backgroundUnavailable,
+    retry: refresh,
   });
   const currentModel = resolvedChoice?.identity === choiceIdentity ? resolvedChoice : undefined;
   const selectedModelId =

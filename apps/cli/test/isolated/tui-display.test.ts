@@ -14,17 +14,13 @@ import type {
   PendingInputPage,
   SessionView,
 } from '@kite-ai/client';
-import {
-  createTuiDisplayReader,
-  readTuiPendingInputs,
-  tuiRecordedUsage,
-} from '../../host/tui-display';
+import { createTuiDisplayReader, readTuiPendingInputs } from '../../host/tui-display';
 
 function view(): SessionView {
   return {
     storeId: 'store',
     snapshotCursor: '10',
-    session: { id: 'session', rootSessionId: 'session' },
+    session: { id: 'session', rootSessionId: 'session', contextSelectionId: 'selection' },
     runs: [
       {
         id: 'run',
@@ -204,36 +200,6 @@ test('Context result inclusion advances a mixed page cursor without becoming a f
   expect(records[0]?.request.content).toBe('exact next task');
 });
 
-test('usage counts each original successful Model once; absent cache or foreign origin stays unavailable', () => {
-  const snapshot = view();
-  const message = {
-    id: 'answer',
-    sessionId: 'session',
-    runId: 'run',
-    status: 'complete',
-    role: 'assistant',
-    content: 'complete',
-    sourceIds: ['model'],
-  } as Message;
-  expect(tuiRecordedUsage(snapshot, [message, { ...message, id: 'duplicate' }])).toEqual({
-    inputTokens: 100,
-    outputTokens: 20,
-    cachedInputTokens: 40,
-    executionCount: 1,
-  });
-  snapshot.executions[0]!.result = { content: 'complete', usage: { inputTokens: 100 } };
-  expect(tuiRecordedUsage(snapshot, [message])).toEqual({ inputTokens: 100, executionCount: 1 });
-  snapshot.executions[0]!.originStoreId = 'foreign';
-  expect(
-    tuiRecordedUsage(snapshot, [
-      {
-        ...message,
-        originMessage: { storeId: 'foreign', sessionId: 'session', messageId: 'old', runId: 'run' },
-      },
-    ]),
-  ).toBeUndefined();
-});
-
 test('Context estimates use the exact saved request and frozen explicit capabilities, and never follow another Model source', async () => {
   const snapshot = view();
   snapshot.executions[0]!.result = { content: 'complete' };
@@ -313,11 +279,9 @@ test('Context estimates use the exact saved request and frozen explicit capabili
     executionId: 'model',
     modelId: 'actual',
     bodyHash: 'a'.repeat(64),
-    usableInputTokens: 7976,
-    reservedOutputTokens: 1000,
   });
-  expect(first.context!.estimate.toolSchemaTokens).toBeGreaterThan(0);
-  expect(first.context!.utilization).toBe(first.context!.estimate.totalInputTokens / 7976);
+  expect(first.context?.reportedInputTokens).toBeUndefined();
+  expect(first.nextContext).toBeUndefined();
   expect((await reader(snapshot, [], signal)).context).toEqual(first.context);
   expect(calls).toEqual(['model']);
   snapshot.executions.push({ ...snapshot.executions[0]!, id: 'next-model' });
@@ -333,6 +297,7 @@ test('Context estimates use the exact saved request and frozen explicit capabili
 
 test('dynamic forecast and complete cumulative statistics update independently of cached last input', async () => {
   const snapshot = view();
+  snapshot.executions[0]!.definitionId = 'custom';
   let bodies = 0,
     projections = 0,
     foreign = false,
@@ -407,14 +372,13 @@ test('dynamic forecast and complete cumulative statistics update independently o
   const second = await reader(snapshot, [], new AbortController().signal);
   expect(first.context?.reportedInputTokens).toBe(100);
   expect(first.nextContext?.totalInputTokens).toBe(110);
-  expect(first.nextContext?.localInputTokens).toBe(57);
   expect(second.nextContext?.totalInputTokens).toBe(120);
   expect(second.usage).toMatchObject({ scope: 'session', inputTokens: 99999, executionCount: 300 });
   expect(bodies).toBe(1);
   foreign = true;
   const unavailable = await reader(snapshot, [], new AbortController().signal);
   expect(unavailable.nextContext).toBeUndefined();
-  expect(unavailable.usage).toMatchObject({ scope: 'observed', inputTokens: 100 });
+  expect(unavailable.usage).toBeUndefined();
   foreign = false;
   stable = true;
   await reader(snapshot, [], new AbortController().signal);
@@ -426,7 +390,7 @@ test('dynamic forecast and complete cumulative statistics update independently o
   expect(projections).toBe(before + 1);
 });
 
-test('Context follows actual input usage after a cached streaming read, retaining per-request fallback and zero', async () => {
+test('historical exact provider input follows cached streaming receipt, including zero, without a local forecast', async () => {
   const snapshot = view();
   snapshot.runs[0]!.configuration = {
     version: 1,
@@ -471,25 +435,23 @@ test('Context follows actual input usage after a cached streaming read, retainin
   const signal = new AbortController().signal;
   const initial = (await reader(snapshot, [], signal)).context!;
   expect(initial.reportedInputTokens).toBeUndefined();
-  expect(initial.utilization).toBe(initial.estimate.totalInputTokens / 7976);
+  expect((await reader(snapshot, [], signal)).nextContext).toBeUndefined();
   for (const status of ['succeeded', 'failed', 'cancelled'] as const) {
     model.status = status;
     model.result = { usage: { inputTokens: 2345, outputTokens: 17 } };
     const current = (await reader(snapshot, [], signal)).context!;
     expect(current.reportedInputTokens).toBe(2345);
-    expect(current.utilization).toBe(2345 / 7976);
-    expect(current.estimate).toEqual(initial.estimate);
+    expect(current.modelId).toBe(initial.modelId);
   }
   model.result = { usage: { inputTokens: 0 } };
   expect((await reader(snapshot, [], signal)).context).toMatchObject({
     reportedInputTokens: 0,
-    utilization: 0,
   });
   for (const missing of [null, -1, 1.5]) {
     model.result = { usage: { inputTokens: missing } };
     const fallback = (await reader(snapshot, [], signal)).context!;
     expect(fallback.reportedInputTokens).toBeUndefined();
-    expect(fallback.utilization).toBe(initial.utilization);
+    expect(fallback.modelId).toBe(initial.modelId);
   }
   expect(calls).toEqual(['model']);
   model.result = { usage: { inputTokens: 2345 } };
@@ -498,49 +460,6 @@ test('Context follows actual input usage after a cached streaming read, retainin
   expect(next.executionId).toBe('next-model');
   expect(next.reportedInputTokens).toBeUndefined();
   expect(calls).toEqual(['model', 'next-model']);
-});
-
-test('recorded usage includes exact failed and cancelled attempts once without requiring a completed message', () => {
-  const snapshot = view();
-  snapshot.executions.push(
-    {
-      ...snapshot.executions[0]!,
-      id: 'failed',
-      status: 'failed',
-      result: { usage: { inputTokens: 30, outputTokens: 7, cachedInputTokens: 10 } },
-    },
-    {
-      ...snapshot.executions[0]!,
-      id: 'cancelled',
-      status: 'cancelled',
-      result: { usage: { inputTokens: 20, outputTokens: 3, cachedInputTokens: 0 } },
-    },
-    {
-      ...snapshot.executions[0]!,
-      id: 'unknown-usage',
-      status: 'failed',
-      result: { usage: { inputTokens: null, outputTokens: null } },
-    },
-    { ...snapshot.executions[0]!, id: 'foreign', originStoreId: 'foreign' },
-  );
-  expect(tuiRecordedUsage(snapshot, [])).toEqual({
-    inputTokens: 150,
-    outputTokens: 30,
-    cachedInputTokens: 50,
-    executionCount: 3,
-  });
-  const message = {
-    id: 'answer',
-    sessionId: 'session',
-    runId: 'run',
-    role: 'assistant',
-    status: 'complete',
-    content: 'complete',
-    sourceIds: ['model'],
-  } as Message;
-  expect(tuiRecordedUsage(snapshot, [message, { ...message, id: 'duplicate' }])).toEqual(
-    tuiRecordedUsage(snapshot, []),
-  );
 });
 
 test('model display uses verified remote identity or the exact frozen route, preserving logical-ID fallback', async () => {
@@ -594,4 +513,54 @@ test('model display uses verified remote identity or the exact frozen route, pre
     },
   };
   expect((await read(false)).runtimeModel?.modelName).toBe('config-uuid');
+});
+
+test('TUI canonical SessionView usage remains available without forecast and ignores inherited/private observed messages', async () => {
+  const snapshot = view();
+  snapshot.sessionUsage = {
+    executionCount: 4,
+    inputTokens: 124,
+    outputTokens: 30,
+    missingInputCount: 1,
+    missingOutputCount: 1,
+  };
+  snapshot.executions[0]!.result = { usage: { inputTokens: 1000000, cachedInputTokens: 1000000 } };
+  const reader = createTuiDisplayReader(
+    {
+      async getModelInput() {
+        throw Error('old body unavailable');
+      },
+      async getContextEstimate() {
+        throw Error('forecast temporarily unavailable');
+      },
+      async listSessionLogs() {
+        throw Error('no timings');
+      },
+    },
+    'store',
+  );
+  const signal = new AbortController().signal;
+  const inherited = {
+    id: 'parent-message',
+    sessionId: 'session',
+    runId: null,
+    role: 'assistant',
+    status: 'complete',
+    content: 'old',
+    sourceIds: ['model'],
+    originMessage: {
+      storeId: 'store',
+      sessionId: 'parent',
+      messageId: 'parent-message',
+      runId: 'parent-run',
+    },
+  } as Message;
+  expect((await reader(snapshot, [inherited], signal)).usage).toEqual({
+    ...snapshot.sessionUsage,
+    scope: 'session',
+  });
+  expect((await reader({ ...snapshot, storeId: 'foreign' }, [], signal)).usage).toBeUndefined();
+  expect(
+    (await reader({ ...snapshot, sessionUsage: undefined }, [inherited], signal)).usage,
+  ).toBeUndefined();
 });

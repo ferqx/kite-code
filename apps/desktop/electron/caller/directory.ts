@@ -1279,6 +1279,7 @@ export function observeExecution(this: NativeCaller, view: SessionView) {
     })),
     compressionProgress: view.compressionProgress,
     compressionContextUsage: view.compressionContextUsage,
+    sessionUsage: view.sessionUsage,
   };
   this.executionObservation = history.length
     ? {

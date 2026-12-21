@@ -59,6 +59,9 @@ export async function modelMessages(
   observation?: {
     recordedTools: ReadonlyMap<string, ModelMessage>;
     skillResultIds?: Set<string>;
+    /** In an active forecast, project the current verified MCP results with the same
+     * visual/text budget as business dispatch, rather than requiring a prior seal. */
+    liveMcpSources?: Set<string>;
   },
   shellTokenLimit?: number,
   localImages?: Map<string, LocalImageSource>,
@@ -259,7 +262,8 @@ export async function modelMessages(
         typeof value === 'object' &&
         !Array.isArray(value) &&
         value.modelContent &&
-        (observation || !isMcpResultDefinition(execution.definitionId))
+        ((observation && !observation.liveMcpSources) ||
+          !isMcpResultDefinition(execution.definitionId))
         ? [{ execution, value }]
         : [];
     });
@@ -659,11 +663,25 @@ export async function modelMessages(
                 archivedImages++;
                 continue;
               }
-              if (observation && isMcpResultDefinition(execution.definitionId)) {
+              if (
+                observation &&
+                !observation.liveMcpSources &&
+                isMcpResultDefinition(execution.definitionId)
+              ) {
                 observationMcpRefs.push(original);
                 continue;
               }
-              if (!observation && isMcpResultDefinition(execution.definitionId)) {
+              if (
+                (!observation || observation.liveMcpSources) &&
+                isMcpResultDefinition(execution.definitionId)
+              ) {
+                if (
+                  observation?.liveMcpSources &&
+                  (execution.authorization?.dispatched !== true ||
+                    !resultMatches ||
+                    execution.callId !== message.toolCallId)
+                )
+                  throw new AgentError('context_estimate_unavailable');
                 const prior = mcpVisualHistory.get(selectedMessage.id) ?? {
                   executionId: execution.id,
                   refs: [],
@@ -733,7 +751,8 @@ export async function modelMessages(
             let body: string | undefined;
             if (
               value.modelContent &&
-              (observation || !isMcpResultDefinition(execution.definitionId))
+              ((observation && !observation.liveMcpSources) ||
+                !isMcpResultDefinition(execution.definitionId))
             ) {
               if (execution.sessionId !== message.sessionId)
                 throw new AgentError('model_content_invalid');
@@ -798,7 +817,12 @@ export async function modelMessages(
                 !value.modelContent
               )
                 skillResults.set(execution.id, message.content);
-              if (sealed) {
+              const liveMcp =
+                !!observation?.liveMcpSources &&
+                isMcpResultDefinition(execution.definitionId) &&
+                execution.authorization?.dispatched === true;
+              if (liveMcp) observation!.liveMcpSources!.add(id);
+              if (sealed && !liveMcp) {
                 content = sealed.content;
               } else
                 content =
@@ -813,13 +837,13 @@ export async function modelMessages(
                     signal,
                     shellTokenLimit,
                   )) ?? content;
-              if (!observation && isMcpResultDefinition(execution.definitionId)) {
+              if ((!observation || liveMcp) && isMcpResultDefinition(execution.definitionId)) {
                 const bounded = boundedMcpHistory(content, execution.id);
                 normalizedMcp = bounded !== content || !!value.modelContent;
                 content = bounded;
               }
               if (
-                !observation &&
+                (!observation || liveMcp) &&
                 isMcpResultDefinition(execution.definitionId) &&
                 value.modelContent
               )
@@ -1216,6 +1240,26 @@ export async function modelMessages(
         if (!mcp) continue;
         const currentImages: import('@kite-ai/ai').ModelImage[] = [];
         const omitted: string[] = [];
+        const verifiedSealedImages = new Map<string, import('@kite-ai/ai').ModelImage>();
+        if (observation?.liveMcpSources) {
+          // The verified prior provider body already owns these exact bytes. Reuse
+          // only matching scoped references; newly selected images are read once.
+          let previous = -1;
+          for (const image of observation.recordedTools.get(mcp.executionId)?.images ?? []) {
+            const bytes = Buffer.from(image.data, 'base64');
+            const digest = createHash('sha256').update(bytes).digest('hex');
+            const index = mcp.refs.findIndex(
+              (ref, i) =>
+                i > previous &&
+                ref.mediaType === image.mediaType &&
+                ref.size === String(bytes.length) &&
+                ref.hash === digest,
+            );
+            if (index < 0) throw new AgentError('context_estimate_unavailable');
+            previous = index;
+            verifiedSealedImages.set(mcp.refs[index]!.id, image);
+          }
+        }
         for (const ref of mcp.refs) {
           const size = Number(ref.size);
           if (size > mcpVisualBytes) {
@@ -1223,6 +1267,11 @@ export async function modelMessages(
             continue;
           }
           mcpVisualBytes -= size;
+          const sealedImage = verifiedSealedImages.get(ref.id);
+          if (sealedImage) {
+            currentImages.push(sealedImage);
+            continue;
+          }
           const bytes = await this.readBody(ref, signal, storeId, contextStore);
           if (!isLocalImageMediaType(ref.mediaType) || !matchesImageType(bytes, ref.mediaType))
             throw new AgentError('tool_images_invalid');

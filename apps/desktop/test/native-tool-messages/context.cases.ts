@@ -500,6 +500,7 @@ export function registerContextTests() {
       reportedBaseline: true,
       modelBindingDigest: 'a'.repeat(64),
       contextWindowTokens: 500,
+      usableInputTokens: 100,
       breakdown,
     });
     expect(JSON.stringify(result)).not.toContain('cachedInputTokens');
@@ -526,6 +527,7 @@ export function registerContextTests() {
       totalInputTokens: 340,
       reportedBaseline: true,
       contextWindowTokens: 500,
+      usableInputTokens: 100,
     });
     source = 'local_estimate';
     expect((await read()).context?.totalInputTokens).toBe(340);

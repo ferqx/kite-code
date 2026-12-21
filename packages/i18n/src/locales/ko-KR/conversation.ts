@@ -289,6 +289,7 @@ export default {
   'composerContextUsage': '컨텍스트 사용량 {0}',
   'loadingContextUsage': '컨텍스트 사용량 불러오는 중',
   'contextUsageUnknown': '컨텍스트 사용량 알 수 없음',
+  'previousEstimatedContext': '이전 컨텍스트 추정 {0} (업데이트 대기), {1}',
   'estimatedContext': '예상 컨텍스트 {0}, {1}',
   'reportedContext': '컨텍스트 실측 기준 + 추가 추정 {0}, {1}',
   'cacheHitRate': '캐시 적중률',

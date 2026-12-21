@@ -777,6 +777,10 @@ export function state(this: NativeCaller): NativeState {
             this.observationUnavailable || this.permissionUnavailable
               ? undefined
               : snapshot.view.compressionContextUsage,
+          sessionUsage:
+            this.observationUnavailable || this.permissionUnavailable
+              ? undefined
+              : snapshot.view.sessionUsage,
           compressionMessages: snapshot.view.messages
             .filter((message) => message.compression && !message.originMessage)
             .map((message) => ({

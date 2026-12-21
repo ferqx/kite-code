@@ -9,7 +9,13 @@ import {
   ModelRequestLimitError,
   ModelRequestPreparationError,
 } from '@kite-ai/ai';
-import { projectModelContextAsync, runtimeModelInputLimit } from '../../context-estimate';
+import {
+  contextBudgetBinding,
+  FinalContextBudgetRefusal,
+  projectModelContextAsync,
+  runtimeModelInputLimit,
+  sameContextBudgetInput,
+} from '../../context-estimate';
 import { canonicalJson, semanticDigest } from '../../json';
 import {
   canRetryRejectedImageRequest,
@@ -335,9 +341,34 @@ export async function performModel(
       scope.contextInputLimit,
     );
     if (inputLimit !== undefined) {
-      const estimate = await projectModelContextAsync(preparedWire, undefined, scope.signal);
+      // The live business budget and the final dispatch use the same verified
+      // provider receipt. The shared estimator independently rejects a changed
+      // prefix/model/tool surface and falls back to conservative local counting.
+      const preparedBudget =
+        !observation &&
+        !scope.compressionId &&
+        scope.preparedContextBudget?.binding ===
+          contextBudgetBinding(scope.run, preparedWire.modelId, inputLimit)
+          ? scope.preparedContextBudget
+          : undefined;
+      const estimate =
+        preparedBudget && sameContextBudgetInput(preparedBudget.request, preparedWire)
+          ? preparedBudget.projection
+          : await projectModelContextAsync(preparedWire, preparedBudget?.baseline, scope.signal);
       if (estimate.totalInputTokens > inputLimit) {
         localBudgetRefused = true;
+        if (preparedBudget)
+          throw new FinalContextBudgetRefusal(
+            executionId,
+            preparedBudget,
+            {
+              binding: preparedBudget.binding,
+              request: preparedWire,
+              baseline: preparedBudget.baseline,
+              projection: estimate,
+            },
+            inputLimit,
+          );
         throw new AgentError('compression_insufficient_space');
       }
     }

@@ -1279,19 +1279,23 @@ export function Composer(incoming: ComposerProps) {
                         role="img"
                         tabIndex={canInspectUsage ? 0 : undefined}
                         aria-label={
-                          context.percentage !== undefined
-                            ? uiText('composerContextUsage', [context.percentage])
-                            : contextUsageLoading
-                              ? uiText('loadingContextUsage')
-                              : uiText('contextUsageUnknown')
+                          context.previousEstimate
+                            ? context.label
+                            : context.percentage !== undefined
+                              ? uiText('composerContextUsage', [context.percentage])
+                              : contextUsageLoading
+                                ? uiText('loadingContextUsage')
+                                : uiText('contextUsageUnknown')
                         }
                         aria-description={
                           !canInspectUsage
                             ? undefined
                             : uiText(
-                                props.contextUsage?.reportedBaseline
-                                  ? 'reportedContext'
-                                  : 'estimatedContext',
+                                context.previousEstimate
+                                  ? 'previousEstimatedContext'
+                                  : props.contextUsage?.reportedBaseline
+                                    ? 'reportedContext'
+                                    : 'estimatedContext',
                                 [context.exactTokens, cacheDescription],
                               )
                         }
@@ -1327,6 +1331,11 @@ export function Composer(incoming: ComposerProps) {
                             </div>
                           )}
                           <div className="composer-context-detail">{context.details}</div>
+                          {context.budgetDescription && (
+                            <div className="composer-context-detail">
+                              {context.budgetDescription}
+                            </div>
+                          )}
                         </div>
                         <div className="composer-context-section">
                           <div className="composer-context-heading">

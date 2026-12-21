@@ -1,4 +1,4 @@
-/** Sums only reported facts; coverage makes missing attempts visible without invented zeros. */
+/** Sums only reported facts from actual or potentially sent model attempts; coverage makes missing receipts visible without invented zeros. */
 export interface RecordedTokenUsage {
   executionCount: number;
   inputTokens?: number;

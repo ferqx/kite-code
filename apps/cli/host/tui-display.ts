@@ -1,4 +1,3 @@
-import { estimateModelContext } from '@kite-ai/agent/context-estimate';
 import {
   type AgentClient,
   ClientError,
@@ -91,91 +90,6 @@ function frozenModel(run: Run): Environment['runtimeModel'] {
   };
 }
 
-/** Observed usage snapshots, counted once per original Model, including failed/cancelled attempts. */
-export function tuiRecordedUsage(
-  view: SessionView,
-  messages: readonly Message[],
-): Environment['usage'] {
-  const seen = new Set<string>();
-  let inputTokens = 0,
-    outputTokens = 0,
-    cachedInputTokens = 0,
-    hasOutput = true,
-    hasCache = true;
-  const add = (id: string, result: unknown) => {
-    if (seen.has(id)) return;
-    const usage = object(object(result)?.usage);
-    if (!count(usage?.inputTokens)) return;
-    if (
-      usage.cachedInputTokens !== undefined &&
-      (!count(usage.cachedInputTokens) || usage.cachedInputTokens > usage.inputTokens)
-    )
-      return;
-    const nextInput = inputTokens + usage.inputTokens;
-    if (!Number.isSafeInteger(nextInput)) return;
-    seen.add(id);
-    inputTokens = nextInput;
-    if (count(usage.outputTokens) && Number.isSafeInteger(outputTokens + usage.outputTokens))
-      outputTokens += usage.outputTokens;
-    else hasOutput = false;
-    if (
-      count(usage.cachedInputTokens) &&
-      Number.isSafeInteger(cachedInputTokens + usage.cachedInputTokens)
-    )
-      cachedInputTokens += usage.cachedInputTokens;
-    else hasCache = false;
-  };
-  for (const execution of view.executions) {
-    const run = view.runs.find((entry) => entry.id === execution.runId);
-    if (
-      execution.kind === 'model' &&
-      ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(execution.status) &&
-      execution.sessionId === view.session.id &&
-      execution.originStoreId === view.storeId &&
-      run?.sessionId === execution.sessionId &&
-      run.originStoreId === execution.originStoreId
-    )
-      add(execution.id, execution.result);
-  }
-  for (const message of messages) {
-    const id =
-      message.outputBody?.executionId ??
-      (message.sourceIds?.length === 1 ? message.sourceIds[0] : undefined);
-    if (message.role !== 'assistant' || message.status !== 'complete' || !id || seen.has(id))
-      continue;
-    const sourceSession = message.originMessage?.sessionId ?? message.sessionId;
-    const sourceRun = message.originMessage ? message.originMessage.runId : message.runId;
-    const execution = view.executions.find((entry) => entry.id === id);
-    const run = view.runs.find((entry) => entry.id === sourceRun);
-    if (
-      !execution ||
-      !run ||
-      execution.kind !== 'model' ||
-      execution.status !== 'succeeded' ||
-      execution.sessionId !== sourceSession ||
-      execution.runId !== sourceRun ||
-      run.sessionId !== sourceSession ||
-      !execution.originStoreId ||
-      execution.originStoreId !== run.originStoreId ||
-      execution.originStoreId !== (message.originMessage?.storeId ?? view.storeId)
-    )
-      continue;
-    const result = object(execution.result);
-    // A preview is not the saved complete content. outputBody identifies that
-    // saved Model; without it, the exact content must also agree.
-    if (!message.outputBody && result?.content !== message.content) continue;
-    add(id, result);
-  }
-  return seen.size
-    ? {
-        inputTokens,
-        executionCount: seen.size,
-        ...(hasOutput ? { outputTokens } : {}),
-        ...(hasCache ? { cachedInputTokens } : {}),
-      }
-    : undefined;
-}
-
 /** The display cache retains only facts for the current finite view, never request bodies. */
 export function createTuiDisplayReader(
   client: Pick<AgentClient, 'getModelInput' | 'listSessionLogs'> &
@@ -193,7 +107,7 @@ export function createTuiDisplayReader(
   let forecast:
     | { key: string; value: Awaited<ReturnType<AgentClient['getContextEstimate']>> }
     | undefined;
-  return async (view: SessionView, messages: readonly Message[], signal: AbortSignal) => {
+  return async (view: SessionView, _messages: readonly Message[], signal: AbortSignal) => {
     const runs =
       view.storeId === storeId
         ? view.runs.filter(
@@ -269,9 +183,6 @@ export function createTuiDisplayReader(
             Array.isArray(input.request.tools) &&
             /^[a-f0-9]{64}$/.test(input.bodyHash)
           ) {
-            const capabilities = object(
-              frozenModelConfiguration(run, input.request.modelId)?.modelCapabilities,
-            );
             context = {
               source: 'model_input',
               storeId,
@@ -280,11 +191,6 @@ export function createTuiDisplayReader(
               executionId: model.id,
               modelId: input.request.modelId,
               bodyHash: input.bodyHash,
-              ...estimateModelContext(
-                input.request,
-                capabilities,
-                adapter.availability === 'available' ? adapter.settings.maxOutputTokens : undefined,
-              ),
             };
           }
           lastModel = { key, value: runtimeModel, context };
@@ -301,9 +207,6 @@ export function createTuiDisplayReader(
       context = {
         ...context,
         reportedInputTokens,
-        ...(context.usableInputTokens && context.usableInputTokens > 0
-          ? { utilization: reportedInputTokens / context.usableInputTokens }
-          : {}),
       };
     }
     const timingKey = JSON.stringify([
@@ -326,17 +229,17 @@ export function createTuiDisplayReader(
     )
       timing = { key: timingKey, value: executionTimings };
     let nextContext: Environment['nextContext'];
-    const observedUsage = tuiRecordedUsage(view, messages);
-    let usage: Environment['usage'] = observedUsage
-      ? { ...observedUsage, scope: 'observed' }
-      : undefined;
-    if (context && client.getContextEstimate) {
+    let usage: Environment['usage'] =
+      view.storeId === storeId && view.sessionUsage
+        ? { ...view.sessionUsage, scope: 'session' }
+        : undefined;
+    if (run && model && client.getContextEstimate) {
       try {
         const forecastKey = JSON.stringify([
           storeId,
           view.session.id,
           view.snapshotCursor,
-          context.executionId,
+          model.id,
           model?.status,
           model?.resultRevision,
         ]);
@@ -346,7 +249,12 @@ export function createTuiDisplayReader(
             : await client
                 .getContextEstimate(
                   view.session.id,
-                  { storeId, executionId: context.executionId, includeBreakdown: 'true' },
+                  {
+                    storeId,
+                    executionId: model.id,
+                    includeBreakdown: 'true',
+                    includeModelBinding: 'true',
+                  },
                   { signal },
                 )
                 .catch((error: unknown) => {
@@ -354,7 +262,16 @@ export function createTuiDisplayReader(
                     throw error;
                   return client.getContextEstimate!(
                     view.session.id,
-                    { storeId, executionId: context.executionId },
+                    { storeId, executionId: model.id, includeBreakdown: 'true' },
+                    { signal },
+                  );
+                })
+                .catch((error: unknown) => {
+                  if (!(error instanceof ClientError) || error.code !== 'invalid_request')
+                    throw error;
+                  return client.getContextEstimate!(
+                    view.session.id,
+                    { storeId, executionId: model.id },
                     { signal },
                   );
                 });
@@ -362,25 +279,14 @@ export function createTuiDisplayReader(
         if (
           projection.storeId === storeId &&
           projection.sessionId === view.session.id &&
-          projection.runId === context.runId &&
-          projection.modelId === context.modelId &&
-          projection.modelInputExecutionId === context.executionId &&
+          projection.runId === run.id &&
+          projection.modelId === model.definitionId &&
+          projection.modelInputExecutionId === model.id &&
+          projection.contextSelectionId === view.session.contextSelectionId &&
           BigInt(projection.snapshotCursor) >= BigInt(view.snapshotCursor)
         ) {
-          const breakdown = projection.breakdown;
-          const localInputTokens = breakdown
-            ? breakdown.mcpTools +
-              breakdown.systemTools +
-              breakdown.systemPrompt +
-              breakdown.skills +
-              breakdown.messages +
-              breakdown.projectFiles +
-              breakdown.other
-            : projection.source === 'local_estimate'
-              ? projection.totalInputTokens
-              : undefined;
-          nextContext = { ...projection, localInputTokens };
-          usage = { ...projection.cumulativeUsage, scope: 'session' };
+          nextContext = projection;
+          usage ??= { ...projection.cumulativeUsage, scope: 'session' };
           // Cache only numeric facts at the exact observed cursor; streaming/new history invalidates them.
           if (projection.snapshotCursor === view.snapshotCursor)
             forecast = { key: forecastKey, value: projection };

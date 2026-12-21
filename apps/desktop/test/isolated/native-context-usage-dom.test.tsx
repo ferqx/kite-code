@@ -255,10 +255,9 @@ test('the ring uses the publication value from the latest scoped observation unt
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 240 / 500 tokens');
     await render(observation);
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 500 tokens');
-    // A settings refresh can change capacity without changing the selected model ID
-    // or invalidating the published local input estimate.
+    // A changed window cannot reprice an old projection without a new Core proof.
     await render(observation, [message()], 250);
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 250 tokens');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 250 tokens');
     await render(observation);
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 500 tokens');
     expect(requests).toHaveLength(1);
@@ -681,7 +680,7 @@ test('context reads and retained ratios remain bound to their Session, model, ep
     await render('b', 5, false, 'different-route', 0, [message('b')], 500);
     expect(
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
-    ).toContain('上下文估算 31 / 500');
+    ).toContain('上下文估算 未知 / 500');
     await render('b', 5, false, 'route', 0, [message('b')], 250);
     expect(
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
@@ -901,8 +900,10 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     expect(reads).toHaveLength(2);
     expect(closed).toEqual([]);
     expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
-    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
+    expect(ring.getAttribute('aria-label')).toBe('上次估算约 68%（待更新）');
+    expect(ring.getAttribute('aria-description')).toContain(
+      '上次上下文估算 340 / 500 tokens（待更新）',
+    );
     expect(meter()).toBe(initialMeter);
     expect(meter()?.getAttribute('value')).toBe('340');
     expect(breakdown()).toBe(initialBreakdown);
@@ -916,13 +917,17 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     await complete(originalRead, 10, 10, 1);
     expect(reads).toHaveLength(2);
     expect(closed).toEqual([]);
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
+    expect(ring.getAttribute('aria-description')).toContain(
+      '上次上下文估算 340 / 500 tokens（待更新）',
+    );
     expect(skillTokens()?.textContent).toBe('40');
     expect(promptTokens()?.textContent).toBe('22');
     await render([first, next, tool(8)]);
     expect(reads).toHaveLength(3);
     expect(reads[2]?.messageIds).toEqual([next.id]);
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
+    expect(ring.getAttribute('aria-description')).toContain(
+      '上次上下文估算 340 / 500 tokens（待更新）',
+    );
     await complete(reads[2]!, 420);
     expect(ring.getAttribute('aria-label')).toBe('上下文占用约 84%');
     expect(meter()).toBe(initialMeter);
@@ -1101,7 +1106,7 @@ test('leaving a failed context scope cancels its scheduled retry without replaci
   }
 });
 
-test('a same-ID model rebind uses local context until a reply on the current binding', async () => {
+test('a same-ID model rebind waits for a projection on the current binding', async () => {
   const f = fixture();
   const oldBinding = 'a'.repeat(64);
   const newBinding = 'b'.repeat(64);
@@ -1154,7 +1159,7 @@ test('a same-ID model rebind uses local context until a reply on the current bin
     await render(oldBinding, 0, 500);
     expect(estimate()).toContain('340 / 500');
     await render(newBinding, 1, 1000);
-    expect(estimate()).toContain('31 / 1000');
+    expect(estimate()).toContain('未知 / 1000');
     await render(newBinding, 1, 1000, [message(), nextReply]);
     expect(estimate()).toContain('410 / 1000');
   } finally {
@@ -1162,7 +1167,7 @@ test('a same-ID model rebind uses local context until a reply on the current bin
   }
 });
 
-test('reported context total labels independent unscaled category estimates, and model rebinding restores local basis', async () => {
+test('reported context total labels independent unscaled category estimates; model rebind cannot reprice them', async () => {
   const f = fixture();
   const binding = 'a'.repeat(64);
   const breakdown = {
@@ -1222,14 +1227,12 @@ test('reported context total labels independent unscaled category estimates, and
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
     ).toContain('实测基线 + 增量估算 27892 / 262144');
     await render('b'.repeat(64), 1);
-    expect(meter()).toBe('50174');
+    expect(meter()).toBeUndefined();
     expect(basis()).toBeNull();
     expect(summary().querySelector('.summary-context-total')?.textContent).not.toContain(
       '实测基线',
     );
-    expect(summary().querySelector('[data-kind="messages"] dd')?.getAttribute('title')).toBe(
-      '39675 tokens',
-    );
+    expect(summary().querySelector('[data-kind="messages"] dd')?.getAttribute('title')).toBe(null);
   } finally {
     await f.close();
   }
@@ -1319,6 +1322,274 @@ test('a completed compression reset clears and rereads the same message after an
     await act(async () => finishRead?.());
     expect(estimate()).toContain('340 / 500');
   } finally {
+    await f.close();
+  }
+});
+
+function activeUsageObservation(
+  revision: string,
+  status: 'dispatching' | 'succeeded' = 'dispatching',
+) {
+  const selection = selected();
+  return {
+    phase: 'fresh',
+    generation: 1,
+    storeId: 'store',
+    sessionId: 's',
+    workspaceId: 'w',
+    viewSelection: 2,
+    historyEpoch: 0,
+    observedCursor: '6',
+    session: selection.session,
+    runs: [
+      {
+        id: 'run-s',
+        sessionId: 's',
+        originStoreId: 'store',
+        originCommandId: 'start',
+        status: 'running',
+        isActive: true,
+        createdAt: 1,
+        finishedAt: null,
+        reason: null,
+      },
+    ],
+    executions: [
+      {
+        id: 'active-model',
+        sessionId: 's',
+        originStoreId: 'store',
+        runId: 'run-s',
+        kind: 'model',
+        status,
+        definitionId: 'route',
+        definitionVersion: '1',
+        resultRevision: revision,
+        cancelRequestedAt: null,
+        parentExecutionId: null,
+      },
+    ],
+  } satisfies NativeExecutionObservation;
+}
+
+test('same active model receipt revision wakes exact context read without waiting for retry or a new message', async () => {
+  const f = fixture();
+  const waiting = Promise.withResolvers<NativeContextUsagePage>();
+  const requests: Request[] = [];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      return requests.length === 1 ? waiting.promise : page(request, 's', 113001, 262144);
+    },
+  } as NativeBridge;
+  const render = (observation: NativeExecutionObservation) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          executionObservation={observation}
+          messages={[]}
+          complete={false}
+        />,
+      ),
+    );
+  try {
+    await render(activeUsageObservation('0'));
+    expect(requests).toHaveLength(1);
+    await render({ ...activeUsageObservation('0'), observedCursor: '9' });
+    expect(requests).toHaveLength(1);
+    await render(activeUsageObservation('1', 'succeeded'));
+    expect(requests).toHaveLength(1); // one in-flight read, no fanout
+    await act(async () => waiting.resolve(page(requests[0]!, 's', 20000, 262144)));
+    expect(requests).toHaveLength(2);
+    expect(requests.map((r) => r.activeExecutionId)).toEqual(['active-model', 'active-model']);
+    expect(
+      f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
+    ).toContain('113001 / 262144 tokens');
+  } finally {
+    waiting.resolve(page(requests[0]!, 's'));
+    await f.close();
+  }
+});
+
+test('exact estimate-ready event wakes a same active request even after all scheduled retries have stopped', async () => {
+  const f = fixture();
+  let attempts = 0,
+    ready = false;
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      attempts++;
+      const result = page(request, 's', 113001, 262144);
+      return ready
+        ? result
+        : { ...result, context: { ...result.context!, totalInputTokens: undefined } };
+    },
+  } as NativeBridge;
+  let wake!: ReturnType<typeof useNativeContextUsage>['estimateReady'];
+  function Usage() {
+    const facts = useNativeContextUsage({
+      bridge,
+      generation: 1,
+      selection: selected(),
+      executionObservation: activeUsageObservation('0'),
+      historyEpoch: 0,
+      messages: [],
+      historyComplete: false,
+    });
+    wake = facts.estimateReady;
+    return <output>{facts.metrics?.totalInputTokens}</output>;
+  }
+  // Collapse only the hook's existing backoff durations; leave the actual
+  // bridge deadline and React timers untouched.
+  const original = globalThis.setTimeout;
+  const retryDelays = new Set([500, 1000, 2000, 4000, 8000, 16000, 30000]);
+  globalThis.setTimeout = ((
+    callback: Parameters<typeof setTimeout>[0],
+    delay?: number,
+    ...args: unknown[]
+  ) =>
+    original(callback, delay && retryDelays.has(delay) ? 0 : delay, ...args)) as typeof setTimeout;
+  try {
+    await act(async () => f.root.render(<Usage />));
+    for (let i = 0; i < 20 && attempts < 8; i++)
+      await act(async () => {
+        await Bun.sleep(5);
+      });
+    expect(attempts).toBe(8);
+    await act(async () => {
+      await Bun.sleep(20);
+    });
+    expect(attempts).toBe(8);
+    ready = true;
+    await act(async () =>
+      wake({ kind: 'context.estimateReady', generation: 1, storeId: 'store', sessionId: 'other' }),
+    );
+    expect(attempts).toBe(8);
+    await act(async () =>
+      wake({ kind: 'context.estimateReady', generation: 1, storeId: 'store', sessionId: 's' }),
+    );
+    expect(attempts).toBe(9);
+    expect(f.host.querySelector('output')?.textContent).toBe('113001');
+  } finally {
+    globalThis.setTimeout = original;
+    await f.close();
+  }
+});
+
+test('old active estimate is labeled while refreshing, then confirmed unavailable clears it and next assembly recovers', async () => {
+  const f = fixture();
+  const pending = Promise.withResolvers<NativeContextUsagePage>();
+  let attempts = 0;
+  const requests: Request[] = [];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      if (++attempts === 1) return page(request, 's', 80000, 262144);
+      if (attempts === 2) return pending.promise;
+      return page(request, 's', 113001, 262144);
+    },
+  } as NativeBridge;
+  const render = (observation: NativeExecutionObservation) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          executionObservation={observation}
+          messages={[]}
+          complete={false}
+          cached={94}
+          showSummary
+          observeLoading
+        />,
+      ),
+    );
+  const ring = () => f.host.querySelector('.composer-context-usage')!;
+  const meter = () => f.host.querySelector('.session-summary-overview meter');
+  try {
+    await render(activeUsageObservation('0'));
+    expect(ring().getAttribute('aria-description')).toContain('上下文估算 80000 / 262144 tokens');
+    expect(meter()?.getAttribute('value')).toBe('80000');
+    await render(activeUsageObservation('1', 'succeeded'));
+    expect(ring().getAttribute('aria-label')).toContain('上次估算');
+    expect(ring().getAttribute('aria-description')).toContain(
+      '上次上下文估算 80000 / 262144 tokens（待更新）',
+    );
+    expect(meter()?.getAttribute('value')).toBe('80000');
+    await act(async () =>
+      pending.resolve({
+        ...page(requests[1]!, 's'),
+        context: { modelId: 'route', contextSelectionId: 'context-s', contextWindowTokens: 262144 },
+      }),
+    );
+    expect(ring().getAttribute('aria-label')).toBe('上下文占用未知');
+    expect(ring().getAttribute('aria-description')).toContain('上下文估算 未知 / 262144 tokens');
+    expect(ring().getAttribute('aria-description')).toContain('缓存命中率 94%');
+    expect(meter()).toBeNull();
+    const next = activeUsageObservation('0');
+    await render({ ...next, executions: [{ ...next.executions[0]!, id: 'new-model' }] });
+    expect(requests.at(-1)?.activeExecutionId).toBe('new-model');
+    expect(ring().getAttribute('aria-description')).toContain('上下文估算 113001 / 262144 tokens');
+    expect(ring().getAttribute('aria-description')).not.toContain('上次');
+    expect(meter()?.getAttribute('value')).toBe('113001');
+  } finally {
+    pending.resolve(page(requests[1]!, 's'));
+    await f.close();
+  }
+});
+
+test('same exact active estimate-ready refresh marks previous value until new receipt settles', async () => {
+  const f = fixture();
+  const waiting = Promise.withResolvers<NativeContextUsagePage>();
+  const requests: Request[] = [];
+  let wake!: ReturnType<typeof useNativeContextUsage>['estimateReady'];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      return requests.length === 1 ? page(request, 's', 340) : waiting.promise;
+    },
+  } as NativeBridge;
+  function Usage() {
+    const facts = useNativeContextUsage({
+      bridge,
+      generation: 1,
+      selection: selected(),
+      executionObservation: activeUsageObservation('0'),
+      historyEpoch: 0,
+      messages: [],
+      historyComplete: false,
+    });
+    wake = facts.estimateReady;
+    return (
+      <output
+        data-previous={
+          facts.metrics && 'previousEstimate' in facts.metrics
+            ? String(facts.metrics.previousEstimate)
+            : ''
+        }
+      >
+        {facts.metrics?.totalInputTokens}
+      </output>
+    );
+  }
+  try {
+    await act(async () => f.root.render(<Usage />));
+    expect(f.host.querySelector('output')?.textContent).toBe('340');
+    expect(f.host.querySelector('output')?.getAttribute('data-previous')).toBe('');
+    await act(async () =>
+      wake({ kind: 'context.estimateReady', generation: 1, storeId: 'store', sessionId: 's' }),
+    );
+    expect(requests).toHaveLength(2);
+    expect(f.host.querySelector('output')?.textContent).toBe('340');
+    expect(f.host.querySelector('output')?.getAttribute('data-previous')).toBe('true');
+    await act(async () => waiting.resolve(page(requests[1]!, 's', 420)));
+    expect(f.host.querySelector('output')?.textContent).toBe('420');
+    expect(f.host.querySelector('output')?.getAttribute('data-previous')).toBe('');
+  } finally {
+    waiting.resolve(page(requests[1] ?? requests[0]!, 's'));
     await f.close();
   }
 });

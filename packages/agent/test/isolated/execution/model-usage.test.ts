@@ -130,14 +130,16 @@ test.each([
     expect(executions[0]!.status).toBe(mode === 'missing' ? 'succeeded' : mode);
     const expected = mode === 'missing' ? { inputTokens: null, outputTokens: null } : measured;
     expect(executions[0]!.result).toMatchObject({ usage: expected });
-    expect(
-      await store.getSessionTokenUsage({ expectedStoreId, sessionId: 'session' }),
-    ).toMatchObject({
+    const cumulative = await store.getSessionTokenUsage({ expectedStoreId, sessionId: 'session' });
+    expect(cumulative).toMatchObject({
       executionCount: 1,
       missingInputCount: mode === 'missing' ? 1 : 0,
       missingOutputCount: mode === 'missing' ? 1 : 0,
       ...(mode === 'missing' ? {} : { inputTokens: 13, outputTokens: 5 }),
     });
+    expect(view.sessionUsage).toEqual(cumulative);
+    expect((await runtime.getSessionState('session')).sessionUsage).toEqual(cumulative);
+    expect(cumulative.cachedInputTokens).toBe(mode === 'missing' ? undefined : 7);
     expect(view.executions.some((entry) => entry.kind === 'tool')).toBe(false);
     expect(calls).toBe(1);
     await runtime.close();
@@ -146,6 +148,7 @@ test.each([
       const original = await cold.getExecution(executions[0]!.id);
       expect(original?.status).toBe(executions[0]!.status);
       expect(original?.result).toMatchObject({ usage: expected });
+      expect((await cold.getSessionState('session')).sessionUsage).toEqual(cumulative);
       expect(calls).toBe(1);
     } finally {
       await cold.close();

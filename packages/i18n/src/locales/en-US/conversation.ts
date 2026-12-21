@@ -298,6 +298,7 @@ export default {
   'composerContextUsage': 'Context usage {0}',
   'loadingContextUsage': 'Loading context usage',
   'contextUsageUnknown': 'Context usage unavailable',
+  'previousEstimatedContext': 'Previous context estimate: {0} (updating); {1}',
   'estimatedContext': 'Estimated context: {0}; {1}',
   'reportedContext': 'Context (measured baseline + estimated addition): {0}; {1}',
   'cacheHitRate': 'Cache hit rate',

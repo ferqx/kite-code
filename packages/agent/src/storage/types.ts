@@ -682,6 +682,8 @@ export interface SessionReconciliation {
 }
 export interface SessionView {
   session: SessionRecord;
+  /** Actual terminal model receipt totals for this Store/session, independent of context forecasting. */
+  sessionUsage?: import('../token-usage').RecordedTokenUsage;
   forkOrigin?: { sourceSessionId: string; sourceUpperSeq: string };
   forkModel?: { modelId: string; reasoningEffort?: import('@kite-ai/ai').ReasoningEffort };
   compressionContextUsage?: {

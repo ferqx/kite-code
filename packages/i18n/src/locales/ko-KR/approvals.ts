@@ -177,6 +177,9 @@ export default {
   'previousApproval': '이전 승인',
   'nextApproval': '다음 승인',
   'about': '약 {0}',
+  'contextInputBudgetUsage': '사용 가능한 입력 예산 사용률 {0}',
+  'previousContextEstimate': '이전 추정 {0} (업데이트 대기)',
+  'previousEstimatedTotalTokens': '이전 추정 {0} / 총 {1} 토큰 (업데이트 대기)',
   'estimatedTotalTokens': '예상 {0} / 총 {1} 토큰',
   'reportedTotalTokens': '실측 기준 + 추가 추정 {0} / 총 {1} 토큰',
   'contextBreakdownLocalEstimate':

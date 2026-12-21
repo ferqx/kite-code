@@ -1,6 +1,11 @@
 import type { ModelMessage } from '@kite-ai/ai';
-import { estimateModelContext } from './context-estimate';
+import {
+  type ContextTokenBaseline,
+  estimateModelContext,
+  sameContextMessage,
+} from './context-estimate';
 import { canonicalJson } from './json';
+import type { ExecutionRecord, RunRecord } from './storage/types';
 
 export interface HistoryPosition {
   readonly seq: string;
@@ -25,6 +30,72 @@ export interface ContextOverflowRecovery {
 
 export function inputTokens(messages: readonly ModelMessage[]): number {
   return estimateModelContext({ messages, tools: [] }).estimate.totalInputTokens;
+}
+
+/** Current epoch proof for a readTokenBaseline result, never itself a dispatch grant. */
+export function confirmedInlineImageInput(
+  baseline: ContextTokenBaseline | undefined,
+  prior: ExecutionRecord | null | undefined,
+  run: RunRecord,
+  selectedSessionId: string,
+  selectionId: string,
+  summaries: readonly ModelMessage[],
+): readonly ModelMessage[] | undefined {
+  if (
+    !baseline ||
+    prior?.id !== baseline.executionId ||
+    prior.kind !== 'model' ||
+    prior.status !== 'succeeded' ||
+    prior.runId !== run.id ||
+    prior.originStoreId !== run.originStoreId ||
+    prior.sessionId !== selectedSessionId ||
+    run.sessionId !== selectedSessionId ||
+    prior.definitionId !== baseline.request.modelId ||
+    selectionId !== run.contextSelectionId
+  )
+    return;
+  const priorSummaries = baseline.request.messages.filter(
+    (message) =>
+      message.role === 'user' &&
+      message.sourceIds?.length === 1 &&
+      message.sourceIds[0]!.startsWith('compression-'),
+  );
+  return priorSummaries.length === summaries.length &&
+    summaries.every((summary) =>
+      priorSummaries.some((original) => sameContextMessage(original, summary)),
+    )
+    ? baseline.request.messages
+    : undefined;
+}
+
+/** The caller must supply the current epoch's verified successful provider input.
+ * Same pixels from another tool call are not evidence that this result was seen. */
+export function confirmedInlineToolImages(
+  message: ModelMessage,
+  delivered: readonly ModelMessage[] = [],
+): boolean {
+  if (
+    message.role !== 'tool' ||
+    message.sourceIds?.length !== 1 ||
+    !message.toolCallId ||
+    !message.images?.length
+  )
+    return false;
+  const prior = delivered.filter(
+    (candidate) =>
+      candidate.role === 'tool' &&
+      candidate.sourceIds?.length === 1 &&
+      candidate.sourceIds[0] === message.sourceIds![0] &&
+      candidate.toolCallId === message.toolCallId,
+  );
+  return (
+    prior.length === 1 &&
+    prior[0]!.images?.length === message.images.length &&
+    message.images.every((image, index) => {
+      const original = prior[0]!.images![index]!;
+      return original.mediaType === image.mediaType && original.data === image.data;
+    })
+  );
 }
 
 /** Pick a prefix in original Store order without cutting a complete provider tool exchange. */

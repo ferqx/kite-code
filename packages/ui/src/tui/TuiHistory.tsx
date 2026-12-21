@@ -196,36 +196,20 @@ export function chromeFacts(
   const current = environment?.runtimeModel;
   const context = verifiedModelContext(state.snapshot);
   const nextModelId = selected?.id ?? environment?.modelId;
-  const sameModel = current?.active || context?.modelId === nextModelId;
   const forecast = verifiedNextContext(state.snapshot);
   const samePreset =
     current?.active ||
-    (sameModel &&
+    (!!forecast &&
+      forecast.modelId === nextModelId &&
       (!selected ||
-        selected.reasoningEffort === undefined ||
-        selected.reasoningEffort === current?.effort));
-  const localInputTokens = forecast?.localInputTokens;
-  const usableInputTokens = selected
-    ? selected.usableInputTokens
-    : environment?.modelUsableInputTokens;
-  const nextContext = samePreset
-    ? forecast
-    : forecast && nextModelId && localInputTokens !== undefined
-      ? {
-          ...forecast,
-          modelId: nextModelId,
-          source: 'local_estimate' as const,
-          measuredInputTokens: 0,
-          estimatedInputTokens: localInputTokens,
-          totalInputTokens: localInputTokens,
-          baselineExecutionId: undefined,
-          usableInputTokens,
-          utilization: usableInputTokens ? localInputTokens / usableInputTokens : undefined,
-        }
-      : undefined;
+        ((selected.reasoningEffort === undefined || selected.reasoningEffort === current?.effort) &&
+          (!selected.modelBindingDigest ||
+            !forecast.modelBindingDigest ||
+            selected.modelBindingDigest === forecast.modelBindingDigest))));
+  const nextContext = samePreset ? forecast : undefined;
   return {
     ...environment,
-    context: sameModel ? context : undefined,
+    context,
     nextContext,
     sessionTitle: state.snapshot?.view.session.title,
     nextModelName,
@@ -243,14 +227,24 @@ export function chromeFacts(
 function verifiedNextContext(snapshot: TuiSnapshot | undefined) {
   const context = verifiedModelContext(snapshot),
     next = snapshot?.environment?.nextContext;
-  return context &&
-    next &&
-    next.storeId === context.storeId &&
-    next.sessionId === context.sessionId &&
-    next.runId === context.runId &&
-    next.modelId === context.modelId &&
-    next.contextSelectionId === snapshot?.view.session.contextSelectionId &&
-    next.modelInputExecutionId === context.executionId
+  const view = snapshot?.view;
+  const execution = next && view?.executions.find((row) => row.id === next.modelInputExecutionId);
+  const matchesModel =
+    (execution?.kind === 'model' &&
+      execution.originStoreId === next?.storeId &&
+      execution.sessionId === next?.sessionId &&
+      execution.runId === next?.runId &&
+      execution.definitionId === next?.modelId) ||
+    (context?.executionId === next?.modelInputExecutionId &&
+      context?.runId === next?.runId &&
+      context?.modelId === next?.modelId);
+  return next &&
+    snapshot &&
+    next.storeId === snapshot.storeId &&
+    next.sessionId === view?.session.id &&
+    next.contextSelectionId === view?.session.contextSelectionId &&
+    next.runId === snapshot.environment?.runtimeModel?.runId &&
+    matchesModel
     ? next
     : undefined;
 }

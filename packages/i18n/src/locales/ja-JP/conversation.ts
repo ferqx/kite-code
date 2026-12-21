@@ -297,6 +297,7 @@ export default {
   'composerContextUsage': 'コンテキスト使用量 {0}',
   'loadingContextUsage': 'コンテキスト使用量を読み込み中',
   'contextUsageUnknown': 'コンテキスト使用量不明',
+  'previousEstimatedContext': '前回のコンテキスト推定 {0}（更新待ち）、{1}',
   'estimatedContext': 'コンテキスト推定値 {0}、{1}',
   'reportedContext': 'コンテキスト実測ベースライン + 増分推定値 {0}、{1}',
   'cacheHitRate': 'キャッシュヒット率',
