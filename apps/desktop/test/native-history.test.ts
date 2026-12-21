@@ -1889,3 +1889,72 @@ test('legacy ranges show only a plain user-led suffix until fixed-water verifica
     reader.dispose();
   }
 });
+
+for (const mode of ['stall', 'fail', 'switch'] as const) {
+  test(`legacy history does not wait for optional presentation or retry failed pages: ${mode}`, async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+    let jobs = 0,
+      retired = 0;
+    const page = Promise.withResolvers<void>();
+    const id = `legacy-${mode}`;
+    Object.defineProperty(globalThis, 'Worker', {
+      configurable: true,
+      value: class {
+        onerror?: () => void;
+        postMessage() {
+          jobs++;
+          if (mode === 'fail') this.onerror?.();
+        }
+        terminate() {
+          retired++;
+        }
+      },
+    });
+    const reader = new NativeHistory(
+      {
+        async request(request) {
+          if (request.method !== 'messages') return null;
+          if (request.sessionId === 'replacement')
+            return { messages: [], highWaterSeq: '1', nextAfterSeq: null };
+          const offset = Number(request.afterSeq);
+          if (offset === 200 && mode === 'switch') await page.promise;
+          const messages = Array.from({ length: Math.min(200, 600 - offset) }, (_, i) => ({
+            id: String(offset + i),
+            sessionId: id,
+            seq: String(offset + i + 1),
+            role: 'user' as const,
+            runId: 'r',
+            status: 'complete' as const,
+            content: 'saved',
+          }));
+          return {
+            messages,
+            highWaterSeq: '601',
+            nextAfterSeq: offset + messages.length === 600 ? null : messages.at(-1)!.seq,
+          };
+        },
+      } as NativeBridge,
+      () => {},
+      true,
+    );
+    try {
+      reader.select(1, selection(id, '601'));
+      await until(() => jobs > 0);
+      if (mode === 'switch') {
+        reader.select(1, selection('replacement', '1'));
+        page.resolve();
+      }
+      const deadline = Date.now() + 500;
+      await until(() => reader.state.phase === 'complete' || Date.now() > deadline);
+      expect(reader.state.phase).toBe('complete');
+      expect(reader.state.messages.length).toBe(mode === 'switch' ? 0 : 600);
+      expect(jobs).toBe(1);
+      expect(retired).toBeGreaterThan(0);
+    } finally {
+      page.resolve();
+      reader.dispose();
+      if (descriptor) Object.defineProperty(globalThis, 'Worker', descriptor);
+      else Reflect.deleteProperty(globalThis, 'Worker');
+    }
+  });
+}

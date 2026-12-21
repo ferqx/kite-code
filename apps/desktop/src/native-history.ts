@@ -705,6 +705,9 @@ export class NativeHistory {
           }
         }
       }
+      const largeLegacy = this.presentRecent && !scope.window && BigInt(upperSeq) > 512n;
+      let canPreparePage = largeLegacy;
+      let batchStart = 0;
       for (;;) {
         const page = await nativeReadDeadline(
           this.bridge.request({
@@ -774,21 +777,32 @@ export class NativeHistory {
           baselineRows.push(this.retain(message, run.readId));
           if (baselineRows.length % 128 === 0) await checkpointTask();
         }
-        if (
-          page.messages.length &&
-          this.presentRecent &&
-          !scope.window &&
-          BigInt(upperSeq) > 512n
-        ) {
-          await prepareNativeHistoryPage(
+        // One optional warm-up at a time. Skip pages while busy and stop
+        // warming this scan on failure. Only verified reads gate EOF.
+        if (canPreparePage && page.messages.length) {
+          canPreparePage = false;
+          void prepareNativeHistoryPage(
             scope,
             baselineRows.slice(-page.messages.length),
             run.prepare.signal,
-          );
-          if (run.canceled || this.scope !== scope) return;
+          ).then((prepared) => {
+            canPreparePage = prepared;
+          });
         }
         if (page.nextAfterSeq === null) break;
         afterSeq = page.nextAfterSeq;
+        // Fast local reads can finish before the next paint. Give navigation
+        // and the visible suffix a frame between large batches of input.
+        if (
+          largeLegacy &&
+          this.observation === 'recent' &&
+          baselineRows.length - batchStart >= 800 &&
+          typeof window !== 'undefined'
+        ) {
+          batchStart = baselineRows.length;
+          await afterNativePresentation(window);
+          if (run.canceled || this.scope !== scope) return;
+        }
         await checkpointTask();
       }
       // EOF proves the complete reading, including removal or replacement of older records.
@@ -826,6 +840,7 @@ export class NativeHistory {
         this.publish('unavailable', this.state.highWaterSeq, code);
       }
     } finally {
+      if (!scope.window) run.prepare.abort();
       if (this.run === run) this.run = undefined;
       this.closeRead(scope.generation, run.readId);
       if (!run.canceled && this.scope === scope && this.wanted) void this.drain();
