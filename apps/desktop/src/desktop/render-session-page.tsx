@@ -42,7 +42,8 @@ import type { useSessionSelection } from './use-session-selection';
 import type { useTranscript } from './use-transcript';
 
 // A live Run can block edits without invalidating saved message bodies and attachments.
-const EditBlockReason = createContext<string | undefined>(undefined);
+const hideEdit = Symbol('hideEdit');
+const EditAction = createContext<typeof hideEdit | string | undefined>(undefined);
 
 export function renderSessionPage(
   copy: Translator<'common'>,
@@ -570,21 +571,23 @@ export function renderSessionPage(
         return (
           <>
             {editableUserMessage(message) && (
-              <EditBlockReason.Consumer>
-                {(reason) => (
-                  <MessageEditButton
-                    blocked={!!messageEditor.draft || !!reason}
-                    onClick={(event) => {
-                      if (messageEditor.draft)
-                        showOperationMessage(
-                          displayText('activity', 'sendOrCancelTheMessageYouAre'),
-                        );
-                      else if (reason) showOperationMessage(reason);
-                      else messageEditor.open(message, editorScope, event.currentTarget);
-                    }}
-                  />
-                )}
-              </EditBlockReason.Consumer>
+              <EditAction.Consumer>
+                {(reason) =>
+                  reason !== hideEdit && (
+                    <MessageEditButton
+                      blocked={!!messageEditor.draft || !!reason}
+                      onClick={(event) => {
+                        if (messageEditor.draft)
+                          showOperationMessage(
+                            displayText('activity', 'sendOrCancelTheMessageYouAre'),
+                          );
+                        else if (reason) showOperationMessage(reason);
+                        else messageEditor.open(message, editorScope, event.currentTarget);
+                      }}
+                    />
+                  )
+                }
+              </EditAction.Consumer>
             )}
             {canForkMessage && canForkReply(model, message) && (
               <MessageForkButton
@@ -1838,7 +1841,9 @@ export function renderSessionPage(
             : undefined
         }
       >
-        <EditBlockReason.Provider value={editBlockReason}>
+        <EditAction.Provider
+          value={scopedActiveRun || stopUnconfirmed ? hideEdit : editBlockReason}
+        >
           <VisualSession
             bridge={bridge}
             selection={displayedSelection ? state?.selection : undefined}
@@ -1850,7 +1855,7 @@ export function renderSessionPage(
           >
             {sessionPage}
           </VisualSession>
-        </EditBlockReason.Provider>
+        </EditAction.Provider>
       </TurnDiffSource>
     ),
   };

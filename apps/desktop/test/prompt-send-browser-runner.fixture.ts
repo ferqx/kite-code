@@ -56,6 +56,8 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     const original = page.locator('[data-message-id="original-input"]');
     const originalReply = page.locator('[data-message-id="original-reply"]');
     await original.waitFor();
+    const hideSummary = page.getByRole('button', { name: /^(隐藏|关闭)会话摘要$/ }).first();
+    if (await hideSummary.isVisible()) await hideSummary.press('Enter');
     await original.hover();
     const edit = original.getByRole('button', { name: '编辑并重发' });
     const toast = page.locator('.native-toast-card');
@@ -63,16 +65,18 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
       const metadata = document.querySelector('[data-message-id="original-input"] .message-meta');
       return metadata && Number(getComputedStyle(metadata).opacity) > 0.95;
     });
+    await edit.waitFor();
     await screenshot('reading');
     await page.evaluate(() => window.promptSendFixture.setMessageEditWork('run'));
-    await edit.and(page.locator('[aria-disabled="true"]')).waitFor({ state: 'attached' });
+    await original.locator('[data-message-edit]').waitFor({ state: 'detached' });
+    assert.equal(
+      await original.getByRole('button', { name: '复制本轮用户消息' }).isVisible(),
+      true,
+    );
     assert.equal(await toast.count(), 0);
-    await edit.press('Enter');
-    await toast.getByText('当前会话正在执行。请等这一轮结束后再重发。').waitFor();
     assert.equal(await original.getByRole('textbox', { name: '编辑用户消息' }).count(), 0);
-    assert.equal(await edit.evaluate((element) => element === document.activeElement), true);
     assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
-    await toast.getByRole('button', { name: '关闭提示' }).click();
+    await screenshot('running');
     await page.evaluate(() => window.promptSendFixture.setMessageEditWork('idle'));
     await edit.click();
     const editor = original.getByRole('textbox', { name: '编辑用户消息' });

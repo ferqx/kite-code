@@ -1,8 +1,8 @@
 import {
-  Copy01Icon,
+  CopyIcon,
   CopyXIcon,
-  GitForkIcon,
-  PencilEdit01Icon,
+  GitBranchIcon,
+  PencilEdit02Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -35,7 +35,7 @@ export function MessageEditButton({
       aria-disabled={blocked || undefined}
       onClick={onClick}
     >
-      <HugeiconsIcon icon={PencilEdit01Icon} />
+      <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={2} className="size-4" />
     </Button>
   );
 }
@@ -70,7 +70,7 @@ export function MessageForkButton({
       {pending ? (
         <Spinner size={14} aria-hidden="true" />
       ) : (
-        <HugeiconsIcon icon={GitForkIcon} className="size-4" />
+        <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} className="size-4" />
       )}
     </Button>
   );
@@ -142,7 +142,9 @@ const CopyButtonView = memo(function CopyButtonView({
       onClick={() => void copyMessage()}
     >
       <HugeiconsIcon
-        icon={copyState === 'copied' ? Tick02Icon : copyState === 'failed' ? CopyXIcon : Copy01Icon}
+        strokeWidth={2}
+        className="size-4"
+        icon={copyState === 'copied' ? Tick02Icon : copyState === 'failed' ? CopyXIcon : CopyIcon}
       />
     </Button>
   );
