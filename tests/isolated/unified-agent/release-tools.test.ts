@@ -20,6 +20,7 @@ import {
   parseSqliteReleaseIdentity,
 } from '@kite-ai/service/sqlite-release-assets';
 import type { WindowsInstallationInventoryEntry } from '../../../packages/agent/src/platform/windows-installation-removal';
+import { verifyMacosRendererPages } from '../../../scripts/release/macos-dmg/renderer-pages';
 import { signMacosTerminalCode } from '../../../scripts/release/macos-dmg/terminal-signing';
 import { runNativeRelease } from '../../../scripts/release/native';
 import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
@@ -35,6 +36,56 @@ import {
 } from '../../fixtures/unified-agent/release-filesystem';
 
 const repositoryRoot = resolve(import.meta.dir, '../../..');
+test('macOS DMG requires all renderer entries and their local scripts and styles', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kite-dmg-pages-'));
+  try {
+    mkdirSync(join(root, 'app'));
+    const paths = ['shared.js', 'assets/ui.css', 'assets/vendor.js'];
+    for (const page of [
+      'index',
+      'global-dialog',
+      'image-gallery',
+      'preview-menu',
+      'session-search',
+      'settings',
+      'trajectory',
+    ]) {
+      const entry = page === 'index' ? 'renderer.js' : `${page}-renderer.js`;
+      paths.push(`${page}.html`, entry);
+      writeFileSync(
+        join(root, 'app', `${page}.html`),
+        `<link rel="modulepreload" href="./assets/vendor.js"><link href="./assets/ui.css" rel="stylesheet">
+         <script defer src="./shared.js"></script><script src="./${entry}"></script>`,
+      );
+    }
+    const files = paths.map((path) => ({ path: `app/${path}`, size: 1 }));
+    verifyMacosRendererPages(root, files);
+    for (const missing of [
+      'settings.html',
+      'shared.js',
+      'assets/ui.css',
+      'assets/vendor.js',
+      'trajectory-renderer.js',
+    ]) {
+      expect(() =>
+        verifyMacosRendererPages(
+          root,
+          files.filter((file) => file.path !== `app/${missing}`),
+        ),
+      ).toThrow(/macos_dmg_renderer_/);
+    }
+    writeFileSync(join(root, 'app/index.html'), '<script src="./renderer.js"></script>');
+    expect(() => verifyMacosRendererPages(root, files)).toThrow('macos_dmg_renderer_entry_missing');
+    writeFileSync(
+      join(root, 'app/index.html'),
+      '<script src="./renderer.js"></script><link rel="stylesheet" href="/assets/ui.css">',
+    );
+    expect(() => verifyMacosRendererPages(root, files)).toThrow('macos_dmg_renderer_asset_missing');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('macOS Terminal signing seals the final OfficeCLI digest and retains its upstream digest', () => {
   const root = mkdtempSync(join(tmpdir(), 'kite-signed-shell-tools-'));
   try {

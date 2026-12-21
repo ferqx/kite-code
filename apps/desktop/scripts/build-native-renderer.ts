@@ -2,6 +2,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { desktopMarkdownDecoderAlias } from './markdown-worker-resolution';
 
+export const nativeRendererPages = [
+  'index',
+  'global-dialog',
+  'image-gallery',
+  'preview-menu',
+  'session-search',
+  'settings',
+  'trajectory',
+] as const;
+
 export async function buildNativeRenderer(root: string, outdir: string, testDiagnostics: boolean) {
   const { rspack } = await import('@rspack/core');
   const { default: tailwind } = await import('@tailwindcss/postcss');
@@ -9,16 +19,9 @@ export async function buildNativeRenderer(root: string, outdir: string, testDiag
   const plugins = [
     new rspack.DefinePlugin({ __KITE_DESKTOP_TEST_DIAGNOSTICS__: JSON.stringify(testDiagnostics) }),
   ] as import('@rspack/core').RspackPluginInstance[];
-  for (const name of [
-    'main',
-    'global-dialog',
-    'image-gallery',
-    'preview-menu',
-    'session-search',
-    'settings',
-    'trajectory',
-  ]) {
-    const filename = name === 'main' ? 'index.html' : `${name}.html`;
+  for (const page of nativeRendererPages) {
+    const name = page === 'index' ? 'main' : page;
+    const filename = `${page}.html`;
     const html = readFileSync(join(root, filename), 'utf8');
     const script = html.match(/<script type="module" src="(\.\/src\/[\w-]+\.tsx)"><\/script>/);
     if (!script?.[1]) throw Error(`missing_renderer_entry: ${filename}`);

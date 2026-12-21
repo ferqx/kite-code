@@ -25,6 +25,7 @@ import {
   notarizeMacosImage,
 } from './code-signing';
 import { launcherDeploymentTarget, macosMinimumSystemVersion } from './mach-o';
+import { verifyMacosRendererPages } from './renderer-pages';
 
 const appName = 'Kite';
 const launcher = `#!/bin/sh
@@ -179,6 +180,7 @@ export async function buildMacosDmgCandidate(
       }
     })();
 
+    verifyMacosRendererPages(stagedNative, bundle.manifest.files);
     await verifyPackagedGoogleOAuth(join(stagedNative, 'app'), process.env);
     const version = bundle.terminal.manifest.productVersion;
     if (!/^\d+\.\d+\.\d+$/u.test(version)) throw Error('macos_dmg_product_version_invalid');
