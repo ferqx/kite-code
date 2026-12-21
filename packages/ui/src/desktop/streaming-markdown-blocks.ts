@@ -4,6 +4,12 @@ export type StreamBlock = { start: number; text: string; structuredPrefix?: bool
 
 const contextual = /[[<$\r]|^(?:[\s#>*+_~|=-]|\d+[.)]\s|`{3})/m;
 
+// Accept only the same independent prose on initial split and later appends.
+// Lists and quotes can contain nested headings with document-wide slugs.
+function contextualTail(text: string) {
+  return contextual.test(text.replace(/\n{2,}/g, '\n'));
+}
+
 // A long answer may begin with headings, tables and closed code fences. Verify
 // the split with the actual parser: a blank line inside a fence is not enough.
 function structuredOpening(text: string) {
@@ -11,15 +17,7 @@ function structuredOpening(text: string) {
   const match = /\n\n(?=[\p{L}\p{N}][^\n]{8191})/u.exec(text);
   if (!match || match.index > 65536) return;
   const start = match.index + 2;
-  if (
-    contextual.test(
-      text
-        .slice(start)
-        .split(/\n{2,}/)
-        .join('\n'),
-    )
-  )
-    return;
+  if (contextualTail(text.slice(start))) return;
   const tree = parseDesktopMarkdown(text.slice(0, start) + 'x') as {
     children?: { type: string; position?: { start: { offset?: number } } }[];
   };
@@ -38,7 +36,7 @@ export function streamingMarkdownBlocks(
   let start = previous?.at(-1)?.start ?? 0;
   if (blocks[0]?.structuredPrefix) {
     // A later reference or heading can depend on the initial slug/definition table.
-    if (/[[\r]|^ {0,3}(?:#|=|-)/m.test(text.slice(start))) return [{ start: 0, text }];
+    if (contextualTail(text.slice(start))) return [{ start: 0, text }];
   } else if (!start && contextual.test(text.slice(0, 256))) {
     const offset = structuredOpening(text);
     if (offset) {

@@ -787,3 +787,28 @@ test('an append after a mixed 64 KiB opening preserves selection and document-wi
     await f.close();
   }
 });
+
+test('nested headings in a mixed stream share document slugs through completion and reopen', async () => {
+  const f = await fixture();
+  const first = '## Intro\n\n[Jump](#intro-1)\n\n' + '正文 '.repeat(23000) + '\n\nTail';
+  try {
+    await f.render(first);
+    const quote = `${first}\n\n> ## Intro`;
+    const list = `${quote}\n\n1. ## Intro`;
+    for (const [source, mode, count] of [
+      [quote, true, 2],
+      [list, true, 3],
+      [list, false, 3],
+      [list, 'static', 3],
+    ] as const) {
+      if (mode === 'static') await f.render('another reply');
+      await f.render(source, mode);
+      const ids = [...f.host.querySelectorAll('h2')].map((node) => node.id);
+      expect(ids).toHaveLength(count);
+      expect(new Set(ids).size).toBe(count);
+      expect(f.host.querySelector('a')!.getAttribute('href')).toBe(`#${ids[1]}`);
+    }
+  } finally {
+    await f.close();
+  }
+});
