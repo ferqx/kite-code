@@ -4,6 +4,7 @@ import { Activity, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConversationActivityContext } from '../../src/conversation-activity';
 import { MessageContent, WebLinkContext } from '../../src/desktop/MessageContent';
+import { streamingMarkdownBlocks } from '../../src/desktop/streaming-markdown-blocks';
 import { StreamingTextReveal } from '../../src/desktop/streaming-text-reveal';
 
 type Fiber = {
@@ -741,6 +742,47 @@ test('a single new grapheme traverses the full opacity range before retiring', a
     f.tick(20);
     expect(f.highlights.size).toBe(0);
     expect(f.reveals.map(({ text }) => text)).toEqual(['字']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('long plain streams retain sealed groups past paragraph 128 and invalidate contextual tails', () => {
+  const plain = 'long paragraph '.repeat(30) + '\n\n';
+  const text = plain.repeat(600) + 'tail';
+  const blocks = streamingMarkdownBlocks(text);
+  expect(blocks.length).toBeGreaterThan(64);
+  expect(blocks.at(-1)!.text.length).toBeLessThan(5000);
+  const next = streamingMarkdownBlocks(text + '👩🏽‍💻', blocks);
+  expect(next.at(-2)).toBe(blocks.at(-2));
+  expect(next.map((b) => b.text).join('\n\n')).toBe(text + '👩🏽‍💻');
+  const prefix = '## Title\n\n```js\ntrue\n```\n\n';
+  const long = '正文'.repeat(33000) + '\n\nlast';
+  const mixed = streamingMarkdownBlocks(prefix + long);
+  expect(mixed[0]?.structuredPrefix).toBe(true);
+  expect(mixed.at(-1)?.text).toBe('last');
+  expect(streamingMarkdownBlocks(prefix + long + '\n\n## Title', mixed)).toHaveLength(1);
+  expect(streamingMarkdownBlocks('```js\n\n' + long)).toHaveLength(1);
+});
+
+test('an append after a mixed 64 KiB opening preserves selection and document-wide heading ids', async () => {
+  const f = await fixture();
+  try {
+    const source = '## Heading\n\n' + '正文 '.repeat(24000) + '\n\nTail';
+    await f.render(source);
+    const paragraph = f.host.querySelector('p')!;
+    const range = paragraph.ownerDocument.createRange();
+    range.selectNodeContents(paragraph);
+    const selected = range.toString();
+    expect(selected.length).toBeGreaterThan(65536);
+    await f.render(source + ' 👩🏽‍💻');
+    expect(f.host.querySelector('p')).toBe(paragraph);
+    expect(range.toString()).toBe(selected);
+    await f.render(source + ' 👩🏽‍💻\n\n## Heading\n\n[link](#heading)');
+    const headings = f.host.querySelectorAll('h2');
+    expect(headings.length).toBe(2);
+    expect(headings[0]!.id).not.toBe(headings[1]!.id);
+    expect(f.host.querySelector('a')!.getAttribute('href')).toBe('#' + headings[0]!.id);
   } finally {
     await f.close();
   }

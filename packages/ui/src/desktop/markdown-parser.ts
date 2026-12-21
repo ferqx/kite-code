@@ -13,7 +13,7 @@ const fixedProcessor = unified()
   .freeze();
 /** Pure fixed syntax only; safe in a Worker without React, DOM, files or host authority. */
 export const parseDesktopMarkdown = (text: string): DesktopMarkdownTree =>
-  fixedProcessor.parse(text);
+  parseLongProse(text, (source) => fixedProcessor.parse(source));
 
 // GFM probes all text for inline links. Tokenize a single ordinary word for
 // long, independent literal paragraphs. Only accept a top-level text match

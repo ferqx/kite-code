@@ -465,6 +465,34 @@ const MarkdownContent = memo(function MarkdownContent({
     // It must not end the fade of the word immediately before it.
     else if (revealAfter !== undefined && text.slice(revealAfter).trim()) reveal.finishAppend();
   }, [previous?.text, reveal, revealAfter, streaming, text]);
+  // Keep long streaming paragraphs selectable. Only opt in after the browser
+  // reports a natural content box, without reading layout on each append.
+  const largeStream = streaming && text.length > 65536 && blocks.length > 1;
+  useLayoutEffect(() => {
+    const root = body.current;
+    const Observer = root?.ownerDocument.defaultView?.ResizeObserver;
+    if (!largeStream || !root || !Observer) return;
+    const measured = new Set<HTMLElement>();
+    const observer = new Observer((entries) => {
+      for (const entry of entries) {
+        const node = entry.target as HTMLElement;
+        if (!entry.contentRect?.height || node === root.lastElementChild) continue;
+        node.style.containIntrinsicBlockSize = 'auto ' + entry.contentRect.height + 'px';
+        node.style.contentVisibility = 'auto';
+        measured.add(node);
+        observer.unobserve(node);
+      }
+    });
+    for (const node of root.children)
+      if (node.tagName === 'P' && node !== root.lastElementChild) observer.observe(node);
+    return () => {
+      observer.disconnect();
+      for (const node of measured) {
+        node.style.containIntrinsicBlockSize = '';
+        node.style.contentVisibility = '';
+      }
+    };
+  }, [largeStream]);
   // The row window can still contain one very tall reply. Let the browser skip
   // distant blocks only after their natural sizes are available. Keep every
   // block mounted so links, search and text selection retain the complete reply.
