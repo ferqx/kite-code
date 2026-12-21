@@ -139,6 +139,8 @@ export class JobStartError extends Error {
   }
 }
 export interface JobContext {
+  /** Scoped write-only result publication for opted-in adapters. */
+  readonly resultArtifacts?: Pick<ArtifactWriter, 'publish'>;
   readonly sessionId: string;
   readonly executionId: string;
   readonly signal: AbortSignal;
@@ -186,6 +188,7 @@ export type JobEvent =
   | { type: 'terminal'; result: ToolResult; supervision: 'ended' | 'unknown' };
 /** A leaf adapter owns the external mechanism. The host is the only observer and fact writer. */
 export interface JobDefinition {
+  readonly resultArtifacts?: true;
   readonly id: string;
   readonly version: string;
   readonly description: string;

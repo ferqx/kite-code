@@ -46,6 +46,7 @@ async function fixture(
     | 'all'
     | 'connect'
     | 'selected-resources'
+    | 'selected-prompts'
     | 'skills'
     | 'changed'
     | 'corrupt'
@@ -173,7 +174,18 @@ async function fixture(
                     ],
                   }
                 : rpc.method === 'prompts/list'
-                  ? { prompts: [prompt] }
+                  ? {
+                      prompts:
+                        flow === 'selected-prompts'
+                          ? [
+                              {
+                                name: 'ignored',
+                                description: 'unselected catalogue metadata '.repeat(650),
+                              },
+                              prompt,
+                            ]
+                          : [prompt],
+                    }
                   : {
                       description: 'External data only',
                       messages: [
@@ -359,7 +371,8 @@ async function fixture(
       providerBodies.push(body);
       const step = providerBodies.length - 1;
       let modelResourceCall: { name: string; input: Json } | null = null;
-      if (flow === 'selected-resources' && [1, 2].includes(step)) {
+      if ((flow === 'selected-resources' || flow === 'selected-prompts') && [1, 2].includes(step)) {
+        const family = flow === 'selected-resources' ? 'resource' : 'prompt';
         const messages = body.messages as { role: string; content: string }[];
         const facts = messages.flatMap((message) => {
           try {
@@ -387,7 +400,11 @@ async function fixture(
         if (step === 1)
           modelResourceCall = {
             name: 'search_tools',
-            input: { type: 'resource', query: 'original', ...selectedBinding },
+            input: {
+              type: family,
+              query: family === 'resource' ? 'original' : 'guidance',
+              ...selectedBinding,
+            },
           };
         else {
           const catalogue = JSON.parse(
@@ -395,18 +412,25 @@ async function fixture(
           );
           expect(catalogue.binding.runId).toBe(actual.runId);
           expect(catalogue.descriptors).toHaveLength(1);
-          expect(catalogue.descriptors[0].descriptor.uri).toBe('fixture://original');
+          expect(catalogue.descriptors[0].descriptor[family === 'resource' ? 'uri' : 'name']).toBe(
+            family === 'resource' ? 'fixture://original' : 'guidance',
+          );
           modelResourceCall = {
             name: 'call_tool',
             input: {
-              type: 'resource',
-              name: catalogue.descriptors[0].resource_ref,
+              type: family,
+              name: catalogue.descriptors[0][`${family}_ref`],
+              ...(family === 'prompt' ? { arguments: { subject: 'exact subject' } } : {}),
             },
           };
         }
       }
-      if (skills && step === 1)
-        modelResourceCall = { name: 'search_tools', input: { type: 'skill', query: 'reports' } };
+      if (skills && step === 1) {
+        const offered = body.tools as { function: { name: string } }[];
+        modelResourceCall = offered.some(({ function: tool }) => tool.name === 'search_skills')
+          ? { name: 'search_skills', input: { query: 'reports' } }
+          : { name: 'search_tools', input: { type: 'skill', query: 'reports' } };
+      }
       if (skills && (step === 2 || step === 3)) {
         const messages = body.messages as { role: string; content: string }[];
         const content = messages.filter((m) => m.role === 'tool').at(-1)!.content;
@@ -416,10 +440,31 @@ async function fixture(
           if (id) modelResourceCall = { name: 'load_skill', input: { skill_id: id } };
         }
       }
+      if (flow === 'all' && step === 5) {
+        const original = (await store.listExecutions('a')).find(
+          (row) => row.definitionId === 'mcp.prompts.get' && row.status === 'succeeded',
+        );
+        const details = original ? object(object(original.result).details ?? {}) : {};
+        if (original && typeof details.bodyArtifactId === 'string')
+          modelResourceCall = {
+            name: 'read_mcp_result',
+            input: {
+              execution_id: original.id,
+              artifact_id: details.bodyArtifactId,
+              offset: promptText.length - 1000,
+            },
+          };
+      }
       const call =
         modelResourceCall ??
         (step === 0
-          ? { name: 'search_tools', input: { server_id: 'local', type: 'resource' } }
+          ? {
+              name: 'search_tools',
+              input: {
+                server_id: 'local',
+                type: flow === 'selected-prompts' ? 'prompt' : 'resource',
+              },
+            }
           : flow === 'all' && step === 1
             ? { name: 'search_tools', input: { type: 'resource', ...(await modelBinding()) } }
             : flow === 'all' && step === 2
@@ -469,20 +514,31 @@ async function fixture(
   writeFileSync(
     configPath,
     JSON.stringify({
-      modelId: 'local',
-      models: [
-        { id: 'local', provider: 'compatible', model: 'local', baseURL: `${provider.url.href}v1` },
-      ],
-      tools: (skills
-        ? ['mcp.connect', 'skills.load', 'skills.search']
-        : flow === 'selected-resources'
-          ? ['mcp.connect']
-          : ['mcp.connect', ...mcpReadToolIds]
-      ).map((id) => ({ id, definitionVersion: '1' })),
-      mcp: [{ id: 'local' }],
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { local: {} },
+        },
+      },
+      agent: {
+        model: 'local:local',
+        ...(flow === 'selected-resources' || flow === 'selected-prompts'
+          ? {}
+          : {
+              tools: {
+                mode: 'selected',
+                include: skills
+                  ? ['mcp.connect', 'skills.load', 'skills.search', ...mcpReadToolIds]
+                  : ['mcp.connect', 'mcp.result.read', ...mcpReadToolIds],
+              },
+            }),
+        mcp: { mode: 'selected', include: ['local'] },
+      },
     }),
   );
   const host = createDefaultProcessConfiguration({
+    ordinaryHostTools: true,
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     ...(externalDelegate
@@ -659,7 +715,7 @@ async function fixture(
 for (const transport of ['http', 'stdio'] as const) {
   const qualified = transport === 'stdio' && process.platform !== 'darwin' ? test.skip : test;
   qualified(
-    `default ${transport} resources/prompts use real original live connection, complete low-trust Model body and ordinary records`,
+    `default ${transport} resources/prompts use real original live connection, bounded low-trust Model body, original scoped pager and ordinary records`,
     async () => {
       const f = await fixture(transport, 'all');
       try {
@@ -709,7 +765,12 @@ for (const transport of ['http', 'stdio'] as const) {
           arguments: { subject: 'exact subject' },
         });
         const lastBody = JSON.stringify(f.providerBodies.at(-1)!.messages);
-        expect(lastBody).toContain(f.promptText);
+        expect(lastBody).not.toContain(f.promptText);
+        expect(lastBody).toContain('PROMPT_END');
+        expect(lastBody).toContain('read_mcp_result');
+        expect(view.executions.find((e) => e.definitionId === 'mcp.result.read')?.status).toBe(
+          'succeeded',
+        );
         expect(lastBody).toContain('remote assistant label remains data');
         expect(lastBody).toContain('external_mcp_data');
         expect(
@@ -717,10 +778,12 @@ for (const transport of ['http', 'stdio'] as const) {
             .filter((message) => message.role === 'system')
             .some((message) => JSON.stringify(message).includes('UNTRUSTED:')),
         ).toBe(false);
-        expect(
-          (tools.find((e) => e.definitionId === 'mcp.prompts.get')!.result as unknown as ToolResult)
-            .modelContent?.kind,
-        ).toBe('artifact');
+        const promptResult = tools.find((e) => e.definitionId === 'mcp.prompts.get')!
+          .result as unknown as ToolResult;
+        expect(promptResult.modelContent).toBeUndefined();
+        expect(promptResult.artifactRefs).toHaveLength(1);
+        expect(promptResult.content).toContain('read_mcp_result');
+        expect(Buffer.byteLength(promptResult.content)).toBeLessThan(16384);
         const before = f.wire.length,
           cursor = (await f.store.getMetadata()).lastChangeCursor;
         expect(JSON.stringify(await f.query('resources'))).toContain('complete resource body');
@@ -1082,6 +1145,35 @@ test('actual selected Model uses its captured connection facts and real list ide
     await f.close();
   }
 });
+
+test('filtered prompt reference retains original nonzero index without sending unselected large metadata', async () => {
+  const f = await fixture('http', 'selected-prompts');
+  try {
+    await f.run();
+    const view = await f.runtime.getView('a');
+    const catalogue = view.executions.find((row) => row.definitionId === 'mcp.prompts.list')!;
+    const result = catalogue.result as unknown as ToolResult;
+    const details = object(result.details!);
+    expect(
+      (details.descriptors as Json[]).map((entry) => object(object(entry).descriptor!).name),
+    ).toEqual(['ignored', 'guidance']);
+    expect(result.content).not.toContain('unselected catalogue metadata');
+    expect(Buffer.byteLength(result.content)).toBeLessThan(16384);
+    expect(
+      view.executions.find((row) => row.definitionId === 'mcp.prompts.get')?.result,
+    ).toMatchObject({ outcome: 'succeeded' });
+    expect(f.wire.filter((row) => row.method === 'prompts/get')).toEqual([
+      {
+        method: 'prompts/get',
+        params: { name: 'guidance', arguments: { subject: 'exact subject' } },
+      },
+    ]);
+    expect(f.providerBodies).toHaveLength(4);
+    expect(JSON.stringify(f.providerBodies.at(-1))).not.toContain('unselected catalogue metadata');
+  } finally {
+    await f.close();
+  }
+}, 20000);
 
 test.each([
   'skills',

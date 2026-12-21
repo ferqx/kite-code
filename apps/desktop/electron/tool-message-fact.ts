@@ -33,7 +33,7 @@ import {
 import { nativeMcpServerName } from './mcp-tool-label';
 import { nativeText } from './native-copy';
 import { numericShellStopReceipt } from './numeric-shell-stop-receipt';
-import { nativeLocalToolImageType, nativeToolImages } from './tool-images';
+import { nativeLocalToolImageType, nativeMcpImageReceipt, nativeToolImages } from './tool-images';
 
 function receiptImages(execution: Execution) {
   try {
@@ -42,8 +42,8 @@ function receiptImages(execution: Execution) {
     // A damaged generated attachment must not suppress its receipt or its
     // neighbours. Grant no preview, and leave the original reader fail-closed.
     if (
-      execution.definitionId === 'image.generate' &&
-      execution.definitionVersion === '1' &&
+      ((execution.definitionId === 'image.generate' && execution.definitionVersion === '1') ||
+        nativeMcpImageReceipt(execution)) &&
       error instanceof ClientError &&
       error.code === 'tool_images_invalid'
     )
@@ -1757,6 +1757,7 @@ export function nativeToolMessageFact({
     ...(planWriteTarget ? { planWriteFile: true } : {}),
     ...(planReviewSkipped ? { planReviewSkipped: true } : {}),
     ...(result.modelImages !== undefined ||
+    nativeMcpImageReceipt(execution) ||
     (execution.definitionId === 'image.generate' && execution.status === 'succeeded')
       ? { images: receiptImages(execution) }
       : {}),

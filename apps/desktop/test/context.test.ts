@@ -374,3 +374,48 @@ test('stale clicked scope and missing original result provenance never submit or
   expect(error.code).toBe('historical_result_unavailable');
   expect(posts).toBe(0);
 });
+
+test('legacy Desktop context mutations have no cumulative completed intent admission limit', async () => {
+  const commands = new Map<string, import('@kite-ai/client').Command>();
+  let writes = 0,
+    reads = 0;
+  const client = {
+    serverInfo: { storeId: 'store', capabilities: ['context'] },
+    disposeNetwork() {},
+    async getView(id: string) {
+      return view(id);
+    },
+    async getContext(id: string) {
+      return page(id);
+    },
+    async rewind(sessionId: string, input: { commandId: string }) {
+      writes++;
+      const command = {
+        id: input.commandId,
+        sessionId,
+        originStoreId: 'store',
+        kind: 'context.select',
+        status: 'applied',
+        receipt: {},
+        cancelRequestedAt: null,
+      } as const;
+      commands.set(command.id, command);
+      return { command };
+    },
+    async getCommand(id: string) {
+      reads++;
+      return commands.get(id)!;
+    },
+  } as unknown as AgentClient;
+  const desktop = createDesktopController({ admittedClient: client, onSnapshot() {} });
+  let old = '';
+  for (let n = 0; n < 130; n++) {
+    await desktop.selectSession(`session-${n}`);
+    const command = await desktop.rewindContext(null);
+    if (n === 0) old = command.id;
+    expect(command.status).toBe('applied');
+  }
+  expect((await desktop.lookupContextIntent(old)).id).toBe(old);
+  expect([writes, reads]).toEqual([130, 1]);
+  desktop.disposeNetwork();
+});

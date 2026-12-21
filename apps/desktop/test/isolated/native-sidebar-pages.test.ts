@@ -1,13 +1,14 @@
 import { expect, test } from 'bun:test';
 import type { AgentClient } from '@kite-ai/client';
-import { SidebarPages } from '../../electron/caller/sidebar-pages';
+import { SidebarPages, sidebarPages } from '../../electron/caller/sidebar-pages';
+import { NativeCaller } from '../../electron/native-caller';
 
 const workspaces = Array.from({ length: 21 }, (_, i) => ({
   id: `w-${i + 1}`,
   rootUri: `file:///w-${i + 1}`,
   name: `Workspace ${i + 1}`,
 }));
-const fixture = () => {
+const fixture = (size = 2) => {
   const requests: {
     workspaceId?: string;
     sessionIds?: string;
@@ -25,16 +26,18 @@ const fixture = () => {
     async listWorkspaceDirectory({ storeId, afterSeq, limit = 200 }) {
       workspaceLimits.push(limit);
       const start = Number(afterSeq ?? '0');
-      const items = workspaces.slice(start, start + limit).map((workspace, index) => ({
-        workspace,
-        seq: String(start + index + 1),
-      }));
+      const items = workspaces
+        .slice(start, Math.min(size, start + limit, start + 16))
+        .map((workspace, index) => ({
+          workspace,
+          seq: String(start + index + 1),
+        }));
       return {
         storeId,
         snapshotCursor: '30',
         upperSeq: '21',
         highWaterSeq: '21',
-        nextAfterSeq: start + items.length < 21 ? items.at(-1)!.seq : null,
+        nextAfterSeq: start + items.length < size ? items.at(-1)!.seq : null,
         items,
       };
     },
@@ -74,6 +77,102 @@ const fixture = () => {
   return { client, requests, workspaceLimits };
 };
 
+test('a full refresh can finish before an in-flight continuation without losing the new rows', async () => {
+  const { client, workspaceLimits } = fixture(1);
+  const port = Object.assign(client, {
+    serverInfo: { storeId: 'store', capabilities: [] },
+    disposeNetwork() {},
+  });
+  const caller = new NativeCaller(port as unknown as AgentClient, () => {});
+  caller.generation = 1;
+  const pages = sidebarPages(caller, true)!;
+  const gate = Promise.withResolvers<void>();
+  try {
+    const initial = await caller.readDirectory();
+    const list = client.listSessionDirectory;
+    let continuations = 0;
+    client.listSessionDirectory = async (input, options) => {
+      if (input.afterSeq) {
+        continuations++;
+        await gate.promise;
+      }
+      const page = await list(input, options);
+      if (!input.sessionIds) return page;
+      return {
+        ...page,
+        items: page.items.map((item) => ({
+          ...item,
+          session: { ...item.session, title: 'Updated during pagination' },
+        })),
+      };
+    };
+    expect(continuations).toBe(0);
+    pages.action({ kind: 'sessions.more', workspaceId: 'w-1' });
+    const more = caller.readDirectory(true);
+    const refresh = caller.readDirectory();
+    expect(caller.directory === initial).toBe(true);
+    const refreshed = await refresh;
+    gate.resolve();
+    const continued = await more;
+    expect(continuations).toBe(1);
+    expect(continued.sessions).toHaveLength(15);
+    expect(continued.sessions[0]?.title).toBe('Updated during pagination');
+    expect(refreshed.sessions).toHaveLength(5);
+    expect(workspaceLimits).toEqual([200, 200]);
+    expect([initial, refreshed, continued].map((row) => row.paging?.revision)).toEqual([1, 2, 3]);
+  } finally {
+    gate.resolve();
+    await caller.close();
+  }
+});
+
+test('show more reads only the requested project and preserves published rows and badge updates', async () => {
+  const { client, requests, workspaceLimits } = fixture();
+  const pages = new SidebarPages();
+  const signal = new AbortController().signal;
+  pages.include('w-2');
+  const current = { storeId: 'store', ...(await pages.read(client, 'store', undefined, signal)) };
+  const other = current.sessions.find((row) => row.workspaceId === 'w-1')!;
+  const updated = current.sessions.find((row) => row.workspaceId === 'w-2')!;
+  current.sessions = current.sessions.map((row) =>
+    row === updated ? { ...row, title: 'Updated' } : row,
+  );
+  requests.length = 0;
+  pages.action({ kind: 'sessions.more', workspaceId: 'w-2' });
+  const next = (await pages.readProjectPage(client, current, signal))?.apply(current);
+  expect(workspaceLimits).toEqual([200]);
+  expect(requests).toEqual([
+    { workspaceId: 'w-2', order: 'recent', limit: 10, sessionIds: undefined },
+  ]);
+  expect(next?.workspaces === current.workspaces).toBe(true);
+  expect(next?.sessions.find((row) => row.id === other.id) === other).toBe(true);
+  expect(next?.sessions.find((row) => row.id === updated.id)?.title).toBe('Updated');
+  expect(next?.sessions.filter((row) => row.workspaceId === 'w-2')).toHaveLength(15);
+  if (!next) throw Error('missing continued page');
+  requests.length = 0;
+  const list = client.listSessionDirectory;
+  client.listSessionDirectory = async (input, options) => {
+    expect(input.afterSeq).toBeUndefined();
+    const page = await list(input, options);
+    return {
+      ...page,
+      items: page.items.map((item, index) =>
+        index === 0 ? { ...item, session: { ...item.session, id: 'newest' } } : item,
+      ),
+    };
+  };
+  pages.action({ kind: 'workspace.open', workspaceId: 'w-2' });
+  const reopened = (await pages.readProjectPage(client, next, signal))?.apply(next);
+  expect(requests).toEqual([
+    { workspaceId: 'w-2', order: 'recent', limit: 15, sessionIds: undefined },
+  ]);
+  expect(reopened?.sessions.filter((row) => row.workspaceId === 'w-2')).toHaveLength(15);
+  expect(reopened?.sessions.find((row) => row.workspaceId === 'w-2')?.id).toBe('newest');
+  expect(reopened?.sessions.some((row) => row.id === updated.id)).toBe(false);
+  expect(reopened?.sessions.find((row) => row.id === other.id) === other).toBe(true);
+  expect(workspaceLimits).toEqual([200]);
+});
+
 test('opening a project starts visible badge reads without waiting for the workspace list', async () => {
   const { client, requests } = fixture();
   const pages = new SidebarPages();
@@ -96,8 +195,8 @@ test('opening a project starts visible badge reads without waiting for the works
   expect((await opening).paging.workspaces.map((row) => row.workspaceId)).toEqual(['w-1', 'w-2']);
 });
 
-test('cold sidebar reads one project page and only the remembered project session page, with precise pinned rows', async () => {
-  const { client, requests, workspaceLimits } = fixture();
+test('cold sidebar reads five recent sessions for every project across directory pages', async () => {
+  const { client, requests, workspaceLimits } = fixture(21);
   const pages = new SidebarPages();
   const read = () =>
     pages.read(
@@ -108,19 +207,21 @@ test('cold sidebar reads one project page and only the remembered project sessio
       ['pinned'],
     );
   const initial = await read();
-  expect(workspaceLimits).toEqual([16]);
-  expect(initial.workspaces.map((row) => row.id)).toEqual([
-    ...workspaces.slice(0, 16).map((row) => row.id),
-    'w-21',
-  ]);
+  expect(workspaceLimits).toEqual([200, 200]);
+  expect(initial.workspaces.map((row) => row.id)).toEqual(workspaces.map((row) => row.id));
   expect(requests).toEqual([
     { workspaceId: undefined, sessionIds: 'pinned', limit: 1, order: undefined },
-    { workspaceId: 'w-21', sessionIds: undefined, limit: 5, order: 'recent' },
+    ...workspaces.map(({ id }) => ({
+      workspaceId: id,
+      sessionIds: undefined,
+      limit: 5,
+      order: 'recent' as const,
+    })),
   ]);
-  expect(initial.sessions).toHaveLength(6);
+  expect(initial.sessions).toHaveLength(106);
   expect(initial.paging).toEqual({
-    workspacesMore: true,
-    workspaces: [{ workspaceId: 'w-21', more: true }],
+    workspacesMore: false,
+    workspaces: workspaces.map(({ id }) => ({ workspaceId: id, more: true })),
   });
 
   requests.length = 0;
@@ -133,15 +234,92 @@ test('cold sidebar reads one project page and only the remembered project sessio
   await read();
   expect(requests.filter((q) => q.order === 'recent')).toHaveLength(1);
   requests.length = 0;
-  pages.action({ kind: 'workspace.close', workspaceId: 'w-21' });
   pages.action({ kind: 'workspace.open', workspaceId: 'w-2' });
   await read();
-  expect(requests.map((q) => q.workspaceId)).toEqual([undefined, 'w-2']);
+  expect(requests.map((q) => q.workspaceId)).toEqual([undefined, undefined, undefined, 'w-2']);
 
   requests.length = 0;
   pages.action({ kind: 'sessions.more', workspaceId: 'w-2' });
-  expect((await read()).sessions).toHaveLength(16);
+  expect((await read()).sessions).toHaveLength(116);
   expect(requests.at(-1)).toMatchObject({ workspaceId: 'w-2', limit: 10 });
   pages.action({ kind: 'workspaces.more' });
   expect((await read()).paging.workspacesMore).toBe(false);
+});
+
+test('a click without any prefetch publishes while another project refresh is blocked and survives the late result', async () => {
+  const { client, requests } = fixture();
+  const caller = new NativeCaller(
+    Object.assign(client, {
+      serverInfo: { storeId: 'store', capabilities: [] },
+      disposeNetwork() {},
+    }) as unknown as AgentClient,
+    () => {},
+  );
+  caller.generation = 1;
+  const pages = sidebarPages(caller, true)!;
+  const gate = Promise.withResolvers<void>();
+  try {
+    await caller.readDirectory();
+    pages.observeSession('w-2-s-2');
+    const list = client.listWorkspaceDirectory;
+    client.listWorkspaceDirectory = async (...args) => {
+      await gate.promise;
+      return list(...args);
+    };
+    requests.length = 0;
+    const refresh = caller.readDirectory();
+    const click = caller.invoke({
+      method: 'directory.page',
+      generation: 1,
+      action: { kind: 'sessions.more', workspaceId: 'w-1' },
+    });
+    const value = await Promise.race([click, Bun.sleep(500).then(() => undefined)]);
+    expect(value && 'sessions' in value && value.sessions.length).toBe(20);
+    expect(requests.filter((row) => row.order === 'recent')).toEqual([
+      { workspaceId: 'w-1', limit: 10, order: 'recent', sessionIds: undefined },
+    ]);
+    gate.resolve();
+    expect((await refresh).sessions).toHaveLength(20);
+    expect(caller.directory?.sessions).toHaveLength(20);
+  } finally {
+    gate.resolve();
+    await caller.close();
+  }
+});
+
+test('a reconnect without a retained cursor reads only the clicked project from its first row', async () => {
+  const { client, requests, workspaceLimits } = fixture();
+  const pages = new SidebarPages();
+  const signal = new AbortController().signal;
+  const current = { storeId: 'store', ...(await pages.read(client, 'store', undefined, signal)) };
+  pages.resetMembership();
+  requests.length = 0;
+  pages.action({ kind: 'sessions.more', workspaceId: 'w-1' });
+  const next = (await pages.readProjectPage(client, current, signal))?.apply(current);
+  expect(next?.sessions.filter((row) => row.workspaceId === 'w-1')).toHaveLength(15);
+  expect(next?.sessions.filter((row) => row.workspaceId === 'w-2')).toHaveLength(5);
+  expect(requests).toEqual([
+    { workspaceId: 'w-1', limit: 15, order: 'recent', sessionIds: undefined },
+  ]);
+  expect(workspaceLimits).toEqual([200]);
+});
+
+test('a known newer directory cursor skips the doomed continuation and loads the target range once', async () => {
+  const { client, requests } = fixture();
+  const pages = new SidebarPages();
+  const signal = new AbortController().signal;
+  await pages.read(client, 'store', undefined, signal);
+  const list = client.listWorkspaceDirectory;
+  client.listWorkspaceDirectory = async (...args) => ({
+    ...(await list(...args)),
+    snapshotCursor: '31',
+  });
+  const current = { storeId: 'store', ...(await pages.read(client, 'store', undefined, signal)) };
+  requests.length = 0;
+  pages.action({ kind: 'sessions.more', workspaceId: 'w-1' });
+  const next = await pages.readProjectPage(client, current, signal);
+  expect(next?.apply(current).sessions).toHaveLength(20);
+  expect(requests).toEqual([
+    { workspaceId: 'w-1', limit: 15, order: 'recent', sessionIds: undefined },
+  ]);
 });

@@ -1,12 +1,16 @@
 import type { ModelMessage, ModelRequest, ReasoningEffort } from '@kite-ai/ai';
 import {
+  CONTEXT_ESTIMATE_VERSION,
   type ContextTokenBaseline,
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+  effectiveModelInputCapacity,
   frozenModelInputLimit,
   frozenTokenModel,
   frozenTokenModelBinding,
-  modelInputCapacity,
   projectContextObservationAsync,
+  sameContextMessage,
 } from '../context-estimate';
+import { readExecutionToolOwner } from '../execution/definition-owner';
 import type { ToolDefinition } from '../extensions';
 import { canonicalJson } from '../json';
 import type { LocalImageSource } from '../model-body/image-delivery';
@@ -234,7 +238,7 @@ export async function projectContextEstimate(
   const { includeBreakdown, ...modelInput } = input;
   const originSessionId = fork?.originSessionId ?? input.sessionId;
   const originStoreId = fork?.originStoreId ?? input.expectedStoreId;
-  const saved = await this.readModelInput({ ...modelInput, sessionId: originSessionId });
+  const saved = await privateTokenInput(this, { ...modelInput, sessionId: originSessionId });
   if (!saved.metadata.context) throw new AgentError('context_estimate_unavailable');
   const execution = await this.options.store.getExecution(input.executionId);
   const settledRun =
@@ -300,6 +304,9 @@ export async function projectContextEstimate(
     recordedTools.set(id, message);
   }
   const estimateImages = new Map<string, LocalImageSource>();
+  // The exact older seal remains the measured baseline. Only an active current
+  // observation may rebuild verified new MCP visual/text presentation.
+  const liveMcpSources = !fork && !seed && run.isActive ? new Set<string>() : undefined;
   const skillResultIds = includeBreakdown ? new Set<string>() : undefined;
   const history = await this.modelMessages(
     input.sessionId,
@@ -316,7 +323,7 @@ export async function projectContextEstimate(
     undefined,
     undefined,
     definitions,
-    { recordedTools, skillResultIds },
+    { recordedTools, skillResultIds, liveMcpSources },
     frozenModelInputLimit(run.configuration, saved.request.modelId),
     estimateImages,
     undefined,
@@ -350,7 +357,8 @@ export async function projectContextEstimate(
     const original = savedTools.get(
       canonicalJson({ sourceIds: [...message.sourceIds], callId: message.toolCallId ?? null }),
     );
-    if (original !== undefined && original !== message.content)
+    const liveMcp = message.sourceIds.length === 1 && liveMcpSources?.has(message.sourceIds[0]!);
+    if (original !== undefined && original !== message.content && !liveMcp)
       throw new AgentError('context_estimate_unavailable');
     if (original === undefined || unavailablePresentations.size > 0) {
       for (const id of message.sourceIds) {
@@ -361,8 +369,18 @@ export async function projectContextEstimate(
         const captured = configured?.tools?.find(
           (tool) => tool.id === receipt.definitionId && tool.version === receipt.definitionVersion,
         );
+        const sealedBinding =
+          liveMcp &&
+          saved.metadata.assembly?.tools.find(
+            (tool) =>
+              tool.id === receipt.definitionId &&
+              tool.definitionVersion === receipt.definitionVersion,
+          );
+        const validBinding =
+          sealedBinding &&
+          (await readExecutionToolOwner(this.options.store, receipt)) === sealedBinding.extensionId;
         if (
-          (original === undefined && !captured) ||
+          (original === undefined && !captured && !validBinding) ||
           unavailablePresentations.has(receipt.definitionId)
         )
           throw new AgentError('context_estimate_unavailable');
@@ -394,7 +412,7 @@ export async function projectContextEstimate(
   const childDeadline = isChildDeadlineMessage(lastMessage, run.id, run.deadlineAt)
     ? lastMessage
     : undefined;
-  const request = {
+  let request = {
     ...saved.request,
     messages: [
       ...saved.request.messages.slice(0, split).filter(isSource),
@@ -404,23 +422,81 @@ export async function projectContextEstimate(
       ...(childDeadline ? [childDeadline] : []),
     ],
   };
+  // For a terminal display, preserve the last measured wire ordering when the
+  // only durable addition is that execution's verified final assistant output.
+  // The reconstructed forecast can move unchanged captured sources and collapse
+  // identical source-less kernel notices; neither is a new conversation turn.
+  // Keep measured input as the conservative last actual receipt, not a claim
+  // that the hypothetical reordered request was sent.
+  if (!fork && execution.status === 'succeeded' && !run.isActive) {
+    const finalModel = await this.options.store.getTurnContextModel({
+      expectedStoreId: originStoreId,
+      runId: run.id,
+    });
+    if (finalModel === execution.id) {
+      const messages = terminalMeasuredMessages(
+        saved.request.messages,
+        request.messages,
+        sourceIds,
+        execution.id,
+        childCapacity,
+      );
+      if (messages) request = { ...request, messages };
+    }
+  }
   const config = frozenTokenModel(run.configuration, saved.request.modelId);
   const capabilities = config?.modelCapabilities;
-  const capacity = modelInputCapacity(
+  const capacity = effectiveModelInputCapacity(
     capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities)
       ? capabilities
       : {},
     saved.metadata.adapter.availability === 'available'
       ? saved.metadata.adapter.settings.maxOutputTokens
       : undefined,
+    config ? DEFAULT_CONTEXT_WINDOW_TOKENS : undefined,
   );
   const session = includeBreakdown
     ? await this.options.store.getSession(input.sessionId)
     : undefined;
+  // Outputs are measured only for authenticated history belonging to this same
+  // captured Run/model/store. Previous routes and forked histories use the
+  // conservative local allowance instead.
+  const measuredOutputs = new Map<string, number>();
+  if (!fork) {
+    const ids = new Set(
+      history
+        .filter(
+          (message) =>
+            message.role === 'assistant' &&
+            message.continuation !== undefined &&
+            message.sourceIds?.length === 1,
+        )
+        .map((message) => message.sourceIds![0]!),
+    );
+    // Read only original result metadata, never provider state or additional body artifacts.
+    for (const id of ids) {
+      input.signal?.throwIfAborted();
+      const fact = id === execution.id ? execution : await this.options.store.getExecution(id);
+      if (
+        fact?.kind !== 'model' ||
+        fact.status !== 'succeeded' ||
+        fact.definitionId !== saved.request.modelId ||
+        fact.runId !== run.id ||
+        fact.sessionId !== originSessionId ||
+        fact.originStoreId !== originStoreId
+      )
+        continue;
+      const output = (fact.result as { usage?: { outputTokens?: unknown } } | null)?.usage
+        ?.outputTokens;
+      if (typeof output === 'number' && Number.isSafeInteger(output) && output >= 0)
+        measuredOutputs.set(id, output);
+    }
+  }
   const estimate = await projectContextObservationAsync(
     {
       request,
       baseline: this.inputTokenBaseline(execution, saved.request),
+      measuredOutputs,
       ...(session && saved.metadata.assembly
         ? {
             breakdown: {
@@ -444,6 +520,7 @@ export async function projectContextEstimate(
       ? frozenTokenModelBinding(settledRun.configuration, request.modelId)
       : undefined;
   return {
+    accountingVersion: CONTEXT_ESTIMATE_VERSION,
     storeId: input.expectedStoreId,
     sessionId: input.sessionId,
     runId: run.id,
@@ -467,18 +544,97 @@ export async function projectContextEstimate(
   };
 }
 
+/** Only internal token comparison uses the verified private model body.
+ * Retain the exact public tool/call surface; never expose continuation in Inspector. */
+async function privateTokenInput(
+  runtime: AgentRuntime,
+  scope: Parameters<AgentRuntime['readOriginalModelInput']>[0],
+) {
+  const original = await runtime.readOriginalModelInput(scope);
+  const saved = await runtime.publicModelInput(original, scope.signal);
+  if (original.authorizationCheck) return saved; // private approval input is not a business projection
+  const neutral = modelToolMessages(original.request.messages);
+  return {
+    ...saved,
+    request: {
+      ...saved.request,
+      messages: saved.request.messages.map((message, index) => {
+        const privateMessage = neutral[index];
+        return privateMessage?.continuation === undefined
+          ? message
+          : { ...message, continuation: privateMessage.continuation };
+      }),
+    },
+  };
+}
+
+/** A terminal-only measured forecast can retain the last sent presentation
+ * despite purely presentational source movement and duplicate kernel notices.
+ * All durable messages (including private continuations), and all captured
+ * source occurrences must otherwise be exactly identical. */
+export function terminalMeasuredMessages(
+  original: readonly ModelMessage[],
+  current: readonly ModelMessage[],
+  sourceIds: ReadonlySet<string>,
+  executionId: string,
+  kernelNotice?: ModelMessage,
+): ModelMessage[] | undefined {
+  const isSource = (m: ModelMessage) =>
+    !!m.sourceIds?.length && m.sourceIds.every((id) => sourceIds.has(id));
+  const isNotice = (m: ModelMessage) => !!kernelNotice && sameContextMessage(m, kernelNotice);
+  const durable = (messages: readonly ModelMessage[]) =>
+    messages.filter((m) => !isSource(m) && !isNotice(m));
+  const before = durable(original),
+    after = durable(current);
+  const added = after.at(-1);
+  if (
+    after.length !== before.length + 1 ||
+    !added ||
+    added.role !== 'assistant' ||
+    added.sourceIds?.length !== 1 ||
+    added.sourceIds[0] !== executionId ||
+    added.toolCalls?.length ||
+    !before.every((m, i) => sameContextMessage(m, after[i]!))
+  )
+    return;
+  const priorSources = original.filter(isSource);
+  const remaining = current.filter(isSource);
+  if (priorSources.length !== remaining.length) return;
+  for (const source of priorSources) {
+    const index = remaining.findIndex((m) => sameContextMessage(m, source));
+    if (index < 0) return;
+    remaining.splice(index, 1);
+  }
+  // Only duplicate removal is allowed; changed or newly added notices cannot
+  // be attributed to the measured request.
+  const notices = (messages: readonly ModelMessage[]) => messages.filter(isNotice).length;
+  if (notices(current) > notices(original)) return;
+  return [...original, added];
+}
+
 export function inputTokenBaseline(
   this: AgentRuntime,
   execution: ExecutionRecord,
   request: ModelRequest,
 ): ContextTokenBaseline | undefined {
-  const result = execution.result as { usage?: { inputTokens?: unknown } } | null;
+  const result = execution.result as {
+    usage?: { inputTokens?: unknown; outputTokens?: unknown };
+  } | null;
   const tokens = result?.usage?.inputTokens;
   return ['succeeded', 'failed', 'cancelled'].includes(execution.status) &&
     typeof tokens === 'number' &&
     Number.isSafeInteger(tokens) &&
     tokens >= 0
-    ? { executionId: execution.id, request, inputTokens: tokens }
+    ? {
+        executionId: execution.id,
+        request,
+        inputTokens: tokens,
+        ...(typeof result?.usage?.outputTokens === 'number' &&
+        Number.isSafeInteger(result.usage.outputTokens) &&
+        result.usage.outputTokens >= 0
+          ? { outputTokens: result.usage.outputTokens }
+          : {}),
+      }
     : undefined;
 }
 
@@ -530,7 +686,7 @@ export async function readTokenBaseline(
     if (!current || !previous || canonicalJson(current) !== canonicalJson(previous))
       return undefined;
   }
-  const saved = await this.readModelInput({
+  const saved = await privateTokenInput(this, {
     expectedStoreId: run.originStoreId,
     sessionId: run.sessionId,
     subjectId,

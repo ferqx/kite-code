@@ -121,7 +121,12 @@ export interface BrowserController {
     sessionId: string,
     pages: readonly { identity: BrowserSharedPageIdentity; reason?: string }[],
   ): Promise<void>;
-  continuationSequence?(sessionId: string, executionId: string, afterSeq: string): Promise<bigint>;
+  continuationSequence?(
+    sessionId: string,
+    executionId: string,
+    afterSeq: string,
+    signal?: AbortSignal,
+  ): Promise<bigint>;
   /** For an explicit retained-tab selection, refresh only the known released identity. */
   refreshReleasedPage?(
     scope: { storeId: string; sessionId: string },

@@ -301,7 +301,6 @@ function NativeUserImage({
       unregister.current = retention?.retain({
         bytes: preview.cost,
         release: clear,
-        releaseOnWindowHide: true,
       });
       setFirstFrame(preview.firstFrame);
       setUrl(preview.url);
@@ -318,6 +317,10 @@ function NativeUserImage({
     }
     const observer = new Observer(
       (entries) => {
+        // Hidden windows may report zero-sized intersections even though no
+        // scroll or virtual-list movement occurred. Keep the last visible
+        // proximity observation; the next visible observer update owns it.
+        if (element.ownerDocument.hidden) return;
         const openingTool = element.closest(
           '.tool-image-activity > .tool-activity-content[data-state="open"]',
         );
@@ -347,7 +350,9 @@ function NativeUserImage({
     const document = card.current!.ownerDocument;
     const hide = () => {
       setVisible(!document.hidden);
-      if (document.hidden) clear();
+      // Hide cancels new bytes, not already verified bounded thumbnails.
+      // Full original image leases retire separately in NativeUserImages.
+      if (document.hidden) stopRead();
     };
     setVisible(!document.hidden);
     document.addEventListener('visibilitychange', hide);
@@ -406,9 +411,11 @@ function NativeUserImage({
   useLayoutEffect(() => {
     // Clipping during the tool disclosure's exit animation is not a scroll-away.
     // Keep already verified pixels until Radix unmounts the closing body; pending
-    // reads still stop below, and window hiding / normal offscreen release stay intact.
+    // reads still stop below. Window hiding pauses reads without releasing
+    // verified pixels; ordinary visible scroll-away still releases them.
     const closing = card.current?.closest('.tool-activity-content[data-state="closed"]');
-    if (!visible || (nearby === false && !closing)) clear();
+    if (!visible || card.current?.ownerDocument.hidden) stopRead();
+    else if (nearby === false && !closing) clear();
     else if (
       !closing &&
       readAvailable &&

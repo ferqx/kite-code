@@ -153,6 +153,9 @@ export class NativeConversation {
   get permissionSubmissions() {
     return this.controller.permissionSubmissions;
   }
+  observedPermissionSubmissions(view?: import('@kite-ai/client').SessionView) {
+    return this.controller.observedPermissionSubmissions(view);
+  }
   lookupPermission(commandId: string) {
     return this.controller.lookupPermissionMutation(commandId);
   }
@@ -613,16 +616,19 @@ export class NativeConversation {
           throw new ClientError('conversation_session_unavailable');
         let facts = snapshot.permissions;
         if (!facts) throw new ClientError('permission_facts_unavailable');
-        const beforeAccess = this.controller.permissionSubmissions.length;
+        const accessObservation = facts.observationId;
         try {
           facts = await this.controller.prepareWorkspaceAccess(facts.observationId);
         } finally {
-          const submission = this.controller.permissionSubmissions[beforeAccess];
+          const submission = this.controller.permissionSubmissionForObservation(
+            accessObservation,
+            'workspace.trust',
+          );
           if (submission)
             entry.result = { ...entry.result, permissionCommandId: submission.intent.commandId };
         }
         if (request.permissionMode !== undefined && facts.mode.mode !== request.permissionMode) {
-          const before = this.controller.permissionSubmissions.length;
+          const modeObservation = facts.observationId;
           try {
             const mutation = await this.controller.setPermissionMode(
               request.permissionMode,
@@ -632,7 +638,10 @@ export class NativeConversation {
             entry.result = { ...entry.result, permissionCommandId: mutation.commandId };
             if (mutation.state !== 'applied') throw new ClientError('permission_outcome_unknown');
           } finally {
-            const submission = this.controller.permissionSubmissions[before];
+            const submission = this.controller.permissionSubmissionForObservation(
+              modeObservation,
+              'permission.mode',
+            );
             if (submission)
               entry.result = { ...entry.result, permissionCommandId: submission.intent.commandId };
           }

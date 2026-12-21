@@ -12,11 +12,40 @@ type Input = Parameters<Store['readForkRecordSources']>[0];
 const fail = (): never => {
   throw new AgentError('fork_record_source_unverifiable');
 };
-const hash = (value: unknown) =>
-  createHash('sha256')
-    .update(canonicalJson(value as Json))
-    .digest('hex');
+function rows(
+  db: SqliteOperations,
+  sql: string,
+  ...bindings: (string | number | bigint | null)[]
+): Iterable<Row> {
+  const statement = db.db.prepare<Row, (string | number | bigint | null)[]>(sql);
+  (statement as typeof statement & { safeIntegers(value: boolean): typeof statement }).safeIntegers(
+    true,
+  );
+  return statement.iterate(...bindings);
+}
 const textHash = (value: string) => createHash('sha256').update(value).digest('hex');
+/** Version-1 proof encoding; origin and part iterators preserve canonical array bytes. */
+export function hashForkRecordBinding(
+  prefix: Json[],
+  origins: Iterable<{ projection: Json[]; parts: Iterable<Json> }>,
+): string {
+  const digest = createHash('sha256');
+  digest.update(canonicalJson(prefix).slice(0, -1)).update(',[');
+  let firstMessage = true;
+  for (const { projection, parts } of origins) {
+    if (!firstMessage) digest.update(',');
+    firstMessage = false;
+    digest.update(canonicalJson(projection).slice(0, -1)).update(',[');
+    let firstPart = true;
+    for (const part of parts) {
+      if (!firstPart) digest.update(',');
+      firstPart = false;
+      digest.update(canonicalJson(part));
+    }
+    digest.update(']]');
+  }
+  return digest.update(']]').digest('hex');
+}
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
   return value as Record<string, unknown>;
@@ -295,77 +324,81 @@ export function forkRecordSources(db: SqliteOperations, input: Input): ForkRecor
   walk(input.sessionId, input.localKey, 0);
   const selection = selected(db, current),
     f = filter(selection, 'seq');
-  const messages = db.rows(
-    `SELECT * FROM message WHERE session_id=? AND status='complete' AND ${f.sql} AND ${historyOnlyCompression()} ORDER BY seq LIMIT 8193`,
-    input.sessionId,
-    ...f.args,
-  );
-  if (messages.length > 8192) throw new AgentError('dispatch_read_set_invalid');
-  const origins = messages.map((message) => {
-    const original = messageOriginRow(db, message, input.subjectId);
-    if (!ancestorIds.has(String(original.session_id))) return fail();
-    if (original.session_id !== input.sessionId) {
-      const seq = BigInt(String(original.seq));
-      for (const link of lineage) {
-        if (seq > link.upper) return fail();
-        if (
-          link.selection &&
-          !(
-            seq > BigInt(link.selection.tailFromSeq) ||
-            link.selection.ranges.some(
-              (range) => seq > BigInt(range.afterSeq) && seq <= BigInt(range.throughSeq),
-            )
-          )
-        )
-          return fail();
-        if (link.sessionId === original.session_id) break;
-      }
-    }
-
-    const parts = db.rows(
-      'SELECT ordinal,kind,content_version,revision,json FROM message_part WHERE message_id=? ORDER BY ordinal LIMIT 8193',
-      original.id!,
-    );
-    if (parts.length > 8192) throw new AgentError('dispatch_read_set_invalid');
-    const projection = [
-      String(message.id),
-      String(message.seq),
-      message.role,
-      message.status,
-      message.source_json,
-      String(original.id),
-      String(original.session_id),
-      String(original.seq),
-      original.source_json,
-      parts.map((p) => [
-        String(p.ordinal),
-        p.kind,
-        String(p.content_version),
-        String(p.revision),
-        p.json,
-      ]),
-    ];
-    budget(projection);
-    return projection;
-  });
   const all = [...records.values()];
   if (Buffer.byteLength(canonicalJson(all as unknown as Json)) > 1024 * 1024)
     throw new AgentError('dispatch_read_set_invalid');
+  // Keep version-1 binding bytes identical to canonicalJson([...prefix, origins]),
+  // without counting or materializing the selected historical messages/parts.
+  const prefix = [
+    input.expectedStoreId,
+    input.sessionId,
+    String(current.workspace_id),
+    input.subjectId,
+    input.extensionId,
+    selection,
+    proofs,
+    all,
+  ];
+  const origins = function* () {
+    for (const message of rows(
+      db,
+      `SELECT * FROM message WHERE session_id=? AND status='complete' AND ${f.sql} AND ${historyOnlyCompression()} ORDER BY seq`,
+      input.sessionId,
+      ...f.args,
+    )) {
+      const original = messageOriginRow(db, message, input.subjectId);
+      if (!ancestorIds.has(String(original.session_id))) return fail();
+      if (original.session_id !== input.sessionId) {
+        const seq = BigInt(String(original.seq));
+        for (const link of lineage) {
+          if (seq > link.upper) return fail();
+          if (
+            link.selection &&
+            !(
+              seq > BigInt(link.selection.tailFromSeq) ||
+              link.selection.ranges.some(
+                (range) => seq > BigInt(range.afterSeq) && seq <= BigInt(range.throughSeq),
+              )
+            )
+          )
+            return fail();
+          if (link.sessionId === original.session_id) break;
+        }
+      }
+
+      const projection = [
+        String(message.id),
+        String(message.seq),
+        message.role,
+        message.status,
+        message.source_json,
+        String(original.id),
+        String(original.session_id),
+        String(original.seq),
+        original.source_json,
+      ];
+      const parts = function* () {
+        for (const part of rows(
+          db,
+          'SELECT ordinal,kind,content_version,revision,json FROM message_part WHERE message_id=? ORDER BY ordinal',
+          original.id!,
+        ))
+          yield [
+            String(part.ordinal),
+            part.kind,
+            String(part.content_version),
+            String(part.revision),
+            part.json,
+          ] as Json;
+      };
+      yield { projection: projection as Json[], parts: parts() };
+    }
+  };
   return {
     binding: {
       version: 1,
       localKey: input.localKey,
-      digest: hash([
-        input.expectedStoreId,
-        input.sessionId,
-        String(current.workspace_id),
-        input.subjectId,
-        input.extensionId,
-        selection,
-        proofs,
-        all,
-        origins,
-      ]),
+      digest: hashForkRecordBinding(prefix as unknown as Json[], origins()),
     },
     records: all,
   };

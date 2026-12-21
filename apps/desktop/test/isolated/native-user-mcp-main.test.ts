@@ -399,12 +399,16 @@ test('confirmed global terminal records stay confirmed after restart and do not 
   });
   const cold = f.manager();
   expect(cold.submissions[0]!.phase).toBe('completed');
+  expect(cold.observedSubmissions).toEqual([]);
   expect(f.calls.filter((call) => call.method === 'get')).toHaveLength(0);
   const current = await cold.read();
   expect((await cold.submit(current.observationId, { kind: 'remove', serverId })).phase).toBe(
     'completed',
   );
   expect((await cold.lookup(confirmed.commandId)).phase).toBe('completed');
+  expect(cold.observedSubmissions.map(({ commandId }) => commandId)).not.toContain(
+    confirmed.commandId,
+  );
   expect(f.calls.filter((call) => call.method === 'post')).toHaveLength(2);
 });
 

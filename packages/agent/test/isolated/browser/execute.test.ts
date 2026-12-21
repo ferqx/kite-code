@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Json, ToolResult } from '../../../src/extensions';
 import { registerExecutorTests } from './execute.executor.cases';
-import { fill, fixture, obj, open, realOpen, realTest } from './execute.fixture';
+import { fill, fixture, largeSnapshot, obj, open, realOpen, realTest } from './execute.fixture';
 import { registerRuntimeTests } from './execute.runtime.cases';
 
 registerRuntimeTests();
@@ -264,12 +264,20 @@ realTest(
         (row) => row.definitionId === 'browser.execute',
       );
       expect(batches.map((row) => row.status)).toEqual(['succeeded', 'succeeded']);
-      const listed = obj((batches[1]!.result as unknown as ToolResult).details!).value as Json[];
+      const message = f.model.requests
+        .flatMap((request) => request.messages)
+        .filter((message) => message.toolCallId === batches[1]!.callId)
+        .at(-1);
+      const delivered = JSON.parse(message?.content as string);
+      const result = batches[1]!.result as unknown as ToolResult;
+      const listed = (delivered.value ??
+        JSON.parse(new TextDecoder().decode(await f.readResultArtifact(result.artifactRefs![0]!)))
+          .value) as Json[];
       expect(listed).toHaveLength(9);
       expect(obj(listed[0]!).bindingRequired).toBeUndefined();
       expect(listed.slice(1).every((page) => obj(page).bindingRequired === true)).toBe(true);
       expect(new Set(listed.map((page) => obj(page).id)).size).toBe(9);
-      expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(16 * 1024);
+      expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(4 * 1024 * 1024);
       expect(f.owners).toBe(2);
       expect(f.native.filter((command) => obj(command).action === 'navigate')).toHaveLength(2);
       expect(f.native.filter((command) => obj(command).action === 'fill')).toHaveLength(0);
@@ -424,15 +432,25 @@ for (const count of [1, 8])
           (row) => row.definitionId === 'browser.execute',
         );
         expect(batches.map((row) => row.status)).toEqual(['succeeded', 'succeeded']);
-        const listed = obj((batches[1]!.result as unknown as ToolResult).details!).value as Json[];
+        const message = f.model.requests
+          .flatMap((request) => request.messages)
+          .filter((message) => message.toolCallId === batches[1]!.callId)
+          .at(-1);
+        const delivered = JSON.parse(message?.content as string);
+        const result = batches[1]!.result as unknown as ToolResult;
+        const listed = (delivered.value ??
+          JSON.parse(new TextDecoder().decode(await f.readResultArtifact(result.artifactRefs![0]!)))
+            .value) as Json[];
         expect(listed).toHaveLength(count);
         for (const page of listed) {
           expect(obj(page).bindingRequired).toBe(true);
-          expect(String(obj(page).url).length).toBeLessThanOrEqual(16384);
+          expect(String(obj(page).url).length).toBeLessThanOrEqual(
+            new URL(largeSnapshot.url).href.length,
+          );
           expect(String(obj(page).title).length).toBeLessThanOrEqual(256);
           expect(String(obj(page).id)).toMatch(/^t[0-9a-f]+-\d+$/);
         }
-        expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(16 * 1024);
+        expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(4 * 1024 * 1024);
         expect(f.owners).toBe(1);
       } finally {
         await f.close();
@@ -922,7 +940,7 @@ test('a previously bound shared page with an unknown effect exposes no released 
 });
 
 realTest('UTF8 code limit is rejected before any environment or process admission', async () => {
-  const codes = [`//${'雪'.repeat(6000)}`];
+  const codes = [`//${'雪'.repeat(22000)}`];
   const f = await fixture(
     codes.map(() => async () => null),
     { realCodes: codes },

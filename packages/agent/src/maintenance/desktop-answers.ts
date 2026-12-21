@@ -30,7 +30,17 @@ const answerRequestDigest = (interactionId: string, request: Record<string, Json
     answer: request.answer,
   });
 function validateAnswerRecord(raw: unknown): void {
-  closed(raw, ['intent', 'phase']);
+  const compact = !!raw && typeof raw === 'object' && Object.hasOwn(raw, 'receiptVersion');
+  const proof = !!raw && typeof raw === 'object' && Object.hasOwn(raw, 'verifiedRejection');
+  const exit = !!raw && typeof raw === 'object' && Object.hasOwn(raw, 'planModeExit');
+  closed(raw, [
+    'intent',
+    'phase',
+    ...(compact ? ['receiptVersion'] : []),
+    ...(proof ? ['verifiedRejection'] : []),
+    ...(exit ? ['planModeExit'] : []),
+  ]);
+  if (proof && (raw.phase !== 'failed' || raw.verifiedRejection !== true)) throw Error();
   closed(raw.intent, [
     'scope',
     'subjectId',
@@ -55,7 +65,12 @@ function validateAnswerRecord(raw: unknown): void {
     'inputDigest',
     'policyRevision',
   ]);
-  closed(intent.request, ['expectedStoreId', 'commandId', 'expectedRevision', 'answer']);
+  closed(intent.request, [
+    'expectedStoreId',
+    'commandId',
+    'expectedRevision',
+    ...(compact ? [] : ['answer']),
+  ]);
   const target = intent.interaction,
     request = intent.request;
   if (
@@ -82,6 +97,19 @@ function validateAnswerRecord(raw: unknown): void {
     !['submitting', 'unknown', 'accepted', 'failed'].includes(String(raw.phase))
   )
     throw Error();
+  if (compact) {
+    if (
+      raw.receiptVersion !== 1 ||
+      raw.phase !== 'accepted' ||
+      proof ||
+      exit ||
+      !['approval', 'question'].includes(String(target.kind)) ||
+      !hash(intent.bodyDigest) ||
+      !hash(intent.requestDigest)
+    )
+      throw Error();
+    return;
+  }
   const answer = request.answer;
   if (
     !answer ||
@@ -121,6 +149,17 @@ function validateAnswerRecord(raw: unknown): void {
     )
       throw Error();
   }
+  if (
+    exit &&
+    (raw.phase !== 'accepted' ||
+      !['pending', 'resolved'].includes(String(raw.planModeExit)) ||
+      target.kind !== 'plan_review' ||
+      target.definitionId !== 'planning.review' ||
+      target.sessionId !== intent.scope.sessionId ||
+      !('decision' in answer) ||
+      answer.decision !== 'approve')
+  )
+    throw Error();
   const json = JSON.stringify(raw);
   const stack: unknown[] = [answer];
   const seen = new Set<object>();
@@ -143,8 +182,6 @@ function validateAnswerRecord(raw: unknown): void {
 
 /** DB5 answer requests remain original caller bytes, never restored receipt or POST authority. */
 export function verifyDesktopAnswerRows(db: Database): void {
-  let bytes = 0,
-    count = 0;
   const commands = new Set<string>(),
     targets = new Set<string>();
   try {
@@ -157,11 +194,9 @@ export function verifyDesktopAnswerRows(db: Database): void {
         typeof row.command_id !== 'string' ||
         typeof row.state !== 'string' ||
         Buffer.from(row.state).toString('hex').toUpperCase() !== row.state_hex ||
-        ++count > 128
+        Buffer.byteLength(row.state) > 4 * 1048576
       )
         throw Error();
-      bytes += Buffer.byteLength(row.state);
-      if (bytes > 16 * 1048576) throw Error();
       const value: unknown = JSON.parse(row.state);
       validateAnswerRecord(value);
       const record = value as {

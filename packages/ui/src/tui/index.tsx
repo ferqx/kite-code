@@ -1445,6 +1445,24 @@ function TuiSessionView({
                       )}{' '}
                       {nextContext.estimatedInputTokens.toLocaleString()}
                     </Text>
+                    {nextContext.contextWindowTokens !== undefined &&
+                      nextContext.contextWindowTokens > 0 && (
+                        <Text>
+                          {t('Full-window occupancy:')}{' '}
+                          {Math.round(
+                            (nextContext.totalInputTokens / nextContext.contextWindowTokens) * 100,
+                          )}
+                          %
+                        </Text>
+                      )}
+                    {nextContext.utilization !== undefined &&
+                      nextContext.usableInputTokens !== undefined && (
+                        <Text>
+                          {t('Usable input budget usage:')}{' '}
+                          {Math.round(nextContext.utilization * 100)}% · {t('Usable input:')}{' '}
+                          {nextContext.usableInputTokens.toLocaleString()}
+                        </Text>
+                      )}
                     <Text dimColor>
                       {t(
                         'Based on recorded sources and selected history; future input may differ.',
@@ -1455,44 +1473,14 @@ function TuiSessionView({
                 {!nextContext && (
                   <Text dimColor>{t('Next request context estimate unavailable')}</Text>
                 )}
-                {verifiedContext ? (
-                  <Box flexDirection="column">
-                    {verifiedContext.reportedInputTokens === undefined && (
-                      <Text>
-                        {t('Last request actual input:')} {t('unavailable')}
-                      </Text>
-                    )}
-                    <Text>
-                      {t(
-                        verifiedContext.reportedInputTokens !== undefined
-                          ? 'Reported Model input tokens:'
-                          : 'Verified Model context estimate:',
-                      )}{' '}
-                      {(
-                        verifiedContext.reportedInputTokens ??
-                        verifiedContext.estimate.totalInputTokens
-                      ).toLocaleString()}
-                    </Text>
-                    {verifiedContext.utilization !== undefined && (
-                      <Text>
-                        {t('Context usage:')} {Math.round(verifiedContext.utilization * 100)}%
-                        {' · '}
-                        {t('Usable input:')} {verifiedContext.usableInputTokens!.toLocaleString()}
-                      </Text>
-                    )}
-                    <Text dimColor>
-                      {t(
-                        verifiedContext.reportedInputTokens !== undefined
-                          ? 'Reported by the Provider for this request; future input may differ.'
-                          : 'Based on the last verified Model input; future input may differ.',
-                      )}
-                    </Text>
-                    {verifiedContext.utilization === undefined && (
-                      <Text dimColor>{t('Context capacity estimate unavailable')}</Text>
-                    )}
-                  </Box>
-                ) : (
-                  <Text dimColor>{t('Context capacity estimate unavailable')}</Text>
+                <Text>
+                  {t('Last request actual input:')}{' '}
+                  {verifiedContext?.reportedInputTokens?.toLocaleString() ?? t('unavailable')}
+                </Text>
+                {verifiedContext?.reportedInputTokens !== undefined && (
+                  <Text dimColor>
+                    {t('Reported by the Provider for this request; future input may differ.')}
+                  </Text>
                 )}
               </>
             )}

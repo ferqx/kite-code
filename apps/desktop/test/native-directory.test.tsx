@@ -286,9 +286,17 @@ test('retained Sidebar sorts real global activity, pages 5 then 10, distinguishe
     await act(async () => row(15).click());
     expect(opened).toEqual(['s-15']);
     const fold = element.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    const retained = row(15);
     await act(async () => fold.click());
-    await act(async () => fold.click());
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
     expect(rows()).toHaveLength(5);
+    await act(async () => fold.click());
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    expect(rows()).toHaveLength(5);
+    expect(row(15) === retained).toBe(true);
+    await act(async () => more().click());
+    expect(rows()).toHaveLength(15);
+    expect(opened).toEqual(['s-15']);
   } finally {
     await act(async () => root.unmount());
     restoreLayoutGlobals();

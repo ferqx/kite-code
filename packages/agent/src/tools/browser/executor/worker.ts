@@ -4,29 +4,49 @@ import { start } from 'node:repl';
 import { PassThrough } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 
-import { scriptResultBytes } from '../script-result';
+import {
+  browserScriptFragmentBytes,
+  browserScriptFrameBytes,
+  browserScriptOutputBytes,
+  browserScriptPendingCalls,
+  browserScriptResultBytes,
+  browserScriptWireBytes,
+} from './limits';
 import { scriptBrowser, scriptCells } from './script-browser';
 
 // This interpreter runs only inside the OS sandbox. REPL is a language facility,
 // not the security boundary. No host credential, endpoint or session token enters it.
-function send(frame: object) {
-  let encoded = JSON.stringify(frame);
-  // The guardian also limits cumulative stdout. Never spend it forwarding
-  // known oversized results. Inspect the wire copy so user toJSON() runs once.
-  // The host independently enforces the bound on accepted values.
-  if (Buffer.byteLength(encoded) > scriptResultBytes) {
+let computer = false;
+function send(frame: object, serialized?: string) {
+  let encoded = serialized ?? JSON.stringify(frame);
+  const limit = computer ? 16384 : browserScriptResultBytes;
+  // Inspect the wire copy so a user toJSON() runs once. Oversized final
+  // material never causes release or replay of a previous side effect.
+  if (Buffer.byteLength(encoded) > limit) {
     const { type, batch, id, method, pending, value, args } = JSON.parse(encoded);
-    if (type === 'done' && Buffer.byteLength(JSON.stringify(value ?? null)) > scriptResultBytes) {
+    if (type === 'done' && Buffer.byteLength(JSON.stringify(value ?? null)) > limit) {
       encoded = JSON.stringify({ type, batch, pending, error: 'browser_script_result_limit' });
     } else if (
       type === 'call' &&
       (method === 'handoff' || method === 'finish') &&
-      Buffer.byteLength(JSON.stringify(args?.result ?? null)) > scriptResultBytes
+      Buffer.byteLength(JSON.stringify(args?.result ?? null)) > limit
     ) {
       encoded = JSON.stringify({ type, batch, id, method, args: { resultTooLarge: true } });
     }
   }
-  process.stdout.write(`${encoded}\n`);
+  const bytes = Buffer.from(encoded);
+  if (computer || bytes.length < browserScriptFrameBytes) {
+    process.stdout.write(`${encoded}\n`);
+    return;
+  }
+  if (bytes.length > browserScriptWireBytes) throw Error('browser_executor_result_limit');
+  const identity = JSON.parse(encoded).batch;
+  for (let offset = 0; offset < bytes.length; offset += browserScriptFragmentBytes) {
+    const content = bytes.subarray(offset, offset + browserScriptFragmentBytes).toString('base64');
+    process.stdout.write(
+      `${JSON.stringify({ type: 'fragment', batch: identity, offset, total: bytes.length, content })}\n`,
+    );
+  }
 }
 const diagnostics = new PassThrough();
 const interpreter = start({
@@ -35,7 +55,7 @@ const interpreter = start({
   terminal: false,
   prompt: '',
 });
-type Evaluation = { id: number; open: boolean };
+type Evaluation = { id: number; open: boolean; outputBytes: number };
 const evaluations = new AsyncLocalStorage<Evaluation>();
 let batch = 0,
   sequence = 0;
@@ -91,7 +111,11 @@ diagnostics.on('data', (bytes: Buffer) => {
   if (chunk.byteLength) diagnostic.chunks.push(Buffer.from(chunk));
   diagnostic.size += chunk.byteLength;
 });
-const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+const pending = new Map<
+  number,
+  { resolve(value: unknown): void; reject(error: Error): void; bytes: number }
+>();
+let pendingBytes = 0;
 // Bun otherwise exits on a rejection created by a retired evaluation. Its
 // process event can lose ALS; never attribute an unscoped, detached rejection
 // to the active evaluation. Awaited evaluation failures still use the REPL
@@ -111,10 +135,30 @@ function call(method: string, args: unknown = null): Promise<unknown> {
   const origin = evaluations.getStore();
   if (!origin || origin !== active || !origin.open)
     return Promise.reject(Error('browser_executor_no_batch'));
-  const id = ++sequence;
+  const id = sequence + 1;
+  const frame = { type: 'call', batch: origin.id, id, method, args };
+  const serialized = JSON.stringify(frame);
+  const bytes = Buffer.byteLength(serialized);
+  if (
+    !computer &&
+    (pending.size >= browserScriptPendingCalls || pendingBytes + bytes > browserScriptWireBytes * 2)
+  ) {
+    // Guest-side backpressure guard stops bulk enqueueing before building an
+    // unbounded stdout buffer. The Host still verifies every received call.
+    origin.open = false;
+    send({
+      type: 'done',
+      batch: origin.id,
+      pending: pending.size,
+      error: 'browser_executor_call_limit',
+    });
+    return Promise.reject(Error('browser_executor_call_limit'));
+  }
+  sequence = id;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    send({ type: 'call', batch: origin.id, id, method, args });
+    pending.set(id, { resolve, reject, bytes });
+    pendingBytes += bytes;
+    send(frame, serialized);
   });
 }
 const prepareScript = scriptCells(
@@ -125,24 +169,62 @@ interpreter.context.console = Object.freeze({
   log: (...values: unknown[]) => {
     const origin = evaluations.getStore();
     if (!origin || origin !== active || !origin.open) return;
-    send({
-      type: 'output',
-      batch: origin.id,
-      content: values
-        .map((value) => (typeof value === 'string' ? value : JSON.stringify(value)))
-        .join(' '),
-    });
+    const content = values
+      .map((value) => (typeof value === 'string' ? value : JSON.stringify(value)))
+      .join(' ');
+    const bytes = Buffer.byteLength(content) + 1;
+    if (origin.outputBytes + bytes > (computer ? 16384 : browserScriptOutputBytes))
+      throw Error('browser_executor_output_limit');
+    origin.outputBytes += bytes;
+    send({ type: 'output', batch: origin.id, content });
   },
 });
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+let incoming: { total: number; received: number; chunks: Buffer[] } | undefined;
 lines.on('line', (line) => {
   try {
     if (Buffer.byteLength(line) > 131072) throw Error('browser_executor_frame_limit');
-    const frame = JSON.parse(line);
+    let frame = JSON.parse(line);
+    if (frame.type === 'fragment') {
+      if (
+        computer ||
+        frame.batch !== batch ||
+        !Number.isSafeInteger(frame.total) ||
+        frame.total <= 131000 ||
+        frame.total > browserScriptWireBytes ||
+        typeof frame.content !== 'string' ||
+        frame.content.length > Math.ceil(browserScriptFragmentBytes / 3) * 4 ||
+        !Number.isSafeInteger(frame.offset)
+      )
+        throw Error('browser_executor_frame_limit');
+      const chunk = Buffer.from(frame.content, 'base64');
+      incoming ??= { total: frame.total, received: 0, chunks: [] };
+      const fragment = incoming;
+      if (
+        frame.total !== fragment.total ||
+        frame.offset !== fragment.received ||
+        chunk.toString('base64') !== frame.content ||
+        !chunk.length ||
+        chunk.length !== Math.min(browserScriptFragmentBytes, fragment.total - fragment.received)
+      )
+        throw Error('browser_executor_protocol');
+      fragment.chunks.push(chunk);
+      fragment.received += chunk.length;
+      if (fragment.received !== fragment.total) return;
+      incoming = undefined;
+      frame = JSON.parse(
+        new TextDecoder('utf-8', { fatal: true }).decode(
+          Buffer.concat(fragment.chunks, fragment.total),
+        ),
+      );
+      if (frame.type !== 'result' || frame.batch !== batch)
+        throw Error('browser_executor_protocol');
+    } else if (incoming) throw Error('browser_executor_protocol');
     if (frame.type === 'result' && frame.batch === batch && Number.isSafeInteger(frame.id)) {
       const waiter = pending.get(frame.id);
       if (!waiter) throw Error('browser_executor_unknown_response');
       pending.delete(frame.id);
+      pendingBytes -= waiter.bytes;
       if (frame.error) waiter.reject(Error(frame.error));
       else waiter.resolve(frame.value);
     } else if (
@@ -155,7 +237,8 @@ lines.on('line', (line) => {
       typeof frame.code === 'string'
     ) {
       if (!batch) {
-        if (frame.computer === true) {
+        computer = frame.computer === true;
+        if (computer) {
           interpreter.context.computer = Object.freeze(
             Object.fromEntries(
               [
@@ -178,7 +261,7 @@ lines.on('line', (line) => {
         } else interpreter.context.browser = scriptBrowser(call);
       }
       batch = frame.batch;
-      const origin: Evaluation = { id: batch, open: true };
+      const origin: Evaluation = { id: batch, open: true, outputBytes: 0 };
       active = origin;
       const code = prepareScript(frame.code);
       evaluations.run(origin, () =>

@@ -121,7 +121,7 @@ export interface TuiSnapshot {
       effort?: string;
       source: 'model_input' | 'run_configuration' | 'unavailable';
     };
-    /** Exact request usage when reported, with a separate local fallback estimate. */
+    /** Exact last request provider usage. Not a forecast of current context. */
     context?: {
       source: 'model_input';
       storeId: string;
@@ -131,18 +131,6 @@ export interface TuiSnapshot {
       modelId: string;
       bodyHash: string;
       reportedInputTokens?: number;
-      estimate: {
-        systemTokens: number;
-        transcriptTokens: number;
-        toolSchemaTokens: number;
-        framingTokens: number;
-        totalInputTokens: number;
-      };
-      contextWindowTokens?: number;
-      reservedOutputTokens?: number;
-      providerSafetyMarginTokens: number;
-      usableInputTokens?: number;
-      utilization?: number;
     };
     /** Forecast of the next recorded-context request, distinct from the last request's input. */
     nextContext?: {
@@ -157,8 +145,9 @@ export interface TuiSnapshot {
       measuredInputTokens: number;
       estimatedInputTokens: number;
       totalInputTokens: number;
-      localInputTokens?: number;
       baselineExecutionId?: string;
+      modelBindingDigest?: string;
+      contextWindowTokens?: number;
       usableInputTokens?: number;
       utilization?: number;
     };

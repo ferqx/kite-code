@@ -802,3 +802,62 @@ test('Native next historical window aborts only its original reader and refuses 
     host.release();
   }
 });
+
+test('completed context mutations never cap later sessions and an uncertain mutation only blocks its owner', async () => {
+  let scope = { generation: 1, selection: 1, storeId: 'store', sessionId: 's', workspaceId: 'w' };
+  let posts = 0;
+  const commands = new Map<string, Command>();
+  const client = {
+    ...contextReadPort,
+    serverInfo: { capabilities: ['context'] },
+    async getView(id: string) {
+      const view = await contextReadPort.getView();
+      return {
+        ...view,
+        session: { ...view.session, id, rootSessionId: id },
+      };
+    },
+    async getContext(id: string) {
+      const p = page([], []);
+      return { ...p, selection: { ...p.selection, sessionId: id } };
+    },
+    async rewind(id: string, intent: { commandId: string }) {
+      posts++;
+      if (id === 'uncertain') throw new ClientError('network_outcome_unknown');
+      const command = {
+        id: intent.commandId,
+        originStoreId: 'store',
+        sessionId: id,
+        kind: 'context.select',
+        status: 'applied',
+        receipt: {},
+      } as Command;
+      commands.set(command.id, command);
+      return { command };
+    },
+    async getCommand(id: string) {
+      return commands.get(id)!;
+    },
+  } as unknown as AgentClient;
+  const host = new NativeContext(
+    client,
+    () => scope,
+    () => {},
+  );
+  let original = '';
+  for (let i = 0; i < 130; i++) {
+    scope = { ...scope, sessionId: 'session-' + i, selection: i + 1 };
+    const facts = await host.read(scope.sessionId);
+    const command = await host.rewind(facts.observationId, null);
+    if (i === 0) original = command.id;
+  }
+  expect(host.submissions).toHaveLength(1);
+  expect((await host.lookup(original)).id).toBe(original);
+  scope = { ...scope, sessionId: 'uncertain', selection: 131 };
+  const uncertain = await host.read(scope.sessionId);
+  expect(await code(host.rewind(uncertain.observationId, null))).toBe('network_outcome_unknown');
+  scope = { ...scope, sessionId: 'next', selection: 132 };
+  const next = await host.read(scope.sessionId);
+  expect((await host.rewind(next.observationId, null)).status).toBe('applied');
+  expect(posts).toBe(132);
+});

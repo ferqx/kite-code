@@ -115,6 +115,18 @@ export interface SessionOutputFileTarget {
     | { kind: 'legacy-operation'; executionId: string }
     | { kind: 'legacy-inherited'; key: string };
 }
+export type LocalPreviewSource = {
+  readonly identity: string;
+  readonly lease: {
+    readonly generation: number;
+    readonly viewSelection: number;
+    readonly historyEpoch: number;
+  };
+} & (
+  | { readonly kind: 'message'; readonly messageId: string; readonly path: string }
+  | { readonly kind: 'upload'; readonly messageId: string; readonly referenceId: string }
+  | { readonly kind: 'attachment'; readonly messageId: string; readonly fileIndex: number }
+);
 export type SessionFileTarget =
   | SessionOutputFileTarget
   | {
@@ -125,6 +137,7 @@ export type SessionFileTarget =
       readonly name: string;
       readonly mediaType: string;
       readonly uploaded?: true;
+      readonly source?: LocalPreviewSource;
     }
   | {
       readonly kind: 'plan-file-preview';
@@ -870,7 +883,17 @@ export function useSessionTabs(
     if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
     const fileKey =
       'handleId' in target
-        ? ['local', target.handleId]
+        ? target.source?.kind === 'upload'
+          ? ['uploaded-source', target.source.identity]
+          : target.source
+            ? [
+                'local-source',
+                target.source.kind,
+                target.source.messageId,
+                target.source.identity,
+                target.source.kind === 'message' ? target.source.path : target.source.fileIndex,
+              ]
+            : ['local', target.handleId]
         : 'messageId' in target
           ? ['plan-read', target.messageId]
           : target.fileId;
@@ -883,9 +906,20 @@ export function useSessionTabs(
       target,
       title: title.trim().slice(0, 80) || uiText('files'),
     };
+    if (
+      existing?.kind === 'file' &&
+      'handleId' in existing.target &&
+      'handleId' in target &&
+      existing.target.handleId !== target.handleId
+    )
+      closeFile?.(existing.target);
     update((value) => ({
       ...value,
-      tabs: existing ? value.tabs : [...value.tabs, tab],
+      tabs: existing
+        ? 'handleId' in target && target.source
+          ? value.tabs.map((entry) => (entry.id === id ? tab : entry))
+          : value.tabs
+        : [...value.tabs, tab],
       selected: id,
     }));
     return true;

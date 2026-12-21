@@ -84,7 +84,7 @@ For an authorized form, check the initial values, fill only requested fields, th
 ## Page operations
 
 - browser.open(url) and browser.tabs.new(url) already navigate. For a next URL on the same tab use const next = await tab.navigate(nextUrl). It returns a view, as do tab.back(), tab.forward() and tab.reload().
-- For several known reads use await browser.observePages([{url,observe:"text",expect:{visibleText}}]) on one tab. Up to eight URLs and four images. Check status, finalUrl, text and truncated. Stop on a stopped item. Use "screenshot" or "both" for visuals. Images arrive in order.
+- For several known reads use await browser.observePages([{url,observe:"text",expect:{visibleText}}]) on one tab. As many known text URLs as needed; up to four images per model result, then observe remaining pages in another cell without replaying inputs. Check status, finalUrl, text and truncated. Stop on a stopped item. Use "screenshot" or "both" for visuals. Images arrive in order.
 - Use await tab.fill(ref,text) for editable fields. On dialogOpened list (await tab.dialogs()).dialogs before any snapshot or wait. Use only {dialogRef, type} and await tab.dialog(dialogRef,"accept") or "dismiss" as authorized. If another opens, handle the new reference separately. On popupBlocked report the blocked window without clicking again.
 - Input and scrolling return no view. Verify via tab.waitForText(label) (default 180000 ms, max 300000 ms) or a fresh snapshot after tab.scroll("down",600). For visual input inspect const {imageRef} = await tab.screenshot() and use await tab.pointer({action:"click",imageRef,from:{x,y}}) only on that verified image.
 

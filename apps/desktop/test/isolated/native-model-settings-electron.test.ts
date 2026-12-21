@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,6 +12,7 @@ import { developmentElectronExecutable } from '../../../../scripts/development/n
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import { parseNativeUserMcpRecord } from '../../electron/mcp-journal';
 import { buildNativeDesktop } from '../../scripts/build-native';
 import { buildNativeDriver } from '../native-driver-build.fixture';
 
@@ -301,6 +303,26 @@ test.skipIf(process.platform !== 'darwin')(
       expect(exit).toBe(0);
       const output = await stdoutPromise;
       expect(output).toContain('Native Model Settings Node assertions:');
+      const journal = new Database(join(profile.profilePath, 'desktop-private', 'data.sqlite'), {
+        readonly: true,
+      });
+      try {
+        const changes = journal
+          .query<{ state: string }, []>('SELECT state FROM mcp_intents ORDER BY rowid')
+          .all()
+          .map(({ state }) => parseNativeUserMcpRecord(JSON.parse(state)))
+          .flatMap(({ request, phase }) =>
+            request.operation.kind === 'enabled'
+              ? [{ enabled: request.operation.enabled, phase }]
+              : [],
+          );
+        expect(changes).toEqual([
+          { enabled: false, phase: 'completed' },
+          { enabled: true, phase: 'completed' },
+        ]);
+      } finally {
+        journal.close();
+      }
       expect(requests).toBe(7);
       expect(paths).toEqual([
         ...Array(2).fill('/v1/chat/completions'),

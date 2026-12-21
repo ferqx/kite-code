@@ -202,7 +202,8 @@ test('Native composer compression and original lookup read the terminal Run beyo
       },
       { preconnect: originalFetch.preconnect },
     );
-    dom = new JSDOM('<div id="root"></div>');
+    dom = new JSDOM('<div id="root"></div>', { url: 'https://kite.test/' });
+    dom.window.localStorage.setItem('kite.ui.language', 'zh-CN');
     Object.assign(globals, {
       window: dom.window,
       document: dom.window.document,
@@ -271,7 +272,8 @@ test('Native composer compression and original lookup read the terminal Run beyo
     expect(lookupErrors).toEqual([]);
     expect(Boolean(dom.window.document.querySelector('[role="alert"]'))).toBe(false);
     expect(dom.window.document.body.textContent).toContain('压缩原轮次：completed');
-    expect(native.state().compressionSubmissions?.[0]?.run).toEqual(originalRun);
+    const { configuration: _historicalConfiguration, ...originalStatus } = originalRun;
+    expect(native.state().compressionSubmissions?.[0]?.run).toEqual(originalStatus);
     expect(calls.filter((call) => call.method === 'lookupCompression')).toEqual([
       { method: 'lookupCompression', generation, commandId: original.intent.commandId },
     ]);

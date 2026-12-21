@@ -315,3 +315,18 @@ test('restored current Store never relabels or automatically posts an old journa
   expect(f.gets).toBe(1);
   expect(f.posts).toBe(1);
 });
+
+test('completed recovery history never caps later observations, while old receipts remain exact', async () => {
+  const f = fixture();
+  f.setMode('ok');
+  const first = await f.owner.prepare('run', 'original-run', 'first');
+  const original = await f.owner.submit(first.observationId, false);
+  expect(original.phase).toBe('resumed');
+  for (let i = 0; i < 129; i++) {
+    const facts = await f.owner.prepare('run', 'original-run', 'read-' + i);
+    expect((await f.owner.submit(facts.observationId, false)).phase).toBe('resumed');
+  }
+  expect((await f.owner.submit(first.observationId, false)).commandId).toBe(original.commandId);
+  expect((await f.owner.lookup(original.commandId, 'lookup')).phase).toBe('resumed');
+  expect([f.posts, f.gets]).toEqual([130, 1]);
+});

@@ -24,7 +24,7 @@ type MessageTarget = {
   highWaterSeq: string;
 };
 type LatestTarget = { kind: 'latest'; upperSeq: string; snapshotCursor: string };
-type ActiveTarget = { kind: 'active'; executionId: string };
+type ActiveTarget = { kind: 'active'; executionId: string; resultRevision?: string };
 type RequestTarget = MessageTarget | LatestTarget | ActiveTarget;
 type EstimateReady = Extract<NativeEvent, { kind: 'context.estimateReady' }>;
 
@@ -50,7 +50,7 @@ function sameMessage(left?: RequestTarget, right?: RequestTarget) {
 function sameTarget(left?: RequestTarget, right?: RequestTarget) {
   if (left?.kind === 'latest' && right?.kind === 'latest') return sameRevision(left, right);
   if (left?.kind === 'active' && right?.kind === 'active')
-    return left.executionId === right.executionId;
+    return left.executionId === right.executionId && left.resultRevision === right.resultRevision;
   return (
     left?.kind === 'message' &&
     right?.kind === 'message' &&
@@ -95,34 +95,28 @@ function forSelectedModel(
   if (!context) return;
   const id = modelId ?? context.modelId;
   const sameModel = context.modelId === id;
-  const window = contextWindowTokens ?? (sameModel ? context.contextWindowTokens : undefined);
-  if (!sameModel && window === undefined) return;
+  const differentBinding =
+    !!modelBindingDigest &&
+    !!context.modelBindingDigest &&
+    modelBindingDigest !== context.modelBindingDigest;
+  const differentWindow =
+    contextWindowTokens !== undefined &&
+    context.contextWindowTokens !== undefined &&
+    contextWindowTokens !== context.contextWindowTokens;
+  // A forecast describes the Core's assembled request. A different route or
+  // binding needs a new forecast, not arithmetic on an old tool breakdown.
   if (
-    context.reportedBaseline &&
-    (!sameModel || !modelBindingDigest || context.modelBindingDigest !== modelBindingDigest)
-  ) {
-    const { breakdown } = context;
-    const totalInputTokens = breakdown
-      ? breakdown.mcpTools +
-        breakdown.systemTools +
-        breakdown.systemPrompt +
-        breakdown.skills +
-        breakdown.messages +
-        breakdown.projectFiles +
-        breakdown.other
-      : undefined;
-    return {
-      ...context,
-      modelId: id,
-      contextWindowTokens: window,
-      totalInputTokens,
-      reportedBaseline: undefined,
-      modelBindingDigest: undefined,
-    };
-  }
-  return sameModel && context.contextWindowTokens === window
-    ? context
-    : { ...context, modelId: id, contextWindowTokens: window };
+    !sameModel ||
+    differentBinding ||
+    differentWindow ||
+    (modelId !== undefined &&
+      context.reportedBaseline &&
+      (!modelBindingDigest || !context.modelBindingDigest))
+  )
+    return contextWindowTokens === undefined
+      ? undefined
+      : { modelId: id, contextSelectionId: context.contextSelectionId, contextWindowTokens };
+  return context;
 }
 
 /** Current-context forecast only; cache-hit and cumulative token counts never enter this ratio. */
@@ -236,9 +230,13 @@ export function useNativeContextUsage({
       ? activeContextModel(latestObservation)
       : undefined;
   const liveId = live?.id;
+  const resultRevision = live?.resultRevision;
+  // The request's identity is stable while physical execution advances. Its
+  // own result receipt revision, not a global change cursor, wakes a fresh
+  // context read when measured evidence becomes available.
   const activeTarget = useMemo<ActiveTarget | undefined>(
-    () => (liveId ? { kind: 'active', executionId: liveId } : undefined),
-    [liveId],
+    () => (liveId ? { kind: 'active', executionId: liveId, resultRevision } : undefined),
+    [liveId, resultRevision],
   );
   // A running request owns its estimate before it publishes a reply. Cold history
   // can otherwise use a recent page while the full transcript loads independently.
@@ -293,6 +291,7 @@ export function useNativeContextUsage({
     cache: NativeDisplayCache<Snapshot>;
     target: RequestTarget;
     waitingForEvidence: boolean;
+    readPhase?: 'reading' | 'failed';
   }>();
   const latestVerified = useRef<{ cache: NativeDisplayCache<Snapshot>; value: Snapshot }>(
     undefined,
@@ -413,6 +412,13 @@ export function useNativeContextUsage({
       const requestRevision = current.current.revision;
       const readId = crypto.randomUUID();
       pendingReadId = readId;
+      setObservation({
+        basis,
+        cache,
+        target: requested,
+        waitingForEvidence: false,
+        readPhase: 'reading',
+      });
       try {
         const page = await nativeReadDeadline(
           bridge.request({
@@ -480,13 +486,6 @@ export function useNativeContextUsage({
         const previous = cache.get(displayKey);
         if (waitingForEvidence && requested.kind === 'active') {
           retry(requested, attempt);
-          if (
-            previous?.context.totalInputTokens !== undefined &&
-            previous.context.modelId === context.modelId &&
-            previous.modelRevision === modelRevision &&
-            previous.resetId === resetId
-          )
-            return;
         } else if (waitingForEvidence) awaitingEvidence = requested;
         const previousWindow =
           waitingForEvidence &&
@@ -518,7 +517,13 @@ export function useNativeContextUsage({
         if (isCurrent() && error instanceof Error && error.message === 'native_read_timeout')
           await nativeReadDeadline(close(readId)).catch(() => {});
         if (!isCurrent() || !sameTarget(requested, current.current.target)) return;
-        setObservation({ basis, cache, target: requested, waitingForEvidence: false });
+        setObservation({
+          basis,
+          cache,
+          target: requested,
+          waitingForEvidence: false,
+          readPhase: 'failed',
+        });
         retry(requested, attempt);
       } finally {
         pendingReadId = undefined;
@@ -578,8 +583,13 @@ export function useNativeContextUsage({
       ? snapshot
       : undefined;
   const context = useMemo(
-    () => forSelectedModel(compatible?.context, modelId, modelContextWindow, modelBindingDigest),
-    [compatible, modelId, modelContextWindow, modelBindingDigest],
+    () =>
+      live &&
+      compatible?.target.kind === 'active' &&
+      compatible.context.modelId === live.definitionId
+        ? compatible.context
+        : forSelectedModel(compatible?.context, modelId, modelContextWindow, modelBindingDigest),
+    [compatible, live, modelId, modelContextWindow, modelBindingDigest],
   );
   const hasExactEstimate =
     sameTarget(compatible?.target, target) ||
@@ -593,10 +603,13 @@ export function useNativeContextUsage({
     observation.basis === basis &&
     observation.waitingForEvidence &&
     (sameMessage(observation.target, target) || sameTarget(observation.target, target));
-  const checked =
+  const observationMatches =
     observation?.cache === cache &&
     observation.basis === basis &&
     sameTarget(observation.target, target);
+  const refreshing = observationMatches && observation.readPhase === 'reading';
+  const unverifiedRefresh = observationMatches && observation.readPhase !== undefined;
+  const checked = observationMatches && !refreshing;
   const previousCheckpoint = retainedCheckpoint.current;
   const retained =
     readable &&
@@ -630,24 +643,39 @@ export function useNativeContextUsage({
     fallbackWindow,
     retained,
   ]);
-  const metrics = useMemo(
-    () =>
-      checkpoint ??
-      retained ??
-      (showEstimate || !context
-        ? (context ??
-          (fallbackWindow === undefined || !contextSelectionId || !resetModelId
-            ? undefined
-            : { modelId: resetModelId, contextSelectionId, contextWindowTokens: fallbackWindow }))
-        : context.contextWindowTokens === undefined
-          ? undefined
-          : {
-              modelId: context.modelId,
-              contextSelectionId: context.contextSelectionId,
-              contextWindowTokens: context.contextWindowTokens,
-            }),
-    [checkpoint, context, contextSelectionId, resetModelId, fallbackWindow, retained, showEstimate],
-  );
+  const metrics = useMemo(() => {
+    if (checkpoint) return checkpoint;
+    if (retained)
+      return retained.totalInputTokens === undefined
+        ? retained
+        : { ...retained, previousEstimate: true as const };
+    if (showEstimate || !context) {
+      if (context)
+        return (!hasExactEstimate || unverifiedRefresh) && context.totalInputTokens !== undefined
+          ? { ...context, previousEstimate: true as const }
+          : context;
+      return fallbackWindow === undefined || !contextSelectionId || !resetModelId
+        ? undefined
+        : { modelId: resetModelId, contextSelectionId, contextWindowTokens: fallbackWindow };
+    }
+    return context.contextWindowTokens === undefined
+      ? undefined
+      : {
+          modelId: context.modelId,
+          contextSelectionId: context.contextSelectionId,
+          contextWindowTokens: context.contextWindowTokens,
+        };
+  }, [
+    checkpoint,
+    context,
+    contextSelectionId,
+    resetModelId,
+    fallbackWindow,
+    retained,
+    showEstimate,
+    hasExactEstimate,
+    unverifiedRefresh,
+  ]);
   return {
     metrics,
     estimateReady: (event: EstimateReady) => reader.current?.estimateReady(event),
@@ -655,8 +683,7 @@ export function useNativeContextUsage({
       !!bridge &&
       readable &&
       !checkpoint &&
-      !hasExactEstimate &&
-      !waitingForEvidence &&
-      (!historyComplete || (!!target && !checked)),
+      (refreshing ||
+        (!hasExactEstimate && !waitingForEvidence && (!historyComplete || (!!target && !checked)))),
   };
 }

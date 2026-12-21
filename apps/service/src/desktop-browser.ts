@@ -836,7 +836,6 @@ export function createDesktopBrowserTransport(
       await ready.catch(() => {});
       await changingControl?.catch(() => {});
       const result = await disconnect(false);
-      clearTimeout(timer);
       context.signal.removeEventListener('abort', abort);
       resolveEnd(result);
       return result;
@@ -866,7 +865,6 @@ export function createDesktopBrowserTransport(
     void close();
   };
   context.signal.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(abort, 10 * 60 * 1000);
   if (context.signal.aborted) abort();
   return {
     sharedPage: true,

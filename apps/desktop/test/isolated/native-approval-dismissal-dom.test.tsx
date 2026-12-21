@@ -121,10 +121,11 @@ async function fixture(initial: NativeState, receiptWaitMs?: number) {
           storeId={state.selection!.storeId}
           rootSessionId={state.selection!.session.id}
           interactions={state.selection!.interactions.filter((item) => !presentation.hidden(item))}
-          renderInteraction={(original, embedded) => (
+          locked={(item) => !!presentation.presentationPhase(item)}
+          renderInteraction={(original, embedded, header) => (
             <InteractionCard
               interaction={original}
-              submission={nativeApprovalSubmission(original, state)}
+              submission={presentation.submissionFor(original)}
               onAnswer={(item, answer) => {
                 const flight = deferred();
                 requests.push({ card: item, answer, flight });
@@ -134,8 +135,10 @@ async function fixture(initial: NativeState, receiptWaitMs?: number) {
                 <NativeApproval
                   {...props}
                   embedded={embedded}
+                  header={header}
+                  presentationPhase={presentation.presentationPhase(original)}
                   onAnswer={(item, answer) =>
-                    presentation.submit(item, () => props.onAnswer!(item, answer))
+                    presentation.submit(item, answer, (frozen) => props.onAnswer!(item, frozen))
                   }
                 />
               )}
@@ -162,9 +165,11 @@ async function fixture(initial: NativeState, receiptWaitMs?: number) {
     render,
     presentation: () => presentation,
     button: (text: string) =>
-      [...host.querySelectorAll<HTMLButtonElement>('button')].find(
-        (item) => item.textContent === text,
-      )!,
+      text === '仅此次'
+        ? host.querySelector('.approval-once-label')!.closest('button')!
+        : [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+            (item) => item.textContent === text,
+          )!,
     close: async () => {
       await act(async () => root.unmount());
       dom.window.close();
@@ -175,7 +180,7 @@ async function fixture(initial: NativeState, receiptWaitMs?: number) {
 }
 
 for (const decision of ['仅此次', '拒绝'])
-  test(`${decision} closes the original layer before its promise resolves, without claiming execution or replaying`, async () => {
+  test(`${decision} locks the original layer before its promise resolves, without claiming execution or replaying`, async () => {
     const original = card(),
       state = stateFor([original]),
       f = await fixture(state);
@@ -192,15 +197,18 @@ for (const decision of ['仅此次', '拒绝'])
           ? { kind: 'approval', decision: 'deny' }
           : { kind: 'approval', decision: 'approve', optionId: 'once' },
       );
-      expect(f.host.querySelector('.native-approval-group')).toBeNull();
-      expect(f.host.textContent).not.toMatch(/正在提交|等待执行|已批准|已保存|unknown/);
+      expect(f.host.querySelector('.native-approval-group')).not.toBeNull();
+      expect(f.button('仅此次').disabled).toBe(true);
+      expect(f.button('拒绝')).toBeUndefined();
+      expect(f.host.textContent).toContain('正在提交回答');
+      expect(f.host.textContent).not.toMatch(/等待执行|已批准|已保存|unknown/);
       expect(f.host.querySelector('textarea')!.value).toBe('keep this draft');
       expect(f.button('停止任务').disabled).toBe(false);
-      await f.render(state); // A stale pending observation does not reopen a decided card.
-      expect(f.host.querySelector('.native-approval-group')).toBeNull();
+      await f.render(state); // Stale pending observation never unlocks the original choice.
+      expect(f.button('仅此次').disabled).toBe(true);
       await act(async () => f.requests[0]!.flight.resolve());
       await f.render(state);
-      expect(f.host.querySelector('.native-approval-group')).toBeNull();
+      expect(f.button('仅此次').disabled).toBe(true);
       expect(f.requests).toHaveLength(1);
     } finally {
       await f.close();
@@ -214,13 +222,14 @@ test('a missing native receipt exposes recovery without publishing or resubmitti
   try {
     await act(async () => f.button('仅此次').click());
     expect(f.presentation().received(original)).toBe(false);
-    expect(f.host.querySelector('.native-approval-group')).toBeNull();
+    expect(f.button('仅此次').disabled).toBe(true);
     await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 45)));
     expect(f.host.textContent).toContain('unknown:no-command:false');
     expect(f.presentation().received(original)).toBe(false);
-    await f.render(state); // A refresh returning the original pending card is not rejection proof.
-    expect(f.host.querySelector('.native-approval-group')).toBeNull();
-    await f.presentation().submit(original, async () => {
+    await f.render(structuredClone(state)); // Fresh pending alone is not non-admission proof.
+    expect(f.button('仅此次').disabled).toBe(true);
+    expect(f.button('拒绝')).toBeUndefined();
+    await f.presentation().submit(original, { kind: 'approval', decision: 'deny' }, async () => {
       throw new Error('must never issue another action');
     });
     expect(f.requests).toHaveLength(1);
@@ -243,7 +252,7 @@ test('a missing native receipt exposes recovery without publishing or resubmitti
       ],
     });
     expect(f.presentation().received(original)).toBe(true);
-    expect(f.host.querySelector('[role="status"]')).toBeNull();
+    expect(f.host.querySelector('p[role="status"]')).toBeNull();
     expect(f.host.querySelector('.native-approval-group')).toBeNull();
     expect(f.requests).toHaveLength(1);
   } finally {
@@ -251,7 +260,7 @@ test('a missing native receipt exposes recovery without publishing or resubmitti
   }
 });
 
-test('an unconfirmed answer stays hidden, survives session changes, and only the original journal reconciles it', async () => {
+test('an unconfirmed answer stays visible and locked, survives session changes, and only the original journal reconciles it', async () => {
   const original = card(),
     state = stateFor([original]),
     f = await fixture(state);
@@ -266,10 +275,11 @@ test('an unconfirmed answer stays hidden, survives session changes, and only the
       },
     });
     await act(async () => f.requests[0]!.flight.reject(Error('lost IPC response')));
-    expect(f.host.querySelector('[role="status"]')).toBeNull();
+    expect(f.host.querySelector('p[role="status"]')).toBeNull();
     expect(f.host.querySelector('article')!.getAttribute('aria-label')).toBe('approval other');
-    await f.render(state);
-    expect(f.host.querySelector('.native-approval-group')).toBeNull();
+    await f.render(structuredClone(state));
+    expect(f.button('仅此次').disabled).toBe(true);
+    expect(f.button('拒绝')).toBeUndefined();
     expect(f.host.textContent).toContain('unknown:no-command:false');
     const entry = {
       interaction: original,
@@ -284,7 +294,7 @@ test('an unconfirmed answer stays hidden, survives session changes, and only the
     await f.render({ ...state, interactionSubmissions: [entry] });
     expect(f.host.textContent).toContain('unknown:original-answer:false');
     await f.render({ ...state, interactionSubmissions: [{ ...entry, phase: 'accepted' }] });
-    expect(f.host.querySelector('[role="status"]')).toBeNull();
+    expect(f.host.querySelector('p[role="status"]')).toBeNull();
     expect(f.host.querySelector('.native-approval-group')).toBeNull();
     expect(f.requests).toHaveLength(1);
   } finally {
@@ -324,7 +334,7 @@ test('only a verified Main pre-dispatch rejection reopens the original card; a r
         Object.assign(Error('attachment_not_loaded'), { code: 'attachment_not_loaded' }),
       ),
     );
-    expect(f.host.querySelector('.native-approval-group')).toBeNull();
+    expect(f.button('仅此次').disabled).toBe(true);
     expect(f.host.textContent).toContain('failed:answer:false');
   } finally {
     await f.close();
@@ -368,7 +378,7 @@ test('multi-card decisions remain independent, reject a double-click on the repl
   }
 });
 
-test('cold saved answers suppress stale cards but not another Store or revision; questions and plans keep their lifecycle', async () => {
+test('cold saved answers lock stale cards but not another Store or revision; questions and plans keep their lifecycle', async () => {
   const original = card();
   const state: NativeState = {
     ...stateFor([original]),
@@ -387,7 +397,7 @@ test('cold saved answers suppress stale cards but not another Store or revision;
   };
   const f = await fixture(state);
   try {
-    expect(f.host.querySelector('.native-approval-group')).toBeNull();
+    expect(f.button('仅此次').disabled).toBe(true);
     expect(f.host.textContent).toContain('unknown:cold-answer:false');
     expect(f.requests).toHaveLength(0);
     expect(f.presentation().hidden({ ...original, revision: '2' })).toBe(false);
@@ -401,7 +411,7 @@ test('cold saved answers suppress stale cards but not another Store or revision;
   }
 });
 
-test('saved, submitting and accepted receipts stay off the foreground; cancellation and late completion do not recreate a card', async () => {
+test('saved and submitting receipts stay locked, accepted disappears; cancellation and late completion do not recreate a card', async () => {
   const original = card(),
     state = stateFor([original]),
     f = await fixture(state);
@@ -418,9 +428,10 @@ test('saved, submitting and accepted receipts stay off the foreground; cancellat
         ...state,
         interactionSubmissions: [{ interaction: original, intent, phase }],
       });
-      expect(f.host.querySelector('.native-approval-group')).toBeNull();
-      expect(f.host.querySelector('[role="status"]')).toBeNull();
-      expect(f.host.textContent).not.toMatch(/正在提交|等待执行|已批准|已保存/);
+      if (phase === 'accepted') expect(f.host.querySelector('.native-approval-group')).toBeNull();
+      else expect(f.button('仅此次').disabled).toBe(true);
+      expect(f.host.querySelector('p[role="status"]')).toBeNull();
+      expect(f.host.textContent).not.toMatch(/等待执行|已批准|已保存/);
     }
     await f.render({
       ...state,
@@ -459,8 +470,8 @@ test('a live original POST suppresses the journal recovery projection, but never
     for (const phase of ['saved', 'submitting'] as const) {
       const live = { interaction: original, intent, phase };
       await f.render({ ...state, interactionSubmissions: [live] });
-      expect(f.host.querySelector('.native-approval-group')).toBeNull();
-      expect(f.host.querySelector('[role="status"]')).toBeNull();
+      expect(f.button('仅此次').disabled).toBe(true);
+      expect(f.host.querySelector('p[role="status"]')).toBeNull();
       expect(
         nativeApprovalSubmission(original, { ...state, interactionSubmissions: [live] })?.phase,
       ).toBe(phase);
@@ -469,7 +480,7 @@ test('a live original POST suppresses the journal recovery projection, but never
         selection: { ...state.selection!, interactions: [] },
         interactionSubmissions: [live],
       });
-      expect(f.host.querySelector('[role="status"]')).toBeNull();
+      expect(f.host.querySelector('p[role="status"]')).toBeNull();
     }
     await f.render({
       ...state,
@@ -492,7 +503,7 @@ test('a live original POST suppresses the journal recovery projection, but never
       answerSubmissions: [{ ...journal, phase: 'accepted' }],
       interactionSubmissions: [{ interaction: original, intent, phase: 'unknown' }],
     });
-    expect(f.host.querySelector('[role="status"]')).toBeNull();
+    expect(f.host.querySelector('p[role="status"]')).toBeNull();
     await f.render({
       ...state,
       answerSubmissions: [{ ...journal, phase: 'failed' }],
@@ -500,6 +511,148 @@ test('a live original POST suppresses the journal recovery projection, but never
     });
     expect(f.host.textContent).toContain('failed:original-answer:false');
     expect(f.requests).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('only a fenced exact Main non-admission result unlocks the pending card, and an explicit new choice gets a distinct UUID', async () => {
+  const original = card(),
+    state = stateFor([original]),
+    f = await fixture(state, 15);
+  try {
+    await act(async () => f.button('仅此次').click());
+    const commandId = f.presentation().commandId(original)!;
+    expect(commandId).toMatch(/^[0-9a-f-]{36}$/);
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 45)));
+    const notice = f.presentation().notices[0]!;
+    expect(notice.admission).toEqual({
+      expectedStoreId: 'store',
+      sessionId: 'root',
+      interactionId: original.id,
+      revision: original.revision,
+      commandId,
+    });
+    const proof = {
+      kind: 'interaction.admission' as const,
+      commandId,
+      interactionId: original.id,
+      revision: original.revision,
+      status: 'not_admitted' as const,
+    };
+    expect(() =>
+      f.presentation().reconcileAdmission(notice, { ...proof, commandId: 'other' }),
+    ).toThrow();
+    expect(() =>
+      f.presentation().reconcileAdmission(notice, { ...proof, revision: '2' }),
+    ).toThrow();
+    for (const status of ['inflight', 'saved'] as const) {
+      await act(async () => f.presentation().reconcileAdmission(notice, { ...proof, status }));
+      expect(f.button('仅此次').disabled).toBe(true);
+    }
+    await f.render(structuredClone(state));
+    expect(f.button('仅此次').disabled).toBe(true);
+    expect(f.requests).toHaveLength(1);
+    await act(async () => f.presentation().reconcileAdmission(notice, proof));
+    expect(f.button('仅此次').disabled).toBe(false);
+    expect(f.requests).toHaveLength(1);
+    await act(async () => f.requests[0]!.flight.reject(Error('late lost IPC response')));
+    expect(f.button('仅此次').disabled).toBe(false);
+    await act(async () => f.button('仅此次').click());
+    const next = f.presentation().commandId(original);
+    expect(next).toMatch(/^[0-9a-f-]{36}$/);
+    expect(next).not.toBe(commandId);
+    expect(f.requests).toHaveLength(2);
+    await act(async () => f.presentation().reconcileAdmission(notice, proof));
+    expect(f.button('仅此次').disabled).toBe(true);
+    expect(f.presentation().commandId(original)).toBe(next);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a lost response never blocks another pending card, while the locked original can still be inspected', async () => {
+  const original = card(),
+    other = card('second'),
+    f = await fixture(stateFor([original, other]), 15);
+  try {
+    await act(async () => f.button('仅此次').click());
+    expect(f.host.querySelector('article')!.getAttribute('aria-label')).toBe('approval second');
+    expect(f.button('仅此次').disabled).toBe(false);
+    await act(async () => f.requests[0]!.flight.reject(Error('lost original response')));
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('[aria-label="上一项审批"]')!.click(),
+    );
+    expect(f.host.querySelector('article')!.getAttribute('aria-label')).toBe('approval original');
+    expect(f.button('仅此次').disabled).toBe(true);
+    expect(f.host.textContent).toContain('unknown:no-command:false');
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('[aria-label="下一项审批"]')!.click(),
+    );
+    expect(f.host.querySelector('article')!.getAttribute('aria-label')).toBe('approval second');
+    expect(f.button('仅此次').disabled).toBe(false);
+    await act(async () => f.button('仅此次').click());
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1]!.card).toBe(other);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an exact fenced pre-admission failed live entry is retired while any durable journal still wins', async () => {
+  const original = card(),
+    state = stateFor([original]),
+    f = await fixture(state);
+  try {
+    await act(async () => f.button('仅此次').click());
+    const commandId = f.presentation().commandId(original)!;
+    await act(async () => f.requests[0]!.flight.reject(Error('journal not admitted')));
+    const live = {
+      interaction: original,
+      intent: {
+        expectedStoreId: 'store',
+        commandId,
+        expectedRevision: '1',
+        answer: { kind: 'approval' as const, decision: 'approve' as const, optionId: 'once' },
+      },
+      phase: 'failed' as const,
+    };
+    const stale = { ...state, interactionSubmissions: [live] };
+    await f.render(stale);
+    const notice = f.presentation().notices[0]!;
+    expect(notice.admission?.commandId).toBe(commandId);
+    const proof = {
+      kind: 'interaction.admission' as const,
+      commandId,
+      interactionId: original.id,
+      revision: original.revision,
+      status: 'not_admitted' as const,
+    };
+    const journal: NonNullable<NativeState['answerSubmissions']>[number] = {
+      scope: { storeId: 'store', sessionId: 'root', workspaceId: 'w', contextSelectionId: 'ctx' },
+      subjectId: 'user',
+      interaction: { id: original.id, revision: '1', kind: 'approval' },
+      request: live.intent,
+      bodyDigest: 'body',
+      requestDigest: 'request',
+      phase: 'failed',
+      association: 'current',
+    };
+    await f.render({ ...stale, answerSubmissions: [journal] });
+    await act(async () => f.presentation().reconcileAdmission(notice, proof));
+    expect(f.button('仅此次').disabled).toBe(true);
+    expect(f.presentation().notices[0]?.admission).toBeUndefined();
+    await f.render(stale);
+    await act(async () => f.presentation().reconcileAdmission(notice, proof));
+    expect(f.button('仅此次').disabled).toBe(false);
+    expect(f.requests).toHaveLength(1);
+    await f.render({ ...stale, answerSubmissions: [journal] });
+    expect(f.button('仅此次').disabled).toBe(true);
+    await f.render(stale);
+    expect(f.button('仅此次').disabled).toBe(false);
+    await act(async () => f.button('仅此次').click());
+    expect(f.requests).toHaveLength(2);
+    expect(f.presentation().commandId(original)).not.toBe(commandId);
   } finally {
     await f.close();
   }

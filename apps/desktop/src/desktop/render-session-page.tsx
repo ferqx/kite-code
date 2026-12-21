@@ -759,12 +759,26 @@ export function renderSessionPage(
               const current = state.generation;
               const sessionId = selection?.session.id;
               try {
-                if (notice.commandId)
+                if (notice.admission) {
+                  const admission = notice.admission;
+                  const result = await bridge.request({
+                    method: 'interaction.admission',
+                    generation: current,
+                    ...admission,
+                  });
+                  if (
+                    !isCurrentRead(current, approvalReadEpoch, approvalReadIntent) ||
+                    sessionId !== selected.current
+                  )
+                    return;
+                  approvalPresentation.reconcileAdmission(notice, result);
+                } else if (notice.commandId) {
                   await bridge.request({
                     method: 'lookupInteraction',
                     generation: current,
                     commandId: notice.commandId,
                   });
+                }
               } finally {
                 if (
                   isCurrentRead(current, approvalReadEpoch, approvalReadIntent) &&
@@ -809,19 +823,9 @@ export function renderSessionPage(
         directory?.paging
           ? {
               moreWorkspaces: directory.paging.workspacesMore,
-              page: (action, onFailure) =>
-                void report(
-                  async () => {
-                    try {
-                      await readDirectory(action);
-                    } catch (error) {
-                      onFailure?.();
-                      throw error;
-                    }
-                  },
-                  false,
-                  action.kind !== 'workspace.close',
-                ),
+              page: async (action) => {
+                await report(() => readDirectory(action), false, true);
+              },
             }
           : undefined
       }

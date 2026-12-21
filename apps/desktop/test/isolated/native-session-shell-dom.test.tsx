@@ -540,18 +540,20 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
     expect(f.query('.composer-cache-rate')).toBeNull();
     expect(f.query('.composer-context-usage')).toBe(ring);
     expect(metrics.getAttribute('aria-busy')).toBe('true');
-    expect(ring.getAttribute('aria-description')).toBeNull();
+    expect(ring.getAttribute('aria-description')).toBe(
+      '上下文估算 未知 / 未知 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
+    );
     expect(ring.getAttribute('aria-label')).toBe('正在读取上下文占用');
     expect(promptValue(editor)).toBe('Draft B');
     expect((editor as HTMLTextAreaElement).readOnly).toBe(false);
     expect(f.query<HTMLButtonElement>('[data-model-trigger]').disabled).toBe(false);
     expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
     await f.release('history');
-    await f.until(() => f.pending('usage') > 0 && f.pending('context') > 0);
+    await f.until(() => f.pending('context') > 0);
     await f.release('models');
     await f.ready('b');
     expect((editor as HTMLTextAreaElement).readOnly).toBe(false);
-    await f.release('usage');
+    expect(f.requests.filter((request) => request.method === 'toolMessages.usage')).toHaveLength(0);
     expect(metrics.getAttribute('aria-busy')).toBe('true');
     expect(ring.getAttribute('aria-description')).toBe(
       '上下文估算 未知 / 未知 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
@@ -575,7 +577,6 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
           '上下文估算 5700 / 272000 tokens；缓存命中率 70%，缓存命中 70 / 100 tokens',
           '上下文占用约 2.1%',
         ]),
-        JSON.stringify([null, '正在读取上下文占用']),
         JSON.stringify([
           '上下文估算 未知 / 未知 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
           '正在读取上下文占用',
@@ -592,12 +593,12 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
   }
 });
 
-test('failed cold usage reads end the loading state without borrowing another Session and a later visit can recover', async () => {
+test('failed cold forecast reads leave canonical session cache intact without borrowing another Session', async () => {
   const f = fixture({ active: false, contextUsage: true });
   const request = f.bridge.request.bind(f.bridge);
   let failed = false;
   f.bridge.request = async (input) => {
-    if (failed && ['toolMessages.usage', 'toolMessages.contextUsage'].includes(input.method))
+    if (failed && input.method === 'toolMessages.contextUsage')
       throw Error('usage_read_unavailable');
     return request(input);
   };
@@ -612,7 +613,7 @@ test('failed cold usage reads end the loading state without borrowing another Se
     expect(f.query('.composer-metrics').children).toHaveLength(1);
     expect(f.query('.composer-cache-rate')).toBeNull();
     expect(ring.getAttribute('aria-description')).toBe(
-      '上下文估算 未知 / 未知 tokens；暂无缓存用量数据',
+      '上下文估算 未知 / 未知 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
     );
     expect(f.query('.composer-context-usage')).toBe(ring);
     expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');

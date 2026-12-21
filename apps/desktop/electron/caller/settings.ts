@@ -753,10 +753,13 @@ export async function invokeSettings(
           'workspaceId' in request.action ? request.action.workspaceId : undefined;
         if (workspaceId && !this.directory?.workspaces.some(({ id }) => id === workspaceId))
           throw new ClientError('directory_identity_conflict');
-        await this.directoryRead?.promise.catch(() => {});
+        if (request.action.kind !== 'sessions.more')
+          await this.directoryRead?.promise.catch(() => {});
         this.assertGeneration(request.generation);
         pages.action(request.action);
-        await this.readDirectory();
+        await this.readDirectory(
+          request.action.kind === 'sessions.more' || request.action.kind === 'workspace.open',
+        );
         return this.directoryState()!;
       });
       break;

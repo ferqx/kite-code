@@ -126,6 +126,7 @@ export type NativeFileChangeRequest =
       historyEpoch: number;
       messageId: string;
       path: string;
+      expectedSourceIdentity?: string;
       line?: number;
       editor: DesktopEditor;
     };

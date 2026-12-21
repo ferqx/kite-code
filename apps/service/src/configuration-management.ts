@@ -20,7 +20,7 @@ import {
   validInitialModelSettings,
   validRemovedModelNames,
 } from '@kite-ai/agent/config';
-import { modelInputCapacity } from '@kite-ai/agent/context-estimate';
+import { effectiveModelInputCapacity } from '@kite-ai/agent/context-estimate';
 import type { Json } from '@kite-ai/agent/extensions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { type ReasoningEffort, reasoningEffortLevels, reasoningEfforts } from '@kite-ai/ai';
@@ -903,7 +903,11 @@ export function createConfigurationManagement(options: {
           models: (state.effective.models ?? []).map((model) => {
             const diagnostics = configured(model);
             const preset = diagnostics.length ? undefined : parseModelPreset(model.options);
-            const capacity = modelInputCapacity(model.modelCapabilities, preset?.maxOutputTokens);
+            const capacity = effectiveModelInputCapacity(
+              model.modelCapabilities,
+              preset?.maxOutputTokens,
+              DEFAULT_CONTEXT_WINDOW_TOKENS,
+            );
             const explicitModel = state.explicitModels.get(model.id);
             return {
               id: model.id,

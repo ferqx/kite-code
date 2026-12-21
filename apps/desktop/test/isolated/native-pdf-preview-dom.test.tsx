@@ -12,9 +12,13 @@ test.each([
   ['notes.md', 'text/markdown'],
   ['brief.txt', 'text/plain'],
   ['map.png', 'image/png'],
+  ['map.svg', 'image/svg+xml'],
+  ['scan.tiff', 'image/tiff'],
+  ['clip.mp4', 'video/mp4'],
+  ['report.csv', 'text/csv'],
 ])('output %s keeps only its own actions during loading, failure and retry', async (name, mediaType) => {
   const detectedPdf = name === 'contract.txt';
-  const isImage = mediaType.startsWith('image/');
+  const isImage = ['image/png', 'image/svg+xml'].includes(mediaType);
   const paged = /\.(pdf|docx|xlsx|pptx)$/.test(name);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
   Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
@@ -170,8 +174,7 @@ test.each([
       expect(button('继续修改整个文件')).toBeUndefined();
     } else {
       expect(zoom()).toBeNull();
-      if (isImage) expect(imageZoom().disabled).toBe(true);
-      else expect(imageZoom()).toBeNull();
+      expect(imageZoom()).toBeNull();
       expect(
         [...document.querySelectorAll('.native-preview-file-actions button')].map((item) =>
           item.getAttribute('aria-label'),
@@ -239,6 +242,7 @@ test.each([
         kind: 'outputs.preview',
         status: 'ready',
         ...(detectedPdf ? { mediaType: 'application/pdf' } : {}),
+        ...(isImage ? { imageZoom: true } : {}),
       }),
     );
     expect(loader()).toHaveLength(0);

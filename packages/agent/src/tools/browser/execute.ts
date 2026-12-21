@@ -13,6 +13,7 @@ import type {
 } from '../../extensions';
 import { AgentError } from '../../storage/types';
 import { toolImageByteLimit } from '../../tool-images';
+import { browserScriptCodeBytes } from './executor/limits';
 import { BrowserExecutorFailure } from './executor-failure';
 import {
   browserBatchImageLimit,
@@ -29,7 +30,13 @@ import {
   scriptDescription,
   scriptDispatch,
 } from './script-api';
-import { scriptFailure, scriptInputReceipt, scriptResultBytes } from './script-result';
+import { deliverScriptBody, readScriptBody } from './script-delivery';
+import {
+  linkNavigationReceipt,
+  scriptFailure,
+  scriptInputReceipt,
+  scriptResultBytes,
+} from './script-result';
 import { snapshotTextPrefix } from './snapshot-text';
 import type {
   BrowserController,
@@ -187,7 +194,7 @@ function inputString(value: unknown, maximum: number) {
 function failed(code: string): ToolResult {
   return { outcome: 'failed', content: code, details: { code } };
 }
-const maximumSnapshotValueBytes = 48 * 1024;
+const maximumSnapshotValueBytes = 96 * 1024;
 /** One executable leaf. Every dynamic browser call remains an ordinary child Tool. */
 export function createBrowserExecution(options: {
   controller: BrowserController;
@@ -349,21 +356,34 @@ export function createBrowserExecution(options: {
     version: '1',
     model: { name: 'browser_execute', resultVersion: '1' },
     formatModelResult: ({ result }) => result.content,
-    description: scriptDescription,
+    description: `${scriptDescription} For large results, continue reading the immutable JSON body with browser_execute({resultRef, offset: nextOffset}); this does not run code or repeat a page action.`,
     inputSchema: {
       type: 'object',
       properties: {
-        code: { type: 'string', minLength: 1, maxLength: 16384 },
+        code: { type: 'string', minLength: 1, maxLength: browserScriptCodeBytes },
+        resultRef: { type: 'string', minLength: 1, maxLength: 4096 },
+        offset: { type: 'integer', minimum: 0 },
         description: {
           type: 'string',
           description:
             'Optional action purpose for display in the user’s language. Omit to use the host summary. Describe the intended action without sensitive values; display length never changes execution.',
         },
       },
-      required: ['code'],
+      oneOf: [
+        {
+          required: ['code'],
+          not: { anyOf: [{ required: ['resultRef'] }, { required: ['offset'] }] },
+        },
+        { required: ['resultRef'], not: { required: ['code'] } },
+      ],
       additionalProperties: false,
     },
     execute(input, context): Promise<ToolResult> {
+      const request = object(input);
+      if (request.resultRef !== undefined) {
+        if (request.code !== undefined) return Promise.resolve(failed('browser_api_arguments'));
+        return readScriptBody(request, context);
+      }
       return executeBrowser(input, context);
     },
   };
@@ -375,8 +395,8 @@ export function createBrowserExecution(options: {
     const previous = batches.get(key) ?? Promise.resolve();
     const task = previous.then(async (): Promise<ToolResult> => {
       context.signal.throwIfAborted();
-      const code = string(object(input).code, 16384);
-      if (!code.trim() || Buffer.byteLength(code) > 16384)
+      const code = string(object(input).code, browserScriptCodeBytes);
+      if (!code.trim() || Buffer.byteLength(code) > browserScriptCodeBytes)
         return failed('browser_executor_code_limit');
       let environment = environments.get(key);
       if (environment?.stopped) {
@@ -421,8 +441,10 @@ export function createBrowserExecution(options: {
             context.sessionId,
             context.executionId,
             String(latest),
+            context.signal,
           )) ?? 0n)
         : 0n;
+      context.signal.throwIfAborted();
       // A generic continuation can only address the latest handoff group.
       const waiting = (page: BrowserReleasedPage) =>
         !!page.handoffAfter && (BigInt(page.handoffAfter) !== latest || resume <= latest);
@@ -655,6 +677,26 @@ export function createBrowserExecution(options: {
               )
                 original.inputDispatched = false;
               if (
+                id === 'browser.click' &&
+                result.outcome === 'succeeded' &&
+                result.details &&
+                typeof result.details === 'object' &&
+                !Array.isArray(result.details)
+              ) {
+                const linkNavigation = linkNavigationReceipt(result.details.linkNavigation);
+                if (linkNavigation) original.linkNavigation = linkNavigation;
+              }
+              if (
+                id === 'browser.control' &&
+                original.action === 'press' &&
+                result.outcome === 'succeeded' &&
+                result.details &&
+                typeof result.details === 'object' &&
+                !Array.isArray(result.details) &&
+                result.details.keyReleaseSkipped === true
+              )
+                original.keyReleaseSkipped = true;
+              if (
                 result.outcome === 'failed' &&
                 result.content === 'browser_user_action_required' &&
                 current.pageState.active
@@ -668,7 +710,10 @@ export function createBrowserExecution(options: {
                 throw new BrowserScriptInputError('browser_user_action_required');
               }
               if (result.outcome !== 'succeeded') {
-                if (result.outcome === 'failed' && returnFailure?.(result)) return result;
+                if (result.outcome === 'failed' && returnFailure?.(result)) {
+                  if (result.content === 'browser_stale_element') original.inputDispatched = false;
+                  return result;
+                }
                 blocked = result;
                 const error = Error('browser_api_stopped');
                 if (result.outcome === 'failed') knownFailures.add(error);
@@ -792,9 +837,19 @@ export function createBrowserExecution(options: {
           current.scriptTask ??= { id: randomUUID(), pages: new Map() };
           const { pages } = current.scriptTask;
           if (identity && !pages.has(identity.incarnation)) {
-            // Retain the original acquisition and the most recent bindings.
-            if (pages.size === 32) pages.delete([...pages.keys()][1]!);
-            pages.set(identity.incarnation, pageIdentityKey(identity));
+            // Retain exact provenance for all currently known originals, not a
+            // fixed number of recent acquisitions. Discard only identities no
+            // longer present in the controller's released/current view.
+            const live = new Set(
+              releasedPages(context.sessionId).flatMap(({ identity }) =>
+                identity ? [pageIdentityKey(identity)] : [],
+              ),
+            );
+            const key = pageIdentityKey(identity);
+            live.add(key);
+            for (const [incarnation, stored] of pages)
+              if (!live.has(stored)) pages.delete(incarnation);
+            pages.set(identity.incarnation, key);
           }
         }
 
@@ -959,9 +1014,17 @@ export function createBrowserExecution(options: {
           if (method === 'observationPage') return { ...(await readObservationPage()) };
 
           if (method === 'snapshot') {
-            const result = await child('browser.snapshot', { key: randomUUID(), ...page.target });
-            const value = object(result.details);
+            const result = await child(
+              'browser.snapshot',
+              { key: randomUUID(), ...page.target },
+              (result) =>
+                ['browser_page_observation_changed', 'browser_page_read_stale'].includes(
+                  result.content,
+                ),
+            );
             page.refs.clear();
+            if (result.outcome === 'failed') throw new BrowserScriptInputError(result.content);
+            const value = object(result.details);
             const refs = new Map<string, { ref: string; seq: string }>();
             const elements = (
               Array.isArray(value.elements)
@@ -988,9 +1051,8 @@ export function createBrowserExecution(options: {
               truncated: value.truncated ?? false,
               ...(value.popupBlocked === true ? { popupBlocked: true } : {}),
             };
-            // A valid Host read must also fit an automatic worker done frame
-            // when the observation is the code's final expression. Count the
-            // actual JSON UTF8 bytes, including escaped page text.
+            // Keep a single Host response within the private IPC frame.
+            // Count actual UTF8 JSON bytes including escaped page text.
             if (Buffer.byteLength(JSON.stringify(observation)) > maximumSnapshotValueBytes) {
               observation.truncated = true;
               observation.url =
@@ -1003,7 +1065,7 @@ export function createBrowserExecution(options: {
                   : null;
               observation.snapshot =
                 typeof observation.snapshot === 'string'
-                  ? snapshotTextPrefix(observation.snapshot, 24 * 1024)
+                  ? snapshotTextPrefix(observation.snapshot, 64 * 1024)
                   : '';
               observation.elements = [];
               let size = Buffer.byteLength(JSON.stringify(observation));
@@ -1128,8 +1190,16 @@ export function createBrowserExecution(options: {
               });
               page.images!.delete(String(value.imageRef));
             }
-            const result = await child('browser.control', { ...page.target, operation });
+            const result = await child(
+              'browser.control',
+              { ...page.target, operation },
+              ['hover', 'select', 'check', 'uncheck', 'setvalue'].includes(method)
+                ? (result) => result.content === 'browser_stale_element'
+                : undefined,
+            );
             if (method !== 'dialogs') page.refs.clear();
+            if (result.outcome === 'failed')
+              throw new BrowserScriptInputError('browser_stale_element');
             if (
               method === 'wait' &&
               result.details &&
@@ -1188,10 +1258,14 @@ export function createBrowserExecution(options: {
             parameters,
             parameters.expectedPage
               ? (result) => result.content === 'browser_page_observation_changed'
-              : undefined,
+              : method === 'click' || method === 'fill'
+                ? (result) => result.content === 'browser_stale_element'
+                : undefined,
           );
           page.refs.clear();
           if (result.outcome === 'failed') {
+            if (result.content === 'browser_stale_element')
+              throw new BrowserScriptInputError('browser_stale_element');
             const changed = await readObservationPage().catch(() => undefined);
             return { changedPage: changed ? { ...changed } : null };
           }
@@ -1340,8 +1414,30 @@ export function createBrowserExecution(options: {
         // A successful last read may be followed directly by a model answer.
         // Preserve a multi-tab continuation while other listed originals have
         // not yet been observed. The blocked tab still refuses input.
-        if (!scriptEnd && current.pageState.checkAfterInput && !result.failure)
-          await dispatch('snapshot', {});
+        if (!scriptEnd && current.pageState.checkAfterInput && !result.failure) {
+          try {
+            await dispatch('snapshot', {});
+          } catch (error) {
+            // The host's final verification read follows a confirmed input,
+            // outside the interpreter's recoverableFailure hook. Preserve its
+            // exact read-race receipt rather than stopping the whole task or
+            // asking the model to replay the input.
+            if (
+              error instanceof BrowserScriptInputError &&
+              ['browser_page_observation_changed', 'browser_page_read_stale'].includes(
+                error.message,
+              ) &&
+              !context.signal.aborted &&
+              !current.abort.signal.aborted
+            )
+              return retainConfirmedImages({
+                outcome: 'failed',
+                content: error.message,
+                details: { operations, output: batchOutput, failureKind: 'api' },
+              });
+            throw error;
+          }
+        }
         const needsUser = !scriptEnd && needsUserHandoff(current.pageState);
         const autoHandoff = needsUser && !current.pageState.unreadCandidates?.size;
         if (autoHandoff) await dispatch('handoff', {});
@@ -1375,10 +1471,11 @@ export function createBrowserExecution(options: {
             content: 'browser_script_result_limit',
             details: { operations, output: batchOutput },
           });
+        const delivered = await deliverScriptBody(value, result.output, images, context);
         return {
           outcome: 'succeeded',
           content: JSON.stringify({
-            value,
+            ...delivered.summary,
             released: !!scriptEnd,
             ...scriptInputReceipt(operations),
             ...(paused ? { stoppedAt: 'user_action_required', replayAllowed: false } : {}),
@@ -1402,15 +1499,14 @@ export function createBrowserExecution(options: {
                         'Leave the blocked page untouched. Complete only other checks already requested on independent tabs, then use browser.handoff({result}). Do not poll or authorize.',
                     }
                   : {}),
-            ...(result.output ? { output: result.output } : {}),
           }),
           details: {
-            value,
-            output: result.output,
+            ...delivered.details,
             operations,
             ...taskReceipt(scriptEnd?.phase ?? 'active'),
           },
-          ...(images.length ? { artifactRefs: images, modelImages: images } : {}),
+          ...(delivered.artifactRefs.length ? { artifactRefs: delivered.artifactRefs } : {}),
+          ...(images.length ? { modelImages: images } : {}),
         };
       } catch (error) {
         if (BrowserExecutorFailure.isInstance(error)) batchOutput = error.output;

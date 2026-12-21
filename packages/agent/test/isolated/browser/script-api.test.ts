@@ -74,7 +74,7 @@ test('direct release data is preserved without interpreting it as control or byp
   for (const release of ['finish', 'handoff'] as const) {
     const f = fixture();
     await f.browser.open(url);
-    await expect(f.browser[release]({ text: '字'.repeat(6000) })).rejects.toThrow(
+    await expect(f.browser[release]({ text: '字'.repeat(1400000) })).rejects.toThrow(
       'browser_script_result_limit',
     );
     expect(f.finished).toEqual([]);
@@ -162,7 +162,7 @@ test('invalid URLs, raw protocol commands and oversized results never reach the 
   await expect(f.dispatch('Runtime.evaluate', { id: tab.id })).rejects.toThrow(
     'browser_api_unavailable',
   );
-  await expect(f.browser.finish({ result: '字'.repeat(6000) })).rejects.toThrow(
+  await expect(f.browser.finish({ result: '字'.repeat(1400000) })).rejects.toThrow(
     'browser_script_result_limit',
   );
   expect(f.finished).toEqual([]);
@@ -511,7 +511,6 @@ test('observePages validates every URL, assertion, mode and shared image budget 
   const image = { url, observe: 'both' };
   for (const items of [
     [],
-    Array(9).fill(first),
     Array(5).fill(image),
     [first, null],
     [first, { ...first, url: 'file:///a' }],
@@ -604,7 +603,7 @@ test('a public login link and ordinary range do not block a normal page', async 
   expect(f.actions.at(-1)?.method).toBe('click');
 });
 
-test('return URL comparison includes the authority, remains pinned on another read and rejects guessed input', async () => {
+test('return URL comparison rejects incorrect authority until a clean match, then permits browsing', async () => {
   const f = fixture();
   const tab = await f.browser.open(url);
   const expected = 'https://business.example.test/confirm';
@@ -621,15 +620,34 @@ test('return URL comparison includes the authority, remains pinned on another re
   expect(f.actions.some((a) => a.method === 'click')).toBe(false);
   f.observation.url = expected;
   expect(await tab.snapshot()).not.toHaveProperty('userAction');
-  // Navigation after a clean observation must also block non-locator input.
-  f.observation.url = 'https://account.example.test/confirm';
-  await expect(tab.press('Enter')).rejects.toThrow('browser_user_action_required');
-  expect(f.actions.some((a) => a.method === 'press')).toBe(false);
-  f.observation.url = expected;
+  // A successfully checked return is no longer a permanent navigation lock.
+  f.observation.url = 'https://business.example.test/article';
   expect(await tab.snapshot()).not.toHaveProperty('userAction');
+  await tab.press('Enter');
+  expect(f.actions.some((a) => a.method === 'press')).toBe(true);
   await tab.getByRole('button', { name: '查询' }).click();
   expect(f.actions.filter((a) => a.method === 'click')).toHaveLength(1);
 });
+test('matching a return URL during actual verification does not consume the requirement', async () => {
+  const f = fixture();
+  const tab = await f.browser.open(url);
+  f.observation.snapshot = '- statictext "请扫码登录"';
+  expect(await tab.snapshot({ expectUrl: url })).toMatchObject({ userAction: 'qr_code' });
+  f.observation.snapshot = '- statictext "已核对"';
+  f.observation.url = url + 'other';
+  expect(await tab.snapshot()).toMatchObject({ userAction: 'unexpected_destination' });
+  await expect(tab.press('Enter')).rejects.toThrow('browser_user_action_required');
+});
+
+test('a keyDown navigation receipt is visible and does not require another input', async () => {
+  const f = fixture({ keyReleaseSkipped: true }, 'press');
+  const tab = await f.browser.open(url);
+  expect(await tab.press('Enter')).toEqual({ keyReleaseSkipped: true });
+  f.observation.url = url + 'results';
+  expect(await tab.snapshot()).toMatchObject({ url: f.observation.url });
+  expect(f.actions.filter((a) => a.method === 'press')).toHaveLength(1);
+});
+
 test('a newly visible verification prompt blocks locator dispatch and a batch stops before its image', async () => {
   const f = fixture();
   const tab = await f.browser.open(url);
@@ -674,7 +692,7 @@ test('an asynchronous QR prompt between snapshots prevents a formal screenshot',
   expect(f.actions.at(-1)?.method).toBe('switchAway');
 });
 
-test('eight clipped reports fit the cell budget and check visible text before clipping', async () => {
+test('more than eight reports preserve useful text and check visible text before clipping', async () => {
   const f = fixture();
   const long = '多语种🌿"'.repeat(2048);
   const label = '末尾已确认';
@@ -697,16 +715,16 @@ test('eight clipped reports fit the cell budget and check visible text before cl
     () => {},
   );
   const batch = (await run('observePages', {
-    items: Array(8).fill({ url: destination, observe: 'text', expect: { visibleText: label } }),
+    items: Array(12).fill({ url: destination, observe: 'text', expect: { visibleText: label } }),
   })) as { status: string; items: { text: string; truncated: boolean }[] };
   expect(batch.status).toBe('completed');
-  expect(batch.items).toHaveLength(8);
+  expect(batch.items).toHaveLength(12);
   for (const item of batch.items) {
     expect(item.truncated).toBe(true);
-    expect(item.text).not.toContain(label);
+    expect(item.text).toContain(label);
     expect(item.text).not.toContain('\uFFFD');
   }
-  expect(Buffer.byteLength(JSON.stringify(batch))).toBeLessThan(16384);
+  expect(Buffer.byteLength(JSON.stringify(batch))).toBeLessThan(2 * 1024 * 1024);
 });
 
 test('release on a checked verification page stays a handoff even if the script reports success', async () => {
@@ -805,7 +823,7 @@ for (const reason of ['qr_expired', 'unexpected_destination']) {
 test('a clipped tab list can only be matched by a full host URL, including identical prefixes', async () => {
   const f = fixture();
   const prefix = url + '?token=' + 'p'.repeat(7300);
-  const pages = Array.from({ length: 8 }, (_, i) => ({
+  const pages = Array.from({ length: 620 }, (_, i) => ({
     id: 'private-' + i,
     identity: 'identity-' + i,
     state: i ? 'released' : 'active',
@@ -822,9 +840,9 @@ test('a clipped tab list can only be matched by a full host URL, including ident
   );
   const api = scriptBrowser((method, args) => dispatch(method, JSON.parse(JSON.stringify(args))));
   const listed = await api.tabs.list();
-  expect(listed).toHaveLength(8);
+  expect(listed).toHaveLength(620);
   expect(listed.every((t) => 'truncated' in t && t.truncated)).toBe(true);
-  expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThan(48 * 1024);
+  expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(4 * 1024 * 1024);
   const exact = await api.tabs.list({ url: last.url });
   expect(exact).toHaveLength(1);
   expect(exact[0]).toMatchObject({ id: listed.at(-1)?.id, url: last.url });
@@ -891,6 +909,7 @@ test('a human report or unrelated instruction cannot turn an old hold into a con
   for (const text of [
     '已完成，请继续。',
     '我已完成验证了，请继续。',
+    '我已完成验证了，请继续',
     '我完成了滑块验证，可以继续了。',
     '登录成功了，请继续',
     '已登录，继续刚才的预约，保留两个标签',
@@ -906,6 +925,9 @@ test('a human report or unrelated instruction cannot turn an old hold into a con
     expect(requestsBrowserContinuation(text), text).toBe(true);
   for (const text of [
     '已完成验证',
+    '我已完成验证了',
+    '我已完成验证了，但不要继续',
+    '子 Agent 回复：我已完成验证了，请继续',
     '继续写报告。',
     '继续浏览器任务的文档编写',
     '继续浏览器操作的测试。',
@@ -965,4 +987,50 @@ test('a pending modal cannot be handed to a human or read through after a click'
   expect(
     f.actions.slice(before).every((a) => a.method === 'pages' || a.method === 'switchAway'),
   ).toBe(true);
+});
+
+test('a keyDown navigation receipt never claims the whole key pair completed', () => {
+  const operations: Json[] = [
+    {
+      definitionId: 'browser.control',
+      action: 'press',
+      outcome: 'succeeded',
+      keyReleaseSkipped: true,
+    },
+    { definitionId: 'browser.click', outcome: 'succeeded' },
+  ];
+  expect(scriptInputReceipt(operations)).toEqual({
+    confirmedInputs: ['click'],
+    partialInputs: [{ action: 'press', keyReleaseSkipped: true }],
+  });
+  const failed = scriptFailure({
+    outcome: 'failed',
+    content: 'browser_page_observation_changed',
+    details: {
+      operations: [...operations, { definitionId: 'browser.snapshot', outcome: 'failed' }],
+    },
+  });
+  expect(JSON.parse(failed.content)).toMatchObject({
+    actionExecuted: true,
+    recoverable: true,
+    replayAllowed: false,
+    partialInputs: [{ action: 'press', keyReleaseSkipped: true }],
+  });
+});
+
+test('a link click carries a historical destination hint without doing another action', async () => {
+  const linkNavigation = {
+    status: 'unchanged',
+    destination: 'https://example.test/article',
+    observedUrl: url,
+  };
+  const f = fixture({ linkNavigation });
+  const tab = await f.browser.open(url);
+  const v = (await tab.snapshot()) as { elements: { ref: string }[] };
+  expect(await tab.click(v.elements[0]!.ref)).toEqual({ linkNavigation });
+  expect(f.actions.filter((a) => a.method === 'click')).toHaveLength(1);
+  expect(f.actions.filter((a) => a.method === 'navigate')).toHaveLength(0);
+  expect(
+    scriptInputReceipt([{ definitionId: 'browser.click', outcome: 'succeeded', linkNavigation }]),
+  ).toEqual({ confirmedInputs: ['click'], lastLinkNavigation: linkNavigation });
 });

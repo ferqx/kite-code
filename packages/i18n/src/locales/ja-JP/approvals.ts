@@ -180,7 +180,13 @@ export default {
   'previousApproval': '前の承認',
   'nextApproval': '次の承認',
   'about': '約 {0}',
+  'contextInputBudgetUsage': '使用可能な入力予算の使用率 {0}',
+  'previousContextEstimate': '前回の推定{0}（更新待ち）',
+  'previousEstimatedTotalTokens': '前回の推定 {0} / 合計 {1} トークン（更新待ち）',
   'estimatedTotalTokens': '推定 {0} / 合計 {1} トークン',
+  'reportedTotalTokens': '実測ベースライン + 増分推定 {0} / 合計 {1} トークン',
+  'contextBreakdownLocalEstimate':
+    '内訳は独立したローカル推定値のため、実測ベースラインの合計とは一致しない場合があります。',
   'planReview': 'プランの確認',
   'interactionHistoryBridgeAwaitingAnswer': '回答待ち',
   'answerSaved': '回答を保存しました',

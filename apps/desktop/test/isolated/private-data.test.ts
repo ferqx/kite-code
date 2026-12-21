@@ -100,7 +100,13 @@ test('actual Node private file cold restore, two-process CAS, paginated retained
       const stderr = await err;
       if (code !== 0) console.error(stderr);
       expect(code).toBe(0);
-      expect(await out).toContain('private-node-qualified');
+      const stdout = await out;
+      expect(stdout).toContain('private-node-qualified');
+      const compact = stdout
+        .split('\n')
+        .find((line) => line.startsWith('answer receipt compact bytes/pages'));
+      expect(compact).toBeDefined();
+      console.log(compact);
     } finally {
       clearTimeout(timeout);
     }

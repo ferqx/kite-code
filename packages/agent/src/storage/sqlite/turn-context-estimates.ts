@@ -459,14 +459,19 @@ function readTurnContextInTransaction(
       estimate.modelId !== execution.adapter_id
     )
       throw new AgentError('context_estimate_unavailable');
+    const snapshotCursor = db.metadata().lastChangeCursor;
     return {
       ...estimate,
       storeId: input.expectedStoreId,
       sessionId: input.sessionId,
       contextSelectionId: history.selectionId,
       highWaterSeq: String(session.next_seq),
-      snapshotCursor: db.metadata().lastChangeCursor,
-      cumulativeUsage: db.sessionTokenUsage(input.expectedStoreId, input.sessionId),
+      snapshotCursor,
+      cumulativeUsage: db.observedSessionTokenUsage(
+        input.expectedStoreId,
+        input.sessionId,
+        snapshotCursor,
+      ),
       origin: {
         storeId: inherited.source.storeId,
         sessionId: inherited.source.sessionId,
@@ -494,21 +499,18 @@ function readTurnContextInTransaction(
     contextChanged(db, input.sessionId, estimate.snapshotCursor)
   )
     return null;
-  const newUsage = db.row(
-    `SELECT 1 FROM change_event c JOIN execution e ON e.id=c.object_id
-     WHERE c.scope_session_id=? AND c.cursor>? AND e.kind='model' AND e.origin_store_id=?
-       AND c.type IN ('execution.finished','execution.completed','execution.recovered','execution.superseded')
-     LIMIT 1`,
-    input.sessionId,
-    BigInt(estimate.snapshotCursor),
-    input.expectedStoreId,
-  );
+  // Current presentation is a read of current canonical Provider receipts, not
+  // the accounting convention embedded in an older terminal estimate. Preserve
+  // the original atTurnEnd object above without rewriting historical records.
+  const snapshotCursor = db.metadata().lastChangeCursor;
   return {
     ...estimate,
     highWaterSeq: String(session.next_seq),
-    snapshotCursor: db.metadata().lastChangeCursor,
-    cumulativeUsage: newUsage
-      ? db.sessionTokenUsage(input.expectedStoreId, input.sessionId)
-      : estimate.cumulativeUsage,
+    snapshotCursor,
+    cumulativeUsage: db.observedSessionTokenUsage(
+      input.expectedStoreId,
+      input.sessionId,
+      snapshotCursor,
+    ),
   };
 }

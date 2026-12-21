@@ -3,6 +3,11 @@ import {
   type BrowserCodeExecutor,
   browserGuestSource,
   browserRoleText,
+  browserScriptCodeBytes,
+  browserScriptOutputBytes,
+  browserScriptPendingCalls,
+  browserScriptResultBytes,
+  browserScriptWireBytes,
   prepareBrowserCells,
 } from '@kite-ai/agent/browser/executor';
 import type { Json } from '@kite-ai/agent/extensions';
@@ -18,7 +23,10 @@ function bootstrap() {
 const kiteBridge = (() => {
   let queue, done, failed, output;
   const stringify = JSON.stringify;
-  const request = (method, args) => new Promise(resolve => queue.push({method, args, resolve}));
+  const request = (method, args) => new Promise((resolve, reject) => {
+    if (queue.length >= ${browserScriptPendingCalls}) { failed = true; reject(Error('browser_executor_call_limit')); return; }
+    queue.push({method, args, resolve});
+  });
   const snapshot = async promise => {
     const { data, text } = await promise;
     return Object.defineProperty(data, 'text', { value: text });
@@ -26,7 +34,7 @@ const kiteBridge = (() => {
   globalThis.browser = Object.freeze((${browserGuestSource()})(request,snapshot));
   globalThis.console = Object.freeze({ log(...args) {
     output += args.map(v => typeof v === 'string' ? v : stringify(v)).join(' ') + '\\n';
-    if (output.length > 16384) throw Error('output_limit');
+    if (output.length > ${browserScriptOutputBytes}) throw Error('output_limit');
   }});
   return Object.freeze({
     start() { queue = []; done = undefined; failed = false; output = ''; },
@@ -59,13 +67,13 @@ export async function createWindowsBrowserExecutor(
     newVariant(variant, { wasmBinary: wasm.slice().buffer }),
   );
   const runtime = module.newRuntime();
-  runtime.setMemoryLimit(32 * 1024 * 1024);
+  runtime.setMemoryLimit(64 * 1024 * 1024);
   runtime.setMaxStackSize(256 * 1024);
   runtime.removeModuleLoader();
   const vm = runtime.newContext();
   let closed = false;
   let active = false;
-  let deadline = performance.now() + 500;
+  let deadline = performance.now() + 15000;
   let signal: AbortSignal | undefined;
   const expired = () => closed || !!signal?.aborted || performance.now() >= deadline;
   runtime.setInterruptHandler(expired);
@@ -111,16 +119,16 @@ export async function createWindowsBrowserExecutor(
       return { confirmed: true };
     },
     async execute(input) {
-      if (closed || active || Buffer.byteLength(input.code) > 16384)
+      if (closed || active || Buffer.byteLength(input.code) > browserScriptCodeBytes)
         throw Error('browser_executor_invalid_input');
       active = true;
       signal = input.signal;
-      deadline = performance.now() + 500;
+      deadline = performance.now() + 15000;
       try {
         signal.throwIfAborted();
         evaluate('kiteBridge.start()');
         evaluate(prepare(input.code), true);
-        for (let calls = 0; ; calls++) {
+        for (;;) {
           while (runtime.hasPendingJob()) {
             if (expired()) throw Error('browser_executor_timeout');
             const jobs = runtime.executePendingJobs(32);
@@ -130,15 +138,21 @@ export async function createWindowsBrowserExecutor(
           }
           signal.throwIfAborted();
           const frame = evaluate('kiteBridge.read()');
-          if (Buffer.byteLength(frame) > 65536) throw Error('browser_executor_result_limit');
+          if (Buffer.byteLength(frame) > browserScriptWireBytes)
+            throw Error('browser_executor_result_limit');
           if (frame.startsWith('done')) {
             const { value, output } = JSON.parse(frame.slice(4));
-            if (typeof output !== 'string' || Buffer.byteLength(output) > 16384)
-              throw Error('browser_executor_result_limit');
+            if (typeof output !== 'string' || Buffer.byteLength(output) > browserScriptOutputBytes)
+              throw Error('browser_executor_output_limit');
+            if (Buffer.byteLength(JSON.stringify(value ?? null)) > browserScriptResultBytes)
+              return {
+                value: null,
+                output,
+                failure: { kind: 'evaluation', message: 'browser_script_result_limit' },
+              };
             return { value, output };
           }
-          if (!frame.startsWith('call') || calls >= 32)
-            throw Error('browser_executor_evaluation_failed');
+          if (!frame.startsWith('call')) throw Error('browser_executor_evaluation_failed');
           const { method, args } = JSON.parse(frame.slice(4));
           if (typeof method !== 'string' || method.length > 64)
             throw Error('browser_executor_invalid_method');
@@ -151,6 +165,8 @@ export async function createWindowsBrowserExecutor(
             if (!known || closed) throw error;
             deadline += performance.now() - before;
             const output = evaluate('kiteBridge.output()');
+            if (Buffer.byteLength(output) > browserScriptOutputBytes)
+              throw Error('browser_executor_output_limit');
             return { value: null, output, failure: { kind: 'api', message: known.message } };
           }
           deadline += performance.now() - before;
@@ -165,7 +181,7 @@ export async function createWindowsBrowserExecutor(
               ? { data, text: browserRoleText(data.snapshot, 'statictext').join('\n') }
               : data,
           );
-          if (Buffer.byteLength(response) > 768 * 1024)
+          if (Buffer.byteLength(response) > browserScriptWireBytes)
             throw Error('browser_executor_result_limit');
           evaluate(`kiteBridge.respond(JSON.parse(${JSON.stringify(response)}))`);
         }

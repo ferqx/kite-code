@@ -25,6 +25,7 @@ import {
 import { projectNativeAgentGroups } from '../native-agent-groups';
 import { NativeApproval, nativeApplicationApprovalPurpose } from '../native-approval';
 import { NativeApprovalGroup } from '../native-approval-group';
+import { isNativeReceiptManagedInteraction } from '../native-approval-presentation';
 import { isOrdinaryNativeApproval, nativeApprovalPriority } from '../native-approval-priority';
 import { NativeBackgroundPanel } from '../native-background-panel';
 import type { NativeResult } from '../native-bridge';
@@ -69,7 +70,6 @@ export function useTranscript(
   navigationActions: ReturnType<typeof useDesktopNavigation>,
   conversationInput: ReturnType<typeof useConversationInput>,
 ) {
-  const interactionText = useTranslation('interaction');
   const modelInputText = useTranslation('modelInput');
   const {
     preparing,
@@ -89,9 +89,6 @@ export function useTranscript(
     interactionDrafts,
     approvalPresentation,
     generation,
-    readLifecycle,
-    dispatchingQuestions,
-    setDispatchingQuestions,
     showOperationMessage,
     diagnostics,
     setInteractionHistoryOpen,
@@ -111,7 +108,7 @@ export function useTranscript(
     settingsRevision,
     searchStore,
   } = desktopState;
-  const { report, isCurrentRead, refresh, readDirectory, apply, select } = sessionSelection;
+  const { report, refresh, readDirectory, apply, select } = sessionSelection;
   const {
     executionObservation,
     selection,
@@ -739,13 +736,12 @@ export function useTranscript(
         row.interaction.id === interaction.id &&
         row.interaction.revision === interaction.revision,
     );
-    const dispatch = dispatchingQuestions.get(draftKey);
     const currentSubmission = state?.interactionSubmissions.find(
       (row) => questionDraftKey(row.interaction) === draftKey,
     );
     return (
       <InteractionCard
-        pendingQuestion={dispatch === 'settled' ? undefined : dispatch}
+        pendingQuestion={approvalPresentation.pendingQuestion(interaction)}
         compactApproval={embedded}
         inlinePlanReview={planReview}
         planAnswerPaused={planReview && !!answerUnavailable}
@@ -780,7 +776,11 @@ export function useTranscript(
               }
             : undefined
         }
-        key={draftKey}
+        key={
+          isNativeReceiptManagedInteraction(interaction)
+            ? JSON.stringify([draftKey, approvalPresentation.retryEpoch(interaction)])
+            : draftKey
+        }
         interaction={nativeMcpRegistrationQuestionCopy(
           nativeMcpLoginQuestionCopy(interaction, selection.storeId, selection.session.id),
           selection.storeId,
@@ -790,6 +790,7 @@ export function useTranscript(
           <NativeApproval
             {...props}
             embedded={embedded}
+            presentationPhase={approvalPresentation.presentationPhase(interaction)}
             header={header}
             applicationPurpose={nativeApplicationApprovalPurpose(
               interaction,
@@ -809,7 +810,9 @@ export function useTranscript(
               props.onAnswer
                 ? async (card, answer) => {
                     if (isOrdinaryNativeApproval(card))
-                      await approvalPresentation.submit(card, () => props.onAnswer!(card, answer));
+                      await approvalPresentation.submit(card, answer, (frozen) =>
+                        props.onAnswer!(card, frozen),
+                      );
                     else await report(() => Promise.resolve(props.onAnswer!(card, answer)));
                   }
                 : undefined
@@ -818,15 +821,17 @@ export function useTranscript(
         )}
         onReadAttachment={attachmentReader}
         submission={
-          saved
-            ? { phase: saved.phase, commandId: saved.request.commandId }
-            : currentSubmission
-              ? {
-                  phase: currentSubmission.phase,
-                  commandId: currentSubmission.intent.commandId,
-                  error: currentSubmission.error,
-                }
-              : undefined
+          isNativeReceiptManagedInteraction(interaction)
+            ? approvalPresentation.projectedSubmission(interaction)
+            : saved
+              ? { phase: saved.phase, commandId: saved.request.commandId }
+              : currentSubmission
+                ? {
+                    phase: currentSubmission.phase,
+                    commandId: currentSubmission.intent.commandId,
+                    error: currentSubmission.error,
+                  }
+                : undefined
         }
         initialQuestionDraft={initialDraft?.kind === 'question' ? initialDraft.draft : undefined}
         onQuestionDraftChange={(draft) => saveDraft({ kind: 'question', draft })}
@@ -847,78 +852,39 @@ export function useTranscript(
                   if (backgroundQuestion) return;
                   throw new ClientError('interaction_observation_changed');
                 }
-                const request = {
-                  method: 'interaction.answer',
-                  generation: generation.current,
-                  interactionId: interaction.id,
-                  revision: interaction.revision,
-                  answer,
-                } as const;
-                if (backgroundQuestion) {
-                  const epoch = readLifecycle.current.epoch;
-                  setDispatchingQuestions((previous) =>
-                    new Map(previous).set(
-                      draftKey,
-                      answer.kind === 'question' && answer.answers === null
-                        ? 'alternative'
-                        : 'submit',
-                    ),
-                  );
-                  const showFailure = (unknown = false) => {
-                    if (
-                      isCurrentRead(answerGeneration, epoch, answerView) &&
-                      selected.current === selection.session.id
-                    )
-                      showOperationMessage(
-                        unknown
-                          ? interactionText('answerSubmissionUnconfirmed')
-                          : displayText('activity', 'answerNotSavedYouCanStopThe'),
-                      );
-                  };
-                  void (async () => {
-                    try {
-                      const result = await bridge.request(request);
-                      if (result && 'status' in result && result.status === 'rejected')
-                        showFailure();
-                    } catch (cause) {
-                      if (
-                        cause instanceof Error &&
-                        /\b(?:interaction_observation_changed|interaction_answer_invalid|interaction_scope_mismatch|interaction_scope_denied|attachment_not_loaded|answer_scope_unavailable|workspace_identity_unavailable)$/.test(
-                          cause.message,
-                        )
-                      )
-                        showFailure();
-                      else showFailure(true);
-                    } finally {
-                      setDispatchingQuestions((previous) =>
-                        previous.has(draftKey)
-                          ? new Map(previous).set(draftKey, 'settled')
-                          : previous,
-                      );
-                      // Keep the answer locked until Main owns the submitted card or the read recovers.
-                      await refresh()
-                        .then(() => {
-                          setDispatchingQuestions((previous) => {
-                            if (!previous.has(draftKey)) return previous;
-                            const next = new Map(previous);
-                            next.delete(draftKey);
-                            return next;
-                          });
-                        })
-                        .catch(() => {});
-                    }
-                  })();
-                  return;
-                }
-                try {
-                  await bridge.request(request);
-                } finally {
-                  // Observation failure cannot turn a saved answer into a retryable failure.
-                  if (planReview || sourceReview) await refresh().catch(() => {});
-                  else if (isOrdinaryNativeApproval(interaction)) void refresh().catch(() => {});
-                }
-                if (!planReview && !sourceReview && !isOrdinaryNativeApproval(interaction))
-                  await refresh();
+                const dispatch = async (frozen: NonNullable<Interaction['answer']>) => {
+                  const managed = isNativeReceiptManagedInteraction(interaction);
+                  const commandId = managed
+                    ? approvalPresentation.commandId(interaction)
+                    : undefined;
+                  if (managed && !commandId)
+                    throw new ClientError('interaction_observation_changed');
+                  const request = {
+                    method: 'interaction.answer',
+                    generation: generation.current,
+                    interactionId: interaction.id,
+                    revision: interaction.revision,
+                    answer: frozen,
+                    ...(managed
+                      ? {
+                          commandId: commandId!,
+                          expectedStoreId: interaction.originStoreId,
+                          sessionId: interaction.presentationSessionId,
+                        }
+                      : {}),
+                  } as const;
+                  try {
+                    await bridge.request(request);
+                  } finally {
+                    // Observation failure cannot turn a saved answer into a retryable failure.
+                    if (planReview || sourceReview) await refresh().catch(() => {});
+                    else if (managed) void refresh().catch(() => {});
+                  }
+                  if (!planReview && !sourceReview && !managed) await refresh();
+                };
+                if (backgroundQuestion)
+                  await approvalPresentation.submit(interaction, answer, dispatch);
+                else await dispatch(answer);
               }
         }
       />
@@ -934,6 +900,7 @@ export function useTranscript(
           (!selection.session.parentSessionId ? selection.session.id : '')
         }
         owners={environment.approvalOwners}
+        locked={(card) => !!approvalPresentation.presentationPhase(card)}
         priority={
           footerInteractions?.some(isOrdinaryNativeApproval)
             ? nativeApprovalPriority(selection)

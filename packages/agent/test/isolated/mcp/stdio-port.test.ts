@@ -7,6 +7,8 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1033,4 +1035,63 @@ macTest(
       await f.close();
     }
   },
+);
+
+macTest(
+  'a source-bound symlink invocation reaches real stdio while a changed target is refused before spawn',
+  async () => {
+    const f = await fixture(),
+      controller = new AbortController();
+    const command = join(f.root, 'runtime-link'),
+      commandTarget = realpathSync.native(process.execPath);
+    symlinkSync(commandTarget, command);
+    const configuration = { ...f.configuration, command, commandTarget };
+    const binding = {
+      owner: 'user' as const,
+      originalStoreId: 'store',
+      subjectId: 'owner',
+      commandId: 'link-connect',
+      requestDigest: 'a'.repeat(64),
+      serverId: 'local',
+      scopeId: JSON.stringify(['user', 'store', 'owner', 'local']),
+      configDigest: createMcpAdapter({ id: 'local', transport: configuration }).getCatalogue()
+        .configDigest,
+      configuration,
+    };
+    const port = createUserMcpStdioTransportPort({
+      servers: [{ id: 'local', configuration }],
+      guardianPath: join(f.root, 'stdio-guardian.js'),
+      controlBase: f.root,
+      bunExecutable: process.execPath,
+      allowedEnvNames: ['LEDGER', 'MODE', 'FIXTURE_VISIBLE'],
+      async admit(actual) {
+        expect(actual).toEqual(binding);
+      },
+    });
+    try {
+      unlinkSync(command);
+      symlinkSync('/bin/false', command);
+      expect(
+        await port.open(binding, { signal: controller.signal }).catch((error) => error),
+      ).toMatchObject({ code: 'mcp_source_conflict' });
+      expect(f.states()).toEqual([]);
+      unlinkSync(command);
+      symlinkSync(commandTarget, command);
+      const owned = await port.open(binding, { signal: controller.signal }),
+        client = new Client({ name: 'symlink fixture', version: '1' });
+      try {
+        await client.connect(owned.transport);
+        expect((await client.listTools()).tools[0]!.name).toBe('effect');
+        expect(f.states()).toHaveLength(1);
+        expect((await owned.stop()).status).toBe('stopped');
+        expect(await owned.stopped).toEqual({ supervision: 'ended' });
+      } finally {
+        await owned.stop();
+        await client.close();
+      }
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
 );

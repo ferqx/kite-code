@@ -81,6 +81,81 @@ test('message file failures use the current conversation Toast and retire old fi
   }
 });
 
+test('message link retains its tab and re-admits the original source after session switch', async () => {
+  const identity = 'c'.repeat(64);
+  let admission = 0;
+  let active = '';
+  const f = fixture(false, false, false, {
+    openMessageFile: async () => {
+      active = `handle-${++admission}`;
+      return {
+        kind: 'messageFile.preview',
+        handleId: active,
+        name: 'missing.txt',
+        mediaType: 'text/plain',
+        storeId: 'store',
+        sessionId: 'root',
+        sourceIdentity: identity,
+      };
+    },
+    localPreviewRequest: async (request) => {
+      if (request.method === 'localPreview.release') return null;
+      if ('handleId' in request && request.handleId !== active)
+        throw Error('local_preview_released');
+      return request.method === 'localPreview.open'
+        ? { kind: 'outputs.preview', status: 'ready', mediaType: 'text/plain' }
+        : null;
+    },
+  });
+  const opens = () => f.requests.filter((r) => r.method === 'messageFile.open');
+  const tab = () => f.host.querySelector('[role=tab][aria-selected=true]');
+  const link = () =>
+    [...f.host.querySelectorAll<HTMLElement>('.agent-turn-final .file-link')].find(
+      (el) => el.textContent?.trim() === '缺失文件' && el.getAttribute('aria-disabled') !== 'true',
+    );
+  try {
+    await f.render();
+    await f.release('runs');
+    await f.release('tools');
+    await f.until(() => !!link());
+    await act(async () => link()!.click());
+    await f.until(
+      () => tab()?.textContent === 'missing.txt' && !!f.host.querySelector('.native-file-preview'),
+    );
+    expect(admission).toBe(1);
+    const tabId = tab()?.id.split('-trigger-')[1];
+    expect(opens()[0]).not.toHaveProperty('expectedSourceIdentity');
+    active = '';
+    await f.select('Other session');
+    await f.until(() => !!f.host.textContent?.includes('Other ready'));
+    await f.select('Original');
+    await f.release('runs');
+    await f.release('tools');
+    await f.until(
+      () =>
+        admission === 2 &&
+        tab()?.textContent === 'missing.txt' &&
+        !f.host.querySelector('.native-file-preview-state'),
+    );
+    expect(tab()?.id.split('-trigger-')[1]).toBe(tabId);
+    expect(opens()[1]).toMatchObject({
+      method: 'messageFile.open',
+      messageId: 'final',
+      path: 'missing.txt',
+      expectedSourceIdentity: identity,
+      generation: 1,
+      historyEpoch: 0,
+    });
+    expect(opens()[1]!.viewSelection).not.toBe(opens()[0]!.viewSelection);
+    expect(
+      f.requests.some((r) => r.method === 'localPreview.open' && r.handleId === 'handle-2'),
+    ).toBe(true);
+    expect(f.host.textContent).not.toContain('文件或访问权限已变化');
+  } finally {
+    await f.close();
+  }
+});
+
 test('retained transcript does not cover changed complete reply bytes, message sources or a new owner boundary', () => {
   const display = new NativeTranscriptDisplay();
   const saved = { messages: [] };

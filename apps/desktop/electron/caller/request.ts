@@ -118,6 +118,7 @@ export async function invoke(
       // These reads use the exact retained selection and report unavailable
       // permissions while metadata refreshes; they must not wait for that GET.
       'state',
+      'interaction.admission',
       'messages',
       'select',
       'detach',

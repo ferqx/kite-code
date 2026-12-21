@@ -24,8 +24,9 @@ import {
   type WorkspaceTrustState,
 } from '@kite-ai/client';
 import { serializePlanReviewAnswer } from '@kite-ai/ui';
-import { nativeApprovalPriority } from './native-approval-priority';
-import { canAnswerWithoutWorkspace } from './native-input';
+import { isOrdinaryNativeApproval, nativeApprovalPriority } from './native-approval-priority';
+import { canAnswerWithoutWorkspace, isNativeAskUserQuestion } from './native-input';
+import { currentOperationStatuses } from './operation-status';
 
 /** Permission facts belong to the observed root and Workspace, even in a child view. */
 export function permissionChangeAffectsView(
@@ -103,7 +104,7 @@ export interface DesktopOptions {
 /** A received Command is not evidence that this original answer was saved until its exact receipt agrees. */
 export function verifyInteractionAnswerReceipt(
   interaction: Pick<Interaction, 'id' | 'presentationSessionId'>,
-  intent: AnswerInteractionRequest,
+  intent: Pick<AnswerInteractionRequest, 'commandId' | 'expectedStoreId' | 'expectedRevision'>,
   command: Command,
 ): 'accepted' | 'failed' {
   if (
@@ -212,7 +213,7 @@ export class DesktopController {
     | undefined;
   private readonly answers = new Map<
     string,
-    { state: InteractionAnswerSubmission; promise?: Promise<Command> }
+    { state: InteractionAnswerSubmission; promise?: Promise<Command>; failedBeforeAdmission?: true }
   >();
   private readonly contextBoundaries = new Map<string, string>();
   private contextPaging:
@@ -229,6 +230,7 @@ export class DesktopController {
     { state: ContextSubmission; promise?: Promise<Command> }
   >();
   private permissionObservation = 0;
+  private lastPermissionLookupCommandId?: string;
   private readonly permissionIntents = new Map<
     string,
     { state: PermissionSubmission; promise?: Promise<PermissionMutation> }
@@ -853,9 +855,67 @@ export class DesktopController {
   get interactionSubmissions(): readonly InteractionAnswerSubmission[] {
     return [...this.answers.values()].map((entry) => structuredClone(entry.state));
   }
+  observedInteractionSubmissions(view?: SessionView): readonly InteractionAnswerSubmission[] {
+    // A confirmed ordinary answer with no live promise can be recovered by
+    // exact command ID from the durable journal. Keep hot in-flight entries,
+    // unconfirmed failures and plan presentation fallbacks untouched.
+    if (view && this.options.interactionAnswerJournal)
+      for (const [key, entry] of this.answers) {
+        const row = entry.state;
+        if (
+          row.phase === 'accepted' &&
+          row.receipt &&
+          !entry.promise &&
+          (isOrdinaryNativeApproval(row.interaction) || isNativeAskUserQuestion(row.interaction)) &&
+          !this.current?.interactions.some((card) => this.answerKey(card) === key)
+        ) {
+          this.answers.delete(key);
+        }
+      }
+    return [...this.answers.values()]
+      .map((entry) => entry.state)
+      .filter(
+        (row) =>
+          !!view &&
+          row.interaction.originStoreId === view.storeId &&
+          row.interaction.presentationSessionId === view.session.id &&
+          // Older ordinary accepted answers now use compact durable metadata.
+          // Plan presentation still needs its verified full form fallback.
+          (row.phase !== 'accepted' ||
+            !this.options.interactionAnswerJournal ||
+            !(
+              isOrdinaryNativeApproval(row.interaction) || isNativeAskUserQuestion(row.interaction)
+            ) ||
+            this.current?.interactions.some(
+              (card) => this.answerKey(card) === this.answerKey(row.interaction),
+            )),
+      )
+      .map((row) => structuredClone(row));
+  }
+  interactionSubmissionByCommand(commandId: string): InteractionAnswerSubmission | undefined {
+    for (const entry of this.answers.values())
+      if (entry.state.intent.commandId === commandId) return structuredClone(entry.state);
+    return undefined;
+  }
   interactionSubmission(interaction: Interaction): InteractionAnswerSubmission | undefined {
     const state = this.answers.get(this.answerKey(interaction))?.state;
     return state ? structuredClone(state) : undefined;
+  }
+  /** Main may discard only the exact settled local failure before journal admission,
+   * after its private journal has independently proved the original row absent. */
+  releaseUnadmittedAnswer(interaction: Interaction, commandId: string): boolean {
+    const key = this.answerKey(interaction),
+      entry = this.answers.get(key);
+    if (
+      !entry ||
+      entry.promise ||
+      !entry.failedBeforeAdmission ||
+      entry.state.phase !== 'failed' ||
+      entry.state.intent.commandId !== commandId
+    )
+      return false;
+    this.answers.delete(key);
+    return true;
   }
   private answerKey(interaction: Interaction): string {
     return `${interaction.originStoreId}/${interaction.presentationSessionId}/${interaction.id}/${interaction.revision}`;
@@ -908,10 +968,19 @@ export class DesktopController {
   answerInteraction(
     interaction: Interaction,
     answer: NonNullable<Interaction['answer']>,
+    originalCommandId?: string,
   ): Promise<Command> {
     const key = this.answerKey(interaction);
     const previous = this.answers.get(key);
-    if (previous?.promise) return previous.promise;
+    if (previous?.promise) {
+      if (
+        originalCommandId &&
+        (previous.state.intent.commandId !== originalCommandId ||
+          JSON.stringify(previous.state.intent.answer) !== JSON.stringify(answer))
+      )
+        return Promise.reject(new ClientError('interaction_answer_already_saved'));
+      return previous.promise;
+    }
     if (previous) return Promise.reject(new ClientError('interaction_answer_already_saved'));
     const snapshot = this.current;
     if (
@@ -927,8 +996,6 @@ export class DesktopController {
       )
     )
       return Promise.reject(new ClientError('interaction_scope_mismatch'));
-    if (this.answers.size >= 128)
-      return Promise.reject(new ClientError('interaction_intent_limit'));
     const offered = snapshot.interactions.find(
       (value) => value.id === interaction.id && value.revision === interaction.revision,
     )!;
@@ -967,11 +1034,15 @@ export class DesktopController {
     }
     const intent: AnswerInteractionRequest = {
       expectedStoreId: frozen.originStoreId,
-      commandId: crypto.randomUUID(),
+      commandId: originalCommandId ?? crypto.randomUUID(),
       expectedRevision: frozen.revision,
       answer: structuredClone(answer),
     };
-    const entry: { state: InteractionAnswerSubmission; promise?: Promise<Command> } = {
+    const entry: {
+      state: InteractionAnswerSubmission;
+      promise?: Promise<Command>;
+      failedBeforeAdmission?: true;
+    } = {
       state: { interaction: frozen, intent, phase: 'saved' },
     };
     this.answers.set(key, entry);
@@ -1001,6 +1072,7 @@ export class DesktopController {
       } catch (error) {
         const known = verifiedAnswerReceipt(entry.state);
         if (known) return known;
+        if (!prepared) entry.failedBeforeAdmission = true;
         entry.state = {
           ...entry.state,
           phase:
@@ -1195,8 +1267,6 @@ export class DesktopController {
     const previous = this.contextIntents.get(key);
     if (previous?.promise) return previous.promise;
     if (previous) return Promise.reject(new ClientError('context_intent_already_saved'));
-    if (this.contextIntents.size >= 128)
-      return Promise.reject(new ClientError('context_intent_limit'));
     const entry: { state: ContextSubmission; promise?: Promise<Command> } = {
       state: structuredClone(state),
     };
@@ -1293,6 +1363,32 @@ export class DesktopController {
 
   get permissionSubmissions(): readonly PermissionSubmission[] {
     return [...this.permissionIntents.values()].map((entry) => structuredClone(entry.state));
+  }
+
+  observedPermissionSubmissions(view: SessionView | undefined = this.current?.view) {
+    return currentOperationStatuses(
+      [...this.permissionIntents.values()].map(({ state }) => state),
+      (state) => ['saved', 'submitting', 'unknown'].includes(state.phase),
+      (state) =>
+        !!view &&
+        state.intent.expectedStoreId === view.storeId &&
+        (state.kind === 'workspace.trust'
+          ? state.workspaceId === view.session.workspaceId
+          : state.rootSessionId === (view.session.rootSessionId ?? view.session.id)),
+      (state) => state.intent.commandId === this.lastPermissionLookupCommandId,
+    ).map((state) => structuredClone(state));
+  }
+
+  /** An observation can admit only one immutable permission choice. Do not infer
+   * that identity from an append position in the diagnostic history. */
+  permissionSubmissionForObservation(
+    observationId: number,
+    kind: PermissionSubmission['kind'],
+  ): PermissionSubmission | undefined {
+    const entry = [...this.permissionIntents.values()].find(
+      ({ state }) => state.observationId === observationId && state.kind === kind,
+    );
+    return entry ? structuredClone(entry.state) : undefined;
   }
 
   get permissionModeRefreshing(): boolean {
@@ -1527,8 +1623,6 @@ export class DesktopController {
     // Any submitted choice consumes this observation. A new choice requires an explicit re-read.
     if ([...this.permissionIntents.keys()].some((value) => JSON.parse(value)[0] === observationId))
       return Promise.reject(new ClientError('permission_observation_consumed'));
-    if (this.permissionIntents.size >= 128)
-      return Promise.reject(new ClientError('permission_intent_limit'));
     const intent = structuredClone(
       kind === 'permission.mode'
         ? {
@@ -1606,9 +1700,11 @@ export class DesktopController {
   private applyPermissionReceipt(
     entry: { state: PermissionSubmission },
     receipt: PermissionMutation,
+    explicitlyRead = false,
   ) {
     if (receipt.commandId !== entry.state.intent.commandId || receipt.kind !== entry.state.kind)
       throw new ClientError('permission_scope_mismatch');
+    if (explicitlyRead) this.lastPermissionLookupCommandId = receipt.commandId;
     entry.state = {
       ...entry.state,
       phase:
@@ -1633,7 +1729,7 @@ export class DesktopController {
         const receipt = await this.client.getPermissionMutation(commandId, {
           storeId: entry.state.intent.expectedStoreId,
         });
-        this.applyPermissionReceipt(entry, receipt);
+        this.applyPermissionReceipt(entry, receipt, true);
         return receipt;
       } finally {
         entry.promise = undefined;

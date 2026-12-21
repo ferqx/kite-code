@@ -297,10 +297,12 @@ test('capability absent is local read-only; actual child root projection denies 
   expect(writes).toBe(0);
 });
 
-test('bounded saved intents reject the 129th choice; disposal before queued transport performs no late write or service cancellation', async () => {
+test('completed permission intents never cap later choices; exact old reads and disposal never reissue writes', async () => {
   let writes = 0,
     networkDisposals = 0,
-    cancellations = 0;
+    cancellations = 0,
+    lookups = 0;
+  const receipts = new Map<string, PermissionMutation>();
   const view = {
     storeId: 'store',
     snapshotCursor: '0',
@@ -348,7 +350,7 @@ test('bounded saved intents reject the 129th choice; disposal before queued tran
       input: { commandId: string; mode: 'accept_edits'; makeDefault: boolean },
     ) {
       writes++;
-      return {
+      const receipt = {
         commandId: input.commandId,
         kind: 'permission.mode',
         state: 'applied',
@@ -359,7 +361,14 @@ test('bounded saved intents reject the 129th choice; disposal before queued tran
           revision: String(writes),
           defaultRevision: '0',
         },
-      };
+      } as PermissionMutation;
+      receipts.set(input.commandId, receipt);
+      return receipt;
+    },
+    async getPermissionMutation(id: string, scope: { storeId: string }) {
+      expect(scope.storeId).toBe('store');
+      lookups++;
+      return receipts.get(id)!;
     },
     disposeNetwork() {
       networkDisposals++;
@@ -376,7 +385,7 @@ test('bounded saved intents reject the 129th choice; disposal before queued tran
     },
   });
   await desktop.selectSession('s');
-  for (let index = 0; index < 128; index++) {
+  for (let index = 0; index < 130; index++) {
     await desktop.setPermissionMode(
       'accept_edits',
       false,
@@ -384,17 +393,21 @@ test('bounded saved intents reject the 129th choice; disposal before queued tran
     );
     await desktop.refreshPermissions();
   }
-  expect(desktop.permissionSubmissions).toHaveLength(128);
+  expect(desktop.permissionSubmissions).toHaveLength(130);
+  expect(desktop.observedPermissionSubmissions()).toHaveLength(1);
+  expect(writes).toBe(130);
+  const original = desktop.permissionSubmissions[0]!;
   expect(
-    await errorCode(
-      desktop.setPermissionMode(
-        'accept_edits',
-        false,
-        desktop.snapshot!.permissions!.observationId,
-      ),
-    ),
-  ).toBe('permission_intent_limit');
-  expect(writes).toBe(128);
+    desktop.permissionSubmissionForObservation(original.observationId!, 'permission.mode'),
+  ).toEqual(original);
+  expect(
+    desktop.permissionSubmissionForObservation(original.observationId!, 'workspace.trust'),
+  ).toBeUndefined();
+  expect((await desktop.lookupPermissionMutation(original.intent.commandId)).commandId).toBe(
+    original.intent.commandId,
+  );
+  expect(lookups).toBe(1);
+  expect(writes).toBe(130);
   const fresh = createDesktopController({
     admittedClient: client,
     onSnapshot() {},
@@ -411,7 +424,7 @@ test('bounded saved intents reject the 129th choice; disposal before queued tran
   const result = errorCode(queued);
   fresh.disposeNetwork();
   expect(await result).toBe('controller_disposed');
-  expect(writes).toBe(128);
+  expect(writes).toBe(130);
   expect(networkDisposals).toBe(1);
   expect(cancellations).toBe(0);
   expect(fresh.permissionSubmissions[0]!.phase).toBe('failed');

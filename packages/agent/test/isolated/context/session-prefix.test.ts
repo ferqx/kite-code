@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import type { ModelMessage, ModelRequest } from '@kite-ai/ai';
+import { markBudgetedToolPresentation } from '../../../src/context-estimate';
 import { selectedSkillReads } from '../../../src/context-skill-receipts';
 import type { ScopedBindings } from '../../../src/execution';
 import type { ToolDefinition } from '../../../src/extensions';
@@ -932,4 +933,33 @@ test('read-only list directories ranks the directory operation ahead of unrelate
   }));
   expect(rankTools(rows, { query: 'read-only list directories' })[0]?.modelName).toBe('vault_list');
   expect(rankTools(rows, { query: 'vault_read' })[0]?.modelName).toBe('vault_read');
+});
+
+test('trusted new-result normalization cannot be overwritten by a cold sealed raw tool prefix', () => {
+  const prefix = new SessionPrefix();
+  const system: ModelMessage = { role: 'system', content: 'Same system', sourceIds: ['system'] };
+  const user: ModelMessage = { role: 'user', content: 'Original user', sourceIds: ['u'] };
+  const assistant: ModelMessage = {
+    role: 'assistant',
+    content: '',
+    sourceIds: ['a'],
+    toolCalls: [{ id: 'call', name: 'fixture.read', arguments: '{}' }],
+  };
+  const original: ModelMessage = {
+    role: 'tool',
+    content: 'legacy image as raw base64'.repeat(1000),
+    sourceIds: ['t'],
+    toolCallId: 'call',
+  };
+  const prior = [system, user, assistant, original];
+  prefix.append(prior, [user, assistant, original]);
+  prefix.remember(prior);
+  const fresh = markBudgetedToolPresentation({
+    ...original,
+    content: 'Native media receipt; original retained by host',
+  });
+  const next = [user, assistant, fresh];
+  const result = prefix.append([system, ...next], next);
+  expect(result).toEqual([system, user, assistant, fresh]);
+  expect(original.content).toContain('legacy image as raw base64');
 });

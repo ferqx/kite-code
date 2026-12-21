@@ -159,6 +159,8 @@ export class NativeCaller {
   readonly directoryMessageActivity = new Map<string, { cursor: bigint; updatedAt: number }>();
   messageActivityTimer?: ReturnType<typeof setTimeout>;
   directoryEpoch = 0;
+  directoryRevision = 0;
+  projectPageAbort?: AbortController;
   directoryRead?: {
     generation: number;
     epoch: number;
@@ -265,6 +267,9 @@ export class NativeCaller {
   readonly inputQueue: NativeInputQueue;
   readonly callerJournal: NativeCallerJournal | undefined;
   readonly answerJournal: NativeAnswerJournal | undefined;
+  /** Exact old renderer command UUIDs fenced before any answer intent/POST.
+   * Old generations are rejected by normal native invocation admission. */
+  readonly approvalAdmissionFences = new Map<string, { generation: number; target: string }>();
   readonly callerReads = new Map<
     string,
     { commandId: string; body: string; hash: string; nextOffset: number }
@@ -1179,8 +1184,8 @@ export class NativeCaller {
     return directoryOps.directoryState.call(this);
   }
 
-  readDirectory() {
-    return directoryOps.readDirectory.call(this);
+  readDirectory(incremental = false) {
+    return directoryOps.readDirectory.call(this, incremental);
   }
 
   scheduleDirectoryRefresh() {

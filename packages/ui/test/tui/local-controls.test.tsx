@@ -599,7 +599,7 @@ test('original main selectors keep whole-task Ctrl+C while preserving the draft 
 test.each([
   undefined,
   120,
-])('a model switch estimates the next context locally and keeps the last request usage (%s reported tokens)', async (reportedInputTokens) => {
+])('a model switch waits for a Core estimate and keeps separate historical request usage (%s reported tokens)', async (reportedInputTokens) => {
   const f = fixture();
   const unexpectedWrite = async () => {
     throw Error('no Context write is authorized');
@@ -633,16 +633,6 @@ test.each([
       modelId: 'model-a',
       bodyHash: 'a'.repeat(64),
       ...(reportedInputTokens === undefined ? {} : { reportedInputTokens }),
-      estimate: {
-        systemTokens: 10,
-        transcriptTokens: 30,
-        toolSchemaTokens: 10,
-        framingTokens: 10,
-        totalInputTokens: 60,
-      },
-      providerSafetyMarginTokens: 1024,
-      usableInputTokens: 240,
-      utilization: reportedInputTokens === undefined ? 0.25 : 0.5,
     },
     nextContext: {
       storeId: 'store',
@@ -656,7 +646,6 @@ test.each([
       measuredInputTokens: 120,
       estimatedInputTokens: 25,
       totalInputTokens: 145,
-      localInputTokens: 85,
       baselineExecutionId: 'original-model',
     },
     usage: {
@@ -673,7 +662,6 @@ test.each([
   const app = f.app();
   try {
     await tick();
-    const percent = reportedInputTokens === undefined ? 25 : 50;
     expect(app.lastFrame()).toContain('145 next context est.');
     Object.assign(environment, {
       modelId: 'model-b',
@@ -683,24 +671,21 @@ test.each([
     await f.controller.select('a');
     await tick();
     expect(app.lastFrame()).toContain('Model B');
-    expect(app.lastFrame()).not.toContain(`${percent}% context`);
     expect(app.lastFrame()).not.toContain('145 next context est.');
-    expect(app.lastFrame()).toContain('85 next context est. (25%)');
+    expect(app.lastFrame()).not.toContain('85 next context est.');
+    if (reportedInputTokens !== undefined)
+      expect(app.lastFrame()).toContain('120 last actual input');
     await f.controller.routeCommand('/context');
     await tick();
     expect(app.lastFrame()).toContain(
       reportedInputTokens === undefined
-        ? 'Verified Model context estimate: 60'
-        : 'Reported Model input tokens: 120',
+        ? 'Last request actual input: unavailable'
+        : 'Last request actual input: 120',
     );
-    expect(app.lastFrame()).toContain(
-      reportedInputTokens === undefined
-        ? 'Based on the last verified Model input'
-        : 'Reported by the Provider for this request',
-    );
+    if (reportedInputTokens !== undefined)
+      expect(app.lastFrame()).toContain('Reported by the Provider for this request');
     expect(app.lastFrame()).toContain('Cumulative actual usage: 999');
-    expect(app.lastFrame()).toContain('Next request context estimate: 85');
-    expect(app.lastFrame()).toContain('Full local estimate: 85');
+    expect(app.lastFrame()).toContain('Next request context estimate unavailable');
     Object.assign(environment, { modelId: 'model-a', modelName: 'Model A' });
     await f.controller.select('a');
     await f.controller.routeCommand('/context');

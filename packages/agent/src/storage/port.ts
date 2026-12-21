@@ -86,6 +86,8 @@ export interface WriteContext {
   expectedStoreId: string;
 }
 export interface TurnContextProjection extends ContextTokenProjection {
+  /** Version of the derived estimate, absent on legacy projections. */
+  accountingVersion?: number;
   storeId: string;
   sessionId: string;
   runId: string;

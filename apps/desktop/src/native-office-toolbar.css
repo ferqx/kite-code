@@ -76,6 +76,14 @@
   margin: 6px auto;
   white-space: nowrap;
 }
+/* Zoom paints its own single surface, matching the other file controls. */
+.native-preview-toolbar [data-slot="select-trigger"]:hover:not(:disabled) {
+  background: var(--field-focus-background);
+}
+.native-preview-toolbar [data-slot="select-trigger"]:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 1px;
+}
 .native-preview-toolbar[data-align="end"] {
   align-self: flex-end;
   margin-inline: 4px 6px;

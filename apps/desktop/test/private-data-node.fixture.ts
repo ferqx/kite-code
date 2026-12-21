@@ -4,9 +4,13 @@ import { linkSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { selectProfile } from '@kite-ai/agent/profile';
-import type { CallerCommandRequest } from '@kite-ai/client';
+import type { AgentClient, CallerCommandRequest, Command, SessionView } from '@kite-ai/client';
 import { canonicalCallerCommandRequest } from '@kite-ai/client';
-import { answerRequestDigest, validateAnswerRecord } from '../electron/answer-journal';
+import {
+  answerRequestDigest,
+  NativeAnswerJournal,
+  validateAnswerRecord,
+} from '../electron/answer-journal';
 import {
   callerDigest,
   callerTarget,
@@ -183,12 +187,12 @@ if (mode === 'denied') {
     assert.equal(data.finishRecovery(recovery.commandId, 'outcome_unknown').phase, 'resumed');
     assert.equal(data.recoveries().length, 0);
     data.close();
-    const answerRow = (index: number) => {
+    const answerRow = (index: number, text = '原🙂é\r\ncomplete') => {
       const request = {
         expectedStoreId: scope.storeId,
         commandId: `answer-${index}`,
         expectedRevision: '9007199254740993',
-        answer: { kind: 'question' as const, answers: { full: '原🙂é\r\ncomplete' } },
+        answer: { kind: 'question' as const, answers: { full: text } },
       };
       return validateAnswerRecord({
         intent: {
@@ -239,26 +243,180 @@ if (mode === 'denied') {
     );
     assert.throws(() => data.beginAnswer(duplicate), /answer_intent_conflict/);
     assert.equal(data.finishAnswer('answer-0', 'unknown').phase, 'unknown');
-    for (let index = 1; index < 128; index++) data.beginAnswer(answerRow(index));
-    assert.throws(() => data.beginAnswer(answerRow(128)), /answer_capacity_exceeded/);
+    assert.equal(data.finishAnswer('answer-0', 'accepted').phase, 'accepted');
+    for (let index = 1; index < 128; index++) {
+      data.beginAnswer(answerRow(index));
+      data.finishAnswer(`answer-${index}`, 'accepted');
+    }
     data.close();
     data = await open();
     assert.equal(data.answers().length, 128);
+    // Exactly 128 accepted answers formerly prevented this independent click.
+    assert.equal(data.beginAnswer(answerRow(128)).created, true);
+    assert.equal(data.beginAnswer(answerRow(129)).created, true);
+    assert.equal(data.beginAnswer(answer).created, false);
+    assert.equal(data.answers({ commandId: 'answer-0' })[0]?.phase, 'accepted');
+    assert.throws(() => data.beginAnswer(duplicate), /answer_intent_conflict/);
+    for (let index = 130; index < 260; index++) data.beginAnswer(answerRow(index));
+    assert.equal(data.answers().length, 260);
+    // More than the previous 16MiB entire-table cap; each row is within
+    // the existing per-answer body bound. Only the exact query parses these.
+    for (let index = 260; index < 278; index++) {
+      data.beginAnswer(answerRow(index, '🙂'.repeat(250000)));
+      data.finishAnswer(`answer-${index}`, 'accepted');
+    }
+    assert.equal(data.answers({ commandId: 'answer-277' })[0]?.phase, 'accepted');
+    assert.equal(data.answers().length, 278);
+    assert.equal(
+      data.answers({ observation: { storeId: 'another-store', sessionId: 'other-session' } })
+        .length,
+      132,
+    );
+    assert.equal(
+      data.answers({
+        target: {
+          storeId: scope.storeId,
+          interactionId: answer.intent.interaction.id,
+          revision: answer.intent.interaction.revision,
+        },
+      })[0]?.phase,
+      'accepted',
+    );
+    const other = answerRow(278);
+    other.intent.scope.storeId = 'another-store';
+    other.intent.scope.sessionId = 'other-session';
+    other.intent.interaction.sessionId = 'other-session';
+    other.intent.interaction.id = answer.intent.interaction.id;
+    other.intent.request.expectedStoreId = 'another-store';
+    other.intent.bodyDigest = callerDigest(other.intent.request);
+    other.intent.requestDigest = answerRequestDigest(
+      other.intent.interaction.id,
+      other.intent.request,
+    );
+    assert.equal(data.beginAnswer(other).created, true);
+    data.finishAnswer(other.intent.request.commandId, 'accepted');
+    assert.equal(
+      data.answers({ observation: { storeId: 'another-store', sessionId: 'other-session' } })
+        .length,
+      133,
+    );
+    assert.equal(
+      data.answers({
+        target: {
+          storeId: 'another-store',
+          interactionId: answer.intent.interaction.id,
+          revision: answer.intent.interaction.revision,
+        },
+      })[0]?.intent.request.commandId,
+      'answer-278',
+    );
+    assert.equal(data.answers().length, 279);
     assert.deepEqual(
       data.answers().find((row) => row.intent.request.commandId === 'answer-0')!.intent,
       answer.intent,
     );
     assert.equal(data.finishAnswer('answer-0', 'accepted').phase, 'accepted');
     assert.equal(data.finishAnswer('answer-0', 'unknown').phase, 'accepted');
-    assert.equal(data.finishAnswer('answer-1', 'failed').phase, 'failed');
-    assert.equal(data.finishAnswer('answer-1', 'unknown').phase, 'unknown');
-    assert.equal(data.finishAnswer('answer-1', 'failed', true).verifiedRejection, true);
+    assert.equal(data.finishAnswer('answer-129', 'failed').phase, 'failed');
+    assert.equal(data.finishAnswer('answer-129', 'unknown').phase, 'unknown');
+    assert.equal(data.finishAnswer('answer-129', 'failed', true).verifiedRejection, true);
     data.close();
     data = await open();
-    assert.equal(data.finishAnswer('answer-1', 'unknown').phase, 'failed');
-    assert.equal(data.finishAnswer('answer-1', 'accepted').verifiedRejection, true);
-    data.close();
+    assert.equal(data.finishAnswer('answer-129', 'unknown').phase, 'failed');
+    assert.equal(data.finishAnswer('answer-129', 'accepted').verifiedRejection, true);
     const privatePath = join(profile, 'desktop-private/data.sqlite');
+    const long = answerRow(279, '🙂'.repeat(250000));
+    long.intent.interaction.definitionId = 'ask_user';
+    assert.equal(data.beginAnswer(long).created, true);
+    const stat = () => {
+      const db = new DatabaseSync(privatePath, { readOnly: true });
+      try {
+        return {
+          logical: Number(
+            db
+              .prepare(
+                'SELECT length(CAST(state AS BLOB)) AS n FROM answer_intents WHERE command_id=?',
+              )
+              .get('answer-279')!.n,
+          ),
+          pageCount: Number(db.prepare('PRAGMA page_count').get()!.page_count),
+          freePages: Number(db.prepare('PRAGMA freelist_count').get()!.freelist_count),
+          pageSize: Number(db.prepare('PRAGMA page_size').get()!.page_size),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    data.close();
+    const beforeCompact = stat();
+    data = await open();
+    let gets = 0;
+    const receipt = {
+      id: long.intent.request.commandId,
+      originStoreId: scope.storeId,
+      sessionId: scope.rootSessionId,
+      subjectId: long.intent.subjectId,
+      kind: 'interaction.answer',
+      status: 'applied',
+      cancelRequestedAt: null,
+      requestDigest: long.intent.requestDigest,
+      receipt: {
+        outcome: 'answer_saved',
+        interactionId: long.intent.interaction.id,
+        decisionRevision: '9007199254740994',
+        cancelled: false,
+      },
+    } as Command;
+    const client = {
+      serverInfo: { storeId: scope.storeId, subjectId: long.intent.subjectId },
+      getView: async () =>
+        ({
+          storeId: scope.storeId,
+          session: {
+            id: scope.rootSessionId,
+            workspaceId: scope.workspaceId,
+            contextSelectionId: long.intent.scope.contextSelectionId,
+          },
+        }) as SessionView,
+      getCommand: async (id: string) => {
+        gets++;
+        assert.equal(id, receipt.id);
+        return receipt;
+      },
+      answerInteraction: async () => {
+        throw Error('unexpected cold POST');
+      },
+    } as unknown as AgentClient;
+    assert.equal(
+      (await new NativeAnswerJournal(client, data).lookup(receipt.id)).status,
+      'applied',
+    );
+    const compact = data.answers({ commandId: receipt.id })[0]!;
+    assert.equal(compact.receiptVersion, 1);
+    assert.equal(Object.hasOwn(compact.intent.request, 'answer'), false);
+    assert.equal(compact.intent.bodyDigest, long.intent.bodyDigest);
+    assert.equal(compact.intent.requestDigest, long.intent.requestDigest);
+    assert.equal(data.beginAnswer(long).created, false);
+    const different = answerRow(279, 'different contents');
+    different.intent.interaction.definitionId = 'ask_user';
+    assert.throws(() => data.beginAnswer(different), /answer_intent_conflict/);
+    data.close();
+    const afterCompact = stat();
+    assert.ok(afterCompact.logical < beforeCompact.logical / 100);
+    assert.ok(afterCompact.freePages > beforeCompact.freePages);
+    console.log(
+      'answer receipt compact bytes/pages',
+      JSON.stringify({ beforeCompact, afterCompact }),
+    );
+    data = await open();
+    assert.equal(
+      (await new NativeAnswerJournal(client, data).lookup(receipt.id)).status,
+      'applied',
+    );
+    assert.equal(gets, 2);
+    assert.equal(data.beginAnswer(long).created, false);
+    assert.deepEqual(data.answers({ commandId: receipt.id })[0], compact);
+    data.close();
     const legacy = new DatabaseSync(privatePath);
     assertEmptyMcpTable(legacy);
     legacy.exec(

@@ -332,3 +332,43 @@ test('a valid large single source bypasses the queue byte budget, and oversize o
     f.previews.clear();
   }
 });
+
+test('window hide evicts only unleased display cache; mounted leases and explicit close remain accounted', () => {
+  const f = fixture();
+  const owner = new EventTarget() as unknown as Document;
+  let hidden = false;
+  Object.defineProperty(owner, 'hidden', { get: () => hidden });
+  const preview = {
+    blob: new Blob(['thumb'], { type: 'image/webp' }),
+    width: 1,
+    height: 1,
+    cost: 9,
+  };
+  const revoked: string[] = [];
+  const revoke = URL.revokeObjectURL;
+  URL.revokeObjectURL = (url) => {
+    revoked.push(url);
+    revoke(url);
+  };
+  try {
+    const held = f.previews.rememberDisplayPreview('held', 0, preview, owner);
+    const idle = f.previews.rememberDisplayPreview('idle', 0, preview, owner);
+    idle.release();
+    hidden = true;
+    owner.dispatchEvent(new Event('visibilitychange'));
+    expect(revoked).toEqual([idle.url]);
+    expect(f.previews.getDisplayPreview('idle', 0)).toBeUndefined();
+    const same = f.previews.getDisplayPreview('held', 0)!;
+    expect(same.url).toBe(held.url);
+    same.release();
+    expect(revoked).toEqual([idle.url]);
+    // Scope shutdown retires both cache authority and the visibility listener.
+    f.previews.clear();
+    expect(f.previews.getDisplayPreview('held', 0)).toBeUndefined();
+    held.release();
+    expect(revoked).toEqual([idle.url, held.url]);
+  } finally {
+    f.previews.clear();
+    URL.revokeObjectURL = revoke;
+  }
+});

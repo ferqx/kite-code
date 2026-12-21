@@ -488,6 +488,9 @@ export class NativeToolMessages {
           ? { modelBindingDigest: estimate.modelBindingDigest }
           : {}),
         ...(breakdown ? { breakdown } : {}),
+        ...(estimate?.usableInputTokens === undefined
+          ? {}
+          : { usableInputTokens: estimate.usableInputTokens }),
         ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
       };
       if (view.snapshotCursor && estimate?.snapshotCursor === view.snapshotCursor)

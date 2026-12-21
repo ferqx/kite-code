@@ -9,6 +9,7 @@ import {
   filePreviewFailure,
   NativeFilePreviewStatus,
 } from './native-file-preview-status';
+import { NativeImageZoom } from './native-image-zoom';
 import { createOfficePreviewFrame } from './native-office-frame';
 import { NativeOfficeToolbar, NativePreviewToolbar } from './native-office-toolbar';
 import type { NativePreviewActions } from './native-preview-file-actions';
@@ -21,32 +22,39 @@ import type {
 } from './output-files-bridge';
 
 type Target = Extract<SessionFileTarget, { kind: 'local-preview' }>;
-/** Use the scoped local read handle for preview and selection requests. */
-export function NativeLocalFilePreview({
-  bridge,
-  generation,
-  target,
-  onRequestEdit,
-  onError,
-}: {
+type Props = {
   bridge?: NativeBridge;
   generation: number;
   target: Target;
   onRequestEdit?: (request: LocalOfficeRequest) => Promise<OfficeRequestOutcome>;
   onError?: (message: string) => void;
-}) {
+};
+/** Use the scoped local read handle for preview and selection requests. */
+export function NativeLocalFilePreview(props: Props) {
+  const { generation, target } = props;
+  return (
+    <LocalFilePreview
+      key={JSON.stringify([generation, target.storeId, target.sessionId, target.handleId])}
+      {...props}
+    />
+  );
+}
+function LocalFilePreview({ bridge, generation, target, onRequestEdit, onError }: Props) {
   const uiText = useTranslation('activity');
+  const contentText = useTranslation('content');
 
   const viewport = useRef<HTMLDivElement>(null);
   const preview = useRef<string | undefined>(undefined);
   const requestEdit = useRef(onRequestEdit);
   requestEdit.current = onRequestEdit;
   const [previewMediaType, setPreviewMediaType] = useState<string>();
+  const [imageZoom, setImageZoom] = useState(false);
   const office = previewOfficeKind(target.name, previewMediaType ?? target.mediaType);
   const [issue, setIssue] = useState<
     | PreviewDisplayIssue
     | 'previewReceiptUnavailableCheckOriginalRequestIn'
     | 'previewZoomFailedRetry'
+    | 'imageZoomFailedRetry'
     | 'selectionNavigationFailedRetry'
   >('');
   const [requestOpen, setRequestOpen] = useState(false);
@@ -111,6 +119,7 @@ export function NativeLocalFilePreview({
     );
     setStatus('loading');
     setPreviewMediaType(undefined);
+    setImageZoom(false);
     setRequestOpen(false);
     setZoom('fit');
     setExcelInteraction(undefined);
@@ -149,6 +158,7 @@ export function NativeLocalFilePreview({
           result.kind === 'outputs.preview' &&
           (result.status === 'ready' || result.status === 'frame')
         ) {
+          setImageZoom(result.status === 'ready' && result.imageZoom === true);
           setStatus('ready');
           ready = true;
           presentation.ready();
@@ -368,11 +378,26 @@ export function NativeLocalFilePreview({
           onZoom={(value) => void control({ kind: 'zoom', value })}
         />
       ) : (
-        actions && <NativePreviewToolbar name={target.name} actions={actions} />
+        actions && (
+          <NativePreviewToolbar
+            name={target.name}
+            reading={
+              imageZoom ? (
+                <NativeImageZoom
+                  bridge={bridge}
+                  generation={generation}
+                  previewId={status === 'ready' ? preview.current : undefined}
+                  onIssue={setIssue}
+                />
+              ) : undefined
+            }
+            actions={actions}
+          />
+        )
       )}
       {status === 'ready' && issue && (
         <div className="native-office-status" role="status">
-          {uiText(issue)}
+          {issue === 'imageZoomFailedRetry' ? contentText(issue) : uiText(issue)}
         </div>
       )}
       <div ref={viewport} className="native-file-preview-viewport">

@@ -301,16 +301,8 @@ async function setMcp(page: import('playwright').Page, enabled: boolean) {
   eq(await toggle.isChecked(), !enabled);
   const before = readFileSync(join(root, '.kite-code', 'mcp.json'), 'utf8');
   await toggle.click();
-  await waitState(
-    page,
-    (s) =>
-      s.userMcpSubmissions?.some(
-        (row) =>
-          row.operation.kind === 'enabled' &&
-          row.operation.enabled === enabled &&
-          row.phase === 'completed',
-      ) === true,
-  );
+  // A refresh retires completed results from the current observation.
+  // The parent test checks both durable receipts after the application exits.
   await page
     .locator(`[aria-label="启用 window-demo"][aria-checked="${enabled}"]:not(:disabled):visible`)
     .first()

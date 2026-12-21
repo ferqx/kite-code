@@ -132,6 +132,32 @@ try {
     if (observe) await observe.question('观察此阶段后按 Enter 继续：');
     return snapshot;
   };
+  if (process.argv.includes('--mcp-only')) {
+    await page.evaluate(() => window.toolImageFixture.show('mcp-images'));
+    await page.waitForFunction(() => window.toolImageFixture.snapshot().pending >= 1);
+    for (let i = 0; i < 2; i++) {
+      await page.waitForFunction(() => window.toolImageFixture.snapshot().pending >= 1);
+      await page.evaluate(() => window.toolImageFixture.release());
+    }
+    await page.waitForFunction(
+      () => document.querySelectorAll('.native-user-image img').length === 2,
+    );
+    assert.equal(await page.locator('.generated-image').count(), 0);
+    assert.equal(await page.locator('.native-user-image img').count(), 2);
+    assert.deepEqual(errors, []);
+    await page.screenshot({ path: join(artifact, 'mcp-images.png') });
+    console.log(
+      JSON.stringify({
+        passed: true,
+        mcpImages: 2,
+        artifact,
+        ...(await page.evaluate(() => window.toolImageFixture.snapshot())),
+      }),
+    );
+    await browser.close();
+    server.stop(true);
+    process.exit(0);
+  }
   assert.equal((await checkpoint('running')).images, 0);
   await page.evaluate(() => window.toolImageFixture.show());
   await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);

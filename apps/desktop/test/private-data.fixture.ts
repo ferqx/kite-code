@@ -8,6 +8,7 @@ import {
 } from '@kite-ai/client/file-recovery-intent';
 import {
   advanceAnswerRecord,
+  answerIntentIdentity,
   assertAnswerRecords,
   type NativeAnswerRecord,
   validateAnswerRecord,
@@ -72,7 +73,7 @@ export function memoryPrivateData(): PrivateData {
         throw Error('mcp_intent_conflict');
       return { created: false, value: structuredClone(old) as T };
     }
-    if (value.phase !== 'submitting' || mcps.size >= 128) throw Error('mcp_intent_conflict');
+    if (value.phase !== 'submitting') throw Error('mcp_intent_conflict');
     mcps.set(value.request.commandId, value);
     return { created: true, value: structuredClone(value) };
   }
@@ -163,7 +164,7 @@ export function memoryPrivateData(): PrivateData {
       const value = validateAnswerRecord(raw),
         old = answers.get(value.intent.request.commandId);
       if (old) {
-        if (callerCanonical(old.intent) !== callerCanonical(value.intent))
+        if (answerIntentIdentity(old) !== answerIntentIdentity(value))
           throw Error('answer_intent_conflict');
         return { created: false, value: structuredClone(old) };
       }
@@ -171,10 +172,16 @@ export function memoryPrivateData(): PrivateData {
       answers.set(value.intent.request.commandId, structuredClone(value));
       return { created: true, value };
     },
-    finishAnswer(id, phase, verifiedRejection, planModeExit) {
+    finishAnswer(id, phase, verifiedRejection, planModeExit, compactVerified) {
       const old = answers.get(id);
       if (!old) throw Error('answer_intent_missing');
-      const value = advanceAnswerRecord(old, phase, verifiedRejection, planModeExit);
+      const value = advanceAnswerRecord(
+        old,
+        phase,
+        verifiedRejection,
+        planModeExit,
+        compactVerified,
+      );
       answers.set(id, value);
       return structuredClone(value);
     },

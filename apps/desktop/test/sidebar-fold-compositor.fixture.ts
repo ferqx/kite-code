@@ -91,3 +91,50 @@ export async function verifyScrolledFoldReversal(page: Page, toggle: Locator, ta
     `Session rows blank in compositor: ${painted}`,
   );
 }
+
+export async function setupPagedProjects(page: Page) {
+  await page.evaluate(() => {
+    const fixture = window.sessionShellFixture;
+    for (let index = 0; index < 58; index++) fixture.registerSession(`fold-session-${index}`);
+    const request = fixture.bridge.request.bind(fixture.bridge);
+    let foldRequests = 0;
+    Reflect.set(fixture, 'foldRequests', () => foldRequests);
+    let firstPage = true;
+    let moreRequests = 0;
+    Reflect.set(fixture, 'moreRequests', () => moreRequests);
+    const paged = (directory: import('../src/native-bridge').NativeDirectory) => ({
+      ...directory,
+      workspaces: [
+        ...directory.workspaces,
+        { id: 'empty', name: 'Empty project', rootUri: 'file:///empty' },
+      ],
+      sessions: firstPage ? directory.sessions.slice(0, 5) : directory.sessions,
+      paging: {
+        workspacesMore: false,
+        workspaces: [
+          { workspaceId: 'w', more: firstPage },
+          { workspaceId: 'empty', more: false },
+        ],
+      },
+    });
+    fixture.bridge.request = async (input) => {
+      if (input.method === 'directory.page') {
+        if (input.action.kind === 'sessions.more') {
+          moreRequests++;
+          await new Promise<void>((resolve) => Reflect.set(fixture, 'releaseMore', resolve));
+          firstPage = false;
+        }
+        if (input.action.kind === 'workspace.close' || input.action.kind === 'workspace.open')
+          foldRequests++;
+        const directory = await request({ method: 'directory', generation: input.generation });
+        return directory && 'workspaces' in directory ? paged(directory) : directory;
+      }
+      const result = await request(input);
+      if (result && 'workspaces' in result) return paged(result);
+      if (result && 'directory' in result && result.directory)
+        return { ...result, directory: paged(result.directory) };
+      return result;
+    };
+    fixture.publish();
+  });
+}

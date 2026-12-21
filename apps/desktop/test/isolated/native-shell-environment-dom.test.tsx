@@ -127,3 +127,54 @@ test('a verified Shell worktree binds the summary, changes and folder to one che
     await f.close();
   }
 });
+
+test('a delayed selection snapshot cannot fold another project or put it back into loading', async () => {
+  const f = fixture({ manageSessions: true });
+  const request = f.bridge.request.bind(f.bridge);
+  const paged = (directory: import('../../src/native-bridge').NativeDirectory, stale: boolean) => ({
+    ...directory,
+    workspaces: [{ id: 'other', name: 'Other', rootUri: 'file:///other' }, ...directory.workspaces],
+    sessions: stale
+      ? directory.sessions
+      : [
+          {
+            ...directory.sessions[0]!,
+            id: 'other-session',
+            workspaceId: 'other',
+            title: 'Other chat',
+          },
+          ...directory.sessions,
+        ],
+    paging: {
+      revision: stale ? 1 : 2,
+      workspacesMore: false,
+      workspaces: (stale ? ['w'] : ['other', 'w']).map((workspaceId) => ({
+        workspaceId,
+        more: false,
+      })),
+    },
+  });
+  f.bridge.request = async (input) => {
+    const value = await request(input);
+    if (value && 'workspaces' in value) return paged(value, false);
+    if (value && 'directory' in value && value.directory)
+      return {
+        ...value,
+        directory: paged(value.directory, input.method === 'select' && input.sessionId === 'b'),
+      };
+    return value;
+  };
+  try {
+    await f.render();
+    const other = f.query('[data-workspace-id="other"]')!;
+    const row = other.querySelector('.session-row');
+    expect(row).toBeTruthy();
+    await f.click('b');
+    await f.ready('b');
+    expect(other.querySelector('.session-row') === row).toBe(true);
+    expect(other.querySelector('[data-slot="spinner"]')).toBeNull();
+    expect(other.querySelector('.sidebar-fold')?.getAttribute('data-state')).toBe('open');
+  } finally {
+    await f.close();
+  }
+});

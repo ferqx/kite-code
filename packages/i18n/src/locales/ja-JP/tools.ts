@@ -112,6 +112,8 @@ export default {
   'collapseCell': 'セル内容を折りたたむ',
   'expandCell': 'セル内容を展開',
   'connectMcpServer': 'MCP サーバーに接続',
+  'readMcpResult': 'MCP の結果を読み取る',
+  'reconnectMcpServer': 'MCP サーバーに再接続',
   'pageReadFailed': 'ページの読み取りに失敗',
   'toolResult': 'ツールの結果',
   'shellDetailShellDetails': 'シェルの詳細',

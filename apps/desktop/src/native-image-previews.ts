@@ -208,7 +208,12 @@ export class NativeImagePreviews {
   }
 
   private releaseHiddenPreviews = () => {
-    if (this.displayDocument?.hidden) this.clearDisplayPreviews();
+    if (!this.displayDocument?.hidden) return;
+    // A focused or paused conversation tree already owns its bounded
+    // thumbnail. Do not revoke that lease just because the window hides.
+    // Unleased/offscreen cache entries can still be reclaimed immediately.
+    for (const [key, entry] of this.displayPreviews)
+      if (!entry.users) this.evictDisplayPreview(key, entry);
   };
 
   prepare(source: Blob, hash: string, signal: AbortSignal): Promise<ImagePreview> {

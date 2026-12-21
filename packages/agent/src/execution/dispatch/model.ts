@@ -9,6 +9,13 @@ import {
   ModelRequestLimitError,
   ModelRequestPreparationError,
 } from '@kite-ai/ai';
+import {
+  contextBudgetBinding,
+  FinalContextBudgetRefusal,
+  projectModelContextAsync,
+  runtimeModelInputLimit,
+  sameContextBudgetInput,
+} from '../../context-estimate';
 import { canonicalJson, semanticDigest } from '../../json';
 import {
   canRetryRejectedImageRequest,
@@ -250,6 +257,7 @@ export async function performModel(
   let release: (() => void) | undefined;
   let dispatched = false;
   let modelInvoked = false;
+  let localBudgetRefused = false;
   let nativeSent = false;
   let search: NativeSearchActivity | undefined;
   let windowFenceFailed = false;
@@ -308,6 +316,62 @@ export async function performModel(
       ? await this.options.openModelInput(scope, input)
       : request;
     if (windowScope) imageWindowScope(windowScope, actualRequest);
+    scope.signal.throwIfAborted();
+    // Size the exact sealed/prepared model surface before marking Store dispatch.
+    // Native authorization can only remove a retained provider continuation here;
+    // the conservative preflight includes it when the route offers native search.
+    const { nativeWebSearch: _ignored, ...wireInput } = actualRequest;
+    const prepareWire = async (maySearch: boolean) =>
+      boundModelHistory(
+        {
+          ...wireInput,
+          tools: surface.tools,
+          messages: nativeSearchMessages(
+            surface.messages(actualRequest.messages),
+            maySearch ? native?.bindingDigest : undefined,
+          ),
+          ...(maySearch && native ? { nativeWebSearch: { dialect: native.dialect } } : {}),
+        },
+        model,
+      );
+    const preparedWire = await prepareWire(!!native);
+    const inputLimit = runtimeModelInputLimit(
+      scope.run.configuration,
+      request.modelId,
+      scope.contextInputLimit,
+    );
+    if (inputLimit !== undefined) {
+      // The live business budget and the final dispatch use the same verified
+      // provider receipt. The shared estimator independently rejects a changed
+      // prefix/model/tool surface and falls back to conservative local counting.
+      const preparedBudget =
+        !observation &&
+        !scope.compressionId &&
+        scope.preparedContextBudget?.binding ===
+          contextBudgetBinding(scope.run, preparedWire.modelId, inputLimit)
+          ? scope.preparedContextBudget
+          : undefined;
+      const estimate =
+        preparedBudget && sameContextBudgetInput(preparedBudget.request, preparedWire)
+          ? preparedBudget.projection
+          : await projectModelContextAsync(preparedWire, preparedBudget?.baseline, scope.signal);
+      if (estimate.totalInputTokens > inputLimit) {
+        localBudgetRefused = true;
+        if (preparedBudget)
+          throw new FinalContextBudgetRefusal(
+            executionId,
+            preparedBudget,
+            {
+              binding: preparedBudget.binding,
+              request: preparedWire,
+              baseline: preparedBudget.baseline,
+              projection: estimate,
+            },
+            inputLimit,
+          );
+        throw new AgentError('compression_insufficient_space');
+      }
+    }
     scope.signal.throwIfAborted();
     const acquired = await this.acquireDispatch(
       scope,
@@ -370,20 +434,9 @@ export async function performModel(
           executionId,
         });
     }
-    const { nativeWebSearch: _ignored, ...wireInput } = actualRequest;
-    const modelRequest: ModelRequest = {
-      ...wireInput,
-      tools: surface.tools,
-      messages: nativeSearchMessages(
-        surface.messages(actualRequest.messages),
-        maySearch ? native?.bindingDigest : undefined,
-      ),
-      ...(maySearch && native ? { nativeWebSearch: { dialect: native.dialect } } : {}),
-    };
-    scope.signal.throwIfAborted();
+    const boundRequest = maySearch === !!native ? preparedWire : await prepareWire(maySearch);
     nativeSent = !!maySearch;
     modelInvoked = true;
-    const boundRequest = await boundModelHistory(modelRequest, model);
     scope.signal.throwIfAborted();
     const stopSource = new AbortController();
     const streamSignal = AbortSignal.any([scope.signal, stopSource.signal]);
@@ -719,7 +772,8 @@ export async function performModel(
               }
             : {}),
           // Core-local dispatch proof, never a field supplied by the Adapter.
-          ...(error instanceof InputProcessingDecidedAdmission && !dispatched
+          ...((error instanceof InputProcessingDecidedAdmission && !dispatched) ||
+          localBudgetRefused
             ? { dispatchCommitted: false }
             : {}),
           ...(recordedUsage === undefined ? {} : { usage: recordedUsage }),

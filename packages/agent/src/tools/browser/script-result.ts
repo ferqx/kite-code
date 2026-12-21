@@ -1,10 +1,16 @@
 import type { Json, ToolResult } from '../../extensions';
 
-export const scriptResultBytes = 16 * 1024;
+import { browserScriptResultBytes } from './executor/limits';
+
+export const scriptResultBytes = browserScriptResultBytes;
 
 const recoveries: Record<string, string> = {
   browser_user_action_required:
     'A verification step needs the user. Release the exact page with browser.handoff({result}) and wait for a new user message.',
+  browser_page_observation_changed:
+    'The read was invalidated by a page change. Read the original selected tab again. Do not repeat any preceding input.',
+  browser_page_read_stale:
+    'The read was invalidated by a page change. Read the original selected tab again. Do not repeat any preceding input.',
   browser_stale_element:
     'Read the selected tab again with tab.snapshot(). Choose a fresh ref from that same view.',
   browser_scroll_arguments:
@@ -33,12 +39,13 @@ const recoveries: Record<string, string> = {
   browser_capture_failed:
     'If still authorized, inspect the original tab with tab.snapshot(). The failed capture has no usable image.',
   browser_api_arguments: 'Check arguments against the scripted browser API before continuing.',
-  browser_observation_page_limit: 'Use one to eight known URLs per observePages call.',
+  browser_observation_page_limit: 'Provide a nonempty list of known URLs for observePages.',
   browser_observation_image_limit:
     'Use at most four images across this script. The rejected list did not navigate.',
   browser_observation_stopped:
     'Read the stopped item. Check the original tab, or hand off if user action is required.',
-  browser_script_result_limit: 'Return just the requested facts, within 16 KiB.',
+  browser_script_result_limit:
+    'Return the requested facts in smaller portions; do not replay earlier actions merely to recover output.',
   browser_wait_failed: 'Inspect the original tab for the actual result. Do not repeat the input.',
 };
 
@@ -62,6 +69,31 @@ function record(value: Json | undefined) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
 }
 
+/** Informational evidence from the exact acknowledged link input, not a
+ * navigation grant, business success or permission to repeat the click. */
+export function linkNavigationReceipt(value: Json | undefined): Record<string, Json> | undefined {
+  const v = record(value);
+  const status = v?.status;
+  if (status !== 'unchanged' && status !== 'changed' && status !== 'unavailable') return undefined;
+  if (status === 'unavailable') return { status };
+  const safe = (address: Json | undefined) => {
+    if (typeof address !== 'string' || address.length > 8192) return undefined;
+    try {
+      const url = new URL(address);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+        return undefined;
+      return url;
+    } catch {
+      return undefined;
+    }
+  };
+  const destination = safe(v?.destination),
+    observed = safe(v?.observedUrl);
+  if (!destination || !observed || destination.origin !== observed.origin)
+    return { status: status === 'changed' ? 'changed' : 'unavailable' };
+  return { status, destination: destination.href, observedUrl: observed.href };
+}
+
 // Only project the host's operation name. Never serialize the target,
 // typed values or a page/script's own claims about what happened.
 function inputKind(op: Record<string, Json> | undefined) {
@@ -76,13 +108,23 @@ function inputKind(op: Record<string, Json> | undefined) {
 
 export function scriptInputReceipt(operations: readonly Json[]) {
   const confirmedInputs: string[] = [];
+  const partialInputs: { action: string; keyReleaseSkipped: true }[] = [];
+  let lastLinkNavigation: Record<string, Json> | undefined;
   for (const value of operations) {
     const operation = record(value);
     if (operation?.outcome !== 'succeeded') continue;
     const kind = inputKind(operation);
-    if (kind) confirmedInputs.push(kind);
+    if (kind === 'click')
+      lastLinkNavigation = linkNavigationReceipt(operation?.linkNavigation) ?? lastLinkNavigation;
+    if (kind === 'press' && operation.keyReleaseSkipped === true)
+      partialInputs.push({ action: kind, keyReleaseSkipped: true });
+    else if (kind) confirmedInputs.push(kind);
   }
-  return confirmedInputs.length ? { confirmedInputs } : {};
+  return {
+    ...(confirmedInputs.length ? { confirmedInputs } : {}),
+    ...(partialInputs.length ? { partialInputs } : {}),
+    ...(lastLinkNavigation ? { lastLinkNavigation } : {}),
+  };
 }
 
 export function scriptFailure(result: ToolResult): ToolResult {

@@ -324,7 +324,7 @@ export function sessionPanelProps(
     fileChangesPreview: !!retainedChangesPreview,
     fileTabRequest: outputFiles.request,
     renderFile: ({ target, visible }) => {
-      if (!('messageId' in target)) return outputFiles.renderFile({ target });
+      if (!('messageId' in target)) return outputFiles.renderFile({ target, visible });
       if (!state || !selection || !visible || selection.permissionUnavailable) return null;
       const message = messagesById.get(target.messageId);
       if (target.storeId !== selection.storeId || target.sessionId !== selection.session.id)

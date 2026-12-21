@@ -114,6 +114,9 @@ export async function startObservation(this: NativeCaller) {
             storeId: originalStore,
             sequence: baseline.snapshotCursor,
           };
+          // Rebuild membership against the replacement baseline. Its ready frame
+          // must not discard the pages we just published to the sidebar.
+          sidebarPages(this)?.resetMembership();
           if (this.directoryEnabled) await this.readDirectory();
           // The replacement history depends on admitted Main reads. Establish
           // it after ready; awaiting it here would prevent the stream opening.
@@ -140,8 +143,7 @@ export async function startObservation(this: NativeCaller) {
               this.client.serverInfo?.capabilities.includes('message_changes')
             )
               startWatching();
-            if (resumeCommitted || readySeen || resynchronize)
-              sidebarPages(this)?.resetMembership();
+            if (resumeCommitted || readySeen) sidebarPages(this)?.resetMembership();
             if (resumeCommitted) {
               resumeCommitted = false;
               // The admitted sidecar validated the original Store and last applied cursor.
@@ -268,6 +270,7 @@ export async function startObservation(this: NativeCaller) {
             }
           },
           onChange: async (change) => {
+            sidebarPages(this)?.observeCursor(change.cursor);
             if (
               change.sessionId &&
               (change.type === 'message.updated' ||
@@ -774,6 +777,10 @@ export function state(this: NativeCaller): NativeState {
             this.observationUnavailable || this.permissionUnavailable
               ? undefined
               : snapshot.view.compressionContextUsage,
+          sessionUsage:
+            this.observationUnavailable || this.permissionUnavailable
+              ? undefined
+              : snapshot.view.sessionUsage,
           compressionMessages: snapshot.view.messages
             .filter((message) => message.compression && !message.originMessage)
             .map((message) => ({
@@ -868,7 +875,7 @@ export function state(this: NativeCaller): NativeState {
     historyEpoch: this.historyEpoch,
     creationSubmissions: [...this.creations.values()],
     contextSubmissions: this.context.submissions,
-    fileRecoverySubmissions: this.fileRecovery.submissions,
+    fileRecoverySubmissions: this.fileRecovery.observedSubmissions,
     recoverySubmissions: this.recovery.submissions,
     compressionSubmissions: this.context.compressionSubmissions,
     sessionSubmissions: this.sessions.submissions,
@@ -876,23 +883,27 @@ export function state(this: NativeCaller): NativeState {
     workspaceRemovalUnavailable: this.workspaceRemoval.storageUnavailable,
     modelSettingsSubmissions: this.configuration.submissions,
     providerSettingsSubmissions: this.providers.submissions,
-    mcpSubmissions: this.mcp.submissions,
-    userMcpSubmissions: this.userMcp.submissions,
+    mcpSubmissions: this.mcp.observedSubmissions,
+    userMcpSubmissions: this.userMcp.observedSubmissions,
     mcpUnavailable: this.mcp.storageUnavailable,
     inputSubmissions: this.input.submissions.map((row) => this.inputMetadata(row)),
     ...this.callerState(),
     permissionSubmissions: [
-      ...this.controller.permissionSubmissions,
-      ...this.conversation.permissionSubmissions,
+      ...this.controller.observedPermissionSubmissions(snapshot?.view),
+      ...this.conversation.observedPermissionSubmissions(snapshot?.view),
     ],
-    interactionSubmissions: this.controller.interactionSubmissions,
-    ...this.answerState(snapshot?.view),
+    interactionSubmissions: this.controller.observedInteractionSubmissions(snapshot?.view),
+    ...this.answerState(snapshot?.view, snapshot?.interactions),
   };
 }
 
-export function answerState(this: NativeCaller, view?: DesktopSnapshot['view']) {
+export function answerState(
+  this: NativeCaller,
+  view?: DesktopSnapshot['view'],
+  interactions?: DesktopSnapshot['interactions'],
+) {
   try {
-    return { answerSubmissions: this.requireAnswers().metadata(view) };
+    return { answerSubmissions: this.requireAnswers().metadata(view, interactions) };
   } catch {
     return { answerSubmissions: [], answerUnavailable: true };
   }

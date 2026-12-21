@@ -14,7 +14,7 @@ export function registerExecutorTests() {
   for (const [count, images, accepted] of [
     [8, 0, true],
     [8, 4, true],
-    [9, 0, false],
+    [12, 0, true],
     [5, 5, false],
   ] as const) {
     realTest(
@@ -264,7 +264,7 @@ export function registerExecutorTests() {
         realOpen,
         'throw new TypeError("recoverable_evaluation")',
         'var incomplete = ;',
-        `//${'雪'.repeat(6000)}`,
+        `//${'雪'.repeat(22000)}`,
         'console.log(retained); await page.snapshot()',
         'await browser.finish({result:true})',
       ];
@@ -344,7 +344,7 @@ export function registerExecutorTests() {
         true,
       );
       expect(elements.every((element) => obj(element).name === largeSnapshot.name)).toBe(true);
-      expect(Buffer.byteLength(JSON.stringify(observation))).toBeLessThanOrEqual(48 * 1024);
+      expect(Buffer.byteLength(JSON.stringify(observation))).toBeLessThanOrEqual(96 * 1024);
       expect(
         Buffer.byteLength(JSON.stringify({ type: 'result', batch: 2, id: 3, value: observation })),
       ).toBeLessThan(131000);

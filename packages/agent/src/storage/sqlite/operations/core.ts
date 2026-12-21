@@ -53,6 +53,19 @@ import { UnstartedSqliteWrite } from '../write-lock';
 import { hash, parse, type Row } from './contracts';
 import * as dispatchOps from './dispatch';
 
+// Count actual and potentially sent model attempts. Only a terminal, proven
+// local non-dispatch with an absent usage receipt is outside provider accounting.
+// A contradictory dispatched flag, any reported usage, or an unknown outcome
+// remains in scope (and missing receipt counters remain honest).
+const providerUsageRows = `session_id=? AND origin_store_id=? AND kind='model'
+  AND state IN ('succeeded','failed','cancelled','outcome_unknown')
+  AND CASE WHEN state IN ('failed','cancelled') AND dispatched=0 AND json_valid(result_json)
+    THEN NOT (
+      json_type(result_json,'$.dispatchCommitted') IS 'false'
+      AND (json_type(result_json,'$.usage') IS NULL OR json_type(result_json,'$.usage')='null')
+    )
+    ELSE 1 END`;
+
 export class SqliteOperations {
   requestId: number | undefined;
   readonly db: Database;
@@ -1249,12 +1262,43 @@ export class SqliteOperations {
     return dispatchOps.call.call(this, ...args);
   }
 
+  // One most-recent observed session per reader, never durable history or an execution gate.
+  // Exact terminal identities/revisions are cheap to compare and invalidate on new/recovered
+  // terminal outcomes even if unrelated streaming writes advance the Store cursor.
+  private observedUsage?: {
+    storeId: string;
+    sessionId: string;
+    snapshotCursor: string;
+    revision: string;
+    usage: ReturnType<typeof recordedTokenUsage>;
+  };
+
+  observedSessionTokenUsage(expectedStoreId: string, sessionId: string, snapshotCursor: string) {
+    this.identity(expectedStoreId);
+    const previous = this.observedUsage;
+    const sameScope = previous?.storeId === expectedStoreId && previous.sessionId === sessionId;
+    if (sameScope && previous.snapshotCursor === snapshotCursor) return previous.usage;
+    const revision = JSON.stringify(
+      this.rows(
+        `SELECT id,result_revision,state FROM execution
+         WHERE ${providerUsageRows} ORDER BY rowid`,
+        sessionId,
+        expectedStoreId,
+      ).map((row) => [row.id, String(row.result_revision), row.state]),
+    );
+    const usage =
+      sameScope && previous.revision === revision
+        ? previous.usage
+        : this.sessionTokenUsage(expectedStoreId, sessionId);
+    this.observedUsage = { storeId: expectedStoreId, sessionId, snapshotCursor, revision, usage };
+    return usage;
+  }
+
   sessionTokenUsage(expectedStoreId: string, sessionId: string, throughCursor?: string) {
     this.identity(expectedStoreId);
     const rows = this.rows(
       `SELECT json_extract(result_json,'$.usage') AS usage_json FROM execution
-       WHERE session_id=? AND origin_store_id=? AND kind='model'
-       AND state IN ('succeeded','failed','cancelled','outcome_unknown')
+       WHERE ${providerUsageRows}
        ${throughCursor === undefined ? '' : 'AND (completed_cursor IS NULL OR completed_cursor<=?)'} ORDER BY rowid`,
       sessionId,
       expectedStoreId,

@@ -22,6 +22,8 @@
     "skipLibCheck": true
   },
   "include": [
+    "packages/agent/src/prompts/markdown.d.ts",
+    "packages/agent/src/skills/python.d.ts",
     "scripts/check-commit-message.ts",
     "scripts/check-source-size.ts",
     "scripts/check-worktree-cleanup.ts",

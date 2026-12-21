@@ -693,6 +693,7 @@ export function releaseReads(
 }
 
 export function invalidateDirectory(this: NativeCaller, clear = false) {
+  this.projectPageAbort?.abort();
   this.workspaceChanges.releaseProjects();
   this.directoryEpoch++;
   this.sessions.release('directory');
@@ -807,15 +808,58 @@ export async function readSidebarSearchDirectory(this: NativeCaller): Promise<Na
   return { ...directory, storeId, workspaces: registered, sessions, paging: undefined };
 }
 
-export async function readDirectory(this: NativeCaller): Promise<NativeDirectory> {
+export async function readDirectory(
+  this: NativeCaller,
+  incremental = false,
+): Promise<NativeDirectory> {
   const generation = this.generation,
     epoch = this.directoryEpoch;
-  if (this.directoryRead?.generation === generation && this.directoryRead.epoch === epoch)
-    return this.directoryRead.promise;
-  const abort = new AbortController(),
-    storeId = this.client.serverInfo!.storeId!;
-  const promise = (async () => {
-    const pager = sidebarPages(this);
+  const storeId = this.client.serverInfo!.storeId!;
+  const pager = sidebarPages(this);
+  if (incremental && pager && this.directory?.storeId === storeId && !this.directoryUnavailable) {
+    const abort = new AbortController();
+    this.projectPageAbort = abort;
+    try {
+      const update = await pager.readProjectPage(this.client, this.directory, abort.signal);
+      this.assertGeneration(generation);
+      abort.signal.throwIfAborted();
+      if (
+        epoch !== this.directoryEpoch ||
+        this.client.serverInfo?.storeId !== storeId ||
+        sidebarPages(this) !== pager ||
+        this.directory?.storeId !== storeId
+      )
+        throw new ClientError('directory_identity_conflict');
+      if (update) {
+        const updated = update.apply(this.directory);
+        const selected = this.controller.snapshot?.view.session;
+        if (selected?.deletedAt === null && !updated.sessions.some((row) => row.id === selected.id))
+          updated.sessions.push(selected);
+        this.directorySessionIndexes = new Map(
+          updated.sessions.map((row, index) => [row.id, index]),
+        );
+        updated.paging.revision = ++this.directoryRevision;
+        this.directory = {
+          ...updated,
+          sessions: this.applyDirectoryMessageActivity(updated.sessions),
+        };
+        return this.directory;
+      }
+    } finally {
+      if (this.projectPageAbort === abort) this.projectPageAbort = undefined;
+    }
+  }
+  if (this.directoryRead?.generation === generation && this.directoryRead.epoch === epoch) {
+    const reading = this.directoryRead;
+    if (!incremental) return reading.promise;
+    await reading.promise;
+    this.assertGeneration(generation);
+    if (epoch !== this.directoryEpoch) throw new ClientError('directory_observation_changed');
+    return this.readDirectory();
+  }
+  const abort = new AbortController();
+  const snapshot = async (): Promise<NativeDirectory> => {
+    const revision = this.directoryRevision;
     const selected = this.controller.snapshot?.view.session;
     const page = pager ? await pager.read(this.client, storeId, selected, abort.signal) : undefined;
     const registeredWorkspaces =
@@ -844,6 +888,9 @@ export async function readDirectory(this: NativeCaller): Promise<NativeDirectory
     abort.signal.throwIfAborted();
     if (epoch !== this.directoryEpoch || this.client.serverInfo?.storeId !== storeId)
       throw new ClientError('directory_identity_conflict');
+    // A continuation published while this snapshot was being assembled. Never
+    // replace its rows with an older directory or discard unrelated changes.
+    if (pager && revision !== this.directoryRevision) return snapshot();
     const observed = snapshotCursor === undefined ? undefined : BigInt(snapshotCursor);
     this.directorySnapshotCursor = observed;
     this.directorySessionIndexes = new Map(sessions.map((session, index) => [session.id, index]));
@@ -871,7 +918,7 @@ export async function readDirectory(this: NativeCaller): Promise<NativeDirectory
     this.directory = {
       storeId,
       workspaces,
-      ...(page ? { paging: page.paging } : {}),
+      ...(page ? { paging: { ...page.paging, revision: ++this.directoryRevision } } : {}),
       sessions: this.applyDirectoryMessageActivity(sessions),
       canReadWebSearchSettings:
         this.client.serverInfo!.capabilities.includes('web_search_settings'),
@@ -898,7 +945,8 @@ export async function readDirectory(this: NativeCaller): Promise<NativeDirectory
     if (rootAvailabilityChanged && this.observer)
       this.scheduleSelectionRefresh(this.observer.signal);
     return this.directory;
-  })().catch((error) => {
+  };
+  const promise = snapshot().catch((error) => {
     if (generation === this.generation && epoch === this.directoryEpoch)
       this.directoryUnavailable = true;
     if (abort.signal.aborted && epoch !== this.directoryEpoch)
@@ -1231,6 +1279,7 @@ export function observeExecution(this: NativeCaller, view: SessionView) {
     })),
     compressionProgress: view.compressionProgress,
     compressionContextUsage: view.compressionContextUsage,
+    sessionUsage: view.sessionUsage,
   };
   this.executionObservation = history.length
     ? {

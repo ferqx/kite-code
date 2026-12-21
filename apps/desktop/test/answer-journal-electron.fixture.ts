@@ -213,8 +213,11 @@ try {
   metadata = cold.answerSubmissions!.find((r) => r.request.commandId === commandId)!;
   assert.equal(cold.selection!.session.id, 'other');
   assert.equal(metadata.association, 'unavailable');
-  assert.deepEqual((await row()).intent, original.intent);
-  assert.equal((await row()).phase, 'accepted');
+  const compact = await row();
+  const { answer: _answer, ...header } = original.intent.request;
+  assert.deepEqual(compact.intent, { ...original.intent, request: header });
+  assert.equal(compact.receiptVersion, 1);
+  assert.equal(compact.phase, 'accepted');
   assert.equal(await app.evaluate('globalThis.__coldPosts'), 0);
   const exactCommandPath = `/v1/commands/${encodeURIComponent(commandId)}`;
   assert.deepEqual(await app.evaluate('globalThis.__coldGets'), [
@@ -253,7 +256,7 @@ try {
     }),
   );
   console.log(
-    'Native cold answer assertions: original identity/body/digests retained across SIGKILL; original Run completed; original execution effect once; cold lost GET then exact original GET; zero cold POST; selection unchanged',
+    'Native cold answer assertions: original identity/body/digests retained while unresolved across SIGKILL and compacted after exact verified receipt; original Run completed; original execution effect once; cold lost GET then exact original GET; zero cold POST; selection unchanged',
   );
 } catch (error) {
   console.error(error);

@@ -357,6 +357,16 @@ export function registerNativeIpc(options: {
   let unwatchPreviewRoot: (() => void) | undefined;
   const openingPreviews = new Map<number, PreviewOpen>();
   const localFiles = new Map<string, LocalFilePreview | NativeUploadedFilePreview>();
+  const restoredUploadLeases = new WeakSet<NativeUploadedFilePreview>();
+  const verifyPreviewSource = (
+    file: LocalFilePreview | NativeUploadedFilePreview,
+    expectedSourceIdentity?: string,
+  ) => {
+    if (expectedSourceIdentity !== undefined && file.sourceIdentity !== expectedSourceIdentity) {
+      file.release();
+      throw Error('local_preview_changed');
+    }
+  };
   const registerLocalFile = (file: LocalFilePreview | NativeUploadedFilePreview) => {
     if (localFiles.size >= 32) {
       const oldest = localFiles.keys().next().value!;
@@ -576,10 +586,12 @@ export function registerNativeIpc(options: {
           assertNativeSender(event, options.window(), options.rendererUrl);
           original.check();
         });
+        verifyPreviewSource(file, request.expectedSourceIdentity);
         registerLocalFile(file);
         value = {
           kind: 'input.file.preview',
           handleId: file.id,
+          sourceIdentity: file.sourceIdentity,
           name: original.name,
           mediaType: file.mediaType,
           ...original.scope,
@@ -588,9 +600,19 @@ export function registerNativeIpc(options: {
         const { scope, preview: candidate } = caller.uploadedFilePreview(request);
         await candidate.verifyAccess();
         assertNativeSender(event, options.window(), options.rendererUrl);
-        let existing = [...localFiles.values()].find(
-          (file) => file instanceof NativeUploadedFilePreview && file.key === candidate.key,
-        );
+        verifyPreviewSource(candidate, request.expectedSourceIdentity);
+        if (request.expectedSourceIdentity !== undefined) restoredUploadLeases.add(candidate);
+        // Restoration owns a new exact lease. A late cleanup from another
+        // admission must not revoke this view's independently reacquired handle.
+        let existing =
+          request.expectedSourceIdentity === undefined
+            ? [...localFiles.values()].find(
+                (file) =>
+                  file instanceof NativeUploadedFilePreview &&
+                  !restoredUploadLeases.has(file) &&
+                  file.key === candidate.key,
+              )
+            : undefined;
         if (existing) {
           try {
             existing.check();
@@ -605,6 +627,7 @@ export function registerNativeIpc(options: {
         value = {
           kind: 'input.file.preview',
           handleId: file.id,
+          sourceIdentity: file.sourceIdentity,
           name: file.name,
           mediaType: file.mediaType,
           ...scope,
@@ -857,16 +880,14 @@ export function registerNativeIpc(options: {
       } else if (request.method === 'outputs.preview.control') {
         caller.checkOutputGeneration(request.generation);
         if (!preview) throw Error('preview_replaced');
-        if (preview.isLocal(request.previewId, request.generation)) {
-          await preview.control(request.previewId, request.generation, request.control);
-          return { ok: true, value: null };
+        if (!preview.isLocal(request.previewId, request.generation)) {
+          const interaction = await preview.readInteraction(
+            request.previewId,
+            request.generation,
+            false,
+          );
+          caller.checkOutputScope(request.generation, interaction.target);
         }
-        const interaction = await preview.readInteraction(
-          request.previewId,
-          request.generation,
-          false,
-        );
-        caller.checkOutputScope(request.generation, interaction.target);
         value =
           (await preview.control(request.previewId, request.generation, request.control)) ?? null;
       } else if (request.method === 'outputs.preview.bounds') {
@@ -1050,10 +1071,12 @@ export function registerNativeIpc(options: {
                 throw Error('local_preview_replaced');
             },
           );
+          verifyPreviewSource(file, request.expectedSourceIdentity);
           registerLocalFile(file);
           value = {
             kind: 'messageFile.preview',
             handleId: file.id,
+            sourceIdentity: file.sourceIdentity,
             name: file.name,
             mediaType: file.mediaType,
             ...scope,

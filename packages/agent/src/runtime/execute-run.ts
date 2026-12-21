@@ -10,7 +10,7 @@ import {
   isSystemContextSource,
   type SourceRequest,
 } from '../context';
-import { frozenModelInputLimit } from '../context-estimate';
+import { runtimeModelInputLimit } from '../context-estimate';
 import { type SkillReceiptCursor, selectedSkillReads } from '../context-skill-receipts';
 import { DesktopWebApprovalPaused, PendingUserCancellation } from '../execution';
 import { isRegisteredSkillReadTool } from '../execution/definition-owner';
@@ -1014,7 +1014,7 @@ export async function executeRunWithThread(
         compressionSummaryMessages,
         scope.bindings.tools,
         undefined,
-        frozenModelInputLimit(run.configuration, modelId),
+        runtimeModelInputLimit(run.configuration, modelId, windowBudget?.usableInputTokens),
         localImages,
         session.parentSessionId === null ? imageGuidance : undefined,
         historySnapshot,
@@ -1044,6 +1044,7 @@ export async function executeRunWithThread(
       overflow?: ContextOverflowRecovery,
       skipAutomatic = false,
       signal = controller.signal,
+      refusal?: import('../context-estimate').FinalContextBudgetRefusal,
     ): Promise<ModelMessage[]> => {
       signal.throwIfAborted();
       localImages.clear();
@@ -1082,9 +1083,8 @@ export async function executeRunWithThread(
       );
       const assembled = await prepareModelHistory(compressionOnly, signal);
       if (compressionOnly || skipAutomatic || !selectedCompressor?.shouldCompress) return assembled;
-      const compressed = await compress(assembled, 'automatic', overflow, signal);
-      // An admitted input invalidates the old summary, not the one reduced
-      // business dispatch. Rebuild from the persisted correction.
+      const compressed = await compress(assembled, 'automatic', overflow, signal, refusal);
+      // Admitted input invalidates the old summary: rebuild from persisted correction.
       if (compressed === 'refresh') return messages(overflow, false, signal);
       if (!compressed) {
         if (overflow) throw new AgentError('model_context_overflow');
@@ -1469,7 +1469,7 @@ export async function executeRunWithThread(
           undefined,
           scope.bindings.tools,
           undefined,
-          frozenModelInputLimit(run.configuration, modelId),
+          runtimeModelInputLimit(run.configuration, modelId, windowBudget?.usableInputTokens),
           resetImages,
         );
         if (resetImages.size) {

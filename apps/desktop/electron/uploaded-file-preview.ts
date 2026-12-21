@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { AgentClient } from '@kite-ai/client';
 import { writeVerifiedFile } from './output-files';
 
@@ -17,7 +17,14 @@ export class NativeUploadedFilePreview {
   private readonly source: {
     key: string;
     name: string;
-    reference: { size: string; hash: string; mediaType: string };
+    reference: {
+      size: string;
+      hash: string;
+      mediaType: string;
+      id?: string;
+      storeId?: string;
+      sessionId?: string;
+    };
     inputFile?: boolean;
     check: () => void;
     verify: (signal: AbortSignal) => Promise<void>;
@@ -44,6 +51,22 @@ export class NativeUploadedFilePreview {
   }
   get mediaType() {
     return this.source.reference.mediaType;
+  }
+  get sourceIdentity() {
+    const { id, storeId, sessionId, hash, size, mediaType } = this.source.reference;
+    return createHash('sha256')
+      .update(
+        JSON.stringify([
+          'uploaded-preview-reference-v1',
+          id ?? null,
+          storeId ?? null,
+          sessionId ?? null,
+          hash,
+          size,
+          mediaType,
+        ]),
+      )
+      .digest('hex');
   }
   get supportsEditRequests() {
     return !!this.source.inputFile;

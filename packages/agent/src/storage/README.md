@@ -354,7 +354,7 @@ Session 每项附有限 `activity`：准确 active Run 优先、否则 latest Ru
 
 活动 Run 的目录摘要另含可选 `executionOwner: held/unheld/unknown`，由 [Store adapter](../sqlite.ts) 在 SQL 快照后，对准确 root Session 的既有排他锁做同步 shared probe。探针只读打开现存私有锁文件，不创建文件、不写 owner generation、不结算历史；确定争用才返回 held，缺失／校验或系统错误保 unknown，成功取得并释放才返回 unheld。释放失败保原锁并使读取失败，不能伪造 unheld。锁观察与 SQL 快照分开，held 不证明模型仍在推进，unheld 不证明外部资源清理完成；恢复／派发继续核原合同。无 active Run 的历史和独立未结算 Job 不增加此字段。
 
-目录按当前页根会话走既有会话游标索引，从最新事件向前找首条消息更新或 Fork 记录。Run 先走唯一活动索引，再按会话查最新一条。两处均读取原事务，避免为目录摘要聚合整个会话历史。最新记录时间无效时保持未知。`activity.run.sortAt` 与项目最近页按同一规则取最后一条已保存、非继承的用户消息时间，首次输入前可使用 Fork 创建时间。运行结束保留该值，消息活动时间独立更新。 [目录回归](../../../../tests/isolated/unified-agent/directory.test.ts)
+目录按当前页根会话走既有会话游标索引，从最新事件向前找首条消息更新或 Fork 记录。按命中的游标单独读取事件时间，避免每页都物化完整的 `recorded_event` 视图。[分页查询计划回归](../../test/isolated/storage/recent-workspace-directory.test.ts)Run 先走唯一活动索引，再按会话查最新一条。两处均读取原事务，避免为目录摘要聚合整个会话历史。最新记录时间无效时保持未知。`activity.run.sortAt` 与项目最近页按同一规则取最后一条已保存、非继承的用户消息时间，首次输入前可使用 Fork 创建时间。运行结束保留该值，消息活动时间独立更新。 [目录回归](../../../../tests/isolated/unified-agent/directory.test.ts)
 
 2026-12-09 在 Windows x64／Bun 1.4.4 的同一 SQLite 内存库中，对照 `fae4e2761` 和新查询。64 个根会话、每个 10,000 条合成事件，其中 32 个活动 Run 含发起消息。预热后交替运行各 13 次，核对每次目录结果及新增的活动排序时间。目录页读取中位数由 80.31 ms 降到 2.57 ms，约 31 倍。耗时仅覆盖 SQLite 查询与目录投影。
 

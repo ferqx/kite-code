@@ -179,7 +179,13 @@ export default {
   'previousApproval': 'Previous approval',
   'nextApproval': 'Next approval',
   'about': 'About {0}',
+  'contextInputBudgetUsage': 'Usable input budget: {0}',
+  'previousContextEstimate': 'Previous estimate {0} (updating)',
+  'previousEstimatedTotalTokens': 'Previous estimate {0} / {1} total tokens (updating)',
   'estimatedTotalTokens': 'Estimated {0} / {1} total tokens',
+  'reportedTotalTokens': 'Measured baseline + estimated addition: {0} / {1} tokens',
+  'contextBreakdownLocalEstimate':
+    'Category values are independent local estimates; they need not add up to the measured total.',
   'planReview': 'Plan review',
   'interactionHistoryBridgeAwaitingAnswer': 'Awaiting answer',
   'answerSaved': 'Answer saved',

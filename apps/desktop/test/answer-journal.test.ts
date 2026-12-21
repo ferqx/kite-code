@@ -294,7 +294,9 @@ test('save failure issues zero POST; successful prepare persists exact original 
   const row = f.data.answers()[0]!;
   expect(row.phase).toBe('unknown');
   expect(row.intent.request.expectedRevision).toBe(card.revision);
-  expect(row.intent.requestDigest).toBe(answerRequestDigest(card.id, row.intent.request));
+  expect(row.intent.requestDigest).toBe(
+    answerRequestDigest(card.id, row.intent.request as AnswerInteractionRequest),
+  );
   const cold = f.controller();
   await cold.selectSession('s');
   await expect(
@@ -424,11 +426,15 @@ test('submit accepts only the exact applied saved decision; imprecise replies re
     expect(calls).toBe(1);
     expect(f.data.answers()[0]!.phase).toBe(field === 'correct' ? 'accepted' : 'unknown');
     expect(c.interactionSubmissions[0]!.phase).toBe(field === 'correct' ? 'accepted' : 'unknown');
-    expect(f.data.answers()[0]!.intent.request.answer).toEqual({
-      kind: 'approval',
-      decision: 'approve',
-      optionId: 'once',
-    });
+    if (field === 'correct') {
+      expect(f.data.answers()[0]!.receiptVersion).toBe(1);
+      expect(f.data.answers()[0]!.intent.request.answer).toBeUndefined();
+    } else
+      expect(f.data.answers()[0]!.intent.request.answer).toEqual({
+        kind: 'approval',
+        decision: 'approve',
+        optionId: 'once',
+      });
   }
 });
 

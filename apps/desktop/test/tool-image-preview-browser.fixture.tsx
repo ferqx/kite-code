@@ -195,8 +195,9 @@ function App() {
   const [stage, setStage] = useState('running'),
     [selection, setSelection] = useState(1);
   const [expanded, setExpanded] = useState<boolean>();
-  const complete = stage === 'succeeded' || stage === 'batch';
-  const imageCount = stage === 'batch' ? 10 : 1;
+  const mcp = stage === 'mcp-images';
+  const complete = stage === 'succeeded' || stage === 'batch' || mcp;
+  const imageCount = stage === 'batch' ? 10 : mcp ? 2 : 1;
   const references = Array.from({ length: imageCount }, (_, i) => ({
     ...ref,
     id: `image-${i + 1}`,
@@ -210,11 +211,19 @@ function App() {
   const currentMessage = { ...message, content: receiptContent, id: `message-${selection}` };
   const currentExecution = {
     ...execution,
+    ...(mcp
+      ? {
+          kind: 'tool',
+          definitionId: `mcp.fixture.${'a'.repeat(32)}`,
+          authorization: { dispatched: true },
+        }
+      : {}),
     result: {
       outcome: 'succeeded',
       content: receiptContent,
       artifactRefs: references,
-      modelImages: references,
+      modelImages: mcp ? references.slice(0, 1) : references,
+      ...(mcp ? { details: { mcpDelivery: 1 } } : {}),
     },
   } as unknown as Execution;
   const generation = stage.startsWith('generat');
@@ -482,6 +491,51 @@ function App() {
                 renderImages: (model, fact, available) =>
                   fact?.images?.length
                     ? messageImages(originals.get(model.id)!, fact.images, available)
+                    : null,
+              })
+            }
+          />
+        ) : mcp ? (
+          <Conversation
+            selected
+            connected
+            loading={false}
+            saveReading={() => {}}
+            messages={[
+              desktopToolMessage(
+                {
+                  definitionId: currentExecution.definitionId,
+                  definitionVersion: currentExecution.definitionVersion,
+                  status: 'succeeded',
+                  images: nativeToolImages(currentExecution),
+                },
+                currentMessage.id,
+                'Original MCP image result',
+              ),
+            ]}
+            renderToolActivity={(items, controls) =>
+              renderNativeToolGroup(items, controls, {
+                tools: [
+                  {
+                    definitionId: currentExecution.definitionId,
+                    definitionVersion: currentExecution.definitionVersion,
+                    messageId: currentMessage.id,
+                    executionId: currentExecution.id,
+                    status: 'succeeded',
+                    resultRevision: '1',
+                    authorization: { dispatched: true },
+                    images: nativeToolImages(currentExecution),
+                  },
+                ],
+                retainedFact: () => undefined,
+                liveTools: [],
+                executionUnconfirmed: false,
+                observationUnavailable: false,
+                diagnostics: false,
+                renderOriginal: () => null,
+                renderImages: (_model, fact, available) =>
+                  fact?.images?.length
+                    ? messageImages(currentMessage, fact.images, available)
                     : null,
               })
             }

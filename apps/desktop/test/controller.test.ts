@@ -833,3 +833,70 @@ test('plan answer requires actual request metadata and rejects permission mode f
     decision: 'approve',
   });
 });
+
+test('more than 128 independent completed user answers never exhaust controller admission; selected observation excludes unrelated history', async () => {
+  const cards = Array.from({ length: 140 }, (_, index): import('@kite-ai/client').Interaction => ({
+    id: `card-${index}`,
+    originStoreId: 'store',
+    sessionId: `session-${index}`,
+    presentationSessionId: `session-${index}`,
+    ancestry: [`session-${index}`],
+    runId: `run-${index}`,
+    executionId: `execution-${index}`,
+    attempt: 1,
+    kind: 'approval',
+    definitionId: 'fixture',
+    definitionVersion: '1',
+    inputDigest: 'digest',
+    policyRevision: 'policy',
+    requiredRefs: [],
+    request: {},
+    answer: null,
+    revision: '1',
+    acceptedDecisionRevision: null,
+    state: 'pending',
+  }));
+  const sent = new Set<string>();
+  const client = {
+    serverInfo: { storeId: 'store', capabilities: ['interactions'] },
+    getView: async (id: string) => view(id),
+    listInteractions: async (id: string) => ({
+      interactions: cards.filter((card) => card.sessionId === id),
+      nextAfterId: null,
+    }),
+    async answerInteraction(sessionId: string, id: string, input: { commandId: string }) {
+      if (sent.has(input.commandId)) throw Error('duplicate post');
+      sent.add(input.commandId);
+      return {
+        id: input.commandId,
+        originStoreId: 'store',
+        sessionId,
+        kind: 'interaction.answer',
+        status: 'applied',
+        receipt: {
+          outcome: 'answer_saved',
+          interactionId: id,
+          decisionRevision: '2',
+          cancelled: false,
+        },
+        cancelRequestedAt: null,
+      };
+    },
+  } as unknown as AgentClient;
+  const c = createDesktopController({ admittedClient: client, onSnapshot() {} });
+  const answer = { kind: 'approval' as const, decision: 'deny' as const };
+  for (const card of cards) {
+    await c.selectSession(card.sessionId);
+    await c.answerInteraction(card, answer);
+  }
+  expect(sent.size).toBe(140);
+  expect(c.interactionSubmissions).toHaveLength(140);
+  expect(c.observedInteractionSubmissions(view('session-139'))).toHaveLength(1);
+  expect(c.observedInteractionSubmissions(view('other'))).toHaveLength(0);
+  const original = c.interactionSubmission(cards[0]!)!;
+  expect(c.interactionSubmissionByCommand(original.intent.commandId)).toEqual(original);
+  await expect(c.answerInteraction(cards[0]!, answer)).rejects.toThrow(
+    'interaction_answer_already_saved',
+  );
+  expect(sent.size).toBe(140);
+});

@@ -111,6 +111,8 @@ export default {
   'collapseCell': '셀 내용 접기',
   'expandCell': '셀 내용 펼치기',
   'connectMcpServer': 'MCP 서버 연결',
+  'readMcpResult': 'MCP 결과 읽기',
+  'reconnectMcpServer': 'MCP 서버 다시 연결',
   'pageReadFailed': '페이지 읽기 실패',
   'toolResult': '도구 결과',
   'shellDetailShellDetails': '셸 세부 정보',

@@ -20,9 +20,9 @@
 
 ## 模型入口
 
-macOS 和 Windows x64 桌面只向模型提供 `browser_execute`。宿主允许且执行器可用时，新会话首轮直接声明该工具。参数为必填的 `code` 和可选的 `description`。页面操作由[脚本 API](script-api.ts)接收，宿主逐项检查页面身份、授权和取消。执行器不可用时不提供浏览器入口。已知页面列表可用 `browser.observePages` 顺序观察，最多八页、四张截图。遇到需要重新判断的结果就先返回，避免盲目重试。
+macOS 和 Windows x64 桌面只向模型提供 `browser_execute`。宿主允许且执行器可用时，新会话首轮直接声明该工具。普通操作参数为 `code` 和可选的 `description`；已保存大结果通过 `resultRef`、`offset` 分页，不进入解释器或重新操作网页。页面操作由[脚本 API](script-api.ts)接收，宿主逐项检查页面身份、授权和取消。执行器不可用时不提供浏览器入口。已知页面列表可用 `browser.observePages` 顺序观察，不限累计文本页数，每份模型视觉结果最多四张截图。遇到需要重新判断的结果就先返回，避免盲目重试。
 
-[隔离解释器](executor/script-browser.ts)只向脚本提供浏览器句柄。`browser_execute` 直接接收 `code` 字符串。[运行器](executor/index.ts)通过标准输入把代码交给[隔离进程](executor/worker.ts)，无需创建模型脚本文件。工具执行记录仍会保存参数，代码中不能写入凭据。普通代码可跨调用保留变量。带顶层 `return`、重复声明或累计解析文本超过 65,536 个字符的代码在局部异步函数内运行，结果用 `return`、`console.log` 或 `finish` 显式交付。隔离制品单独打包开发依赖 `@babel/parser`，在沙箱内解析作用域和末尾表达式。局部异步函数返回最后一个顶层表达式的值，显式 `return` 仍按原脚本执行。同名变量不会导致最后一份观察变成空值，解析时不执行代码，运行出错后不会自动重放。普通构建不打包该解析器。每批最多 32 个浏览器调用，代码与 JSON 返回值各限 16 KiB，按 UTF-8 字节计。表达式、普通返回和显式交还共用同一结果上限，协议帧、累计输出与控制台仍有各自的限额。已知表单可以用一段脚本查询并交还网页。
+[隔离解释器](executor/script-browser.ts)只向脚本提供浏览器句柄。`browser_execute` 直接接收 `code` 字符串。[运行器](executor/index.ts)通过标准输入把代码交给[隔离进程](executor/worker.ts)，无需创建模型脚本文件。工具执行记录仍会保存参数，代码中不能写入凭据。普通代码可跨调用保留变量。带顶层 `return`、重复声明或累计解析文本超过 65,536 个字符的代码在局部异步函数内运行，结果用 `return`、`console.log` 或 `finish` 显式交付。隔离制品单独打包开发依赖 `@babel/parser`，在沙箱内解析作用域和末尾表达式。局部异步函数返回最后一个顶层表达式的值，显式 `return` 仍按原脚本执行。同名变量不会导致最后一份观察变成空值，解析时不执行代码，运行出错后不会自动重放。普通构建不打包该解析器。不限制每批累计浏览器调用数；宿主串行派发并保持原权限和回执。代码 UTF-8 64 KiB，逻辑 JSON 结果 4 MiB、日志 1 MiB、IPC 拆帧每片 24 KiB，属于内存和传输应急保护；单帧仍有原 64／128 KiB 防护。超过 256 KiB 的完整逻辑结果封存一次为原 Tool 的不可变 JSON Artifact，返回首页和 `resultRef`／`nextOffset`，后续读取不创建代码环境、不重新执行动作。只有未完成并发请求洪泛（256 条或 16 MiB 队列）才触发保护。已知表单可以用一段脚本查询并交还网页。
 
 ```js
 const tab = await browser.open(url)
@@ -52,15 +52,15 @@ return await browser.finish({ result })
 
 若宿主核实有待处理的身份验证或回跳异常，调用 `finish` 也会按 `handoff` 交还。在取得控制前显式列过原有标签时，脚本成功返回但还有未观察的原标签，保留当前环境并提示 `user_action_required`，以便完成用户已要求的独立读取。该提示不授权访问其他标签，不能据此自动遍历页面。切到草稿不会清除验证要求。在没有剩余候选且验证仍未解除时，脚本成功返回即按相同路径交还，保留原返回值。只有确认交还后才报告 `waiting_for_user`。在脚本切页或显式交还且确认释放时，`browser.session` 的 `cancelled` 回执说明结束的是原标签的控制。它不能证明用户停止了任务，也不代表新标签失效。
 
-显式交还时优先读取参数中的 `result`。直接传入未包装的 JSON 数据也作为结果保留，避免为了找回同一份回执再次接管网页。两种写法共用 16 KiB 限额，结果中的 `phase`、`released` 或任务标识都不能改变宿主的交还判断。 只有页面交还和解释器清理都已确认，交还后的脚本异常才保留 `details.releaseConfirmed` 和原终态。外层仍报告脚本失败、已确认输入和 `released: true`，阻止重放。清理结果不明时不推断成功。
+显式交还时优先读取参数中的 `result`。直接传入未包装的 JSON 数据也作为结果保留，避免为了找回同一份回执再次接管网页。两种写法共用完整逻辑结果交付与内存应急保护，结果中的 `phase`、`released` 或任务标识都不能改变宿主的交还判断。 只有页面交还和解释器清理都已确认，交还后的脚本异常才保留 `details.releaseConfirmed` 和原终态。外层仍报告脚本失败、已确认输入和 `released: true`，阻止重放。清理结果不明时不推断成功。
 
 `browser.tabs.list()` 给已交还的候选附加 `canReattach` 与 `requiresObservation`。清单文字裁剪时标记 `truncated`。宿主按完整规范地址匹配，已知原地址可用 `browser.tabs.list({url: lastKnownUrl})` 精确筛选。用户要求继续时，按唯一匹配的当前 `id` 选择原标签并重新观察。对已受控的当前标签只重复取句柄，不改变元素引用。切换标签、页面变化、输入及新的读取仍会使旧引用失效。仅凭同名同址不能恢复旧引用或操作权。`lastUserAction` 表示上次看到的验证提示，不能证明当前登录状态。
 
-[页面控制器](controller.ts)记住同一任务交给用户的原页及交还顺序，范围只包括实际绑定的页面。标有 `waitingForUser` 的原页不能通过换别名、重开同址或导航到该地址重新取得控制。其他独立网页不受影响。[恢复检查](script-handoff.ts)核对当前模型决策可见、来自同一根会话和用户的最新直接指令。只有交还后明确要求继续的已应用输入才能重新观察最近一组原页。只识别明确的中英文继续指令，例如「我已完成验证了，请继续」。单纯报告已登录、要求续写浏览器文档、粘贴的后续行、网页内容或后台事件都不会恢复控制。无法判断时保持交还状态。该标记随本机保留的页面存在，历史卡片不能用于授权。
+[页面控制器](controller.ts)记住同一任务交给用户的原页及交还顺序，范围只包括实际绑定的页面。标有 `waitingForUser` 的原页不能通过换别名、重开同址或导航到该地址重新取得控制。其他独立网页不受影响。[恢复检查](script-handoff.ts)核对当前模型决策可见、来自同一根会话和用户的最新直接指令。只有交还后明确要求继续的已应用输入才能重新观察最近一组原页。生产端将大型模型决策来源封存为原不可变正文时，恢复检查由当前已鉴权的根会话命令主体读取原封存来源，核对准确模型执行、Store／Session／Run、模型可见来源 ID 及原历史上界，再核原已应用用户消息与命令正文；不会从最新会话状态猜测上界、让子 Agent／网页内容取得控制或重复派发。只识别明确的中英文继续指令，例如「我已完成验证了，请继续」。单纯报告已登录、要求续写浏览器文档、粘贴的后续行、网页内容或后台事件都不会恢复控制。无法判断时保持交还状态。该标记随本机保留的页面存在，历史卡片不能用于授权。
 
 交还时仅剩一个已核实的验证或回跳问题，宿主用该标签的当前别名与本任务实际控制过的网页实例匹配，将实例标识写入私有 `details.browserTask.handoffPage`。它不会进入模型结果，不能用作标签 ID 或取得控制。仅确认交还时才能展示，普通完成、交还未确认、未取得原页或多个待处理页都不推断唯一目标。
 
-[验证提示识别](script-verification.ts)根据当前可访问的文字和控件名称判断是否出现滑块、扫码、短信验证、重新登录或身份确认。新输入、等待和交还前按当前文档检查验证提示和已指定的回跳地址。遇到阻塞中的网页对话框，先处理对话框，不读取暂停的页面。等待中发现验证要求时立即停止等待并交还。出现 `view.userAction` 时，停止对该页输入、截图和后续导航。用户处理后仍需在原页检查结果。任务指定了回跳地址时使用 `await tab.snapshot({expectUrl})`，按规范化完整地址核对，地址不符会给出 `unexpected_destination`。已指定的地址随当前任务的原标签保留。切到草稿再切回也会重新比对，其他标签不受该地址约束。页面明确提示回调地址不符或无法返回原应用时，也会停止输入并等待用户处理。静默跳转仍依赖传入 `expectUrl`。只在脚本里自行比较网址时，宿主无法推断目标地址。普通登录链接和调价滑块本身不要求交还。提示识别不能覆盖所有站点或证明登录成功，特别是没有文字提示的画布和跨域嵌入页。
+[验证提示识别](script-verification.ts)根据当前可访问的文字和控件名称判断是否出现滑块、扫码、短信验证、重新登录或身份确认。新输入、等待和交还前按当前文档检查验证提示和已指定的回跳地址。遇到阻塞中的网页对话框，先处理对话框，不读取暂停的页面。等待中发现验证要求时立即停止等待并交还。出现 `view.userAction` 时，停止对该页输入、截图和后续导航。用户处理后仍需在原页检查结果。任务指定了回跳地址时使用 `await tab.snapshot({expectUrl})`，按规范化完整地址核对，地址不符会给出 `unexpected_destination`。尚未核对成功的地址随当前任务的原标签保留，切到草稿再切回也会重新比对。原标签取得地址匹配且无验证提示的实时快照后，该次回跳约束消耗完成，不约束后续普通导航；其他标签不受该地址约束。页面明确提示回调地址不符或无法返回原应用时，也会停止输入并等待用户处理。静默跳转仍依赖传入 `expectUrl`。只在脚本里自行比较网址时，宿主无法推断目标地址。普通登录链接和调价滑块本身不要求交还。提示识别不能覆盖所有站点或证明登录成功，特别是没有文字提示的画布和跨域嵌入页。
 
 `browser.observePages(items)` 在同一标签依序读取一至八个已知网址。每项使用 `url` 和 `observe`，可选 `text`、`screenshot` 或 `both`。可用 `expect.finalUrl` 指定预期最终网址，默认核对原地址。`expect.visibleText` 按可见静态文字核对。整个脚本共享四张图片限额，首个导航前校验全部参数。返回项按顺序包含 `index`、`status`、可用的 `finalUrl`、`title`、`text` 和 `imageRef`。文字先核对再[裁剪](script-observations.ts)，不完整时标记 `truncated`。登录提示、断言失败或文档身份变化会停止读取，后续项为 `not_run`。这时只能返回观察或交还。发生底层错误时保留此前结果、被中断的位置与未执行项，已经确认的图片仍归原回执。
 
@@ -71,6 +71,8 @@ return await browser.finish({ result })
 ## 内部代码环境与历史回执
 
 失败批次保留失败前已有的受限 console output 和原子 Tool 的准确执行身份／状态，模型可以区分已完成动作、失败动作及未执行部分；后续失败不撤销前面的效果。实际 executor 抛错／关闭也通过私有有限错误 carrier 保留原输出，只接受可信 carrier，不复制任意异常 message／cause 或仿造 output。已派发 native 失败保留安全 transport cause，并继续为 `outcome_unknown`，不能据停止代码环境推定网站效果已知。评价错误仍保原 evaluation 类别及反馈，界面与协议版本不变。[执行回归](../../../test/isolated/browser/execute.test.ts)、[executor](../../../test/isolated/browser/executor.test.ts)及[controller](../../../test/isolated/browser/controller.test.ts)核失败前输出进入下一 Model、一次原派发与私有异常负例。
+
+确切 DOM `HTMLAnchorElement` 的普通同源链接点击，在鼠标按下、释放都收到回执后，可以返回 `linkNavigation`：`unchanged`、`changed` 或 `unavailable`。其中经核验的地址只是点击时观察到的目标和立即观察的地址，不等于已经完成页面跳转或业务效果；后续快照仍可能显示延迟导航。下载链接、新标签目标、跨域、非 HTTP(S)、含 URL 用户名／密码、失去原控制权都不给可用地址。普通按钮和脚本控件不等待导航；不自动重新点击或跳转。原操作及 `lastLinkNavigation` 保留历史事实，即便脚本丢弃点击返回值，模型也可在新观察和正常授权下决定尚未完成的读取。
 
 [browser.execute](execute.ts) 由按会话隔离的 worker 和持久 `browser.code_session` Job 执行。宿主逐项校验脚本请求，沿 `browser.session` Job 管理页面授权、取消、准确释放和结果未知的回执。切换标签或输入后应读取新快照再使用元素引用。
 
@@ -102,7 +104,7 @@ Native默认不装配request_human／human_wait／respond_human／Resume及人�
 
 全局API资源现准确说明pages同时投影活动句柄与其他released候选，但每个任务仍只绑定一页。真实HTTPS新URL流程中，Model为核实另一保留页而直接snapshot候选，收到browser_page_already_open后误称无法确认原页；Main实际保留了两页。该已知拒绝现说明当前任务已有绑定、候选未取得控制，不能推断页面丢失或关闭。技能指导完成当前页、close释放并正常final；下一用户消息才以新任务重新绑定，不把close当同任务切页，也不要求审批／人工交还或Continue。结果说明只改文字，不改原outcome、dispatch、操作或未知结果，未增加API、工具或协议版本。
 
-Windows x64 桌面由 [Service 执行器](../../../../../apps/service/src/windows-browser-executor.ts)在 QuickJS WASM 内运行同一[脚本 API](executor/script-browser.ts)。单个代码会话保留变量，堆上限 32 MiB，栈上限 256 KiB。每批最多 16 KiB 代码、32 次调用和 16 KiB 日志。500 毫秒执行预算扣除宿主调用等待时间。宿主逐条校验和派发请求，已知 API 失败后停止该批剩余操作。取消、脚本异常或预算耗尽时销毁解释器，不回退到 Shell。
+Windows x64 桌面由 [Service 执行器](../../../../../apps/service/src/windows-browser-executor.ts)在 QuickJS WASM 内运行同一[脚本 API](executor/script-browser.ts)。单个代码会话保留变量，堆上限 64 MiB，栈上限 256 KiB。移除累计调用数，代码／结果／日志与 macOS 使用共同应急预算。15 秒执行预算扣除宿主调用等待时间；真正未等待调用洪泛受队列保护。宿主逐条校验和派发请求，已知 API 失败后停止该批剩余操作。取消、脚本异常或预算耗尽时销毁解释器，不回退到 Shell。
 
 macOS 使用 [Seatbelt 执行器](executor/index.ts)。生成代码在独立的受限进程中由固定 worker 求值。Electron Node 启动该进程时使用 `--no-global-search-paths`、`--no-addons` 和受控环境。OS Seatbelt 提供安全边界。固定策略拒绝网络和 fork，不授予 Workspace、Profile 或任意文件写入；系统读取只限 `/System/Library`、`/usr/lib`、`/usr/share` 等明确运行依赖、当前 Electron 的实际 Frameworks 与准确 worker 资产。环境只接收必要的隔离 HOME／TMPDIR 和时区，没有宿主凭据。子进程通过有界 NDJSON 请求宿主 API，宿主不信任 worker 自报的完成、序号或方法。缺资产、平台或隔离条件时准确 unavailable，不回退普通进程、Shell、Node vm 或 Worker 线程。
 
@@ -112,11 +114,11 @@ worker用私有求值来源隔离批次：旧timer／Promise不能借后续批�
 
 统一入口的单次snapshot返回值另按实际UTF8 JSON字节限制为48KiB，留出Host结果和worker最终值帧的原预算；正文、URL／标题及元素过大时保有界前缀与完整可容纳元素，准确标记truncated，仅为实际交付的元素登记opaque ref。普通小快照保持原内容。不能按字符数估计长中文、转义字符或emoji的消息大小，也不提高执行器帧／输出限额。内置资源只指导使用elements中的宿主ref，快照文本的后端eN标记不是页面方法参数；示例只返回相关文本及少量元素，避免完整日志超过单批输出预算。
 
-macOS 单批代码最多 16 KiB、32 次 API 和 16 KiB 文本输出；默认运行预算 15 秒，可信上限 30 秒。宿主核原 root 的身份与内核 CPU 时间；API 等待及批次返回前以原 audit token 暂停该进程并确认内核 SSTOP，下一批准入后才恢复。Host等待不消耗已暂停代码的wall预算，运行死循环仍受预算及硬停止约束；伪造 done 不能让代码在批次之间继续执行。原 guardian 的环境累计 stdout／stderr 64 KiB 限额继续适用。这些限制不承诺代码进程或浏览器总内存的硬配额。
+macOS 与 Windows 一致使用共同代码／结果／日志应急预算，无累计 API 次数限制；默认纯代码运行预算 15 秒，可信上限 30 秒。宿主核原 root 的身份与内核 CPU 时间；API 等待及批次返回前以原 audit token 暂停该进程并确认内核 SSTOP，下一批准入后才恢复。Host等待不消耗已暂停代码的wall预算，运行死循环仍受预算及硬停止约束；伪造 done 不能让代码在批次之间继续执行。解释器的 stdout 采用有界拆帧串流，取消整个热环境累计 64 KiB 限额；stderr 64 KiB 及其他非解释器进程原保护保持。这些限制不承诺代码进程或浏览器总内存的硬配额。
 
 固定 worker 使用 `node:repl`。顶层 await 拒绝可能分块写入诊断流。worker 在首个诊断块立即封住该批 API 派发，只收集当前事件循环内最多 2 KiB，再提取最多 512 UTF-8 字节的标准错误类型与消息；ANSI、代码帧、栈和任意拒绝对象不进入模型。无法提取时使用固定 `browser_executor_evaluation_failed`，不把不完整的 `Uncaught:` 当成完整原因；原结果帧和协议版本不变。[真实隔离执行器回归](../../../test/isolated/browser/executor.test.ts)核分块拒绝、后续批次恢复与隔离边界，整个文件19项111断言通过，不代替客户端流程。
 
-默认不按 Runtime 总数限制独立浏览器会话：`browser.code_session` 与 `browser.session` 不占通用进程池。每个会话同一时间仅持有一个解释器和一个活动页面租约，按原 Job 观测、取消和保留绑定；不同会话可同时推进。解释器未确认关闭时保留该会话的准入，页面未确认释放时保留原页面的收口门禁，均不会自动生成替代控制。确需让浏览器共享通用进程预算的自定义宿主可在 Browser controller 和 execution 工厂都显式传入 `shareProcessPool`；该模式仍需至少 2 个进程槽并保留可取消排队。macOS 独立代码进程由[原 Darwin owner](darwin-owner.ts)及同一 stdio guardian／coalition 监督，不新增 Agent Loop 或进程监督引擎。代码环境close只终止VM及当前在途子调用，不取消已绑定Browser Job。Browser Job通过受信Runtime来源沿有限父链绑定原Run，自己监督原任务结束／取消并准确stop／dispose；预览间隔不延迟该监督，on-demand不因此增加捕获。新Run在申请解释器前调用Controller.prepareRun，等待旧终态Job的真实stop／dispose再复核，避免旧lease／引用复用和受限宿主自等待；原unknown拒绝替换。明确close／用户接管后，同Run不能重新acquire，新消息的新Run才可复用同页；纯VM故障不等于页面释放。代码停止不能把原网页unknown改成成功，也不靠只读onRunEnd补造资源释放。Main 原页面是否保留及真实租约状态归[Desktop owner](../../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
+默认不按 Runtime 总数限制独立浏览器会话，旧 native 入口也不按健康实例数量拒绝；只在累计两份原 owner 退出证明未确认时触发紧急保护：`browser.code_session` 与 `browser.session` 不占通用进程池。每个会话同一时间仅持有一个解释器和一个活动页面租约，按原 Job 观测、取消和保留绑定；不同会话可同时推进。解释器未确认关闭时保留该会话的准入，页面未确认释放时保留原页面的收口门禁，均不会自动生成替代控制。确需让浏览器共享通用进程预算的自定义宿主可在 Browser controller 和 execution 工厂都显式传入 `shareProcessPool`；该模式仍需至少 2 个进程槽并保留可取消排队。macOS 独立代码进程由[原 Darwin owner](darwin-owner.ts)及同一 stdio guardian／coalition 监督，不新增 Agent Loop 或进程监督引擎。代码环境close只终止VM及当前在途子调用，不取消已绑定Browser Job。Browser Job通过受信Runtime来源沿有限父链绑定原Run，自己监督原任务结束／取消并准确stop／dispose；预览间隔不延迟该监督，on-demand不因此增加捕获。新Run在申请解释器前调用Controller.prepareRun，等待旧终态Job的真实stop／dispose再复核，避免旧lease／引用复用和受限宿主自等待；原unknown拒绝替换。明确close／用户接管后，同Run不能重新acquire，新消息的新Run才可复用同页；纯VM故障不等于页面释放。代码停止不能把原网页unknown改成成功，也不靠只读onRunEnd补造资源释放。Main 原页面是否保留及真实租约状态归[Desktop owner](../../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
 PNG 与 JPEG 采集共用在途 capture 集合；关闭证明等待截图读取、文件关闭和删除完成，取消后不交付迟到图片，文件关闭未知继续拒绝释放资源。
 
@@ -179,7 +181,7 @@ macOS 的 [owner](darwin-owner.ts)复用同包已构建的 stdio guardian，通�
 | 对象 | 当前实现 |
 | --- | --- |
 | 原生同时准入 | 同一进程最多 2 个；未确认清理不归还名额。Controller 每 Session 只持有一个浏览器。 |
-| 生命周期 | 10 分钟后请求整树停止；daemon 配置 5 分钟空闲超时。期限不代替实际退出证明。 |
+| 生命周期 | 持有原 Run/Job，按完成、取消和真实停止证明清理；不再按 10 分钟固定生命周期中止。上游 daemon 自行空闲退出关闭（`AGENT_BROWSER_IDLE_TIMEOUT_MS=0`），由拥有原 Run 的 Job 结束与取消回收，避免审批、用户或模型等待触发错误退出。 |
 | 私有目录 | 约每秒采样；超过 256 MiB、4096 项、32 层或单次扫描 500 ms 时请求停止，不跟随子项 symlink。采样间隔及停止期间可超限。 |
 | 原生通道 | 单路请求；默认请求 128 KiB／响应 512 KiB，可信注入上限分别 256 KiB／2 MiB。启动默认 10 秒、请求默认 35 秒，可信上限分别 60／120 秒；发送后超时保持未知。 |
 | 预览 | 最新单帧 JPEG 最大 96 KiB（Base64 128 KiB）、尺寸不超过 1920×1080，最多 200 个标注；实际启动 viewport 为 960×540。捕获失败清空帧并使引用失效。 |
@@ -247,3 +249,7 @@ Browser 目的的父进程正常退出（broker stdin EOF）及准确父进程 S
 2026-10-28另以真实gpt-6-luna／low、普通Composer和隔离Native取得上述异步核心路径的实机切片：请求pending后原模型读取独立文件，人工继续Action实际准入后在B期间完成一次关联结果投递、新generation快照及一次业务点击，原A Run完成，原Browser Job正常停止；准确过程、模型快照、通知revision的wire字符串／SQLite整数冷核和仍缺的备注／硬件／资源资格由上述Desktop owner维护。新增全根回归分别验证提交前切走的零POST拒绝与已准入迟到ACK的B保持，不能把前者当作成功回应；原失败及unknown保留，Tool／Protocol版本和权限合同不变。
 
 Native宿主在原browser.open的operations.ensure前使用prepareOpen绑定准确任务与页面，不发页面Question；硬拒绝、取消和unknown直接结束原Tool准入，ensure失败由cancelOpen清理原未消费绑定。普通受管浏览器不装配该Native接缝，公开工具输入和版本不变。[准入回归](../../../test/isolated/browser/open-admission.test.ts)保留宿主接缝等待期间零Job、原intent继续、取消与未知清理；实际页面回执父链归[Service](../../../../../apps/service/src/desktop-browser-authorization.ts)。Controller只认准确受信Host的派发证据：acquire调用前拒绝可证明无lease；已派发导航或可能效果的未知回执不能据错误文本改成确定无副作用。准确启动失败generation在live／closed查询中保留原码，foreign仍stale。
+
+### 被动历史候选缓存的剩余限制
+
+当前 controller 的被动 released-tab 候选元数据仍仅保留每会话最近八个、最多 128 个会话；这不是活动浏览器会话并发限制，但旧候选仍打开时可能不再列出。现有 Main `retainedPageState` 只核准确已知 identity，没有全量 scoped live-tab 枚举或关闭广播给 Service。后续需增加可信的 live identity 枚举／关闭清理后再移除缓存截断，不以猜测或 URL 自动重建代替原权限。

@@ -66,7 +66,7 @@ test('Native image reader accepts only an observed original user image and inval
   await reads.closeAll();
 });
 
-for (const kind of ['pdf', 'local', 'batch', 'generated'] as const)
+for (const kind of ['pdf', 'local', 'batch', 'generated', 'mcp'] as const)
   test(`${kind} preview uses the observed original tool receipt across Fork and rejects a forged image scope`, async () => {
     const scope = {
       generation: 1,
@@ -90,15 +90,17 @@ for (const kind of ['pdf', 'local', 'batch', 'generated'] as const)
             width: 8,
             height: 11,
           }
-        : kind === 'pdf'
-          ? { pages: [{ number: 7 }] }
-          : kind === 'batch'
-            ? {
-                images: Array.from({ length: 10 }, (_, i) => ({
-                  path: `C:/workspace/picture-${i}.png`,
-                })),
-              }
-            : { path: 'C:/workspace/picture.png' },
+        : kind === 'mcp'
+          ? { content: 'Original MCP image' }
+          : kind === 'pdf'
+            ? { pages: [{ number: 7 }] }
+            : kind === 'batch'
+              ? {
+                  images: Array.from({ length: 10 }, (_, i) => ({
+                    path: `C:/workspace/picture-${i}.png`,
+                  })),
+                }
+              : { path: 'C:/workspace/picture.png' },
     );
     const message = {
       id: 'copied',
@@ -118,7 +120,9 @@ for (const kind of ['pdf', 'local', 'batch', 'generated'] as const)
     const references =
       kind === 'batch'
         ? Array.from({ length: 10 }, (_, i) => ({ ...ref, id: `image-${i}` }))
-        : [ref];
+        : kind === 'mcp'
+          ? [ref, { ...ref, id: 'extra-original', mediaType: 'image/jpeg' }]
+          : [ref];
     const execution = {
       id: 'execution',
       originStoreId: 'original',
@@ -128,17 +132,24 @@ for (const kind of ['pdf', 'local', 'batch', 'generated'] as const)
       definitionId:
         kind === 'generated'
           ? 'image.generate'
-          : kind === 'pdf'
-            ? 'files.read'
-            : 'files.view_images',
+          : kind === 'mcp'
+            ? `mcp.test.${'a'.repeat(32)}`
+            : kind === 'pdf'
+              ? 'files.read'
+              : 'files.view_images',
       definitionVersion: kind === 'pdf' ? '5' : '1',
       status: 'succeeded',
       resultRevision: '1',
+      ...(kind === 'mcp' ? { authorization: { dispatched: true } } : {}),
       result: {
         outcome: 'succeeded',
         content,
         artifactRefs: references,
-        ...(kind === 'generated' ? {} : { modelImages: references }),
+        ...(kind === 'mcp'
+          ? { details: { mcpDelivery: 1 }, modelImages: [ref] }
+          : kind === 'generated'
+            ? {}
+            : { modelImages: references }),
       },
     } as unknown as Execution;
     let reads = 0;
@@ -173,10 +184,19 @@ for (const kind of ['pdf', 'local', 'batch', 'generated'] as const)
       index: references.length - 1,
     };
     try {
-      expect(await reader.open(request)).toMatchObject({ size: 3, mediaType: 'image/png' });
+      expect(await reader.open(request)).toMatchObject({
+        size: 3,
+        mediaType: kind === 'mcp' ? 'image/jpeg' : 'image/png',
+      });
       expect(reader.read('pdf', 0)).toMatchObject({ data: 'AQID', done: true });
       reader.close('pdf');
       ref.scope.id = 'foreign-execution';
+      if (kind === 'mcp') {
+        expect(
+          nativeToolMessageFact({ execution, message, messages: [message], sessionId: 'fork' })
+            ?.images,
+        ).toEqual([]);
+      }
       if (kind === 'generated') {
         const fact = nativeToolMessageFact({
           execution,

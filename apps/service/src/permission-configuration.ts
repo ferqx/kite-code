@@ -1144,6 +1144,10 @@ export function createDefaultPermissionConfiguration(options: {
         );
         const checkRequest = authorized.check?.request;
         const serverIdentity = selectedMcp.connectionIdentity(request);
+        const sourceFacts =
+          authorized.check && serverIdentity
+            ? await mcpSources.connectionReviewFacts(request)
+            : undefined;
         const decision =
           (serverIdentity || catalogueReference) &&
           authorized.check &&
@@ -1159,7 +1163,14 @@ export function createDefaultPermissionConfiguration(options: {
                     ...(catalogueReference
                       ? { untrustedMcpCatalogueEntry: catalogueReference }
                       : {}),
-                    ...(serverIdentity ? { selectedMcpServer: serverIdentity } : {}),
+                    ...(serverIdentity
+                      ? {
+                          selectedMcpServer: {
+                            ...serverIdentity,
+                            ...(sourceFacts ? { sourceFacts } : {}),
+                          },
+                        }
+                      : {}),
                   },
                 },
               }

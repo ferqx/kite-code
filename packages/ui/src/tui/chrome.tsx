@@ -243,31 +243,23 @@ export function TuiFooter({
       : facts.permissionMode === 'full'
         ? theme.warning
         : theme.muted;
-  const tokens =
-    facts.nextContext?.totalInputTokens ??
-    facts.context?.reportedInputTokens ??
-    facts.context?.estimate.totalInputTokens;
+  const tokens = facts.nextContext?.totalInputTokens ?? facts.context?.reportedInputTokens;
   const tokenText =
     tokens !== undefined && tokens >= 0
       ? tokens >= 1000
         ? `${(tokens / 1000).toFixed(1)}k`
         : formatNumber(tokens)
       : undefined;
+  const fullWindow = facts.nextContext?.contextWindowTokens;
+  const fullFraction =
+    facts.nextContext && fullWindow !== undefined && fullWindow > 0
+      ? facts.nextContext.totalInputTokens / fullWindow
+      : undefined;
   const contextText = facts.nextContext
-    ? `${tokenText} ${language === 'zh-CN' ? '下次上下文估算' : 'next context est.'}${facts.nextContext.utilization === undefined ? '' : ` (${Math.round(facts.nextContext.utilization * 100)}%)`}`
-    : facts.context?.utilization !== undefined
-      ? translate('stats.context', { percent: Math.round(facts.context.utilization * 100) })
-      : tokenText
-        ? `${tokenText} ${
-            facts.context?.reportedInputTokens !== undefined
-              ? language === 'zh-CN'
-                ? '上下文实测'
-                : 'context measured'
-              : language === 'zh-CN'
-                ? '上下文估算'
-                : 'context est.'
-          }`
-        : undefined;
+    ? `${tokenText} ${language === 'zh-CN' ? '下次上下文估算' : 'next context est.'}${fullFraction === undefined ? '' : ` (${Math.round(fullFraction * 100)}% ${language === 'zh-CN' ? '总窗口' : 'full window'})`}`
+    : tokenText
+      ? `${tokenText} ${language === 'zh-CN' ? '上次实际输入' : 'last actual input'}`
+      : undefined;
   const cache = facts.usage?.cachedInputTokens;
   const recordedInput = facts.usage?.inputTokens;
   const cachePct =

@@ -141,8 +141,9 @@ assert.deepEqual(
 );
 raw.close();
 for (let n = 3; n < 128; n++) await data.prepareFileRecovery(await plan(n));
-await assert.rejects(data.prepareFileRecovery(await plan(128)), /file_recovery_capacity_exceeded/);
-assert.equal((await data.fileRecoveries()).length, 128);
+assert.equal((await data.prepareFileRecovery(await plan(128))).created, true);
+assert.equal((await data.fileRecoveries()).length, 129);
+assert.equal((await data.prepareFileRecovery(await plan(128))).created, false);
 data.close();
 access.close();
 raw = sql();

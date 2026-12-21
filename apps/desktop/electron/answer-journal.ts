@@ -7,7 +7,9 @@ import type {
 } from '@kite-ai/client';
 import type { InteractionAnswerSubmission } from '../src/controller';
 import { verifyInteractionAnswerReceipt } from '../src/controller';
+import { isOrdinaryNativeApproval } from '../src/native-approval-priority';
 import type { NativeAnswerMetadata } from '../src/native-bridge';
+import { isNativeAskUserQuestion } from '../src/native-input';
 import { callerCanonical, callerDigest } from './caller-journal';
 
 export type NativeAnswerIntent = {
@@ -32,20 +34,56 @@ export type NativeAnswerIntent = {
   bodyDigest: string;
   requestDigest: string;
 };
-export type NativeAnswerRecord = {
+export type NativeFullAnswerRecord = {
   intent: NativeAnswerIntent;
   phase: 'submitting' | 'unknown' | 'accepted' | 'failed';
   verifiedRejection?: true;
   planModeExit?: 'pending' | 'resolved';
+  receiptVersion?: never;
 };
+export type NativeCompactAnswerRecord = {
+  receiptVersion: 1;
+  phase: 'accepted';
+  intent: Omit<NativeAnswerIntent, 'request'> & {
+    request: Omit<AnswerInteractionRequest, 'answer'> & { answer?: never };
+  };
+  verifiedRejection?: never;
+  planModeExit?: never;
+};
+export type NativeAnswerRecord = NativeFullAnswerRecord | NativeCompactAnswerRecord;
+export type NativeAnswerQuery =
+  | { commandId: string }
+  | { target: { storeId: string; interactionId: string; revision: string } }
+  | { observation: { storeId?: string; sessionId?: string } }
+  | { pendingPlanExits: true };
+/** Production SQL applies this filter before decoding payloads. The same predicate
+ * keeps legacy/in-memory implementations scoped if they return an audit list. */
+export function matchesAnswerQuery(row: NativeAnswerRecord, query: NativeAnswerQuery): boolean {
+  const { intent } = row;
+  if ('commandId' in query) return intent.request.commandId === query.commandId;
+  if ('target' in query)
+    return (
+      intent.scope.storeId === query.target.storeId &&
+      intent.interaction.id === query.target.interactionId &&
+      intent.interaction.revision === query.target.revision
+    );
+  if ('pendingPlanExits' in query) return row.planModeExit === 'pending';
+  return (
+    (row.phase !== 'accepted' && !(row.phase === 'failed' && row.verifiedRejection)) ||
+    row.planModeExit === 'pending' ||
+    (intent.scope.storeId === query.observation.storeId &&
+      intent.scope.sessionId === query.observation.sessionId)
+  );
+}
 export interface NativeAnswerData {
-  answers(): NativeAnswerRecord[];
+  answers(query?: NativeAnswerQuery): NativeAnswerRecord[];
   beginAnswer(record: NativeAnswerRecord): { created: boolean; value: NativeAnswerRecord };
   finishAnswer(
     commandId: string,
     phase: NativeAnswerRecord['phase'],
     verifiedRejection?: boolean,
     planModeExit?: NativeAnswerRecord['planModeExit'],
+    compactVerified?: boolean,
   ): NativeAnswerRecord;
 }
 const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -70,7 +108,10 @@ export const answerRequestDigest = (interactionId: string, request: AnswerIntera
     expectedRevision: request.expectedRevision,
     answer: request.answer,
   });
+export function validateAnswerRecord(raw: NativeFullAnswerRecord): NativeFullAnswerRecord;
+export function validateAnswerRecord(raw: unknown): NativeAnswerRecord;
 export function validateAnswerRecord(raw: unknown): NativeAnswerRecord {
+  const compact = !!raw && typeof raw === 'object' && Object.hasOwn(raw, 'receiptVersion');
   const proof = !!raw && typeof raw === 'object' && Object.hasOwn(raw, 'verifiedRejection');
   const planExit = !!raw && typeof raw === 'object' && Object.hasOwn(raw, 'planModeExit');
   closed(raw, [
@@ -78,6 +119,7 @@ export function validateAnswerRecord(raw: unknown): NativeAnswerRecord {
     'phase',
     ...(proof ? ['verifiedRejection'] : []),
     ...(planExit ? ['planModeExit'] : []),
+    ...(compact ? ['receiptVersion'] : []),
   ]);
   if (proof && (raw.phase !== 'failed' || raw.verifiedRejection !== true))
     throw Error('answer_storage_unavailable');
@@ -105,7 +147,12 @@ export function validateAnswerRecord(raw: unknown): NativeAnswerRecord {
     'inputDigest',
     'policyRevision',
   ]);
-  closed(intent.request, ['expectedStoreId', 'commandId', 'expectedRevision', 'answer']);
+  closed(intent.request, [
+    'expectedStoreId',
+    'commandId',
+    'expectedRevision',
+    ...(compact ? [] : ['answer']),
+  ]);
   const target = intent.interaction,
     request = intent.request;
   if (
@@ -132,6 +179,19 @@ export function validateAnswerRecord(raw: unknown): NativeAnswerRecord {
     !['submitting', 'unknown', 'accepted', 'failed'].includes(String(raw.phase))
   )
     throw Error('answer_storage_unavailable');
+  if (compact) {
+    if (
+      raw.receiptVersion !== 1 ||
+      raw.phase !== 'accepted' ||
+      proof ||
+      planExit ||
+      !['approval', 'question'].includes(String(target.kind)) ||
+      !hash(intent.bodyDigest) ||
+      !hash(intent.requestDigest)
+    )
+      throw Error('answer_storage_unavailable');
+    return structuredClone(raw) as NativeCompactAnswerRecord;
+  }
   const answer = request.answer;
   if (
     !answer ||
@@ -218,23 +278,48 @@ export function assertAnswerRecords(records: readonly NativeAnswerRecord[]) {
 }
 /** Local intents are durable evidence only. This class deliberately exposes no cold POST method. */
 // Only a matching Service command may turn a rejected answer into durable terminal proof.
+/** Compact receipts do not carry an executable request. The retained body digest
+ * proves equality with a later full submission, without retaining its text. */
+export function answerIntentIdentity(record: NativeAnswerRecord) {
+  const { request, ...intent } = record.intent;
+  const { commandId, expectedStoreId, expectedRevision } = request;
+  return callerCanonical({ ...intent, request: { commandId, expectedStoreId, expectedRevision } });
+}
+function compactAnswerRecord(old: NativeAnswerRecord): NativeAnswerRecord {
+  if (
+    old.receiptVersion ||
+    old.phase !== 'accepted' ||
+    old.intent.interaction.kind === 'plan_review'
+  )
+    return old;
+  const { answer: _answer, ...request } = old.intent.request;
+  return validateAnswerRecord({
+    receiptVersion: 1,
+    phase: 'accepted',
+    intent: { ...old.intent, request },
+  });
+}
 export function advanceAnswerRecord(
   old: NativeAnswerRecord,
   phase: NativeAnswerRecord['phase'],
   verifiedRejection = false,
   planModeExit?: NativeAnswerRecord['planModeExit'],
+  compactVerified = false,
 ): NativeAnswerRecord {
+  if (old.phase === 'accepted' && phase === 'accepted' && compactVerified)
+    return compactAnswerRecord(old);
   if (old.phase === 'accepted')
     return planModeExit === 'resolved' && old.planModeExit === 'pending'
       ? validateAnswerRecord({ ...old, planModeExit })
       : old;
   if (old.verifiedRejection) return old;
-  return validateAnswerRecord({
+  const updated = validateAnswerRecord({
     ...old,
     phase,
     ...(phase === 'failed' && verifiedRejection ? { verifiedRejection: true } : {}),
     ...(phase === 'accepted' && planModeExit === 'pending' ? { planModeExit } : {}),
   });
+  return compactVerified ? compactAnswerRecord(updated) : updated;
 }
 
 function pendingPlanModeExit(record: NativeAnswerRecord, command?: Command): 'pending' | undefined {
@@ -244,7 +329,7 @@ function pendingPlanModeExit(record: NativeAnswerRecord, command?: Command): 'pe
     interaction.kind === 'plan_review' &&
     interaction.definitionId === 'planning.review' &&
     interaction.sessionId === scope.sessionId &&
-    request.answer.kind === 'plan_review' &&
+    request.answer?.kind === 'plan_review' &&
     request.answer.decision === 'approve' &&
     receipt &&
     typeof receipt === 'object' &&
@@ -259,20 +344,26 @@ export class NativeAnswerJournal {
   private readonly client: AgentClient;
   private readonly data: NativeAnswerData;
   private pendingPlanExits?: Map<string, NativeAnswerRecord>;
+  private lastTerminal?: NativeAnswerRecord;
+  private lastLookup?: NativeAnswerRecord;
   constructor(client: AgentClient, data: NativeAnswerData) {
     this.client = client;
     this.data = data;
   }
-  records() {
-    const records = this.data.answers();
+  records(query?: NativeAnswerQuery) {
+    const records = this.data.answers(query);
     assertAnswerRecords(records);
-    return records;
+    return query ? records.filter((row) => matchesAnswerQuery(row, query)) : records;
+  }
+  byCommand(commandId: string) {
+    return this.records({ commandId })[0];
   }
   getPlanModeExit(executionId: string) {
     this.pendingPlanExits ??= new Map(
-      this.records()
-        .filter((row) => row.planModeExit === 'pending')
-        .map((row) => [row.intent.interaction.executionId, row]),
+      this.records({ pendingPlanExits: true }).map((row) => [
+        row.intent.interaction.executionId,
+        row,
+      ]),
     );
     return this.pendingPlanExits.get(executionId);
   }
@@ -280,14 +371,33 @@ export class NativeAnswerJournal {
     if (row.planModeExit === 'pending')
       this.pendingPlanExits?.set(row.intent.interaction.executionId, row);
   }
-  metadata(view?: SessionView): NativeAnswerMetadata[] {
-    return this.records().map(({ intent, phase }) => ({
+  metadata(view?: SessionView, cards: readonly Interaction[] = []): NativeAnswerMetadata[] {
+    // Only unresolved receipts and exact visible interactions are part of ordinary
+    // NativeState. A just-settled receipt remains available for draft consumption;
+    // an explicit historical lookup has its own single receipt, not all history.
+    const selected = new Map(
+      this.records({ observation: {} }).map((row) => [row.intent.request.commandId, row]),
+    );
+    for (const card of cards) {
+      const row = this.saved(card);
+      if (row) selected.set(row.intent.request.commandId, row);
+    }
+    if (
+      this.lastTerminal &&
+      view?.storeId === this.lastTerminal.intent.scope.storeId &&
+      view?.session.id === this.lastTerminal.intent.scope.sessionId
+    )
+      selected.set(this.lastTerminal.intent.request.commandId, this.lastTerminal);
+    if (this.lastLookup) selected.set(this.lastLookup.intent.request.commandId, this.lastLookup);
+    return [...selected.values()].map(({ intent, phase }) => ({
       scope: intent.scope,
       subjectId: intent.subjectId,
       interaction: {
         id: intent.interaction.id,
         revision: intent.interaction.revision,
         kind: intent.interaction.kind,
+        sessionId: intent.interaction.sessionId,
+        inputDigest: intent.interaction.inputDigest,
       },
       bodyDigest: intent.bodyDigest,
       requestDigest: intent.requestDigest,
@@ -309,12 +419,13 @@ export class NativeAnswerJournal {
     }));
   }
   saved(interaction: Interaction) {
-    return this.records().find(
-      (record) =>
-        record.intent.scope.storeId === interaction.originStoreId &&
-        record.intent.interaction.id === interaction.id &&
-        record.intent.interaction.revision === interaction.revision,
-    );
+    return this.records({
+      target: {
+        storeId: interaction.originStoreId,
+        interactionId: interaction.id,
+        revision: interaction.revision,
+      },
+    })[0];
   }
   async prepare(submission: InteractionAnswerSubmission, view: SessionView) {
     const card = submission.interaction,
@@ -378,12 +489,10 @@ export class NativeAnswerJournal {
     if (!this.data.beginAnswer(row).created) throw Error('interaction_answer_already_saved');
   }
   finish(submission: InteractionAnswerSubmission) {
-    const row = this.records().find(
-      (record) => record.intent.request.commandId === submission.intent.commandId,
-    );
+    const row = this.byCommand(submission.intent.commandId);
     if (
       !row ||
-      callerCanonical(row.intent.request) !== callerCanonical(submission.intent) ||
+      row.intent.bodyDigest !== callerDigest(submission.intent) ||
       row.intent.interaction.id !== submission.interaction.id ||
       row.intent.scope.sessionId !== submission.interaction.presentationSessionId
     )
@@ -407,15 +516,20 @@ export class NativeAnswerJournal {
           : 'unknown',
       submission.phase === 'failed' && !!submission.receipt,
       pendingPlanModeExit(row, submission.receipt),
+      submission.phase === 'accepted' &&
+        !!submission.receipt &&
+        (isOrdinaryNativeApproval(submission.interaction) ||
+          isNativeAskUserQuestion(submission.interaction)),
     );
     this.rememberPlanModeExit(updated);
+    if (updated.phase === 'accepted' || updated.verifiedRejection) this.lastTerminal = updated;
   }
   resolvePlanModeExit(row: NativeAnswerRecord) {
     this.data.finishAnswer(row.intent.request.commandId, 'accepted', false, 'resolved');
     this.pendingPlanExits?.delete(row.intent.interaction.executionId);
   }
   async lookup(commandId: string): Promise<Command> {
-    const record = this.records().find((row) => row.intent.request.commandId === commandId);
+    const record = this.byCommand(commandId);
     if (!record) throw Error('answer_intent_missing');
     const intent = record.intent;
     if (
@@ -444,8 +558,12 @@ export class NativeAnswerJournal {
         phase,
         phase === 'failed',
         pendingPlanModeExit(record, command),
+        phase === 'accepted' &&
+          record.intent.interaction.kind === 'question' &&
+          record.intent.interaction.definitionId === 'ask_user',
       );
       this.rememberPlanModeExit(updated);
+      this.lastLookup = updated;
       return command;
     } catch (error) {
       this.data.finishAnswer(commandId, 'unknown');

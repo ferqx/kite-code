@@ -37,8 +37,8 @@ body{margin:0;font:13px/1.4 var(--office-font);background:var(--office-backgroun
 .image-controls{display:flex;flex:none;padding:1px 4px;border:1px solid color-mix(in srgb,var(--office-foreground) 8%,transparent);border-radius:999px;background:color-mix(in srgb,var(--office-foreground) var(--tool-fill),var(--office-background));--tool-fill:6%;--tool-hover:12%}
 @media(prefers-color-scheme:dark){.image-controls{--tool-fill:9%;--tool-hover:16%}}
 .image-zoom-control{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:54px;height:30px;border-radius:999px;font:510 12px/1 var(--office-font);font-variant-numeric:tabular-nums;white-space:nowrap}
-.image-zoom-control:hover,.image-zoom-control:focus-within{background:color-mix(in srgb,var(--office-foreground) var(--tool-hover),var(--office-background))}
-.image-zoom-control:has(:focus-visible){outline:1px solid var(--office-foreground);outline-offset:-2px}
+.image-controls:hover,.image-controls:focus-within{background:color-mix(in srgb,var(--office-foreground) var(--tool-hover),var(--office-background))}
+.image-controls:has(:focus-visible){outline:1px solid var(--office-foreground);outline-offset:-2px}
 .image-zoom-control svg{width:10px;height:10px}
 #image-zoom{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font:inherit;--border:var(--office-border);--card:var(--office-card);--foreground:var(--office-foreground);--scrollbar-thumb:color-mix(in srgb,var(--foreground) 10%,transparent);--scrollbar-thumb-hover:color-mix(in srgb,var(--foreground) 18%,transparent)}
 .image-messages{display:grid;min-width:0;font-size:12px;line-height:16px;color:var(--office-muted)}

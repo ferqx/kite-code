@@ -180,6 +180,25 @@ export class NativeUserMcpSettings {
       })),
     ].map((state) => structuredClone(state));
   }
+  get observedSubmissions(): NativeUserMcpSubmission[] {
+    const observation = this.observed?.facts.observationId;
+    const active = new Set(
+      [...this.actions].filter(([key]) => key.startsWith(`${observation}:`)).map(([, id]) => id),
+    );
+    return [
+      ...[...this.entries.values()]
+        .filter(({ state }) => pending(state.phase) || active.has(state.commandId))
+        .map((entry) => ({ ...entry.state, association: this.metadata(entry.row).association })),
+      ...[...this.legacy.values()]
+        .filter(({ state }) => pending(state.phase))
+        .map((entry) => ({
+          ...entry.state,
+          association: this.associated(entry.row.request.expectedStoreId, entry.row.subjectId)
+            ? ('current' as const)
+            : ('unavailable' as const),
+        })),
+    ].map((state) => structuredClone(state));
+  }
   get storageUnavailable() {
     return this.unavailable;
   }
@@ -304,21 +323,6 @@ export class NativeUserMcpSettings {
         ))
     )
       throw new ClientError('mcp_operation_pending');
-    if (this.data.userMcps().length + this.data.mcps().length >= 128) {
-      const terminal = [...this.entries.values()].find(
-        (entry) =>
-          !pending(entry.state.phase) &&
-          ![...this.actions].some(
-            ([key, id]) =>
-              id === entry.row.request.commandId && key.startsWith(`${observationId}:`),
-          ),
-      );
-      if (!terminal) throw new ClientError('mcp_capacity_exceeded');
-      this.data.clearMcp(terminal.row.request.commandId);
-      this.entries.delete(terminal.row.request.commandId);
-      for (const [key, id] of this.actions)
-        if (id === terminal.row.request.commandId) this.actions.delete(key);
-    }
     const request: UserMcpSettingsRequest = {
       storeId: observed.scope.storeId,
       commandId: crypto.randomUUID(),

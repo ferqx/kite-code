@@ -14,6 +14,7 @@ import {
   skillKnowledgeModelContent,
   skillKnowledgeSourceId,
 } from './context';
+import { projectAssembledToolHistory } from './context-estimate';
 import { canonicalJson } from './json';
 import agentContractMarkdown from './prompts/agent-contract.md' with { type: 'text' };
 import childAgentMarkdown from './prompts/child-agent.md' with { type: 'text' };
@@ -169,7 +170,10 @@ export function assembleModelContext(
         return content === undefined ? message : { ...message, content };
       })
     : history;
-  return [...modelContextPrefix(sources, resourcesInToolResults), ...projected];
+  return projectAssembledToolHistory(
+    [...modelContextPrefix(sources, resourcesInToolResults), ...projected],
+    history,
+  );
 }
 
 function runtimeStateMessage(source: ContextSource, content = source.content): ModelMessage {

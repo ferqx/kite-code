@@ -49,7 +49,7 @@ test('AX traversal uses document order, hides field values and retires replaced 
   expect(() => doc.target('@e4', 2)).toThrow('browser_stale_element');
 });
 
-function fixture(override?: OwnedDocumentPort['send']) {
+function fixture(override?: OwnedDocumentPort['send'], beforeRead?: () => void) {
   const calls: { method: string; params: Record<string, unknown>; navigation?: number }[] = [];
   const state = { ...page };
   const changes = new EventTarget();
@@ -57,6 +57,7 @@ function fixture(override?: OwnedDocumentPort['send']) {
     changes,
     async read(signal) {
       signal.throwIfAborted();
+      beforeRead?.();
       return { ...state };
     },
     async send(method, params, signal, navigation) {
@@ -103,6 +104,200 @@ test('the page driver uses the exact node in an isolated world and pins both mou
   await f.driver.dispose();
   await expect(f.driver.completion).resolves.toEqual({ confirmed: true });
   await expect(f.request({ action: 'snapshot' })).rejects.toThrow();
+});
+
+test('an acknowledged physical link click does not claim navigation if the owned document is unchanged', async () => {
+  const f = fixture(async (method, params) => {
+    if (method === 'Accessibility.getFullAXTree') {
+      const data = ax(11, 'Second result');
+      data.nodes[2]!.role = text('link');
+      return data;
+    }
+    if (
+      method === 'Runtime.callFunctionOn' &&
+      String(params.functionDeclaration).includes('scrollIntoView')
+    )
+      return { result: { value: { x: 75, y: 20, linkUrl: 'https://example.test/article' } } };
+    return undefined;
+  });
+  await f.request({ action: 'snapshot' });
+  expect(await f.request({ action: 'click', selector: '@e2' })).toMatchObject({
+    success: true,
+    data: {
+      linkNavigation: {
+        status: 'unchanged',
+        destination: 'https://example.test/article',
+        observedUrl: page.url,
+      },
+    },
+  });
+  expect(f.inputs().map((c) => c.params.type)).toEqual(['mousePressed', 'mouseReleased']);
+  expect(f.calls.filter((c) => c.method === 'Page.navigate')).toEqual([]);
+});
+
+for (const [destination, status] of [
+  ['https://example.test/article', 'changed'],
+  ['https://other.test/article', undefined],
+  ['https://user:secret@example.test/article', undefined],
+  ['javascript:alert(1)', undefined],
+] as const)
+  test(`link receipt preserves actual click but discloses no unsafe destination: ${destination}`, async () => {
+    const f = fixture(async (method, params) => {
+      if (method === 'Accessibility.getFullAXTree') {
+        const data = ax(11, 'Result');
+        data.nodes[2]!.role = text('link');
+        return data;
+      }
+      if (
+        method === 'Runtime.callFunctionOn' &&
+        String(params.functionDeclaration).includes('scrollIntoView')
+      )
+        return { result: { value: { x: 75, y: 20, linkUrl: destination } } };
+      if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased' && status)
+        Object.assign(f.state, { navigation: 2, url: destination });
+      return undefined;
+    });
+    await f.request({ action: 'snapshot' });
+    const result = await f.request({ action: 'click', selector: '@e2' });
+    if (status)
+      expect(result).toMatchObject({
+        success: true,
+        data: { linkNavigation: { status, destination, observedUrl: destination } },
+      });
+    else expect(result).toMatchObject({ success: true, data: {} });
+    if (!status) expect(JSON.stringify(result)).not.toContain('linkNavigation');
+    expect(f.inputs().map((c) => c.params.type)).toEqual(['mousePressed', 'mouseReleased']);
+  });
+
+test('an unchanged link receipt does not block a later navigation observation or repeat the click', async () => {
+  const f = fixture(async (method, params) => {
+    if (method === 'Accessibility.getFullAXTree') {
+      const data = ax(11, 'Result');
+      data.nodes[2]!.role = text('link');
+      return data;
+    }
+    if (
+      method === 'Runtime.callFunctionOn' &&
+      String(params.functionDeclaration).includes('scrollIntoView')
+    )
+      return { result: { value: { x: 75, y: 20, linkUrl: 'https://example.test/article' } } };
+    return undefined;
+  });
+  await f.request({ action: 'snapshot' });
+  expect(await f.request({ action: 'click', selector: '@e2' })).toMatchObject({
+    success: true,
+    data: { linkNavigation: { status: 'unchanged' } },
+  });
+  Object.assign(f.state, { navigation: 2, url: 'https://example.test/article' });
+  expect(await f.request({ action: 'snapshot' })).toMatchObject({
+    success: true,
+    data: { origin: 'https://example.test/article' },
+  });
+  expect(f.inputs().map((c) => c.params.type)).toEqual(['mousePressed', 'mouseReleased']);
+});
+
+test('an exact click followed by a lost lease never supplies an actionable destination', async () => {
+  let released = false;
+  const f = fixture(
+    async (method, params) => {
+      if (method === 'Accessibility.getFullAXTree') {
+        const data = ax(11, 'Result');
+        data.nodes[2]!.role = text('link');
+        return data;
+      }
+      if (
+        method === 'Runtime.callFunctionOn' &&
+        String(params.functionDeclaration).includes('scrollIntoView')
+      )
+        return { result: { value: { x: 75, y: 20, linkUrl: 'https://example.test/article' } } };
+      if (params.type === 'mouseReleased') released = true;
+      return undefined;
+    },
+    () => {
+      if (released) throw new BrowserTransportError('browser_control_not_owned', false);
+    },
+  );
+  await f.request({ action: 'snapshot' });
+  expect(await f.request({ action: 'click', selector: '@e2' })).toMatchObject({
+    success: true,
+    data: { linkNavigation: { status: 'unavailable' } },
+  });
+  expect(f.inputs().map((c) => c.params.type)).toEqual(['mousePressed', 'mouseReleased']);
+});
+
+test('actual node preflight exposes only the exact ordinary same-origin HTML anchor', async () => {
+  let preflight = '';
+  const f = fixture(async (method, params) => {
+    if (
+      method === 'Runtime.callFunctionOn' &&
+      String(params.functionDeclaration).includes('scrollIntoView')
+    )
+      preflight = String(params.functionDeclaration);
+    return undefined;
+  });
+  await f.request({ action: 'snapshot' });
+  await f.request({ action: 'click', selector: '@e2' });
+  expect(preflight).toContain('HTMLAnchorElement');
+  const document = { querySelector: (_query: string) => null as { target: string } | null };
+  class DomElement {
+    isConnected = true;
+    ownerDocument = document;
+    matches() {
+      return false;
+    }
+    closest() {
+      return null;
+    }
+    scrollIntoView() {}
+    getBoundingClientRect() {
+      return { left: 0, right: 30, top: 0, bottom: 20, width: 30, height: 20 };
+    }
+    getRootNode() {
+      return { elementFromPoint: () => this };
+    }
+    contains(hit: unknown) {
+      return hit === this;
+    }
+  }
+  class Anchor extends DomElement {
+    href: string;
+    target: string;
+    download: boolean;
+    constructor(href: string, target = '', download = false) {
+      super();
+      this.href = href;
+      this.target = target;
+      this.download = download;
+    }
+    hasAttribute(name: string) {
+      return name === 'href' || (name === 'download' && this.download);
+    }
+  }
+  // Execute only the product's fixed isolated-world source, never page/model code.
+  const run = new Function(
+    'Element',
+    'HTMLAnchorElement',
+    'document',
+    'location',
+    'innerWidth',
+    'innerHeight',
+    `return (${preflight})`,
+  )(DomElement, Anchor, document, { origin: 'https://example.test' }, 800, 600) as (
+    this: DomElement,
+    action: string,
+  ) => { linkUrl?: string };
+  expect(run.call(new Anchor('https://example.test/article'), 'click').linkUrl).toBe(
+    'https://example.test/article',
+  );
+  for (const target of [
+    new Anchor('https://example.test/article', '_blank'),
+    new Anchor('https://example.test/file', '', true),
+    new Anchor('https://other.test/article'),
+    new Anchor('javascript:alert(1)'),
+    new Anchor('https://name:password@example.test/article'),
+    new DomElement(),
+  ])
+    expect(run.call(target, 'click')).not.toHaveProperty('linkUrl');
 });
 
 test('a document change during or after observation never redirects an old input', async () => {
@@ -195,6 +390,45 @@ test('a lost release after a mouse press cannot be reported as a safe refusal or
   });
   expect(f.inputs().map((c) => c.params.type)).toEqual(['mousePressed', 'mouseReleased']);
 });
+
+test('acknowledged keyDown and definitively unsent keyUp can continue on the new same-origin page', async () => {
+  const f = fixture(async (_method, params) => {
+    if (params.type === 'keyDown')
+      Object.assign(f.state, { navigation: 2, url: page.url + 'results' });
+    if (params.type === 'keyUp')
+      throw new BrowserTransportError('browser_page_observation_changed', false);
+  });
+  await f.request({ action: 'snapshot' });
+  expect(await f.request({ action: 'press', key: 'Enter' })).toMatchObject({
+    success: true,
+    data: { keyReleaseSkipped: true },
+  });
+  expect(await f.request({ action: 'snapshot' })).toMatchObject({
+    success: true,
+    data: { origin: page.url + 'results' },
+  });
+  expect(f.inputs().map((c) => [c.navigation, c.params.type])).toEqual([
+    [1, 'keyDown'],
+    [1, 'keyUp'],
+  ]);
+});
+
+for (const [name, destination, sent, code] of [
+  ['cross origin', 'https://other.test/results', false, 'browser_page_observation_changed'],
+  ['unknown release', page.url + 'results', true, 'browser_page_observation_changed'],
+  ['other preflight', page.url + 'results', false, 'browser_page_lease_stale'],
+] as const)
+  test(`keyUp ${name} cannot become a successful or retryable input`, async () => {
+    const f = fixture(async (_method, params) => {
+      if (params.type === 'keyDown') Object.assign(f.state, { navigation: 2, url: destination });
+      if (params.type === 'keyUp') throw new BrowserTransportError(code, sent);
+    });
+    await expect(f.request({ action: 'press', key: 'Enter' })).rejects.toMatchObject({
+      message: 'browser_action_interrupted',
+      dispatched: true,
+    });
+    expect(f.inputs().map((c) => c.params.type)).toEqual(['keyDown', 'keyUp']);
+  });
 
 test('wait observes page text, refuses metadata and stops polling on cancellation', async () => {
   const f = fixture();

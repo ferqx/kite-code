@@ -11,7 +11,7 @@ export function scriptPageMetadata(page: { url: string; title: string }): Record
   };
 }
 
-// A list of eight observations must still fit a normal 16 KiB return value.
+// Allocate the logical report budget across the requested pages.
 // Evaluate requirements against the full observation before clipping the copy.
 // Do not expose historical element targets or coordinate bases as live handles.
 export function scriptObservation(
@@ -35,8 +35,9 @@ export function scriptObservation(
           ? 'expected_text_missing'
           : undefined);
   if (!imageOnly || reason) {
-    const available = Math.floor(13000 / count) - Buffer.byteLength(JSON.stringify(item)) - 180;
-    item.text = snapshotTextPrefix(text, Math.min(8192, available));
+    const available =
+      Math.floor((2 * 1024 * 1024) / count) - Buffer.byteLength(JSON.stringify(item)) - 180;
+    item.text = snapshotTextPrefix(text, Math.min(64 * 1024, available));
   }
   if (view.truncated || (item.text !== undefined && item.text !== text)) item.truncated = true;
   return reason;

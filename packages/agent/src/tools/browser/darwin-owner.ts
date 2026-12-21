@@ -53,6 +53,8 @@ export function startDarwinBrowserOwner(input: {
   nonce: string;
   graceMs: number;
   startupTimeoutMs: number;
+  /** Stream the interpreter protocol with bounded framed reads instead of a lifetime stdout quota. */
+  streamedOutput?: true;
 }): DarwinBrowserOwner {
   const child = spawn(input.bunExecutable, [input.guardianPath, '--browser-owner'], {
     cwd: input.cwd,
@@ -117,7 +119,7 @@ export function startDarwinBrowserOwner(input: {
       closing = true;
       rejectReady(Error('browser_darwin_closed'));
       if (child.stdin.writable)
-        child.stdin.write(JSON.stringify({ type: 'cancel', nonce: input.nonce }) + '\n');
+        child.stdin.write(`${JSON.stringify({ type: 'cancel', nonce: input.nonce })}\n`);
       stopTimer = setTimeout(() => {
         child.stdin.end();
         finish(false);
@@ -138,8 +140,8 @@ export function startDarwinBrowserOwner(input: {
   child.stdout.on('data', (chunk: Buffer) => {
     try {
       buffer = Buffer.concat([buffer, chunk]);
-      if (buffer.length > 65536) throw Error('control_limit');
       for (let end = buffer.indexOf(10); end >= 0; end = buffer.indexOf(10)) {
+        if (end > 65536) throw Error('control_limit');
         const frame = JSON.parse(
           new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, end)),
         );
@@ -184,7 +186,7 @@ export function startDarwinBrowserOwner(input: {
             !Number.isSafeInteger(frame.coalition.pidVersion) ||
             frame.registration?.removed !== false ||
             !/^com\.kitecode\.browser\.[a-f0-9-]{36}$/.test(frame.registration.label) ||
-            frame.registration.domain !== 'user/' + process.getuid!()
+            frame.registration.domain !== `user/${process.getuid!()}`
           )
             throw Error('ready_identity');
           evidence.guardian = frame.guardian;
@@ -244,6 +246,7 @@ export function startDarwinBrowserOwner(input: {
             ownedProcessKernelState(evidence.root!) === 'absent';
         } else throw Error('control_frame');
       }
+      if (buffer.length > 65536) throw Error('control_limit');
     } catch {
       malformed();
     }
@@ -281,7 +284,7 @@ export function startDarwinBrowserOwner(input: {
     );
   });
   child.stdin.write(
-    JSON.stringify({
+    `${JSON.stringify({
       type: 'start',
       nonce: input.nonce,
       command: input.executable,
@@ -292,8 +295,8 @@ export function startDarwinBrowserOwner(input: {
       graceMs: input.graceMs,
       stderrBytes: 65536,
       frameBytes: 131072,
-      outputBytes: 65536,
-    }) + '\n',
+      ...(input.streamedOutput ? {} : { outputBytes: 65536 }),
+    })}\n`,
   );
   return {
     stdout,
@@ -307,7 +310,7 @@ export function startDarwinBrowserOwner(input: {
         throw Error('browser_darwin_input_unavailable');
       await new Promise<void>((resolve, reject) => {
         child.stdin.write(
-          JSON.stringify({ type: 'rpc', nonce: input.nonce, content }) + '\n',
+          `${JSON.stringify({ type: 'rpc', nonce: input.nonce, content })}\n`,
           (error) => (error ? reject(error) : resolve()),
         );
       });

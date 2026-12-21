@@ -902,6 +902,7 @@ export function acceptSessionDeletion(
 }
 
 export function retireDirectoryRead(this: NativeCaller) {
+  this.projectPageAbort?.abort();
   // An in-flight observation may still contain the pre-mutation row.
   this.directoryEpoch++;
   this.directoryRead?.abort.abort();
