@@ -51,8 +51,11 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
           return { background, color, bounds: [x, y, width, height] };
         });
       const titleButton = frame.locator('.session-title-menu');
-      await headerTitle.click();
       const titleMenu = page.locator('.session-menu[role="menu"]');
+      await headerTitle.hover();
+      await page.mouse.down();
+      await expect(titleMenu).toBeVisible();
+      await page.mouse.up();
       await expect(titleMenu.getByRole('menuitem')).toHaveText(['重命名', '删除']);
       await headerTitle.click();
       await expect(titleMenu).toBeHidden();
@@ -70,12 +73,9 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await page.keyboard.press('Escape');
       await expect(titleButton).toBeFocused();
       await headerTitle.dblclick();
-      const titleInput = frame.getByRole('textbox', { name: '会话名称' });
-      await expect(titleInput).toHaveValue('Session A');
       await expect(titleMenu).toBeHidden();
-      await titleInput.fill('放弃修改');
-      await page.keyboard.press('Escape');
-      await expect(titleInput).toBeHidden();
+      await expect(frame.getByRole('textbox')).toHaveCount(0);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(headerTitle).toHaveText('Session A');
       await expect(editor).toHaveValue('Keep this draft');
       await page.mouse.move(700, 300);

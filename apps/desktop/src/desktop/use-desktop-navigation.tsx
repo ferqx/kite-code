@@ -1579,7 +1579,6 @@ export function useDesktopNavigation(
     sessionId: string,
     kind: DirectorySessionDialog['kind'],
     trigger: HTMLButtonElement,
-    inlineHost?: HTMLElement,
   ) {
     if (
       sessionDialogTarget.current ||
@@ -1602,7 +1601,7 @@ export function useDesktopNavigation(
     sessionDialogTrigger.current = trigger;
     showOperationMessage();
     directoryRemovalFeedback.report();
-    setSessionDialog({ kind, label: row.title, inlineHost });
+    setSessionDialog({ kind, label: row.title });
     void observeDirectorySession(target);
   }
 

@@ -570,7 +570,6 @@ function useSessionActions(
     openAtPointer,
     openContextMenu,
     togglePinned,
-    openDialog,
     entries,
   };
 }
@@ -588,8 +587,6 @@ export function SessionTitleMenu({
 }) {
   const busy =
     actions.sessionMutationBusy || actions.pendingSessionMutationIds?.has(session.sessionId);
-  const editorHost = useRef<HTMLSpanElement>(null);
-  const closingClick = useRef(false);
   const { row, hasMenu, open, changeOpen, entries, menuLabel, openingDialog } = useSessionActions({
     session,
     selected: true,
@@ -599,19 +596,12 @@ export function SessionTitleMenu({
     mutationBusy: busy,
     onOpenFolder: projectless ? actions.openProjectlessFolder : undefined,
   });
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const cancelClick = useCallback(() => clearTimeout(timer.current), []);
   useLayoutEffect(() => {
-    if (busy || !hasMenu) {
-      cancelClick();
-      if (open) changeOpen(false);
-    }
-  }, [busy, hasMenu, open, changeOpen, cancelClick]);
-  useLayoutEffect(() => cancelClick, [cancelClick]);
+    if (open && (busy || !hasMenu)) changeOpen(false);
+  }, [busy, hasMenu, open, changeOpen]);
   if (!hasMenu) return children;
   return (
     <DropdownMenu modal={false} open={open && !busy} onOpenChange={changeOpen}>
-      <span ref={editorHost} className="session-title-editor" />
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -619,44 +609,6 @@ export function SessionTitleMenu({
           aria-label={menuLabel}
           disabled={busy}
           ref={row}
-          onPointerDown={(event) => {
-            // Radix dismisses on pointer down, before the trigger receives its click.
-            closingClick.current = open;
-            if (event.button === 0 && !open) {
-              event.preventDefault();
-              event.currentTarget.focus({ preventScroll: true });
-            }
-          }}
-          onClick={(event) => {
-            cancelClick();
-            if (closingClick.current && event.detail) {
-              closingClick.current = false;
-              changeOpen(false);
-              return;
-            }
-            if (
-              open ||
-              !actions.manageSession ||
-              !event.detail ||
-              !(event.target as Element).closest('strong')
-            )
-              changeOpen(!open);
-            else if (event.detail === 1) timer.current = setTimeout(() => changeOpen(true), 260);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') cancelClick();
-          }}
-          onBlur={cancelClick}
-          onDoubleClick={(event) => {
-            if (!actions.manageSession || !(event.target as Element).closest('strong')) return;
-            event.stopPropagation();
-            cancelClick();
-            changeOpen(false);
-            if (row.current && editorHost.current) {
-              openingDialog.current = true;
-              actions.manageSession(session.sessionId, 'rename', row.current, editorHost.current);
-            }
-          }}
         >
           {children}
           <HugeiconsIcon icon={ArrowDown01Icon} size={14} aria-hidden="true" />
@@ -1336,12 +1288,7 @@ export interface PageActions {
   removeWorkspace?: (workspaceId: string) => void;
   workspaceRemovalResults?: readonly { id: string; label: string }[];
   lookupWorkspaceRemoval?: (id: string) => void;
-  manageSession?: (
-    id: string,
-    kind: 'rename' | 'delete',
-    trigger: HTMLButtonElement,
-    inlineHost?: HTMLElement,
-  ) => void;
+  manageSession?: (id: string, kind: 'rename' | 'delete', trigger: HTMLButtonElement) => void;
   sessionMenu?: {
     setPinned?(id: string, pinned: boolean): void;
     setUnread?(id: string, unread: boolean): void;
