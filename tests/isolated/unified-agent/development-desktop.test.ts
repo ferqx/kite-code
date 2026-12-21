@@ -94,7 +94,12 @@ const ordinaryWindowsEnvironment = () => ({
 test('ordinary Windows shell gets installed x64 compiler/SDK environment without importing unrelated tool output', () => {
   const env: Record<string, string | undefined> = ordinaryWindowsEnvironment(),
     fixture = buildToolsFixture();
-  initializeDesktopBuildEnvironment({ env, platform: 'win32', arch: 'x64', tools: fixture.tools });
+  const toolchain = initializeDesktopBuildEnvironment({
+    env,
+    platform: 'win32',
+    arch: 'x64',
+    tools: fixture.tools,
+  });
   expect(fixture.calls).toHaveLength(2);
   expect(fixture.calls[0]!.executable).toBe(
     'C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe',
@@ -106,15 +111,26 @@ test('ordinary Windows shell gets installed x64 compiler/SDK environment without
   expect(fixture.calls[1]!.verbatim).toBe(true);
   expect(env.PATH).toBe(compilerEnvironment.PATH);
   expect('Path' in env).toBe(false);
-  expect(env.KITE_WINDOWS_MSVC).toBe(
-    win32.join(compilerEnvironment.VCToolsInstallDir, 'bin/Hostx64/x64/cl.exe'),
-  );
+  const compiler = win32.join(compilerEnvironment.VCToolsInstallDir, 'bin/Hostx64/x64/cl.exe');
+  expect(env.KITE_WINDOWS_MSVC).toBe(compiler);
   expect(env.INCLUDE).toBe(compilerEnvironment.INCLUDE);
   expect(env.LIB).toBe(compilerEnvironment.LIB);
   expect(env.CL).toBe('');
   expect('cl' in env).toBe(false);
   expect(env._CL_).toBe('');
   expect(env.UNRELATED).toBe('preserved');
+  expect(toolchain).toEqual({ ...compilerEnvironment, KITE_WINDOWS_MSVC: compiler });
+  // The release child has neither ProgramFiles(x86) nor the rest of the parent environment.
+  const isolated = buildToolsFixture();
+  expect(
+    initializeDesktopBuildEnvironment({
+      env: { ...toolchain, SystemRoot: env.SystemRoot },
+      platform: 'win32',
+      arch: 'x64',
+      tools: isolated.tools,
+    }),
+  ).toEqual(toolchain);
+  expect(isolated.calls).toEqual([]);
 });
 
 test('initialized x64 environment reuses an explicit compiler and other platforms do no tool discovery or mutation', () => {

@@ -65,6 +65,7 @@ import { aiBundledDependencies } from '../../packages/ai/bundled-dependencies';
 import { desktopBundledDependencies } from '../../packages/ui/scripts/bundled-dependencies';
 import { tuiBundledDependencies } from '../../packages/ui/scripts/tui-bundled-dependencies';
 import { developmentElectronExecutable } from '../development/node-runtime';
+import { initializeDesktopBuildEnvironment } from '../development/windows-desktop-environment';
 import {
   buildWindowsTerminalLauncher,
   compileWindowsVerifier,
@@ -149,6 +150,10 @@ async function run(
       LANG: 'en_US.UTF-8',
       ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}),
+      // The Service disclosure helper compiles C++ in this otherwise isolated child.
+      ...(args[0] === 'scripts/build-desktop-assets.ts'
+        ? initializeDesktopBuildEnvironment({ env: { ...process.env } })
+        : {}),
       // An isolated application HOME must not silently select a fresh compiler
       // installation. Retain only the caller's explicit Rust cache locations.
       ...(process.env.CARGO_HOME ? { CARGO_HOME: process.env.CARGO_HOME } : {}),

@@ -165,7 +165,7 @@ Windows 解包前会按大小写不敏感的路径核对归档清单，拒绝同
 bun run release:windows-setup
 ```
 
-命令从已安装的 MSVC x64 Build Tools 准备编译环境，并在 `dist/windows-setup/` 下自动创建带时间戳的新目录，输出 `KiteDesktopSetup.exe`、SHA-256 文件和 Native 归档。打包时检查工作区模块的静态 `import.meta.resolve` 引用，并在生成归档前用随包 Node 运行 [Service 上下文计算自检](../../service/src/context-projection-worker.ts)。若出现 `desktop_context_worker_failed`，检查产物内模块映射、分词器和 Worker 两条队列。
+命令从已安装的 MSVC x64 Build Tools 准备编译环境，并在 `dist/windows-setup/` 下自动创建带时间戳的新目录，输出 `KiteDesktopSetup.exe`、SHA-256 文件和 Native 归档。[打包脚本](../../../scripts/release/terminal-bundle.ts)仅向编译 Service 桌面资源的子进程补充已校验的编译器路径和工具链变量，子进程无需再次查找 Visual Studio。打包时检查工作区模块的静态 `import.meta.resolve` 引用，并在生成归档前用随包 Node 运行 [Service 上下文计算自检](../../service/src/context-projection-worker.ts)。若出现 `desktop_context_worker_failed`，检查产物内模块映射、分词器和 Worker 两条队列。
 
 本机和 CI 均由同一构建入口准备 Zstandard 1.5.7 源码归档。每次构建都会按固定 SHA-256 校验 `.cache/desktop-win-x64-setup/zstd-1.5.7.tar.gz`。缓存缺失或校验不符时，从 Zstandard 的 GitHub 发行页下载，校验通过后写入缓存。离线构建可以复用已校验的缓存，或用 `--zstd-archive <路径>` 指定同一归档。显式指定的归档缺失或校验不符时，构建直接报错。 [归档准备入口](../../../scripts/release/windows-setup/zstd-source.ts)
 
