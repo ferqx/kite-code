@@ -612,7 +612,8 @@ export async function verifyWindowsBackdropLayout(
       results.push({ width, detailsOpen: true, modes: await verifyLayout(width) });
       await page.mouse.move(600, 300);
       const openAppearance = await tabsAppearance();
-      assert.equal(openAppearance.icon, closedAppearance.icon);
+      assert.doesNotMatch(closedAppearance.icon, /fill="currentColor"/);
+      assert.match(openAppearance.icon, /fill="currentColor"/);
       await expect
         .poll(async () => (await tabsAppearance()).background)
         .not.toBe(closedAppearance.background);

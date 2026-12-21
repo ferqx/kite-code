@@ -443,6 +443,12 @@ async function verifySessionSidebarOrganization(
   page.on('pageerror', (error) => errors.push(error.message));
   try {
     await page.goto(`${url}?manage-sessions=1&session-sidebar=1`);
+    if (colorScheme === 'light') {
+      await page.evaluate(() => {
+        document.documentElement.dataset.nativeWindow = '';
+        document.documentElement.dataset.platform = 'windows';
+      });
+    }
     const editor = page.locator('.composer textarea');
     const projectList = page.getByRole('region', { name: '项目', exact: true });
     const row = (name: string) => page.getByRole('button', { name, exact: true });
@@ -1072,6 +1078,10 @@ async function verifySessionSidebarOrganization(
       const request = fixture.bridge.request.bind(fixture.bridge);
       let open = true;
       let emptyPage = false;
+      let failOpen = false;
+      Reflect.set(fixture, 'failNextOpen', () => {
+        failOpen = true;
+      });
       Reflect.set(fixture, 'useEmptyProjectPage', () => {
         emptyPage = true;
       });
@@ -1085,6 +1095,11 @@ async function verifySessionSidebarOrganization(
       });
       fixture.bridge.request = async (input) => {
         if (input.method === 'directory.page') {
+          if (input.action.kind === 'workspace.open' && failOpen) {
+            failOpen = false;
+            await new Promise<void>((resolve) => Reflect.set(fixture, 'finishFailedOpen', resolve));
+            throw new Error('directory_unavailable');
+          }
           open = input.action.kind !== 'workspace.close';
           if (!open) {
             const project = document.querySelector('[data-workspace-id="w"] > .sidebar-fold')!;
@@ -1158,8 +1173,15 @@ async function verifySessionSidebarOrganization(
     await expect(workspaceContent).toHaveAttribute('data-close-height', '0');
     await expect(workspaceContent.locator('.session-heading')).toHaveCount(0);
     await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'useEmptyProjectPage')());
+    await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'failNextOpen')());
+    await workspaceToggle.click();
+    await expect(workspaceToggle.locator('[data-slot="spinner"]')).toBeVisible();
+    await expect(workspaceContent).toBeHidden();
+    await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'finishFailedOpen')());
+    await expect(workspaceToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.native-toast-card')).toBeVisible();
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await verifyFoldMotion(workspaceToggle, true, 'Enter');
+    await verifyFoldMotion(workspaceToggle, true);
     await expect(workspaceContent.locator('.empty-list')).toBeVisible();
     assert.deepEqual(errors, []);
     return { colorScheme, groupPlacement, targetOperations };

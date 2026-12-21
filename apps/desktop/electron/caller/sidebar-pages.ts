@@ -69,61 +69,11 @@ export class SidebarPages {
   ) {
     const action = this.nextAction;
     this.nextAction = undefined;
-    const seed =
-      action?.kind === 'workspaces.more' && this.workspacePrefix?.page.nextAfterSeq
-        ? this.workspacePrefix
-        : undefined;
-    const workspaces: NativeDirectory['workspaces'] = seed?.workspaces.slice() ?? [];
-    let workspacePage = seed?.page;
-    do {
-      workspacePage = await client.listWorkspaceDirectory(
-        {
-          storeId,
-          limit: Math.min(200, this.workspaceLimit - workspaces.length),
-          ...(workspacePage?.nextAfterSeq
-            ? { afterSeq: workspacePage.nextAfterSeq, upperSeq: workspacePage.upperSeq }
-            : {}),
-        },
-        { signal },
-      );
-      workspaces.push(...workspacePage.items.map((item) => item.workspace));
-    } while (workspacePage.nextAfterSeq && workspaces.length < this.workspaceLimit);
+    const [{ workspaces, page: workspacePage }, { named, candidates, cursor }] = await Promise.all([
+      this.readWorkspaces(client, storeId, signal, action),
+      this.readBadges(client, storeId, signal, namedIds),
+    ]);
     this.workspacePrefix = { workspaces: workspaces.slice(), page: workspacePage };
-
-    const named: NativeDirectory['sessions'] = [];
-    // Refresh badges by id. A new or off-page root can change one project's membership.
-    const candidates = [...this.candidates];
-    const visibleIds = [...this.sessionPrefixes.values()].flatMap((p) =>
-      p.sessions.map((s) => s.id),
-    );
-    const ids = [
-      ...new Set(
-        [...namedIds, ...visibleIds, ...candidates].filter((id) =>
-          /^[A-Za-z0-9_-]{1,128}$/.test(id),
-        ),
-      ),
-    ];
-    let cursor: string | undefined;
-    for (let i = 0; i < ids.length; i += 50) {
-      const scope = ids.slice(i, i + 50);
-      const response = await client.listSessionDirectory(
-        {
-          storeId,
-          sessionIds: scope.join(','),
-          limit: scope.length,
-        },
-        { signal },
-      );
-      if (cursor === undefined || BigInt(response.snapshotCursor) < BigInt(cursor))
-        cursor = response.snapshotCursor;
-      named.push(
-        ...response.items.map((item) => ({
-          ...item.session,
-          activity: item.activity,
-          ...(item.worktreeSource ? { worktreeSource: item.worktreeSource } : {}),
-        })),
-      );
-    }
     const byId = new Map(named.map((row) => [row.id, row]));
     for (const id of candidates) {
       this.candidates.delete(id);
@@ -215,6 +165,77 @@ export class SidebarPages {
         workspaces: scoped.map(({ workspaceId, more }) => ({ workspaceId, more })),
       },
     };
+  }
+
+  private async readWorkspaces(
+    client: DirectoryClient,
+    storeId: string,
+    signal: AbortSignal,
+    action?: NativeDirectoryPageAction,
+  ) {
+    const seed =
+      action?.kind === 'workspaces.more' && this.workspacePrefix?.page.nextAfterSeq
+        ? this.workspacePrefix
+        : undefined;
+    const workspaces: NativeDirectory['workspaces'] = seed?.workspaces.slice() ?? [];
+    let workspacePage = seed?.page;
+    do {
+      workspacePage = await client.listWorkspaceDirectory(
+        {
+          storeId,
+          limit: Math.min(200, this.workspaceLimit - workspaces.length),
+          ...(workspacePage?.nextAfterSeq
+            ? { afterSeq: workspacePage.nextAfterSeq, upperSeq: workspacePage.upperSeq }
+            : {}),
+        },
+        { signal },
+      );
+      workspaces.push(...workspacePage.items.map((item) => item.workspace));
+    } while (workspacePage.nextAfterSeq && workspaces.length < this.workspaceLimit);
+    return { workspaces, page: workspacePage };
+  }
+
+  private async readBadges(
+    client: DirectoryClient,
+    storeId: string,
+    signal: AbortSignal,
+    namedIds: readonly string[],
+  ) {
+    const named: NativeDirectory['sessions'] = [];
+    // Refresh badges by id. A new or off-page root can change one project's membership.
+    const candidates = [...this.candidates];
+    const visibleIds = [...this.sessionPrefixes.values()].flatMap((p) =>
+      p.sessions.map((s) => s.id),
+    );
+    const ids = [
+      ...new Set(
+        [...namedIds, ...visibleIds, ...candidates].filter((id) =>
+          /^[A-Za-z0-9_-]{1,128}$/.test(id),
+        ),
+      ),
+    ];
+    let cursor: string | undefined;
+    for (let i = 0; i < ids.length; i += 50) {
+      const scope = ids.slice(i, i + 50);
+      const response = await client.listSessionDirectory(
+        {
+          storeId,
+          sessionIds: scope.join(','),
+          limit: scope.length,
+        },
+        { signal },
+      );
+      if (cursor === undefined || BigInt(response.snapshotCursor) < BigInt(cursor))
+        cursor = response.snapshotCursor;
+      named.push(
+        ...response.items.map((item) => ({
+          ...item.session,
+          activity: item.activity,
+          ...(item.worktreeSource ? { worktreeSource: item.worktreeSource } : {}),
+        })),
+      );
+    }
+    return { named, candidates, cursor };
   }
 
   private async sessions(

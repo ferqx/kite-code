@@ -1263,6 +1263,11 @@ html[data-native-window][data-platform="windows"] .kite-client.shell {
   --sidebar-header-end-padding: 10px;
 }
 
+html[data-native-window][data-platform="windows"] .kite-client .sidebar-fold {
+  --collapsible-expand-duration: 190ms;
+  --collapsible-collapse-duration: 180ms;
+}
+
 html[data-native-window][data-platform="windows"] .kite-client .sidebar-header {
   min-height: 0;
   padding-block: 10px 0;

@@ -74,6 +74,28 @@ const fixture = () => {
   return { client, requests, workspaceLimits };
 };
 
+test('opening a project starts visible badge reads without waiting for the workspace list', async () => {
+  const { client, requests } = fixture();
+  const pages = new SidebarPages();
+  const read = () => pages.read(client, 'store', undefined, new AbortController().signal);
+  await read();
+  requests.length = 0;
+  const list = client.listWorkspaceDirectory;
+  const gate = Promise.withResolvers<void>();
+  client.listWorkspaceDirectory = async (...args) => {
+    await gate.promise;
+    return list(...args);
+  };
+  pages.action({ kind: 'workspace.open', workspaceId: 'w-2' });
+  const opening = read();
+  try {
+    expect(requests[0]?.sessionIds).toContain('w-1-s-1');
+  } finally {
+    gate.resolve();
+  }
+  expect((await opening).paging.workspaces.map((row) => row.workspaceId)).toEqual(['w-1', 'w-2']);
+});
+
 test('cold sidebar reads one project page and only the remembered project session page, with precise pinned rows', async () => {
   const { client, requests, workspaceLimits } = fixture();
   const pages = new SidebarPages();

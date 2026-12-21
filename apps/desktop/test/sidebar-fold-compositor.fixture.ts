@@ -20,6 +20,13 @@ export async function verifyScrolledFoldReversal(page: Page, toggle: Locator, ta
   const probe = await page.addStyleTag({
     content: '.sidebar-virtual-row .session-row { background: #ff00ff !important; }',
   });
+  // Let the probe reach the compositor before recording the pre-click frame.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
   const frames: string[] = [];
   const cdp = await page.context().newCDPSession(page);
   cdp.on('Page.screencastFrame', ({ data, sessionId }) => {

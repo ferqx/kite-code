@@ -114,6 +114,8 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 ## 侧栏与会话页
 
+「项目」分组在自身组件中切换展开状态，收展时复用已有项目行。单个项目在收起动画完成前重新展开时复用已加载的会话。分页宿主通过 `SidebarPagingActions.page` 的失败回调通知侧栏，只有仍在等待首批内容的当次展开会退回收起状态。
+
 `Sidebar` 按宿主提供的 `SessionSummary.updatedAt` 从新到旧排序。首发占位行及接管后的目录行在缺少服务端时间时暂用本地发送时间 `localFirstSort.sentAt` 排序，不用于时间展示。宿主通过运行 ID 和尚未发布的首发命令核对 `earlierSessions`。即使已收到服务端时间，这些会话在同组内也保持在新会话之后，直到新会话首轮结束。其余缺少时间的行排在末尾。
 
 [侧栏菜单](src/desktop/sidebar-menu.tsx)从同一份操作列表构建右键菜单和「更多」菜单。宿主可通过 `SidebarContextMenuHost` 接管右键及会话行的键盘菜单。宿主只接收位置、标签、图标标识、分隔、可用／勾选状态及分区子菜单的标题和条目范围。原生菜单和「更多」按同一份[菜单图标](src/desktop/menu-icons.tsx)展示操作。侧栏传递 `SidebarMenuIcon` 标识，macOS 构建从相同图形生成原生模板图标。返回的序号先定位到打开时的操作，再按操作 ID 和当前状态复核，避免分区重排或同名导致误选。菜单打开时捕获当前错误回调，目录行无需订阅每次页面切换。未接入宿主的客户端和左键「更多」继续使用 Radix。 [侧栏回归](test/isolated/desktop-sidebar-render.test.tsx) · [macOS 接入](../../apps/desktop/docs/input-and-startup.md#macos-原生右键菜单)
