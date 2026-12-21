@@ -453,6 +453,7 @@ void SetupProgress::stage(const wchar_t* heading, SetupProgressRange nextRange) 
   const bool hadActions = IsWindowEnabled(GetDlgItem(window, IDOK));
   if (hadActions) {
     coverPage(window, false);
+    ShowWindow(GetDlgItem(window, IDC_SETUP_LOG), SW_HIDE);
     EnableWindow(GetDlgItem(window, IDOK), FALSE);
     EnableWindow(GetDlgItem(window, IDCANCEL), FALSE);
     SetDlgItemTextW(window, IDOK, L"下一步 >");
@@ -536,7 +537,7 @@ bool SetupProgress::choose(const wchar_t* heading, const wchar_t* detail, const 
   ShowWindow(GetDlgItem(window, IDC_SETUP_STATUS), SW_HIDE);
   const bool complete = secondary == nullptr;
   coverPage(window, complete);
-  positionControl(window, IDC_SETUP_PROGRESS_DETAIL, complete ? RECT{125, 54, 334, 108} : RECT{16, 51, 330, 103});
+  positionControl(window, IDC_SETUP_PROGRESS_DETAIL, complete ? RECT{125, 54, 334, 108} : RECT{16, 51, 330, location ? 103L : 137L});
   SetDlgItemTextW(window, IDC_SETUP_HEADING, heading);
   SetDlgItemTextW(window, IDC_SETUP_DETAIL, subtitle);
   SetDlgItemTextW(window, IDC_SETUP_PROGRESS_DETAIL, detail);

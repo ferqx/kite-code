@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <tlhelp32.h>
 #include <bcrypt.h>
 #include <sddl.h>
 #include <shellapi.h>
@@ -143,8 +144,17 @@ struct Stage {
       const std::wstring_view directory(runtimeDirectories[runtimeDirectoryPins.size() - 1]);
       for (const auto& file : runtimeFiles) {
         const std::wstring_view relative(file.path);
-        if (relative.substr(0, relative.find_last_of(L'\\')) == directory)
-          removed(DeleteFileW((path + L"\\" + file.path).c_str()));
+        if (relative.substr(0, relative.find_last_of(L'\\')) != directory) continue;
+        const auto target = path + L"\\" + file.path;
+        // The image section can outlive the signalled installer process briefly.
+        BOOL deleted = DeleteFileW(target.c_str());
+        for (int attempt = 0; !deleted && attempt < 10 && relative == L"electron\\electron.exe"; ++attempt) {
+          const auto error = GetLastError();
+          if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) break;
+          Sleep(50);
+          deleted = DeleteFileW(target.c_str());
+        }
+        removed(deleted);
       }
       runtimeDirectoryPins.pop_back();
       removed(RemoveDirectoryW((path + L"\\" + directory.data()).c_str()));
@@ -467,6 +477,7 @@ struct LocationUnavailable {
 };
 
 struct SetupScratchInUse {};
+struct SetupFilesInUse { std::wstring detail; };
 struct SetupInstallFailed {
   std::wstring detail;
 };
@@ -608,10 +619,32 @@ bool setupFilesInUse(const std::wstring& code) {
   return code == L"native_windows_candidate_in_use" || code == L"windows_installation_files_in_use";
 }
 
-std::wstring filesInUseHint(const std::wstring& code) {
-  if (code == L"native_windows_candidate_in_use")
-    return L"请在任务栏通知区域右键单击 Kite 图标，选择「退出」，然后重试。";
-  return L"请退出 Kite，并关闭正在访问安装目录的程序，然后重试。";
+// A matching image is a hint, never proof of lock ownership or permission to kill it.
+std::wstring filesInUseHint(const std::wstring& prefix) {
+  std::wstring hint = L"请从通知区域退出 Kite。若已退出，请检查后台任务或访问安装目录的程序。";
+  const Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+  PROCESSENTRY32W entry{sizeof(PROCESSENTRY32W)};
+  if (prefix.empty() || !snapshot || !Process32FirstW(snapshot.value, &entry)) return hint;
+  const auto root = prefix + L"\\";
+  std::wstring images;
+  unsigned count = 0;
+  std::vector<wchar_t> path(32768);
+  do {
+    if (_wcsicmp(entry.szExeFile, L"electron.exe") &&
+        _wcsicmp(entry.szExeFile, L"kite-desktop.exe") &&
+        _wcsicmp(entry.szExeFile, L"kite-windows-runner.exe")) continue;
+    const Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID));
+    DWORD size = static_cast<DWORD>(path.size());
+    if (!process || !QueryFullProcessImageNameW(process.value, 0, path.data(), &size) ||
+        size <= root.size() || _wcsnicmp(path.data(), root.c_str(), root.size())) continue;
+    if (++count <= 2) {
+      if (!images.empty()) images += L"、";
+      images += std::wstring(entry.szExeFile) + L" (PID " + std::to_wstring(entry.th32ProcessID) + L")";
+    }
+  } while (Process32NextW(snapshot.value, &entry));
+  if (count) hint += L"\n安装目录中的进程：" + images;
+  if (count > 2) hint += L" 等 " + std::to_wstring(count) + L" 个";
+  return hint;
 }
 
 Installed install(const std::wstring& location, SetupProgress& progress,
@@ -671,7 +704,7 @@ Installed install(const std::wstring& location, SetupProgress& progress,
     if (code == L"native_windows_close_unknown")
       detail = L"安装文件的回收结果未确认。请关闭正在访问安装目录的程序后重新运行安装程序。";
     if (setupFilesInUse(code))
-      detail = L"应用文件仍在使用。" + filesInUseHint(code);
+      detail = filesInUseHint(previousPrefix.empty() ? location : previousPrefix);
     if (!scratchCleaned) {
       if (!detail.empty()) detail += L"\n";
       detail += L"部分安装临时文件未能清理。";
@@ -680,6 +713,7 @@ Installed install(const std::wstring& location, SetupProgress& progress,
     detail += L"错误代码：" + (original.empty() ? code : original);
     if (!original.empty() && code != L"native_archive_rolled_back")
       detail += L"\n回收错误代码：" + code;
+    if (setupFilesInUse(code)) throw SetupFilesInUse{std::move(detail)};
     throw SetupInstallFailed{std::move(detail)};
   }
   progress.stage(L"正在清理临时安装文件", {90, 90});
@@ -883,7 +917,7 @@ void copyInstalledRuntime(const std::wstring& prefix, Stage& stage, SetupProgres
   }
 }
 
-struct UninstallFilesInUse { std::wstring code; };
+struct UninstallFilesInUse {};
 
 void uninstallFiles(const std::wstring& prefix, SetupProgress& progress) {
   const DWORD attributes = GetFileAttributesW(prefix.c_str());
@@ -910,7 +944,7 @@ void uninstallFiles(const std::wstring& prefix, SetupProgress& progress) {
                                 quote(prefix), progress);
   if (result.code || lastScriptLine(result.output) != L"KITE_DESKTOP_UNINSTALL_OK") {
     const auto code = scriptFailureCode(result.output);
-    if (setupFilesInUse(code)) throw UninstallFilesInUse{code};
+    if (setupFilesInUse(code)) throw UninstallFilesInUse{};
     throw std::wstring(L"卸载未完成。\n\n错误代码：") + code;
   }
   progress.stage(L"正在清理临时卸载文件", {90, 90});
@@ -944,8 +978,8 @@ int runMaintenance(bool uninstall, bool quiet, bool fixtureRun) {
       progress.step(1, L"检查应用");
       uninstallFiles(record.prefix, progress);
       break;
-    } catch (const UninstallFilesInUse& error) {
-      const auto message = filesInUseHint(error.code);
+    } catch (const UninstallFilesInUse&) {
+      const auto message = filesInUseHint(record.prefix);
       if (quiet) throw message;
       if (!progress.choose(L"应用文件仍在使用", message.c_str(), L"重试", L"取消"))
         return ERROR_CANCELLED;
@@ -1013,6 +1047,12 @@ int runSetup(std::wstring location, bool quiet, bool requestedShortcut, bool fix
             previous && _wcsicmp(previous->location.c_str(), selection.location.c_str()) == 0
               ? previous->prefix : L"");
           break;
+        } catch (const SetupFilesInUse& error) {
+          if (quiet) return failInstall(error.detail);
+          const auto log = saveInstallLog(selection.location, progress, error.detail, upgrade);
+          if (!progress.choose(L"应用文件仍在使用", error.detail.c_str(), L"重试", L"取消",
+                               nullptr, false, log.empty() ? nullptr : log.c_str()))
+            return ERROR_CANCELLED;
         } catch (const SetupScratchInUse&) {
           constexpr auto message = L"安装暂存文件仍被占用。请关闭正在访问安装目录的程序，"
             L"稍等片刻后重试。";

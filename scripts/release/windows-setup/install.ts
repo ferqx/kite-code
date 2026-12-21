@@ -9,6 +9,7 @@ import {
 import { reportSetupFailure } from './failure';
 import { hideSetupCoordination, prepareSetupLocation } from './install-location';
 import { setupProgress } from './progress';
+import { waitForSetupFiles } from './wait-for-files';
 
 declare const __KITE_SETUP_CANDIDATE__: string;
 
@@ -51,6 +52,7 @@ const install = () =>
     ...archiveProgress,
   });
 const removing = () => progress.phase('replace');
+const waiting = () => progress.phase('wait');
 let hashed = 0;
 const removalProgress = {
   onVerify: () => progress.phase('verify'),
@@ -58,11 +60,15 @@ const removalProgress = {
   onEntryRemoved: (completed: number, total: number) => progress.count('replace', completed, total),
 };
 try {
+  const { replacing } = destination;
   const result =
-    destination.replacing === location
-      ? replaceDirectInstallation()
-      : destination.replacing
-        ? replaceWindowsNativeBundle(destination.replacing, install, removing, removalProgress)
+    replacing === location
+      ? await replaceDirectInstallation()
+      : replacing
+        ? await waitForSetupFiles(
+            () => replaceWindowsNativeBundle(replacing, install, removing, removalProgress),
+            waiting,
+          )
         : install();
   hideSetupCoordination(result.root);
   if (destination.replacing) hideSetupCoordination(destination.replacing);
@@ -73,7 +79,7 @@ try {
   process.exitCode = 1;
 }
 
-function replaceDirectInstallation() {
+async function replaceDirectInstallation() {
   const stage = createWindowsNativeArchiveScratch(location!);
   let retainScratch = false;
   try {
@@ -84,7 +90,10 @@ function replaceDirectInstallation() {
       ...archiveProgress,
     });
     if (bundle.digest !== __KITE_SETUP_CANDIDATE__) throw Error('native_windows_candidate_changed');
-    uninstallWindowsNativeBundle(location!, removing, removalProgress);
+    await waitForSetupFiles(
+      () => uninstallWindowsNativeBundle(location!, removing, removalProgress),
+      waiting,
+    );
     privateDirectory(location!);
     privateDirectory(dirname(destination.prefix));
     progress.phase('publish');

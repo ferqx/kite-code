@@ -29,6 +29,32 @@ test('Windows uninstall identifies an in-use candidate and releases all acquired
   subprocess(installerScript('busy'));
 });
 
+test('Windows Setup waits once across transient conflicts and never retries unknown cleanup', () => {
+  subprocess(`
+import assert from 'node:assert/strict';
+import { waitForSetupFiles } from ${JSON.stringify(modulePath('scripts/release/windows-setup/wait-for-files.ts'))};
+import { WindowsNativeCandidateInUseError } from ${JSON.stringify(modulePath('scripts/release/windows-native-install.ts'))};
+import { WindowsInstallationFilesInUseError } from ${JSON.stringify(modulePath('packages/agent/src/platform/windows-installation-removal.ts'))};
+const busy = new WindowsNativeCandidateInUseError(Error('owner_busy'));
+const events = [];
+const conflicts = [busy, new WindowsInstallationFilesInUseError('windows_installation_files_in_use')];
+const result = await waitForSetupFiles(() => {
+  events.push('attempt');
+  if (conflicts.length) throw conflicts.shift();
+  return 'installed';
+}, () => events.push('wait'));
+assert.equal(result, 'installed');
+assert.deepEqual(events, ['attempt', 'wait', 'attempt', 'attempt']);
+for (const failure of [new AggregateError([busy], 'native_windows_close_unknown'), Error('owner_busy')]) {
+  await assert.rejects(waitForSetupFiles(() => { throw failure; }, () => assert.fail()), e => e === failure);
+}
+let now = 0;
+Object.defineProperty(performance, 'now', {value: () => now});
+await assert.rejects(waitForSetupFiles(() => { now += 5500; throw busy; }, () => assert.fail()), e => e === busy);
+console.log('owned-close-confirmed');
+`);
+});
+
 test('Windows Setup reports only closed error codes to the native dialog', () => {
   const code = `
 import { reportSetupFailure } from ${JSON.stringify(modulePath('scripts/release/windows-setup/failure.ts'))};
