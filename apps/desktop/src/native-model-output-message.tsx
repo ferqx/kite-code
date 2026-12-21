@@ -8,14 +8,24 @@ import {
   type WebSearchDisplay,
   WebSearchSources,
 } from '@kite-ai/ui/desktop';
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useNativeDiagnostics } from './native-diagnostics';
+import type { ReplyDisplay } from './native-history-display';
 import { prepareAgentMarkdown } from './native-history-preparation';
 import {
   canPrepareNativeModelMarkdown,
   NativeMarkdownOwner,
   nativePreparedMarkdown,
 } from './native-markdown';
+import { type ReplyPreview, useReplyPreview } from './native-reply-preview';
 
 import {
   type NativeSearchReader,
@@ -23,6 +33,8 @@ import {
   useNativeSearchEvidence,
 } from './native-web-search-evidence';
 
+const noSubscription = () => () => {};
+const noReply = () => undefined;
 const RetainedModelOutput = memo(ModelOutputMessage);
 
 /** Keep verified copy display with its cached DOM; current activity still gates every action. */
@@ -31,16 +43,28 @@ export function NativeModelOutputMessage({
   fileRootUri,
   autoRead = true,
   prioritizeViewport = false,
+  childReply = false,
+  replyPreview,
   readVerifiedLiveWindow = false,
   searchReader,
-  ...props
+  replyDisplay,
+  ...original
 }: ModelOutputMessageProps & {
+  replyDisplay?: ReplyDisplay;
   openFile?: (path: string, line?: number) => void;
   searchReader?: NativeSearchReader;
   fileRootUri?: string;
+  childReply?: boolean;
+  replyPreview?: ReplyPreview;
   readVerifiedLiveWindow?: boolean;
   prioritizeViewport?: boolean;
 }) {
+  const live = useSyncExternalStore(
+    replyDisplay?.subscribe ?? noSubscription,
+    replyDisplay?.snapshot ?? noReply,
+    noReply,
+  );
+  const props = live ? { ...original, message: live } : original;
   const diagnostics = useNativeDiagnostics();
   const admitted = useConversationReadActive();
   const retention = useConversationResourceRetention();
@@ -99,6 +123,8 @@ export function NativeModelOutputMessage({
   const renderText = useCallback<NonNullable<ModelOutputMessageProps['renderText']>>(
     (text, verified) => (
       <NativeMarkdownBody
+        childReply={childReply}
+        replyPreview={readActive ? replyPreview : undefined}
         text={text}
         evidence={evidence}
         verified={verified}
@@ -112,6 +138,9 @@ export function NativeModelOutputMessage({
       />
     ),
     [
+      readActive,
+      childReply,
+      replyPreview,
       evidence,
       props.message,
       props.storeId,
@@ -146,6 +175,8 @@ export function NativeModelOutputMessage({
 
 /** Keep a verified reading visible while the next automatic body revision is in flight. */
 function NativeMarkdownBody({
+  childReply,
+  replyPreview,
   text,
   verified,
   message,
@@ -157,6 +188,8 @@ function NativeMarkdownBody({
   openFile,
   fileRootUri,
 }: {
+  childReply: boolean;
+  replyPreview?: ReplyPreview;
   text: string;
   verified?: ModelOutputMessageProps['verifiedSnapshot'];
   message: ModelOutputMessageProps['message'];
@@ -174,12 +207,14 @@ function NativeMarkdownBody({
     message.id,
     message.runId,
     message.originMessage,
-    message.outputBody?.executionId,
+    message.outputBody?.executionId ??
+      (childReply && message.sourceIds?.length === 1 ? message.sourceIds[0] : undefined),
   ]);
   const committed = useRef<
     | {
         scope: string;
         text: string;
+        displayed: string;
         hasVerified: boolean;
         plain: boolean;
         prepared: ReturnType<typeof nativePreparedMarkdown>;
@@ -195,9 +230,22 @@ function NativeMarkdownBody({
     !hasVerifiedCandidate &&
     previous?.hasVerified &&
     previous.text.startsWith(text);
-  const displayed = retained ? previous.text : text;
+  const stored = retained ? previous.text : text;
+  const streaming = message.status === 'incomplete';
+  const live = useReplyPreview(
+    streaming || (!verified && !hasVerifiedCandidate && message.outputBody?.complete)
+      ? replyPreview
+      : undefined,
+    stored,
+    streaming,
+  );
+  const displayed = live?.text ?? stored;
+  const previewing = !!live;
   const allowPreparation = useConversationReadActive();
-  const asynchronous = !!verified && canPrepareNativeModelMarkdown(verified, displayed);
+  // Child replies keep MessageContent mounted across live and verified revisions.
+  // Their large completed artifacts warm the parser in the child reader.
+  const asynchronous =
+    !childReply && !previewing && !!verified && canPrepareNativeModelMarkdown(verified, displayed);
   const [formatted, setFormatted] = useState<{
     snapshot: NonNullable<typeof verified>;
     markdown: NonNullable<ReturnType<typeof nativePreparedMarkdown>>;
@@ -205,6 +253,7 @@ function NativeMarkdownBody({
   // A cache hit clones the entire syntax tree. Reuse the committed parse when
   // observation refreshes replace snapshot objects without changing the source.
   const prepared = (() => {
+    if (previewing) return undefined;
     if (retained) return previous.prepared;
     if (!asynchronous) return undefined;
     if (previous?.prepared?.text === displayed) return previous.prepared;
@@ -244,16 +293,20 @@ function NativeMarkdownBody({
     !retained && verified?.output.complete ? verified.executionId : undefined,
     evidence,
   );
-  const plain = retained ? previous.plain : asynchronous && !prepared;
+  const plain =
+    retained && !previewing
+      ? previous.plain
+      : asynchronous && !prepared && !(previous?.displayed === displayed && !previous.plain);
   useLayoutEffect(() => {
     committed.current = {
       scope,
-      text: displayed,
+      text: stored,
+      displayed,
       prepared,
       plain,
       hasVerified: !!verified || !!previous?.hasVerified,
     };
-  }, [scope, displayed, prepared, plain, verified, previous?.hasVerified]);
+  }, [scope, stored, displayed, prepared, plain, verified, previous?.hasVerified]);
   useLayoutEffect(
     () => () => {
       committed.current = undefined;
@@ -282,7 +335,7 @@ function NativeMarkdownBody({
     <MessageContent
       key={scope}
       text={displayed}
-      prepared={prepared}
+      prepared={live?.prepared ?? prepared}
       webSearchAnchors={webSearchAnchors}
       openFile={retained ? undefined : openFile}
       fileRootUri={fileRootUri}

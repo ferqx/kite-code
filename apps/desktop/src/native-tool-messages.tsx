@@ -10,6 +10,7 @@ import { nativeLiveAgentWaitDispatchIds } from './native-agent-activity';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { NativeDisplayCache, sameNativeDisplayValue } from './native-display-cache';
 import type { NativeHistoryWindow } from './native-history';
+import { historyPublication } from './native-history-publication';
 import { nativeReadDeadline } from './native-read-deadline';
 import {
   emptyToolFacts,
@@ -109,6 +110,11 @@ export class NativeToolPresentation {
     liveOrder: readonly string[];
     started: readonly [string, number][];
   }>();
+  private savedRows?: {
+    sources: readonly DesktopMessage[];
+    facts: readonly NativeToolMessageFact[];
+    result: DesktopMessage[];
+  };
   private boundary: string | undefined;
   private bridge: unknown;
 
@@ -174,11 +180,13 @@ export class NativeToolPresentation {
     if (boundary && (boundary.bridge !== this.bridge || boundary.key !== this.boundary)) {
       this.bridge = boundary.bridge;
       this.boundary = boundary.key;
+      this.savedRows = undefined;
       this.cached.clear();
       this.complete.clear();
       this.scope = undefined;
     }
     if (this.scope !== scope) {
+      this.savedRows = undefined;
       this.scope = scope;
       const saved = this.cached.get(scope);
       this.complete = new Map(saved?.complete);
@@ -188,6 +196,21 @@ export class NativeToolPresentation {
       this.nextStart = 0;
       for (const order of this.started.values()) this.nextStart = Math.max(this.nextStart, order);
     }
+    // A View refresh can carry only new cursor/usage observations. Only reuse
+    // fully settled receipt rows, with no live, pending or creation membership.
+    const saved = this.savedRows;
+    const reusable =
+      !live.length && !pendingMessageIds?.size && !creationKeys?.size && facts.length > 0;
+    if (
+      reusable &&
+      saved &&
+      saved.facts.length === facts.length &&
+      saved.sources.length === messages.length &&
+      facts.every((fact, i) => fact === saved.facts[i]) &&
+      messages.every((message, i) => message === saved.sources[i])
+    )
+      return saved.result.slice();
+    this.savedRows = undefined;
     let snapshotDirty = false;
     const remember = (
       key: string,
@@ -385,14 +408,15 @@ export class NativeToolPresentation {
     // Preserve observed live tool order through receipt handoff. Archived
     // tools use their persisted positions, regardless of the page read order.
     const positions: { key: string | undefined; indices: number[] }[] = [];
-    groupNativeToolMessages(result).forEach((message, index) => {
-      if (message.role !== 'tool') return;
-      // Even an archived tool from another turn separates the two live groups.
-      const key = message.presentationGroupId;
-      if (positions.at(-1)?.key !== key) positions.push({ key, indices: [] });
-      if (key && this.liveOrder.has(message.presentationKey ?? message.id))
-        positions.at(-1)!.indices.push(index);
-    });
+    if (this.liveOrder.size)
+      groupNativeToolMessages(result).forEach((message, index) => {
+        if (message.role !== 'tool') return;
+        // Even an archived tool from another turn separates the two live groups.
+        const key = message.presentationGroupId;
+        if (positions.at(-1)?.key !== key) positions.push({ key, indices: [] });
+        if (key && this.liveOrder.has(message.presentationKey ?? message.id))
+          positions.at(-1)!.indices.push(index);
+      });
     for (const { indices } of positions) {
       if (indices.length < 2) continue;
       const tools = indices
@@ -414,6 +438,15 @@ export class NativeToolPresentation {
         liveOrder: [...this.liveOrder.keys()],
         started: [...this.started],
       });
+    if (
+      reusable &&
+      result.length === messages.length &&
+      result.every(
+        (row) =>
+          row.role !== 'tool' || (row.settled && !row.executionUnconfirmed && complete.has(row.id)),
+      )
+    )
+      this.savedRows = { sources: messages.slice(), facts: facts.slice(), result: result.slice() };
     return result;
   }
 }
@@ -876,8 +909,8 @@ export function useNativeToolMessages({
     const current = cache.current;
     let active = true,
       readId: string | undefined;
-    const publish = (error?: string) =>
-      setState({
+    const publish = (error?: string) => {
+      const next = {
         scope,
         entries: [...current.read.values()].flatMap((item) => (item.fact ? [item.fact] : [])),
         error:
@@ -885,7 +918,19 @@ export function useNativeToolMessages({
           ([...current.read.values()].some((item) => item.inputReadFailed)
             ? displayText('activity', 'someToolStatesCouldNotBeVerified')
             : undefined),
-      });
+      };
+      // A View revision can finish with no new tool evidence. Keep the published
+      // collection (including pending membership) stable across that refresh.
+      setState((previous) =>
+        previous.scope === scope &&
+        previous.error === next.error &&
+        previous.entries.length === next.entries.length &&
+        previous.entries.every((fact, i) => fact === next.entries[i]) &&
+        !hasRequests
+          ? previous
+          : next,
+      );
+    };
     if (
       !bridge ||
       !storeId ||
@@ -978,11 +1023,18 @@ export function useNativeToolMessages({
       settlementOnly.set(message.id, revision);
       return true;
     });
+    const hasRequests = pending.length > 0;
     // Mark the new read as pending now; retaining the last error would report
     // loading=false and let background recovery restart this in-flight request.
-    publish();
+    if (pending.length) publish();
+    let readError = false;
+    const publication = historyPublication(() => {
+      if (active)
+        publish(
+          readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
+        );
+    });
     void (async () => {
-      let readError = false;
       const batches: Message[][] = [];
       if (savedSelection?.canReadHistoryPreviews) {
         pending.reverse();
@@ -1130,9 +1182,15 @@ export function useNativeToolMessages({
                 shellJobRevision: shellJobRevision(message, fact),
               });
             }
-            publish(
-              readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
-            );
+            if (
+              Object.keys(next).length ||
+              (savedSelection?.canReadHistoryPreviews &&
+                messages === batches[0] &&
+                !commandOffsets &&
+                batches.length > 1)
+            )
+              publication.flush();
+            else publication.schedule();
             commandOffsets = next;
             batch = batch.filter((message) => Object.hasOwn(next, message.id));
           } while (batch.length && active);
@@ -1173,20 +1231,17 @@ export function useNativeToolMessages({
               inputReadFailed: true,
             });
           }
-          publish(
-            readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
-          );
+          publication.flush();
         }
       }
-      if (active)
-        publish(
-          readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
-        );
+      publication.flush();
     })().catch(() => {
+      publication.cancel();
       if (active) publish(displayText('activity', 'someToolStatesCouldNotBeVerified'));
     });
     return () => {
       active = false;
+      publication.cancel();
       if (readId)
         void bridge.request({ method: 'toolMessages.close', generation, readId }).catch(() => {});
     };

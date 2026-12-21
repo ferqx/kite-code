@@ -127,3 +127,24 @@ test('fixed pure parser preserves named references across full Markdown context'
   expect(output).toContain('&amp;notit;');
   expect(output).toContain('href="https://example.com/?a=1&amp;b=2"');
 });
+
+test('long literal prose preserves exact Markdown structure, positions and nested syntax', () => {
+  const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+  const fast = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkMath)
+    .use(reuseDesktopMarkdownParse);
+  const line = '动态追加正文 · long answer example 0123456789. '.repeat(210);
+  for (const text of [
+    line,
+    `## 标题\n\n${line}\n\n${line}\n\n**追加**`,
+    `~~~\n\n${line}\n\n~~~`,
+    `${line}www.example.com`,
+    `${line}\n\n[ref]: http://example.com`,
+    `$$\n\n${line}\n\n$$`,
+    `${line}👩🏽‍💻**结束**`,
+  ]) {
+    expect(fast.parse(text)).toEqual(parser.parse(text));
+  }
+});

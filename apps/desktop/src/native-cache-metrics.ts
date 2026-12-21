@@ -3,7 +3,7 @@ import { displayText } from '@kite-ai/ui/desktop/messages';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeSelection } from './native-bridge';
-import { NativeDisplayCache } from './native-display-cache';
+import { NativeDisplayCache, sameNativeDisplayValue } from './native-display-cache';
 import { modelUsageMessageKey, type NativeModelUsageFact } from './tool-messages-bridge';
 
 type Receipt = { key: string; content: string; sample?: NativeModelUsageFact };
@@ -84,20 +84,34 @@ export function useNativeCacheMetrics({
     [messages, sessionId],
   );
   // Stable observation input prevents a failed GET from retrying on an unrelated render.
-  const observation = useMemo(
-    () =>
-      JSON.stringify({
-        revision: observationRevision,
-        messages: candidates.map((message) => ({
-          id: message.id,
-          key: modelUsageMessageKey(message),
-          content: message.content,
-          executionId: message.sourceIds![0]!,
-          originStoreId: message.originMessage?.storeId,
-        })),
-      }),
-    [candidates, observationRevision],
-  );
+  const observed = useRef<
+    { revision: typeof observationRevision; messages: ObservedMessage[] } | undefined
+  >(undefined);
+  const observation = useMemo(() => {
+    const before = observed.current;
+    const next = candidates.map((message, index) => {
+      const prior = before?.messages[index];
+      const row = {
+        id: message.id,
+        key: modelUsageMessageKey(message),
+        content: message.content,
+        executionId: message.sourceIds![0]!,
+        originStoreId: message.originMessage?.storeId,
+      };
+      return prior && sameNativeDisplayValue(row, prior) ? prior : row;
+    });
+    if (
+      before &&
+      before.revision === observationRevision &&
+      before.messages.length === next.length &&
+      next.every((row, i) => row === before.messages[i])
+    )
+      return before;
+    return { revision: observationRevision, messages: next };
+  }, [candidates, observationRevision]);
+  useEffect(() => {
+    observed.current = observation;
+  }, [observation]);
   const [retryRevision, setRetryRevision] = useState(0);
   const cache = useRef({ scope, version, retryRevision, read: new Map<string, Receipt>() });
   const [state, setState] = useState({
@@ -142,12 +156,10 @@ export function useNativeCacheMetrics({
     )
       return;
     const current = cache.current;
-    const pending = (JSON.parse(observation) as { messages: ObservedMessage[] }).messages.filter(
-      (message) => {
-        const receipt = current.read.get(message.id);
-        return receipt?.key !== message.key || receipt.content !== message.content;
-      },
-    );
+    const pending = observation.messages.filter((message) => {
+      const receipt = current.read.get(message.id);
+      return receipt?.key !== message.key || receipt.content !== message.content;
+    });
     let active = true,
       readId: string | undefined;
     void (async () => {
@@ -244,15 +256,20 @@ export function useNativeCacheMetrics({
     () => (state.scope === scope && state.version === version ? state.read : new Map(retained)),
     [state, scope, version, retained],
   );
-  let metrics: { cacheHitTokens: number; cacheMissTokens: number } | undefined;
-  const executions = new Set<string>();
-  // A history/View refresh only gates new reads. Previously verified, unchanged
-  // receipts remain displayable while the next round's usage is being checked.
-  if (!suspended)
-    for (const message of candidates) {
+  const { metrics, unread } = useMemo(() => {
+    let unread = false;
+    let metrics: { cacheHitTokens: number; cacheMissTokens: number } | undefined;
+    const executions = new Set<string>();
+    // A history/View refresh only gates new reads. Previously verified, unchanged
+    // receipts remain displayable while the next round's usage is being checked.
+
+    for (const message of observation.messages) {
       const receipt = displayed.get(message.id);
-      if (receipt?.key !== modelUsageMessageKey(message) || receipt.content !== message.content)
+      if (receipt?.key !== message.key || receipt.content !== message.content) {
+        unread = true;
         continue;
+      }
+      if (suspended) continue;
       const sample = receipt.sample;
       const origin = sample && JSON.stringify([sample.originStoreId, sample.executionId]);
       if (!sample || !origin || executions.has(origin)) continue;
@@ -261,13 +278,11 @@ export function useNativeCacheMetrics({
       metrics.cacheHitTokens += sample.cacheHitTokens;
       metrics.cacheMissTokens += sample.cacheMissTokens;
     }
+    return { metrics, unread };
+  }, [suspended, observation, displayed]);
   const overflow =
     metrics && !Number.isSafeInteger(metrics.cacheHitTokens + metrics.cacheMissTokens);
   const failed = state.scope === scope && state.version === version && !!state.error;
-  const unread = candidates.some((message) => {
-    const receipt = displayed.get(message.id);
-    return receipt?.key !== modelUsageMessageKey(message) || receipt.content !== message.content;
-  });
   return {
     metrics: overflow ? undefined : metrics,
     pending:

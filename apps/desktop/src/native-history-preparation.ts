@@ -75,19 +75,21 @@ export async function prepareNativeHistoryPage(
   messages: readonly Message[],
   signal: AbortSignal,
 ) {
-  if (typeof Worker === 'undefined' || signal.aborted || !messages.length) return;
+  if (typeof Worker === 'undefined' || signal.aborted || !messages.length) return false;
   try {
     const { result } = await presentation.run(scope, { kind: 'history', messages }, signal, 1500, {
       bytes: estimateSnapshotBytes(messages, nativeReadWorkerQueuedBytes),
     });
-    if (signal.aborted || !result) return;
+    if (signal.aborted || !result) return false;
     rememberDesktopHistoryMessages(messages, result.rows);
     for (const { index, tree } of result.markdown) {
       const message = messages[index];
       if (message) rememberDesktopMarkdownParse(message.content, tree);
     }
+    return true;
   } catch {
     // The renderer can use the original verified messages.
+    return false;
   }
 }
 

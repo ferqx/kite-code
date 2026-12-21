@@ -10,6 +10,7 @@ import { compressionInFlight } from '../native-compression-status';
 import { useNativeEnvironment } from '../native-environment';
 import { nativeExecutionObservation } from '../native-execution-observation';
 import { useNativeFileTargets } from '../native-file-targets';
+import { useHistoryToolDemand } from '../native-history-tool-demand';
 import { nativeAskUserAwaitingAnswer, nativePlanReviewAwaitingAnswer } from '../native-input';
 import { useNativeInputQueue } from '../native-input-queue';
 import { readNativeInteractionAttachment } from '../native-interaction-attachment';
@@ -1276,6 +1277,37 @@ export function useDesktopWorkspace(
   // The recent page admits its own saved receipts before the older scan ends.
   const savedToolSelection =
     !preparing && !utilityView ? (savedHistorySelection ?? selection) : undefined;
+  const readingParent = !preparationPage && !utilityView;
+  const runMessages = useNativeRuns({
+    executionRuns,
+    windowRuns: historyState.window?.runs,
+    bridge,
+    generation: state?.generation ?? generation.current,
+    selection: readingParent ? (savedHistorySelection ?? selection) : undefined,
+    historyEpoch: state?.historyEpoch ?? 0,
+    messages,
+    observationRevision: selection?.viewGeneration ?? 0,
+  });
+  const historyTools = useHistoryToolDemand(
+    JSON.stringify([
+      state?.generation,
+      savedToolSelection?.storeId,
+      savedToolSelection?.session.id,
+      // Disclosure demand survives a new read of this session. Tool facts and
+      // control eligibility remain scoped to the current selection below.
+      state?.historyEpoch,
+    ]),
+    {
+      messages,
+      runs: runMessages.runs,
+      resolvingRuns: runMessages.loading,
+      storeId: savedToolSelection?.storeId,
+      sessionId: savedToolSelection?.session.id,
+      window: historyState.window,
+      executions: executionRecords,
+      needsShellContext: !!state?.localFileReferences,
+    },
+  );
   const toolMessages = useNativeToolMessages({
     bridge,
     suspended: settingsOpen,
@@ -1283,7 +1315,7 @@ export function useDesktopWorkspace(
     selection: !preparing && !utilityView ? selection : undefined,
     savedSelection: savedToolSelection,
     historyEpoch: state?.historyEpoch ?? 0,
-    messages,
+    messages: historyTools.messages,
     observationRevision: selection?.viewGeneration ?? 0,
     executions: executionRecords,
     finishedShellJobs: executionObservation?.finishedShellJobs,
@@ -1436,7 +1468,6 @@ export function useDesktopWorkspace(
       ),
     [messages, firstSubmission, firstWorktreeStatus, selection],
   );
-  const readingParent = !preparationPage && !utilityView;
   const libraryPreview =
     showingLibrary && libraryOpen?.page === pageIntent.current ? libraryOpen : undefined;
   const libraryPreviewTarget = !libraryPreview
@@ -1547,7 +1578,7 @@ export function useDesktopWorkspace(
     generation: state?.generation ?? generation.current,
     selection: readingParent ? selection : undefined,
     historyEpoch: state?.historyEpoch ?? 0,
-    messages,
+    messages: historyTools.messages,
     includeRead: true,
     historyPending: historyState.phase !== 'complete' || !!selection?.viewLoading,
   });
@@ -1584,16 +1615,6 @@ export function useDesktopWorkspace(
       unconfirmedApprovalKey,
     ],
   );
-  const runMessages = useNativeRuns({
-    executionRuns,
-    windowRuns: historyState.window?.runs,
-    bridge,
-    generation: state?.generation ?? generation.current,
-    selection: readingParent ? (savedHistorySelection ?? selection) : undefined,
-    historyEpoch: state?.historyEpoch ?? 0,
-    messages,
-    observationRevision: selection?.viewGeneration ?? 0,
-  });
   return {
     setModelInputTarget,
     selection,
@@ -1601,6 +1622,7 @@ export function useDesktopWorkspace(
     executionUnconfirmed,
     fileTargets,
     toolMessages,
+    historyTools,
     runMessages,
     inputQueue,
     usagePresentationScope,

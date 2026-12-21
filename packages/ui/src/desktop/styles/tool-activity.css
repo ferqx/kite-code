@@ -146,7 +146,11 @@
 .kite-client [data-direct-trace-tool] > .tool-activity {
   margin-block: 0;
 }
-.kite-client .reasoning-text {
+.kite-client .conversation-reasoning-body .reasoning-text {
+  max-height: min(320px, 40vh);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -918,13 +922,6 @@
   /* Radix Presence waits for animations, while the grid transition owns height. */
   animation: collapsible-motion-collapse var(--collapsible-collapse-duration)
     var(--collapsible-collapse-easing);
-}
-.kite-client .collapsible-motion-content[data-static-disclosure] {
-  animation: none;
-  & > .collapsible-motion-reveal {
-    display: block;
-    transition: none;
-  }
 }
 @keyframes collapsible-motion-collapse {
   from {

@@ -9,6 +9,7 @@ const network = {
     kind: 'full' | 'changes';
     session: string;
     after: string;
+    before?: string;
     upper: string;
     limit: string;
     startedAt: number;
@@ -39,10 +40,15 @@ const instrumented: (input: RequestInfo | URL, init?: RequestInit) => Promise<Re
     });
     network.releaseRename = undefined;
   }
-  if (url.pathname.endsWith('/messages') || url.pathname.endsWith('/message-changes')) {
+  if (
+    url.pathname.endsWith('/conversation-window') ||
+    url.pathname.endsWith('/messages') ||
+    url.pathname.endsWith('/message-changes')
+  ) {
     const reading = {
-      kind: url.pathname.endsWith('/messages') ? ('full' as const) : ('changes' as const),
+      kind: !url.pathname.endsWith('/message-changes') ? ('full' as const) : ('changes' as const),
       session: url.pathname.split('/').at(-2)!,
+      before: url.searchParams.get('beforeSeq') ?? undefined,
       after: url.searchParams.get('afterSeq') ?? '0',
       upper: url.searchParams.get('upperSeq') ?? '',
       limit: url.searchParams.get('limit') ?? '',
@@ -56,8 +62,10 @@ const instrumented: (input: RequestInfo | URL, init?: RequestInit) => Promise<Re
     reading.status = response.status;
     if (
       network.holdHistory &&
-      url.pathname.endsWith('/sessions/s/messages') &&
-      Number(url.searchParams.get('afterSeq')) >= 200
+      ((url.pathname.endsWith('/sessions/s/messages') &&
+        Number(url.searchParams.get('afterSeq')) >= 200) ||
+        (url.pathname.endsWith('/sessions/s/conversation-window') &&
+          url.searchParams.has('beforeSeq')))
     ) {
       network.holdHistory = false;
       network.held = true;

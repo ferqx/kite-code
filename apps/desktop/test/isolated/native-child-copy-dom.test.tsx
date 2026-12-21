@@ -88,6 +88,7 @@ async function fixture(
     render: (
       facts: NativeBackgroundChild,
       options?: {
+        bridge?: NativeChildDetailProps['bridge'];
         generation?: number;
         executionId?: string;
         storeId?: string;
@@ -102,9 +103,11 @@ async function fixture(
   }) => Promise<void>,
 ) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   const keys = [
     'window',
     'document',
+    'HTMLElement',
     'IS_REACT_ACT_ENVIRONMENT',
     'getComputedStyle',
     'requestAnimationFrame',
@@ -114,6 +117,7 @@ async function fixture(
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -140,6 +144,8 @@ async function fixture(
                 loading: options.loading ?? false,
                 facts,
               }}
+              bridge={options.bridge}
+              previewScope={{ viewSelection: 7, historyEpoch: 2 }}
               generation={options.generation ?? 1}
               storeId={options.storeId ?? 'store'}
               sessionId={facts.session.id}
@@ -431,4 +437,81 @@ test('child output slot uses the original child turn and preserves the shown car
       JSON.parse(f.host.querySelector('[data-output-turn]')!.getAttribute('data-output-turn')!),
     ).toEqual(['native-run', 'store', 'other-child', 'run']);
     expect(f.host.querySelector('[data-output-turn]')).not.toBe(card);
+  }));
+
+function liveChild(text: string) {
+  const facts = childFacts();
+  const message = facts.messages[0]!;
+  delete message.outputBody;
+  message.content = text;
+  message.sourceIds = ['model-execution'];
+  message.status = 'incomplete';
+  facts.modelOutputs = [];
+  Object.assign(facts.presentation!.runs[0]!, {
+    status: 'running',
+    isActive: true,
+    finishedAt: null,
+  });
+  return facts;
+}
+
+test('child paints public suffixes between saved checkpoints and rejects late previews after pause', async () =>
+  fixture(async (f) => {
+    const saved = '# 线索\n\n已保存';
+    const facts = liveChild(saved);
+    const live = `${saved}**实时**`;
+    const calls: number[] = [];
+    const held = Promise.withResolvers<{ kind: 'reply.preview'; text: string; done: boolean }>();
+    const bridge = {
+      request: async (input: { method: string; offset: number }) => {
+        if (input.method !== 'reply.preview') throw Error('unexpected');
+        calls.push(input.offset);
+        return input.offset === 0
+          ? { kind: 'reply.preview', text: live, done: false }
+          : held.promise;
+      },
+    } as NativeChildDetailProps['bridge'];
+    await f.render(facts, { bridge });
+    await act(async () => {
+      await Bun.sleep(45);
+    });
+    expect(calls).toEqual([0, live.length]);
+    expect(f.host.querySelector('strong')?.textContent).toBe('实时');
+    await f.render(facts, { bridge, readActive: false });
+    held.resolve({ kind: 'reply.preview', text: '迟到', done: false });
+    await act(async () => {
+      await Bun.sleep(40);
+    });
+    expect(f.host.textContent).not.toContain('迟到');
+  }));
+
+test('a completed long child reply keeps Markdown when the formatting worker is unavailable', async () =>
+  fixture(async (f) => {
+    const lead = '# 客户端线索\n\n**简要结论**\n\n|客户端|状态|\n|---|---|\n|TUI|已完成|\n\n';
+    const source = lead + '说明内容。'.repeat(1800);
+    const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+    Object.defineProperty(globalThis, 'Worker', {
+      configurable: true,
+      value: class {
+        constructor() {
+          throw Error('unavailable');
+        }
+      },
+    });
+    try {
+      await f.render(liveChild(lead));
+      expect(f.host.querySelector('h1')?.textContent).toBe('客户端线索');
+      const facts = childFacts('child', 'store', source);
+      facts.messages[0]!.content = lead;
+      await f.render(facts);
+      expect(f.host.querySelector('h1')?.textContent).toBe('客户端线索');
+      expect(f.host.querySelector('strong')?.textContent).toBe('简要结论');
+      expect(f.host.querySelector('td')?.textContent).toBe('TUI');
+      expect(f.host.textContent).not.toContain('|---|');
+      await f.click('复制本轮Agent回复');
+      expect(f.writes).toEqual([source]);
+    } finally {
+      if (worker) Object.defineProperty(globalThis, 'Worker', worker);
+      else Reflect.deleteProperty(globalThis, 'Worker');
+    }
   }));

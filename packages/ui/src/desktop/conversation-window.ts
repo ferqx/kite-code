@@ -20,23 +20,6 @@ export type ConversationRowLayout = {
   rowEnd: number;
 };
 
-export function estimateConversationRowLayout(
-  keys: readonly string[],
-  geometry: Pick<ConversationRowLayout, 'width' | 'viewportHeight' | 'columnTop' | 'pixelRatio'>,
-  measured: ReadonlyMap<string, number>,
-): ConversationRowLayout {
-  const offsets: number[] = [];
-  const heights: number[] = [];
-  let rowEnd = 0;
-  for (const key of keys) {
-    const height = measured.get(key) ?? 144;
-    offsets.push(rowEnd);
-    heights.push(height);
-    rowEnd += height;
-  }
-  return { ...geometry, keys, offsets, heights, rowEnd };
-}
-
 export function measureConversationRowLayout(
   viewport: HTMLElement,
   column: HTMLElement,

@@ -16,6 +16,11 @@ import {
   startupLimitBytes,
 } from './bootstrap';
 import { showMacComputerGuide } from './computer-access';
+import {
+  replyPreviewPath,
+  type replyPreviewRequest,
+  replyPreviewResponse,
+} from './desktop-reply-preview';
 import { desktopRuntime } from './desktop-runtime';
 import { desktopShellSettingsPath, desktopShellSettingsSchema } from './desktop-shell';
 import {
@@ -917,6 +922,22 @@ export async function launchPairedService(options: PairedServiceOptions) {
     return {
       client,
       bootstrap,
+      readReplyPreview:
+        isDesktopPairedStartup(startup) && bootstrap.storeId
+          ? async (input: z.infer<typeof replyPreviewRequest>) => {
+              if (closing || input.expectedStoreId !== bootstrap.storeId)
+                throw new PairedServiceError('service_draining');
+              const response = await fetch(new URL(replyPreviewPath, endpoint), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(input),
+                redirect: 'error',
+                signal: AbortSignal.timeout(3000),
+              });
+              if (!response.ok) throw new PairedServiceError('reply_preview_unavailable');
+              return replyPreviewResponse.parse(await response.json());
+            }
+          : undefined,
       desktopShell,
       desktopWorktreeSettings,
       startupWorktree,

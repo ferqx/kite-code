@@ -1,10 +1,12 @@
 # Model 完整输出
 
+[普通模型派发](../execution/dispatch/model.ts)可向宿主提供限本次执行的同步正文观察。仅收到普通助手正文增量时提供已拼接的文本引用，跳过压缩、图片观察与可用性投影。观察失败只结束该观察，执行退出时清理。写入仍按原通道顺序和检查点策略进行。观察层没有等待磁盘写入或客户端消费的队列，不改变工具派发、完成或取消语义。见[运行时回归](../../test/isolated/model-output/live-reasoning.test.ts)。
+
 [中立输出链](../model-output.ts)保存实际 Model 的 text、reasoning 和原 ToolCall JSON。普通小响应继续使用 inline 字段；超过 64 KiB 时转为原 Model Execution scope 的不可变 Artifact linked segments。这个阈值只决定存储形态，不拒绝、截断或累计限制响应。每段文本最多 32 KiB JavaScript code units，JSON 精确保留跨段／跨事件的 surrogate；完整 UTF-8 字节计数按拼接后的实际文本计算，不把跨事件 emoji 算成两个替换字符。内容不作为新的权限来源。
 
 Adapter 可在成功 `finish` 携带中立 `continuation: Json`。Core 不解释其中的 Provider 项、加密 reasoning 或调用 ID，不把它变成显示 reasoning、Tool 参数或授权来源；完整成功流才写入同一私有链的分块 continuation，保持 JSON 值。即使可见文本很短，也启用 Artifact 链，因此返回 continuation 的自定义 Runtime 必须提供 Artifact 端口；缺少能力会明确失败，不能静默丢弃状态。取消、流异常、重复调用 ID、截断工具批次及未完成压缩不建立可重放的 continuation。非空纯文本 length 按正常长任务续接保留成功的文本段与其 opaque continuation，下一次请求由新 Model Execution 发起。完整历史按原 Model scope 验证后恢复该字段，跨工具轮次和冷重开继续交给 Adapter；匹配 Provider/模型及 wire 协议由 AI owner 校验。公开输入/输出 Inspector 与 Message 不返回 opaque 内容；公共 Artifact 下载入口拒绝私有 model-body/model-output 引用，即使调用者从回执 hash 推导其 ID，内部完整读取不受影响；输入 bodyHash/bodyBytes 标识去除该私有字段后的公开 request 投影；公开输出同样先投影为 `content/reasoning/toolCalls/complete`，工具调用只保留 `id/name/arguments`，再计算 `bodyHash/bodyBytes`；内部工具名与参数映射 `ToolCall.model` 和 opaque continuation 继续保存在原记录中供模型历史展开使用。HTTP schema 与客户端接收到的正文因此与摘要一致，不扩大公开协议或放宽完整性校验。公开客户端可独立核实该投影，原完整请求及其回执 hash 在私有展开路径验证。显式恢复使用私有完整请求，不从公开 Inspector 投影重放。
 
-超过内联阈值后，[输出写入器](../model-output.ts)立即封存已有前缀，随后合并同一频道的小分片。收到新分片时检查 250 ms 或 32768 个码元的条件，首个频道内容、频道切换、工具调用、续写和正常结束均保留顺序。流异常时在授权仍有效的情况下尝试保存尾段，取消或进程中断只能保证已提交前缀。重复提交同一活动检查点仍核对权限和版本，消息与分段都相同时不追加修订。见[输出回归](../../test/isolated/model-output/output.test.ts)。
+超过内联阈值后，[输出写入器](../model-output.ts)立即封存已有前缀，随后合并同一频道的小分片。首个频道内容立即保存。后续累计 32 个分片或达到 32768 个 UTF-16 码元时写出。等待下一条事件时，若 16 ms 内没有新事件，主动保存尾段。消费端最多预读一条事件，写入串行完成，频道切换、工具调用、续写和正常结束均保留顺序。见[停顿与取消回归](../../test/isolated/model-output/checkpoint-stream.test.ts)。流异常时在授权仍有效的情况下尝试保存尾段，取消或进程中断只能保证已提交前缀。重复提交同一活动检查点仍核对权限和版本，消息与分段都相同时不追加修订。见[输出回归](../../test/isolated/model-output/output.test.ts)。
 
 只有一个 producer；每次段发布和有限 Store 检查点都被 await，没有无限正文队列。Artifact 使用固定 MIME、完整 hash/size 和准确 Store/Session/subject/Execution scope。新节点封存上一准确 reference 与连续 seq；Worker 收到有限 head、计数和明确不完整的 preview，不反复收到增长全文，也不改变原 Worker 控制／正文容量。完整便利读取受真实内存与平台表示能力限制，不另造 token 或总输出预算。
 

@@ -22,10 +22,8 @@ import { ClipboardWriteContext } from '../clipboard';
 import { Button as UiButton } from '../components/ui/button';
 import { Spinner } from '../components/ui/spinner';
 import {
-  type ConversationRowLayout,
   captureConversationScrollAnchor,
   conversationRowRange,
-  estimateConversationRowLayout,
   restoreConversationScrollAnchor,
 } from '../conversation-window';
 import { useTranslation } from '../i18n';
@@ -43,6 +41,7 @@ import {
 } from './messages';
 import type { useConversationProjection } from './use-conversation-projection';
 import type { useConversationState } from './use-conversation-state';
+import { useConversationVirtualizer } from './use-conversation-virtualizer';
 
 export function useConversationViewport(
   conversationState: ReturnType<typeof useConversationState>,
@@ -52,17 +51,16 @@ export function useConversationViewport(
 
   const {
     forkDivider,
-    initialReading,
     windowHistory,
     loading,
     showAllHistory,
     focusMessage,
     preserveReadingAnchor,
     openingLayoutPending,
+    openAtEnd,
     restoringRows,
     reading,
     following,
-    windowPosition,
     viewport,
     content,
     scrollAfterResize,
@@ -76,10 +74,10 @@ export function useConversationViewport(
     restoreRows,
     restore,
     setRestoreRows,
-    setWindowPosition,
     messageNavigation,
     plainHistoryFacts,
     traceTurns,
+    deferredTools,
     pendingTraceToolTurns,
     diagnostics,
     openFile,
@@ -133,159 +131,44 @@ export function useConversationViewport(
     return index < 0 ? -1 : index + 1;
   }, [forkAfter, visibleEntries]);
   const forkLayoutKey = forkIndex < 0 ? undefined : JSON.stringify(['fork-divider', forkAfter]);
-  const [tallHistory, setTallHistory] = useState(() => {
-    const layout = initialReading?.rowLayout;
-    return !!layout && layout.viewportHeight > 0 && layout.rowEnd >= layout.viewportHeight * 6;
-  });
-  const canWindow = windowHistory && !loading && !showAllHistory && !focusMessage;
-  const windowed = canWindow && (tallHistory || visibleEntries.length >= 96);
-  const measureLongTurns =
-    canWindow && preserveReadingAnchor && !openingLayoutPending && !restoringRows;
-  const measuredWindow = useRef<{
-    geometry: Pick<ConversationRowLayout, 'width' | 'viewportHeight' | 'columnTop' | 'pixelRatio'>;
-    heights: Map<string, number>;
-  }>({
-    geometry: initialReading?.rowLayout ?? {
-      width: 0,
-      viewportHeight: 720,
-      columnTop: 0,
-      pixelRatio: 1,
-    },
-    heights: new Map(
-      initialReading?.rowLayout?.keys.map(
-        (key, index) => [key, initialReading.rowLayout!.heights[index]!] as const,
-      ),
-    ),
-  });
-  const [measurementRevision, setMeasurementRevision] = useState(0);
-  const [scrollAhead, setScrollAhead] = useState<-1 | 0 | 1>(0);
-  const [pinnedHistoryRows, setPinnedHistoryRows] = useState<readonly string[]>([]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: The observer owns the mutable measurements.
-  const virtualLayout = useMemo(() => {
-    if (!windowed) return undefined;
-    const keys = visibleEntries.map(([entry]) => entry!.key);
-    if (forkLayoutKey !== undefined) keys.splice(forkIndex, 0, forkLayoutKey);
-    return estimateConversationRowLayout(
-      keys,
-      measuredWindow.current.geometry,
-      measuredWindow.current.heights,
-    );
-  }, [windowed, visibleEntries, forkIndex, forkLayoutKey, measurementRevision]);
-  const virtualRows = useMemo(() => {
-    if (!virtualLayout) return undefined;
-    const anchor = reading.current.anchor;
-    const anchorIndex = anchor ? virtualLayout.keys.indexOf(anchor.entryKey) : -1;
-    const top = following
-      ? virtualLayout.columnTop + Math.max(0, virtualLayout.rowEnd - virtualLayout.viewportHeight)
-      : anchor && anchorIndex >= 0
-        ? virtualLayout.columnTop + virtualLayout.offsets[anchorIndex]! - anchor.offset
-        : windowPosition;
-    const range = conversationRowRange(virtualLayout, top, scrollAhead);
-    for (const key of pinnedHistoryRows) {
-      const index = virtualLayout.keys.indexOf(key);
-      if (index < 0) continue;
-      range.from = Math.min(range.from, index);
-      range.to = Math.max(range.to, index + 1);
-    }
-    return { layout: virtualLayout, ...range };
-  }, [reading, virtualLayout, following, windowPosition, pinnedHistoryRows, scrollAhead]);
+  const canWindow = windowHistory && !loading && !focusMessage;
+  const windowed = canWindow && !showAllHistory;
+  const [pinnedHistoryRows, setPinnedHistoryRows] = useState<readonly (string | null)[]>([]);
+  const { items, total, keys, virtualizer, syncOffset, measureEntry } = useConversationVirtualizer(
+    conversationState,
+    canWindow,
+    visibleEntries,
+    forkIndex,
+    forkLayoutKey,
+    pinnedHistoryRows,
+  );
+  const virtualRows = windowed ? items : undefined;
+  // Select-all temporarily mounts the entire loaded history. A programmatic
+  // jump back to the tail may never emit a manual scroll after deselection.
+  useEffect(() => {
+    const element = viewport.current;
+    if (!canWindow || !showAllHistory || !element) return;
+    const document = element.ownerDocument;
+    const release = () => {
+      const selection = document.getSelection();
+      if (selection && !selection.isCollapsed && selection.containsNode(element, true)) return;
+      setShowAllHistory(false);
+    };
+    document.addEventListener('selectionchange', release);
+    return () => document.removeEventListener('selectionchange', release);
+  }, [canWindow, showAllHistory, setShowAllHistory, viewport]);
   useLayoutEffect(() => {
     const element = viewport.current;
-    const column = content.current;
     if (!element || loading || typeof ResizeObserver === 'undefined') return;
-    const view = element.ownerDocument.defaultView!;
-    const measure = () => {
-      if (!column || (!windowed && !measureLongTurns) || !element.isConnected) return;
-      const width = column.clientWidth;
-      const viewportHeight = element.clientHeight;
-      if (!width || !viewportHeight) return;
-      if (!windowed) {
-        // Grouped transcripts can occupy many screens with only a few turns.
-        if (column.childElementCount < 2 || column.clientHeight < viewportHeight * 6) return;
-        const document = element.ownerDocument;
-        const selection = document.getSelection();
-        if (
-          element.contains(document.activeElement) ||
-          (selection && !selection.isCollapsed && selection.containsNode(column, true))
-        )
-          return;
-      }
-      const saved = measuredWindow.current;
-      const pixelRatio = view.devicePixelRatio;
-      const columnTop =
-        column.getBoundingClientRect().top -
-        element.getBoundingClientRect().top +
-        element.scrollTop;
-      const resized = saved.geometry.width !== width || saved.geometry.pixelRatio !== pixelRatio;
-      let changed =
-        resized ||
-        saved.geometry.viewportHeight !== viewportHeight ||
-        Math.abs(saved.geometry.columnTop - columnTop) > 1;
-      // Until an offscreen row can be measured at the new width, its previous
-      // footprint is a better placeholder than resetting the whole scroll range.
-      saved.geometry = { width, pixelRatio, viewportHeight, columnTop };
-      for (const child of column.children) {
-        if (!(child instanceof view.HTMLElement)) continue;
-        const key = child.dataset.conversationLayoutRow;
-        if (!key) continue;
-        const adjacent = child.nextElementSibling;
-        const bounds = child.getBoundingClientRect();
-        const height =
-          adjacent instanceof view.HTMLElement && adjacent.dataset.conversationLayoutRow
-            ? adjacent.getBoundingClientRect().top - bounds.top
-            : bounds.height;
-        const previous = saved.heights.get(key);
-        if (height > 0 && (previous === undefined || Math.abs(previous - height) > 0.05)) {
-          saved.heights.set(key, height);
-          changed = true;
-        }
-      }
-      if (!windowed) {
-        // Seed the window with the natural row heights before replacing offscreen DOM.
-        if (!reading.current.follow && !reading.current.anchor)
-          reading.current.anchor = captureConversationScrollAnchor(element);
-        setTallHistory(true);
-        return;
-      }
-      if (!changed) return;
-      // A late attachment can already have moved the DOM when ResizeObserver runs.
-      // Keep the anchor recorded before the change while recalculating the spacers.
-      if (!reading.current.follow && !reading.current.anchor)
-        reading.current.anchor = captureConversationScrollAnchor(element);
-      setMeasurementRevision((revision) => revision + 1);
-    };
-    const observer = new ResizeObserver(() => {
-      // Read the viewport and row sizes before restoring the scroll position.
-      measure();
-      scrollAfterResize.current();
-    });
-    const observeViewport = () => {
-      observer.observe(element);
-      if (column) observer.observe(column);
-    };
-    if (!windowed || !column) {
-      observeViewport();
-      return () => observer.disconnect();
-    }
-    const sync = () => {
-      observer.disconnect();
-      observeViewport();
-      for (const row of column.children)
-        if (row.hasAttribute('data-conversation-layout-row')) observer.observe(row);
-      measure();
-    };
-    const children = new view.MutationObserver(sync);
-    children.observe(column, { childList: true });
-    sync();
-    return () => {
-      children.disconnect();
-      observer.disconnect();
-    };
-  }, [content, reading, viewport, scrollAfterResize, loading, measureLongTurns, windowed]);
+    const observer = new ResizeObserver(() => scrollAfterResize.current());
+    observer.observe(element);
+    if (content.current) observer.observe(content.current);
+    return () => observer.disconnect();
+  }, [content, viewport, scrollAfterResize, loading]);
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!virtualRows || !element || openingLayoutPending) return;
-    savedRowLayout.current = virtualRows.layout;
+
     if (manualScrollPending(element)) return;
     if (reading.current.follow) writeFollowing(element);
     else if (
@@ -301,7 +184,6 @@ export function useConversationViewport(
     reading,
     previewTail,
     viewport,
-    savedRowLayout,
     manualScrollPending,
     openingLayoutPending,
     virtualRows,
@@ -323,7 +205,7 @@ export function useConversationViewport(
       const keys = [rowKeyFor(document.activeElement)];
       if (selection && !selection.isCollapsed)
         keys.push(rowKeyFor(selection.anchorNode), rowKeyFor(selection.focusNode));
-      const visible = [...new Set(keys.filter((key) => key !== undefined))];
+      const visible = keys.map((key) => key ?? null);
       setPinnedHistoryRows((current) =>
         current.length === visible.length && current.every((key, index) => key === visible[index])
           ? current
@@ -338,8 +220,7 @@ export function useConversationViewport(
       document.removeEventListener('selectionchange', pin);
     };
   }, [viewport, windowed]);
-  // Desktop uses normal document flow below the windowing threshold. All
-  // received rows contribute their height before the first wheel or thumb drag.
+  // Non-windowed readers progressively mount the full transcript.
   const firstMountedRow =
     !windowHistory && !loading && !focusMessage && firstRowKey !== null
       ? firstRowKey === undefined
@@ -413,8 +294,7 @@ export function useConversationViewport(
   // Rows appended while away do not invalidate the measured prefix. Mount the
   // new tail at its actual height and use saved geometry only for the prefix.
   const stagedRows =
-    virtualRows ??
-    (restoreRows &&
+    restoreRows &&
     !loading &&
     !focusMessage &&
     !forkDivider &&
@@ -422,7 +302,7 @@ export function useConversationViewport(
       (key, index) => projection.visibleEntries[index]?.[0]?.key === key,
     )
       ? restoreRows
-      : undefined);
+      : undefined;
   useLayoutEffect(() => {
     if (!restoreRows || loading || windowed) return;
     const column = content.current;
@@ -467,7 +347,7 @@ export function useConversationViewport(
   const showStagedPosition = useCallback(
     (top: number) => {
       if (windowed) {
-        setWindowPosition(top);
+        syncOffset(top);
         return;
       }
       setRestoreRows((current) => {
@@ -477,7 +357,7 @@ export function useConversationViewport(
         return { layout: current.layout, ...visible };
       });
     },
-    [setRestoreRows, setWindowPosition, windowed],
+    [setRestoreRows, syncOffset, windowed],
   );
   const markers = useMemo(() => {
     const values: ConversationMessageMarker[] = [];
@@ -503,6 +383,8 @@ export function useConversationViewport(
         ? {
             facts: [
               ...plainHistoryFacts,
+              showAllHistory,
+              !!focusMessage,
               projection.browserTurnIds,
               diagnostics,
               openFile,
@@ -575,12 +457,13 @@ export function useConversationViewport(
       }
       return projection.renderEntry(entry, openTurns, traceProcesses);
     };
-    const entryContent = projection.visibleEntries.map((visibleEntry, index) => {
+    const renderRow = (index: number, virtualIndex?: number) => {
+      const visibleEntry = projection.visibleEntries[index]!;
       if (index < firstMountedRow) return null;
       const entry = visibleEntry[0]!;
       const message = entry.groups[0]?.[0];
       const isMarker = messageNavigation && !loading && message && isNavigationMessage(message);
-      const layoutIndex = virtualRows && forkIndex >= 0 && index >= forkIndex ? index + 1 : index;
+      const layoutIndex = index;
       const measuredRow = stagedRows && layoutIndex < stagedRows.layout.keys.length;
       if (measuredRow && (layoutIndex < stagedRows.from || layoutIndex >= stagedRows.to))
         return null;
@@ -595,12 +478,20 @@ export function useConversationViewport(
         !!nextMessage?.turnId &&
         nextMessage.turnId === visibleEntry.at(-1)?.turnId &&
         isPlanReviewDocument(nextMessage);
-      if (!traceTurn && !preserveReadingAnchor && !isMarker && segments.length === 1)
+      if (
+        !virtualRows &&
+        !traceTurn &&
+        !preserveReadingAnchor &&
+        !isMarker &&
+        segments.length === 1
+      )
         return segments[0]!.content;
       const Entry = entry.turnId && !traceTurn ? ConversationTurnEntry : 'div';
       return (
         <Entry
           key={entry.key}
+          data-index={virtualIndex}
+          ref={virtualRows ? measureEntry : undefined}
           className={cn(
             (preserveReadingAnchor || isMarker) && 'conversation-entry',
             traceTurn && 'agent-turn',
@@ -632,7 +523,14 @@ export function useConversationViewport(
           {segments.map(({ content }) => content)}
         </Entry>
       );
-    });
+    };
+    const entryContent = virtualRows
+      ? virtualRows.map(({ index }) =>
+          index === forkIndex
+            ? null
+            : renderRow(forkIndex >= 0 && index > forkIndex ? index - 1 : index, index),
+        )
+      : projection.visibleEntries.map((_, index) => renderRow(index));
     if (stagedRows && !virtualRows && stagedRows.to < stagedRows.layout.keys.length) {
       // New rows have real heights and follow the measured prefix.
       entryContent.splice(
@@ -655,6 +553,8 @@ export function useConversationViewport(
     messageNavigation,
     loading,
     plainHistoryFacts,
+    showAllHistory,
+    focusMessage,
     messages,
     traceTurns,
     pendingTraceToolTurns,
@@ -668,13 +568,10 @@ export function useConversationViewport(
     missingEarlierHistory,
     stagedRows,
     virtualRows,
+    measureEntry,
     forkIndex,
     firstMountedRow,
   ]);
-  const forkVisible =
-    forkDivider &&
-    forkIndex >= firstMountedRow &&
-    (!virtualRows || (forkIndex >= virtualRows.from && forkIndex < virtualRows.to));
   useLayoutEffect(() => {
     committedOpenTurns.current = openTurns;
     committedTraceProcesses.current = traceProcesses;
@@ -689,6 +586,74 @@ export function useConversationViewport(
     traceProcesses,
     retainedEntries,
     plainHistory,
+  ]);
+  useEffect(() => {
+    const root = viewport.current;
+    const column = content.current;
+    if (
+      !conversationState.toolReadActive ||
+      !deferredTools?.turns.size ||
+      !root ||
+      !column ||
+      loading ||
+      showAllHistory ||
+      openingLayoutPending
+    )
+      return;
+    const requested = new Set<string>();
+    const targets = new Map<Element, string[]>();
+    const Observer = root.ownerDocument.defaultView?.IntersectionObserver;
+    // Overscan and transient measurement rows are not evidence of visibility.
+    // Explicit expansion and restored open processes take priority over observation.
+    for (const node of column.children) {
+      const index = Number(node.getAttribute('data-index'));
+      if (!node.hasAttribute('data-index') || index === forkIndex) continue;
+      for (const { turnId } of visibleEntries[
+        forkIndex >= 0 && index > forkIndex ? index - 1 : index
+      ] ?? []) {
+        if (!turnId) continue;
+        const mode = deferredTools.turns.get(turnId);
+        if (!mode) continue;
+        if (traceProcesses.get(`turn:${turnId}:complete`)?.open) requested.add(turnId);
+        else if (mode === 'visible') {
+          if (!Observer) requested.add(turnId);
+          else targets.set(node, [...(targets.get(node) ?? []), turnId]);
+        }
+      }
+    }
+    if (requested.size) deferredTools.request([...requested]);
+    if (!Observer || !targets.size) return;
+    let active = true;
+    const observer = new Observer(
+      (changes) => {
+        if (!active || !root.isConnected || root.closest('[hidden], [inert]')) return;
+        const ids = new Set(
+          changes.flatMap((change) =>
+            change.isIntersecting && change.intersectionRatio > 0
+              ? (targets.get(change.target) ?? [])
+              : [],
+          ),
+        );
+        if (ids.size) deferredTools.request([...ids]);
+      },
+      { root },
+    );
+    for (const node of targets.keys()) observer.observe(node);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [
+    conversationState.toolReadActive,
+    deferredTools,
+    viewport,
+    content,
+    loading,
+    showAllHistory,
+    openingLayoutPending,
+    visibleEntries,
+    forkIndex,
+    traceProcesses,
   ]);
   const markerKeys = JSON.stringify(markers.map((marker) => marker.key));
   // Refresh the targets when the mounted input identities change or the cached DOM reconnects.
@@ -713,7 +678,7 @@ export function useConversationViewport(
     return () => {
       markerTargets.current = [];
     };
-  }, [markerKeys, stagedRows, firstMountedRow, syncMessageNavigation]);
+  }, [markerKeys, virtualRows, stagedRows, firstMountedRow, syncMessageNavigation]);
   const jumpToMessage = useCallback(
     (key: string) => {
       const element = viewport.current;
@@ -727,10 +692,13 @@ export function useConversationViewport(
           (candidate) => candidate.dataset.conversationMessageMarker === key,
         );
       }
-      if (!target && stagedRows) {
-        const index = stagedRows.layout.keys.indexOf(key);
+      if (!target && (stagedRows || virtualRows)) {
+        const index = (stagedRows?.layout.keys ?? keys).indexOf(key);
         if (index < 0) return;
-        const top = stagedRows.layout.columnTop + stagedRows.layout.offsets[index]! - 12;
+        const top =
+          (stagedRows
+            ? stagedRows.layout.columnTop + stagedRows.layout.offsets[index]!
+            : virtualizer.measurementsCache[index]!.start) - 12;
         reading.current.follow = false;
         jumpedMarker.current = key;
         traceDisclosure.current = false;
@@ -777,6 +745,9 @@ export function useConversationViewport(
       preserveReadingAnchor,
       restoreAllRows,
       showStagedPosition,
+      keys,
+      virtualRows,
+      virtualizer,
       stagedRows,
       writeScroll,
     ],
@@ -863,14 +834,59 @@ export function useConversationViewport(
     if (reading.current.anchor?.keepTailSpace)
       reading.current.anchor = { ...reading.current.anchor, keepTailSpace: undefined };
   };
-  // The windowed history already owns its row measurements and tail spacing.
-  // Keep the scroller viewport while avoiding an extra spacer measurement on cache resume.
-  const ScrollContent = windowHistory ? 'div' : MessageScroller.Content;
+  const divider =
+    forkDivider && forkIndex >= firstMountedRow ? (
+      <div
+        key="fork-divider"
+        data-index={windowed ? forkIndex : undefined}
+        ref={windowed ? virtualizer.measureElement : undefined}
+        className="conversation-fork-divider my-5 flex items-center gap-4"
+        data-fork-divider=""
+        data-conversation-layout-row={windowHistory ? forkLayoutKey : undefined}
+      >
+        <span aria-hidden="true" className="h-px flex-1 bg-border" />
+        <UiButton
+          variant="link"
+          size="sm"
+          disabled={!forkDivider.onOpenSource}
+          onClick={forkDivider.onOpenSource}
+        >
+          <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
+          {forkDivider.sourceUnavailable
+            ? uiText('sourceChatUnavailable')
+            : uiText('continueInChat')}
+        </UiButton>
+        <span aria-hidden="true" className="h-px flex-1 bg-border" />
+      </div>
+    ) : null;
+  // Keep consecutive rows in natural flow. A pinned active row can be separated
+  // from the viewport by a second gap without mounting the intervening history.
+  const renderedRows = [];
+  if (virtualRows) {
+    let end = 0;
+    for (const [position, item] of virtualRows.entries()) {
+      if (item.start > end)
+        renderedRows.push(
+          <div key={`gap:${item.index}`} aria-hidden="true" style={{ height: item.start - end }} />,
+        );
+      renderedRows.push(item.index === forkIndex ? divider : entryContent[position]);
+      end = item.end;
+    }
+    if (total > end)
+      renderedRows.push(<div key="gap:tail" aria-hidden="true" style={{ height: total - end }} />);
+  } else {
+    renderedRows.push(...entryContent);
+    if (divider) renderedRows.splice(forkIndex, 0, divider);
+  }
+
   return createElement(
     ConversationOutputLayoutContext.Provider,
     { value: synchronizeScroll },
     <ClipboardWriteContext.Provider value={writeClipboardText}>
-      <MessageScroller.Provider defaultScrollPosition="start" scrollEdgeThreshold={1}>
+      <MessageScroller.Provider
+        defaultScrollPosition={openAtEnd ? 'end' : 'start'}
+        scrollEdgeThreshold={1}
+      >
         <div className="conversation-container">
           <MessageScroller.Root className="conversation">
             <MessageScroller.Viewport
@@ -943,16 +959,6 @@ export function useConversationViewport(
                 const top = element.scrollTop;
                 const delta = top - reading.current.top;
                 if (delta < 0 && top <= 96) onEarlierHistory?.();
-                const scrollPastWindow =
-                  virtualRows &&
-                  ((virtualRows.from > 0 &&
-                    top <
-                      virtualRows.layout.columnTop +
-                        virtualRows.layout.offsets[virtualRows.from]!) ||
-                    (virtualRows.to < virtualRows.layout.keys.length &&
-                      top + element.clientHeight >
-                        virtualRows.layout.columnTop +
-                          virtualRows.layout.offsets[virtualRows.to]!));
                 const tail = previewTail.current;
                 if (
                   tail?.style.blockSize &&
@@ -973,7 +979,7 @@ export function useConversationViewport(
                 };
                 const selection = element.ownerDocument.getSelection();
                 if (windowHistory && showAllHistory && (!selection || selection.isCollapsed)) {
-                  setWindowPosition(element.scrollTop);
+                  syncOffset(element.scrollTop);
                   const activeElement = element.ownerDocument.activeElement;
                   const row = activeElement?.closest<HTMLElement>('[data-conversation-layout-row]');
                   const key = row && element.contains(row) && row.dataset.conversationLayoutRow;
@@ -981,94 +987,57 @@ export function useConversationViewport(
                   setShowAllHistory(false);
                 }
                 const moveWindow = () => {
-                  if (virtualRows)
-                    setScrollAhead(
-                      Math.abs(delta) >= element.clientHeight / 2 ? (delta > 0 ? 1 : -1) : 0,
-                    );
-                  if (stagedRows) showStagedPosition(top);
+                  if (virtualRows || stagedRows) showStagedPosition(top);
                   setFollowing(follow);
                 };
                 // A native thumb can cross the overscan in one scroll event.
                 // Fill its new viewport before the browser paints the exposed spacer.
-                if (scrollPastWindow) flushSync(moveWindow);
+                if (virtualRows) flushSync(moveWindow);
                 else moveWindow();
                 syncMessageNavigation(element);
               }}
             >
-              <ScrollContent role="presentation">
-                <div
-                  ref={content}
-                  className="reading-column"
-                  data-measure-rows={measureOffscreenRows || undefined}
-                  data-windowed-history={windowHistory || undefined}
-                >
-                  {!loading &&
-                    (empty && !entryContent.length && !forkDivider && emptyState !== null ? (
-                      <div className="welcome">
-                        <h1>
-                          {emptyState?.title ??
-                            (selected ? uiText('startWithAnIdea') : uiText('continueYourWork'))}
-                        </h1>
-                        <p>
-                          {emptyState?.detail ??
-                            (selected
-                              ? uiText('describeYourGoalOrAProblemTo')
-                              : connected
-                                ? uiText('selectAChatOrCreateOneFor')
-                                : uiText('chooseALocalProjectAndConnectModels'))}
-                        </p>
-                      </div>
-                    ) : (
-                      <>
-                        {!!stagedRows?.from && (
-                          <div
-                            aria-hidden="true"
-                            style={{ height: stagedRows.layout.offsets[stagedRows.from] }}
-                          />
-                        )}
-                        {forkVisible
-                          ? [
-                              ...entryContent.slice(0, forkIndex),
+              <MessageScroller.Content role="presentation">
+                {(!openAtEnd || !loading) && (
+                  <>
+                    <div
+                      ref={content}
+                      className="reading-column"
+                      data-measure-rows={measureOffscreenRows || undefined}
+                      data-windowed-history={windowHistory || undefined}
+                    >
+                      {!loading &&
+                        (empty && !entryContent.length && !forkDivider && emptyState !== null ? (
+                          <div className="welcome">
+                            <h1>
+                              {emptyState?.title ??
+                                (selected ? uiText('startWithAnIdea') : uiText('continueYourWork'))}
+                            </h1>
+                            <p>
+                              {emptyState?.detail ??
+                                (selected
+                                  ? uiText('describeYourGoalOrAProblemTo')
+                                  : connected
+                                    ? uiText('selectAChatOrCreateOneFor')
+                                    : uiText('chooseALocalProjectAndConnectModels'))}
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            {!!stagedRows?.from && (
                               <div
-                                key="fork-divider"
-                                className="conversation-fork-divider my-5 flex items-center gap-4"
-                                data-fork-divider=""
-                                data-conversation-layout-row={
-                                  windowHistory ? forkLayoutKey : undefined
-                                }
-                              >
-                                <span aria-hidden="true" className="h-px flex-1 bg-border" />
-                                <UiButton
-                                  variant="link"
-                                  size="sm"
-                                  disabled={!forkDivider.onOpenSource}
-                                  onClick={forkDivider.onOpenSource}
-                                >
-                                  <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
-                                  {forkDivider.sourceUnavailable
-                                    ? uiText('sourceChatUnavailable')
-                                    : uiText('continueInChat')}
-                                </UiButton>
-                                <span aria-hidden="true" className="h-px flex-1 bg-border" />
-                              </div>,
-                              ...entryContent.slice(forkIndex),
-                            ]
-                          : entryContent}
-                        {virtualRows && virtualRows.to < virtualRows.layout.keys.length && (
-                          <div
-                            aria-hidden="true"
-                            style={{
-                              height:
-                                virtualRows.layout.rowEnd -
-                                virtualRows.layout.offsets[virtualRows.to]!,
-                            }}
-                          />
-                        )}
-                      </>
-                    ))}
-                </div>
-                <div ref={previewTail} aria-hidden="true" />
-              </ScrollContent>
+                                aria-hidden="true"
+                                style={{ height: stagedRows.layout.offsets[stagedRows.from] }}
+                              />
+                            )}
+                            {renderedRows}
+                          </>
+                        ))}
+                    </div>
+                    <div ref={previewTail} aria-hidden="true" />
+                  </>
+                )}
+              </MessageScroller.Content>
             </MessageScroller.Viewport>
             {navigationOverflow && markers.length > 0 && (
               <ConversationMessageNavigation
@@ -1089,6 +1058,7 @@ export function useConversationViewport(
               onJump={(scrollToEnd) => {
                 const element = viewport.current;
                 if (!element) return;
+                if (windowHistory && showAllHistory) setShowAllHistory(false);
                 reading.current.follow = true;
                 followingAnchor.current = undefined;
                 if (previewTail.current) previewTail.current.style.blockSize = '';
@@ -1098,7 +1068,7 @@ export function useConversationViewport(
                 if (typeof element.scrollTo === 'function' && scrollToEnd({ behavior: 'instant' }))
                   writeScroll(element, element.scrollTop);
                 else writeScroll(element, element.scrollHeight);
-                if (stagedRows) showStagedPosition(element.scrollTop);
+                if (virtualRows || stagedRows) showStagedPosition(element.scrollTop);
                 reading.current = { ...reading.current, follow: true, top: element.scrollTop };
                 setFollowing(true);
               }}

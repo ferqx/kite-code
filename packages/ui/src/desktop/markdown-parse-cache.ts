@@ -1,6 +1,6 @@
 import type { Processor } from 'unified';
 
-import type { DesktopMarkdownTree } from './markdown-parser';
+import { type DesktopMarkdownTree, parseLongProse } from './markdown-parser';
 
 export { type DesktopMarkdownTree, parseDesktopMarkdown } from './markdown-parser';
 
@@ -80,5 +80,5 @@ export function reuseDesktopMarkdownParse(this: Processor, prepared?: PreparedDe
   this.parser = (text, file) =>
     prepared?.text === text
       ? structuredClone(prepared.tree)
-      : desktopCache.parse(text, () => parser(text, file));
+      : desktopCache.parse(text, () => parseLongProse(text, (source) => parser(source, file)));
 }

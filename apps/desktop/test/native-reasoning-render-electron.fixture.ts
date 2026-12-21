@@ -7,7 +7,7 @@ import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 
-const [outdir, root, executablePath, control] = process.argv.slice(2) as string[];
+const [outdir, root, executablePath, control, modelId] = process.argv.slice(2) as string[];
 const app = await _electron.launch({
   executablePath,
   args: [outdir!, `--user-data-dir=${join(root!, 'electron-data')}`],
@@ -166,6 +166,7 @@ try {
       tool: HTMLElement;
       toolBody: HTMLElement;
       reasoningText: string;
+      scrollTop: number;
       toolText: string;
       focus: Element | null;
       selection: string;
@@ -200,6 +201,8 @@ try {
     };
     const probe = global.reasoningRenderProbe;
     let last = '';
+    let firstThought: Element | null = null;
+    let thoughtOffset: number | undefined;
     let originalTimer: HTMLElement | undefined;
     let runningTurn: Element | null | undefined;
     let summaryOffset: number | undefined;
@@ -219,6 +222,7 @@ try {
         tool,
         toolBody,
         reasoningText: reasoning.textContent,
+        scrollTop: reasoning.scrollTop,
         toolText: tool.textContent,
         focus: document.activeElement,
         selection: selection.toString(),
@@ -231,6 +235,20 @@ try {
     const sample = (kind: string) => {
       const conversation = document.querySelector('.conversation');
       if (!conversation) return;
+      if (
+        probe.phase === 'reasoning-open' &&
+        conversation.querySelector('[data-reasoning-read-state="loading"]')
+      )
+        probe.violations.push(`${kind}:inline_read_flash`);
+      if (kind === 'frame' && probe.phase === 'stage-prose') {
+        const thought = conversation.querySelector('.conversation-reasoning > button');
+        const offset =
+          thought && thought.getBoundingClientRect().top - conversation.getBoundingClientRect().top;
+        firstThought ??= thought;
+        thoughtOffset ??= offset ?? undefined;
+        if (!thought || thought !== firstThought || offset !== thoughtOffset)
+          probe.violations.push(`${kind}:stage-prose:thought_moved:${offset}:${thoughtOffset}`);
+      }
       const text = conversation.textContent ?? '';
       const visible = (conversation as HTMLElement).innerText;
       if (/ACTUAL_READ_ONLY_TOOL_RESULT|"baseline"|"executionId"/.test(text))
@@ -247,6 +265,7 @@ try {
         else probe.protectedMutations++;
         if (
           !details.reasoning.isConnected ||
+          details.reasoning.scrollTop !== details.scrollTop ||
           details.reasoning.textContent !== details.reasoningText ||
           details.reasoningStep.querySelector(':scope > button')?.getAttribute('aria-expanded') !==
             'true' ||
@@ -518,6 +537,28 @@ try {
       ).reasoningRenderProbe.phase = value;
     }, value);
   };
+  const openWithMotion = async (button: Locator) => {
+    await button.evaluate((element) => {
+      const id = element.getAttribute('aria-controls');
+      const observe = (event: TransitionEvent) => {
+        if (
+          event.propertyName !== 'grid-template-rows' ||
+          !(event.target instanceof HTMLElement) ||
+          event.target.parentElement?.id !== id
+        )
+          return;
+        element.setAttribute('data-observed-open', 'true');
+        document.removeEventListener('transitionrun', observe);
+      };
+      document.addEventListener('transitionrun', observe);
+    });
+    await button.click();
+    await until(
+      () => button.getAttribute('data-observed-open'),
+      (value) => value === 'true',
+      'manual disclosure starts its own height transition',
+    );
+  };
   const content = () => page.locator('.conversation').innerText();
   const messages = () =>
     app.evaluate(
@@ -585,7 +626,7 @@ try {
     .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
     .fill('REASONING_RENDER');
   const send = page.getByRole('button', { name: '发送明确的新轮次', exact: true });
-  await selectNativeFixtureModel(page, 'fixture');
+  await selectNativeFixtureModel(page, 'fixture', modelId);
   await until(() => send.isEnabled(), Boolean, 'send enabled');
   await send.click();
   const timer = page.locator('.agent-turn-running');
@@ -661,6 +702,7 @@ try {
   );
   const paragraph = reasoningBody;
   await waitForDisclosure(page.locator('.conversation-trace'));
+  assert.ok(await paragraph.evaluate((node) => node.clientHeight === node.scrollHeight));
   await paragraph.scrollIntoViewIfNeeded();
   const textBounds = await paragraph.evaluate((element) => {
     const range = document.createRange();
@@ -698,6 +740,7 @@ try {
     ...(await messages()).map((message) => Number(message.outputBody?.reasoningBytes ?? 0)),
   );
   await setPhase('stage-prose');
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   await step('stage-prose');
   await until(
     content,
@@ -705,6 +748,110 @@ try {
     'legitimate phase prose visible',
   );
   assert.equal(await page.locator('.agent-turn-final').count(), 0);
+  // Read each suffix without another provider event to flush the artifact writer.
+  await step('stage-code');
+  await until(content, (value) => value.includes('windows_setup'), 'partial inline code');
+  await step('stage-end');
+  await until(content, (value) => value.includes('and retrying.'), 'completed inline code');
+  // Isolate one grapheme from the preceding reveal. Observe computed paint
+  // on the live native row, including the final return to ordinary text.
+  await page.waitForTimeout(150);
+  const sampleOne = page.evaluate(async () => {
+    const levels: number[] = [];
+    const deadline = performance.now() + 3000;
+    while (performance.now() < deadline) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const row = document.querySelector('.message.assistant');
+      if (!row?.textContent?.endsWith('新')) continue;
+      let level = 6;
+      for (const [name, highlight] of CSS.highlights) {
+        if (!name.startsWith('kite-reveal-')) continue;
+        for (const range of highlight) {
+          if (
+            row.contains(range.startContainer) &&
+            range.startContainer.textContent?.slice(range.startOffset, range.endOffset) === '新'
+          )
+            level = Number(name.at(-1));
+        }
+      }
+      if (levels.at(-1) !== level) levels.push(level);
+      if (level === 6) break;
+    }
+    return levels;
+  });
+  await step('stage-single');
+  const levels = await sampleOne;
+  console.log('native_single_glyph', levels);
+  const sampleBurst = page.evaluate(async () => {
+    const times: number[] = [];
+    const opacitySteps = new Set<number>();
+    const tailSizes: number[] = [];
+    let animatedFrames = 0;
+    let prefixReplayed = false;
+    const lengths: number[] = [];
+    const thought = document.querySelector('.conversation-reasoning > button');
+    const until = performance.now() + 5000;
+    while (performance.now() < until) {
+      const time = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      const body = document.querySelector('.message.assistant')?.textContent ?? '';
+      if (!thought?.isConnected) throw Error('thought_replaced_during_burst');
+      let faded = 0;
+      for (const [name, highlight] of CSS.highlights) {
+        if (!name.startsWith('kite-reveal-')) continue;
+        for (const range of highlight) {
+          const node = range.startContainer;
+          const origin = node.parentElement;
+          if (!origin?.closest('.message.assistant')) continue;
+          const color = getComputedStyle(origin, `::highlight(${name})`).color;
+          const alpha =
+            color.match(/\/\s*([\d.]+)\s*\)$/) ??
+            color.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/);
+          const opacity = alpha ? Number(alpha[1]) : 1;
+          opacitySteps.add(opacity);
+          if (opacity < 1) faded += range.endOffset - range.startOffset;
+          if (
+            node.textContent
+              ?.slice(range.startOffset, range.endOffset)
+              .includes('PUBLIC_STAGE_PROSE')
+          )
+            prefixReplayed = true;
+        }
+      }
+      if (faded > 0) animatedFrames++;
+      tailSizes.push(faded);
+      times.push(time);
+      lengths.push(body.length);
+      if (body.includes('BURST_END')) break;
+    }
+    const gaps = times
+      .slice(1)
+      .map((time, i) => time - times[i]!)
+      .sort((a, b) => a - b);
+    return {
+      opacitySteps: [...opacitySteps],
+      animatedFrames,
+      prefixReplayed,
+      peakTail: Math.max(...tailSizes),
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      frames: times.length,
+      updates: new Set(lengths).size,
+      milliseconds: times.at(-1)! - times[0]!,
+      p95: gaps[Math.floor(gaps.length * 0.95)],
+      max: gaps.at(-1),
+      regressed: lengths.some((v, i) => i > 0 && v < lengths[i - 1]!),
+    };
+  });
+  await step('stage-burst');
+  const burst = await sampleBurst;
+  console.log('native_reply_frames', JSON.stringify(burst));
+  if (!burst.reduced) {
+    assert.ok(levels.length >= 4 && levels[0]! <= 1 && levels.at(-1) === 6);
+    assert.ok(levels.every((level, index) => !index || level > levels[index - 1]!));
+    assert.ok(burst.animatedFrames > 0 && burst.opacitySteps.length >= 4 && !burst.prefixReplayed);
+  }
+  assert.ok(burst.updates > 12 && !burst.regressed);
+  assert.ok((await content()).includes('BURST_END'));
+  await waitForDisclosure(page.locator('.conversation-trace'));
   await setPhase('tool');
   await step('tool');
   await until(
@@ -775,7 +922,7 @@ try {
   const liveTrace = page.locator('.conversation-trace').nth(1);
   const missingTool = activeToolSteps.filter({ hasText: 'missing-read.txt' });
   const missingDisclosure = missingTool.locator('button.tool-activity-summary');
-  await missingDisclosure.click();
+  await openWithMotion(missingDisclosure);
   const completedDetail = missingTool.locator('.tool-activity-content').getByText('文件不存在', {
     exact: true,
   });
@@ -785,9 +932,22 @@ try {
   const liveReasoningDisclosure = liveTrace.locator('.conversation-reasoning > button').first();
   await liveReasoningDisclosure.click();
   const liveReasoning = liveTrace.locator('.conversation-reasoning-body .typeset-chat');
-  await liveReasoning.getByText('PRIVATE_REASONING_SENTINEL_TOOL_MODEL', { exact: true }).waitFor();
+  await liveReasoning.getByText('PRIVATE_REASONING_SENTINEL_TOOL_MODEL').waitFor();
   await waitForDisclosure(liveTrace);
   await liveReasoningDisclosure.focus();
+  const reading = await liveReasoning.evaluate((element) => {
+    element.scrollTop = 98;
+    return {
+      limit: Math.min(320, innerHeight * 0.4),
+      height: element.clientHeight,
+      full: element.scrollHeight,
+      overflow: getComputedStyle(element).overflowY,
+      top: element.scrollTop,
+    };
+  });
+  assert.equal(reading.overflow, 'auto');
+  assert.ok(reading.height > 0 && reading.height <= Math.ceil(reading.limit));
+  assert.ok(reading.full > reading.height && reading.top > 0);
   await page.evaluate(
     ([reasoning, tool, toolBody]) => {
       (
@@ -924,6 +1084,23 @@ try {
   );
   assert.equal(await page.locator('.agent-turn-final').count(), 0);
   assert.equal(await page.locator('.message-copy[aria-label="复制本轮Agent回复"]').count(), 0);
+  const liveParagraph = await page
+    .locator('.message.assistant')
+    .last()
+    .locator('p')
+    .first()
+    .elementHandle();
+  await step('inline-append');
+  await until(
+    content,
+    (value) => value.includes('additional inline text'),
+    'inline reply suffix visible',
+  );
+  assert.ok(
+    await liveParagraph!.evaluate(
+      (node) => node.isConnected && node.textContent?.includes('additional inline text'),
+    ),
+  );
   await step('later-reasoning');
   await page.waitForTimeout(400);
   assert.equal(await toolHeading.textContent(), '检查了文件读取了文件');
@@ -959,6 +1136,12 @@ try {
     'one final reply',
   );
   await until(content, (value) => value.includes('PUBLIC_FINAL_REPLY'), 'final body visible');
+  assert.ok(
+    await liveParagraph!.evaluate(
+      (node) => node.isConnected && node.textContent?.includes('additional inline text'),
+    ),
+    'final reply keeps the streaming paragraph',
+  );
   assert.equal(await timer.count(), 0);
   await setPhase('settled');
   await page.waitForTimeout(800);
@@ -985,7 +1168,7 @@ try {
   await elapsed.click();
   const readTrace = page.locator('.conversation-trace').filter({ hasText: '读取了文件' });
   const trigger = readTrace.locator(':scope > .conversation-trace-trigger');
-  await trigger.click();
+  await openWithMotion(trigger);
   await until(
     content,
     (value) => value.includes('PUBLIC_STAGE_PROSE') && value.includes('read-only.txt'),
@@ -1038,7 +1221,7 @@ try {
   const readThought = readTrace.locator('.conversation-reasoning > button').last();
   assert.equal(await readThought.innerText(), '已思考');
   assert.equal(await readThought.getAttribute('aria-expanded'), 'false');
-  await readThought.click();
+  await openWithMotion(readThought);
   await until(
     () => readTrace.innerText(),
     (value) => value.includes('PRIVATE_REASONING_SENTINEL_SECOND_MODEL'),

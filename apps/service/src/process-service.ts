@@ -57,6 +57,7 @@ import {
 import { macComputerAccess } from './computer-access';
 import { createDefaultProcessConfiguration, type ShellConfigurationOptions } from './configuration';
 import { desktopModelHost } from './desktop-model-host';
+import { desktopReplyPreviews } from './desktop-reply-preview';
 import { desktopRuntime } from './desktop-runtime';
 import { createDesktopShellEnvironments } from './desktop-shell';
 import { createDesktopStartupWorktreeCoordinator } from './desktop-startup-worktree-coordinator';
@@ -379,6 +380,7 @@ export async function assembleProcessService(
     bindWorkspaceSerialLocks,
     ...runtimeConfiguration
   } = configuration;
+  const replyPreviews = isDesktopPairedStartup(startup) ? desktopReplyPreviews() : undefined;
   let runtime: ReturnType<typeof createRuntime> | undefined;
   let startupWorktree: ReturnType<typeof createDesktopStartupWorktreeCoordinator> | undefined;
   let closeRunnerPool: (() => Promise<void>) | undefined;
@@ -436,6 +438,7 @@ export async function assembleProcessService(
           store,
           ...(isDesktopPairedStartup(startup)
             ? {
+                openReplyPreview: replyPreviews?.open,
                 openRunLoop: openAgentLoopThread,
                 deferTurnContext: process.platform === 'win32',
                 ...(options.desktopWorkerEntrypoint &&
@@ -527,6 +530,7 @@ export async function assembleProcessService(
       startService({
         subjectId,
         runtime,
+        replyPreviews,
         desktopPaired: !!desktopPair,
         outputPreviews: runtime
           ? createOutputPreviews(runtime, selected.profilePath, subjectId)

@@ -13,6 +13,7 @@ import {
 } from './components/ui/code-block';
 import { useTranslation } from './i18n';
 
+import { StreamingCodeContext } from './incremental-markdown';
 import { MarkdownDiagram } from './MarkdownDiagram';
 import { highlightMarkdownCode } from './markdown-highlight';
 
@@ -20,6 +21,7 @@ import { highlightMarkdownCode } from './markdown-highlight';
 export function MarkdownCodeBlock({ children, node }: { children?: ReactNode } & ExtraProps) {
   const localize = useTranslation('content');
 
+  const streaming = useContext(StreamingCodeContext);
   const canCopy = useContext(CodeCopyEligibilityContext);
   const readActive = useConversationReadActive();
   const [sourceVisible, setSourceVisible] = useState(false);
@@ -65,7 +67,11 @@ export function MarkdownCodeBlock({ children, node }: { children?: ReactNode } &
             language ? localize('markdownCodeBlockCode', { 0: String(language) }) : localize('code')
           }
         >
-          <HighlightedCode code={code} language={language} />
+          {streaming && (node?.data as { pendingCode?: boolean } | undefined)?.pendingCode ? (
+            code
+          ) : (
+            <HighlightedCode code={code} language={language} />
+          )}
         </CodeBlockContent>
       )}
     </CodeBlock>

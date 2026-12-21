@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
+import { HistorySection } from '../../src/desktop/conversation/HistorySection';
 import type { DeferredProcessContent as DeferredProcessContentType } from '../../src/desktop/DeferredProcessContent';
 import type { ToolActivity as ToolActivityType } from '../../src/desktop/ToolActivity';
 import type { Message } from '../../src/desktop/types';
@@ -106,6 +107,16 @@ async function fixture() {
     toggles,
     render,
     renderTool,
+    sections: (defer: boolean) =>
+      act(async () =>
+        root.render(
+          <div className="conversation-viewport">
+            {['a', 'b'].map((id) => (
+              <HistorySection key={id} defer={defer} render={() => <Probe label={id} />} />
+            ))}
+          </div>,
+        ),
+      ),
     async close() {
       await act(async () => root.unmount());
       dom.window.close();
@@ -341,6 +352,51 @@ test('known leaf detail defers child projection; ambiguous empty leaves test dis
     expect(f.mounted).toEqual(['child-one']);
     expect(f.released).toEqual(['child-one']);
     expect(f.host.querySelector('button[aria-expanded="false"]')).not.toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test('distant sections share one viewport observer, retain visited content and admit all on selection', async () => {
+  const f = await fixture();
+  const pending = new Set<Element>();
+  let intersections = 0;
+  let enter!: (target: Element) => void;
+  class Observer {
+    constructor(cb: IntersectionObserverCallback) {
+      intersections++;
+      enter = (target) =>
+        cb(
+          [{ target, isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+    }
+    observe(target: Element) {
+      pending.add(target);
+    }
+    unobserve(target: Element) {
+      pending.delete(target);
+    }
+    disconnect() {
+      pending.clear();
+    }
+  }
+  Object.defineProperty(f.dom.window, 'IntersectionObserver', { value: Observer });
+  try {
+    await f.sections(true);
+    expect(intersections).toBe(1);
+    expect(pending.size).toBe(2);
+    expect(f.mounted).toEqual([]);
+    await act(async () => enter([...pending][0]!));
+    const first = f.host.querySelector('[data-probe]');
+    expect(f.mounted).toEqual(['a']);
+    expect(pending.size).toBe(1);
+    await f.sections(false);
+    expect(f.mounted).toEqual(['a', 'b']);
+    expect(pending.size).toBe(0);
+    await f.sections(true);
+    expect(f.host.querySelector('[data-probe]')).toBe(first);
+    expect(f.released).toEqual([]);
   } finally {
     await f.close();
   }

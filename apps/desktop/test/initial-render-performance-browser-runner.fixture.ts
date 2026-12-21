@@ -10,8 +10,10 @@ import { _electron, chromium, type ElectronApplication, type Page } from 'playwr
 import ts from 'typescript';
 import { build, createServer, type ViteDevServer } from 'vite';
 import { conversationCommitProbe } from './conversation-commit-probe.fixture';
+import { measureGrowth } from './conversation-growth.fixture';
 import type {} from './initial-render-performance-browser.fixture';
 
+const growth = process.argv.includes('--growth');
 const developmentMode = process.argv.includes('--dev');
 const electronMode = process.argv.includes('--electron');
 const profileMode = process.argv.includes('--profile');
@@ -48,6 +50,41 @@ const structuralTiming = {
   name: 'isolated-structural-ready-timing',
   enforce: 'pre' as const,
   transform(source: string, id: string) {
+    if (growth) {
+      if (id.endsWith('/use-conversation-rows.ts'))
+        return source.replace(
+          'const { byTurn: browserTasks',
+          'window.metrics.uiProjection++;const { byTurn: browserTasks',
+        );
+      if (id.endsWith('/native-tool-messages.tsx'))
+        return source.replace(
+          'let snapshotDirty = false;',
+          'window.metrics.toolProjection++;let snapshotDirty = false;',
+        );
+      if (id.endsWith('/native-child-detail.tsx'))
+        return source.replace(
+          '}: NativeChildDetailProps) {',
+          '}: NativeChildDetailProps) {window.metrics.child++;',
+        );
+      if (id.endsWith('/native-transcript.ts'))
+        return source.replace(
+          'const transcript = desktopTranscript(',
+          'window.metrics.projection++;const transcript = desktopTranscript(',
+        );
+      if (id.endsWith('/use-conversation-virtualizer.ts'))
+        return source.replace(
+          'const height = entry?',
+          'window.metrics.measure++;const height = entry?',
+        );
+      if (id.endsWith('/ToolActivity.tsx'))
+        return (
+          "import {useLayoutEffect as observeMount} from 'react';" +
+          source.replace(
+            /(export function ToolActivity\(\{[\s\S]*?\}\) \{)/,
+            '$1 window.metrics.render++;observeMount(()=>{window.metrics.mount++},[]);',
+          )
+        );
+    }
     if (!id.endsWith('/apps/desktop/src/desktop/render-session-page.tsx')) return;
     const file = ts.createSourceFile(id, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const edits: { at: number; text: string }[] = [];
@@ -263,12 +300,16 @@ async function frames(page: Page, count = 4) {
 }
 
 async function checkLoadedSelection(page: Page) {
-  const snapshot = await page.evaluate(() => window.initialRenderFixture.windowSnapshot());
   const sourceIds = await page.evaluate(() => window.initialRenderFixture.sourceMessages());
   await page.locator('.conversation-viewport').focus();
   await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+a`);
   const text = await page.evaluate(() => document.getSelection()?.toString() ?? '');
   assert.ok(text.length, 'loaded conversation selection is empty');
+  const snapshot = await page.evaluate(() => window.initialRenderFixture.windowSnapshot());
+  assert.deepEqual(
+    snapshot.messageIds,
+    sourceIds.filter((id) => /^[um]-large-\d+$/.test(id)),
+  );
   const loaded = new Set(snapshot.messageIds);
   for (const id of sourceIds) {
     const match = /^([um])-large-([0-9]+)$/.exec(id);
@@ -330,6 +371,18 @@ async function windowJourney(page: Page, folder: string) {
     (id) => /^[um]-large-[0-9]+$/.test(id),
   );
   const turnCount = source.length / 2;
+  // This legacy fixture deliberately lacks tool definitions in the history.
+  // A visible turn needs its own metadata to distinguish standalone cards.
+  const waitForReceipts = (index: number) =>
+    page.waitForFunction(
+      (id) =>
+        window.initialRenderFixture.events.some(
+          (event) => event.kind === 'tools:metadata' && event.messageIds?.includes(id),
+        ),
+      `tool-large-${index}-0`,
+      { timeout: 5000 },
+    );
+  if (toolsPerTurn) await waitForReceipts(turnCount - 1);
   const waitForTurnFiles = (index: number) =>
     page.waitForFunction(
       (id) =>
@@ -358,8 +411,9 @@ async function windowJourney(page: Page, folder: string) {
     );
     steps.push({ phase: 'files-at-tail', turnQueries });
   }
-  steps.push({ phase: 'initial', snapshot: initial, selection: await checkLoadedSelection(page) });
-  assert.deepEqual(initial.messageIds, source);
+  steps.push({ phase: 'initial', snapshot: initial });
+  assert.deepEqual(initial.messageIds, source.slice(-initial.messageIds.length));
+  if (turnCount > 100) assert.ok(initial.messageIds.length < turnCount);
   await page.screenshot({ path: path.join(folder, 'window-initial.png') });
   if (turnCount > 20) {
     const index = Math.floor(turnCount / 2);
@@ -390,10 +444,32 @@ async function windowJourney(page: Page, folder: string) {
   await frames(page, 6);
   if (turnCount > 20) await waitForTurnFiles(0);
   const first = await page.evaluate(() => window.initialRenderFixture.windowSnapshot());
-  assert.deepEqual(first.entryKeys, initial.entryKeys);
+  assert.ok(first.messageIds.length);
+  assert.deepEqual(first.messageIds, source.slice(0, first.messageIds.length));
   assert.equal(first.top, 0);
   steps.push({ phase: 'oldest', snapshot: first });
-  if (toolsPerTurn) return steps;
+  if (toolsPerTurn) {
+    await waitForReceipts(0);
+    const firstTurn = page.locator('.agent-turn').first();
+    const disclosure = firstTurn.locator('button.agent-turn-summary');
+    await disclosure.click();
+    await firstTurn.locator('.conversation-trace-trigger').first().waitFor({ timeout: 5000 });
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+    await disclosure.click();
+    const metadata = await page.evaluate(() =>
+      window.initialRenderFixture.events
+        .filter((e) => e.kind === 'tools:metadata')
+        .flatMap((e) => e.messageIds ?? []),
+    );
+    assert.equal(new Set(metadata).size, metadata.length, 'reread the same saved receipt');
+    if (turnCount > 100) assert.ok(metadata.length < (turnCount * toolsPerTurn) / 2);
+    steps.push({
+      phase: 'select-all',
+      metadata: metadata.length,
+      selection: await checkLoadedSelection(page),
+    });
+    return steps;
+  }
   const jump = page.getByRole('button', { name: '回到最新消息', exact: true });
   if (await jump.count()) await jump.click();
   await page.waitForFunction(() => {
@@ -410,11 +486,12 @@ async function windowJourney(page: Page, folder: string) {
       'tail append stopped following',
     );
     const nodes = await page.evaluate(() => window.initialRenderFixture.retainedWindow());
+    const shared = nodes.filter((node) => snapshot.entryKeys.includes(node.key));
     assert.ok(
-      nodes.every((node) => node.connected && node.sameNode),
-      'append discarded an already loaded entry',
+      shared.length && shared.every((node) => node.connected && node.sameNode),
+      'append remounted a retained entry',
     );
-    assert.ok(retained.every((key) => snapshot.entryKeys.includes(key)));
+    assert.ok(snapshot.entryKeys.includes(retained.at(-1)!));
     steps.push({ phase: 'append-at-bottom', snapshot });
   }
   const stream = await page.evaluate(() => window.initialRenderFixture.beginStream());
@@ -458,7 +535,10 @@ async function windowJourney(page: Page, folder: string) {
   assert.deepEqual(interrupted.messageIds, manual.messageIds);
   steps.push({ phase: 'reading-interrupted', snapshot: interrupted });
   await page.evaluate(() => window.initialRenderFixture.interruptHistory(false));
-  await waitTail(page, update.tailId, update.version);
+  await page.waitForFunction(({ tailId, version }) => {
+    const snapshot = window.initialRenderFixture.windowSnapshot();
+    return snapshot.tailId === tailId && snapshot.committedVersion === version;
+  }, update);
   await frames(page, 8);
   const anchor = checkAnchor(
     await page.evaluate(() => window.initialRenderFixture.endEarlierWatch()),
@@ -469,10 +549,8 @@ async function windowJourney(page: Page, folder: string) {
     manual.messageIds,
     'resuming the read replaced or reordered existing messages',
   );
-  assert.ok(
-    after.messageIds.includes(update.tailId),
-    'automatic recovery did not publish the new tail',
-  );
+  assert.equal(after.tailId, update.tailId);
+  if (turnCount > 100) assert.ok(!after.messageIds.includes(update.tailId));
   steps.push({
     phase: 'manual-append',
     snapshot: after,
@@ -482,10 +560,10 @@ async function windowJourney(page: Page, folder: string) {
   await page.screenshot({ path: path.join(folder, 'window-manual-append.png') });
   await page.getByRole('button', { name: '回到最新消息', exact: true }).click();
   await waitTail(page, update.tailId, update.version);
-  steps.push({
-    phase: 'return-to-latest',
-    snapshot: await page.evaluate(() => window.initialRenderFixture.windowSnapshot()),
-  });
+  const latest = await page.evaluate(() => window.initialRenderFixture.windowSnapshot());
+  if (turnCount > 100) assert.ok(latest.messageIds.length < turnCount);
+  assert.ok(latest.height - latest.clientHeight - latest.top <= 1);
+  steps.push({ phase: 'return-to-latest', snapshot: latest });
   await page.screenshot({ path: path.join(folder, 'window-latest.png') });
   return steps;
 }
@@ -517,7 +595,8 @@ async function lateNavigationJourney(page: Page) {
 
 let currentPage: Page | undefined;
 try {
-  for (const turns of counts) {
+  if (growth) await measureGrowth(browser!, url);
+  for (const turns of growth ? [] : counts) {
     for (const cancel of lateNavigation
       ? [true]
       : profileMode || churnMode || windowChecks
@@ -662,7 +741,10 @@ try {
       const probeRequests: { requestedAt: number; completedAt?: number }[] = [];
       const probeLoop = async () => {
         while (!stopped) {
-          const record = { requestedAt: Date.now(), completedAt: undefined as number | undefined };
+          const record = {
+            requestedAt: Date.now(),
+            completedAt: undefined as number | undefined,
+          };
           probeRequests.push(record);
           await cdp.send('Input.dispatchMouseEvent', {
             type: 'mousePressed',
@@ -954,11 +1036,21 @@ try {
             .filter((event) => event.kind === 'tools:metadata' && event.sessionId === 'large')
             .flatMap((event) => event.messageIds ?? []),
         );
-        assert.equal(
-          toolsObserved.size,
-          turns * toolsPerTurn,
-          'tool metadata was missing or raw history was truncated',
+        const allTools = Array.from({ length: turns }, (_, turn) =>
+          Array.from({ length: toolsPerTurn }, (_, tool) => `tool-large-${turn}-${tool}`),
+        ).flat();
+        assert.ok(
+          allTools.every((id) => sourceMessageIds.has(id)),
+          'raw tool history was truncated',
         );
+        assert.ok(toolsObserved.size <= allTools.length);
+        if (turns > 20) {
+          assert.ok(
+            toolsObserved.size < allTools.length / 2,
+            'cold opening read offscreen tool metadata',
+          );
+          assert.ok(!toolsObserved.has('tool-large-0-0'));
+        }
         const folded = await page.evaluate(() => ({
           open: document.querySelectorAll(
             '.conversation-viewport .agent-turn-process[data-state="open"]',

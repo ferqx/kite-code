@@ -65,7 +65,6 @@ export function DeferredProcessContent({
   open,
   render,
   trace,
-  staticLayout = false,
   className,
   ...props
 }: Omit<ComponentProps<'div'>, 'children' | 'ref'> & {
@@ -73,8 +72,6 @@ export function DeferredProcessContent({
   open: boolean | 'inline';
   render: () => ReactNode;
   trace?: true;
-  /** Project current content at its natural size, without enter/exit height motion. */
-  staticLayout?: boolean;
 }) {
   const expanded = open !== false;
   const panel = useRef<HTMLDivElement>(null);
@@ -85,7 +82,7 @@ export function DeferredProcessContent({
   if (open === true && !visited) setVisited(true);
   if (expanded && !showBody) setShowBody(true);
   useLayoutEffect(() => {
-    if (staticLayout || expanded || !visited || !showBody) return;
+    if (expanded || !visited || !showBody) return;
     // Opening and restoring do not need a style or size read. Only an actual
     // exit animation can keep the closing descendants mounted.
     const exits = panel.current
@@ -105,23 +102,21 @@ export function DeferredProcessContent({
     return () => {
       closing = false;
     };
-  }, [expanded, staticLayout, visited, showBody]);
+  }, [expanded, visited, showBody]);
   if (open === false && !visited) return null;
-  const visibleBody = staticLayout ? expanded : showBody;
   return (
     <div
       {...props}
       ref={panel}
       data-slot={trace ? 'trace-collapsible-content' : undefined}
       data-state={expanded ? 'open' : 'closed'}
-      data-static-disclosure={staticLayout || undefined}
       className={['collapsible-motion-content', trace && 'min-w-0', className]
         .filter(Boolean)
         .join(' ')}
-      hidden={!visibleBody}
+      hidden={!showBody}
       inert={!expanded || undefined}
     >
-      {visibleBody && (
+      {showBody && (
         <div className="collapsible-motion-reveal">
           <div className="collapsible-motion-reveal-inner">
             <DeferredProcessBody render={render} />

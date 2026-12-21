@@ -159,6 +159,7 @@ export type InteractionDraft =
   | { kind: 'plan_review'; draft: PlanReviewDraft };
 
 export type CachedComposer = NativeModelDisplay & {
+  legacyHistory: boolean;
   sourceId: number;
   storeId: string;
   sessionId: string;

@@ -983,6 +983,7 @@ body {
     visibility: hidden;
     pointer-events: none;
   }
+  .conversation-viewport[data-pending-scroll],
   .conversation-viewport[data-opening-layout-pending] {
     visibility: hidden;
     opacity: 0;

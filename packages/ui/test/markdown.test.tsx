@@ -28,6 +28,7 @@ test('full Markdown structure with inert HTML, image alt and relative file text'
 
 test('desktop GFM preserves complete large text, original links and code, and ordinary words', async () => {
   const dom = new JSDOM('<div id="root"></div>');
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   const previous = {
     window: globalThis.window,
     document: globalThis.document,
@@ -213,6 +214,7 @@ test('desktop tight and loose lists keep separate paragraph, code and nested-lis
 
 test('desktop Markdown file links use the current host callback, revoke and restore capability, and update the body', async () => {
   const dom = new JSDOM('<div id="root"></div>');
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   const previous = {
     window: globalThis.window,
     document: globalThis.document,
@@ -268,6 +270,7 @@ test('desktop Markdown file links use the current host callback, revoke and rest
 
 test('desktop Markdown keeps table focus and horizontal reading position while rows stream in', async () => {
   const dom = new JSDOM('<div id="root"></div>');
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   const previous = {
     window: globalThis.window,
     document: globalThis.document,

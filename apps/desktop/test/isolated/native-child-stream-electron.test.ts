@@ -8,6 +8,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
 import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { encodeFrames, responseFrames } from '../../../service/test/fixtures/responses-wire';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
@@ -305,20 +306,21 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
       writeFileSync(
         configuration.path,
         JSON.stringify({
-          modelId: 'fixture',
-          models: [
-            {
-              id: 'fixture',
-              provider: 'compatible',
-              model: 'fixture',
-              baseURL: `${provider.url.href}v1`,
+          providers: {
+            lab: {
+              type: 'openai-compatible',
               protocol,
+              baseURL: `${provider.url.href}v1`,
+              models: { fixture: {} },
             },
-          ],
-          tools: [
-            { id: 'task.spawn', definitionVersion: '1' },
-            ...(protocol === 'responses' ? [{ id: 'files.read', definitionVersion: '5' }] : []),
-          ],
+          },
+          agent: {
+            model: 'lab:fixture',
+            tools: {
+              mode: 'selected',
+              include: ['task.spawn', ...(protocol === 'responses' ? ['files.read'] : [])],
+            },
+          },
         }),
       );
       const repository = resolve(import.meta.dir, '../../../..');
@@ -358,6 +360,7 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
           electron,
           provider.url.href.replace(/\/$/, ''),
           protocol,
+          routeId('lab', 'fixture'),
           ...(process.env.KITE_NATIVE_CHILD_STREAM_TEST_CAPTURE_ONLY === '1' ? ['capture'] : []),
         ],
         {

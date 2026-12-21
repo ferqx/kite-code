@@ -666,9 +666,15 @@ const groupedToolRows = new WeakMap<DesktopMessage, DesktopMessage>();
 
 export function groupNativeToolMessages(messages: readonly DesktopMessage[]): DesktopMessage[] {
   let boundary: string | undefined;
+  let group: { turn: string; key: string } | undefined;
   return messages.map((message) => {
     if (message.role === 'tool' && message.turnId) {
-      const presentationGroupId = JSON.stringify(['native-tools', message.turnId, boundary]);
+      if (group?.turn !== message.turnId)
+        group = {
+          turn: message.turnId,
+          key: JSON.stringify(['native-tools', message.turnId, boundary]),
+        };
+      const presentationGroupId = group.key;
       if (message.presentationGroupId === presentationGroupId) return message;
       const previous = groupedToolRows.get(message);
       if (previous?.presentationGroupId === presentationGroupId) return previous;
@@ -682,8 +688,10 @@ export function groupNativeToolMessages(messages: readonly DesktopMessage[]): De
       message.systemKind !== 'turn_terminal' &&
       message.presentation !== 'hidden' &&
       !(message.role === 'assistant' && message.settled && !message.text)
-    )
+    ) {
       boundary = message.id;
+      group = undefined;
+    }
     return message;
   });
 }

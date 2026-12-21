@@ -16,7 +16,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { nativeChildSteeringEnvelope } from './background-bridge';
+import { childReplySource, nativeChildSteeringEnvelope } from './background-bridge';
 import {
   NativeAgentCreationHistory,
   nativeAgentCreationBatches,
@@ -30,7 +30,9 @@ import {
   nativeChildReadingAvailable,
   type useNativeEnvironment,
 } from './native-environment';
+import { prepareAgentMarkdown } from './native-history-preparation';
 import type { NativeImagePreviews } from './native-image-previews';
+import { prepareNativeMarkdown } from './native-markdown';
 import { NativeMessageText } from './native-message-text';
 import { readNativeModelOutput, readNativeReasoning } from './native-model-output';
 import { NativeModelOutputMessage } from './native-model-output-message';
@@ -49,6 +51,7 @@ import type { NativeToolMessageFact } from './tool-messages-bridge';
 export interface NativeChildDetailProps {
   child: ReturnType<typeof useNativeEnvironment>['child'];
   bridge?: NativeBridge;
+  previewScope?: { viewSelection: number; historyEpoch: number };
   imagePreviews?: NativeImagePreviews;
   generation: number;
   storeId: string;
@@ -74,6 +77,7 @@ export interface NativeChildDetailProps {
 export function NativeChildDetail({
   child,
   bridge,
+  previewScope,
   imagePreviews,
   generation,
   storeId,
@@ -564,19 +568,37 @@ export function NativeChildDetail({
         return next;
       });
     };
+    const terminalObserved = modelOutputTerminalObserved(
+      message,
+      presentation?.executions ?? [],
+      presentation?.runs ?? [],
+    );
+    const source = childReplySource(message);
     return (
       <NativeModelOutputMessage
+        childReply={message.role === 'assistant'}
+        replyPreview={
+          bridge &&
+          activity.readActive &&
+          previewScope &&
+          !executionUnconfirmed &&
+          !terminalObserved &&
+          source?.sessionId === sessionId &&
+          (message.status === 'incomplete' ||
+            (message.status === 'complete' && message.outputBody?.complete))
+            ? {
+                bridge,
+                scope: { ...source, ...previewScope, generation, expectedStoreId: storeId },
+              }
+            : undefined
+        }
         key={JSON.stringify([generation, storeId, sessionId, message.id])}
         message={message}
         storeId={storeId}
         canReadRestoredOrigin
         verifiedSnapshot={verified}
         prioritizeViewport={!!handle && !verified}
-        terminalObserved={modelOutputTerminalObserved(
-          message,
-          presentation?.executions ?? [],
-          presentation?.runs ?? [],
-        )}
+        terminalObserved={terminalObserved}
         onContent={publishDisplayed}
         onClose={() => {
           verifiedBodyCache.current.delete(bodyKey);
@@ -592,6 +614,21 @@ export function NativeChildDetail({
               ? async ({ signal }) => {
                   const request = modelRead(message, handle, signal);
                   const body = await readNativeModelOutput(request);
+                  // Warm the shared parser for large saved artifacts before the
+                  // inline view hands over to the full body. Formatting is optional.
+                  if (
+                    body.output.complete &&
+                    body.output.content.length >= 32768 &&
+                    typeof Worker !== 'undefined'
+                  ) {
+                    try {
+                      await prepareNativeMarkdown(body.output.content, signal, (text, active) =>
+                        prepareAgentMarkdown({ storeId, sessionId }, text, active),
+                      );
+                    } catch {
+                      signal.throwIfAborted();
+                    }
+                  }
                   if (body.output.complete && request.isCurrent())
                     verifiedBodyCache.current.set(bodyKey, body);
                   return body;
@@ -703,6 +740,8 @@ export function NativeChildDetail({
             turnOutputFacts || !renderTurnOutputs
               ? (rows, turnId) => [
                   bridge,
+                  previewScope?.viewSelection,
+                  previewScope?.historyEpoch,
                   readingKey,
                   readingActive,
                   imagePreviews,

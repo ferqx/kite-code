@@ -1497,7 +1497,7 @@ export function registerSelectionTests() {
       await caller.close();
     }
   });
-  test('browser scope never reads full state, journals or unrelated submission getters', async () => {
+  test('browser scope and live reply reads never project full state, journals or unrelated submissions', async () => {
     const connection = client(),
       data = memoryPrivateData(),
       reads: string[] = [];
@@ -1519,8 +1519,7 @@ export function registerSelectionTests() {
       });
       expect(reads).toEqual(['workspaceRemovals', 'callers', 'answers']);
       reads.length = 0;
-      const grants = Reflect.get(caller, 'grants') as object;
-      Object.defineProperty(grants, 'submissions', {
+      Object.defineProperty(caller.context, 'submissions', {
         get() {
           reads.push('submissions');
           throw Error('unexpected_browser_submissions');
@@ -1532,8 +1531,36 @@ export function registerSelectionTests() {
         reads.push('state');
         throw Error('unexpected_browser_full_state');
       };
+      Object.assign(connection.serverInfo!, { capabilities: ['model_outputs'] });
+      Object.assign(caller, {
+        readReplyPreview: async () => ({ kind: 'reply.preview', text: 'a', done: false }),
+      });
+      caller.observedMessages.set('answer', {
+        id: 'answer',
+        seq: '1',
+        sessionId: 'root',
+        runId: 'run',
+        role: 'assistant',
+        status: 'incomplete',
+        content: 'a',
+        sourceIds: ['model'],
+      });
       for (let index = 0; index < 8; index++) {
         expect(caller.browserScope('presentation')).toEqual(expected);
+        expect(
+          await caller.invoke({
+            method: 'reply.preview',
+            generation: 1,
+            viewSelection: caller.selection,
+            historyEpoch: caller.historyEpoch,
+            expectedStoreId: 'store',
+            sessionId: 'root',
+            runId: 'run',
+            messageId: 'answer',
+            executionId: 'model',
+            offset: index,
+          }),
+        ).toMatchObject({ kind: 'reply.preview', text: 'a' });
         expect(caller.browserScope('input')).toEqual(expected);
       }
       expect(reads).toEqual([]);

@@ -266,6 +266,11 @@ export interface ExecutionOptions {
   onModelStart?: (scope: ExecutionScope, execution: ExecutionRecord) => void;
   /** Internal post-commit observation; never a gate or an extension execution context. */
   onModelSettled?: (scope: ExecutionScope, execution: ExecutionRecord) => void;
+  /** Optional, display-only observation of ordinary public assistant text. */
+  openReplyPreview?: (
+    scope: { expectedStoreId: string; sessionId: string; runId: string; executionId: string },
+    signal: AbortSignal,
+  ) => { update(text: string): void; close(): void };
   /** Host-owned transport for a dispatched ordinary Model. Tool and terminal semantics remain here. */
   openModelStream?: (
     model: ModelAdapter,

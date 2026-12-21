@@ -173,7 +173,7 @@ export class StreamingTextReveal {
     this.end += eligible.length;
     this.glyphs = this.glyphs.concat(eligible.reverse()).slice(-MAX_TAIL_GRAPHEMES);
     this.advance(now);
-    this.draw();
+    this.draw(now);
   };
 
   private advance(now: number) {
@@ -193,18 +193,21 @@ export class StreamingTextReveal {
     if (retired) this.glyphs.splice(0, retired);
   }
 
-  private tick = (now: number) => {
+  private tick = () => {
     this.frame = undefined;
     const last = this.glyphs.at(-1)?.node;
     if (!last?.isConnected || last.parentElement?.closest('[hidden]')) {
       this.clear();
       return;
     }
+    // rAF's timestamp can precede a commit in the same frame. Sample the
+    // same monotonic clock used to install the ranges so age never reverses.
+    const now = this.view!.performance.now();
     this.advance(now);
-    this.draw();
+    this.draw(now);
   };
 
-  private draw() {
+  private draw(now: number) {
     if (!this.glyphs.length) {
       this.stop();
       return;
@@ -222,7 +225,11 @@ export class StreamingTextReveal {
         if (origin) origins.add(origin);
         previousNode = glyph.node;
       }
-      const relative = (this.end - first - offset - 0.5) / (this.end - this.front);
+      // A fixed midpoint makes an isolated glyph start half opaque. Advance
+      // within its own cell while keeping a single ordered tail across batches.
+      const age = Math.max(0, now - glyph.addedAt) / TAIL_DURATION_MS;
+      const later = this.end - first - offset - 1;
+      const relative = (later + age) / Math.max(1, this.end - this.front);
       const index = Math.min(ALPHA_LEVELS.length - 1, Math.floor(relative * ALPHA_LEVELS.length));
       const ranges = levels[index]!;
       const last = ranges.at(-1);

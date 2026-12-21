@@ -10,6 +10,7 @@ import {
 } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -47,6 +48,7 @@ import {
   type useNativeSessionPermissionChoice,
 } from '../native-full-permission-confirmation';
 import { type HistoryState, NativeHistory } from '../native-history';
+import { NativeHistoryDisplay } from '../native-history-display';
 import { useNativeInputImages } from '../native-input-images';
 import { humanReadableOperationError } from '../native-message';
 import { NativeModelCatalogueRevision } from '../native-model-catalogue-revision';
@@ -537,6 +539,7 @@ export function useDesktopState(
     !!state?.pendingAttachmentDrafts && !!newWorkspace,
   );
   const movedWorktreeDrafts = useRef(new Set<string>());
+  const [historyDisplay] = useState(() => new NativeHistoryDisplay());
   const [historyState, setHistoryState] = useState<HistoryState>({
     messages: [],
     phase: 'loading',
@@ -587,8 +590,26 @@ export function useDesktopState(
     if (globalThis.indexedDB) void cleanupNativeTrajectoryCaches().catch(() => {});
   }, []);
   const history = useRef<NativeHistory | undefined>(undefined);
-  if (bridge && !history.current)
-    history.current = new NativeHistory(bridge, setHistoryState, true);
+  if (bridge && !history.current) {
+    let previous: HistoryState['observation'] = 'pending';
+    history.current = new NativeHistory(
+      bridge,
+      (next, incremental) => {
+        if (!historyDisplay.accept(next, incremental)) return;
+        // Only bulk installation is interruptible. Revocation, selection and
+        // incremental updates retain their original scheduling priority.
+        const bulk =
+          previous === 'recent' &&
+          next.observation === 'baseline' &&
+          next.phase !== 'unavailable' &&
+          next.messages.length > 512;
+        previous = next.observation;
+        if (bulk) startTransition(() => setHistoryState(next));
+        else setHistoryState(next);
+      },
+      true,
+    );
+  }
   const [savedDrafts, setSavedDrafts] = useState<{
     drafts: Omit<NativeDraft, 'content'>[];
     nextId: string | null;
@@ -1257,6 +1278,7 @@ export function useDesktopState(
     setDiagnosticAvailable,
     startupAttempt,
     historyState,
+    historyDisplay,
     planModes,
     boundWorktreeDraft,
     showOperationMessage,

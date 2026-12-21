@@ -54,6 +54,8 @@ Windows 桌面开发制品在同代 Service 中分别构建并核验模型流与
 
 ## 配套桌面的会话执行与读取
 
+[桌面正文预览](src/desktop-reply-preview.ts)只在配对实例注册，通过[私有读取路由](src/http/server/register-lifecycle.ts)供 [Main](src/paired.ts)读取。沿用本机 Host 和 Bearer 校验，拒绝 Origin 和 URL 参数。该读取不触发写操作的事件唤醒。每次读取按 Store、Session、Run、Execution 获取原正文偏移之后最多 16,384 个 UTF-16 码元。追上生产者时最多等待一秒，每个执行最多八个等待读者。超过 1,048,576 个码元、取消或执行结束时移除临时引用，历史仍按完整输出链读取。此路径不传思考、工具参数或续写数据，不进入公共 Client 或 Web 接口。见[隔离回归](test/isolated/desktop-reply-preview.test.ts)。
+
 配套 Electron 的 Service 为主、子每个活动 Run 持有独立的 Agent Loop Worker。Loop 通过事件驱动模型和工具。模型请求在原 Run 所有者中组装和调用，往返 Worker 的模型事件只带续接、执行身份和工具决策所需的数据。Agent 间的派发、输入和结果仍经原命令及持久事件传递。
 
 Windows 配套 Service 将 Run 的已授权存档整块读取、内存正文块发布和模型请求归档文件 I/O 交给所属 Run Worker。Service 在派发前核对存档和作用域，SQLite 原写入 Worker 继续核实发布内容并成为唯一登记者。取消传到所属操作，退出前等待在途效果结算。Node 各线程复用首次加载成功的 FFI 绑定，逐次文件、ACL 和内容验证沿原检查。Provider 接入、工具授权和持久效果仍由原 Run 所有者调度。 [Core 执行与文件边界](../../packages/agent/README.md) · [FFI 绑定](../../packages/agent/src/platform/native-ffi.ts)

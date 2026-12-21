@@ -1317,6 +1317,18 @@ export type NativeRequest =
     }
   | { method: 'modelInput.close'; generation: number; readId: string }
   | {
+      method: 'reply.preview';
+      generation: number;
+      viewSelection: number;
+      historyEpoch: number;
+      expectedStoreId: string;
+      sessionId: string;
+      messageId: string;
+      executionId: string;
+      runId: string;
+      offset: number;
+    }
+  | {
       method: 'modelOutput.open';
       generation: number;
       readId: string;
@@ -1512,6 +1524,7 @@ export type NativeResult =
   | NativeSearchResult
   | NativeOutputResult
   | NativeTraceResult
+  | { kind: 'reply.preview'; text: string; done: boolean }
   | { kind: 'execution.result'; result: unknown; planBody?: string }
   | { kind: 'trajectory.snapshot'; trajectory: TrajectorySnapshot }
   | { kind: 'trajectory.page'; trajectory: TrajectoryPage }

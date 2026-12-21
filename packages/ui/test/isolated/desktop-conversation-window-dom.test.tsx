@@ -42,6 +42,10 @@ async function fixture(count = 220, holdAnimationFrames = false) {
       resizeObservers.delete(this);
     }
   }
+  Object.defineProperty(dom.window, 'ResizeObserver', {
+    value: ResizeObserverStub,
+    configurable: true,
+  });
   for (const [key, value] of Object.entries({
     window: dom.window,
     document: dom.window.document,
@@ -542,7 +546,8 @@ test('ordinary desktop history reserves all read row heights before the first wh
     await f.render({ windowHistory: true });
     const viewport = f.viewport();
     const total = viewport.scrollHeight;
-    expect(f.row('u-0')).toBeDefined();
+    expect(f.row('u-0')).toBeUndefined();
+    expect(f.rows().length).toBeLessThan(30);
     expect(total).toBe(60 * 30);
 
     await act(async () =>
@@ -569,7 +574,7 @@ test('a few tall turns enter the viewport window at their measured heights and k
     await f.scroll(2035);
     const anchor = f.row('u-4')!;
     expect(anchor.getBoundingClientRect().top).toBe(-35);
-    expect(f.rows()).toHaveLength(12);
+    expect(f.rows().length).toBeLessThan(12);
 
     await act(() => f.resize());
     expect(f.row('u-4')).toBe(anchor);
@@ -933,7 +938,7 @@ test('an already presented viewport notifies a new reader once without showing a
 });
 
 test('a slow opening falls back once and late older rows retain the already shown message', async () => {
-  const f = await fixture(8, true);
+  const f = await fixture(8);
   const history = messages(8);
   try {
     await f.render({
@@ -945,7 +950,7 @@ test('a slow opening falls back once and late older rows retain the already show
     const viewport = f.viewport();
     expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(true);
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 290));
+      await new Promise<number>((resolve) => f.dom.window.requestAnimationFrame(resolve));
     });
     expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
     const original = f.row('u-6');
@@ -1066,6 +1071,9 @@ test('late output attachments reserve their fractional height and keep the reade
     expect(f.row('u-211')).toBe(anchor);
     expect(anchor.getBoundingClientRect().top).toBe(-7);
     expect(viewport.scrollHeight - previousHeight).toBe(55.25);
+    await f.scroll(0);
+    expect(viewport.querySelector('[data-fixture-outputs]')).toBeNull();
+    expect(viewport.scrollHeight - previousHeight).toBe(55.25);
   } finally {
     await f.close();
   }
@@ -1116,6 +1124,178 @@ test('continuous history defers closed turn tools until expansion', async () => 
     expect(summary.getAttribute('aria-expanded')).toBe('true');
     expect(toolCalls).toBe(1);
     expect(f.host.querySelector('[data-host-tools]')!.textContent).toBe('Tool records 30');
+  } finally {
+    await f.close();
+  }
+});
+
+test('an active streaming row stays mounted across distant reads without mounting the intervening history', async () => {
+  const f = await fixture(220);
+  const prefix = messages(220);
+  const reply: Message = {
+    id: 'live',
+    role: 'assistant',
+    turnId: 'run',
+    text: 'First',
+    settled: false,
+  };
+  const live = () => f.host.querySelector('[data-message-id="live"]');
+  try {
+    await f.render({
+      windowHistory: true,
+      messages: [...prefix, reply],
+      turnActivity: { turnId: 'run', status: 'running' },
+    });
+    const original = live();
+    expect(original).not.toBeNull();
+    await f.scroll(0);
+    expect(f.row('u-0')).toBeTruthy();
+    expect(f.row('u-110')).toBeUndefined();
+    expect(live()).toBe(original);
+    await f.render({ messages: [...prefix, { ...reply, text: 'First and second' }] });
+    expect(f.viewport().scrollTop).toBe(0);
+    expect(live()).toBe(original);
+    expect(live()?.textContent).toContain('First and second');
+    expect(f.rows().length).toBeLessThan(30);
+    await f.render({ messages: [...prefix, { ...reply, settled: true }], turnActivity: undefined });
+    expect(live()).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test('cold async history gives the scroller its first content only when real rows arrive', async () => {
+  const f = await fixture(0);
+  try {
+    await f.render({ windowHistory: true, loading: true, messages: [] });
+    const viewport = f.viewport();
+    expect(viewport.querySelector('.reading-column')).toBeNull();
+    await f.render({ loading: false, messages: messages(220) });
+    expect(f.viewport()).toBe(viewport);
+    expect(viewport.hasAttribute('data-pending-scroll')).toBe(false);
+    expect(viewport.scrollTop).toBe(viewport.scrollHeight - viewport.clientHeight);
+    expect(f.row('u-219')).toBeDefined();
+    expect(f.row('u-0')).toBeUndefined();
+    await f.scroll(100);
+    await f.render({ messages: messages(221) });
+    expect(viewport.scrollTop).toBe(100);
+  } finally {
+    await f.close();
+  }
+});
+
+test('select all invalidates retained sections of one long saved turn and includes every paragraph', async () => {
+  const f = await fixture(0);
+  try {
+    class Offscreen {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    Object.defineProperty(f.dom.window, 'IntersectionObserver', { value: Offscreen });
+    const paragraphs: Message[] = Array.from({ length: 96 }, (_, i) => ({
+      id: `a${i}`,
+      text: `Message ${i}.`,
+      role: 'assistant',
+      turnId: 'same',
+      settled: true,
+      finalReply: i === 95,
+    }));
+    await f.render({
+      messages: paragraphs,
+      windowHistory: true,
+      traceTurns: true,
+      historyEntryFacts: () => [],
+      plainHistoryFacts: [],
+    });
+    expect(f.host.querySelectorAll('[data-history-section-pending]').length).toBeGreaterThan(0);
+    const text = await f.selectAll();
+    for (const row of paragraphs) expect(text).toContain(row.text);
+    expect(f.host.querySelectorAll('[data-history-section-pending]').length).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('expanded history releases distant rows and restores the process when revisited', async () => {
+  const f = await fixture();
+  const history: Message[] = Array.from({ length: 120 }, (_, i): Message[] => [
+    { id: `q-${i}`, role: 'user', text: 'Question', settled: true },
+    {
+      id: `tool-${i}`,
+      role: 'tool',
+      turnId: `run-${i}`,
+      toolName: 'files.read',
+      presentation: 'exploration',
+      status: 'completed',
+      settled: true,
+      text: 'Read',
+    },
+    {
+      id: `a-${i}`,
+      role: 'assistant',
+      turnId: `run-${i}`,
+      text: 'Answer',
+      finalReply: true,
+      settled: true,
+    },
+  ]).flat();
+  const expanded = Object.fromEntries(
+    Array.from({ length: 100 }, (_, i) => [`turn:run-${i}:complete`, true]),
+  );
+  try {
+    await f.render({
+      messages: history,
+      windowHistory: true,
+      initialReading: { top: 0, follow: true, expanded },
+      renderToolActivity: (group) => (
+        <div data-disclosure-id={group[0]!.id}>
+          <div data-tool={group[0]!.id} className="tool-detail">
+            details
+          </div>
+        </div>
+      ),
+    });
+    expect(f.rows().length).toBeLessThan(30);
+    const detail = () => f.host.querySelector('[data-tool="tool-0"]');
+    await f.scroll(0);
+    const node = detail()!;
+    node.scrollTop = 72;
+    node.scrollLeft = 31;
+    node.dispatchEvent(new f.dom.window.Event('scroll'));
+    const late = f.dom.window.document.createElement('div');
+    late.className = 'reasoning-text';
+    node.parentElement!.append(late);
+    late.scrollTop = 55;
+    late.dispatchEvent(new f.dom.window.Event('scroll'));
+    const motion = node.closest('.collapsible-motion-reveal')!;
+    const pending = Promise.withResolvers<void>();
+    Object.defineProperty(motion, 'getAnimations', {
+      value: () => [{ transitionProperty: 'grid-template-rows', finished: pending.promise }],
+    });
+    const event = new f.dom.window.Event('transitionrun', { bubbles: true });
+    Object.defineProperty(event, 'propertyName', { value: 'grid-template-rows' });
+    await act(async () => {
+      motion.dispatchEvent(event);
+    });
+    await f.scroll(f.viewport().scrollHeight - 100);
+    expect(detail()).toBe(node);
+    await act(async () => {
+      pending.resolve();
+    });
+    expect(detail()).toBeNull();
+    for (let i = 0; i < 2; i++) {
+      await f.scroll(0);
+      expect(detail()?.scrollTop).toBe(72);
+      const restored = late.cloneNode() as HTMLElement;
+      await act(async () => {
+        detail()!.parentElement!.append(restored);
+      });
+      expect(restored.scrollTop).toBe(55);
+      expect(detail()?.scrollLeft).toBe(31);
+      await f.scroll(f.viewport().scrollHeight - 100);
+      expect(detail()).toBeNull();
+    }
   } finally {
     await f.close();
   }

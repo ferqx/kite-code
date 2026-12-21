@@ -347,6 +347,7 @@ export interface SessionPageProps {
   renderMessageActions?: (message: Message) => ReactNode;
   renderToolActivity?: (messages: readonly Message[], state: ToolActivityState) => ReactNode;
   traceTurns?: boolean;
+  deferredTools?: React.ComponentProps<typeof Conversation>['deferredTools'];
   pendingTraceToolTurns?: React.ComponentProps<typeof Conversation>['pendingTraceToolTurns'];
   openingInputIds?: ReadonlySet<string>;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
@@ -359,7 +360,7 @@ export interface SessionPageProps {
   /** Cold history waits for its initial grouping without pausing an existing reading. */
   initialPresentationPending?: boolean;
   /** Briefly hold the first reveal while mounted readers finish, without interrupting their work. */
-  initialPresentationHoldMs?: number;
+  initialPresentationHold?: 'frame';
   /** Reveal the first message tree and footer together after host data and layout preparation. */
   synchronizePresentation?: boolean;
   /** Let the host schedule supplementary reads after the current transcript is visible. */

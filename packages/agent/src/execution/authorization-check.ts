@@ -12,7 +12,11 @@ import { semanticDigest } from '../json';
 import { bodyReference } from '../model-body';
 import { semanticDigestBytes } from '../model-body/digest';
 import { shouldCheckpointModel } from '../model-checkpoint';
-import { type ModelOutputReference, ModelOutputWriter } from '../model-output';
+import {
+  checkpointModelStream,
+  type ModelOutputReference,
+  ModelOutputWriter,
+} from '../model-output';
 import type { DispatchInput, PermissionControlRead, Store } from '../storage/port';
 import {
   AgentError,
@@ -170,6 +174,8 @@ export async function runInternalModelCall(options: {
     signal.throwIfAborted();
     if (options.timing) options.timing.providerStartedAt = Date.now();
     const session = { storeId: execution.originStoreId, sessionId: execution.sessionId };
+    const stopSource = new AbortController();
+    const streamSignal = AbortSignal.any([signal, stopSource.signal]);
     const stream =
       permissionCheck && options.transientRetryTimeoutMs !== undefined
         ? approvalModelAttempts({
@@ -177,7 +183,7 @@ export async function runInternalModelCall(options: {
             request: neutralRequest,
             sessionFallback: options.sessionFallback,
             sessionReviewerActive,
-            signal,
+            signal: streamSignal,
             session,
             timeoutMs: options.transientRetryTimeoutMs,
             retainCleanup: (pending) => {
@@ -194,8 +200,13 @@ export async function runInternalModelCall(options: {
               await partial();
             },
           })
-        : options.model.stream(neutralRequest, { signal, session });
-    for await (const event of stream) {
+        : options.model.stream(neutralRequest, { signal: streamSignal, session });
+    for await (const event of checkpointModelStream(
+      stream,
+      () => output,
+      streamSignal,
+      stopSource,
+    )) {
       if (finished) throw new AgentError('model_event_after_finish');
       if (event.type === 'usage') usage = structuredClone({ ...event.usage });
       signal.throwIfAborted();

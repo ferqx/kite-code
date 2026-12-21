@@ -251,6 +251,7 @@ export {
   type SidebarMenuIcon,
 } from './sidebar-menu';
 export { statusLabel } from './status';
+export { streamingMarkdownBlocks } from './streaming-markdown-blocks';
 export { ToolActivity, ToolRow } from './ToolActivity';
 export {
   type TrajectoryEvidenceView,

@@ -4,6 +4,7 @@ import { Activity, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConversationActivityContext } from '../../src/conversation-activity';
 import { MessageContent, WebLinkContext } from '../../src/desktop/MessageContent';
+import { streamingMarkdownBlocks } from '../../src/desktop/streaming-markdown-blocks';
 import { StreamingTextReveal } from '../../src/desktop/streaming-text-reveal';
 
 type Fiber = {
@@ -135,11 +136,11 @@ async function fixture({ assistant = false } = {}) {
     reveals,
     highlights,
     frames,
-    tick(ms: number) {
+    tick(ms: number, timestampLag = 0) {
       now += ms;
       const callbacks = [...frames.values()];
       frames.clear();
-      for (const callback of callbacks) callback(now);
+      for (const callback of callbacks) callback(now - timestampLag);
     },
     textProps,
     reduce(value: boolean) {
@@ -703,6 +704,110 @@ test('a long settled reply keeps its measured blocks, links and text mounted dur
     expect(opening.style.contentVisibility).toBe('');
     expect(opening.style.overflowClipMargin).toBe('');
     expect(f.host.textContent).toContain('续写');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a growing code fence stays literal until closed and earlier prose retains its node', async () => {
+  const f = await fixture();
+  try {
+    const prefix = 'Stable paragraph\n\n';
+    const fence = '```';
+    await f.render(`${prefix}${fence}js\nconst a = 1;`);
+    const paragraph = f.host.querySelector('p')!;
+    const code = f.host.querySelector('pre code')!;
+    expect(code.textContent).toContain('const a');
+    expect(code.children.length).toBe(0);
+    await f.render(`${prefix}${fence}js\nconst a = 1;\nconst b = 2;\n${fence}`);
+    expect(f.host.querySelector('pre code') === code).toBe(true);
+    expect(code.children.length).toBeGreaterThan(0);
+    expect(f.host.querySelector('p') === paragraph).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a single new grapheme traverses the full opacity range before retiring', async () => {
+  const f = await fixture();
+  try {
+    await f.render('已有段落');
+    await f.render('已有段落字');
+    const level = () => [...f.highlights.entries()].find(([, ranges]) => ranges.size)?.[0];
+    for (let i = 0; i < 6; i++) {
+      if (i) f.tick(20, 8);
+      if (i === 1) await f.render('已有段落字\n');
+      expect(level()).toBe(`kite-reveal-${i}`);
+    }
+    f.tick(20);
+    expect(f.highlights.size).toBe(0);
+    expect(f.reveals.map(({ text }) => text)).toEqual(['字']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('long plain streams retain sealed groups past paragraph 128 and invalidate contextual tails', () => {
+  const plain = 'long paragraph '.repeat(30) + '\n\n';
+  const text = plain.repeat(600) + 'tail';
+  const blocks = streamingMarkdownBlocks(text);
+  expect(blocks.length).toBeGreaterThan(64);
+  expect(blocks.at(-1)!.text.length).toBeLessThan(5000);
+  const next = streamingMarkdownBlocks(text + '👩🏽‍💻', blocks);
+  expect(next.at(-2)).toBe(blocks.at(-2));
+  expect(next.map((b) => b.text).join('\n\n')).toBe(text + '👩🏽‍💻');
+  const prefix = '## Title\n\n```js\ntrue\n```\n\n';
+  const long = '正文'.repeat(33000) + '\n\nlast';
+  const mixed = streamingMarkdownBlocks(prefix + long);
+  expect(mixed[0]?.structuredPrefix).toBe(true);
+  expect(mixed.at(-1)?.text).toBe('last');
+  expect(streamingMarkdownBlocks(prefix + long + '\n\n## Title', mixed)).toHaveLength(1);
+  expect(streamingMarkdownBlocks('```js\n\n' + long)).toHaveLength(1);
+});
+
+test('an append after a mixed 64 KiB opening preserves selection and document-wide heading ids', async () => {
+  const f = await fixture();
+  try {
+    const source = '## Heading\n\n' + '正文 '.repeat(24000) + '\n\nTail';
+    await f.render(source);
+    const paragraph = f.host.querySelector('p')!;
+    const range = paragraph.ownerDocument.createRange();
+    range.selectNodeContents(paragraph);
+    const selected = range.toString();
+    expect(selected.length).toBeGreaterThan(65536);
+    await f.render(source + ' 👩🏽‍💻');
+    expect(f.host.querySelector('p')).toBe(paragraph);
+    expect(range.toString()).toBe(selected);
+    await f.render(source + ' 👩🏽‍💻\n\n## Heading\n\n[link](#heading)');
+    const headings = f.host.querySelectorAll('h2');
+    expect(headings.length).toBe(2);
+    expect(headings[0]!.id).not.toBe(headings[1]!.id);
+    expect(f.host.querySelector('a')!.getAttribute('href')).toBe('#' + headings[0]!.id);
+  } finally {
+    await f.close();
+  }
+});
+
+test('nested headings in a mixed stream share document slugs through completion and reopen', async () => {
+  const f = await fixture();
+  const first = '## Intro\n\n[Jump](#intro-1)\n\n' + '正文 '.repeat(23000) + '\n\nTail';
+  try {
+    await f.render(first);
+    const quote = `${first}\n\n> ## Intro`;
+    const list = `${quote}\n\n1. ## Intro`;
+    for (const [source, mode, count] of [
+      [quote, true, 2],
+      [list, true, 3],
+      [list, false, 3],
+      [list, 'static', 3],
+    ] as const) {
+      if (mode === 'static') await f.render('another reply');
+      await f.render(source, mode);
+      const ids = [...f.host.querySelectorAll('h2')].map((node) => node.id);
+      expect(ids).toHaveLength(count);
+      expect(new Set(ids).size).toBe(count);
+      expect(f.host.querySelector('a')!.getAttribute('href')).toBe(`#${ids[1]}`);
+    }
   } finally {
     await f.close();
   }

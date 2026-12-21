@@ -32,14 +32,17 @@ import { useTranslation } from './i18n';
 import {
   incrementalMarkdown,
   incrementalMarkdownComponents,
+  StreamingCodeContext,
   StreamingTextRevealContext,
 } from './incremental-markdown';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock';
 import { desktopMarkdownSemantics, markdownFileLineReference } from './markdown-extensions';
 import { desktopKatexOptions, wrapMarkdownMath } from './markdown-math';
 import { type PreparedDesktopMarkdown, reuseDesktopMarkdownParse } from './markdown-parse-cache';
+import { ConversationOutputLayoutContext } from './OutputFiles';
 import { outputFileFormat } from './output-file-format';
 import { decorateInlineCapabilities, type InlinePromptMention } from './prompt-capability-mentions';
+import { type StreamBlock, streamingMarkdownBlocks } from './streaming-markdown-blocks';
 import { StreamingTextReveal } from './streaming-text-reveal';
 import { decorateWebSearchAnchors, type WebSearchAnchor } from './web-search-citations';
 
@@ -422,8 +425,23 @@ const MarkdownContent = memo(function MarkdownContent({
   const prefix = `md-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-`;
   const body = useRef<HTMLDivElement>(null);
   const [reveal] = useState(() => new StreamingTextReveal());
-  const committed = useRef<{ text: string; streaming?: boolean } | undefined>(undefined);
+  const committed = useRef<
+    { text: string; streaming?: boolean; blocks: StreamBlock[] } | undefined
+  >(undefined);
   const previous = committed.current;
+  const blocks = useMemo(() => {
+    const prior = committed.current;
+    if (
+      !inlineMentions &&
+      !webSearchAnchors?.length &&
+      (streaming || (prior?.blocks.length && prior.blocks.length > 1))
+    ) {
+      const appended = prior && text.startsWith(prior.text) ? prior.blocks : undefined;
+      if (prepared?.text !== text || (appended && appended.length > 1))
+        return streamingMarkdownBlocks(text, appended);
+    }
+    return [{ start: 0, text }];
+  }, [text, prepared, streaming, inlineMentions, webSearchAnchors]);
   const revealAfter =
     previous?.streaming &&
     streaming !== undefined &&
@@ -435,17 +453,53 @@ const MarkdownContent = memo(function MarkdownContent({
   useLayoutEffect(() => {
     // Routine IPC history scans temporarily revoke reads without deactivating
     // the visible stream. Only the current admission gates its next append.
-    committed.current = { text, streaming };
+    committed.current = { text, streaming, blocks };
     return () => {
       committed.current = undefined;
     };
-  }, [text, streaming]);
+  }, [text, streaming, blocks]);
   useLayoutEffect(() => () => reveal.clear(), [reveal]);
   useLayoutEffect(() => {
     if (streaming === undefined || (revealAfter === undefined && previous?.text !== text))
       reveal.clear();
-    else if (previous?.text !== text) reveal.finishAppend();
+    // A newline can arrive in its own frame without creating a visible glyph.
+    // It must not end the fade of the word immediately before it.
+    else if (revealAfter !== undefined && text.slice(revealAfter).trim()) reveal.finishAppend();
   }, [previous?.text, reveal, revealAfter, streaming, text]);
+  // A local reply subscription can commit after the parent's layout effect
+  // and before ResizeObserver. Settle through the same reading owner now.
+  const synchronizeScroll = useContext(ConversationOutputLayoutContext);
+  useLayoutEffect(() => {
+    if (previous?.streaming && text !== previous.text && readActive) synchronizeScroll?.('stream');
+  }, [previous?.streaming, previous?.text, text, readActive, synchronizeScroll]);
+  // Keep long streaming paragraphs selectable. Only opt in after the browser
+  // reports a natural content box, without reading layout on each append.
+  const largeStream = streaming && text.length > 65536 && blocks.length > 1;
+  useLayoutEffect(() => {
+    const root = body.current;
+    const Observer = root?.ownerDocument.defaultView?.ResizeObserver;
+    if (!largeStream || !root || !Observer) return;
+    const measured = new Set<HTMLElement>();
+    const observer = new Observer((entries) => {
+      for (const entry of entries) {
+        const node = entry.target as HTMLElement;
+        if (!entry.contentRect?.height || node === root.lastElementChild) continue;
+        node.style.containIntrinsicBlockSize = 'auto ' + entry.contentRect.height + 'px';
+        node.style.contentVisibility = 'auto';
+        measured.add(node);
+        observer.unobserve(node);
+      }
+    });
+    for (const node of root.children)
+      if (node.tagName === 'P' && node !== root.lastElementChild) observer.observe(node);
+    return () => {
+      observer.disconnect();
+      for (const node of measured) {
+        node.style.containIntrinsicBlockSize = '';
+        node.style.contentVisibility = '';
+      }
+    };
+  }, [largeStream]);
   // The row window can still contain one very tall reply. Let the browser skip
   // distant blocks only after their natural sizes are available. Keep every
   // block mounted so links, search and text selection retain the complete reply.
@@ -513,14 +567,22 @@ const MarkdownContent = memo(function MarkdownContent({
   return (
     <div ref={body} className="typeset typeset-chat">
       <StreamingTextRevealContext value={reveal}>
-        <MarkdownDocument
-          webSearchAnchors={webSearchAnchors}
-          inlineMentions={inlineMentions}
-          text={text}
-          prepared={prepared}
-          prefix={prefix}
-          revealAfter={revealAfter}
-        />
+        {blocks.map(({ start, text: part }, index) => (
+          <StreamingCodeContext
+            key={start}
+            value={streaming === true && index === blocks.length - 1}
+          >
+            {index > 0 ? '\n' : null}
+            <MarkdownDocument
+              webSearchAnchors={webSearchAnchors}
+              inlineMentions={inlineMentions}
+              text={part}
+              prepared={prepared?.text === part ? prepared : undefined}
+              prefix={prefix}
+              revealAfter={revealAfter === undefined ? undefined : Math.max(0, revealAfter - start)}
+            />
+          </StreamingCodeContext>
+        ))}
       </StreamingTextRevealContext>
     </div>
   );

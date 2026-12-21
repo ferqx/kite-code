@@ -23,7 +23,7 @@ import { NativeMessageText } from '../native-message-text';
 import { readNativeModelOutput } from '../native-model-output';
 import { NativeModelOutputMessage } from '../native-model-output-message';
 import { useNativePageHistory } from '../native-page-history';
-import { rememberNativeReasoningSnapshot } from '../native-reasoning';
+import { nativeReasoningIdentity, rememberNativeReasoningSnapshot } from '../native-reasoning';
 import { nativeToolPresentationKey, readNativeAgentMessageBody } from '../native-tool-messages';
 import { type NativeToolRenderer, renderNativeToolGroup } from '../native-tool-renderer';
 import { nativeReplyKey } from '../native-transcript';
@@ -688,6 +688,14 @@ export function useMessagePresentation(
       message.contentFormat !== 'unsupported'
     )
       return null;
+    const readableAssistant =
+      !settingsOpen &&
+      !selection.viewLoading &&
+      !selection.permissionUnavailable &&
+      !state.backgroundUnavailable &&
+      !directory?.unavailable &&
+      !message.originMessage &&
+      message.role === 'assistant';
     const observedTerminal = terminalObserved(message);
     const interruptedReply =
       message.role === 'assistant' &&
@@ -717,14 +725,39 @@ export function useMessagePresentation(
           ])}
           message={message}
           storeId={selection.storeId}
+          replyDisplay={desktopState.historyDisplay.reader(message)}
+          replyPreview={
+            bridge &&
+            selection.viewSelection &&
+            selection.canReadModelOutput &&
+            readableAssistant &&
+            !executionUnconfirmed &&
+            !observedTerminal &&
+            !message.compression &&
+            !message.agentResult &&
+            ((message.status === 'incomplete' && !interruptedReply) ||
+              (message.status === 'complete' && message.outputBody?.complete)) &&
+            message.runId &&
+            message.sessionId === selection.session.id &&
+            message.sourceIds?.length === 1 &&
+            message.outputBody?.readAvailability !== 'unsupported'
+              ? {
+                  bridge,
+                  scope: {
+                    generation: state.generation,
+                    viewSelection: selection.viewSelection,
+                    historyEpoch: state.historyEpoch ?? 0,
+                    expectedStoreId: selection.storeId,
+                    sessionId: message.sessionId,
+                    messageId: message.id,
+                    executionId: message.sourceIds[0]!,
+                    runId: message.runId,
+                  },
+                }
+              : undefined
+          }
           readVerifiedLiveWindow={
-            !settingsOpen &&
-            !selection.viewLoading &&
-            !selection.permissionUnavailable &&
-            !state.backgroundUnavailable &&
-            !directory?.unavailable &&
-            !message.originMessage &&
-            message.role === 'assistant' &&
+            readableAssistant &&
             message.status === 'incomplete' &&
             historyObservation === 'recent' &&
             historyState.window?.messages.includes(message) === true
@@ -1305,6 +1338,16 @@ export function useMessagePresentation(
       ...sharedHistoryFacts,
       ...rows.flatMap((row) => {
         const original = messagesById.get(row.reasoningSource ?? row.id);
+        // Prose and public reasoning share a source message, but only a change
+        // to the reasoning reader's own identity or revision invalidates its row.
+        if (original && row.reasoningSource) {
+          const { key, revision } = nativeReasoningIdentity(
+            replyDisplayScope,
+            original,
+            history.current?.inlineReasoningRevision(original),
+          );
+          return [key, revision, original.sessionId, original.outputBody?.readAvailability];
+        }
         const facts: unknown[] = [original];
         if (canForkReply(row, original))
           facts.push(
@@ -1325,8 +1368,6 @@ export function useMessagePresentation(
             );
         }
         if (original && row.role === 'assistant') facts.push(terminalObserved(original));
-        if (original && row.reasoningSource)
-          facts.push(history.current?.inlineReasoningRevision(original));
         if (row.role === 'tool') {
           const tool = toolFactsById.get(row.id);
           const live = liveToolsById.get(row.id);
@@ -1345,7 +1386,7 @@ export function useMessagePresentation(
             child?.sessionId,
             !!child && childReadAvailable,
             JSON.stringify(live),
-            !!live && executionUnconfirmed,
+            (!!live || !!row.shell) && executionUnconfirmed,
             !!live && !!(selection?.viewLoading || selection?.permissionUnavailable),
           );
           if (row.preparationWorktree) {
