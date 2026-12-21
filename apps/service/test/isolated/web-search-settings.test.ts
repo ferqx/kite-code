@@ -64,7 +64,8 @@ async function fixture(explicit: () => JsonObject = () => ({})) {
       profile,
       runtime,
       userConfiguration: user,
-      vault,
+      modelVault: vault,
+      profileVault: vault,
       persistence: 'temporary',
       explicit,
     });

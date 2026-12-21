@@ -43,6 +43,7 @@ export function registerConnectionsTests() {
     codex.connections = [
       {
         id: 'local-codex',
+        credentialReadiness: 'available',
         name: 'ChatGPT / Codex（本机）',
         baseURL: codex.defaultBaseURL,
         protocol: 'responses',

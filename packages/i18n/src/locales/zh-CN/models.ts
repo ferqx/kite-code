@@ -120,6 +120,11 @@ export default {
   'modelToggleQueueSettingsSavedButRefreshFailedDo':
     '已保存模型配置，但无法刷新当前状态。请勿重复提交。{0}',
   'customProvider': '自定义服务商',
+  'credentialAvailable': '本地凭据可读取（未验证远端）',
+  'credentialUnavailable': '凭据不可用',
+  'credentialUnverified': '凭据未核验',
+  'savedCredentialUnavailableReconnect':
+    '本机无法读取已保存的凭据，请在提供商设置中重新输入或更换。',
   'automaticSetup': '自动接入',
   'notConfigured': '待配置',
   'moreActionsFor0': '{0} 的更多操作',

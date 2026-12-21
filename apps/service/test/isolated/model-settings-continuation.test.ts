@@ -28,16 +28,15 @@ async function fixture() {
     file,
     '// retain private bytes\n' +
       JSON.stringify({
-        provider: {
+        providers: {
           service: {
-            type: 'compatible',
+            type: 'openai-compatible',
             baseURL: 'http://127.0.0.1:1234/v1',
-            models: ['remote-a', 'remote-b'],
+            models: { 'remote-a': {}, 'remote-b': { enabled: false } },
           },
         },
-        model: 'service:remote-a',
-        disabledModels: ['service:remote-b'],
-        privateOther: 'DO_NOT_PROJECT',
+        agent: { model: 'service:remote-a' },
+        ui: { colorPreset: 'DO_NOT_PROJECT' },
       }) +
       '\n',
     { mode: 0o600 },
@@ -77,7 +76,8 @@ async function fixture() {
   const manager = createConfigurationManagement({
     profile,
     runtime,
-    vault,
+    modelVault: vault,
+    profileVault: vault,
     checkLocalCodexAuth(alias) {
       checkedAliases.push(alias);
       if (!codexAvailable) throw Error('fixture_local_login_unavailable');
@@ -169,7 +169,8 @@ test('model credential readiness reads only the selected local binding and redac
       { ...route, id: 'available', credentialRef: good.id },
       { ...route, id: 'unavailable', credentialRef: absent },
       { ...route, id: 'public-no-key', provider: 'openai', baseURL: 'https://api.openai.com/v1' },
-      { ...route, id: 'custom-no-key', provider: 'openai' },
+      { ...route, id: 'custom-openai-no-key', provider: 'openai' },
+      { ...route, id: 'custom-no-key', provider: 'compatible' },
     ]);
     const read = (credentialModelId?: string) =>
       f.client.getModelSettings('user', {
@@ -200,7 +201,21 @@ test('model credential readiness reads only the selected local binding and redac
     expect(f.credentialReads).toEqual([good.id, absent]);
     f.denyCredential(good.id);
     expect((await read('available')).credentialReadiness?.status).toBe('unavailable');
-    expect((await read('public-no-key')).credentialReadiness?.status).toBe('unavailable');
+    // A required public key missing from configuration is structurally invalid,
+    // so admission never proceeds to a Vault readiness check.
+    const missing = await read('public-no-key');
+    expect(missing.credentialReadiness).toBeUndefined();
+    expect(missing.models.find((model) => model.id === 'public-no-key')).toMatchObject({
+      configured: false,
+      diagnostics: ['credential_unavailable'],
+    });
+    // Keyless custom gateways use the openai-compatible provider family.
+    const customOpenAI = await read('custom-openai-no-key');
+    expect(customOpenAI.credentialReadiness).toBeUndefined();
+    expect(customOpenAI.models.find((model) => model.id === 'custom-openai-no-key')).toMatchObject({
+      configured: false,
+      diagnostics: ['credential_unavailable'],
+    });
     expect((await read('custom-no-key')).credentialReadiness?.status).toBe('not_required');
 
     const codex = ordinary.models.find((entry) => entry.model === 'actual-local')!;
@@ -221,7 +236,11 @@ test('local Codex window overrides survive effort writes and clear without claim
     const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
     const before = await read();
     const local = before.models.find((entry) => entry.model === 'actual-local')!;
-    expect(local).toMatchObject({ contextWindowDefaultTokens: 10000, contextWindowEditable: true });
+    expect(local).toMatchObject({
+      contextWindowDefaultTokens: 262144,
+      contextWindowTokens: 10000,
+      contextWindowEditable: true,
+    });
     const input = { expectedStoreId: f.storeId, expectedReadSet: before.readSet! };
     await f.client.updateModelSettings('user', {
       ...input,
@@ -257,7 +276,16 @@ test('local Codex window overrides survive effort writes and clear without claim
       updated.providerEfforts?.find((entry) => entry.connectionId === local.connectionId)?.choices,
     ).toEqual(['medium', 'max']);
     expect(updated.defaultModelId).toBe(before.defaultModelId);
-    expect(readFileSync(f.file, 'utf8')).not.toContain('actual-local');
+    const saved = JSON.parse(readFileSync(f.file, 'utf8').replace('// retain private bytes\n', ''));
+    expect(saved.providers.codex).toMatchObject({
+      models: { 'actual-local': { contextWindowTokens: 524288 } },
+    });
+    expect(saved.providers.codex.credentialRef).toBeUndefined();
+    expect(saved.providers.codex.baseURL).toBeUndefined();
+    expect(saved.providers.codex.name).toBeUndefined();
+    expect(saved.providers.codex.protocol).toBeUndefined();
+    expect(Object.keys(saved.providers.codex.models)).toEqual(['actual-local']);
+    expect(saved.providers['codex-owned-proof']).toBeUndefined();
     await f.client.updateModelSettings('user', {
       ...input,
       commandId: 'local-clear',
@@ -472,14 +500,14 @@ test('model role settings resolve provider-form routes, guard referenced connect
       },
     });
     const saved = JSON.parse(readFileSync(f.file, 'utf8').replace('// retain private bytes\n', ''));
-    expect(saved.modelRoles).toEqual({
+    expect(saved.agent.modelRoles).toEqual({
       fast: {
-        model: { provider: 'service', name: 'remote-b' },
+        model: 'service:remote-b',
         reasoningEffort: 'low',
         purposes: {
-          sessionTitle: { model: { provider: 'service', name: 'remote-a' } },
+          sessionTitle: { model: 'service:remote-a' },
           autoApproval: {
-            model: { provider: 'service', name: 'remote-b' },
+            model: 'service:remote-b',
             reasoningEffort: 'high',
           },
         },

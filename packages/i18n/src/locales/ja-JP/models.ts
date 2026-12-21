@@ -130,6 +130,11 @@ export default {
   'modelToggleQueueSettingsSavedButRefreshFailedDo':
     '設定を保存しましたが更新できません。再送信しないでください。{0}',
   'customProvider': 'カスタムプロバイダー',
+  'credentialAvailable': 'ローカル認証情報の読み取り可（リモート未確認）',
+  'credentialUnavailable': '認証情報を利用できません',
+  'credentialUnverified': '認証情報が未確認',
+  'savedCredentialUnavailableReconnect':
+    '保存した認証情報をローカルで読み取れません。プロバイダー設定で再入力または変更してください。',
   'automaticSetup': '自動接続',
   'notConfigured': '未設定',
   'moreActionsFor0': '{0} のその他の操作',

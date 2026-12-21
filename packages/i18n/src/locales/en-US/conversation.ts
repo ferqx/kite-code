@@ -72,6 +72,12 @@ export default {
     'Couldn’t confirm that the draft was saved. The message wasn’t sent. Keep the text and reopen the chat to check before retrying.',
   'sessionCreatedFirstInputNotSentRetryHere':
     'Conversation created, but your first message was not sent. Retry here to keep this conversation.',
+  'sendFailedSavedCredentialUnavailable':
+    'Send failed. The saved model credential cannot be read locally. Check it in provider settings and retry.',
+  'sendFailedCredentialCheckUnavailable':
+    'Send failed. Could not verify the selected model credential. Reopen model settings and retry.',
+  'sendFailedReasoningEffortUnavailable':
+    'Send failed. This model does not support the selected reasoning effort. Choose another level and retry.',
   'sendFailedCheckModelAndRuntime': 'Send failed. Check model and runtime.',
   'originalAttachmentUnavailableNotResent': 'Original attachment unavailable. Not resent.',
   'attachmentUnreadableEditsRetainedRetry': 'Attachment unreadable. Edits retained. Retry.',

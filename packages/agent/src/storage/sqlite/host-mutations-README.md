@@ -4,7 +4,7 @@
 
 begin 核原 Store、commandId、subject、闭合 kind/scope 与 requestDigest。只有 created=true 的首次 pending 登记可由宿主实际执行一次外部 I/O；同 ID 同绑定重试 created=false，pending 只能诊断，不自动重做。finish 是 pending→applied/failed/outcome_unknown 的短事务 CAS，相同终态/receipt 幂等，不同结算冲突；原终态不能被普通失败覆盖。跨原 Store/subject 查询拒绝，readonly get 不写。
 
-支持 config.user.write/config.workspace.write/config.repair/credential.put/credential.revoke。配置 safeRequest 只有 scope/workspaceId?/ifMatch 与 write 的 operationCount；workspace scope 必须准确等于真实 Workspace ID。凭据只留 user scope、os/temporary persistence、revoke 的 vault 规范 opaqueRef。完整操作内容和 credential plaintext 不入数据库；requestDigest 由 Service 的私有 profile HMAC key 对完整语义生成，Store 保存 64hex，不能伪称验证外部文件 CAS。
+支持 config.user.write/config.workspace.write/config.repair/credential.put/credential.revoke。配置 safeRequest 只有 scope/workspaceId?/ifMatch 与 write 的 operationCount；workspace scope 必须准确等于真实 Workspace ID。凭据只留 user scope、os/temporary persistence、revoke 的 vault 规范 opaqueRef，以及显式模型凭据操作的 `credentialOwner:models`。旧请求省略 owner，保持 Profile 默认归属及原有摘要；模型归属纳入完整语义摘要，不能复用旧命令 ID 切换存储。完整操作内容和 credential plaintext 不入数据库；requestDigest 由 Service 的私有 profile HMAC key 对完整语义生成，Store 保存 64hex，不能伪称验证外部文件 CAS。
 
 receipt 为闭合集：普通 config 仅 status/code/etag，modelSettings 的 applied 后继摘要见下文；credential 仅 status/code/opaqueRef/persistence/revoked。opaqueRef 复用 vault 的 credential:UUID 格式，code 是有限原因标识；没有 raw error、secret、配置值或 arbitrary 文件路径字段。所有查询与终态仍属于唯一 Store Worker，不增加自动恢复或后台重试服务。
 

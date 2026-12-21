@@ -130,6 +130,9 @@ export function modelIds(text: string) {
 }
 export function directoryError(code: string) {
   switch (code) {
+    case 'credential_unavailable':
+    case 'credential_revoked':
+      return displayText('settings', 'savedCredentialUnavailableReconnect');
     case 'provider_discovery_auth_failed':
       return displayText('settings', 'accessDeniedCheckAPIKeyAnd');
     case 'provider_discovery_endpoint_mismatch':

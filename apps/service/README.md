@@ -613,7 +613,7 @@ paired 测试使用真实 Bun child、固定 Model、显式外部效果 ledger �
 
 [配置文件解析](src/configuration-document.ts)分别校验用户和项目主文件。[用户配置源](src/user-configuration.ts)将 `providers.<alias>.models.<name>` 投影到内部模型目录。文件中的 `agent.model` 与角色路由使用 `alias:name`，配置管理和运行绑定沿用稳定的内部 ID。连接协议由提供商及显式 protocol 决定，禁止跨协议回退。设置编辑按原始 ETag 和完整读取集写回声明。命名搜索服务以配置键保存，设置接口只传递不透明的绑定 ID。模型选项支持 temperature、topP、maxOutputTokens、reasoningEffort，活动 Run 冻结已选路由与参数。
 
-模型和 MCP 的 OS 凭据均由当前 Profile 的 `service:kite-agent/accountNamespace:profile-<profileAccessKey>` 管理。主文件只保存 credentialRef。缺失时不能使用其他 Profile 的密钥。读取列表不解析密钥，公开 DTO 与 Run 快照不携带明文。临时后端只可由可信宿主显式注入。
+默认共享用户配置中的模型 OS 凭据使用原有稳定的 `service:kite-agent/accountNamespace:user-models`，不依赖开发/正式 Session Profile 的身份。主文件只保存 credentialRef。显式自定义配置仍使用当前 Profile 的 vault；MCP 的凭据保持 `profile-<profileAccessKey>` 隔离。装配以 `CredentialStores { models, mcp, profile }` 显式区分用途；MCP 与默认通用凭据 API 指向原 Profile vault，保证既有 MCP 引用可用；凭据写入／撤销请求可显式指定 `credentialOwner: "models"`（手工模型引用、失败发布清理），默认或 `"profile"` 均保持旧 Profile 行为。模型配置、模型运行与模型驱动搜索使用 models。短期错误使用 Profile vault 写入的模型引用不自动回退：若共享 namespace 缺少原 UUID，设置页须显式重新保存密钥（或未来由用户明确授权迁移），不搜索、读取或复制任何 Profile 中的旧值。这样共享凭据撤销后，其他 Profile 不可能在冷启动时通过旧副本重新启用。新写入始终归共享 namespace，模型配置发布前须通过同一 vault 读回核对；撤销亦只操作共享 namespace，并验证删除。公开 DTO 与 Run 快照不携带明文。临时后端只可由可信宿主显式注入。
 
 5 项配置集成测试启动真实 paired Bun Service 和本机 fake compatible stream 端点，验证真实 route/options 优先级、跨文件变更的旧 stream 绑定与不可变持久 SQLite 快照、坏/禁用/未知/不支持配置零 fallback、显式临时凭据的隐私与丢失、下一配置无效时取消原 stream，以及真实注册的同名 Tool 按 kind 拒绝。没有调用付费 Provider 或读取旧用户数据。
 

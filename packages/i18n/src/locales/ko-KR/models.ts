@@ -129,6 +129,11 @@ export default {
   'modelToggleQueueSettingsSavedButRefreshFailedDo':
     '설정이 저장되었지만 새로고침에 실패했습니다. 다시 제출하지 마세요.{0}',
   'customProvider': '사용자 지정 공급자',
+  'credentialAvailable': '로컬 인증 정보 읽기 가능(원격 미확인)',
+  'credentialUnavailable': '인증 정보 사용 불가',
+  'credentialUnverified': '인증 정보 미확인',
+  'savedCredentialUnavailableReconnect':
+    '저장된 인증 정보를 로컬에서 읽을 수 없습니다. 제공업체 설정에서 다시 입력하거나 교체하세요.',
   'automaticSetup': '자동 연결',
   'notConfigured': '설정 필요',
   'moreActionsFor0': '{0} 추가 작업',

@@ -73,6 +73,11 @@ export default {
     '草稿尚未確認儲存，訊息沒有傳送。請保留目前內容，重新開啟對話核對後重試。',
   'sessionCreatedFirstInputNotSentRetryHere':
     '對話已建立，但第一則訊息未送出。在此重試會繼續使用原對話。',
+  'sendFailedSavedCredentialUnavailable':
+    '傳送失敗：本機無法讀取已儲存的模型憑證，請檢查提供商設定後重試。',
+  'sendFailedCredentialCheckUnavailable':
+    '傳送失敗：未能驗證所選模型的憑證狀態，請重新開啟模型設定後重試。',
+  'sendFailedReasoningEffortUnavailable': '傳送失敗：該模型不支援所選思考強度，請更換層級後重試。',
   'sendFailedCheckModelAndRuntime': '傳送失敗，請檢查模型和執行環境後重試。',
   'originalAttachmentUnavailableNotResent': '原附件已不可用，未重發訊息。',
   'attachmentUnreadableEditsRetainedRetry': '原附件暫不可讀取，編輯內容已保留，請重試。',

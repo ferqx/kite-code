@@ -42,7 +42,14 @@ interface ConnectionNavigation {
 }
 
 /** All models are edited in place on their provider page, even for a one-model connection. */
-export type ConnectionStatus = 'automaticSetup' | 'readOnly' | 'notConfigured' | 'configured';
+export type ConnectionStatus =
+  | 'automaticSetup'
+  | 'readOnly'
+  | 'notConfigured'
+  | 'configured'
+  | 'credentialAvailable'
+  | 'credentialUnavailable'
+  | 'credentialUnverified';
 
 export function NativeConnectionModels({
   state,
@@ -193,7 +200,10 @@ export function NativeConnectionModels({
           {status && <span className="provider-status-dot" aria-hidden="true" />}
           {state.facts ? (
             <>
-              {status === 'readOnly' || status === 'notConfigured'
+              {status === 'readOnly' ||
+              status === 'notConfigured' ||
+              status === 'credentialUnavailable' ||
+              status === 'credentialUnverified'
                 ? `${settingsCopy(status)} · `
                 : ''}
               {models.length

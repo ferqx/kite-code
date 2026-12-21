@@ -140,7 +140,9 @@ async function fixture() {
       const step = steps.get(marker) ?? 0;
       steps.set(marker, step + 1);
       const connecting = marker.includes('connect');
-      const remote = JSON.stringify(body.messages).match(/mcp_local_effect_[a-f0-9]{8}/)?.[0];
+      const remote =
+        body.tools?.find((tool) => /^mcp_.*_effect_[a-f0-9]{8}$/.test(tool.function.name))?.function
+          .name ?? JSON.stringify(body.messages).match(/mcp_local_effect_[a-f0-9]{8}/)?.[0];
       const call =
         connecting && step === 0
           ? { name: 'search_tools', input: { query: 'effect' } }
@@ -180,12 +182,18 @@ async function fixture() {
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'local',
-      models: [
-        { id: 'local', provider: 'compatible', model: 'local', baseURL: `${provider.url.href}v1` },
-      ],
-      tools: [{ id: 'mcp.connect', definitionVersion: '1' }],
-      mcp: [{ id: 'local' }],
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { local: {} },
+        },
+      },
+      agent: {
+        model: 'local:local',
+        tools: { mode: 'all' },
+        mcp: { mode: 'selected', include: ['local'] },
+      },
     }),
   );
   const host = createDefaultProcessConfiguration({
@@ -323,6 +331,10 @@ async function fixture() {
     secret: `${secret}-b`,
   });
   storedRefs.set('b', (other.receipt as { opaqueRef: string }).opaqueRef);
+  // Each generic credential publication now verifies its exact stored material.
+  // Subsequent assertions measure MCP execution lookups, not preparation.
+  expect(lookups).toBe(2);
+  lookups = 0;
   return {
     runtime,
     store,

@@ -102,6 +102,14 @@ export function nativeInputErrorText(
     return displayText('activity', 'cannotPrepareWorkingFolderCheckAvailabilityAnd');
   if (reason === 'shell_asset_unavailable' || reason === 'native_asset_unavailable')
     return displayText('activity', 'localRuntimeNotReadyRestoreAndResend');
+  if (reason === 'credential_unavailable' || reason === 'credential_revoked')
+    return displayText('activity', 'sendFailedSavedCredentialUnavailable');
+  if (reason === 'model_credential_readiness_unavailable')
+    return displayText('activity', 'sendFailedCredentialCheckUnavailable');
+  if (reason === 'model_selection_unavailable')
+    return displayText('activity', 'selectedModelUnavailableChooseAnotherAndResend');
+  if (reason === 'model_reasoning_effort_unsupported')
+    return displayText('activity', 'sendFailedReasoningEffortUnavailable');
   if (reason === 'file_native_unavailable')
     return displayText('activity', 'notSentLocalFileProcessingUnavailableKeep');
   if (reason === 'prompt_references_unavailable')

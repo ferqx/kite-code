@@ -474,6 +474,7 @@ export type NativeProviderSettingsFacts = {
       protocol?: 'chat-completions' | 'responses';
       baseURL: string;
       hasCredential: boolean;
+      credentialReadiness?: 'available' | 'not_required' | 'unavailable';
       modelNames: string[];
       canWrite: boolean;
     }[];

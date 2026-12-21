@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { clearTimeout as clearTimer, setTimeout as setTimer } from 'node:timers';
 import { fileURLToPath } from 'node:url';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import type { createCredentialVault } from '@kite-ai/agent/config';
@@ -81,6 +82,7 @@ export interface ManagementMutation {
     | 'credential.revoke'
     | 'model_settings.update'
     | 'provider_settings.update';
+  credentialOwner?: 'models' | 'profile';
   modelSettings?: { expectedReadSet: ModelSettingsReadSet; operation: ModelSettingsOperation };
   providerSettings?: {
     expectedReadSet: ModelSettingsReadSet;
@@ -246,8 +248,12 @@ export interface ConfigurationManagementPort {
   repair(
     input: ConfigurationLocation & MutationIdentity & { ifMatch: string; value: JsonObject },
   ): Promise<ManagementMutation>;
-  putCredential(input: MutationIdentity & { secret: string }): Promise<ManagementMutation>;
-  revokeCredential(input: MutationIdentity & { opaqueRef: string }): Promise<ManagementMutation>;
+  putCredential(
+    input: MutationIdentity & { secret: string; credentialOwner?: 'models' | 'profile' },
+  ): Promise<ManagementMutation>;
+  revokeCredential(
+    input: MutationIdentity & { opaqueRef: string; credentialOwner?: 'models' | 'profile' },
+  ): Promise<ManagementMutation>;
   getMutation(input: MutationIdentity): Promise<ManagementMutation | null>;
 }
 function publicMutation(
@@ -294,6 +300,7 @@ function publicMutation(
     scope,
     ...(scope === 'workspace' ? { workspaceId: record.scope } : {}),
     ...(typeof request.ifMatch === 'string' ? { ifMatch: request.ifMatch } : {}),
+    ...(request.credentialOwner === 'models' ? { credentialOwner: 'models' as const } : {}),
     ...(kind === 'model_settings.update'
       ? {
           modelSettings: structuredClone(request.modelSettings) as unknown as NonNullable<
@@ -540,7 +547,8 @@ export function createConfigurationManagement(options: {
   profile: ProfileSelection;
   userConfiguration: UserConfiguration;
   runtime?: AgentRuntime;
-  vault: ReturnType<typeof createCredentialVault>;
+  modelVault: ReturnType<typeof createCredentialVault>;
+  profileVault: ReturnType<typeof createCredentialVault>;
   persistence: 'os' | 'temporary';
   explicit: () => JsonObject;
   checkLocalCodexAuth?: (alias: string) => void;
@@ -589,6 +597,38 @@ export function createConfigurationManagement(options: {
       return [];
     } catch (error) {
       return [publicError(error).code];
+    }
+  }
+  async function localCredentialReadiness(
+    model: JsonObject,
+  ): Promise<NonNullable<ModelSettingsView['credentialReadiness']>['status']> {
+    try {
+      if (model.provider === 'codex') {
+        if (!options.checkLocalCodexAuth || typeof model.providerName !== 'string')
+          return 'unavailable';
+        options.checkLocalCodexAuth(model.providerName);
+        return 'available';
+      }
+      if (typeof model.credentialRef === 'string') {
+        await options.modelVault.resolve(model.credentialRef);
+        return 'available';
+      }
+      if (model.credentialRef !== undefined) return 'unavailable';
+      const provider = modelProviders.find(
+        ({ id, requiresCredential }) => id === model.provider && requiresCredential,
+      );
+      // Public API routes need a key; a custom gateway using the same
+      // wire family may deliberately run without one, as can Ollama.
+      if (
+        provider &&
+        typeof model.baseURL === 'string' &&
+        new URL(model.baseURL).origin === new URL(provider.defaultBaseURL).origin
+      )
+        return 'unavailable';
+      return 'not_required';
+    } catch {
+      // This is a local observation, never a remote authentication verdict.
+      return 'unavailable';
     }
   }
   function rawModels() {
@@ -849,34 +889,7 @@ export function createConfigurationManagement(options: {
           const modelId = input.checkModelCredential.modelId ?? state.effective.modelId;
           const selected = state.effective.models?.find((model) => model.id === modelId);
           if (selected && selected.enabled !== false && configured(selected).length === 0) {
-            let status: NonNullable<ModelSettingsView['credentialReadiness']>['status'] =
-              'not_required';
-            try {
-              if (selected.provider === 'codex') {
-                if (!options.checkLocalCodexAuth || typeof selected.providerName !== 'string')
-                  throw new ConfigurationError('credential_unavailable');
-                options.checkLocalCodexAuth(selected.providerName);
-                status = 'available';
-              } else if (selected.credentialRef !== undefined) {
-                await options.vault.resolve(selected.credentialRef);
-                status = 'available';
-              } else {
-                // Public API routes need a key. A custom gateway using the same
-                // wire family may deliberately run without one, as can Ollama.
-                const provider = modelProviders.find(
-                  ({ id, requiresCredential }) => id === selected.provider && requiresCredential,
-                );
-                if (
-                  provider &&
-                  selected.baseURL &&
-                  new URL(selected.baseURL).origin === new URL(provider.defaultBaseURL).origin
-                )
-                  status = 'unavailable';
-              }
-            } catch {
-              // This is a local readiness observation, never a provider authentication verdict.
-              status = 'unavailable';
-            }
+            const status = await localCredentialReadiness(selected);
             credentialReadiness = { modelId: selected.id, status };
           }
         }
@@ -1077,14 +1090,64 @@ export function createConfigurationManagement(options: {
         throw new AgentError('store_mismatch');
       try {
         const state = rawModels();
+        const providers = providerSettingsFacts(
+          state.user.value,
+          state.effective.models ?? [],
+          state.effective.modelId ?? null,
+        );
+        const sources = [
+          ...(Array.isArray(state.user.value._providerConnections)
+            ? (state.user.value._providerConnections as JsonObject[])
+            : []),
+          ...((state.user.value.models ?? []) as JsonObject[]),
+        ];
+        // Settings is an explicit local inspection, not a model-start gate.
+        // Resolve at most once per exact reference, never once per model row.
+        type Readiness = NonNullable<ModelSettingsView['credentialReadiness']>['status'];
+        const checked = new Map<string, Promise<Readiness | undefined>>();
+        const inspections: Promise<void>[] = [];
+        // The OS may be locked or ask for user presence. Return unverified rather
+        // than holding the settings panel indefinitely or claiming a missing key.
+        async function inspect(source: JsonObject): Promise<Readiness | undefined> {
+          let timeout: number | NodeJS.Timeout | undefined;
+          try {
+            return await Promise.race([
+              localCredentialReadiness(source),
+              new Promise<undefined>((resolve) => {
+                timeout = setTimer(resolve, 3000);
+              }),
+            ]);
+          } finally {
+            if (timeout !== undefined) clearTimer(timeout);
+          }
+        }
+        for (const provider of providers) {
+          for (const connection of provider.connections) {
+            if (!connection.canWrite && provider.id !== 'codex') continue;
+            const source = sources.find((entry) => providerConnectionId(entry) === connection.id);
+            if (!source) continue;
+            const key =
+              typeof source.credentialRef === 'string' && provider.id !== 'codex'
+                ? source.credentialRef
+                : connection.id;
+            let result = checked.get(key);
+            if (!result) {
+              result = inspect(source);
+              checked.set(key, result);
+            }
+            inspections.push(
+              result.then((status) => {
+                if (status !== undefined) connection.credentialReadiness = status;
+              }),
+            );
+          }
+        }
+        await Promise.all(inspections);
+        assertReadSet(state.readSet);
         return {
           storeId: input.expectedStoreId,
           readSet: state.readSet,
-          providers: providerSettingsFacts(
-            state.user.value,
-            state.effective.models ?? [],
-            state.effective.modelId ?? null,
-          ),
+          providers,
           errors: [],
         };
       } catch (error) {
@@ -1127,7 +1190,7 @@ export function createConfigurationManagement(options: {
           input.operation.credential === 'replace'
             ? input.secret
             : input.operation.credential === 'keep'
-              ? await options.vault.resolve(originalRef as string)
+              ? await options.modelVault.resolve(originalRef as string)
               : undefined;
         input.signal?.throwIfAborted();
         assertReadSet(input.expectedReadSet);
@@ -1291,7 +1354,7 @@ export function createConfigurationManagement(options: {
                 operation.credential === 'replace'
                   ? input.secret
                   : operation.credential === 'keep'
-                    ? await options.vault.resolve(originalRef as string)
+                    ? await options.modelVault.resolve(originalRef as string)
                     : undefined;
               names = await discoverProviderModels(
                 baseURL,
@@ -1401,7 +1464,13 @@ export function createConfigurationManagement(options: {
             validate({ ...state.user.value, models });
             if (operation.credential === 'replace') {
               credentialState = 'outcome_unknown';
-              const stored = await options.vault.put(input.secret!);
+              const stored = await options.modelVault.put(input.secret!);
+              // Do not publish a reference merely because the backend accepted
+              // a write. Verify the exact value via the same Vault read path
+              // that model admission will use. On failure preserve the prior
+              // configuration and report the uncertain write; never auto-delete.
+              if ((await options.modelVault.resolve(stored)) !== input.secret)
+                throw new ConfigurationError('credential_unavailable');
               credentialState = 'stored';
               storedRef = stored.id;
               opaqueRef = stored.id;
@@ -1787,27 +1856,35 @@ export function createConfigurationManagement(options: {
       );
     },
     async putCredential(input) {
+      const owner: JsonObject =
+        input.credentialOwner === 'models' ? { credentialOwner: 'models' } : {};
+      const vault = input.credentialOwner === 'models' ? options.modelVault : options.profileVault;
       return mutate(
         input,
         'credential.put',
         'user',
-        { scope: 'user', persistence: options.persistence },
-        { secret: input.secret },
+        { scope: 'user', persistence: options.persistence, ...owner },
+        { secret: input.secret, ...owner },
         async () => {
-          const ref = await options.vault.put(input.secret);
+          const ref = await vault.put(input.secret);
+          if ((await vault.resolve(ref)) !== input.secret)
+            throw new ConfigurationError('credential_unavailable');
           return { opaqueRef: ref.id, persistence: ref.persistence };
         },
       );
     },
     async revokeCredential(input) {
+      const owner: JsonObject =
+        input.credentialOwner === 'models' ? { credentialOwner: 'models' } : {};
+      const vault = input.credentialOwner === 'models' ? options.modelVault : options.profileVault;
       return mutate(
         input,
         'credential.revoke',
         'user',
-        { scope: 'user', opaqueRef: input.opaqueRef, persistence: options.persistence },
-        { opaqueRef: input.opaqueRef },
+        { scope: 'user', opaqueRef: input.opaqueRef, persistence: options.persistence, ...owner },
+        { opaqueRef: input.opaqueRef, ...owner },
         async () => {
-          await options.vault.revoke(input.opaqueRef);
+          await vault.revoke(input.opaqueRef);
           return { opaqueRef: input.opaqueRef, persistence: options.persistence };
         },
       );

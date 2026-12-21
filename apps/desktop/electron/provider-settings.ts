@@ -152,6 +152,9 @@ export class NativeProviderSettings {
             baseURL: connection.baseURL,
             protocol: connection.protocol,
             hasCredential: connection.hasCredential,
+            ...(connection.credentialReadiness === undefined
+              ? {}
+              : { credentialReadiness: connection.credentialReadiness }),
             modelNames: [...connection.modelNames],
             canWrite: provider.id !== 'codex' && connection.canWrite,
           })),

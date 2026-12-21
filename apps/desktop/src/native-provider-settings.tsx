@@ -1707,6 +1707,11 @@ export function NativeProviderSettings({
                     <ProviderIcon name="shield" />
                     {showCredentialChoice ? settingsCopy('accessCredentials') : 'API key'}
                   </h4>
+                  {connection?.credentialReadiness === 'unavailable' && credential === 'keep' && (
+                    <p className="provider-field-error" role="status">
+                      {settingsCopy('savedCredentialUnavailableReconnect')}
+                    </p>
+                  )}
                   <div className="provider-form-grid provider-credentials">
                     {showCredentialChoice && (
                       <label className="provider-field" htmlFor={`${fieldId}-field-5`}>

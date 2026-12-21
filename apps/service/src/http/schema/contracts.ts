@@ -502,6 +502,7 @@ const legacyHostMutation = z.object({
     'model_settings.update',
     'provider_settings.update',
   ]),
+  credentialOwner: z.enum(['models', 'profile']).optional(),
   modelSettings: modelSettingsMarker.optional(),
   providerSettings: providerSettingsMarker.optional(),
   state: z.enum(['pending', 'applied', 'failed', 'outcome_unknown']),
@@ -1094,6 +1095,7 @@ export const schemas = {
               roleModelIds: z.array(definitionId).optional(),
               baseURL: z.string(),
               hasCredential: z.boolean(),
+              credentialReadiness: z.enum(['available', 'not_required', 'unavailable']).optional(),
               protocol: z.enum(['chat-completions', 'responses']),
               modelNames: z.array(z.string()),
               canWrite: z.boolean(),
@@ -1171,8 +1173,13 @@ export const schemas = {
     commandId: id,
     expectedStoreId: id,
     secret: z.string().min(1).max(65536),
+    credentialOwner: z.enum(['models', 'profile']).optional(),
   }),
-  CredentialRevokeRequest: z.strictObject({ commandId: id, expectedStoreId: id }),
+  CredentialRevokeRequest: z.strictObject({
+    commandId: id,
+    expectedStoreId: id,
+    credentialOwner: z.enum(['models', 'profile']).optional(),
+  }),
   HostMutation: z.union([
     legacyHostMutation,
     legacyHostMutation

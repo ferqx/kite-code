@@ -15,8 +15,6 @@ import { createAskUserExtension } from '@kite-ai/agent/ask-user';
 import {
   ConfigurationError,
   type CredentialBackend,
-  createCredentialVault,
-  createOsCredentialBackend,
   type McpRegistry,
   type ModelConfiguration,
   resolveConfiguration,
@@ -84,6 +82,7 @@ import { createSearchBindings } from '../web-search-bindings';
 import { createWebSearchTest } from '../web-search-test';
 import { readOnlyWorktreeBoundary } from '../worktree-host';
 import type { createRunBinding } from './create-run-binding';
+import { createCredentialStores } from './credential-vaults';
 import { resolveSettings } from './resolve-settings';
 import { explicitConfiguration, type McpHostFactory } from './shared';
 
@@ -143,6 +142,8 @@ export function createBindings(
     computerAccess?: () => Promise<boolean>;
   },
   getRunBindings: () => Pick<ReturnType<typeof createRunBinding>, 'resolveConfigurationBinding'>,
+  // Internal composition seam for isolated tests; not supplied via host configuration or HTTP.
+  createStores: typeof createCredentialStores = createCredentialStores,
 ) {
   const localCodex =
     options.localCodex === false
@@ -299,18 +300,17 @@ export function createBindings(
   );
   const askUser = createAskUserExtension();
   const builtinReadTools = new Map((askUser.tools ?? []).map((tool) => [tool.id, tool]));
-  const vault = createCredentialVault({
-    backend:
-      options.credentialBackend ??
-      createOsCredentialBackend({
-        service: 'kite-agent',
-        accountNamespace: `profile-${options.profile.profileAccessKey}`,
-      }),
+  const credentialStores = createStores({
+    profileAccessKey: options.profile.profileAccessKey,
+    userConfigurationPath: options.userConfigurationPath,
+    credentialBackend: options.credentialBackend,
   });
-  const modelVault = vault;
   const mcpOptions =
     typeof options.mcp === 'function'
-      ? options.mcp({ profile: Object.freeze({ ...options.profile }), credentialVault: vault })
+      ? options.mcp({
+          profile: Object.freeze({ ...options.profile }),
+          credentialVault: credentialStores.mcp,
+        })
       : options.mcp;
   let policyRuntime: AgentRuntime | undefined;
   // Discover the installed dependencies once per Service, not once per file
@@ -451,7 +451,7 @@ export function createBindings(
       if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
       return policyRuntime;
     },
-    credentialVault: vault,
+    credentialVault: credentialStores.mcp,
     pluginMcpSources: (workspaceId) => plugins.mcpSources(workspaceId),
     pluginDescriptions: (workspaceId) => {
       const descriptions = new Map<string, string>();
@@ -562,7 +562,8 @@ export function createBindings(
       userConfiguration,
       profile: options.profile,
       runtime,
-      vault: modelVault,
+      modelVault: credentialStores.models,
+      profileVault: credentialStores.profile,
       ...(localCodex ? { checkLocalCodexAuth: localCodex.checkLocalAuth } : {}),
       persistence: options.credentialBackend?.kind ?? 'os',
       ...(options.desktopVisuals === true
@@ -574,7 +575,7 @@ export function createBindings(
   const search = createSearchBindings({
     compressionSession,
     runtime: runtimeForSearch,
-    modelVault,
+    modelVault: credentialStores.models,
     profileAccessKey: options.profile.profileAccessKey,
     fetch: options.webSearchFetch,
     localCodex: localCodex || undefined,
@@ -710,7 +711,7 @@ export function createBindings(
     const apiKey =
       selected.credentialRef === undefined
         ? undefined
-        : await modelVault.resolve(selected.credentialRef);
+        : await credentialStores.models.resolve(selected.credentialRef);
     const provider = {
       name: selected.provider,
       protocol: modelProtocol(selected.provider, selected.protocol),
@@ -848,7 +849,7 @@ export function createBindings(
     set oauthSerialLocks(value) {
       oauthSerialLocks = value;
     },
-    vault,
+    credentialStores,
     configurationManagement,
   };
 }
