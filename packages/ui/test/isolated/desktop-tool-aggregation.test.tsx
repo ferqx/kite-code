@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { traceActionSummaries } from '../../src/desktop/tool-activity-labels';
 import type { Message } from '../../src/desktop/types';
 import {
   completedToolActions,
@@ -1196,4 +1197,18 @@ test('unverified, dispatched, unknown and automatic tool failures keep independe
       dom.window.close();
     }
   }
+});
+
+test('a correction under the same tool id invalidates the group label', async () => {
+  await withConversation(async () => {
+    const summarize = traceActionSummaries();
+    const a = { ...tool('a', 'completed'), toolName: 'read_file' };
+    const b = { ...tool('b', 'completed'), toolName: 'write_file' };
+    const first = summarize([a, b]);
+    expect(first).toBeTruthy();
+    expect(summarize([a, b])).toBe(first);
+    expect(summarize([a, { ...b, executionUnconfirmed: true }])).toBe(completedToolActions([a]));
+    expect(summarize([a, { ...b, status: 'failed' }])).not.toBe(first);
+    expect(summarize([a, b])).toBe(first);
+  });
 });

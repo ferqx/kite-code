@@ -22,10 +22,11 @@ import { GeneratedImageSwitcher } from '../GeneratedImageSwitcher';
 import { useTranslation } from '../i18n';
 import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
-import { completedToolActions, ToolActivity, toolTraceTitle } from '../ToolActivity';
+import { ToolActivity, toolTraceTitle } from '../ToolActivity';
 import {
   completedBrowserTrace,
   computerTargetLabel,
+  traceActionSummaries,
   usedBrowserLabel,
 } from '../tool-activity-labels';
 import type { Message } from '../types';
@@ -61,6 +62,8 @@ export function useConversationProjection(
 ) {
   const uiText = useTranslation('activity');
   const commonText = useTranslation('common');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: localized summaries expire with the translator.
+  const completedToolActions = useMemo(() => traceActionSummaries(), [uiText]);
 
   const {
     messages,
@@ -1898,6 +1901,7 @@ export function useConversationProjection(
       busy,
     };
   }, [
+    completedToolActions,
     uiText,
     structure,
     browserTurnIds,

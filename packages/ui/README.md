@@ -1047,3 +1047,5 @@ Trace 沿原提交身份显示首条输入的「正在创建会话…」和创�
 原生 Desktop 通过 [SessionPage](src/desktop/SessionPage.tsx) 注入插件和技能页面。共享 UI 负责导航、布局和隐藏会话输入区。插件声明、安装和授权由 Desktop 宿主管理。
 
 [Composer](src/desktop/Composer.tsx) 与 [PromptEditor](src/desktop/PromptEditor.tsx) 仅展示宿主提供的文件、技能和可用插件引用。选择插件直接插入引用，不打开连接窗口。
+
+[会话投影](src/desktop/conversation/use-conversation-projection.tsx)按语言和会话复用已完成工具的摘要。组首消息和有序成员引用共同决定组摘要，纠正同一 ID 的结果会替换对应成员。折叠时沿用 DeferredProcessContent，摘要缓存不保留详情、读取权或操作回调。

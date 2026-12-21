@@ -998,10 +998,35 @@ export function completedToolSummary(message: Message): string | undefined {
   }
 }
 
-export function completedToolActions(messages: readonly Message[]): string {
+// Scope to one conversation and language. Facts are immutable, including corrections.
+// Never cache a renderer, disclosure state or a capability with the display string.
+export function traceActionSummaries() {
+  const labels = new WeakMap<Message, string | undefined>();
+  const groups = new WeakMap<Message, { members: readonly Message[]; label: string }>();
+  return (tools: readonly Message[]) => {
+    const first = tools[0];
+    if (!first) return '';
+    const prior = groups.get(first);
+    if (
+      prior &&
+      prior.members.length === tools.length &&
+      tools.every((item, i) => item === prior.members[i])
+    )
+      return prior.label;
+    const label = completedToolActions(tools, labels);
+    groups.set(first, { members: tools, label });
+    return label;
+  };
+}
+
+export function completedToolActions(
+  messages: readonly Message[],
+  labels?: WeakMap<Message, string | undefined>,
+): string {
   const actions = new Set<string>();
   for (const message of messages) {
-    const action = completedToolSummary(message);
+    const action = labels?.has(message) ? labels.get(message) : completedToolSummary(message);
+    labels?.set(message, action);
     if (action) actions.add(action);
   }
   return actionList(actions);
