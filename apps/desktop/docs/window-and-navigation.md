@@ -74,6 +74,8 @@ Windows 将会话标题、环境信息、标签页及原会话标题区操作合
 
 旧布局的收展时机补验使用 `17dcef51f` 加当时工作树。Windows 隔离 Electron 窗口的 24 帧收起过程中顶栏搜索保持隐藏，收起完成后可打开搜索，关闭时焦点回到入口。Chromium 158 的 `--page-navigation` 回归另覆盖延长动画、收起途中重新展开、减少动态效果及 macOS 布局。 [浏览器回归](../test/sidebar-actions-browser.fixture.ts)
 
+[侧栏分页](../electron/caller/sidebar-pages.ts)并行读取项目列表和已知会话标记，核对成员后再读取缺少的会话页。项目首批读取失败时，窗口显示操作错误并通知侧栏恢复可重试状态。收起途中重新展开已加载的项目时，不重复请求分页。
+
 ## 侧栏会话搜索
 
 [NativeCaller](../electron/native-caller.ts)原目录读取穷尽工作区与会话分页，完整成功后发布，失败不发布前缀目录。[NativeDesktop](../src/native.tsx)据连接代次／Store、目录状态与当前代次的直接读取失败接入共享侧栏搜索，没有新增 Workbench 路由、后端搜索或消息正文读取。[目录投影](../src/native-presentation.ts)保留登记 `rootUri` 以辨识同名项目；打开结果复用原 `onOpen/select`。桌面搜索复用[原生模态底座](../electron/native-modal-surface.ts)，使用[独立搜索视图](../src/native-session-search-main.tsx)与[受限 IPC](../electron/native-session-search-host.ts)；[Root 适配](../src/native-session-search.tsx)持有目录、搜索排序与导航，每次最多传 50 条展示信息，搜索面板按滚动或键盘操作将后续结果追加到同一个列表。空查询只列出最近 7 天更新的会话。选择经 Main 核对当前结果快照和已发布批次，目录变化后淘汰旧批次。结果时间沿目录的最近活动时间，IPC 传可选有限时间戳；缺失或无效时不显示，不以创建时间代替。搜索视图不具备 Service 或浏览器控制能力。搜索位于右侧网页和文件原生视图之上、权限确认与图片预览之下，不改变底层视图的可见性、几何或浏览器操作凭据。共享 Web 继续使用[本地搜索对话框](../../../packages/ui/src/desktop/SessionSearch.tsx)。

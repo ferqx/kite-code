@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { type Browser, expect, type Locator, type Page } from 'playwright/test';
 import type {} from './session-shell-browser.fixture';
-import { verifySessionTitleMenu } from './session-title-browser.fixture';
+import {
+  verifySessionTitleMenu,
+  verifyTitleMenuInteraction,
+} from './session-title-browser.fixture';
 import { verifyScrolledFoldReversal } from './sidebar-fold-compositor.fixture';
 import {
   verifyLeftDividerResize,
@@ -42,50 +45,7 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await page.getByText('Reply a', { exact: true }).waitFor();
       await editor.fill('Keep this draft');
       await page.mouse.move(700, 300);
-      const headerTitle = frame.locator('.breadcrumb strong');
-      const titleAppearance = () =>
-        headerTitle.evaluate((node) => {
-          const background = getComputedStyle(node.parentElement!.parentElement!).backgroundColor;
-          const { color } = getComputedStyle(node);
-          const { x, y, width, height } = node.getBoundingClientRect();
-          return { background, color, bounds: [x, y, width, height] };
-        });
-      const titleButton = frame.locator('.session-title-menu');
-      const titleMenu = page.locator('.session-menu[role="menu"]');
-      await headerTitle.hover();
-      await page.mouse.down();
-      await expect(titleMenu).toBeVisible();
-      await page.mouse.up();
-      await expect(titleMenu.getByRole('menuitem')).toHaveText(['重命名', '删除']);
-      await headerTitle.click();
-      await expect(titleMenu).toBeHidden();
-      const arrow = titleButton.locator('svg');
-      await arrow.click();
-      await expect(titleMenu).toBeVisible();
-      await arrow.click();
-      await expect(titleMenu).toBeHidden();
-      await arrow.click();
-      await expect(titleMenu).toBeVisible();
-      await frame.locator('.breadcrumb').click({ position: { x: 190, y: 10 } });
-      await expect(titleMenu).toBeHidden();
-      await titleButton.press('Enter');
-      await expect(titleMenu).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(titleButton).toBeFocused();
-      await headerTitle.dblclick();
-      await expect(titleMenu).toBeHidden();
-      await expect(frame.getByRole('textbox')).toHaveCount(0);
-      await expect(page.getByRole('dialog')).toHaveCount(0);
-      await expect(headerTitle).toHaveText('Session A');
-      await expect(editor).toHaveValue('Keep this draft');
-      await page.mouse.move(700, 300);
-      const idleTitle = await titleAppearance();
-      await headerTitle.hover();
-      assert.deepEqual(await titleAppearance(), idleTitle);
-      await frame.locator('.breadcrumb').hover();
-      assert.deepEqual(await titleAppearance(), idleTitle);
-      await page.mouse.move(700, 300);
-      assert.deepEqual(await titleAppearance(), idleTitle);
+      await verifyTitleMenuInteraction(page, frame, editor);
       await row('Session B').click({ button: 'right' });
       const panel = page.locator('.session-menu[role="menu"]');
       await panel.waitFor();
@@ -474,6 +434,12 @@ async function verifySessionSidebarOrganization(
   page.on('pageerror', (error) => errors.push(error.message));
   try {
     await page.goto(`${url}?manage-sessions=1&session-sidebar=1`);
+    if (colorScheme === 'light') {
+      await page.evaluate(() => {
+        document.documentElement.dataset.nativeWindow = '';
+        document.documentElement.dataset.platform = 'windows';
+      });
+    }
     const editor = page.locator('.composer textarea');
     const projectList = page.getByRole('region', { name: '项目', exact: true });
     const row = (name: string) => page.getByRole('button', { name, exact: true });
@@ -1103,6 +1069,10 @@ async function verifySessionSidebarOrganization(
       const request = fixture.bridge.request.bind(fixture.bridge);
       let open = true;
       let emptyPage = false;
+      let failOpen = false;
+      Reflect.set(fixture, 'failNextOpen', () => {
+        failOpen = true;
+      });
       Reflect.set(fixture, 'useEmptyProjectPage', () => {
         emptyPage = true;
       });
@@ -1116,6 +1086,11 @@ async function verifySessionSidebarOrganization(
       });
       fixture.bridge.request = async (input) => {
         if (input.method === 'directory.page') {
+          if (input.action.kind === 'workspace.open' && failOpen) {
+            failOpen = false;
+            await new Promise<void>((resolve) => Reflect.set(fixture, 'finishFailedOpen', resolve));
+            throw new Error('directory_unavailable');
+          }
           open = input.action.kind !== 'workspace.close';
           if (!open) {
             const project = document.querySelector('[data-workspace-id="w"] > .sidebar-fold')!;
@@ -1189,8 +1164,15 @@ async function verifySessionSidebarOrganization(
     await expect(workspaceContent).toHaveAttribute('data-close-height', '0');
     await expect(workspaceContent.locator('.session-heading')).toHaveCount(0);
     await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'useEmptyProjectPage')());
+    await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'failNextOpen')());
+    await workspaceToggle.click();
+    await expect(workspaceToggle.locator('[data-slot="spinner"]')).toBeVisible();
+    await expect(workspaceContent).toBeHidden();
+    await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'finishFailedOpen')());
+    await expect(workspaceToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.native-toast-card')).toBeVisible();
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await verifyFoldMotion(workspaceToggle, true, 'Enter');
+    await verifyFoldMotion(workspaceToggle, true);
     await expect(workspaceContent.locator('.empty-list')).toBeVisible();
     assert.deepEqual(errors, []);
     return { colorScheme, groupPlacement, targetOperations };

@@ -102,6 +102,7 @@ export interface SidebarPagingActions {
     action:
       | { kind: 'workspaces.more' }
       | { kind: 'workspace.open' | 'workspace.close' | 'sessions.more'; workspaceId: string },
+    onFailure?: () => void,
   ) => void;
 }
 export interface DirectoryProps {
@@ -339,10 +340,14 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
             onClick={props.onToggle}
             onContextMenu={openAtPointer}
           >
-            <HugeiconsIcon
-              data-icon={props.expanded ? 'folder-open' : 'folder-closed'}
-              icon={props.expanded ? Folder02Icon : Folder01Icon}
-            />
+            {props.expanded && props.state === 'idle' && !props.hasSessions ? (
+              <Spinner aria-hidden="true" />
+            ) : (
+              <HugeiconsIcon
+                data-icon={props.expanded ? 'folder-open' : 'folder-closed'}
+                icon={props.expanded ? Folder02Icon : Folder01Icon}
+              />
+            )}
             <span className="nav-copy">
               <strong>{props.label}</strong>
             </span>
@@ -966,6 +971,47 @@ type SectionMenuActions = {
   onAction: (action: SectionMenuAction, trigger: HTMLButtonElement) => void;
 };
 
+function ProjectGroup({
+  id,
+  grouped,
+  actions,
+  children,
+}: {
+  id: string;
+  grouped: boolean;
+  actions: ReactNode;
+  children: ReactNode;
+}) {
+  const copy = useTranslation('common');
+  const [expanded, setExpanded] = useState(true);
+  return (
+    <section
+      className={grouped ? 'sidebar-organization-group' : undefined}
+      aria-label={grouped ? copy('projects') : undefined}
+    >
+      {grouped && (
+        <SidebarSectionHeading
+          label={copy('projects')}
+          accessibleLabel={copy('projectList')}
+          contentId={id}
+          expanded={expanded}
+          onToggle={() => setExpanded((open) => !open)}
+        >
+          {actions}
+        </SidebarSectionHeading>
+      )}
+      <SidebarFold
+        id={id}
+        className="sidebar-project-list"
+        expanded={!grouped || expanded}
+        clipBelowHeading
+      >
+        {children}
+      </SidebarFold>
+    </section>
+  );
+}
+
 function SessionOrganizationGroup({
   label,
   sessions,
@@ -1121,11 +1167,13 @@ const Workspace = memo(function Workspace({
   const id = useId();
   const fold = useRef<HTMLDivElement>(null);
   const pendingPageClose = useRef(false);
+  const openIntent = useRef(0);
   const projectSessions = visibleSessions ?? workspace.sessions;
   const pendingFirstSession = projectSessions.find(
     (session) => session.pendingFirstSend,
   )?.sessionId;
   const openWorkspace = useCallback(() => {
+    openIntent.current++;
     pendingPageClose.current = false;
     // Keep the full list during a closing animation so reversing it does not jump.
     if (fold.current?.offsetHeight === 0) setVisibleCount(5);
@@ -1149,9 +1197,9 @@ const Workspace = memo(function Workspace({
   const hasFoldContent =
     sessions.length > 0 || hasMore || showEmpty || workspace.state === 'unavailable';
   const pageWorkspace = useCallback(
-    (kind: 'workspace.open' | 'workspace.close' | 'sessions.more') => {
+    (kind: 'workspace.open' | 'workspace.close' | 'sessions.more', onFailure?: () => void) => {
       for (const workspaceId of workspace.pagingWorkspaceIds ?? [workspace.id])
-        props.paging?.page({ kind, workspaceId });
+        props.paging?.page({ kind, workspaceId }, onFailure);
     },
     [props.paging, workspace.id, workspace.pagingWorkspaceIds],
   );
@@ -1181,15 +1229,23 @@ const Workspace = memo(function Workspace({
   }, [expanded, pageWorkspace]);
   const toggleExpanded = useCallback(() => {
     if (expanded) {
+      openIntent.current++;
       pendingPageClose.current = !!props.paging;
       setExpanded(false);
     } else {
+      const reversing = pendingPageClose.current && workspace.state === 'loaded';
       openWorkspace();
-      if (props.paging) pageWorkspace('workspace.open');
-      else if (workspace.state === 'idle') props.onExpand?.(workspace.id);
+      if (reversing) return;
+      if (props.paging) {
+        const intent = openIntent.current;
+        pageWorkspace('workspace.open', () => {
+          if (intent === openIntent.current && !hasFoldContent) setExpanded(false);
+        });
+      } else if (workspace.state === 'idle') props.onExpand?.(workspace.id);
     }
   }, [
     expanded,
+    hasFoldContent,
     openWorkspace,
     workspace.state,
     workspace.id,
@@ -1337,7 +1393,6 @@ export function Sidebar({
   const copy = useTranslation('common');
 
   const [searchScope, setSearchScope] = useState<string>();
-  const [projectsExpanded, setProjectsExpanded] = useState(true);
   const searchTrigger = useRef<HTMLButtonElement>(null);
   const directoryContent = useRef<HTMLDivElement>(null);
   const movedSession = useRef<{ id: string; trigger: HTMLButtonElement } | undefined>(undefined);
@@ -1666,39 +1721,18 @@ export function Sidebar({
                 {...sessionListProps}
               />
             ))}
-            <section
-              className={grouped ? 'sidebar-organization-group' : undefined}
-              aria-label={grouped ? copy('projects') : undefined}
-            >
-              {grouped && (
-                <SidebarSectionHeading
-                  label={copy('projects')}
-                  accessibleLabel={copy('projectList')}
-                  contentId={projectsId}
-                  expanded={projectsExpanded}
-                  onToggle={() => setProjectsExpanded(!projectsExpanded)}
+            <ProjectGroup id={projectsId} grouped={grouped} actions={projectActions}>
+              {projects}
+              {props.paging?.moreWorkspaces && (
+                <SidebarNavigationButton
+                  variant="ghost"
+                  className="session-row session-load-more"
+                  onClick={() => props.paging?.page({ kind: 'workspaces.more' })}
                 >
-                  {projectActions}
-                </SidebarSectionHeading>
+                  {copy('showMore')}
+                </SidebarNavigationButton>
               )}
-              <SidebarFold
-                id={projectsId}
-                className="sidebar-project-list"
-                expanded={!grouped || projectsExpanded}
-                clipBelowHeading
-              >
-                {projects}
-                {props.paging?.moreWorkspaces && (
-                  <SidebarNavigationButton
-                    variant="ghost"
-                    className="session-row session-load-more"
-                    onClick={() => props.paging?.page({ kind: 'workspaces.more' })}
-                  >
-                    {copy('showMore')}
-                  </SidebarNavigationButton>
-                )}
-              </SidebarFold>
-            </section>
+            </ProjectGroup>
             {projectless}
           </div>
         </ScrollArea>
