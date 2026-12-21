@@ -1,8 +1,12 @@
 import type { Interaction } from '@kite-ai/client';
-import type { InteractionSubmission } from '@kite-ai/ui';
+import type { InteractionAnswer } from '@kite-ai/ui';
 import { useEffect, useRef, useState } from 'react';
 import { isOrdinaryNativeApproval } from './native-approval-priority';
-import type { NativeAnswerMetadata, NativeState } from './native-bridge';
+import type { NativeAnswerMetadata, NativeResult, NativeState } from './native-bridge';
+import { isNativeAskUserQuestion } from './native-input';
+
+export const isNativeReceiptManagedInteraction = (card: Interaction) =>
+  isOrdinaryNativeApproval(card) || isNativeAskUserQuestion(card);
 
 export const nativeApprovalKey = (card: Interaction) =>
   JSON.stringify([card.originStoreId, card.presentationSessionId, card.id, card.revision]);
@@ -25,15 +29,18 @@ function journalSubmission(row: NativeAnswerMetadata, state: NativeState) {
   return { phase, commandId: row.request.commandId };
 }
 
-/** Display only: neither dismissal nor a saved answer proves approval or execution. */
-export function nativeApprovalSubmission(card: Interaction, state: NativeState | undefined) {
-  const saved = state?.answerSubmissions?.find(
+function savedApproval(card: Interaction, state: NativeState | undefined) {
+  return state?.answerSubmissions?.find(
     (row) =>
       row.scope.storeId === card.originStoreId &&
       row.scope.sessionId === card.presentationSessionId &&
       row.interaction.id === card.id &&
       row.interaction.revision === card.revision,
   );
+}
+/** Display only: neither dismissal nor a saved answer proves approval or execution. */
+export function nativeApprovalSubmission(card: Interaction, state: NativeState | undefined) {
+  const saved = savedApproval(card, state);
   if (saved) return journalSubmission(saved, state!);
   const current = state?.interactionSubmissions.find(
     (row) => nativeApprovalKey(row.interaction) === nativeApprovalKey(card),
@@ -57,13 +64,23 @@ const notSubmitted = new Set([
 export type NativeApprovalNotice = {
   key: string;
   phase: 'unknown' | 'failed';
+  kind?: 'question';
   commandId?: string;
   retryable: boolean;
+  admission?: {
+    expectedStoreId: string;
+    sessionId: string;
+    interactionId: string;
+    revision: string;
+    commandId: string;
+  };
 };
 
 const approvalReceiptWaitMs = 8000;
 type Attempt = {
   card: Interaction;
+  answer: InteractionAnswer;
+  commandId: string;
   phase: 'submitting' | 'unknown' | 'failed';
   timer?: ReturnType<typeof setTimeout>;
 };
@@ -73,6 +90,8 @@ export function useNativeApprovalPresentation(
   receiptWaitMs = approvalReceiptWaitMs,
 ) {
   const attempts = useRef(new Map<string, Attempt>());
+  const reopened = useRef(new Map<string, number>());
+  const fenced = useRef(new Map<string, string>());
   const [, changed] = useState(0);
   const publish = () => changed((value) => value + 1);
   useEffect(() => {
@@ -80,6 +99,8 @@ export function useNativeApprovalPresentation(
     return () => {
       for (const attempt of current.values()) clearTimeout(attempt.timer);
       current.clear();
+      reopened.current.clear();
+      fenced.current.clear();
     };
   }, []);
   useEffect(() => {
@@ -88,18 +109,58 @@ export function useNativeApprovalPresentation(
       if (phase === 'accepted' || phase === 'failed') clearTimeout(attempt.timer);
     }
   }, [state]);
-  const received = (card: Interaction) =>
-    nativeApprovalSubmission(card, state)?.phase === 'accepted';
-  const hidden = (card: Interaction) => {
-    if (!isOrdinaryNativeApproval(card)) return false;
-    const attempt = attempts.current.get(nativeApprovalKey(card));
-    return !!nativeApprovalSubmission(card, state) || (!!attempt && attempt.phase !== 'failed');
+  const submissionFor = (card: Interaction) => {
+    const submission = nativeApprovalSubmission(card, state);
+    // A fresh receipt may lag behind the Main's successful fence. Ignore only
+    // the exact old failed live projection; durable/active results always win.
+    if (
+      submission?.phase === 'failed' &&
+      fenced.current.get(nativeApprovalKey(card)) === submission.commandId &&
+      !savedApproval(card, state)
+    )
+      return undefined;
+    return submission;
   };
-  async function submit(card: Interaction, action: () => void | Promise<void>) {
+  const received = (card: Interaction) => submissionFor(card)?.phase === 'accepted';
+
+  // A local click is not a receipt. Keep an unresolved card visible, but its
+  // original choice locked until the Main/Service admission is reconciled.
+  const hidden = (card: Interaction) => isNativeReceiptManagedInteraction(card) && received(card);
+  const presentationPhase = (card: Interaction) => {
+    if (!isNativeReceiptManagedInteraction(card)) return undefined;
+    const attempt = attempts.current.get(nativeApprovalKey(card));
+    const submission = submissionFor(card);
+    if (submission?.phase === 'accepted') return undefined;
+    if (
+      attempt?.phase === 'unknown' &&
+      (!submission || submission.phase === 'saved' || submission.phase === 'submitting')
+    )
+      return 'unknown' as const;
+    if (submission)
+      return submission.phase === 'saved' ? ('submitting' as const) : submission.phase;
+    // Verified pre-submission errors leave the original choice actionable.
+    return attempt?.phase === 'submitting' ? ('submitting' as const) : undefined;
+  };
+  async function submit(
+    card: Interaction,
+    answer: InteractionAnswer,
+    action: (answer: InteractionAnswer) => void | Promise<void>,
+  ) {
+    if (
+      card.state !== 'pending' ||
+      !isNativeReceiptManagedInteraction(card) ||
+      answer.kind !== card.kind
+    )
+      return;
     const key = nativeApprovalKey(card);
     const previous = attempts.current.get(key);
-    if (nativeApprovalSubmission(card, state) || (previous && previous.phase !== 'failed')) return;
-    const attempt: Attempt = { card, phase: 'submitting' };
+    if (submissionFor(card) || (previous && previous.phase !== 'failed')) return;
+    const attempt: Attempt = {
+      card,
+      answer: structuredClone(answer),
+      commandId: crypto.randomUUID(),
+      phase: 'submitting',
+    };
     attempts.current.set(key, attempt);
     publish(); // Synchronous lock, before IPC, receipt, execution or observation refresh.
     attempt.timer = setTimeout(() => {
@@ -110,7 +171,7 @@ export function useNativeApprovalPresentation(
       publish();
     }, receiptWaitMs);
     try {
-      await action();
+      await action(structuredClone(attempt.answer));
       // Only the verified Main/Service observation proves receipt.
     } catch (error) {
       if (attempts.current.get(key) !== attempt) return;
@@ -120,12 +181,84 @@ export function useNativeApprovalPresentation(
       publish();
     }
   }
+  const projectedSubmission = (card: Interaction) => {
+    const actual = submissionFor(card);
+    const attempt = attempts.current.get(nativeApprovalKey(card));
+    const phase = presentationPhase(card);
+    return isNativeAskUserQuestion(card) && attempt && phase
+      ? {
+          phase,
+          commandId: actual?.commandId ?? attempt.commandId,
+          error: actual && 'error' in actual ? actual.error : undefined,
+        }
+      : actual;
+  };
+  const pendingQuestion = (card: Interaction) => {
+    const attempt = attempts.current.get(nativeApprovalKey(card));
+    if (!isNativeAskUserQuestion(card) || presentationPhase(card) !== 'submitting')
+      return undefined;
+    return attempt?.answer.kind === 'question' && attempt.answer.answers === null
+      ? ('alternative' as const)
+      : ('submit' as const);
+  };
+  const commandId = (card: Interaction) => attempts.current.get(nativeApprovalKey(card))?.commandId;
+  const retryEpoch = (card: Interaction) => reopened.current.get(nativeApprovalKey(card)) ?? 0;
+  // Only the caller's authenticated exact non-admission response fences the
+  // original command. A fresh pending card or missing receipt alone does not.
+  const reconcileAdmission = (notice: NativeApprovalNotice, result: NativeResult | null) => {
+    const admission = notice.admission;
+    if (
+      !admission ||
+      !result ||
+      !('kind' in result) ||
+      result.kind !== 'interaction.admission' ||
+      !('commandId' in result) ||
+      !('interactionId' in result) ||
+      !('revision' in result) ||
+      result.commandId !== admission.commandId ||
+      result.interactionId !== admission.interactionId ||
+      result.revision !== admission.revision ||
+      result.status === 'unavailable'
+    )
+      throw Error('interaction_admission_unavailable');
+    if (result.status !== 'not_admitted') return;
+    const attempt = attempts.current.get(notice.key);
+    const submission = attempt && nativeApprovalSubmission(attempt.card, state);
+    if (
+      !attempt ||
+      attempt.commandId !== admission.commandId ||
+      attempt.card.originStoreId !== admission.expectedStoreId ||
+      attempt.card.presentationSessionId !== admission.sessionId ||
+      attempt.card.id !== admission.interactionId ||
+      attempt.card.revision !== admission.revision ||
+      state?.selection?.storeId !== admission.expectedStoreId ||
+      state.selection.session.id !== admission.sessionId ||
+      !state.selection.interactions.some(
+        (card) =>
+          card.state === 'pending' &&
+          nativeApprovalKey(card) === notice.key &&
+          card.kind === attempt.card.kind &&
+          card.sessionId === attempt.card.sessionId &&
+          card.inputDigest === attempt.card.inputDigest,
+      ) ||
+      savedApproval(attempt.card, state) ||
+      (submission && (submission.phase !== 'failed' || submission.commandId !== attempt.commandId))
+    )
+      return;
+    clearTimeout(attempt.timer);
+    attempts.current.delete(notice.key);
+    reopened.current.set(notice.key, retryEpoch(attempt.card) + 1);
+    fenced.current.set(notice.key, admission.commandId);
+    publish();
+  };
   const notices = new Map<string, NativeApprovalNotice>();
   const selection = state?.selection;
   if (selection) {
-    const add = (card: Interaction, submission?: InteractionSubmission, attempt?: Attempt) => {
+    const add = (card: Interaction) => {
+      const attempt = attempts.current.get(nativeApprovalKey(card));
+      const submission = submissionFor(card);
       if (
-        !isOrdinaryNativeApproval(card) ||
+        !isNativeReceiptManagedInteraction(card) ||
         card.originStoreId !== selection.storeId ||
         card.presentationSessionId !== selection.session.id
       )
@@ -148,15 +281,28 @@ export function useNativeApprovalPresentation(
       notices.set(key, {
         key,
         phase,
+        ...(isNativeAskUserQuestion(card) && { kind: 'question' as const }),
         commandId: submission?.commandId,
         retryable: !submission && phase === 'failed',
+        ...(attempt &&
+        !savedApproval(card, state) &&
+        ((!submission && phase === 'unknown') ||
+          (submission?.phase === 'failed' && submission.commandId === attempt.commandId))
+          ? {
+              admission: {
+                expectedStoreId: card.originStoreId,
+                sessionId: card.presentationSessionId,
+                interactionId: card.id,
+                revision: card.revision,
+                commandId: attempt.commandId,
+              },
+            }
+          : {}),
       });
     };
-    for (const attempt of attempts.current.values())
-      add(attempt.card, nativeApprovalSubmission(attempt.card, state), attempt);
-    for (const card of selection.interactions) add(card, nativeApprovalSubmission(card, state));
-    for (const row of state.interactionSubmissions)
-      add(row.interaction, nativeApprovalSubmission(row.interaction, state));
+    for (const attempt of attempts.current.values()) add(attempt.card);
+    for (const card of selection.interactions) add(card);
+    for (const row of state.interactionSubmissions) add(row.interaction);
     // A cold reopen may retain the original journal even after its card left the pending page.
     for (const row of state.answerSubmissions ?? []) {
       if (
@@ -182,5 +328,17 @@ export function useNativeApprovalPresentation(
       });
     }
   }
-  return { hidden, received, submit, notices: [...notices.values()] };
+  return {
+    hidden,
+    submissionFor,
+    projectedSubmission,
+    pendingQuestion,
+    presentationPhase,
+    received,
+    submit,
+    commandId,
+    retryEpoch,
+    reconcileAdmission,
+    notices: [...notices.values()],
+  };
 }

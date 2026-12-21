@@ -153,3 +153,62 @@ test('the existing bound applies to actual outstanding Commands and never return
     f.close();
   }
 });
+
+test('verified old Job outcomes never count as outstanding group work', () => {
+  const f = fixture();
+  try {
+    f.db.transaction(() => {
+      const job = f.db.prepare(
+        "INSERT INTO execution(id,session_id,kind,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,root_session_id,step_id,call_id,attempt,adapter_id,definition_version,state,intent_json,decision_source_json,owner_generation,result_revision) VALUES(?,'s','job','work','store','work',2,'s','old-step',?,1,'fixture.job','1','outcome_unknown','{}','{}',0,1)",
+      );
+      const proof = f.db.prepare(
+        "INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,receipt_json,origin_store_id,root_work_command_id,root_work_seq) VALUES(?,'s',?,'job.reconcile','owner','digest',?,'applied',?,'store','work',2)",
+      );
+      try {
+        for (let i = 0; i < 8193; i++) {
+          const id = `verified-${i}`;
+          job.run(id, id);
+          proof.run(
+            `proof-${i}`,
+            i + 3,
+            JSON.stringify({
+              executionId: id,
+              expectedResultRevision: '1',
+              original: { rootSessionId: 's', sessionId: 's' },
+            }),
+            JSON.stringify({
+              executionId: id,
+              resultRevision: '1',
+              outcome: 'verified',
+              supervision: 'ended',
+              evidenceSource: 'adapter_reconcile',
+              result: { outcome: 'succeeded', content: 'verified' },
+            }),
+          );
+        }
+      } finally {
+        job.finalize();
+        proof.finalize();
+      }
+    })();
+    const settled = f.safety();
+    expect(settled.quiescent).toBe(true);
+    expect(settled.unconfirmedExecutionIds).toEqual([]);
+    expect(
+      f.db.query("SELECT count(*) n FROM execution WHERE state='outcome_unknown'").get(),
+    ).toEqual({
+      n: 8193,
+    });
+    // A changed original result revision invalidates precisely that proof.
+    f.db.run("UPDATE execution SET result_revision=2 WHERE id='verified-8192'");
+    const unresolved = f.safety();
+    expect(unresolved.quiescent).toBe(false);
+    expect(unresolved.unconfirmedExecutionIds).toEqual(['verified-8192']);
+    expect(unresolved.revision).not.toBe(settled.revision);
+    // Even a matched verified proof cannot hide a malformed parent lineage.
+    f.db.run("UPDATE execution SET parent_execution_id='missing' WHERE id='verified-0'");
+    expect(f.safety).toThrow('execution_group_scope_denied');
+  } finally {
+    f.close();
+  }
+});

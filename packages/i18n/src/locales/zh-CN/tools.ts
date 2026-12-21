@@ -111,6 +111,8 @@ export default {
   'collapseCell': '收起单元格内容',
   'expandCell': '展开单元格内容',
   'connectMcpServer': '连接 MCP 服务',
+  'readMcpResult': '读取 MCP 结果',
+  'reconnectMcpServer': '重新连接 MCP 服务',
   'pageReadFailed': '网页读取失败',
   'toolResult': '工具结果',
   'shellDetailShellDetails': 'Shell 详情',

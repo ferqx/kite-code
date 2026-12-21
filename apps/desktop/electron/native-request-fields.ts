@@ -422,5 +422,19 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'permission.mode': ['observationId', 'mode', 'makeDefault'],
   'permission.trust': ['observationId', 'trusted'],
   'permission.refresh': [],
-  'interaction.answer': ['interactionId', 'revision', 'answer'],
+  'interaction.answer': [
+    'interactionId',
+    'revision',
+    'answer',
+    'commandId',
+    'expectedStoreId',
+    'sessionId',
+  ],
+  'interaction.admission': [
+    'interactionId',
+    'revision',
+    'commandId',
+    'expectedStoreId',
+    'sessionId',
+  ],
 };

@@ -990,6 +990,11 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
         input[key] === undefined
       ) &&
       !(method === 'context.compressCurrent' && key === 'commandId' && input[key] === undefined) &&
+      !(
+        method === 'interaction.answer' &&
+        ['commandId', 'expectedStoreId', 'sessionId'].includes(key) &&
+        input[key] === undefined
+      ) &&
       (typeof input[key] !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input[key] as string))
     )
       throw Error('invalid_native_request');
@@ -1003,6 +1008,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   for (const key of ['revision', 'observationId'])
     if (
       method !== 'interaction.answer' &&
+      method !== 'interaction.admission' &&
       method !== 'background.child.open' &&
       !(stringRevision && key === 'revision') &&
       fields[method as NativeRequest['method']].includes(key) &&
@@ -1752,14 +1758,23 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     (typeof input.key !== 'string' || !input.key)
   )
     throw Error('invalid_native_request');
-  if (method === 'interaction.answer') {
+  if (method === 'interaction.answer' || method === 'interaction.admission') {
     if (
       typeof input.revision !== 'string' ||
       !/^(0|[1-9][0-9]{0,18})$/.test(input.revision) ||
       BigInt(input.revision) > 9223372036854775807n
     )
       throw Error('invalid_native_request');
+    if (method === 'interaction.admission') return structuredClone(input) as NativeRequest;
+    const supplied = ['commandId', 'expectedStoreId', 'sessionId'].filter(
+      (key) => input[key] !== undefined,
+    );
+    if (supplied.length !== 0 && supplied.length !== 3) throw Error('invalid_native_request');
     const answer = record(input.answer);
+    if (supplied.length && answer.kind !== 'approval' && answer.kind !== 'question')
+      throw Error('invalid_native_request');
+    if (supplied.length && answer.kind === 'question' && !Object.hasOwn(answer, 'answers'))
+      throw Error('invalid_native_request');
     const extras =
       answer.kind === 'question'
         ? ['answers']

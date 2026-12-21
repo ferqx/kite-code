@@ -7,7 +7,9 @@ import {
 } from '@kite-ai/client';
 import { browserDraftMatches, composeBrowserDraft } from '../../src/browser-annotation-content';
 import { inputMetadata } from '../../src/input';
+import { isOrdinaryNativeApproval } from '../../src/native-approval-priority';
 import type { NativeRequest, NativeResult } from '../../src/native-bridge';
+import { isNativeAskUserQuestion } from '../../src/native-input';
 import { projectlessDraftWorkspace } from '../../src/native-projectless';
 import { callerCanonical, nativeDraftProof } from '../caller-journal';
 import { verifyNativeMcpSourceAnswer } from '../mcp-source-answer';
@@ -66,11 +68,14 @@ export async function invokeSubmission(
               request.intent.files ?? [],
             );
       if (snapshot.permissions) {
-        const before = this.controller.permissionSubmissions.length;
+        const observation = snapshot.permissions.observationId;
         const preparation = this.controller.prepareWorkspaceAccess(
           snapshot.permissions.observationId,
         );
-        const grant = this.controller.permissionSubmissions[before];
+        const grant = this.controller.permissionSubmissionForObservation(
+          observation,
+          'workspace.trust',
+        );
         if (grant) this.workspaceAccessPreparations.add(grant.intent.commandId);
         try {
           await preparation;
@@ -332,16 +337,12 @@ export async function invokeSubmission(
       result = this.inputMetadata(await this.input.lookup(request.commandId));
       break;
     case 'lookupInteraction': {
-      const saved = this.controller.interactionSubmissions.find(
-        (value) => value.intent.commandId === request.commandId,
-      );
+      const saved = this.controller.interactionSubmissionByCommand(request.commandId);
       result = saved
         ? await this.controller.lookupInteractionAnswer(saved.interaction)
         : await this.requireAnswers().lookup(request.commandId);
       if (!saved && this.closePlanMode) {
-        const record = this.requireAnswers()
-          .records()
-          .find((row) => row.intent.request.commandId === request.commandId);
+        const record = this.requireAnswers().byCommand(request.commandId);
         if (record?.planModeExit === 'pending')
           this.reconcilePlanModeExit(record.intent.interaction.executionId);
       }
@@ -407,12 +408,104 @@ export async function invokeSubmission(
       this.attachmentReads.close(request.readId);
       result = null;
       break;
+    case 'interaction.admission': {
+      const reply = (status: 'not_admitted' | 'inflight' | 'saved' | 'unavailable') => ({
+        kind: 'interaction.admission' as const,
+        commandId: request.commandId,
+        interactionId: request.interactionId,
+        revision: request.revision,
+        status,
+      });
+      try {
+        const snapshot = this.selectScope(request.sessionId);
+        const selection = this.selection;
+        const currentCard = snapshot.interactions.find(
+          (card) =>
+            card.id === request.interactionId &&
+            card.revision === request.revision &&
+            card.state === 'pending',
+        );
+        const storeId = this.client.serverInfo?.storeId,
+          subjectId = this.client.serverInfo?.subjectId;
+        if (
+          this.selected !== request.sessionId ||
+          snapshot.view.storeId !== request.expectedStoreId ||
+          storeId !== request.expectedStoreId ||
+          !subjectId ||
+          !currentCard ||
+          !(isOrdinaryNativeApproval(currentCard) || isNativeAskUserQuestion(currentCard))
+        )
+          return reply('unavailable');
+        // Do not unlock merely because the cached view or command lookup is missing.
+        const fresh = await this.client.getInteraction(request.sessionId, request.interactionId, {
+          storeId: request.expectedStoreId,
+          origin: 'current',
+        });
+        this.assertGeneration(generation);
+        if (
+          this.selected !== request.sessionId ||
+          this.selection !== selection ||
+          this.client.serverInfo?.storeId !== storeId ||
+          this.client.serverInfo.subjectId !== subjectId ||
+          fresh.state !== 'pending' ||
+          callerCanonical(fresh) !== callerCanonical(currentCard)
+        )
+          return reply('unavailable');
+        // Critical section: no awaits until the exact UUID is fenced. An older
+        // IPC still waiting in drainRefresh/caller() must check this fence before
+        // ever creating its controller intent or durable journal row.
+        const target = JSON.stringify([
+          request.expectedStoreId,
+          request.sessionId,
+          request.interactionId,
+          request.revision,
+        ]);
+        const priorFence = this.approvalAdmissionFences.get(request.commandId);
+        if (priorFence?.generation === generation && priorFence.target !== target)
+          return reply('unavailable');
+        const admitted = this.controller.interactionSubmission(currentCard);
+        const journal = this.requireAnswers();
+        if (journal.saved(currentCard)) return reply('saved');
+        // A different original target with the same UUID is not absence proof.
+        const other = this.controller.interactionSubmissionByCommand(request.commandId);
+        if (
+          journal.byCommand(request.commandId) ||
+          (other &&
+            (other.interaction.originStoreId !== request.expectedStoreId ||
+              other.interaction.presentationSessionId !== request.sessionId ||
+              other.interaction.id !== request.interactionId ||
+              other.interaction.revision !== request.revision))
+        )
+          return reply('unavailable');
+        if (admitted && !this.controller.releaseUnadmittedAnswer(currentCard, request.commandId))
+          return reply(['saved', 'submitting'].includes(admitted.phase) ? 'inflight' : 'saved');
+        for (const [id, old] of this.approvalAdmissionFences)
+          if (old.generation !== generation) this.approvalAdmissionFences.delete(id);
+        this.approvalAdmissionFences.set(request.commandId, { generation, target });
+        if (admitted) this.changed();
+        return reply('not_admitted');
+      } catch {
+        return reply('unavailable');
+      }
+    }
     case 'interaction.answer': {
       const snapshot = this.selectScope(this.selected ?? '');
       const card = snapshot.interactions.find(
         (card) => card.id === request.interactionId && card.revision === request.revision,
       );
       if (!card) throw new ClientError('interaction_observation_changed');
+      if (request.commandId) {
+        if (
+          !(isOrdinaryNativeApproval(card) || isNativeAskUserQuestion(card)) ||
+          request.answer.kind !== card.kind ||
+          request.expectedStoreId !== card.originStoreId ||
+          request.sessionId !== card.presentationSessionId ||
+          this.selected !== request.sessionId
+        )
+          throw new ClientError('interaction_scope_mismatch');
+        if (this.approvalAdmissionFences.get(request.commandId)?.generation === generation)
+          throw new ClientError('interaction_answer_not_admitted');
+      }
       verifyNativeMcpSourceAnswer(card, request.answer, this.client.serverInfo!.storeId!);
       if (requiresInteractionAttachment(card)) {
         const attachment = interactionAttachment(card);
@@ -421,7 +514,7 @@ export async function invokeSubmission(
       }
       if (!this.controller.interactionSubmission(card) && this.requireAnswers().saved(card))
         throw new ClientError('interaction_answer_already_saved');
-      result = await this.controller.answerInteraction(card, request.answer);
+      result = await this.controller.answerInteraction(card, request.answer, request.commandId);
       break;
     }
     case 'draft.list':

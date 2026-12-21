@@ -7,6 +7,8 @@ import {
 import { Approval, type ApprovalHeaderProps } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { nativeFileEditBatchApproval } from './native-file-edit-batch-approval';
+import { nativeMcpApprovalAction } from './native-mcp-action-label';
+import { nativeKnownToolAction } from './native-tool-facts';
 import {
   type NativeToolExecution,
   type NativeToolMessageFact,
@@ -410,6 +412,7 @@ export function NativeApproval({
   onAnswer,
   completeContent,
   submission,
+  presentationPhase,
   attachment,
   header,
   applicationPurpose,
@@ -423,6 +426,7 @@ export function NativeApproval({
   onAnswer?: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
   completeContent?: string;
   submission?: InteractionSubmission;
+  presentationPhase?: 'submitting' | 'unknown' | 'failed';
   attachment?: { phase: 'idle' | 'loading' | 'failed' | 'loaded'; retry?: () => void };
 }) {
   const uiText = useTranslation('activity');
@@ -624,14 +628,22 @@ export function NativeApproval({
             : (worktreeTarget ??
               (exact ? uiText('couldNotVerifyWorktreeAction') : unavailableSummary))
           : (target ?? (request ? JSON.stringify(input ?? request) : unavailableSummary)));
+  // Existing special file labels represent a verified external action, not just
+  // a definition name. Preserve their fail-closed fallback on mismatched scope.
+  const knownFallback =
+    exact && !['files.read', 'files.write', 'files.edit'].includes(interaction.definitionId)
+      ? nativeKnownToolAction(interaction.definitionId)?.[1]
+      : undefined;
   const toolLabel = generation
     ? uiText('generateImage')
     : search
       ? uiText('webSearch')
       : mcp
-        ? ordinaryMcp
-          ? uiText('mcpTools')
-          : uiText('mcpAction')
+        ? (nativeMcpApprovalAction(
+            interaction.definitionId,
+            interaction.definitionVersion,
+            exact ? input : undefined,
+          ) ?? uiText('mcpAction'))
         : shell
           ? 'Shell'
           : worktree
@@ -644,7 +656,7 @@ export function NativeApproval({
                   ? uiText('editFile')
                   : fileOperation === 'fileRead'
                     ? uiText('readFile')
-                    : interaction.definitionId;
+                    : (knownFallback ?? interaction.definitionId);
   const tooltipText =
     search || mcp || generation
       ? (searchQuery ??
@@ -701,13 +713,13 @@ export function NativeApproval({
         tooltipText={batch || application ? undefined : tooltipText}
         attachment={attachment}
         status={
-          submission
-            ? submission.phase === 'unknown'
-              ? uiText('approvalOutcomeUnknownCheckOriginalSubmission')
-              : submission.phase === 'failed'
-                ? uiText('approvalSubmissionFailedCheckOriginalSubmission')
+          (presentationPhase ?? submission?.phase) === 'unknown'
+            ? uiText('approvalOutcomeUnknownCheckOriginalSubmission')
+            : (presentationPhase ?? submission?.phase) === 'failed'
+              ? uiText('approvalSubmissionFailedCheckOriginalSubmission')
+              : presentationPhase === 'submitting'
+                ? displayText('interaction', 'submittingAnswer')
                 : undefined
-            : undefined
         }
         options={allowedOptions}
         onceLabel={onceLabel}
@@ -717,10 +729,11 @@ export function NativeApproval({
           webFetch,
           policy: verifiedPolicy,
         })}
-        disabled={disabled || !onAnswer}
+        disabled={disabled || !!presentationPhase || !onAnswer}
         onDecide={(decision) => {
           if (
             disabled ||
+            presentationPhase ||
             !onAnswer ||
             (decision !== null &&
               ((ordinaryMcp && !mcpSummary) ||

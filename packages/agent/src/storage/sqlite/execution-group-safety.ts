@@ -344,14 +344,25 @@ export function readExecutionGroupSafety(
       input.boundaryCommandId ?? '',
     ),
   );
+  // Verified ended Jobs retain their original unknown row for audit. They do
+  // not consume the outstanding frontier budget; malformed lineage still fails.
   const executions = finite(
     db.rows(
       `SELECT e.id,e.session_id,e.run_id,e.kind,e.state,e.origin_store_id,e.origin_command_id,e.root_session_id,e.parent_execution_id,e.child_session_id,e.result_revision,
     CASE WHEN ${verifiedJobProofPredicate('e')} THEN 0 ELSE 1 END AS reconciled
     FROM execution e JOIN session s ON s.id=e.session_id WHERE s.root_id=? AND e.state IN ('planned','dispatching','running','outcome_unknown') AND e.id<>?
+    AND (
+      ${verifiedJobProofPredicate('e')} OR e.origin_store_id<>? OR e.root_session_id<>?
+      OR (e.parent_execution_id IS NOT NULL AND NOT EXISTS(
+        SELECT 1 FROM execution parent JOIN session ps ON ps.id=parent.session_id
+        WHERE parent.id=e.parent_execution_id AND ps.root_id=s.root_id
+      ))
+    )
     ORDER BY e.id LIMIT 8193`,
       root.id!,
       input.excludeExecutionId ?? '',
+      input.expectedStoreId,
+      root.id!,
     ),
   );
   for (const row of [...runs, ...commands, ...executions])

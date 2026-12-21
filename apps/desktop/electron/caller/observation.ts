@@ -871,7 +871,7 @@ export function state(this: NativeCaller): NativeState {
     historyEpoch: this.historyEpoch,
     creationSubmissions: [...this.creations.values()],
     contextSubmissions: this.context.submissions,
-    fileRecoverySubmissions: this.fileRecovery.submissions,
+    fileRecoverySubmissions: this.fileRecovery.observedSubmissions,
     recoverySubmissions: this.recovery.submissions,
     compressionSubmissions: this.context.compressionSubmissions,
     sessionSubmissions: this.sessions.submissions,
@@ -879,23 +879,27 @@ export function state(this: NativeCaller): NativeState {
     workspaceRemovalUnavailable: this.workspaceRemoval.storageUnavailable,
     modelSettingsSubmissions: this.configuration.submissions,
     providerSettingsSubmissions: this.providers.submissions,
-    mcpSubmissions: this.mcp.submissions,
-    userMcpSubmissions: this.userMcp.submissions,
+    mcpSubmissions: this.mcp.observedSubmissions,
+    userMcpSubmissions: this.userMcp.observedSubmissions,
     mcpUnavailable: this.mcp.storageUnavailable,
     inputSubmissions: this.input.submissions.map((row) => this.inputMetadata(row)),
     ...this.callerState(),
     permissionSubmissions: [
-      ...this.controller.permissionSubmissions,
-      ...this.conversation.permissionSubmissions,
+      ...this.controller.observedPermissionSubmissions(snapshot?.view),
+      ...this.conversation.observedPermissionSubmissions(snapshot?.view),
     ],
-    interactionSubmissions: this.controller.interactionSubmissions,
-    ...this.answerState(snapshot?.view),
+    interactionSubmissions: this.controller.observedInteractionSubmissions(snapshot?.view),
+    ...this.answerState(snapshot?.view, snapshot?.interactions),
   };
 }
 
-export function answerState(this: NativeCaller, view?: DesktopSnapshot['view']) {
+export function answerState(
+  this: NativeCaller,
+  view?: DesktopSnapshot['view'],
+  interactions?: DesktopSnapshot['interactions'],
+) {
   try {
-    return { answerSubmissions: this.requireAnswers().metadata(view) };
+    return { answerSubmissions: this.requireAnswers().metadata(view, interactions) };
   } catch {
     return { answerSubmissions: [], answerUnavailable: true };
   }

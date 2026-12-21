@@ -26,8 +26,10 @@ import type {
 import { type OutputDraftFile, readOutputDraftFiles } from '../src/output-files-bridge';
 import {
   advanceAnswerRecord,
+  answerIntentIdentity,
   assertAnswerRecords,
   type NativeAnswerData,
+  type NativeAnswerQuery,
   type NativeAnswerRecord,
   validateAnswerRecord,
 } from './answer-journal';
@@ -473,24 +475,22 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     }
     return records;
   }
-  function mcpRows(): NativeStoredMcpRecord[] {
+  function mcpRows(commandId?: string): NativeStoredMcpRecord[] {
     const result: NativeStoredMcpRecord[] = [];
-    let bytes = 0;
     for (const row of database()
       .prepare(
-        'SELECT command_id,state,hex(CAST(state AS BLOB)) AS state_hex FROM mcp_intents ORDER BY command_id',
+        'SELECT command_id,state,hex(CAST(state AS BLOB)) AS state_hex FROM mcp_intents' +
+          (commandId === undefined ? ' ORDER BY command_id' : ' WHERE command_id=?'),
       )
-      .iterate()) {
+      .iterate(...(commandId === undefined ? [] : [commandId]))) {
       if (typeof row.state !== 'string' || typeof row.state_hex !== 'string')
         throw Error('mcp_storage_unavailable');
       const original = Buffer.from(row.state_hex, 'hex');
       const text = new TextDecoder('utf-8', { fatal: true }).decode(original);
-      bytes += original.byteLength;
       if (
         text !== row.state ||
         Buffer.byteLength(text) !== original.byteLength ||
-        bytes > 16777216 ||
-        result.length >= 128
+        original.byteLength > 16777216
       )
         throw Error('mcp_storage_unavailable');
       const value = parseNativeStoredMcpRecord(JSON.parse(text));
@@ -504,22 +504,13 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
   ): { created: boolean; value: T } {
     if (value.phase !== 'submitting') throw Error('mcp_intent_conflict');
     return transaction(() => {
-      const rows = mcpRows(),
-        old = rows.find((row) => row.request.commandId === value.request.commandId);
+      const old = mcpRows(value.request.commandId)[0];
       if (old) {
         if (nativeStoredMcpIdentity(old) !== nativeStoredMcpIdentity(value))
           throw Error('mcp_intent_conflict');
         return { created: false, value: old as T };
       }
-      const bytes = database()
-        .prepare('SELECT coalesce(sum(length(CAST(state AS BLOB))),0) AS total FROM mcp_intents')
-        .get()?.total;
-      if (
-        rows.length >= 128 ||
-        typeof bytes !== 'number' ||
-        bytes + Buffer.byteLength(JSON.stringify(value)) > 16777216
-      )
-        throw Error('mcp_capacity_exceeded');
+      if (Buffer.byteLength(JSON.stringify(value)) > 16777216) throw Error('mcp_capacity_exceeded');
       database()
         .prepare('INSERT INTO mcp_intents VALUES(?,?)')
         .run(value.request.commandId, JSON.stringify(value));
@@ -532,21 +523,10 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     version: 1 | 2,
   ): NativeStoredMcpRecord {
     return transaction(() => {
-      const old = mcpRows().find((row) => row.request.commandId === commandId);
+      const old = mcpRows(commandId)[0];
       if (!old || old.version !== version) throw Error('mcp_intent_missing');
       const value = finishNativeStoredMcpRecord(old, phase);
-      const size = database()
-        .prepare('SELECT coalesce(sum(length(CAST(state AS BLOB))),0) AS total FROM mcp_intents')
-        .get()?.total;
-      const previousSize = database()
-        .prepare('SELECT length(CAST(state AS BLOB)) AS bytes FROM mcp_intents WHERE command_id=?')
-        .get(commandId)?.bytes;
-      if (
-        typeof size !== 'number' ||
-        typeof previousSize !== 'number' ||
-        size - previousSize + Buffer.byteLength(JSON.stringify(value)) > 16777216
-      )
-        throw Error('mcp_capacity_exceeded');
+      if (Buffer.byteLength(JSON.stringify(value)) > 16777216) throw Error('mcp_capacity_exceeded');
       database()
         .prepare('UPDATE mcp_intents SET state=? WHERE command_id=?')
         .run(JSON.stringify(value), commandId);
@@ -654,24 +634,41 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     }
     return rows;
   }
-  function answerRows(): NativeAnswerRecord[] {
+  function answerRows(query?: NativeAnswerQuery): NativeAnswerRecord[] {
+    let where = '',
+      params: string[] = [];
+    if (query && 'commandId' in query) {
+      where = ' WHERE command_id=?';
+      params = [query.commandId];
+    } else if (query && 'target' in query) {
+      where =
+        " WHERE json_extract(state,'$.intent.scope.storeId')=? AND json_extract(state,'$.intent.interaction.id')=? AND json_extract(state,'$.intent.interaction.revision')=?";
+      params = [query.target.storeId, query.target.interactionId, query.target.revision];
+    } else if (query && 'pendingPlanExits' in query) {
+      where = " WHERE json_extract(state,'$.planModeExit')='pending'";
+    } else if (query && 'observation' in query) {
+      where =
+        " WHERE (json_extract(state,'$.phase') IS NOT 'accepted' AND (json_extract(state,'$.phase') IS NOT 'failed' OR json_extract(state,'$.verifiedRejection') IS NOT 1)) OR json_extract(state,'$.planModeExit')='pending'";
+      if (query.observation.storeId && query.observation.sessionId) {
+        where +=
+          " OR (json_extract(state,'$.intent.scope.storeId')=? AND json_extract(state,'$.intent.scope.sessionId')=?)";
+        params = [query.observation.storeId, query.observation.sessionId];
+      }
+    }
     const rows: NativeAnswerRecord[] = [];
-    let bytes = 0;
     for (const raw of database()
       .prepare(
-        'SELECT command_id,state,hex(CAST(state AS BLOB)) AS state_hex FROM answer_intents ORDER BY command_id',
+        `SELECT command_id,state,hex(CAST(state AS BLOB)) AS state_hex FROM answer_intents${where} ORDER BY command_id`,
       )
-      .iterate()) {
+      .iterate(...params)) {
       if (typeof raw.state !== 'string' || typeof raw.state_hex !== 'string')
         throw Error('answer_storage_unavailable');
       const original = Buffer.from(raw.state_hex, 'hex');
       const text = new TextDecoder('utf-8', { fatal: true }).decode(original);
-      bytes += original.length;
       if (
         text !== raw.state ||
         Buffer.byteLength(text) !== original.length ||
-        bytes > 16777216 ||
-        rows.length >= 128
+        original.length > 4 * 1048576
       )
         throw Error('answer_storage_unavailable');
       const record = validateAnswerRecord(JSON.parse(text));
@@ -684,15 +681,14 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
   }
   function fileRows() {
     const rows: Record<string, unknown>[] = [];
-    let bytes = 0;
     for (const row of database()
       .prepare(
         'SELECT intent_id,state,hex(CAST(state AS BLOB)) AS state_hex FROM file_recovery_intents ORDER BY intent_id',
       )
       .iterate()) {
       const value = row as Record<string, unknown>;
-      bytes += Buffer.byteLength(fileRecoveryRow(value));
-      if (rows.length >= 128 || bytes > 16777216) throw Error('file_recovery_capacity_exceeded');
+      if (Buffer.byteLength(fileRecoveryRow(value)) > 16777216)
+        throw Error('file_recovery_capacity_exceeded');
       rows.push(value);
     }
     return rows;
@@ -1560,47 +1556,47 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         return value;
       });
     },
-    answers() {
-      return answerRows();
+    answers(query) {
+      return answerRows(query);
     },
     beginAnswer(input) {
       const value = validateAnswerRecord(input);
       if (value.phase !== 'submitting') throw Error('answer_intent_conflict');
       return transaction(() => {
-        const rows = answerRows(),
-          old = rows.find((row) => row.intent.request.commandId === value.intent.request.commandId);
+        const { intent } = value;
+        const old = answerRows({ commandId: intent.request.commandId })[0];
         if (old) {
-          if (callerCanonical(old.intent) !== callerCanonical(value.intent))
+          if (answerIntentIdentity(old) !== answerIntentIdentity(value))
             throw Error('answer_intent_conflict');
           return { created: false, value: old };
         }
-        assertAnswerRecords([...rows, value]);
-        if (
-          rows.length >= 128 ||
-          rows.reduce((sum, row) => sum + Buffer.byteLength(JSON.stringify(row)), 0) +
-            Buffer.byteLength(JSON.stringify(value)) >
-            16777216
-        )
-          throw Error('answer_capacity_exceeded');
+        // Exact target uniqueness remains transactionally checked, independent
+        // of unrelated historical records or any cumulative lifetime quota.
+        const sameTarget = answerRows({
+          target: {
+            storeId: intent.scope.storeId,
+            interactionId: intent.interaction.id,
+            revision: intent.interaction.revision,
+          },
+        });
+        if (sameTarget.length) throw Error('answer_intent_conflict');
         database()
           .prepare('INSERT INTO answer_intents VALUES(?,?)')
-          .run(value.intent.request.commandId, JSON.stringify(value));
+          .run(intent.request.commandId, JSON.stringify(value));
         return { created: true, value };
       });
     },
-    finishAnswer(commandId, phase, verifiedRejection, planModeExit) {
+    finishAnswer(commandId, phase, verifiedRejection, planModeExit, compactVerified) {
       return transaction(() => {
-        const rows = answerRows(),
-          old = rows.find((row) => row.intent.request.commandId === commandId);
+        const old = answerRows({ commandId })[0];
         if (!old) throw Error('answer_intent_missing');
-        const value = advanceAnswerRecord(old, phase, verifiedRejection, planModeExit);
-        if (
-          rows.reduce((sum, row) => sum + Buffer.byteLength(JSON.stringify(row)), 0) -
-            Buffer.byteLength(JSON.stringify(old)) +
-            Buffer.byteLength(JSON.stringify(value)) >
-          16777216
-        )
-          throw Error('answer_capacity_exceeded');
+        const value = advanceAnswerRecord(
+          old,
+          phase,
+          verifiedRejection,
+          planModeExit,
+          compactVerified,
+        );
         database()
           .prepare('UPDATE answer_intents SET state=? WHERE command_id=?')
           .run(JSON.stringify(value), commandId);
@@ -1631,7 +1627,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     },
     clearMcp(commandId) {
       transaction(() => {
-        const old = mcpRows().find((row) => row.request.commandId === commandId);
+        const old = mcpRows(commandId)[0];
         if (!old || !['completed', 'failed', 'cancelled'].includes(old.phase))
           throw Error('mcp_clear_unconfirmed');
         database().prepare('DELETE FROM mcp_intents WHERE command_id=?').run(commandId);
@@ -1744,13 +1740,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         }
         assertFileRecoveryCommands([...validated, value]);
         const state = JSON.stringify(value);
-        if (
-          current.length >= 128 ||
-          current.reduce((sum, row) => sum + Buffer.byteLength(fileRecoveryRow(row)), 0) +
-            Buffer.byteLength(state) >
-            16777216
-        )
-          throw Error('file_recovery_capacity_exceeded');
+        if (Buffer.byteLength(state) > 16777216) throw Error('file_recovery_capacity_exceeded');
         database().prepare('INSERT INTO file_recovery_intents VALUES(?,?)').run(id, state);
         return { created: true, value };
       });
@@ -1779,13 +1769,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         if (!found || fileRecoveryRow(found) !== fileRecoveryRow(originalRow))
           throw Error('file_recovery_phase_conflict');
         const state = JSON.stringify(value);
-        if (
-          current.reduce((sum, row) => sum + Buffer.byteLength(fileRecoveryRow(row)), 0) -
-            Buffer.byteLength(fileRecoveryRow(found)) +
-            Buffer.byteLength(state) >
-          16777216
-        )
-          throw Error('file_recovery_capacity_exceeded');
+        if (Buffer.byteLength(state) > 16777216) throw Error('file_recovery_capacity_exceeded');
         database()
           .prepare('UPDATE file_recovery_intents SET state=? WHERE intent_id=?')
           .run(state, id);

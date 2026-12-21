@@ -119,6 +119,21 @@ export class NativeMcpSettings {
   get submissions() {
     return [...this.entries.values()].map((entry) => structuredClone(entry.state));
   }
+  get observedSubmissions() {
+    const observation = this.observed?.facts.observationId;
+    const active = new Set(
+      [...this.actions].filter(([key]) => key.startsWith(`${observation}:`)).map(([, id]) => id),
+    );
+    return [...this.entries.values()]
+      .filter(
+        ({ row, state }) =>
+          active.has(row.request.commandId) ||
+          !terminal(row.phase) ||
+          state.phase === 'pending' ||
+          (state.phase === 'outcome_unknown' && !!state.error),
+      )
+      .map(({ state }) => structuredClone(state));
+  }
   get storageUnavailable() {
     return this.unavailable;
   }

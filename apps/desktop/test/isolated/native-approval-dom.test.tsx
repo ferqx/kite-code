@@ -1489,7 +1489,7 @@ test('ordinary MCP approval uses only the exact registered policy name, never ra
     );
   try {
     await render();
-    expect(f.host.querySelector('.approval-heading strong')?.textContent).toBe('MCP 工具');
+    expect(f.host.querySelector('.approval-heading strong')?.textContent).toBe('调用 MCP 工具');
     expect(f.host.querySelector('h3')?.textContent).toBe('允许 Kite 调用以下工具吗？');
     const detail = f.host.querySelector<HTMLElement>('.approval-command')!;
     expect(detail.textContent).toBe('Owned-Docs · lookup_index');
@@ -1558,9 +1558,97 @@ test('ordinary MCP approval uses only the exact registered policy name, never ra
       definitionId: 'mcp.sources.list',
       request: { ...request, definitionId: 'mcp.sources.list' },
     });
-    expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('MCP 操作');
+    expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('查看 MCP 服务');
     expect(f.host.textContent).not.toMatch(/mcp\.sources\.list|lookup_index|允许调用/);
     expect(f.host.querySelector('.approval-command')?.hasAttribute('tabindex')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('MCP approval uses the same concrete action name as original tool-message receipts, without changing approval binding', async () => {
+  const f = fixture();
+  const cases = [
+    'mcp.connect',
+    'mcp.source.connection',
+    'mcp.reconnect',
+    'mcp.source.register',
+    'mcp.sources.list',
+    'mcp.tools.search',
+    'mcp.catalogue.refresh',
+    'mcp.reconnection',
+    'mcp.resources.list',
+    'mcp.resources.read',
+    'mcp.prompts.list',
+    'mcp.prompts.get',
+    'mcp.result.read',
+  ];
+  const answers: unknown[] = [];
+  const render = (definitionId: string, definitionVersion = '1', input: ApprovalJson = {}) => {
+    const original = {
+      ...card,
+      definitionId,
+      definitionVersion,
+      request: {
+        definitionId,
+        definitionVersion,
+        input,
+        policy: { reason: 'approval_required', effects: ['network'] },
+        options: [displayOnlyOnce],
+      },
+    } as Interaction;
+    return act(async () =>
+      f.root.render(
+        <NativeApproval
+          interaction={original}
+          disabled={false}
+          onAnswer={(source, answer) => {
+            answers.push({ source, answer });
+          }}
+          embedded
+        />,
+      ),
+    );
+  };
+  try {
+    for (const definitionId of cases) {
+      await render(definitionId);
+      const receipt = desktopToolMessage(
+        { definitionId, definitionVersion: '1', status: 'running' },
+        'receipt',
+        '',
+      );
+      expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe(receipt.title);
+      expect(receipt.title).not.toBe('MCP 操作');
+      expect(f.host.textContent).not.toContain(definitionId);
+      const buttons = [...f.host.querySelectorAll('button')];
+      expect(buttons.some((button) => button.textContent === '拒绝')).toBe(true);
+    }
+    for (const definitionId of ['task.spawn', 'skills.load', 'planning.write']) {
+      await render(definitionId);
+      const receipt = desktopToolMessage(
+        { definitionId, definitionVersion: '1', status: 'running' },
+        'receipt',
+        '',
+      );
+      expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe(receipt.title);
+    }
+    await render('builtin.mcp/mcp.connect');
+    expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('连接 MCP 服务');
+    const version = 'a'.repeat(64);
+    await render('mcp.connection.docs', version, { serverId: 'docs', configDigest: version });
+    expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('连接 MCP 服务');
+    const once = [...f.host.querySelectorAll('button')].find(
+      (b) => b.textContent === '允许一次' || b.textContent === '仅此次',
+    );
+    expect(once).toBeDefined();
+    await act(async () => once!.click());
+    expect(answers).toHaveLength(1);
+    await render('mcp.nonexistent');
+    expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('MCP 操作');
+    expect(f.host.textContent).not.toContain('mcp.nonexistent');
+    await render('mcp.connection.docs', version, { serverId: 'wrong', configDigest: version });
+    expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('MCP 操作');
   } finally {
     await f.close();
   }

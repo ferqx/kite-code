@@ -267,6 +267,9 @@ export class NativeCaller {
   readonly inputQueue: NativeInputQueue;
   readonly callerJournal: NativeCallerJournal | undefined;
   readonly answerJournal: NativeAnswerJournal | undefined;
+  /** Exact old renderer command UUIDs fenced before any answer intent/POST.
+   * Old generations are rejected by normal native invocation admission. */
+  readonly approvalAdmissionFences = new Map<string, { generation: number; target: string }>();
   readonly callerReads = new Map<
     string,
     { commandId: string; body: string; hash: string; nextOffset: number }

@@ -53,6 +53,7 @@ export function NativeApprovalGroup({
   rootSessionId,
   owners = [],
   priority,
+  locked,
   renderInteraction,
 }: {
   interactions: readonly Interaction[];
@@ -63,6 +64,7 @@ export function NativeApprovalGroup({
     current: (interaction: Interaction) => boolean;
     earlier: (interaction: Interaction) => boolean;
   };
+  locked?: (interaction: Interaction) => boolean;
   renderInteraction: (
     interaction: Interaction,
     embedded: boolean,
@@ -82,11 +84,24 @@ export function NativeApprovalGroup({
     key: string;
     index: number;
     explicit: boolean;
+    inspectedLocked?: boolean;
   }>();
   const found =
     selected?.scope === scope ? approvals.findIndex((item) => key(item) === selected.key) : -1;
-  const preferred = priority ? approvals.findIndex(priority.current) : -1;
-  const keep = found >= 0 && (selected?.explicit || priority?.current(approvals[found]!));
+  const preferredCurrent = priority
+    ? approvals.findIndex((item) => priority.current(item) && !locked?.(item))
+    : -1;
+  const foundLocked = found >= 0 && !!locked?.(approvals[found]!);
+  const preferred =
+    preferredCurrent >= 0 || (!foundLocked && found >= 0)
+      ? preferredCurrent
+      : approvals.some((item) => locked?.(item))
+        ? approvals.findIndex((item) => !locked?.(item))
+        : -1;
+  const keep =
+    found >= 0 &&
+    (!foundLocked || selected?.inspectedLocked) &&
+    (selected?.explicit || priority?.current(approvals[found]!));
   const index =
     preferred >= 0 && !keep
       ? preferred
@@ -109,13 +124,24 @@ export function NativeApprovalGroup({
               index,
               explicit:
                 previous?.scope === scope && previous.key === currentKey && previous.explicit,
+              inspectedLocked:
+                previous?.scope === scope &&
+                previous.key === currentKey &&
+                previous.inspectedLocked,
             },
       );
   }, [scope, currentKey, index]);
   const move = (direction: number) => {
     if (!approvals.length) return;
     const nextIndex = (index + direction + approvals.length) % approvals.length;
-    setSelected({ scope, key: key(approvals[nextIndex]!), index: nextIndex, explicit: true });
+    const next = approvals[nextIndex]!;
+    setSelected({
+      scope,
+      key: key(next),
+      index: nextIndex,
+      explicit: true,
+      inspectedLocked: !!locked?.(next),
+    });
   };
   const retain = (event: SyntheticEvent<HTMLDivElement>) => {
     // Focus moving into a portalled menu does not change which card owns it.

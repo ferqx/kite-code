@@ -12,6 +12,7 @@ import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { DispatchInput } from '../../../src/storage/port';
 import { dispatchRecordRead } from '../../../src/storage/sqlite/dispatch-read-set';
+import { hashForkRecordBinding } from '../../../src/storage/sqlite/fork-record-sources';
 import type { ForkRecordSources, Json } from '../../../src/storage/types';
 
 function gate() {
@@ -666,4 +667,66 @@ test('matching raw Message parts and same subject do not authorize a foreign-ses
   } finally {
     await f.close();
   }
+});
+
+test('fork record binding streams every selected complete message and part beyond old historical caps', async () => {
+  const f = await fixture();
+  try {
+    const prior = await f.read();
+    f.physical.transaction(() => {
+      const insert = f.physical.query(
+        "INSERT INTO message(id,session_id,run_id,seq,role,status,source_json) VALUES(?,'f2',NULL,?,'assistant','complete',?)",
+      );
+      for (let i = 0; i < 8193; i++)
+        insert.run(`local-history-${i}`, 100000 + i, JSON.stringify({ content: '雪'.repeat(60) }));
+      const part = f.physical.query(
+        "INSERT INTO message_part(message_id,ordinal,kind,content_version,revision,json) VALUES('local-history-8192',?,'text',1,1,?)",
+      );
+      for (let i = 0; i < 8193; i++) part.run(i, JSON.stringify({ value: `part-${i}` }));
+      f.physical.run("UPDATE session SET next_seq=108194 WHERE id='f2'");
+    })();
+    const cursor = (await f.store.getMetadata()).lastChangeCursor;
+    const large = await f.read();
+    expect(large.records).toEqual(prior.records);
+    expect(large.binding.digest).not.toBe(prior.binding.digest);
+    f.physical.run("UPDATE message SET source_json=? WHERE id='local-history-8192'", [
+      JSON.stringify({ content: 'latest changed source' }),
+    ]);
+    const changed = await f.read();
+    expect(changed.binding.digest).not.toBe(large.binding.digest);
+    f.physical.run(
+      "UPDATE message_part SET revision=2 WHERE message_id='local-history-8192' AND ordinal=8192",
+    );
+    expect((await f.read()).binding.digest).not.toBe(changed.binding.digest);
+    expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
+    expect(f.counts().effects).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('streamed fork record binding keeps exact version-1 materialized canonical digest', async () => {
+  const prefix: Json[] = [
+    'store',
+    'session',
+    'workspace',
+    'owner',
+    'extension',
+    null,
+    [],
+    [{ z: '雪', a: 1 }],
+  ];
+  const messages: { projection: Json[]; parts: Json[] }[] = [
+    { projection: ['message-1', '1', 'user', 'complete', '{"content":"你好 🌏"}'], parts: [] },
+    {
+      projection: ['message-2', '2', 'assistant', 'complete', '{}'],
+      parts: [
+        ['0', 'text', '1', '1', '{"value":"雪"}'],
+        ['1', 'json', '1', '2', '{}'],
+      ],
+    },
+  ];
+  const materialized = [...prefix, messages.map(({ projection, parts }) => [...projection, parts])];
+  expect(hashForkRecordBinding(prefix, messages)).toBe(await semanticDigest(materialized));
+  expect(hashForkRecordBinding(prefix, [])).toBe(await semanticDigest([...prefix, []]));
 });

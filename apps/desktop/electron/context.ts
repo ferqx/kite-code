@@ -11,6 +11,7 @@ import type { ContextSubmission } from '../src/controller';
 import type { NativeContextFacts, NativeContextResultFacts } from '../src/native-bridge';
 import { finishedShellReadRun, manualCompressionAdmission } from '../src/native-compression-status';
 import type { NativeModelChoice } from '../src/native-model-picker';
+import { currentOperationStatuses } from '../src/operation-status';
 import { NativeCompression } from './compression';
 export type ContextViewScope = {
   generation: number;
@@ -44,6 +45,7 @@ export class NativeContext {
     | undefined;
   private reading: { abort: AbortController; readId?: string } | undefined;
   private sequence = 0;
+  private lastLookupId?: string;
   private readonly compression: NativeCompression;
   private readonly intents = new Map<
     string,
@@ -60,10 +62,17 @@ export class NativeContext {
     this.compression = new NativeCompression(client, notify);
   }
   get submissions() {
-    return [...this.intents.values()].map((entry) => structuredClone(entry.state));
+    const scope = this.current();
+    return currentOperationStatuses(
+      [...this.intents.values()].map(({ state }) => state),
+      (state) => ['saved', 'submitting', 'unknown', 'queued'].includes(state.phase),
+      (state) =>
+        state.sessionId === scope?.sessionId && state.intent.expectedStoreId === scope.storeId,
+      (state) => state.intent.commandId === this.lastLookupId,
+    ).map((state) => structuredClone(state));
   }
   get compressionSubmissions() {
-    return this.compression.submissions;
+    return this.compression.submissionsFor(this.current());
   }
   maintainCompression(
     observationId: number,
@@ -558,12 +567,14 @@ export class NativeContext {
     if (old?.promise) return old.promise;
     if (old) throw new ClientError('context_intent_already_saved');
     if (
-      [...this.intents.values()].some((entry) =>
-        ['saved', 'submitting', 'unknown', 'queued'].includes(entry.state.phase),
+      [...this.intents.values()].some(
+        (entry) =>
+          entry.state.sessionId === state.sessionId &&
+          entry.state.intent.expectedStoreId === state.intent.expectedStoreId &&
+          ['saved', 'submitting', 'unknown', 'queued'].includes(entry.state.phase),
       )
     )
       throw new ClientError('context_intent_pending');
-    if (this.intents.size >= 128) throw new ClientError('context_intent_limit');
     const entry: { state: ContextSubmission; promise?: Promise<Command> } = {
       state: structuredClone(state),
     };
@@ -641,7 +652,11 @@ export class NativeContext {
     if (entry.promise) return entry.promise;
     entry.promise = this.client
       .getCommand(commandId)
-      .then((command) => this.apply(entry, command))
+      .then((command) => {
+        const result = this.apply(entry, command);
+        this.lastLookupId = commandId;
+        return result;
+      })
       .finally(() => {
         entry.promise = undefined;
         this.notify();

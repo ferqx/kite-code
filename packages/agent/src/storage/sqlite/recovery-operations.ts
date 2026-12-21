@@ -11,6 +11,10 @@ import {
   validateStoppedModelProofs,
 } from './recovery-history';
 import { recoveryOutcome } from './recovery-outcome';
+import {
+  recoveryPartialMessageIds,
+  unresolvedRecoveryExecutions,
+} from './recovery-report-frontier';
 import { withReconciledFrontier } from './session-reconciliation';
 
 type Input = Parameters<Store['recoverSession']>[0];
@@ -79,10 +83,7 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
       'SELECT id,session_id FROM run WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND is_active=1 ORDER BY id LIMIT 4097',
       input.sessionId,
     );
-    const partials = db.rows(
-      "SELECT id FROM message WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND status='incomplete' ORDER BY id LIMIT 4097",
-      input.sessionId,
-    );
+    const partials = recoveryPartialMessageIds(db, executions);
     if ([executions, runs, partials].some((rows) => rows.length > 4096))
       throw new AgentError('recovery_too_large');
     for (const execution of executions) {
@@ -126,14 +127,11 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
       generation: String(BigInt(session.owner_generation!) + 1n),
       interruptedRunIds: runs.map((row) => String(row.id)),
       settledExecutionIds: [],
-      unknownExecutionIds: db
-        .rows(
-          "SELECT id FROM execution WHERE root_session_id=? AND state='outcome_unknown' ORDER BY id LIMIT 4097",
-          input.sessionId,
-        )
-        .map((row) => String(row.id)),
+      unknownExecutionIds: unresolvedRecoveryExecutions(db, input.sessionId).map((row) =>
+        String(row.id),
+      ),
       cancelledExecutionIds: [],
-      partialMessageIds: partials.map((row) => String(row.id)),
+      partialMessageIds: partials,
       snapshotCursor: '',
     };
     if (report.unknownExecutionIds.length > 4096) throw new AgentError('recovery_too_large');

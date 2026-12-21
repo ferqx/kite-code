@@ -11,6 +11,7 @@ import type {
   NativeRecoveryIntent,
   NativeRecoverySubmission,
 } from '../src/native-bridge';
+import { currentOperationStatuses, operationRunStatus } from '../src/operation-status';
 
 type Scope = { generation: number; selection: number; storeId: string; sessionId: string };
 type Read = { id: string; abort: AbortController };
@@ -33,6 +34,7 @@ const unsettled = (state: NativeRecoveryIntent) =>
 /** Main freezes original IDs. Closing a view read never releases saved mutation identity. */
 export class NativeRecovery {
   private sequence = 0;
+  private lastLookupId?: string;
   private observed?: { scope: Scope; facts: NativeRecoveryFacts };
   private read?: Read;
   private readonly entries = new Map<string, Entry>();
@@ -65,7 +67,13 @@ export class NativeRecovery {
     }
   }
   get submissions() {
-    return [...this.entries.values()].map((entry) => structuredClone(entry.state));
+    const scope = this.current();
+    return currentOperationStatuses(
+      [...this.entries.values()].map(({ state }) => state),
+      unsettled,
+      (state) => state.sessionId === scope?.sessionId && state.storeId === scope.storeId,
+      (state) => state.commandId === this.lastLookupId,
+    ).map((state) => structuredClone(state));
   }
   release() {
     this.read?.abort.abort();
@@ -171,7 +179,6 @@ export class NativeRecovery {
       return Promise.reject(new ClientError('recovery_observation_changed'));
     if (observed.facts.kind === 'interrupt' && !confirm)
       return Promise.reject(new ClientError('recovery_confirmation_required'));
-    if (this.entries.size >= 128) return Promise.reject(new ClientError('recovery_intent_limit'));
     if (
       [...this.entries.values()].some(
         (entry) =>
@@ -191,43 +198,47 @@ export class NativeRecovery {
     }
     const entry: Entry = { state, revision: 0 };
     this.entries.set(commandId, entry);
-    entry.promise = Promise.resolve().then(async () => {
-      try {
-        const command =
-          facts.kind === 'run'
-            ? await this.client.resumeRun(facts.sessionId, {
-                kind: 'run.resume',
-                expectedStoreId: facts.storeId,
-                commandId,
-                runId: facts.targetId!,
-                ...(modelSelection ? { modelSelection } : {}),
-              })
-            : facts.kind === 'report'
-              ? await this.client.resumeJobReport(facts.sessionId, facts.targetId!, {
+    entry.promise = Promise.resolve()
+      .then(async () => {
+        try {
+          const command =
+            facts.kind === 'run'
+              ? await this.client.resumeRun(facts.sessionId, {
+                  kind: 'run.resume',
                   expectedStoreId: facts.storeId,
                   commandId,
+                  runId: facts.targetId!,
+                  ...(modelSelection ? { modelSelection } : {}),
                 })
-              : await this.client.recoverSession(facts.sessionId, {
-                  kind: 'session.recover',
-                  expectedStoreId: facts.storeId,
-                  commandId,
-                  decision: 'interrupt',
-                });
-        this.commit(entry, await this.decode(entry.state, command));
-      } catch (error) {
-        const rejected =
-          error instanceof ClientError &&
-          error.problem &&
-          error.status &&
-          [400, 401, 403, 404, 409, 410, 413, 422, 429].includes(error.status);
-        this.commit(entry, {
-          ...state,
-          phase: rejected ? 'failed' : 'outcome_unknown',
-          ...(rejected ? { error: error.code } : {}),
-        });
-      }
-      return structuredClone(entry.state);
-    });
+              : facts.kind === 'report'
+                ? await this.client.resumeJobReport(facts.sessionId, facts.targetId!, {
+                    expectedStoreId: facts.storeId,
+                    commandId,
+                  })
+                : await this.client.recoverSession(facts.sessionId, {
+                    kind: 'session.recover',
+                    expectedStoreId: facts.storeId,
+                    commandId,
+                    decision: 'interrupt',
+                  });
+          this.commit(entry, await this.decode(entry.state, command));
+        } catch (error) {
+          const rejected =
+            error instanceof ClientError &&
+            error.problem &&
+            error.status &&
+            [400, 401, 403, 404, 409, 410, 413, 422, 429].includes(error.status);
+          this.commit(entry, {
+            ...state,
+            phase: rejected ? 'failed' : 'outcome_unknown',
+            ...(rejected ? { error: error.code } : {}),
+          });
+        }
+        return structuredClone(entry.state);
+      })
+      .finally(() => {
+        entry.promise = undefined;
+      });
     this.notify();
     return entry.promise;
   }
@@ -287,7 +298,7 @@ export class NativeRecovery {
       run.originCommandId !== state.originalCommandId
     )
       throw new ClientError('invalid_response');
-    return { ...state, phase: 'resumed', command, run };
+    return { ...state, phase: 'resumed', command, run: operationRunStatus(run) };
   }
   async lookup(commandId: string, readId: string): Promise<NativeRecoverySubmission> {
     const entry = this.entries.get(commandId);
@@ -300,7 +311,10 @@ export class NativeRecovery {
     try {
       const command = await this.client.getCommand(commandId, { signal: read.abort.signal });
       const next = await this.decode(entry.state, command, read.abort.signal);
-      if (this.live(read) && revision === entry.revision) this.commit(entry, next);
+      if (this.live(read) && revision === entry.revision) {
+        this.lastLookupId = commandId;
+        this.commit(entry, next);
+      }
     } catch {
       if (this.live(read) && revision === entry.revision && unsettled(entry.state))
         this.commit(entry, { ...entry.state, phase: 'outcome_unknown' });

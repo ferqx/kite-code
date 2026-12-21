@@ -5,6 +5,7 @@ import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useState } from 'react';
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import { sameNativeDisplayValue } from './native-display-cache';
+import { nativeMcpModelAction } from './native-mcp-action-label';
 import { nativeMcpToolLoginLive } from './native-mcp-auth-status';
 import { desktopShell } from './native-shell-receipt';
 import type {
@@ -107,38 +108,8 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   get [PLAN_PROGRESS_TOOL]() {
     return [['1'], displayText('activity', 'updatePlan')] as const;
   },
-  get 'mcp.source.register'() {
-    return [['1'], displayText('activity', 'addMcpServer')] as const;
-  },
-  get 'mcp.sources.list'() {
-    return [['1'], displayText('activity', 'viewMcpServers')] as const;
-  },
-  get 'mcp.connect'() {
-    return [['1'], displayText('activity', 'connectMcpServer')] as const;
-  },
-  get 'mcp.catalogue.refresh'() {
-    return [['1'], displayText('activity', 'refreshMcpTools')] as const;
-  },
-  get 'mcp.reconnection'() {
-    return [['1'], displayText('activity', 'viewMcpReconnectionHistory')] as const;
-  },
   get search_tools() {
     return [['unavailable'], displayText('activity', 'searchTools')] as const;
-  },
-  get 'mcp.tools.search'() {
-    return [['1'], displayText('activity', 'searchMcpTools')] as const;
-  },
-  get 'mcp.resources.list'() {
-    return [['1'], displayText('activity', 'listMcpResources')] as const;
-  },
-  get 'mcp.resources.read'() {
-    return [['1'], displayText('activity', 'readMcpResource')] as const;
-  },
-  get 'mcp.prompts.list'() {
-    return [['1'], displayText('activity', 'viewMcpPrompts')] as const;
-  },
-  get 'mcp.prompts.get'() {
-    return [['1'], displayText('activity', 'readMcpPrompt')] as const;
   },
   get 'skills.register.github'() {
     return [['1'], displayText('activity', 'registerSkill')] as const;
@@ -476,6 +447,15 @@ export function agentMessageDeliveryLabel(
   return undefined;
 }
 
+/** Same action vocabulary for receipts and approval fallback labels. Unknown
+ * definitions remain unknown; a stable name is not a version or authority grant. */
+export function nativeKnownToolAction(definitionId: string) {
+  return (
+    nativeMcpModelAction(definitionId) ??
+    (Object.hasOwn(labels, definitionId) ? labels[definitionId] : undefined)
+  );
+}
+
 /** Names follow stable IDs; structured presentation still requires a supported version. */
 export function desktopToolPresentation(
   fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion'> &
@@ -505,7 +485,7 @@ export function desktopToolPresentation(
   | 'presentation'
   | 'shell'
 > {
-  const label = labels[fact.definitionId];
+  const label = nativeKnownToolAction(fact.definitionId);
   const known = label?.[0].includes(fact.definitionVersion);
   const agentControl = verifiedNativeAgentControl(fact);
   const unstartedSpawn = verifiedNativeAgentUnstartedSpawn(fact);
@@ -1073,9 +1053,9 @@ export function desktopToolMessage(
     fact.definitionVersion === '1' &&
     /^[\s\uFEFF]*[[{]/u.test(text);
   const mcpTool = /^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/u.test(fact.definitionId);
-  const knownDefinition =
-    Object.hasOwn(labels, fact.definitionId) &&
-    labels[fact.definitionId]?.[0].includes(fact.definitionVersion);
+  const knownDefinition = nativeKnownToolAction(fact.definitionId)?.[0].includes(
+    fact.definitionVersion,
+  );
   const failureTitle =
     (knownDefinition &&
       (operationFailureTitles[`${fact.definitionId}:${fact.failureOperation}`] ??

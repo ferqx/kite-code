@@ -3,7 +3,12 @@ import { questionDraftKey } from '@kite-ai/ui';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 
 import { annotationReceiptRefs } from '../browser-annotation-content';
-import type { NativeDirectory, NativeResult, NativeState } from '../native-bridge';
+import type {
+  NativeAnswerMetadata,
+  NativeDirectory,
+  NativeResult,
+  NativeState,
+} from '../native-bridge';
 import { type NativePreparedModels, nativeModelScope } from '../native-model-picker';
 import { afterNativePresentation } from '../native-presentation-frame';
 import { nativeReadDeadline } from '../native-read-deadline';
@@ -22,6 +27,28 @@ import type { useDesktopNavigation } from './use-desktop-navigation';
 import type { useDesktopState } from './use-desktop-state';
 import type { useDesktopWorkspace } from './use-desktop-workspace';
 import type { useFirstSubmission } from './use-first-submission';
+
+/** A durable accepted answer can clear only its own immutable question draft. */
+export function acceptedAnswerDraftKey(saved: NativeAnswerMetadata): string | undefined {
+  const card = saved.interaction;
+  if (
+    saved.phase !== 'accepted' ||
+    card.kind !== 'question' ||
+    !card.sessionId ||
+    !card.inputDigest ||
+    saved.scope.storeId !== saved.request.expectedStoreId ||
+    card.revision !== saved.request.expectedRevision
+  )
+    return undefined;
+  return JSON.stringify([
+    saved.scope.storeId,
+    card.sessionId,
+    saved.scope.sessionId,
+    card.id,
+    card.revision,
+    card.inputDigest,
+  ]);
+}
 
 export function useSessionSelection(
   desktopState: ReturnType<typeof useDesktopState>,
@@ -67,7 +94,6 @@ export function useSessionSelection(
     imageDraftsRef,
     historyEpoch,
     interactionDrafts,
-    setDispatchingQuestions,
     draftCache,
     editorDraft,
     setError,
@@ -260,16 +286,12 @@ export function useSessionSelection(
       for (const submission of value.interactionSubmissions)
         if (submission.phase === 'accepted' && submission.receipt)
           interactionDrafts.current.delete(questionDraftKey(submission.interaction));
-      if (value.interactionSubmissions.length)
-        setDispatchingQuestions((previous) => {
-          const observed = value.interactionSubmissions
-            .filter((row) => row.phase !== 'saved' && row.phase !== 'submitting')
-            .map((row) => questionDraftKey(row.interaction));
-          if (!observed.some((key) => previous.has(key))) return previous;
-          const next = new Map(previous);
-          for (const key of observed) next.delete(key);
-          return next;
-        });
+      // A compact durable journal row is enough to consume this exact old question
+      // draft even after the full accepted interaction has left the current page.
+      for (const saved of value.answerSubmissions ?? []) {
+        const key = acceptedAnswerDraftKey(saved);
+        if (key !== undefined) interactionDrafts.current.delete(key);
+      }
       for (const card of value.selection?.interactions ?? []) {
         const currentKey = questionDraftKey(card);
         for (const [key, saved] of interactionDrafts.current)

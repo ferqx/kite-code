@@ -466,7 +466,9 @@ test('session approval submits only the selected original child while sibling an
         new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
       ),
     );
-    const same = dom.window.document.querySelector<HTMLElement>('[role="menuitem"]')!;
+    const same = [...dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent?.includes('本 Session 相同命令'),
+    )!;
     expect(same.textContent).toContain('本 Session 相同命令');
     expect(same.textContent).toContain('仅限此会话的完整相同命令、环境与执行范围');
     await act(async () => same.click());

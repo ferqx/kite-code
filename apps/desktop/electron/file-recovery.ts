@@ -27,6 +27,7 @@ export class NativeFileRecovery {
   private readonly journal: NativeFileRecoveryJournal | undefined;
   private readonly entries = new Map<string, FileRecoveryIntent>();
   private readonly busy = new Set<string>();
+  private readonly observedEntries = new Set<string>();
   private readonly ready: Promise<void>;
   private unavailable = false;
   private sequence = 0;
@@ -62,7 +63,17 @@ export class NativeFileRecovery {
   get submissions() {
     return [...this.entries.values()].map((value) => structuredClone(value));
   }
+  get observedSubmissions() {
+    return [...this.entries.values()]
+      .filter((value) => {
+        if (this.observedEntries.has(fileRecoveryIntentId(value))) return true;
+        if (value.code?.phase === 'failed' || value.fork?.phase === 'failed') return false;
+        return [value.code, value.fork].some((leg) => leg && leg.phase !== 'succeeded');
+      })
+      .map((value) => structuredClone(value));
+  }
   release() {
+    this.observedEntries.clear();
     this.read?.abort.abort();
     this.read = undefined;
     this.observed = undefined;
@@ -196,7 +207,7 @@ export class NativeFileRecovery {
   async saved() {
     await this.ready;
     this.storage();
-    return this.submissions;
+    return this.observedSubmissions;
   }
   private async save(next: FileRecoveryIntent, previous: FileRecoveryIntent) {
     const value = await this.storage().updateFileRecovery(next, previous);
@@ -258,6 +269,7 @@ export class NativeFileRecovery {
     });
     const saved = await this.storage().prepareFileRecovery(intent);
     this.entries.set(fileRecoveryIntentId(saved.value), saved.value);
+    this.observedEntries.add(fileRecoveryIntentId(saved.value));
     this.notify();
     if (!saved.created) throw new ClientError('file_recovery_readonly');
     return this.submit(saved.value, scope === 'session' ? 'fork' : 'code', observed.scope);
@@ -313,6 +325,7 @@ export class NativeFileRecovery {
     const old = this.entries.get(intentId);
     if (!old) throw new ClientError('file_recovery_intent_missing');
     const read = this.start(readId);
+    this.observedEntries.add(intentId);
     if (read.scope.storeId !== old.storeId || this.client.serverInfo?.subjectId !== old.subjectId)
       return old;
     const view = await this.client.getView(old.sessionId, { signal: read.abort.signal });

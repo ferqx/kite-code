@@ -1281,3 +1281,96 @@ test('ordinary owner acquisition cannot bypass a reconciled history boundary', a
     await f.close();
   }
 });
+
+for (const operation of ['reconcile', 'recover'] as const)
+  test(`terminal partial history and verified old Jobs never exhaust a new recovery frontier: ${operation}`, async () => {
+    const f = await fixture('dispatching');
+    const storeId = f.input.expectedStoreId;
+    try {
+      f.db.transaction(() => {
+        f.db.run(
+          "INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,origin_store_id,root_work_command_id,root_work_seq) SELECT 'old-command',session_id,100000,kind,subject_id,request_digest,request_json,'applied',origin_store_id,'old-command',100000 FROM command WHERE id='work'",
+        );
+        f.db.run(
+          "INSERT INTO run(id,context_selection_id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,status,is_active,config_json,started_at,finished_at,reason) SELECT 'old-run',context_selection_id,session_id,'old-command',origin_store_id,'old-command',100000,'interrupted',0,config_json,started_at,started_at,'owner_lost' FROM run WHERE id=?",
+          [f.run.id],
+        );
+        const message = f.db.query(
+          "INSERT INTO message(id,session_id,run_id,seq,role,status,source_json) VALUES(?,'s',?,?,'assistant','incomplete',?)",
+        );
+        const job = f.db.query(
+          "INSERT INTO execution(id,session_id,kind,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,root_session_id,step_id,call_id,attempt,adapter_id,definition_version,state,intent_json,decision_source_json,owner_generation,result_revision) VALUES(?,'s','job','old-command',?,'old-command',100000,'s','old-step',?,1,'fixture.job','1','outcome_unknown','{}','{}',0,1)",
+        );
+        const proof = f.db.query(
+          "INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,receipt_json,origin_store_id,root_work_command_id,root_work_seq) VALUES(?,'s',?,'job.reconcile','owner','test-digest',?,'applied',?,?,'old-command',100000)",
+        );
+        const addProof = (executionId: string, seq: number, revision = '1') =>
+          proof.run(
+            `proof-${executionId}`,
+            seq,
+            JSON.stringify({
+              executionId,
+              expectedResultRevision: revision,
+              original: { rootSessionId: 's', sessionId: 's' },
+            }),
+            JSON.stringify({
+              executionId,
+              resultRevision: revision,
+              outcome: 'verified',
+              supervision: 'ended',
+              result: { outcome: 'succeeded', content: 'verified by fixture' },
+              evidenceSource: 'adapter_reconcile',
+            }),
+            storeId,
+          );
+        for (let i = 0; i < 4097; i++) {
+          message.run(`old-partial-${i}`, 'old-run', 100001 + i, '{}');
+          const id = `verified-old-job-${i}`;
+          job.run(id, storeId, id);
+          addProof(id, 200000 + i);
+        }
+        for (const id of ['genuine-unresolved', 'stale-proof']) job.run(id, storeId, id);
+        addProof('stale-proof', 205000, '0');
+        // The exact owner's live model partial still belongs to this recovery.
+        message.run(
+          'partial_model',
+          f.run.id,
+          300000,
+          JSON.stringify({ content: 'current interrupted model', sourceIds: ['model'] }),
+        );
+        f.db.run("UPDATE session SET next_seq=300001 WHERE id='s'");
+      })();
+      expect(
+        f.db
+          .query("SELECT count(*) n FROM message WHERE status='incomplete' AND run_id='old-run'")
+          .get(),
+      ).toEqual({ n: 4097 });
+      expect(
+        f.db.query("SELECT count(*) n FROM execution WHERE state='outcome_unknown'").get(),
+      ).toEqual({ n: 4099 });
+      const input = { ...f.input, commandId: 'recover-new-frontier' };
+      const report =
+        operation === 'reconcile'
+          ? (await f.store.reconcileSession(input)).report!
+          : await f.store.recoverSession({ ...input, decision: 'interrupt' });
+      expect(report.interruptedRunIds).toEqual([f.run.id]);
+      expect(report.partialMessageIds).toEqual(['partial_model']);
+      expect(report.unknownExecutionIds).toEqual(['genuine-unresolved', 'stale-proof']);
+      expect(
+        f.db
+          .query("SELECT count(*) n FROM message WHERE status='incomplete' AND run_id='old-run'")
+          .get(),
+      ).toEqual({ n: 4097 });
+      expect(
+        f.db.query("SELECT count(*) n FROM execution WHERE state='outcome_unknown'").get(),
+      ).toEqual({ n: 4099 });
+      expect(
+        f.db
+          .query("SELECT count(*) n FROM command WHERE kind='job.reconcile' AND status='applied'")
+          .get(),
+      ).toEqual({ n: 4098 });
+      expect((await f.store.getRun(f.run.id))?.status).toBe('interrupted');
+    } finally {
+      await f.close();
+    }
+  });

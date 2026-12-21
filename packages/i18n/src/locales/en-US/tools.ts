@@ -113,6 +113,8 @@ export default {
   'collapseCell': 'Collapse cell',
   'expandCell': 'Expand cell',
   'connectMcpServer': 'Connect MCP server',
+  'readMcpResult': 'Read MCP result',
+  'reconnectMcpServer': 'Reconnect MCP server',
   'pageReadFailed': 'Page read failed',
   'toolResult': 'Tool result',
   'shellDetailShellDetails': 'Shell details',

@@ -169,7 +169,7 @@ Desktop DB3 的 [desktop-callers.ts](desktop-callers.ts) 另核真实只读 SQLi
 
 ## 文件恢复请求的独立离线资产
 
-[file-recovery-intents.ts](file-recovery-intents.ts) 只依赖 Agent 自身与 Node 端口，核 CLI/TUI 的 closed v1 `{version,records}` 和 Desktop DB4 的实际 `CREATE TABLE file_recovery_intents(intent_id TEXT PRIMARY KEY,state TEXT NOT NULL)`。准确 DB4 同时保留原 drafts/creations/recovery_intents/caller_intents 四表，不接纳额外表或相似 schema。每条完整请求保原 point 的 Store/Session/Workspace/Run/selector、物理 root、当前观察的 Store/Session/Workspace/subject/selector、后端证明的 current boundary/trigger、适用的原 Code/Fork 请求与两条 phase。SQL PK 等于首 leg 原 commandId；所有记录的 Code/Fork commandId 全局唯一，最多 128 条、文件或 DB state 合计 16MiB UTF8，不静默删除 unknown 或淘汰旧记录。
+[file-recovery-intents.ts](file-recovery-intents.ts) 只依赖 Agent 自身与 Node 端口，核 CLI/TUI 的 closed v1 `{version,records}` 和 Desktop DB4 的实际 `CREATE TABLE file_recovery_intents(intent_id TEXT PRIMARY KEY,state TEXT NOT NULL)`。准确 DB4 同时保留原 drafts/creations/recovery_intents/caller_intents 四表，不接纳额外表或相似 schema。每条完整请求保原 point 的 Store/Session/Workspace/Run/selector、物理 root、当前观察的 Store/Session/Workspace/subject/selector、后端证明的 current boundary/trigger、适用的原 Code/Fork 请求与两条 phase。SQL PK 等于首 leg 原 commandId；所有记录的 Code/Fork commandId 全局唯一。CLI/TUI 文档保持原 128 条与 16MiB 文件边界；Desktop SQLite 逐行验证 UTF-8、完整请求及 16MiB 单行边界，无累计总行数或总字节门禁，不静默删除 unknown 或淘汰旧记录。
 
 维护核全部层的准确字段集合、Decimal64、canonical device/inode、scope 与 leg 对应关系、both 第二步开始必须 Code 已成功，以及原两请求的 canonical Core SHA-256。Code 摘要按实际 `extension.invoke` 的 `actionId`；Fork 按 `session.create` 的原 `fork.sourceSessionId/expectedContextSelectionId/boundary`，不能只移除 HTTP request 外层 IDs。对象键逐项核 membership 和数量，不能用拼接字符串比较。完整 UTF8、Unicode 标题、CRLF、数组顺序和原 state 字节保存；DB 用实际 BLOB hex 拒绝替换解码。文件要求 0600、当前 UID、regular、nlink1、no-follow，并在打开 FD 前后核身份、长度、时间和权限；源与副本、inspect 与 restore 都独立复验完整 proof。
 
@@ -182,9 +182,9 @@ Desktop DB3 的 [desktop-callers.ts](desktop-callers.ts) 另核真实只读 SQLi
 
 ## 原人类答案请求的独立离线资产
 
-Desktop DB5 的 [desktop-answers.ts](desktop-answers.ts) 独立核准确 `answer_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)`，必须与原 DB4 五表共同存在；manifest v7 接纳 DB5，旧 v2–v6 的准确字段、格式和物理白名单不扩大。没有新增独立 UI 文件，也不创建缺失 journal。Agent 维护代码只依赖自身与 Node/Bun SQLite，不引用 Desktop/Client/CLI workspace。
+Desktop DB5 的 [desktop-answers.ts](desktop-answers.ts) 独立核准确 `answer_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)`，必须与原 DB4 五表共同存在；manifest v7 接纳 DB5，旧 v2–v6 的准确字段、格式和物理白名单不扩大。没有新增独立 UI 文件，也不创建缺失 journal。 当前读器兼容原完整行和显式已确认 receiptVersion:1：只允许 accepted 普通审批/问答的原命令头、作用域、原卡身份与摘要，不含 answer 正文、未决或 planModeExit。维护按原 bytes 保存且不授予执行权。旧读器遇新 receiptVersion 安全拒绝（未承诺旧二进制可逆降级）。Agent 维护代码只依赖自身与 Node/Bun SQLite，不引用 Desktop/Client/CLI workspace。
 
-每行核完整 closed scope/subject/interaction/request/phase，原 SQL PK 等于 request.commandId，原 Store 与 expectedStoreId、revision 一致，三个答案种类的准确请求字段、全记录 commandId 与 Store/Interaction/revision 唯一。实际 BLOB hex 对照 UTF8 原字节，单记录 JSON 4MiB、整个表最多128行/16MiB；unknown 不静默删除。完整请求 bodyDigest 与准确 interaction.answer Core requestDigest 重新计算，observationDigest/subject 仅保存既有身份元数据，不能推导 Service receipt、查询许可或首次 POST 权。
+每行核完整 closed scope/subject/interaction/request/phase，原 SQL PK 等于 request.commandId，原 Store 与 expectedStoreId、revision 一致，三个答案种类的准确请求字段、全记录 commandId 与 Store/Interaction/revision 唯一。实际 BLOB hex 对照 UTF8 原字节，单记录 JSON 4MiB；不设表总行数或累计字节额度。完整校验每行，既不截断已完成记录也不静默删除 unknown。完整请求 bodyDigest 与准确 interaction.answer Core requestDigest 重新计算，observationDigest/subject 仅保存既有身份元数据，不能推导 Service receipt、查询许可或首次 POST 权。
 
 当前审批答复与 Desktop journal 使用同一闭合形状：工具审批 approve 必须保存原 `optionId`，deny 不携带选项；旧 `grant`、缺选项及额外字段即使重算摘要也拒绝。计划实施或修改答复带非空 `feedback` 时可保存 `asUserMessage: true`，跳过与空白答复拒绝该字段。DB5 与 manifest v7 保持原格式，备份和恢复逐字节保留答复、原申请身份和摘要，冷读零 HTTP。
 
@@ -265,7 +265,7 @@ Desktop Native MCP 的原请求现在是私有 DB7 的独立 `mcp_intents(comman
 
 每条 state 精确为 `{version:1,sessionId,workspaceId,workspaceIdentity,subjectId,request,targetRequest,bodySha256,requestSha256,phase}`。身份为闭合 opaque ID，workspaceIdentity 与摘要为 SHA-256；phase 仅 `submitting|pending|completed|failed|cancelled|outcome_unknown`。完整 request 保留原 Store 与 Command，仅接纳十二类闭合 MCP 动作：选择、连接、目录刷新、重连、来源批准、凭据绑定、来源增加/删除及四类 Auth。bodySha256 对完整请求 canonical JSON，requestSha256 仅排除 expectedStoreId/commandId；对象递归排序，数组顺序保留。targetRequest 仅重连存在，保存先前连接或重连请求；核原 Store、Session、Server 与 carrierKey，禁止嵌套历史；先前 carrier Command 不要求等于初始 operationRef Command。
 
-同表另接受显式全局 `{version:2,scope:user,subjectId,request,bodySha256,requestSha256,phase}`，request 恰 `{storeId,commandId,expectedReadSet,operation}`，不含 Session／Workspace。read-set 为 SHA-256，operation 使用用户 MCP 有限闭合 grammar，秘密、URL 认证参数和任意原 JSON 拒绝；body 摘要覆盖完整请求，request 摘要仅排除 storeId／commandId。两个版本共享原 128 行／16MiB 总额，manifest 仍按实际资产使用 v15／v16，创建／inspect／restore 保同一版本与原字节。Native v2 冷行保持已严格保存的 completed／failed／cancelled，未决行只投影 unknown；恢复不自动 GET／POST，查回必须使用原 ID。原 v1 请求与恢复规则保持，项目记录不因出现在同表而成为全局配置或取得新 authority。
+同表另接受显式全局 `{version:2,scope:user,subjectId,request,bodySha256,requestSha256,phase}`，request 恰 `{storeId,commandId,expectedReadSet,operation}`，不含 Session／Workspace。read-set 为 SHA-256，operation 使用用户 MCP 有限闭合 grammar，秘密、URL 认证参数和任意原 JSON 拒绝；body 摘要覆盖完整请求，request 摘要仅排除 storeId／commandId。两个版本按每行 16MiB 验证（无跨历史累计上限），manifest 仍按实际资产使用 v15／v16，创建／inspect／restore 保同一版本与原字节。Native v2 冷行保持已严格保存的 completed／failed／cancelled，未决行只投影 unknown；恢复不自动 GET／POST，查回必须使用原 ID。原 v1 请求与恢复规则保持，项目记录不因出现在同表而成为全局配置或取得新 authority。
 
 DB7 维护核 SQL PK、精确字段、类型、枚举、摘要、重复 Command、最多 128 行/16MiB，以及原 SQL TEXT 的 BLOB hex 与 UTF8 全字节一致性。未知状态、损坏字节或秘密字段拒绝整份备份，不删除或修复。创建、检查与恢复核同一 grammar 并保原 state 字节；恢复后的旧 Store 请求只供冷读事实，不构成当前 Service receipt、POST 权限或自动重放。历史 Node fixture 仅在 owner 关闭、取得排他 profile 权且新表确认为空后物理降版，不删除真实新资产。独立 [DB7 验证](../../test/isolated/maintenance/desktop-mcp.test.ts) 覆盖十二动作、原请求与前 carrier、损坏枚举/secret/UTF8，以及实际 Node DB7 的 v15 backup/inspect/新 Store restore。
 

@@ -165,8 +165,11 @@ export function NativeContextView({
       await onRefresh();
     }
   }
-  const unresolved = submissions.some((value) =>
-    ['saved', 'submitting', 'unknown', 'queued'].includes(value.phase),
+  const unresolved = submissions.some(
+    (value) =>
+      value.sessionId === selection.session.id &&
+      value.intent.expectedStoreId === selection.storeId &&
+      ['saved', 'submitting', 'unknown', 'queued'].includes(value.phase),
   );
   const writable =
     !unresolved && !selection.permissionUnavailable && !selection.workspaceUnavailable;

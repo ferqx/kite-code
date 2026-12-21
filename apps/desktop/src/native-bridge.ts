@@ -154,7 +154,8 @@ export type NativeAnswerMetadata = {
     contextSelectionId: string;
   };
   subjectId: string;
-  interaction: Pick<Interaction, 'id' | 'revision' | 'kind'>;
+  interaction: Pick<Interaction, 'id' | 'revision' | 'kind'> &
+    Partial<Pick<Interaction, 'sessionId' | 'inputDigest'>>;
   request: {
     expectedStoreId: string;
     commandId: string;
@@ -1553,8 +1554,28 @@ export type NativeRequest =
       interactionId: string;
       revision: string;
       answer: import('@kite-ai/client').AnswerInteractionRequest['answer'];
+      /** Stable renderer UUID for an ordinary exact approval click. */
+      commandId?: string;
+      expectedStoreId?: string;
+      sessionId?: string;
+    }
+  | {
+      method: 'interaction.admission';
+      generation: number;
+      expectedStoreId: string;
+      sessionId: string;
+      interactionId: string;
+      revision: string;
+      commandId: string;
     };
 export type NativeResult =
+  | {
+      kind: 'interaction.admission';
+      commandId: string;
+      interactionId: string;
+      revision: string;
+      status: 'not_admitted' | 'inflight' | 'saved' | 'unavailable';
+    }
   | import('./google-workspace-bridge').NativeGoogleWorkspaceResult
   | import('./message-edit').MessageEditResult
   | NativePromptReferencesResult

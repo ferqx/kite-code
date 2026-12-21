@@ -3,7 +3,10 @@ import { PlanExecutionProgress, type SessionChildTarget } from '@kite-ai/ui/desk
 import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { agentBrowserPresentationKeys } from '../agent-browser-presentation';
-import { nativeApprovalSubmission } from '../native-approval-presentation';
+import {
+  isNativeReceiptManagedInteraction,
+  nativeApprovalSubmission,
+} from '../native-approval-presentation';
 import { isOrdinaryNativeApproval } from '../native-approval-priority';
 import { closeNativeBrowserTab } from '../native-browser-session';
 import { compressionInFlight } from '../native-compression-status';
@@ -1620,9 +1623,10 @@ export function useDesktopWorkspace(
   const unconfirmedApprovalIds: string[] = [];
   for (const card of state?.selection?.interactions ?? []) {
     if (card.state !== 'pending') continue;
-    if (isOrdinaryNativeApproval(card)) {
+    if (isNativeReceiptManagedInteraction(card)) {
       if (approvalPresentation.received(card)) submittedInteractionIds.push(card.id);
-      else if (approvalPresentation.hidden(card)) unconfirmedApprovalIds.push(card.id);
+      else if (isOrdinaryNativeApproval(card) && approvalPresentation.presentationPhase(card))
+        unconfirmedApprovalIds.push(card.id);
     } else if (nativeApprovalSubmission(card, state)) submittedInteractionIds.push(card.id);
   }
   const submittedInteractionKey = JSON.stringify(submittedInteractionIds);

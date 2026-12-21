@@ -3,8 +3,14 @@ import { type AgentClient, ClientError, type Command } from '@kite-ai/client';
 import type { NativeCompressionSubmission } from '../src/native-bridge';
 import { compressionInFlight } from '../src/native-compression-status';
 import type { NativeModelChoice } from '../src/native-model-picker';
+import { currentOperationStatuses, operationRunStatus } from '../src/operation-status';
 
-type Entry = { state: NativeCompressionSubmission; focus?: string; promise?: Promise<Command> };
+type Entry = {
+  state: NativeCompressionSubmission;
+  focus?: string;
+  hadFocus: boolean;
+  promise?: Promise<Command>;
+};
 
 type Submission = NativeModelChoice & {
   sessionId: string;
@@ -21,6 +27,7 @@ type Submission = NativeModelChoice & {
 export class NativeCompression {
   private readonly entries = new Map<string, Entry>();
   private readonly client: AgentClient;
+  private lastLookupId?: string;
   private readonly notify: () => void;
   constructor(client: AgentClient, notify: () => void) {
     this.client = client;
@@ -28,6 +35,17 @@ export class NativeCompression {
   }
   get submissions() {
     return [...this.entries.values()].map((entry) => structuredClone(entry.state));
+  }
+  /** Historical receipts remain exactly addressable; only live work and the selected conversation
+   * belong in the frequently published desktop frame. */
+  submissionsFor(scope: { sessionId: string; storeId: string } | undefined) {
+    return currentOperationStatuses(
+      [...this.entries.values()].map(({ state }) => state),
+      compressionInFlight,
+      (state) =>
+        scope?.sessionId === state.sessionId && scope.storeId === state.intent.expectedStoreId,
+      (state) => state.intent.commandId === this.lastLookupId,
+    ).map((state) => structuredClone(state));
   }
   submit(input: Submission, verify: () => Promise<void>): Promise<Command> {
     const focus = input.focus;
@@ -40,14 +58,18 @@ export class NativeCompression {
       ({ state }) =>
         state.intent.expectedStoreId === input.storeId && state.sessionId === input.sessionId,
     );
-    const sameIntent = ({ state, focus: originalFocus }: Entry) =>
+    const sameIntent = ({ state, focus: originalFocus, hadFocus }: Entry) =>
       state.intent.expectedStoreId === input.storeId &&
       state.sessionId === input.sessionId &&
       state.rootSessionId === input.rootSessionId &&
       state.kind === input.kind &&
       state.intent.expectedContextSelectionId === input.selectionId &&
       state.intent.expectedCompressionId === input.compressionId &&
-      originalFocus === focus;
+      (compressionInFlight(state)
+        ? originalFocus === focus
+        : hadFocus === (focus !== undefined) &&
+          state.intent.focusHash === digest &&
+          state.intent.focusBytes === Buffer.byteLength(focus ?? ''));
     const byId = input.commandId ? this.entries.get(input.commandId) : undefined;
     if (
       byId &&
@@ -85,7 +107,6 @@ export class NativeCompression {
       });
     }
     if (byId) throw new ClientError('compression_intent_already_saved');
-    if (this.entries.size >= 128) throw new ClientError('compression_intent_limit');
     const state: NativeCompressionSubmission = {
       kind: input.kind,
       sessionId: input.sessionId,
@@ -102,7 +123,7 @@ export class NativeCompression {
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
       },
     };
-    const entry = { state, focus };
+    const entry = { state, focus, hadFocus: focus !== undefined };
     this.entries.set(state.intent.commandId, entry);
     return this.send(entry, verify);
   }
@@ -110,7 +131,7 @@ export class NativeCompression {
     if (entry.promise) return entry.promise;
     let command: Command;
     try {
-      command = await this.lookup(entry.state.intent.commandId);
+      command = await this.lookup(entry.state.intent.commandId, false);
     } catch (error) {
       if (
         entry.state.phase !== 'unknown' ||
@@ -228,9 +249,9 @@ export class NativeCompression {
         original.originCommandId !== state.intent.commandId
       )
         throw new ClientError('compression_run_unavailable');
-      run = original;
+      run = operationRunStatus(original);
     }
-    entry.state = {
+    const next: NativeCompressionSubmission = {
       ...state,
       command: structuredClone(command),
       ...(run ? { run: structuredClone(run) } : {}),
@@ -244,6 +265,12 @@ export class NativeCompression {
               : 'unknown',
       error: undefined,
     };
+    // Once the original command/Run is known terminal, an older read cannot
+    // reopen the original dispatch or resurrect its retired raw request.
+    if (state.command && !compressionInFlight(state) && compressionInFlight(next))
+      throw new ClientError('compression_receipt_mismatch');
+    entry.state = next;
+    if (!compressionInFlight(entry.state)) entry.focus = undefined;
     return command;
   }
   async observeRejection(storeId: string, sessionId: string, commandId: string): Promise<void> {
@@ -270,15 +297,19 @@ export class NativeCompression {
     // A terminal event can arrive while the original POST response is still in flight.
     await entry.promise?.catch(() => {});
     if (entry.state.kind === 'compress' && compressionInFlight(entry.state))
-      await this.lookup(entry.state.intent.commandId);
+      await this.lookup(entry.state.intent.commandId, false);
   }
-  lookup(commandId: string) {
+  lookup(commandId: string, explicitlyRead = true) {
     const entry = this.entries.get(commandId);
     if (!entry) throw new ClientError('compression_intent_not_saved');
     if (entry.promise) return entry.promise;
     entry.promise = this.client
       .getCommand(commandId)
-      .then((command) => this.apply(entry, command))
+      .then(async (command) => {
+        const result = await this.apply(entry, command);
+        if (explicitlyRead) this.lastLookupId = commandId;
+        return result;
+      })
       .finally(() => {
         entry.promise = undefined;
         this.notify();

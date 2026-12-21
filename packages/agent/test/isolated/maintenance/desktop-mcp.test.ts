@@ -241,7 +241,7 @@ test('Native MCP rejects unknown fields, secrets, enum coercion, forged digests,
     db.close();
   }
 });
-test('Native MCP refuses row and byte limits without evicting unknown original requests', () => {
+test('Native MCP accepts independent journal rows and rejects oversized individual records', () => {
   const values = Array.from({ length: 129 }, (_, i) => {
     const v = record(1);
     v.request.commandId = `original-${i}`;
@@ -250,7 +250,7 @@ test('Native MCP refuses row and byte limits without evicting unknown original r
   });
   const db = dbRows(values);
   try {
-    expect(() => verifyDesktopMcpRows(db)).toThrow('backup_ui_invalid');
+    expect(() => verifyDesktopMcpRows(db)).not.toThrow();
     expect(
       db.query<{ count: number }, []>('SELECT count(*) AS count FROM mcp_intents').get()?.count,
     ).toBe(129);
@@ -436,7 +436,7 @@ try {data=openPrivateData(input.profilePath,lease);
           rejected: boolean;
           unchanged: boolean;
         }[];
-        capacity?: { rejected: string; count: number; bytes: number };
+        capacity?: { rejected: string | null; count: number; bytes: number };
       };
     };
     const produced = await owner('seed');
@@ -486,13 +486,15 @@ try {
     expect(padded.reduce((sum, row) => sum + Buffer.byteLength(row.state), 0)).toBe(16777216);
     expect(await owner('read')).toEqual(produced);
     const full = await owner('capacity');
-    expect(full.capacity).toEqual({
-      rejected: 'mcp_capacity_exceeded',
-      count: 13,
-      bytes: 16777216,
-    });
-    expect(rawState()).toEqual(padded);
-
+    expect(full.capacity?.rejected).toBeNull();
+    expect(full.capacity?.count).toBe(14);
+    expect(full.capacity?.bytes).toBeGreaterThan(16777216);
+    const added = full.records.find((row) => row.request.commandId === 'additional-command')!;
+    expect(added).toBeDefined();
+    original.push(added);
+    produced.records = full.records;
+    const extended = rawState();
+    expect(extended.filter((row) => row.command_id !== 'additional-command')).toEqual(padded);
     const before = readFileSync(path);
     const backup = await createProfileBackup({ profile, destinationRoot: join(root, 'backups') });
     expect(backup.manifest.version).toBe(15);
@@ -507,7 +509,7 @@ try {
     });
     expect(restored.storeId).not.toBe(storeId);
     expect(await owner('read')).toEqual(produced);
-    expect(rawState()).toEqual(padded);
+    expect(rawState()).toEqual(extended);
     const mcpPath = join(selectProfile(profile).profilePath, 'mcp.json'),
       mcpBytes = Buffer.from('// exact raw Profile MCP source\n{"mcpServers":{}}\n');
     writeFileSync(mcpPath, mcpBytes, { mode: 0o600 });
@@ -531,7 +533,7 @@ try {
     expect(currentRestored.storeId).not.toBe(restored.storeId);
     expect(readFileSync(mcpPath)).toEqual(mcpBytes);
     expect(await owner('read')).toEqual(produced);
-    expect(rawState()).toEqual(padded);
+    expect(rawState()).toEqual(extended);
     const db = new Database(path);
     try {
       expect(

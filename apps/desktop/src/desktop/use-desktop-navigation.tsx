@@ -192,6 +192,38 @@ export function useDesktopNavigation(
     readingParent,
   } = workspaceView;
 
+  // A utility page suspends the preparation it actually departed from. A
+  // retained first-send receipt alone is not authority to resume that editor.
+  const suspendedFirstOwner = useRef<
+    | {
+        generation: number;
+        storeId: string;
+        context: number;
+        commandId: string;
+        sessionId: string;
+      }
+    | undefined
+  >(undefined);
+  function departForUtility() {
+    if (!utilityView) {
+      const original = firstRef.current;
+      suspendedFirstOwner.current =
+        preparing &&
+        original &&
+        firstOpenPage.current === pageIntent.current &&
+        original.creation.expectedStoreId === directory?.storeId
+          ? {
+              generation: generation.current,
+              storeId: original.creation.expectedStoreId,
+              context: contextIntent.current,
+              commandId: original.commandId,
+              sessionId: original.creation.sessionId,
+            }
+          : undefined;
+    }
+    pageIntent.current++;
+  }
+
   async function write(
     action: () => Promise<unknown>,
     requiresHistory = true,
@@ -848,12 +880,8 @@ export function useDesktopNavigation(
     setTargetWorktreeBranch(undefined);
     setContextBusy(false);
   }
-  async function chooseWorkspace(workspaceId: string, observedDirectory = directory) {
-    if (!bridge || !observedDirectory?.workspaces.some((workspace) => workspace.id === workspaceId))
-      return;
-    const nonce = ++contextIntent.current,
-      current = generation.current,
-      storeId = observedDirectory.storeId;
+  function selectPreparationWorkspace(workspaceId: string, storeId: string) {
+    const nonce = ++contextIntent.current;
     if (workspaceId !== newWorkspace) {
       void getFirstSubmissionFlow()
         .persistPreparationDraft.current()
@@ -873,6 +901,15 @@ export function useDesktopNavigation(
     );
     setTargetBranch(undefined);
     setContextBusy(true);
+    return nonce;
+  }
+  async function observePreparationBranch(
+    workspaceId: string,
+    storeId: string,
+    current: number,
+    nonce: number,
+  ) {
+    if (!bridge) return;
     try {
       const value = await bridge.request({
         method: 'conversation.branch',
@@ -902,6 +939,14 @@ export function useDesktopNavigation(
       if (nonce === contextIntent.current) setContextBusy(false);
     }
   }
+  async function chooseWorkspace(workspaceId: string, observedDirectory = directory) {
+    if (!bridge || !observedDirectory?.workspaces.some((workspace) => workspace.id === workspaceId))
+      return;
+    const current = generation.current;
+    const storeId = observedDirectory.storeId;
+    const nonce = selectPreparationWorkspace(workspaceId, storeId);
+    return observePreparationBranch(workspaceId, storeId, current, nonce);
+  }
   function guardPluginNavigation(proceed: () => void) {
     if (primaryUtility === 'plugins' && pluginNavigation.current)
       pluginNavigation.current.guard(proceed);
@@ -924,11 +969,22 @@ export function useDesktopNavigation(
     });
   }
   function beginConversation(workspaceId?: string) {
+    const suspended = suspendedFirstOwner.current;
+    suspendedFirstOwner.current = undefined;
     if (utilityView && preparing && workspaceId === undefined && !firstRef.current?.worktree) {
       pageIntent.current++;
-      if (firstRef.current) {
+      const original = firstRef.current;
+      if (
+        original &&
+        suspended?.generation === generation.current &&
+        suspended.storeId === directory?.storeId &&
+        suspended.storeId === original.creation.expectedStoreId &&
+        suspended.context === contextIntent.current &&
+        suspended.commandId === original.commandId &&
+        suspended.sessionId === original.creation.sessionId
+      ) {
         firstOpenPage.current = pageIntent.current;
-        const result = firstRef.current.result;
+        const result = original.result;
         const creation = result?.creation;
         if (
           creation?.phase === 'created' &&
@@ -1011,7 +1067,7 @@ export function useDesktopNavigation(
     showScheduledTasks(taskId);
   }
   function showScheduledTasks(taskId?: string) {
-    pageIntent.current++;
+    departForUtility();
     setPreparedModels(undefined);
     setToolsOpen(false);
     setScheduledDetail(
@@ -1024,14 +1080,14 @@ export function useDesktopNavigation(
       pluginNavigation.current?.back();
       return;
     }
-    pageIntent.current++;
+    departForUtility();
     setToolsOpen(false);
     setPrimaryUtility('plugins');
   }
   function openOutputLibrary() {
     if (primaryUtility === 'outputLibrary') return;
     guardPluginNavigation(() => {
-      pageIntent.current++;
+      departForUtility();
       setToolsOpen(false);
       setPrimaryUtility('outputLibrary');
     });
@@ -1094,6 +1150,7 @@ export function useDesktopNavigation(
     guardPluginNavigation(() => enterConversation(sessionId));
   }
   function showConversationPage() {
+    suspendedFirstOwner.current = undefined;
     pageIntent.current++;
     setPrimaryUtility(undefined);
     setPreparing(false);
@@ -1136,6 +1193,7 @@ export function useDesktopNavigation(
       void getFirstSubmissionFlow()
         .persistPreparationDraft.current()
         .catch(() => {});
+      suspendedFirstOwner.current = undefined;
       pageIntent.current++;
       firstOpenPage.current = pageIntent.current;
       setReopenWorktree(pendingWorktree.result.commandId);
@@ -1707,11 +1765,13 @@ export function useDesktopNavigation(
     guardPluginNavigation(() => void addWorkspace());
   }
   async function addWorkspace() {
-    if (!bridge) return;
+    if (!bridge || !directory) return;
     await write(
       async () => {
         const current = generation.current,
-          page = pageIntent.current;
+          page = pageIntent.current,
+          context = contextIntent.current,
+          storeId = directory.storeId;
         const picked = await bridge.request({
           method: 'workspace.pick',
           generation: current,
@@ -1719,21 +1779,47 @@ export function useDesktopNavigation(
         if (
           current !== generation.current ||
           page !== pageIntent.current ||
+          context !== contextIntent.current ||
           !picked ||
           !('kind' in picked) ||
           picked.kind !== 'workspace.picked' ||
           !('workspaceId' in picked)
         )
           return;
-        const observedDirectory = await readDirectory().catch(() => undefined);
-        if (current !== generation.current || page !== pageIntent.current || !observedDirectory)
-          return;
         rememberDraft();
+        // The registration receipt owns this preparation, not the possibly stale
+        // shared directory read. Never leave the previous project as its target.
+        suspendedFirstOwner.current = undefined;
+        const pickedPage = ++pageIntent.current;
+        viewIntent.current++;
         setPreparing(true);
         setPrimaryUtility(undefined);
         setToolsOpen(false);
-        // Registration has succeeded; optional branch reads must not report that add as failed.
-        void chooseWorkspace(picked.workspaceId, observedDirectory).catch(() => {});
+        const nonce = selectPreparationWorkspace(picked.workspaceId, storeId);
+        const stillOwnsPreparation = () =>
+          current === generation.current &&
+          pickedPage === pageIntent.current &&
+          nonce === contextIntent.current;
+        // A coalesced read may have started before registration, or its first
+        // request may fail. One fresh observation can establish the exact target.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const observedDirectory = await readDirectory().catch(() => undefined);
+          if (!stillOwnsPreparation()) return;
+          if (
+            observedDirectory?.storeId === storeId &&
+            observedDirectory.workspaces.some(({ id }) => id === picked.workspaceId)
+          ) {
+            // Branch discovery remains optional and must not delay a first send.
+            void observePreparationBranch(picked.workspaceId, storeId, current, nonce).catch(
+              () => {},
+            );
+            return;
+          }
+        }
+        // Keep the registered ID pinned; a later directory refresh may admit it.
+        // Until then the ordinary preparation readiness check prevents sending.
+        setContextBusy(false);
+        showOperationMessage(displayText('activity', 'tryPreparingTheProjectAgain'));
       },
       false,
       displayText('activity', 'addProject'),

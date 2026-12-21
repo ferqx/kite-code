@@ -460,8 +460,6 @@ export function verifyDesktopMcpRecord(value: unknown, commandId: string): void 
 }
 /** Exact original SQL bytes are preserved, including unknown outcomes; this grants no execution authority. */
 export function verifyDesktopMcpRows(db: Database): void {
-  let count = 0,
-    bytes = 0;
   const commands = new Set<string>();
   try {
     for (const row of db
@@ -472,12 +470,10 @@ export function verifyDesktopMcpRows(db: Database): void {
       if (
         typeof row.state !== 'string' ||
         Buffer.from(row.state).toString('hex').toUpperCase() !== row.state_hex ||
-        ++count > 128 ||
+        Buffer.byteLength(row.state) > 16777216 ||
         commands.has(row.command_id)
       )
         throw invalid();
-      bytes += Buffer.byteLength(row.state);
-      if (bytes > 16777216) throw invalid();
       verifyDesktopMcpRecord(JSON.parse(row.state), row.command_id);
       commands.add(row.command_id);
     }

@@ -10,7 +10,7 @@ import { NativeAgentCreationHistory, nativeAgentCreationBatches } from '../nativ
 import { hasPendingToolApproval } from '../native-approval-priority';
 import type { NativeConversationResult, NativeResult } from '../native-bridge';
 import { manualCompressionFailure } from '../native-compression-status';
-import { isNativeAskUserQuestion, nativeInputErrorText, nativeTextIntent } from '../native-input';
+import { nativeInputErrorText, nativeTextIntent } from '../native-input';
 import { nativeInputFileIntent } from '../native-input-file-intent';
 import { useNativeMessageEditor } from '../native-message-editor';
 import { desktopMessages } from '../native-presentation';
@@ -83,7 +83,6 @@ export function useConversationInput(
     dirtyDrafts,
     readLifecycle,
     approvalPresentation,
-    dispatchingQuestions,
     preparing,
     frame,
     historyState,
@@ -556,27 +555,9 @@ export function useConversationInput(
   }
   const approvalReadIntent = viewIntent.current,
     approvalReadEpoch = readLifecycle.current.epoch;
-  const visibleInteractions = selection?.interactions.filter((card) => {
-    if (approvalPresentation.hidden(card)) return false;
-    if (!isNativeAskUserQuestion(card)) return true;
-    const key = questionDraftKey(card);
-    if (dispatchingQuestions.get(key) === 'settled') return false;
-    return (
-      !state?.interactionSubmissions.some(
-        (row) =>
-          questionDraftKey(row.interaction) === key &&
-          (!dispatchingQuestions.has(key) || (row.phase !== 'saved' && row.phase !== 'submitting')),
-      ) &&
-      !state?.answerSubmissions?.some(
-        (row) =>
-          (!dispatchingQuestions.has(key) || row.phase !== 'submitting') &&
-          row.scope.storeId === card.originStoreId &&
-          row.scope.sessionId === card.presentationSessionId &&
-          row.interaction.id === card.id &&
-          row.interaction.revision === card.revision,
-      )
-    );
-  });
+  const visibleInteractions = selection?.interactions.filter(
+    (card) => !approvalPresentation.hidden(card),
+  );
   const pendingPlanReviews = new Set(
     preparing
       ? []

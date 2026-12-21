@@ -7,6 +7,7 @@ import {
   type Run,
   type SelectedContextPage,
 } from '@kite-ai/client';
+import { NativeCompression } from '../electron/compression';
 import { NativeContext } from '../electron/context';
 import { decodeNativeRequest } from '../electron/native-ipc';
 
@@ -231,6 +232,7 @@ test('Native compression freezes full focus and original command; lost answer ca
   await f.host.lookupCompression(intent.intent.commandId);
   expect(f.lookups).toBe(1);
   expect(f.posts).toBe(1);
+  // An explicit exact lookup retains only that verified result in the frame.
   expect(f.host.compressionSubmissions[0]?.phase).toBe('applied');
 });
 test('Native compression refuses child/active/failed refresh/stale compression locally; null reset is explicit original scoped command', async () => {
@@ -582,3 +584,57 @@ test('Native original compression and reset query exact historical Runs beyond t
     }
   }
 }, 10000);
+
+test('completed compression history does not cap new commands or replay an old command ID', async () => {
+  let posts = 0,
+    gets = 0;
+  const commands = new Map<string, Command>();
+  const client = {
+    serverInfo: { storeId: 'store' },
+    async compressContext(sessionId: string, input: { commandId: string }) {
+      posts++;
+      const command = {
+        id: input.commandId,
+        sessionId,
+        originStoreId: 'store',
+        kind: 'context.compress',
+        status: 'applied',
+        receipt: null,
+      } as Command;
+      commands.set(command.id, command);
+      return command;
+    },
+    async getCommand(id: string) {
+      gets++;
+      return commands.get(id)!;
+    },
+  } as unknown as AgentClient;
+  const host = new NativeCompression(client, () => {});
+  const submit = (i: number, session = 'session-' + i, focus = 'original full focus') =>
+    host.submit(
+      {
+        kind: 'compress',
+        storeId: 'store',
+        sessionId: session,
+        rootSessionId: session,
+        selectionId: 'selection-' + i,
+        compressionId: null,
+        focus,
+        commandId: 'command-' + i,
+      },
+      async () => {},
+    );
+  for (let i = 0; i < 130; i++) expect((await submit(i)).status).toBe('applied');
+  expect(host.submissionsFor({ storeId: 'store', sessionId: 'session-129' })).toHaveLength(1);
+  expect((await submit(0)).id).toBe('command-0');
+  expect(() => submit(0, 'other')).toThrow('compression_intent_already_saved');
+  expect((await host.lookup('command-0')).id).toBe('command-0');
+  expect(() => submit(0, 'session-0', 'different')).toThrow('compression_intent_already_saved');
+  const command = commands.get('command-0')!;
+  commands.set('command-0', { ...command, status: 'accepted' });
+  await expect(host.lookup('command-0')).rejects.toMatchObject({
+    code: 'compression_receipt_mismatch',
+  });
+  expect((await submit(0)).status).toBe('applied');
+  expect([posts, gets]).toEqual([130, 2]);
+});

@@ -5,6 +5,10 @@ import { AgentError, type Json, type RecoveryReport, type SessionReconciliation 
 import { uncertainFileEditBatches } from './file-edit-batch-recovery';
 import type { SqliteOperations } from './operations';
 import { recoveryOutcome } from './recovery-outcome';
+import {
+  recoveryPartialMessageIds,
+  unresolvedRecoveryExecutions,
+} from './recovery-report-frontier';
 
 type Input = Parameters<Store['reconcileSession']>[0];
 type Row = Record<string, string | number | bigint | null>;
@@ -301,14 +305,8 @@ export function reconcileSession(db: SqliteOperations, input: Input): SessionRec
     if (BigInt(session.owner_generation!) >= 9223372036854775807n)
       throw new AgentError('sequence_exhausted');
     const generation = String(BigInt(session.owner_generation!) + 1n);
-    const unknowns = db.rows(
-      "SELECT id FROM execution WHERE root_session_id=? AND state IN('planned','dispatching','running','outcome_unknown') AND state='outcome_unknown' ORDER BY id LIMIT 4097",
-      input.sessionId,
-    );
-    const partials = db.rows(
-      "SELECT m.id FROM message m JOIN session s ON s.id=m.session_id WHERE s.root_id=? AND m.status='incomplete' ORDER BY m.id LIMIT 4097",
-      input.sessionId,
-    );
+    const unknowns = unresolvedRecoveryExecutions(db, input.sessionId);
+    const partials = recoveryPartialMessageIds(db, executions);
     if (unknowns.length > 4096 || partials.length > 4096)
       throw new AgentError('recovery_too_large');
     const report: RecoveryReport = {
@@ -320,7 +318,7 @@ export function reconcileSession(db: SqliteOperations, input: Input): SessionRec
       settledExecutionIds: [],
       unknownExecutionIds: unknowns.map((row) => String(row.id)),
       cancelledExecutionIds: [],
-      partialMessageIds: partials.map((row) => String(row.id)),
+      partialMessageIds: partials,
       snapshotCursor: '',
     };
     const checkpoint: Checkpoint = {

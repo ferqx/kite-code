@@ -226,7 +226,7 @@ test('DB5 answer rows fail closed for forged PK, digests, phase, authority, dupl
       expect(await code(createProfileBackup(f))).toBe('backup_ui_invalid');
       expect(readFileSync(f.path)).toEqual(before);
     }
-    for (const kind of ['utf8', 'target', 'count', 'bytes', 'row'] as const) {
+    for (const kind of ['utf8', 'target', 'row'] as const) {
       reset();
       mutate(f.path, (db) => {
         if (kind === 'utf8') db.exec("UPDATE answer_intents SET state=CAST(x'ff' AS TEXT)");
@@ -240,32 +240,19 @@ test('DB5 answer rows fail closed for forged PK, digests, phase, authority, dupl
           );
         } else {
           db.exec('DELETE FROM answer_intents');
-          for (let i = 0; i < (kind === 'count' ? 129 : kind === 'bytes' ? 18 : 1); i++) {
-            const row = structuredClone(original[0]!);
-            row.intent.request.commandId = 'capacity-' + i;
-            row.intent.interaction.id = 'target-' + i;
-            if (kind !== 'count')
-              row.intent.request.answer = {
-                kind: 'approval',
-                decision: 'approve',
-                optionId: 'once',
-              };
-            if (kind !== 'count') {
-              const r = row as unknown as {
-                intent: { interaction: { kind: string }; request: { answer: unknown } };
-              };
-              r.intent.interaction.kind = 'question';
-              r.intent.request.answer = {
-                kind: 'question',
-                answers: { exact: '🙂'.repeat(kind === 'row' ? 1100000 : 250000) },
-              };
-            }
-            proofs(row);
-            db.query('INSERT INTO answer_intents VALUES(?,?)').run(
-              'capacity-' + i,
-              JSON.stringify(row),
-            );
-          }
+          const row = structuredClone(original[0]!);
+          row.intent.request.commandId = 'oversized-row';
+          row.intent.interaction.id = 'oversized-target';
+          const r = row as unknown as {
+            intent: { interaction: { kind: string }; request: { answer: unknown } };
+          };
+          r.intent.interaction.kind = 'question';
+          r.intent.request.answer = { kind: 'question', answers: { exact: '🙂'.repeat(1100000) } };
+          proofs(row);
+          db.query('INSERT INTO answer_intents VALUES(?,?)').run(
+            'oversized-row',
+            JSON.stringify(row),
+          );
         }
       });
       const before = readFileSync(f.path);
@@ -351,24 +338,31 @@ test('future DB/manifest fields and old version aliases reject DB5, including re
   }
 }, 30000);
 
-test('exactly 128 original unknown answer identities fit without clipping, and v7 format extras never grant DB5 authority', async () => {
+test('more than 128 identities and 16MiB of original answers fit without clipping, and v7 format extras never grant DB5 authority', async () => {
   const f = await fixture();
   try {
     const original = (await nodeAnswerAssets(f.root, f.profile, f.storeId)).records;
     mutate(f.path, (db) => {
       db.exec('DELETE FROM answer_intents');
-      for (let i = 0; i < 128; i++) {
+      for (let i = 0; i < 145; i++) {
         const row = structuredClone(original[0]!);
-        row.intent.request.commandId = 'bounded-' + i;
-        row.intent.interaction.id = 'bounded-target-' + i;
+        row.intent.request.commandId = `bounded-${i}`;
+        row.intent.interaction.id = `bounded-target-${i}`;
+        if (i < 18) {
+          const r = row as unknown as {
+            intent: { interaction: { kind: string }; request: { answer: unknown } };
+          };
+          r.intent.interaction.kind = 'question';
+          r.intent.request.answer = { kind: 'question', answers: { exact: '🙂'.repeat(250000) } };
+        }
         proofs(row);
-        db.query('INSERT INTO answer_intents VALUES(?,?)').run('bounded-' + i, JSON.stringify(row));
+        db.query('INSERT INTO answer_intents VALUES(?,?)').run(`bounded-${i}`, JSON.stringify(row));
       }
     });
     const rows = states(f.path),
       before = readFileSync(f.path),
       backup = await createProfileBackup(f);
-    expect(rows).toHaveLength(128);
+    expect(rows).toHaveLength(145);
     expect(states(join(backup.directory, 'desktop-private/data.sqlite'))).toEqual(rows);
     expect(readFileSync(f.path)).toEqual(before);
     expect((await inspectProfileBackup(backup)).manifest.version).toBe(7);
@@ -388,6 +382,42 @@ test('exactly 128 original unknown answer identities fit without clipping, and v
         mode: 0o600,
       });
       expect(await code(inspectProfileBackup(backup))).toBe('backup_invalid_manifest');
+    }
+  } finally {
+    f.close();
+  }
+}, 30000);
+
+test('mixed original unresolved and explicit v1 compact accepted receipts back up exactly; malformed compact rows fail closed', async () => {
+  const f = await fixture();
+  try {
+    const original = await nodeAnswerAssets(f.root, f.profile, f.storeId);
+    const row = original.records.find(
+      (record) => record.intent.interaction.id === 'original-question',
+    )!;
+    const { answer: _answer, ...request } = row.intent.request;
+    const compact = { receiptVersion: 1, phase: 'accepted', intent: { ...row.intent, request } };
+    mutate(f.path, (db) =>
+      db
+        .query('UPDATE answer_intents SET state=? WHERE command_id=?')
+        .run(JSON.stringify(compact), String(request.commandId)),
+    );
+    const expected = states(f.path);
+    const backup = await createProfileBackup(f);
+    expect(states(join(backup.directory, 'desktop-private/data.sqlite'))).toEqual(expected);
+    expect((await inspectProfileBackup(backup)).manifest).toEqual(backup.manifest);
+    for (const broken of [
+      { ...compact, receiptVersion: 2 },
+      { ...compact, phase: 'unknown' },
+      { ...compact, intent: { ...compact.intent, bodyDigest: 'bad' } },
+      { ...compact, intent: { ...compact.intent, request: { ...request, answer: null } } },
+    ]) {
+      mutate(f.path, (db) =>
+        db
+          .query('UPDATE answer_intents SET state=? WHERE command_id=?')
+          .run(JSON.stringify(broken), String(request.commandId)),
+      );
+      expect(await code(createProfileBackup(f))).toBe('backup_ui_invalid');
     }
   } finally {
     f.close();

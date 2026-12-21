@@ -5,13 +5,24 @@ import type { NativeApprovalNotice } from './native-approval-presentation';
 import { NativeToast } from './native-message';
 
 const identity = (notice: NativeApprovalNotice) =>
-  JSON.stringify([notice.key, notice.phase, notice.commandId, notice.retryable]);
+  JSON.stringify([
+    notice.key,
+    notice.phase,
+    notice.commandId,
+    notice.retryable,
+    notice.admission?.commandId,
+  ]);
 const errorText = (notice: NativeApprovalNotice) =>
-  notice.retryable
-    ? displayText('activity', 'approvalResponseNotSubmittedCheckTheCurrent')
-    : notice.phase === 'unknown'
-      ? displayText('activity', 'couldNotConfirmTheApprovalResponseIt')
-      : displayText('activity', 'approvalSubmissionFailedApprovalHasNotBeen');
+  notice.kind === 'question'
+    ? displayText(
+        'interaction',
+        notice.phase === 'unknown' ? 'answerSubmissionUnconfirmed' : 'answerSubmissionFailed',
+      )
+    : notice.retryable
+      ? displayText('activity', 'approvalResponseNotSubmittedCheckTheCurrent')
+      : notice.phase === 'unknown'
+        ? displayText('activity', 'couldNotConfirmTheApprovalResponseIt')
+        : displayText('activity', 'approvalSubmissionFailedApprovalHasNotBeen');
 
 type Props = {
   scope?: string;
@@ -89,7 +100,9 @@ function ApprovalToastScope({
         role: 'alert',
         text:
           lookup?.key === activeKey && lookup.failed
-            ? uiText('cannotVerifyTheOriginalApprovalResponseRight')
+            ? notice.kind === 'question'
+              ? errorText(notice)
+              : uiText('cannotVerifyTheOriginalApprovalResponseRight')
             : errorText(notice) +
               (pending.length > 1 ? uiText('additionalApprovalIssues', [pending.length - 1]) : ''),
         actions: [
@@ -123,7 +136,7 @@ function ApprovalToastScope({
         ],
       }}
       onDismiss={
-        notice.phase === 'unknown' && !notice.commandId
+        notice.admission || (notice.phase === 'unknown' && !notice.commandId)
           ? undefined
           : (id) => {
               if (!current.current.visible || id !== activeId || current.current.key !== activeKey)

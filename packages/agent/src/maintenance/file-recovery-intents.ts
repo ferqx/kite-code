@@ -203,8 +203,7 @@ export function verifyFileRecoveryIntentRecords(records: unknown): void {
   }
 }
 export function verifyDesktopFileRecoveryRows(db: Database): void {
-  const records: unknown[] = [];
-  let bytes = 0;
+  const commands = new Set<string>();
   try {
     for (const row of db
       .query<{ intent_id: string; state: string; state_hex: string }, []>(
@@ -214,16 +213,16 @@ export function verifyDesktopFileRecoveryRows(db: Database): void {
       if (
         typeof row.state !== 'string' ||
         Buffer.from(row.state).toString('hex').toUpperCase() !== row.state_hex ||
-        records.length >= 128
+        Buffer.byteLength(row.state) > 16 * 1024 * 1024
       )
         throw invalid();
-      bytes += Buffer.byteLength(row.state);
-      if (bytes > 16 * 1024 * 1024) throw invalid();
-      const value = JSON.parse(row.state);
-      if (verifyFileRecoveryIntent(value).intentId !== row.intent_id) throw invalid();
-      records.push(value);
+      const value = verifyFileRecoveryIntent(JSON.parse(row.state));
+      if (value.intentId !== row.intent_id) throw invalid();
+      for (const command of value.commands) {
+        if (commands.has(command)) throw invalid();
+        commands.add(command);
+      }
     }
-    verifyFileRecoveryIntentRecords(records);
   } catch {
     throw invalid();
   }
