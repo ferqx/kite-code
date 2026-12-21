@@ -14,7 +14,7 @@ import type {
   NativeSettingsRequestPort,
 } from './native-bridge';
 import { useNativeErrorFeedback } from './native-error-feedback';
-import { NativeGeneralSettings } from './native-general-settings';
+import { NativeEnvironmentSettings, NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
 import { NativeModelRoleSettingsPage } from './native-model-role-settings';
 import { NativeNetworkSettings } from './native-network-settings';
@@ -179,7 +179,10 @@ export function NativeSettingsWorkspace({
           onEscapeKeyDown={(event) => {
             if (
               event.target instanceof Element &&
-              event.target.hasAttribute('data-model-window-input')
+              (event.target.hasAttribute('data-model-window-input') ||
+                (event.target instanceof HTMLInputElement &&
+                  event.target.hasAttribute('data-settings-search') &&
+                  event.target.value))
             ) {
               event.preventDefault();
               return;
@@ -206,7 +209,9 @@ export function NativeSettingsWorkspace({
             setEditorHost={setEditorHost}
           >
             {page === 'general' ? (
-              <NativeGeneralSettings
+              <NativeGeneralSettings />
+            ) : page === 'environment' ? (
+              <NativeEnvironmentSettings
                 bridge={bridge}
                 generation={generation}
                 storeId={storeId}
@@ -237,37 +242,31 @@ export function NativeSettingsWorkspace({
                   ))}
                 </fieldset>
               </section>
-            ) : page === 'computer' || page === 'browser' ? (
-              <section className="general-settings">
-                <NativeSettingsHeading
-                  title={page === 'computer' ? copy('computerControl') : copy('browserControl')}
-                />
-                <NativeSkillsSettings
-                  bridge={bridge}
-                  generation={generation}
-                  storeId={storeId}
-                  panelHost={null}
-                  surface={page === 'computer' ? 'computer-use' : 'browser-use'}
-                />
+            ) : page === 'tools' ? (
+              <section className="general-settings" aria-label={copy('settingsTools')}>
+                <NativeSettingsHeading title={copy('settingsTools')} />
+                <div>
+                  {state.canReadWebSearch &&
+                    (storeId ? (
+                      <NativeBoundWebSearchSettings
+                        onWritingChange={onModelWritingChange}
+                        bridge={bridge}
+                        generation={generation}
+                        storeId={storeId}
+                        sessionId={state.webSearchSessionId}
+                      />
+                    ) : (
+                      <p role="status">{settingsCopy('webSearchSettingsUnsupportedForThis')}</p>
+                    ))}
+                  <NativeSkillsSettings
+                    bridge={bridge}
+                    generation={generation}
+                    storeId={storeId}
+                    panelHost={null}
+                    surface="controls"
+                  />
+                </div>
               </section>
-            ) : page === 'webSearch' ? (
-              state.canReadWebSearch && storeId ? (
-                <NativeBoundWebSearchSettings
-                  onWritingChange={onModelWritingChange}
-                  bridge={bridge}
-                  generation={generation}
-                  storeId={storeId}
-                  sessionId={state.webSearchSessionId}
-                />
-              ) : (
-                <section
-                  className="general-settings"
-                  aria-label={settingsCopy('webSearchSettings')}
-                >
-                  <NativeSettingsHeading title={copy('searchWeb')} />
-                  <p role="status">{settingsCopy('webSearchSettingsUnsupportedForThis')}</p>
-                </section>
-              )
             ) : page === 'modelRoles' ? (
               <NativeModelRoleSettingsPage
                 key={JSON.stringify([generation, storeId, selection?.session.id])}

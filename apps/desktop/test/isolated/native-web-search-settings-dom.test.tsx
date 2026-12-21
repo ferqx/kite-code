@@ -116,7 +116,7 @@ test('one provider selector uses only Service choices and reconciles pending, st
     expect(text()).not.toContain('备用搜索');
     expect(host.querySelector('input,fieldset')).toBeNull();
     expect(text()).not.toContain('管理提供商');
-    expect(host.querySelector('.web-search-preferences > :first-child.settings-row')).toBeTruthy();
+    expect(host.querySelector('.web-search-preferences.settings-row')).toBeTruthy();
     expect(writes).toHaveLength(0);
 
     const pending = Promise.withResolvers<SearchView>();

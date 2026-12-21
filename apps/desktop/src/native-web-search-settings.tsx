@@ -1,4 +1,3 @@
-import { NativeSettingsHeading } from './native-settings-heading';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 
 import './native-web-search-settings.css';
@@ -177,47 +176,44 @@ export function NativeWebSearchSettings({
         : '';
   return (
     <section
-      className="general-settings web-search-preferences"
+      className="web-search-preferences settings-row"
       aria-label={settingsCopy('webSearchSettings')}
       aria-busy={busy}
     >
-      <NativeSettingsHeading title={displayText('common', 'searchWeb')} />
-      <div className="settings-row">
-        <span>
-          <label htmlFor={field}>
-            <strong>{settingsCopy('searchProvider')}</strong>
-          </label>
-          <small id={`${field}-hint`} role={error ? 'alert' : undefined}>
-            {error || (facts ? selectionHint(facts, value) : null)}
-          </small>
-        </span>
-        {!facts && error ? (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              restoreFocus.current = true;
-              void read();
-            }}
-          >
-            {settingsCopy('webSearchSettingsReload')}
-          </Button>
-        ) : (
-          <NativeSettingsSelect
-            ref={trigger}
-            id={field}
-            aria-label={settingsCopy('searchProvider')}
-            aria-describedby={`${field}-hint`}
-            className="search-provider-trigger"
-            contentClassName="search-provider-menu"
-            disabled={busy || !editable}
-            value={options.some((option) => option.value === value) ? value : ''}
-            placeholder={placeholder}
-            options={options}
-            onValueChange={(next) => void save(next)}
-          />
-        )}
-      </div>
+      <span>
+        <label htmlFor={field}>
+          <strong>{displayText('common', 'searchWeb')}</strong>
+        </label>
+        <small id={`${field}-hint`} role={error ? 'alert' : undefined}>
+          {error || (facts ? selectionHint(facts, value) : null)}
+        </small>
+      </span>
+      {!facts && error ? (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            restoreFocus.current = true;
+            void read();
+          }}
+        >
+          {settingsCopy('webSearchSettingsReload')}
+        </Button>
+      ) : (
+        <NativeSettingsSelect
+          ref={trigger}
+          id={field}
+          aria-label={settingsCopy('searchProvider')}
+          aria-describedby={`${field}-hint`}
+          className="search-provider-trigger"
+          contentClassName="search-provider-menu"
+          disabled={busy || !editable}
+          value={options.some((option) => option.value === value) ? value : ''}
+          placeholder={placeholder}
+          options={options}
+          onValueChange={(next) => void save(next)}
+        />
+      )}
     </section>
   );
 }

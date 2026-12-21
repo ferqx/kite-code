@@ -168,12 +168,11 @@ export async function verifySettings(sample: {
   assert.deepEqual(navigationLabels, [
     '常规',
     '外观',
-    '提供商与模型',
-    '模型角色',
-    ...(navigationLabels.includes('网页搜索') ? ['网页搜索'] : []),
-    '电脑操控',
-    '浏览器',
-    '网络',
+    '模型与推理',
+    '工具与能力',
+    '执行环境',
+    '模型提供商',
+    '网络与安全',
   ]);
   const navigationAlignment = await settingsNavigation.getByRole('button').evaluateAll((nodes) =>
     nodes.map((node) => {
@@ -195,7 +194,7 @@ export async function verifySettings(sample: {
   const closeGraphic = await back.locator('svg').boundingBox();
   assert.ok(closeGraphic && closeGraphic.width === 15 && closeGraphic.height === 15);
   const providersLink = settingsNavigation.getByRole('button', {
-    name: '提供商与模型',
+    name: '模型提供商',
     exact: true,
   });
   await defaultIcon('provider category', providersLink.locator('svg'), providersLink, {
@@ -221,7 +220,7 @@ export async function verifySettings(sample: {
   assert.ok(focus.focusVisible);
   let unifiedVerification: unknown;
   if (settingsModels) {
-    await category('提供商与模型');
+    await category('模型提供商');
     const state = () => page.evaluate(() => window.liveAggregationFixture.settings('state'));
     const waitForState = async (
       ready: (snapshot: Awaited<ReturnType<typeof state>>) => boolean,
@@ -932,7 +931,7 @@ export async function verifySettings(sample: {
     assert.equal(await input.inputValue(), draft);
     await stage('settings-default-setup-closed');
     await openSettings();
-    await category('提供商与模型');
+    await category('模型提供商');
     await manager('Fixture Connection Updated').click();
     await toggle('model-a').waitFor();
     await page.waitForFunction(
@@ -1050,7 +1049,7 @@ export async function verifySettings(sample: {
     await expectResume();
     assert.equal(await input.inputValue(), draft);
     await openSettings();
-    await category('提供商与模型');
+    await category('模型提供商');
     await unresolved.getByRole('button', { name: '查看结果', exact: true }).waitFor();
     assert.equal(await page.locator('.desktop-settings-dialog [role="switch"]').count(), 0);
     await stage('settings-unknown-reopened');
@@ -1262,7 +1261,7 @@ export async function verifySettings(sample: {
     await stage('settings-queue-closed');
     assert.equal(await input.inputValue(), draft);
     await openSettings();
-    await category('提供商与模型');
+    await category('模型提供商');
     await manager('Fixture Connection Updated').click();
     await windowField.waitFor();
     assert.equal((await windowField.innerText()).trim(), '128K');
@@ -1333,14 +1332,14 @@ export async function verifySettings(sample: {
     };
   }
   const categoryChecks = [];
-  for (const name of ['常规', '外观', '网络', '提供商与模型']) {
-    await category(name, name === '网络');
+  for (const name of ['常规', '外观', '网络与安全', '模型提供商']) {
+    await category(name, name === '网络与安全');
     const pressed = await settingsNavigation
       .locator('button[aria-pressed="true"]')
       .allTextContents();
     assert.deepEqual(pressed, [name]);
     await stage(`settings-category-${name}`);
-    categoryChecks.push({ category: name, pressed, keyboard: name === '网络' });
+    categoryChecks.push({ category: name, pressed, keyboard: name === '网络与安全' });
   }
   await back.click();
   await page.locator('.desktop-settings-dialog').waitFor({ state: 'hidden' });

@@ -165,7 +165,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         assert.ok(saveBox && browseBox && labelBox);
         assert.equal(saveBox.width, browseBox.width);
         assert.ok(Math.abs(labelBox.x + labelBox.width / 2 - saveBox.x - saveBox.width / 2) < 0.5);
-        await openSettingsCategory(page, '提供商与模型');
+        await openSettingsCategory(page, '模型提供商');
         await page.evaluate(() => {
           const read = () => {
             const rect = (selector: string) => {

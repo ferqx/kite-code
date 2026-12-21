@@ -1,7 +1,7 @@
-.kite-client .web-search-preferences .settings-row > span {
+.kite-client .web-search-preferences.settings-row > span {
   min-inline-size: 0;
 }
-.kite-client .web-search-preferences .settings-row small {
+.kite-client .web-search-preferences.settings-row small {
   min-block-size: round(nearest, 1.5em, 1px);
 }
 .kite-client .search-provider-trigger {
@@ -18,7 +18,7 @@
   white-space: normal;
 }
 @container settings-content (max-width: 450px) {
-  .kite-client .desktop-settings .web-search-preferences .settings-row {
+  .kite-client .desktop-settings .web-search-preferences.settings-row {
     align-items: stretch;
     flex-direction: column;
     gap: 10px;

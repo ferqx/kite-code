@@ -22,7 +22,7 @@ async function openSettings(rootPage: import('playwright').Page) {
   const page = await openNativeSettingsPage(application, rootPage);
   const category = page
     .getByRole('navigation', { name: '设置分类', exact: true })
-    .getByRole('button', { name: '提供商与模型', exact: true });
+    .getByRole('button', { name: '模型提供商', exact: true });
   if ((await category.getAttribute('aria-pressed')) !== 'true') await category.click();
   return page;
 }

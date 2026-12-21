@@ -9,7 +9,19 @@ import { NativeSettingsSelect } from './native-settings-select';
 import { NativeShellSettings } from './native-shell-settings';
 import { NativeWorktreeSettings } from './native-worktree-settings';
 
-export function NativeGeneralSettings({
+export function NativeGeneralSettings() {
+  const copy = useTranslation('common');
+  return (
+    <section className="general-settings" aria-label={copy('generalSettings')}>
+      <NativeSettingsHeading title={copy('general')} />
+      <div>
+        <LanguageSetting />
+      </div>
+    </section>
+  );
+}
+
+export function NativeEnvironmentSettings({
   bridge,
   generation,
   storeId,
@@ -30,10 +42,9 @@ export function NativeGeneralSettings({
 
   const fieldId = useId();
   return (
-    <section className="general-settings" aria-label={copy('generalSettings')}>
-      <NativeSettingsHeading title={copy('general')} />
+    <section className="general-settings" aria-label={copy('executionEnvironment')}>
+      <NativeSettingsHeading title={copy('executionEnvironment')} />
       <div>
-        <LanguageSetting />
         <NativeFileApplicationSettings
           key={generation}
           id={`${fieldId}-field-1`}

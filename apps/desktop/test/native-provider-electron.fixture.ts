@@ -84,7 +84,7 @@ async function setDefaultModel(root: Page, page: Page, modelId: string, label: s
     { modelId, storeId },
   );
   assert.equal(readConfiguration().modelId, modelId);
-  await page.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await page.getByRole('button', { name: '模型提供商', exact: true }).click();
   await openConnectionModels(page, label);
   await page
     .getByRole('complementary', { name: `${label} 的模型管理`, exact: true })
@@ -213,7 +213,7 @@ try {
   await page.getByRole('button', { name: '信任所显示的范围', exact: true }).click();
   await page.getByText(/^工作区：w；信任状态：trusted；版本：/).waitFor();
   let settingsUi = await openNativeSettingsPage(app!, page);
-  await settingsUi.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
   const aliases = [
     ['compatible', 'OpenAI-compatible', 'model-a'],
     ['ollama', 'Ollama', ''],
@@ -307,7 +307,7 @@ try {
   // The old category switch remounted readers; reopen to observe the saved routes.
   await closeNativeSettingsPage(app!);
   settingsUi = await openNativeSettingsPage(app!, page);
-  await settingsUi.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
   for (const m of models) {
     await openConnectionModels(settingsUi, aliases.find(([alias]) => alias === m.provider)![1]);
     await settingsUi.getByRole('switch', { name: `启用模型 ${m.id}`, exact: true }).waitFor();
@@ -470,7 +470,7 @@ try {
   await choose('openai');
   await effort('high');
   settingsUi = await openNativeSettingsPage(app!, page);
-  await settingsUi.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
   settingsUi = await setDefaultModel(page, settingsUi, id('openai'), 'OpenAI');
   await until(
     async () => readConfiguration().modelId,
@@ -508,7 +508,7 @@ try {
   });
   await send('NATIVE_openai_next');
   settingsUi = await openNativeSettingsPage(app!, page);
-  await settingsUi.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
   settingsUi = await setDefaultModel(page, settingsUi, id('compatible'), 'OpenAI-compatible');
   await until(
     async () => readConfiguration().modelId,
@@ -552,7 +552,7 @@ try {
   await select('a');
   // Drop exactly the first completed physical save response; never replace its Service result.
   settingsUi = await openNativeSettingsPage(app!, page);
-  await settingsUi.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
   await settingsUi
     .getByRole('button', { name: '管理 OpenAI-compatible 的模型', exact: true })
     .click();
@@ -616,7 +616,7 @@ try {
   assert.equal(readConfiguration().modelId, id('compatible'));
   const before = Number(await (await fetch(`${control}/count`)).text());
   settingsUi = await openNativeSettingsPage(app!, page);
-  await settingsUi.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
   await settingsUi.getByRole('button', { name: '查看结果', exact: true }).click();
   await until(
     state,
@@ -663,7 +663,7 @@ try {
     t.cleanupTransport = () => transport;
   });
   settingsUi = await openNativeSettingsPage(app!, page);
-  await settingsUi.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
   await settingsUi
     .getByRole('button', { name: 'Updated provider 的更多操作', exact: true })
     .waitFor();

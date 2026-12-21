@@ -58,7 +58,7 @@ export default {
   'overrideAutoapprovalModelAndReasoningOtherwise':
     '自動承認用モデルと思考レベルを指定します。未設定時は高速または既定のモデルを使います。',
   'item0Unavailable': '{0}（利用不可）',
-  'modelRoles': 'モデルの役割',
+  'modelRoles': 'モデルと推論',
   'fastModel': '高速モデル',
   'forTitlesAndAutoapprovalDefaultsTo':
     'タイトルと自動承認に使用します。未設定時はチャットのモデルを使います。',
@@ -285,7 +285,7 @@ export default {
   'inputClearsOnSubmitTheKey': '送信時に入力を消去し、キーを再表示しません。',
   'providerAndModelSettings': 'プロバイダーとモデルの設定',
   'providerSettings': 'プロバイダー設定',
-  'providersModels': 'プロバイダーとモデル',
+  'providersModels': 'モデルプロバイダー',
   'provider': 'プロバイダー',
   'refreshProviders': 'プロバイダー設定を更新',
   'off': 'オフ',

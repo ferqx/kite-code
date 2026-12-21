@@ -214,7 +214,7 @@ export default {
   'osDeniedGitFileAccessCheckSource':
     'OS denied Git file access. Check source and destination permissions.',
   'defaultWorktreeFolderUnavailableCheckGeneralSettings':
-    'Default worktree folder unavailable. Check General settings.',
+    'Default worktree folder unavailable. Check Environment settings.',
   'destinationExistsOrUsedByAnotherWorktree': 'Destination exists or used by another worktree.',
   'invalidIndependentWorktreeDestinationCheckDefaultFolder':
     'Invalid independent worktree destination. Check default folder.',

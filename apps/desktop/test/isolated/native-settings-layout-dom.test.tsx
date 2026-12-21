@@ -103,17 +103,16 @@ test('settings routes share a retained list and a separate editor host in one wo
     await press(appearance);
     expect(document.activeElement === back).toBe(true);
     await act(async () => root.render(<Fixture webSearch />));
-    expect(button('网页搜索')).toBeDefined();
+    expect(button('工具与能力')).toBeDefined();
     const categories = [...target.querySelectorAll('.native-settings-rail nav button')];
     expect(categories.map((category) => category.textContent)).toEqual([
       '常规',
       '外观',
-      '提供商与模型',
-      '模型角色',
-      '网页搜索',
-      '电脑操控',
-      '浏览器',
-      '网络',
+      '模型与推理',
+      '工具与能力',
+      '执行环境',
+      '模型提供商',
+      '网络与安全',
     ]);
     for (const category of categories) {
       expect(category.getAttribute('data-variant')).toBe('plain');
@@ -121,12 +120,12 @@ test('settings routes share a retained list and a separate editor host in one wo
       expect(category.className).not.toContain('hover:');
     }
 
-    expect(button('网络').closest('section')?.getAttribute('aria-label')).toBe('数据与隐私');
+    expect(button('网络与安全').closest('section')?.getAttribute('aria-label')).toBe('连接');
     expect(button('外观').closest('section')?.getAttribute('aria-label')).toBe('应用');
-    await press(button('网络'));
+    await press(button('网络与安全'));
     expect(target.querySelector('[data-current-page]')?.textContent).toBe('network');
-    expect(button('网络').getAttribute('aria-pressed')).toBe('true');
-    await press(button('模型角色'));
+    expect(button('网络与安全').getAttribute('aria-pressed')).toBe('true');
+    await press(button('模型与推理'));
     const list = target.querySelector('.settings-content');
     const editor = target.querySelector('.settings-editor-panel');
     expect(list?.parentElement).toBe(editor?.parentElement);
@@ -134,18 +133,18 @@ test('settings routes share a retained list and a separate editor host in one wo
     expect(target.querySelector('.settings-content')).toBe(list);
     expect(editor?.querySelector('.right-sidebar h2')?.textContent).toBe('Editor');
     expect(editor?.querySelector('.right-sidebar-close')).toBeNull();
-    expect(expectBack('list', '模型角色')).toBe(back);
+    expect(expectBack('list', '模型与推理')).toBe(back);
     expect(closeButtons()).toEqual([close]);
     await press(back);
     expect(editor?.childElementCount).toBe(0);
     expect(target.querySelector('.settings-content')).toBe(list);
     expect(expectBack('categories', '设置')).toBe(back);
     await press(button('Open editor'));
-    expect(expectBack('list', '模型角色')).toBe(back);
-    await press(button('提供商与模型'));
+    expect(expectBack('list', '模型与推理')).toBe(back);
+    await press(button('模型提供商'));
     expect(expectBack('categories', '设置')).toBe(back);
     await press(button('Open editor'));
-    expect(expectBack('list', '提供商与模型')).toBe(back);
+    expect(expectBack('list', '模型提供商')).toBe(back);
     await press(back);
     expect(expectBack('categories', '设置')).toBe(back);
     expect(closes).toBe(0);

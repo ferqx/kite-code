@@ -1839,6 +1839,15 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expectPressBackground(generalCategory, selectedBackground, selectedBackground);
       await expectPressBackground(appearanceCategory, highlightBackground, transparent);
       await expectNavigationBackground(generalCategory, selectedBackground);
+      const settingsSearch = page.getByRole('searchbox', { name: '搜索设置' });
+      await settingsSearch.fill('浏览器');
+      await expect(settingsActions).toHaveText(['工具与能力']);
+      await settingsSearch.press('Escape');
+      await expect(settingsSearch).toHaveValue('');
+      await settingsSearch.fill('工作树');
+      await page.getByRole('button', { name: '执行环境', exact: true }).click();
+      await expect(settingsSearch).toHaveValue('');
+      await expect(page.getByRole('combobox', { name: '默认文件打开位置' })).toBeVisible();
       await appearanceCategory.click();
       await expect(appearanceCategory).toHaveAttribute('aria-pressed', 'true');
       await expectNavigationBackground(appearanceCategory, selectedBackground);

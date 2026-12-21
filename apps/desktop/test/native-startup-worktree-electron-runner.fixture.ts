@@ -710,7 +710,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       );
       const dialog = settingsPage.getByRole('dialog', { name: '设置', exact: true });
       await dialog.waitFor();
-      await dialog.getByRole('button', { name: '常规', exact: true }).click();
+      await dialog.getByRole('button', { name: '执行环境', exact: true }).click();
       const directory = dialog.getByRole('textbox', { name: '默认工作树目录', exact: true });
       await directory.waitFor();
       await waitFor(

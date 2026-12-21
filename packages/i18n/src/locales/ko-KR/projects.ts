@@ -206,7 +206,7 @@ export default {
     '작업 트리 생성 승인 미확인. 권한 확인 필요.',
   'osDeniedGitFileAccessCheckSource': 'OS가 Git 파일 접근 거부. 원본과 대상 권한 확인 필요.',
   'defaultWorktreeFolderUnavailableCheckGeneralSettings':
-    '기본 작업 트리 폴더 사용 불가. 일반 설정을 확인하세요.',
+    '기본 작업 트리 폴더 사용 불가. 실행 환경을 확인하세요.',
   'destinationExistsOrUsedByAnotherWorktree':
     '대상이 이미 있거나 다른 작업 트리에서 사용 중입니다.',
   'invalidIndependentWorktreeDestinationCheckDefaultFolder':

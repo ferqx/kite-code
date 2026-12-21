@@ -301,3 +301,12 @@
     gap: 14px;
   }
 }
+.kite-client .native-settings-rail > input[type="search"] {
+  width: 100%;
+  margin-block: 0 12px;
+  background: var(--background);
+}
+.kite-client .native-settings-rail > [role="status"] {
+  color: var(--muted-foreground);
+  padding-inline: 8px;
+}

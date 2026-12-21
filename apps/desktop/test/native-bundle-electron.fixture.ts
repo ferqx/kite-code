@@ -208,7 +208,7 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   await externalPreview.waitFor({ state: 'hidden' });
   console.log('native_driver_stage: project-external image decoded after a missing-link error');
   assert.equal(await (await fetch(`${control}/count`)).text(), '4');
-  const models = await openSettingsCategory(page, '提供商与模型');
+  const models = await openSettingsCategory(page, '模型提供商');
   await models.getByRole('region', { name: '提供商与模型设置', exact: true }).waitFor();
   const modelFacts = await page.evaluate(async () => {
     return await window.kiteNative!.request({
@@ -223,7 +223,7 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   assert.ok(
     modelFacts.models.some((model) => model.id === 'fixed' && model.enabled && model.configured),
   );
-  const settings = await openSettingsCategory(page, '常规');
+  const settings = await openSettingsCategory(page, '执行环境');
   const editor = settings.getByRole('combobox', {
     name: '默认文件打开位置',
     exact: true,
@@ -362,7 +362,7 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   await page.getByRole('button', { name: '关闭标签页：变更', exact: true }).focus();
   await page.keyboard.press('Escape');
   await changesPanel.waitFor({ state: 'hidden' });
-  const reopenedSettings = await openSettingsCategory(page, '常规');
+  const reopenedSettings = await openSettingsCategory(page, '执行环境');
   assert.equal(
     (
       await reopenedSettings

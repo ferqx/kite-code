@@ -58,7 +58,7 @@ export default {
   'overrideAutoapprovalModelAndReasoningOtherwise':
     '자동 승인 모델과 추론 수준을 지정합니다. 미설정 시 빠른 모델 또는 기본 모델을 사용합니다.',
   'item0Unavailable': '{0}(사용 불가)',
-  'modelRoles': '모델 역할',
+  'modelRoles': '모델 및 추론',
   'fastModel': '빠른 모델',
   'forTitlesAndAutoapprovalDefaultsTo': '제목과 자동 승인에 사용합니다. 기본값은 채팅 모델입니다.',
   'useDefaultModel': '기본 모델 사용',
@@ -281,7 +281,7 @@ export default {
   'inputClearsOnSubmitTheKey': '제출 시 입력을 지우고 키를 다시 표시하지 않습니다.',
   'providerAndModelSettings': '공급자 및 모델 설정',
   'providerSettings': '공급자 설정',
-  'providersModels': '공급자 및 모델',
+  'providersModels': '모델 제공업체',
   'provider': '공급자',
   'refreshProviders': '공급자 설정 새로고침',
   'off': '끄기',

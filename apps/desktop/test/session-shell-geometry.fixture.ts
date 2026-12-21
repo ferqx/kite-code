@@ -1231,7 +1231,7 @@ export async function verifySwitchGeometry(browser: Browser, url: string, artifa
 
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
-        await openSettingsCategory(page, '提供商与模型');
+        await openSettingsCategory(page, '模型提供商');
         await page.getByRole('button', { name: '管理 Demo Service 的模型', exact: true }).click();
         await page.waitForTimeout(220);
         const popupOff = await observe('启用模型 demo-a');

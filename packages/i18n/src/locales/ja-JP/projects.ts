@@ -212,7 +212,7 @@ export default {
   'osDeniedGitFileAccessCheckSource':
     'OS が Git アクセスを拒否しました。両方の権限を確認してください。',
   'defaultWorktreeFolderUnavailableCheckGeneralSettings':
-    '既定のワークツリーを利用できません。一般設定を確認してください。',
+    '既定のワークツリーを利用できません。実行環境を確認してください。',
   'destinationExistsOrUsedByAnotherWorktree': '保存先が存在するか別のワークツリーが使用中です。',
   'invalidIndependentWorktreeDestinationCheckDefaultFolder':
     '独立ワークツリーに不適切です。既定フォルダーを確認してください。',

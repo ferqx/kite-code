@@ -15,7 +15,7 @@ Object.assign(globalThis, { window: bootstrap.window, document: bootstrap.window
 const { createRoot } = await import('react-dom/client');
 const { ErrorFeedbackContext, MessageContent } = await import('@kite-ai/ui/desktop');
 const { NativeNetworkSettings } = await import('../../src/native-network-settings');
-const { NativeGeneralSettings } = await import('../../src/native-general-settings');
+const { NativeEnvironmentSettings } = await import('../../src/native-general-settings');
 const { NativeModelOutputMessage } = await import('../../src/native-model-output-message');
 Object.assign(globalThis, initialGlobals);
 bootstrap.window.close();
@@ -90,7 +90,7 @@ test('General keeps the Windows Shell choice through failed preparation and upda
     act(async () =>
       f.root.render(
         <ErrorFeedbackContext.Provider value={reportError}>
-          <NativeGeneralSettings
+          <NativeEnvironmentSettings
             bridge={bridge}
             generation={1}
             storeId="store"
@@ -213,7 +213,7 @@ test('General shows a working-tree spinner only while saving the directory', asy
   try {
     await act(async () =>
       f.root.render(
-        <NativeGeneralSettings
+        <NativeEnvironmentSettings
           bridge={bridge}
           generation={1}
           storeId="store"
@@ -271,7 +271,7 @@ test('General shows detected applications with icons and selects a detected targ
   const render = (editor: 'auto' | 'system-default') =>
     act(async () =>
       f.root.render(
-        <NativeGeneralSettings
+        <NativeEnvironmentSettings
           bridge={bridge}
           generation={1}
           editor={editor}
@@ -284,10 +284,8 @@ test('General shows detected applications with icons and selects a detected targ
     expect(f.host.textContent).toContain('默认文件打开位置');
     expect(f.host.textContent).not.toContain('模型');
     const rows = f.host.querySelectorAll('.settings-row');
-    expect(rows).toHaveLength(2);
-    expect(rows[0]?.querySelector('[role="combobox"]')?.getAttribute('aria-label')).toBe(
-      '界面语言',
-    );
+    expect(rows).toHaveLength(1);
+    expect(f.host.textContent).not.toContain('界面语言');
     const editor = f.host.querySelector('[role="combobox"][aria-label="默认文件打开位置"]')!;
     expect(editor.textContent).toBe('VS Code');
     expect(editor.querySelector('img')?.getAttribute('src')).toBe(icon);
@@ -438,7 +436,7 @@ test('network TLS preference reads and saves explicit toggles for the active sto
   try {
     await act(async () =>
       f.root.render(
-        <NativeGeneralSettings
+        <NativeEnvironmentSettings
           bridge={bridge}
           generation={1}
           storeId="store"
@@ -451,7 +449,7 @@ test('network TLS preference reads and saves explicit toggles for the active sto
     await act(async () =>
       f.root.render(<NativeNetworkSettings bridge={bridge} generation={1} storeId="store" />),
     );
-    expect(f.host.querySelector('section[aria-label="网络"]')).not.toBeNull();
+    expect(f.host.querySelector('section[aria-label="网络与安全"]')).not.toBeNull();
     const button = f.host.querySelector<HTMLButtonElement>('[aria-label="跳过 SSL 证书校验"]')!;
     expect(button.getAttribute('aria-checked')).toBe('false');
     for (const next of [true, false]) {

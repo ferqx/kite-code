@@ -207,7 +207,7 @@ export default {
   'osDeniedGitFileAccessCheckSource':
     '操作系統拒絕了 Git 的檔案存取。請檢查來源儲存庫和目標目錄的權限。',
   'defaultWorktreeFolderUnavailableCheckGeneralSettings':
-    '預設工作樹目錄不可用。請在設定的「常規」中檢查目錄。',
+    '預設工作樹目錄不可用。請在設定的「執行環境」中檢查目錄。',
   'destinationExistsOrUsedByAnotherWorktree': '目標目錄已存在或已被其他工作樹佔用。',
   'invalidIndependentWorktreeDestinationCheckDefaultFolder':
     '目標目錄不適合儲存獨立的工作樹。請檢查預設工作樹目錄。',

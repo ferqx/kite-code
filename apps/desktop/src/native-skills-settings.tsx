@@ -211,7 +211,7 @@ export function NativeSkillsSettings({
   query?: string;
   listFocus?: RefObject<HTMLElement | null>;
   onTry?(draft: string): void;
-  surface: 'catalogue' | 'switches' | 'computer-use' | 'browser-use';
+  surface: 'catalogue' | 'switches' | 'controls';
 }) {
   const settingsCopy = useTranslation('settings');
 
@@ -564,7 +564,7 @@ export function NativeSkillsSettings({
     [scope, skillId, skillVersion, revision],
   );
   useEffect(() => {
-    if (surface !== 'computer-use' && skillId !== 'computer-use') return;
+    if (surface !== 'controls' && skillId !== 'computer-use') return;
     const refreshAccess = () => {
       if (!enablementFlight.current) setRefresh((value) => value + 1);
     };
@@ -806,24 +806,24 @@ export function NativeSkillsSettings({
     };
   }, [detailId, marketDetailId, projectId, panelHost, editorControl, listFocus]);
 
-  if (surface === 'computer-use' || surface === 'browser-use') {
-    const skill = userEntries?.find((item) => item.id === surface && isNativeBuiltinSkill(item));
+  const control = (id: 'computer-use' | 'browser-use') => {
+    const skill = userEntries?.find((item) => item.id === id && isNativeBuiltinSkill(item));
     const title =
-      surface === 'computer-use'
+      id === 'computer-use'
         ? settingsCopy('allowComputerControl')
         : settingsCopy('allowBrowserControl');
     const failed = !canRead || !!error || (!busy && !skill);
     return (
-      <div className="settings-row" aria-busy={busy || changingSkill}>
+      <div key={id} className="settings-row" aria-busy={busy || changingSkill}>
         <span>
           <strong>{title}</strong>
           <small>
-            {surface === 'computer-use'
+            {id === 'computer-use'
               ? settingsCopy('computerControlHint')
               : settingsCopy('browserControlHint')}
           </small>
           {failed && (
-            <small role="alert">{settingsCopy('controlStatusUnavailable', { 0: surface })}</small>
+            <small role="alert">{settingsCopy('controlStatusUnavailable', { 0: id })}</small>
           )}
         </span>
         {failed ? (
@@ -845,7 +845,15 @@ export function NativeSkillsSettings({
         ) : null}
       </div>
     );
-  }
+  };
+
+  if (surface === 'controls')
+    return (
+      <>
+        {control('browser-use')}
+        {control('computer-use')}
+      </>
+    );
 
   const builtins = catalogue ? (matchingSkills?.filter(isNativeBuiltinSkill) ?? []) : [];
   const personal =

@@ -1,5 +1,6 @@
 import {
   Button,
+  Input,
   SettingsNavigationIcon,
   SidebarNavigationAction,
   SidebarNavigationHeading,
@@ -17,9 +18,8 @@ export type NativeSettingsPage =
   | 'network'
   | 'providers'
   | 'modelRoles'
-  | 'computer'
-  | 'browser'
-  | 'webSearch';
+  | 'tools'
+  | 'environment';
 
 export function NativeSettingsLayout({
   page,
@@ -49,17 +49,50 @@ export function NativeSettingsLayout({
     appearance: { label: copy('appearance'), icon: 'appearance' },
     providers: { label: copy('providers'), icon: 'providers' },
     modelRoles: { label: copy('roles'), icon: 'roles' },
-    computer: { label: copy('computerControl'), icon: 'computer' },
-    browser: { label: copy('browserControl'), icon: 'browser' },
-    webSearch: { label: copy('searchWeb'), icon: 'webSearch' },
+    tools: { label: copy('settingsTools'), icon: 'tools' },
+    environment: { label: copy('executionEnvironment'), icon: 'environment' },
   } as const;
 
   const groups = [
     { label: copy('app'), pages: ['general', 'appearance'] },
-    { label: copy('extensions'), pages: ['providers', 'modelRoles', 'webSearch'] },
-    { label: copy('controlIntegrations'), pages: ['computer', 'browser'] },
-    { label: copy('dataAndPrivacy'), pages: ['network'] },
+    { label: copy('settingsAgent'), pages: ['modelRoles', 'tools'] },
+    { label: copy('settingsWorkspace'), pages: ['environment'] },
+    { label: copy('settingsConnections'), pages: ['providers', 'network'] },
   ] as const;
+  const [search, setSearch] = useState('');
+  const settings = useTranslation('settings');
+  const language = useTranslation('language');
+  const keywords = {
+    general: [language('language')],
+    appearance: [copy('theme')],
+    environment: [copy('openWith'), copy('shell'), copy('defaultTree')],
+    tools: [
+      copy('computerControl'),
+      copy('browserControl'),
+      settings('allowBrowserControl'),
+      settings('allowComputerControl'),
+      ...(canReadWebSearch ? [copy('searchWeb'), settings('searchProvider')] : []),
+    ],
+    modelRoles: [
+      settings('fastModel'),
+      settings('chatTitles'),
+      settings('automaticApproval'),
+      settings('reasoningEffort'),
+    ],
+    providers: ['API', 'HTTP'],
+    network: ['MCP', settings('skipMcpTls')],
+  };
+  const query = search.trim().toLowerCase();
+  const visibleGroups = groups
+    .map(({ label, pages }) => ({
+      label,
+      pages: pages.filter((key) =>
+        [label, categories[key].label, ...keywords[key]].some((value) =>
+          value.toLowerCase().includes(query),
+        ),
+      ),
+    }))
+    .filter((group) => group.pages.length);
 
   const listNames: Partial<Record<NativeSettingsPage, string>> = {
     providers: copy('providers'),
@@ -98,6 +131,7 @@ export function NativeSettingsLayout({
   const moveFocus = useRef(false);
   const goToCategories = () => {
     moveFocus.current = true;
+    setSearch('');
     setShowCategories(true);
   };
   useLayoutEffect(() => {
@@ -146,13 +180,29 @@ export function NativeSettingsLayout({
         </Button>
       </header>
       <aside className="native-settings-rail">
+        <Input
+          data-settings-search=""
+          type="search"
+          aria-label={copy('searchSettings')}
+          placeholder={copy('searchSettings')}
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && search) {
+              event.preventDefault();
+              event.stopPropagation();
+              setSearch('');
+            }
+          }}
+        />
+        {!visibleGroups.length && <p role="status">{copy('noSettingsFound')}</p>}
         <SidebarNavigationList aria-label={copy('categories')} ref={categoriesNav}>
-          {groups.map((group) => (
-            <SidebarNavigationList as="section" key={group.pages[0]} aria-label={group.label}>
+          {visibleGroups.map((group) => (
+            <SidebarNavigationList as="section" key={group.label} aria-label={group.label}>
               <SidebarNavigationHeading label={group.label} />
               {group.pages.map((key) => {
                 const { label, icon } = categories[key];
-                if (key === 'webSearch' && !canReadWebSearch) return null;
+
                 return (
                   <SidebarNavigationAction
                     key={key}
@@ -166,6 +216,7 @@ export function NativeSettingsLayout({
                     aria-pressed={page === key}
                     disabled={navigationDisabled}
                     onClick={() => {
+                      setSearch('');
                       if (page !== key) onPageChange(key);
                       if (showCategories) moveFocus.current = true;
                       setShowCategories(false);

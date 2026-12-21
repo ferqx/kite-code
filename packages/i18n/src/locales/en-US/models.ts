@@ -59,7 +59,7 @@ export default {
   'overrideAutoapprovalModelAndReasoningOtherwise':
     'Choose a model and reasoning effort for automatic approval. By default, Kite uses the fast model or the default model.',
   'item0Unavailable': '{0} (unavailable)',
-  'modelRoles': 'Model roles',
+  'modelRoles': 'Models & reasoning',
   'fastModel': 'Fast model',
   'forTitlesAndAutoapprovalDefaultsTo':
     'Used for chat titles and automatic approval. Defaults to the chat model.',
@@ -288,7 +288,7 @@ export default {
   'inputClearsOnSubmitTheKey': 'Input clears on submit. The key is never shown again.',
   'providerAndModelSettings': 'Provider and model settings',
   'providerSettings': 'Provider settings',
-  'providersModels': 'Providers & models',
+  'providersModels': 'Model providers',
   'provider': 'Provider',
   'refreshProviders': 'Refresh providers',
   'off': 'Off',

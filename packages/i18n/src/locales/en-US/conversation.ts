@@ -107,9 +107,9 @@ export default {
   'nextSection': 'Next section',
   'cannotOpenFileCheckExistenceAndPermissions':
     'Cannot open file. Check existence and permissions.',
-  'appFailedToOpenFileCheckOr': 'App failed to open file. Check or change it in General.',
-  'appUnavailableChooseAnotherInGeneral': 'App unavailable. Choose another in General.',
-  'unsupportedFileTypeChangeAppInGeneral': 'Unsupported file type. Change app in General.',
+  'appFailedToOpenFileCheckOr': 'App failed to open file. Check or change it in Environment.',
+  'appUnavailableChooseAnotherInGeneral': 'App unavailable. Choose another in Environment.',
+  'unsupportedFileTypeChangeAppInGeneral': 'Unsupported file type. Change app in Environment.',
   'cannotOpenFolderCheckExistenceAndAccess': 'Cannot open folder. Check existence and access.',
   'systemCouldNotOpenFolderRetry': 'System could not open folder. Retry.',
   'projectMissingSelectAgain': 'Project missing. Select again.',

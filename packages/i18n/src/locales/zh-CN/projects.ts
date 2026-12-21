@@ -205,7 +205,7 @@ export default {
   'osDeniedGitFileAccessCheckSource':
     '操作系统拒绝了 Git 的文件访问。请检查来源仓库和目标目录的权限。',
   'defaultWorktreeFolderUnavailableCheckGeneralSettings':
-    '默认工作树目录不可用。请在设置的「常规」中检查目录。',
+    '默认工作树目录不可用。请在设置的「执行环境」中检查目录。',
   'destinationExistsOrUsedByAnotherWorktree': '目标目录已存在或已被其他工作树占用。',
   'invalidIndependentWorktreeDestinationCheckDefaultFolder':
     '目标目录不适合保存独立的工作树。请检查默认工作树目录。',

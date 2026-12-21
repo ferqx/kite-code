@@ -66,12 +66,11 @@ test('all Settings categories render a consistent heading and detail retains its
     const categories = [
       ['常规', '常规'],
       ['外观', '外观'],
-      ['提供商与模型', '提供商与模型'],
-      ['模型角色', '模型角色'],
-      ['网页搜索', '网页搜索'],
-      ['电脑操控', '电脑操控'],
-      ['浏览器', '浏览器'],
-      ['网络', '网络'],
+      ['模型与推理', '模型与推理'],
+      ['工具与能力', '工具与能力'],
+      ['执行环境', '执行环境'],
+      ['模型提供商', '模型提供商'],
+      ['网络与安全', '网络与安全'],
     ] as const;
     const nav = [...doc.querySelectorAll<HTMLButtonElement>('.native-settings-rail nav button')];
     expect(nav.map((button) => button.textContent)).toEqual(categories.map(([label]) => label));
@@ -83,6 +82,11 @@ test('all Settings categories render a consistent heading and detail retains its
       const headings = doc.querySelectorAll(
         '.settings-content > section > header.native-settings-heading',
       );
+      if (category === '工具与能力') {
+        expect(doc.querySelector('.web-search-preferences')).not.toBeNull();
+        expect(doc.querySelector('.settings-content')?.textContent).toContain('允许控制浏览器');
+        expect(doc.querySelector('.settings-content')?.textContent).toContain('允许操控电脑');
+      }
       expect(headings).toHaveLength(1);
       expect(headings[0]?.querySelector('h2')?.textContent).toBe(title);
       expect(headings[0]?.querySelector('p')).toBeNull();

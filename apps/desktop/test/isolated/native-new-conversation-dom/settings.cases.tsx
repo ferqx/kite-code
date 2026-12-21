@@ -740,10 +740,11 @@ export function registerSettingsTests() {
       expect(navigationButtons.map((button) => button.textContent)).toEqual([
         '常规',
         '外观',
-        '提供商与模型',
-        '模型角色',
-        '电脑操控',
-        '浏览器',
+        '模型与推理',
+        '工具与能力',
+        '执行环境',
+        '模型提供商',
+        '网络与安全',
       ]);
       for (const button of navigationButtons) {
         expect(button.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(1);
@@ -756,7 +757,7 @@ export function registerSettingsTests() {
       expect(f.input('当前会话私有草稿')).toBe(input);
       expect(promptValue(input)).toBe('unsent settings draft 雪🙂');
       const modelReads = f.calls.filter((call) => call.method === 'settings.models.read').length;
-      await f.click('提供商与模型');
+      await f.click('模型提供商');
       expect(f.calls.filter((call) => call.method === 'settings.models.read')).toHaveLength(
         modelReads + 1,
       );
@@ -839,7 +840,7 @@ export function registerSettingsTests() {
       expect(conversationReads()).toEqual([...reads, catchUp]);
       expect(historyReads()).toHaveLength(before + 1);
       await openSettings();
-      await f.click('提供商与模型');
+      await f.click('模型提供商');
       expect(f.calls.filter((call) => call.method === 'settings.models.read')).toHaveLength(
         modelReads + 2,
       );
@@ -892,7 +893,7 @@ export function registerSettingsTests() {
       await f.edit('provider settings draft', '当前会话私有草稿');
       const input = f.input('当前会话私有草稿');
       await f.click('打开设置');
-      await f.click('提供商与模型');
+      await f.click('模型提供商');
       await f.click('新增提供商');
       const shell = f.host.querySelector('.desktop-settings')!;
       const main = shell.querySelector('.settings-content')!;
@@ -963,7 +964,7 @@ export function registerSettingsTests() {
       await f.click('常规');
       await f.click('放弃更改');
       expect(rail.querySelector('form')).toBeNull();
-      await f.click('提供商与模型');
+      await f.click('模型提供商');
       expect(rail.querySelector('form')).toBeNull();
       await f.click('新增提供商');
       expect(rail.querySelector<HTMLInputElement>('[aria-label="API key"]')!.value).toBe('');

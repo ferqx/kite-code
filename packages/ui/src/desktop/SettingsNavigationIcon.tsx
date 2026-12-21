@@ -2,7 +2,9 @@ import {
   ArrowLeft02Icon,
   BookOpen01Icon,
   BrowserIcon,
+  CommandLineIcon,
   Cursor01Icon,
+  DashboardSquare01Icon,
   Globe02Icon,
   Link01Icon,
   PlugSocketIcon,
@@ -13,6 +15,8 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react';
 
 const icons = {
+  tools: DashboardSquare01Icon,
+  environment: CommandLineIcon,
   computer: Cursor01Icon,
   browser: BrowserIcon,
   back: ArrowLeft02Icon,

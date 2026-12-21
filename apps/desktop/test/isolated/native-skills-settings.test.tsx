@@ -14,7 +14,7 @@ import { prepareDesktopDom } from '../native-page-dom.fixture';
 import { selectAction } from './native-plugins-settings-dom/fixture';
 
 type GlobalView = {
-  surface?: 'browser-use' | 'computer-use';
+  surface?: 'controls';
   onTry?(draft: string): void;
   storeId?: string;
   canRead?: boolean;
@@ -1290,10 +1290,11 @@ test('integration settings retry and reconcile only the selected built-in skill'
       },
     };
     const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    await render(bridge, { surface: 'browser-use' });
+    await render(bridge, { surface: 'controls' });
     expect(host.textContent).toContain('重试');
     offline = false;
     await act(async () => host.querySelector('button')!.click());
+    expect(host.querySelectorAll('[role="switch"]')).toHaveLength(2);
     const browser = toggle();
     expect(browser.getAttribute('aria-label')).toBe('允许控制浏览器');
     expect(browser.getAttribute('aria-checked')).toBe('true');
@@ -1301,13 +1302,12 @@ test('integration settings retry and reconcile only the selected built-in skill'
     expect(disabled.has('browser-use')).toBe(true);
     expect(toggle()).toBe(browser);
     expect(toggle().getAttribute('aria-checked')).toBe('false');
-    await render(bridge, { surface: 'computer-use' });
-    expect(toggle().getAttribute('aria-label')).toBe('允许操控电脑');
-    expect(toggle().getAttribute('aria-checked')).toBe('true');
-    await act(async () => toggle().click());
+    const computer = host.querySelector<HTMLButtonElement>('[aria-label="允许操控电脑"]')!;
+    expect(computer.getAttribute('aria-checked')).toBe('true');
+    await act(async () => computer.click());
     expect(disabled.has('computer-use')).toBe(true);
-    await render(bridge, { surface: 'browser-use' });
-    await act(async () => toggle().click());
+    expect(computer.getAttribute('aria-checked')).toBe('false');
+    await act(async () => browser.click());
     expect([...disabled]).toEqual(['computer-use']);
   });
 });
@@ -1336,7 +1336,7 @@ test('computer access denial stays off and returning from System Settings rechec
         ]);
       },
     };
-    await render(bridge, { surface: 'computer-use', onError: (message) => errors.push(message) });
+    await render(bridge, { surface: 'controls', onError: (message) => errors.push(message) });
     const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(toggle().getAttribute('aria-checked')).toBe('false');
     await act(async () => toggle().click());

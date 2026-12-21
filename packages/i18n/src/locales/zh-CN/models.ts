@@ -51,7 +51,7 @@ export default {
   'overrideAutoapprovalModelAndReasoningOtherwise':
     '覆盖用于默认自动审批的模型与思考强度；未覆盖时跟随快速模型或默认模型。',
   'item0Unavailable': '{0}（当前不可用）',
-  'modelRoles': '模型角色',
+  'modelRoles': '模型与推理',
   'fastModel': '快速模型',
   'forTitlesAndAutoapprovalDefaultsTo':
     '用于会话标题与默认自动审批；未配置时跟随会话所选默认模型。',
@@ -265,7 +265,7 @@ export default {
   'inputClearsOnSubmitTheKey': '提交后清空输入，密钥不会回显。',
   'providerAndModelSettings': '提供商与模型设置',
   'providerSettings': '提供商设置',
-  'providersModels': '提供商与模型',
+  'providersModels': '模型提供商',
   'provider': '提供商',
   'refreshProviders': '刷新提供商配置',
   'off': '已关闭',
