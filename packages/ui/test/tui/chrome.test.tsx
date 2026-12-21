@@ -116,3 +116,58 @@ test('footer identifies next-request forecast separately from actual last input 
     rendered.unmount();
   }
 });
+
+test('TUI cache reports exact paired subset and coverage, not cumulative input or unavailable attempts', () => {
+  const rendered = render(
+    <TuiFooter
+      modelName="actual"
+      usage={{
+        inputTokens: 9000,
+        executionCount: 62,
+        missingInputCount: 4,
+        reportedCache: {
+          inputTokens: 1000,
+          cachedInputTokens: 966,
+          executionCount: 58,
+          missingCount: 4,
+        },
+      }}
+    />,
+  );
+  try {
+    expect(rendered.lastFrame()).toContain('97% cache (reported model executions 58/62)');
+    expect(rendered.lastFrame()).not.toContain('11% cache');
+  } finally {
+    rendered.unmount();
+  }
+});
+
+test('unavailable next forecast is not presented as current occupancy in the terminal', () => {
+  const rendered = render(
+    <TuiFooter
+      modelName="actual"
+      nextContext={{
+        storeId: 's',
+        sessionId: 's',
+        runId: 'r',
+        modelId: 'actual',
+        modelInputExecutionId: 'm',
+        contextSelectionId: 'sel',
+        highWaterSeq: '2',
+        source: 'reported_baseline',
+        measuredInputTokens: 177898,
+        estimatedInputTokens: 0,
+        totalInputTokens: 177898,
+        contextWindowTokens: 262144,
+        forecastUnavailable: true,
+        lastActualInput: { executionId: 'm', inputTokens: 177898 },
+      }}
+    />,
+  );
+  try {
+    expect(rendered.lastFrame()).toContain('177.9k last actual input (next estimate unavailable)');
+    expect(rendered.lastFrame()).not.toContain('full window');
+  } finally {
+    rendered.unmount();
+  }
+});

@@ -105,6 +105,12 @@ test('usage observation caches exact scoped receipt revisions, not streaming sna
       missingInputCount: 1,
       missingOutputCount: 1,
       cachedInputTokens: undefined,
+      reportedCache: {
+        inputTokens: 2560,
+        cachedInputTokens: 2048,
+        executionCount: 256,
+        missingCount: 1,
+      },
     });
     expect(aggregate).toHaveBeenCalledTimes(2);
     db.run(
@@ -142,6 +148,12 @@ test('usage observation caches exact scoped receipt revisions, not streaming sna
       outputTokens: 516,
       missingInputCount: 5,
       missingOutputCount: 5,
+      reportedCache: {
+        inputTokens: 2580,
+        cachedInputTokens: 2064,
+        executionCount: 258,
+        missingCount: 5,
+      },
     };
     expect(observe('s', '6')).toEqual(covered);
     expect(aggregate).toHaveBeenCalledTimes(4);

@@ -362,6 +362,7 @@ export interface RunHistorySnapshot extends CompressionHistory {
   agentInterrupts?: Map<string, ExecutionRecord>;
   decodedOutputs?: ModelHistoryCache<DecodedModelOutput>;
   toolBodies?: ModelHistoryCache<string>;
+  mcpVisualReceipt?: import('./mcp-visual-receipt').McpVisualReceiptState;
 }
 
 export class ModelHistoryCache<T> {

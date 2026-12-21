@@ -418,6 +418,7 @@ export function registerContextTests() {
       projectFileCount: 0,
       projectFileNames: [],
     };
+    let lastActualOnly = false;
     const matchingModel = { id: 'route', modelCapabilities: { contextWindowTokens: 500 } };
     let fallbackRun: Pick<Run, 'id' | 'sessionId' | 'originStoreId' | 'configuration'> = {
       id: 'run',
@@ -445,6 +446,12 @@ export function registerContextTests() {
           source,
           ...(query.includeModelBinding && source === 'reported_baseline'
             ? { modelBindingDigest: 'a'.repeat(64) }
+            : {}),
+          ...(lastActualOnly
+            ? {
+                forecastUnavailable: true,
+                lastActualInput: { executionId: 'model', inputTokens: 340 },
+              }
             : {}),
           totalInputTokens: 340,
           contextWindowTokens: window,
@@ -520,6 +527,12 @@ export function registerContextTests() {
       expect(() => decodeNativeRequest(invalid)).toThrow();
 
     const read = () => f.manager.contextUsage(request);
+    lastActualOnly = true;
+    expect((await read()).context).toMatchObject({
+      forecastUnavailable: true,
+      lastActualInput: { executionId: 'model', inputTokens: 340 },
+    });
+    lastActualOnly = false;
     legacy = true;
     expect((await read()).context).toEqual({
       modelId: 'route',
@@ -669,7 +682,7 @@ export function registerContextTests() {
     await expect(read()).rejects.toMatchObject({ code: 'context_selection_changed' });
   });
 
-  test('context forecasts reject changed selections, departed reads, foreign receipts and invented counts', async () => {
+  test('context forecasts reject changed selections, departed reads and foreign receipts, discard invalid optional numbers', async () => {
     const f = fixture();
     const message: Message = {
       id: 'context-message',
@@ -733,12 +746,17 @@ export function registerContextTests() {
       { storeId: 'other' },
       { modelId: 'other-route' },
       { modelInputExecutionId: 'other' },
+    ]) {
+      next = { ...estimate, ...invalid };
+      await expect(read()).rejects.toBeDefined();
+    }
+    for (const invalid of [
       { totalInputTokens: -1 },
       { totalInputTokens: Number.NaN },
       { contextWindowTokens: 0 },
     ]) {
       next = { ...estimate, ...invalid };
-      await expect(read()).rejects.toBeDefined();
+      expect((await read()).context).toBeUndefined();
     }
     next = estimate;
     f.executions.set('model', { ...execution, originStoreId: 'other' });

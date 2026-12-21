@@ -30,6 +30,7 @@ test('session state reports scoped actual receipts independently of an unavailab
           entered.resolve();
           await release.promise;
         }
+        if (attempt === 5) throw new AgentError('fixture_missing_provider_usage');
         if (attempt === 4) {
           yield {
             type: 'usage',
@@ -161,7 +162,25 @@ test('session state reports scoped actual receipts independently of an unavailab
       cachedInputTokens: 560,
       outputTokens: 30,
     });
-    expect(calls).toBe(4);
+    await submit('s', 'failed-without-receipt');
+    await runtime.waitForCommand('failed-without-receipt');
+    const partial = {
+      executionCount: 4,
+      inputTokens: 700,
+      outputTokens: 30,
+      missingInputCount: 1,
+      missingOutputCount: 1,
+      reportedCache: {
+        inputTokens: 700,
+        cachedInputTokens: 560,
+        executionCount: 3,
+        missingCount: 1,
+      },
+    };
+    expect((await client.getSessionState('s')).sessionUsage).toEqual(partial);
+    expect((await client.getView('s')).sessionUsage).toEqual(partial);
+    expect((await client.getSessionState('fork')).sessionUsage).toEqual(empty);
+    expect(calls).toBe(5);
   } finally {
     release.resolve();
     await service?.close();

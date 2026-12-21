@@ -405,7 +405,10 @@ export class NativeToolMessages {
             return undefined;
           // An older sealed request may not contain newly completed image evidence.
           // Its frozen model window still belongs to the exact observed request.
-          if (!(error instanceof ClientError) || error.code !== 'context_estimate_unavailable')
+          if (
+            !(error instanceof ClientError) ||
+            !['context_estimate_unavailable', 'invalid_response'].includes(error.code)
+          )
             throw error;
           return undefined;
         });
@@ -473,17 +476,22 @@ export class NativeToolMessages {
       const totalInputTokens = estimate?.totalInputTokens;
       if (
         !execution.definitionId ||
+        (estimate?.forecastUnavailable &&
+          (!estimate.lastActualInput ||
+            estimate.lastActualInput.inputTokens !== totalInputTokens)) ||
         (totalInputTokens !== undefined &&
           (!Number.isSafeInteger(totalInputTokens) || totalInputTokens < 0)) ||
         (contextWindowTokens !== undefined &&
           (!Number.isSafeInteger(contextWindowTokens) || contextWindowTokens <= 0))
       )
-        throw new ClientError('context_estimate_unavailable');
+        return page; // malformed optional display facts are not session access failures
       page.context = {
         modelId: execution.definitionId,
         contextSelectionId: view.session.contextSelectionId,
         ...(totalInputTokens === undefined ? {} : { totalInputTokens }),
         ...(estimate?.source === 'reported_baseline' ? { reportedBaseline: true } : {}),
+        ...(estimate?.forecastUnavailable ? { forecastUnavailable: true } : {}),
+        ...(estimate?.lastActualInput ? { lastActualInput: estimate.lastActualInput } : {}),
         ...(estimate?.modelBindingDigest
           ? { modelBindingDigest: estimate.modelBindingDigest }
           : {}),

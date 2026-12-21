@@ -101,6 +101,10 @@ export interface TurnContextProjection extends ContextTokenProjection {
   contextWindowTokens?: number;
   usableInputTokens?: number;
   utilization?: number;
+  /** Exact provider receipt in this active scope, independent of any forecast. */
+  lastActualInput?: { executionId: string; inputTokens: number };
+  /** Incompatible rebuilt context: totalInputTokens is the last actual receipt, not a future budget. */
+  forecastUnavailable?: true;
 }
 export interface TurnContextEstimate extends TurnContextProjection {
   cumulativeUsage: import('../token-usage').RecordedTokenUsage;

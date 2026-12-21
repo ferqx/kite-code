@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ModelAdapter, ModelRequest } from '@kite-ai/ai';
+import { type ModelAdapter, ModelContextOverflowError, type ModelRequest } from '@kite-ai/ai';
 import { createArtifactStore } from '../../../../packages/agent/src/artifacts';
 import { estimateModelContext } from '../../../../packages/agent/src/context-estimate';
 import { createRuntime } from '../../../../packages/agent/src/runtime';
@@ -11,17 +11,23 @@ import { openSqliteStore } from '../../../../packages/agent/src/sqlite';
 import { createSummaryCompressor } from '../../src/compression-configuration';
 
 const goal = 'Check results then summarize. ' + 'word '.repeat(3100);
-for (const id of ['fixture.capture'])
-  test(`final wire local budget refusal triggers standard compression without replay: ${id}`, async () => {
+for (const providerOverflow of [false, true])
+  test(`verified ${providerOverflow ? 'provider overflow' : 'final wire local refusal'} triggers standard compression without replay`, async () => {
+    const id = 'fixture.capture';
     const root = mkdtempSync(join(tmpdir(), 'kite-visual-compression-'));
     const profile = { dataRoot: join(root, 'data'), profile: 'fixture' };
     const store = await openSqliteStore(profile);
     const artifacts = createArtifactStore({ profile, store });
     const requests: ModelRequest[] = [];
     const summaries: ModelRequest[] = [];
+    const afterCompression = Promise.withResolvers<string>();
+    const finish = Promise.withResolvers<void>();
     let calls = 0,
       business = 0;
-    const capabilities = { contextWindowTokens: 6500, maxOutputTokens: 500 };
+    const capabilities = {
+      contextWindowTokens: providerOverflow ? 128000 : 6500,
+      maxOutputTokens: 500,
+    };
     const model: ModelAdapter = {
       async *stream(request) {
         requests.push(structuredClone(request));
@@ -56,6 +62,9 @@ for (const id of ['fixture.capture'])
           };
           return;
         }
+        if (providerOverflow && business === 3) throw new ModelContextOverflowError();
+        afterCompression.resolve(request.requestId);
+        await finish.promise;
         yield { type: 'text_delta', text: 'Completed' };
         yield { type: 'finish', reason: 'stop', usage: { inputTokens: 500, outputTokens: 1 } };
       },
@@ -71,7 +80,7 @@ for (const id of ['fixture.capture'])
         modelId: 'fixed',
         snapshot: { configuration: { models: [{ id: 'fixed', modelCapabilities: capabilities }] } },
         compressor: createSummaryCompressor({
-          automatic: { ...capabilities, thresholdTokens: 4800 },
+          automatic: { ...capabilities, thresholdTokens: providerOverflow ? 100000 : 4800 },
         }),
         extensions: [
           {
@@ -118,19 +127,31 @@ for (const id of ['fixture.capture'])
         commandId: 'run',
         request: { kind: 'run.start', content: goal },
       });
+      const latest = await Promise.race([
+        afterCompression.promise,
+        Bun.sleep(8000).then(() => {
+          throw Error('fixture_deadline');
+        }),
+      ]);
+      const next = await runtime.readContextEstimate({ ...scope, executionId: latest });
+      expect(next.lastActualInput).toBeUndefined();
+      expect(next.baselineExecutionId).toBeUndefined();
+      expect(next.source).toBe('local_estimate');
+      finish.resolve();
       const command = await runtime.waitForCommand('run', { timeoutMs: 10000 });
       const run = await store.getRun((command.receipt as { runId: string }).runId);
       expect(run?.status).toBe('completed');
-      expect(business).toBe(3);
+      expect(business).toBe(providerOverflow ? 4 : 3);
       expect(calls).toBe(2);
       expect(summaries).toHaveLength(1);
       expect(
         requests
           .map((request) => estimateModelContext(request).estimate.totalInputTokens)
-          .every((tokens) => tokens <= 4976),
+          .every((tokens) => tokens <= (providerOverflow ? 128000 : 4976)),
       ).toBe(true);
       expect(requests.at(-1)?.messages.some((message) => message.content === goal)).toBe(true);
     } finally {
+      finish.resolve();
       await runtime.close();
       rmSync(root, { recursive: true, force: true });
     }

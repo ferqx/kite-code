@@ -243,36 +243,65 @@ export function TuiFooter({
       : facts.permissionMode === 'full'
         ? theme.warning
         : theme.muted;
-  const tokens = facts.nextContext?.totalInputTokens ?? facts.context?.reportedInputTokens;
+  const forecast = facts.nextContext?.forecastUnavailable ? undefined : facts.nextContext;
+  const tokens =
+    forecast?.totalInputTokens ??
+    facts.nextContext?.lastActualInput?.inputTokens ??
+    facts.context?.reportedInputTokens;
   const tokenText =
     tokens !== undefined && tokens >= 0
       ? tokens >= 1000
         ? `${(tokens / 1000).toFixed(1)}k`
         : formatNumber(tokens)
       : undefined;
-  const fullWindow = facts.nextContext?.contextWindowTokens;
+  const fullWindow = forecast?.contextWindowTokens;
   const fullFraction =
-    facts.nextContext && fullWindow !== undefined && fullWindow > 0
-      ? facts.nextContext.totalInputTokens / fullWindow
+    forecast && fullWindow !== undefined && fullWindow > 0
+      ? forecast.totalInputTokens / fullWindow
       : undefined;
-  const contextText = facts.nextContext
+  const contextText = forecast
     ? `${tokenText} ${language === 'zh-CN' ? '下次上下文估算' : 'next context est.'}${fullFraction === undefined ? '' : ` (${Math.round(fullFraction * 100)}% ${language === 'zh-CN' ? '总窗口' : 'full window'})`}`
     : tokenText
-      ? `${tokenText} ${language === 'zh-CN' ? '上次实际输入' : 'last actual input'}`
+      ? `${tokenText} ${language === 'zh-CN' ? '上次实际输入' : 'last actual input'}${facts.nextContext?.forecastUnavailable ? (language === 'zh-CN' ? '（下次估算未知）' : ' (next estimate unavailable)') : ''}`
       : undefined;
-  const cache = facts.usage?.cachedInputTokens;
-  const recordedInput = facts.usage?.inputTokens;
+  const reported = facts.usage?.reportedCache;
+  const paired =
+    reported &&
+    Number.isSafeInteger(reported.executionCount) &&
+    reported.executionCount > 0 &&
+    Number.isSafeInteger(reported.missingCount) &&
+    reported.missingCount > 0 &&
+    reported.executionCount + reported.missingCount === facts.usage?.executionCount
+      ? reported
+      : undefined;
+  const cache = facts.usage?.cachedInputTokens ?? paired?.cachedInputTokens;
+  const recordedInput =
+    facts.usage?.cachedInputTokens !== undefined ? facts.usage.inputTokens : paired?.inputTokens;
+  const partialCache = facts.usage?.cachedInputTokens === undefined && paired;
+
   const cachePct =
-    cache !== undefined && recordedInput && recordedInput > 0
+    cache !== undefined &&
+    Number.isSafeInteger(cache) &&
+    cache >= 0 &&
+    recordedInput &&
+    Number.isSafeInteger(recordedInput) &&
+    recordedInput > 0 &&
+    cache <= recordedInput
       ? Math.round((cache / recordedInput) * 100)
       : undefined;
+  const cacheText =
+    cachePct === undefined
+      ? undefined
+      : partialCache
+        ? `${cachePct}% ${language === 'zh-CN' ? '缓存（已报告模型执行' : 'cache (reported model executions '}${partialCache.executionCount}/${partialCache.executionCount + partialCache.missingCount}${language === 'zh-CN' ? '）' : ')'}`
+        : `${cachePct}% cache`;
   const planHint = planning ? translate('stats.exitPlanMode') : undefined;
   const compact =
     stringWidth(
       [
         facts.modelName,
         facts.effort,
-        cachePct === undefined ? undefined : `${cachePct}% cache`,
+        cacheText,
         contextText,
         permission && `[${permission}]`,
         planHint,
@@ -314,7 +343,7 @@ export function TuiFooter({
               <Text
                 color={cachePct > 50 ? theme.success : cachePct > 20 ? theme.warning : theme.muted}
               >
-                {cachePct}% cache
+                {cacheText}
               </Text>
             </>
           )}

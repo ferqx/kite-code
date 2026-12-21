@@ -56,6 +56,8 @@ import {
   type RunRecord,
   type SessionRecord,
 } from '../storage/types';
+import { appendChildCapacityNotice } from './capabilities';
+import { readMeasuredContinuationOutputs } from './context-estimates';
 import {
   type FileBatch,
   freeze,
@@ -66,6 +68,7 @@ import {
 } from './contracts';
 import type { AgentRuntime } from './core';
 import { fileCallOrder, waitForFileCall } from './file-call-order';
+import { rememberMcpVisualReceipt } from './mcp-visual-receipt';
 
 export function createLoopContext(
   this: AgentRuntime,
@@ -150,6 +153,7 @@ export function createLoopContext(
     isSkillRead: (definition: ToolDefinition | undefined, modelExecutionId: string) => boolean;
   },
 ) {
+  let acceptedCapacityScope: string | undefined;
   const {
     command,
     controller,
@@ -733,7 +737,16 @@ export function createLoopContext(
             if (liveRun.childNaming && this.options.readMaxConcurrentSubagents) {
               actual = {
                 ...actual,
-                messages: [...actual.messages, this.childCapacityMessage(liveRun.run)],
+                messages: appendChildCapacityNotice(
+                  actual.messages,
+                  this.childCapacityMessage(liveRun.run),
+                  acceptedCapacityScope !==
+                    JSON.stringify([
+                      liveRun.run.id,
+                      liveRun.run.contextSelectionId,
+                      liveRun.modelId,
+                    ]),
+                ),
               };
             } else if (session.parentSessionId !== null && !wireWindow) {
               const deadline = childDeadlineMessage(
@@ -772,11 +785,24 @@ export function createLoopContext(
               // Freeze the exact token surface before retaining its observation.
               // If final dispatch transforms the surface it must reproject.
               const prepared = freeze(sizedRequest);
-              const projection = await projectModelContextAsync(prepared, baseline, signal);
+              const measuredOutputs = await readMeasuredContinuationOutputs(
+                this,
+                liveRun.run,
+                prepared.modelId,
+                prepared.messages,
+                signal,
+              );
+              const projection = await projectModelContextAsync(
+                prepared,
+                baseline,
+                signal,
+                measuredOutputs,
+              );
               preparedContextBudget = freeze({
                 binding: contextBudgetBinding(liveRun.run, prepared.modelId, usableInput),
                 request: prepared,
                 baseline,
+                measuredOutputs,
                 projection,
               });
               if (projection.totalInputTokens > usableInput)
@@ -809,6 +835,18 @@ export function createLoopContext(
             attempt === 0 && resumed?.plannedModel?.id === request.requestId
               ? resumed.plannedModel
               : undefined,
+          );
+          if (liveRun.childNaming && this.options.readMaxConcurrentSubagents)
+            acceptedCapacityScope = JSON.stringify([
+              liveRun.run.id,
+              liveRun.run.contextSelectionId,
+              liveRun.modelId,
+            ]);
+          rememberMcpVisualReceipt(
+            liveRun.historySnapshot.mcpVisualReceipt,
+            liveRun.run,
+            response.executionId,
+            actual.messages,
           );
           scope.sessionPrefix?.remember(actual.messages);
           rememberGuidanceDelivery();

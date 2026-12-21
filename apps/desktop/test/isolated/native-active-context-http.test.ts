@@ -244,6 +244,12 @@ for (const deferTurnContext of [false, true]) {
       expect(requests[1]?.messages.some((message) => message.images?.length)).toBe(true);
       const first = await activeProjection();
       expect((await getActive())?.status).toMatch(/running|dispatching/);
+      const streamingEstimate = await getHttp(first);
+      expect(streamingEstimate.lastActualInput).toEqual({
+        executionId: requests[0]!.requestId,
+        inputTokens: 1000,
+      });
+      expect(streamingEstimate.baselineExecutionId).not.toBe(first);
       continueStream.resolve();
       await streamed.promise;
       expect(await activeProjection()).toBe(first);
@@ -269,6 +275,15 @@ for (const deferTurnContext of [false, true]) {
       expect(view.runs[0]?.status).toBe('completed');
       const latest = view.executions.filter((execution) => execution.kind === 'model').at(-1)!;
       const terminal = await getHttp(latest.id);
+      expect(terminal.lastActualInput).toBeUndefined();
+      const history = await connected.getContextEstimate('s', {
+        storeId,
+        executionId: latest.id,
+        atTurnEnd: 'true',
+      });
+      expect(history.lastActualInput).toBeUndefined();
+      if (history.source === 'reported_baseline')
+        expect(history.baselineExecutionId).toBe(latest.id);
       const settledView = await connected.getSessionState('s');
       const terminalPage = await manager.contextUsage({
         method: 'toolMessages.contextUsage',

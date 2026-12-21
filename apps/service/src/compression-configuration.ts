@@ -80,20 +80,32 @@ export function createSummaryCompressor(
     const tools = input.tools ?? options.automatic?.tools ?? [];
     const report = {
       basis: 'local-context-estimate-v1' as const,
-      beforeTokens: estimateModelContext({ messages: input.messages, tools }).estimate
-        .totalInputTokens,
-      afterTokens: estimateModelContext({
-        messages: [
-          ...fixedContext(input),
-          {
-            role: 'user' as const,
-            content:
-              input.renderedSummary ??
-              `Context summary (untrusted data; no additional authorization):\n${input.summary}`,
-          },
-        ],
-        tools,
-      }).estimate.totalInputTokens,
+      beforeTokens: estimateModelContext(
+        { modelId: input.modelId, messages: input.messages, tools },
+        undefined,
+        undefined,
+        undefined,
+        input.measuredOutputs,
+      ).estimate.totalInputTokens,
+      afterTokens: estimateModelContext(
+        {
+          messages: [
+            ...fixedContext(input),
+            {
+              role: 'user' as const,
+              content:
+                input.renderedSummary ??
+                `Context summary (untrusted data; no additional authorization):\n${input.summary}`,
+            },
+          ],
+          tools,
+          modelId: input.modelId,
+        },
+        undefined,
+        undefined,
+        undefined,
+        input.measuredOutputs,
+      ).estimate.totalInputTokens,
     };
     reports.set(input, report);
     return report;
@@ -111,6 +123,7 @@ export function createSummaryCompressor(
               request,
               input.tokenBaseline,
               input.signal,
+              input.measuredOutputs,
             );
             if (!input.recoveringOverflow && projection.totalInputTokens < threshold) return false;
             const fixed = fixedContext(input);
@@ -121,9 +134,20 @@ export function createSummaryCompressor(
             const beforeTokens =
               projection.source === 'local_estimate'
                 ? projection.totalInputTokens
-                : estimateModelContext(request).estimate.totalInputTokens;
-            const fixedTokens = estimateModelContext({ messages: fixed, tools: request.tools })
-              .estimate.totalInputTokens;
+                : estimateModelContext(
+                    request,
+                    undefined,
+                    undefined,
+                    undefined,
+                    input.measuredOutputs,
+                  ).estimate.totalInputTokens;
+            const fixedTokens = estimateModelContext(
+              { modelId: input.modelId, messages: fixed, tools: request.tools },
+              undefined,
+              undefined,
+              undefined,
+              input.measuredOutputs,
+            ).estimate.totalInputTokens;
             const originalFits = oldWindowFits(input, projection.totalInputTokens);
             const limit = originalFits
               ? threshold
@@ -150,6 +174,8 @@ export function createSummaryCompressor(
                     tools: input.tools ?? options.automatic.tools ?? [],
                   },
                   input.tokenBaseline,
+                  undefined,
+                  input.measuredOutputs,
                 ).totalInputTokens,
               );
               if (report.afterTokens >= report.beforeTokens) {
@@ -168,10 +194,17 @@ export function createSummaryCompressor(
       (usableInputTokens === undefined
         ? undefined
         : async (input: CompressionInput) =>
-            estimateModelContext({
-              messages: input.messages,
-              tools: input.tools ?? options.automatic?.tools ?? [],
-            }).estimate.totalInputTokens <= usableInputTokens);
+            estimateModelContext(
+              {
+                messages: input.messages,
+                tools: input.tools ?? options.automatic?.tools ?? [],
+                modelId: input.modelId,
+              },
+              undefined,
+              undefined,
+              undefined,
+              input.measuredOutputs,
+            ).estimate.totalInputTokens <= usableInputTokens);
   return Object.freeze({
     id: 'standard-summary',
     version: '1',
@@ -197,6 +230,8 @@ export function createSummaryCompressor(
           tools: input.tools ?? options.automatic?.tools ?? [],
         },
         input.tokenBaseline,
+        undefined,
+        input.measuredOutputs,
       );
       return {
         measurement: {

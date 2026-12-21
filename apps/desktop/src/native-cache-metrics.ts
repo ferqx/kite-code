@@ -39,16 +39,31 @@ export function useNativeCacheMetrics({
       : observed.sessionUsage
     : selection.sessionUsage;
   const pending = !!selection.viewLoading || observed?.phase === 'refreshing';
+  if (!usage) return { metrics: undefined, pending, error: '', retry };
+  const partial = usage.reportedCache;
+  const complete =
+    usage.missingInputCount === 0 &&
+    usage.inputTokens !== undefined &&
+    usage.cachedInputTokens !== undefined;
+  if (!complete && !partial) return { metrics: undefined, pending, error: '', retry };
+  const input = complete ? usage.inputTokens! : partial!.inputTokens,
+    cached = complete ? usage.cachedInputTokens! : partial!.cachedInputTokens;
+  const coverage =
+    !complete && partial
+      ? { executionCount: partial.executionCount, missingCount: partial.missingCount }
+      : undefined;
   if (
-    !usage ||
-    usage.missingInputCount !== 0 ||
-    usage.inputTokens === undefined ||
-    usage.cachedInputTokens === undefined
+    !Number.isSafeInteger(input) ||
+    !Number.isSafeInteger(cached) ||
+    cached < 0 ||
+    input < cached ||
+    (coverage &&
+      (!Number.isSafeInteger(coverage.executionCount) ||
+        coverage.executionCount <= 0 ||
+        !Number.isSafeInteger(coverage.missingCount) ||
+        coverage.missingCount <= 0 ||
+        coverage.executionCount + coverage.missingCount !== usage.executionCount))
   )
-    return { metrics: undefined, pending, error: '', retry };
-  const input = usage.inputTokens,
-    cached = usage.cachedInputTokens;
-  if (!Number.isSafeInteger(input) || !Number.isSafeInteger(cached) || cached < 0 || input < cached)
     return {
       metrics: undefined,
       pending: false,
@@ -56,7 +71,11 @@ export function useNativeCacheMetrics({
       retry,
     };
   return {
-    metrics: { cacheHitTokens: cached, cacheMissTokens: input - cached },
+    metrics: {
+      cacheHitTokens: cached,
+      cacheMissTokens: input - cached,
+      ...(coverage ? { coverage } : {}),
+    },
     pending,
     error: '',
     retry,

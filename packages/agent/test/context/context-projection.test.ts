@@ -105,8 +105,48 @@ test('cumulative actual usage keeps partial coverage and zero without adding cac
     outputTokens: 5,
     missingInputCount: 2,
     missingOutputCount: 1,
+    reportedCache: { inputTokens: 10, cachedInputTokens: 4, executionCount: 2, missingCount: 2 },
   });
   expect(
     recordedTokenUsage([{ inputTokens: Number.MAX_SAFE_INTEGER }, { inputTokens: 1 }]).inputTokens,
+  ).toBeUndefined();
+});
+
+test('reported cache ratio uses only paired valid provider facts and preserves complete/zero/unknown semantics', () => {
+  const good = { inputTokens: 100, cachedInputTokens: 96 };
+  expect(
+    recordedTokenUsage([...Array.from({ length: 58 }, () => good), ...Array(4).fill(undefined)])
+      .reportedCache,
+  ).toEqual({ inputTokens: 5800, cachedInputTokens: 5568, executionCount: 58, missingCount: 4 });
+  expect(
+    recordedTokenUsage([
+      good,
+      { inputTokens: 500 },
+      { cachedInputTokens: 400 },
+      { inputTokens: 10, cachedInputTokens: 11 },
+      { inputTokens: 50, cachedInputTokens: 0 },
+    ]),
+  ).toMatchObject({
+    executionCount: 5,
+    inputTokens: 660,
+    missingInputCount: 1,
+    reportedCache: { inputTokens: 150, cachedInputTokens: 96, executionCount: 2, missingCount: 3 },
+  });
+  expect(recordedTokenUsage([{ inputTokens: 10, cachedInputTokens: 0 }])).toEqual({
+    executionCount: 1,
+    inputTokens: 10,
+    cachedInputTokens: 0,
+    missingInputCount: 0,
+    missingOutputCount: 1,
+  });
+  expect(
+    recordedTokenUsage([{ inputTokens: 100 }, { cachedInputTokens: 50 }]).reportedCache,
+  ).toBeUndefined();
+  expect(
+    recordedTokenUsage([
+      { inputTokens: Number.MAX_SAFE_INTEGER, cachedInputTokens: 1 },
+      { inputTokens: 1, cachedInputTokens: 0 },
+      undefined,
+    ]).reportedCache,
   ).toBeUndefined();
 });

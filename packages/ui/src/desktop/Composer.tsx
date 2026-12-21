@@ -180,6 +180,7 @@ export interface ComposerProps {
   cacheMetrics?: {
     readonly cacheHitTokens: number;
     readonly cacheMissTokens: number;
+    readonly coverage?: { readonly executionCount: number; readonly missingCount: number };
   };
   metricsLoading?: boolean;
   contextUsageLoading?: boolean;
@@ -858,16 +859,26 @@ export function Composer(incoming: ComposerProps) {
         props.preferStop ||
         props.stopping)) ||
       (props.cancelUnconfirmed && (!canSend || props.readGate?.send || props.readOnly)));
+  const cacheCoverage = props.cacheMetrics?.coverage;
   const cacheDescription =
     cacheHitPercentage === undefined
       ? cacheMetricsLoading
         ? uiText('loadingCacheUsage')
         : uiText('noCacheUsageData')
-      : uiText('cacheHitRateTokens', [
-          cacheHitPercentage,
-          props.cacheMetrics!.cacheHitTokens,
-          cacheTokenTotal,
-        ]);
+      : cacheCoverage
+        ? uiText('reportedCacheHitRateTokens', [
+            cacheHitPercentage,
+            props.cacheMetrics!.cacheHitTokens,
+            cacheTokenTotal,
+            cacheCoverage.executionCount,
+            cacheCoverage.executionCount + cacheCoverage.missingCount,
+            cacheCoverage.missingCount,
+          ])
+        : uiText('cacheHitRateTokens', [
+            cacheHitPercentage,
+            props.cacheMetrics!.cacheHitTokens,
+            cacheTokenTotal,
+          ]);
   const fullPermissionPending = confirmingFull || props.fullPermissionRequest?.pending;
   const permissionControl = (props.permission ||
     props.sessionLoading ||
@@ -1279,7 +1290,7 @@ export function Composer(incoming: ComposerProps) {
                         role="img"
                         tabIndex={canInspectUsage ? 0 : undefined}
                         aria-label={
-                          context.previousEstimate
+                          context.forecastUnavailable || context.previousEstimate
                             ? context.label
                             : context.percentage !== undefined
                               ? uiText('composerContextUsage', [context.percentage])
@@ -1290,14 +1301,21 @@ export function Composer(incoming: ComposerProps) {
                         aria-description={
                           !canInspectUsage
                             ? undefined
-                            : uiText(
-                                context.previousEstimate
-                                  ? 'previousEstimatedContext'
-                                  : props.contextUsage?.reportedBaseline
-                                    ? 'reportedContext'
-                                    : 'estimatedContext',
-                                [context.exactTokens, cacheDescription],
-                              )
+                            : [
+                                uiText(
+                                  context.forecastUnavailable
+                                    ? 'lastActualContextUnavailable'
+                                    : context.previousEstimate
+                                      ? 'previousEstimatedContext'
+                                      : props.contextUsage?.reportedBaseline
+                                        ? 'reportedContext'
+                                        : 'estimatedContext',
+                                  [context.exactTokens, cacheDescription],
+                                ),
+                                context.lastActualDescription,
+                              ]
+                                .filter(Boolean)
+                                .join('；')
                         }
                       >
                         <circle className="composer-context-track" cx="8" cy="8" r="6" />
@@ -1322,7 +1340,15 @@ export function Composer(incoming: ComposerProps) {
                       >
                         <div className="composer-context-section">
                           <div className="composer-context-heading">
-                            <span>{uiText('contextUsage')}</span>
+                            <span>
+                              {uiText(
+                                context.forecastUnavailable
+                                  ? 'lastActualContextUsage'
+                                  : context.lastActualDescription
+                                    ? 'nextContextEstimateUsage'
+                                    : 'contextUsage',
+                              )}
+                            </span>
                             <strong>{context.label}</strong>
                           </div>
                           {context.fillPercentage !== undefined && (
@@ -1331,6 +1357,11 @@ export function Composer(incoming: ComposerProps) {
                             </div>
                           )}
                           <div className="composer-context-detail">{context.details}</div>
+                          {context.lastActualDescription && (
+                            <div className="composer-context-detail">
+                              {context.lastActualDescription}
+                            </div>
+                          )}
                           {context.budgetDescription && (
                             <div className="composer-context-detail">
                               {context.budgetDescription}
@@ -1339,7 +1370,9 @@ export function Composer(incoming: ComposerProps) {
                         </div>
                         <div className="composer-context-section">
                           <div className="composer-context-heading">
-                            <span>{uiText('cacheHitRate')}</span>
+                            <span>
+                              {uiText(cacheCoverage ? 'reportedCacheHitRate' : 'cacheHitRate')}
+                            </span>
                             <strong>
                               {cacheHitPercentage === undefined
                                 ? cacheMetricsLoading
@@ -1351,11 +1384,25 @@ export function Composer(incoming: ComposerProps) {
                           <div className="composer-context-detail">
                             {cacheHitPercentage === undefined
                               ? cacheDescription
-                              : uiText('totalHitsInputTokens', [
-                                  formatTokenQuantity(props.cacheMetrics!.cacheHitTokens),
-                                  formatTokenQuantity(cacheTokenTotal),
-                                ])}
+                              : uiText(
+                                  cacheCoverage
+                                    ? 'reportedHitsInputTokens'
+                                    : 'totalHitsInputTokens',
+                                  [
+                                    formatTokenQuantity(props.cacheMetrics!.cacheHitTokens),
+                                    formatTokenQuantity(cacheTokenTotal),
+                                  ],
+                                )}
                           </div>
+                          {cacheCoverage && cacheHitPercentage !== undefined && (
+                            <div className="composer-context-detail">
+                              {uiText('cacheReportCoverage', [
+                                cacheCoverage.executionCount,
+                                cacheCoverage.executionCount + cacheCoverage.missingCount,
+                                cacheCoverage.missingCount,
+                              ])}
+                            </div>
+                          )}
                         </div>
                       </TooltipContent>
                     )}

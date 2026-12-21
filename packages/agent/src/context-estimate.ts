@@ -45,6 +45,7 @@ export interface PreparedContextBudget {
   binding: string;
   request: ContextProjectionInput['request'];
   baseline?: ContextTokenBaseline;
+  measuredOutputs?: ReadonlyMap<string, number>;
   projection: ContextTokenProjection;
 }
 
@@ -113,11 +114,16 @@ export async function projectModelContextAsync(
   request: ContextProjectionInput['request'],
   baseline?: ContextTokenBaseline,
   signal?: AbortSignal,
+  measuredOutputs?: ReadonlyMap<string, number>,
 ): Promise<ContextTokenProjection> {
   signal?.throwIfAborted();
-  const result = await backgroundProjection?.({ request, baseline }, 'execution', signal);
+  const result = await backgroundProjection?.(
+    { request, baseline, measuredOutputs },
+    'execution',
+    signal,
+  );
   signal?.throwIfAborted();
-  return result?.projection ?? projectModelContext(request, baseline);
+  return result?.projection ?? projectModelContext(request, baseline, undefined, measuredOutputs);
 }
 
 /** A configured host handles optional observations without a synchronous fallback. */
@@ -548,7 +554,7 @@ export function frozenModelInputLimit(configuration: unknown, modelId?: string) 
 /** Pure local estimate. Capabilities must be explicit facts from the original frozen Model. */
 /** Approximate vision patches, never tokenize encoded image bytes. Provider
  * downsampling and exact accounting vary by route; measured usage is preferred. */
-function imageContextTokens(image: NonNullable<ModelMessage['images']>[number]): number {
+export function imageContextTokens(image: NonNullable<ModelMessage['images']>[number]): number {
   // Header-only read, independent of image payload size or encoded text.
   const bytes = Buffer.from(image.data.slice(0, 128 * 1024), 'base64');
   let width = 0,

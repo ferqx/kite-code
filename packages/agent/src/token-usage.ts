@@ -4,6 +4,13 @@ export interface RecordedTokenUsage {
   inputTokens?: number;
   outputTokens?: number;
   cachedInputTokens?: number;
+  /** Paired provider receipts when the entire session cache ratio is not known. */
+  reportedCache?: {
+    inputTokens: number;
+    cachedInputTokens: number;
+    executionCount: number;
+    missingCount: number;
+  };
   missingInputCount: number;
   missingOutputCount: number;
 }
@@ -15,10 +22,14 @@ export function recordedTokenUsage(values: readonly unknown[]): RecordedTokenUsa
     cache = 0,
     knownInput = 0,
     knownOutput = 0,
-    knownCache = 0;
+    knownCache = 0,
+    pairedInput = 0,
+    pairedCache = 0,
+    pairedCount = 0;
   let inputSafe = true,
     outputSafe = true,
-    cacheSafe = true;
+    cacheSafe = true,
+    pairedSafe = true;
   for (const value of values) {
     const usage = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
     if (valid(usage.inputTokens)) {
@@ -30,6 +41,16 @@ export function recordedTokenUsage(values: readonly unknown[]): RecordedTokenUsa
       output += usage.outputTokens;
       knownOutput++;
       outputSafe &&= Number.isSafeInteger(output);
+    }
+    if (
+      valid(usage.inputTokens) &&
+      valid(usage.cachedInputTokens) &&
+      usage.cachedInputTokens <= usage.inputTokens
+    ) {
+      pairedInput += usage.inputTokens;
+      pairedCache += usage.cachedInputTokens;
+      pairedCount++;
+      pairedSafe &&= Number.isSafeInteger(pairedInput) && Number.isSafeInteger(pairedCache);
     }
     if (
       valid(usage.cachedInputTokens) &&
@@ -44,6 +65,16 @@ export function recordedTokenUsage(values: readonly unknown[]): RecordedTokenUsa
     executionCount: values.length,
     missingInputCount: values.length - knownInput,
     missingOutputCount: values.length - knownOutput,
+    ...(pairedCount > 0 && pairedCount < values.length && pairedSafe
+      ? {
+          reportedCache: {
+            inputTokens: pairedInput,
+            cachedInputTokens: pairedCache,
+            executionCount: pairedCount,
+            missingCount: values.length - pairedCount,
+          },
+        }
+      : {}),
     ...(knownInput && inputSafe ? { inputTokens: input } : {}),
     ...(knownOutput && outputSafe ? { outputTokens: output } : {}),
     ...(knownInput === values.length && knownCache === values.length && knownCache && cacheSafe

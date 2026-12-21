@@ -329,6 +329,14 @@ const RecordedTokenUsageSchema = z.strictObject({
   inputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   outputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   cachedInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  reportedCache: z
+    .strictObject({
+      inputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      cachedInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      executionCount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      missingCount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    })
+    .optional(),
   missingInputCount: z.number().int().nonnegative(),
   missingOutputCount: z.number().int().nonnegative(),
 });
@@ -773,6 +781,13 @@ export const apiSchemas = {
     snapshotCursor: sequence,
     source: z.enum(['reported_baseline', 'local_estimate']),
     measuredInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    forecastUnavailable: z.literal(true).optional(),
+    lastActualInput: z
+      .strictObject({
+        executionId: id,
+        inputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      })
+      .optional(),
     estimatedInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     totalInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     breakdown: z

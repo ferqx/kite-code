@@ -161,6 +161,26 @@ export function occupySessionChildSlot(this: AgentRuntime, sessionId: string, li
   };
 }
 
+/** A repeated identical host notice is not a new conversation fact. */
+export function isChildCapacityNotice(message: ModelMessage | undefined): message is ModelMessage {
+  return (
+    !!message &&
+    message.role === 'user' &&
+    Object.keys(message).length === 2 &&
+    /^<runtime-state source="runtime\.kernel">\n(?:Child Agent concurrency limit: [1-9]\d*\. Available slots: \d+\. Starting a new child Run requires a slot\.|Child Agent creation is unavailable because (?:maxSubagents must be a positive integer|the global configuration could not be read)\.)\n<\/runtime-state>$/u.test(
+      message.content,
+    )
+  );
+}
+export function appendChildCapacityNotice(
+  messages: readonly ModelMessage[],
+  notice: ModelMessage,
+  force = false,
+): ModelMessage[] {
+  const latest = [...messages].reverse().find(isChildCapacityNotice);
+  return !force && latest?.content === notice.content ? [...messages] : [...messages, notice];
+}
+
 export function childCapacityMessage(this: AgentRuntime, run: RunRecord): ModelMessage {
   const limit = this.sessionChildCapacity(run);
   const state =

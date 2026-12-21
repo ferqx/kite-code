@@ -1426,7 +1426,7 @@ function TuiSessionView({
                     /{state.snapshot.environment.usage.executionCount} {t('output tokens')}
                   </Text>
                 )}
-                {nextContext && (
+                {nextContext && !nextContext.forecastUnavailable && (
                   <Box flexDirection="column">
                     <Text>
                       {t('Next request context estimate:')}{' '}
@@ -1470,14 +1470,18 @@ function TuiSessionView({
                     </Text>
                   </Box>
                 )}
-                {!nextContext && (
+                {(!nextContext || nextContext.forecastUnavailable) && (
                   <Text dimColor>{t('Next request context estimate unavailable')}</Text>
                 )}
                 <Text>
                   {t('Last request actual input:')}{' '}
-                  {verifiedContext?.reportedInputTokens?.toLocaleString() ?? t('unavailable')}
+                  {(
+                    nextContext?.lastActualInput?.inputTokens ??
+                    verifiedContext?.reportedInputTokens
+                  )?.toLocaleString() ?? t('unavailable')}
                 </Text>
-                {verifiedContext?.reportedInputTokens !== undefined && (
+                {(nextContext?.lastActualInput?.inputTokens ??
+                  verifiedContext?.reportedInputTokens) !== undefined && (
                   <Text dimColor>
                     {t('Reported by the Provider for this request; future input may differ.')}
                   </Text>

@@ -169,27 +169,58 @@ export async function getContextEstimate(
     result.storeId !== query.storeId ||
     result.sessionId !== sessionId ||
     result.modelInputExecutionId !== query.executionId ||
-    (result.modelBindingDigest !== undefined && query.includeModelBinding !== 'true') ||
     result.totalInputTokens !== result.measuredInputTokens + result.estimatedInputTokens ||
-    (result.breakdown !== undefined &&
-      (query.includeBreakdown !== 'true' ||
-        result.breakdown.mcpToolNames.length > result.breakdown.mcpToolCount ||
-        result.breakdown.projectFileNames.length > result.breakdown.projectFileCount)) ||
     result.cumulativeUsage.missingInputCount > result.cumulativeUsage.executionCount ||
     result.cumulativeUsage.missingOutputCount > result.cumulativeUsage.executionCount ||
-    (result.cumulativeUsage.cachedInputTokens !== undefined &&
-      (result.cumulativeUsage.inputTokens === undefined ||
-        result.cumulativeUsage.cachedInputTokens > result.cumulativeUsage.inputTokens)) ||
-    (result.utilization !== undefined &&
-      (!result.usableInputTokens ||
-        result.utilization !== result.totalInputTokens / result.usableInputTokens)) ||
+    (result.lastActualInput !== undefined &&
+      (query.atTurnEnd === 'true' ||
+        result.source !== 'reported_baseline' ||
+        result.lastActualInput.executionId !== result.baselineExecutionId ||
+        result.lastActualInput.inputTokens !== result.measuredInputTokens)) ||
+    (result.forecastUnavailable === true &&
+      (!result.lastActualInput || result.estimatedInputTokens !== 0)) ||
     (result.source === 'reported_baseline'
-      ? result.baselineExecutionId !== query.executionId
+      ? result.baselineExecutionId === undefined ||
+        (result.baselineExecutionId !== query.executionId &&
+          result.lastActualInput?.executionId !== result.baselineExecutionId)
       : result.baselineExecutionId !== undefined ||
         result.modelBindingDigest !== undefined ||
         result.measuredInputTokens !== 0)
   )
     throw new ClientError('invalid_response');
+  // These independently optional display facts do not invalidate an otherwise
+  // exact Core observation. Never invent a measured category or cache total.
+  if (query.includeModelBinding !== 'true') delete result.modelBindingDigest;
+  if (
+    result.breakdown &&
+    (result.forecastUnavailable ||
+      query.includeBreakdown !== 'true' ||
+      result.breakdown.mcpToolNames.length > result.breakdown.mcpToolCount ||
+      result.breakdown.projectFileNames.length > result.breakdown.projectFileCount)
+  )
+    delete result.breakdown;
+  if (
+    result.utilization !== undefined &&
+    (result.forecastUnavailable ||
+      !result.usableInputTokens ||
+      result.utilization !== result.totalInputTokens / result.usableInputTokens)
+  )
+    delete result.utilization;
+  const usage = result.cumulativeUsage;
+  if (
+    usage.cachedInputTokens !== undefined &&
+    (usage.inputTokens === undefined || usage.cachedInputTokens > usage.inputTokens)
+  )
+    delete usage.cachedInputTokens;
+  const cache = usage.reportedCache;
+  if (
+    cache &&
+    (cache.cachedInputTokens > cache.inputTokens ||
+      cache.executionCount + cache.missingCount !== usage.executionCount ||
+      usage.inputTokens === undefined ||
+      cache.inputTokens > usage.inputTokens)
+  )
+    delete usage.reportedCache;
   return result;
 }
 

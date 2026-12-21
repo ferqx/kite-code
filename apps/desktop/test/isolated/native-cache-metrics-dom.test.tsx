@@ -128,6 +128,37 @@ test('Core summary alone drives cache ratio independent of history, distinguishe
     expect(desc()).toContain('1692000 / 1800000 tokens');
     await render({ ...summary(1800000), missingInputCount: 1 });
     expectDefaultRate(f.host);
+    await render({
+      executionCount: 62,
+      inputTokens: 5245771,
+      missingInputCount: 4,
+      missingOutputCount: 4,
+      reportedCache: {
+        inputTokens: 5245771,
+        cachedInputTokens: 5066940,
+        executionCount: 58,
+        missingCount: 4,
+      },
+    });
+    expect(desc()).toContain('已报告用量的模型执行缓存命中率 97%');
+    expect(desc()).toContain('58/62 次模型执行已报告，其余 4 次暂无用量');
+    await render({
+      executionCount: 2,
+      inputTokens: 120,
+      missingInputCount: 0,
+      missingOutputCount: 1,
+      reportedCache: { inputTokens: 20, cachedInputTokens: 0, executionCount: 1, missingCount: 1 },
+    });
+    expect(desc()).toContain('已报告用量的模型执行缓存命中率 0%');
+    expect(desc()).toContain('0 / 20 tokens');
+    await render({
+      executionCount: 2,
+      inputTokens: 120,
+      missingInputCount: 0,
+      missingOutputCount: 1,
+      reportedCache: { inputTokens: 20, cachedInputTokens: 0, executionCount: 1, missingCount: 2 },
+    });
+    expectDefaultRate(f.host);
     await render(summary(100));
     expectDefaultRate(f.host);
     await render(summary(100, 0));
@@ -159,6 +190,23 @@ test('new authoritative usage follows exact Store Session workspace generation e
   try {
     await render(s, latest);
     expect(desc()).toContain('缓存命中率 90%');
+    const partial = observation(s, {
+      executionCount: 62,
+      inputTokens: 5245771,
+      missingInputCount: 4,
+      missingOutputCount: 4,
+      reportedCache: {
+        inputTokens: 5245771,
+        cachedInputTokens: 5066940,
+        executionCount: 58,
+        missingCount: 4,
+      },
+    });
+    await render(s, partial);
+    expect(desc()).toContain('58/62 次模型执行已报告');
+    await render(s, { ...partial, sessionId: 'foreign' });
+    expect(desc()).toContain('缓存命中率 40%');
+    expect(desc()).not.toContain('58/62');
     for (const mismatch of [
       { sessionId: 'parent' },
       { storeId: 'foreign' },

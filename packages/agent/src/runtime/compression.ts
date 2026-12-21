@@ -3,7 +3,6 @@ import {
   type ContextOverflowRecovery,
   confirmedInlineImageInput,
   confirmedInlineToolImages,
-  inputTokens,
   selectCompressionCoverage,
   shortenSummaryHistory,
 } from '../compression-window';
@@ -46,6 +45,7 @@ import {
   type RunRecord,
   type SessionRecord,
 } from '../storage/types';
+import { readMeasuredContinuationOutputs } from './context-estimates';
 import {
   freeze,
   type RunBinding,
@@ -219,8 +219,18 @@ export function createCompression(
         ? undefined
         : refused.baseline
       : tokenBaseline;
+    const measuredOutputs =
+      refused?.measuredOutputs ??
+      (await readMeasuredContinuationOutputs(
+        this,
+        liveRun.run,
+        presented.modelId,
+        presented.messages,
+        signal,
+      ));
     const inputProjection =
-      refused?.projection ?? (await projectModelContextAsync(presented, tokenBaseline, signal));
+      refused?.projection ??
+      (await projectModelContextAsync(presented, tokenBaseline, signal, measuredOutputs));
     const conversation = scope.sessionPrefix
       ? liveRun.selectedHistory
       : modelHistory(liveRun.captured, projected);
@@ -339,10 +349,16 @@ export function createCompression(
       plannedWindow.replacementMessages &&
       recentTokens > 0 &&
       Number.isFinite(replacementLimit) &&
-      estimateModelContext({
-        messages: plannedWindow.replacementMessages,
-        tools: presented.tools,
-      }).estimate.totalInputTokens +
+      estimateModelContext(
+        {
+          messages: plannedWindow.replacementMessages,
+          tools: presented.tools,
+        },
+        undefined,
+        undefined,
+        undefined,
+        measuredOutputs,
+      ).estimate.totalInputTokens +
         (liveRun.windowBudget?.summaryReserveTokens ?? 1024) >=
         replacementLimit
     )
@@ -369,6 +385,7 @@ export function createCompression(
       modelId: liveRun.modelId,
       tools: freeze(structuredClone(presented.tools)),
       tokenBaseline: freeze(presentedBaseline),
+      measuredOutputs,
       sources: freeze(structuredClone(liveRun.captured)),
       trigger,
       focus,
@@ -482,14 +499,29 @@ export function createCompression(
       );
       if (
         overflow ||
-        (Number.isFinite(summaryLimit) && inputTokens(summaryMessages) > summaryLimit)
+        (Number.isFinite(summaryLimit) &&
+          estimateModelContext(
+            { messages: summaryMessages, tools: [] },
+            undefined,
+            undefined,
+            undefined,
+            measuredOutputs,
+          ).estimate.totalInputTokens > summaryLimit)
       ) {
         summaryMessages = assembleModelContext(
           summarySources,
           [...shortenSummaryHistory(summaryHistory, exactSummaryInputs), instruction],
           liveRun.historySnapshot.skillProjection,
         );
-        if (inputTokens(summaryMessages) > summaryLimit) {
+        if (
+          estimateModelContext(
+            { messages: summaryMessages, tools: [] },
+            undefined,
+            undefined,
+            undefined,
+            measuredOutputs,
+          ).estimate.totalInputTokens > summaryLimit
+        ) {
           if (
             !overflow &&
             trigger === 'automatic' &&
@@ -550,6 +582,7 @@ export function createCompression(
               signal,
               compressionId: pending.id,
               contextInputLimit: effectiveInputLimit,
+              contextMeasuredOutputs: measuredOutputs,
               workspaceActivityId: liveRun.historySnapshot.workspaceActivity?.id,
               ...(overflow ? { overflowRecovery: overflow } : {}),
               ...(preserveDirectory ? { imageArchiveDirectory: true as const } : {}),
@@ -590,10 +623,16 @@ export function createCompression(
                 retainedMessages,
                 liveRun.historySnapshot.skillProjection,
               );
-            const expanded = estimateModelContext({
-              messages: [...base, { role: 'user', content: validationInput.renderedSummary }],
-              tools: presented.tools,
-            }).estimate.totalInputTokens;
+            const expanded = estimateModelContext(
+              {
+                messages: [...base, { role: 'user', content: validationInput.renderedSummary }],
+                tools: presented.tools,
+              },
+              undefined,
+              undefined,
+              undefined,
+              measuredOutputs,
+            ).estimate.totalInputTokens;
             if (expanded > effectiveInputLimit)
               throw new AgentError('compression_insufficient_space');
           }

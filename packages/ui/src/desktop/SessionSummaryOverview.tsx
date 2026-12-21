@@ -244,7 +244,15 @@ export function SessionSummaryOverview({
         </section>
       )}
       <section className="summary-overview-section" aria-busy={contextPending || undefined}>
-        <h3>{uiText('context')}</h3>
+        <h3>
+          {uiText(
+            context?.forecastUnavailable
+              ? 'lastActualContextUsage'
+              : usage.lastActualDescription
+                ? 'nextContextEstimateUsage'
+                : 'context',
+          )}
+        </h3>
         <div className="summary-context-total">
           <strong>{usage.label}</strong>
           <span className="summary-secondary" title={usage.exactTokens}>
@@ -255,13 +263,18 @@ export function SessionSummaryOverview({
           {meterValue !== undefined && (
             <meter
               aria-label={uiText('contextUsage')}
-              aria-valuetext={usage.previousEstimate ? usage.label : usage.percentage}
+              aria-valuetext={
+                usage.forecastUnavailable || usage.previousEstimate ? usage.label : usage.percentage
+              }
               min={0}
               max={capacity}
               value={meterValue}
             />
           )}
         </div>
+        {usage.lastActualDescription && (
+          <div className="summary-secondary">{usage.lastActualDescription}</div>
+        )}
         {usage.budgetDescription && (
           <div className="summary-secondary">{usage.budgetDescription}</div>
         )}

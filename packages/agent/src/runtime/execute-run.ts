@@ -891,7 +891,7 @@ export async function executeRunWithThread(
     let retainedInputMessages: ModelMessage[] = [];
     let compressionSummaryMessages: ModelMessage[] = [];
     const skillReceiptCursor: SkillReceiptCursor = { scope: '', upperSeq: 0n, receipts: [] };
-    let historySnapshot: RunHistorySnapshot = {};
+    let historySnapshot: RunHistorySnapshot = { mcpVisualReceipt: {} };
     let selectedHistory: readonly ModelMessage[] = [];
     let windowBudget = selectedCompressor?.windowBudget;
     const compress = createCompression.call(this, {
@@ -996,6 +996,7 @@ export async function executeRunWithThread(
       historySnapshot = {
         decodedOutputs,
         toolBodies,
+        mcpVisualReceipt: historySnapshot.mcpVisualReceipt,
         ...(windowBudget ? { boundInputs: true } : {}),
         ...(command.kind === 'context.compress' ? { archiveImages: true } : {}),
         skillReceiptCursor,
@@ -1552,7 +1553,6 @@ export async function executeRunWithThread(
       for (;;) {
         controller.signal.throwIfAborted();
         const cursor = (await this.options.store.getMetadata()).lastChangeCursor;
-
         const { evaluations, observation } = await this.execution.requirementEvaluation(
           scope,
           'completion',

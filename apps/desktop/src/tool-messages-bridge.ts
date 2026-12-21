@@ -310,6 +310,8 @@ export type NativeContextUsage = {
   /** Absent when the sealed request cannot account for the current selected history. */
   totalInputTokens?: number;
   reportedBaseline?: true;
+  forecastUnavailable?: true;
+  lastActualInput?: ContextEstimate['lastActualInput'];
   modelBindingDigest?: string;
   contextWindowTokens?: number;
   usableInputTokens?: number;

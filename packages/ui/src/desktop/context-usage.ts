@@ -6,7 +6,12 @@ export type ContextUsage = Readonly<
   Partial<
     Pick<
       ContextEstimate,
-      'totalInputTokens' | 'contextWindowTokens' | 'usableInputTokens' | 'breakdown'
+      | 'totalInputTokens'
+      | 'contextWindowTokens'
+      | 'usableInputTokens'
+      | 'breakdown'
+      | 'forecastUnavailable'
+      | 'lastActualInput'
     >
   > & {
     reportedBaseline?: true;
@@ -26,7 +31,8 @@ export function formatContextPercentage(fraction: number): string {
 }
 
 export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
-  const input = usage?.totalInputTokens;
+  const forecastUnavailable = usage?.forecastUnavailable === true;
+  const input = forecastUnavailable ? usage?.lastActualInput?.inputTokens : usage?.totalInputTokens;
   const modelWindow = usage?.contextWindowTokens;
   const used = input !== undefined && Number.isSafeInteger(input) && input >= 0 ? input : undefined;
   const capacity =
@@ -41,9 +47,19 @@ export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
     used !== undefined && capacity !== undefined ? Math.min(used, capacity) : undefined;
   const fillPercentage =
     meterValue !== undefined && capacity !== undefined ? (meterValue / capacity) * 100 : undefined;
-  const previousEstimate = usage?.previousEstimate === true && used !== undefined;
+  const previousEstimate =
+    !forecastUnavailable && usage?.previousEstimate === true && used !== undefined;
+  const lastActual = usage?.lastActualInput?.inputTokens;
+  const lastActualDescription =
+    lastActual !== undefined &&
+    Number.isSafeInteger(lastActual) &&
+    lastActual >= 0 &&
+    !forecastUnavailable
+      ? displayText('activity', 'lastActualInputTokens', [formatTokenQuantity(lastActual)])
+      : undefined;
   const usableInputTokens = usage?.usableInputTokens;
   const budgetPercentage =
+    !forecastUnavailable &&
     !previousEstimate &&
     used !== undefined &&
     usableInputTokens !== undefined &&
@@ -63,22 +79,28 @@ export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
     fillPercentage,
     percentage,
     previousEstimate,
+    forecastUnavailable,
+    lastActualDescription,
     budgetDescription:
       budgetPercentage === undefined
         ? undefined
         : displayText('activity', 'contextInputBudgetUsage', [budgetPercentage]),
     label:
-      (previousEstimate
-        ? displayText('activity', 'previousContextEstimate', [percentage ?? usedLabel])
-        : percentage) ??
+      (forecastUnavailable
+        ? displayText('activity', 'lastActualContext', [percentage ?? usedLabel])
+        : previousEstimate
+          ? displayText('activity', 'previousContextEstimate', [percentage ?? usedLabel])
+          : percentage) ??
       (loading ? displayText('activity', 'loading') : displayText('activity', 'unknown')),
     details: displayText(
       'activity',
-      previousEstimate
-        ? 'previousEstimatedTotalTokens'
-        : usage?.reportedBaseline
-          ? 'reportedTotalTokens'
-          : 'estimatedTotalTokens',
+      forecastUnavailable
+        ? 'lastActualTotalTokens'
+        : previousEstimate
+          ? 'previousEstimatedTotalTokens'
+          : usage?.reportedBaseline
+            ? 'reportedTotalTokens'
+            : 'estimatedTotalTokens',
       [usedLabel, capacityLabel],
     ),
     exactTokens: `${used ?? displayText('activity', 'unknown')} / ${capacity ?? displayText('activity', 'unknown')} tokens`,

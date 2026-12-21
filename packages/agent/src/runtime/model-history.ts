@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { ModelMessage } from '@kite-ai/ai';
 import type { HistoryPosition } from '../compression-window';
-import { boundSelectedToolHistory, markBudgetedToolPresentation } from '../context-estimate';
+import {
+  boundSelectedToolHistory,
+  imageContextTokens,
+  markBudgetedToolPresentation,
+  sameContextMessage,
+} from '../context-estimate';
 import {
   latestSkillReceipts,
   readSkillReceipts,
@@ -42,6 +47,12 @@ import {
   type RunHistorySnapshot,
 } from './contracts';
 import type { AgentRuntime } from './core';
+import {
+  deliveredMcpVisuals,
+  type McpVisualDelivered,
+  mcpVisualContextNotice,
+  mcpVisualSummaryDigest,
+} from './mcp-visual-receipt';
 import { presentBackgroundShellCompletion, type SelectedShellReceipt } from './shell-completion';
 
 export async function modelMessages(
@@ -88,7 +99,13 @@ export async function modelMessages(
   // must not all be materialized before the provider request is bounded.
   const mcpVisualHistory = new Map<
     string,
-    { executionId: string; refs: import('../storage/types').ArtifactReference[] }
+    {
+      executionId: string;
+      definitionId: string;
+      runId: string | null;
+      independentAttachment: boolean;
+      refs: import('../storage/types').ArtifactReference[];
+    }
   >();
   const shellStarts = new Map<string, SelectedShellReceipt & { messageId: string }>();
   const shellReads = new Map<string, SelectedShellReceipt[]>();
@@ -684,6 +701,18 @@ export async function modelMessages(
                   throw new AgentError('context_estimate_unavailable');
                 const prior = mcpVisualHistory.get(selectedMessage.id) ?? {
                   executionId: execution.id,
+                  definitionId: execution.definitionId,
+                  runId: execution.runId,
+                  independentAttachment:
+                    !Array.isArray(value.artifactRefs) ||
+                    value.artifactRefs.some(
+                      (candidate) =>
+                        !candidate ||
+                        typeof candidate !== 'object' ||
+                        Array.isArray(candidate) ||
+                        typeof candidate.mediaType !== 'string' ||
+                        !isLocalImageMediaType(candidate.mediaType),
+                    ),
                   refs: [],
                 };
                 prior.refs.push(original);
@@ -1235,29 +1264,150 @@ export async function modelMessages(
       // original same-session artifact is still readable; exact old model
       // observations bypass this projection. Never load omitted image bytes.
       let mcpVisualBytes = 16 * 1024 * 1024;
+      // Soft, hysteretic token budget for old already-delivered remote tool visuals.
+      // The existing 16 MiB wire budget and the hard model admission remain separate.
+      const visualHigh =
+        shellTokenLimit === undefined ? undefined : Math.floor(shellTokenLimit * 0.15);
+      const visualLow =
+        shellTokenLimit === undefined ? undefined : Math.floor(shellTokenLimit * 0.1);
+      const dynamicVisual = (id: string) => /^mcp\.[^.]+\.[a-f0-9]{32}$/.test(id);
+      const tokenNotice = (mcp: {
+        executionId: string;
+        refs: import('../storage/types').ArtifactReference[];
+      }) => mcpVisualContextNotice(mcp.executionId, mcp.refs);
+      // Reuse the last confirmed original body, not an inferred delivery flag. Its
+      // existing notice also prevents an omitted old group from reappearing on cold open.
+      let previousVisuals: ReadonlyMap<string, McpVisualDelivered> = new Map();
+      if (
+        !expanded &&
+        resultWork &&
+        subjectId &&
+        visualHigh !== undefined &&
+        !observation &&
+        mcpVisualHistory.size > 1
+      ) {
+        const latest = [...ordered]
+          .reverse()
+          .find(([, p]) => p.message.role === 'assistant' && p.message.sourceIds?.length === 1)?.[1]
+          .message.sourceIds?.[0];
+        const cached = historySnapshot?.mcpVisualReceipt?.last;
+        const sameCached =
+          cached &&
+          cached.executionId === latest &&
+          cached.runId === resultWork.id &&
+          cached.sessionId === sessionId &&
+          cached.storeId === storeId &&
+          cached.selectionId === contextSelectionId &&
+          cached.summaryDigest ===
+            mcpVisualSummaryDigest(ordered.filter(([, p]) => p.summary).map(([, p]) => p.message));
+        if (sameCached) previousVisuals = cached.visuals;
+        const prior =
+          !sameCached &&
+          latest &&
+          (await this.options.store.getExecution(latest).catch(() => {
+            signal?.throwIfAborted();
+            return undefined;
+          }));
+        if (
+          prior &&
+          prior.kind === 'model' &&
+          prior.status === 'succeeded' &&
+          prior.modelDispatched &&
+          prior.runId === resultWork.id &&
+          prior.rootWorkCommandId === resultWork.rootWorkCommandId &&
+          prior.rootWorkSeq === resultWork.rootWorkSeq &&
+          prior.sessionId === sessionId &&
+          prior.originStoreId === storeId
+        ) {
+          try {
+            const saved = await this.readOriginalModelInput({
+              expectedStoreId: storeId,
+              sessionId,
+              subjectId,
+              executionId: prior.id,
+              signal,
+            });
+            const priorSummaries = saved.request.messages.filter(
+              (m) =>
+                m.role === 'user' &&
+                m.sourceIds?.length === 1 &&
+                m.sourceIds[0]!.startsWith('compression-'),
+            );
+            const selectedSummaries = ordered
+              .filter(([, p]) => p.summary)
+              .map(([, p]) => p.message);
+            if (
+              saved.confirmation === 'succeeded' &&
+              priorSummaries.length === selectedSummaries.length &&
+              selectedSummaries.every((m) => priorSummaries.some((p) => sameContextMessage(m, p)))
+            ) {
+              previousVisuals = deliveredMcpVisuals(saved.request.messages);
+            }
+          } catch {
+            signal?.throwIfAborted(); /* Optional pruning must not fail model history. */
+          }
+        }
+      } else if (observation?.liveMcpSources)
+        previousVisuals = deliveredMcpVisuals([...observation.recordedTools.values()]);
+      const groups: {
+        position: (typeof ordered)[number][1];
+        mcp: typeof mcpVisualHistory extends Map<string, infer V> ? V : never;
+        tokens: number;
+        delivered: boolean;
+        fresh: boolean;
+      }[] = [];
+      const seenDefinitions = new Set<string>();
       for (const [messageId, position] of [...ordered].reverse()) {
         const mcp = mcpVisualHistory.get(messageId);
         if (!mcp) continue;
+        const fresh = !seenDefinitions.has(mcp.definitionId);
+        seenDefinitions.add(mcp.definitionId);
+        const priorMessage = previousVisuals.get(mcp.executionId);
+        const belongs =
+          mcp.runId === resultWork?.id &&
+          dynamicVisual(mcp.definitionId) &&
+          !mcp.independentAttachment &&
+          mcp.refs.length === 1 &&
+          priorMessage?.toolCallId === position.message.toolCallId;
+        if (
+          belongs &&
+          !fresh &&
+          !priorMessage?.images?.length &&
+          priorMessage?.omitted === tokenNotice(mcp) &&
+          priorMessage.contentDigest ===
+            createHash('sha256')
+              .update(position.message.content + tokenNotice(mcp))
+              .digest('hex')
+        ) {
+          const { images: _images, ...plain } = position.message;
+          position.message = markBudgetedToolPresentation({
+            ...plain,
+            content: plain.content + tokenNotice(mcp),
+          });
+          continue;
+        }
         const currentImages: import('@kite-ai/ai').ModelImage[] = [];
         const omitted: string[] = [];
-        const verifiedSealedImages = new Map<string, import('@kite-ai/ai').ModelImage>();
-        if (observation?.liveMcpSources) {
+        const verifiedSealedImages = new Set<string>();
+        if (priorMessage) {
           // The verified prior provider body already owns these exact bytes. Reuse
           // only matching scoped references; newly selected images are read once.
           let previous = -1;
-          for (const image of observation.recordedTools.get(mcp.executionId)?.images ?? []) {
-            const bytes = Buffer.from(image.data, 'base64');
-            const digest = createHash('sha256').update(bytes).digest('hex');
+          for (const image of priorMessage.images) {
             const index = mcp.refs.findIndex(
               (ref, i) =>
                 i > previous &&
                 ref.mediaType === image.mediaType &&
-                ref.size === String(bytes.length) &&
-                ref.hash === digest,
+                ref.size === image.size &&
+                ref.hash === image.hash,
             );
-            if (index < 0) throw new AgentError('context_estimate_unavailable');
+            if (index < 0) {
+              if (observation?.liveMcpSources) throw new AgentError('context_estimate_unavailable');
+              verifiedSealedImages.clear();
+              break;
+            }
             previous = index;
-            verifiedSealedImages.set(mcp.refs[index]!.id, image);
+            verifiedSealedImages.add(mcp.refs[index]!.id);
           }
         }
         for (const ref of mcp.refs) {
@@ -1267,7 +1417,17 @@ export async function modelMessages(
             continue;
           }
           mcpVisualBytes -= size;
-          const sealedImage = verifiedSealedImages.get(ref.id);
+          const sealedImage =
+            observation?.liveMcpSources && verifiedSealedImages.has(ref.id)
+              ? observation.recordedTools
+                  .get(mcp.executionId)
+                  ?.images?.find(
+                    (image) =>
+                      createHash('sha256')
+                        .update(Buffer.from(image.data, 'base64'))
+                        .digest('hex') === ref.hash,
+                  )
+              : undefined;
           if (sealedImage) {
             currentImages.push(sealedImage);
             continue;
@@ -1290,6 +1450,32 @@ export async function modelMessages(
           content,
           ...(currentImages.length ? { images: currentImages } : {}),
         });
+        groups.push({
+          position,
+          mcp,
+          tokens: currentImages.reduce((sum, image) => sum + imageContextTokens(image), 0),
+          delivered:
+            !!belongs && verifiedSealedImages.size === mcp.refs.length && omitted.length === 0,
+          fresh,
+        });
+      }
+      let visualTokens = groups.reduce((sum, g) => sum + g.tokens, 0);
+      if (
+        !expanded &&
+        visualHigh !== undefined &&
+        visualLow !== undefined &&
+        visualTokens > visualHigh
+      ) {
+        for (const group of [...groups].reverse()) {
+          if (visualTokens <= visualLow) break;
+          if (!group.delivered || group.fresh || !group.tokens) continue;
+          const { images: _images, ...plain } = group.position.message;
+          group.position.message = markBudgetedToolPresentation({
+            ...plain,
+            content: plain.content + tokenNotice(group.mcp),
+          });
+          visualTokens -= group.tokens;
+        }
       }
       retainedInputMessages?.push(
         ...ordered.filter(([id]) => retainedInputIds.has(id)).map(([, value]) => value.message),

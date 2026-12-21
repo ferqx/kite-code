@@ -8,6 +8,7 @@ import {
   frozenTokenModel,
   frozenTokenModelBinding,
   projectContextObservationAsync,
+  runtimeModelInputLimit,
   sameContextMessage,
 } from '../context-estimate';
 import { readExecutionToolOwner } from '../execution/definition-owner';
@@ -33,7 +34,86 @@ import {
   type RunRecord,
 } from '../storage/types';
 import { evidenceObject } from '../trajectory/evidence-projection';
+import { appendChildCapacityNotice, isChildCapacityNotice } from './capabilities';
 import type { AgentRuntime } from './core';
+import { mcpVisualSummaryDigest } from './mcp-visual-receipt';
+import { SessionPrefix } from './session-prefix';
+
+const measuredContinuationCache = new WeakMap<AgentRuntime, Map<string, number>>();
+
+/** Only same-origin, same Run and model receipts for retained opaque output. */
+export async function readMeasuredContinuationOutputs(
+  runtime: AgentRuntime,
+  run: RunRecord,
+  modelId: string,
+  messages: readonly ModelMessage[],
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<string, number>> {
+  const measured = new Map<string, number>();
+  let cache = measuredContinuationCache.get(runtime);
+  if (!cache) {
+    cache = new Map();
+    measuredContinuationCache.set(runtime, cache);
+  }
+  const modelBinding = (configuration: Json) =>
+    canonicalJson([
+      frozenTokenModelBinding(configuration, modelId) ?? null,
+      frozenTokenModel(configuration, modelId) ?? configuration,
+    ]);
+  const currentBinding = modelBinding(run.configuration);
+  const ids = new Set(
+    messages
+      .filter(
+        (m) => m.role === 'assistant' && m.continuation !== undefined && m.sourceIds?.length === 1,
+      )
+      .map((m) => m.sourceIds![0]!),
+  );
+  for (const id of ids) {
+    signal?.throwIfAborted();
+    const key = canonicalJson([
+      run.originStoreId,
+      run.sessionId,
+      run.id,
+      run.contextSelectionId,
+      modelId,
+      currentBinding,
+      id,
+    ]);
+    const cached = cache.get(key);
+    if (cached !== undefined) {
+      measured.set(id, cached);
+      continue;
+    }
+    try {
+      const fact = await runtime.options.store.getExecution(id);
+      if (
+        fact?.kind !== 'model' ||
+        fact.status !== 'succeeded' ||
+        fact.definitionId !== modelId ||
+        fact.runId !== run.id ||
+        fact.sessionId !== run.sessionId ||
+        fact.originStoreId !== run.originStoreId ||
+        fact.rootWorkCommandId !== run.rootWorkCommandId ||
+        fact.rootWorkSeq !== run.rootWorkSeq ||
+        !fact.modelDispatched
+      )
+        continue;
+      const settled = await runtime.tokenRunAtExecution(run.id, id);
+      if (!settled || modelBinding(settled.configuration) !== currentBinding) continue;
+      const output = (fact.result as { usage?: { outputTokens?: unknown } } | null)?.usage
+        ?.outputTokens;
+      if (typeof output === 'number' && Number.isSafeInteger(output) && output >= 0) {
+        measured.set(id, output);
+        if (cache.size >= 4096) cache.delete(cache.keys().next().value!);
+        cache.set(key, output);
+      }
+    } catch {
+      // Receipt enrichment is optional. The actual message body and window still undergo normal validation.
+      signal?.throwIfAborted();
+    }
+  }
+  return measured;
+}
 
 export async function forecastContextEstimate(
   this: AgentRuntime,
@@ -218,6 +298,7 @@ export async function captureTurnContext(
       subjectId: command.subjectId,
       executionId,
       includeBreakdown: true,
+      settling: true,
       signal,
     });
   } catch {
@@ -230,12 +311,14 @@ export async function projectContextEstimate(
   this: AgentRuntime,
   input: Parameters<Store['getModelInputSnapshot']>[0] & {
     includeBreakdown?: boolean;
+    /** Capture before the terminal Run transaction; never publish live-only receipt fields. */
+    settling?: true;
     signal?: AbortSignal;
   },
   fork: ForkContextSource | null = null,
   seed?: PendingTurnContext,
 ): Promise<TurnContextProjection> {
-  const { includeBreakdown, ...modelInput } = input;
+  const { includeBreakdown, settling, ...modelInput } = input;
   const originSessionId = fork?.originSessionId ?? input.sessionId;
   const originStoreId = fork?.originStoreId ?? input.expectedStoreId;
   const saved = await privateTokenInput(this, { ...modelInput, sessionId: originSessionId });
@@ -306,7 +389,8 @@ export async function projectContextEstimate(
   const estimateImages = new Map<string, LocalImageSource>();
   // The exact older seal remains the measured baseline. Only an active current
   // observation may rebuild verified new MCP visual/text presentation.
-  const liveMcpSources = !fork && !seed && run.isActive ? new Set<string>() : undefined;
+  const liveMcpSources =
+    !fork && !seed && run.isActive && !settling ? new Set<string>() : undefined;
   const skillResultIds = includeBreakdown ? new Set<string>() : undefined;
   const history = await this.modelMessages(
     input.sessionId,
@@ -324,7 +408,9 @@ export async function projectContextEstimate(
     undefined,
     definitions,
     { recordedTools, skillResultIds, liveMcpSources },
-    frozenModelInputLimit(run.configuration, saved.request.modelId),
+    liveMcpSources
+      ? runtimeModelInputLimit(run.configuration, saved.request.modelId)
+      : frozenModelInputLimit(run.configuration, saved.request.modelId),
     estimateImages,
     undefined,
     undefined,
@@ -399,20 +485,14 @@ export async function projectContextEstimate(
   const firstHistory = saved.request.messages.findIndex((message) => !isSource(message));
   const split = firstHistory < 0 ? saved.request.messages.length : firstHistory;
   const lastMessage = saved.request.messages.at(-1);
-  // The sealed business request appends this source-less kernel message after all history and sources.
-  const childCapacity =
-    sourceIds.has(childAgentNamingSourceId) &&
-    lastMessage?.role === 'user' &&
-    Object.keys(lastMessage).length === 2 &&
-    /^<runtime-state source="runtime\.kernel">\n(?:Child Agent concurrency limit: [1-9]\d*\. Available slots: \d+\. Starting a new child Run requires a slot\.|Child Agent creation is unavailable because (?:maxSubagents must be a positive integer|the global configuration could not be read)\.)\n<\/runtime-state>$/u.test(
-      lastMessage.content,
-    )
-      ? lastMessage
-      : undefined;
+  // The latest verified kernel receipt may be earlier in an unchanged prefix.
+  const childCapacity = sourceIds.has(childAgentNamingSourceId)
+    ? [...saved.request.messages].reverse().find(isChildCapacityNotice)
+    : undefined;
   const childDeadline = isChildDeadlineMessage(lastMessage, run.id, run.deadlineAt)
     ? lastMessage
     : undefined;
-  let request = {
+  let request: ModelRequest = {
     ...saved.request,
     messages: [
       ...saved.request.messages.slice(0, split).filter(isSource),
@@ -428,7 +508,7 @@ export async function projectContextEstimate(
   // identical source-less kernel notices; neither is a new conversation turn.
   // Keep measured input as the conservative last actual receipt, not a claim
   // that the hypothetical reordered request was sent.
-  if (!fork && execution.status === 'succeeded' && !run.isActive) {
+  if (!fork && execution.status === 'succeeded' && (!run.isActive || settling)) {
     const finalModel = await this.options.store.getTurnContextModel({
       expectedStoreId: originStoreId,
       runId: run.id,
@@ -442,6 +522,46 @@ export async function projectContextEstimate(
         childCapacity,
       );
       if (messages) request = { ...request, messages };
+    }
+  }
+  if (
+    !fork &&
+    !seed &&
+    run.isActive &&
+    !settling &&
+    execution.status === 'succeeded' &&
+    this.runBindingLeases.get(run.id)?.binding.sources?.freezeSessionSystem
+  ) {
+    // Use the same SessionPrefix assembly used by the actual next dispatch. A
+    // read-only observation cannot refresh capabilities, so retain only exact
+    // captured source messages and let the shared prefix proof reject changes.
+    const historyMessages = modelToolMessages(history);
+    const uniqueSources = new Map<string, ModelMessage>();
+    for (const message of saved.request.messages.filter(isSource))
+      uniqueSources.set(
+        canonicalJson([message.role, message.sourceIds] as unknown as Json),
+        message,
+      );
+    try {
+      const prefix = new SessionPrefix();
+      prefix.restore(saved, saved, null);
+      const summary = historyMessages.find(
+        (m) =>
+          m.role === 'user' &&
+          m.sourceIds?.length === 1 &&
+          m.sourceIds[0]!.startsWith('compression-'),
+      );
+      let messages = prefix.append(
+        [...uniqueSources.values(), ...historyMessages],
+        historyMessages,
+        summary,
+      );
+      if (childCapacity)
+        messages = appendChildCapacityNotice(messages, this.childCapacityMessage(run));
+      if (childDeadline) messages = [...messages, childDeadline];
+      request = { ...request, messages };
+    } catch {
+      /* An incompatible presentation must not inherit measured input. */
     }
   }
   const config = frozenTokenModel(run.configuration, saved.request.modelId);
@@ -461,41 +581,53 @@ export async function projectContextEstimate(
   // Outputs are measured only for authenticated history belonging to this same
   // captured Run/model/store. Previous routes and forked histories use the
   // conservative local allowance instead.
-  const measuredOutputs = new Map<string, number>();
-  if (!fork) {
-    const ids = new Set(
-      history
-        .filter(
-          (message) =>
-            message.role === 'assistant' &&
-            message.continuation !== undefined &&
-            message.sourceIds?.length === 1,
-        )
-        .map((message) => message.sourceIds![0]!),
+  const measuredOutputs = !fork
+    ? await readMeasuredContinuationOutputs(this, run, saved.request.modelId, history, input.signal)
+    : undefined;
+  const live = !fork && !seed && run.isActive && !settling;
+  let baseline =
+    live && !execution.modelDispatched
+      ? undefined
+      : this.inputTokenBaseline(execution, saved.request);
+  if (live && !baseline) {
+    // Current unreported model: only the actual sealed input is a next-request
+    // forecast. Never reinterpret the whole conversation as if that were sent.
+    const previous = await this.readTokenBaseline(
+      run,
+      saved.request.modelId,
+      saved.request.messages,
+      input.subjectId,
+      input.signal ?? new AbortController().signal,
     );
-    // Read only original result metadata, never provider state or additional body artifacts.
-    for (const id of ids) {
-      input.signal?.throwIfAborted();
-      const fact = id === execution.id ? execution : await this.options.store.getExecution(id);
-      if (
-        fact?.kind !== 'model' ||
-        fact.status !== 'succeeded' ||
-        fact.definitionId !== saved.request.modelId ||
-        fact.runId !== run.id ||
-        fact.sessionId !== originSessionId ||
-        fact.originStoreId !== originStoreId
-      )
-        continue;
-      const output = (fact.result as { usage?: { outputTokens?: unknown } } | null)?.usage
-        ?.outputTokens;
-      if (typeof output === 'number' && Number.isSafeInteger(output) && output >= 0)
-        measuredOutputs.set(id, output);
-    }
+    const prior =
+      previous &&
+      (await this.options.store.getExecution(previous.executionId).catch(() => {
+        input.signal?.throwIfAborted();
+        return undefined;
+      }));
+    if (
+      prior &&
+      previous &&
+      prior.runId === run.id &&
+      prior.modelDispatched === true &&
+      prior.rootWorkCommandId === run.rootWorkCommandId &&
+      prior.rootWorkSeq === run.rootWorkSeq &&
+      run.contextSelectionId === before.selection.id &&
+      (prior.contextSelectionId === null || prior.contextSelectionId === before.selection.id) &&
+      mcpVisualSummaryDigest(previous.request.messages) ===
+        mcpVisualSummaryDigest(saved.request.messages)
+    )
+      baseline = previous;
+    if (['planned', 'dispatching', 'running'].includes(execution.status)) request = saved.request;
   }
+  const lastActualInput =
+    live && baseline
+      ? { executionId: baseline.executionId, inputTokens: baseline.inputTokens }
+      : undefined;
   const estimate = await projectContextObservationAsync(
     {
       request,
-      baseline: this.inputTokenBaseline(execution, saved.request),
+      baseline,
       measuredOutputs,
       ...(session && saved.metadata.assembly
         ? {
@@ -514,7 +646,22 @@ export async function projectContextEstimate(
     input.signal,
   );
   if (!estimate) throw new AgentError('context_estimate_unavailable', undefined, true);
-  const { projection, breakdown } = estimate;
+  let { projection, breakdown } = estimate;
+  // A rebuilt live forecast can collapse/reorder runtime notices or retire
+  // image history. A local estimate of that different request is not an
+  // authoritative occupancy or dispatch budget. Present the exact last
+  // provider usage, and explicitly mark the unknown future projection.
+  const forecastUnavailable = !!lastActualInput && projection.source === 'local_estimate';
+  if (forecastUnavailable && lastActualInput) {
+    projection = {
+      source: 'reported_baseline',
+      measuredInputTokens: lastActualInput.inputTokens,
+      estimatedInputTokens: 0,
+      totalInputTokens: lastActualInput.inputTokens,
+      baselineExecutionId: lastActualInput.executionId,
+    };
+    breakdown = undefined;
+  }
   const modelBindingDigest =
     projection.source === 'reported_baseline' && settledRun
       ? frozenTokenModelBinding(settledRun.configuration, request.modelId)
@@ -530,6 +677,8 @@ export async function projectContextEstimate(
     highWaterSeq: seed?.highWaterSeq ?? fork?.upperSeq ?? before.highWaterSeq,
     snapshotCursor: seed?.snapshotCursor ?? before.snapshotCursor,
     ...projection,
+    ...(lastActualInput ? { lastActualInput } : {}),
+    ...(forecastUnavailable ? { forecastUnavailable: true as const } : {}),
     ...(modelBindingDigest ? { modelBindingDigest } : {}),
     ...(breakdown ? { breakdown } : {}),
     ...(capacity.contextWindowTokens === undefined
@@ -538,7 +687,7 @@ export async function projectContextEstimate(
     ...(capacity.usableInputTokens === undefined
       ? {}
       : { usableInputTokens: capacity.usableInputTokens }),
-    ...(capacity.usableInputTokens
+    ...(!forecastUnavailable && capacity.usableInputTokens
       ? { utilization: projection.totalInputTokens / capacity.usableInputTokens }
       : {}),
   };
@@ -581,7 +730,7 @@ export function terminalMeasuredMessages(
 ): ModelMessage[] | undefined {
   const isSource = (m: ModelMessage) =>
     !!m.sourceIds?.length && m.sourceIds.every((id) => sourceIds.has(id));
-  const isNotice = (m: ModelMessage) => !!kernelNotice && sameContextMessage(m, kernelNotice);
+  const isNotice = (m: ModelMessage) => !!kernelNotice && isChildCapacityNotice(m);
   const durable = (messages: readonly ModelMessage[]) =>
     messages.filter((m) => !isSource(m) && !isNotice(m));
   const before = durable(original),
@@ -660,40 +809,46 @@ export async function readTokenBaseline(
     .find((message) => message.role === 'assistant' && message.sourceIds?.length === 1)
     ?.sourceIds?.[0];
   if (!id) return undefined;
-  const execution = await this.options.store.getExecution(id);
-  if (
-    execution?.kind !== 'model' ||
-    execution.status !== 'succeeded' ||
-    execution.sessionId !== run.sessionId ||
-    execution.originStoreId !== run.originStoreId ||
-    execution.definitionId !== modelId
-  )
-    return undefined;
-  const tokens = (execution.result as { usage?: { inputTokens?: unknown } } | null)?.usage
-    ?.inputTokens;
-  if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens < 0) return undefined;
-  const previousRun =
-    execution.runId && (await this.tokenRunAtExecution(execution.runId, execution.id));
-  if (!previousRun || previousRun.originStoreId !== run.originStoreId) return undefined;
-  if (
-    frozenTokenModelBinding(run.configuration, modelId) !==
-    frozenTokenModelBinding(previousRun.configuration, modelId)
-  )
-    return undefined;
-  const current = frozenTokenModel(run.configuration, modelId),
-    previous = frozenTokenModel(previousRun.configuration, modelId);
-  if (previousRun.id !== run.id || current || previous) {
-    if (!current || !previous || canonicalJson(current) !== canonicalJson(previous))
+  try {
+    const execution = await this.options.store.getExecution(id);
+    if (
+      execution?.kind !== 'model' ||
+      execution.status !== 'succeeded' ||
+      execution.sessionId !== run.sessionId ||
+      execution.originStoreId !== run.originStoreId ||
+      execution.definitionId !== modelId
+    )
       return undefined;
+    const tokens = (execution.result as { usage?: { inputTokens?: unknown } } | null)?.usage
+      ?.inputTokens;
+    if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens < 0) return undefined;
+    const previousRun =
+      execution.runId && (await this.tokenRunAtExecution(execution.runId, execution.id));
+    if (!previousRun || previousRun.originStoreId !== run.originStoreId) return undefined;
+    if (
+      frozenTokenModelBinding(run.configuration, modelId) !==
+      frozenTokenModelBinding(previousRun.configuration, modelId)
+    )
+      return undefined;
+    const current = frozenTokenModel(run.configuration, modelId),
+      previous = frozenTokenModel(previousRun.configuration, modelId);
+    if (previousRun.id !== run.id || current || previous) {
+      if (!current || !previous || canonicalJson(current) !== canonicalJson(previous))
+        return undefined;
+    }
+    const saved = await privateTokenInput(this, {
+      expectedStoreId: run.originStoreId,
+      sessionId: run.sessionId,
+      subjectId,
+      executionId: execution.id,
+      signal,
+    });
+    return this.inputTokenBaseline(execution, saved.request);
+  } catch {
+    // A previous model body is only a calibration witness, not required business history.
+    signal.throwIfAborted();
+    return undefined;
   }
-  const saved = await privateTokenInput(this, {
-    expectedStoreId: run.originStoreId,
-    sessionId: run.sessionId,
-    subjectId,
-    executionId: execution.id,
-    signal,
-  });
-  return this.inputTokenBaseline(execution, saved.request);
 }
 
 export function getCompressionOrigin(

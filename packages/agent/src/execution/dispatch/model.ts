@@ -354,7 +354,12 @@ export async function performModel(
       const estimate =
         preparedBudget && sameContextBudgetInput(preparedBudget.request, preparedWire)
           ? preparedBudget.projection
-          : await projectModelContextAsync(preparedWire, preparedBudget?.baseline, scope.signal);
+          : await projectModelContextAsync(
+              preparedWire,
+              preparedBudget?.baseline,
+              scope.signal,
+              preparedBudget?.measuredOutputs ?? scope.contextMeasuredOutputs,
+            );
       if (estimate.totalInputTokens > inputLimit) {
         localBudgetRefused = true;
         if (preparedBudget)
@@ -365,6 +370,7 @@ export async function performModel(
               binding: preparedBudget.binding,
               request: preparedWire,
               baseline: preparedBudget.baseline,
+              measuredOutputs: preparedBudget.measuredOutputs,
               projection: estimate,
             },
             inputLimit,

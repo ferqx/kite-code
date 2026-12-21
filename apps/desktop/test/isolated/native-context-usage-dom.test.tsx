@@ -1593,3 +1593,47 @@ test('same exact active estimate-ready refresh marks previous value until new re
     await f.close();
   }
 });
+
+test('unavailable next forecast shows last actual receipt only, never estimated over-budget usage', async () => {
+  const f = fixture();
+  let forecast = true;
+  const bridge = {
+    request: async (request: NativeRequest) =>
+      request.method === 'toolMessages.contextUsage'
+        ? {
+            ...page(request, 's', forecast ? 177898 : 190000, 262144),
+            context: {
+              modelId: 'route',
+              contextSelectionId: 'context-s',
+              totalInputTokens: forecast ? 177898 : 190000,
+              reportedBaseline: true,
+              contextWindowTokens: 262144,
+              usableInputTokens: 246784,
+              lastActualInput: { executionId: 'model-s', inputTokens: 177898 },
+              ...(forecast ? { forecastUnavailable: true } : {}),
+            },
+          }
+        : null,
+  } as NativeBridge;
+  const render = (view: number) =>
+    act(async () =>
+      f.root.render(<Harness bridge={bridge} selection={selected('s', view)} showSummary />),
+    );
+  try {
+    await render(2);
+    const ring = f.host.querySelector('.composer-context-usage')!;
+    expect(ring.getAttribute('aria-label')).toContain('上次实际输入');
+    expect(ring.getAttribute('aria-description')).toContain('上次实际输入 177898 / 262144 tokens');
+    expect(ring.getAttribute('aria-description')).toContain('下次估算未知');
+    expect(f.host.textContent).toContain('下次估算未知');
+    expect(f.host.textContent).not.toContain('可用输入预算占用');
+    expect(f.host.textContent).not.toContain('100.7');
+    forecast = false;
+    await render(3);
+    expect(f.host.textContent).toContain('下次请求上下文估算');
+    expect(f.host.textContent).toContain('上次实际输入 173.7K tokens');
+    expect(f.host.textContent).toContain('可用输入预算占用');
+  } finally {
+    await f.close();
+  }
+});

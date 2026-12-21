@@ -143,6 +143,8 @@ export interface TuiSnapshot {
       highWaterSeq: string;
       source: 'reported_baseline' | 'local_estimate';
       measuredInputTokens: number;
+      forecastUnavailable?: true;
+      lastActualInput?: { executionId: string; inputTokens: number };
       estimatedInputTokens: number;
       totalInputTokens: number;
       baselineExecutionId?: string;
@@ -156,6 +158,12 @@ export interface TuiSnapshot {
       inputTokens?: number;
       outputTokens?: number;
       cachedInputTokens?: number;
+      reportedCache?: {
+        inputTokens: number;
+        cachedInputTokens: number;
+        executionCount: number;
+        missingCount: number;
+      };
       executionCount: number;
       missingInputCount?: number;
       missingOutputCount?: number;

@@ -188,6 +188,8 @@ export interface ExecutionScope {
   contextInputLimit?: number;
   /** Core-verified prepared business projection and settled provider receipt; transient, never supplied by a Tool. */
   preparedContextBudget?: import('../../context-estimate').PreparedContextBudget;
+  /** Verified retained output usage for a non-business model request in this Run. */
+  contextMeasuredOutputs?: ReadonlyMap<string, number>;
   compressionId?: string;
   /** Original receipt to recheck when the summary replaces its history. */
   workspaceActivityId?: string;
