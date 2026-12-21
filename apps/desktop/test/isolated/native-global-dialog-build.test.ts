@@ -103,6 +103,25 @@ test('native builds retain fixed renderer entries while development uses only Vi
           expect(existsSync(join(output, file))).toBe(false);
         continue;
       }
+      for (const page of [
+        'index',
+        'global-dialog',
+        'image-gallery',
+        'preview-menu',
+        'session-search',
+        'settings',
+        'trajectory',
+      ]) {
+        const document = readFileSync(join(output, `${page}.html`), 'utf8');
+        const scripts = [...document.matchAll(/src="([^"]+\.js)"/g)].map((match) => match[1]!);
+        expect(scripts).toContain(page === 'index' ? './renderer.js' : `./${page}-renderer.js`);
+        for (const file of [
+          ...scripts,
+          ...Array.from(document.matchAll(/href="([^"]+\.css)"/g), (match) => match[1]!),
+        ]) {
+          expect(existsSync(join(output, file))).toBe(true);
+        }
+      }
       const galleryHtml = readFileSync(join(output, 'image-gallery.html'), 'utf8');
       expect(galleryHtml).toContain('./image-gallery-renderer.js');
       const galleryPreload = readFileSync(join(output, 'image-gallery-preload.cjs'), 'utf8');
@@ -144,7 +163,8 @@ test('native builds retain fixed renderer entries while development uses only Vi
       expect(styleFiles.length).toBeGreaterThan(0);
       const css = styleFiles.map((file) => readFileSync(join(output, file), 'utf8')).join('\n');
       expect(css).toContain('.full-permission-dialog');
-      expect(css).toContain('background:transparent');
+      // Lightning CSS shortens a transparent background reset to its default position.
+      expect(css).toMatch(/html,body,#root\{[^}]*background:(?:transparent|0 0)[;}]/);
       expect(readFileSync(join(output, 'index.html'), 'utf8')).toContain('./renderer.js');
       expect(existsSync(join(output, 'renderer.js'))).toBe(true);
       for (const icon of ['typescript-def.svg', 'folder-gh-workflows-open.svg', 'bun_light.svg']) {

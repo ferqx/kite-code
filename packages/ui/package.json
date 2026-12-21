@@ -77,10 +77,11 @@
     "react-dom": "^19"
   },
   "devDependencies": {
-    "react": "^19.2.6",
-    "react-dom": "19.2.7",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "ink-testing-library": "^4.0.0"
+    "ink-testing-library": "^4.0.0",
+    "react": "^19.2.6",
+    "react-dom": "19.2.7",
+    "shadcn": "4.23.0"
   }
 }

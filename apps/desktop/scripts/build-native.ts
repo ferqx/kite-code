@@ -33,9 +33,6 @@ import {
   type VerifiedTerminalRuntimeBundle,
   verifyEmbeddedRuntimeBundle,
 } from '@kite-ai/service/runtime-assets';
-import tailwindcss from '@tailwindcss/vite';
-import react from '@vitejs/plugin-react';
-import { build as buildRenderer } from 'vite';
 import { copyPluginBrandNotices } from '../../../packages/plugins/scripts/copy-brand-notices';
 import { copyDesktopFileIconAssets } from '../../../packages/ui/scripts/desktop-file-icon-assets';
 import { type DesktopDevelopment, parseDesktopDevelopment } from '../electron/development';
@@ -45,6 +42,7 @@ import { buildImageDisplay } from './build-image-display';
 import { buildMacosAddressPopup } from './build-macos-address-popup';
 import { buildMacosMenuIcons } from './build-macos-menu-icons';
 import { buildNativeBundle } from './build-native-bundle';
+import { buildNativeRenderer } from './build-native-renderer';
 import { buildOfficePreviews } from './build-office-previews';
 import { buildWindowsAccess } from './build-windows-access';
 import { buildWindowsVisual } from './build-windows-visual';
@@ -56,7 +54,6 @@ import {
   fingerprintPatchedMacosElectron,
   patchMacosElectronRuntime,
 } from './macos-electron-runtime';
-import { desktopMarkdownDecoderAlias } from './markdown-worker-resolution';
 import { probeNativeSqliteEngine } from './sqlite-engine';
 
 /** The v1 file inventory omits fixed empty assets; preserve them in file-only copies. */
@@ -221,42 +218,7 @@ async function buildNativeApp(
   // Only fixed renderers need production HTML, CSS/fonts and JavaScript here.
   if (process.platform === 'win32') privateDirectory(join(outdir, 'assets'));
   if (!development) {
-    await buildRenderer({
-      root,
-      configFile: false,
-      plugins: [react(), tailwindcss()],
-      resolve: { alias: [desktopMarkdownDecoderAlias()] },
-      base: './',
-      clearScreen: false,
-      logLevel: 'warn',
-      // Formal renderer bytes must not inherit the invoking process's test/dev
-      // environment. Development keeps its separate Vite server.
-      esbuild: { jsxDev: false },
-      define: {
-        'process.env.NODE_ENV': JSON.stringify('production'),
-        __KITE_DESKTOP_TEST_DIAGNOSTICS__: JSON.stringify(testDiagnostics),
-      },
-      build: {
-        target: 'es2022',
-        outDir: outdir,
-        emptyOutDir: false,
-        rollupOptions: {
-          input: {
-            main: join(root, 'index.html'),
-            'global-dialog': join(root, 'global-dialog.html'),
-            'image-gallery': join(root, 'image-gallery.html'),
-            'preview-menu': join(root, 'preview-menu.html'),
-            'session-search': join(root, 'session-search.html'),
-            settings: join(root, 'settings.html'),
-            trajectory: join(root, 'trajectory.html'),
-          },
-          output: {
-            entryFileNames: (chunk) =>
-              chunk.name === 'main' ? 'renderer.js' : `${chunk.name}-renderer.js`,
-          },
-        },
-      },
-    });
+    await buildNativeRenderer(root, outdir, testDiagnostics);
     await Promise.all([copyDesktopFileIconAssets(outdir), copyPluginBrandNotices(outdir)]);
   }
   await writeFile(

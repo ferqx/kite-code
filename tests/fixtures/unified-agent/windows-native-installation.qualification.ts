@@ -47,7 +47,9 @@ export async function qualifyWindowsNativeInstallation(
   const { verifyNativeRuntimeBundle } = await import(
     '../../../apps/service/src/native-runtime-assets'
   );
-  const { verifyEmbeddedRuntimeBundle } = await import('../../../apps/service/src/runtime-assets');
+  const { terminalEmptyAssetDirectories, verifyEmbeddedRuntimeBundle } = await import(
+    '../../../apps/service/src/runtime-assets'
+  );
   const { readWindowsNativeInstallation } = await import(
     '../../../apps/cli/host/windows-native-installation'
   );
@@ -81,6 +83,8 @@ export async function qualifyWindowsNativeInstallation(
     ]);
     for (const directory of bundle.manifest.directories)
       privateDirectory(join(destination, directory));
+    for (const directory of terminalEmptyAssetDirectories(bundle.terminal.manifest))
+      privateDirectory(join(destination, 'terminal', directory));
   };
   const currentCandidate = verifyNativeRuntimeBundle(candidate);
   const predecessor = crossCode ? realpathSync(predecessorInput!) : candidate;
