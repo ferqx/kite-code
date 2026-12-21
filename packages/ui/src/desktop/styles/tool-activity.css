@@ -836,6 +836,10 @@
   overflow: hidden;
 }
 .kite-client .sidebar-fold {
+  --collapsible-expand-duration: 270ms;
+  --collapsible-expand-easing: cubic-bezier(0.18, 0.9, 0.24, 1);
+  --collapsible-collapse-duration: 230ms;
+  --collapsible-collapse-easing: cubic-bezier(0.48, 0, 0.42, 1);
   transition-property: grid-template-rows, visibility;
 }
 /* Clip at the same box whose height is changing as the scroll range contracts. */

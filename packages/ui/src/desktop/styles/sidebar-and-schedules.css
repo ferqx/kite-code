@@ -26,6 +26,9 @@
 .kite-client .sidebar-fold > .collapsible-motion-reveal-inner {
   overflow: visible clip;
 }
+.kite-client .sidebar-project-list .sidebar-scroll-rows:not(:empty) {
+  padding-block-start: 6px;
+}
 /* Move the clip edge with compositor transforms, and counter-move the rows
  * so they keep their layout positions. The timeline uses the full row height
  * even while the surrounding fold is animating. */
@@ -196,6 +199,7 @@
   margin-bottom: 2px;
 }
 .kite-client :is(.space-heading, .session-heading) {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0;
@@ -227,9 +231,6 @@
 .kite-client :is(.space-heading .space-row, .session-heading .session-row) {
   flex: 1;
   min-width: 0;
-}
-.kite-client .session-heading {
-  position: relative;
 }
 .kite-client .session-heading .session-row {
   column-gap: 4px;
@@ -285,6 +286,14 @@
 .kite-client .space-heading:is([data-menu-active], :hover, :focus-within) > .sidebar-actions {
   opacity: 1;
   pointer-events: auto;
+}
+@media (hover: hover) {
+  .kite-client
+    .space-heading:not(:is([data-menu-active], :hover, :focus-within))
+    > .sidebar-actions {
+    position: absolute;
+    inset-inline-end: 0;
+  }
 }
 @media (hover: none) {
   .kite-client .sidebar-actions {

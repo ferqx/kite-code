@@ -1028,7 +1028,9 @@ const Workspace = memo(function Workspace({
     [sortedSessions, visibleCount],
   );
   const hasMore = projectSessions.length > visibleCount || workspace.hasMoreSessions;
-  const hasFoldContent = sessions.length > 0 || hasMore || workspace.state === 'unavailable';
+  const showEmpty = workspace.state === 'loaded' && !workspace.sessions.length && !hasMore;
+  const hasFoldContent =
+    sessions.length > 0 || hasMore || showEmpty || workspace.state === 'unavailable';
   const pageWorkspace = useCallback(
     (kind: 'workspace.open' | 'workspace.close' | 'sessions.more') => {
       for (const workspaceId of workspace.pagingWorkspaceIds ?? [workspace.id])
@@ -1149,9 +1151,7 @@ const Workspace = memo(function Workspace({
               {copy('showMore')}
             </SidebarNavigationButton>
           )}
-          {!workspace.sessions.length && workspace.state === 'loaded' && (
-            <p className="empty-list">{copy('empty')}</p>
-          )}
+          {showEmpty && <p className="empty-list">{copy('empty')}</p>}
         </SessionList>
       </SidebarFold>
     </section>

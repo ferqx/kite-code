@@ -719,3 +719,42 @@ test('a large project directory retains headings and offscreen height without mo
     prototype.getBoundingClientRect = originalBounds;
   }
 });
+
+test('an expanded project reveals the empty state after its first page is confirmed', async () => {
+  const f = await fixture();
+  const workspace: WorkspaceSummary = {
+    id: 'empty',
+    label: 'Empty project',
+    state: 'idle',
+    sessionCount: 0,
+    sessions: [],
+  };
+  const render = (state: WorkspaceSummary['state'], hasMoreSessions = false) =>
+    f.render({
+      workspaces: [{ ...workspace, state, hasMoreSessions }],
+      onExpand: (id) => f.calls.push(`expand:${id}`),
+    });
+  try {
+    await render('idle');
+    const toggle = f.host.querySelector<HTMLButtonElement>('.space-row')!;
+    const fold = toggle.closest('.workspace-group')!.querySelector<HTMLElement>('.sidebar-fold')!;
+    const empty = () => fold.querySelector('.empty-list');
+    await act(async () => toggle.click());
+    expect(f.calls).toContain('expand:empty');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(fold.dataset.state).toBe('closed');
+    await render('loading');
+    expect(empty()).toBeNull();
+    expect(fold.dataset.state).toBe('closed');
+    await render('loaded');
+    expect(empty()?.textContent).toBe('暂无聊天');
+    expect(fold.dataset.state).toBe('open');
+    await render('loaded', true);
+    expect(empty()).toBeNull();
+    expect(fold.querySelector('.session-load-more')).not.toBeNull();
+    await act(async () => toggle.click());
+    expect(fold.dataset.state).toBe('closed');
+  } finally {
+    await f.close();
+  }
+});

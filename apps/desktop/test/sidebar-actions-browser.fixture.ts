@@ -827,6 +827,27 @@ async function verifySessionSidebarOrganization(
     await verifyFoldMotion(pinToggle, false);
     await expect(row('Session B')).toBeHidden();
     const workspaceToggle = projectList.getByRole('button', { name: 'Workspace', exact: true });
+    const projectHeading = projectList.locator(':scope > .sidebar-navigation-heading');
+    const projectRow = projectList.locator('.space-heading').first();
+    const projectGap = async () => {
+      const heading = await projectHeading.boundingBox();
+      const row = await projectRow.boundingBox();
+      assert.ok(heading && row);
+      return Math.round(row.y - heading.y - heading.height);
+    };
+    await expect.poll(projectGap).toBe(6);
+    const projectNameWidth = () =>
+      workspaceToggle.locator('.nav-copy').evaluate((node) => node.getBoundingClientRect().width);
+    await page.mouse.move(700, 300);
+    const idleProjectWidth = await projectNameWidth();
+    await workspaceToggle.hover();
+    const hoverProjectWidth = await projectNameWidth();
+    assert.ok(idleProjectWidth >= hoverProjectWidth + 28);
+    await page.mouse.move(700, 300);
+    await workspaceToggle.focus();
+    assert.equal(await projectNameWidth(), hoverProjectWidth);
+    await workspaceToggle.evaluate((node) => node.blur());
+    assert.equal(await projectNameWidth(), idleProjectWidth);
     await expect(workspaceToggle).toBeVisible();
     await verifyFoldMotion(pinToggle, true, 'Enter');
     await expect(row('Session B')).toBeVisible();
@@ -839,6 +860,7 @@ async function verifySessionSidebarOrganization(
     await expect(row('Session B')).toBeVisible();
     await keepOriginalView();
     await verifyFoldMotion(projectToggle, true, 'Space');
+    await expect.poll(projectGap).toBe(6);
     await expect(workspaceToggle).toHaveAttribute('aria-expanded', 'false');
     await verifyFoldMotion(workspaceToggle, true, 'Enter');
     await expect(row('Session A')).toBeVisible();
@@ -1049,9 +1071,13 @@ async function verifySessionSidebarOrganization(
       for (let index = 0; index < 58; index++) fixture.registerSession(`fold-session-${index}`);
       const request = fixture.bridge.request.bind(fixture.bridge);
       let open = true;
+      let emptyPage = false;
+      Reflect.set(fixture, 'useEmptyProjectPage', () => {
+        emptyPage = true;
+      });
       const paged = (directory: import('../src/native-bridge').NativeDirectory) => ({
         ...directory,
-        sessions: open ? directory.sessions : [],
+        sessions: open && !emptyPage ? directory.sessions : [],
         paging: {
           workspacesMore: false,
           workspaces: open ? [{ workspaceId: 'w', more: false }] : [],
@@ -1131,6 +1157,10 @@ async function verifySessionSidebarOrganization(
     await workspaceToggle.press('Enter');
     await expect(workspaceContent).toHaveAttribute('data-close-height', '0');
     await expect(workspaceContent.locator('.session-heading')).toHaveCount(0);
+    await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'useEmptyProjectPage')());
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await verifyFoldMotion(workspaceToggle, true, 'Enter');
+    await expect(workspaceContent.locator('.empty-list')).toBeVisible();
     assert.deepEqual(errors, []);
     return { colorScheme, groupPlacement, targetOperations };
   } finally {
