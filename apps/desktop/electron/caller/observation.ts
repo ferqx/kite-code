@@ -17,8 +17,40 @@ export async function startObservation(this: NativeCaller) {
   const signal = new AbortController();
   this.observer = signal;
   const originalStore = this.client.serverInfo!.storeId!;
+  const startWatching = () => {
+    const roots = new Set<string>();
+    const invalidate = (sessionId: string) => {
+      if (roots.delete(sessionId))
+        this.emit({
+          kind: 'history.invalidated',
+          generation: this.generation,
+          storeId: originalStore,
+          sessionId,
+        });
+    };
+    this.historyWatch = {
+      depart(sessionId) {
+        roots.delete(sessionId);
+        if (roots.size >= 12) invalidate(roots.values().next().value!);
+        roots.add(sessionId);
+      },
+      invalidate,
+      stop: () => {
+        this.historyWatch = undefined;
+        for (const id of roots) invalidate(id);
+        if (this.selected)
+          this.emit({
+            kind: 'history.invalidated',
+            generation: this.generation,
+            storeId: originalStore,
+            sessionId: this.selected,
+          });
+      },
+    };
+  };
   const invalidate = () => {
     if (this.observationUnavailable) return;
+    this.historyWatch?.stop();
     this.invalidateDirectory();
     this.background.release();
     this.environment.release();
@@ -103,6 +135,11 @@ export async function startObservation(this: NativeCaller) {
           reconnect: false,
           ...(startAfter ? { startAfter } : acknowledged ? { cursor: acknowledged } : {}),
           onReady: async (ready) => {
+            if (
+              !this.historyWatch &&
+              this.client.serverInfo?.capabilities.includes('message_changes')
+            )
+              startWatching();
             if (resumeCommitted || readySeen || resynchronize)
               sidebarPages(this)?.resetMembership();
             if (resumeCommitted) {
@@ -231,6 +268,14 @@ export async function startObservation(this: NativeCaller) {
             }
           },
           onChange: async (change) => {
+            if (
+              change.sessionId &&
+              (change.type === 'message.updated' ||
+                change.type.startsWith('run.') ||
+                change.type.startsWith('session.') ||
+                change.type.endsWith('.history_collected'))
+            )
+              this.historyWatch?.invalidate(change.sessionId);
             if (change.type === 'context.estimate_ready') {
               if (
                 change.sessionId &&
@@ -548,6 +593,7 @@ export async function startObservation(this: NativeCaller) {
           },
         });
         if (!signal.signal.aborted && !this.closed && !reset) {
+          this.historyWatch?.stop();
           resumeCommitted = canResumeCommitted();
           if (!resumeCommitted) {
             invalidate();
@@ -556,6 +602,7 @@ export async function startObservation(this: NativeCaller) {
         }
       } catch (error) {
         if (signal.signal.aborted || this.closed) break;
+        this.historyWatch?.stop();
         const code = (error as { code?: string }).code;
         resumeCommitted =
           canResumeCommitted() && (error instanceof TypeError || code === 'events_unavailable');
@@ -588,6 +635,7 @@ export async function startObservation(this: NativeCaller) {
     }
   })().finally(() => {
     if (this.observer === signal) {
+      this.historyWatch?.stop();
       this.observer = undefined;
       this.stream = undefined;
     }
@@ -685,6 +733,7 @@ export function state(this: NativeCaller): NativeState {
           canReadWebSearchEvidence:
             this.client.serverInfo!.capabilities.includes('web_search_evidence'),
           canReadModelOutput: this.client.serverInfo!.capabilities.includes('model_outputs'),
+          ...(this.historyWatch && !unavailable && { historyTracked: true }),
           canReadHistoryPreviews:
             this.client.serverInfo!.capabilities.includes('session_state') &&
             this.client.serverInfo!.capabilities.includes('message_changes'),

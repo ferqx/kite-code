@@ -34,7 +34,7 @@ export function useSessionLayout({
   hasTabs,
   tabModel,
   ...props
-}: SessionPageProps & { hasTabs: boolean; tabModel: SessionTabsModel }) {
+}: SessionPageProps & { holdingPrevious?: boolean; hasTabs: boolean; tabModel: SessionTabsModel }) {
   const standalonePage = props.outputLibraryPage ?? props.pluginsPage;
   const conversationPage = !props.workbench && !props.scheduledTasks && !standalonePage;
   // Keep evictable history outside props captured by persistent window listeners.

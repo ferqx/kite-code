@@ -397,7 +397,10 @@ try {
       discovered: Object.keys(optimizer?.metadata.discovered ?? {}),
     };
   }
-  await page.goto(profileMode ? `${url}${url.includes('?') ? '&' : '?'}profile` : url);
+  const fixtureUrl = new URL(url);
+  if (profileMode) fixtureUrl.searchParams.set('profile', '');
+  if (process.argv.includes('--versioned')) fixtureUrl.searchParams.set('versioned', '');
+  await page.goto(fixtureUrl.href);
   const ready = async (id: string) => {
     await page.waitForFunction(
       (id) =>
@@ -654,7 +657,55 @@ try {
 
   await page.evaluate(() => window.sessionCachePerformanceFixture.setSelectionDelay(500));
   const heldIndex = Number(report.cases.at(-1)!.click.target.slice(2)) === 0 ? 1 : 0;
+  const continuity = await page.evaluateHandle(() => {
+    const frames: { body?: string; draft?: string; title?: string; loading: boolean }[] = [];
+    const shown = (node: Element | null) =>
+      node?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    const sample = () => {
+      const viewport = document.querySelector('.conversation-viewport');
+      const editor = document.querySelector<HTMLTextAreaElement>(
+        '[role="textbox"][aria-label="当前会话私有草稿"]',
+      );
+      frames.push({
+        body: shown(viewport)
+          ? viewport?.textContent?.match(/SESSION-(s-\d+) reply/)?.[1]
+          : undefined,
+        draft: shown(editor)
+          ? (editor?.value ?? editor?.textContent)?.match(/Draft (s-\d+)/)?.[1]
+          : undefined,
+        title: document.querySelector('.breadcrumb strong')?.textContent ?? undefined,
+        loading: [...document.querySelectorAll('.conversation-loading')].some(shown),
+      });
+      frame = requestAnimationFrame(sample);
+    };
+    let frame = requestAnimationFrame(sample);
+    return {
+      stop: () => {
+        cancelAnimationFrame(frame);
+        return frames;
+      },
+    };
+  });
   const delayed = await measure(heldIndex);
+  const sampled = await continuity.evaluate((handle) => handle.stop());
+  await continuity.dispose();
+  report.boundaries.continuity = sampled;
+  const firstTarget = sampled.findIndex((frame) => frame.body === delayed.click.target);
+  const gaps = sampled.filter(
+    (frame, index) =>
+      frame.loading ||
+      !frame.body ||
+      frame.body !== frame.draft ||
+      frame.title !== `Cache ${String(Number(frame.body.slice(2)) + 1).padStart(2, '0')}` ||
+      (index >= firstTarget && frame.body !== delayed.click.target),
+  );
+  console.log(JSON.stringify({ sampled: sampled.length, firstTarget, gaps: gaps.slice(0, 3) }));
+  assert.ok(firstTarget >= 0);
+  assert.deepEqual(
+    gaps,
+    [],
+    'warm switch must preserve a complete matching body, title and draft on every frame',
+  );
   const delayedRequest = await page.evaluate(
     ({ target, after }) =>
       window.sessionCachePerformanceFixture.selections.find(
@@ -666,6 +717,16 @@ try {
     delayedRequest?.settledAt && delayedRequest.settledAt - delayed.paintAt >= 400,
     '500ms selection must remain unconfirmed at the first target paint',
   );
+  if (process.argv.includes('--versioned')) {
+    const frames = await page.evaluate(() => window.sessionCachePerformanceFixture.returnFrames);
+    report.boundaries.returnFrames = frames;
+    console.log(JSON.stringify({ returnFrames: frames }));
+    assert.equal(frames.length, 4);
+    assert.ok(
+      frames.every((frame) => frame.visible && !frame.loading),
+      'tracked cache must be visible without a loading frame before the selection proof',
+    );
+  }
   report.boundaries.delayedSelection = { ...delayed, request: delayedRequest };
   await page.evaluate(() => window.sessionCachePerformanceFixture.setSelectionDelay(0));
 
@@ -710,7 +771,10 @@ try {
   await page.locator('[role="textbox"][aria-label="当前会话私有草稿"]').fill(privateDraft);
   const other = source === 0 ? 1 : 0;
   await measure(other);
-  await page.evaluate(() => window.sessionCachePerformanceFixture.holdNextSelection());
+  await page.evaluate(
+    (id) => window.sessionCachePerformanceFixture.holdNextSelection(id),
+    `s-${source}`,
+  );
   const beforeHeld = await page.evaluate(() => window.sessionCachePerformanceFixture.clicks.length);
   await click(source);
   await page.waitForFunction(

@@ -18,6 +18,7 @@ import '../src/native-tailwind.css';
 import '../src/native-startup.css';
 import '@kite-ai/ui/desktop/style.css';
 
+const versioned = new URLSearchParams(location.search).has('versioned');
 const base = backgroundItem();
 const turns = 20;
 const workspaces = Array.from({ length: 20 }, (_, index) => ({
@@ -112,6 +113,7 @@ let selected = 's-0';
 let view = 1;
 let revision = 1;
 let selectionDelay = 0;
+const returnFrames: { loading: boolean; visible: boolean }[] = [];
 let holdNext = false;
 const held = new Map<string, () => void>();
 const listeners = new Set<(event: NativeEvent) => void>();
@@ -134,7 +136,15 @@ const state = (): NativeState => ({
     executions: [],
     interactions: [],
     interactionsAfterId: null,
-    canReadModelOutput: false,
+    canReadModelOutput: versioned,
+    ...(versioned
+      ? {
+          historyCursor: '1',
+          historyTracked: true,
+          canReadHistoryPreviews: true,
+          canReadConversationWindow: true,
+        }
+      : {}),
     viewLoading: false,
     permissionUnavailable: false,
     permissions: {
@@ -202,6 +212,55 @@ const bridge: NativeBridge & { writeClipboardText(text: string): Promise<void> }
           settledAt: undefined as number | undefined,
         };
         selections.push(selection);
+        if (versioned && request.activationId && result.selection) {
+          const current = result.selection;
+          const checked = {
+            kind: 'history.checked',
+            generation: 1,
+            storeId: 'store',
+            historyEpoch: 0,
+            sessionId: request.sessionId,
+            viewSelection: view,
+            activationId: request.activationId,
+            contextSelectionId: current.session.contextSelectionId,
+            upperSeq: current.session.nextSeq,
+            cursor: '1',
+          } as const;
+          if (selectionDelay) {
+            // The real version proof crosses IPC after opening the target view.
+            for (let i = 0; i < 4; i++) {
+              await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+              const shown = (node: Element) =>
+                node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+              const viewport = document.querySelector('.conversation-viewport');
+              returnFrames.push({
+                loading: [...document.querySelectorAll('.conversation-loading')].some(shown),
+                visible:
+                  !!viewport &&
+                  shown(viewport) &&
+                  !!viewport.textContent?.includes(`SESSION-${request.sessionId} reply`),
+              });
+            }
+          }
+          if (holdNext) {
+            for (const listener of listeners) {
+              listener({ ...checked, cursor: '2' });
+              listener({ ...checked, activationId: checked.activationId - 1 });
+            }
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            );
+            const viewport = document.querySelector('.conversation-viewport');
+            if (
+              !viewport?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ||
+              !viewport.closest('.client-content-frame[inert]') ||
+              viewport.textContent?.includes(`SESSION-${request.sessionId} reply`) ||
+              document.querySelector('.conversation-loading')
+            )
+              throw Error('unverified_cache_visible');
+          }
+          for (const listener of listeners) listener(checked);
+        }
         if (holdNext) {
           holdNext = false;
           await new Promise<void>((resolve) => held.set(request.sessionId, resolve));
@@ -229,6 +288,33 @@ const bridge: NativeBridge & { writeClipboardText(text: string): Promise<void> }
         return saved;
       }
       case 'messages':
+        if (request.window) {
+          const rows = histories
+            .get(request.sessionId)!
+            .filter((m) => Number(m.seq) < Number(request.beforeSeq ?? Infinity))
+            .slice(-(request.limit ?? 100));
+          const runIds = new Set(rows.map((m) => m.runId));
+          return {
+            messages: rows,
+            nextAfterSeq: null,
+            highWaterSeq: request.upperSeq!,
+            window: {
+              snapshotCursor: '1',
+              nextBeforeSeq: rows[0]?.seq === '1' ? null : (rows[0]?.seq ?? null),
+              runs: runLists.get(request.sessionId)!.filter((r) => runIds.has(r.id)),
+              tools: [],
+              executions: [],
+              reviews: [],
+            },
+          };
+        }
+        if (request.resume)
+          return {
+            messages: [],
+            highWaterSeq: request.upperSeq!,
+            nextAfterSeq: null,
+            changes: { ...request.resume, removedIds: [], nextCursor: request.resume.upperCursor },
+          };
         return {
           messages: histories.get(request.sessionId)!,
           nextAfterSeq: null,
@@ -548,7 +634,11 @@ const control = {
   setSelectionDelay(milliseconds: number) {
     selectionDelay = milliseconds;
   },
-  holdNextSelection() {
+  returnFrames,
+  holdNextSelection(id: string) {
+    if (versioned)
+      for (const listener of listeners)
+        listener({ kind: 'history.invalidated', generation: 1, storeId: 'store', sessionId: id });
     holdNext = true;
   },
   persistDraft(id: string, content: string) {

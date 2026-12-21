@@ -77,6 +77,7 @@ export function useDesktopWorkspace(
     newWorkspace,
     startupDirectoryUnavailable,
     setStartupError,
+    setFrame,
     setStartup,
     setDiagnosticAvailable,
     startupAttempt,
@@ -92,6 +93,7 @@ export function useDesktopWorkspace(
     frame,
     preparationPage,
     directory,
+    composerSnapshots,
     cachedComposer,
     agentBrowserRequest,
     browserLeaseRestore,
@@ -182,6 +184,38 @@ export function useDesktopWorkspace(
         generation.current > 0 &&
         event.generation === generation.current
       ) {
+        if (
+          event.kind === 'history.invalidated' ||
+          (event.kind === 'messages.changed' && event.sessionId !== selected.current)
+        ) {
+          const key = imageScope(event.storeId, event.sessionId);
+          const cached = composerSnapshots.current.get(key);
+          if (cached?.trackedHistory)
+            composerSnapshots.current.set(key, { ...cached, trackedHistory: false });
+          if (event.kind === 'history.invalidated') return;
+        }
+        if (event.kind === 'history.checked') {
+          if (viewIntent.current !== event.activationId || selected.current !== event.sessionId)
+            return;
+          setFrame((previous) => {
+            const preview = previous.preview;
+            const version = preview?.historyVersion;
+            if (
+              preview?.checkedActivation === event.activationId ||
+              previous.pendingSessionId !== event.sessionId ||
+              preview?.sessionId !== event.sessionId ||
+              preview.storeId !== event.storeId ||
+              version?.cursor !== event.cursor ||
+              version.upperSeq !== event.upperSeq ||
+              version.contextSelectionId !== event.contextSelectionId ||
+              version.epoch !== event.historyEpoch ||
+              (previous.state?.historyEpoch ?? 0) !== event.historyEpoch
+            )
+              return previous;
+            return { ...previous, preview: { ...preview, checkedActivation: event.activationId } };
+          });
+          return;
+        }
         if (event.kind === 'environment.changed') {
           setEnvironmentNotice((previous) =>
             previous?.generation === event.generation && previous.revision >= event.revision

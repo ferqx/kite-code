@@ -621,7 +621,11 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 首窗已覆盖当前读取水位、且无需应用缓存变更时，主会话读者首次发布完整基线。SQLite 使用原公共记录位置确认续页，恰好填满一页也可一次读完。消息列始终按自然高度从顶部排版；跟随末尾时只在实际滚动范围内定位。放大窗口、收起工具和图片布局变化时继续使用同一规则。[主会话读者](../src/native-history.ts) · [视口回归](../../../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)
 
-[主会话历史](../src/native-history.ts)把缓存节点复用和正文可见性分开。首次返回时校验连接、Store、会话、历史代次、上下文、读取能力、序号上界与历史游标，不能通过离开时的执行状态推断当前版本。无窗口且无游标的旧服务仍保留原有只读预览。重连时已在阅读的正文继续遵守原有恢复规则。
+[主会话历史](../src/native-history.ts)把缓存节点复用和正文可见性分开。完整历史已核实、末条消息已完成、没有活动运行且持续观察 Store 变更时，点击可直接恢复目标缓存正文和草稿。[Main 的变更观察](../electron/caller/observation.ts)最多跟踪最近离开的 12 个会话标识。收到目标的消息、运行、会话变更或历史回收通知时，撤销直接显示资格。观察中断或跟踪标识淘汰同样撤销。Renderer 继续核对连接、Store、工作区、会话、历史代次、上下文和目录中的序号与活动状态。
+
+对仍在运行或已失效的缓存会话，Renderer 在选择及历史窗口核实期间保留同一缓存范围内的原页面，暂停正文读取和交互，侧栏仍可改选。核实目标版本或取得近期消息后再一起切换标题、正文和输入区，跟随末尾时直接定位到最新消息，手动阅读仍沿用原锚点。选择失败、权限不可用或缓存范围失效时退出等待。[后台增长回归](../test/conversation-growth.fixture.ts)从点击起核对原页面、加载提示、目标版本、底部距离和末条消息位置，覆盖 4 轮增长至 600／2000 轮、长正文、工具、慢回包和中途改选。
+
+[Main](../electron/caller/directory.ts)在首次取得目标视图时核对历史缓存。如果 Store 游标推进且序号上界未变，查询至多一条变更，此时仅完整空页可以证明旧版本仍适用。通过后发送内部 `history.checked`，Renderer 复核本次选择和已完成历史的版本，允许提前展示原节点。以上两条展示路径都不恢复读取、发送或其他操作权限。无窗口且无游标的旧服务保留已完成历史的只读预览，未确认的活动回复仍等待读取。重连时已在阅读的正文继续遵守原有恢复规则。
 
 打开窗口期间，[尾部增量](../src/native-history-tail.ts)使用带 previews 的 changes 请求。[Main](../electron/caller/messages.ts)为其保留独立的可取消读取，不写入授权用的已观察消息或完整历史恢复凭据。只将完整、已核实且有界的批次叠加到当前显示。遇到跨页变更、大间隔、过期或失败时，完整读取继续核验并接管。后续历史页与索引按[主线程时间预算](../src/native-history-budget.ts)让出执行权，大批量首次基线通过 React 过渡提交。普通流式变更、撤销和选择保持原优先级。见[历史回归](../test/native-history.test.ts)和[真实服务回归](../test/isolated/native-history-incremental-http.test.ts)。
 
@@ -849,7 +853,7 @@ Windows 的[导航与草稿回归](../test/session-navigation-browser-cases.fixt
 
 [Native正文适配](../src/native-model-output-message.tsx)在私有memo边界内保留未变的共享全文组件与默认renderText回调；公开ConversationActivityContext及resume语义保持，实际readActive、消息、Store、快照和reader变化仍更新。关闭的诊断工具仅在原入口实际显示时构造JSX；不增加普通dev／prod诊断能力。[正文回归](../test/isolated/native-model-output-cache-dom.test.tsx)核resume-only跳过正文以及真实门禁／消息更新，原保留全文、复制与释放边界继续覆盖。
 
-在仓库根目录执行 `bun apps/desktop/test/session-cache-performance-browser-runner.fixture.ts` 运行[缓存性能夹具](../test/session-cache-performance-browser-runner.fixture.ts)。默认用生产构建和 Chrome，`--dev` 切到隔离开发环境，`--electron` 使用独立配置的 Electron，两者可组合。
+在仓库根目录执行 `bun apps/desktop/test/session-cache-performance-browser-runner.fixture.ts` 运行[缓存性能夹具](../test/session-cache-performance-browser-runner.fixture.ts)。默认用生产构建和 Chrome，`--versioned` 核对带窗口和游标的缓存回切、迟到确认与权限限制。版本确认回包前检查四帧，慢选择期间逐帧核对正文、标题、草稿归属和加载提示。`--dev` 切到隔离开发环境，`--electron` 使用独立配置的 Electron，两者可组合。
 
 夹具提供 20 个工作区、100 个会话，每个会话 20 轮。先核对 40 条消息的完整输入、已挂载区间、表格、代码与缓存节点身份，再测切换。默认 100 次，目标为从点击到首个正确合成帧的 P95 不超过 32 毫秒。DOM 时间另计。选择确认延迟期间，已核实内容允许本地复制，新读取与发送仍被阻止。另核首帧无预算扫描、手动滚动位置、草稿与迟到回执隔离。
 

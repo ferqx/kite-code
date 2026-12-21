@@ -26,6 +26,55 @@ export class NativeMessageHistoryResume {
     return this.cache.get(key) !== undefined;
   }
 
+  /** A store cursor can advance for unrelated sessions. An empty, complete
+   * change page proves the original rows still describe this session. */
+  async unchangedCursor(
+    client: Pick<AgentClient, 'listMessageChanges'>,
+    key: string,
+    storeId: string,
+    sessionId: string,
+    upperSeq: string,
+    cursor: string,
+    signal: AbortSignal,
+  ) {
+    const saved = this.cache.get(key);
+    if (
+      signal.aborted ||
+      !saved ||
+      saved.upperSeq !== upperSeq ||
+      BigInt(saved.cursor) > BigInt(cursor)
+    )
+      return;
+    if (saved.cursor === cursor) return cursor;
+    const page = await client.listMessageChanges(
+      sessionId,
+      {
+        storeId,
+        afterCursor: saved.cursor,
+        upperCursor: cursor,
+        upperSeq,
+        previews: 'true',
+        limit: 1,
+      },
+      { signal },
+    );
+    if (
+      !signal.aborted &&
+      this.cache.get(key) === saved &&
+      page.storeId === storeId &&
+      page.sessionId === sessionId &&
+      page.highWaterSeq === upperSeq &&
+      page.afterCursor === saved.cursor &&
+      page.upperCursor === cursor &&
+      page.nextCursor === cursor &&
+      page.nextAfterSeq === null &&
+      !page.messages.length &&
+      !page.removedIds.length
+    )
+      return saved.cursor;
+    return undefined;
+  }
+
   complete(key: string, cursor: string, upperSeq: string, rows?: Message[]) {
     if (rows) this.cache.set(key, { cursor, upperSeq, rows });
     this.active = { key, cursor, upperSeq };

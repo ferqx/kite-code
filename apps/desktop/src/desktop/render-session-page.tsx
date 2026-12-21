@@ -530,13 +530,21 @@ export function renderSessionPage(
           ? 'frame'
           : undefined
       }
+      waitForCachedHistory={
+        restoreInteractiveConversation &&
+        desktopState.failedReads.selection?.sessionId !== selected.current &&
+        (pendingReading
+          ? !!cachedComposer && !cachedComposer.legacyHistory
+          : !!displayedSelection &&
+            historyState.cacheValidation === 'pending' &&
+            historyState.messages.length > 0)
+      }
       retainedPresentation={
-        // A selection preview owns its DOM, but cannot prove an unchanged tail.
-        (historyState.cacheValidation === 'matched' ||
-          (cachedComposer?.legacyHistory &&
-            !cachedComposer.active &&
-            !historyState.cacheValidation)) &&
-        (!!cachedComposer || (!!pendingReading && restoreInteractiveConversation))
+        restoreInteractiveConversation &&
+        (pendingReading
+          ? cachedComposer?.checkedActivation === viewIntent.current ||
+            !!cachedComposer?.legacyHistory
+          : historyState.cacheValidation === 'matched')
       }
       renderMessageContent={renderNativeMessage}
       onOpenMessageLink={openNativeWebLink}

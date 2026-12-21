@@ -641,6 +641,11 @@ export function useConversationInput(
       : planMode
         ? displayText('activity', 'sendPlanningTask')
         : displayText('activity', 'explicitlyStartANewTurn');
+  const lastSaved = historyState.messages.at(-1);
+  const stableLegacyTail =
+    lastSaved?.status !== 'incomplete' &&
+    (!activeInputRun ||
+      (lastSaved?.status === 'complete' && lastSaved.runId !== activeInputRun.id));
   useLayoutEffect(() => {
     if (!state || !selection || selected.current !== selection.session.id || frame.pendingSessionId)
       return;
@@ -652,7 +657,31 @@ export function useConversationInput(
     const display =
       resolvedChoice?.identity === choiceIdentity ? resolvedChoice.display : undefined;
     composerSnapshots.current.set(imageScope(selection.storeId, selection.session.id), {
-      legacyHistory: !selection.canReadConversationWindow && selection.historyCursor === undefined,
+      trackedHistory:
+        selection.historyTracked === true &&
+        !selection.permissionUnavailable &&
+        !activeInputRun &&
+        !selection.runs.some((run) => run.isActive) &&
+        lastSaved?.status === 'complete',
+      historyVersion:
+        historyState.phase === 'complete' &&
+        historyState.cursor &&
+        historyState.highWaterSeq &&
+        selection.session.contextSelectionId
+          ? {
+              cursor: historyState.cursor,
+              upperSeq: historyState.highWaterSeq,
+              contextSelectionId: selection.session.contextSelectionId,
+              epoch: state.historyEpoch ?? 0,
+            }
+          : undefined,
+      // A legacy session may already have a new run without any reply yet.
+      // Only replay a completed reading, never an unverified active tail.
+      legacyHistory:
+        !selection.canReadConversationWindow &&
+        selection.historyCursor === undefined &&
+        historyState.phase === 'complete' &&
+        stableLegacyTail,
       sourceId: composerSource.current!.id,
       storeId: selection.storeId,
       sessionId: selection.session.id,
@@ -684,6 +713,10 @@ export function useConversationInput(
     sessionUnavailable,
     permissionHistoryReady,
     historyState.phase,
+    historyState.cursor,
+    historyState.highWaterSeq,
+    stableLegacyTail,
+    lastSaved?.status,
     frame.pendingSessionId,
     resolvedChoice,
     choiceIdentity,

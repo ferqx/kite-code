@@ -207,6 +207,13 @@ export class NativeCaller {
   >['readReplyPreview'];
   observedMessages = new Map<string, Message>();
   readonly messageEdit: NativeMessageEdit;
+  // One-shot invalidation for previously selected roots, only while the
+  // verified Store stream is continuous. No message bodies or read authority.
+  historyWatch?: {
+    depart: (id: string) => void;
+    invalidate: (id: string) => void;
+    stop: () => void;
+  };
   readonly historyResume = new NativeMessageHistoryResume();
   recentHistory?: {
     selection: number;

@@ -1,4 +1,4 @@
-import { createContext, useCallback } from 'react';
+import { createContext, useCallback, useLayoutEffect, useRef } from 'react';
 import { NativeScrollbars } from './components/ui/scroll-area';
 import { useSessionTabs } from './SessionTabs';
 import type { SessionPageProps } from './session-page/shared';
@@ -30,8 +30,80 @@ export {
   type SessionPageProps,
 } from './session-page/shared';
 
+// Keep one committed page visible while the host verifies a changed target.
+// Never carry it across a cache reset or let its controls act on the new selection.
+function useSessionHandoff(incoming: SessionPageProps) {
+  const previous = useRef<SessionPageProps | undefined>(undefined);
+  const pending = useRef<string | undefined>(undefined);
+  const source = previous.current;
+  const cache = source?.conversationCache;
+  const sameScope =
+    !!cache &&
+    cache.scope === incoming.conversationCache?.scope &&
+    cache.revision === incoming.conversationCache.revision;
+  const holding = !!(
+    source &&
+    sameScope &&
+    incoming.waitForCachedHistory &&
+    !incoming.retainedPresentation &&
+    incoming.readingKey !== source.readingKey &&
+    incoming.selected &&
+    !incoming.covered
+  );
+  const returning =
+    !holding &&
+    sameScope &&
+    pending.current === incoming.readingKey &&
+    !incoming.loading &&
+    !incoming.initialPresentationPending;
+  useLayoutEffect(() => {
+    pending.current = holding ? incoming.readingKey : undefined;
+    if (!holding)
+      previous.current =
+        incoming.selected &&
+        incoming.conversationCache &&
+        !incoming.loading &&
+        !incoming.initialPresentationPending &&
+        incoming.messages.length &&
+        !incoming.covered
+          ? incoming
+          : undefined;
+  });
+  const props: SessionPageProps =
+    holding && source && cache
+      ? {
+          ...source,
+          workspaces: incoming.workspaces,
+          sidebarSelected: incoming.selected,
+          onOpen: incoming.onOpen,
+          onExpand: incoming.onExpand,
+          actions: incoming.actions,
+          sidebarPaging: incoming.sidebarPaging,
+          sessionSearch: incoming.sessionSearch,
+          onConversationPresented: undefined,
+          conversationCache: {
+            ...cache,
+            readActive: false,
+            interactive: false,
+            restoreInteractive: false,
+          },
+          childConversationCache: source.childConversationCache && {
+            ...source.childConversationCache,
+            readActive: () => false,
+            interactive: false,
+            restoreInteractive: false,
+          },
+        }
+      : returning
+        ? { ...incoming, retainedPresentation: true }
+        : incoming;
+
+  return { props, holding };
+}
+
 /** Keep tab-scope reconciliation outside the retained page's expensive render. */
-export function SessionPage(props: SessionPageProps) {
+export function SessionPage(incoming: SessionPageProps) {
+  const { props, holding } = useSessionHandoff(incoming);
   const hasTabs =
     !props.hideSessionPanels &&
     !props.workbench &&
@@ -60,6 +132,7 @@ export function SessionPage(props: SessionPageProps) {
         {...props}
         detailPanel={props.hideSessionPanels ? undefined : props.detailPanel}
         environmentInformation={props.hideSessionPanels ? undefined : props.environmentInformation}
+        holdingPrevious={holding}
         hasTabs={hasTabs}
         tabModel={tabModel}
       />

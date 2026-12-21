@@ -108,6 +108,9 @@ export async function measureGrowth(browser: Browser, url: string) {
         await page.waitForTimeout(latency + 150);
         const state = await page.evaluate(() => window.initialRenderFixture.end());
         const click = state.clicks.at(-1)!;
+        assert.ok(
+          state.frames.every((frame) => !frame.loader && (frame.stage === 3 || frame.frozenSource)),
+        );
         const settled = state.frames.findIndex(
           (frame) => frame.at >= click.processedAt && frame.stage === 3,
         );
@@ -125,6 +128,15 @@ export async function measureGrowth(browser: Browser, url: string) {
         await page.close();
         continue;
       }
+      if (kind === 'turns' && latency === 350) {
+        // Append after the service has captured its window but before it delivers it.
+        await page.waitForFunction(() =>
+          window.initialRenderFixture.events.some(
+            (e) => e.kind === 'window-start' && e.version === 22,
+          ),
+        );
+        await page.evaluate(() => window.initialRenderFixture.tickBackground(0));
+      }
       await page.waitForFunction(() =>
         document.querySelector('.conversation-viewport')?.textContent?.includes('BG-20'),
       );
@@ -133,17 +145,24 @@ export async function measureGrowth(browser: Browser, url: string) {
         const f = window.initialRenderFixture,
           click = f.clicks.at(-1)!;
         const frames = f.frames.filter((frame) => frame.at >= click.processedAt);
-        const first = frames.findIndex((frame) => frame.stage === 1 && frame.domVersion >= 22);
+        const latest = f.currentVersion();
+        const first = frames.findIndex((frame) => frame.stage === 1 && frame.domVersion === latest);
+        const positions = frames.slice(first).map((frame) => frame.tailBottom);
         return {
           firstMs: first < 0 ? null : frames[first]!.at - click.at,
-          stale: frames.filter((frame) => frame.stage === 1 && frame.domVersion < 22).length,
+          stale: frames.filter((frame) => frame.stage === 1 && frame.domVersion < latest).length,
           lost: first < 0 ? 0 : frames.slice(first).filter((frame) => frame.stage !== 1).length,
           loader: frames.filter((frame) => frame.loader).length,
+          blank: frames.filter((frame) => frame.stage === 0 && !frame.frozenSource).length,
+          distance: Math.max(...frames.map((frame) => frame.bottomGap)),
+          drift: Math.max(...positions) - Math.min(...positions),
           longTasks: f.longTasks.map((t) => t.duration),
           draft: document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor')?.value,
         };
       });
       console.log(JSON.stringify({ kind, size, latency, handoff }));
+      assert.equal(handoff.loader + handoff.blank, 0);
+      assert.ok(handoff.distance <= 1 && handoff.drift <= 1);
       assert.equal(handoff.draft, 'Draft large');
       assert.ok(handoff.firstMs !== null && handoff.stale === 0 && handoff.lost === 0);
       if (kind === 'tools' || kind === 'refresh') {

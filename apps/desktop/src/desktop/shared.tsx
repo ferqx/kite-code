@@ -160,6 +160,9 @@ export type InteractionDraft =
 
 export type CachedComposer = NativeModelDisplay & {
   legacyHistory: boolean;
+  trackedHistory?: boolean;
+  historyVersion?: { cursor: string; upperSeq: string; contextSelectionId: string; epoch: number };
+  checkedActivation?: number;
   sourceId: number;
   storeId: string;
   sessionId: string;

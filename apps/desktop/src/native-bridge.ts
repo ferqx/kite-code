@@ -293,6 +293,7 @@ export type NativeSelection = {
   readonly canReadModelOutput: boolean;
   readonly canReadWebSearchEvidence?: boolean;
   readonly canReadHistoryPreviews?: boolean;
+  readonly historyTracked?: boolean;
   readonly canReadConversationWindow?: boolean;
   readonly canReadModelInput?: boolean;
   readonly canReadTrajectory?: boolean;
@@ -740,14 +741,22 @@ export type NativeShellOutputChange = Omit<NativeHistoryChange, 'kind'> & {
   readonly executionId: string;
 };
 
+/** A display-only confirmation for a previously completed reading. */
+export type NativeHistoryChecked = Omit<NativeHistoryChange, 'kind'> & {
+  readonly kind: 'history.checked';
+  readonly activationId: number;
+  readonly contextSelectionId: string;
+  readonly upperSeq: string;
+};
 export type NativeEvent =
+  | NativeHistoryChecked
   | { readonly kind: 'environment.changed'; readonly generation: number; readonly revision: number }
   | NativeWorkspaceChangeEvent
   | NativePluginProgress
   | NativeHistoryChange
   | NativeShellOutputChange
   | {
-      readonly kind: 'planMode.closed';
+      readonly kind: 'history.invalidated' | 'planMode.closed';
       readonly generation: number;
       readonly storeId: string;
       readonly sessionId: string;
@@ -779,9 +788,14 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
     return decodePluginProgress(value);
   if (
     'kind' in value &&
-    (value.kind === 'planMode.closed' || value.kind === 'context.estimateReady')
+    (value.kind === 'planMode.closed' ||
+      value.kind === 'history.invalidated' ||
+      value.kind === 'context.estimateReady')
   ) {
-    type ScopedEvent = Extract<NativeEvent, { kind: 'planMode.closed' | 'context.estimateReady' }>;
+    type ScopedEvent = Extract<
+      NativeEvent,
+      { kind: 'history.invalidated' | 'planMode.closed' | 'context.estimateReady' }
+    >;
     const event = value as Partial<ScopedEvent>;
     const id = /^[A-Za-z0-9_.:/-]{1,128}$/;
     if (
@@ -798,12 +812,25 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
   }
   if (
     'kind' in value &&
-    (value.kind === 'messages.changed' || value.kind === 'shellOutput.changed')
+    (value.kind === 'messages.changed' ||
+      value.kind === 'shellOutput.changed' ||
+      value.kind === 'history.checked')
   ) {
-    const event = value as Partial<NativeHistoryChange | NativeShellOutputChange>;
+    const event = value as Partial<
+      NativeHistoryChange | NativeShellOutputChange | NativeHistoryChecked
+    >;
     const shell = value.kind === 'shellOutput.changed';
+    const checked = value.kind === 'history.checked';
     if (
-      Object.keys(event).length !== (shell ? 8 : 7) ||
+      Object.keys(event).length !== (checked ? 10 : shell ? 8 : 7) ||
+      (checked &&
+        (event.kind !== 'history.checked' ||
+          !Number.isSafeInteger(event.activationId) ||
+          event.activationId! < 1 ||
+          typeof event.contextSelectionId !== 'string' ||
+          !event.contextSelectionId ||
+          typeof event.upperSeq !== 'string' ||
+          !/^[0-9]{1,19}$/.test(event.upperSeq))) ||
       (shell &&
         (!('executionId' in event) ||
           typeof event.executionId !== 'string' ||
@@ -824,7 +851,7 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
       BigInt(event.cursor) > 9223372036854775807n
     )
       return;
-    return event as NativeHistoryChange | NativeShellOutputChange;
+    return event as NativeHistoryChange | NativeShellOutputChange | NativeHistoryChecked;
   }
   if ('kind' in value && value.kind === 'workspaceChanges.changed') {
     const event = value as Partial<NativeWorkspaceChangeEvent>;

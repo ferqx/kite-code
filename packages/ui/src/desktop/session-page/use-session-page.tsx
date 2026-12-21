@@ -340,11 +340,13 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
   // round trip. Starting a new activation does not need a second page render.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Admission and bypass are sampled only when the visible presentation changes.
   const activation = useMemo(() => {
-    const cached =
-      props.retainedPresentation && props.conversationCache
+    const candidate =
+      (props.loading || props.retainedPresentation) && props.conversationCache
         ? cacheAdmission.current?.(props.readingKey, props.conversationCache)
         : false;
+    const cached = props.retainedPresentation && candidate;
     return {
+      candidateRevision: candidate === true ? props.conversationCache?.revision : undefined,
       identity: presentationIdentity,
       cached,
       previewRevision: cached === 'viewport' ? props.conversationCache?.revision : undefined,
@@ -366,6 +368,14 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     holdExpired: boolean;
   }>();
   const presentation = recorded?.activation === activation ? recorded : activation;
+  // A version check may arrive after the cache host has already reattached
+  // the target. Admission must come from before attachment, never the active tree.
+  const verifiedReturn =
+    activation.candidateRevision !== undefined &&
+    activation.candidateRevision === props.conversationCache?.revision &&
+    props.retainedPresentation === true;
+  if (verifiedReturn && !presentation.ready)
+    setPresentation({ activation, ready: true, holdExpired: false });
   const [invalidViewportPreview, setInvalidViewportPreview] = useState<typeof activation>();
   const presentationGuard = useRef({ activation, admitted: false, ready: false });
   const canPresent = !props.loading && !props.initialPresentationPending;
@@ -637,6 +647,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     <header
       ref={headerInWindow ? undefined : headerElement}
       className="session-header"
+      inert={props.holdingPrevious || undefined}
       onMouseDown={handleHeaderMouseDown}
     >
       <div className="session-header-heading">
@@ -791,6 +802,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
         >
           <div
             className="client-content-frame"
+            inert={props.holdingPrevious || undefined}
             data-library-preview={canOverlayDetails ? 'true' : undefined}
           >
             <ResizablePanelGroup

@@ -519,6 +519,22 @@ export function useSessionSelection(
       retained?.workspaceId === target?.workspaceId
         ? retained
         : undefined;
+    // The Store watch revokes the fast path on the first background change.
+    // Selection, permissions and readers still reopen through the normal path.
+    const version = preview?.historyVersion;
+    const nonce = ++viewIntent.current,
+      current = generation.current,
+      epoch = readLifecycle.current.epoch;
+    const resumeTracked =
+      preview?.trackedHistory &&
+      version &&
+      target &&
+      target.contextSelectionId === version.contextSelectionId &&
+      BigInt(target.nextSeq) <= BigInt(version.upperSeq) &&
+      version.epoch === (state?.historyEpoch ?? 0) &&
+      !target.activity?.run?.isActive &&
+      !target.activity?.queued &&
+      !target.activity?.pendingInteractions;
     const firstHandoff =
       preparing && !keepCurrentDraft && firstRef.current?.creation.sessionId === sessionId;
     const freshPresentation =
@@ -536,7 +552,7 @@ export function useSessionSelection(
               models: undefined,
               preparation: false,
               pendingSessionId: sessionId,
-              preview,
+              preview: resumeTracked ? { ...preview, checkedActivation: nonce } : preview,
             }
           : { ...previous, pendingSessionId: sessionId, preview: undefined },
       );
@@ -547,9 +563,6 @@ export function useSessionSelection(
       if (!firstHandoff) setPreparing(false);
       if (!keepPage) setPrimaryUtility(undefined);
     }
-    const nonce = ++viewIntent.current,
-      current = generation.current,
-      epoch = readLifecycle.current.epoch;
     if (keepPage === 'scheduled') scheduledOpenPage.current = { page: pageIntent.current, nonce };
     selected.current = sessionId;
     coveredHistoryNotice.current = undefined;

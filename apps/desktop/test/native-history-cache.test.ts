@@ -1,11 +1,15 @@
 import { expect, test } from 'bun:test';
 import type { AgentClient, Message } from '@kite-ai/client';
 import { NativeMessageHistoryResume } from '../electron/message-history-resume';
+import { NativeCaller } from '../electron/native-caller';
+import { decodeNativeEvent, type NativeEvent } from '../src/native-bridge';
 import {
   estimateNativeSnapshotBytes,
   NativeHistoryCache,
   type NativeHistoryReading,
 } from '../src/native-history-cache';
+import { client as connectionFixture } from './native-caller/fixture';
+import { sessionChange } from './native-change.fixture';
 
 const reading = (content = 'cached'): NativeHistoryReading => ({
   messages: [{ id: 'm', content }] as Message[],
@@ -159,4 +163,145 @@ test('Native snapshot budgets include nested tool arguments and source IDs and s
   };
   expect(estimateNativeSnapshotBytes(oversized, 256)).toBeGreaterThan(256);
   expect(visitedTail).toBe(false);
+});
+
+test('a fresh original selection confirms only the exact saved history before reconciliation finishes', async () => {
+  const connection = connectionFixture();
+  connection.serverInfo!.capabilities.push(
+    'session_state',
+    'message_changes',
+    'conversation_window',
+    'session_reconciliation',
+  );
+  const hold = Promise.withResolvers<void>();
+  const checked = Promise.withResolvers<void>();
+  connection.reconcileSessionState = async (id, options) => {
+    const view = { ...(await connection.getView(id)), snapshotCursor: '7' };
+    options?.onOriginalView?.(view);
+    await hold.promise;
+    return view;
+  };
+  const events: NativeEvent[] = [];
+  const caller = new NativeCaller(connection, (event) => {
+    if (event.kind === 'history.checked') {
+      events.push(event);
+      checked.resolve();
+    }
+  });
+  try {
+    await caller.invoke({ method: 'attach' });
+    const key = JSON.stringify([caller.generation, 'store', 'w', 's', caller.historyEpoch, true]);
+    caller.historyResume.complete(key, '7', '0', []);
+    const result = caller.invoke({
+      method: 'select',
+      generation: 1,
+      activationId: 3,
+      sessionId: 's',
+    });
+    await Promise.race([checked.promise, Bun.sleep(300)]);
+    expect(events).toHaveLength(1);
+    const event = events[0]!;
+    expect(decodeNativeEvent(event)).toMatchObject({
+      kind: 'history.checked',
+      activationId: 3,
+      sessionId: 's',
+      cursor: '7',
+      contextSelectionId: 'selection',
+      upperSeq: '0',
+    });
+    expect(decodeNativeEvent({ ...event, activationId: 0 })).toBeUndefined();
+    expect(decodeNativeEvent({ ...event, upperSeq: 'invalid' })).toBeUndefined();
+    expect(caller.observedMessages.size).toBe(0);
+    hold.resolve();
+    await result;
+  } finally {
+    hold.resolve();
+    await caller.close();
+  }
+});
+
+test('cache display verification rejects same-sequence edits, deletions, partial reads and cancellation', async () => {
+  const cache = new NativeMessageHistoryResume();
+  cache.complete('key', '7', '2', []);
+  const controller = new AbortController();
+  const check = (
+    patch: Partial<Awaited<ReturnType<AgentClient['listMessageChanges']>>>,
+    upperSeq = '2',
+  ) =>
+    cache.unchangedCursor(
+      {
+        async listMessageChanges() {
+          return {
+            sessionId: 's',
+            storeId: 'store',
+            afterCursor: '7',
+            upperCursor: '9',
+            nextCursor: '9',
+            highWaterSeq: '2',
+            nextAfterSeq: null,
+            messages: [],
+            removedIds: [],
+            ...patch,
+          };
+        },
+      },
+      'key',
+      'store',
+      's',
+      upperSeq,
+      '9',
+      controller.signal,
+    );
+  expect(await check({})).toBe('7');
+  expect(await check({}, '3')).toBeUndefined();
+  expect(await check({ messages: reading('new').messages })).toBeUndefined();
+  expect(await check({ removedIds: ['m'] })).toBeUndefined();
+  expect(await check({ nextCursor: '8' })).toBeUndefined();
+  expect(await check({ nextAfterSeq: '1' })).toBeUndefined();
+  const late = check({});
+  controller.abort();
+  expect(await late).toBeUndefined();
+});
+
+test('watch only departed history, revoke once on background edits and retire on disconnect', async () => {
+  const connection = connectionFixture();
+  connection.serverInfo!.capabilities.push('session_state', 'message_changes');
+  const ready = Promise.withResolvers<void>();
+  let observe!: Parameters<AgentClient['observe']>[0];
+  connection.observe = async (options) => {
+    observe = options;
+    await options.onReady?.({ storeId: 'store', replayFloor: '0', highWaterCursor: '1' });
+    ready.resolve();
+    await new Promise<void>((resolve) =>
+      options.signal!.addEventListener('abort', () => resolve(), { once: true }),
+    );
+  };
+  Object.assign(connection, { getSessionState: connection.getView.bind(connection) });
+  const retired: string[] = [];
+  const caller = new NativeCaller(connection, (event) => {
+    if (event.kind === 'history.invalidated' && decodeNativeEvent(event))
+      retired.push(event.sessionId);
+  });
+  const select = (sessionId: string) =>
+    caller.invoke({ method: 'select', generation: 1, sessionId });
+  try {
+    await caller.invoke({ method: 'attach' });
+    await ready.promise;
+    await select('a');
+    expect(caller.state().selection?.historyTracked).toBe(true);
+    await select('b');
+    await select('c');
+    const update = (sessionId: string, cursor: string) =>
+      observe.onChange({ ...sessionChange(sessionId, cursor), type: 'message.updated' });
+    await update('other', '2');
+    expect(retired).toEqual([]);
+    await update('a', '3');
+    await update('a', '4');
+    expect(retired).toEqual(['a']);
+    await observe.onReset?.('cursor_expired');
+    expect(retired).toContain('b');
+    expect(caller.state().selection?.historyTracked).toBeFalsy();
+  } finally {
+    await caller.close();
+  }
 });

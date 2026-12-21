@@ -367,6 +367,8 @@ export interface SessionPageProps {
   onConversationPresented?: () => (() => void) | undefined;
   /** A same-scope readonly footer can accompany an existing retained message tree immediately. */
   retainedPresentation?: boolean;
+  /** Keep the previous reading intact while a cached target checks its latest window. */
+  waitForCachedHistory?: boolean;
   connected: boolean;
   connectionLabel: string;
   busy?: boolean;

@@ -226,6 +226,7 @@ const state = (): NativeState =>
       interactions: [],
       interactionsAfterId: null,
       canReadModelOutput: false,
+      historyTracked: params.has('mode') && params.get('mode') !== 'legacy',
       canReadHistoryPreviews: params.has('mode') && params.get('mode') !== 'legacy',
       canReadConversationWindow: params.has('mode') && params.get('mode') !== 'legacy',
       viewLoading: false,
@@ -343,6 +344,8 @@ const bridge: NativeBridge = {
         if (!snapshot) throw new Error(`missing fixture snapshot ${version}`);
         const highWaterSeq = request.upperSeq ?? String(BigInt(snapshot.at(-1)?.seq ?? '0') + 1n);
         if (request.window) {
+          if (params.has('mode') && !request.beforeSeq && request.sessionId === 'large')
+            events.push({ kind: 'window-start', version, at: now(), sessionId: request.sessionId });
           const rows = snapshot
             .filter(
               (m) =>
@@ -554,6 +557,14 @@ const publishLarge = (next: readonly Message[], changed: readonly Message[], kin
   );
   revision++;
   events.push({ kind, at: now(), version: historyVersion, count: changed.length });
+  if (kind === 'bg' && selected === 'small' && historyVersion === 3)
+    for (const listener of listeners)
+      listener({
+        kind: 'history.invalidated',
+        generation: 1,
+        storeId: 'store',
+        sessionId: 'large',
+      });
   for (const listener of listeners)
     listener(
       kind === 'bg-tick' && params.get('mode') !== 'refresh'
@@ -595,7 +606,7 @@ const colors = [
   [30, 70, 220],
   [20, 170, 40],
 ] as const;
-function visibleTailText(tail: HTMLElement, text: string, viewport: HTMLElement) {
+function visibleTailText(tail: HTMLElement, text: string, viewport: HTMLElement, frozen = false) {
   if (
     !tail.checkVisibility({
       checkOpacity: true,
@@ -620,7 +631,7 @@ function visibleTailText(tail: HTMLElement, text: string, viewport: HTMLElement)
         rect.height > 0 &&
         y >= bounds.top &&
         y < bounds.bottom &&
-        tail.contains(document.elementFromPoint(x, y))
+        (frozen || tail.contains(document.elementFromPoint(x, y)))
       );
     });
   }
@@ -684,6 +695,9 @@ const frames: {
   geometrySampled: boolean;
   domVersion: number;
   committedVersion: number;
+  frozenSource: boolean;
+  bottomGap: number;
+  tailBottom: number;
   staleVisible: boolean;
 }[] = [];
 type AnchorFrame = {
@@ -832,6 +846,21 @@ const sample = (frameTick = false) => {
       geometrySampled: readable,
       domVersion,
       committedVersion,
+      // Inert content is painted but excluded from hit testing.
+      frozenSource:
+        params.has('mode') &&
+        id === 'small' &&
+        readable &&
+        !!viewport &&
+        !!tail &&
+        !!viewport.closest('.client-content-frame[inert]') &&
+        visibleTailText(tail, 'END-small-0', viewport, true),
+      bottomGap:
+        params.has('mode') && stage === 1 && viewport
+          ? Math.abs(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight)
+          : 0,
+      tailBottom:
+        params.has('mode') && stage === 1 && tail ? tail.getBoundingClientRect().bottom : 0,
       staleVisible: readable && id === 'large' && !!tail && domVersion !== committedVersion,
       busy: viewport?.getAttribute('aria-busy') === 'true',
       loader,

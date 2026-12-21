@@ -332,6 +332,58 @@ export function prepareRecentHistory(
       (run) => run.isActive && run.sessionId === session.id && run.originStoreId === view.storeId,
     );
   const canResume = this.historyResume.has(key);
+  const activation = this.activation;
+  const cursor = view.snapshotCursor;
+  if (
+    canResume &&
+    originalGeneration !== undefined &&
+    activation?.selection === read.selection &&
+    activation.sessionId === session.id &&
+    view.storeId === this.client.serverInfo?.storeId &&
+    !this.observationUnavailable &&
+    !session.parentSessionId
+  ) {
+    // Reuse the original selection view before permissions, Git and draft
+    // preparation finish. This confirmation never installs an observed row.
+    void this.historyResume
+      .unchangedCursor(
+        this.client,
+        key,
+        view.storeId,
+        session.id,
+        session.nextSeq,
+        cursor,
+        AbortSignal.any([read.abort.signal, AbortSignal.timeout(8000)]),
+      )
+      .then((saved) => {
+        if (
+          !saved ||
+          this.recentHistory !== read ||
+          read.abort.signal.aborted ||
+          this.activation !== activation ||
+          this.observationUnavailable ||
+          this.selection !== read.selection ||
+          this.historyEpoch !== read.epoch ||
+          this.selected !== session.id ||
+          (this.historyHead?.selection === read.selection &&
+            BigInt(this.historyHead.cursor) > BigInt(cursor))
+        )
+          return;
+        this.emit({
+          kind: 'history.checked',
+          generation: this.generation,
+          storeId: view.storeId,
+          sessionId: session.id,
+          viewSelection: read.selection,
+          historyEpoch: read.epoch,
+          activationId: activation.id,
+          contextSelectionId: session.contextSelectionId,
+          upperSeq: session.nextSeq,
+          cursor: saved,
+        });
+      })
+      .catch(() => {}); // Ordinary selection and history verification remain authoritative.
+  }
   if ((!afterSeq && !window) || (canResume && !liveWindow)) return;
   const previous = read.prepared;
   if (
@@ -610,7 +662,10 @@ export function releaseReads(
   this.recovery.release();
   this.fileRecovery.release();
   this.sessions.release();
-  if (switchingSession) this.historyResume.hold(this.observedMessages);
+  if (switchingSession) {
+    if (this.selected) this.historyWatch?.depart(this.selected);
+    this.historyResume.hold(this.observedMessages);
+  }
   this.observedMessages.clear();
   if (!switchingSession) this.historyResume.clear();
 }
