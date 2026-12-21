@@ -364,7 +364,7 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       // A root can disappear after Run selection but before a Model is dispatched.
       const unavailable = `COALESCE(json_type(decision_source_json,'$.capabilitySnapshot.workspaceUnavailable'),
         (SELECT json_type(r.config_json,'$.snapshot.workspaceUnavailable') FROM run r WHERE r.id=execution.run_id))`;
-      const firstModelSources = (latest = false, workspaceOnly = false) => {
+      const firstModelSources = (latest = false, workspaceOnly = false, toolRunId?: string) => {
         return this.row(
           `SELECT id, ${unavailable} AS unavailable,
                   json_type(decision_source_json,'$.nativeWebSearch') AS native_search,
@@ -377,28 +377,46 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
              AND json_extract(decision_source_json,'$.imageWindow.kind') IS NOT 'observation'
              AND json_type(decision_source_json,'$.sources')='array'
            ${workspaceOnly ? `AND ${unavailable} IS NOT 'true'` : ''}
+           ${toolRunId ? 'AND run_id=?' : ''}
            ${latest ? 'AND EXISTS (SELECT 1 FROM run r JOIN session s ON s.id=r.session_id WHERE r.id=execution.run_id AND r.context_selection_id=s.context_selection_id)' : ''}
            ORDER BY rowid ${latest ? 'DESC' : 'ASC'} LIMIT 1`,
           latest ? 1 : 0,
           scope.sessionId,
+          ...(toolRunId ? [toolRunId] : []),
         );
       };
       if (method === 'readSessionModelAnchors') {
         checkSession();
+        const { toolRunId } = args[0] as Parameters<Store['readSessionModelAnchors']>[0];
+        if (
+          toolRunId &&
+          !this.row(
+            'SELECT 1 FROM run r JOIN session s ON s.id=r.session_id WHERE r.id=? AND r.session_id=? AND s.parent_id IS NOT NULL',
+            toolRunId,
+            scope.sessionId,
+          )
+        )
+          throw new AgentError('session_not_found');
         const first = firstModelSources();
         if (!first) return null;
         const sources = JSON.parse(String(first.sources)) as ContextSource[];
         if (!first.archived) for (const source of sources) assertContextSource(source);
         const latest = firstModelSources(true);
         const workspaceModel =
-          first.unavailable === 'true' ? firstModelSources(false, true) : undefined;
+          toolRunId || first.unavailable === 'true'
+            ? firstModelSources(false, true, toolRunId)
+            : undefined;
         return {
           system: first.archived ? null : sources.filter(isSystemContextSource),
           firstId: String(first.id),
-          ...(first.unavailable === 'true'
+          ...(toolRunId || first.unavailable === 'true'
             ? { firstWorkspaceModelId: workspaceModel ? String(workspaceModel.id) : null }
             : {}),
-          nativeSearch: first.native_search === 'object',
+          ...(toolRunId
+            ? workspaceModel
+              ? { nativeSearch: workspaceModel.native_search === 'object' }
+              : {}
+            : { nativeSearch: first.native_search === 'object' }),
           ...(latest ? { latestId: String(latest.id) } : {}),
         };
       }

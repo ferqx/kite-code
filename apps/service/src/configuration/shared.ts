@@ -50,6 +50,17 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot,
     recovery: {
       digest: snapshot.digest,
+      // Keep configured shape separate from actually exposed capability. An old
+      // read-only child may have retained the default row without exposing it.
+      legacyReinspectionConfigured:
+        Array.isArray(snapshot.configuration.tools) &&
+        snapshot.configuration.tools.some(
+          (tool) =>
+            tool &&
+            typeof tool === 'object' &&
+            !Array.isArray(tool) &&
+            tool.id === 'files.reinspect_images',
+        ),
       workspaceUnavailable: snapshot.workspaceUnavailable === true,
       contextTokenModelBindingDigest: snapshot.contextTokenModelBindingDigest,
       authorizationCheckPreset: snapshot.authorizationCheckPreset,

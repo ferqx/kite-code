@@ -55,18 +55,6 @@ export function shellSnapshotForHistory(current: Json, saved?: Json): Json {
   return { ...shell, assets: { ...assets, windowsNativeUserProcess: oldDigest } };
 }
 
-// A new child turn uses its own current checkout. Compare installation
-// and policy facts separately from the independently verified directory.
-export function shellAssetIdentity(snapshot: Json) {
-  const shell = object(snapshot);
-  if (!shell) return snapshot;
-  const { cwd: _cwd, ...stable } = shell;
-  const assets = object(stable.assets);
-  if (assets?.gitWorktree)
-    return { ...stable, assets: { ...assets, gitWorktree: assetIdentity(assets.gitWorktree) } };
-  return stable;
-}
-
 /** Dynamic Planning evidence for this exact mixed-action tool; never a static whitelist. */
 export async function readOnlyWorktreeBoundary(
   runtime: AgentRuntime | undefined,

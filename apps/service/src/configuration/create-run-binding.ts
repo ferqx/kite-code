@@ -96,7 +96,6 @@ import { type SearchRoute, savedServiceSnapshot } from '../web-search-route';
 import {
   childUsesSameCheckout,
   createWorktreeHost,
-  shellAssetIdentity,
   shellSnapshotForHistory,
 } from '../worktree-host';
 import type { createBindings } from './create-bindings';
@@ -155,6 +154,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
 
       titleSource?: RunRecord;
       signal?: AbortSignal;
+      followUpSessionId?: string;
       toolIds?: readonly string[];
       inheritedModelHiddenToolIds?: readonly string[];
       parentSearch?: SearchRoute | null;
@@ -176,7 +176,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       signal: AbortSignal;
       runIdentity?: { runId: string; sessionId: string };
 
-      followUpSessionId?: string;
       allowProjectSkillContentChange?: true;
       sealedSkillSources?: readonly ContextSource[];
       pendingWebApprovalTools?: readonly string[];
@@ -255,7 +254,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         ? (selection.skillSelection?.requested ?? undefined)
         : commandSkills(command.request);
       const inheritedSkills = selection?.skillSelection;
-      const restoringOriginal = !!recovery?.runIdentity || !!recovery?.followUpSessionId;
+      const restoringOriginal = !!recovery?.runIdentity;
       let recoveredManagedSkills: ReturnType<typeof plugins.recoverSkills> | undefined;
       if (restoringOriginal && skillSelection?.length !== 0)
         recoveredManagedSkills = (inheritedSkills?.sealedPlugins ?? []).flatMap((pin) => {
@@ -287,16 +286,15 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               processBindings.policyRuntime,
               workspace.rootUri,
               {
-                sessionId: recovery?.followUpSessionId ?? session.id,
-                ...(!recovery?.followUpSessionId &&
-                recovery?.executionRoot &&
+                sessionId: selection?.followUpSessionId ?? session.id,
+                ...(recovery?.executionRoot &&
                 typeof recovery.executionRoot === 'object' &&
                 !Array.isArray(recovery.executionRoot) &&
                 typeof recovery.executionRoot.epoch === 'string'
                   ? { epoch: recovery.executionRoot.epoch, requireCurrent: false }
                   : {}),
               },
-              canChatWithoutWorkspace || !!recovery?.followUpSessionId,
+              canChatWithoutWorkspace || !!selection?.followUpSessionId,
             )
           : undefined;
       // Only an unavailable project limits the Run. Loss of the active
@@ -404,7 +402,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       // Old Run snapshots retain the legacy entry to reproduce their exact binding.
       const restoreImageReinspection =
         !!existingRunIdentity && hasFrozenTool('files.reinspect_images', 'builtin.files');
-      if (!existingRunIdentity && !recovery && effective.tools)
+      // Ordinary defaults include the legacy row for old Runs. Exact recovery
+      // reconstructs the saved configured shape; a fresh turn never reintroduces it.
+      // The actual exposure check above remains limited to frozen Run tools.
+      if (
+        effective.tools &&
+        (recovery ? !recovery.legacyReinspectionConfigured : !existingRunIdentity)
+      )
         effective.tools = effective.tools.filter(({ id }) => id !== 'files.reinspect_images');
       const selected = effective.models?.find((model) => model.id === effective.modelId);
       if (!selected || selected.enabled === false)
@@ -415,11 +419,17 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       if (!selected.baseURL || !selected.model)
         throw new ConfigurationError('invalid_model_configuration');
       const contextTokenModelBindingDigest = modelBindingDigest(selected);
-      if (!selection || workspaceUnavailable || (recovery && !selection.modelOnly))
+      if (
+        !selection ||
+        workspaceUnavailable ||
+        selection.followUpSessionId ||
+        (recovery && !selection.modelOnly)
+      )
         await assertSessionModelProtocol(
           processBindings.policyRuntime,
-          session.id,
+          selection?.followUpSessionId ?? session.id,
           modelProtocol(selected.provider, selected.protocol),
+          !!selection?.followUpSessionId,
         );
       // Default child roles use the settings that actually bound the parent's model.
       // Explicit role models and their persisted recovery retain their own preset.
@@ -905,7 +915,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   },
                 }
               : undefined,
-          signal: recovery?.signal,
+          signal,
           worktreeHost,
         });
       const shell = await makeShell(root);
@@ -960,7 +970,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               : plugins.skills(workspace.id, 'catalogue')));
       const managedIds = new Set(managedSkills.map((skill) => skill.id));
       // A child cannot gain a new package or version from the current catalogue.
-      // Restoring the original Run or following up its sealed child keeps that selection.
+      // Only restoring the original Run reuses its historical selection.
       const inheritedSkillIds = restoringOriginal
         ? inheritedSkills?.resolvedIds
         : inheritedSkills?.resolvedIds.filter(
@@ -1202,8 +1212,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         recovery?.signal.throwIfAborted();
         if (recovery) {
           const pendingWeb = recovery.pendingWebApprovalTools;
-          const shellIdentity = (value: Json) =>
-            planningSnapshotDigest(recovery.followUpSessionId ? shellAssetIdentity(value) : value);
           const matches = {
             configuration: !!pendingWeb || snapshot.digest === recovery.digest,
             search:
@@ -1215,7 +1223,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               !!pendingWeb ||
               !options.shellForSession ||
               recovery.shellSnapshot === undefined ||
-              shellIdentity(shellSnapshot) === shellIdentity(recovery.shellSnapshot),
+              planningSnapshotDigest(shellSnapshot) ===
+                planningSnapshotDigest(recovery.shellSnapshot),
             transport:
               recovery.modelTransportSnapshot === null ||
               planningSnapshotDigest(modelTransport.snapshot) ===
@@ -1241,26 +1250,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 !Array.isArray(recovery.planningSnapshot) &&
                 planningSnapshotDigest(planningBinding as unknown as Json) ===
                   planningSnapshotDigest(recovery.planningSnapshot.binding ?? null)),
-            mcp: (() => {
-              if (pendingWeb) return true;
-              const authority = (value: Json) => {
-                if (
-                  !recovery.followUpSessionId ||
-                  !value ||
-                  typeof value !== 'object' ||
-                  Array.isArray(value)
-                )
-                  return value;
-                // A follow-up has a new, independently verified causal derivation.
-                // The selected servers, scopes and read sets must still be identical.
-                const { inheritance: _lineage, ...rest } = value;
-                return rest;
-              };
-              return (
-                planningSnapshotDigest(authority(selectedSources.snapshot as unknown as Json)) ===
-                planningSnapshotDigest(authority(recovery.mcpSourceSnapshot))
-              );
-            })(),
+            mcp:
+              !!pendingWeb ||
+              planningSnapshotDigest(selectedSources.snapshot as unknown as Json) ===
+                planningSnapshotDigest(recovery.mcpSourceSnapshot),
           };
           const changed = Object.entries(matches)
             .filter(([, same]) => !same)
@@ -1779,7 +1772,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(workspaceUnavailable ? { workspaceUnavailable: true } : {}),
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
-            ...(!recovery || recovery.followUpSessionId
+            ...(!recovery
               ? { contextTokenModelBindingDigest }
               : recovery.contextTokenModelBindingDigest === undefined
                 ? {}

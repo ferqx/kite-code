@@ -464,6 +464,10 @@ export async function executeRunWithThread(
       ? await this.options.store.readSessionModelAnchors({
           ...identity,
           workspaceId: session.workspaceId,
+          // Child follow-ups preserve history but use their own Run's tool anchor.
+          ...(session.parentSessionId && command.kind === 'input.follow_up'
+            ? { toolRunId: run.id }
+            : {}),
         })
       : null;
     const readCapabilities = (saved?: Json, verify = false) =>

@@ -151,7 +151,11 @@ export function createConfiguration(
           original && typeof original === 'object' && !Array.isArray(original)
             ? original.snapshot
             : undefined;
-        const serviceSnapshot = input.originalConfiguration
+        // An idle follow-up is a new assignment, not a replay of the previous
+        // Run. The Runtime has already verified its stable child identity.
+        const restoring =
+          !!input.originalConfiguration && input.originalConfigurationPurpose !== 'follow_up';
+        const serviceSnapshot = restoring
           ? marker && typeof marker === 'object' && !Array.isArray(marker)
             ? marker.configuration
             : undefined
@@ -168,6 +172,8 @@ export function createConfiguration(
           { command: input.command, session: input.parentSession, workspace: input.workspace },
           {
             modelId: selection.modelId,
+            signal: input.signal,
+            followUpSessionId: input.followUpSessionId,
             inheritedModelPreset: inherited,
             toolIds: selection.role.toolIds,
             parentSearch: inheritedSearchRoute(input.parentRun?.configuration),
@@ -216,17 +222,18 @@ export function createConfiguration(
               command: input.command,
             },
             skillSelection:
-              input.originalConfiguration || input.parentRun
+              restoring || input.parentRun
                 ? readSkillSelection(
-                    input.originalConfiguration?.snapshot ?? input.parentRun!.configuration,
+                    restoring
+                      ? input.originalConfiguration!.snapshot
+                      : input.parentRun!.configuration,
                   )
                 : undefined,
           },
-          input.originalConfiguration
+          restoring
             ? {
                 ...readServiceRecoverySnapshot(serviceSnapshot).recovery,
                 signal: input.signal,
-                followUpSessionId: input.followUpSessionId,
                 ...(input.originalRun
                   ? {
                       runIdentity: {

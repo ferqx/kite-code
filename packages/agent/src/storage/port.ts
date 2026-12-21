@@ -880,12 +880,15 @@ export interface Store {
     input: WriteContext & {
       sessionId: string;
       workspaceId: string;
+      /** A fresh child assignment has its own tool catalogue; exact resume
+       * restores the first dispatched workspace model of that same Run. */
+      toolRunId?: string;
     },
   ): Promise<{
     system: import('../context').ContextSource[] | null;
     firstId: string;
     firstWorkspaceModelId?: string | null;
-    nativeSearch: boolean;
+    nativeSearch?: boolean;
     latestId?: string;
   } | null>;
   sessionProjectInstructions(

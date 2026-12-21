@@ -160,7 +160,7 @@ export function createChildConfiguration(options: {
     })),
     async resolveChildRunConfiguration(input) {
       input.signal.throwIfAborted();
-      const role = roles.get(input.configurationId);
+      let role = roles.get(input.configurationId);
       if (!role) throw new AgentError('child_configuration_unavailable');
       const original = input.parentRun?.configuration;
       const parentModelId =
@@ -170,6 +170,8 @@ export function createChildConfiguration(options: {
       const saved = input.originalConfiguration?.snapshot;
       const marker =
         saved && typeof saved === 'object' && !Array.isArray(saved) ? saved.snapshot : undefined;
+      const restoring =
+        !!input.originalConfiguration && input.originalConfigurationPurpose !== 'follow_up';
       if (
         input.originalConfiguration &&
         (!saved ||
@@ -179,14 +181,40 @@ export function createChildConfiguration(options: {
           typeof marker !== 'object' ||
           Array.isArray(marker) ||
           input.originalConfiguration.id !== role.id ||
-          input.originalConfiguration.version !== role.version ||
           marker.roleId !== role.id ||
-          marker.roleVersion !== role.version ||
-          marker.roleModelId !== (role.modelId ?? null))
+          marker.roleVersion !== input.originalConfiguration.version ||
+          (restoring &&
+            (input.originalConfiguration.version !== role.version ||
+              marker.roleModelId !== (role.modelId ?? null))))
       )
         throw new AgentError('child_configuration_unavailable');
+      // Preserve the original task's read-only ceiling independently of current
+      // catalogue shape. A fresh assignment cannot resurrect older privileges.
+      if (
+        input.originalConfigurationPurpose === 'follow_up' &&
+        marker &&
+        typeof marker === 'object' &&
+        !Array.isArray(marker)
+      ) {
+        const service = marker.configuration;
+        const planning =
+          service && typeof service === 'object' && !Array.isArray(service)
+            ? service.planning
+            : undefined;
+        const binding =
+          planning && typeof planning === 'object' && !Array.isArray(planning)
+            ? planning.binding
+            : undefined;
+        if (
+          binding &&
+          typeof binding === 'object' &&
+          !Array.isArray(binding) &&
+          binding.readOnlyTask === true
+        )
+          role = { ...role, toolPolicy: 'read_only' };
+      }
       const modelId =
-        input.originalConfiguration && saved && typeof saved === 'object' && !Array.isArray(saved)
+        restoring && saved && typeof saved === 'object' && !Array.isArray(saved)
           ? saved.modelId
           : (role.modelId ?? parentModelId);
       if (typeof modelId !== 'string' || !modelId) throw new AgentError('child_model_unavailable');
@@ -213,12 +241,7 @@ export function createChildConfiguration(options: {
               (!role.toolIds || role.toolIds.includes((tool as { id: string }).id)),
           )
           .map((tool) => (tool as { id: string }).id);
-        if (
-          input.originalConfiguration &&
-          marker &&
-          typeof marker === 'object' &&
-          !Array.isArray(marker)
-        ) {
+        if (restoring && marker && typeof marker === 'object' && !Array.isArray(marker)) {
           const frozenIds = marker.roleToolIds;
           if (
             !Array.isArray(frozenIds) ||
@@ -233,7 +256,7 @@ export function createChildConfiguration(options: {
       }
       const inheritsParentTools = role.toolPolicy === 'parent' && role.toolIds === undefined;
       const optionalProviderTools =
-        inheritsParentTools && !input.originalConfiguration
+        inheritsParentTools && !restoring
           ? input.parentTools
               .filter(
                 (tool) =>

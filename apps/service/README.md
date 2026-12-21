@@ -653,7 +653,7 @@ W09 二进制内容使用 `GET /v1/sessions/{id}/artifacts/{refId}?storeId=&scop
 
 公开 `run.start/input.follow_up.selectedSkills` 是最多 256 个非空名称或配置 ID，每项最多 128 字符。原数组随 Command 保存并进入请求摘要；省略使用该次配置目录，显式 `[]` 选择零项。同 ID 改选择或混用省略与空数组产生冲突。默认装配明确支持 `run_skill_selection`；固定模型或未声明支持的自定义 resolver 不能静默忽略选择。私有 startup 不再接受该字段。每 Run 只由 Service 读取配置，使用同一验证过的 canonical catalogue 唯一匹配，name/ID 命中同项去重，未知或歧义在 vault.resolve/Provider 前以原 Command 持久拒绝。它只缩小实际 Skill catalogue、按需 lookup、source 和保存的配置快照，不发现路径、不新增 Tool、trusted root 或 capability。后续公开 Run 可明确换选择，原配置/来源保持原事实。[assembly 反例](test/isolated/assembly.test.ts)与[实际 CLI argv](../cli/test/isolated/host-skills.test.ts)验证别名、歧义、完整正文、两个 Run 快照和无信任零效果。
 
-根和 child 的 Service 快照在同一顶层保存 `skillSelection:{requested,resolvedIds}`，其中 `requested:null` 表示公开原请求省略，`resolvedIds` 是该轮实际可用目录 ID。child 保留父请求事实，但只按父实际 ID 限制当前可信目录，不重新解释名称；父 marker 损坏或所选项失效时明确失败。Runtime 提供原执行链上最近的真实父 Run，runless Job 也不得退回全目录。确实没有祖先 Run 的可信 Action 调用仍按明确角色和当前配置装配。公开 follow-up 是独立选择；私有 child 续轮及自动 report 保留其原绑定。冷读取原请求、Run 和来源不启动 Provider。 选择身份及备选方案见[单次 Skill 选择决定](../../.agents/notes/implemented/architecture/2026-10-02-per-run-skill-selection.md)。
+根和 child 的 Service 快照在同一顶层保存 `skillSelection:{requested,resolvedIds}`，其中 `requested:null` 表示公开原请求省略，`resolvedIds` 是该轮实际可用目录 ID。child 保留父请求事实，但只按父实际 ID 限制当前可信目录，不重新解释名称；父 marker 损坏或所选项失效时明确失败。Runtime 提供原执行链上最近的真实父 Run，runless Job 也不得退回全目录。确实没有祖先 Run 的可信 Action 调用仍按明确角色和当前配置装配。公开 follow-up 是独立选择；空闲 child 续轮继承当前父 Run 的可信 Skill 选择，原 Run 冷恢复及原 report 保留各自封存绑定。冷读取原请求、Run 和来源不启动 Provider。 选择身份及备选方案见[单次 Skill 选择决定](../../.agents/notes/implemented/architecture/2026-10-02-per-run-skill-selection.md)。
 
 `createDefaultProcessConfiguration` 接受可信宿主 `permissions`、`knownToolIds` 和 `allowedToolCapabilities`。Skill 依赖核对使用宿主允许能力与选中 Tool ID 的交集，Skill metadata 或 Workspace 配置不能扩大它。非 Run host binding 只描述实际已注册的 Planning/MCP Action 与静态能力，Model 按每 Run 实际身份授权；当前持久模式装配见下文。每个保存的 snapshot 中 `actualCapabilities` 记录实际 Tool/extension 版本、发现的 Skill 版本、宿主依赖能力事实和独立 digest，不替代普通 Tool 授权。
 
@@ -783,11 +783,11 @@ Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 M
 
 默认 Task 角色为 `general／explore`；[task-configuration](src/task-configuration.ts)令省略或显式 `general` 等价，模型 schema 只列这两个值，不接受旧名别称。`general` 继承父选中集合但不暴露根专属创建、邮箱等待与 `ask_user`；`explore` 按 [Task owner](../../packages/agent/src/extensions/task/README.md#身份权限和预设)的准确绑定收缩，并提供消息、Shell 停止、执行证据和网页能力，仍与父工具及当前权限相交。准确内置 `task.events@1` 仅在主 Agent 模型目录及调用入口开放；子 Agent 发送成功后直接继续工作或结束，缺少父级决定时交回完整待决事实，不另等收件确认。内部静态注册不授予子模型调用资格。默认共享工作区，无 fork 参数和新增任务模板；可信宿主自定义注册及 Skills／MCP 继承策略保持。
 
-默认角色和可选预设由 [createTaskConfiguration](src/task-configuration.ts)生成当前工具 schema，不新增持久快照字段。主 Run 与 child 的 Service 快照校验和公共恢复字段由 [readServiceRecoverySnapshot](src/configuration.ts)共享；根输入认证、child 关系与冻结来源校验仍在原入口，`signal`、根 `runIdentity` 和续作 `newChildTurn` 由各调用点提供，存在性与空值语义保持。
+默认角色和可选预设由 [createTaskConfiguration](src/task-configuration.ts)生成当前工具 schema。原 Run 精确恢复的 Service 快照校验由 [readServiceRecoverySnapshot](src/configuration/shared.ts)共享；空闲 child 续作通过 Runtime 已核实的 `followUpSessionId` 选择当前执行根，不传入历史恢复配置。原身份、当前授权和冻结来源的核验按新执行／精确恢复分别执行。
 
 2026-11-06，`c9ecdd2c7` 阶段的 Windows x64／Bun1.4.4 普通 `desktop:dev` 使用现有本机 `gpt-6-luna/low`，在隔离验收 Workspace 完成发送、父等待、完成及子详情观察；父 Run `efa8f820-69d6-4573-85ec-931a85273127` 32秒 completed，child Run `bb38f816-657f-49d8-997b-fddb02fccb4e` 11秒 completed，真实记录只有一次成功 `task.message`，原入队 JSON 不变，零 child events，父两次 events 成功。先前父 Run `75728293-6030-4369-bc8c-fe0c19040f25` 在开发源码热更新时以 service_shutdown 取消；对应 child 已完成发送，该轮不算完整通过。live idle-question 两个脚本已按新流程更新但未整套重跑，旧30秒报告不代表新流程资格；该实机记录也不代证删除兼容分支后的回归、其他平台或安装发布。
 
-[child-configuration](src/child-configuration.ts)保留当前版本同身份续作与冷恢复：Runtime 核原 carrier、Store、父子／根关系后提供原配置，Service 核当前角色、Model、冻结工具及 Source。原工具集合不自动补新工具，当前父集合收窄、来源变化或无法准确绑定时明确失败，不回退其他角色、模型或较宽权限。原配置是当前执行的身份与权限依据，不能由模型提供；保留该校验不表示支持升级前旧角色重建。
+[child-configuration](src/child-configuration.ts)区分稳定 Agent 的空闲续作与原 Run 精确恢复。Runtime 核原 carrier、Store、父子／根关系后提供可信宿主输入；空闲续作使用当前父 Run、角色、模型、执行根及实际权限，保留原任务只读上限，撤销工具或 MCP 来源不再授予，新轮不与旧配置摘要强制相等。新 Run 的工具和原生检索目录使用本轮首次派发 anchor，不以原会话目录替代当前能力；历史消息和系统来源保持原身份。原 Run 恢复仍必须重建封存原配置、执行身份和来源并核当前授权，不能换配置重做未知效果。[新轮回归](test/isolated/child-followup-current-binding.test.ts)与[原 Run 恢复准备回归](test/isolated/child-followup-exact-recovery.test.ts)分别验证配置变化与权限收窄、同身份复用，以及真实冷存储的原 Run 准备拒绝；后者不代表完整组恢复已验证。
 
 当前默认只有 `general/explore`。`general` 保留工作树创建及通知路径指导，`explore` 的准确 `git.worktree@1` 绑定仅允许 list；实际授权入口在 Full 下也拒绝其 create/remove。子 Agent 发送消息后不等待确认，缺路径时交回待决结果，由父明确续作原协作者。不提供升级前旧角色目录、旧 Task factory 或旧工具声明的兼容重建，原 Model／工具／权限／Source 核验继续严格执行；已完成历史保持原身份、正文和结果，不清库、不改写。会话后续新消息按当前配置开始新 Run，不因此获得旧执行的恢复资格。
 
@@ -799,7 +799,7 @@ Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 M
 
 同轮默认角色／Task装配／权限分类18项／215断言、只读指导／探索控制／单层委派／便携 Worktree 权限15项／437断言通过，后组 macOS 原生10项跳过；MCP 当前子续作及 deny／drift／cold 选例2项／38断言通过。Worktree 配置、惰性授权及通知故障三文件13项／166断言通过，原生1项跳过；协作、当前 child binding、问题闭环与并行冷恢复亦通过。未重跑付费模型或普通客户端窗口，当前定向断言不代替其他平台原生及安装资格。
 
-子配置恢复不会把父 command 的本轮临时 effort 当成子角色 preset：首次 child、原 child 恢复和跨父轮 follow-up 均使用配置中该子 Model 的 effort，缺省保持缺省；只有根普通配置和带可信原根 Run 身份的恢复重现根 command 临时 effort。`selection.toolIds` 继续按原冻结集合去除 `ask_user`，恢复分支不会为补齐目录增添它。[模型选择回归](test/isolated/run-model-selection.test.ts)新增两个真实 loopback HTTP 场景，核父 `low`、子 preset 缺省／`high` 的原 Session 两轮成功、实际 wire、原工具与配置 digest 保持；连同原根临时 effort 恢复和首次 spawn 的定向4例通过，无准备阶段 Provider 重跑。
+首次 child 和空闲 follow-up 按当前模型绑定选择 effort：明确配置的子角色模型保留自身 preset，默认角色继承当前父 Run 的已绑定模型 preset。原 child 冷恢复保持原封存配置，根普通配置或带可信原根 Run 身份的恢复才按相应根 command 处理临时 effort。新 child 目录排除 `ask_user`，原恢复分支也不会补授予它。此前历史回归记录：[模型选择回归](test/isolated/run-model-selection.test.ts)新增两个真实 loopback HTTP 场景，核父 `low`、子 preset 缺省／`high` 的原 Session 两轮成功、实际 wire、原工具与配置 digest 保持；连同原根临时 effort 恢复和首次 spawn 的定向4例通过，无准备阶段 Provider 重跑。
 
 2026-11-06，`c9ecdd2c7` 实施阶段、子等待工具移除前，Windows x64／Bun 1.4.4、当时工作树的普通 `desktop:dev`、隔离验收 Workspace、development Profile 实际观察了创建、工具过程、子结果接管和跨父轮续作。首次续作出现 `preparation_failed`，原诊断为 `recovery_configuration_changed`：真实父轮临时 effort 为 `low`，原 general 子配置的 effort 缺省，旧恢复分支错误覆写成父值。修复后经 Sourcewatch Service 重载，旧失败历史保留；12:16:49 的父轮复用原 general Session `461029dc-c218-43ef-bd9e-3aa667977c0f`，至12:17:08正常交付。原子 Session 保持两轮 completed，第二轮仅一次 `files.read` 和两次 Model，没有新写入、Shell 或下一层 child；没有把第一轮的成功记录重当新结果。
 

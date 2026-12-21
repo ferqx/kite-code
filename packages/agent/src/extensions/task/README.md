@@ -37,7 +37,7 @@
 
 `general` 的模型工具来自父当前选中集合，继续去除根专属创建、邮箱等待和 `ask_user`。`explore` 在原准确只读绑定外增加 `builtin.task/task.message@1`、`builtin.shell/shell.stop@1`、`builtin.web/web_fetch@1`；每项仍需当前父集合及准确定义支持，不补 `task.list/follow_up/interrupt`，Skills 和 MCP 继承策略保持。消息成功入队即返回原回执，不再等待收件确认，也不自行续轮；子 Agent 的模型目录和实际内置调用入口均不开放 `task.events@1`，主 Agent 保留观察能力。内部静态注册不授予子模型调用资格。Shell 停止须核原句柄与真实终态，网页继续受联网权限约束。
 
-当前版本同一协作者的续作与冷恢复保留 role／Model、冻结工具集合和原 Source。[Runtime](../../runtime.ts)重读并核准确 carrier、Store、直接父子及根会话关系，再向 [Service](../../../../../apps/service/src/child-configuration.ts)提供原配置；调用者不能伪造这份宿主输入。当前父工具收窄、来源变化或配置不能准确绑定时明确拒绝，不回退其他角色、模型或较宽工具，未知效果不重跑。
+同一协作者在空闲时显式续作保留稳定身份与原任务的只读上限，使用当前父 Run、当前角色和实际授权重新装配新 Run。当前父工具收窄、来源或普通配置形态变化不会让新轮回退到历史权限；撤销能力从新目录移除，其他合法工作可以继续。[Runtime](../../runtime.ts)重读并核准确 carrier、Store、直接父子及根会话关系，再向 [Service](../../../../../apps/service/src/child-configuration.ts)提供可信宿主输入，调用者不能伪造。原 Run 冷恢复才要求重建原封存角色／Model、工具与 Source，仍核当前实际授权；配置不匹配、未知效果或原回执不可核实均不自动重跑。
 
 已完成 Model 的待执行工具批次恢复时，Runtime 逐字比较原工具目录、能力快照和指纹，并核原 Source；owner、版本、schema 或说明变化均不能通过声明转换放行。原 Model 请求和已保存效果不改写、不重放。[真实冷恢复回归](../../../test/isolated/recovery/child-message-resume.test.ts)核当前版本的原 Model、审批与唯一效果，以及目录和快照漂移拒绝。
 
@@ -49,7 +49,7 @@
 
 ## 后台工作、消息和引导
 
-`applyAgentCommand` 在 Store 写事务内先查原调用回执，再核唯一 carrier、Store、主体、直接父子、来源和控制关系。活动续作以 `input.steer` 绑定当前子 Run，当前前台批次结算后接收。空闲续作用 `ensureAgent` 建唯一后继 carrier，复用子 Session 与原配置。内置创建和空闲续作确认该载体已有持久子 Run 后，才向父模型返回实际启动。默认 Service 在持久受理前按原父 Run 封存的上限预留所属主会话的名额，满额返回 `accepted:false`／`child_capacity_full`。历史 queued 引导在原 carrier 激活时交付。未启用单会话计数的可信嵌入宿主保留原每父轮调度与显式预约入口。[配置与实际请求回归](../../../../../apps/service/test/isolated/task-configuration.test.ts)
+`applyAgentCommand` 在 Store 写事务内先查原调用回执，再核唯一 carrier、Store、主体、直接父子、来源和控制关系。活动续作以 `input.steer` 绑定当前子 Run，当前前台批次结算后接收。空闲续作用 `ensureAgent` 建唯一后继 carrier，复用子 Session，以当前父 Run 和角色装配新配置。内置创建和空闲续作确认该载体已有持久子 Run 后，才向父模型返回实际启动。默认 Service 在持久受理前按原父 Run 封存的上限预留所属主会话的名额，满额返回 `accepted:false`／`child_capacity_full`。历史 queued 引导在原 carrier 激活时交付。未启用单会话计数的可信嵌入宿主保留原每父轮调度与显式预约入口。[配置与实际请求回归](../../../../../apps/service/test/isolated/task-configuration.test.ts)
 
 Host 在续作接纳时核对原工作身份。若事务发现刚观察的子 Run 已正常结束，等同一 carrier 的原结算并确认正常后，在同一 Session 启动后继 Run。原工作取消、结果未知或最新 carrier 已变化时，使用实际错误。历史首次激活前已取消且可证明未派发的 child 可复用 Session，证明由[首次激活 owner](../../storage/sqlite/child-first-activation.ts)核验，旧引导留在原 carrier。
 

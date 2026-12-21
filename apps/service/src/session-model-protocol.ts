@@ -8,19 +8,31 @@ const object = (value: Json | undefined): value is Record<string, Json> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Read the original selected model only; current settings cannot complete old history. */
-export function runModelProtocol(run: Pick<RunRecord, 'configuration'>): ModelProtocol {
+export function runModelProtocol(
+  run: Pick<RunRecord, 'configuration'>,
+  currentChildTurn = false,
+): ModelProtocol {
   try {
     const manifest = run.configuration;
     if (!object(manifest) || typeof manifest.modelId !== 'string') throw Error();
     let snapshot = manifest.snapshot;
     if (object(snapshot) && snapshot.kind === 'human_input_processing')
       snapshot = snapshot.originalConfiguration;
+    const childMarker =
+      object(snapshot) &&
+      typeof snapshot.roleId === 'string' &&
+      typeof snapshot.roleVersion === 'string';
+    if (childMarker) snapshot = (snapshot as Record<string, Json>).configuration;
     if (
       !object(snapshot) ||
-      snapshot.version !== 1 ||
-      typeof snapshot.digest !== 'string' ||
       !object(snapshot.configuration) ||
-      createConfigurationSnapshot(snapshot.configuration).digest !== snapshot.digest ||
+      // Fresh child turns read only the historical protocol, never the old
+      // configuration's executable authority. Current serializer/version
+      // checks remain part of exact Run recovery and ordinary legacy reads.
+      (!(currentChildTurn && childMarker) &&
+        (snapshot.version !== 1 ||
+          typeof snapshot.digest !== 'string' ||
+          createConfigurationSnapshot(snapshot.configuration).digest !== snapshot.digest)) ||
       !Array.isArray(snapshot.configuration.models)
     )
       throw Error();
@@ -44,6 +56,7 @@ export async function assertSessionModelProtocol(
   runtime: Pick<AgentRuntime, 'getMetadata' | 'readFirstSessionRun'> | undefined,
   sessionId: string,
   protocol: ModelProtocol,
+  currentChildTurn = false,
 ): Promise<void> {
   if (!runtime) throw new AgentError('execution_scope_unavailable');
   const metadata = await runtime.getMetadata();
@@ -54,5 +67,6 @@ export async function assertSessionModelProtocol(
   if (!first) return;
   // Restored Runs retain their original Store identity; the current Store view owns this read.
   if (first.sessionId !== sessionId) throw new AgentError('session_model_protocol_unavailable');
-  if (runModelProtocol(first) !== protocol) throw new AgentError('session_model_protocol_locked');
+  if (runModelProtocol(first, currentChildTurn) !== protocol)
+    throw new AgentError('session_model_protocol_locked');
 }
