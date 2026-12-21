@@ -933,3 +933,5 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 在仓库根运行 `bun apps/desktop/test/initial-render-performance-browser-runner.fixture.ts --growth`。仅隔离 Chrome 制品注入[增长采样](../test/conversation-growth.fixture.ts)，记录回切与随后追加的渲染线程任务时间、布局和脚本毫秒数，帧间隔及从触发到 MutationObserver 观察到正文的 P50、P95、最大值。后者不包含合成等待，分别测 messages.changed 和整页 changed。3600 条工具样本先展开最后一组和其中的 Shell，再分别统计完整投影、工具渲染与挂载、量测、滚动写入和元数据读取。
 
 [正文订阅](../src/native-history-display.ts)仅消费 NativeHistory 已核验的增量批次。完整基线中只有末条未完成的普通内联回复发生正文变化时，原消息对象对应的读者通过 React 外部存储立即接收首个变化，同帧后续通知合并到下一帧。历史游标仍由 NativeHistory 同步推进。结构、来源、窗口、终态和错误变化沿原状态通道交付并取消旧帧，批量历史安装保留可中断优先级。
+
+相同代际、Store、会话和历史 epoch 内重新核验时保留已展开轮次的工具需求。新选择仍独立核验工具和文件权限，原按钮在核验期间保持原位并禁止读取。虚拟窗口保留待保存的输入及活动轮次的用户行。浅色和深色的[历史隔离回归](../test/history-isolation-browser.fixture.ts)覆盖连续发送和旧文件操作。

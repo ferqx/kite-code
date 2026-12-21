@@ -16,6 +16,19 @@ function measureRow(
   entry: ResizeObserverEntry | undefined,
   list: Virtualizer<HTMLDivElement, HTMLDivElement>,
 ) {
+  // Reattaching an overscan row during scrolling need not force layout.
+  // ResizeObserver delivers the current border box before paint. Cold rows,
+  // initial restoration and environments without observers still measure now.
+  if (
+    !entry &&
+    list.scrollRect?.height &&
+    list.scrollElement?.isConnected &&
+    node.ownerDocument.defaultView?.ResizeObserver
+  ) {
+    const key = list.options.getItemKey(Number(node.dataset.index));
+    const saved = list.itemSizeCache.get(key);
+    if (saved !== undefined) return saved;
+  }
   const height = entry?.borderBoxSize?.[0]?.blockSize ?? node.getBoundingClientRect().height;
   if (!height && !list.scrollElement?.clientWidth) {
     const index = Number(node.dataset.index);
@@ -37,8 +50,16 @@ export function useConversationVirtualizer(
   forkKey: string | undefined,
   pinned: readonly (string | null)[],
 ) {
-  const { viewport, content, reading, activeTurnId, initialReading, saveVirtualLayout, following } =
-    state;
+  const {
+    viewport,
+    content,
+    reading,
+    expanded,
+    activeTurnId,
+    initialReading,
+    saveVirtualLayout,
+    following,
+  } = state;
   // A new text revision need not invalidate the entire measurement cache.
   const committed = useRef<{ keys: string[]; active: number[] } | undefined>(undefined);
   const rows = useMemo(() => {
@@ -47,7 +68,15 @@ export function useConversationVirtualizer(
     if (enabled) {
       for (const row of entries) {
         if (forkKey && keys.length === forkIndex) keys.push(forkKey);
-        if (activeTurnId && row.some((entry) => entry.turnId === activeTurnId))
+        if (
+          row.some(
+            (entry) =>
+              (activeTurnId &&
+                (entry.turnId === activeTurnId || entry.groups[0]?.[0]?.turnId === activeTurnId)) ||
+              entry.groups[0]?.[0]?.pendingSave ||
+              (entry.turnId && expanded[`turn:${entry.turnId}:complete`]),
+          )
+        )
           active.push(keys.length);
         keys.push(row[0]!.key);
       }
@@ -63,7 +92,7 @@ export function useConversationVirtualizer(
     )
       return previous;
     return { keys, active };
-  }, [entries, enabled, activeTurnId, forkKey, forkIndex]);
+  }, [entries, enabled, expanded, activeTurnId, forkKey, forkIndex]);
   useLayoutEffect(() => {
     committed.current = rows;
   }, [rows]);
@@ -102,6 +131,7 @@ export function useConversationVirtualizer(
   const offsetListener = useRef<((offset: number, scrolling: boolean) => void) | undefined>(
     undefined,
   );
+  const viewportHeight = useRef(initialReading?.rowLayout?.viewportHeight);
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     enabled,
     count: keys.length,
@@ -111,7 +141,7 @@ export function useConversationVirtualizer(
     measureElement: measureRow,
     rangeExtractor,
     anchorTo: 'end',
-    overscan: sample && sample >= (viewport.current?.clientHeight || 720) ? 2 : 8,
+    overscan: sample && sample >= (viewportHeight.current || 720) ? 2 : 8,
     initialRect: {
       width: initialReading?.rowLayout?.width ?? 0,
       height: initialReading?.rowLayout?.viewportHeight || 720,
@@ -121,7 +151,10 @@ export function useConversationVirtualizer(
     // range until their viewport has real dimensions again.
     observeElementRect: (instance, notify) =>
       observeElementRect(instance, (rect) => {
-        if (rect.height > 0) notify(rect);
+        if (rect.height > 0) {
+          viewportHeight.current = rect.height;
+          notify(rect);
+        }
       }),
     observeElementOffset: (_, notify) => {
       offsetListener.current = notify;

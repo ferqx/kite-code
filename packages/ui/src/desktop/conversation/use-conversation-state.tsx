@@ -608,7 +608,9 @@ export function useConversationState({
       }
       if (saved && tail) tail.style.blockSize = '';
       followingAnchor.current = undefined;
-      writeScroll(element, element.scrollHeight);
+      const height = element.scrollHeight;
+      const top = element.scrollTop;
+      writeScroll(element, top === height - element.clientHeight ? top : height);
       if (messageId) {
         // Calibrating saved tool cards and reply bodies must not move text that
         // has already painted. A newly published tail resumes normal following.
@@ -732,7 +734,12 @@ export function useConversationState({
     if (manualScrollPending(element)) return;
     // The previous top puts the saved message near the active viewport before
     // reading its rect, even when the offscreen rows are still represented by space.
-    if (restore.current && restoreRows && !reading.current.follow)
+    if (
+      restore.current &&
+      restoreRows &&
+      !reading.current.follow &&
+      element.scrollTop !== reading.current.top
+    )
       element.scrollTop = reading.current.top;
     let anchorVisible = false;
     preserveOpenDisclosure(element);

@@ -1293,7 +1293,8 @@ export function useDesktopWorkspace(
       state?.generation,
       savedToolSelection?.storeId,
       savedToolSelection?.session.id,
-      savedToolSelection?.viewSelection ?? savedToolSelection?.viewGeneration,
+      // Disclosure demand survives a new read of this session. Tool facts and
+      // control eligibility remain scoped to the current selection below.
       state?.historyEpoch,
     ]),
     {

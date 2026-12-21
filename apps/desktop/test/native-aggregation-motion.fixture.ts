@@ -396,7 +396,13 @@ export async function verifyMotion(sample: {
   await stage('motion-reasoning-read-resumed', () =>
     window.liveAggregationFixture.releaseModelOutput(),
   );
-  await page.getByText('已核对后续记录。', { exact: true }).waitFor();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.conversation-reasoning-body .reasoning-text')].some(
+      (node) =>
+        node.textContent === '原思考正文。\n\n已核对后续记录。' &&
+        node.getBoundingClientRect().height > 0,
+    ),
+  );
   await output.waitFor({ state: 'visible' });
   await Bun.write(
     path.join(artifact, `${label}-open-content-motion.json`),
