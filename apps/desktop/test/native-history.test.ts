@@ -1842,3 +1842,50 @@ test('late or incomplete preview changes cannot mutate a newer window or replace
   expect(tail.project(rows)).toBe(rows);
   expect(new Set(closed).size).toBe(3);
 });
+
+test('legacy ranges show only a plain user-led suffix until fixed-water verification finishes', async () => {
+  const gate = Promise.withResolvers<void>();
+  const positions: string[] = [];
+  const reader = new NativeHistory(
+    {
+      async request(request) {
+        if (request.method !== 'messages') return null;
+        expect(request.previews).toBeUndefined();
+        positions.push(request.afterSeq!);
+        if (request.afterSeq === '0') await gate.promise;
+        const messages: Message[] = Array.from({ length: 500 }, (_, i) => ({
+          id: String(i),
+          sessionId: 's',
+          runId: String(Math.floor(i / 2)),
+          role: i % 2 ? 'assistant' : 'user',
+          seq: String(i + 1),
+          status: 'complete',
+          content: 'saved',
+        }));
+        const rows = messages.filter((m) => Number(m.seq) > Number(request.afterSeq)).slice(0, 200);
+        return {
+          messages: rows,
+          nextAfterSeq: rows.at(-1)?.seq === '500' ? null : rows.at(-1)!.seq,
+          highWaterSeq: '501',
+        };
+      },
+    } as NativeBridge,
+    () => {},
+    true,
+  );
+  try {
+    reader.select(1, selection('s', '501'));
+    await until(() => reader.state.observation === 'recent');
+    expect(reader.state.messages[0]?.role).toBe('user');
+    expect(reader.state.messages.at(-1)?.id).toBe('499');
+    expect(reader.state.historyStart).toBe('unconfirmed');
+    expect(reader.state.cursor).toBeUndefined();
+    gate.resolve();
+    await until(() => reader.state.phase === 'complete');
+    expect(reader.state.messages.length).toBe(500);
+    expect(positions).toEqual(['453', '0', '200', '400']);
+  } finally {
+    gate.resolve();
+    reader.dispose();
+  }
+});

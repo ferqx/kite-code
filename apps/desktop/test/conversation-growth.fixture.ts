@@ -9,6 +9,7 @@ export async function measureGrowth(browser: Browser, url: string) {
     ['turns', 2000],
     ['legacy', 2000],
   ] as const) {
+    if (process.argv.includes('--legacy-only') && kind !== 'legacy') continue;
     const page = await browser.newPage({ viewport: { width: 1440, height: 800 }, locale: 'zh-CN' });
 
     page.setDefaultTimeout(9000);
@@ -53,12 +54,31 @@ export async function measureGrowth(browser: Browser, url: string) {
         (await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value * 1000]),
       );
     const before = await cpu();
-    await large.click();
     if (kind === 'legacy') {
-      await page.waitForTimeout(40);
-      await small.click();
-      await page.waitForFunction(() => window.initialRenderFixture.stage() === 3);
+      const queue: number[] = [];
+      for (let i = 0; i < 20; i++) {
+        if (i) {
+          await page.reload();
+          await small.click();
+          await page.waitForFunction(() => window.initialRenderFixture.stage() === 3);
+        }
+        const a = await large.boundingBox(),
+          b = await small.boundingBox();
+        assert.ok(a && b);
+        await page.mouse.click(a.x + 30, a.y + 10);
+        await page.waitForTimeout(40);
+        await page.mouse.click(b.x + 30, b.y + 10);
+        await page.waitForFunction(() => window.initialRenderFixture.stage() === 3);
+        const click = await page.evaluate(() => window.initialRenderFixture.clicks.at(-1)!);
+        assert.ok(click.trusted && click.target === 'Small target');
+        queue.push(click.processedAt - click.at);
+      }
+      queue.sort((a, b) => a - b);
+      console.log(JSON.stringify({ kind, queue, p50: queue[9], p95: queue[18] }));
+      await page.close();
+      continue;
     } else {
+      await large.click();
       await page.waitForFunction(() =>
         document.querySelector('.conversation-viewport')?.textContent?.includes('BG-20'),
       );
@@ -71,66 +91,60 @@ export async function measureGrowth(browser: Browser, url: string) {
       }
     }
     const start = await cpu();
-    const data = await page.evaluate(
-      async (count) => {
-        const f = window.initialRenderFixture,
-          m = f.metrics;
-        const previous = { ...m };
-        const prop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
-        Object.defineProperty(Element.prototype, 'scrollTop', {
-          ...prop,
-          set(v) {
-            m.writes++;
-            prop.set!.call(this, v);
-          },
-        });
-        m.active = true;
-        const frames: number[] = [],
-          updates: number[] = [];
-        let last = performance.now();
-        const frame = () => {
-          const t = performance.now();
-          frames.push(t - last);
-          last = t;
-          if (m.active) requestAnimationFrame(frame);
-        };
-        requestAnimationFrame(frame);
-        for (let i = 1; i <= count; i++) {
-          const t = performance.now();
-          await new Promise<void>((resolve, reject) => {
-            const viewport = document.querySelector('.conversation-viewport')!;
-            const timer = setTimeout(() => {
-              observer.disconnect();
-              reject(Error('missing delta ' + i));
-            }, 3000);
-            const observer = new MutationObserver(() => {
-              if (!viewport.textContent?.includes('DELTA-' + i)) return;
-              clearTimeout(timer);
-              observer.disconnect();
-              resolve();
-            });
-            observer.observe(viewport, { childList: true, characterData: true, subtree: true });
-            f.tickBackground(i);
+    const data = await page.evaluate(async (count) => {
+      const f = window.initialRenderFixture,
+        m = f.metrics;
+      const previous = { ...m };
+      const prop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+      Object.defineProperty(Element.prototype, 'scrollTop', {
+        ...prop,
+        set(v) {
+          m.writes++;
+          prop.set!.call(this, v);
+        },
+      });
+      m.active = true;
+      const frames: number[] = [],
+        updates: number[] = [];
+      let last = performance.now();
+      const frame = () => {
+        const t = performance.now();
+        frames.push(t - last);
+        last = t;
+        if (m.active) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+      for (let i = 1; i <= count; i++) {
+        const t = performance.now();
+        await new Promise<void>((resolve, reject) => {
+          const viewport = document.querySelector('.conversation-viewport')!;
+          const timer = setTimeout(() => {
+            observer.disconnect();
+            reject(Error('missing delta ' + i));
+          }, 3000);
+          const observer = new MutationObserver(() => {
+            if (!viewport.textContent?.includes('DELTA-' + i)) return;
+            clearTimeout(timer);
+            observer.disconnect();
+            resolve();
           });
-          updates.push(performance.now() - t);
-          await new Promise((r) => setTimeout(r, 80));
-        }
-        m.active = false;
-        return {
-          previous,
-          frames,
-          updates,
-          delta: Object.fromEntries(
-            Object.entries(m).map(([k, v]) => [
-              k,
-              Number(v) - Number(previous[k as keyof typeof m]),
-            ]),
-          ),
-          clicks: f.clicks.slice(-2),
-        };
-      },
-      kind === 'legacy' ? 0 : 20,
-    );
+          observer.observe(viewport, { childList: true, characterData: true, subtree: true });
+          f.tickBackground(i);
+        });
+        updates.push(performance.now() - t);
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      m.active = false;
+      return {
+        previous,
+        frames,
+        updates,
+        delta: Object.fromEntries(
+          Object.entries(m).map(([k, v]) => [k, Number(v) - Number(previous[k as keyof typeof m])]),
+        ),
+        clicks: f.clicks.slice(-2),
+      };
+    }, 20);
     const end = await cpu();
     const stats = (values: number[]) =>
       [0.5, 0.95, 1].map((q) => values.sort((a, b) => a - b)[Math.ceil(q * values.length) - 1]);

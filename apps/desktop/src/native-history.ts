@@ -413,7 +413,8 @@ export class NativeHistory {
     this.run = run;
     if (!incremental) this.publish('loading', this.state.highWaterSeq);
     const checkpointTask = historyBudget(run.prepare.signal);
-    const scanned = new Map<string, Message>();
+    const scanned = new Map<string, number>();
+    const baselineRows: Message[] = [];
     let afterSeq = '0';
     try {
       if (incremental) {
@@ -450,7 +451,7 @@ export class NativeHistory {
       const readWindow =
         this.presentRecent && scope.window && (cold || target.live || behindWindow);
       const recentAfterSeq =
-        this.presentRecent && scope.previews && cold ? recentHistoryAfterSeq(upperSeq) : undefined;
+        this.presentRecent && cold ? recentHistoryAfterSeq(upperSeq) : undefined;
       if (readWindow && target.baselineCursor) {
         this.tail?.close();
         this.tail = new NativeHistoryTail(this.bridge, scope, target.baselineCursor, () => {
@@ -475,10 +476,10 @@ export class NativeHistory {
             expectedStoreId: scope.storeId,
             readId: run.readId,
             upperSeq,
-            previews: true,
+            ...(scope.previews || readWindow ? { previews: true } : {}),
             ...(readWindow
               ? { window: true, limit: recentConversationWindowRows }
-              : { afterSeq: recentAfterSeq, limit: 200 }),
+              : { afterSeq: String(lower), limit: 200 }),
           }),
         ).catch(() => undefined);
         if (run.canceled || this.scope !== scope) return;
@@ -489,6 +490,23 @@ export class NativeHistory {
           recent.nextAfterSeq === null &&
           !recent.changes &&
           (!readWindow || recent.window) &&
+          // Older readers support sequence ranges but not previews. Admit only
+          // a self-contained plain suffix, otherwise wait for the complete scan.
+          (scope.previews ||
+            readWindow ||
+            (recent.messages.slice(-8).some((row) => row.role === 'user') &&
+              recent.messages.every(
+                (row) =>
+                  (row.role === 'user' || row.role === 'assistant') &&
+                  !row.originMessage &&
+                  !row.agentMessage &&
+                  !row.agentResult &&
+                  !row.compression &&
+                  !row.toolCalls?.length &&
+                  !row.outputBody &&
+                  !row.deferredText &&
+                  !row.inputKind,
+              ))) &&
           recent.messages.some((message) => message.role === 'assistant' || message.role === 'user')
         ) {
           const ids = new Set<string>();
@@ -506,7 +524,15 @@ export class NativeHistory {
             ids.add(message.id);
           }
           if (recent.window) this.tail?.confirmOpening(recent.window.snapshotCursor);
-          const latestPage = recent.messages.map((message) => this.retain(message, run.readId));
+          const suffix =
+            scope.previews || readWindow
+              ? recent.messages
+              : recent.messages.slice(
+                  recent.messages.findIndex(
+                    (row, index) => index >= recent.messages.length - 8 && row.role === 'user',
+                  ),
+                );
+          const latestPage = suffix.map((message) => this.retain(message, run.readId));
           const openingInputs =
             recent.window?.openingInputs?.map((message) => this.retain(message, run.readId)) ?? [];
           const latest = openingInputs.length ? [...openingInputs, ...latestPage] : latestPage;
@@ -741,22 +767,34 @@ export class NativeHistory {
           (!page.messages.length || page.nextAfterSeq !== page.messages.at(-1)!.seq)
         )
           throw Error('history_page_cursor_mismatch');
-        for (const message of page.messages) scanned.set(message.id, message);
+        // Build the ordered index one verified page at a time, retaining
+        // existing immutable rows. No second full traversal at EOF.
+        for (const message of page.messages) {
+          scanned.set(message.id, baselineRows.length);
+          baselineRows.push(this.retain(message, run.readId));
+          if (baselineRows.length % 128 === 0) await checkpointTask();
+        }
+        if (
+          page.messages.length &&
+          this.presentRecent &&
+          !scope.window &&
+          BigInt(upperSeq) > 512n
+        ) {
+          await prepareNativeHistoryPage(
+            scope,
+            baselineRows.slice(-page.messages.length),
+            run.prepare.signal,
+          );
+          if (run.canceled || this.scope !== scope) return;
+        }
         if (page.nextAfterSeq === null) break;
         afterSeq = page.nextAfterSeq;
         await checkpointTask();
       }
       // EOF proves the complete reading, including removal or replacement of older records.
-      const messages: Message[] = [];
-      const positions = new Map<string, number>();
-      for (const message of scanned.values()) {
-        positions.set(message.id, messages.length);
-        messages.push(this.retain(message, run.readId));
-        if (messages.length % 128 === 0) await checkpointTask();
-      }
-      if (messages.length > 512) await checkpointTask();
+      if (baselineRows.length > 512) await checkpointTask();
       if (run.canceled || this.scope !== scope) return;
-      this.install({ messages, historyStart: 'included' }, positions);
+      this.install({ messages: baselineRows, historyStart: 'included' }, scanned);
       this.observation = 'baseline';
       this.cursor = target.baselineCursor;
       if (target.cursor !== target.baselineCursor) this.wanted ??= target;
@@ -779,7 +817,7 @@ export class NativeHistory {
         // Failed recalibration must not replace a newer, already visible version.
         const retainedSequences = new Set(this.reading.messages.map((message) => message.seq));
         this.applyChanges(
-          [...scanned.values()].filter(
+          baselineRows.filter(
             (message) => !this.positions.has(message.id) && !retainedSequences.has(message.seq),
           ),
           new Set(),

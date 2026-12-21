@@ -223,7 +223,7 @@ const state = (): NativeState =>
       interactions: [],
       interactionsAfterId: null,
       canReadModelOutput: false,
-      canReadHistoryPreviews: params.get('mode') !== 'legacy',
+      canReadHistoryPreviews: params.has('mode') && params.get('mode') !== 'legacy',
       canReadConversationWindow: params.has('mode') && params.get('mode') !== 'legacy',
       viewLoading: false,
       permissionUnavailable: false,
