@@ -546,7 +546,7 @@ function useSessionActions(
         id: 'delete',
         label: sessionMenu?.permanentDelete ? copy('deleteForever') : copy('delete'),
         icon: 'trash',
-        className: 'session-menu-delete',
+        className: sessionMenu?.permanentDelete ? undefined : 'session-menu-delete',
         select: () => openDialog('delete'),
       });
     }
