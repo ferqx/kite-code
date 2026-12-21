@@ -133,27 +133,154 @@ try {
     return snapshot;
   };
   if (process.argv.includes('--mcp-only')) {
-    await page.evaluate(() => window.toolImageFixture.show('mcp-images'));
-    await page.waitForFunction(() => window.toolImageFixture.snapshot().pending >= 1);
-    for (let i = 0; i < 2; i++) {
-      await page.waitForFunction(() => window.toolImageFixture.snapshot().pending >= 1);
-      await page.evaluate(() => window.toolImageFixture.release());
+    const settle = async () => {
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll('.tool-activity-content')]
+          .flatMap((el) => el.getAnimations({ subtree: true }))
+          .filter((a) => a.timeline instanceof DocumentTimeline)
+          .every(
+            (a) =>
+              a.playState !== 'running' ||
+              !Number.isFinite(Number(a.effect?.getTiming().iterations)),
+          ),
+      );
+    };
+    const open = async () => {
+      const summary = page.locator('button.tool-activity-summary').first();
+      await summary.waitFor();
+      if ((await summary.getAttribute('aria-expanded')) === 'false') await summary.click();
+      await settle();
+      return summary;
+    };
+    const preview = async (index: number) => {
+      const card = page.locator('.native-user-image').nth(index);
+      await card.scrollIntoViewIfNeeded();
+      await page.waitForFunction(
+        (i) =>
+          window.toolImageFixture.snapshot().pending >= 1 ||
+          !!document.querySelectorAll('.native-user-image')[i]?.querySelector('img'),
+        index,
+        { timeout: 5000 },
+      );
+      for (let n = 0; n < 5 && !(await card.locator('img').count()); n++) {
+        await page.evaluate(() => {
+          while (window.toolImageFixture.snapshot().pending) window.toolImageFixture.release();
+        });
+        await page.waitForFunction(
+          (i) =>
+            window.toolImageFixture.snapshot().pending >= 1 ||
+            !!document.querySelectorAll('.native-user-image')[i]?.querySelector('img'),
+          index,
+          { timeout: 5000 },
+        );
+      }
+      assert.equal(await card.locator('img').count(), 1);
+      assert.ok(
+        await card.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth > 0),
+      );
+    };
+    for (const width of [960, 320]) {
+      await page.setViewportSize({ width, height: 760 });
+      await page.evaluate(() => window.toolImageFixture.show('mcp-images'));
+      const summary = await open();
+      await page.locator('.native-user-image').first().waitFor();
+      await preview(0);
+      await preview(1);
+      await page.locator('.native-user-image').first().scrollIntoViewIfNeeded();
+      await settle();
+      const layout = await page.evaluate(() => {
+        const card = document.querySelector('.tool-mcp-result')!;
+        const image = document.querySelector('.native-user-image')!;
+        const detail = card.closest('.tool-activity-content');
+        return {
+          imageInside: !!detail?.contains(image),
+          cardX: card.getBoundingClientRect().left,
+          imageX: image.getBoundingClientRect().left,
+          cardRight: card.getBoundingClientRect().right,
+          attachmentRight: image.getBoundingClientRect().right,
+          preWrap: getComputedStyle(card.querySelector('pre')!).overflowWrap,
+          bodyWidth: document.documentElement.scrollWidth,
+          preWidth: card.querySelector('pre')!.scrollWidth,
+          preClient: card.querySelector('pre')!.clientWidth,
+          attachments: document.querySelectorAll('.native-user-image').length,
+        };
+      });
+      await page.screenshot({ path: join(artifact, `mcp-${width}.png`) });
+      console.log(JSON.stringify({ width, layout }));
+      assert.equal(layout.imageInside, true);
+      assert.ok(Math.abs(layout.cardX - layout.imageX) <= 1);
+      assert.ok(layout.attachmentRight <= layout.cardRight + 1);
+      assert.ok(layout.attachmentRight <= width);
+      assert.equal(layout.preWrap, 'anywhere');
+      assert.ok(layout.bodyWidth <= width);
+      assert.ok(layout.preWidth <= layout.preClient + 1);
+      assert.equal(layout.attachments, 2);
+      assert.equal(await page.locator('.generated-image').count(), 0);
+      await summary.scrollIntoViewIfNeeded();
+      await summary.click();
+      await settle();
+      await page.waitForFunction(() => !document.querySelector('.native-user-image'));
+      assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+      await page.evaluate(() => {
+        while (window.toolImageFixture.snapshot().pending) window.toolImageFixture.release();
+      });
+      await summary.click();
+      await settle();
+      await page.locator('.native-user-image').first().waitFor();
+      assert.equal(await page.locator('.native-user-image').count(), 2);
+      await summary.scrollIntoViewIfNeeded();
+      await summary.click();
+      await settle();
+      await page.waitForFunction(() => !document.querySelector('.native-user-image'));
+      await page.evaluate(() => {
+        while (window.toolImageFixture.snapshot().pending) window.toolImageFixture.release();
+      });
     }
-    await page.waitForFunction(
-      () => document.querySelectorAll('.native-user-image img').length === 2,
+    await page.evaluate(() => window.toolImageFixture.show('mcp-image-only'));
+    await open();
+    assert.equal(await page.locator('.tool-result-attachments .native-user-image').count(), 2);
+    await page.evaluate(() => window.toolImageFixture.show('mcp-resource-group'));
+    await page.setViewportSize({ width: 960, height: 760 });
+    await open();
+    const items = page.locator('.tool-activity-aggregate .tool-activity-summary');
+    assert.ok((await items.count()) >= 3);
+    const resource = items.nth(1);
+    if ((await resource.getAttribute('aria-expanded')) === 'false') await resource.click();
+    await settle();
+    assert.equal(await page.locator('.tool-result-attachments').count(), 1);
+    assert.equal(await page.locator('.tool-result-attachments .native-user-image').count(), 2);
+    if ((await items.nth(2).getAttribute('aria-expanded')) === 'false') await items.nth(2).click();
+    await settle();
+    assert.equal(await page.locator('.tool-result-attachments').count(), 1);
+    assert.ok(
+      (await page.locator('.tool-activity-aggregate').innerText()).includes(
+        'Ordinary tool result without an attachment',
+      ),
     );
-    assert.equal(await page.locator('.generated-image').count(), 0);
-    assert.equal(await page.locator('.native-user-image img').count(), 2);
+    await resource.click();
+    await settle();
+    await page.waitForFunction(() => !document.querySelector('.native-user-image'));
+    assert.equal(await page.locator('.tool-result-attachments').count(), 0);
+    await page.evaluate(() => {
+      while (window.toolImageFixture.snapshot().pending) window.toolImageFixture.release();
+    });
+    await page.evaluate(() => window.toolImageFixture.show('mcp-prompt'));
+    const promptSummary = await open();
+    assert.equal(await page.locator('.tool-result-attachments .native-user-image').count(), 2);
+    assert.equal(await page.locator('.tool-activity-content .tool-result-attachments').count(), 1);
+    await promptSummary.click();
+    await settle();
+    await page.waitForFunction(() => !document.querySelector('.native-user-image'));
+    await page.evaluate(() => {
+      while (window.toolImageFixture.snapshot().pending) window.toolImageFixture.release();
+    });
+    await page.evaluate(() => window.toolImageFixture.show('mcp-no-attachment'));
+    await open();
+    assert.equal(await page.locator('.native-user-image').count(), 0);
+    assert.equal(await page.locator('.tool-result-attachments').count(), 0);
+    assert.ok((await page.locator('.tool-mcp-result').innerText()).includes('synthetic text'));
     assert.deepEqual(errors, []);
-    await page.screenshot({ path: join(artifact, 'mcp-images.png') });
-    console.log(
-      JSON.stringify({
-        passed: true,
-        mcpImages: 2,
-        artifact,
-        ...(await page.evaluate(() => window.toolImageFixture.snapshot())),
-      }),
-    );
+    console.log(JSON.stringify({ passed: true, artifact }));
     await browser.close();
     server.stop(true);
     process.exit(0);

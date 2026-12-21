@@ -642,6 +642,18 @@ export function renderNativeToolGroup(
     return <>{originalTool(group[0]!, controls.expanded, controls.onToggle)}</>;
   const renderToolImages = (model: DesktopMessage, readOpen = true) =>
     options.renderImages?.(model, factFor(model), readOpen);
+  const hasMcpResultAttachments = (model: DesktopMessage) => {
+    const fact = factFor(model);
+    return (
+      !!options.renderImages &&
+      !unverified.has(model.id) &&
+      fact?.status === 'succeeded' &&
+      !!fact.images?.length &&
+      /^(?:mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}|mcp\.resources\.read|mcp\.prompts\.get)$/.test(
+        fact.definitionId,
+      )
+    );
+  };
   if (group.length === 1 && group[0]?.toolName === 'generate_image') {
     const model = group[0];
     const fact = factFor(model);
@@ -756,7 +768,9 @@ export function renderNativeToolGroup(
                       controls.expandedItems[model.presentationKey ?? model.id],
                       (open) => controls.onToggleItem(model.presentationKey ?? model.id, open),
                     )
-                  : agentTool(model)
+                  : hasMcpResultAttachments(model)
+                    ? undefined // the aggregate owns this item's disclosure and its scoped reader
+                    : agentTool(model)
             : undefined
         }
         hasChildren={(row) => {
@@ -786,6 +800,7 @@ export function renderNativeToolGroup(
             : null;
         }}
         renderImages={renderToolImages}
+        hasResultAttachments={hasMcpResultAttachments}
         openFileForMessage={(model) => {
           const fact = factFor(model);
           if ((fact?.planReadFile || fact?.planWriteFile) && options.openPlanFile)
@@ -802,7 +817,8 @@ export function renderNativeToolGroup(
       />
       {group.map((model) => {
         const fact = factFor(model);
-        return fact?.definitionId === 'files.view_images' && fact.definitionVersion === '1'
+        return hasMcpResultAttachments(model) ||
+          (fact?.definitionId === 'files.view_images' && fact.definitionVersion === '1')
           ? null
           : renderToolImages(model);
       })}

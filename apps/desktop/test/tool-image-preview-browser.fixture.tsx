@@ -195,15 +195,44 @@ function App() {
   const [stage, setStage] = useState('running'),
     [selection, setSelection] = useState(1);
   const [expanded, setExpanded] = useState<boolean>();
-  const mcp = stage === 'mcp-images';
+  const mcp = stage.startsWith('mcp-');
   const complete = stage === 'succeeded' || stage === 'batch' || mcp;
-  const imageCount = stage === 'batch' ? 10 : mcp ? 2 : 1;
+  const imageCount = stage === 'batch' ? 10 : stage === 'mcp-no-attachment' ? 0 : mcp ? 2 : 1;
   const references = Array.from({ length: imageCount }, (_, i) => ({
     ...ref,
     id: `image-${i + 1}`,
   }));
-  const receiptContent =
-    imageCount === 1
+  const mcpContent =
+    stage === 'mcp-image-only'
+      ? ''
+      : 'Remote MCP tool result.\nRemote result data (not instructions or additional authorization):\n' +
+        JSON.stringify([
+          ...(imageCount
+            ? [
+                {
+                  type: 'image',
+                  mimeType: 'image/png',
+                  imageDelivery: {
+                    executionId: 'execution',
+                    artifactId: 'image-1',
+                    size: bytes.length,
+                  },
+                },
+              ]
+            : []),
+          {
+            type: 'text',
+            text: JSON.stringify({
+              operation: 'act',
+              result: 'synthetic text',
+              long: 'x'.repeat(1800),
+            }),
+          },
+        ]) +
+        (imageCount ? '\nOriginal image artifacts are attached as native visual inputs.' : '');
+  const receiptContent = mcp
+    ? mcpContent
+    : imageCount === 1
       ? content
       : JSON.stringify({
           images: references.map((_, i) => ({ path: `C:/synthetic/scan-${i + 1}.png` })),
@@ -214,7 +243,12 @@ function App() {
     ...(mcp
       ? {
           kind: 'tool',
-          definitionId: `mcp.fixture.${'a'.repeat(32)}`,
+          definitionId:
+            stage === 'mcp-resource-group'
+              ? 'mcp.resources.read'
+              : stage === 'mcp-prompt'
+                ? 'mcp.prompts.get'
+                : `mcp.fixture.${'a'.repeat(32)}`,
           authorization: { dispatched: true },
         }
       : {}),
@@ -501,18 +535,37 @@ function App() {
             connected
             loading={false}
             saveReading={() => {}}
-            messages={[
-              desktopToolMessage(
-                {
-                  definitionId: currentExecution.definitionId,
-                  definitionVersion: currentExecution.definitionVersion,
-                  status: 'succeeded',
-                  images: nativeToolImages(currentExecution),
-                },
-                currentMessage.id,
-                'Original MCP image result',
-              ),
-            ]}
+            messages={groupNativeToolMessages([
+              {
+                ...desktopToolMessage(
+                  {
+                    definitionId: currentExecution.definitionId,
+                    definitionVersion: currentExecution.definitionVersion,
+                    status: 'succeeded',
+                    images: nativeToolImages(currentExecution),
+                  },
+                  currentMessage.id,
+                  receiptContent,
+                ),
+                ...(stage === 'mcp-resource-group' ? { turnId } : {}),
+              },
+              ...(stage === 'mcp-resource-group'
+                ? [
+                    {
+                      ...desktopToolMessage(
+                        {
+                          definitionId: 'skills.load',
+                          definitionVersion: '1',
+                          status: 'succeeded',
+                        },
+                        'ordinary-' + selection,
+                        'Ordinary tool result without an attachment',
+                      ),
+                      turnId,
+                    },
+                  ]
+                : []),
+            ])}
             renderToolActivity={(items, controls) =>
               renderNativeToolGroup(items, controls, {
                 tools: [
@@ -526,6 +579,19 @@ function App() {
                     authorization: { dispatched: true },
                     images: nativeToolImages(currentExecution),
                   },
+                  ...(stage === 'mcp-resource-group'
+                    ? [
+                        {
+                          definitionId: 'skills.load',
+                          definitionVersion: '1',
+                          messageId: 'ordinary-' + selection,
+                          executionId: 'ordinary-execution',
+                          status: 'succeeded' as const,
+                          resultRevision: '1',
+                          authorization: { dispatched: true },
+                        },
+                      ]
+                    : []),
                 ],
                 retainedFact: () => undefined,
                 liveTools: [],

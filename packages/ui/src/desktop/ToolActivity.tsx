@@ -467,6 +467,7 @@ export function ToolActivity({
   receiptDetails,
   renderItem,
   renderImages,
+  hasResultAttachments,
   expandedItems,
   onToggleItem,
   childProcess = false,
@@ -512,6 +513,8 @@ export function ToolActivity({
   renderItem?: (message: Message) => ReactNode | undefined;
   /** Verified image receipts use the host's existing scoped image reader. */
   renderImages?: (message: Message, readOpen: boolean) => ReactNode;
+  /** Verified ordinary result attachments belong to this item's disclosure, not the transcript. */
+  hasResultAttachments?: (message: Message) => boolean;
   suppressGenericFailure?: boolean;
   childProcess?: boolean;
   activityId?: string;
@@ -561,6 +564,8 @@ export function ToolActivity({
   }
   const askMultiple = !!ask && ask.questions.length > 1;
   const grouped = aggregate || messages.length > 1;
+  const resultAttachments =
+    !grouped && !unverified && !!renderImages && !!hasResultAttachments?.(message);
   const generationIssue = !grouped && !unverified ? imageGenerationIssue(message) : undefined;
   const imageOnly = !unverified && messages.every((item) => item.toolName === 'view_images');
   const [imageDefaultOpen, setImageDefaultOpen] = useState(imageOnly && defaultImageOpen);
@@ -582,6 +587,7 @@ export function ToolActivity({
   const shellFailureTitle = shell ? shellCommandFailureTitle(message) : undefined;
   const managedShell = !grouped ? shellSnapshot(message) : undefined;
   const read =
+    !resultAttachments &&
     !grouped &&
     ['read_file', 'read_mcp_resource', 'planning.read'].includes(message.toolName ?? '');
   const planWrite = !grouped && message.toolName === 'planning.write';
@@ -694,6 +700,7 @@ export function ToolActivity({
       !!receipt ||
       !!message.text ||
       (imageOnly && !!renderImages) ||
+      resultAttachments ||
       (hasChildren?.(message) ?? Boolean(getChildren())));
   // Closing must not mount a different receipt (or a new aggregate member)
   // just to animate it out. The next open uses the latest membership.
@@ -1088,6 +1095,7 @@ export function ToolActivity({
                           <Fragment key={item.presentationKey ?? item.id}>
                             {renderItem?.(item) ??
                               (!needsResultDetails(item) &&
+                              !hasResultAttachments?.(item) &&
                               ['read_file', 'read_mcp_resource'].includes(item.toolName ?? '') ? (
                                 <ToolRow
                                   message={item}
@@ -1098,6 +1106,7 @@ export function ToolActivity({
                                 />
                               ) : (
                                 <ToolActivity
+                                  inTrace={hasResultAttachments?.(item) ? inTrace : undefined}
                                   messages={[item]}
                                   expanded={expandedItems?.[item.presentationKey ?? item.id]}
                                   defaultImageOpen={imageDefaultOpen}
@@ -1115,6 +1124,7 @@ export function ToolActivity({
                                   renderChildren={renderChildren}
                                   hasChildren={hasChildren}
                                   renderImages={imageOnly ? undefined : renderImages}
+                                  hasResultAttachments={hasResultAttachments}
                                 />
                               ))}
                           </Fragment>
@@ -1255,6 +1265,11 @@ export function ToolActivity({
                     </div>
                   )}
                   {imageOnly && imageThumbnails()}
+                  {resultAttachments && (
+                    <div className="tool-result-attachments">
+                      {renderImages?.(message, open && parentDisclosureOpen)}
+                    </div>
+                  )}
                 </>
               );
             }}

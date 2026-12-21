@@ -1505,7 +1505,26 @@
   margin-inline-end: 8px;
 }
 .kite-client .tool-mcp-result pre {
+  min-width: 0;
+  max-width: 100%;
   padding-block: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kite-client .tool-result-attachments {
+  min-width: 0;
+  max-width: 100%;
+  margin-block: 8px;
+  /* Match the result ScrollArea gutter and card inset. */
+  margin-inline-end: calc(8px + var(--ui-scrollbar-width));
+}
+.kite-client .tool-result-attachments .message-attachments-list {
+  flex-wrap: wrap;
+  width: auto;
+  overflow-x: visible;
+}
+.kite-client .tool-result-attachments .composer-attachment {
+  max-width: 100%;
 }
 
 .kite-client .browser-task {
