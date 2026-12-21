@@ -76,14 +76,25 @@ test('development replaces changed skills at stable paths and preserves personal
     const original = a.directory(pdf.id, pdf.version);
     const script = join(original, 'scripts/check_fillable_fields.py');
     utimesSync(script, 1, 1);
-    expect(readFileSync(join(original, '../skill-installer/scripts/main.ts'), 'utf8')).toContain(
-      'runSkillCli',
-    );
-    await initializeSystemSkills(f.home, { launcher: '/app/launcher', runtime: '/app/runtime' });
+    const installer = join(original, '../skill-installer');
+    expect(readdirSync(installer).sort()).toEqual(['SKILL.md', 'scripts']);
+    expect(readdirSync(join(installer, 'scripts'))).toEqual(['install.py']);
+    expect(a.resource(join(installer, 'scripts/install.py'))).toMatchObject({
+      id: 'kite.skill-installer',
+      path: 'scripts/install.py',
+    });
+    const helper = a.installerScript!;
+    expect(helper.path).toBe(join(installer, 'scripts/install.py'));
+    const originalHelper = readFileSync(helper.path, 'utf8');
+    expect(helper.read()).toBe(originalHelper);
+    writeFileSync(helper.path, 'changed');
+    expect(() => helper.read()).toThrow();
+    writeFileSync(helper.path, originalHelper);
+    await initializeSystemSkills(f.home);
     expect(statSync(script).mtimeMs).toBe(1000);
     const originalRegistry = skills.createBuiltinSkillSources;
-    const changed = spyOn(skills, 'createBuiltinSkillSources').mockImplementation((installer) => {
-      const next = originalRegistry(installer);
+    const changed = spyOn(skills, 'createBuiltinSkillSources').mockImplementation(() => {
+      const next = originalRegistry();
       const browser = next.find((x) => x.id === 'browser-use')!.source;
       const read = browser.readResource.bind(browser);
       browser.readResource = async (input: Parameters<typeof read>[0]) => ({
@@ -229,7 +240,7 @@ test('system catalogue and load_skill use the same directory, preserve capabilit
 test('installed builds sync once, upgrade and downgrade even with identical skills', async () => {
   const f = fixture();
   try {
-    const start = (build: string) => initializeSystemSkills(f.home, undefined, build);
+    const start = (build: string) => initializeSystemSkills(f.home, build);
     const file = join(f.base, 'computer-use', 'SKILL.md');
     const receipt = join(f.base, '.installed-build');
     for (const build of ['native-one', 'native-two', 'native-one']) {
@@ -266,7 +277,7 @@ test('independent publishers wait for the writer and recheck the installed build
         const script = `
           import { initializeSystemSkills } from './system-skills.ts';
           console.log('ready');
-          await initializeSystemSkills(${JSON.stringify(f.home)}, undefined, 'native-shared');
+          await initializeSystemSkills(${JSON.stringify(f.home)}, 'native-shared');
         `;
         children.push(
           Bun.spawn([process.execPath, '-e', script], {
@@ -303,7 +314,7 @@ test('blocked cleanup leaves the new build usable and retries without republishi
   const f = fixture();
   const state = join(f.home, '.system-skill-sync');
   try {
-    await initializeSystemSkills(f.home, undefined, 'native-old');
+    await initializeSystemSkills(f.home, 'native-old');
     const remove = fs.rmSync;
     const failure = spyOn(fs, 'rmSync').mockImplementation((path, options) => {
       if (String(path).startsWith(join(state, 'work-')))
@@ -312,7 +323,7 @@ test('blocked cleanup leaves the new build usable and retries without republishi
     });
     const warning = spyOn(process, 'emitWarning').mockImplementation(() => {});
     try {
-      await initializeSystemSkills(f.home, undefined, 'native-new');
+      await initializeSystemSkills(f.home, 'native-new');
       expect(warning).toHaveBeenCalledWith('System skill cleanup deferred', { code: 'EBUSY' });
     } finally {
       warning.mockRestore();
@@ -325,7 +336,7 @@ test('blocked cleanup leaves the new build usable and retries without republishi
       'native-old',
     );
     utimesSync(receipt, 1, 1);
-    await initializeSystemSkills(f.home, undefined, 'native-new');
+    await initializeSystemSkills(f.home, 'native-new');
     expect(statSync(receipt).mtimeMs).toBe(1000);
     expect(readdirSync(state)).toEqual(['lock.sqlite']);
   } finally {

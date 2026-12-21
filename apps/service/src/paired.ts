@@ -16,6 +16,7 @@ import {
   startupLimitBytes,
 } from './bootstrap';
 import { showMacComputerGuide } from './computer-access';
+import { desktopRuntime } from './desktop-runtime';
 import { desktopShellSettingsPath, desktopShellSettingsSchema } from './desktop-shell';
 import {
   desktopStartupWorktreePath,
@@ -72,7 +73,6 @@ import {
   registryPythonResponseSchema,
 } from './registry-python-runtime';
 import type { RuntimeProtection } from './runtime-protection';
-import { skillCliRuntime } from './skill-cli-runtime';
 import { parseServiceStartupDiagnostic, type ServiceStartupDiagnostic } from './startup-diagnostic';
 import { parseServiceStartupTiming, type ServiceStartupTiming } from './startup-timing';
 import type { retainWindowsPairedArtifact } from './windows-paired-artifact';
@@ -931,7 +931,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
       async showComputerGuide() {
         if (closing || process.platform !== 'darwin' || !isDesktopPairedStartup(startup))
           return false;
-        const program = skillCliRuntime(options.entrypoint)?.desktopCli;
+        const program = desktopRuntime(options.entrypoint)?.desktopCli;
         return program ? showMacComputerGuide(program) : false;
       },
       pid: child.pid,

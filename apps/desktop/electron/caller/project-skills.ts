@@ -15,10 +15,17 @@ async function configurationStamp(root: string) {
   try {
     const uri = new URL(root);
     if (uri.protocol !== 'file:' || (uri.hostname && uri.hostname !== 'localhost')) return;
-    const info = await lstat(join(fileURLToPath(uri), '.kite-code', 'kite-code.jsonc'), {
-      bigint: true,
-    });
-    if (info.isFile()) return [info.ino, info.ctimeNs, info.mtimeNs, info.size].join('/');
+    const directory = join(fileURLToPath(uri), '.kite-code');
+    if (!(await lstat(directory)).isDirectory()) return;
+    const stamps = await Promise.all(
+      ['kite-code.jsonc', 'skills'].map(async (name) => {
+        const info = await lstat(join(directory, name), { bigint: true }).catch((error) => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        return info ? [info.ino, info.ctimeNs, info.mtimeNs, info.size].join('/') : 'absent';
+      }),
+    );
+    return stamps.join('|');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent';
   }

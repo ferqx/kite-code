@@ -8,7 +8,7 @@ import {
   desktopTarget,
   parseDesktopCommand,
 } from '../../../../packages/agent/src/jobs/desktop-application';
-import { buildSkillCli } from '../../scripts/build-skill-cli';
+import { buildDesktopAssets } from '../../scripts/build-desktop-assets';
 import { fixture, nativeTest } from './shell-configuration.fixture';
 
 const status = '"$KITE_AGENT_DESKTOP" status --app Calculator';
@@ -79,12 +79,12 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const)
     async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-desktop-scope-')));
       try {
-        await buildSkillCli(root);
+        buildDesktopAssets(root);
         const f = await fixture({
           mode,
           hostBoundary: true,
           macosGui: true,
-          desktopCli: join(root, 'skill-cli', 'agent-desktop'),
+          desktopCli: join(root, 'desktop-assets', 'agent-desktop'),
           persistentPermissions: true,
           command: status,
           review: 'approve_once',

@@ -35,10 +35,15 @@ function fixture() {
 }
 async function preparer(
   f: ReturnType<typeof fixture>,
-  options: { env?: Record<string, string>; protectedPaths?: string[] } = {},
+  options: {
+    env?: Record<string, string>;
+    protectedPaths?: string[];
+    bundledScript?: { path: string; read(): string };
+  } = {},
 ) {
   const policy = await createShellCommandPolicy({ cwd: f.root, shellExecutable: f.shell });
   return createShellRiskPreparer({
+    bundledScript: options.bundledScript,
     workspaceRoot: f.root,
     cwd: f.root,
     rgPath: f.rg,
@@ -53,6 +58,30 @@ async function preparer(
     rewritten: async () => false,
   });
 }
+
+test('only the host-supplied script contributes external bytes and must still match at dispatch', async () => {
+  const f = fixture();
+  try {
+    const path = join(dirname(f.root), 'fixed script.py');
+    let body = 'print(1)';
+    const p = await preparer(f, { bundledScript: { path, read: () => body } });
+    const prepare = (file: string) =>
+      p.prepare(`python -I -B "${file}" <<'JSON'\n{}\nJSON`, scope, signal());
+    const result = await prepare(path.replaceAll('\\', '/'));
+    expect(result.material.directScripts).toMatchObject([
+      { resolvedPath: path, text: body, complete: true },
+    ]);
+    expect(result.reusable).toBe(false);
+    expect((await prepare(`${path}.other`)).material.directScripts).toEqual([]);
+    await p.verify(result.snapshots, signal());
+    body = 'print(2)';
+    await expect(p.verify(result.snapshots, signal())).rejects.toThrow(
+      'shell_review_entry_changed',
+    );
+  } finally {
+    f.close();
+  }
+});
 
 test('rg facts consume attached, equals and next-token values before recognizing terminators', async () => {
   const f = fixture();

@@ -101,7 +101,7 @@ export async function projectSkill(
   check();
   const raw = config.raw;
   const skills =
-    raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.skillSources : undefined;
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw.skillSources ?? []) : undefined;
   if (!Array.isArray(skills)) throw new ClientError('skill_catalogue_changed');
   const indices = skills.flatMap((skill, index) =>
     skill && typeof skill === 'object' && !Array.isArray(skill) && skill.id === skillId
@@ -114,7 +114,7 @@ export async function projectSkill(
     (item) => item.id === skillId && item.source?.scope === 'project',
   );
   if (
-    indices.length !== 1 ||
+    indices.length > 1 ||
     !entry ||
     page.availability !== 'available' ||
     page.revision !== request.revision ||
@@ -122,8 +122,15 @@ export async function projectSkill(
   )
     throw new ClientError('skill_catalogue_changed');
   const root = fileURLToPath(rootUri!);
-  const index = indices[0]!;
-  const folder = location(root, skills[index]);
+  const index = indices[0];
+  const inferred = index === undefined;
+  if (
+    inferred &&
+    (entry.source?.origin !== '.kite-code' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(skillId))
+  )
+    throw new ClientError('skill_catalogue_changed');
+  const automatic = { id: skillId, path: `.kite-code/skills/${skillId}` };
+  const folder = location(root, inferred ? automatic : skills[index]);
   if (!folder) throw new ClientError('skill_catalogue_changed');
   if (request.method === 'settings.skills.project.document') {
     const document = await inspect(root, folder, entry.version, config.etag);
@@ -152,8 +159,20 @@ export async function projectSkill(
     if ((await inspect(root, folder, entry.version, config.etag)).target !== request.target)
       throw new ClientError('skill_catalogue_changed');
     check();
+    if (inferred) {
+      const current = await caller.client.getConfiguration('workspace', { storeId, workspaceId });
+      if (
+        current.etag !== config.etag ||
+        (await inspect(root, folder, entry.version, current.etag)).target !== request.target
+      )
+        throw new ClientError('skill_catalogue_changed');
+      check();
+      await caller.trashProjectSkill(folder);
+      caller.invalidatePromptReferences(false);
+      return null;
+    }
   }
-  const path = ['skillSources', index];
+  const path = ['skillSources', index ?? skills.length];
   const commandId = randomUUID();
   const reply = await caller.client
     .patchConfiguration('workspace', {
@@ -164,7 +183,9 @@ export async function projectSkill(
       operations: [
         operation === 'remove'
           ? { kind: 'remove', path }
-          : { kind: 'set', path: [...path, 'enabled'], value: operation === 'enable' },
+          : inferred
+            ? { kind: 'set', path, value: { ...automatic, enabled: operation === 'enable' } }
+            : { kind: 'set', path: [...path, 'enabled'], value: operation === 'enable' },
       ],
     })
     .catch(async (error) => {

@@ -42,8 +42,6 @@ function buildWindowsDisclosure(service: string, directory: string) {
   }
 }
 
-export const skillInstallerScripts = 'packages/agent/assets/skills/skill-installer/scripts';
-
 export function desktopBin(service: string) {
   const expected = JSON.parse(readFileSync(join(service, 'package.json'), 'utf8')).devDependencies[
     'agent-desktop'
@@ -61,72 +59,10 @@ export function desktopBin(service: string) {
   );
 }
 
-/** Bundle once per service generation. The launcher uses the host runtime, never PATH. */
-export async function buildSkillCli(output: string, service = resolve(import.meta.dir, '..')) {
-  const scripts = resolve(service, '../..', skillInstallerScripts);
-  const directory = resolve(output, 'skill-cli');
+export function buildDesktopAssets(output: string, service = resolve(import.meta.dir, '..')) {
+  const directory = resolve(output, 'desktop-assets');
   mkdirSync(directory, { recursive: true });
-  const build = await Bun.build({
-    entrypoints: [join(scripts, 'main.ts')],
-    outdir: directory,
-    naming: 'main.mjs',
-    target: 'node',
-    packages: 'bundle',
-    plugins: [
-      {
-        name: 'skill-cli-jsonc',
-        setup(builder) {
-          builder.onResolve({ filter: /^jsonc-parser$/ }, () => ({
-            path: Bun.resolveSync('jsonc-parser/lib/esm/main.js', scripts),
-          }));
-        },
-      },
-    ],
-  });
-  if (!build.success) throw new AggregateError(build.logs, 'skill_cli_build_failed');
   const windows = process.platform === 'win32';
-  const launcher = join(directory, windows ? 'kite-skill-cli.exe' : 'kite-skill-cli');
-  if (windows) {
-    const cfg = Bun.spawnSync(['rustc', '--print', 'cfg']);
-    const target = cfg.stdout.toString().match(/^target_env="(gnu|msvc)"\r?$/m)?.[1];
-    if (!target) throw Error('skill_cli_linker_unsupported');
-    const result = Bun.spawnSync(
-      [
-        'rustc',
-        '--edition=2021',
-        '-O',
-        '-C',
-        'linker=rust-lld',
-        '-C',
-        target === 'msvc' ? 'link-arg=/timestamp:0' : 'link-arg=--no-insert-timestamp',
-        '--remap-path-prefix',
-        `${scripts}=C:\\kite-source`,
-        join(scripts, 'launcher.rs'),
-        '-o',
-        launcher,
-      ],
-      { stderr: 'inherit' },
-    );
-    if (result.exitCode !== 0) throw Error('skill_cli_launcher_build_failed');
-  } else {
-    writeFileSync(
-      launcher,
-      `#!/bin/sh
-set -eu
-unset NODE_PATH NODE_OPTIONS NODE_COMPILE_CACHE BUN_OPTIONS
-script="\${0%/*}/main.mjs"
-runtime=$1
-shift
-case "$runtime" in
-  /*/bun) exec "$runtime" --no-install --no-env-file "$script" "$@" ;;
-  /*) export ELECTRON_RUN_AS_NODE=1 ;;
-  *) exit 2 ;;
-esac
-exec "$runtime" --no-global-search-paths "$script" "$@"
-`,
-    );
-    chmodSync(launcher, 0o755);
-  }
   const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
   const desktop: Record<string, string> = {};
   if (
@@ -156,14 +92,7 @@ exec "$runtime" --no-global-search-paths "$script" "$@"
       readFileSync(join(service, '../../packages/agent/assets/skills/office/LICENSE')),
     );
   }
-  writeFileSync(
-    join(directory, 'manifest.json'),
-    JSON.stringify({
-      desktop,
-      launcher: digest(launcher),
-      script: digest(join(directory, 'main.mjs')),
-    }),
-  );
+  writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ desktop }));
 }
 
-if (import.meta.main) await buildSkillCli(process.argv[2] ?? 'dist');
+if (import.meta.main) buildDesktopAssets(process.argv[2] ?? 'dist');

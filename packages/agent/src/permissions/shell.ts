@@ -630,8 +630,8 @@ export async function createDesktopStartupWorktreeWorker(input: {
 export type DesktopStartupWorktreeWorker = Awaited<
   ReturnType<typeof createDesktopStartupWorktreeWorker>
 >;
-
 export async function createShellConfiguration(input: {
+  bundledScript?: Parameters<typeof createShellRiskPreparer>[0]['bundledScript'];
   desktopPreview?: DesktopPreview;
   desktopVisual?: import('../tools/computer-vision').DesktopVisual;
   computerExecutor?: Parameters<typeof createComputerTool>[0];
@@ -784,6 +784,7 @@ export async function createShellConfiguration(input: {
     const guiAllowed = host && !host.protectedRoots.length && !host.protectedFiles?.length;
     const macosGui = options.platform === 'darwin' && host?.macosGui === true && guiAllowed;
     const riskOptions = {
+      bundledScript: input.bundledScript,
       workspaceRoot: cwd,
       cwd,
       env: options.env,

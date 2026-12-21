@@ -554,6 +554,84 @@ test('project removal checks the preview identity, configuration receipt and dir
   }
 });
 
+test('automatic project skills preview and trash without registration, and persist an explicit switch', async () => {
+  const { mkdirSync, mkdtempSync, realpathSync, writeFileSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { pathToFileURL } = await import('node:url');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-auto-skill-')));
+  try {
+    const folder = join(root, '.kite-code', 'skills', 'guide');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'SKILL.md'), 'Guide');
+    const version = new Bun.CryptoHasher('sha256').update('Guide').digest('hex');
+    const revision = 'a'.repeat(64);
+    const base = {
+      generation: 2,
+      expectedStoreId: 'store',
+      workspaceId: 'w',
+      skillId: 'guide',
+      revision,
+    };
+    const writes: unknown[] = [];
+    const trashed: string[] = [];
+    const caller = Object.assign(Object.create(NativeCaller.prototype), {
+      generation: 2,
+      closed: false,
+      controller: {},
+      settingsMutations: { tail: Promise.resolve() },
+      directory: { storeId: 'store', workspaces: [{ id: 'w', rootUri: pathToFileURL(root).href }] },
+      invalidatePromptReferences() {},
+      trashProjectSkill: async (path: string) => {
+        trashed.push(path);
+      },
+      client: {
+        serverInfo: { storeId: 'store' },
+        getConfiguration: async () => ({ etag: 'before', raw: {} }),
+        listAllSkills: async () => ({
+          availability: 'available',
+          revision,
+          entries: [
+            {
+              id: 'guide',
+              source: { scope: 'project', origin: '.kite-code' },
+              state: 'available',
+              version,
+            },
+          ],
+        }),
+        patchConfiguration: async (_scope: string, input: { operations: unknown }) => {
+          writes.push(input.operations);
+          return { state: 'applied', receipt: { etag: 'after' } };
+        },
+      },
+    }) as NativeCaller;
+    const preview = await caller.invoke(
+      decodeNativeRequest({ ...base, method: 'settings.skills.project.document' }),
+    );
+    if (!preview || !('folderLabel' in preview)) throw Error('no preview');
+    expect(preview.body).toBe('Guide');
+    const change = { ...base, method: 'settings.skills.project.change' };
+    await caller.invoke(
+      decodeNativeRequest({ ...change, operation: 'remove', target: preview.target }),
+    );
+    expect(trashed).toEqual([folder]);
+    expect(writes).toEqual([]);
+    await caller.invoke(decodeNativeRequest({ ...change, operation: 'disable' }));
+    expect(writes).toEqual([
+      [
+        {
+          kind: 'set',
+          path: ['skillSources', 0],
+          value: { id: 'guide', path: '.kite-code/skills/guide', enabled: false },
+        },
+      ],
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('project reads reuse unchanged roots, isolate failures and distinguish confirmed removal', async () => {
   const { mkdirSync, mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
   const { join } = await import('node:path');
@@ -600,6 +678,9 @@ test('project reads reuse unchanged roots, isolate failures and distinguish conf
     roots.push({ id: 'two', name: 'Two', rootUri: pathToFileURL(join(root, 'other')).href });
     expect(await read()).toEqual(['one', 'two']);
     expect(reads).toEqual(['one', 'two']);
+    mkdirSync(join(root, '.kite-code', 'skills', 'guide'), { recursive: true });
+    expect(await read()).toEqual(['one', 'two']);
+    expect(reads.splice(2)).toEqual(['one']);
     mkdirSync(join(root, '.kite-code'), { recursive: true });
     writeFileSync(join(root, '.kite-code', 'kite-code.jsonc'), '{}');
     mode = 'failed';

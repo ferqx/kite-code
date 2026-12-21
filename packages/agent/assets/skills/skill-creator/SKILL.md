@@ -12,11 +12,11 @@ Use the user's request, examples, and any existing skill to identify the recurri
 ## Write or update the files
 
 - For an update, read the current `SKILL.md` and the resources affected by the request. Keep the existing name, location, and unrelated metadata unless the requested change calls for updating them.
-- For a new skill, honor the requested destination and target platform. In a Kite project, follow the project's existing layout or use `.agents/skills/<name>/` under the workspace root. Create the files using the current run's file tools. For a separate deliverable, use an authorized writable location and report its path.
+- For a new skill, honor the requested destination and target platform. In a Kite project, use `.kite-code/skills/<name>/` by default under the workspace root. Create the files using the current run's file tools. For a separate deliverable, use an authorized writable location and report its path.
 - Put a `SKILL.md` in the skill folder. Give it YAML frontmatter with `name` and `description`. For a new portable skill, use a name of up to 64 lowercase letters, digits, and single hyphens between parts. Match the folder name to the skill name. Make the description say what it helps with and when it should be selected.
 - Put the main workflow, domain-specific decisions, and expected result in the body. Add an example when it clarifies a decision or output. Use `references/` for details needed only in some cases, `scripts/` for repeatable operations that benefit from deterministic execution, and `assets/` for files used in the result. Add only files the workflow needs. Link to supporting files by relative path and say when they are useful.
 
-If the user asks to make the skill available in the current project, update the matching `skillSources` entry in `.kite-code/kite-code.jsonc` as authorized. Each entry has an `id` and a `path` to the skill directory relative to the workspace. Preserve other entries and settings. For personal use in Kite Desktop, the user can import the completed directory through Settings → Plugins → Skills → Add Custom Skill (设置 → 插件 → 技能 → 添加自定义技能). Report availability only after verifying it through the relevant Kite entry point.
+Kite automatically discovers direct subfolders of the project’s `.kite-code/skills/` containing `SKILL.md`. Leave the project configuration unchanged for these skills. For personal use in Kite Desktop, the user can import the completed directory through Settings → Plugins → Skills → Add Custom Skill (设置 → 插件 → 技能 → 添加自定义技能). Report availability only after verifying it through the relevant Kite entry point.
 
 ## Verify and improve
 

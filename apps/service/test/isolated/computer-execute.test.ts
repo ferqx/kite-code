@@ -2,7 +2,7 @@ import { expect, mock, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildSkillCli } from '../../scripts/build-skill-cli';
+import { buildDesktopAssets } from '../../scripts/build-desktop-assets';
 
 if (process.argv[2] === '--fixture') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-computer-')));
@@ -27,14 +27,14 @@ if (process.argv[2] === '--fixture') {
       browserExecutorWorkerAsset: () => join(root, 'worker.js'),
     }));
     const { fixture } = await import('./shell-configuration.fixture');
-    await buildSkillCli(root);
+    buildDesktopAssets(root);
     for (const mode of ['full', 'auto', 'accept_edits'] as const) {
       const f = await fixture({
         mode,
         review: 'approve_once',
         hostBoundary: true,
         macosGui: true,
-        desktopCli: join(root, 'skill-cli', 'agent-desktop'),
+        desktopCli: join(root, 'desktop-assets', 'agent-desktop'),
         persistentPermissions: true,
         computer: true,
         command:

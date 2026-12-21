@@ -431,10 +431,41 @@ test.each([
     expect(provider.requests).toHaveLength(2);
     const catalogue = JSON.stringify(provider.requests[0]!.messages);
     expect(catalogue).toContain('kite.skill-installer');
+    expect(catalogue).toContain('GitHub, skills.sh, names, install commands');
     expect(catalogue).toContain('Use for source-based upgrades and conflicts');
     expect(catalogue).toContain('Author a new skill');
     expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('## Install in Kite');
     const guidance = JSON.stringify(provider.requests[1]!.messages);
+    for (const [input, rule] of [
+      ['GitHub repository', 'Check for a root SKILL.md'],
+      ['GitHub shorthand', 'Expand `owner/repo`'],
+      ['GitHub subdirectory', 'restrict selection to that subtree'],
+      ['skills.sh collection', 'Verify membership against the upstream tree'],
+      ['skills.sh detail', 'Select only the listed skill'],
+      ['Install command', 'Never run the command'],
+      ['Skill or collection name', 'Never infer a repository from a name alone'],
+      ['Installation instructions', 'INSTALL.md'],
+      ['Local files', 'standalone SKILL.md'],
+      ['Other marketplaces', 'upstream manifest'],
+    ] as const) {
+      expect(guidance).toContain(`| ${input} |`);
+      expect(guidance).toContain(rule);
+    }
+    expect(guidance).toContain('Preserve repeated --skill values');
+    expect(guidance).not.toMatch(/superpowers|brainstorming|writing-plans|local-review\.zip/i);
+    expect(guidance).toContain('A direct selection never expands to siblings');
+    expect(guidance).toContain('Install each compatible member in its own direct child directory');
+    expect(guidance).toContain('Never expand a subset to the whole collection');
+    expect(guidance).toContain('Do not register a plugin, activate hooks');
+    expect(guidance).toContain('Report an unselected dependency without adding it');
+    expect(guidance).toContain('Keep the original scope and selected members');
+    expect(guidance).toContain(
+      'https://api.github.com/repos/openai/skills/contents/skills/.curated?ref=main',
+    );
+    expect(guidance).toContain('skills/.experimental');
+    expect(guidance).toContain('already installed');
+    expect(guidance).toContain('Listing is read-only');
+    expect(guidance).toContain('Git sparse checkout');
     expect(guidance).toContain('https://github.com/openai/plugins');
     expect(guidance).toContain('https://github.com/anthropics/skills/tree/main/skills');
     expect(guidance).toContain('https://github.com/anthropics/claude-plugins-official');
@@ -446,9 +477,33 @@ test.each([
     expect(guidance).toContain('Never fill gaps with zero or estimates');
     expect(guidance).not.toContain('/skill installer');
     expect(guidance).not.toContain('install_skill');
-    expect(guidance).toContain('~/.kite-code/skills');
-    expect(guidance).toContain('Bundled installer resource');
-    expect(guidance).toContain('runtimeChecked: false');
+    expect(guidance).toContain('Install personal skills in ~/.kite-code/skills/<name>/');
+    expect(guidance).toContain('Never install into .system');
+    expect(guidance).not.toContain('.agents/skills');
+    expect(guidance).toContain('Only when the user asks to install in a project');
+    expect(guidance).toContain('<project-root>/.kite-code/skills/<name>/');
+    expect(guidance).toContain('Kite automatically discovers project skills');
+    expect(guidance).toContain('Do not search parent directories or substitute the Git root');
+    expect(guidance).not.toContain('KITE_JS_RUNTIME');
+    expect(guidance).not.toContain('ELECTRON_RUN_AS_NODE');
+    expect(guidance).not.toContain('electron.exe');
+    expect(guidance).toContain('Python 3.9+');
+    expect(guidance).toContain('reuse one tree listing and one download');
+    expect(guidance).toContain('Never reconstruct a file from model output');
+    expect(guidance).toContain('SKILL_DIR/scripts/install.py');
+    expect(guidance).toContain('Send one JSON object on stdin');
+    expect(guidance).toContain('before publishing and again after installation');
+    expect(guidance).not.toContain('skillSources');
+    expect(guidance).not.toContain('Bundled installer resource');
+    expect(guidance).toContain('Never build, install or invoke a skill CLI');
+    expect(guidance).toContain('The helper never overwrites an existing skill');
+    expect(guidance).toContain('Do not issue separate home, destination or conflict probes');
+    expect(guidance).toContain('Report absolute destinations only from the helper results');
+    expect(guidance).toContain(
+      'wait for the complete inventory and helper results before reporting totals',
+    );
+    expect(guidance).toContain('Never enumerate the system or Shell temporary root');
+    expect(guidance).toContain('inspect the destination and backups before retrying');
     expect(guidance).not.toContain('KITE_SKILL_');
     expect(guidance).not.toContain('mv -nT');
     if (host === 'ordinary') {
@@ -475,16 +530,19 @@ test.each([
   }
 }, 15000);
 
-test('skill installer writes a project skill and a fresh session discovers and loads it', async () => {
-  const directory = '.agents/skills/release-guide';
+test('a fresh session discovers and loads a project skill without configuration', async () => {
+  const directory = '.kite-code/skills/release-guide';
   const body =
     '---\nname: release-guide\ndescription: Release checklist\n---\nVerify the signed release marker.\n';
   const provider = endpoint([
+    { name: 'write_file', input: { path: `${directory}/SKILL.md`, content: body } },
+    undefined,
     { name: 'search_tools', input: { type: 'skill', query: 'release' } },
     { name: 'load_skill', input: { skill_id: 'release-guide' } },
     undefined,
   ]);
   const f = await setup(provider, [
+    'files.write',
     'skills.load',
     'skills.search',
     'mcp.sources.list',
@@ -493,32 +551,15 @@ test('skill installer writes a project skill and a fresh session discovers and l
   const { client } = f.handle;
   const expectedStoreId = f.storeId;
   try {
-    mkdirSync(join(f.workspace, 'inbox'));
-    writeFileSync(join(f.workspace, 'inbox/SKILL.md'), body);
-    const installed = Bun.spawnSync(
-      [
-        process.execPath,
-        join(
-          import.meta.dir,
-          '../../../../packages/agent/assets/skills/skill-installer/scripts/main.ts',
-        ),
-        'install',
-        'inbox',
-        '--scope',
-        'project',
-      ],
-      { cwd: f.workspace },
-    );
-    expect(installed.exitCode).toBe(0);
-    expect(JSON.parse(installed.stdout.toString())).toMatchObject({
-      status: 'ok',
-      results: [{ name: 'release-guide', verified: true }],
-    });
-    expect(readFileSync(join(f.workspace, directory, 'SKILL.md'), 'utf8')).toBe(body);
+    await run(f);
+    const view = await finished(f);
     expect(
-      JSON.parse(readFileSync(join(f.workspace, '.kite-code', 'kite-code.jsonc'), 'utf8'))
-        .skillSources,
-    ).toEqual([{ id: 'release-guide', path: directory }]);
+      view.executions
+        .filter(({ kind }) => kind === 'tool')
+        .map(({ definitionId, status }) => [definitionId, status]),
+    ).toEqual([['files.write', 'succeeded']]);
+    expect(readFileSync(join(f.workspace, directory, 'SKILL.md'), 'utf8')).toBe(body);
+    expect(existsSync(join(f.workspace, '.kite-code', 'kite-code.jsonc'))).toBe(false);
     expect(existsSync(join(f.profile.profilePath, 'skills', 'release-guide'))).toBe(false);
     await client.createSession({
       sessionId: 'fresh',
@@ -534,12 +575,12 @@ test('skill installer writes a project skill and a fresh session discovers and l
       expectedStoreId,
     });
     await until(async () => (await client.getView('fresh')).runs.some((run) => !run.isActive));
-    expect(provider.requests).toHaveLength(3);
-    expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('release-guide');
-    const catalogue = JSON.stringify(provider.requests[1]!.messages);
+    expect(provider.requests).toHaveLength(5);
+    expect(JSON.stringify(provider.requests[2]!.messages)).not.toContain('release-guide');
+    const catalogue = JSON.stringify(provider.requests[3]!.messages);
     expect(catalogue).toContain('release-guide');
     expect(catalogue).not.toContain('Verify the signed release marker.');
-    expect(JSON.stringify(provider.requests[2]!.messages)).toContain(
+    expect(JSON.stringify(provider.requests[4]!.messages)).toContain(
       'Verify the signed release marker.',
     );
   } finally {
@@ -549,7 +590,7 @@ test('skill installer writes a project skill and a fresh session discovers and l
 }, 25000);
 
 test('the packaged skill creator loads on demand before the run writes a project skill', async () => {
-  const skillPath = '.agents/skills/release-notes/SKILL.md';
+  const skillPath = '.kite-code/skills/release-notes/SKILL.md';
   const skillContent = [
     '---',
     'name: release-notes',

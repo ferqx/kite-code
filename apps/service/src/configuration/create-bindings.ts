@@ -73,7 +73,6 @@ import { readDesktopNetworkPolicy } from '../network-policy';
 import { createDefaultPermissionConfiguration } from '../permission-configuration';
 import type { RegistryRuntime } from '../registry-python-runtime';
 import { resolveSessionExecutionRoot } from '../session-execution-root';
-import { skillCliRuntime } from '../skill-cli-runtime';
 import { createTaskConfiguration, defaultTaskRoles } from '../task-configuration';
 import { createUserConfiguration } from '../user-configuration';
 import { createVisualizeExtension } from '../visualize';
@@ -799,7 +798,6 @@ export function createBindings(
     agentsRoot:
       options.agentsRoot ??
       (options.userConfigurationPath === undefined ? join(homedir(), '.agents') : undefined),
-    installerResource: skillCliRuntime(undefined, userConfiguration.path)?.installer,
     controls,
     get policyRuntime() {
       return policyRuntime;

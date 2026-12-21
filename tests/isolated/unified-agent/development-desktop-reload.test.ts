@@ -94,10 +94,10 @@ test('runtime workspace exports are checked before publishing a development Serv
     writeFileSync(reference, 'Current form workflow.');
     expect(isDevelopmentServiceSourceEvent(root, 'change', reference)).toBe(true);
     expect(developmentSourceSha256(root)).not.toBe(beforeSkill);
-    const installer = join(root, 'packages/agent/assets/skills/skill-installer/scripts/main.ts');
+    const installer = join(root, 'packages/agent/assets/skills/skill-installer/SKILL.md');
     mkdirSync(dirname(installer), { recursive: true });
     const beforeInstaller = developmentSourceSha256(root);
-    writeFileSync(installer, 'export const revision = 1;');
+    writeFileSync(installer, '# Updated instructions');
     expect(isDevelopmentServiceSourceEvent(root, 'change', installer)).toBe(true);
     expect(developmentSourceSha256(root)).not.toBe(beforeInstaller);
     for (const path of [

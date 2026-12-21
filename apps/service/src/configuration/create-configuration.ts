@@ -269,7 +269,6 @@ export function createConfiguration(
     readyPluginMcp: mcpSources.readyPluginMcp,
     skillCatalogue: createDefaultSkillCatalogueSource({
       agentsRoot: processBindings.agentsRoot,
-      installerResource: processBindings.installerResource,
       defaults: configurationDefaults,
       userConfiguration,
       profile: options.profile,
