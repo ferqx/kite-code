@@ -15,6 +15,16 @@ import '../src/native-tailwind.css';
 import '../src/native-startup.css';
 import '@kite-ai/ui/desktop/style.css';
 
+const metrics = {
+  active: false,
+  projection: 0,
+  render: 0,
+  mount: 0,
+  measure: 0,
+  writes: 0,
+  reads: 0,
+};
+Object.assign(window, { metrics });
 const params = new URL(location.href).searchParams;
 const turns = Number(params.get('turns') ?? 180);
 const blocks = Number(params.get('blocks') ?? 1);
@@ -134,11 +144,21 @@ const messageRuns = new Map(
 const toolEntryFor = (message: Message) => ({
   messageId: message.id,
   executionId: message.sourceIds![0]!,
-  definitionId: 'files.read',
-  definitionVersion: '4',
+  definitionId: message.id.startsWith('shell-bg-') ? 'shell.execute' : 'files.read',
+  definitionVersion: message.id.startsWith('shell-bg-') ? '1' : '4',
   status: 'succeeded' as const,
   resultRevision: '1',
-  target: `file-${message.id}.ts`,
+  ...(message.id.startsWith('shell-bg-')
+    ? {
+        shellInput: {
+          operation: 'execute' as const,
+          command: 'echo sample',
+          commandOffset: 0,
+          commandNextOffset: null,
+        },
+      }
+    : {}),
+  target: message.id.startsWith('shell-bg-') ? 'echo sample' : `file-${message.id}.ts`,
 });
 const toolEntries = new Map(
   [...histories.values()].flatMap((messages) =>
@@ -202,6 +222,8 @@ const state = (): NativeState =>
       interactions: [],
       interactionsAfterId: null,
       canReadModelOutput: false,
+      canReadHistoryPreviews: params.get('mode') !== 'legacy',
+      canReadConversationWindow: params.has('mode') && params.get('mode') !== 'legacy',
       viewLoading: false,
       permissionUnavailable: false,
       permissions: {
@@ -305,6 +327,42 @@ const bridge: NativeBridge = {
             : histories.get(request.sessionId)!;
         if (!snapshot) throw new Error(`missing fixture snapshot ${version}`);
         const highWaterSeq = request.upperSeq ?? String(BigInt(snapshot.at(-1)?.seq ?? '0') + 1n);
+        if (request.window) {
+          const rows = snapshot
+            .filter(
+              (m) =>
+                Number(m.seq) < Number(request.beforeSeq ?? Infinity) &&
+                Number(m.seq) <= Number(highWaterSeq),
+            )
+            .slice(-(request.limit ?? 100));
+          const runIds = new Set(rows.map((m) => m.runId));
+          const opening = snapshot.find(
+            (m) =>
+              m.role === 'user' &&
+              m.runId === rows[0]?.runId &&
+              Number(m.seq) < Number(rows[0]?.seq),
+          );
+          const result = structuredClone({
+            messages: rows,
+            nextAfterSeq: null,
+            highWaterSeq,
+            window: {
+              snapshotCursor: String(version),
+              nextBeforeSeq: rows[0]?.seq === '1' ? null : (rows[0]?.seq ?? null),
+              runs: runLists.get(request.sessionId)!.filter((r) => runIds.has(r.id)),
+              tools: rows.filter((m) => m.role === 'tool').map(toolEntryFor),
+              executions: [],
+              reviews: [],
+              ...(opening && !request.beforeSeq ? { openingInputs: [opening] } : {}),
+            },
+          });
+          if (request.sessionId === 'large' && historyVersion > 2)
+            await new Promise((r) =>
+              setTimeout(r, request.beforeSeq ? 3 : Number(params.get('latency'))),
+            );
+          events.push({ kind: 'window-return', version, at: now(), sessionId: request.sessionId });
+          return result;
+        }
         const changedIds = request.changes
           ? new Set(
               [...historyChanges]
@@ -400,6 +458,7 @@ const bridge: NativeBridge = {
         };
       }
       case 'toolMessages.list': {
+        metrics.reads++;
         const entries = request.messageIds.flatMap((id) => {
           const observed = toolEntries.get(id);
           return observed?.sessionId === selected ? [observed.entry] : [];
@@ -654,6 +713,7 @@ let previousEntries = '';
 let stable = 0;
 let currentStage = 0;
 const sample = (frameTick = false) => {
+  if (metrics.active) return;
   const viewport = document.querySelector<HTMLElement>('.conversation-viewport');
   const heading = document.querySelector('.breadcrumb strong');
   const title = heading?.querySelector('.sr-only')?.textContent ?? heading?.textContent;
@@ -863,6 +923,92 @@ const api = {
     anchorWatch = undefined;
     return result;
   },
+  background(kind: string, k: number, target: number) {
+    const all = histories.get('large')!,
+      runs = runLists.get('large')!;
+    if (selected !== 'small') throw Error('not hidden');
+    if (kind === 'turns') {
+      const old = runs.at(-1)!;
+      old.status = 'completed';
+      old.isActive = false;
+      old.finishedAt = old.createdAt + 2000;
+      const added: Message[] = [{ ...all.at(-1)!, status: 'complete' }];
+      while (liveTurns < target) {
+        const row = fixtureTurn('large', liveTurns++);
+        runs.push(row.run);
+        added.push(...row.messages);
+      }
+      const last = runs.at(-1)!;
+      last.status = 'running';
+      last.isActive = true;
+      last.finishedAt = null;
+      const final = added.at(-1)!;
+      final.status = 'incomplete';
+      final.content += '\n\nBG-' + k;
+      streamBase = final.content;
+      publishLarge([...all.slice(0, -1), ...added], added, 'bg');
+    } else if (kind === 'prose') {
+      streamBase +=
+        '\n\n' + '动态追加正文 · long answer example 0123456789. '.repeat(target) + '\n\nBG-' + k;
+      updateTail(streamBase!, 'incomplete', 'bg');
+    } else {
+      const added: Message[] = [{ ...all.at(-1)!, status: 'complete' }];
+      let seq = Number(added[0]!.seq) + 1;
+      const runId = runs.at(-1)!.id;
+      for (let j = 0; j < target; j++) {
+        const calls = Array.from({ length: 20 }, (_, i) => ({
+          id: 'call-' + seq + '-' + i,
+          name: j === target - 1 && i === 0 ? 'shell.execute' : 'files.read',
+          arguments:
+            j === target - 1 && i === 0 ? '{"command":"echo sample"}' : '{"path":"example.ts"}',
+        }));
+        added.push({
+          sessionId: 'large',
+          runId,
+          id: 'a-bg-' + seq,
+          seq: String(seq++),
+          role: 'assistant',
+          content: '阶段 ' + k + ' / ' + j + '，核对文件分组和执行顺序。',
+          status: 'complete',
+          toolCalls: calls,
+        });
+        for (const call of calls)
+          added.push({
+            id: (call.name === 'shell.execute' ? 'shell-bg-' : 'tool-bg-') + seq,
+            seq: String(seq++),
+            sessionId: 'large',
+            role: 'tool',
+            runId,
+            sourceIds: ['ex-' + seq],
+            toolCallId: call.id,
+            status: 'complete',
+            content: 'sample text',
+          });
+      }
+      streamBase = 'BG-' + k + ' 核对完成，继续检查下一批。';
+      added.push({
+        id: 'm-large-bg-' + k,
+        sessionId: 'large',
+        role: 'assistant',
+        runId,
+        status: 'incomplete',
+        seq: String(seq),
+        content: streamBase,
+      });
+      publishLarge([...all.slice(0, -1), ...added], added, 'bg');
+    }
+    return [
+      historyVersion,
+      histories.get('large')!.at(-1)!.id,
+      histories.get('large')!.length,
+      streamBase!.length,
+    ];
+  },
+  tickBackground(i: number) {
+    updateTail(streamBase + '\n\nDELTA-' + i, 'incomplete', 'bg-tick');
+    return historyVersion;
+  },
+  metrics,
   appendTurn() {
     if (selected !== 'large') throw new Error('append requires the current large conversation');
     const turn = fixtureTurn('large', liveTurns++);
