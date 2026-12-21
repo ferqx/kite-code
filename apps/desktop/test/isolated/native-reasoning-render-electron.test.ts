@@ -112,11 +112,14 @@ test.skipIf(process.platform !== 'darwin')(
             active!.close();
             active = undefined;
           } else if (stage === 'body') send({ content: 'PUBLIC_LIVE_PREFIX' });
+          else if (stage === 'plain-chunk')
+            send({ content: ' 这是一段普通的第二轮文字回复。'.repeat(42) });
+          else if (stage === 'plain-tail') send({ content: `END_OF_TURN_${calls - 3}` });
           else if (stage === 'inline-append') send({ content: ' additional inline text' });
           else if (stage === 'later-reasoning')
             send({ reasoning_content: ' PRIVATE_REASONING_SENTINEL_AFTER_BODY' });
-          else if (stage === 'finish') {
-            send({ content: '\n\nPUBLIC_FINAL_REPLY' }, 'stop');
+          else if (stage === 'finish' || stage === 'plain-stop') {
+            send(stage === 'finish' ? { content: '\n\nPUBLIC_FINAL_REPLY' } : {}, 'stop');
             active!.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
             active!.close();
             active = undefined;
@@ -130,7 +133,7 @@ test.skipIf(process.platform !== 'darwin')(
             (message) =>
               message.role === 'tool' && message.content.includes('ACTUAL_READ_ONLY_TOOL_RESULT'),
           );
-        if (calls > 3) return new Response('unexpected_extra_model', { status: 500 });
+        if (calls > 7) return new Response('unexpected_extra_model', { status: 500 });
         return new Response(
           new ReadableStream<Uint8Array>({
             start(controller) {

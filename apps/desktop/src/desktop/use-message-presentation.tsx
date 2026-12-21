@@ -706,14 +706,14 @@ export function useMessagePresentation(
       message.contentFormat !== 'unsupported'
     )
       return null;
-    const readableAssistant =
+    const assistantInView =
       !settingsOpen &&
-      !selection.viewLoading &&
-      !selection.permissionUnavailable &&
       !state.backgroundUnavailable &&
       !directory?.unavailable &&
       !message.originMessage &&
       message.role === 'assistant';
+    const readableAssistant =
+      assistantInView && !selection.viewLoading && !selection.permissionUnavailable;
     const observedTerminal = terminalObserved(message);
     const interruptedReply =
       message.role === 'assistant' &&
@@ -748,7 +748,7 @@ export function useMessagePresentation(
             bridge &&
             selection.viewSelection &&
             selection.canReadModelOutput &&
-            readableAssistant &&
+            (readableAssistant || (assistantInView && selection.viewLoading)) &&
             !executionUnconfirmed &&
             !observedTerminal &&
             !message.compression &&
@@ -761,6 +761,7 @@ export function useMessagePresentation(
             message.outputBody?.readAvailability !== 'unsupported'
               ? {
                   bridge,
+                  paused: selection.viewLoading,
                   scope: {
                     generation: state.generation,
                     viewSelection: selection.viewSelection,

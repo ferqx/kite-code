@@ -1291,6 +1291,92 @@ try {
       globalThis as unknown as { reasoningRenderProbe: { stop: () => void } }
     ).reasoningRenderProbe.stop(),
   );
+
+  // Start with a short, non-scrolling conversation. Each subsequent reply
+  // must stay painted while the selection refresh and final history race.
+  phase = 'plain-turns';
+  await page.getByRole('button', { name: 'Other Stream', exact: true }).click();
+  await page.locator('.session-header').getByText('Other Stream', { exact: true }).waitFor();
+  const draft = page.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
+  const viewport = page.locator('.conversation-viewport');
+  const startPlain = async (call: number) => {
+    await draft.fill(`Plain reply ${call}`);
+    await selectNativeFixtureModel(page, 'fixture', modelId);
+    await until(() => send.isEnabled(), Boolean, 'plain turn enabled');
+    await send.click();
+    await until(counts, (value) => value.calls === call && value.active, 'plain model ready');
+    await step('body');
+  };
+  await startPlain(4);
+  await step('finish');
+  await viewport.locator('.message.assistant .message-meta[data-default-visible]').waitFor();
+  assert.equal(await viewport.evaluate((node) => node.scrollHeight - node.clientHeight), 0);
+  for (const turn of [2, 3, 4]) {
+    phase = `plain-turn-${turn}`;
+    const tail = `END_OF_TURN_${turn}`;
+    await startPlain(turn + 3);
+    for (let i = 0; i < 15; i++) {
+      await step('plain-chunk');
+      await page.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+      );
+    }
+    await step('plain-tail');
+    await until(content, (value) => value.includes(tail), phase);
+    const handoff = await viewport.evaluateHandle(
+      async (node, { turn, tail }) => {
+        const rows = [...node.querySelectorAll('.message.assistant')];
+        const reply = rows.at(-1)!;
+        const frames: { visible: boolean; top: number; gap: number; final: boolean }[] = [];
+        let frame = 0;
+        const sample = () => {
+          frames.push({
+            visible:
+              (turn !== 2 || rows.length === 2) &&
+              rows.every((row) => row.isConnected) &&
+              reply.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+              !!reply.textContent?.includes(tail) &&
+              !document.querySelector('.conversation-loading'),
+            top: node.scrollTop,
+            gap: node.scrollHeight - node.clientHeight - node.scrollTop,
+            final: !!reply.querySelector('.message-meta[data-default-visible]'),
+          });
+          frame = requestAnimationFrame(sample);
+        };
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        sample();
+        return {
+          stop() {
+            cancelAnimationFrame(frame);
+            return frames;
+          },
+        };
+      },
+      { turn, tail },
+    );
+    await step('plain-stop');
+    await viewport
+      .locator('.message.assistant')
+      .filter({ hasText: tail })
+      .locator('.message-meta[data-default-visible]')
+      .waitFor();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    const frames = await handoff.evaluate((probe) => probe.stop());
+    await handoff.dispose();
+    const start = frames[0]!;
+    assert.ok(start.top > 0 && !start.final && frames.at(-1)?.final);
+    assert.ok(
+      frames.every((f) => f.visible && Math.abs(f.top - start.top) <= 1 && Math.abs(f.gap) <= 1),
+      JSON.stringify(frames),
+    );
+    console.log(phase, JSON.stringify(frames));
+  }
+  assert.deepEqual(diagnostics, []);
 } catch (cause) {
   console.error('native_reasoning_render_failed', phase, cause, diagnostics);
   const page = await nativeRootPage(app, 15000).catch(() => undefined);

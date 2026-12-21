@@ -881,6 +881,13 @@ for (const withTrace of [false, true]) {
       expect(body.hasAttribute('data-reply-actions-pending')).toBe(true);
       expect(reply.querySelector('.message-meta')).toBeNull();
       const settled = { ...live, settled: true };
+      await f.render({
+        messages: [...history, settled],
+        turnActivity: { turnId: 'run', status: 'running', executionUnconfirmed: true },
+      });
+      expect(f.host.querySelector('.agent-turn-summary')).not.toBeNull();
+      expect(f.host.textContent).not.toContain('进行中');
+      expect(body.hasAttribute('data-reply-actions-pending')).toBe(true);
       await f.render({ messages: [...history, settled], turnActivity: undefined });
       expect(f.host.querySelector('[data-message-id="live"]')).toBe(reply);
       expect(reply.closest('.agent-turn-body')).toBe(body);

@@ -4,6 +4,8 @@ import type { NativeBridge, NativeRequest } from './native-bridge';
 import { prepareAgentMarkdown } from './native-history-preparation';
 
 export type ReplyPreview = {
+  /** A refreshing view can keep the same painted prefix but cannot request more. */
+  paused?: boolean;
   bridge: Pick<NativeBridge, 'request'>;
   scope: Omit<Extract<NativeRequest, { method: 'reply.preview' }>, 'method' | 'offset'>;
 };
@@ -90,6 +92,7 @@ export function useReplyPreview(
   }>();
   const bridge = source?.bridge;
   const key = source && JSON.stringify(source.scope);
+  const paused = source?.paused;
   useEffect(() => {
     if (!key || !bridge) {
       setLive(undefined);
@@ -97,13 +100,26 @@ export function useReplyPreview(
     }
     // A completed artifact may still be waiting for its first verified full
     // read. Keep its existing display, without opening any more preview reads.
-    if (!streaming) return;
+    if (!streaming || paused) return;
     return followReplyPreview(
       { bridge, scope: JSON.parse(key) },
-      (text, prepared) => setLive({ key, text, bridge, prepared }),
+      (text, prepared) =>
+        setLive((previous) => {
+          // A resumed reader starts at offset zero. Its first page can be shorter
+          // than the already painted text. An empty publication revokes it.
+          if (
+            text &&
+            previous?.key === key &&
+            previous.bridge === bridge &&
+            previous.text.length > text.length &&
+            previous.text.startsWith(text)
+          )
+            return previous;
+          return { key, text, bridge, prepared };
+        }),
       window,
     );
-  }, [bridge, key, streaming]);
+  }, [bridge, key, streaming, paused]);
   return live &&
     live.key === key &&
     live.bridge === bridge &&

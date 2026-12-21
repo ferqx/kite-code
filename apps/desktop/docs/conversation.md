@@ -4,9 +4,9 @@
 
 普通主会话的助手正文首次出现后，[Main](../electron/caller/request.ts)按当前窗口已观察的未完成消息核对连接、选择、历史代次、读取权限、Store、Session、Run 和唯一 Model Execution。读取前后都要核对。失去资格时丢弃迟到结果。已完成的同源消息停止后续预览读取，保存记录接管展示。
 
-[正文组件](../src/native-model-output-message.tsx)通过[逐帧读取](../src/native-reply-preview.ts)只接收自己的后缀。每个读者最多一个在途请求，收到正文后在下一次 `requestAnimationFrame` 发布，继续按偏移取下一批。分片在等待帧、排版或 IPC 期间合并。当前文本必须包含同源已读前缀，重读、断线和取消沿原记录恢复。临时增量不触发会话历史投影、工具回执读取或复制资格更新。持久消息、轮次和工具事实仍按原变更游标推进。跟随末尾及手动上滚沿用消息列的 ResizeObserver 和阅读锚点。
+[正文组件](../src/native-model-output-message.tsx)通过[逐帧读取](../src/native-reply-preview.ts)只接收自己的后缀。每个读者最多一个在途请求，收到正文后在下一次 `requestAnimationFrame` 发布，继续按偏移取下一批。分片在等待帧、排版或 IPC 期间合并。当前文本必须包含同源已读前缀。主会话在同一选择内短暂刷新视图时，暂停拉取并保留已显示的同源正文。选择、历史代次、消息或执行身份变化时不沿用旧预览。断线、取消或前缀不符时按持久记录恢复。临时增量不触发会话历史投影、工具回执读取或复制资格更新。持久消息、轮次和工具事实仍按原变更游标推进。跟随末尾及手动上滚沿用消息列的 ResizeObserver 和阅读锚点。
 
-[实窗回归](../test/isolated/native-reasoning-render-electron.test.ts)使用隔离的配套 Service、SQLite 和可停顿的本机模型流，核对思考后的分段行内代码、持续追加、单字渐入、工具行、延迟读取、最终段落接管与历史重开。逐帧检查新增文字的透明度、原思考行位置和正文长度，帧间隔统计只代表当次显示环境。[消息级回归](../test/isolated/native-reply-preview.test.ts)核对帧调度、请求身份与迟到响应。[正文交接](../test/isolated/native-model-output-cache-dom.test.tsx)核对旧检查点不撤回已显示后缀，并区分临时展示与可复制的完整记录。
+[实窗回归](../test/isolated/native-reasoning-render-electron.test.ts)使用隔离的配套 Service、SQLite 和可停顿的本机模型流，核对思考后的分段行内代码、持续追加、单字渐入、工具行、延迟读取、最终段落接管与历史重开。另用连续四轮纯文字覆盖第二轮首次出现滚动条、第三和第四轮继续跟随末尾的情况，检查每轮长回复保存前后的正文、滚动位置和操作栏。逐帧检查新增文字的透明度、原思考行位置和正文长度，帧间隔统计只代表当次显示环境。[消息级回归](../test/isolated/native-reply-preview.test.ts)核对帧调度、请求身份与迟到响应。[正文交接](../test/isolated/native-model-output-cache-dom.test.tsx)核对旧检查点不撤回已显示后缀，并区分临时展示与可复制的完整记录。
 
 2026-12-20，macOS 隔离 Electron 使用[尾部渐显回归](../test/streaming-tail-browser-audit.fixture.ts)检查 1280 px 浅色和 800 px 深色窗口。慢速、快速、停顿后突发和跨行 Markdown 均未检测到已显示文字变暗、新字抢先变清或多段渐显。两种窗口各运行三组性能检查，记录的帧间隔 P95 最大为 9.3 ms。单字、独立换行、减少动态效果及字符边界另由[流式排版回归](../../../packages/ui/test/isolated/desktop-streaming-markdown.test.tsx)核对。
 

@@ -124,7 +124,9 @@ export function NativeModelOutputMessage({
     (text, verified) => (
       <NativeMarkdownBody
         childReply={childReply}
-        replyPreview={readActive ? replyPreview : undefined}
+        replyPreview={
+          readActive || (replyPreview?.paused && !retention?.isPaused()) ? replyPreview : undefined
+        }
         text={text}
         evidence={evidence}
         verified={verified}
@@ -139,6 +141,7 @@ export function NativeModelOutputMessage({
     ),
     [
       readActive,
+      retention,
       childReply,
       replyPreview,
       evidence,

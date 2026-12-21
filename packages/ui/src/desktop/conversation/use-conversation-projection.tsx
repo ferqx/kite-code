@@ -555,7 +555,7 @@ export function useConversationProjection(
           !sealed &&
           !entry.intermediateReply &&
           !agentSummaryContinuation &&
-          (!activity || activity.unavailable);
+          (!activity || activity.unavailable || activity.executionUnconfirmed);
         const awaitingReplyReceipt =
           awaitingActivity && !!liveReplyKey && previousProcess?.liveReply?.key === liveReplyKey;
         const retainProcess =

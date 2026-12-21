@@ -479,9 +479,10 @@ test('live text belongs to one row, survives lagging checkpoints and hands off w
   };
   let reads = 0;
   const body = 'One two three';
+  let chunk = body;
   const bridge = {
     async request() {
-      return { kind: 'reply.preview' as const, done: reads++ > 0, text: body };
+      return { kind: 'reply.preview' as const, done: reads++ > 0, text: chunk };
     },
   };
   const published: string[] = [];
@@ -496,10 +497,20 @@ test('live text belongs to one row, survives lagging checkpoints and hands off w
     messageId: 'm',
   };
   let parentRenders = 0;
-  function Row({ content, complete }: { content: string; complete: boolean }) {
+  function Row({
+    content,
+    complete,
+    paused = false,
+    selection = 1,
+  }: {
+    content: string;
+    complete: boolean;
+    paused?: boolean;
+    selection?: number;
+  }) {
     parentRenders++;
     return (
-      <ConversationActivityContext value={{ resume: 0, readActive: true }}>
+      <ConversationActivityContext value={{ resume: 0, readActive: !paused }}>
         <NativeModelOutputMessage
           message={{
             id: 'm',
@@ -512,7 +523,9 @@ test('live text belongs to one row, survives lagging checkpoints and hands off w
             content,
           }}
           storeId="store"
-          replyPreview={complete ? undefined : { scope: { ...scope }, bridge }}
+          replyPreview={
+            complete ? undefined : { scope: { ...scope, viewSelection: selection }, bridge, paused }
+          }
           onContent={(text) => {
             if (text) published.push(text);
           }}
@@ -533,9 +546,27 @@ test('live text belongs to one row, survives lagging checkpoints and hands off w
     await render('One two');
     expect(host.textContent).toBe(body);
     expect(reads).toBe(2);
+    await act(async () => root.render(<Row content="One two" complete={false} paused />));
+    expect(host.querySelector('p')).toBe(paragraph);
+    expect(host.textContent).toBe(body);
+    expect(reads).toBe(2);
+    expect(published).toEqual([]);
+    reads = 0;
+    chunk = 'One two';
+    await render('One two');
+    await act(async () => frames.get(1)!(0));
+    expect(host.textContent).toBe(body);
     await render('One two three four', true);
     expect(host.querySelector('p')).toBe(paragraph);
     expect(host.textContent).toBe('One two three four');
+    reads = 0;
+    chunk = body;
+    await render('One');
+    await act(async () => frames.get(1)!(0));
+    expect(host.textContent).toBe(body);
+    await act(async () => root.render(<Row content="One" complete={false} paused selection={2} />));
+    expect(host.textContent).toBe('One');
+    expect(reads).toBe(2);
   } finally {
     await act(async () => root.unmount());
     restoreLayout();

@@ -471,11 +471,11 @@ const MarkdownContent = memo(function MarkdownContent({
   const synchronizeScroll = useContext(ConversationOutputLayoutContext);
   useLayoutEffect(() => {
     if (!readActive || previous?.streaming === undefined || text === previous.text) return;
-    if (previous.streaming) synchronizeScroll?.('stream');
-    // A saved preview can acquire its full body without an active turn.
+    if (previous.streaming && streaming) synchronizeScroll?.('stream');
+    // The final delta and a saved preview can arrive without an active turn.
     // Use the viewport's existing follow/manual policy in this same commit.
     else synchronizeScroll?.();
-  }, [previous?.streaming, previous?.text, text, readActive, synchronizeScroll]);
+  }, [previous?.streaming, previous?.text, streaming, text, readActive, synchronizeScroll]);
   // Keep long streaming paragraphs selectable. Only opt in after the browser
   // reports a natural content box, without reading layout on each append.
   const largeStream = streaming && text.length > 65536 && blocks.length > 1;
