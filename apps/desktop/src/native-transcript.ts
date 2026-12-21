@@ -2,11 +2,11 @@ import type { Message } from '@kite-ai/client';
 import { completeRunReplies } from '@kite-ai/ui';
 import type { Message as DesktopMessage, TurnActivity } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
-
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { compressionFailureReason } from './native-compression-status';
 import { historyBudget } from './native-history-budget';
+import { onlyReplyTextChanged } from './native-history-display';
 import { nativeImageFailure } from './native-image-failure';
 import { modelReconnectInProgress, nativeModelConnections } from './native-model-connections';
 import { desktopMessages, desktopUserText, nativeReasoningSource } from './native-presentation';
@@ -1673,33 +1673,6 @@ function sameRows<T>(before?: readonly T[], after?: readonly T[]) {
   return (
     before === after ||
     (!!before && before.length === after?.length && before.every((row, i) => row === after[i]))
-  );
-}
-
-function onlyReplyTextChanged(before: Message, after: Message) {
-  if (
-    before.role !== 'assistant' ||
-    before.status !== 'incomplete' ||
-    before.originMessage ||
-    before.compression ||
-    before.agentMessage ||
-    before.agentResult ||
-    before.contentFormat ||
-    before.firstOutput === 'tool_calls' ||
-    before.toolCalls?.length ||
-    before.outputBody?.toolCallCount ||
-    !(before.content || (before.outputBody && before.outputBody.contentBytes !== '0')) ||
-    !(after.content || (after.outputBody && after.outputBody.contentBytes !== '0'))
-  )
-    return false;
-  const { content: _oldText, outputBody: oldBody, ...oldFields } = before;
-  const { content: _newText, outputBody: newBody, ...newFields } = after;
-  const { contentBytes: _oldBytes, ...oldBodyFields } = oldBody ?? {};
-  const { contentBytes: _newBytes, ...newBodyFields } = newBody ?? {};
-  return (
-    !!oldBody === !!newBody &&
-    JSON.stringify(oldFields) === JSON.stringify(newFields) &&
-    JSON.stringify(oldBodyFields) === JSON.stringify(newBodyFields)
   );
 }
 

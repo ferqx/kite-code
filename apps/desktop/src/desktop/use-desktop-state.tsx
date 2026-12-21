@@ -47,6 +47,7 @@ import {
   type useNativeSessionPermissionChoice,
 } from '../native-full-permission-confirmation';
 import { type HistoryState, NativeHistory } from '../native-history';
+import { NativeHistoryDisplay } from '../native-history-display';
 import { useNativeInputImages } from '../native-input-images';
 import { humanReadableOperationError } from '../native-message';
 import {
@@ -536,6 +537,7 @@ export function useDesktopState(
     !!state?.pendingAttachmentDrafts && !!newWorkspace,
   );
   const movedWorktreeDrafts = useRef(new Set<string>());
+  const [historyDisplay] = useState(() => new NativeHistoryDisplay());
   const [historyState, setHistoryState] = useState<HistoryState>({
     messages: [],
     phase: 'loading',
@@ -590,7 +592,8 @@ export function useDesktopState(
     let previous: HistoryState['observation'] = 'pending';
     history.current = new NativeHistory(
       bridge,
-      (next) => {
+      (next, incremental) => {
+        if (!historyDisplay.accept(next, incremental)) return;
         // Only bulk installation is interruptible. Revocation, selection and
         // incremental updates retain their original scheduling priority.
         const bulk =
@@ -1264,6 +1267,7 @@ export function useDesktopState(
     setDiagnosticAvailable,
     startupAttempt,
     historyState,
+    historyDisplay,
     planModes,
     boundWorktreeDraft,
     showOperationMessage,

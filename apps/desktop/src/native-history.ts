@@ -103,14 +103,23 @@ export class NativeHistory {
   private disposed = false;
   state: HistoryState = { ...this.reading, phase: 'loading', observation: 'pending' };
   private bridge: NativeBridge;
-  private changed: (value: HistoryState) => void;
+  private changed: (value: HistoryState, incremental?: boolean) => void;
   private readonly presentRecent: boolean;
-  constructor(bridge: NativeBridge, changed: (value: HistoryState) => void, presentRecent = false) {
+  constructor(
+    bridge: NativeBridge,
+    changed: (value: HistoryState, incremental?: boolean) => void,
+    presentRecent = false,
+  ) {
     this.bridge = bridge;
     this.changed = changed;
     this.presentRecent = presentRecent;
   }
-  private publish(phase: HistoryState['phase'], highWaterSeq?: string, error?: string) {
+  private publish(
+    phase: HistoryState['phase'],
+    highWaterSeq?: string,
+    error?: string,
+    incremental = false,
+  ) {
     // A whole applied cursor is reusable even while newer batches keep the page loading.
     const checkpointReady =
       phase === 'complete' || (phase === 'loading' && this.cursor !== undefined && !error);
@@ -174,7 +183,7 @@ export class NativeHistory {
       cursor: this.cursor,
       error,
     };
-    this.changed(this.state);
+    this.changed(this.state, incremental);
   }
   setOpeningNeedsHistory(identity: string, needed: boolean) {
     const scope = this.scope;
@@ -866,6 +875,8 @@ export class NativeHistory {
           ? 'loading'
           : 'complete',
         batch.upperSeq,
+        undefined,
+        true,
       );
     }
   }

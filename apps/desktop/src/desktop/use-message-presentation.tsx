@@ -717,6 +717,7 @@ export function useMessagePresentation(
           ])}
           message={message}
           storeId={selection.storeId}
+          replyDisplay={desktopState.historyDisplay.reader(message)}
           replyPreview={
             bridge &&
             selection.viewSelection &&

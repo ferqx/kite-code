@@ -8,8 +8,17 @@ import {
   type WebSearchDisplay,
   WebSearchSources,
 } from '@kite-ai/ui/desktop';
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useNativeDiagnostics } from './native-diagnostics';
+import type { ReplyDisplay } from './native-history-display';
 import { prepareAgentMarkdown } from './native-history-preparation';
 import {
   canPrepareNativeModelMarkdown,
@@ -24,6 +33,8 @@ import {
   useNativeSearchEvidence,
 } from './native-web-search-evidence';
 
+const noSubscription = () => () => {};
+const noReply = () => undefined;
 const RetainedModelOutput = memo(ModelOutputMessage);
 
 /** Keep verified copy display with its cached DOM; current activity still gates every action. */
@@ -35,8 +46,10 @@ export function NativeModelOutputMessage({
   replyPreview,
   readVerifiedLiveWindow = false,
   searchReader,
-  ...props
+  replyDisplay,
+  ...original
 }: ModelOutputMessageProps & {
+  replyDisplay?: ReplyDisplay;
   openFile?: (path: string, line?: number) => void;
   searchReader?: NativeSearchReader;
   fileRootUri?: string;
@@ -44,6 +57,12 @@ export function NativeModelOutputMessage({
   readVerifiedLiveWindow?: boolean;
   prioritizeViewport?: boolean;
 }) {
+  const live = useSyncExternalStore(
+    replyDisplay?.subscribe ?? noSubscription,
+    replyDisplay?.snapshot ?? noReply,
+    noReply,
+  );
+  const props = live ? { ...original, message: live } : original;
   const diagnostics = useNativeDiagnostics();
   const admitted = useConversationReadActive();
   const retention = useConversationResourceRetention();
