@@ -159,6 +159,8 @@ export class NativeCaller {
   readonly directoryMessageActivity = new Map<string, { cursor: bigint; updatedAt: number }>();
   messageActivityTimer?: ReturnType<typeof setTimeout>;
   directoryEpoch = 0;
+  directoryRevision = 0;
+  projectPageAbort?: AbortController;
   directoryRead?: {
     generation: number;
     epoch: number;
@@ -1179,8 +1181,8 @@ export class NativeCaller {
     return directoryOps.directoryState.call(this);
   }
 
-  readDirectory() {
-    return directoryOps.readDirectory.call(this);
+  readDirectory(incremental = false) {
+    return directoryOps.readDirectory.call(this, incremental);
   }
 
   scheduleDirectoryRefresh() {

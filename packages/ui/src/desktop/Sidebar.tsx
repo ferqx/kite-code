@@ -99,11 +99,8 @@ function synchronizeSessionSpinners(node: HTMLElement | null) {
 export interface SidebarPagingActions {
   readonly moreWorkspaces: boolean;
   readonly page: (
-    action:
-      | { kind: 'workspaces.more' }
-      | { kind: 'workspace.open' | 'workspace.close' | 'sessions.more'; workspaceId: string },
-    onFailure?: () => void,
-  ) => void;
+    action: { kind: 'workspaces.more' } | { kind: 'sessions.more'; workspaceId: string },
+  ) => void | Promise<void>;
 }
 export interface DirectoryProps {
   paging?: SidebarPagingActions;
@@ -1164,28 +1161,44 @@ const Workspace = memo(function Workspace({
 
   const [expanded, setExpanded] = useState(props.defaultExpanded ?? workspace.state === 'loaded');
   const [visibleCount, setVisibleCount] = useState(5);
-  const id = useId();
   const fold = useRef<HTMLDivElement>(null);
-  const pendingPageClose = useRef(false);
-  const openIntent = useRef(0);
+  useLayoutEffect(() => {
+    if (expanded || visibleCount === 5) return;
+    // Keep the full height during a reversal. Only reset the local display limit.
+    const motion = fold.current
+      ?.getAnimations?.()
+      .find(
+        (animation) =>
+          'transitionProperty' in animation &&
+          (animation.transitionProperty === 'height' ||
+            animation.transitionProperty === 'grid-template-rows'),
+      );
+    if (!motion) {
+      setVisibleCount(5);
+      return;
+    }
+    let active = true;
+    const reset = () => {
+      if (active) setVisibleCount(5);
+    };
+    void motion.finished.then(reset, reset);
+    return () => {
+      active = false;
+    };
+  }, [expanded, visibleCount]);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const id = useId();
   const projectSessions = visibleSessions ?? workspace.sessions;
   const pendingFirstSession = projectSessions.find(
     (session) => session.pendingFirstSend,
   )?.sessionId;
-  const openWorkspace = useCallback(() => {
-    openIntent.current++;
-    pendingPageClose.current = false;
-    // Keep the full list during a closing animation so reversing it does not jump.
-    if (fold.current?.offsetHeight === 0) setVisibleCount(5);
-    setExpanded(true);
-  }, []);
   useLayoutEffect(() => {
-    if (pendingFirstSession) openWorkspace();
-  }, [openWorkspace, pendingFirstSession]);
+    if (pendingFirstSession) setExpanded(true);
+  }, [pendingFirstSession]);
   const focusedSession = props.paging ? props.selected : undefined;
   useLayoutEffect(() => {
-    if (focusedSession) openWorkspace();
-  }, [focusedSession, openWorkspace]);
+    if (focusedSession) setExpanded(true);
+  }, [focusedSession]);
   const ordered = useMemo(createSessionOrder, []);
   const sortedSessions = useMemo(() => ordered(projectSessions), [ordered, projectSessions]);
   const sessions = useMemo(
@@ -1196,63 +1209,10 @@ const Workspace = memo(function Workspace({
   const showEmpty = workspace.state === 'loaded' && !workspace.sessions.length && !hasMore;
   const hasFoldContent =
     sessions.length > 0 || hasMore || showEmpty || workspace.state === 'unavailable';
-  const pageWorkspace = useCallback(
-    (kind: 'workspace.open' | 'workspace.close' | 'sessions.more', onFailure?: () => void) => {
-      for (const workspaceId of workspace.pagingWorkspaceIds ?? [workspace.id])
-        props.paging?.page({ kind, workspaceId }, onFailure);
-    },
-    [props.paging, workspace.id, workspace.pagingWorkspaceIds],
-  );
-  useLayoutEffect(() => {
-    if (expanded || !pendingPageClose.current) return;
-    let active = true;
-    const close = () => {
-      if (!active || !pendingPageClose.current) return;
-      pendingPageClose.current = false;
-      pageWorkspace('workspace.close');
-    };
-    // The paged directory drops the sessions on close. Keep their height until
-    // the fold finishes, including when a large group uses virtual rows.
-    const motion = fold.current
-      ?.getAnimations?.()
-      .find(
-        (animation) =>
-          'transitionProperty' in animation &&
-          (animation.transitionProperty === 'height' ||
-            animation.transitionProperty === 'grid-template-rows'),
-      );
-    if (motion) void motion.finished.then(close, close);
-    else close();
-    return () => {
-      active = false;
-    };
-  }, [expanded, pageWorkspace]);
   const toggleExpanded = useCallback(() => {
-    if (expanded) {
-      openIntent.current++;
-      pendingPageClose.current = !!props.paging;
-      setExpanded(false);
-    } else {
-      const reversing = pendingPageClose.current && workspace.state === 'loaded';
-      openWorkspace();
-      if (reversing) return;
-      if (props.paging) {
-        const intent = openIntent.current;
-        pageWorkspace('workspace.open', () => {
-          if (intent === openIntent.current && !hasFoldContent) setExpanded(false);
-        });
-      } else if (workspace.state === 'idle') props.onExpand?.(workspace.id);
-    }
-  }, [
-    expanded,
-    hasFoldContent,
-    openWorkspace,
-    workspace.state,
-    workspace.id,
-    props.onExpand,
-    props.paging,
-    pageWorkspace,
-  ]);
+    setExpanded(!expanded);
+    if (!expanded && !props.paging && workspace.state === 'idle') props.onExpand?.(workspace.id);
+  }, [expanded, props.paging, workspace.state, props.onExpand, workspace.id]);
   return (
     <section
       className={
@@ -1282,10 +1242,10 @@ const Workspace = memo(function Workspace({
       />
       <SidebarFold
         id={id}
+        ref={fold}
         className="sidebar-sessions"
         expanded={expanded && hasFoldContent}
         clipBelowHeading={workspace.projectless}
-        ref={fold}
       >
         {workspace.state === 'unavailable' && (
           <SidebarNavigationButton onClick={() => props.onExpand?.(workspace.id)}>
@@ -1316,9 +1276,18 @@ const Workspace = memo(function Workspace({
             <SidebarNavigationButton
               variant="ghost"
               className="session-row session-load-more"
+              aria-busy={loadingMore}
+              aria-disabled={loadingMore}
               onClick={() => {
-                if (workspace.hasMoreSessions && projectSessions.length <= visibleCount)
-                  pageWorkspace('sessions.more');
+                if (loadingMore) return;
+                if (workspace.hasMoreSessions && projectSessions.length <= visibleCount) {
+                  setLoadingMore(true);
+                  void Promise.all(
+                    (workspace.pagingWorkspaceIds ?? [workspace.id]).map((workspaceId) =>
+                      props.paging?.page({ kind: 'sessions.more', workspaceId }),
+                    ),
+                  ).finally(() => setLoadingMore(false));
+                }
                 setVisibleCount((count) => count + 10);
               }}
             >

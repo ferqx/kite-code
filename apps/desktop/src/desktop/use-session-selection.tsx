@@ -111,13 +111,23 @@ export function useSessionSelection(
   function acceptDirectory(value: NativeDirectory) {
     const currentGeneration = generation.current;
     setDirectoryObservation((previous) => {
+      // Selection can finish preparing its draft after a newer sidebar page was published.
+      const sameScope =
+        previous?.generation === currentGeneration && previous.value.storeId === value.storeId;
+      const revision = previous?.value.paging?.revision;
+      if (
+        sameScope &&
+        revision !== undefined &&
+        value.paging?.revision !== undefined &&
+        revision > value.paging.revision
+      )
+        return previous;
       const oldLayout = previous?.value.sessionSidebar;
       const layout = value.sessionSidebar;
       return {
         generation: currentGeneration,
         value:
-          previous?.generation === currentGeneration &&
-          previous.value.storeId === value.storeId &&
+          sameScope &&
           oldLayout?.revision !== undefined &&
           layout?.revision !== undefined &&
           oldLayout.revision > layout.revision

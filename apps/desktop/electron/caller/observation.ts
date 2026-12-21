@@ -114,6 +114,9 @@ export async function startObservation(this: NativeCaller) {
             storeId: originalStore,
             sequence: baseline.snapshotCursor,
           };
+          // Rebuild membership against the replacement baseline. Its ready frame
+          // must not discard the pages we just published to the sidebar.
+          sidebarPages(this)?.resetMembership();
           if (this.directoryEnabled) await this.readDirectory();
           // The replacement history depends on admitted Main reads. Establish
           // it after ready; awaiting it here would prevent the stream opening.
@@ -140,8 +143,7 @@ export async function startObservation(this: NativeCaller) {
               this.client.serverInfo?.capabilities.includes('message_changes')
             )
               startWatching();
-            if (resumeCommitted || readySeen || resynchronize)
-              sidebarPages(this)?.resetMembership();
+            if (resumeCommitted || readySeen) sidebarPages(this)?.resetMembership();
             if (resumeCommitted) {
               resumeCommitted = false;
               // The admitted sidecar validated the original Store and last applied cursor.
@@ -268,6 +270,7 @@ export async function startObservation(this: NativeCaller) {
             }
           },
           onChange: async (change) => {
+            sidebarPages(this)?.observeCursor(change.cursor);
             if (
               change.sessionId &&
               (change.type === 'message.updated' ||

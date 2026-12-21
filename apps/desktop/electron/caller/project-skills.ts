@@ -121,8 +121,11 @@ export async function listProjectSkills(
     }
   }
   let next = 0;
+  // On Windows the catalogue reads share the local Service with interactive
+  // session pages. Keep only one background scan ahead of a sidebar click.
+  const concurrency = process.platform === 'win32' ? 1 : 4;
   await Promise.all(
-    Array.from({ length: Math.min(4, targets.length) }, async () => {
+    Array.from({ length: Math.min(concurrency, targets.length) }, async () => {
       while (next < targets.length) {
         check();
         await read(targets[next++]!);

@@ -180,7 +180,7 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 长会话目录沿原侧栏滚动区虚拟化。单组超过 24 条已呈现记录时，只挂载视口附近的会话行，保留全部滚动高度；项目多时，短会话组距离视口较远则保留其位置，不挂载组内行。标题、原分组与顺序、展开状态和「显示更多」不变。所选、聚焦、有菜单或正在移动的会话仍有准确操作目标；方向键和 Home／End 按组内的原顺序跨过未挂载行，不改变会话状态。[列表入口](../../../packages/ui/src/desktop/sidebar-session-window.tsx) · [隔离回归](../../../packages/ui/test/isolated/desktop-sidebar-render.test.tsx)
 
-虚拟行和短组共用侧栏视口的滚动与尺寸观察。窗口按完整行轨道和附近视口计算，折叠裁切仅控制绘制范围。祖先折叠高度变化时，在绘制前补齐即将进入视口的行。支持固有尺寸插值的渲染器在折叠容器自身过渡高度并裁切内容。旧的网格轨道过渡在长列表底部同时缩减滚动范围时，本机 Electron 曾出现会话行已挂载但合成画面闪空。收起项目时，已加载的会话为高度过渡保留到收起完成，随后释放分页。过渡期间重新展开会保留当前页。重新展开已释放的项目时，等待首批会话就绪后再展开内容。减少动态效果时直接切换。 [分页收展浏览器回归](../test/isolated/sidebar-actions-browser.test.ts)
+虚拟行和短组共用侧栏视口的滚动与尺寸观察。窗口按完整行轨道和附近视口计算，折叠裁切仅控制绘制范围。祖先折叠高度变化时，在绘制前补齐即将进入视口的行。支持固有尺寸插值的渲染器在折叠容器自身过渡高度并裁切内容。旧的网格轨道过渡在长列表底部同时缩减滚动范围时，本机 Electron 曾出现会话行已挂载但合成画面闪空。收起单个项目时立即禁用列表交互，收起完成后将显示上限恢复为五条，保留已读会话。收起途中反向展开时保留当前展示条数。收展操作不请求目录。减少动态效果时直接切换。 [分页收展浏览器回归](../test/isolated/sidebar-actions-browser.test.ts)
 
 分组吸顶标题沿用侧栏底色和窗口材质。滚动时通过同一滚动时间线移动裁剪边界，并以反向位移保持列表行原位。快速滚动浏览器回归检查实际合成帧，确认行内容没有绘制到吸顶标题下面。长列表回归从列表底部收起整个「项目」分组，在约一半高度反向展开，逐帧核对会话行仍有绘制。本机 macOS arm64／Electron 44.3.0 使用真实桌面窗口与隔离目录复测六次，115 个合成帧未出现会话区闪空。 [侧栏样式](../../../packages/ui/src/desktop/styles/sidebar-and-schedules.css) · [浏览器回归](../test/isolated/sidebar-actions-browser.test.ts)
 
@@ -218,7 +218,7 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 提交前在主工作区再次执行已读SQLite、输入队列journal、Caller、整页、目录及共享Sidebar六个完整文件，87项／1263条Bun断言通过，Node夹具另核原SQLite事实；UI／Desktop类型通过。额外未改的[旧私有文件整链](../test/isolated/private-data.test.ts)在Windows未通过：其夹具没有交接windowsAsset，预期owner_busy的准入先得到windows_access_asset_unavailable，尚未进入数据库断言。以当前HEAD的旧private-data源码和本轮源码分别构建同一原夹具，在独立私有Profile下均复现该失败，未修改断言或把它计为通过。该既有夹具问题不由本轮DB12冷读通过取得原整链或完整Windows数据安全资格。本机原始证据已缺失。
 
-正式目录直接复用 [Sidebar](../../../packages/ui/src/desktop/Sidebar.tsx)，替代临时 NativeDirectory。适配器按公共 workspaceId 分组，项目默认展开，可独立收起；空项目显示“暂无聊天”。上下键只移动当前项目列表焦点，确认沿原 Session ID 读取；收起不调用 bridge、不改选或取消工作。首次发送等待不阻止阅读已有会话，原 NativeDesktop 仍保护迟到创建、后来选择和草稿。选择标记核同 Store，目录 Store 更换重置展示。侧栏先显示五项、“展开更多”每次增加十项只是展示完整已读目录，不改变公共分页或高水位。
+正式目录直接复用 [Sidebar](../../../packages/ui/src/desktop/Sidebar.tsx)，替代临时 NativeDirectory。适配器按公共 workspaceId 分组，项目默认展开，可独立收起；空项目显示“暂无聊天”。上下键只移动当前项目列表焦点，确认沿原 Session ID 读取；收起不调用 bridge、不改选或取消工作。首次发送等待不阻止阅读已有会话，原 NativeDesktop 仍保护迟到创建、后来选择和草稿。选择标记核同 Store，目录 Store 更换重置展示。首次加载所有项目各自最近五项，“展开更多”每次增加十项。优先展示已读会话，需要续页时仅在点击后读取。
 
 Workspace/Session 完整目录分别读取；其间新登记的项目可能还未进入项目上界。相应 Session 保留在“项目待读取的会话”，可读原历史，但不提供该未观察项目的新建入口。Session 目录使用公共 `listAllSessionDirectory` 穷尽同一观察，未选中会话也有实际 active／latest Run、排队及同主体当前 Store 的待输入数量。更新时间取原 Core 最后对话消息更新的封存时间，读取、改名和审批模式切换不修改它；未记录或未知格式保持缺席，原 Sidebar 按真实时间排序、悬浮显示本地时间。普通后台活动与人类待输入 Badge 分开；旧必需结果状态已移除。
 

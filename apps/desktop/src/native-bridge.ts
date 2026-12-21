@@ -600,9 +600,14 @@ export type NativeFileRecoveryObservation = {
 };
 export type NativeDirectoryPageAction =
   | { kind: 'workspaces.more' }
-  | { kind: 'workspace.open' | 'workspace.close' | 'sessions.more'; workspaceId: string };
+  | {
+      kind: 'workspace.open' | 'workspace.close' | 'sessions.more';
+      workspaceId: string;
+    };
 export type NativeDirectory = {
   paging?: {
+    /** Publication order within this caller, independent of Store change cursors. */
+    revision?: number;
     workspacesMore: boolean;
     workspaces: readonly { workspaceId: string; more: boolean }[];
   };

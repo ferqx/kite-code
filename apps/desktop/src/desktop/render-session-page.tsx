@@ -809,19 +809,9 @@ export function renderSessionPage(
         directory?.paging
           ? {
               moreWorkspaces: directory.paging.workspacesMore,
-              page: (action, onFailure) =>
-                void report(
-                  async () => {
-                    try {
-                      await readDirectory(action);
-                    } catch (error) {
-                      onFailure?.();
-                      throw error;
-                    }
-                  },
-                  false,
-                  action.kind !== 'workspace.close',
-                ),
+              page: async (action) => {
+                await report(() => readDirectory(action), false, true);
+              },
             }
           : undefined
       }

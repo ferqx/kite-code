@@ -6,7 +6,7 @@ import {
   verifySessionTitleMenu,
   verifyTitleMenuInteraction,
 } from './session-title-browser.fixture';
-import { verifyScrolledFoldReversal } from './sidebar-fold-compositor.fixture';
+import { setupPagedProjects, verifyScrolledFoldReversal } from './sidebar-fold-compositor.fixture';
 import {
   verifyLeftDividerResize,
   verifyReadingColors,
@@ -1063,57 +1063,34 @@ async function verifySessionSidebarOrganization(
     await expect(row('Session B（分支）')).toBeVisible();
     await expect(sessionRow('Session B（分支）')).toHaveAttribute('aria-current', 'page');
     await expect(row('Session B')).toBeVisible();
-    await page.evaluate(() => {
-      const fixture = window.sessionShellFixture;
-      for (let index = 0; index < 58; index++) fixture.registerSession(`fold-session-${index}`);
-      const request = fixture.bridge.request.bind(fixture.bridge);
-      let open = true;
-      let emptyPage = false;
-      let failOpen = false;
-      Reflect.set(fixture, 'failNextOpen', () => {
-        failOpen = true;
-      });
-      Reflect.set(fixture, 'useEmptyProjectPage', () => {
-        emptyPage = true;
-      });
-      const paged = (directory: import('../src/native-bridge').NativeDirectory) => ({
-        ...directory,
-        sessions: open && !emptyPage ? directory.sessions : [],
-        paging: {
-          workspacesMore: false,
-          workspaces: open ? [{ workspaceId: 'w', more: false }] : [],
-        },
-      });
-      fixture.bridge.request = async (input) => {
-        if (input.method === 'directory.page') {
-          if (input.action.kind === 'workspace.open' && failOpen) {
-            failOpen = false;
-            await new Promise<void>((resolve) => Reflect.set(fixture, 'finishFailedOpen', resolve));
-            throw new Error('directory_unavailable');
-          }
-          open = input.action.kind !== 'workspace.close';
-          if (!open) {
-            const project = document.querySelector('[data-workspace-id="w"] > .sidebar-fold')!;
-            project.setAttribute(
-              'data-close-height',
-              String(project.getBoundingClientRect().height),
-            );
-          }
-          const directory = await request({ method: 'directory', generation: input.generation });
-          return directory && 'workspaces' in directory ? paged(directory) : directory;
-        }
-        const result = await request(input);
-        if (result && 'workspaces' in result) return paged(result);
-        if (result && 'directory' in result && result.directory)
-          return { ...result, directory: paged(result.directory) };
-        return result;
-      };
-      fixture.publish();
-    });
+    await setupPagedProjects(page);
     await expect(workspaceToggle).toBeVisible();
     const workspaceContent = await foldContent(workspaceToggle);
     const more = workspaceContent.locator('.session-load-more');
-    for (let page = 0; page < 5; page++) await more.click();
+    await more.waitFor();
+    const initialRows = await workspaceContent.locator('.session-heading').count();
+    await more.hover();
+    await page.waitForTimeout(200);
+    assert.equal(
+      await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'moreRequests')()),
+      0,
+    );
+    await expect(workspaceContent.locator('.session-heading')).toHaveCount(initialRows);
+    await expect(more).toHaveAttribute('aria-busy', 'false');
+    await more.click();
+    await expect(more).toHaveAttribute('aria-busy', 'true');
+    // Hold the request beyond the former delayed spinner threshold.
+    await page.waitForTimeout(200);
+    await expect(more.locator('[data-slot="spinner"]')).toHaveCount(0);
+    await expect(more).toHaveText('展开更多');
+    await more.evaluate((button: HTMLButtonElement) => button.click());
+    assert.equal(
+      await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'moreRequests')()),
+      1,
+    );
+    await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'releaseMore')());
+    await expect(more).toHaveAttribute('aria-busy', 'false');
+    for (let index = 0; index < 4; index++) await more.click();
     await expect(workspaceContent.locator('.sidebar-virtual-session-list')).toBeAttached();
 
     const viewport = page.locator('.workspace-directory > [data-slot="scroll-area-viewport"]');
@@ -1143,7 +1120,10 @@ async function verifySessionSidebarOrganization(
     await expect
       .poll(() => workspaceContent.evaluate((element) => element.getAnimations().length))
       .toBe(0);
-    assert.equal(await workspaceContent.getAttribute('data-close-height'), null);
+    assert.equal(
+      await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'foldRequests')()),
+      0,
+    );
     await verifyScrolledFoldReversal(page, projectToggle, more);
     await viewport.evaluate((node) => {
       node.scrollTop = 0;
@@ -1154,26 +1134,41 @@ async function verifySessionSidebarOrganization(
     await expect(workspaceContent.locator('.sidebar-virtual-session-list')).toBeAttached();
 
     await verifyFoldMotion(workspaceToggle, false);
-    await expect(workspaceContent).toHaveAttribute('data-close-height', '0');
-    await expect(workspaceContent.locator('.session-heading')).toHaveCount(0);
-    await verifyFoldMotion(workspaceToggle, true, 'Enter');
-    await expect(workspaceContent.locator('.session-heading').first()).toBeVisible();
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await workspaceContent.evaluate((element) => element.removeAttribute('data-close-height'));
-    await workspaceToggle.press('Enter');
-    await expect(workspaceContent).toHaveAttribute('data-close-height', '0');
-    await expect(workspaceContent.locator('.session-heading')).toHaveCount(0);
-    await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'useEmptyProjectPage')());
-    await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'failNextOpen')());
-    await workspaceToggle.click();
-    await expect(workspaceToggle.locator('[data-slot="spinner"]')).toBeVisible();
     await expect(workspaceContent).toBeHidden();
-    await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'finishFailedOpen')());
-    await expect(workspaceToggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.locator('.native-toast-card')).toBeVisible();
+    await verifyFoldMotion(workspaceToggle, true, 'Enter');
+    await expect(workspaceToggle.locator('[data-slot="spinner"]')).toHaveCount(0);
+    await expect(rows).toHaveCount(5);
+    await expect(workspaceContent.locator('.session-heading').first()).toBeVisible();
+    await expect(page.locator('.native-toast-card')).toHaveCount(0);
+    await expect(workspaceToggle).toHaveAttribute('aria-expanded', 'true');
+    await more.click();
+    await expect(rows).toHaveCount(15);
+    assert.equal(
+      await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'moreRequests')()),
+      1,
+    );
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await workspaceToggle.press('Enter');
+    await expect(workspaceContent).toBeHidden();
+    await workspaceToggle.press('Enter');
+    await expect(rows).toHaveCount(5);
+    await workspaceToggle.press('Enter');
+    assert.equal(
+      await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'foldRequests')()),
+      0,
+    );
+    const empty = projectList.getByRole('button', { name: 'Empty project', exact: true });
+    const emptyContent = await foldContent(empty);
+    await expect(emptyContent.locator('.empty-list')).toBeVisible();
+    await empty.click();
+    await expect(emptyContent).toBeHidden();
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await verifyFoldMotion(workspaceToggle, true);
-    await expect(workspaceContent.locator('.empty-list')).toBeVisible();
+    await verifyFoldMotion(empty, true);
+    await expect(emptyContent.locator('.empty-list')).toBeVisible();
+    assert.equal(
+      await page.evaluate(() => Reflect.get(window.sessionShellFixture, 'foldRequests')()),
+      0,
+    );
     assert.deepEqual(errors, []);
     return { colorScheme, groupPlacement, targetOperations };
   } finally {

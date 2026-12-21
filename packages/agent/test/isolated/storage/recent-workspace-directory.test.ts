@@ -4,6 +4,8 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { openSqliteStore } from '../../../src/sqlite';
+import { readDirectory } from '../../../src/storage/sqlite/directory';
+import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 
 test('recent directory returns scoped display order and exact snapshot pages without changing ordinary ordering', async () => {
   const dataRoot = temporaryDirectory('kite-recent-directory-');
@@ -49,6 +51,24 @@ test('recent directory returns scoped display order and exact snapshot pages wit
           "UPDATE change_event SET type='message.updated',payload_json=? WHERE cursor=(SELECT MAX(cursor) FROM change_event WHERE scope_session_id=?)",
           [JSON.stringify({ format: 'kite.session-log', version: 1, occurredAt: time }), sessionId],
         );
+      }
+    }
+    {
+      using raw = new Database(join(dataRoot, profile, 'core.db'), { readonly: true });
+      const operations = new SqliteOperations(raw, true);
+      const rows = operations.rows.bind(operations);
+      const plan: string[] = [];
+      operations.rows = (sql, ...args) => {
+        if (sql.includes('AS activity_updated_at'))
+          plan.push(...rows(`EXPLAIN QUERY PLAN ${sql}`, ...args).map((row) => String(row.detail)));
+        return rows(sql, ...args);
+      };
+      try {
+        readDirectory(operations, 'session', { ...recent, limit: 2 });
+        expect(plan.some((line) => line.includes('change_event_session_cursor'))).toBe(true);
+        expect(plan.some((line) => line.includes('MATERIALIZE recorded_event'))).toBe(false);
+      } finally {
+        operations.releaseStatements();
       }
     }
     store = await openSqliteStore({ dataRoot, profile });

@@ -345,11 +345,13 @@ const activityUpdatedAt = `CASE WHEN json_valid(e.payload_json) THEN
                   AND json_type(e.payload_json,'$.occurredAt')='integer'
                   THEN json_extract(e.payload_json,'$.occurredAt') END
                 END`;
-const activityEventJoin = (
-  db: SqliteOperations,
-) => `LEFT JOIN ${db.recordedEvents} e ON e.cursor=(SELECT cursor FROM change_event
+// Joining the recorded_event view materializes the entire event log for each
+// page. Resolve the indexed cursor first and read only that event per session.
+const latestActivityTime = (db: SqliteOperations) =>
+  `(SELECT ${eventTimeSql(db, 'e', activityUpdatedAt)} FROM ${db.recordedEvents} e
+     WHERE e.cursor=(SELECT cursor FROM change_event
               WHERE scope_session_id=s.id AND type IN ('message.updated','session.forked')
-              ORDER BY cursor DESC LIMIT 1)`;
+              ORDER BY cursor DESC LIMIT 1))`;
 
 /** Short read-only snapshot; rowid is the original persistent allocation order, never a JS number. */
 export function readDirectory(
@@ -487,13 +489,12 @@ export function readDirectory(
                     AND json_type(x.json,'$.stableResult.details.cwdChanged')='false'
                     AND json_extract(x.json,'$.stableResult.details.operation.ownerExecutionId')=json_extract(x.json,'$.ownerExecutionId')
                   ELSE 0 END) AS activity_created_worktree,
-              ${eventTimeSql(db, 'e', activityUpdatedAt)} AS activity_updated_at
+              ${latestActivityTime(db)} AS activity_updated_at
             FROM roots s
             LEFT JOIN run r ON r.rowid=COALESCE(
               (SELECT rowid FROM run WHERE session_id=s.id AND is_active=1),
               (SELECT rowid FROM run WHERE session_id=s.id ORDER BY rowid DESC LIMIT 1)
             )
-            ${activityEventJoin(db)}
             ORDER BY CAST(s.directory_seq AS INTEGER)`,
             ...(recentKeys
               ? [afterSeq, JSON.stringify(recentKeys)]
