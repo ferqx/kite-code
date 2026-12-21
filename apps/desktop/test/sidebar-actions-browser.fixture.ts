@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { type Browser, expect, type Locator, type Page } from 'playwright/test';
 import type {} from './session-shell-browser.fixture';
+import { verifyScrolledFoldReversal } from './sidebar-fold-compositor.fixture';
 import {
   verifyLeftDividerResize,
   verifyReadingColors,
@@ -489,15 +490,42 @@ async function verifySessionSidebarOrganization(
       const content = await foldContent(toggle);
       await content.evaluate((element) => {
         const heights: number[] = [];
+        const blankRows: number[] = [];
         let frame = 0;
         const sample = () => {
-          heights.push(element.getBoundingClientRect().height);
+          const bounds = element.getBoundingClientRect();
+          heights.push(bounds.height);
+          const viewport = element.closest('[data-slot="scroll-area-viewport"]')!;
+          const view = viewport.getBoundingClientRect();
+          const list = element.querySelector('.sidebar-virtual-session-list');
+          if (list && bounds.height > 0) {
+            const top = list.getBoundingClientRect().top;
+            const bottom = Math.min(
+              bounds.bottom,
+              view.bottom,
+              list.getBoundingClientRect().bottom,
+            );
+            const first = Math.max(0, Math.ceil((Math.max(view.top, bounds.top) - top) / 34));
+            const last = Math.floor((bottom - top - 16) / 34);
+            const mounted = new Set(
+              Array.from(list.querySelectorAll<HTMLElement>('.sidebar-virtual-row'))
+                .filter((row) =>
+                  row.querySelector('.session-row')?.checkVisibility({
+                    checkVisibilityCSS: true,
+                    contentVisibilityAuto: true,
+                  }),
+                )
+                .map((row) => Number.parseFloat(row.style.top)),
+            );
+            for (let index = first; index <= last; index++)
+              if (!mounted.has(index * 34)) blankRows.push(index);
+          }
           frame = requestAnimationFrame(sample);
         };
         sample();
         Reflect.set(element, 'finishFoldSample', () => {
           cancelAnimationFrame(frame);
-          return [...heights, element.getBoundingClientRect().height];
+          return { heights: [...heights, element.getBoundingClientRect().height], blankRows };
         });
       });
       if (key) await toggle.press(key);
@@ -511,9 +539,14 @@ async function verifySessionSidebarOrganization(
       await expect
         .poll(() => content.evaluate((element) => element.getAnimations().length))
         .toBe(0);
-      const heights = await content.evaluate(
-        (element) => Reflect.get(element, 'finishFoldSample')() as number[],
+      const { heights, blankRows } = await content.evaluate(
+        (element) =>
+          Reflect.get(element, 'finishFoldSample')() as {
+            heights: number[];
+            blankRows: number[];
+          },
       );
+      assert.deepEqual(blankRows, [], 'Visible virtual rows during the fold');
       const [before] = heights;
       const after = heights.at(-1);
       const fullHeight = expanded ? after : before;
@@ -1013,7 +1046,7 @@ async function verifySessionSidebarOrganization(
     await expect(row('Session B')).toBeVisible();
     await page.evaluate(() => {
       const fixture = window.sessionShellFixture;
-      for (let index = 0; index < 27; index++) fixture.registerSession(`fold-session-${index}`);
+      for (let index = 0; index < 58; index++) fixture.registerSession(`fold-session-${index}`);
       const request = fixture.bridge.request.bind(fixture.bridge);
       let open = true;
       const paged = (directory: import('../src/native-bridge').NativeDirectory) => ({
@@ -1048,22 +1081,45 @@ async function verifySessionSidebarOrganization(
     await expect(workspaceToggle).toBeVisible();
     const workspaceContent = await foldContent(workspaceToggle);
     const more = workspaceContent.locator('.session-load-more');
-    await more.click();
-    await more.click();
+    for (let page = 0; page < 5; page++) await more.click();
     await expect(workspaceContent.locator('.sidebar-virtual-session-list')).toBeAttached();
 
-    // Reverse a close while it is still in flight. The page must stay mounted.
+    const viewport = page.locator('.workspace-directory > [data-slot="scroll-area-viewport"]');
+    const rows = workspaceContent.locator('.session-row:not(.session-load-more)');
+    await rows.first().focus();
+    await page.keyboard.press('End');
+    await expect(more).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(rows.last()).toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(rows.first()).toBeFocused();
+    await viewport.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+
+    // Reverse a close while it is still in flight. The same live row must survive.
+    const stableRow = await rows.first().elementHandle();
     await workspaceToggle.evaluate(async (button: HTMLButtonElement) => {
       button.click();
       await new Promise(requestAnimationFrame);
       button.click();
     });
+    assert.ok(await stableRow?.evaluate((row) => row.isConnected));
+    await stableRow?.dispose();
     await expect(workspaceToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(workspaceContent.locator('.sidebar-virtual-session-list')).toBeAttached();
     await expect
       .poll(() => workspaceContent.evaluate((element) => element.getAnimations().length))
       .toBe(0);
     assert.equal(await workspaceContent.getAttribute('data-close-height'), null);
+    await verifyScrolledFoldReversal(page, projectToggle, more);
+    await viewport.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    await expect(workspaceContent.locator('.sidebar-virtual-row').first()).toHaveCSS('top', '0px');
+    await verifyFoldMotion(projectToggle, false);
+    await verifyFoldMotion(projectToggle, true, 'Enter');
+    await expect(workspaceContent.locator('.sidebar-virtual-session-list')).toBeAttached();
 
     await verifyFoldMotion(workspaceToggle, false);
     await expect(workspaceContent).toHaveAttribute('data-close-height', '0');

@@ -1,4 +1,3 @@
-import { defaultRangeExtractor, type Range, useVirtualizer } from '@tanstack/react-virtual';
 import {
   type FocusEvent,
   type KeyboardEvent,
@@ -9,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 const rowHeight = 32;
 const rowGap = 2;
@@ -16,37 +16,69 @@ const step = rowHeight + rowGap;
 const overscan = 5;
 const initialRows = 24;
 const viewportSelector = '[data-slot="scroll-area-viewport"]';
-const directoryObservers = new WeakMap<
-  HTMLElement,
-  {
-    observer: IntersectionObserver;
-    subscribers: Map<Element, (visible: boolean) => void>;
-  }
->();
+type RowWindow = { start: number; end: number };
+type Measure = () => (() => void) | undefined;
 
-function observeDirectoryList(element: HTMLElement, setVisible: (visible: boolean) => void) {
+function createDirectoryObserver(viewport: HTMLElement) {
+  const subscribers = new Set<Measure>();
+  const targets = new Map<Element, number>();
+  const update = () => {
+    const changes = [...subscribers].map((measure) => measure()).filter(Boolean);
+    if (!changes.length) return;
+    // Commit the new rows before the browser paints the changed fold height.
+    flushSync(() => {
+      for (const apply of changes) apply?.();
+    });
+  };
+  const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update);
+  viewport.addEventListener('scroll', update, { passive: true });
+  return {
+    subscribers,
+    observe(element: Element) {
+      const count = targets.get(element) ?? 0;
+      if (!count) observer?.observe(element);
+      targets.set(element, count + 1);
+      return () => {
+        const remaining = (targets.get(element) ?? 1) - 1;
+        if (remaining) targets.set(element, remaining);
+        else {
+          targets.delete(element);
+          observer?.unobserve(element);
+        }
+      };
+    },
+    disconnect() {
+      observer?.disconnect();
+      viewport.removeEventListener('scroll', update);
+    },
+  };
+}
+
+const directoryObservers = new WeakMap<HTMLElement, ReturnType<typeof createDirectoryObserver>>();
+
+function observeDirectoryList(element: HTMLElement, measure: Measure) {
   const viewport = element.closest<HTMLElement>(viewportSelector);
-  const Observer = viewport?.ownerDocument.defaultView?.IntersectionObserver;
-  if (!viewport || !Observer) return;
+  if (!viewport) return;
   let entry = directoryObservers.get(viewport);
   if (!entry) {
-    const subscribers = new Map<Element, (visible: boolean) => void>();
-    const observer = new Observer(
-      (entries) => {
-        for (const item of entries) subscribers.get(item.target)?.(item.isIntersecting);
-      },
-      { root: viewport, rootMargin: `${overscan * step}px 0px` },
-    );
-    entry = { observer, subscribers };
+    entry = createDirectoryObserver(viewport);
     directoryObservers.set(viewport, entry);
   }
-  const { observer, subscribers } = entry;
-  subscribers.set(element, setVisible);
-  observer.observe(element);
+  const observer = entry;
+  observer.subscribers.add(measure);
+  const targets = [viewport, element];
+  for (
+    let ancestor = element.parentElement;
+    ancestor && ancestor !== viewport;
+    ancestor = ancestor.parentElement
+  ) {
+    if (ancestor.matches('.sidebar-fold, .workspace-directory-content')) targets.push(ancestor);
+  }
+  const cleanups = targets.map((target) => observer.observe(target));
   return () => {
-    subscribers.delete(element);
-    observer.unobserve(element);
-    if (!subscribers.size) {
+    observer.subscribers.delete(measure);
+    for (const cleanup of cleanups) cleanup();
+    if (!observer.subscribers.size) {
       observer.disconnect();
       directoryObservers.delete(viewport);
     }
@@ -64,88 +96,54 @@ export function useSidebarSessionWindow(
   deferDistantGroups: boolean,
 ) {
   const list = useRef<HTMLElement>(null);
-  const [viewport, setViewport] = useState<HTMLElement | null>(null);
-  const [offset, setOffset] = useState(0);
+  const [windowedRows, setWindowedRows] = useState<RowWindow>();
+  const measured = useRef<RowWindow>(undefined);
   const [intent, setIntent] = useState<string>();
   const [focused, setFocused] = useState<string>();
   const [menu, setMenu] = useState<string>();
-  const [nearViewport, setNearViewport] = useState(
-    () => !deferDistantGroups || typeof window === 'undefined' || !window.IntersectionObserver,
-  );
   const indexesById = useMemo(
     () => new Map(sessions.map((session, index) => [session.sessionId, index])),
     [sessions],
   );
-  const getItemKey = useCallback((index: number) => sessions[index]!.sessionId, [sessions]);
-  const getScrollElement = useCallback(() => viewport, [viewport]);
-  const rangeExtractor = useCallback(
-    (range: Range) => {
-      const indexes = new Set(defaultRangeExtractor(range));
-      for (const key of [selected, intent, focused, menu, moving]) {
-        if (!key) continue;
-        const index = indexesById.get(key) ?? -1;
-        if (index < 0) continue;
-        indexes.add(index);
-        // Keep the next tab stops available when focus walks out of the visible window.
-        if (key === focused) {
-          if (index > 0) indexes.add(index - 1);
-          if (index < range.count - 1) indexes.add(index + 1);
-        }
-      }
-      return [...indexes].sort((left, right) => left - right);
-    },
-    [selected, intent, focused, menu, moving, indexesById],
-  );
-  const virtualizer = useVirtualizer({
-    enabled,
-    useFlushSync: false,
-    useAnimationFrameWithResizeObserver: true,
-    count: sessions.length,
-    getScrollElement,
-    getItemKey,
-    estimateSize: () => rowHeight,
-    gap: rowGap,
-    scrollMargin: offset,
-    overscan,
-    rangeExtractor,
-  });
+  const windowed = enabled || deferDistantGroups;
+  const count = sessions.length;
   useLayoutEffect(() => {
     const element = list.current;
-    if (!enabled || !element) return;
-    const viewport = element.closest<HTMLElement>(viewportSelector);
-    if (!viewport) return;
-    const directory = element.closest<HTMLElement>('.workspace-directory-content');
-    setViewport(viewport);
+    const viewport = element?.closest<HTMLElement>(viewportSelector);
+    if (!windowed || !count || !element || !viewport) return;
+    // Measure the full row track. A clipped list can become visible on the next
+    // frame, so intersection with a moving fold is not a mounting condition.
     const measure = () => {
-      const next = Math.max(
-        0,
-        element.getBoundingClientRect().top -
-          viewport.getBoundingClientRect().top -
-          viewport.clientTop +
-          viewport.scrollTop,
+      if (!viewport.clientHeight) return;
+      const top =
+        viewport.getBoundingClientRect().top +
+        viewport.clientTop -
+        element.getBoundingClientRect().top;
+      const first = Math.min(count, Math.max(0, Math.floor(top / step) - overscan));
+      const last = Math.min(
+        count,
+        Math.max(0, Math.ceil((top + viewport.clientHeight) / step) + overscan),
       );
-      setOffset((prior) => (Math.abs(prior - next) < 0.5 ? prior : next));
+      const start = enabled ? first : 0;
+      const end = enabled ? last : first < last ? count : 0;
+      if (measured.current?.start === start && measured.current.end === end) return;
+      const next = { start, end };
+      return () => {
+        measured.current = next;
+        setWindowedRows(next);
+      };
     };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(viewport);
-    observer.observe(element);
-    if (directory) observer.observe(directory);
-    return () => observer.disconnect();
-  }, [enabled]);
-  useLayoutEffect(() => {
-    const element = list.current;
-    if (!deferDistantGroups || enabled || !element) return;
-    return observeDirectoryList(element, setNearViewport);
-  }, [deferDistantGroups, enabled]);
+    measure()?.();
+    return observeDirectoryList(element, measure);
+  }, [windowed, enabled, count]);
   useLayoutEffect(() => {
     if (!intent) return;
     const target = [...(list.current?.querySelectorAll<HTMLElement>('.session-heading') ?? [])]
       .find((row) => row.dataset.sessionId === intent)
       ?.querySelector<HTMLButtonElement>('.session-row:not(:disabled)');
     if (target) {
-      target.focus();
+      target.scrollIntoView?.({ block: 'nearest' });
+      target.focus({ preventScroll: true });
       setIntent(undefined);
     }
   }, [intent]);
@@ -193,56 +191,42 @@ export function useSidebarSessionWindow(
         (element) => element.dataset.sessionId === id,
       );
       const button = row?.querySelector<HTMLButtonElement>('.session-row');
-      if (button) button.focus();
-      else {
-        virtualizer.scrollToIndex(
-          sessions.findIndex((session) => session.sessionId === id),
-          {
-            align: 'auto',
-          },
-        );
-        setIntent(id);
-      }
+      if (button) {
+        button.scrollIntoView?.({ block: 'nearest' });
+        button.focus({ preventScroll: true });
+      } else setIntent(id);
     }
     return true;
   }
   function renderRows(render: (index: number) => ReactNode) {
-    if (!enabled) {
-      const retained = [selected, intent, focused, menu, moving].some(
-        (id) => id && indexesById.has(id),
-      );
-      if (!deferDistantGroups || nearViewport || retained || !sessions.length)
-        return sessions.map((_, index) => render(index));
+    if (!windowed || !sessions.length) return sessions.map((_, index) => render(index));
+    const start = windowedRows?.start ?? 0;
+    const end = Math.min(windowedRows?.end ?? initialRows, sessions.length);
+    const indexes = new Set<number>();
+    if (enabled) {
+      for (let index = start; index < end; index++) indexes.add(index);
+    } else if (
+      start < end ||
+      [selected, intent, focused, menu, moving].some((id) => id && indexesById.has(id))
+    ) {
+      return sessions.map((_, index) => render(index));
+    } else {
       return <div aria-hidden="true" style={{ height: sessions.length * step - rowGap }} />;
     }
-    const rows = virtualizer.getVirtualItems();
-    const scroll = virtualizer.scrollOffset;
-    const height = viewport?.clientHeight;
-    if (
-      scroll !== null &&
-      height &&
-      (offset > scroll + height + overscan * step ||
-        offset + sessions.length * step < scroll - overscan * step)
-    ) {
-      const retained = [selected, intent, focused, menu, moving].flatMap((id) => {
-        const index = id === undefined ? undefined : indexesById.get(id);
-        return index === undefined ? [] : [index];
-      });
-      return positionedRows(
-        [...new Set(retained)].sort((left, right) => left - right),
-        render,
-      );
+    for (const key of [selected, intent, focused, menu, moving]) {
+      const index = key === undefined ? undefined : indexesById.get(key);
+      if (index === undefined) continue;
+      indexes.add(index);
+      if (key === focused) {
+        // Keep the next tab stops available when focus walks out of the visible window.
+        if (index > 0) indexes.add(index - 1);
+        if (index + 1 < sessions.length) indexes.add(index + 1);
+      }
     }
-    let indexes = rows.map(({ index }) => index);
-    if (!indexes.length) {
-      indexes = rangeExtractor({
-        startIndex: 0,
-        endIndex: Math.min(initialRows - 1, sessions.length - 1),
-        overscan: 0,
-        count: sessions.length,
-      });
-    }
-    return positionedRows(indexes, render);
+    return positionedRows(
+      [...indexes].sort((left, right) => left - right),
+      render,
+    );
   }
   function positionedRows(indexes: number[], render: (index: number) => ReactNode) {
     return (
@@ -252,7 +236,7 @@ export function useSidebarSessionWindow(
       >
         {indexes.map((index) => (
           <div
-            key={getItemKey(index)}
+            key={sessions[index]!.sessionId}
             style={{ top: index * step }}
             className="sidebar-virtual-row"
           >

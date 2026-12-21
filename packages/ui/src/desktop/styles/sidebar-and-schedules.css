@@ -186,9 +186,8 @@
 .kite-client.directory-tooltip > span {
   color: var(--muted-foreground);
 }
-/* Keep real tab stops and sticky headings while skipping offscreen row layout. */
-.kite-client .workspace-directory
-  :is(.space-heading, .session-heading:not(:has([data-slot="spinner"]))) {
+/* Session rows are windowed and must paint as soon as a fold uncovers them. */
+.kite-client .workspace-directory .space-heading {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 32px;
 }

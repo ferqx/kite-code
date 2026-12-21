@@ -1027,6 +1027,8 @@ const Workspace = memo(function Workspace({
     () => sortedSessions.slice(0, visibleCount),
     [sortedSessions, visibleCount],
   );
+  const hasMore = projectSessions.length > visibleCount || workspace.hasMoreSessions;
+  const hasFoldContent = sessions.length > 0 || hasMore || workspace.state === 'unavailable';
   const pageWorkspace = useCallback(
     (kind: 'workspace.open' | 'workspace.close' | 'sessions.more') => {
       for (const workspaceId of workspace.pagingWorkspaceIds ?? [workspace.id])
@@ -1049,7 +1051,8 @@ const Workspace = memo(function Workspace({
       .find(
         (animation) =>
           'transitionProperty' in animation &&
-          animation.transitionProperty === 'grid-template-rows',
+          (animation.transitionProperty === 'height' ||
+            animation.transitionProperty === 'grid-template-rows'),
       );
     if (motion) void motion.finished.then(close, close);
     else close();
@@ -1104,7 +1107,7 @@ const Workspace = memo(function Workspace({
       <SidebarFold
         id={id}
         className="sidebar-sessions"
-        expanded={expanded && !(props.paging && workspace.state === 'idle' && !sessions.length)}
+        expanded={expanded && hasFoldContent}
         clipBelowHeading={workspace.projectless}
         ref={fold}
       >
@@ -1133,7 +1136,7 @@ const Workspace = memo(function Workspace({
           sessionMutationBusy={props.sessionMutationBusy}
           pendingSessionMutationIds={props.pendingSessionMutationIds}
         >
-          {(projectSessions.length > visibleCount || workspace.hasMoreSessions) && (
+          {hasMore && (
             <SidebarNavigationButton
               variant="ghost"
               className="session-row session-load-more"

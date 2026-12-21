@@ -180,9 +180,9 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 长会话目录沿原侧栏滚动区虚拟化。单组超过 24 条已呈现记录时，只挂载视口附近的会话行，保留全部滚动高度；项目多时，短会话组距离视口较远则保留其位置，不挂载组内行。标题、原分组与顺序、展开状态和「显示更多」不变。所选、聚焦、有菜单或正在移动的会话仍有准确操作目标；方向键和 Home／End 按组内的原顺序跨过未挂载行，不改变会话状态。[列表入口](../../../packages/ui/src/desktop/sidebar-session-window.tsx) · [隔离回归](../../../packages/ui/test/isolated/desktop-sidebar-render.test.tsx)
 
-收起项目时，已加载的会话为高度过渡保留到收起完成，随后释放分页。过渡期间重新展开会保留当前页。重新展开已释放的项目时，等待首批会话就绪后再展开内容。减少动态效果时直接切换。 [分页收展浏览器回归](../test/isolated/sidebar-actions-browser.test.ts)
+虚拟行和短组共用侧栏视口的滚动与尺寸观察。窗口按完整行轨道和附近视口计算，折叠裁切仅控制绘制范围。祖先折叠高度变化时，在绘制前补齐即将进入视口的行。支持固有尺寸插值的渲染器在折叠容器自身过渡高度并裁切内容。旧的网格轨道过渡在长列表底部同时缩减滚动范围时，本机 Electron 曾出现会话行已挂载但合成画面闪空。收起项目时，已加载的会话为高度过渡保留到收起完成，随后释放分页。过渡期间重新展开会保留当前页。重新展开已释放的项目时，等待首批会话就绪后再展开内容。减少动态效果时直接切换。 [分页收展浏览器回归](../test/isolated/sidebar-actions-browser.test.ts)
 
-分组吸顶标题沿用侧栏底色和窗口材质。滚动时通过同一滚动时间线移动裁剪边界，并以反向位移保持列表行原位。快速滚动浏览器回归检查实际合成帧，确认行内容没有绘制到吸顶标题下面。 [侧栏样式](../../../packages/ui/src/desktop/styles/sidebar-and-schedules.css) · [浏览器回归](../test/isolated/sidebar-actions-browser.test.ts)
+分组吸顶标题沿用侧栏底色和窗口材质。滚动时通过同一滚动时间线移动裁剪边界，并以反向位移保持列表行原位。快速滚动浏览器回归检查实际合成帧，确认行内容没有绘制到吸顶标题下面。长列表回归从列表底部收起整个「项目」分组，在约一半高度反向展开，逐帧核对会话行仍有绘制。本机 macOS arm64／Electron 44.3.0 使用真实桌面窗口与隔离目录复测六次，115 个合成帧未出现会话区闪空。 [侧栏样式](../../../packages/ui/src/desktop/styles/sidebar-and-schedules.css) · [浏览器回归](../test/isolated/sidebar-actions-browser.test.ts)
 
 桌面首发由 [Main](../electron/conversation.ts) 以同一创建身份绑定首条输入。首条输入应用前，[Store 目录](../../../packages/agent/src/storage/sqlite/directory.ts)保留已发布会话列表，原准备草稿继续可恢复。首发失败或未知保留请求证据；进入会话和核销准备正文需原输入应用事实。
 

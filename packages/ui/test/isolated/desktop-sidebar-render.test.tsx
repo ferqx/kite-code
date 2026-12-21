@@ -576,30 +576,19 @@ test('a long directory group keeps bounded rows while scrolling and keyboard foc
   const f = await fixture();
   const { prototype } = dom.window.Element;
   const height = Object.getOwnPropertyDescriptor(prototype, 'clientHeight')!;
-  const width = Object.getOwnPropertyDescriptor(prototype, 'clientWidth')!;
-  const scrollTo = Object.getOwnPropertyDescriptor(prototype, 'scrollTo');
-  const size = (node: Element) => node.getAttribute('data-slot') === 'scroll-area-viewport';
-  Object.defineProperties(prototype, {
-    clientHeight: {
-      configurable: true,
-      get(this: HTMLElement) {
-        return size(this) ? 340 : height.get!.call(this);
-      },
-    },
-    clientWidth: {
-      configurable: true,
-      get(this: HTMLElement) {
-        return size(this) ? 260 : width.get!.call(this);
-      },
-    },
-    scrollTo: {
-      configurable: true,
-      value(this: HTMLElement, options: ScrollToOptions) {
-        this.scrollTop = options.top ?? this.scrollTop;
-        this.dispatchEvent(new dom.window.Event('scroll'));
-      },
+  const originalBounds = prototype.getBoundingClientRect;
+  Object.defineProperty(prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.matches('[data-slot="scroll-area-viewport"]') ? 340 : height.get!.call(this);
     },
   });
+  prototype.getBoundingClientRect = function () {
+    const viewport = this.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    if (viewport && this.matches('.sidebar-navigation-list'))
+      return new dom.window.DOMRect(0, -viewport.scrollTop, 260, 500 * 34 - 2);
+    return originalBounds.call(this);
+  };
   const sessions: WorkspaceSummary['sessions'] = Array.from({ length: 500 }, (_, index) => ({
     sessionId: String(index),
     displayName: `Session ${index}`,
@@ -646,22 +635,23 @@ test('a long directory group keeps bounded rows while scrolling and keyboard foc
   } finally {
     await f.close();
     Object.defineProperty(prototype, 'clientHeight', height);
-    Object.defineProperty(prototype, 'clientWidth', width);
-    if (scrollTo) Object.defineProperty(prototype, 'scrollTo', scrollTo);
-    else Reflect.deleteProperty(prototype, 'scrollTo');
+    prototype.getBoundingClientRect = originalBounds;
   }
 });
 
 test('a large project directory retains headings and offscreen height without mounting every short group', async () => {
   const f = await fixture();
-  const slot = Object.getOwnPropertyDescriptor(dom.window, 'IntersectionObserver');
-  let callbacks = 0;
-  let active: { callback: IntersectionObserverCallback; targets: Set<Element> } | undefined;
+  const { prototype } = dom.window.Element;
+  const height = Object.getOwnPropertyDescriptor(prototype, 'clientHeight')!;
+  const originalBounds = prototype.getBoundingClientRect;
+  const originalObserver = globalThis.ResizeObserver;
+  const observers = new Map<ResizeObserverCallback, Set<Element>>();
   class Observer {
-    readonly targets = new Set<Element>();
-    constructor(callback: IntersectionObserverCallback) {
-      callbacks++;
-      active = { callback, targets: this.targets };
+    private readonly targets = new Set<Element>();
+    private readonly callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+      observers.set(callback, this.targets);
     }
     observe(target: Element) {
       this.targets.add(target);
@@ -670,13 +660,25 @@ test('a large project directory retains headings and offscreen height without mo
       this.targets.delete(target);
     }
     disconnect() {
-      this.targets.clear();
+      observers.delete(this.callback);
     }
   }
-  Object.defineProperty(dom.window, 'IntersectionObserver', {
+  Object.assign(globalThis, { ResizeObserver: Observer });
+  Object.defineProperty(prototype, 'clientHeight', {
     configurable: true,
-    value: Observer,
+    get(this: HTMLElement) {
+      return this.matches('[data-slot="scroll-area-viewport"]') ? 168 : height.get!.call(this);
+    },
   });
+  let visibleProject = 0;
+  prototype.getBoundingClientRect = function () {
+    const group = this.closest<HTMLElement>('[data-workspace-id]');
+    if (group && this.matches('.sidebar-navigation-list')) {
+      const project = Number(group.dataset.workspaceId?.slice(1));
+      return new dom.window.DOMRect(0, (project - visibleProject) * 400, 260, 168);
+    }
+    return originalBounds.call(this);
+  };
   const workspaces: WorkspaceSummary[] = Array.from({ length: 30 }, (_, index) => ({
     id: `p${index}`,
     label: `Project ${index}`,
@@ -688,27 +690,13 @@ test('a large project directory retains headings and offscreen height without mo
       status: 'idle',
     })),
   }));
-  const sample = (keep: string) => {
-    const entry = active!;
-    entry.callback(
-      [...entry.targets].map(
-        (target) =>
-          ({
-            target,
-            isIntersecting:
-              target.closest<HTMLElement>('[data-workspace-id]')?.dataset.workspaceId === keep,
-          }) as IntersectionObserverEntry,
-      ),
-      {} as IntersectionObserver,
-    );
-  };
   try {
     await f.render({ workspaces, selected: 'p29-4' });
-    expect(callbacks).toBe(1);
+    const fold = f.host.querySelector('[data-workspace-id="p0"] .sidebar-fold')!;
+    const directoryObservers = [...observers].filter(([, targets]) => targets.has(fold));
+    expect(directoryObservers).toHaveLength(1);
     expect(f.host.querySelectorAll('[data-workspace-id]')).toHaveLength(30);
-    expect(f.host.querySelectorAll('.session-heading')).toHaveLength(5);
     const selected = f.row('p29-4');
-    await act(async () => sample('p0'));
     expect(f.host.querySelectorAll('.session-heading')).toHaveLength(10);
     expect(f.row('p29-4')).toBe(selected);
     expect(selected.getAttribute('aria-current')).toBe('page');
@@ -717,12 +705,17 @@ test('a large project directory retains headings and offscreen height without mo
       f.host.querySelector<HTMLElement>('[data-workspace-id="p5"] nav > [aria-hidden="true"]')
         ?.style.height,
     ).toBe('168px');
-    await act(async () => sample('p5'));
+    // An ancestor fold moves groups into view even when the viewport does not scroll.
+    visibleProject = 5;
+    await act(async () => {
+      directoryObservers[0]![0]([], {} as ResizeObserver);
+    });
     expect(f.row('p5-0')).not.toBeNull();
     expect(f.row('p0-0')).toBeNull();
   } finally {
     await f.close();
-    if (slot) Object.defineProperty(dom.window, 'IntersectionObserver', slot);
-    else Reflect.deleteProperty(dom.window, 'IntersectionObserver');
+    Object.assign(globalThis, { ResizeObserver: originalObserver });
+    Object.defineProperty(prototype, 'clientHeight', height);
+    prototype.getBoundingClientRect = originalBounds;
   }
 });

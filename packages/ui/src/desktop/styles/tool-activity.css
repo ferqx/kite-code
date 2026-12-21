@@ -834,6 +834,22 @@
 .kite-client .sidebar-fold {
   transition-property: grid-template-rows, visibility;
 }
+/* Clip at the same box whose height is changing as the scroll range contracts. */
+@supports (interpolate-size: allow-keywords) {
+  .kite-client .sidebar-fold {
+    display: block;
+    height: 0;
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    transition-property: height, visibility;
+  }
+  .kite-client .sidebar-fold[data-state="open"] {
+    height: auto;
+  }
+  .kite-client .sidebar-fold > .collapsible-motion-reveal-inner {
+    overflow: visible;
+  }
+}
 .kite-client .sidebar-fold[data-state="closed"] {
   visibility: hidden;
 }
