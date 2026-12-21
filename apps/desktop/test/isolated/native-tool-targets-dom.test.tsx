@@ -536,6 +536,55 @@ test('legacy browser and Skill rows keep readable names without inventing a purp
   });
 });
 
+test('returning to a cached failed skill preserves its title until the exact receipt is refreshed', async () => {
+  await fixture(async ({ host, render }) => {
+    const { model, receipt, saved } = history(
+      execution('skills.load', '1', { id: 'document-before-commit' }),
+    );
+    saved.status = 'failed';
+    saved.result = { outcome: 'failed', content: receipt.content };
+    const fact = nativeToolMessageFact({
+      execution: saved,
+      message: receipt,
+      messages: [model, receipt],
+      sessionId: 'child',
+    })!;
+    const row = desktopToolMessage(fact, receipt.id, receipt.content);
+    const presentation = new NativeToolPresentation();
+    const title = () => host.querySelector('.tool-activity-title')?.textContent;
+    await render(presentation.project('child', [row], [fact], []));
+    expect(title()).toBe('技能加载失败');
+    await render(presentation.project('other', [], [], []));
+    const pending = presentation.project('child', [{ ...row, status: undefined }], [], []);
+    expect(pending[0]).toMatchObject({ executionUnconfirmed: true, retainedVerifiedReceipt: true });
+    await render(pending);
+    expect(title()).toBe('技能加载失败');
+    expect(host.textContent).toContain('document-before-commit');
+    await render(presentation.project('child', [row], [fact], []));
+    expect(title()).toBe('技能加载失败');
+    const corrected = nativeToolMessageFact({
+      execution: {
+        ...saved,
+        status: 'succeeded',
+        resultRevision: '2',
+        result: { outcome: 'succeeded', content: receipt.content },
+      },
+      message: receipt,
+      messages: [model, receipt],
+      sessionId: 'child',
+    })!;
+    await render(
+      presentation.project(
+        'child',
+        [desktopToolMessage(corrected, receipt.id, receipt.content)],
+        [corrected],
+        [],
+      ),
+    );
+    expect(title()).toBe('已加载技能');
+  });
+});
+
 test('built-in skill names match the catalogue from live activity through history', async () => {
   await fixture(async ({ host, render }) => {
     for (const [definition, input, target] of [

@@ -28,7 +28,7 @@
 
 [交互组件](../../../packages/ui/src/desktop/visualize/viewer.tsx)在固定的无脚本 iframe 内挂载受控 React 组件。会话从页面移除时浏览器会释放子文档。[预览](../../../packages/ui/src/desktop/visualize/frame.tsx)重新挂入时，在首帧绘制前同步装入安全策略、样式和内容。预览只同步客户端滚动条的宽度、滑块颜色与悬停颜色。点阵固定在画布底层，图表弱化纹理，强制颜色模式沿用系统滚动条。导出重新渲染所选参数，离线脚本只有随客户端提供并按摘要限定的交互代码。页面不能访问网络和宿主能力。图表 CSV 将可能被电子表格当作公式的标签按文本处理。
 
-[稿号选择器](../../../packages/ui/src/desktop/visualize/controls.tsx)与[导出菜单](../../../packages/ui/src/desktop/visualize/export-menu.tsx)使用公共选择浮层和下拉菜单，放大时挂在原 dialog 内。[参数面板](../../../packages/ui/src/desktop/visualize/inspector-popup.tsx)在会话消息区内独立显示，放大后随当前画布移入 dialog。拖动时逐渐靠近边缘，松手后按横纵方向分别吸附。贴边后随侧栏及窗口尺寸变化重新定位，开启减少动态效果时直接就位。点击其他区域、试用预览和打开菜单不会收起面板。同一会话只显示一个参数面板，调整另一份稿件时切换目标。
+[稿号选择器](../../../packages/ui/src/desktop/visualize/controls.tsx)与[导出菜单](../../../packages/ui/src/desktop/visualize/export-menu.tsx)使用公共选择浮层和下拉菜单，放大时挂在原 dialog 内。[参数面板](../../../packages/ui/src/desktop/visualize/inspector-popup.tsx)在会话消息区内独立显示，放大后随当前画布移入 dialog。拖动时逐渐靠近边缘，松手后按横纵方向分别吸附。贴边后由容器对应边直接定位，放大、退出放大及调整侧栏或窗口尺寸时保持吸附，不等待下一次尺寸通知。开启减少动态效果时直接就位。点击其他区域、试用预览和打开菜单不会收起面板。同一会话只显示一个参数面板，调整另一份稿件时切换目标。
 
 「复制图片」用该侧的版本、当前参数、主题和选中数据点生成独立预览。[位图](../../../packages/ui/src/desktop/visualize/bitmap.ts)按内容扩展到完整侧栏或图表，通常以两倍分辨率输出。工具栏、临时输入和搜索内容不进入图片。复制成功短暂显示对勾，失败时可以从菜单再次复制。剪贴板由[窗口端口](input-and-startup.md#原消息复制与标题栏缩放)写入。
 
@@ -599,7 +599,7 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 首窗发布可读消息时，同一已选主会话的草稿可编辑。模型、权限及操作准备继续更新各自控件，发送、文件及控制操作仍按当前权限和原会话水位复核。主、子工具面板共用按确切展开状态挂载的内容，流式更新中打开工具会保持当前阅读位置。 [首窗与输入交接](../src/native.tsx) · [工具详情展示](../../../packages/ui/src/desktop/DeferredProcessContent.tsx) · [剩余设计与验收](../../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
 
-完整回复经原作用域与正文摘要校验后立即可读，长 Markdown 在同一消息行补上格式。[会话展示准备](../src/native-history-preparation.ts)按 Store 与 Agent Session 分配独立 Web Worker。各 Agent 的历史行投影与长 Markdown 准备使用自己的队列，取消当前同步计算会退役所属线程。保留最多两个空闲线程以加速回访，展示树按原 ConversationCache 预算保留。读取消、Worker 失败和超时时保留已核实正文。图片字节由主窗口可信 frame 提交解码。 [正文渲染](../src/native-model-output-message.tsx) · [渲染读队列](../src/native-read-worker.ts) · [图片授权](../electron/image-display-host.ts)
+[首次打开已有会话](../test/session-cache-performance-browser-runner.fixture.ts)时，已结束回复从预览换成完整正文的同一次布局中，阅读区按原跟随状态对齐底部或恢复手动阅读锚点。`--cold-widths` 在默认缩放的不同窗口宽度下，从正文首个可见帧开始核对操作栏的可见性和位置，覆盖深色窗口下的子 Agent 自动汇总，并在同一屏幕区域对比预览和全文的复制、分支、时间像素。完整回复经原作用域与正文摘要校验后立即可读，长 Markdown 在同一消息行补上格式。[会话展示准备](../src/native-history-preparation.ts)按 Store 与 Agent Session 分配独立 Web Worker。各 Agent 的历史行投影与长 Markdown 准备使用自己的队列，取消当前同步计算会退役所属线程。保留最多两个空闲线程以加速回访，展示树按原 ConversationCache 预算保留。读取消、Worker 失败和超时时保留已核实正文。图片字节由主窗口可信 frame 提交解码。 [正文渲染](../src/native-model-output-message.tsx) · [渲染读队列](../src/native-read-worker.ts) · [图片授权](../electron/image-display-host.ts)
 
 子详情把正文增量绑定到当前 Store、父会话、选择代次及原子派发。摘要已持有准确派发时，子详情按 Main 确认的独立读取资格打开。父会话的正文、输入区和控制事实可以继续准备。游标读取沿已经核实的子详情身份继续。Main 以已核验的子消息、运行与模型执行标识准入[实时正文预览](../electron/child-reply-preview.ts)，在回包时复核。前台子详情只按帧展示与已保存前缀一致的公开增量，复制仍取已核实的正文。子回复在流式更新、完成和重开时都使用同一 Markdown 组件。大体积已完成正文在读取时用所属 Agent 的 Worker 预解析，失败时由组件解析。 [子详情读者](../src/native-environment.tsx) · [Main 读取范围](../electron/background.ts)
 

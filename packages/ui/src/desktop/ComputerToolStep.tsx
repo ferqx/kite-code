@@ -12,10 +12,11 @@ import {
 import { DeferredProcessContent } from './DeferredProcessContent';
 import { useTranslation } from './i18n';
 import { approvalLabel, computerTargetLabel, ToolApproval, toolIcon } from './tool-activity-labels';
+import { canDisplayToolOutcome } from './tool-receipt-display';
 import type { Message } from './types';
 
 function completedResult(step: Message) {
-  if (step.status !== 'completed' || step.executionUnconfirmed) return;
+  if (step.status !== 'completed' || !canDisplayToolOutcome(step)) return;
   try {
     const result = JSON.parse(step.text);
     if (typeof result?.output === 'string' && 'value' in result && Number.isInteger(result.actions))

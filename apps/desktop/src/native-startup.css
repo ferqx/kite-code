@@ -26,6 +26,6 @@ html[data-native-window]:is(
 }
 .desktop-startup-content p {
   color: var(--muted-foreground);
-  line-height: 1.6;
+  line-height: round(nearest, 1.6em, 1px);
   overflow-wrap: anywhere;
 }

@@ -1,4 +1,5 @@
 import { displayText } from './i18n';
+import { canDisplayToolOutcome } from './tool-receipt-display';
 
 import type { Message, WebFetchBatchPage } from './types';
 
@@ -14,7 +15,7 @@ export function webFetchBatchDisplay(message: Message): WebFetchBatchDisplay | u
   if (
     message.toolName !== 'web_fetch' ||
     !message.settled ||
-    (message.executionUnconfirmed && !message.retainedVerifiedReceipt) ||
+    !canDisplayToolOutcome(message) ||
     message.dispatchCommitted === false ||
     message.decisionRefresh ||
     message.toolStopping ||

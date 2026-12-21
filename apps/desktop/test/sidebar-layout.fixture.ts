@@ -593,6 +593,7 @@ export async function verifyWindowsBackdropLayout(
         tabs.evaluate((button) => ({
           background: getComputedStyle(button).backgroundColor,
           icon: button.querySelector('svg')!.innerHTML,
+          filled: !!button.querySelector('svg path[fill="currentColor"]'),
         }));
       const closedAppearance = await tabsAppearance();
       await tabs.click();
@@ -612,7 +613,9 @@ export async function verifyWindowsBackdropLayout(
       results.push({ width, detailsOpen: true, modes: await verifyLayout(width) });
       await page.mouse.move(600, 300);
       const openAppearance = await tabsAppearance();
-      assert.equal(openAppearance.icon, closedAppearance.icon);
+      assert.equal(closedAppearance.filled, false);
+      assert.equal(openAppearance.filled, true);
+      assert.notEqual(openAppearance.icon, closedAppearance.icon);
       await expect
         .poll(async () => (await tabsAppearance()).background)
         .not.toBe(closedAppearance.background);

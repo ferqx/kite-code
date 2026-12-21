@@ -173,6 +173,7 @@ export async function verifySettings(sample: {
     ...(navigationLabels.includes('网页搜索') ? ['网页搜索'] : []),
     '电脑操控',
     '浏览器',
+    '网络',
   ]);
   const navigationAlignment = await settingsNavigation.getByRole('button').evaluateAll((nodes) =>
     nodes.map((node) => {
@@ -928,7 +929,7 @@ export async function verifySettings(sample: {
     await back.click();
     await page.locator('.desktop-settings-dialog').waitFor({ state: 'hidden' });
     await expectResume();
-    assert.equal(await input.textContent(), draft);
+    assert.equal(await input.inputValue(), draft);
     await stage('settings-default-setup-closed');
     await openSettings();
     await category('提供商与模型');
@@ -1047,7 +1048,7 @@ export async function verifySettings(sample: {
     await back.click();
     await page.locator('.desktop-settings-dialog').waitFor({ state: 'hidden' });
     await expectResume();
-    assert.equal(await input.textContent(), draft);
+    assert.equal(await input.inputValue(), draft);
     await openSettings();
     await category('提供商与模型');
     await unresolved.getByRole('button', { name: '查看结果', exact: true }).waitFor();
@@ -1259,7 +1260,7 @@ export async function verifySettings(sample: {
     await page.locator('.desktop-settings-dialog').waitFor({ state: 'hidden' });
     await expectResume();
     await stage('settings-queue-closed');
-    assert.equal(await input.textContent(), draft);
+    assert.equal(await input.inputValue(), draft);
     await openSettings();
     await category('提供商与模型');
     await manager('Fixture Connection Updated').click();
@@ -1332,20 +1333,20 @@ export async function verifySettings(sample: {
     };
   }
   const categoryChecks = [];
-  for (const name of ['常规', '外观', '插件', '提供商与模型']) {
-    await category(name, name === '插件');
+  for (const name of ['常规', '外观', '网络', '提供商与模型']) {
+    await category(name, name === '网络');
     const pressed = await settingsNavigation
       .locator('button[aria-pressed="true"]')
       .allTextContents();
     assert.deepEqual(pressed, [name]);
     await stage(`settings-category-${name}`);
-    categoryChecks.push({ category: name, pressed, keyboard: name === '插件' });
+    categoryChecks.push({ category: name, pressed, keyboard: name === '网络' });
   }
   await back.click();
   await page.locator('.desktop-settings-dialog').waitFor({ state: 'hidden' });
   await expectResume();
   await stage('settings-returned');
-  assert.equal(await input.textContent(), draft);
+  assert.equal(await input.inputValue(), draft);
   assert.equal(await input.evaluate((node, original) => node === original, originalInput), true);
   assert.equal(
     await page
@@ -1376,7 +1377,7 @@ export async function verifySettings(sample: {
   await page.locator('.desktop-settings-dialog').waitFor({ state: 'hidden' });
   await expectResume();
   await stage('settings-keyboard-returned');
-  assert.equal(await input.textContent(), draft);
+  assert.equal(await input.inputValue(), draft);
   assert.deepEqual(await conversationReads(), reads);
   if (settingsModels) {
     const beforePreparing = await page.evaluate(

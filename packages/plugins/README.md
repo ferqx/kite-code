@@ -8,7 +8,7 @@
 
 - [标准 MCP 应用](src/catalogue/standard-mcp.ts)集中声明应用 ID、版本化 HTTPS 端点、认证方式、分类和示例。Microsoft Learn 使用 `auto`，GitBook 使用 `oauth`，Context7 使用 `bearer` 和密钥指南。目录和发布表从这份声明生成。已发布的端点、认证方式与版本须保持兼容，品牌资源和翻译沿用现有入口。
 - [发布声明](src/releases.ts)：固定的插件版本与端点；声明的解析及安装仍由 Service 执行。
-- [品牌资源](src/brand/)、[封面](assets/cover/)和[插件页面样式](assets/styles/)：随桌面打包，不在运行时请求外部图源。
+- [品牌资源](src/brand/)、[封面](assets/cover/)和[插件页面样式](assets/styles/)：随桌面打包，不在运行时请求外部图源。市场卡片、技能详情和连接表单沿用[桌面布局规则](../ui/README.md#模块入口)，默认 16px 根字号下的字号和间距按整数 CSS 像素设计。
 - [工具预览同步脚本](scripts/sync-plugin-tools.ts)：`cd packages/plugins && bun run sync:tools`。
 
 本包不读凭据、不发起授权、不执行工具。桌面保留窗口、React 页面及 IPC，Service 保留安装事务、账号、OAuth 和生命周期。通用 MCP 执行、技能与全局网络设置不依赖本包。

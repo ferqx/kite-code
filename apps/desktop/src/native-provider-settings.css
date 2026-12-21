@@ -9,7 +9,7 @@
   max-inline-size: 100%;
 }
 .kite-client .web-search-sources ul {
-  padding-inline-start: 1.25em;
+  padding-inline-start: round(nearest, 1.25em, 1px);
 }
 .kite-client .web-search-sources a {
   text-decoration: underline;
@@ -17,13 +17,13 @@
 
 /* Ordinary search is an inline reading trail, not a second results panel. */
 .kite-client .web-search-receipt {
-  margin: 0.13rem 0 0.32rem;
+  margin: 0.125rem 0 0.3125rem;
   color: var(--foreground);
 }
 .kite-client .search-receipt-query,
 .kite-client .search-receipt-status {
   display: block;
-  margin: 0 0 0.32rem;
+  margin: 0 0 0.3125rem;
   color: var(--muted-foreground);
 }
 .kite-client .search-receipt-viewport {
@@ -35,7 +35,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.32rem 0.42rem;
+  gap: 0.3125rem 0.4375rem;
   padding: 0;
   margin: 0;
   list-style: none;
@@ -47,17 +47,17 @@
 .kite-client .web-search-receipt .search-source-link {
   display: inline-flex;
   align-items: center;
-  gap: 0.33rem;
+  gap: 0.3125rem;
   box-sizing: border-box;
   max-width: 100%;
   min-height: 24px;
-  padding: 0.13rem 0.52rem;
-  border-radius: 0.45rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.4375rem;
   background: color-mix(in srgb, var(--foreground) 5%, transparent);
   color: color-mix(in srgb, var(--foreground) 48%, var(--muted-foreground));
   text-decoration: none;
-  font-size: 0.8rem;
-  line-height: 1.23rem;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
   font-weight: 400;
 }
 .kite-client .web-search-receipt .search-source-link:hover,
@@ -150,7 +150,7 @@
   color: var(--muted-foreground);
   font-size: 10px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: 14px;
   white-space: nowrap;
 }
 .kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-status-dot {
@@ -330,7 +330,7 @@
 .kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-field-error {
   margin: 7px 0 0;
   font-size: 11px;
-  line-height: 1.6;
+  line-height: 18px;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
@@ -506,7 +506,7 @@
   > span {
   color: var(--muted-foreground);
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 17px;
   overflow-wrap: anywhere;
 }
 .kite-client
@@ -851,7 +851,7 @@
   background: var(--background);
   color: var(--muted-foreground);
   font-size: 10px;
-  line-height: 1.7;
+  line-height: 17px;
 }
 .kite-client .desktop-settings .catalogue-settings .catalogue-details {
   margin-top: 12px;
@@ -869,7 +869,7 @@
 }
 .kite-client .desktop-settings .settings-catalogue-details {
   font-size: var(--ui-text-size);
-  line-height: 1.7;
+  line-height: round(nearest, 1.7em, 1px);
   overflow-wrap: anywhere;
 }
 .kite-client .desktop-settings .settings-catalogue-details dt {

@@ -2,7 +2,7 @@
   min-inline-size: 0;
 }
 .kite-client .web-search-preferences .settings-row small {
-  min-block-size: 1.5em;
+  min-block-size: round(nearest, 1.5em, 1px);
 }
 .kite-client .search-provider-trigger {
   inline-size: min(14rem, 45%);

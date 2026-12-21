@@ -249,10 +249,17 @@ async function checkInspector(page: Page, artifact: string) {
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'hidden' });
   await checkEdges('right', 'bottom');
+  await click('隐藏会话摘要');
   await page.setViewportSize({ width: 400, height: 490 });
   await page.waitForFunction(() => {
     const grid = document.querySelector('.kv-adjust .kv-grid');
-    return !!grid && grid.scrollHeight > grid.clientHeight;
+    // The sidebar finishes restoring its width after the grid starts scrolling.
+    const viewport = document.querySelector('.conversation-viewport')!;
+    return (
+      !!grid &&
+      grid.scrollHeight > grid.clientHeight &&
+      viewport.getBoundingClientRect().left >= 199
+    );
   });
   await checkEdges('left', 'right', 'top', 'bottom');
   const header = await panel.locator('.kv-handle').boundingBox();
@@ -264,9 +271,11 @@ async function checkInspector(page: Page, artifact: string) {
   await page.setViewportSize({ width: 320, height: 540 });
   await checkEdges('left', 'right');
   await page.setViewportSize({ width: 1420, height: 960 });
-  await page.waitForFunction(
-    () => document.querySelector('.kv-adjust')!.getBoundingClientRect().width === 315,
-  );
+  await click('显示会话摘要');
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.kv-adjust')!.getBoundingClientRect();
+    return box.width === 315 && box.right < innerWidth - 300;
+  });
   await checkEdges('right', 'bottom');
   await click('放大预览');
   await page.locator('.kv-viewer:modal .kv-adjust').waitFor();
@@ -659,10 +668,13 @@ export async function verifyVisualize(browser: Browser, url: URL, artifact: stri
     assert((await box.locator('.kv-canvas').boundingBox())!.height < 60);
     await click('展开预览');
     await choose('切换此处版本', 1, '输入框');
+    // The summary overlays the canvas at narrow widths.
+    await click('隐藏会话摘要');
     await checkInlineLayout(page, 800);
     await checkInlineLayout(page, 400);
     await shot('inline-narrow');
     await checkInlineLayout(page, 1420);
+    await click('显示会话摘要');
     assert(await original.evaluate((el) => el.isConnected));
     assert.equal(await preview.inputValue(), '只留在预览里');
     await page.evaluate(() => window.sessionShellFixture.refresh(true));

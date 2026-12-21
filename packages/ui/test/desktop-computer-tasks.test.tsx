@@ -73,6 +73,9 @@ test('computer groups have their own disclosure and keep ordered titles across c
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     await act(async () => toggle.click());
     expect(host.querySelector('.computer-tool-result')?.textContent).toBe('0');
+    await draw([{ ...first, executionUnconfirmed: true, retainedVerifiedReceipt: true }, second]);
+    expect(host.querySelector('.computer-tool-trigger')).toBe(toggle);
+    expect(host.querySelector('.computer-tool-result')?.textContent).toBe('0');
     const reasoning: Message = {
       role: 'thinking',
       id: 'reason',

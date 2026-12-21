@@ -16,7 +16,7 @@
   background: var(--background);
   color: var(--foreground);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 20px;
 }
 
 .workspace-changes-toolbar {
@@ -280,7 +280,7 @@
 
 .workspace-change-line-counts {
   display: inline-flex;
-  gap: 0.5em;
+  gap: round(nearest, 0.5em, 1px);
   font-size: var(--workspace-change-count-size);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -429,7 +429,7 @@
   border: 0;
   background: transparent;
   color: light-dark(#755520, #d6ae73);
-  font: 600 11px / 1.2 var(--font-mono, monospace);
+  font: 600 11px / 13px var(--font-mono, monospace);
 }
 
 .workspace-change-tree-status :is([data-git-status="A"], [data-git-status="untracked"]) {

@@ -280,7 +280,7 @@
   .summary-context-tokens dt::before {
     width: 7px;
     height: 7px;
-    margin-block-start: calc((1lh - 7px) / 2);
+    margin-block-start: round(nearest, (1lh - 7px) / 2, 1px);
     border-radius: 2px;
     flex: none;
     background: var(--summary-group-color, var(--border));
@@ -347,7 +347,7 @@
   .summary-change-line-counts {
     display: inline-flex;
     flex: none;
-    gap: 0.5em;
+    gap: round(nearest, 0.5em, 1px);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -555,7 +555,7 @@
 .kite-client .native-plan-steps > li {
   display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: 2.2em minmax(0, 1fr) auto;
+  grid-template-columns: round(nearest, 2.2em, 1px) minmax(0, 1fr) auto;
   align-items: start;
   padding-block: 2px;
 }
@@ -894,7 +894,7 @@
   margin: 0 8px 4px;
   color: var(--muted-foreground);
   font-size: 11px;
-  line-height: 1.35;
+  line-height: 15px;
   overflow-wrap: anywhere;
 }
 .model-effort-option-name {
@@ -1002,7 +1002,7 @@
   field-sizing: content;
   font: inherit;
   font-size: var(--conversation-text-size);
-  line-height: 1.8;
+  line-height: round(nearest, 1.8em, 1px);
   overflow: auto;
   outline: none;
   caret-color: var(--primary);

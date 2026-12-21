@@ -58,6 +58,7 @@ export async function pluginConnectionsFixture(direct = false) {
   });
   const operations: string[] = [];
   const catalogueReads: string[] = [];
+  const catalogueServers: string[] = [];
   const accountReads: string[] = [];
   let snapshot = 'c'.repeat(64);
   const remoteSkills = [
@@ -358,6 +359,7 @@ export async function pluginConnectionsFixture(direct = false) {
         signal.throwIfAborted();
         if (!ready.has(input.serverId)) throw Error('not connected');
         const { query } = input;
+        catalogueServers.push(input.serverId);
         catalogueReads.push(query.operation);
         if (state.replaceCatalogue) {
           snapshot = 'd'.repeat(64);
@@ -599,6 +601,7 @@ export async function pluginConnectionsFixture(direct = false) {
     state,
     operations,
     catalogueReads,
+    catalogueServers,
     accountReads,
     completeBrowserLogin() {
       const entry = [...attempts].find(

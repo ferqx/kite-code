@@ -129,7 +129,7 @@
 .kite-client .approval-application-scope {
   margin: 6px 0 0;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 21px;
   overflow-wrap: anywhere;
 }
 .kite-client .tool-approval-form .approval-actions {
@@ -362,7 +362,7 @@
   font-family: var(--font-mono);
   font-size: 14px;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 20px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--muted-foreground);
@@ -405,7 +405,7 @@
 }
 .kite-client .operation-consent h3 {
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 21px;
   font-weight: 600;
   margin: 10px 0;
   overflow-wrap: anywhere;
@@ -475,12 +475,12 @@
 .kite-client .gui-consent h3 {
   margin: 0;
   font-size: 14px;
-  line-height: 1.55;
+  line-height: 22px;
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 .kite-client .gui-consent bdi {
-  margin-inline: 0.3em;
+  margin-inline: round(nearest, 0.3em, 1px);
   font-weight: 650;
   background: linear-gradient(
     transparent 68%,

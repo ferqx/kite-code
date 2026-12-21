@@ -1,4 +1,5 @@
 import { displayText } from './i18n';
+import { canDisplayToolOutcome } from './tool-receipt-display';
 
 import type { Message } from './types';
 
@@ -80,7 +81,7 @@ export function mcpLoginTraceOutcome(
   const outcomes = new Set<string>();
   let unconfirmedCall = false;
   for (const step of steps) {
-    if (step.role !== 'tool' || !step.settled || step.executionUnconfirmed || !step.mcpLogin)
+    if (step.role !== 'tool' || !step.settled || !canDisplayToolOutcome(step) || !step.mcpLogin)
       continue;
     const label = settledLabels[step.mcpLogin];
     if (!label) continue;

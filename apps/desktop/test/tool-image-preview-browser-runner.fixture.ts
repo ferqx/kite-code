@@ -761,6 +761,11 @@ try {
   assert.equal((await checkpoint('generation-failed')).cards, 0);
   const notice = page.locator('.image-generation-notice');
   assert.match((await notice.textContent())!, /额度不足/);
+  const noticeLine = await notice.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { size: parseFloat(style.fontSize), height: parseFloat(style.lineHeight) };
+  });
+  assert.equal(noticeLine.height, Math.round(noticeLine.size * 1.55));
   assert.equal(
     await page.locator('.conversation-trace-process .image-generation-notice').count(),
     0,

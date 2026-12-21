@@ -97,8 +97,14 @@ async function assertOutputSpacing(reply: Locator, lastBlockSelector: string) {
     };
   }, lastBlockSelector);
   assert.equal(spacing.trim, 'trim-end');
-  assert.ok(Math.abs(spacing.above - spacing.fontSize * 1.6) < 0.1, JSON.stringify(spacing));
-  assert.ok(Math.abs(spacing.below - spacing.fontSize * 0.8) < 0.1, JSON.stringify(spacing));
+  assert.ok(
+    Math.abs(spacing.above - 2 * Math.round(spacing.fontSize * 0.8)) < 0.1,
+    JSON.stringify(spacing),
+  );
+  assert.ok(
+    Math.abs(spacing.below - Math.round(spacing.fontSize * 0.8)) < 0.1,
+    JSON.stringify(spacing),
+  );
   return spacing.above;
 }
 
@@ -310,7 +316,7 @@ try {
         const gap = (before: Element, after: Element) =>
           after.getBoundingClientRect().top - before.getBoundingClientRect().bottom;
         return {
-          expected: parseFloat(getComputedStyle(markdown).fontSize) * 0.8,
+          expected: Math.round(parseFloat(getComputedStyle(markdown).fontSize) * 0.8),
           measured: {
             summaryToText: gap(summary, firstBody),
             betweenParagraphs: gap(paragraph!, nextParagraph!),
@@ -530,7 +536,8 @@ try {
       await latest.waitFor({ state: 'visible' });
       assert.equal(await latest.locator('.output-file-card').count(), 0);
       assert.equal(await messageFooterOpacity(latest), '1');
-      assert.equal(await messageFooterOpacity(first), '0');
+      // Each completed turn keeps its final actions when a newer reply arrives.
+      assert.equal(await messageFooterOpacity(first), '1');
       await page.mouse.move(0, 0);
       assert.equal(
         await messageFooterOpacity(
@@ -545,7 +552,7 @@ try {
         const footer = reply.querySelector(':scope > .message-meta')!;
         return {
           distance: footer.getBoundingClientRect().top - body.getBoundingClientRect().bottom,
-          expected: parseFloat(getComputedStyle(body).fontSize) * 0.8,
+          expected: Math.round(parseFloat(getComputedStyle(body).fontSize) * 0.8),
         };
       });
       assert.ok(Math.abs(textToFooter.distance - textToFooter.expected) < 0.1);

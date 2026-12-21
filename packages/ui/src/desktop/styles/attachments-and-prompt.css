@@ -161,7 +161,7 @@
   gap: 4px;
   flex: 1;
   min-width: 0;
-  line-height: 1.35;
+  line-height: round(nearest, 1.35em, 1px);
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -270,7 +270,7 @@
   color: var(--gallery-text);
   color-scheme: dark;
   box-shadow: none;
-  font: 13px / 1.45 var(--font-ui, var(--font-sans, sans-serif));
+  font: 13px / 19px var(--font-ui, var(--font-sans, sans-serif));
   overscroll-behavior: none;
   user-select: none;
 }
@@ -786,7 +786,7 @@ html[data-platform="macos"] .image-gallery-toolbar {
   box-shadow: none;
   color: var(--foreground);
   font-size: clamp(18px, 4vw, 23px);
-  line-height: 1.25;
+  line-height: round(nearest, 1.25em, 1px);
   user-select: text;
 }
 .kite-client .session-search-input > input::placeholder {

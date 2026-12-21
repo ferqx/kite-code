@@ -76,8 +76,14 @@ export function InspectorPopup({
           (above ? button.top - rect.height - 6 : button.bottom + 6) - bounds.top,
         maxY,
       );
-      panel.style.left = `${x}px`;
-      panel.style.top = `${y}px`;
+      // The dialog can enter the top layer after this layout effect. Keep snapped
+      // edges relative to the host even before ResizeObserver sees its new size.
+      const right = position.current?.x === 'end';
+      const bottom = position.current?.y === 'end';
+      panel.style.left = right ? 'auto' : `${x}px`;
+      panel.style.right = right ? '0' : 'auto';
+      panel.style.top = bottom ? 'auto' : `${y}px`;
+      panel.style.bottom = bottom ? '0' : 'auto';
       if (!release || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       const dx = rect.left - bounds.left - x;
       const dy = rect.top - bounds.top - y;

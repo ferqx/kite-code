@@ -338,10 +338,10 @@ try {
       executablePath: createRequire(import.meta.url)('electron') as string,
       args: [main, `--user-data-dir=${path.join(artifact, 'electron-profile')}`],
     });
+    page = await electron.firstWindow();
     await electron.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 800),
     );
-    page = await electron.firstWindow();
     await page.emulateMedia({ colorScheme: 'light', reducedMotion });
     report.browser = await page.evaluate(() => navigator.userAgent);
   } else {
@@ -399,7 +399,8 @@ try {
   }
   const fixtureUrl = new URL(url);
   if (profileMode) fixtureUrl.searchParams.set('profile', '');
-  if (process.argv.includes('--versioned')) fixtureUrl.searchParams.set('versioned', '');
+  if (process.argv.includes('--versioned') || process.argv.includes('--cold-widths'))
+    fixtureUrl.searchParams.set('versioned', '');
   await page.goto(fixtureUrl.href);
   const ready = async (id: string) => {
     await page.waitForFunction(
@@ -438,10 +439,68 @@ try {
     context.drawImage(image, 0, 0);
     return [...context.getImageData(image.width - 16, 16, 1, 1).data];
   };
+  const checkColdReply = async (page: Page, tag: string) => {
+    await page.waitForFunction(() => window.sessionCachePerformanceFixture.coldFrames.length >= 2);
+    const opening = await page.evaluate(() => window.sessionCachePerformanceFixture.coldFrames);
+    assert.ok(
+      opening.every((frame) => frame.actions),
+      `${tag}: ${JSON.stringify(opening)}`,
+    );
+    const bar = page.locator('.message.assistant .message-meta').last();
+    const originalBar = await bar.elementHandle();
+    await bar.locator('[data-message-fork]').waitFor();
+    await bar.locator('[data-copy-state]').waitFor();
+    await bar.locator('time').waitFor();
+    const box = await bar.boundingBox();
+    assert.ok(box);
+    const clip = {
+      x: Math.floor(box.x) - 4,
+      y: Math.floor(box.y) - 3,
+      width: Math.ceil(box.width) + 8,
+      height: Math.ceil(box.height) + 6,
+    };
+    const pixels = async (name: string) => {
+      const data = await page.screenshot({ clip, path: path.join(artifact, `${tag}${name}.png`) });
+      const image = await canvasPackage.loadImage(data);
+      const context = canvasPackage.createCanvas(image.width, image.height).getContext('2d');
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, image.width, image.height).data;
+    };
+    const before = await pixels('preview');
+    await page.evaluate(() => window.sessionCachePerformanceFixture.releasePreview());
+    await page.waitForFunction(() => window.sessionCachePerformanceFixture.coldFrames.at(-2)?.full);
+    assert.equal(await bar.evaluate((node, original) => node === original, originalBar), true);
+    await originalBar.dispose();
+    const after = await pixels('full');
+    assert.equal(before.length, after.length);
+    let difference = 0;
+    // Allow antialiasing noise smaller than one fully changed pixel across
+    // the entire strip. Even a one-device-pixel shift changes many glyphs.
+    for (let i = 0; i < before.length; i += 4)
+      difference += Math.max(
+        Math.abs(before[i]! - after[i]!),
+        Math.abs(before[i + 1]! - after[i + 1]!),
+        Math.abs(before[i + 2]! - after[i + 2]!),
+      );
+    const dpr = await page.evaluate(() => devicePixelRatio);
+    const frames = await page.evaluate(() => window.sessionCachePerformanceFixture.coldFrames);
+    const drift = Math.max(...frames.map((f) => f.top)) - Math.min(...frames.map((f) => f.top));
+    const gap = Math.max(...frames.map((f) => Math.abs(f.gap)));
+    report.boundaries[tag] = { frames, drift, gap, difference, dpr };
+    console.log(JSON.stringify({ tag, coldFrames: frames.length, drift, gap, difference, dpr }));
+    assert.ok(difference < 255, `${tag}: reply actions changed by ${difference} intensity levels`);
+    assert.ok(
+      frames.every((f) => f.actions) && frames.some((f) => !f.full) && drift === 0 && gap === 0,
+      JSON.stringify(frames),
+    );
+  };
   // Warm all nine pages, confirming each original viewport rather than sleeping
   // a fixed period and assuming asynchronous cache admission has happened.
   for (let index = 0; index < 9; index++) {
     await click(index);
+    if (index === 0 && fixtureUrl.searchParams.has('versioned')) {
+      await checkColdReply(page, 'coldReply');
+    }
     await ready(`s-${index}`);
     await page.evaluate((id) => window.sessionCachePerformanceFixture.remember(id), `s-${index}`);
     scrollBaselines.push(
@@ -717,7 +776,7 @@ try {
     delayedRequest?.settledAt && delayedRequest.settledAt - delayed.paintAt >= 400,
     '500ms selection must remain unconfirmed at the first target paint',
   );
-  if (process.argv.includes('--versioned')) {
+  if (fixtureUrl.searchParams.has('versioned')) {
     const frames = await page.evaluate(() => window.sessionCachePerformanceFixture.returnFrames);
     report.boundaries.returnFrames = frames;
     console.log(JSON.stringify({ returnFrames: frames }));
@@ -987,6 +1046,32 @@ try {
   };
   report.summary = summary;
   report.boundaries.summary = summary;
+  if (process.argv.includes('--cold-widths')) {
+    for (const [width, height, agentSummary] of [
+      [1100, 780, false],
+      [1000, 780, false],
+      [903, 780, false],
+      [1499, 846, true],
+    ] as const) {
+      if (agentSummary) {
+        await page.emulateMedia({ colorScheme: 'dark', reducedMotion });
+        fixtureUrl.searchParams.set('agent-summary', '');
+      }
+      if (electron) {
+        await electron.evaluate(
+          ({ BrowserWindow }, size) =>
+            BrowserWindow.getAllWindows()[0]!.setContentSize(size.width, size.height),
+          { width, height },
+        );
+      } else {
+        await page.setViewportSize({ width, height });
+      }
+      if (agentSummary) await page.goto(fixtureUrl.href);
+      else await page.reload();
+      await click(0);
+      await checkColdReply(page, `cold-${width}`);
+    }
+  }
   if (mode === 'production' && browser && !profileMode) {
     const draftPage = await browser.newPage({
       viewport: { width: 1440, height: 1000 },

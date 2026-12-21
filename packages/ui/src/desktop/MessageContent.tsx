@@ -470,7 +470,11 @@ const MarkdownContent = memo(function MarkdownContent({
   // and before ResizeObserver. Settle through the same reading owner now.
   const synchronizeScroll = useContext(ConversationOutputLayoutContext);
   useLayoutEffect(() => {
-    if (previous?.streaming && text !== previous.text && readActive) synchronizeScroll?.('stream');
+    if (!readActive || previous?.streaming === undefined || text === previous.text) return;
+    if (previous.streaming) synchronizeScroll?.('stream');
+    // A saved preview can acquire its full body without an active turn.
+    // Use the viewport's existing follow/manual policy in this same commit.
+    else synchronizeScroll?.();
   }, [previous?.streaming, previous?.text, text, readActive, synchronizeScroll]);
   // Keep long streaming paragraphs selectable. Only opt in after the browser
   // reports a natural content box, without reading layout on each append.

@@ -162,7 +162,7 @@
 .kite-client .plan-review-title {
   font-size: 20px;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 28px;
 }
 .kite-client .plan-review-document-card {
   gap: 8px;
@@ -408,21 +408,21 @@
   margin-block: calc(var(--markdown-block-gap) * 2) 0;
   color: inherit;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: round(nearest, 1.4em, 1px);
   letter-spacing: -0.015em;
   text-transform: none;
 }
 .kite-client .typeset-chat h1 {
-  font-size: 1.6em;
+  font-size: round(nearest, 1.6em, 1px);
 }
 .kite-client .typeset-chat h2 {
-  font-size: 1.3em;
+  font-size: round(nearest, 1.3em, 1px);
 }
 .kite-client .typeset-chat h3 {
-  font-size: 1.15em;
+  font-size: round(nearest, 1.15em, 1px);
 }
 .kite-client .typeset-chat h4 {
-  font-size: 1.05em;
+  font-size: round(nearest, 1.05em, 1px);
 }
 .kite-client .typeset-chat :where(h5, h6) {
   --markdown-text-color: var(--muted-foreground);
@@ -436,7 +436,7 @@
   font-weight: 600;
 }
 .kite-client .typeset-chat :where(ul, ol) {
-  padding-inline-start: 1.6em;
+  padding-inline-start: round(nearest, 1.6em, 1px);
 }
 .kite-client .typeset-chat ul {
   list-style-type: disc;
@@ -451,16 +451,16 @@
   list-style-type: square;
 }
 .kite-client .typeset-chat li {
-  padding-inline-start: 0.2em;
+  padding-inline-start: round(nearest, 0.2em, 1px);
 }
 .kite-client .typeset-chat li::marker {
   color: var(--muted-foreground);
 }
 .kite-client .typeset-chat li + li {
-  margin-block-start: calc(var(--markdown-block-gap) * 2 / 3);
+  margin-block-start: round(nearest, var(--markdown-block-gap) * 2 / 3, 1px);
 }
 .kite-client .typeset-chat li li + li {
-  margin-block-start: calc(var(--markdown-block-gap) / 2);
+  margin-block-start: round(nearest, var(--markdown-block-gap) / 2, 1px);
 }
 .kite-client
   .typeset-chat
@@ -474,7 +474,7 @@
   margin-block-start: var(--markdown-block-gap);
 }
 .kite-client .typeset-chat li > :where(ul, ol) {
-  margin-block-start: calc(var(--markdown-block-gap) * 2 / 3);
+  margin-block-start: round(nearest, var(--markdown-block-gap) * 2 / 3, 1px);
 }
 .kite-client .typeset-chat ul.contains-task-list {
   padding-inline-start: 0;
@@ -483,29 +483,29 @@
 .kite-client .typeset-chat .task-list-item input[type="checkbox"] {
   inline-size: 1em;
   block-size: 1em;
-  margin-inline: 0 0.6em;
+  margin-inline: 0 round(nearest, 0.6em, 1px);
   vertical-align: calc((1cap - 1em) / 2);
   accent-color: var(--foreground);
 }
 .kite-client .typeset-chat blockquote {
   margin-inline: 0;
-  padding: 0.15em 1em;
+  padding: round(nearest, 0.15em, 1px) 1em;
   border-inline-start: 2px solid var(--markdown-rule);
   border-radius: 0;
   background: transparent;
   color: color-mix(in srgb, var(--foreground) 85%, var(--background));
 }
 .kite-client .typeset-chat blockquote > * + * {
-  margin-block-start: 0.7em;
+  margin-block-start: round(nearest, 0.7em, 1px);
 }
 .kite-client .typeset-chat :not(pre) > code {
-  padding: 0.1em 0.35em;
+  padding: round(nearest, 0.1em, 1px) round(nearest, 0.35em, 1px);
   border: 0;
   border-radius: var(--markdown-inline-code-radius);
   background: var(--markdown-inline-code-background);
   color: inherit;
   font-family: var(--typeset-font-mono, var(--font-mono));
-  font-size: 0.875em;
+  font-size: round(nearest, 0.875em, 1px);
   letter-spacing: 0;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
@@ -520,8 +520,8 @@
   background: var(--markdown-code-background);
   color: var(--foreground);
   font-family: var(--typeset-font-mono, var(--font-mono));
-  font-size: 0.875em;
-  line-height: 1.7;
+  font-size: round(nearest, 0.875em, 1px);
+  line-height: round(nearest, 1.7em, 1px);
   font-variant-ligatures: none;
   letter-spacing: 0;
   white-space: pre;
@@ -583,8 +583,8 @@
   border: 0;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 0.9em;
-  line-height: 1.65;
+  font-size: round(nearest, 0.9em, 1px);
+  line-height: round(nearest, 1.65em, 1px);
   font-variant-numeric: tabular-nums;
 }
 .kite-client .typeset-chat :where(th, td) {
@@ -638,7 +638,7 @@
   display: inline-block;
   width: 1em;
   height: 1em;
-  margin-inline-end: 0.28em;
+  margin-inline-end: round(nearest, 0.28em, 1px);
   vertical-align: calc((1cap - 1em) / 2);
 }
 .kite-client.directory-tooltip.markdown-file-tooltip {
@@ -650,17 +650,17 @@
   outline-offset: 2px;
 }
 .kite-client .typeset-chat hr {
-  margin-block: 1.6em;
+  margin-block: round(nearest, 1.6em, 1px);
   border: 0;
   border-block-start: 1px solid var(--border);
 }
 .kite-client .typeset-chat :where(.footnotes, [data-footnotes]) {
   --markdown-text-color: var(--muted-foreground);
-  margin-block-start: 1.6em;
-  padding-block-start: 0.8em;
+  margin-block-start: round(nearest, 1.6em, 1px);
+  padding-block-start: round(nearest, 0.8em, 1px);
   border-block-start: 1px solid var(--border);
   color: var(--markdown-text-color);
-  font-size: 0.85em;
+  font-size: round(nearest, 0.85em, 1px);
 }
 .kite-client .typeset-chat > :first-child,
 .kite-client .typeset-chat :where(blockquote, th, td) > :first-child,
@@ -681,7 +681,7 @@
   color: inherit;
 }
 .kite-client .typeset-chat .markdown-alert > * + * {
-  margin-block-start: 0.4em;
+  margin-block-start: round(nearest, 0.4em, 1px);
 }
 .kite-client .typeset-chat .markdown-alert-title {
   --markdown-text-color: var(--markdown-alert-accent);
@@ -689,7 +689,7 @@
   align-items: center;
   gap: 6px;
   color: var(--markdown-text-color);
-  font-size: 0.9em;
+  font-size: round(nearest, 0.9em, 1px);
   font-weight: 600;
 }
 .kite-client .markdown-alert-icon {
@@ -748,7 +748,7 @@
 }
 .kite-client .typeset-chat .katex-display {
   margin: 0;
-  padding-block: 0.5em;
+  padding-block: round(nearest, 0.5em, 1px);
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -756,7 +756,7 @@
   margin: 0;
 }
 .kite-client .typeset-chat .katex {
-  font-size: 1.08em;
+  font-size: round(nearest, 1.08em, 1px);
   text-align: initial;
 }
 .kite-client .typeset-chat .katex-error {

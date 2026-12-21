@@ -131,6 +131,8 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
           lastMargin: getComputedStyle(last).marginBottom,
           bottomGap: body.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom,
           heading: heading && {
+            size: getComputedStyle(heading).fontSize,
+            line: getComputedStyle(heading).lineHeight,
             marginTop: getComputedStyle(heading).marginTop,
             marginBottom: getComputedStyle(heading).marginBottom,
             paddingBottom: getComputedStyle(heading).paddingBottom,
@@ -143,6 +145,14 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
       assert.equal(edges.bottomGap, 8, source);
       if (edges.heading) {
         const followed = source.endsWith('后续正文');
+        if (source.startsWith('## ')) {
+          assert.equal(edges.heading.size, '18px');
+          assert.equal(edges.heading.line, '25px');
+        }
+        if (source.startsWith('### ')) {
+          assert.equal(edges.heading.size, '16px');
+          assert.equal(edges.heading.line, '25px');
+        }
         assert.equal(edges.heading.marginBottom, followed ? '9px' : '0px', source);
         assert.equal(edges.heading.borderBottom, followed ? '1px' : '0px', source);
         assert.equal(Number.parseFloat(edges.heading.paddingBottom) > 0, followed, source);
@@ -192,8 +202,16 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
       heading: getComputedStyle(element.querySelector('h1')!).fontFamily,
       code: getComputedStyle(element.querySelector('code')!).fontFamily,
     }));
-    const sans =
-      '"Kite UI CJK", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+    // Chromium on macOS can serialize BlinkMacSystemFont as "system-ui".
+    const sans = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.fontFamily =
+        '"Kite UI CJK", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+      document.body.append(probe);
+      const value = getComputedStyle(probe).fontFamily;
+      probe.remove();
+      return value;
+    });
     assert.equal(fontStyles.prose, sans);
     assert.equal(fontStyles.heading, sans);
     assert.match(fontStyles.code, /^ui-monospace,.*Consolas/i);
@@ -236,15 +254,15 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
       };
     });
     assert.deepEqual(spacing, {
-      prose: ['14px', '430', 22.75],
+      prose: ['14px', '430', 23],
       heading: ['21px', '600', 28],
-      label: ['14px', '600', 22.75],
-      inlineCode: '12.88px',
+      label: ['14px', '600', 23],
+      inlineCode: '13px',
       codeBlock: ['12px', '400', 20],
-      quote: ['14px', '400', 22.75],
-      table: ['14px', '430', 22.75],
-      paragraphGap: 11.2,
-      listGap: 11.2,
+      quote: ['14px', '400', 23],
+      table: ['14px', '430', 23],
+      paragraphGap: 11,
+      listGap: 11,
       item: 2,
       fits: true,
     });
@@ -254,6 +272,9 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
       return {
         frame: [style.borderTop, style.borderRight, style.borderBottom, style.borderLeft],
         radius: parseFloat(style.borderTopLeftRadius),
+        rowHeights: [...element.querySelectorAll('tr')].map(
+          (row) => row.getBoundingClientRect().height,
+        ),
         column: getComputedStyle(element.querySelector('th + th')!).borderInlineStartWidth,
         headerRule: getComputedStyle(element.querySelector('thead th')!).borderBlockEnd,
         rowRule: getComputedStyle(element.querySelector('tbody tr + tr td')!).borderBlockStart,
@@ -262,6 +283,10 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
     });
     assert.ok(tableStyle.frame.every((edge) => edge.startsWith('1px solid ')));
     assert.ok(tableStyle.radius > 0);
+    assert.ok(
+      tableStyle.rowHeights.length > 0 && tableStyle.rowHeights.every(Number.isInteger),
+      JSON.stringify(tableStyle),
+    );
     assert.equal(tableStyle.column, '0px');
     assert.ok(tableStyle.headerRule.startsWith('1px solid '));
     assert.equal(tableStyle.headerRule, tableStyle.rowRule);
@@ -1232,26 +1257,26 @@ export async function verifyPromptScenarios() {
       await input.fill('相同草稿');
       await page.getByRole('button', { name: 'Session A', exact: true }).click();
       await input.fill('之前的私有草稿');
-      await input.press('Control+a');
+      await input.press('ControlOrMeta+a');
       await page.keyboard.insertText('相同草稿');
       await page.getByRole('button', { name: 'Session B', exact: true }).click();
       await page.waitForFunction(() => {
         const input = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor');
         return input?.value === '相同草稿' && !input.readOnly;
       });
-      await input.press('Control+z');
+      await input.press('ControlOrMeta+z');
       assert.equal(await promptText(input), '相同草稿');
       await page.getByRole('button', { name: 'Session A', exact: true }).click();
       await input.fill(original);
-      await input.press('Control+a');
+      await input.press('ControlOrMeta+a');
       await page.keyboard.insertText('临时替换样本');
-      await input.press('Control+z');
+      await input.press('ControlOrMeta+z');
       assert.equal(await promptText(input), original);
-      await input.press('Control+y');
+      await input.press(process.platform === 'darwin' ? 'Meta+Shift+z' : 'Control+y');
       assert.equal(await promptText(input), '临时替换样本');
       const edited = original.replace('| 12 |', '| 36 |');
       await input.fill(edited);
-      await input.press('Control+End');
+      await input.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
       await input.press('Shift+Enter');
       assert.equal(await promptText(input), `${edited}\n`);
       const ime = await page.context().newCDPSession(page);

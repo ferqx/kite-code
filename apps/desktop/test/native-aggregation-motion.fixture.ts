@@ -435,7 +435,7 @@ export async function verifyMotion(sample: {
     const style = getComputedStyle(rows[0]!);
     const reconnect = entry.querySelector('.model-connection [data-slot="trace-title"]')!;
     return {
-      gap: parseFloat(style.fontSize) * 0.8,
+      gap: Math.round(parseFloat(style.fontSize) * 0.8),
       lineHeight: parseFloat(style.lineHeight),
       text: reconnect.textContent,
       textChildren: reconnect.childElementCount,

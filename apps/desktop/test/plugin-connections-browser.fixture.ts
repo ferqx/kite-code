@@ -361,6 +361,7 @@ export async function verifyPluginConnections(
     holdSessionRequest,
     ready,
     catalogueReads,
+    catalogueServers,
     accountReads,
     installBundle,
     close: dispose,
@@ -457,6 +458,15 @@ export async function verifyPluginConnections(
       await page.locator('.kite-marketplace-card').count(),
       bundledApps.filter(({ retired }) => !retired).length +
         appConnectionGuides.filter((entry) => entry.googleServices?.length).length,
+    );
+    const cardTitle = page.locator('.kite-marketplace-card-title strong').first();
+    await cardTitle.waitFor({ state: 'attached' });
+    assert.deepEqual(
+      await cardTitle.evaluate((node) => {
+        const { fontSize, lineHeight } = getComputedStyle(node);
+        return [fontSize, lineHeight];
+      }),
+      ['15px', '22px'],
     );
     const identity = (id: string) =>
       page.locator(`[data-marketplace-entry="kite-apps:${id}"] .kite-plugin-identity`);
@@ -941,6 +951,10 @@ export async function verifyPluginConnections(
     await detail.locator('.plugin-tools-heading').getByText('8', { exact: true }).waitFor();
     assert.equal(await detail.getByText('公开目录', { exact: true }).count(), 0);
     assert.ok(!(await detail.innerText()).includes('fixture-token'));
+    const [github] = ready;
+    assert.ok(github);
+    assert.deepEqual(catalogueServers, [github]);
+    assert.deepEqual(catalogueReads, ['tools']);
     await clearToken(page);
     await byName('确认清除').click();
     await field.waitFor();
@@ -1017,6 +1031,9 @@ export async function verifyPluginConnections(
     holdGrant = false;
     await detail.getByText('已连接 Linear').waitFor();
     assert.deepEqual(operations, ['login', 'cancel', 'login', 'cancel', 'login']);
+    const [linear] = ready;
+    assert.ok(linear && linear !== github);
+    const linearReads = () => catalogueReads.filter((_, i) => catalogueServers[i] === linear);
     await screenshot('connected');
     await close();
     await byName('Session A').click();
@@ -1028,6 +1045,8 @@ export async function verifyPluginConnections(
     await page.locator('.prompt-editor-ink span', { hasText: '@Linear' }).waitFor();
     assert.equal(await page.getByRole('dialog').count(), 0);
     assert.equal(await input.inputValue(), `${draft} `);
+    assert.deepEqual(catalogueServers, [github, linear]);
+    assert.deepEqual(linearReads(), ['tools']);
     await screenshot('referenced');
     assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
     installBundle();
@@ -1068,7 +1087,8 @@ export async function verifyPluginConnections(
     await byName('查看 Linear 详情').click();
     await byName('查看服务技能').waitFor();
     assert.equal(await coverImage(), sharedCover, 'connected apps keep the same cover');
-    assert.deepEqual(catalogueReads, ['tools', 'tools']);
+    assert.deepEqual(catalogueServers, [github, linear, linear]);
+    assert.deepEqual(linearReads(), ['tools', 'tools']);
     const scroller = detail.locator('.plugin-entry');
     const inspect = byName('查看 Linear 的 MCP 工具');
     await inspect.scrollIntoViewIfNeeded();
@@ -1159,7 +1179,7 @@ export async function verifyPluginConnections(
     await screenshot('mcp-skills');
     await byName('查看技能 plan-my-day').click();
     await byName('读取技能正文').waitFor();
-    assert.deepEqual(catalogueReads, ['tools', 'tools', 'tools', 'skills']);
+    assert.deepEqual(linearReads(), ['tools', 'tools', 'tools', 'skills']);
     await byName('读取技能正文').click();
     await skillDialog.getByText('按优先级整理', { exact: true }).waitFor();
     await screenshot('mcp-skill-body');
@@ -1170,7 +1190,7 @@ export async function verifyPluginConnections(
     await skillDialog.getByText('动态正文，服务未提供固定摘要。').waitFor();
     await page.keyboard.press('Escape');
     await skillDialog.waitFor({ state: 'detached' });
-    assert.deepEqual(catalogueReads, ['tools', 'tools', 'tools', 'skills', 'skill', 'skill']);
+    assert.deepEqual(linearReads(), ['tools', 'tools', 'tools', 'skills', 'skill', 'skill']);
     state.replaceCatalogue = true;
     await byName('刷新技能').click();
     await detail.getByText('暂时无法获取技能列表').waitFor();

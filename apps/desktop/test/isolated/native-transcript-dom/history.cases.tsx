@@ -1323,7 +1323,28 @@ export function registerHistoryTests() {
       expect(statuses(pending)).toEqual([expect.stringMatching(/^正在汇总子 Agent 结果/)]);
       await render([...original, ...aComplete], [anchor, streamingA]);
       expect(hasMetadata('reply-a')).toBe(false);
+      const preview: Message = {
+        ...aReply,
+        content: 'First',
+        sourceIds: ['summary-output'],
+        outputBody: {
+          kind: 'model_output',
+          executionId: 'summary-output',
+          complete: true,
+          contentBytes: '13',
+          reasoningBytes: '0',
+          toolCallCount: 0,
+        },
+      };
+      await render([...original, aResult, ...aProcess, preview], [anchor, a]);
+      const footer = find('reply-a').querySelector('.message-meta[data-default-visible]');
+      expect(footer).not.toBeNull();
+      expect(hasMetadata('origin-reply')).toBe(false);
+      const copy = footer!.querySelector('[data-copy-state]');
+      expect(copy).not.toBeNull();
       await render([...original, ...aComplete], [anchor, a]);
+      expect(find('reply-a').querySelector('.message-meta')).toBe(footer);
+      expect(footer!.querySelector('[data-copy-state]')).toBe(copy);
       expect(find('reply-a')).toBe(streamingNode);
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
       expect(hasMetadata('origin-reply')).toBe(false);

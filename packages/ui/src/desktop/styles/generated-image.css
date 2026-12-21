@@ -111,7 +111,7 @@
 .kite-client .tool-activity > .image-generation-notice {
   margin: 3px 0 0 20px;
   max-width: 40em;
-  line-height: 1.55;
+  line-height: round(nearest, 1.55em, 1px);
 }
 .kite-client .generated-image[data-pending] {
   border-radius: 24px;

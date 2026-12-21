@@ -258,7 +258,7 @@
     .provider-create-fields
     .provider-field {
     display: grid;
-    grid-template-columns: 5.5em minmax(0, 1fr);
+    grid-template-columns: round(nearest, 5.5em, 1px) minmax(0, 1fr);
     align-items: center;
     font-size: 13px;
     gap: 10px;
@@ -365,7 +365,7 @@
 }
 .kite-client .desktop-settings .provider-connection-fields .provider-editor .provider-field {
   display: grid;
-  grid-template-columns: 5.5em minmax(0, 1fr);
+  grid-template-columns: round(nearest, 5.5em, 1px) minmax(0, 1fr);
   gap: 10px;
   font-size: 13px;
   line-height: 20px;

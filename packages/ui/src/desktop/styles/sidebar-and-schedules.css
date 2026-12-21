@@ -491,7 +491,7 @@
 .utility-page-heading h1 {
   margin: 0;
   font-size: 1.625rem;
-  line-height: 1.385;
+  line-height: round(nearest, 1.385em, 1px);
   font-weight: var(--font-weight-semibold);
   letter-spacing: -0.025em;
 }
@@ -981,7 +981,7 @@
 .kite-client .scheduled-detail-prompt {
   margin: 12px 0 0;
   white-space: pre-wrap;
-  line-height: 1.7;
+  line-height: round(nearest, 1.7em, 1px);
   user-select: text;
 }
 .kite-client .scheduled-detail-history {

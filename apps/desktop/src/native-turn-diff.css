@@ -11,7 +11,7 @@
   padding-block-start: var(--conversation-block-gap);
   color: var(--foreground);
   font-size: var(--conversation-text-size);
-  line-height: 1.5;
+  line-height: round(nearest, 1.5em, 1px);
 }
 .kite-client .turn-diff button:where(:not(.file-diff button)) {
   display: inline-flex;
@@ -135,7 +135,7 @@
 .kite-client .turn-diff .turn-diff-counts {
   display: inline-flex;
   flex: none;
-  gap: 0.5em;
+  gap: round(nearest, 0.5em, 1px);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

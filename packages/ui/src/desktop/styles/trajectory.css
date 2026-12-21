@@ -890,7 +890,7 @@
 .kite-client .trajectory-detail-content p {
   margin: 8px 0 12px;
   font-size: 12px;
-  line-height: 1.75;
+  line-height: 21px;
   overflow-wrap: anywhere;
 }
 .kite-client .trajectory-detail-content h4 {
@@ -906,7 +906,7 @@
   border-radius: 5px;
   background: var(--background);
   font-size: 11px;
-  line-height: 1.7;
+  line-height: 19px;
   overflow: auto;
 }
 .kite-client .trajectory-json {
@@ -960,7 +960,7 @@
   color: var(--foreground);
   font-size: 16px;
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 23px;
 }
 .kite-client .trajectory-request-state {
   flex: 0 0 auto;
@@ -970,7 +970,7 @@
   background: var(--muted);
   color: var(--muted-foreground);
   font-size: 10px;
-  line-height: 1.5;
+  line-height: 15px;
   overflow-wrap: anywhere;
 }
 .kite-client .trajectory-request-state[data-state="completed"] {
@@ -1004,7 +1004,7 @@
   color: var(--muted-foreground);
   font-size: 10px;
   font-weight: 400;
-  line-height: 1.5;
+  line-height: 15px;
 }
 .kite-client .trajectory-usage-item dd {
   min-width: 0;
@@ -1013,7 +1013,7 @@
   color: var(--foreground);
   font-size: 16px;
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 22px;
   font-variant-numeric: tabular-nums;
 }
 .kite-client .trajectory-request-detail .trajectory-request-retries {
@@ -1072,7 +1072,7 @@
   min-width: 0;
   margin: 0;
   font-size: 11px;
-  line-height: 1.6;
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
 .kite-client .trajectory-timing-line dt {
@@ -1093,7 +1093,7 @@
   padding: 0;
   color: var(--muted-foreground);
   font-size: 10px;
-  line-height: 1.6;
+  line-height: 16px;
 }
 .kite-client .trajectory-timing-records .trajectory-metadata {
   grid-template-columns: minmax(96px, 0.42fr) minmax(0, 1fr);
@@ -1156,7 +1156,7 @@
   color: inherit;
   text-align: left;
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 19px;
   cursor: pointer;
 }
 .kite-client .trajectory-content-accordion [data-slot="accordion-trigger"]:focus-visible {
@@ -1434,7 +1434,7 @@
   white-space: nowrap;
   color: var(--muted-foreground);
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 17px;
 }
 .kite-client .trajectory-request-tool-body {
   min-width: 0;

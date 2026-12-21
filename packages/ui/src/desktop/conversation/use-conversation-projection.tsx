@@ -861,8 +861,8 @@ export function useConversationProjection(
                     showReplyMetadata:
                       message.finalReply === true &&
                       !entry.intermediateReply &&
-                      (!agentSummaryContinuation ||
-                        (message === finalGroup?.[0] && !!assistantTurnCopies.get(message.id))),
+                      // A verified summary owns the footer even while its copy body is pending.
+                      (!agentSummaryContinuation || message === finalGroup?.[0]),
                     turnDiff: message.id === finalGroup?.[0]?.id ? turnDiff : undefined,
                     turnOutputs: message.id === finalGroup?.[0]?.id ? turnOutputs : undefined,
                   })

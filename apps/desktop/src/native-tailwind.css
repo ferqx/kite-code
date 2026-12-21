@@ -226,7 +226,7 @@ html[data-platform="macos"] .kite-client.shell {
 }
 .kite-client .desktop-settings .settings-content p {
   font-size: var(--ui-text-size);
-  line-height: 1.5;
+  line-height: round(nearest, 1.5em, 1px);
 }
 .kite-client .desktop-settings .settings-content form label {
   font-size: 14px;
@@ -656,7 +656,7 @@ html[data-platform="macos"] .kite-client.shell {
 .kite-client .desktop-settings .settings-editor-panel .settings-provider-form > p {
   color: var(--muted-foreground);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 18px;
 }
 .kite-client
   .desktop-settings
@@ -1578,7 +1578,7 @@ html[data-native-window][data-platform="macos"]
   padding: 24px clamp(20px, 5cqw, 64px);
   background: var(--page-background);
   color: var(--muted-foreground);
-  font: 400 14px / 1.65 var(--font-ui);
+  font: 400 14px / 23px var(--font-ui);
 }
 .native-browser-error-body {
   width: 100%;
@@ -1598,7 +1598,7 @@ html[data-native-window][data-platform="macos"]
   margin: 0 0 12px;
   font-size: 22px;
   font-weight: var(--font-weight-semibold);
-  line-height: 1.4;
+  line-height: 31px;
 }
 .native-browser-error :where(p) {
   margin: 0;

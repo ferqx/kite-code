@@ -3,7 +3,12 @@ import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { imageGenerationIssue } from '../../../src/desktop/image-generation-issue';
-import { toolDetailText } from '../../../src/desktop/tool-activity-labels';
+import { mcpLoginTraceOutcome } from '../../../src/desktop/mcp-login-presentation';
+import {
+  executionResult,
+  toolDetailText,
+  toolFailureTitle,
+} from '../../../src/desktop/tool-activity-labels';
 import type { Message } from '../../../src/desktop/types';
 import {
   bootstrapGlobals,
@@ -394,6 +399,51 @@ export function registerGroupingTests() {
         }
       }
     }
+  });
+
+  test('only a verified settled receipt keeps failure labels during a metadata reload', () => {
+    for (const toolName of [
+      'load_skill',
+      'read_skill_resource',
+      'read_file',
+      'edit_file',
+      'write_file',
+      'shell_execute',
+      'mcp_tool',
+      'generate_image',
+      'write_plan',
+    ]) {
+      const original = { ...tool('cached', 'failed'), toolName };
+      const pending = { ...original, executionUnconfirmed: true };
+      const retained = { ...pending, retainedVerifiedReceipt: true } as const;
+      const label = toolFailureTitle(original);
+      expect(label).toBeTruthy();
+      expect(toolFailureTitle(retained)).toBe(label);
+      expect(toolFailureTitle(pending)).toBeUndefined();
+      expect(toolFailureTitle({ ...retained, settled: false })).toBeUndefined();
+      expect(toolFailureTitle({ ...retained, dispatchCommitted: false })).toBeUndefined();
+      expect(toolFailureTitle({ ...retained, status: 'unknown' })).toBeUndefined();
+      expect(toolFailureTitle({ ...retained, status: 'completed' })).toBeUndefined();
+    }
+    const failed = {
+      ...tool('receipt', 'completed'),
+      toolResult: { ok: false },
+      executionUnconfirmed: true,
+    };
+    expect(executionResult(failed, false).kind).toBe('outcomeUnknown');
+    expect(executionResult({ ...failed, retainedVerifiedReceipt: true }, false).kind).toBe(
+      'failed',
+    );
+  });
+
+  test('MCP login summaries retain only a verified prior outcome', () => {
+    const login: Message = { ...tool('login', 'failed'), mcpLogin: 'failed' };
+    const pending = { ...login, executionUnconfirmed: true };
+    expect(mcpLoginTraceOutcome([login])).toBeTruthy();
+    expect(mcpLoginTraceOutcome([pending])).toBeUndefined();
+    expect(mcpLoginTraceOutcome([{ ...pending, retainedVerifiedReceipt: true }])).toBe(
+      mcpLoginTraceOutcome([login]),
+    );
   });
 
   test('a running Shell row settles in place with a neutral failure title and original error output', async () => {

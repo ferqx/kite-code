@@ -28,7 +28,7 @@
 @layer base {
   :where([data-slot="button"], .button, [data-slot="select-trigger"], [data-slot="tabs-trigger"]) {
     align-items: center;
-    line-height: calc(20 / 14);
+    line-height: round(nearest, 20em / 14, 1px);
     column-gap: var(--select-trigger-gap);
   }
 
@@ -224,9 +224,9 @@ body {
   display: inline-grid;
   place-items: center;
   flex: none;
-  inline-size: 2.7rem;
-  block-size: 2.7rem;
-  border-radius: 0.8rem;
+  inline-size: 2.6875rem;
+  block-size: 2.6875rem;
+  border-radius: 0.8125rem;
   background: color-mix(in srgb, currentColor 12%, var(--card));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
   color: var(--identity-secondary);
@@ -323,9 +323,9 @@ body {
 }
 .kite-client {
   & {
-    --conversation-block-gap: calc(var(--conversation-text-size) * 0.8);
+    --conversation-block-gap: round(nearest, var(--conversation-text-size) * 0.8, 1px);
     --conversation-message-gap: 32px;
-    --conversation-line-height: 1.8;
+    --conversation-line-height: round(nearest, 1.8em, 1px);
     --conversation-control-padding: 4px;
     --conversation-mixed-gap: max(
       0px,
@@ -840,7 +840,7 @@ body {
   }
   .sidebar-sessions .empty-list {
     font-size: inherit;
-    line-height: 1.7;
+    line-height: round(nearest, 1.7em, 1px);
     margin: 0 0 0 24px;
     padding: 4px 10px;
   }
@@ -1132,19 +1132,19 @@ body {
     font-weight: var(--font-weight-semibold);
     font-size: 36px;
     letter-spacing: -0.7px;
-    line-height: 1.4;
+    line-height: 50px;
     margin: 0 0 16px;
   }
   .welcome p {
     color: var(--muted-foreground);
-    line-height: 1.8;
+    line-height: round(nearest, 1.8em, 1px);
     margin-bottom: 24px;
   }
   .message {
     width: 100%;
     max-width: 100%;
     margin-bottom: 16px;
-    line-height: 1.7;
+    line-height: round(nearest, 1.7em, 1px);
     overflow-wrap: anywhere;
     min-width: 0;
   }
@@ -1264,7 +1264,7 @@ body {
   }
   /* Balance the visible gaps between the icons and timestamp in each reading direction. */
   .message.assistant > .message-meta > .message-copy + [data-message-fork] {
-    margin-inline: calc(0.5px - var(--control-gap)) calc(var(--control-gap) - 0.5px);
+    margin-inline: calc(-1 * var(--control-gap)) var(--control-gap);
   }
   .message.user > .message-meta > .message-copy + [data-copy-state] {
     margin-inline: calc(var(--control-gap) + 1px) calc(-1 * var(--control-gap));
@@ -1330,7 +1330,7 @@ body {
   }
   .tool-output {
     font-size: 12px;
-    line-height: 1.7;
+    line-height: round(nearest, 1.7em, 1px);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-height: 360px;

@@ -26,6 +26,7 @@ import { displayText, useTranslation } from './i18n';
 import { cn } from './lib/utils';
 import { mcpLoginToolLabel } from './mcp-login-presentation';
 import { statusLabel } from './status';
+import { canDisplayToolOutcome } from './tool-receipt-display';
 import type { Message } from './types';
 import { webFetchBatchDisplay } from './web-fetch-batch-display';
 
@@ -116,7 +117,7 @@ const TOOL_LABELS: Record<string, string> = {
 function confirmedToolFailure(message: Message): boolean {
   return (
     message.status === 'failed' &&
-    !message.executionUnconfirmed &&
+    canDisplayToolOutcome(message) &&
     message.dispatchCommitted !== false &&
     message.approval?.state !== 'rejected' &&
     message.approval?.state !== 'cancelled' &&
@@ -404,7 +405,7 @@ export function shellCommandFailureTitle(message: Message): string | undefined {
   const operation = shellOperation(message);
   const jobStatus = message.shell?.jobStatus;
   if (
-    message.executionUnconfirmed ||
+    !canDisplayToolOutcome(message) ||
     message.approval?.state === 'cancelled' ||
     (operation !== 'execute' && operation !== 'launch') ||
     message.dispatchCommitted === false ||
@@ -475,7 +476,7 @@ export function confirmedToolSuccess(message: Message) {
     (message.dispatchCommitted !== false || !!message.fileEditBatchAppliedMember) &&
     (!message.approval || message.approval.state === 'approved') &&
     !message.decisionRefresh &&
-    (!message.executionUnconfirmed || (!!message.retainedVerifiedReceipt && message.settled)) &&
+    canDisplayToolOutcome(message) &&
     !message.ask?.cancelled &&
     !message.mcpLogin &&
     !message.toolStopping &&
@@ -612,7 +613,7 @@ export function confirmedUserRejection(message: Message): boolean {
   const plainDenial = (text?: string) => !text?.trim() || text.trim() === 'approval_denied';
   return (
     message.settled === true &&
-    !message.executionUnconfirmed &&
+    canDisplayToolOutcome(message) &&
     !message.decisionRefresh &&
     (message.status === 'failed' || message.status === 'rejected') &&
     message.dispatchCommitted === false &&
@@ -675,7 +676,7 @@ export function toolDetailText(message: Message): string {
   if (
     message.toolSummaryCategory === 'mcp' &&
     message.settled &&
-    !message.executionUnconfirmed &&
+    canDisplayToolOutcome(message) &&
     message.status === 'failed' &&
     message.dispatchCommitted === false
   ) {
@@ -719,7 +720,7 @@ export function toolDetailText(message: Message): string {
   if (
     message.toolSummaryCategory === 'mcp' &&
     message.settled &&
-    !message.executionUnconfirmed &&
+    canDisplayToolOutcome(message) &&
     message.status === 'failed' &&
     message.dispatchCommitted === false &&
     review?.source === 'auto' &&
@@ -943,7 +944,7 @@ export function toolTextFailed(message: Message): boolean {
 export function completedToolSummary(message: Message): string | undefined {
   if (
     (message.dispatchCommitted === false && !message.fileEditBatchAppliedMember) ||
-    (message.executionUnconfirmed && !(message.retainedVerifiedReceipt && message.settled)) ||
+    !canDisplayToolOutcome(message) ||
     message.decisionRefresh ||
     message.toolStopping ||
     (message.approval && message.approval.state !== 'approved')
@@ -1049,7 +1050,7 @@ function stoppedDuringAutoCheck(message: Message): boolean {
 
 export function executionUnconfirmed(message: Message): boolean {
   return (
-    !!message.executionUnconfirmed &&
+    !canDisplayToolOutcome(message) &&
     !message.settled &&
     [
       'creating',
@@ -1209,7 +1210,7 @@ export function executionResult(message: Message, diagnostics: boolean) {
       message.approval?.state === 'cancelled'
     )
       return result('cancelled');
-    if (message.toolResult?.ok === false && !message.executionUnconfirmed) return result('failed');
+    if (message.toolResult?.ok === false && canDisplayToolOutcome(message)) return result('failed');
     return result('outcomeUnknown');
   }
   if (createdChildTask(message)) return result('created');

@@ -21,7 +21,7 @@ html[data-standalone]:has(body[data-dark]){--canvas:#161819;--dot:#d0dbe411}
 html[data-standalone] body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;background:radial-gradient(circle,var(--dot) .55px,transparent 1px) center top/24px 24px}
 body:has(.chart)::before{opacity:.5}
 }
-body{font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;color:#252525;--surface:#fff;--muted:#717171;--hover:#0000000a;--active:#00000010;--shadow:0 6px 22px #0000000b;--inverse:#fff;--ink:#222;--text:#242424;}
+body{font:14px/22px -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;color:#252525;--surface:#fff;--muted:#717171;--hover:#0000000a;--active:#00000010;--shadow:0 6px 22px #0000000b;--inverse:#fff;--ink:#222;--text:#242424;}
 body[data-dark]{--surface:#30302f;--muted:#b1b1af;--hover:#ffffff0e;--active:#ffffff17;--shadow:0 6px 24px #0000001f;--inverse:#1a1a1a;--ink:#efefed;--text:#e8e8e6;color:var(--text)}
 button,input,textarea,select{font:inherit;color:inherit;border:0;background:transparent;min-width:0;letter-spacing:0}
 button,select{cursor:pointer}
@@ -83,7 +83,7 @@ svg{display:block;flex:none}
 .plot{overflow-x:auto;padding:14px 0}
 .series{position:relative;display:grid;grid-template-columns:repeat(var(--count),minmax(0,1fr))}
 .series svg{position:absolute;inset:0;width:100%;height:168px;color:var(--tone);pointer-events:none}
-.series button{padding:0 3px;display:flex;flex-direction:column;border-radius:6px;justify-content:start;align-items:stretch;text-align:center;gap:10px;line-height:1.45;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
+.series button{padding:0 3px;display:flex;flex-direction:column;border-radius:6px;justify-content:start;align-items:stretch;text-align:center;gap:10px;line-height:17px;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
 .series button[aria-pressed=true]{background:var(--active);color:var(--text)}
 .track{height:168px;position:relative;flex:none}
 .track i{display:block;position:absolute;left:50%;transform:translateX(-50%);width:min(58%,46px);background:var(--tone);opacity:.78;border-radius:4px}

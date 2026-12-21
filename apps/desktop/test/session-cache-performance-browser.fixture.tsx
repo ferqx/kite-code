@@ -1,6 +1,6 @@
 // Standalone acceptance fixture. This bridge, paint marker and control surface
 // are never imported by a development or production application entrypoint.
-import type { Message, Run } from '@kite-ai/client';
+import { canonicalModelBody, type Message, type Run } from '@kite-ai/client';
 import { Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NativeDesktop } from '../src/native';
@@ -20,7 +20,8 @@ import '@kite-ai/ui/desktop/style.css';
 
 const versioned = new URLSearchParams(location.search).has('versioned');
 const base = backgroundItem();
-const turns = 20;
+const agentSummary = new URLSearchParams(location.search).has('agent-summary');
+const turns = agentSummary ? 2 : 20;
 const workspaces = Array.from({ length: 20 }, (_, index) => ({
   id: `w-${index}`,
   name: `Workspace ${String(index + 1).padStart(2, '0')}`,
@@ -45,10 +46,21 @@ function readDraft(sessionId: string): NativeDraft {
       workspaceId: sessions.find((session) => session.id === sessionId)!.workspaceId,
       rootSessionId: sessionId,
       revision: 1,
-      content: `Draft ${sessionId}`,
+      content: agentSummary
+        ? ''
+        : `Draft ${sessionId}` +
+          (versioned && sessionId === 's-0'
+            ? '\n请核实 /workspace/documents/review/release.md 的内容。'
+            : ''),
     }
   );
 }
+const previewShown = Promise.withResolvers<void>();
+const modelReaders = new Map<string, Uint8Array>();
+const coldReply = `SESSION-s-0 reply ${turns}.\n\n## 评审结果\n\n${'请复核账单与退款通知并核对数据。'.repeat(64)}`;
+const fullReply =
+  coldReply +
+  '\n\n| State | Result |\n| --- | --- |\n| Saved | Stable |\n\n```ts\nconst cache = "original DOM";\nconsole.log(cache);\n```\n\n核验结束。';
 const runLists = new Map<string, Run[]>();
 for (const session of sessions) {
   const runs: Run[] = [];
@@ -105,6 +117,58 @@ for (const session of sessions) {
       },
     );
   }
+  if (versioned && session.id === 's-0') {
+    if (agentSummary) {
+      // A saved child report starts an automatic summary in the original user Turn.
+      const parent = runs[0]!;
+      const summary = runs[1]!;
+      runs[1] = {
+        ...summary,
+        agentContinuationOf: parent.id,
+        conversationTurnId: parent.id,
+        rootWorkCommandId: parent.rootWorkCommandId,
+        rootWorkSeq: parent.rootWorkSeq,
+      };
+      messages[2] = {
+        id: 'report',
+        sessionId: session.id,
+        runId: summary.id,
+        role: 'system',
+        status: 'complete',
+        seq: '3',
+        content: '已核对客户端入口。',
+        sourceIds: ['report'],
+        agentResult: {
+          sourceId: 'report',
+          executionId: 'carrier',
+          resultRevision: '1',
+          childSessionId: 'child',
+          childRunId: 'child-run',
+          parentRunId: parent.id,
+          conversationTurnId: parent.id,
+          name: '客户端线索',
+          outcome: 'succeeded',
+          contentComplete: true,
+        },
+      };
+    }
+    const preview = messages.at(-1)!;
+    messages[messages.length - 1] = {
+      ...preview,
+      content: coldReply,
+      createdAt: new Date().setHours(agentSummary ? 11 : 10, agentSummary ? 12 : 52, 0, 0),
+      firstOutput: 'content',
+      toolCalls: [],
+      outputBody: {
+        kind: 'model_output',
+        executionId: preview.sourceIds![0]!,
+        complete: true,
+        contentBytes: String(new TextEncoder().encode(fullReply).length),
+        reasoningBytes: '0',
+        toolCallCount: 0,
+      },
+    };
+  }
   histories.set(session.id, messages);
   runLists.set(session.id, runs);
 }
@@ -136,6 +200,7 @@ const state = (): NativeState => ({
     executions: [],
     interactions: [],
     interactionsAfterId: null,
+    canReadContext: versioned && selected === 's-0',
     canReadModelOutput: versioned,
     ...(versioned
       ? {
@@ -194,6 +259,69 @@ const bridge: NativeBridge & { writeClipboardText(text: string): Promise<void> }
       sessionId: 'sessionId' in request ? request.sessionId : undefined,
       at: performance.timeOrigin + performance.now(),
     });
+    if (request.method === 'modelOutput.open') {
+      const sessionId = request.sessionId;
+      if (sessionId !== 's-0' || request.executionId !== `model-s-0-${turns - 1}`)
+        throw Error('unexpected_fixture_output');
+      const content = fullReply;
+      const run = runLists.get(sessionId)!.at(-1)!;
+      const output = { content, reasoning: '', complete: true, toolCalls: [] };
+      const bytes = new TextEncoder().encode(canonicalModelBody(output));
+      const bodyHash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      const snapshot = {
+        storeId: 'store',
+        sessionId,
+        rootSessionId: sessionId,
+        runId: run.id,
+        executionId: request.executionId,
+        originCommandId: run.originCommandId,
+        rootWorkCommandId: run.rootWorkCommandId,
+        rootWorkSeq: run.rootWorkSeq,
+        attempt: 1,
+        status: 'succeeded',
+        bodyHash,
+        bodyBytes: String(bytes.length),
+        contentBytes: String(new TextEncoder().encode(content).length),
+        reasoningBytes: '0',
+        snapshotCursor: '1',
+        output,
+      };
+      // Deliver only after the preview has been visible for at least two frames.
+      await previewShown.promise;
+      const wire = new TextEncoder().encode(JSON.stringify(snapshot));
+      modelReaders.set(request.readId, wire);
+      return {
+        kind: 'modelOutput.opened',
+        readId: request.readId,
+        viewGeneration: 1,
+        viewSelection: view,
+        storeId: 'store',
+        sessionId: request.sessionId,
+        executionId: snapshot.executionId,
+        wireBytes: String(wire.length),
+        bodyHash: snapshot.bodyHash,
+        bodyBytes: snapshot.bodyBytes,
+      };
+    }
+    if (request.method === 'modelOutput.read') {
+      const wire = modelReaders.get(request.readId);
+      if (!wire) throw Error('fixture_model_reader_missing');
+      const next = Math.min(wire.length, request.offset + request.limit);
+      return {
+        kind: 'modelOutput.chunk',
+        readId: request.readId,
+        offset: request.offset,
+        nextOffset: next,
+        eof: next === wire.length,
+        data: btoa(String.fromCharCode(...wire.slice(request.offset, next))),
+      };
+    }
+    if (request.method === 'modelOutput.close') {
+      modelReaders.delete(request.readId);
+      return null;
+    }
     switch (request.method) {
       case 'attach':
       case 'state':
@@ -510,6 +638,37 @@ Document.prototype.createTreeWalker = function (...args) {
     scans.push({ at: performance.timeOrigin + performance.now(), root: root.className });
   return originalWalker.apply(this, args);
 };
+// Sample before the first history is opened, including the frame where
+// the original output replaces the saved Markdown preview.
+const coldFrames: { top: number; gap: number; full: boolean; actions: boolean }[] = [];
+if (versioned) {
+  const sample = () => {
+    const viewport = document.querySelector('.conversation-viewport');
+    const message = viewport?.querySelector(`[data-message-id="m-s-0-${turns - 1}"]`);
+    const meta = message?.querySelector('.message-meta');
+    if (viewport && message?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+      coldFrames.push({
+        actions:
+          !!meta &&
+          getComputedStyle(meta).opacity === '1' &&
+          ['[data-copy-state] svg', '[data-message-fork] svg', 'time'].every((selector) => {
+            const node = meta.querySelector(selector);
+            return (
+              node?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+              node.getBoundingClientRect().height > 0 &&
+              getComputedStyle(node).opacity === '1'
+            );
+          }),
+        top: meta?.getBoundingClientRect().top ?? -1,
+        gap: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+        full: !!message.textContent?.includes('核验结束。'),
+      });
+    }
+
+    if (!coldFrames.at(-1)?.full || !coldFrames.at(-2)?.full) requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+}
 const committed = new Set<string>();
 let parkedSession: string | undefined;
 const observe = () => {
@@ -620,6 +779,8 @@ const control = {
   requests,
   selections,
   clicks,
+  releasePreview: () => previewShown.resolve(),
+  coldFrames,
   domFrames,
   scans,
   identities,
