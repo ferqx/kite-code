@@ -1,3 +1,5 @@
+import { browserScriptOutputBytes } from './executor/limits';
+
 const marker = Symbol.for('@kite-ai/agent.BrowserExecutorFailure.v1');
 const codes = new Set([
   'browser_executor_unavailable',
@@ -45,7 +47,7 @@ export class BrowserExecutorFailure extends Error {
       value[marker] === true &&
       codes.has(value.message) &&
       typeof value.output === 'string' &&
-      Buffer.byteLength(value.output) <= 16385
+      Buffer.byteLength(value.output) <= browserScriptOutputBytes
     );
   }
 }

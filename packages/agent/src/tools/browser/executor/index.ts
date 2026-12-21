@@ -18,6 +18,15 @@ import { startDarwinBrowserOwner } from '../darwin-owner';
 import type { BrowserCodeExecutor, BrowserCodeResult } from '../execute';
 import { BrowserExecutorFailure } from '../executor-failure';
 import { createExecutorCpuBudget } from './cpu-budget';
+import {
+  browserScriptCodeBytes,
+  browserScriptFragmentBytes,
+  browserScriptFrameBytes,
+  browserScriptOutputBytes,
+  browserScriptPendingCalls,
+  browserScriptResultBytes,
+  browserScriptWireBytes,
+} from './limits';
 import { browserFacade, localCell, scriptCells } from './script-browser';
 
 export { browserExecutorWorkerAsset } from './assets';
@@ -43,10 +52,7 @@ export class BrowserExecutorStartupError extends BrowserExecutorFailure {
   }
 }
 
-const MAX_CODE = 16384,
-  MAX_FRAME = 65536,
-  MAX_OUTPUT = 16384,
-  MAX_CALLS = 32;
+const MAX_FRAME = browserScriptFrameBytes;
 const quote = (path: string) => `"${path.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 /** No Workspace, Profile, network, subprocess or arbitrary executable grant. */
 export function browserExecutorProfile(
@@ -147,6 +153,7 @@ export async function createBrowserExecutor(options: {
     nonce: randomUUID(),
     graceMs: 50,
     startupTimeoutMs: 5000,
+    ...(options.computer ? {} : { streamedOutput: true as const }),
   });
   let closed = false,
     closePromise: Promise<{ confirmed: boolean }> | undefined,
@@ -160,9 +167,12 @@ export async function createBrowserExecutor(options: {
         id: number;
         calls: number;
         output: string;
+        outputBytes: number;
+        fragment?: { total: number; received: number; chunks: Buffer[] };
         failed?: Error;
         apiFailure?: { message: string };
         pending: number;
+        pendingBytes: number;
         sealed: boolean;
         input: Parameters<BrowserExecutor['execute']>[0];
         resolve(value: BrowserCodeResult): void;
@@ -217,12 +227,28 @@ export async function createBrowserExecutor(options: {
     rejectReady(error);
     void close();
   };
+  async function writeResult(content: string, batchId: number) {
+    const bytes = Buffer.from(content);
+    if (bytes.length <= 131000) return owner.write(`${content}\n`);
+    if (options.computer || bytes.length > browserScriptWireBytes)
+      throw Error('browser_executor_result_limit');
+    for (let offset = 0; offset < bytes.length; offset += browserScriptFragmentBytes)
+      await owner.write(
+        `${JSON.stringify({
+          type: 'fragment',
+          batch: batchId,
+          offset,
+          total: bytes.length,
+          content: bytes.subarray(offset, offset + browserScriptFragmentBytes).toString('base64'),
+        })}\n`,
+      );
+  }
   owner.stdout.on('data', (chunk: Buffer) => {
     try {
       buffer = Buffer.concat([buffer, chunk]);
-      if (buffer.length > MAX_FRAME) throw Error('browser_executor_frame_limit');
       for (let end = buffer.indexOf(10); end >= 0; end = buffer.indexOf(10)) {
-        const frame = JSON.parse(
+        if (end >= MAX_FRAME) throw Error('browser_executor_frame_limit');
+        let frame = JSON.parse(
           new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, end)),
         );
         buffer = buffer.subarray(end + 1);
@@ -234,9 +260,46 @@ export async function createBrowserExecutor(options: {
         const batch = active;
         if (!batch || frame.batch !== batch.id || closed) throw Error('browser_executor_protocol');
         if (batch.sealed) throw Error('browser_executor_protocol');
-        if (frame.type === 'call') {
+        if (frame.type === 'fragment') {
           if (
-            ++batch.calls > MAX_CALLS ||
+            options.computer ||
+            !Number.isSafeInteger(frame.total) ||
+            frame.total < MAX_FRAME ||
+            frame.total > browserScriptWireBytes ||
+            typeof frame.content !== 'string' ||
+            frame.content.length > Math.ceil(browserScriptFragmentBytes / 3) * 4 ||
+            !Number.isSafeInteger(frame.offset)
+          )
+            throw Error('browser_executor_frame_limit');
+          const chunk = Buffer.from(frame.content, 'base64');
+          batch.fragment ??= { total: frame.total, received: 0, chunks: [] };
+          const fragment = batch.fragment;
+          if (
+            frame.total !== fragment.total ||
+            frame.offset !== fragment.received ||
+            chunk.toString('base64') !== frame.content ||
+            !chunk.length ||
+            chunk.length !==
+              Math.min(browserScriptFragmentBytes, fragment.total - fragment.received)
+          )
+            throw Error('browser_executor_protocol');
+          fragment.chunks.push(chunk);
+          fragment.received += chunk.length;
+          if (fragment.received !== fragment.total) continue;
+          batch.fragment = undefined;
+          frame = JSON.parse(
+            new TextDecoder('utf-8', { fatal: true }).decode(
+              Buffer.concat(fragment.chunks, fragment.total),
+            ),
+          );
+          if (frame.batch !== batch.id || !['call', 'output', 'done'].includes(frame.type))
+            throw Error('browser_executor_protocol');
+        } else if (batch.fragment) throw Error('browser_executor_protocol');
+        if (frame.type === 'call') {
+          const callBytes = Buffer.byteLength(JSON.stringify(frame));
+          if (
+            (options.computer ? ++batch.calls > 32 : batch.pending >= browserScriptPendingCalls) ||
+            batch.pendingBytes + callBytes > browserScriptWireBytes * 2 ||
             typeof frame.method !== 'string' ||
             frame.method.length > 64 ||
             !Number.isSafeInteger(frame.id) ||
@@ -244,6 +307,7 @@ export async function createBrowserExecutor(options: {
           )
             throw Error('browser_executor_call_limit');
           batch.pending++;
+          batch.pendingBytes += callBytes;
           // Serialize dynamic actions. Sticky failure blocks calls already queued by Promise.all
           // and calls attempted after generated code catches a rejection.
           batch.chain = batch.chain
@@ -252,13 +316,14 @@ export async function createBrowserExecutor(options: {
                 throw Error('browser_executor_cancelled');
               if (batch.apiFailure) {
                 batch.pending--;
+                batch.pendingBytes -= callBytes;
                 await owner.write(
-                  JSON.stringify({
+                  `${JSON.stringify({
                     type: 'result',
                     batch: batch.id,
                     id: frame.id,
                     error: 'browser_executor_batch_stopped',
-                  }) + '\n',
+                  })}\n`,
                 );
                 return;
               }
@@ -286,11 +351,10 @@ export async function createBrowserExecutor(options: {
                     ? { error: batch.apiFailure.message.slice(0, 512) }
                     : { value }),
                 });
-                if (Buffer.byteLength(content) > 131000)
-                  throw Error('browser_executor_result_limit');
                 batch.pending--;
+                batch.pendingBytes -= callBytes;
                 cpu!.resume();
-                await owner.write(content + '\n');
+                await writeResult(content, batch.id);
               } catch (error) {
                 batch.failed ??=
                   error instanceof Error ? error : Error('browser_executor_api_failed');
@@ -299,9 +363,11 @@ export async function createBrowserExecutor(options: {
             })
             .catch((error) => fail(error));
         } else if (frame.type === 'output' && typeof frame.content === 'string') {
-          if (Buffer.byteLength(batch.output) + Buffer.byteLength(frame.content) > MAX_OUTPUT)
+          const bytes = Buffer.byteLength(frame.content) + 1;
+          if (batch.outputBytes + bytes > (options.computer ? 16384 : browserScriptOutputBytes))
             throw Error('browser_executor_output_limit');
-          batch.output += frame.content + '\n';
+          batch.outputBytes += bytes;
+          batch.output += `${frame.content}\n`;
         } else if (frame.type === 'done') {
           // The worker can only veto reuse. Its idle claim cannot settle Host calls
           // or prove that the exact process has actually stopped.
@@ -312,6 +378,11 @@ export async function createBrowserExecutor(options: {
             (typeof frame.error !== 'string' || Buffer.byteLength(frame.error) > 512)
           )
             throw Error('browser_executor_protocol');
+          if (
+            Buffer.byteLength(JSON.stringify(frame.value ?? null)) >
+            (options.computer ? 16384 : browserScriptResultBytes)
+          )
+            throw Error('browser_executor_result_limit');
           batch.sealed = true;
           batch.chain = batch.chain
             .then(async () => {
@@ -339,6 +410,7 @@ export async function createBrowserExecutor(options: {
             .catch((error) => fail(error));
         } else throw Error('browser_executor_protocol');
       }
+      if (buffer.length >= MAX_FRAME) throw Error('browser_executor_frame_limit');
     } catch (error) {
       fail(error instanceof Error ? error : Error('browser_executor_protocol'));
     }
@@ -387,9 +459,17 @@ export async function createBrowserExecutor(options: {
       if (
         typeof input.code !== 'string' ||
         !input.code.trim() ||
-        Buffer.byteLength(input.code) > MAX_CODE
+        Buffer.byteLength(input.code) > (options.computer ? 16384 : browserScriptCodeBytes)
       )
         throw Error('browser_executor_code_limit');
+      // The input wire remains bounded independently of raw source length.
+      const encoded = JSON.stringify({
+        type: 'execute',
+        batch: sequence + 1,
+        code: input.code,
+        computer: options.computer,
+      });
+      if (Buffer.byteLength(encoded) >= 131072) throw Error('browser_executor_code_limit');
       const timeout = input.timeoutMs ?? 15000;
       if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 30000)
         throw Error('browser_executor_timeout_invalid');
@@ -401,8 +481,10 @@ export async function createBrowserExecutor(options: {
           id: ++sequence,
           calls: 0,
           pending: 0,
+          pendingBytes: 0,
           sealed: false,
           output: '',
+          outputBytes: 0,
           input,
           resolve,
           reject,
@@ -435,14 +517,7 @@ export async function createBrowserExecutor(options: {
         };
         input.signal.addEventListener('abort', abort, { once: true });
         void owner
-          .write(
-            JSON.stringify({
-              type: 'execute',
-              batch: sequence,
-              code: input.code,
-              computer: options.computer,
-            }) + '\n',
-          )
+          .write(`${encoded}\n`)
           .then(() => cpu!.resume())
           .catch((error) => fail(error));
         if (input.signal.aborted) abort();
@@ -450,3 +525,11 @@ export async function createBrowserExecutor(options: {
     },
   };
 }
+
+export {
+  browserScriptCodeBytes,
+  browserScriptOutputBytes,
+  browserScriptPendingCalls,
+  browserScriptResultBytes,
+  browserScriptWireBytes,
+} from './limits';

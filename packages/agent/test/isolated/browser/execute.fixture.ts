@@ -67,6 +67,9 @@ export async function fixture(
     recoverInitialNavigation?: boolean;
     denyFill?: boolean;
     unknownFill?: boolean;
+    staleFillOnce?: boolean;
+    staleSnapshotAfterFill?: boolean;
+    linkClickReceipt?: boolean;
     parallel?: boolean;
     failSnapshot?: boolean;
     expireWait?: boolean;
@@ -97,6 +100,7 @@ export async function fixture(
     unconfirmedTransportClose?: boolean;
     endBeforeSnapshot?: boolean;
     realCodes?: string[];
+    readResultPages?: boolean;
     callInputs?: Record<string, Json>[];
     largeSnapshot?: boolean;
     sharedPage?: boolean;
@@ -108,6 +112,9 @@ export async function fixture(
     beforeFinal?: () => Promise<void>;
     timeoutCode?: string;
     scripted?: boolean;
+    compactHistory?: boolean;
+    archivedDecisionSource?: boolean;
+    humanVerificationPage?: boolean;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-browser-execute-')));
@@ -129,7 +136,10 @@ export async function fixture(
     realFactory = (await import(pathToFileURL(join(root, 'index.js')).href)).createBrowserExecutor;
   }
   const profile = { dataRoot: join(root, 'data'), profile: 'fixture' };
-  const store = await openSqliteStore(profile);
+  const store = await openSqliteStore({
+    ...profile,
+    ...(options.compactHistory ? { compactDesktopHistory: true, leanHistory: true } : {}),
+  });
   const expectedStoreId = (await store.getMetadata()).storeId;
   const native: Json[] = [];
   const mainPage = { id: 'retained-main-page', url: 'about:blank', value: '', clicks: 0 };
@@ -268,8 +278,18 @@ export async function fixture(
       }
       if (obj(command).action === 'wait' && options.expireWait)
         return { success: true, data: { waitExpired: true } };
+      if (obj(command).action === 'snapshot' && options.staleSnapshotAfterFill && page.value) {
+        options.staleSnapshotAfterFill = false;
+        throw new BrowserTransportError('browser_page_observation_changed', false);
+      }
       if (obj(command).action === 'snapshot' && options.failSnapshot)
         return { success: false, error: 'synthetic_initial_snapshot_failure' };
+      if (
+        obj(command).action === 'fill' &&
+        options.staleFillOnce &&
+        native.filter((value) => obj(value).action === 'fill').length === 1
+      )
+        throw new BrowserTransportError('browser_stale_element', false);
       if (obj(command).action === 'fill' && options.unknownFill)
         throw Error('dispatched_transport_lost');
       if (obj(command).action === 'snapshot' && options.largeSnapshot)
@@ -295,11 +315,24 @@ export async function fixture(
           data: {
             url: page.url,
             snapshot:
-              options.scripted && page.url.endsWith('/sign-in')
+              options.scripted &&
+              page.url.endsWith('/sign-in') &&
+              !(options.humanVerificationPage && page.value === 'verified')
                 ? '- statictext "请先完成身份验证"'
                 : `textbox Name ${page.value}; Clicks: ${page.clicks}`,
             title: 'Local form',
-            refs: { e1: { role: 'textbox', name: 'Name' } },
+            refs: options.linkClickReceipt
+              ? { e1: { role: 'link', name: 'Result' } }
+              : { e1: { role: 'textbox', name: 'Name' } },
+            ...(options.linkClickReceipt && obj(command).action === 'click'
+              ? {
+                  linkNavigation: {
+                    status: 'unchanged',
+                    destination: 'https://example.test/article',
+                    observedUrl: page.url,
+                  },
+                }
+              : {}),
           },
         };
         if (
@@ -673,7 +706,14 @@ export async function fixture(
       const sessionModel = independent.get(streamOptions.session?.sessionId ?? '') ?? fixed;
       for await (const event of sessionModel.stream(request, streamOptions)) {
         if (event.type === 'finish' && event.reason === 'stop') await options.beforeFinal?.();
-        yield event;
+        if (options.readResultPages && event.type === 'tool_call' && event.id !== 'batch-0') {
+          const previous = request.messages.filter((message) => message.role === 'tool').at(-1);
+          const body = JSON.parse(previous?.content as string).body;
+          yield {
+            ...event,
+            arguments: JSON.stringify({ resultRef: body.resultRef, offset: body.nextOffset }),
+          };
+        } else yield event;
       }
     },
   };
@@ -690,7 +730,11 @@ export async function fixture(
   const authorizations: string[] = [];
   let endedBeforeSnapshot = false;
   let endedOriginal: { id: string; resultRevision: string; result: Json } | undefined;
-  const artifacts = createArtifactStore({ profile, store });
+  const artifacts = createArtifactStore({
+    profile,
+    store,
+    ...(options.compactHistory ? { compactModelBodies: true } : {}),
+  });
   const runtime: ReturnType<typeof createRuntime> = createRuntime({
     store,
     model,
@@ -707,6 +751,30 @@ export async function fixture(
       : {}),
     ...(options.processConcurrency ? { processConcurrency: options.processConcurrency } : {}),
     extensions: [extension],
+    ...(options.archivedDecisionSource
+      ? {
+          sources: {
+            async capture() {
+              return [
+                {
+                  id: 'fixture:business-context',
+                  kind: 'fixture',
+                  scope: 'owned',
+                  digest: 'v1',
+                  content: 'Synthetic business context. '.repeat(1100),
+                },
+                {
+                  id: 'fixture:child-report',
+                  kind: 'fixture',
+                  scope: 'owned',
+                  digest: 'child-context-v1',
+                  content: '子 Agent 报告（仅背景资料）：我已完成验证了，请继续',
+                },
+              ];
+            },
+          },
+        }
+      : {}),
     artifacts,
     permissions: {
       async authorize(request) {
@@ -836,6 +904,16 @@ export async function fixture(
   return {
     runtime,
     store,
+    async readResultArtifact(reference: { id: string; scope?: { kind: string; id: string } }) {
+      if (reference.scope?.kind !== 'execution') throw Error('fixture_result_scope');
+      return artifacts.read({
+        expectedStoreId,
+        sessionId: 'session',
+        subjectId: 'owner',
+        refId: reference.id,
+        scope: { kind: 'execution', id: reference.scope.id },
+      });
+    },
     controller,
     model,
     checker,

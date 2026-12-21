@@ -56,7 +56,7 @@ const explanations: Readonly<Record<string, string>> = {
   browser_executor_protocol:
     'The browser code environment returned an invalid control response. This batch could not be verified; inspect earlier page results before continuing.',
   browser_executor_call_limit:
-    'The browser code exceeded the allowed number of page calls. Earlier completed actions retain their effects; continue only the remaining authorized work.',
+    'The browser code submitted too many unfinished calls or an invalid request sequence. Earlier completed actions retain their effects; continue only the remaining authorized work.',
   browser_executor_result_limit:
     'The browser code returned more data than can be received. Its complete return value was not delivered; earlier page actions are not undone.',
   browser_executor_output_limit:

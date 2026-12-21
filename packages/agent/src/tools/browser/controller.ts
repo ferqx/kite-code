@@ -18,6 +18,7 @@ import {
 } from './native';
 import { browserPressKeyPattern, browserWaitMaximumMs } from './page-api';
 import { continuationSequence } from './script-handoff';
+import { linkNavigationReceipt } from './script-result';
 import { verificationPrompt } from './script-verification';
 import {
   asJson,
@@ -1260,10 +1261,18 @@ export function createBrowserController(options: {
         if (!semantic && state.observationMode === 'preview') await refresh(state);
         const snapshot =
           typeof data.snapshot === 'string' ? data.snapshot.slice(0, 65536) : undefined;
+        const linkNavigation =
+          options.scripted && command.action === 'click'
+            ? linkNavigationReceipt(data.linkNavigation)
+            : undefined;
         return succeeded(
           asJson({
             ...publicStatus(state.view),
+            ...(linkNavigation ? { linkNavigation } : {}),
             ...(data.dialogOpened === true ? { dialogOpened: true } : {}),
+            ...(options.scripted && data.keyReleaseSkipped === true
+              ? { keyReleaseSkipped: true }
+              : {}),
             ...(options.scripted && data.inputDispatched === false
               ? { inputDispatched: false }
               : {}),
@@ -1421,10 +1430,14 @@ export function createBrowserController(options: {
         }),
       );
     },
-    async continuationSequence(sessionId, executionId, afterSeq) {
-      return continuationSequence(options.runtime?.(), sessionId, executionId, afterSeq).catch(
-        () => 0n,
-      );
+    async continuationSequence(sessionId, executionId, afterSeq, signal) {
+      return continuationSequence(
+        options.runtime?.(),
+        sessionId,
+        executionId,
+        afterSeq,
+        signal,
+      ).catch(() => 0n);
     },
     async refreshReleasedPage(scope, identity, signal) {
       const pages = knownReleased(scope.sessionId);

@@ -1,8 +1,12 @@
 import type { Json } from '../../extensions';
 import type { AgentRuntime } from '../../runtime';
+import type { AgentRuntime as AgentRuntimeCore } from '../../runtime/core';
 
 type Runtime = Pick<AgentRuntime, 'getCommand' | 'getExecution'> &
-  Partial<Pick<AgentRuntime, 'getSession' | 'listMessages'>>;
+  Partial<
+    Pick<AgentRuntime, 'getSession' | 'listMessages'> &
+      Pick<AgentRuntimeCore, 'readResumeModelSource'>
+  >;
 
 const record = (value: Json | undefined) =>
   value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
@@ -65,8 +69,10 @@ export async function continuationSequence(
   sessionId: string,
   executionId: string,
   afterSeq: string,
+  signal = new AbortController().signal,
 ): Promise<bigint> {
   if (!host?.listMessages || !host.getSession) return 0n;
+  signal.throwIfAborted();
   const tool = await host.getExecution(executionId);
   const decision = record(tool?.decisionSource);
   if (
@@ -78,8 +84,7 @@ export async function continuationSequence(
   )
     return 0n;
   const model = await host.getExecution(decision.modelExecutionId);
-  const source = record(model?.decisionSource);
-  const upperSeq = record(source?.continuation)?.sourceHistoryUpperSeq;
+  const indexedSource = record(model?.decisionSource);
   if (
     model?.kind !== 'model' ||
     model.status !== 'succeeded' ||
@@ -87,15 +92,45 @@ export async function continuationSequence(
     model.sessionId !== sessionId ||
     model.originStoreId !== tool.originStoreId ||
     model.originCommandId !== tool.originCommandId ||
-    source?.kind !== 'model_request' ||
-    !Array.isArray(source.sourceIds) ||
-    typeof upperSeq !== 'string' ||
-    BigInt(upperSeq) <= BigInt(afterSeq)
+    indexedSource?.kind !== 'model_request' ||
+    !Array.isArray(indexedSource.sourceIds)
   )
     return 0n;
   const session = await host.getSession(sessionId);
   if (!session || session.parentSessionId !== null || session.rootSessionId !== sessionId)
     return 0n;
+  // Compact production model provenance retains the source index but moves
+  // the full continuation/high-water boundary to its immutable source body.
+  // Reopen that exact sealed artifact through the existing authenticated
+  // Runtime reader; never infer visibility from the latest Session state.
+  const origin = await host.getCommand(tool.originCommandId);
+  if (
+    !origin ||
+    origin.sessionId !== sessionId ||
+    origin.originStoreId !== tool.originStoreId ||
+    origin.status !== 'applied' ||
+    origin.cancelRequestedAt !== null
+  )
+    return 0n;
+  let source = indexedSource;
+  if (indexedSource.sourceBody !== undefined) {
+    if (!host.readResumeModelSource) return 0n;
+    source = await host.readResumeModelSource(model, origin.subjectId, signal);
+    if (
+      source.kind !== 'model_request' ||
+      !Array.isArray(source.sourceIds) ||
+      JSON.stringify(source.sourceIds) !== JSON.stringify(indexedSource.sourceIds)
+    )
+      return 0n;
+  }
+  const upperSeq = record(source.continuation)?.sourceHistoryUpperSeq;
+  if (
+    typeof upperSeq !== 'string' ||
+    !/^(?:0|[1-9][0-9]{0,18})$/.test(upperSeq) ||
+    BigInt(upperSeq) <= BigInt(afterSeq)
+  )
+    return 0n;
+  signal.throwIfAborted();
   const messages = await host.listMessages(sessionId, {
     afterSeq,
     upperSeq,
@@ -114,7 +149,12 @@ export async function continuationSequence(
       !m.agentMessage &&
       !m.agentResult,
   );
-  if (!message?.originCommandId || !source.sourceIds.includes(message.originCommandId)) return 0n;
+  if (
+    !message?.originCommandId ||
+    !Array.isArray(source.sourceIds) ||
+    !source.sourceIds.includes(message.originCommandId)
+  )
+    return 0n;
   const command = await host.getCommand(message.originCommandId);
   const request = record(command?.request);
   const receipt = record(command?.receipt);
@@ -126,6 +166,7 @@ export async function continuationSequence(
     command.cancelRequestedAt !== null ||
     BigInt(command.seq) <= BigInt(afterSeq) ||
     request?.kind !== command.kind ||
+    request.content !== message.content ||
     receipt?.runId !== tool.runId ||
     (command.kind === 'run.start'
       ? command.id !== tool.originCommandId
@@ -136,8 +177,8 @@ export async function continuationSequence(
         (command.kind === 'input.steer' && request.targetRunId !== tool.runId))
   )
     return 0n;
-  const origin = await host.getCommand(tool.originCommandId);
-  return origin?.subjectId === command.subjectId && requestsBrowserContinuation(message.content)
+  signal.throwIfAborted();
+  return origin.subjectId === command.subjectId && requestsBrowserContinuation(message.content)
     ? BigInt(command.seq)
     : 0n;
 }

@@ -123,11 +123,11 @@ export class BrowserTransportError extends Error {
   }
 }
 const retained = new Set<object>();
-// These are process-local admission/stop budgets, not OS disk or memory quotas.
-// Unknown cleanup keeps its slot: creating another owner must not hide accumulation.
-const admitted = new Set<string>();
-const MAXIMUM_SESSIONS = 2;
-const MAXIMUM_LIFETIME_MS = 10 * 60 * 1000;
+// Only unresolved owner cleanup contributes to this emergency circuit breaker.
+// Healthy concurrent browser sessions never consume an admission slot.
+const unconfirmedOwners = new Set<string>();
+// Sampled per-owner resource guards; current Run cancellation and confirmed
+// cleanup own the lifetime, not a fixed process count or wall-clock deadline.
 const STORAGE_BYTES = 256 * 1024 * 1024;
 const STORAGE_ENTRIES = 4096;
 const STORAGE_DEPTH = 32;
@@ -338,9 +338,9 @@ export function createNativeBrowserTransport(
     typeof options.attachment.readPageState !== 'function'
   )
     throw failure('browser_attachment_invalid');
+  if (unconfirmedOwners.size >= 2) throw failure('browser_native_cleanup_unknown');
   const unavailable = nativeBrowserUnavailableReason();
   if (unavailable) throw failure(unavailable);
-  if (admitted.size >= MAXIMUM_SESSIONS) throw failure('browser_native_session_limit');
   const startupTimeout = limit(options.startupTimeoutMs, 10000, 60000);
   const requestTimeout = limit(options.requestTimeoutMs, 35000, 120000);
   const maximumRequest = limit(options.maximumRequestBytes, 128 * 1024, 256 * 1024);
@@ -368,7 +368,6 @@ export function createNativeBrowserTransport(
   const session = `s${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   const socketPath = join(directory, `${session}.sock`);
   const nonce = randomUUID();
-  admitted.add(directory);
   let owner: LinuxOwnedProgram | DarwinBrowserOwner;
   try {
     if (Buffer.byteLength(socketPath) > 103) throw failure('browser_native_socket_path_limit');
@@ -390,7 +389,10 @@ export function createNativeBrowserTransport(
         : browser,
       AGENT_BROWSER_NO_WEBMCP: '1',
       ...(options.manualDialogs ? { AGENT_BROWSER_NO_AUTO_DIALOG: '1' } : {}),
-      AGENT_BROWSER_IDLE_TIMEOUT_MS: '300000',
+      // The upstream idle clock cannot see an active Kite Run waiting for a
+      // model, user, or approval. Its independent shutdown would lose ownership.
+      // The original Job and owner cancellation manage idle cleanup instead.
+      AGENT_BROWSER_IDLE_TIMEOUT_MS: '0',
       AGENT_BROWSER_DEFAULT_TIMEOUT: '25000',
       AGENT_BROWSER_DOWNLOAD_PATH: join(directory, 'downloads'),
     };
@@ -445,7 +447,6 @@ export function createNativeBrowserTransport(
     if (cause instanceof LinuxOwnedProgramStartError) owner = cause.cleanup;
     else {
       rmSync(directory, { recursive: true, force: true });
-      admitted.delete(directory);
       throw cause;
     }
   }
@@ -461,9 +462,7 @@ export function createNativeBrowserTransport(
   let storageScan: Promise<void> | undefined;
   let storageTimer: ReturnType<typeof setTimeout> | undefined;
   let storageDeadline: ReturnType<typeof setTimeout> | undefined;
-  const maximumLifetime = setTimeout(() => void close(), MAXIMUM_LIFETIME_MS);
   function stopMonitors() {
-    clearTimeout(maximumLifetime);
     if (storageTimer) clearTimeout(storageTimer);
     if (storageDeadline) clearTimeout(storageDeadline);
   }
@@ -501,7 +500,10 @@ export function createNativeBrowserTransport(
       const proof = {
         confirmed: result.confirmed && localClosed && ended(owner.readProcessEvidence(), nonce),
       };
-      if (!proof.confirmed) retained.add({ owner, directory, identity });
+      if (!proof.confirmed) {
+        unconfirmedOwners.add(directory);
+        retained.add({ owner, directory, identity });
+      }
       return Object.freeze(proof);
     },
     () => {
@@ -511,6 +513,7 @@ export function createNativeBrowserTransport(
       for (const socket of sockets) socket.destroy();
       context.signal.removeEventListener('abort', aborted);
       rejectReady(failure('browser_native_ended'));
+      unconfirmedOwners.add(directory);
       retained.add({ owner, directory, identity });
       return Object.freeze({ confirmed: false });
     },
@@ -1078,7 +1081,6 @@ export function createNativeBrowserTransport(
           throw failure('browser_native_directory_changed');
         rmSync(directory, { recursive: true, force: false });
         disposed = true;
-        admitted.delete(directory);
       })();
       return disposePromise;
     },

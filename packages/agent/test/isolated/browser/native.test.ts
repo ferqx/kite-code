@@ -108,6 +108,7 @@ mock.module(${JSON.stringify(owned)}, () => ({
     }else assert.equal(options.env.AGENT_BROWSER_PLUGINS, undefined);
     assert.equal(options.env.AWS_SECRET_ACCESS_KEY, undefined);
     assert.equal(options.env.AGENT_BROWSER_NO_WEBMCP, '1');
+    assert.equal(options.env.AGENT_BROWSER_IDLE_TIMEOUT_MS, '0','owned active Run cannot be expired by daemon idle clock');
     assert.equal(statSync(options.cwd).mode & 511, 448);
     const session = options.env.AGENT_BROWSER_SESSION;
     const evidence = {
@@ -397,10 +398,8 @@ assert.deepEqual(await pngClosing,{confirmed:true});await pngDisposing;
 assert.equal(existsSync(current.directory),false);
 transport=await start({largeImage:true});await assert.rejects(transport.capture(signal()),/capture_limit/);await transport.dispose();
 transport=await start({navigationChanged:true});await assert.rejects(transport.capture(signal()),/navigation_changed/);await transport.dispose();
-const first=await start(), second=await start();
-assert.throws(()=>createNativeBrowserTransport(options,context()),/session_limit/);
-await first.close();assert.throws(()=>createNativeBrowserTransport(options,context()),/session_limit/,'undisposed storage retains admission');
-await first.dispose();await second.dispose();
+const first=await start(), second=await start(), third=await start();
+await first.dispose();await second.dispose();await third.dispose();
 transport=await start();
 current.owner.stdout.write(Buffer.alloc(32*1024));current.owner.stderr.write(Buffer.alloc(32*1024));
 assert.equal(current.cancels,0,'combined output at the exact budget does not stop the owner');
@@ -410,8 +409,8 @@ assert.equal(current.cancels,1,'stdout and stderr share one output budget');awai
 transport=await start();current.owner.stdout.emit('error',Error('injected pipe failure'));
 assert.deepEqual(await transport.completion,{confirmed:true});
 assert.equal(current.cancels,1,'owned pipe failure stops the owner rather than leaving it unobserved');await transport.dispose();
-transport=await start({expire:true});assert.deepEqual(await transport.completion,{confirmed:true});
-assert.equal(current.cancels,1,'fixed lifetime stops a session without client activity');await transport.dispose();
+transport=await start({expire:true});await new Promise(r=>realTimeout(r,40));
+assert.equal(current.cancels,0,'no fixed lifetime timer stops an active owner');await transport.dispose();
 transport=await start({monitor:true});
 const sparse=join(current.directory,'downloads','oversize');writeFileSync(sparse,'');truncateSync(sparse,256*1024*1024+1);
 assert.deepEqual(await transport.completion,{confirmed:true});assert.equal(current.cancels,1,'sampled byte budget stops owner');await transport.dispose();
@@ -434,7 +433,7 @@ await assert.rejects(transport.dispose(),/cleanup_unknown/);assert.equal(existsS
 scenario={startUnknown:true};transport=createNativeBrowserTransport(options,context());
 await assert.rejects(transport.ready);assert.deepEqual(await transport.close(),{confirmed:false});
 await assert.rejects(transport.dispose(),/cleanup_unknown/);assert.equal(existsSync(current.directory),true);
-assert.throws(()=>createNativeBrowserTransport(options,context()),/session_limit/,'unknown cleanup cannot accumulate new owners');
+assert.throws(()=>createNativeBrowserTransport(options,context()),/cleanup_unknown/,'unknown cleanup cannot accumulate new owners');
 // This fixture owns no native processes. Its unknown proof intentionally leaves the private directory retained.
 rmSync(base,{recursive:true,force:true});
 console.log('browser-native-fixture-ok assertions='+assertions+' fake-daemon-starts='+starts);

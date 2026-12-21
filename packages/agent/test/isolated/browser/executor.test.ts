@@ -661,3 +661,57 @@ macTest(
     }
   },
 );
+
+macTest(
+  'one real isolated browser cell can complete 100 sequential calls and return multi-frame Unicode output',
+  async () => {
+    const executor = await fixture();
+    let calls = 0;
+    try {
+      const result = await executor.execute({
+        code: 'for(let i=0;i<100;i++) await browser.tabs.list(); console.log("界".repeat(35000)); return "🪁".repeat(300000)',
+        signal: signal(),
+        call: async () => {
+          calls++;
+          return [];
+        },
+      });
+      expect(calls).toBe(100);
+      expect(result.value).toBe('🪁'.repeat(300000));
+      expect(result.output).toBe(`${'界'.repeat(35000)}\n`);
+      // The retained environment can continue after exceeding the old 64 KiB lifetime quota.
+      expect(
+        await executor.execute({ code: 'return 7', signal: signal(), call: async () => null }),
+      ).toEqual({ value: 7, output: '' });
+    } finally {
+      expect(await executor.close()).toEqual({ confirmed: true });
+    }
+  },
+  30000,
+);
+
+macTest(
+  'guest pending flood stops before exceeding the unfinished-request budget without replay',
+  async () => {
+    const executor = await fixture();
+    let calls = 0;
+    try {
+      await expect(
+        executor.execute({
+          code: 'await Promise.all(Array.from({length:5000},()=>browser.tabs.list()))',
+          signal: signal(),
+          call: async () => {
+            calls++;
+            await Bun.sleep(20);
+            return [];
+          },
+        }),
+      ).rejects.toThrow(/browser_executor_(?:call_limit|unawaited_calls)/);
+      expect(calls).toBeLessThanOrEqual(256);
+      expect(await executor.close()).toEqual({ confirmed: true });
+    } finally {
+      await executor.close();
+    }
+  },
+  30000,
+);

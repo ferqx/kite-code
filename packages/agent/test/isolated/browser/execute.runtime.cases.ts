@@ -78,8 +78,17 @@ export function registerRuntimeTests() {
     try {
       const tool = f.model.requests[0]!.tools.find((tool) => tool.id === 'browser_execute')!;
       expect(tool.inputSchema).toMatchObject({
-        required: ['code'],
-        properties: { description: { type: 'string' } },
+        oneOf: expect.arrayContaining([
+          {
+            required: ['code'],
+            not: { anyOf: [{ required: ['resultRef'] }, { required: ['offset'] }] },
+          },
+        ]),
+        properties: {
+          description: { type: 'string' },
+          code: { maxLength: 65536 },
+          resultRef: { type: 'string' },
+        },
       });
       expect(f.executorCalls).toEqual(['0']);
       const saved = (await f.store.listExecutions('session')).find(

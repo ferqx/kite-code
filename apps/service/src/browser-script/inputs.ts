@@ -26,13 +26,52 @@ const prepareElement = `function (action) {
   if (!(this instanceof Element) || !this.isConnected || this.ownerDocument !== document) return null;
   if (this.matches(':disabled,[aria-disabled=true]')) return null;
   if (action === 'fill' && !editable(this)) return null;
-  this.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
-  const box = this.getBoundingClientRect();
-  const x=(Math.max(0,box.left)+Math.min(innerWidth,box.right))/2;
-  const y=(Math.max(0,box.top)+Math.min(innerHeight,box.bottom))/2;
-  const hit=this.getRootNode().elementFromPoint(x,y);
-  if(!this.isConnected || box.height<=0 || box.width<=0 || !hit || !this.contains(hit)) return null;
-  return {x,y};
+  const pointFor = (target, labelled) => {
+    if (!target.isConnected || target.ownerDocument!==document ||
+        target.closest(':disabled,[aria-disabled=true],[inert]')) return null;
+    target.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+    const box=target.getBoundingClientRect();
+    const left=Math.max(0,box.left), right=Math.min(innerWidth,box.right);
+    const top=Math.max(0,box.top), bottom=Math.min(innerHeight,box.bottom);
+    if(right<=left || bottom<=top) return null;
+    const x=(left+right)/2,y=(top+bottom)/2;
+    const hit=target.getRootNode().elementFromPoint(x,y);
+    if(!target.isConnected || !hit || !target.contains(hit)) return null;
+    // A label's other interactive descendants have their own activation,
+    // not that of the exact radio/checkbox associated with the label.
+    if(labelled && hit!==this && hit.closest('a[href],button,input,select,textarea,summary,[contenteditable],[role=button],[role=link]')) return null;
+    return {x,y};
+  };
+  let point=pointFor(this,false);
+  if (!point && ['click','check','uncheck'].includes(action) &&
+      this instanceof HTMLInputElement && ['radio','checkbox'].includes(this.type) &&
+      !this.closest(':disabled,[aria-disabled=true],[inert]')) {
+    // Common styled controls have a zero-size native input and a visible
+    // associated label. Resolve through DOM label ownership, never text or
+    // a model-supplied selector, and still use physical hit-tested input.
+    const labels=Array.from(this.labels || []).filter(label=>
+      label.control===this && label.isConnected && label.ownerDocument===document &&
+      label.getRootNode()===this.getRootNode());
+    if(labels.length===1) {
+      const label=labels[0];
+      point=pointFor(label,true);
+      if(label.control!==this || !this.isConnected ||
+         this.closest(':disabled,[aria-disabled=true],[inert]')) return null;
+    }
+  }
+  if(!point) return null;
+  const {x,y}=point;
+  // The exact DOM anchor may offer an informational destination hint. Never
+  // interpret arbitrary role=link widgets, downloads or new-tab targets as URLs.
+  let linkUrl;
+  if (action==='click' && this instanceof HTMLAnchorElement && this.hasAttribute('href') && !this.hasAttribute('download')) {
+    const target=(this.target || document.querySelector('base[target]')?.target || '_self').toLowerCase();
+    try {
+      const url=new URL(this.href);
+      if(target==='_self' && /^https?:$/.test(url.protocol) && url.origin===location.origin && !url.username && !url.password && url.href.length<=8192) linkUrl=url.href;
+    } catch {}
+  }
+  return {x,y,...(linkUrl ? {linkUrl} : {})};
 }`;
 
 const selectInput = `function () {
@@ -172,7 +211,7 @@ export async function operateElement(
   send: SendCommand,
   node: PageNode,
   command: Record<string, Json>,
-) {
+): Promise<{ sent: boolean; linkUrl?: string }> {
   const action = String(command.action);
   if (
     action === 'fill' &&
@@ -188,7 +227,7 @@ export async function operateElement(
   )
     denied('browser_element_not_checkable');
   if ((action === 'check' || action === 'uncheck') && node.checked === (action === 'check'))
-    return false;
+    return { sent: false };
   let objectId: string;
   try {
     objectId = await resolveNode(send, node.backendNodeId);
@@ -208,14 +247,18 @@ export async function operateElement(
   };
   let dispatched = false;
   try {
-    const point = (await onNode(prepareElement, action)) as { x: number; y: number } | null;
+    const point = (await onNode(prepareElement, action)) as {
+      x: number;
+      y: number;
+      linkUrl?: unknown;
+    } | null;
     if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y))
       denied('browser_element_unavailable');
     if (action === 'fill') {
       if ((await onNode(selectInput)) !== true) denied('browser_element_not_editable');
       dispatched = true;
       await send('Input.insertText', { text: command.value });
-      return true;
+      return { sent: true };
     }
     if (action === 'select' || action === 'setvalue') {
       if (action === 'select' && !Array.isArray(command.values))
@@ -226,14 +269,14 @@ export async function operateElement(
           ? await onNode(setSelection, command.values!)
           : await onNode(setRange, command.value!);
       if (applied !== true) denied('browser_element_unavailable');
-      return true;
+      return { sent: true };
     }
     if (!['hover', 'click', 'check', 'uncheck'].includes(action)) denied('browser_api_unavailable');
     const { x, y } = point;
     if (action === 'hover') {
       dispatched = true;
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-      return true;
+      return { sent: true };
     }
     const mouse = { x, y, button: 'left', clickCount: 1 };
     const press = (await send('Input.dispatchMouseEvent', {
@@ -241,10 +284,15 @@ export async function operateElement(
       type: 'mousePressed',
       buttons: 1,
     })) as { dialogOpened?: boolean };
-    if (press?.dialogOpened) return true;
+    if (press?.dialogOpened) return { sent: true };
     dispatched = true;
     await send('Input.dispatchMouseEvent', { ...mouse, type: 'mouseReleased', buttons: 0 });
-    return true;
+    return {
+      sent: true,
+      ...(action === 'click' && node.role === 'link' && typeof point.linkUrl === 'string'
+        ? { linkUrl: point.linkUrl }
+        : {}),
+    };
   } catch (error) {
     if (
       dispatched &&
@@ -277,7 +325,11 @@ const keys: Record<string, number> = {
   PageDown: 34,
   Space: 32,
 };
-export async function pressKey(send: SendCommand, key: string) {
+export async function pressKey(
+  send: SendCommand,
+  key: string,
+  releaseSkipped?: (error: unknown) => Promise<boolean>,
+) {
   const parts = key.split('+');
   const base = parts.pop()!;
   const letter = /^[A-Za-z]$/.test(base),
@@ -305,7 +357,9 @@ export async function pressKey(send: SendCommand, key: string) {
   });
   try {
     await send('Input.dispatchKeyEvent', { ...input, type: 'keyUp' });
-  } catch {
+  } catch (error) {
+    if (await releaseSkipped?.(error).catch(() => false)) return { keyReleaseSkipped: true };
     throw new BrowserTransportError('browser_action_interrupted', true);
   }
+  return {};
 }

@@ -110,7 +110,7 @@ return await browser.finish({result:{confirmedInputs:[]}});`;
 
 function skillExample(includes: string) {
   const block = scriptBody.match(/(?:^ {4}.+\n)+/gm)?.find((s) => s.includes(includes));
-  if (!block) throw Error('missing skill example for ' + includes);
+  if (!block) throw Error(`missing skill example for ${includes}`);
   return block;
 }
 
@@ -157,7 +157,7 @@ realTest(
     // Run the actual skill's resume example with the real worker. Only the
     // last known address survives. The previous call's tab id must not.
     const realCodes = [
-      start + 'return {released:true,userAction:"verification",browserTask:{phase:"finish"}}',
+      `${start}return {released:true,userAction:"verification",browserTask:{phase:"finish"}}`,
       'return await browser.handoff({result:"waiting"})',
       `const lastKnownUrl=${JSON.stringify(address)};
 ${skillExample('browser.tabs.list(')}
@@ -219,7 +219,7 @@ for (const mode of [
     `ordered script observation checks ownership and stops exactly at the affected item: ${mode}`,
     async () => {
       const items = ['one', 'two', 'three'].map((path) => ({
-        url: 'https://example.test/' + path,
+        url: `https://example.test/${path}`,
         observe: 'both',
       }));
       const code = `const report=await browser.observePages(${JSON.stringify(items)}); return await browser.finish({result:report})`;
@@ -460,7 +460,7 @@ realTest(
 
 // Use the real worker and sealed fixed-model decisions. An alias issued after
 // release is valid metadata, never an implicit user request to take control.
-const hold = start + 'return await browser.handoff({result:"waiting"})';
+const hold = `${start}return await browser.handoff({result:"waiting"})`;
 const takeBack = `const pages=await browser.tabs.list();
   const candidate=pages.find(t=>t.url===${JSON.stringify(address)});
   const retained=await browser.tabs.select(candidate.id);
@@ -588,13 +588,13 @@ for (const method of ['handoff', 'finish'] as const) {
   );
 }
 realTest(
-  'plain and explicit results enforce the same UTF-8 JSON byte limit without replay',
+  'large plain and explicit UTF-8 results succeed and larger results retain immutable pages without replay',
   async () => {
     const realCodes = [
       "return 'a'.repeat(16382)",
       "return 'a'.repeat(16383)",
       "return '界'.repeat(6000)",
-      start + "return await browser.finish({result:'界'.repeat(6000)})",
+      `${start}return await browser.finish({result:'界'.repeat(150000)})`,
     ];
     const f = await fixture(
       realCodes.map(() => open),
@@ -604,18 +604,27 @@ realTest(
       const rows = (await f.store.listExecutions('session'))
         .filter((r) => r.definitionId === 'browser.execute')
         .sort((a, b) => String(a.callId).localeCompare(String(b.callId)));
-      expect(rows.map((r) => r.status)).toEqual(['succeeded', 'failed', 'failed', 'failed']);
-      for (const row of rows.slice(1))
-        expect(JSON.parse((row.result as unknown as ToolResult).content)).toMatchObject({
-          error: 'browser_script_result_limit',
-          replayAllowed: false,
-        });
+      expect(rows.map((r) => r.status)).toEqual([
+        'succeeded',
+        'succeeded',
+        'succeeded',
+        'succeeded',
+      ]);
+      const result = rows.at(-1)!.result as unknown as ToolResult;
+      const reply = JSON.parse(result.content);
+      expect(reply).toMatchObject({
+        released: true,
+        body: { complete: true, offset: 0, format: 'json' },
+      });
+      expect(reply.body.nextOffset).toBeGreaterThan(0);
+      expect(result.artifactRefs).toHaveLength(1);
+      expect(Number(result.artifactRefs![0]!.size)).toBeGreaterThan(450000);
       expect(f.native.filter((c) => obj(c).action === 'navigate')).toHaveLength(1);
     } finally {
       await f.close();
     }
   },
-  20000,
+  30000,
 );
 
 realTest(
@@ -707,4 +716,48 @@ realTest(
     }
   },
   15000,
+);
+
+realTest(
+  'large immutable browser body is read page by page in Runtime without reacquiring a page or evaluating code',
+  async () => {
+    const expected = '🪁界'.repeat(150000);
+    const original = `return '🪁界'.repeat(150000)`;
+    const full = JSON.stringify({ value: expected, output: '' });
+    // Page boundaries preserve Unicode; determine the number of calls from exact body length.
+    let remaining = full;
+    let count = 0;
+    while (remaining.length > 64 * 1024) {
+      let end = 64 * 1024;
+      if (/[\uD800-\uDBFF]/u.test(remaining[end - 1]!)) end--;
+      remaining = remaining.slice(end);
+      count++;
+    }
+    const realCodes = [
+      original,
+      ...Array(count).fill('throw Error("must not evaluate page read")'),
+    ];
+    const f = await fixture(
+      realCodes.map(() => open),
+      { scripted: true, sharedPage: true, realCodes, readResultPages: true },
+    );
+    try {
+      const rows = (await f.store.listExecutions('session'))
+        .filter((r) => r.definitionId === 'browser.execute')
+        .sort(
+          (a, b) =>
+            Number(String(a.callId).split('-').at(-1)) - Number(String(b.callId).split('-').at(-1)),
+        );
+      expect(rows).toHaveLength(count + 1);
+      expect(rows.every((r) => r.status === 'succeeded')).toBeTrue();
+      const pages = rows.map((r) => JSON.parse((r.result as unknown as ToolResult).content).body);
+      expect(pages.map((p) => p.text).join('')).toBe(full);
+      expect(pages.at(-1).nextOffset).toBeNull();
+      expect(f.executorCalls).toEqual([original]);
+      expect(f.native).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
 );

@@ -230,8 +230,27 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
       return waitForPageText(port, command.text as string, command.timeout as number, signal);
     const before = await port.read(signal);
     const send = commands(signal, before.navigation);
-    if (action === 'press') await pressKey(send, String(command.key));
-    else if (action === 'scroll') {
+    let linkUrl: string | undefined;
+    if (action === 'press') {
+      const result = await pressKey(send, String(command.key), async (error) => {
+        if (
+          !(error instanceof BrowserTransportError) ||
+          error.dispatched ||
+          error.message !== 'browser_page_observation_changed'
+        )
+          return false;
+        signal.throwIfAborted();
+        const current = await port.read(signal);
+        signal.throwIfAborted();
+        return current.navigation > before.navigation && sameWebOrigin(before.url, current.url);
+      });
+      if (result.keyReleaseSkipped) {
+        // The confirmed keyDown may already have submitted or navigated. The
+        // old keyUp never dispatched; do not redirect or replay either event.
+        document.clear();
+        return result;
+      }
+    } else if (action === 'scroll') {
       const direction = String(command.direction);
       const amount = Number(command.amount);
       if (
@@ -251,11 +270,18 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
       ['click', 'hover', 'fill', 'check', 'uncheck', 'select', 'setvalue'].includes(String(action))
     ) {
       const node = document.target(command.selector, before.navigation);
-      const sent = await operateElement(send, node, command);
-      if (!sent) {
+      const input = await operateElement(send, node, command);
+      if (!input.sent) {
         document.clear();
         return { inputDispatched: false };
       }
+      if (
+        input.linkUrl &&
+        input.linkUrl !== before.url &&
+        input.linkUrl.length <= 8192 &&
+        sameWebOrigin(before.url, input.linkUrl)
+      )
+        linkUrl = input.linkUrl;
     } else denied('browser_api_unavailable');
     document.clear();
     if ((action === 'click' || action === 'press') && !before.popupBlocked) {
@@ -264,6 +290,21 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
       const after = await port.read(signal).catch(() => undefined);
       if (after?.navigation === before.navigation && after.popupBlocked)
         return { popupBlocked: true };
+      if (linkUrl) {
+        // Matching destination is not proof of a business effect; this is only
+        // the observed page immediately after the acknowledged mouse events.
+        if (!after || signal.aborted || after.popupBlocked)
+          return { linkNavigation: { status: 'unavailable' } };
+        const changed = before.navigation !== after.navigation || before.url !== after.url;
+        return {
+          linkNavigation: {
+            status: changed ? 'changed' : 'unchanged',
+            ...(sameWebOrigin(before.url, after.url)
+              ? { destination: linkUrl, observedUrl: after.url }
+              : {}),
+          },
+        };
+      }
     }
     return {};
   }
