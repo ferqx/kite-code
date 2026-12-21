@@ -43,6 +43,7 @@ export function NativeModelOutputMessage({
   fileRootUri,
   autoRead = true,
   prioritizeViewport = false,
+  childReply = false,
   replyPreview,
   readVerifiedLiveWindow = false,
   searchReader,
@@ -53,6 +54,7 @@ export function NativeModelOutputMessage({
   openFile?: (path: string, line?: number) => void;
   searchReader?: NativeSearchReader;
   fileRootUri?: string;
+  childReply?: boolean;
   replyPreview?: ReplyPreview;
   readVerifiedLiveWindow?: boolean;
   prioritizeViewport?: boolean;
@@ -121,6 +123,7 @@ export function NativeModelOutputMessage({
   const renderText = useCallback<NonNullable<ModelOutputMessageProps['renderText']>>(
     (text, verified) => (
       <NativeMarkdownBody
+        childReply={childReply}
         replyPreview={readActive ? replyPreview : undefined}
         text={text}
         evidence={evidence}
@@ -136,6 +139,7 @@ export function NativeModelOutputMessage({
     ),
     [
       readActive,
+      childReply,
       replyPreview,
       evidence,
       props.message,
@@ -171,6 +175,7 @@ export function NativeModelOutputMessage({
 
 /** Keep a verified reading visible while the next automatic body revision is in flight. */
 function NativeMarkdownBody({
+  childReply,
   replyPreview,
   text,
   verified,
@@ -183,6 +188,7 @@ function NativeMarkdownBody({
   openFile,
   fileRootUri,
 }: {
+  childReply: boolean;
   replyPreview?: ReplyPreview;
   text: string;
   verified?: ModelOutputMessageProps['verifiedSnapshot'];
@@ -201,7 +207,8 @@ function NativeMarkdownBody({
     message.id,
     message.runId,
     message.originMessage,
-    message.outputBody?.executionId,
+    message.outputBody?.executionId ??
+      (childReply && message.sourceIds?.length === 1 ? message.sourceIds[0] : undefined),
   ]);
   const committed = useRef<
     | {
@@ -235,8 +242,10 @@ function NativeMarkdownBody({
   const displayed = live?.text ?? stored;
   const previewing = !!live;
   const allowPreparation = useConversationReadActive();
+  // Child replies keep MessageContent mounted across live and verified revisions.
+  // Their large completed artifacts warm the parser in the child reader.
   const asynchronous =
-    !previewing && !!verified && canPrepareNativeModelMarkdown(verified, displayed);
+    !childReply && !previewing && !!verified && canPrepareNativeModelMarkdown(verified, displayed);
   const [formatted, setFormatted] = useState<{
     snapshot: NonNullable<typeof verified>;
     markdown: NonNullable<ReturnType<typeof nativePreparedMarkdown>>;

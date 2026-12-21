@@ -94,6 +94,7 @@ try {
         observations: number;
         welcomeFrames: number;
         duplicateFrames: number;
+        rawFrames: number;
         stages: { phase: string; text: string; busy: string | null }[];
       };
     };
@@ -102,6 +103,7 @@ try {
       observations: 0,
       welcomeFrames: 0,
       duplicateFrames: 0,
+      rawFrames: 0,
       stages: [] as { phase: string; text: string; busy: string | null }[],
     };
     host.childStreamProcess = process;
@@ -110,6 +112,7 @@ try {
       if (!child) return;
       process.observations++;
       const text = child.textContent ?? '';
+      if (/# CHILD_[AB]\s/.test(text)) process.rawFrames++;
       if (child.querySelector('.welcome')) process.welcomeFrames++;
       if (
         ['CHILD_A_INITIAL_TAIL', 'CHILD_B_INITIAL_TAIL'].some(
@@ -137,6 +140,7 @@ try {
             observations: number;
             welcomeFrames: number;
             duplicateFrames: number;
+            rawFrames: number;
             stages: { phase: string; text: string; busy: string | null }[];
           };
         }
@@ -148,6 +152,11 @@ try {
       });
       return process;
     }, stage);
+    assert.equal(result.rawFrames, 0, 'child Markdown never falls back to raw source');
+    assert.ok(
+      await childPane.locator('.session-tab-child .conversation h1').count(),
+      'child heading is formatted',
+    );
     assert.ok(result.observations > 0, 'child DOM mutations were observed throughout navigation');
     assert.equal(
       result.welcomeFrames,
@@ -448,6 +457,7 @@ try {
         heldFull: number;
         exactQueries: number;
         businessPosts: number;
+        previewReads: number;
         status?: number;
         released: boolean;
         release(): void;
@@ -461,6 +471,7 @@ try {
       heldFull: 0,
       exactQueries: 0,
       businessPosts: 0,
+      previewReads: 0,
       status: undefined as number | undefined,
       released: false,
       release() {
@@ -474,7 +485,10 @@ try {
       async (...args: Parameters<typeof fetch>) => {
         const url = new URL(String(args[0]));
         const method = args[1]?.method ?? (args[0] instanceof Request ? args[0].method : 'GET');
-        if (!gate.released && method === 'POST') gate.businessPosts++;
+        if (!gate.released && method === 'POST') {
+          if (url.pathname === '/internal/desktop/reply-preview') gate.previewReads++;
+          else gate.businessPosts++;
+        }
         const directory = method === 'GET' && url.pathname === '/v1/background-executions';
         if (!gate.released && directory && url.searchParams.has('executionId')) gate.exactQueries++;
         const response = await original(...args);
@@ -605,6 +619,7 @@ try {
             heldFull: number;
             exactQueries: number;
             businessPosts: number;
+            previewReads: number;
             status?: number;
             released: boolean;
           };
@@ -615,6 +630,7 @@ try {
           heldFull: value.heldFull,
           exactQueries: value.exactQueries,
           businessPosts: value.businessPosts,
+          previewReads: value.previewReads,
           status: value.status,
           released: value.released,
         }
@@ -626,6 +642,10 @@ try {
       'fresh exact carrier query ran while full directory remained held',
     );
     assert.equal(gate!.businessPosts, 0);
+    assert.ok(
+      gate!.previewReads > 0,
+      'active child requests public text independently of the directory',
+    );
     console.log(
       JSON.stringify({
         coldFirstChild: {
@@ -665,7 +685,7 @@ try {
   assert.equal(firstChild, tasks[0]!.prompt, 'rendered child matches its exact parent Tool prompt');
   await capture('first');
   const liveDelays: number[] = [];
-  for (let tick = 0; tick < 5; tick++) {
+  for (let tick = 0; tick < 20; tick++) {
     const marker = `${firstChild}_LIVE_${tick}`;
     const { sent } = (await fetch(`${control}/step?child=${firstChild}&marker=${marker}`).then(
       (response) => response.json(),

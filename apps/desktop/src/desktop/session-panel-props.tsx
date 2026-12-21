@@ -253,6 +253,14 @@ export function sessionPanelProps(
       const reportFocus = requested?.reportFocus;
       return (
         <NativeChildDetail
+          previewScope={
+            childReading
+              ? {
+                  viewSelection: childReading.viewSelection,
+                  historyEpoch: state?.historyEpoch ?? 0,
+                }
+              : undefined
+          }
           bridge={bridge}
           imagePreviews={imageDrafts.previews}
           child={environment.childForTab(sessionId, executionId)}

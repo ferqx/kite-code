@@ -257,3 +257,24 @@ export type NativeBackgroundResult =
   | NativeJobOutputPage
   | NativeBackgroundChildOpen
   | NativeBackgroundChildChunk;
+
+/** Only a public Model reply already visible in the verified child history may stream. */
+export function childReplySource(message: Message) {
+  if (
+    message.role !== 'assistant' ||
+    !message.runId ||
+    message.sourceIds?.length !== 1 ||
+    message.originMessage ||
+    message.compression ||
+    message.agentMessage ||
+    message.agentResult ||
+    message.contentFormat === 'unsupported' ||
+    message.outputBody?.readAvailability === 'unsupported' ||
+    (!message.content && (!message.outputBody || message.outputBody.contentBytes === '0'))
+  )
+    return;
+  const executionId = message.sourceIds[0];
+  if (!executionId || (message.outputBody && message.outputBody.executionId !== executionId))
+    return;
+  return { sessionId: message.sessionId, messageId: message.id, runId: message.runId, executionId };
+}

@@ -1024,6 +1024,12 @@ export async function invoke(
       break;
     case 'reply.preview': {
       const admitted = () => {
+        if (this.selected !== request.sessionId)
+          return (
+            !this.permissionUnavailable &&
+            this.environment.childPreviews.admits(this.environmentChildScope(), request) &&
+            'incomplete'
+          );
         const snapshot = this.messageReadSnapshot();
         const message = this.observedMessages.get(request.messageId);
         return (

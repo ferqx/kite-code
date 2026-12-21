@@ -32,6 +32,7 @@ import {
   nativeToolMessagePageBytes,
   presentableRun,
 } from '../src/tool-messages-bridge';
+import { ChildReplyPreviews } from './child-reply-preview';
 import {
   nativeConversationOpening,
   nativeConversationWindow,
@@ -60,6 +61,9 @@ type Scope = {
   viewSelection?: number;
   historyEpoch?: number;
 };
+
+export type { Scope as NativeBackgroundScope };
+
 type Directory = {
   readId: string;
   scope: Scope;
@@ -190,6 +194,7 @@ export class NativeBackground {
   private readonly shellCommands = new Map<string, AbortController>();
   private readonly children = new Map<string, DetailRead>();
   private childWindows: ChildWindows | undefined;
+  readonly childPreviews = new ChildReplyPreviews();
   private childBinding?: Pick<Detail, 'scope' | 'item'>;
   private readonly childReceipts = new Map<string, ChildReceipt>();
   private readonly childTextReads = new Set<AbortController>();
@@ -1602,6 +1607,7 @@ export class NativeBackground {
       };
       const bytes = new TextEncoder().encode(JSON.stringify(body));
       this.check(lease);
+      if (!input.earlier && scope.rootSessionId) this.childPreviews.observe(scope, body);
       if (target && !changes) this.childBinding = { scope, item: confirmed };
       const known = this.knownSessions;
       if (!known || !this.valid({ ...lease, scope: known.scope }))
@@ -1968,6 +1974,7 @@ export class NativeBackground {
     this.previousChildObservation = undefined;
     this.knownSessions = undefined;
     this.childWindows = undefined;
+    this.childPreviews.clear();
     this.childBinding = undefined;
     for (const id of this.outputs.keys()) this.outputClose(id);
     for (const id of this.shellCommands.keys()) this.closeShellCommand(id);

@@ -599,7 +599,7 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 完整回复经原作用域与正文摘要校验后立即可读，长 Markdown 在同一消息行补上格式。[会话展示准备](../src/native-history-preparation.ts)按 Store 与 Agent Session 分配独立 Web Worker。各 Agent 的历史行投影与长 Markdown 准备使用自己的队列，取消当前同步计算会退役所属线程。保留最多两个空闲线程以加速回访，展示树按原 ConversationCache 预算保留。读取消、Worker 失败和超时时保留已核实正文。图片字节由主窗口可信 frame 提交解码。 [正文渲染](../src/native-model-output-message.tsx) · [渲染读队列](../src/native-read-worker.ts) · [图片授权](../electron/image-display-host.ts)
 
-子详情把正文增量绑定到当前 Store、父会话、选择代次及原子派发。摘要已持有准确派发时，子详情按 Main 确认的独立读取资格打开。父会话的正文、输入区和控制事实可以继续准备。游标读取沿已经核实的子详情身份继续。 [子详情读者](../src/native-environment.tsx) · [Main 读取范围](../electron/background.ts)
+子详情把正文增量绑定到当前 Store、父会话、选择代次及原子派发。摘要已持有准确派发时，子详情按 Main 确认的独立读取资格打开。父会话的正文、输入区和控制事实可以继续准备。游标读取沿已经核实的子详情身份继续。Main 以已核验的子消息、运行与模型执行标识准入[实时正文预览](../electron/child-reply-preview.ts)，在回包时复核。前台子详情只按帧展示与已保存前缀一致的公开增量，复制仍取已核实的正文。子回复在流式更新、完成和重开时都使用同一 Markdown 组件。大体积已完成正文在读取时用所属 Agent 的 Worker 预解析，失败时由组件解析。 [子详情读者](../src/native-environment.tsx) · [Main 读取范围](../electron/background.ts)
 
 2026-12-11 的独立子进程版本使用 Windows Electron 44.3.0、配套 Service 和 SQLite 3.53.4。1100 × 782 CSS px、DPR 1.5 下并行运行「Fork轨迹优化」和「Shell并发槽检查」的两个主 Run 与两个子 Run。分别占住父 Renderer、父历史 SQL、Service 控制线程及唯一写入线程约 4.4 秒。前 6 组中，每个子 Run 写入 10–11 段正文并原位绘制。暂停写入时已读消息、工具展开与阅读锚点保持，释放后继续提交正文。8 组共采样 5,468 帧，观察到的空白、工具重复、拆组、展开回退及锚点偏移均为 0。工具一次点击 21–53 毫秒打开。实际退出子只读 SQLite Worker 后，两个子详情分别在 408、424 毫秒可操作。切断事件流后分别在 1,193、880 毫秒内观察到三个更新片段。父 Run Worker 退出后，父 Run 分别在 387、78 毫秒记下失败，两个子 Run 都完成。两份归档的子任务用户消息挂上受控 PNG 后，点开到原图出现为 1.29、2.78 秒。 [Worker 恢复与背压](../../service/README.md#配套桌面的会话执行与读取)
 
