@@ -353,9 +353,34 @@ export async function performJob(
         /* Preserve unknown when the original child result cannot be verified. */
       }
     }
-    if (!observedChildCancellation)
+    if (!observedChildCancellation) {
+      // The durable cancellation can reach an ancestor/resource checkpoint
+      // before the independent Job scope observes its AbortSignal. Settle only
+      // the exact, still-undispatched original; never infer a stopped effect.
+      let cancelled = scope.signal.aborted;
+      if (
+        !attempted &&
+        !cancelled &&
+        error instanceof AgentError &&
+        ['cancel_requested', 'execution_cancel_requested', 'cancelled_before_dispatch'].includes(
+          error.code,
+        )
+      ) {
+        const current = await this.options.store.getExecution(executionId);
+        cancelled =
+          current?.id === existing.id &&
+          current.kind === 'job' &&
+          current.status === 'planned' &&
+          current.authorization?.dispatched !== true &&
+          current.originStoreId === scope.command.originStoreId &&
+          current.originCommandId === scope.command.id &&
+          current.sessionId === scope.command.sessionId &&
+          current.runId === existing.runId &&
+          current.ownerGeneration === scope.owner.generation &&
+          current.cancelRequestedAt !== null;
+      }
       result = {
-        outcome: attempted ? 'outcome_unknown' : scope.signal.aborted ? 'cancelled' : 'failed',
+        outcome: attempted ? 'outcome_unknown' : cancelled ? 'cancelled' : 'failed',
         content:
           !attempted && error instanceof AuthorizationCheckUnavailableError
             ? error.message
@@ -379,6 +404,7 @@ export async function performJob(
             : null,
         },
       };
+    }
   } finally {
     scope.signal.removeEventListener('abort', cancel);
     await cancellation;
