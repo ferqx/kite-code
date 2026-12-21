@@ -41,7 +41,7 @@ import { SessionPrefix } from './session-prefix';
 
 const measuredContinuationCache = new WeakMap<AgentRuntime, Map<string, number>>();
 
-/** Only same-origin, same Run and model receipts for retained opaque output. */
+/** Calibrate retained, authenticated history only within the same model and context selection. */
 export async function readMeasuredContinuationOutputs(
   runtime: AgentRuntime,
   run: RunRecord,
@@ -88,18 +88,35 @@ export async function readMeasuredContinuationOutputs(
       const fact = await runtime.options.store.getExecution(id);
       if (
         fact?.kind !== 'model' ||
+        !fact.runId ||
         fact.status !== 'succeeded' ||
         fact.definitionId !== modelId ||
-        fact.runId !== run.id ||
         fact.sessionId !== run.sessionId ||
         fact.originStoreId !== run.originStoreId ||
-        fact.rootWorkCommandId !== run.rootWorkCommandId ||
-        fact.rootWorkSeq !== run.rootWorkSeq ||
-        !fact.modelDispatched
+        !fact.modelDispatched ||
+        (fact.runId === run.id &&
+          (fact.rootWorkCommandId !== run.rootWorkCommandId ||
+            fact.rootWorkSeq !== run.rootWorkSeq)) ||
+        (fact.runId !== run.id &&
+          fact.contextSelectionId !== null &&
+          fact.contextSelectionId !== run.contextSelectionId)
       )
         continue;
-      const settled = await runtime.tokenRunAtExecution(run.id, id);
-      if (!settled || modelBinding(settled.configuration) !== currentBinding) continue;
+      const settled = await runtime.tokenRunAtExecution(fact.runId, id);
+      if (
+        !settled ||
+        settled.id !== fact.runId ||
+        settled.originStoreId !== run.originStoreId ||
+        settled.sessionId !== run.sessionId ||
+        settled.rootWorkCommandId !== fact.rootWorkCommandId ||
+        settled.rootWorkSeq !== fact.rootWorkSeq ||
+        (fact.runId !== run.id &&
+          (settled.contextSelectionId !== run.contextSelectionId ||
+            !frozenTokenModel(run.configuration, modelId) ||
+            !frozenTokenModel(settled.configuration, modelId))) ||
+        modelBinding(settled.configuration) !== currentBinding
+      )
+        continue;
       const output = (fact.result as { usage?: { outputTokens?: unknown } } | null)?.usage
         ?.outputTokens;
       if (typeof output === 'number' && Number.isSafeInteger(output) && output >= 0) {
@@ -508,6 +525,7 @@ export async function projectContextEstimate(
   // identical source-less kernel notices; neither is a new conversation turn.
   // Keep measured input as the conservative last actual receipt, not a claim
   // that the hypothetical reordered request was sent.
+  let terminalReceipt = false;
   if (!fork && execution.status === 'succeeded' && (!run.isActive || settling)) {
     const finalModel = await this.options.store.getTurnContextModel({
       expectedStoreId: originStoreId,
@@ -522,6 +540,24 @@ export async function projectContextEstimate(
         childCapacity,
       );
       if (messages) request = { ...request, messages };
+      else if (
+        execution.modelDispatched &&
+        run.contextSelectionId === before.selection.id &&
+        this.inputTokenBaseline(execution, saved.request)
+      ) {
+        // The completed turn's own actual request is the accounting boundary.
+        // A later reconstructed presentation is not the request that the provider
+        // measured. Only the authenticated selected final assistant may extend it.
+        terminalReceipt = true;
+        const exact = terminalSealedReceiptMessages(
+          saved.request.messages,
+          request.messages,
+          execution.id,
+          sourceIds,
+          childCapacity,
+        );
+        if (exact) request = { ...request, messages: exact };
+      }
     }
   }
   if (
@@ -578,9 +614,9 @@ export async function projectContextEstimate(
   const session = includeBreakdown
     ? await this.options.store.getSession(input.sessionId)
     : undefined;
-  // Outputs are measured only for authenticated history belonging to this same
-  // captured Run/model/store. Previous routes and forked histories use the
-  // conservative local allowance instead.
+  // Outputs are measured only for authenticated retained history with the same
+  // model, store and context selection. Previous routes and forked histories
+  // use the conservative local allowance instead.
   const measuredOutputs = !fork
     ? await readMeasuredContinuationOutputs(this, run, saved.request.modelId, history, input.signal)
     : undefined;
@@ -621,7 +657,7 @@ export async function projectContextEstimate(
     if (['planned', 'dispatching', 'running'].includes(execution.status)) request = saved.request;
   }
   const lastActualInput =
-    live && baseline
+    (live || (terminalReceipt && !seed && !settling)) && baseline
       ? { executionId: baseline.executionId, inputTokens: baseline.inputTokens }
       : undefined;
   const estimate = await projectContextObservationAsync(
@@ -758,6 +794,64 @@ export function terminalMeasuredMessages(
   // be attributed to the measured request.
   const notices = (messages: readonly ModelMessage[]) => messages.filter(isNotice).length;
   if (notices(current) > notices(original)) return;
+  return [...original, added];
+}
+
+/** Exact completed-turn receipt, not a hypothetical future dispatch. The history
+ * caller has already verified selected model output chains and source scope. */
+export function terminalSealedReceiptMessages(
+  original: readonly ModelMessage[],
+  selected: readonly ModelMessage[],
+  executionId: string,
+  sourceIds: ReadonlySet<string> = new Set(),
+  kernelNotice?: ModelMessage,
+): ModelMessage[] | undefined {
+  const isSource = (m: ModelMessage) =>
+    !!m.sourceIds?.length && m.sourceIds.every((id) => sourceIds.has(id));
+  const isNotice = (m: ModelMessage) => !!kernelNotice && isChildCapacityNotice(m);
+  const durable = (messages: readonly ModelMessage[]) =>
+    messages.filter((m) => !isSource(m) && !isNotice(m));
+  const before = durable(original),
+    after = durable(selected);
+  const added = after.pop();
+  if (
+    !added ||
+    added.role !== 'assistant' ||
+    added.sourceIds?.length !== 1 ||
+    added.sourceIds[0] !== executionId ||
+    added.toolCalls?.length ||
+    original.some((message) => message.sourceIds?.includes(executionId)) ||
+    before.length !== after.length
+  )
+    return;
+  // Exact multiset of retained facts permits presentation reordering only;
+  // unmatched user, tool, summary, or assistant facts invalidate the forecast.
+  const match = (a: readonly ModelMessage[], b: ModelMessage[]) => {
+    if (a.length !== b.length) return false;
+    const key = (m: ModelMessage) =>
+      canonicalJson([m.role, m.sourceIds ?? [], m.toolCallId ?? null] as Json);
+    const remaining = new Map<string, ModelMessage[]>();
+    for (const message of b) {
+      const id = key(message),
+        bucket = remaining.get(id) ?? [];
+      bucket.push(message);
+      remaining.set(id, bucket);
+    }
+    for (const message of a) {
+      const bucket = remaining.get(key(message));
+      const index = bucket?.findIndex((candidate) => sameContextMessage(message, candidate)) ?? -1;
+      if (index < 0) return false;
+      bucket!.splice(index, 1);
+    }
+    return true;
+  };
+  if (!match(before, after) || !match(original.filter(isSource), selected.filter(isSource))) return;
+  const priorNotices = original.filter(isNotice);
+  for (const notice of selected.filter(isNotice)) {
+    const index = priorNotices.findIndex((candidate) => sameContextMessage(notice, candidate));
+    if (index < 0) return;
+    priorNotices.splice(index, 1);
+  }
   return [...original, added];
 }
 

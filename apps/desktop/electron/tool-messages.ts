@@ -1,4 +1,8 @@
-import { DEFAULT_CONTEXT_WINDOW_TOKENS, frozenTokenModel } from '@kite-ai/agent/context-estimate';
+import {
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+  frozenTokenModel,
+  frozenTokenModelBinding,
+} from '@kite-ai/agent/context-estimate';
 import {
   type AgentClient,
   ClientError,
@@ -414,6 +418,7 @@ export class NativeToolMessages {
         });
       this.check(lease);
       let contextWindowTokens = estimate?.contextWindowTokens;
+      let modelBindingDigest = estimate?.modelBindingDigest;
       if (contextWindowTokens === undefined && !message?.originMessage) {
         const run = await this.client.getRun(original.runId, { signal: lease.abort.signal });
         this.check(lease);
@@ -424,6 +429,7 @@ export class NativeToolMessages {
         )
           throw new ClientError('model_usage_identity_mismatch');
         contextWindowTokens = frozenContextWindow(run, execution.definitionId);
+        modelBindingDigest ??= frozenTokenModelBinding(run.configuration, execution.definitionId);
       }
       // The final fence needs Session metadata, not the full View's message and
       // execution bodies. Older Services fall back through the SDK.
@@ -492,9 +498,7 @@ export class NativeToolMessages {
         ...(estimate?.source === 'reported_baseline' ? { reportedBaseline: true } : {}),
         ...(estimate?.forecastUnavailable ? { forecastUnavailable: true } : {}),
         ...(estimate?.lastActualInput ? { lastActualInput: estimate.lastActualInput } : {}),
-        ...(estimate?.modelBindingDigest
-          ? { modelBindingDigest: estimate.modelBindingDigest }
-          : {}),
+        ...(modelBindingDigest ? { modelBindingDigest } : {}),
         ...(breakdown ? { breakdown } : {}),
         ...(estimate?.usableInputTokens === undefined
           ? {}

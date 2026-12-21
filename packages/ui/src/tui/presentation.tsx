@@ -133,8 +133,6 @@ export const tuiChinese: Readonly<Record<string, string>> = {
     '来自模型服务对本次请求的统计；后续输入可能不同。',
   'Context usage:': '上下文占比：',
   'Full-window occupancy:': '总窗口占用率：',
-  'Usable input budget usage:': '可用输入预算占用率：',
-  'Usable input:': '可用输入容量：',
   'Based on the last verified Model input; future input may differ.':
     '基于最近一次已核实的模型输入；后续输入可能不同。',
   'Model unavailable': '模型信息不可用',

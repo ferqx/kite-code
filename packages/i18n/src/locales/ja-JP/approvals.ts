@@ -180,7 +180,6 @@ export default {
   'previousApproval': '前の承認',
   'nextApproval': '次の承認',
   'about': '約 {0}',
-  'contextInputBudgetUsage': '使用可能な入力予算の使用率 {0}',
   'lastActualContext': '前回の実測入力 {0}',
   'lastActualTotalTokens': '前回の実測入力 {0} / {1} トークン、次回推定は不明',
   'lastActualInputTokens': '前回の実測入力 {0} トークン',

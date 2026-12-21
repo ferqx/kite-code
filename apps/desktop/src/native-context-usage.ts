@@ -32,6 +32,8 @@ type Snapshot = {
   modelRevision?: number;
   resetId?: string;
   context: NativeContextUsage;
+  /** Display only: the last numeric projection before this capacity-only observation. */
+  previousContext?: NativeContextUsage;
   target: RequestTarget;
   basis: string;
   revision?: LatestTarget;
@@ -117,6 +119,29 @@ function forSelectedModel(
       ? undefined
       : { modelId: id, contextSelectionId: context.contextSelectionId, contextWindowTokens };
   return context;
+}
+
+function previousForObservation(
+  previous: NativeContextUsage | undefined,
+  current: NativeContextUsage,
+): NativeContextUsage | undefined {
+  if (
+    !previous ||
+    previous.totalInputTokens === undefined ||
+    previous.forecastUnavailable ||
+    previous.contextSelectionId !== current.contextSelectionId ||
+    previous.modelId !== current.modelId ||
+    (previous.modelBindingDigest &&
+      current.modelBindingDigest &&
+      previous.modelBindingDigest !== current.modelBindingDigest) ||
+    (previous.contextWindowTokens !== undefined &&
+      current.contextWindowTokens !== undefined &&
+      previous.contextWindowTokens !== current.contextWindowTokens)
+  )
+    return;
+  // Keep the original number and its original denominator; the new page is
+  // still authoritative about the unavailable current estimate.
+  return previous;
 }
 
 /** Current-context forecast only; cache-hit and cumulative token counts never enter this ratio. */
@@ -487,6 +512,17 @@ export function useNativeContextUsage({
         if (waitingForEvidence && requested.kind === 'active') {
           retry(requested, attempt);
         } else if (waitingForEvidence) awaitingEvidence = requested;
+        const samePreviousScope =
+          previous?.modelRevision === modelRevision && previous?.resetId === resetId;
+        const previousContext =
+          waitingForEvidence && samePreviousScope
+            ? previousForObservation(
+                previous?.context.totalInputTokens === undefined
+                  ? previous?.previousContext
+                  : previous.context,
+                context,
+              )
+            : undefined;
         const previousWindow =
           waitingForEvidence &&
           context.contextWindowTokens === undefined &&
@@ -505,6 +541,7 @@ export function useNativeContextUsage({
               ? requestRevision
               : undefined,
           latest,
+          previousContext,
           context:
             previousWindow === undefined
               ? context
@@ -582,15 +619,21 @@ export function useNativeContextUsage({
     snapshot?.modelRevision === modelRevision && snapshot?.resetId === resetId
       ? snapshot
       : undefined;
-  const context = useMemo(
-    () =>
-      live &&
-      compatible?.target.kind === 'active' &&
-      compatible.context.modelId === live.definitionId
-        ? compatible.context
-        : forSelectedModel(compatible?.context, modelId, modelContextWindow, modelBindingDigest),
-    [compatible, live, modelId, modelContextWindow, modelBindingDigest],
-  );
+  const context = useMemo(() => {
+    if (live) {
+      if (compatible?.context.modelId !== live.definitionId) return undefined;
+      if (compatible?.target.kind === 'active') return compatible.context;
+    }
+    return forSelectedModel(compatible?.context, modelId, modelContextWindow, modelBindingDigest);
+  }, [compatible, live, modelId, modelContextWindow, modelBindingDigest]);
+  const previousNumeric = useMemo(() => {
+    if (!readable || !compatible || !context || context.totalInputTokens !== undefined) return;
+    const old = previousForObservation(compatible.previousContext, context);
+    if (!old) return;
+    if (live) return old.modelId === live.definitionId ? old : undefined;
+    const selected = forSelectedModel(old, modelId, modelContextWindow, modelBindingDigest);
+    return selected?.totalInputTokens !== undefined ? selected : undefined;
+  }, [compatible, context, live, readable, modelId, modelContextWindow, modelBindingDigest]);
   const hasExactEstimate =
     sameTarget(compatible?.target, target) ||
     latestCovers(compatible?.latest, target, revision) ||
@@ -644,7 +687,19 @@ export function useNativeContextUsage({
     retained,
   ]);
   const metrics = useMemo(() => {
-    if (checkpoint) return checkpoint;
+    if (checkpoint) {
+      if (checkpoint.totalInputTokens !== undefined) return checkpoint;
+      const old =
+        compatible &&
+        previousForObservation(
+          compatible.context.totalInputTokens !== undefined
+            ? compatible.context
+            : compatible.previousContext,
+          checkpoint,
+        );
+      return old ? { ...old, previousEstimate: true as const } : checkpoint;
+    }
+    if (previousNumeric) return { ...previousNumeric, previousEstimate: true as const };
     if (retained)
       return retained.totalInputTokens === undefined
         ? retained
@@ -667,6 +722,8 @@ export function useNativeContextUsage({
         };
   }, [
     checkpoint,
+    compatible,
+    previousNumeric,
     context,
     contextSelectionId,
     resetModelId,

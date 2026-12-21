@@ -269,11 +269,6 @@ export default {
   'couldNotAddFileTryAgain': '無法添加檔案，請重試。',
   'loadingCacheUsage': '正在讀取快取用量',
   'noCacheUsageData': '暫無快取用量資料',
-  'reportedCacheHitRateTokens':
-    '已回報用量的模型執行快取命中率 {0}%，命中 {1} / {2} tokens；{3}/{4} 次模型執行已回報，其餘 {5} 次暫無用量',
-  'reportedCacheHitRate': '已回報用量的模型執行快取命中率',
-  'reportedHitsInputTokens': '已回報命中 {0} / 輸入 {1} tokens',
-  'cacheReportCoverage': '已回報用量的模型執行 {0}/{1}，其餘 {2} 次暫無用量',
   'cacheHitRateTokens': '快取命中率 {0}%，快取命中 {1} / {2} tokens',
   'chooseFiles': '選擇檔案',
   'pendingAttachments': '待傳送附件',

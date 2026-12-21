@@ -135,7 +135,8 @@ test('TUI cache reports exact paired subset and coverage, not cumulative input o
     />,
   );
   try {
-    expect(rendered.lastFrame()).toContain('97% cache (reported model executions 58/62)');
+    expect(rendered.lastFrame()).toContain('97% cache');
+    expect(rendered.lastFrame()).not.toContain('58/62');
     expect(rendered.lastFrame()).not.toContain('11% cache');
   } finally {
     rendered.unmount();

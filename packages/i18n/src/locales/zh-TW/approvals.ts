@@ -168,7 +168,6 @@ export default {
   'previousApproval': '上一項核准',
   'nextApproval': '下一項核准',
   'about': '約 {0}',
-  'contextInputBudgetUsage': '可用輸入預算占用 {0}',
   'lastActualContext': '上次實際輸入 {0}',
   'lastActualTotalTokens': '上次實際輸入 {0} / 總量 {1} tokens；下次估算未知',
   'lastActualInputTokens': '上次實際輸入 {0} tokens',

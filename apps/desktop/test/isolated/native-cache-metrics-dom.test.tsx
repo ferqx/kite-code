@@ -140,8 +140,9 @@ test('Core summary alone drives cache ratio independent of history, distinguishe
         missingCount: 4,
       },
     });
-    expect(desc()).toContain('已报告用量的模型执行缓存命中率 97%');
-    expect(desc()).toContain('58/62 次模型执行已报告，其余 4 次暂无用量');
+    expect(desc()).toContain('缓存命中率 97%');
+    expect(desc()).not.toContain('58/62');
+    expect(desc()).toContain('5066940 / 5245771 tokens');
     await render({
       executionCount: 2,
       inputTokens: 120,
@@ -149,7 +150,7 @@ test('Core summary alone drives cache ratio independent of history, distinguishe
       missingOutputCount: 1,
       reportedCache: { inputTokens: 20, cachedInputTokens: 0, executionCount: 1, missingCount: 1 },
     });
-    expect(desc()).toContain('已报告用量的模型执行缓存命中率 0%');
+    expect(desc()).toContain('缓存命中率 0%');
     expect(desc()).toContain('0 / 20 tokens');
     await render({
       executionCount: 2,
@@ -203,7 +204,8 @@ test('new authoritative usage follows exact Store Session workspace generation e
       },
     });
     await render(s, partial);
-    expect(desc()).toContain('58/62 次模型执行已报告');
+    expect(desc()).toContain('缓存命中率 97%');
+    expect(desc()).not.toContain('58/62');
     await render(s, { ...partial, sessionId: 'foreign' });
     expect(desc()).toContain('缓存命中率 40%');
     expect(desc()).not.toContain('58/62');

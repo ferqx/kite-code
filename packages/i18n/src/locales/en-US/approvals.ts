@@ -179,7 +179,6 @@ export default {
   'previousApproval': 'Previous approval',
   'nextApproval': 'Next approval',
   'about': 'About {0}',
-  'contextInputBudgetUsage': 'Usable input budget: {0}',
   'lastActualContext': 'Last actual input {0}',
   'lastActualTotalTokens': 'Last actual input {0} / {1} tokens; next estimate unavailable',
   'lastActualInputTokens': 'Last actual input {0} tokens',

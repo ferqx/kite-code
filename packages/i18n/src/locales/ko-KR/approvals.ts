@@ -177,7 +177,6 @@ export default {
   'previousApproval': '이전 승인',
   'nextApproval': '다음 승인',
   'about': '약 {0}',
-  'contextInputBudgetUsage': '사용 가능한 입력 예산 사용률 {0}',
   'lastActualContext': '이전 실제 입력 {0}',
   'lastActualTotalTokens': '이전 실제 입력 {0} / {1} 토큰; 다음 추정 없음',
   'lastActualInputTokens': '이전 실제 입력 {0} 토큰',

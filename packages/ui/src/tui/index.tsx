@@ -1455,14 +1455,6 @@ function TuiSessionView({
                           %
                         </Text>
                       )}
-                    {nextContext.utilization !== undefined &&
-                      nextContext.usableInputTokens !== undefined && (
-                        <Text>
-                          {t('Usable input budget usage:')}{' '}
-                          {Math.round(nextContext.utilization * 100)}% · {t('Usable input:')}{' '}
-                          {nextContext.usableInputTokens.toLocaleString()}
-                        </Text>
-                      )}
                     <Text dimColor>
                       {t(
                         'Based on recorded sources and selected history; future input may differ.',

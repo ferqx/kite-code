@@ -57,17 +57,6 @@ export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
     !forecastUnavailable
       ? displayText('activity', 'lastActualInputTokens', [formatTokenQuantity(lastActual)])
       : undefined;
-  const usableInputTokens = usage?.usableInputTokens;
-  const budgetPercentage =
-    !forecastUnavailable &&
-    !previousEstimate &&
-    used !== undefined &&
-    usableInputTokens !== undefined &&
-    Number.isSafeInteger(usableInputTokens) &&
-    usableInputTokens > 0
-      ? formatContextPercentage(used / usableInputTokens)
-      : undefined;
-
   const usedLabel =
     used === undefined ? displayText('activity', 'unknown') : formatTokenQuantity(used);
   const capacityLabel =
@@ -81,10 +70,6 @@ export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
     previousEstimate,
     forecastUnavailable,
     lastActualDescription,
-    budgetDescription:
-      budgetPercentage === undefined
-        ? undefined
-        : displayText('activity', 'contextInputBudgetUsage', [budgetPercentage]),
     label:
       (forecastUnavailable
         ? displayText('activity', 'lastActualContext', [percentage ?? usedLabel])

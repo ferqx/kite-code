@@ -424,7 +424,13 @@ export function registerContextTests() {
       id: 'run',
       sessionId: 's',
       originStoreId: 'store',
-      configuration: { snapshot: { configuration: { models: [matchingModel] } } },
+      configuration: {
+        modelId: 'route',
+        snapshot: {
+          configuration: { models: [matchingModel] },
+          contextTokenModelBindingDigest: 'b'.repeat(64),
+        },
+      },
     };
     const runReads: string[] = [];
     const stateReads: string[] = [];
@@ -550,6 +556,7 @@ export function registerContextTests() {
       modelId: 'route',
       contextSelectionId: 'selected',
       contextWindowTokens: 500,
+      modelBindingDigest: 'b'.repeat(64),
     });
     expect(runReads).toEqual(['run']);
     const originalRun = fallbackRun;

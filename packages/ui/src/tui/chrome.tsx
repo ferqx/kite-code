@@ -277,7 +277,6 @@ export function TuiFooter({
   const cache = facts.usage?.cachedInputTokens ?? paired?.cachedInputTokens;
   const recordedInput =
     facts.usage?.cachedInputTokens !== undefined ? facts.usage.inputTokens : paired?.inputTokens;
-  const partialCache = facts.usage?.cachedInputTokens === undefined && paired;
 
   const cachePct =
     cache !== undefined &&
@@ -289,12 +288,7 @@ export function TuiFooter({
     cache <= recordedInput
       ? Math.round((cache / recordedInput) * 100)
       : undefined;
-  const cacheText =
-    cachePct === undefined
-      ? undefined
-      : partialCache
-        ? `${cachePct}% ${language === 'zh-CN' ? '缓存（已报告模型执行' : 'cache (reported model executions '}${partialCache.executionCount}/${partialCache.executionCount + partialCache.missingCount}${language === 'zh-CN' ? '）' : ')'}`
-        : `${cachePct}% cache`;
+  const cacheText = cachePct === undefined ? undefined : `${cachePct}% cache`;
   const planHint = planning ? translate('stats.exitPlanMode') : undefined;
   const compact =
     stringWidth(

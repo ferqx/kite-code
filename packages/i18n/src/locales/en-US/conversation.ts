@@ -287,11 +287,6 @@ export default {
   'couldNotAddFileTryAgain': 'Could not add file. Try again.',
   'loadingCacheUsage': 'Loading cache usage',
   'noCacheUsageData': 'No cache usage data',
-  'reportedCacheHitRateTokens':
-    'Cache hit rate of model executions with reported usage {0}%, {1} / {2} tokens; {3}/{4} model executions with reported usage, {5} unavailable',
-  'reportedCacheHitRate': 'Cache hit rate (reported model executions)',
-  'reportedHitsInputTokens': 'Reported hits {0} / {1} input tokens',
-  'cacheReportCoverage': 'Model executions with reported usage {0}/{1}; {2} unavailable',
   'cacheHitRateTokens': 'Cache hit rate {0}%, {1} / {2} tokens',
   'chooseFiles': 'Choose files',
   'pendingAttachments': 'Pending attachments',

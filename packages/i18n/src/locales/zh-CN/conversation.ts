@@ -268,11 +268,6 @@ export default {
   'couldNotAddFileTryAgain': '无法添加文件，请重试。',
   'loadingCacheUsage': '正在读取缓存用量',
   'noCacheUsageData': '暂无缓存用量数据',
-  'reportedCacheHitRateTokens':
-    '已报告用量的模型执行缓存命中率 {0}%，命中 {1} / {2} tokens；{3}/{4} 次模型执行已报告，其余 {5} 次暂无用量',
-  'reportedCacheHitRate': '已报告用量的模型执行缓存命中率',
-  'reportedHitsInputTokens': '已报告命中 {0} / 输入 {1} tokens',
-  'cacheReportCoverage': '已报告用量的模型执行 {0}/{1}，其余 {2} 次暂无用量',
   'cacheHitRateTokens': '缓存命中率 {0}%，缓存命中 {1} / {2} tokens',
   'chooseFiles': '选择文件',
   'pendingAttachments': '待发送附件',

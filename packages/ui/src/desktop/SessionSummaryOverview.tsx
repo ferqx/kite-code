@@ -275,9 +275,6 @@ export function SessionSummaryOverview({
         {usage.lastActualDescription && (
           <div className="summary-secondary">{usage.lastActualDescription}</div>
         )}
-        {usage.budgetDescription && (
-          <div className="summary-secondary">{usage.budgetDescription}</div>
-        )}
         {context?.reportedBaseline && breakdown && (
           <div className="summary-secondary" data-context-breakdown-basis="local-estimate">
             {uiText('contextBreakdownLocalEstimate')}

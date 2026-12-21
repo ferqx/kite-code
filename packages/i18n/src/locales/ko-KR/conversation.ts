@@ -278,11 +278,6 @@ export default {
   'couldNotAddFileTryAgain': '파일 추가 실패. 다시 시도하세요.',
   'loadingCacheUsage': '캐시 사용량 불러오는 중',
   'noCacheUsageData': '캐시 사용량 데이터 없음',
-  'reportedCacheHitRateTokens':
-    '사용량이 보고된 모델 실행의 캐시 적중률 {0}%, {1} / {2} 토큰; {3}/{4}개 모델 실행 보고됨, {5}개 사용량 없음',
-  'reportedCacheHitRate': '사용량이 보고된 모델 실행의 캐시 적중률',
-  'reportedHitsInputTokens': '보고된 적중 {0} / 입력 {1} 토큰',
-  'cacheReportCoverage': '사용량이 보고된 모델 실행 {0}/{1}, 나머지 {2}개 사용량 없음',
   'cacheHitRateTokens': '캐시 적중률 {0}%, {1} / {2} 토큰',
   'chooseFiles': '파일 선택',
   'pendingAttachments': '전송 대기 중인 첨부 파일',

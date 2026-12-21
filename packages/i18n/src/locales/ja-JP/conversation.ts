@@ -286,11 +286,6 @@ export default {
   'couldNotAddFileTryAgain': 'ファイルを追加できません。再試行してください。',
   'loadingCacheUsage': 'キャッシュ使用量を読み込み中',
   'noCacheUsageData': 'キャッシュ使用量データなし',
-  'reportedCacheHitRateTokens':
-    '使用量報告済みモデル実行のキャッシュヒット率 {0}%、{1} / {2} トークン、{3}/{4} 件のモデル実行が報告済み、{5} 件不明',
-  'reportedCacheHitRate': '使用量報告済みモデル実行のキャッシュヒット率',
-  'reportedHitsInputTokens': '報告済みヒット {0} / 入力 {1} トークン',
-  'cacheReportCoverage': '使用量報告済みモデル実行 {0}/{1}、残り {2} 件不明',
   'cacheHitRateTokens': 'キャッシュヒット率 {0}%、{1} / {2} トークン',
   'chooseFiles': 'ファイルを選択',
   'pendingAttachments': '送信待ちの添付ファイル',
