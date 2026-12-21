@@ -245,12 +245,13 @@ export function createConfigurationSnapshot(
         if (key === 'models' && projected.modelCapabilities !== undefined) {
           const capabilities = object(projected.modelCapabilities);
           if (
-            Object.entries(capabilities).some(
-              ([field, value]) =>
-                !['contextWindowTokens', 'maxOutputTokens'].includes(field) ||
-                typeof value !== 'number' ||
-                !Number.isSafeInteger(value) ||
-                value <= 0,
+            Object.entries(capabilities).some(([field, value]) =>
+              field === 'imageInput'
+                ? typeof value !== 'boolean'
+                : !['contextWindowTokens', 'maxOutputTokens'].includes(field) ||
+                  typeof value !== 'number' ||
+                  !Number.isSafeInteger(value) ||
+                  value <= 0,
             )
           )
             throw new ConfigurationError('invalid_model_capabilities');

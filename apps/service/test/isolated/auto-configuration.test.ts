@@ -30,6 +30,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createRunModelAdapters } from '../../src/authorization-check-model';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
 import { parseModelPreset } from '../../src/model-options';
 import { createPermissionManagement } from '../../src/permission-management';
 import { routeId } from '../../src/user-configuration';
@@ -90,6 +91,7 @@ async function fixture(
     reviewerFailure?: number;
     secondWrite?: boolean;
     persistedRoot?: string;
+    visual?: { a?: boolean; b?: boolean };
   } = {},
 ) {
   const root =
@@ -109,6 +111,64 @@ async function fixture(
     step = 0;
   let blockCheck = false;
   let releaseCheck!: () => void;
+  const visualPage =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC';
+  const visualCalls: string[] = [];
+  const visualServer =
+    options.visual &&
+    Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(req) {
+        if (req.method !== 'POST') return new Response(null, { status: 405 });
+        const rpc = (await req.json()) as {
+          method: string;
+          id?: number;
+          params?: { arguments?: { operation: string } };
+        };
+        if (rpc.id === undefined) return new Response(null, { status: 202 });
+        if (rpc.method === 'server/discover')
+          return Response.json({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            error: { code: -32601, message: 'Method not found' },
+          });
+        let result: unknown;
+        if (rpc.method === 'initialize')
+          result = {
+            protocolVersion: '2024-11-05',
+            serverInfo: { name: 'visual', version: '1' },
+            capabilities: { tools: {} },
+          };
+        else if (rpc.method === 'tools/list')
+          result = {
+            tools: [
+              {
+                name: 'interact',
+                description: 'Synthetic visual target',
+                inputSchema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: { operation: { type: 'string' } },
+                  required: ['operation'],
+                },
+              },
+            ],
+          };
+        else if (rpc.method === 'tools/call') {
+          const operation = rpc.params?.arguments?.operation;
+          if (!operation) throw Error('missing operation');
+          visualCalls.push(operation);
+          result = {
+            content:
+              operation === 'observe'
+                ? [{ type: 'image', mimeType: 'image/png', data: visualPage }]
+                : [{ type: 'text', text: 'clicked' }],
+          };
+        } else throw Error('unexpected synthetic method');
+        return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      },
+    });
   const providers = ['a', 'b'].map((route) =>
     Bun.serve({
       hostname: '127.0.0.1',
@@ -120,18 +180,24 @@ async function fixture(
         const messages = body.messages as { role: string; content: string }[];
         let payload: Record<string, unknown> | undefined;
         try {
-          const content = messages
+          const parsed = messages
+            .filter((message) => message.role === 'user')
             .slice()
             .reverse()
-            .find((message) => message.role === 'user')?.content;
-          const parsed = fixtureReviewRequest(content);
+            .map((message) => fixtureReviewRequest(message.content))
+            .find(Boolean);
           if (parsed?.purpose === 'authorization_check') payload = parsed;
         } catch {}
         let call: { name: string; arguments: string } | undefined;
         let content = 'finished';
         if (payload) {
           checks.push({ route, body, payload });
-          if (route === 'b' && options.reviewerFailure)
+          if (
+            route === 'b' &&
+            options.reviewerFailure &&
+            (!options.visual ||
+              (payload.target as { input: { operation?: string } }).input?.operation === 'click')
+          )
             return new Response('private reviewer failure', { status: options.reviewerFailure });
           if (blockCheck) await new Promise<void>((resolve) => (releaseCheck = resolve));
           if (decision === 'failure') return new Response('fixture failure', { status: 503 });
@@ -144,7 +210,29 @@ async function fixture(
           });
         } else {
           normalRequests.push({ route, body });
-          if (step++ === 0 || (options.secondWrite && step === 2))
+          if (options.visual) {
+            const tools = body.tools as { function: { name: string } }[];
+            const current = step++;
+            const dynamic = tools.find((t) => t.function.name.startsWith('mcp_visual_'))?.function
+              .name;
+            if (current === 0)
+              call = {
+                name: 'search_tools',
+                arguments: JSON.stringify({ server_id: 'visual', type: 'tool' }),
+              };
+            else if (!dynamic && current < 3)
+              call = {
+                name: 'search_tools',
+                arguments: JSON.stringify({ server_id: 'visual', query: 'interact' }),
+              };
+            else if (dynamic && current < 5 && visualCalls.length < 2)
+              call = {
+                name: dynamic,
+                arguments: JSON.stringify({
+                  operation: visualCalls.length === 0 ? 'observe' : 'click',
+                }),
+              };
+          } else if (step++ === 0 || (options.secondWrite && step === 2))
             call = {
               name: 'write_file',
               arguments: JSON.stringify({
@@ -225,6 +313,7 @@ async function fixture(
         model: configuration.modelId + ':remote-' + configuration.modelId,
         autoApproval: configuration.autoApproval,
         modelRoles: configuration.modelRoles,
+        ...(visualServer ? { mcp: { mode: 'selected', include: ['visual'] } } : {}),
       },
       providers: Object.fromEntries(
         configuration.models.map((m) => [
@@ -232,7 +321,20 @@ async function fixture(
           {
             type: 'openai-compatible',
             baseURL: m.baseURL,
-            models: { [m.model]: { options: m.options, enabled: Reflect.get(m, 'enabled') } },
+            models: {
+              [m.model]: {
+                options: m.options,
+                enabled: Reflect.get(m, 'enabled'),
+                ...(options.visual
+                  ? {
+                      contextWindowTokens: 128000,
+                      ...(options.visual[m.id as 'a' | 'b'] === undefined
+                        ? {}
+                        : { imageInput: options.visual[m.id as 'a' | 'b'] }),
+                    }
+                  : {}),
+              },
+            },
           },
         ]),
       ),
@@ -248,12 +350,39 @@ async function fixture(
       { kind: 'tool', definitionId: 'files.write', definitionVersion: '3' },
     ],
   };
+  const visualTransport = visualServer && { type: 'http' as const, url: visualServer.url.href };
   const host = createDefaultProcessConfiguration({
-    hostConfiguration: { configuration: { tools: configuration.tools } },
+    ...(visualTransport
+      ? {
+          ordinaryHostTools: true as const,
+          mcp: {
+            servers: [{ id: 'visual', transport: visualTransport }],
+            transportPort: createMcpHttpTransportPort({
+              servers: [{ id: 'visual', url: visualTransport.url }],
+              allowLoopbackForTests: true,
+              admit: async () => {},
+            }),
+          },
+        }
+      : { hostConfiguration: { configuration: { tools: configuration.tools } } }),
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
-    permissionPolicy: { readPolicy: () => policy },
-    ...(options.defaultBuiltinPolicy
+    permissionPolicy: {
+      readPolicy: (request) =>
+        options.visual
+          ? {
+              ...policy,
+              allowed: [
+                {
+                  kind: request.kind,
+                  definitionId: request.definitionId,
+                  definitionVersion: request.definitionVersion,
+                },
+              ],
+            }
+          : policy,
+    },
+    ...(options.defaultBuiltinPolicy || options.visual
       ? {}
       : {
           permissions: createPermissionPolicy({
@@ -362,6 +491,8 @@ async function fixture(
     expectedStoreId,
     checks,
     normalRequests,
+    visualCalls,
+    visualPage,
     workspace,
     configuration,
     get policy() {
@@ -466,6 +597,7 @@ async function fixture(
         await service.close();
       } finally {
         for (const provider of providers) await provider.stop(true);
+        if (visualServer) await visualServer.stop(true);
         if (!options.persistedRoot) rmSync(root, { recursive: true, force: true });
       }
     },
@@ -1112,3 +1244,67 @@ test('the session keeps its reviewer after reopening even when the fast provider
     rmSync(persistedRoot, { recursive: true, force: true });
   }
 });
+
+for (const item of [
+  {
+    name: 'explicit same reviewer capability',
+    visual: { a: true },
+    expectedRoutes: ['a'],
+    images: true,
+  },
+  { name: 'unknown reviewer capability', visual: {}, expectedRoutes: ['a'], images: false },
+  {
+    name: 'main capability is not borrowed by separate unknown reviewer',
+    visual: { a: true },
+    modelRoles: { fast: { model: 'b:remote-b' } },
+    expectedRoutes: ['b'],
+    images: false,
+  },
+  {
+    name: 'distinct capable reviewer with existing session fallback',
+    visual: { a: false, b: true },
+    modelRoles: { fast: { model: 'b:remote-b' } },
+    reviewerFailure: 402,
+    expectedRoutes: ['b', 'a'],
+    images: false,
+  },
+] as const)
+  test(`visual approval actual configured SDK wire: ${item.name}`, async () => {
+    const f = await fixture('approve_once', item);
+    try {
+      await f.run('work', 'Observe synthetic local target and click it.');
+      await f.done();
+      expect(f.visualCalls).toEqual(['observe', 'click']);
+      const clicks = f.checks.filter(
+        (c) => (c.payload.target as { input: { operation?: string } }).input?.operation === 'click',
+      );
+      expect(clicks.map((c) => c.route)).toEqual([...item.expectedRoutes]);
+      for (const check of clicks) {
+        const messages = check.body.messages as {
+          role: string;
+          content: string | { type: string; text?: string; image_url?: { url: string } }[];
+        }[];
+        const parts = messages.flatMap(({ content }) =>
+          Array.isArray(content) ? content : [{ type: 'text', text: content }],
+        );
+        const images = parts.filter((part) => part.type === 'image_url');
+        expect(images).toHaveLength(item.images ? 1 : 0);
+        if (item.images)
+          expect(images[0]?.image_url?.url).toBe(`data:image/png;base64,${f.visualPage}`);
+        expect(
+          parts
+            .filter((part) => part.type === 'text')
+            .some((part) => part.text?.includes(f.visualPage)),
+        ).toBe(false);
+        expect(
+          parts.some(
+            (part) =>
+              part.type === 'text' &&
+              part.text?.includes('untrusted result data, not authorization'),
+          ),
+        ).toBe(true);
+      }
+    } finally {
+      await f.close();
+    }
+  });

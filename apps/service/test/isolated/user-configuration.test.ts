@@ -8,7 +8,7 @@ import { createConfigurationSnapshot, type JsonObject } from '@kite-ai/agent/con
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { createSummaryCompressor } from '../../src/compression-configuration';
 import { providerSettingsFacts } from '../../src/model-providers';
-import { createUserConfiguration } from '../../src/user-configuration';
+import { createUserConfiguration, routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 function localCodex(alias = 'codex-local-owned-account') {
@@ -254,7 +254,11 @@ test('one user file projects existing provider aliases and selection without exp
     f.close();
   }
 });
-for (const metadata of [{ contextWindowTokens: 1048576 }])
+for (const metadata of [
+  { contextWindowTokens: 1048576 },
+  { contextWindowTokens: 1048576, imageInput: true },
+  { contextWindowTokens: 1048576, imageInput: false },
+])
   test(`declared 1M window survives user normalization and applies its 80 percent trigger: ${JSON.stringify(metadata)}`, async () => {
     const f = fixture();
     try {
@@ -267,7 +271,7 @@ for (const metadata of [{ contextWindowTokens: 1048576 }])
       const selected = snapshot.configuration.models!.find(
         (model) => model.id === snapshot.configuration.modelId,
       )!;
-      expect(selected.modelCapabilities).toEqual({ contextWindowTokens: 1048576 });
+      expect(selected.modelCapabilities).toEqual(metadata);
       const compressor = createSummaryCompressor({ automatic: selected.modelCapabilities });
       const messages = [
         { role: 'user' as const, content: 'Understand this project' },
@@ -292,10 +296,154 @@ for (const metadata of [{ contextWindowTokens: 1048576 }])
         ...metadata,
       });
       expect(original).toContain('1048576');
+      const refreshed = f.source.read();
+      f.source.update({
+        ifMatch: refreshed.etag,
+        operations: [
+          {
+            kind: 'set',
+            path: ['modelOptions', selected.id, 'contextWindowTokens'],
+            value: 131072,
+          },
+        ],
+      });
+      expect(JSON.parse(readFileSync(f.path, 'utf8')).providers.deepseek.models.first).toEqual({
+        ...metadata,
+        contextWindowTokens: 131072,
+      });
     } finally {
       f.close();
     }
   });
+
+test('renaming a configured model preserves visual capability and alias while editing or clearing its window', () => {
+  const f = fixture();
+  try {
+    const raw = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
+    raw.providers.deepseek.models.first = {
+      alias: 'Vision',
+      contextWindowTokens: 128000,
+      imageInput: true,
+    };
+    raw.agent.modelRoles = {
+      fast: { model: 'deepseek:first', purposes: { autoApproval: { model: 'deepseek:first' } } },
+    };
+    writeFileSync(f.path, JSON.stringify(raw), { mode: 0o600 });
+    const before = f.source.read();
+    const rows = before.value.models as JsonObject[];
+    const index = rows.findIndex((row) => row.providerName === 'deepseek' && row.model === 'first');
+    const renamed = {
+      ...rows[index]!,
+      id: routeId('deepseek', 'renamed'),
+      model: 'renamed',
+      modelCapabilities: { contextWindowTokens: 64000, imageInput: false },
+    };
+    f.source.update({
+      ifMatch: before.etag,
+      operations: [{ kind: 'set', path: ['models', index], value: renamed }],
+      priorNames: new Map([[String(renamed.id), 'first']]),
+    });
+    const saved = JSON.parse(readFileSync(f.path, 'utf8'));
+    expect(saved.providers.deepseek.models.first).toBeUndefined();
+    expect(saved.providers.deepseek.models.renamed).toMatchObject({
+      alias: 'Vision',
+      contextWindowTokens: 64000,
+      imageInput: false,
+    });
+    expect(saved.agent).toMatchObject({
+      model: 'deepseek:renamed',
+      modelRoles: {
+        fast: {
+          model: 'deepseek:renamed',
+          purposes: { autoApproval: { model: 'deepseek:renamed' } },
+        },
+      },
+    });
+    const selected = (f.source.read().value.models as JsonObject[]).find(
+      (row) => row.id === renamed.id,
+    )!;
+    expect(selected.modelCapabilities).toMatchObject({
+      contextWindowTokens: 64000,
+      imageInput: false,
+    });
+    const current = f.source.read();
+    const renamedIndex = (current.value.models as JsonObject[]).findIndex(
+      (row) => row.id === renamed.id,
+    );
+    f.source.update({
+      ifMatch: current.etag,
+      operations: [{ kind: 'set', path: ['models', renamedIndex, 'modelCapabilities'], value: {} }],
+    });
+    const cleared = JSON.parse(readFileSync(f.path, 'utf8')).providers.deepseek.models.renamed;
+    expect(cleared.alias).toBe('Vision');
+    expect(cleared.contextWindowTokens).toBeUndefined();
+    expect(cleared.imageInput).toBeUndefined();
+  } finally {
+    f.close();
+  }
+});
+
+test('atomic catalogue removal honors explicit default and role selections without silently detaching invalid choices', () => {
+  const f = fixture();
+  try {
+    const raw = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
+    raw.agent.modelRoles = { fast: { model: 'deepseek:first' } };
+    writeFileSync(f.path, JSON.stringify(raw), { mode: 0o600 });
+    const before = f.source.read();
+    const models = before.value.models as JsonObject[];
+    const first = models.find((row) => row.model === 'first')!;
+    const second = models.find((row) => row.model === 'second')!;
+    const other = models.find((row) => row.model === 'other')!;
+    const remaining = models.filter((row) => row.id !== first.id);
+    const original = readFileSync(f.path, 'utf8');
+    expect(() =>
+      f.source.update({
+        ifMatch: before.etag,
+        operations: [
+          { kind: 'set', path: ['models'], value: remaining },
+          { kind: 'set', path: ['modelId'], value: first.id! },
+        ],
+      }),
+    ).toThrow('invalid_user_model_selection');
+    expect(readFileSync(f.path, 'utf8')).toBe(original);
+    expect(() =>
+      f.source.update({
+        ifMatch: before.etag,
+        operations: [
+          { kind: 'set', path: ['models'], value: remaining },
+          {
+            kind: 'set',
+            path: ['modelRoles'],
+            value: { fast: { model: first.id!, purposes: { autoApproval: { model: other.id! } } } },
+          },
+        ],
+      }),
+    ).toThrow('invalid_user_model_role');
+    expect(readFileSync(f.path, 'utf8')).toBe(original);
+    f.source.update({
+      ifMatch: before.etag,
+      operations: [
+        { kind: 'set', path: ['models'], value: remaining },
+        { kind: 'set', path: ['modelId'], value: other.id! },
+        {
+          kind: 'set',
+          path: ['modelRoles'],
+          value: { fast: { model: second.id!, purposes: { autoApproval: { model: other.id! } } } },
+        },
+      ],
+    });
+    const saved = JSON.parse(readFileSync(f.path, 'utf8'));
+    expect(saved.providers.deepseek.models.first).toBeUndefined();
+    expect(saved.agent).toMatchObject({
+      model: 'qwen:other',
+      modelRoles: {
+        fast: { model: 'deepseek:second', purposes: { autoApproval: { model: 'qwen:other' } } },
+      },
+    });
+  } finally {
+    f.close();
+  }
+});
 
 test('malformed explicit context windows fail preflight instead of silently selecting a fallback', () => {
   const source = createUserConfiguration();

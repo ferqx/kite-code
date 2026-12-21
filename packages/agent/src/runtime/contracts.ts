@@ -226,6 +226,11 @@ export interface AuthorizationCheckBinding extends AuthorizationCheckIdentity {
   };
   readonly model: ModelAdapter;
   readonly timeoutMs?: number;
+  /** Explicit capability of the actual review destination, with a known window. */
+  readonly visualEvidence?: {
+    readonly contextWindowTokens: number;
+    readonly maxOutputTokens?: number;
+  };
 }
 export function sealAuthorizationCheck(
   binding: AuthorizationCheckBinding | undefined,
@@ -261,6 +266,15 @@ export function sealAuthorizationCheck(
     model: binding.model,
     ...(binding.sessionFallback
       ? { sessionFallback: Object.freeze({ ...binding.sessionFallback }) }
+      : {}),
+    ...(!binding.sessionFallback &&
+    binding.visualEvidence &&
+    Number.isSafeInteger(binding.visualEvidence.contextWindowTokens) &&
+    binding.visualEvidence.contextWindowTokens > 0 &&
+    (binding.visualEvidence.maxOutputTokens === undefined ||
+      (Number.isSafeInteger(binding.visualEvidence.maxOutputTokens) &&
+        binding.visualEvidence.maxOutputTokens > 0))
+      ? { visualEvidence: Object.freeze({ ...binding.visualEvidence }) }
       : {}),
     timeoutMs: binding.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
   });

@@ -1322,6 +1322,22 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 options: primaryCheckOptions,
               }
             : undefined;
+        const visualEvidence =
+          !sessionFallback &&
+          autoApprovalModel.modelCapabilities?.imageInput === true &&
+          autoApprovalModel.modelCapabilities.contextWindowTokens !== undefined
+            ? {
+                contextWindowTokens: autoApprovalModel.modelCapabilities.contextWindowTokens,
+                ...((checkOptions.maxOutputTokens ??
+                  autoApprovalModel.modelCapabilities.maxOutputTokens) === undefined
+                  ? {}
+                  : {
+                      maxOutputTokens:
+                        checkOptions.maxOutputTokens ??
+                        autoApprovalModel.modelCapabilities.maxOutputTokens,
+                    }),
+              }
+            : undefined;
         const authorizationCheck = {
           ...(options.authorizationCheck ?? {
             id: 'builtin.auto',
@@ -1334,6 +1350,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   baseURL: autoApprovalModel.baseURL,
                   credentialRef: autoApprovalModel.credentialRef ?? null,
                   options: checkOptions,
+                  ...(visualEvidence ? { visualEvidence } : {}),
                   ...(sessionFallback ? { sessionFallback } : {}),
                   ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
                 }),
@@ -1341,6 +1358,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               .digest('hex'),
             modelId: autoApprovalModel.id,
             model: checkModel,
+            ...(visualEvidence ? { visualEvidence } : {}),
             ...(sessionFallback
               ? {
                   sessionFallback: {

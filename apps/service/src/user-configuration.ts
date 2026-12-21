@@ -329,12 +329,17 @@ export function createUserConfiguration(
           ...metadataConnection,
           model: name,
           enabled,
-          ...(contextWindowTokens !== undefined || typeof metadata.maxOutputTokens === 'number'
+          ...(contextWindowTokens !== undefined ||
+          typeof metadata.maxOutputTokens === 'number' ||
+          typeof metadata.imageInput === 'boolean'
             ? {
                 modelCapabilities: {
                   ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
                   ...(typeof metadata.maxOutputTokens === 'number'
                     ? { maxOutputTokens: metadata.maxOutputTokens }
+                    : {}),
+                  ...(typeof metadata.imageInput === 'boolean'
+                    ? { imageInput: metadata.imageInput }
                     : {}),
                 },
               }
@@ -519,9 +524,16 @@ export function createUserConfiguration(
     const models = desired.models as JsonObject[];
     if (operations.some((op) => op.path[0] === 'models')) {
       const refs = projectModelReferences(original, models, priorNames);
-      if (data.agent?.model) desired.modelId = refs.modelId!;
-      if (refs.modelRoles === undefined) delete desired.modelRoles;
-      else desired.modelRoles = refs.modelRoles;
+      // Catalogue remaps are defaults for untouched references, not overrides of
+      // explicit choices made in the same atomic edit.
+      if (operations.some((op) => op.path[0] === 'modelId')) {
+        if (desired.modelId != null && !models.some((model) => model.id === desired.modelId))
+          throw new ConfigurationError('invalid_user_model_selection');
+      } else if (data.agent?.model) desired.modelId = refs.modelId!;
+      if (!operations.some((op) => op.path[0] === 'modelRoles')) {
+        if (refs.modelRoles === undefined) delete desired.modelRoles;
+        else desired.modelRoles = refs.modelRoles;
+      }
       if (typeof removedAlias === 'string')
         edits.push({ kind: 'remove', path: ['providers', removedAlias] });
       const groups = new Map<string, JsonObject[]>();
@@ -584,11 +596,14 @@ export function createUserConfiguration(
           const before = previous.find((m) => m.model === priorName);
           if (before?.enabled !== row.enabled) entry.enabled = row.enabled !== false;
           const caps = object(row.modelCapabilities ?? {});
-          if (
-            caps.contextWindowTokens !== object(before?.modelCapabilities ?? {}).contextWindowTokens
-          ) {
+          const beforeCaps = object(before?.modelCapabilities ?? {});
+          if (caps.contextWindowTokens !== beforeCaps.contextWindowTokens) {
             if (caps.contextWindowTokens === undefined) delete entry.contextWindowTokens;
             else entry.contextWindowTokens = caps.contextWindowTokens;
+          }
+          if (caps.imageInput !== beforeCaps.imageInput) {
+            if (caps.imageInput === undefined) delete entry.imageInput;
+            else entry.imageInput = caps.imageInput;
           }
           if (JSON.stringify(row.options) !== JSON.stringify(before?.options)) {
             if (row.options === undefined) delete entry.options;

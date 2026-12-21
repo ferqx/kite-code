@@ -31,6 +31,7 @@ const model = z
       .optional(),
     contextWindowTokens: count.optional(),
     maxOutputTokens: count.optional(),
+    imageInput: z.boolean().optional(),
     options: z
       .strictObject({
         temperature: z.number().min(0).max(2).optional(),

@@ -24,6 +24,7 @@ export type ModelConfiguration = NamedConfiguration & {
   modelCapabilities?: {
     contextWindowTokens?: number;
     maxOutputTokens?: number;
+    imageInput?: boolean;
   };
 };
 export type ModelRoleTargetConfiguration = {

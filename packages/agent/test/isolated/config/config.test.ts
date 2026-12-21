@@ -174,7 +174,11 @@ test('explicit model capacity survives real configuration loading and freezing w
         models: [
           {
             id: 'x',
-            modelCapabilities: { contextWindowTokens: 128000, maxOutputTokens: 8000 },
+            modelCapabilities: {
+              contextWindowTokens: 128000,
+              maxOutputTokens: 8000,
+              imageInput: true,
+            },
             unknownModelField: 'not-frozen',
           },
         ],
@@ -188,6 +192,7 @@ test('explicit model capacity survives real configuration loading and freezing w
     expect(saved.configuration.models![0]!.modelCapabilities).toEqual({
       contextWindowTokens: 128000,
       maxOutputTokens: 8000,
+      imageInput: true,
     });
     expect(saved.digest).not.toBe(original.digest);
     expect(Object.isFrozen(saved.configuration.models![0]!.modelCapabilities)).toBe(true);
@@ -202,6 +207,8 @@ test('explicit model capacity survives real configuration loading and freezing w
       { maxOutputTokens: 1.5 },
       { contextWindowTokens: Number.MAX_SAFE_INTEGER + 1 },
       { model: 'guess-window' },
+      { imageInput: 'yes' },
+      { imageInput: 1 },
     ];
     for (const modelCapabilities of malformed)
       expect(() =>

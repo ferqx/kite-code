@@ -34,6 +34,7 @@ import type {
 } from '../storage/port';
 import { AgentError, type Json } from '../storage/types';
 import type { ReviewPreparation, TrustedToolBehavior } from '../tool-behavior';
+import { authorizationObservation } from './authorization-observation';
 import { freeze } from './contracts';
 import type { AgentRuntime } from './core';
 
@@ -464,7 +465,7 @@ export async function performAuthorizationCheck(
           !Array.isArray(task) &&
           task.availability === 'available' &&
           Array.isArray(task.conversation);
-        const actual = await this.expandAuthorizationCheckRequest(
+        const projected = await this.expandAuthorizationCheckRequest(
           {
             requestId: fact.execution.id,
             modelId: checker.modelId,
@@ -493,12 +494,17 @@ export async function performAuthorizationCheck(
           checkScope,
           [command.id, fact.execution.id],
         );
+        const actual =
+          !usesBehavior && usesMarkdownAuthorizationInput(checkRequest)
+            ? await authorizationObservation(this, checkScope, projected, checker)
+            : projected;
         const value = JSON.parse(JSON.stringify(actual)) as Json;
         const context = (fact.input as Record<string, Json>).decisionContext as Record<
           string,
           Json
         > | null;
         const body =
+          actual.messages.some((message) => message.images?.length) ||
           context?.modelInput ||
           authorizationConversationHasBodies(fact.input as Record<string, Json>) ||
           authorizationReadBodies(fact.input as Record<string, Json>) ||
