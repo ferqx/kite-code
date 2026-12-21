@@ -588,16 +588,17 @@ export function SessionTitleMenu({
 }) {
   const busy =
     actions.sessionMutationBusy || actions.pendingSessionMutationIds?.has(session.sessionId);
-  const { row, hasMenu, open, changeOpen, entries, menuLabel, openingDialog, openDialog } =
-    useSessionActions({
-      session,
-      selected: true,
-      onManage: actions.manageSession,
-      sessionMenu: actions.sessionMenu,
-      sessionSections: actions.sessionSections,
-      mutationBusy: busy,
-      onOpenFolder: projectless ? actions.openProjectlessFolder : undefined,
-    });
+  const editorHost = useRef<HTMLSpanElement>(null);
+  const closingClick = useRef(false);
+  const { row, hasMenu, open, changeOpen, entries, menuLabel, openingDialog } = useSessionActions({
+    session,
+    selected: true,
+    onManage: actions.manageSession,
+    sessionMenu: actions.sessionMenu,
+    sessionSections: actions.sessionSections,
+    mutationBusy: busy,
+    onOpenFolder: projectless ? actions.openProjectlessFolder : undefined,
+  });
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cancelClick = useCallback(() => clearTimeout(timer.current), []);
   useLayoutEffect(() => {
@@ -610,6 +611,7 @@ export function SessionTitleMenu({
   if (!hasMenu) return children;
   return (
     <DropdownMenu modal={false} open={open && !busy} onOpenChange={changeOpen}>
+      <span ref={editorHost} className="session-title-editor" />
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -618,13 +620,20 @@ export function SessionTitleMenu({
           disabled={busy}
           ref={row}
           onPointerDown={(event) => {
-            if (event.button === 0) {
+            // Radix dismisses on pointer down, before the trigger receives its click.
+            closingClick.current = open;
+            if (event.button === 0 && !open) {
               event.preventDefault();
               event.currentTarget.focus({ preventScroll: true });
             }
           }}
           onClick={(event) => {
             cancelClick();
+            if (closingClick.current && event.detail) {
+              closingClick.current = false;
+              changeOpen(false);
+              return;
+            }
             if (
               open ||
               !actions.manageSession ||
@@ -643,7 +652,10 @@ export function SessionTitleMenu({
             event.stopPropagation();
             cancelClick();
             changeOpen(false);
-            openDialog('rename');
+            if (row.current && editorHost.current) {
+              openingDialog.current = true;
+              actions.manageSession(session.sessionId, 'rename', row.current, editorHost.current);
+            }
           }}
         >
           {children}
@@ -1324,7 +1336,12 @@ export interface PageActions {
   removeWorkspace?: (workspaceId: string) => void;
   workspaceRemovalResults?: readonly { id: string; label: string }[];
   lookupWorkspaceRemoval?: (id: string) => void;
-  manageSession?: (id: string, kind: 'rename' | 'delete', trigger: HTMLButtonElement) => void;
+  manageSession?: (
+    id: string,
+    kind: 'rename' | 'delete',
+    trigger: HTMLButtonElement,
+    inlineHost?: HTMLElement,
+  ) => void;
   sessionMenu?: {
     setPinned?(id: string, pinned: boolean): void;
     setUnread?(id: string, unread: boolean): void;

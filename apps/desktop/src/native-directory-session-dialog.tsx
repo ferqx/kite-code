@@ -10,13 +10,15 @@ import {
   Input,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { NativeSessionFacts } from './native-bridge';
 import { NativeToast, type NativeToastProps } from './native-message';
 
 export type DirectorySessionDialog = {
   kind: 'rename' | 'delete';
   label: string;
+  inlineHost?: HTMLElement;
   facts?: NativeSessionFacts;
   needsObservation?: boolean;
 };
@@ -55,6 +57,76 @@ export function NativeDirectorySessionDialog({
   const inputId = useId();
   const cancel = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const host = dialog.inlineHost;
+  const [saveRequested, setSaveRequested] = useState(false);
+  useLayoutEffect(() => {
+    if (host) input.current?.select();
+  }, [host]);
+  useLayoutEffect(() => {
+    if (!host || pending) return;
+    if (!host.isConnected) {
+      onClose();
+      return;
+    }
+    if (!saveRequested || (!dialog.facts && !dialog.needsObservation)) return;
+    setSaveRequested(false);
+    if (valid) onSubmit(title.trim());
+    else if (!dialog.needsObservation && title.trim() === dialog.facts?.session.title) onClose();
+  }, [host, pending, saveRequested, dialog, valid, title, onClose, onSubmit]);
+  if (host && rename) {
+    return createPortal(
+      <>
+        <Input
+          ref={input}
+          aria-label={uiText('chatName')}
+          value={title}
+          required
+          readOnly={pending}
+          aria-busy={pending || saveRequested}
+          aria-invalid={!bytes || bytes > 4096}
+          aria-describedby={bytes > 4096 ? inputId : undefined}
+          onChange={(event) => {
+            setSaveRequested(false);
+            setEditedTitle(event.target.value);
+          }}
+          onBlur={() => {
+            if (!pending) onClose();
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (pending || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              onClose();
+              requestAnimationFrame(returnFocus);
+            } else if (event.key === 'Enter') {
+              event.preventDefault();
+              if (dialog.needsObservation && observeAvailable) onObserve();
+              else if (bytes > 0 && bytes <= 4096) setSaveRequested(true);
+            }
+          }}
+        />
+        {bytes > 4096 && (
+          <span id={inputId} role="alert">
+            {uiText('chatNameTooLong')}
+          </span>
+        )}
+        {dialog.needsObservation && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!observeAvailable || pending}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onObserve}
+          >
+            {uiText('directorySessionDialogCheckAgain')}
+          </Button>
+        )}
+        <NativeToast {...toast} />
+      </>,
+      host,
+    );
+  }
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
       <DialogContent

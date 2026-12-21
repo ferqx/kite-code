@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { type Browser, expect, type Locator, type Page } from 'playwright/test';
 import type {} from './session-shell-browser.fixture';
+import { verifySessionTitleMenu } from './session-title-browser.fixture';
 import { verifyScrolledFoldReversal } from './sidebar-fold-compositor.fixture';
 import {
   verifyLeftDividerResize,
@@ -24,27 +25,7 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
     const errors: string[] = [];
     page.on('pageerror', (cause) => errors.push(cause.message));
     try {
-      await page.goto(`${url}?manage-sessions=1&session-sidebar=1`);
-      const current = page.locator('.session-row[aria-current="page"]');
-      const menu = page.locator('.session-menu[role="menu"]');
-      await current.click({ button: 'right' });
-      await menu.waitFor();
-      const actions = await menu.getByRole('menuitem').allTextContents();
-      await page.keyboard.press('Escape');
-      await menu.waitFor({ state: 'hidden' });
-      await page.locator('.session-title-menu svg').click();
-      await expect(menu.getByRole('menuitem')).toHaveText(actions);
-      await menu.getByRole('menuitem', { name: '重命名' }).click();
-      const dialog = page.getByRole('dialog', { name: '重命名会话' });
-      await dialog.getByRole('textbox').fill('Updated title');
-      await dialog.getByRole('button', { name: '保存' }).click();
-      await expect(dialog).toBeHidden();
-      await expect(page.locator('.breadcrumb strong [aria-hidden="true"]')).toHaveText(
-        'Updated t…',
-      );
-      await expect(page.locator('.breadcrumb strong .sr-only')).toHaveText('Updated title');
-      await expect(current).toHaveAttribute('aria-label', 'Updated title');
-
+      await verifySessionTitleMenu(page, url);
       await page.goto(`${url}?manage-sessions=1`);
       const editor = page.locator('.composer textarea');
       const row = (name: string) => page.getByRole('button', { name, exact: true });
@@ -73,14 +54,29 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await headerTitle.click();
       const titleMenu = page.locator('.session-menu[role="menu"]');
       await expect(titleMenu.getByRole('menuitem')).toHaveText(['重命名', '删除']);
+      await headerTitle.click();
+      await expect(titleMenu).toBeHidden();
+      const arrow = titleButton.locator('svg');
+      await arrow.click();
+      await expect(titleMenu).toBeVisible();
+      await arrow.click();
+      await expect(titleMenu).toBeHidden();
+      await arrow.click();
+      await expect(titleMenu).toBeVisible();
+      await frame.locator('.breadcrumb').click({ position: { x: 190, y: 10 } });
+      await expect(titleMenu).toBeHidden();
+      await titleButton.press('Enter');
+      await expect(titleMenu).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(titleButton).toBeFocused();
       await headerTitle.dblclick();
-      const titleDialog = page.getByRole('dialog', { name: '重命名会话' });
-      await expect(titleDialog.getByRole('textbox')).toHaveValue('Session A');
+      const titleInput = frame.getByRole('textbox', { name: '会话名称' });
+      await expect(titleInput).toHaveValue('Session A');
       await expect(titleMenu).toBeHidden();
+      await titleInput.fill('放弃修改');
       await page.keyboard.press('Escape');
-      await expect(titleDialog).toBeHidden();
+      await expect(titleInput).toBeHidden();
+      await expect(headerTitle).toHaveText('Session A');
       await expect(editor).toHaveValue('Keep this draft');
       await page.mouse.move(700, 300);
       const idleTitle = await titleAppearance();
