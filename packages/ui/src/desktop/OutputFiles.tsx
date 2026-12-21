@@ -211,7 +211,9 @@ function FileRow({
     </li>
   );
 }
-export const ConversationOutputLayoutContext = createContext<(() => void) | undefined>(undefined);
+export const ConversationOutputLayoutContext = createContext<
+  ((source?: 'stream') => void) | undefined
+>(undefined);
 
 export function OutputFiles({ items, ...actions }: OutputFilesProps) {
   const localize = useTranslation('content');

@@ -662,37 +662,41 @@ export function useConversationState({
   // Opening measurements close over the incoming messages. Once presented,
   // streaming updates must not invalidate every saved output list's context.
   const measurePendingOpening = openingLayoutPending ? measureOpening : undefined;
-  const synchronizeScroll = useCallback(() => {
-    const element = viewport.current;
-    if (!element?.isConnected || loading) return;
-    if (measurePendingOpening) {
-      measurePendingOpening(element);
-      return;
-    }
-    if (restore.current || manualScrollPending(element)) return;
-    preserveOpenDisclosure(element);
-    if (reading.current.follow) writeFollowing(element);
-    else if (
-      preserveReadingAnchor &&
-      reading.current.anchor &&
-      restoreConversationScrollAnchor(
-        element,
-        reading.current.anchor,
-        previewTail.current ?? undefined,
+  const synchronizeScroll = useCallback(
+    (source?: 'stream') => {
+      if (source === 'stream' && (!currentTurn.current || !reading.current.follow)) return;
+      const element = viewport.current;
+      if (!element?.isConnected || loading) return;
+      if (measurePendingOpening) {
+        measurePendingOpening(element);
+        return;
+      }
+      if (restore.current || manualScrollPending(element)) return;
+      preserveOpenDisclosure(element);
+      if (reading.current.follow) writeFollowing(element);
+      else if (
+        preserveReadingAnchor &&
+        reading.current.anchor &&
+        restoreConversationScrollAnchor(
+          element,
+          reading.current.anchor,
+          previewTail.current ?? undefined,
+        )
       )
-    )
-      writeScroll(element, element.scrollTop);
-    else syncMessageNavigation(element);
-  }, [
-    loading,
-    measurePendingOpening,
-    manualScrollPending,
-    preserveOpenDisclosure,
-    writeFollowing,
-    writeScroll,
-    preserveReadingAnchor,
-    syncMessageNavigation,
-  ]);
+        writeScroll(element, element.scrollTop);
+      else syncMessageNavigation(element);
+    },
+    [
+      loading,
+      measurePendingOpening,
+      manualScrollPending,
+      preserveOpenDisclosure,
+      writeFollowing,
+      writeScroll,
+      preserveReadingAnchor,
+      syncMessageNavigation,
+    ],
+  );
   const scrollAfterResize = useRef(synchronizeScroll);
   useLayoutEffect(() => {
     scrollAfterResize.current = synchronizeScroll;

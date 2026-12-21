@@ -23,6 +23,7 @@ test('only verified inline changes share a frame and terminal publication cancel
           runId: 'r',
           id: 'a',
           role: 'assistant',
+          firstOutput: 'content',
           seq: '1',
           content,
           status: 'incomplete',

@@ -110,6 +110,11 @@ export class NativeToolPresentation {
     liveOrder: readonly string[];
     started: readonly [string, number][];
   }>();
+  private savedRows?: {
+    sources: readonly DesktopMessage[];
+    facts: readonly NativeToolMessageFact[];
+    result: DesktopMessage[];
+  };
   private boundary: string | undefined;
   private bridge: unknown;
 
@@ -175,11 +180,13 @@ export class NativeToolPresentation {
     if (boundary && (boundary.bridge !== this.bridge || boundary.key !== this.boundary)) {
       this.bridge = boundary.bridge;
       this.boundary = boundary.key;
+      this.savedRows = undefined;
       this.cached.clear();
       this.complete.clear();
       this.scope = undefined;
     }
     if (this.scope !== scope) {
+      this.savedRows = undefined;
       this.scope = scope;
       const saved = this.cached.get(scope);
       this.complete = new Map(saved?.complete);
@@ -189,6 +196,21 @@ export class NativeToolPresentation {
       this.nextStart = 0;
       for (const order of this.started.values()) this.nextStart = Math.max(this.nextStart, order);
     }
+    // A View refresh can carry only new cursor/usage observations. Only reuse
+    // fully settled receipt rows, with no live, pending or creation membership.
+    const saved = this.savedRows;
+    const reusable =
+      !live.length && !pendingMessageIds?.size && !creationKeys?.size && facts.length > 0;
+    if (
+      reusable &&
+      saved &&
+      saved.facts.length === facts.length &&
+      saved.sources.length === messages.length &&
+      facts.every((fact, i) => fact === saved.facts[i]) &&
+      messages.every((message, i) => message === saved.sources[i])
+    )
+      return saved.result.slice();
+    this.savedRows = undefined;
     let snapshotDirty = false;
     const remember = (
       key: string,
@@ -416,6 +438,15 @@ export class NativeToolPresentation {
         liveOrder: [...this.liveOrder.keys()],
         started: [...this.started],
       });
+    if (
+      reusable &&
+      result.length === messages.length &&
+      result.every(
+        (row) =>
+          row.role !== 'tool' || (row.settled && !row.executionUnconfirmed && complete.has(row.id)),
+      )
+    )
+      this.savedRows = { sources: messages.slice(), facts: facts.slice(), result: result.slice() };
     return result;
   }
 }

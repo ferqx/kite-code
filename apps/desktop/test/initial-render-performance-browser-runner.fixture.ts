@@ -51,6 +51,16 @@ const structuralTiming = {
   enforce: 'pre' as const,
   transform(source: string, id: string) {
     if (growth) {
+      if (id.endsWith('/use-conversation-rows.ts'))
+        return source.replace(
+          'const { byTurn: browserTasks',
+          'window.metrics.uiProjection++;const { byTurn: browserTasks',
+        );
+      if (id.endsWith('/native-tool-messages.tsx'))
+        return source.replace(
+          'let snapshotDirty = false;',
+          'window.metrics.toolProjection++;let snapshotDirty = false;',
+        );
       if (id.endsWith('/native-child-detail.tsx'))
         return source.replace(
           '}: NativeChildDetailProps) {',
@@ -586,133 +596,95 @@ async function lateNavigationJourney(page: Page) {
 let currentPage: Page | undefined;
 try {
   if (growth) await measureGrowth(browser!, url);
-  else
-    for (const turns of counts) {
-      for (const cancel of lateNavigation
-        ? [true]
-        : profileMode || churnMode || windowChecks
-          ? [false]
-          : [false, true]) {
-        const page: Page = electron
-          ? await electron.firstWindow()
-          : await browser!.newPage({
-              viewport: { width: 1440, height: 800 },
-              colorScheme: 'light',
-              reducedMotion: 'no-preference',
-              locale: 'zh-CN',
-            });
-        currentPage = page;
-        await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
-        const errors: string[] = [];
-        const navigations: string[] = [];
-        const diagnostic = {
-          turns,
-          cancel,
-          errors,
-          navigationEvents: [] as { at: number; url: string }[],
-          viteMessages: [] as { at: number; text: string }[],
-          viteEvents: [] as { at: number; payload: unknown }[],
-        };
-        report.pageDiagnostics.push(diagnostic);
-        page.on('pageerror', (error) => errors.push(error.message));
-        page.on('framenavigated', (frame) => {
-          if (frame === page.mainFrame()) {
-            navigations.push(frame.url());
-            diagnostic.navigationEvents.push({ at: Date.now(), url: frame.url() });
+  for (const turns of growth ? [] : counts) {
+    for (const cancel of lateNavigation
+      ? [true]
+      : profileMode || churnMode || windowChecks
+        ? [false]
+        : [false, true]) {
+      const page: Page = electron
+        ? await electron.firstWindow()
+        : await browser!.newPage({
+            viewport: { width: 1440, height: 800 },
+            colorScheme: 'light',
+            reducedMotion: 'no-preference',
+            locale: 'zh-CN',
+          });
+      currentPage = page;
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+      const errors: string[] = [];
+      const navigations: string[] = [];
+      const diagnostic = {
+        turns,
+        cancel,
+        errors,
+        navigationEvents: [] as { at: number; url: string }[],
+        viteMessages: [] as { at: number; text: string }[],
+        viteEvents: [] as { at: number; payload: unknown }[],
+      };
+      report.pageDiagnostics.push(diagnostic);
+      page.on('pageerror', (error) => errors.push(error.message));
+      page.on('framenavigated', (frame) => {
+        if (frame === page.mainFrame()) {
+          navigations.push(frame.url());
+          diagnostic.navigationEvents.push({ at: Date.now(), url: frame.url() });
+        }
+      });
+      page.on('console', (message) => {
+        if (message.text().includes('[vite]') || message.type() === 'error')
+          diagnostic.viteMessages.push({ at: Date.now(), text: message.text() });
+      });
+      page.on('websocket', (socket) => {
+        socket.on('framereceived', ({ payload }) => {
+          try {
+            const message = JSON.parse(String(payload)) as { type?: string };
+            if (['full-reload', 'update', 'error'].includes(message.type ?? ''))
+              diagnostic.viteEvents.push({ at: Date.now(), payload: message });
+          } catch {
+            // Unrelated websocket traffic is not a Vite readiness signal.
           }
         });
-        page.on('console', (message) => {
-          if (message.text().includes('[vite]') || message.type() === 'error')
-            diagnostic.viteMessages.push({ at: Date.now(), text: message.text() });
-        });
-        page.on('websocket', (socket) => {
-          socket.on('framereceived', ({ payload }) => {
-            try {
-              const message = JSON.parse(String(payload)) as { type?: string };
-              if (['full-reload', 'update', 'error'].includes(message.type ?? ''))
-                diagnostic.viteEvents.push({ at: Date.now(), payload: message });
-            } catch {
-              // Unrelated websocket traffic is not a Vite readiness signal.
-            }
-          });
-        });
-        await page.goto(`${url}?turns=${turns}&blocks=${blocks}&tools=${toolsPerTurn}`);
-        await page.getByRole('button', { name: 'Small target', exact: true }).click();
-        await page.waitForFunction(() => window.initialRenderFixture?.stage() === 3, undefined, {
-          timeout: 30_000,
-        });
-        const cdp = await page.context().newCDPSession(page);
-        await cdp.send('Page.enable');
-        const pixel = async (data: Buffer) => {
-          const image = await imageApi.loadImage(data);
-          const canvas = imageApi.createCanvas(image.width, image.height);
-          const context = canvas.getContext('2d');
-          context.drawImage(image, 0, 0);
-          return [
-            ...context.getImageData(
-              image.width - Math.round((image.width / 1440) * 16),
-              Math.round((image.height / 800) * 16),
-              1,
-              1,
-            ).data,
-          ];
-        };
-        const colors: number[][] = [];
-        const palette = await page.evaluate(() => window.initialRenderFixture.calibrate());
-        for (let stage = 0; stage < 4; stage++) {
-          // The first compositor frame can still belong to the preceding stage.
-          // Sample the new color only after the compositor observes the transition.
-          const frame = new Promise<number[]>((resolve, reject) => {
-            const timeout = setTimeout(
-              () => reject(Error('compositor calibration deadline')),
-              5000,
-            );
-            const sample = async (event: { sessionId: number; data: string }) => {
-              void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId });
-              const actual = await pixel(Buffer.from(event.data, 'base64'));
-              if (
-                !palette[stage]!.every((value, channel) => Math.abs(value - actual[channel]!) <= 45)
-              )
-                return;
-              cdp.off('Page.screencastFrame', sample);
-              clearTimeout(timeout);
-              resolve(actual);
-            };
-            cdp.on('Page.screencastFrame', sample);
-          });
-          await cdp.send('Page.startScreencast', {
-            format: 'png',
-            everyNthFrame: 1,
-            maxWidth: 1440,
-            maxHeight: 800,
-          });
-          await page.evaluate((value) => window.initialRenderFixture.calibrate(value), stage);
-          colors.push(await frame);
-          await cdp.send('Page.stopScreencast');
-        }
-        await page.evaluate(() => window.initialRenderFixture.calibrate());
-        const caseName = `${turns}-${blocks}-${lateNavigation ? 'late-navigation' : windowChecks ? 'window-journey' : churnMode ? 'churn' : cancel ? 'cancel' : 'initial'}`;
-        const folder = path.join(artifact, caseName);
-        mkdirSync(folder);
-        const paints: Paint[] = [];
-        let decoding = Promise.resolve();
-        cdp.on('Page.screencastFrame', (event) => {
-          void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId });
-          decoding = decoding.then(async () => {
-            const png = Buffer.from(event.data, 'base64');
-            const rgba = await pixel(png);
-            const stage = colors.findIndex((color) =>
-              color.every((value, index) => Math.abs(value - rgba[index]!) <= 4),
-            );
-            const file = `${String(paints.length).padStart(4, '0')}.png`;
-            writeFileSync(path.join(folder, file), png);
-            paints.push({
-              at: event.metadata.timestamp! * 1000,
-              stage,
-              image: file,
-              metadata: { ...event.metadata },
-            });
-          });
+      });
+      await page.goto(`${url}?turns=${turns}&blocks=${blocks}&tools=${toolsPerTurn}`);
+      await page.getByRole('button', { name: 'Small target', exact: true }).click();
+      await page.waitForFunction(() => window.initialRenderFixture?.stage() === 3, undefined, {
+        timeout: 30_000,
+      });
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Page.enable');
+      const pixel = async (data: Buffer) => {
+        const image = await imageApi.loadImage(data);
+        const canvas = imageApi.createCanvas(image.width, image.height);
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        return [
+          ...context.getImageData(
+            image.width - Math.round((image.width / 1440) * 16),
+            Math.round((image.height / 800) * 16),
+            1,
+            1,
+          ).data,
+        ];
+      };
+      const colors: number[][] = [];
+      const palette = await page.evaluate(() => window.initialRenderFixture.calibrate());
+      for (let stage = 0; stage < 4; stage++) {
+        // The first compositor frame can still belong to the preceding stage.
+        // Sample the new color only after the compositor observes the transition.
+        const frame = new Promise<number[]>((resolve, reject) => {
+          const timeout = setTimeout(() => reject(Error('compositor calibration deadline')), 5000);
+          const sample = async (event: { sessionId: number; data: string }) => {
+            void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId });
+            const actual = await pixel(Buffer.from(event.data, 'base64'));
+            if (
+              !palette[stage]!.every((value, channel) => Math.abs(value - actual[channel]!) <= 45)
+            )
+              return;
+            cdp.off('Page.screencastFrame', sample);
+            clearTimeout(timeout);
+            resolve(actual);
+          };
+          cdp.on('Page.screencastFrame', sample);
         });
         await cdp.send('Page.startScreencast', {
           format: 'png',
@@ -720,405 +692,432 @@ try {
           maxWidth: 1440,
           maxHeight: 800,
         });
-        const smallBounds = await page
-          .getByRole('button', { name: 'Small target', exact: true })
-          .boundingBox();
-        assert.ok(smallBounds);
-        await page.evaluate(() => window.initialRenderFixture.begin());
-        if (churnMode) await page.evaluate(() => window.initialRenderFixture.startChurn());
-        if (lateNavigation) await page.evaluate(() => window.initialRenderFixture.holdHistory());
-        if (profileMode) {
-          await cdp.send('Profiler.enable');
-          await cdp.send('Profiler.start');
-        }
-        let stopped = false;
-        const probeRequests: { requestedAt: number; completedAt?: number }[] = [];
-        const probeLoop = async () => {
-          while (!stopped) {
-            const record = {
-              requestedAt: Date.now(),
-              completedAt: undefined as number | undefined,
-            };
-            probeRequests.push(record);
-            await cdp.send('Input.dispatchMouseEvent', {
-              type: 'mousePressed',
-              x: 1390,
-              y: 786,
-              button: 'left',
-              clickCount: 1,
-            });
-            await cdp.send('Input.dispatchMouseEvent', {
-              type: 'mouseReleased',
-              x: 1390,
-              y: 786,
-              button: 'left',
-              clickCount: 1,
-            });
-            record.completedAt = Date.now();
-            await new Promise((resolve) => setTimeout(resolve, 25));
-          }
-        };
-        await page.getByRole('button', { name: 'Large history', exact: true }).click();
-        const probing = cancel ? Promise.resolve() : probeLoop();
-        let cancelRequestedAt: number | undefined;
-        if (cancel) {
-          if (lateNavigation)
-            await page.waitForFunction(() => window.initialRenderFixture.pendingHistory() > 0);
-          else await new Promise((resolve) => setTimeout(resolve, 40));
-          cancelRequestedAt = Date.now();
-          const x = smallBounds.x + smallBounds.width / 2,
-            y = smallBounds.y + smallBounds.height / 2;
+        await page.evaluate((value) => window.initialRenderFixture.calibrate(value), stage);
+        colors.push(await frame);
+        await cdp.send('Page.stopScreencast');
+      }
+      await page.evaluate(() => window.initialRenderFixture.calibrate());
+      const caseName = `${turns}-${blocks}-${lateNavigation ? 'late-navigation' : windowChecks ? 'window-journey' : churnMode ? 'churn' : cancel ? 'cancel' : 'initial'}`;
+      const folder = path.join(artifact, caseName);
+      mkdirSync(folder);
+      const paints: Paint[] = [];
+      let decoding = Promise.resolve();
+      cdp.on('Page.screencastFrame', (event) => {
+        void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId });
+        decoding = decoding.then(async () => {
+          const png = Buffer.from(event.data, 'base64');
+          const rgba = await pixel(png);
+          const stage = colors.findIndex((color) =>
+            color.every((value, index) => Math.abs(value - rgba[index]!) <= 4),
+          );
+          const file = `${String(paints.length).padStart(4, '0')}.png`;
+          writeFileSync(path.join(folder, file), png);
+          paints.push({
+            at: event.metadata.timestamp! * 1000,
+            stage,
+            image: file,
+            metadata: { ...event.metadata },
+          });
+        });
+      });
+      await cdp.send('Page.startScreencast', {
+        format: 'png',
+        everyNthFrame: 1,
+        maxWidth: 1440,
+        maxHeight: 800,
+      });
+      const smallBounds = await page
+        .getByRole('button', { name: 'Small target', exact: true })
+        .boundingBox();
+      assert.ok(smallBounds);
+      await page.evaluate(() => window.initialRenderFixture.begin());
+      if (churnMode) await page.evaluate(() => window.initialRenderFixture.startChurn());
+      if (lateNavigation) await page.evaluate(() => window.initialRenderFixture.holdHistory());
+      if (profileMode) {
+        await cdp.send('Profiler.enable');
+        await cdp.send('Profiler.start');
+      }
+      let stopped = false;
+      const probeRequests: { requestedAt: number; completedAt?: number }[] = [];
+      const probeLoop = async () => {
+        while (!stopped) {
+          const record = {
+            requestedAt: Date.now(),
+            completedAt: undefined as number | undefined,
+          };
+          probeRequests.push(record);
           await cdp.send('Input.dispatchMouseEvent', {
             type: 'mousePressed',
-            x,
-            y,
+            x: 1390,
+            y: 786,
             button: 'left',
             clickCount: 1,
           });
           await cdp.send('Input.dispatchMouseEvent', {
             type: 'mouseReleased',
-            x,
-            y,
+            x: 1390,
+            y: 786,
             button: 'left',
             clickCount: 1,
           });
-        }
-        let fullHistoryRequestedAt: number | undefined;
-        if (!cancel) {
-          await page.waitForFunction(
-            () => {
-              const fixture = window.initialRenderFixture;
-              return (
-                fixture.stage() >= 1 &&
-                fixture.events.some(
-                  ({ kind, sessionId }) => kind === 'history:eof' && sessionId === 'large',
-                )
-              );
-            },
-            undefined,
-            { timeout: 120_000 },
-          );
-          if ((await page.evaluate(() => window.initialRenderFixture.stage())) === 1) {
-            fullHistoryRequestedAt = Date.now();
-            const history = page.getByRole('region', { name: '会话消息', exact: true });
-            await history.press('Home');
-            await page.getByRole('button', { name: '回到最新消息', exact: true }).click();
-          }
-        }
-        await page.waitForFunction(
-          (expected) => window.initialRenderFixture.stage() === expected,
-          cancel ? 3 : 2,
-          { timeout: 120_000 },
-        );
-        await page.evaluate(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-            ),
-        );
-        // Screencast delivery is asynchronous even after the matching RAF. Retain
-        // the original compositor timestamp and wait for its PNG to arrive.
-        for (let attempt = 0; attempt < 40; attempt++) {
-          await decoding;
-          if (
-            paints.some(
-              (paint) =>
-                paint.stage === (cancel ? 3 : 2) && (!cancel || paint.at >= cancelRequestedAt!),
-            )
-          )
-            break;
+          record.completedAt = Date.now();
           await new Promise((resolve) => setTimeout(resolve, 25));
         }
-        if (churnMode) {
-          // A fast first window may paint before three ticks. Keep genuine updates
-          // running afterwards rather than artificially delaying its first paint.
-          await page.waitForFunction(
-            () => {
-              const fixture = window.initialRenderFixture;
-              const readable = fixture.frames.filter(
-                (frame) => frame.stage === 1 || frame.stage === 2,
-              );
-              return (
-                fixture.events.filter(
-                  (event) => event.kind === 'history:incremental' && (event.count ?? 0) > 0,
-                ).length >= 3 &&
-                readable.some(
-                  (frame) => frame.domVersion > 1 && frame.domVersion === frame.committedVersion,
-                )
-              );
-            },
-            undefined,
-            { timeout: 120_000 },
-          );
-          await page.evaluate(() => window.initialRenderFixture.stopChurn());
+      };
+      await page.getByRole('button', { name: 'Large history', exact: true }).click();
+      const probing = cancel ? Promise.resolve() : probeLoop();
+      let cancelRequestedAt: number | undefined;
+      if (cancel) {
+        if (lateNavigation)
+          await page.waitForFunction(() => window.initialRenderFixture.pendingHistory() > 0);
+        else await new Promise((resolve) => setTimeout(resolve, 40));
+        cancelRequestedAt = Date.now();
+        const x = smallBounds.x + smallBounds.width / 2,
+          y = smallBounds.y + smallBounds.height / 2;
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+      }
+      let fullHistoryRequestedAt: number | undefined;
+      if (!cancel) {
+        await page.waitForFunction(
+          () => {
+            const fixture = window.initialRenderFixture;
+            return (
+              fixture.stage() >= 1 &&
+              fixture.events.some(
+                ({ kind, sessionId }) => kind === 'history:eof' && sessionId === 'large',
+              )
+            );
+          },
+          undefined,
+          { timeout: 120_000 },
+        );
+        if ((await page.evaluate(() => window.initialRenderFixture.stage())) === 1) {
+          fullHistoryRequestedAt = Date.now();
+          const history = page.getByRole('region', { name: '会话消息', exact: true });
+          await history.press('Home');
+          await page.getByRole('button', { name: '回到最新消息', exact: true }).click();
         }
-        stopped = true;
-        await probing;
-        const data = await page.evaluate(() => window.initialRenderFixture.end());
-        if (profileMode) {
-          const { profile } = await cdp.send('Profiler.stop');
-          writeFileSync(path.join(folder, 'cpu.cpuprofile'), JSON.stringify(profile));
-        }
-        await cdp.send('Page.stopScreencast');
+      }
+      await page.waitForFunction(
+        (expected) => window.initialRenderFixture.stage() === expected,
+        cancel ? 3 : 2,
+        { timeout: 120_000 },
+      );
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      // Screencast delivery is asynchronous even after the matching RAF. Retain
+      // the original compositor timestamp and wait for its PNG to arrive.
+      for (let attempt = 0; attempt < 40; attempt++) {
         await decoding;
-        const click = data.clicks.find((click) => click.target === 'Large history')!;
-        assert.ok(click?.trusted, 'large navigation must use a trusted click');
-        const first = paints.find(
-          (frame) => frame.at >= click.at && (frame.stage === 1 || frame.stage === 2),
+        if (
+          paints.some(
+            (paint) =>
+              paint.stage === (cancel ? 3 : 2) && (!cancel || paint.at >= cancelRequestedAt!),
+          )
+        )
+          break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      if (churnMode) {
+        // A fast first window may paint before three ticks. Keep genuine updates
+        // running afterwards rather than artificially delaying its first paint.
+        await page.waitForFunction(
+          () => {
+            const fixture = window.initialRenderFixture;
+            const readable = fixture.frames.filter(
+              (frame) => frame.stage === 1 || frame.stage === 2,
+            );
+            return (
+              fixture.events.filter(
+                (event) => event.kind === 'history:incremental' && (event.count ?? 0) > 0,
+              ).length >= 3 &&
+              readable.some(
+                (frame) => frame.domVersion > 1 && frame.domVersion === frame.committedVersion,
+              )
+            );
+          },
+          undefined,
+          { timeout: 120_000 },
         );
-        const complete = paints.find((frame) => frame.at >= click.at && frame.stage === 2);
-        const smallClick = data.clicks.find(
-          (entry) => entry.at > click.at && entry.target === 'Small target',
+        await page.evaluate(() => window.initialRenderFixture.stopChurn());
+      }
+      stopped = true;
+      await probing;
+      const data = await page.evaluate(() => window.initialRenderFixture.end());
+      if (profileMode) {
+        const { profile } = await cdp.send('Profiler.stop');
+        writeFileSync(path.join(folder, 'cpu.cpuprofile'), JSON.stringify(profile));
+      }
+      await cdp.send('Page.stopScreencast');
+      await decoding;
+      const click = data.clicks.find((click) => click.target === 'Large history')!;
+      assert.ok(click?.trusted, 'large navigation must use a trusted click');
+      const first = paints.find(
+        (frame) => frame.at >= click.at && (frame.stage === 1 || frame.stage === 2),
+      );
+      const complete = paints.find((frame) => frame.at >= click.at && frame.stage === 2);
+      const smallClick = data.clicks.find(
+        (entry) => entry.at > click.at && entry.target === 'Small target',
+      );
+      const smallPaint = smallClick
+        ? paints.find((frame) => frame.at >= smallClick.at && frame.stage === 3)
+        : undefined;
+      const eof = data.events.find(
+        (event) =>
+          event.kind === 'history:eof' && event.sessionId === 'large' && event.at >= click.at,
+      );
+      const nodeCounts = await page.evaluate(() => ({
+        elements: document.querySelectorAll('.conversation-viewport *').length,
+        windowed: !!document.querySelector('.conversation-viewport [data-windowed-history]'),
+        messages: document.querySelectorAll('.conversation-viewport [data-message-id]').length,
+        entries: document.querySelectorAll('.conversation-viewport .conversation-entry').length,
+      }));
+      const structural = data.events.find(
+        (event) => event.kind === 'structural:ready' && event.at >= click.at,
+      );
+      const visibleCommits = data.commits.filter(
+        (entry) => entry.at >= click.at && entry.at <= (first?.at ?? Number.POSITIVE_INFINITY),
+      );
+      const expectedInitialEntries = turns * 2;
+      const expectedSourceMessages = turns * (toolsPerTurn + 2);
+      const initialWindowFrame = data.frames.find(
+        (frame) => frame.at >= click.at && frame.messageIds.includes(`m-large-${turns - 1}`),
+      );
+      const initialReadFrames = data.frames.filter(
+        (frame) => frame.at >= click.at && (frame.stage === 1 || frame.stage === 2),
+      );
+      const sourceMessageIds = new Set(
+        data.events
+          .filter(
+            (event) =>
+              event.sessionId === 'large' && event.readKind === 'baseline' && event.at >= click.at,
+          )
+          .flatMap((event) => event.messageIds ?? []),
+      );
+      const unblockedFrame = data.frames.find(
+        (frame) =>
+          frame.at >= click.at &&
+          !frame.loader &&
+          !frame.hidden &&
+          !frame.inert &&
+          frame.opacity > 0 &&
+          frame.messageIds.includes(`m-large-${turns - 1}`),
+      );
+      const summary = {
+        caseName,
+        turns,
+        sourceMessages: expectedSourceMessages,
+        baselineMessagesRead: sourceMessageIds.size,
+        expectedInitialEntries,
+        initialWindowDomMs: initialWindowFrame ? initialWindowFrame.at - click.at : undefined,
+        loaderExitMs: unblockedFrame ? unblockedFrame.at - click.at : undefined,
+        blocks,
+        cancel,
+        churn: churnMode,
+        staleVisibleFrames: data.frames.filter((frame) => frame.staleVisible).length,
+        churnTicksBeforeReadable: first
+          ? data.events.filter((event) => event.kind === 'churn:tick' && event.at < first.at).length
+          : undefined,
+        revealedBeforeChurnStopped: first
+          ? data.events.some((event) => event.kind === 'churn:stop' && event.at > first.at)
+          : undefined,
+        firstReadablePaintMs: first ? first.at - click.at : undefined,
+        loadedWindowStablePaintMs: complete ? complete.at - click.at : undefined,
+        requestedOlderHistoryPaintMs:
+          complete && fullHistoryRequestedAt ? complete.at - fullHistoryRequestedAt : undefined,
+        historyEofMs: eof ? eof.at - click.at : undefined,
+        structuralReadyMs: structural ? structural.at - click.at : undefined,
+        structuralToReadablePaintMs: structural && first ? first.at - structural.at : undefined,
+        reactCommitCountBeforeReadable: visibleCommits.length,
+        reactRenderMsBeforeReadable: visibleCommits.length
+          ? visibleCommits.reduce((sum, entry) => sum + entry.duration, 0)
+          : undefined,
+        maxReactRenderMs: visibleCommits.length
+          ? Math.max(...visibleCommits.map((entry) => entry.duration))
+          : undefined,
+        maxCommitToProfilerCallbackMs: visibleCommits.length
+          ? Math.max(...visibleCommits.map((entry) => entry.observedAt - entry.at))
+          : undefined,
+        eofToReadablePaintMs: eof && first ? first.at - eof.at : undefined,
+        maxInitialLongTaskMs: Math.max(
+          0,
+          ...data.longTasks
+            .filter((entry) => entry.at >= click.at && (!first || entry.at <= first.at))
+            .map((entry) => entry.duration),
+        ),
+        maxLongTaskMs: Math.max(
+          0,
+          ...data.longTasks.filter((entry) => entry.at >= click.at).map((entry) => entry.duration),
+        ),
+        maxHeartbeatDelayMs: Math.max(0, ...data.heartbeats.map((entry) => entry.delay)),
+        maxProbeRoundTripMs: Math.max(
+          0,
+          ...probeRequests
+            .filter((entry) => entry.completedAt)
+            .map((entry) => entry.completedAt! - entry.requestedAt),
+        ),
+        cancelInputDelayMs:
+          smallClick && cancelRequestedAt ? smallClick.processedAt - cancelRequestedAt : undefined,
+        cancelToSmallPaintMs:
+          smallPaint && cancelRequestedAt ? smallPaint.at - cancelRequestedAt : undefined,
+        ...nodeCounts,
+      };
+      const record = {
+        summary,
+        click,
+        fullHistoryRequestedAt,
+        cancelRequestedAt,
+        smallClick,
+        colors,
+        paints,
+        data,
+        probeRequests,
+        errors,
+        navigations,
+        windowJourney: undefined as unknown,
+        lateNavigation: undefined as unknown,
+      };
+      report.cases.push(record);
+      writeFileSync(path.join(artifact, 'report.json'), JSON.stringify(report, null, 2));
+      console.log(JSON.stringify(summary));
+      assert.deepEqual(errors, []);
+      assert.equal(navigations.length, 1, 'measurement was interrupted by navigation');
+      if (churnMode) {
+        assert.equal(
+          summary.staleVisibleFrames,
+          0,
+          'visible DOM differs from committed input snapshot',
         );
-        const smallPaint = smallClick
-          ? paints.find((frame) => frame.at >= smallClick.at && frame.stage === 3)
-          : undefined;
-        const eof = data.events.find(
-          (event) =>
-            event.kind === 'history:eof' && event.sessionId === 'large' && event.at >= click.at,
+        assert.ok(
+          data.events.filter(
+            (event) => event.kind === 'history:incremental' && (event.count ?? 0) > 0,
+          ).length >= 3,
+          'fewer than three genuine updates overlapped the readable session',
         );
-        const nodeCounts = await page.evaluate(() => ({
-          elements: document.querySelectorAll('.conversation-viewport *').length,
-          windowed: !!document.querySelector('.conversation-viewport [data-windowed-history]'),
-          messages: document.querySelectorAll('.conversation-viewport [data-message-id]').length,
-          entries: document.querySelectorAll('.conversation-viewport .conversation-entry').length,
-        }));
-        const structural = data.events.find(
-          (event) => event.kind === 'structural:ready' && event.at >= click.at,
+        assert.equal(summary.revealedBeforeChurnStopped, true, 'render waited for quiet input');
+        assert.ok(
+          data.events.some(
+            (event) => event.kind === 'history:incremental' && (event.count ?? 0) > 0,
+          ),
+          'no incremental text update returned',
         );
-        const visibleCommits = data.commits.filter(
-          (entry) => entry.at >= click.at && entry.at <= (first?.at ?? Number.POSITIVE_INFINITY),
+        assert.ok(
+          data.frames.some(
+            (frame) =>
+              (frame.stage === 1 || frame.stage === 2) &&
+              frame.domVersion > 1 &&
+              frame.domVersion === frame.committedVersion,
+          ),
+          'revealed original baseline instead of updated committed text',
         );
-        const expectedInitialEntries = turns * 2;
-        const expectedSourceMessages = turns * (toolsPerTurn + 2);
-        const initialWindowFrame = data.frames.find(
-          (frame) => frame.at >= click.at && frame.messageIds.includes(`m-large-${turns - 1}`),
-        );
-        const initialReadFrames = data.frames.filter(
-          (frame) => frame.at >= click.at && (frame.stage === 1 || frame.stage === 2),
-        );
-        const sourceMessageIds = new Set(
+      }
+      if (toolsPerTurn && !cancel) {
+        const forbidden = data.events.filter((event) => event.kind.startsWith('cold-reader:'));
+        assert.deepEqual(forbidden, [], 'closed process opened a full/source-input reader');
+        const toolsObserved = new Set(
           data.events
-            .filter(
-              (event) =>
-                event.sessionId === 'large' &&
-                event.readKind === 'baseline' &&
-                event.at >= click.at,
-            )
+            .filter((event) => event.kind === 'tools:metadata' && event.sessionId === 'large')
             .flatMap((event) => event.messageIds ?? []),
         );
-        const unblockedFrame = data.frames.find(
-          (frame) =>
-            frame.at >= click.at &&
-            !frame.loader &&
-            !frame.hidden &&
-            !frame.inert &&
-            frame.opacity > 0 &&
-            frame.messageIds.includes(`m-large-${turns - 1}`),
+        const allTools = Array.from({ length: turns }, (_, turn) =>
+          Array.from({ length: toolsPerTurn }, (_, tool) => `tool-large-${turn}-${tool}`),
+        ).flat();
+        assert.ok(
+          allTools.every((id) => sourceMessageIds.has(id)),
+          'raw tool history was truncated',
         );
-        const summary = {
-          caseName,
-          turns,
-          sourceMessages: expectedSourceMessages,
-          baselineMessagesRead: sourceMessageIds.size,
-          expectedInitialEntries,
-          initialWindowDomMs: initialWindowFrame ? initialWindowFrame.at - click.at : undefined,
-          loaderExitMs: unblockedFrame ? unblockedFrame.at - click.at : undefined,
-          blocks,
-          cancel,
-          churn: churnMode,
-          staleVisibleFrames: data.frames.filter((frame) => frame.staleVisible).length,
-          churnTicksBeforeReadable: first
-            ? data.events.filter((event) => event.kind === 'churn:tick' && event.at < first.at)
-                .length
-            : undefined,
-          revealedBeforeChurnStopped: first
-            ? data.events.some((event) => event.kind === 'churn:stop' && event.at > first.at)
-            : undefined,
-          firstReadablePaintMs: first ? first.at - click.at : undefined,
-          loadedWindowStablePaintMs: complete ? complete.at - click.at : undefined,
-          requestedOlderHistoryPaintMs:
-            complete && fullHistoryRequestedAt ? complete.at - fullHistoryRequestedAt : undefined,
-          historyEofMs: eof ? eof.at - click.at : undefined,
-          structuralReadyMs: structural ? structural.at - click.at : undefined,
-          structuralToReadablePaintMs: structural && first ? first.at - structural.at : undefined,
-          reactCommitCountBeforeReadable: visibleCommits.length,
-          reactRenderMsBeforeReadable: visibleCommits.length
-            ? visibleCommits.reduce((sum, entry) => sum + entry.duration, 0)
-            : undefined,
-          maxReactRenderMs: visibleCommits.length
-            ? Math.max(...visibleCommits.map((entry) => entry.duration))
-            : undefined,
-          maxCommitToProfilerCallbackMs: visibleCommits.length
-            ? Math.max(...visibleCommits.map((entry) => entry.observedAt - entry.at))
-            : undefined,
-          eofToReadablePaintMs: eof && first ? first.at - eof.at : undefined,
-          maxInitialLongTaskMs: Math.max(
-            0,
-            ...data.longTasks
-              .filter((entry) => entry.at >= click.at && (!first || entry.at <= first.at))
-              .map((entry) => entry.duration),
-          ),
-          maxLongTaskMs: Math.max(
-            0,
-            ...data.longTasks
-              .filter((entry) => entry.at >= click.at)
-              .map((entry) => entry.duration),
-          ),
-          maxHeartbeatDelayMs: Math.max(0, ...data.heartbeats.map((entry) => entry.delay)),
-          maxProbeRoundTripMs: Math.max(
-            0,
-            ...probeRequests
-              .filter((entry) => entry.completedAt)
-              .map((entry) => entry.completedAt! - entry.requestedAt),
-          ),
-          cancelInputDelayMs:
-            smallClick && cancelRequestedAt
-              ? smallClick.processedAt - cancelRequestedAt
-              : undefined,
-          cancelToSmallPaintMs:
-            smallPaint && cancelRequestedAt ? smallPaint.at - cancelRequestedAt : undefined,
-          ...nodeCounts,
-        };
-        const record = {
-          summary,
-          click,
-          fullHistoryRequestedAt,
-          cancelRequestedAt,
-          smallClick,
-          colors,
-          paints,
-          data,
-          probeRequests,
-          errors,
-          navigations,
-          windowJourney: undefined as unknown,
-          lateNavigation: undefined as unknown,
-        };
-        report.cases.push(record);
-        writeFileSync(path.join(artifact, 'report.json'), JSON.stringify(report, null, 2));
-        console.log(JSON.stringify(summary));
-        assert.deepEqual(errors, []);
-        assert.equal(navigations.length, 1, 'measurement was interrupted by navigation');
-        if (churnMode) {
-          assert.equal(
-            summary.staleVisibleFrames,
-            0,
-            'visible DOM differs from committed input snapshot',
-          );
+        assert.ok(toolsObserved.size <= allTools.length);
+        if (turns > 20) {
           assert.ok(
-            data.events.filter(
-              (event) => event.kind === 'history:incremental' && (event.count ?? 0) > 0,
-            ).length >= 3,
-            'fewer than three genuine updates overlapped the readable session',
+            toolsObserved.size < allTools.length / 2,
+            'cold opening read offscreen tool metadata',
           );
-          assert.equal(summary.revealedBeforeChurnStopped, true, 'render waited for quiet input');
-          assert.ok(
-            data.events.some(
-              (event) => event.kind === 'history:incremental' && (event.count ?? 0) > 0,
-            ),
-            'no incremental text update returned',
-          );
-          assert.ok(
-            data.frames.some(
-              (frame) =>
-                (frame.stage === 1 || frame.stage === 2) &&
-                frame.domVersion > 1 &&
-                frame.domVersion === frame.committedVersion,
-            ),
-            'revealed original baseline instead of updated committed text',
-          );
+          assert.ok(!toolsObserved.has('tool-large-0-0'));
         }
-        if (toolsPerTurn && !cancel) {
-          const forbidden = data.events.filter((event) => event.kind.startsWith('cold-reader:'));
-          assert.deepEqual(forbidden, [], 'closed process opened a full/source-input reader');
-          const toolsObserved = new Set(
-            data.events
-              .filter((event) => event.kind === 'tools:metadata' && event.sessionId === 'large')
-              .flatMap((event) => event.messageIds ?? []),
-          );
-          const allTools = Array.from({ length: turns }, (_, turn) =>
-            Array.from({ length: toolsPerTurn }, (_, tool) => `tool-large-${turn}-${tool}`),
-          ).flat();
-          assert.ok(
-            allTools.every((id) => sourceMessageIds.has(id)),
-            'raw tool history was truncated',
-          );
-          assert.ok(toolsObserved.size <= allTools.length);
-          if (turns > 20) {
-            assert.ok(
-              toolsObserved.size < allTools.length / 2,
-              'cold opening read offscreen tool metadata',
-            );
-            assert.ok(!toolsObserved.has('tool-large-0-0'));
-          }
-          const folded = await page.evaluate(() => ({
-            open: document.querySelectorAll(
-              '.conversation-viewport .agent-turn-process[data-state="open"]',
-            ).length,
-            tools: document.querySelectorAll('.conversation-viewport .tool-activity').length,
-          }));
-          assert.equal(folded.open, 0, 'cold settled tool process opened before presentation');
-          assert.equal(folded.tools, 0, 'closed tool process eagerly mounted activity bodies');
-        }
-        if (cancel) {
-          assert.ok(smallClick?.trusted);
-          assert.ok(smallPaint, 'no correct small target compositor frame');
-        } else {
-          assert.ok(first, 'no readable large target compositor frame');
-          assert.ok(complete, 'no stable viewport after the complete timeline was committed');
-          assert.equal(
-            sourceMessageIds.size,
-            expectedSourceMessages,
-            'baseline history did not read every source message',
-          );
-          assert.ok(nodeCounts.entries > 0 && nodeCounts.entries <= expectedInitialEntries);
-          assert.equal(nodeCounts.messages, nodeCounts.entries);
-          if (!nodeCounts.windowed) assert.equal(nodeCounts.entries, expectedInitialEntries);
-          assert.ok(initialReadFrames.length);
-          const expectedIds = Array.from({ length: expectedInitialEntries }, (_, index) => {
-            const sourceIndex = index;
-            return `${sourceIndex % 2 ? 'm' : 'u'}-large-${Math.floor(sourceIndex / 2)}`;
-          });
-          assert.deepEqual(
-            data.committedIds,
-            expectedIds,
-            'the complete timeline was not restored in order',
-          );
-          const firstIds = initialReadFrames[0]!.messageIds;
-          assert.ok(firstIds.length);
-          assert.deepEqual(
-            firstIds,
-            expectedIds.slice(-firstIds.length),
-            'initial messages are not the latest ordered suffix',
-          );
-          const last = initialReadFrames.at(-1)!;
-          assert.equal(last.committedEntries, expectedInitialEntries);
-          assert.deepEqual(
-            last.messageIds,
-            expectedIds.slice(-nodeCounts.messages),
-            'the final viewport is not the latest ordered suffix',
-          );
-          if (shape === 'long') {
-            const bodyCounts = await page.evaluate(() => ({
-              headings: document.querySelectorAll('.reading-column h2').length,
-              tables: document.querySelectorAll('.reading-column table').length,
-              code: document.querySelectorAll('.reading-column pre').length,
-            }));
-            assert.deepEqual(
-              bodyCounts,
-              { headings: blocks, tables: blocks, code: blocks },
-              'a single reply was partially mounted',
-            );
-          }
-        }
-        if (windowChecks && !cancel) record.windowJourney = await windowJourney(page, folder);
-        if (lateNavigation) record.lateNavigation = await lateNavigationJourney(page);
-        writeFileSync(path.join(artifact, 'report.json'), JSON.stringify(report, null, 2));
-        await page.screenshot({ path: path.join(folder, 'final.png') });
-        if (!electron) await page.close();
+        const folded = await page.evaluate(() => ({
+          open: document.querySelectorAll(
+            '.conversation-viewport .agent-turn-process[data-state="open"]',
+          ).length,
+          tools: document.querySelectorAll('.conversation-viewport .tool-activity').length,
+        }));
+        assert.equal(folded.open, 0, 'cold settled tool process opened before presentation');
+        assert.equal(folded.tools, 0, 'closed tool process eagerly mounted activity bodies');
       }
+      if (cancel) {
+        assert.ok(smallClick?.trusted);
+        assert.ok(smallPaint, 'no correct small target compositor frame');
+      } else {
+        assert.ok(first, 'no readable large target compositor frame');
+        assert.ok(complete, 'no stable viewport after the complete timeline was committed');
+        assert.equal(
+          sourceMessageIds.size,
+          expectedSourceMessages,
+          'baseline history did not read every source message',
+        );
+        assert.ok(nodeCounts.entries > 0 && nodeCounts.entries <= expectedInitialEntries);
+        assert.equal(nodeCounts.messages, nodeCounts.entries);
+        if (!nodeCounts.windowed) assert.equal(nodeCounts.entries, expectedInitialEntries);
+        assert.ok(initialReadFrames.length);
+        const expectedIds = Array.from({ length: expectedInitialEntries }, (_, index) => {
+          const sourceIndex = index;
+          return `${sourceIndex % 2 ? 'm' : 'u'}-large-${Math.floor(sourceIndex / 2)}`;
+        });
+        assert.deepEqual(
+          data.committedIds,
+          expectedIds,
+          'the complete timeline was not restored in order',
+        );
+        const firstIds = initialReadFrames[0]!.messageIds;
+        assert.ok(firstIds.length);
+        assert.deepEqual(
+          firstIds,
+          expectedIds.slice(-firstIds.length),
+          'initial messages are not the latest ordered suffix',
+        );
+        const last = initialReadFrames.at(-1)!;
+        assert.equal(last.committedEntries, expectedInitialEntries);
+        assert.deepEqual(
+          last.messageIds,
+          expectedIds.slice(-nodeCounts.messages),
+          'the final viewport is not the latest ordered suffix',
+        );
+        if (shape === 'long') {
+          const bodyCounts = await page.evaluate(() => ({
+            headings: document.querySelectorAll('.reading-column h2').length,
+            tables: document.querySelectorAll('.reading-column table').length,
+            code: document.querySelectorAll('.reading-column pre').length,
+          }));
+          assert.deepEqual(
+            bodyCounts,
+            { headings: blocks, tables: blocks, code: blocks },
+            'a single reply was partially mounted',
+          );
+        }
+      }
+      if (windowChecks && !cancel) record.windowJourney = await windowJourney(page, folder);
+      if (lateNavigation) record.lateNavigation = await lateNavigationJourney(page);
+      writeFileSync(path.join(artifact, 'report.json'), JSON.stringify(report, null, 2));
+      await page.screenshot({ path: path.join(folder, 'final.png') });
+      if (!electron) await page.close();
     }
+  }
 } catch (error) {
   const failureSnapshot = currentPage
     ? await currentPage

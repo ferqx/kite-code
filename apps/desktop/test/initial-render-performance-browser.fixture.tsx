@@ -19,6 +19,9 @@ const metrics = {
   active: false,
   child: 0,
   projection: 0,
+  uiProjection: 0,
+  toolProjection: 0,
+  detailReads: 0,
   render: 0,
   mount: 0,
   measure: 0,
@@ -290,6 +293,17 @@ const bridge: NativeBridge = {
       events.push({ kind: `cold-reader:${request.method}`, at: now(), sessionId: selected });
       throw new Error(`unexpected closed toolchain reader ${request.method}`);
     }
+    if (
+      [
+        'modelOutput.open',
+        'messages.text',
+        'modelOutput.read',
+        'background.shellCommand',
+        'background.child.text',
+        'background.child.model.open',
+      ].includes(request.method)
+    )
+      metrics.detailReads++;
     switch (request.method) {
       case 'attach':
       case 'state':
@@ -756,6 +770,16 @@ const sample = (frameTick = false) => {
   const readable = !loader && !hidden && !inert && opacity > 0;
   const domVersion = versionOf(tail?.textContent ?? '');
   if (
+    params.has('mode') &&
+    id === 'large' &&
+    readable &&
+    viewport &&
+    tail &&
+    domVersion &&
+    visibleTailText(tail, 'FIXTURE-VERSION-' + domVersion, viewport)
+  )
+    stage = 1;
+  if (
     readable &&
     viewport &&
     tail?.textContent?.includes(
@@ -1019,7 +1043,8 @@ const api = {
     ];
   },
   tickBackground(i: number) {
-    updateTail(streamBase + '\n\nDELTA-' + i, 'incomplete', 'bg-tick');
+    streamBase = streamBase + '\n\nDELTA-' + i;
+    updateTail(streamBase, 'incomplete', 'bg-tick');
     return historyVersion;
   },
   metrics,

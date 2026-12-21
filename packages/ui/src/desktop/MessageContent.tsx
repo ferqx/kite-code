@@ -39,6 +39,7 @@ import { MarkdownCodeBlock } from './MarkdownCodeBlock';
 import { desktopMarkdownSemantics, markdownFileLineReference } from './markdown-extensions';
 import { desktopKatexOptions, wrapMarkdownMath } from './markdown-math';
 import { type PreparedDesktopMarkdown, reuseDesktopMarkdownParse } from './markdown-parse-cache';
+import { ConversationOutputLayoutContext } from './OutputFiles';
 import { outputFileFormat } from './output-file-format';
 import { decorateInlineCapabilities, type InlinePromptMention } from './prompt-capability-mentions';
 import { type StreamBlock, streamingMarkdownBlocks } from './streaming-markdown-blocks';
@@ -465,6 +466,12 @@ const MarkdownContent = memo(function MarkdownContent({
     // It must not end the fade of the word immediately before it.
     else if (revealAfter !== undefined && text.slice(revealAfter).trim()) reveal.finishAppend();
   }, [previous?.text, reveal, revealAfter, streaming, text]);
+  // A local reply subscription can commit after the parent's layout effect
+  // and before ResizeObserver. Settle through the same reading owner now.
+  const synchronizeScroll = useContext(ConversationOutputLayoutContext);
+  useLayoutEffect(() => {
+    if (previous?.streaming && text !== previous.text && readActive) synchronizeScroll?.('stream');
+  }, [previous?.streaming, previous?.text, text, readActive, synchronizeScroll]);
   // Keep long streaming paragraphs selectable. Only opt in after the browser
   // reports a natural content box, without reading layout on each append.
   const largeStream = streaming && text.length > 65536 && blocks.length > 1;

@@ -101,7 +101,7 @@ export class NativeHistoryDisplay {
       tail.content.trim() &&
       !tail.outputBody &&
       !tail.deferredText &&
-      !tail.firstOutput
+      (!tail.firstOutput || tail.firstOutput === 'content')
         ? new ReplyDisplay(tail)
         : undefined;
     return true;
