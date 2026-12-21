@@ -291,6 +291,29 @@ test('default scoped Skill HTTP catalogue is complete, locally unavailable and s
         )
       ).status,
     ).toBe(409);
+    const automatic = join(workspace, '.kite-code', 'skills', 'auto-guide');
+    mkdirSync(automatic, { recursive: true });
+    writeFileSync(
+      join(automatic, 'SKILL.md'),
+      '---\nname: auto-guide\ndescription: Local guide\n---\nprivate-body',
+    );
+    const found = await client.listAllSkills('w', { storeId });
+    expect(found.entries.find((entry) => entry.id === 'auto-guide')).toMatchObject({
+      state: 'available',
+      source: { scope: 'project', origin: '.kite-code' },
+    });
+    expect(JSON.stringify(found)).not.toContain('private-body');
+    writeFileSync(
+      join(workspace, '.kite-code', 'kite-code.jsonc'),
+      JSON.stringify({
+        skillSources: [
+          { id: 'custom-guide', path: '.kite-code/skills/auto-guide', enabled: false },
+        ],
+      }),
+    );
+    const changed = await client.listAllSkills('w', { storeId });
+    expect(changed.entries.some((entry) => entry.id === 'auto-guide')).toBeFalse();
+    expect(changed.entries.find((entry) => entry.id === 'custom-guide')?.state).toBe('disabled');
     const fresh = await client.listSkills('w', { storeId, limit: 37 });
     writeFileSync(configPath, '{ malformed');
     expect(

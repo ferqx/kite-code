@@ -120,6 +120,11 @@ export default {
   'modelToggleQueueSettingsSavedButRefreshFailedDo':
     '已儲存模型設定，但無法重新整理目前狀態。請勿重複提交。{0}',
   'customProvider': '自訂服務商',
+  'credentialAvailable': '本機憑證可讀取（未驗證遠端）',
+  'credentialUnavailable': '憑證無法使用',
+  'credentialUnverified': '憑證尚未驗證',
+  'savedCredentialUnavailableReconnect':
+    '本機無法讀取已儲存的憑證，請在提供商設定中重新輸入或更換。',
   'automaticSetup': '自動連線',
   'notConfigured': '待設定',
   'moreActionsFor0': '{0} 的更多操作',

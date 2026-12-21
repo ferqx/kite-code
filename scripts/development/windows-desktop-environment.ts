@@ -62,7 +62,7 @@ function updateEnvironment(env: Environment, updates: Environment): void {
   Object.assign(env, updates);
 }
 
-/** Source-build setup. The native builder still receives an explicit canonical compiler. */
+/** Configure the caller and return only the validated toolchain for isolated build children. */
 export function initializeDesktopBuildEnvironment(
   input: {
     env?: Environment;
@@ -70,7 +70,7 @@ export function initializeDesktopBuildEnvironment(
     arch?: string;
     tools?: WindowsDesktopBuildTools;
   } = {},
-): void {
+) {
   if ((input.platform ?? process.platform) !== 'win32') return;
   if ((input.arch ?? process.arch) !== 'x64')
     throw Error('windows_desktop_build_platform_unsupported');
@@ -161,5 +161,7 @@ export function initializeDesktopBuildEnvironment(
     tools.file(win32.join(sdk, 'Include', sdkVersion, header));
   for (const library of ['um/x64/advapi32.lib', 'um/x64/bcrypt.lib', 'ucrt/x64/ucrt.lib'])
     tools.file(win32.join(sdk, 'Lib', sdkVersion, library));
-  updateEnvironment(env, { ...prepared, KITE_WINDOWS_MSVC: compiler, CL: '', _CL_: '' });
+  const toolchain = { ...prepared, KITE_WINDOWS_MSVC: compiler };
+  updateEnvironment(env, { ...toolchain, CL: '', _CL_: '' });
+  return toolchain;
 }

@@ -30,7 +30,7 @@ export function renderDesktopWindow(
     readLifecycle,
     setEditor,
     theme,
-    setSettingsRevision,
+    settingsSaved,
     showOperationMessage,
     settingsOpen,
     settingsPort,
@@ -66,7 +66,7 @@ export function renderDesktopWindow(
     onClose: () => setSettingsOpen(false),
     onEditorChange: setEditor,
     onThemeChange: theme.onChange,
-    onSaved: () => setSettingsRevision((value) => value + 1),
+    onSaved: settingsSaved,
   };
   const roots =
     directory && !directory.unavailable

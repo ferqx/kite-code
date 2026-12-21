@@ -930,7 +930,17 @@ html[data-native-window][data-platform="macos"]
 
 html[data-native-window][data-platform="macos"]
   .kite-client
-  :is(.new-conversation-page, .output-library-page, .plugins-page:not(.session-header ~ *)) {
+  .client-main-panel:has(> .new-conversation-page):not(:has(> .session-header))::before {
+  flex: none;
+  block-size: var(--native-macos-header-height);
+  grid-area: 1 / 1 / 2 / -1;
+  -webkit-app-region: drag;
+  content: "";
+}
+
+html[data-native-window][data-platform="macos"]
+  .kite-client
+  :is(.output-library-page, .plugins-page:not(.session-header ~ *)) {
   position: relative;
   &::before {
     position: absolute;

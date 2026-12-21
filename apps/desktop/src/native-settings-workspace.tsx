@@ -8,7 +8,11 @@ import {
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { DesktopEditor } from './file-changes-bridge';
-import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
+import type {
+  NativeSettingsCommit,
+  NativeSettingsEditorControl,
+  NativeSettingsRequestPort,
+} from './native-bridge';
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
@@ -65,7 +69,7 @@ type SettingsProps = {
   onClose(): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
-  onSaved(): void;
+  onSaved(commit?: NativeSettingsCommit): void;
   retentionKey?: object;
 };
 

@@ -15,6 +15,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createCodexLocalSource } from '../../src/codex-auth';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 export const nativeTest = process.platform === 'darwin' ? test : test.skip;
 export async function until<T>(read: () => Promise<T | undefined>) {
@@ -286,7 +287,18 @@ export async function fixture(
       definitionVersion: '1',
     })),
   };
-  writeFileSync(configPath, JSON.stringify(configuration));
+  const document = options.desktopCli
+    ? localModelConfiguration(a.baseURL, {
+        id: 'model',
+        tools: [
+          ...(options.computer ? ['computer.execute'] : []),
+          'shell.execute',
+          'shell.read',
+          'shell.stop',
+        ],
+      })
+    : configuration;
+  writeFileSync(configPath, JSON.stringify(document));
   const codexHome = join(root, 'codex-home');
   const sourceHome =
     options.codexHome === 'relative'

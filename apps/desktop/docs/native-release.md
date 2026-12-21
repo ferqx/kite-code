@@ -153,6 +153,8 @@ Windows x64 桌面制品由同次构建封装 Service 和 Runner V7。包内 She
 
 Windows 解包前会按大小写不敏感的路径核对归档清单，拒绝同一个路径既声明为文件又用作另一项目的父目录。安装登记切换、清理顺序和故障诊断的后续设计见 [Windows 安装流程与恢复提案](../../../.agents/notes/proposed/architecture/2026-11-25-windows-desktop-setup-flow.md)。
 
+Windows 更新和卸载在旧版候选独占锁冲突或删除句柄共享冲突、且已确认释放本次取得的资源时，[短暂等待并重试](../../../scripts/release/windows-setup/wait-for-files.ts)。每次间隔 350 毫秒，约 5.5 秒后仍冲突则由向导提供重试或取消。静默运行返回失败。清理结果未知时不自动重试。向导按已安装路径筛选可查询的 Electron、桌面启动器和 Shell 运行器，最多展示两个进程名和 PID，供定位后台任务。进程列表不参与锁判定，安装器不会据此终止进程。
+
 安装失败时，向导在 `%LOCALAPPDATA%` 下创建独立的私有 `KiteSetupLog-{标识}\install.log`，主位置不可用时尝试用户临时目录。记录安装位置、时间、候选标识、步骤和实际文件计数、失败及回收结果，以及能取得的 Win32 操作和错误码。子进程只交付受校验的阶段、计数和固定诊断代码，日志与本次暂存文件分别保存。
 
 2026-11-25 用关闭长路径 manifest 声明的 Bun 验证同一 696 文件归档。原写入器写入 1 个文件后触发 `windows_path_security_denied` 并回收。修复后写完 696 个文件，通过候选完整校验并清理暂存树。
@@ -165,7 +167,7 @@ Windows 解包前会按大小写不敏感的路径核对归档清单，拒绝同
 bun run release:windows-setup
 ```
 
-命令从已安装的 MSVC x64 Build Tools 准备编译环境，并在 `dist/windows-setup/` 下自动创建带时间戳的新目录，输出 `KiteDesktopSetup.exe`、SHA-256 文件和 Native 归档。打包时检查工作区模块的静态 `import.meta.resolve` 引用，并在生成归档前用随包 Node 运行 [Service 上下文计算自检](../../service/src/context-projection-worker.ts)。若出现 `desktop_context_worker_failed`，检查产物内模块映射、分词器和 Worker 两条队列。
+命令从已安装的 MSVC x64 Build Tools 准备编译环境，并在 `dist/windows-setup/` 下自动创建带时间戳的新目录，输出 `KiteDesktopSetup.exe`、SHA-256 文件和 Native 归档。[打包脚本](../../../scripts/release/terminal-bundle.ts)仅向编译 Service 桌面资源的子进程补充已校验的编译器路径和工具链变量，子进程无需再次查找 Visual Studio。打包时检查工作区模块的静态 `import.meta.resolve` 引用，并在生成归档前用随包 Node 运行 [Service 上下文计算自检](../../service/src/context-projection-worker.ts)。若出现 `desktop_context_worker_failed`，检查产物内模块映射、分词器和 Worker 两条队列。
 
 本机和 CI 均由同一构建入口准备 Zstandard 1.5.7 源码归档。每次构建都会按固定 SHA-256 校验 `.cache/desktop-win-x64-setup/zstd-1.5.7.tar.gz`。缓存缺失或校验不符时，从 Zstandard 的 GitHub 发行页下载，校验通过后写入缓存。离线构建可以复用已校验的缓存，或用 `--zstd-archive <路径>` 指定同一归档。显式指定的归档缺失或校验不符时，构建直接报错。 [归档准备入口](../../../scripts/release/windows-setup/zstd-source.ts)
 

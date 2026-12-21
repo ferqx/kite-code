@@ -98,7 +98,7 @@
   min-block-size: var(--icon-button-size-sm);
   padding-inline-end: calc(var(--icon-button-size-sm) + 8px);
 }
-.kite-client .client-main-panel:has(> .environment-information) {
+.kite-client .client-main-panel:is([data-summary-dock-reserved], :has(> .environment-information)) {
   --environment-information-safe-area: var(--conversation-inline-padding);
   position: relative;
   overflow-x: clip;
@@ -110,12 +110,15 @@
   pointer-events: auto;
 }
 .kite-client
-  .client-main-panel[data-environment-mode="docked"]:has(> .environment-information:not(:empty)) {
+  .client-main-panel:is(
+    [data-summary-dock-reserved],
+    [data-environment-mode="docked"]:has(> .environment-information:not(:empty))
+  ) {
   display: grid;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--environment-width);
 
   > .session-header {
-    grid-area: 1 / 1;
+    grid-area: 1 / 1 / 2 / -1;
   }
   > main {
     grid-area: 2 / 1;
@@ -131,6 +134,10 @@
     border-inline-end: 0;
     border-radius: 0;
   }
+  /* An inline titlebar spans both columns while the summary joins the body. */
+  &:has(> .session-header) > .environment-information {
+    grid-row: 2;
+  }
 }
 .kite-client .session-tool-toggle[aria-expanded="true"],
 .kite-client .session-tool-toggle[aria-expanded="true"]:hover:not(:disabled),
@@ -143,14 +150,19 @@
   background: var(--control-selected);
 }
 .kite-client
-  .client-main-panel:has(> .environment-information)
+  .client-main-panel:is([data-summary-dock-reserved], :has(> .environment-information))
   :is(.conversation-viewport, .conversation-jump) {
   padding-right: var(--environment-information-safe-area);
 }
-.kite-client .client-main-panel:has(> .environment-information) .conversation-footer {
+.kite-client
+  .client-main-panel:is([data-summary-dock-reserved], :has(> .environment-information))
+  .conversation-footer {
   padding-right: var(--environment-information-safe-area);
 }
-.kite-client .client-main-panel:has(> .environment-information) .history-panel > .notice {
+.kite-client
+  .client-main-panel:is([data-summary-dock-reserved], :has(> .environment-information))
+  .history-panel
+  > .notice {
   margin-right: var(--environment-information-safe-area);
 }
 .kite-client .environment-information > .background-stale {

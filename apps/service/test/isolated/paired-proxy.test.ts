@@ -45,6 +45,46 @@ async function environment<T>(values: Record<string, string | undefined>, run: (
   }
 }
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows Desktop inherits the host environment',
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'kite-desktop-env-'));
+    const report = join(root, 'report.json');
+    const programFiles = 'C:\\Fixture Programs (x86)';
+    const custom = '自定义 = fixture';
+    let service: Awaited<ReturnType<typeof launchPairedService>> | undefined;
+    try {
+      service = await environment(
+        { 'ProgramFiles(x86)': programFiles, KITE_PAIRED_SECRET: custom, KITE_EMPTY_FIXTURE: '' },
+        () =>
+          launchPairedService({
+            entrypoint: join(import.meta.dir, '../fixtures/paired-proxy-child.ts'),
+            profile: selectProfile({ dataRoot: join(root, 'data'), profile: 'disposable' }),
+            instanceId: 'desktop-env',
+            buildId: 'fixture-env',
+            apiMajor: 1,
+            requiredCapabilities: ['commands'],
+            windowsDesktop: true,
+            hostConfiguration: { report, requests: [] },
+          }),
+      );
+      expect(JSON.parse(readFileSync(report, 'utf8')).desktopEnvironment).toEqual({
+        programFiles: digest(programFiles),
+        custom: digest(custom),
+        empty: digest(''),
+      });
+      expect(
+        JSON.stringify([service.bootstrap, service.client.serverInfo, service.diagnostics]),
+      ).not.toContain(custom);
+    } finally {
+      await service?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  20000,
+);
+
 const mirrorEnvironment = {
   KITE_MARKETPLACE_NPM_REGISTRY: 'HTTPS://NPM.fixture.invalid/registry/',
   KITE_MARKETPLACE_PYPI_INDEX: 'https://pypi.fixture.invalid/simple',

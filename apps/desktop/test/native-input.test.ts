@@ -275,3 +275,21 @@ test('retry guidance requires a confirmed first-input reservation and preserves 
     nativeInputErrorText('failed', 'file_native_unavailable'),
   );
 });
+
+test('typed first-send credential and model failures provide distinct recovery advice without blaming the server', () => {
+  expect(nativeInputErrorText('failed', 'credential_unavailable')).toContain(
+    '本机无法读取已保存的模型凭据',
+  );
+  expect(nativeInputErrorText('failed', 'model_credential_readiness_unavailable')).toContain(
+    '未能核验所选模型的凭据状态',
+  );
+  expect(nativeInputErrorText('failed', 'model_selection_unavailable')).toContain(
+    '所选模型暂不可用',
+  );
+  expect(nativeInputErrorText('failed', 'model_reasoning_effort_unsupported')).toContain(
+    '该模型不支持所选思考强度',
+  );
+  expect(nativeInputErrorText('unknown', 'credential_unavailable')).toBe(
+    '发送结果尚未确认，稍后将自动核对原提交。',
+  );
+});

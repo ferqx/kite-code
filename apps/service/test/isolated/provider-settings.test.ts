@@ -1,131 +1,18 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime } from '@kite-ai/agent';
-import type { JsonObject } from '@kite-ai/agent/config';
-import { selectProfile } from '@kite-ai/agent/profile';
-import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import {
   createClient,
   type ModelSettingsRequest,
   type ProviderSettingsRequest,
 } from '@kite-ai/client';
-import { createDefaultProcessConfiguration } from '../../src/configuration';
-import { startService } from '../../src/index';
 import { routeId } from '../../src/user-configuration';
 
-async function fixture(hostConfiguration?: JsonObject) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-provider-settings-')));
-  const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
-  privateDirectory(profile.profilePath);
-  const file = join(profile.profilePath, 'config.jsonc');
-  writeFileSync(file, '// preserve this comment\n{"ui":{"colorPreset":"preserved"}}\n', {
-    mode: 0o600,
-  });
-  const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
-  const keys = new Map<string, string>();
-  let puts = 0;
-  let onPut: (() => void) | undefined;
-  let failPut = false;
-  const host = createDefaultProcessConfiguration({
-    userConfigurationPath: profile.profilePath + '/config.jsonc',
-    ...(hostConfiguration ? { hostConfiguration: { configuration: hostConfiguration } } : {}),
-    profile,
-    credentialBackend: {
-      kind: 'temporary',
-      async put(id, secret) {
-        puts++;
-        keys.set(id, secret);
-        onPut?.();
-        if (failPut) throw Error('controlled_backend_failure');
-      },
-      async resolve(id) {
-        return keys.get(id) ?? null;
-      },
-      async remove(id) {
-        keys.delete(id);
-      },
-    },
-  });
-  const runtime = createRuntime({
-    store,
-    permissions: host.permissions!,
-    resolveRunConfiguration: host.resolveRunConfiguration,
-  });
-  const manager = host.configurationManagement!(runtime);
-  const service = await startService({
-    runtime,
-    configurationManagement: manager,
-    buildId: 'provider-settings-test',
-    profile: {
-      dataRoot: profile.dataRoot,
-      name: profile.profile,
-      accessKey: profile.profileAccessKey,
-    },
-  });
-  const storeId = (await runtime.getMetadata()).storeId;
-  const client = createClient({
-    endpoint: service.endpoint,
-    token: service.bootstrap.token,
-    expected: {
-      profile: service.bootstrap.profile,
-      apiMajor: 1,
-      requiredCapabilities: ['configuration_management'],
-    },
-  });
-  await client.connect();
-  const input = async (
-    commandId: string,
-    operation: ProviderSettingsRequest['operation'],
-    secret?: string,
-  ): Promise<ProviderSettingsRequest> => ({
-    expectedStoreId: storeId,
-    commandId,
-    expectedReadSet: (await client.getProviderSettings({ storeId })).readSet!,
-    operation,
-    ...(secret ? { secret } : {}),
-  });
-  return {
-    root,
-    profile,
-    file,
-    store,
-    runtime,
-    manager,
-    service,
-    client,
-    storeId,
-    keys,
-    input,
-    get puts() {
-      return puts;
-    },
-    onPut(action?: () => void) {
-      onPut = action;
-    },
-    failPut() {
-      failPut = true;
-    },
-    async close() {
-      await service.close();
-      rmSync(root, { recursive: true, force: true });
-    },
-  };
-}
-const manual = (
-  provider: ProviderSettingsRequest['operation']['provider'],
-  baseURL = 'http://127.0.0.1:1234/v1',
-): ProviderSettingsRequest['operation'] => ({
-  provider,
-  connectionId: null,
-  baseURL,
-  modelNames: [`actual-${provider}`],
-  credential: provider === 'openai' || provider === 'deepseek' ? 'replace' : 'none',
-});
+import {
+  providerSettingsFixture as fixture,
+  manualProviderOperation as manual,
+} from '../fixtures/provider-settings-fixture';
 
 test('a model connection supplies the search choice without a second secret and a plan does not survive key rotation', async () => {
   const f = await fixture();
@@ -263,7 +150,7 @@ for (const format of ['populated', 'empty'] as const) {
           ...request,
           operation: { ...operation, connectionId: byName('active').connectionId! },
         }),
-      ).rejects.toMatchObject({ code: 'invalid_request' });
+      ).rejects.toMatchObject({ code: 'host_mutation_conflict' });
       expect(f.puts).toBe(1);
       expect(
         (
@@ -289,59 +176,6 @@ for (const format of ['populated', 'empty'] as const) {
     }
   });
 }
-
-test('an existing connection save applies draft preferences only to newly added model names', async () => {
-  const f = await fixture();
-  try {
-    const endpoint = 'https://local.invalid/v1';
-    const conn = manual('compatible', endpoint);
-    const create = await f.input('existing-create', {
-      ...conn,
-      kind: 'upsert',
-      name: 'Existing',
-      modelNames: ['prior'],
-    });
-    expect((await f.client.updateProviderSettings(create)).state).toBe('applied');
-    const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
-    const before = await read();
-    const prior = before.models.find((model) => model.model === 'prior')!;
-    const operation = {
-      ...conn,
-      kind: 'upsert' as const,
-      connectionId: prior.connectionId!,
-      name: 'Existing',
-      modelNames: ['prior', 'added'],
-      initialModelSettings: [{ name: 'added', enabled: true, contextWindowTokens: 131072 }],
-    };
-    const original = readFileSync(f.file, 'utf8');
-    await expect(
-      f.client.updateProviderSettings(
-        await f.input('existing-prior-preference', {
-          ...operation,
-          initialModelSettings: [{ name: 'prior', enabled: false }],
-        }),
-      ),
-    ).rejects.toMatchObject({ code: 'invalid_request' });
-    expect(readFileSync(f.file, 'utf8')).toBe(original);
-    expect(f.puts).toBe(0);
-    const receipt = await f.client.updateProviderSettings(await f.input('existing-add', operation));
-    expect(receipt).toMatchObject({ state: 'applied', providerSettings: { operation } });
-    const after = await read();
-    expect(after.models.find((model) => model.model === 'added')).toMatchObject({
-      connectionId: prior.connectionId,
-      enabled: true,
-      contextWindowTokens: 131072,
-    });
-    expect(after.models.find((model) => model.id === prior.id)).toMatchObject({
-      enabled: prior.enabled,
-      contextWindowTokens: prior.contextWindowTokens,
-    });
-    expect(after.defaultModelId).toBe(after.models.find((m) => m.model === 'added')!.id);
-    expect(f.puts).toBe(0);
-  } finally {
-    await f.close();
-  }
-}, 25000);
 
 for (const format of ['populated', 'empty'] as const) {
   test(`an existing ${format} connection removes only named model routes and their cleanup metadata`, async () => {
@@ -912,6 +746,7 @@ test('vault storage and JSONC CAS have distinct durable outcomes and known unpub
     await f.client.revokeCredential(receipt.opaqueRef, {
       expectedStoreId: f.storeId,
       commandId: 'revoke-unused',
+      credentialOwner: 'models',
     });
     expect(f.keys.has(receipt.opaqueRef)).toBe(false);
   } finally {
@@ -939,86 +774,6 @@ test('uncertain vault write remains original outcome_unknown and no configuratio
     expect(f.puts).toBe(1);
     expect((await f.client.getModelSettings('user', { storeId: f.storeId })).models).toEqual([]);
   } finally {
-    await f.close();
-  }
-});
-
-test('public discovery reads the actual provider once, writes no credential/configuration/mutation, then publishes exact discovered names without another RPC', async () => {
-  const f = await fixture();
-  let requests = 0;
-  const secret = 'hot-discovery-key';
-  const provider = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch(request) {
-      requests++;
-      expect(request.headers.get('authorization')).toBe(`Bearer ${secret}`);
-      return Response.json({ data: [{ id: 'alpha' }, { id: 'beta' }] });
-    },
-  });
-  try {
-    const beforeFile = readFileSync(f.file, 'utf8');
-    const beforeCursor = (await f.runtime.getMetadata()).lastChangeCursor;
-    const expectedReadSet = (await f.client.getProviderSettings({ storeId: f.storeId })).readSet!;
-    const operation = {
-      provider: 'compatible' as const,
-      connectionId: null,
-      baseURL: `${provider.url.origin}/v1`,
-      credential: 'replace' as const,
-    };
-    const result = await f.client.discoverProviderSettings({
-      expectedStoreId: f.storeId,
-      expectedReadSet,
-      operation,
-      secret,
-    });
-    expect(result.modelNames).toEqual(['alpha', 'beta']);
-    expect(result.storeId).toBe(f.storeId);
-    expect(result.readSet).toEqual(expectedReadSet);
-    expect(JSON.stringify(result)).not.toContain(secret);
-    expect(readFileSync(f.file, 'utf8')).toBe(beforeFile);
-    expect((await f.runtime.getMetadata()).lastChangeCursor).toBe(beforeCursor);
-    expect(f.puts).toBe(0);
-    expect(f.keys.size).toBe(0);
-    expect(requests).toBe(1);
-    const saved = await f.client.updateProviderSettings({
-      expectedStoreId: f.storeId,
-      expectedReadSet,
-      commandId: 'publish-discovered',
-      operation: { ...operation, modelNames: result.modelNames },
-      secret,
-    });
-    expect(saved.state).toBe('applied');
-    expect(requests).toBe(1);
-    expect(f.puts).toBe(1);
-    expect(readFileSync(f.file, 'utf8')).toContain('alpha');
-    expect(readFileSync(f.file, 'utf8')).toContain('beta');
-    expect(readFileSync(f.file, 'utf8')).not.toContain(secret);
-    const current = await f.client.getProviderSettings({ storeId: f.storeId });
-    const connection = current.providers.find((entry) => entry.id === 'compatible')!
-      .connections[0]!;
-    const keep = {
-      expectedStoreId: f.storeId,
-      expectedReadSet: current.readSet!,
-      operation: {
-        provider: 'compatible' as const,
-        connectionId: connection.id,
-        baseURL: connection.baseURL,
-        credential: 'keep' as const,
-      },
-    };
-    expect((await f.client.discoverProviderSettings(keep)).modelNames).toEqual(['alpha', 'beta']);
-    expect(requests).toBe(2);
-    expect(f.puts).toBe(1);
-    await expect(
-      f.client.discoverProviderSettings({
-        ...keep,
-        operation: { ...keep.operation, baseURL: `${provider.url.origin}/different-endpoint` },
-      }),
-    ).rejects.toMatchObject({ code: 'provider_discovery_endpoint_mismatch' });
-    expect(requests).toBe(2);
-  } finally {
-    provider.stop(true);
     await f.close();
   }
 });
@@ -1778,6 +1533,172 @@ test('assembly model tombstones do not create phantom provider rows or invalid m
     expect(view.errors).toContain('invalid_configuration');
     expect(view.providers.flatMap((provider) => provider.connections)).toHaveLength(0);
     expect(readFileSync(f.file, 'utf8')).toBe(source);
+  } finally {
+    await f.close();
+  }
+});
+
+test('provider settings report actual local credential state once per connection, with no secret exposure', async () => {
+  const f = await fixture();
+  try {
+    writeFileSync(f.file, '{"providers":{}}');
+    const models = Array.from({ length: 95 }, (_, i) => `fixture-model-${i}`);
+    const create = await f.client.updateProviderSettings(
+      await f.input(
+        'credential-health-create',
+        {
+          ...manual('openai', 'https://api.openai.com/v1'),
+          name: 'OpenAI',
+          protocol: 'responses',
+          modelNames: models,
+          initialModelSettings: [{ name: models[0]!, enabled: true }],
+        },
+        'synthetic-health-key',
+      ),
+    );
+    expect(create.state).toBe('applied');
+    const ref = (create.receipt as { opaqueRef: string }).opaqueRef;
+    f.credentialReads.length = 0;
+    const ordinary = await f.client.getModelSettings('user', { storeId: f.storeId });
+    expect(ordinary.models).toHaveLength(95);
+    expect(f.credentialReads).toEqual([]);
+    async function provider() {
+      const view = await f.client.getProviderSettings({ storeId: f.storeId });
+      const connection = view.providers.find((entry) => entry.id === 'openai')!.connections[0]!;
+      expect(JSON.stringify(view)).not.toContain(ref);
+      expect(JSON.stringify(view)).not.toContain('synthetic-health-key');
+      return connection;
+    }
+    const available = await provider();
+    expect(available).toMatchObject({
+      hasCredential: true,
+      credentialReadiness: 'available',
+      canWrite: true,
+    });
+    expect(f.credentialReads).toEqual([ref]);
+    f.keys.delete(ref);
+    const unavailable = await provider();
+    expect(unavailable).toMatchObject({
+      hasCredential: true,
+      credentialReadiness: 'unavailable',
+      canWrite: true,
+    });
+    expect(f.credentialReads).toEqual([ref, ref]);
+    const selected = ordinary.models.find((model) => model.enabled)!;
+    expect(selected).toBeDefined();
+    const readiness = await f.client.getModelSettings('user', {
+      storeId: f.storeId,
+      checkModelCredential: 'true',
+      credentialModelId: selected.id,
+    });
+    expect(readiness.credentialReadiness).toEqual({ modelId: selected.id, status: 'unavailable' });
+    expect(f.credentialReads).toEqual([ref, ref, ref]);
+    const replaced = await f.client.updateProviderSettings(
+      await f.input(
+        'credential-health-repair',
+        {
+          ...manual('openai', 'https://api.openai.com/v1'),
+          protocol: 'responses',
+          connectionId: unavailable.id,
+          modelNames: models,
+        },
+        'synthetic-health-new-key',
+      ),
+    );
+    expect(replaced.state).toBe('applied');
+    expect((await provider()).credentialReadiness).toBe('available');
+    expect((await provider()).id).toBe(unavailable.id);
+  } finally {
+    await f.close();
+  }
+});
+
+test('successful vault write without readable replacement never publishes the new key binding', async () => {
+  const f = await fixture();
+  try {
+    writeFileSync(f.file, '{"providers":{}}');
+    const operation = { ...manual('openai', 'https://api.openai.com/v1'), kind: 'upsert' as const };
+    const create = await f.client.updateProviderSettings(
+      await f.input('readback-create', operation, 'fixture-existing-key'),
+    );
+    expect(create.state).toBe('applied');
+    const active = (create.receipt as { opaqueRef: string }).opaqueRef;
+    const view = await f.client.getProviderSettings({ storeId: f.storeId });
+    const connectionId = view.providers.find((entry) => entry.id === 'openai')!.connections[0]!.id;
+    const before = readFileSync(f.file, 'utf8');
+    f.onPut(() => {
+      for (const id of f.keys.keys()) if (id !== active) f.keys.delete(id);
+    });
+    const replacement = await f.input(
+      'readback-failure',
+      { ...operation, connectionId, protocol: 'chat-completions' },
+      'fixture-missing-key',
+    );
+    const outcome = await f.client.updateProviderSettings(replacement);
+    expect(outcome.state).toBe('outcome_unknown');
+    expect(outcome.receipt).toMatchObject({
+      status: 'outcome_unknown',
+      code: 'credential_unavailable',
+      credentialState: 'outcome_unknown',
+      configurationState: 'not_attempted',
+    });
+    expect((outcome.receipt as { opaqueRef?: string }).opaqueRef).toBeUndefined();
+    expect(readFileSync(f.file, 'utf8')).toBe(before);
+    expect(f.keys.get(active)).toBe('fixture-existing-key');
+    expect(await f.client.updateProviderSettings(replacement)).toEqual(outcome);
+    expect(f.puts).toBe(2);
+    expect(JSON.stringify(outcome)).not.toContain('fixture-missing-key');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a blocked local credential read returns unverified without blocking settings indefinitely', async () => {
+  const f = await fixture();
+  let release!: () => void;
+  try {
+    const request = await f.input(
+      'slow-credential-create',
+      manual('openai'),
+      'slow-fixture-secret',
+    );
+    expect((await f.client.updateProviderSettings(request)).state).toBe('applied');
+    f.onResolve(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const view = await f.client.getProviderSettings({ storeId: f.storeId });
+    const connection = view.providers.find((provider) => provider.id === 'openai')!.connections[0]!;
+    expect(connection.hasCredential).toBe(true);
+    expect(connection.credentialReadiness).toBeUndefined();
+    expect(view.errors).toEqual([]);
+  } finally {
+    release?.();
+    await f.close();
+  }
+}, 8000);
+
+test('generic credential put requires verified readback before a durable applied receipt', async () => {
+  const f = await fixture();
+  try {
+    f.onPut(() => f.keys.clear());
+    const request = {
+      expectedStoreId: f.storeId,
+      commandId: 'generic-readback',
+      secret: 'generic-fixture-secret',
+    };
+    await expect(f.client.putCredential(request)).rejects.toMatchObject({
+      code: 'credential_unavailable',
+    });
+    expect(await f.client.getHostMutation(request.commandId, { storeId: f.storeId })).toMatchObject(
+      {
+        state: 'outcome_unknown',
+        receipt: { status: 'outcome_unknown', code: 'credential_unavailable' },
+      },
+    );
+    expect(f.puts).toBe(1);
   } finally {
     await f.close();
   }

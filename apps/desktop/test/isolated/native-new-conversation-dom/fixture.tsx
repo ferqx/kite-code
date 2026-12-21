@@ -9,6 +9,8 @@ import type {
   NativeConversationResult,
   NativeDirectory,
   NativeDraft,
+  NativeModelSettingsFacts,
+  NativeModelSettingsSubmission,
   NativeRequest,
   NativeState,
   NativeWorkspaceRemoval,
@@ -220,6 +222,8 @@ export function fixture(
   let viewGeneration = 1;
   let connectionGeneration = 1;
   const creationSubmissions: NativeState['creationSubmissions'][number][] = [];
+  let modelSettingsSubmissions: NativeModelSettingsSubmission[] = [];
+  let additionalModels: NativeModelSettingsFacts['models'] = [];
   const firstInputObservations: NativeState['inputSubmissions'][number][] = [];
   const unavailableWorkspace = () =>
     options.workspaceUnavailable === true || options.workspaceUnavailable === selected;
@@ -230,6 +234,7 @@ export function fixture(
     permissionSubmissions,
     interactionSubmissions: [],
     workspaceRemovalSubmissions,
+    modelSettingsSubmissions,
     workspaceRemovalUnavailable,
     removedSelection,
     ...(publishDirectory ? { directory: directoryFacts() } : {}),
@@ -524,6 +529,7 @@ export function fixture(
               diagnostics: [],
               reasoningEffortChoices: [],
             },
+            ...additionalModels,
           ],
         };
       }
@@ -621,6 +627,14 @@ export function fixture(
       await act(async () => root.render(<NativeDesktop />));
     },
     calls,
+    publishModelSettings: async (
+      next: NativeModelSettingsSubmission[],
+      models: NativeModelSettingsFacts['models'],
+    ) => {
+      modelSettingsSubmissions = next;
+      additionalModels = models;
+      await act(async () => watcher?.({ kind: 'changed', generation: connectionGeneration }));
+    },
     publishWorkspaceRemovals: async (next: NativeWorkspaceRemoval[], unavailable = false) => {
       workspaceRemovalSubmissions = next;
       workspaceRemovalUnavailable = unavailable;

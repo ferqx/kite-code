@@ -91,6 +91,8 @@ export function verifyHostMutation(
     throw new ClientError('invalid_response');
   if (configuration !== (typeof result.ifMatch === 'string'))
     throw new ClientError('invalid_response');
+  if (result.credentialOwner !== undefined && !result.kind.startsWith('credential.'))
+    throw new ClientError('invalid_response');
   if (!configuration && result.scope !== 'user') throw new ClientError('invalid_response');
   const receipt = result.receipt as Record<string, unknown>;
   const keys = Object.keys(receipt).sort().join(',');
@@ -231,6 +233,9 @@ export async function writeManagement(
     this.verifyHostMutation(result, intent.expectedStoreId, intent.commandId);
     if (
       result.kind !== kind ||
+      (kind.startsWith('credential.') &&
+        (result.credentialOwner ?? 'profile') !==
+          ('credentialOwner' in intent ? (intent.credentialOwner ?? 'profile') : 'profile')) ||
       result.scope !== scope ||
       result.workspaceId !== ('workspaceId' in intent ? intent.workspaceId : undefined) ||
       result.ifMatch !==

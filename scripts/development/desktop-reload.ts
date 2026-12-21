@@ -15,7 +15,7 @@ import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type { DevelopmentServiceReload } from '../../apps/desktop/electron/development';
-import { buildSkillCli } from '../../apps/service/scripts/build-skill-cli';
+import { buildDesktopAssets } from '../../apps/service/scripts/build-desktop-assets';
 import { buildTraceEngineAssets } from '../../apps/service/src/trace-extensions/engine/build-assets';
 import { copySkillAssets } from '../../packages/agent/scripts/copy-skill-assets';
 import { buildShellSupervisor } from '../../packages/agent/src/jobs/build-shell-supervisor';
@@ -214,6 +214,7 @@ async function buildDevelopmentWorkspaceGeneration(
     const generatedAssets = agent
       ? new Set([
           join(dist, 'skills/office'),
+          // Never copy installer scripts left behind by a previous Agent build.
           join(dist, 'skills/skill-installer'),
           join(dist, 'tools/git-worktree'),
           // buildStorageAssets emits the current workers and the reviewed migration list below.
@@ -486,8 +487,8 @@ async function buildDevelopmentServiceGeneration(
   }
   if (!result.success) throw new AggregateError(result.logs, 'development_service_build_failed');
   // Minimal watcher fixtures omit the actual Service workspace.
-  if (existsSync(join(root, 'apps/service/src/skill-cli-runtime.ts')))
-    await buildSkillCli(directory, join(root, 'apps/service'));
+  if (existsSync(join(root, 'apps/service/src/desktop-runtime.ts')))
+    buildDesktopAssets(directory, join(root, 'apps/service'));
   if (process.platform === 'win32' && existsSync(computerExecutor))
     await buildTraceEngineAssets(join(directory, 'trace-extensions/engine/runtime'));
   if (electron) {

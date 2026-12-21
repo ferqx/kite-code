@@ -550,15 +550,28 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
   }
   return { receiptUnconfirmed: true, existingRejection: true, firstRejectionWithoutSession: true };
 }
-async function verifySendingInput(theme: 'light' | 'dark', width: number) {
+async function verifySendingInput(theme: 'light' | 'dark', width: number, summaryHidden = false) {
+  const firstHeader = process.argv.includes('--first-header');
+  const reconcileFirstInput = firstHeader && width === 1100;
   const page = await browser.newPage({ viewport: { width, height: 1000 }, colorScheme: theme });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.addInitScript((theme) => localStorage.setItem('kite.desktop.theme', theme), theme);
+  await page.addInitScript(
+    ({ theme, summaryHidden }) => {
+      localStorage.setItem('kite.desktop.theme', theme);
+      if (summaryHidden) localStorage.setItem('kite.desktop.summary-visibility', 'closed');
+    },
+    { theme, summaryHidden },
+  );
   const observations = [];
   try {
-    await page.goto(new URL(attachmentSending ? '?attachments' : '', server.url).toString());
-    for (const first of [false, true]) {
+    await page.goto(
+      new URL(
+        firstHeader ? '?macos' : attachmentSending ? '?attachments' : '',
+        server.url,
+      ).toString(),
+    );
+    for (const first of firstHeader ? [true] : [false, true]) {
       if (first) {
         await page.getByRole('button', { name: '新对话', exact: true }).click();
         await page.locator('[data-model-trigger]').click();
@@ -599,14 +612,47 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
           const form = input.closest('form')!,
             style = getComputedStyle(input),
             formStyle = getComputedStyle(form);
+          const header = document.querySelector<HTMLElement>('.session-header');
+          const title = header?.querySelector('.breadcrumb strong');
+          const rect = (element: Element | null | undefined) => {
+            const bounds = element?.getBoundingClientRect();
+            return bounds && [bounds.x, bounds.y, bounds.width, bounds.height];
+          };
           state.frames.push({
             same: input === original,
             preparationPage: !!form.closest('.new-conversation-page'),
-            header: !!document.querySelector('.session-header'),
+            header: !!header,
+            thinkingVisible: Array.from(document.querySelectorAll('.conversation-trace-line')).some(
+              (node) =>
+                node.textContent?.includes('思考中') &&
+                node.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }),
+            ),
+            headerBounds: rect(header),
+            titleBounds: rect(title),
+            contentBounds: rect(form.closest('main')),
+            browserBounds: rect(header?.querySelector('.session-tabs-toggle')),
+            summaryMode: header
+              ?.closest('.client-main-panel')
+              ?.getAttribute('data-environment-mode'),
+            panelBounds: rect(header?.closest('.client-main-panel')),
+            turnRows: Array.from(
+              document.querySelectorAll(
+                '.message.user, .conversation-turn-notice, .agent-turn-status-label',
+              ),
+              (node) => ({
+                label: node.textContent,
+                bounds: rect(node),
+                visible: node.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }),
+                entry: node
+                  .closest('.conversation-entry')
+                  ?.getAttribute('data-conversation-entry-key'),
+              }),
+            ),
+
             selectedTitle: document
               .querySelector('.session-row[aria-current="page"]')
               ?.getAttribute('aria-label'),
-            headerTitle: document.querySelector('.session-header .breadcrumb strong')?.textContent,
+            headerTitle: (title?.querySelector('.sr-only') ?? title)?.textContent,
             value: input.value,
             submittedVisible: !!document.querySelector('.message.user.sending'),
             sendBusy: form.querySelector('.composer-action')?.getAttribute('aria-busy') === 'true',
@@ -631,7 +677,16 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
         return new Promise((resolve) => requestAnimationFrame(resolve));
       });
       const beforePosts = await page.evaluate(() => window.promptSendFixture.posts.length);
+      if (firstHeader) await page.evaluate(() => window.promptSendFixture.holdFirstDraft());
       await input.press('Enter');
+      if (firstHeader) {
+        await page.waitForFunction(() => window.promptSendFixture.firstDraftHeld());
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+        await page.evaluate(() => window.promptSendFixture.releaseFirstDraft());
+      }
       await page.locator('.composer-action[aria-busy="true"]').waitFor();
       await page.locator('.message.user.sending').waitFor();
       if (attachmentSending) {
@@ -679,6 +734,33 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
       await page.locator('textarea[aria-label="当前会话私有草稿"]').waitFor();
       await page.locator('.composer-action:not([aria-busy])').waitFor();
       assert.equal(await promptText(input), next);
+      if (firstHeader) {
+        await page.locator('.agent-turn-status-label', { hasText: /进行中|Running/ }).waitFor();
+        if (reconcileFirstInput) {
+          await page.locator('.message.user[data-message-id^="saved-"]').waitFor();
+          await page.evaluate(() => window.promptSendFixture.holdFirstInputForNextRead());
+          await page.waitForFunction(() => window.promptSendFixture.firstInputReadWithheld());
+          await page.evaluate(
+            () =>
+              new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+          );
+          await page.evaluate(() => window.promptSendFixture.releaseFirstInput());
+          await page.locator('.message.user[data-message-id^="saved-"]').waitFor();
+        }
+
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+      }
+      if (firstHeader) {
+        await page.evaluate(() => window.promptSendFixture.think());
+        await page.getByText('思考中', { exact: true }).first().waitFor();
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+      }
       if (!first) await page.evaluate(() => window.promptSendFixture.save());
       await page.evaluate(() => window.promptSendFixture.reply());
       await page.locator('.message.assistant').last().waitFor();
@@ -699,6 +781,15 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
                 same: boolean;
                 preparationPage: boolean;
                 header: boolean;
+                thinkingVisible: boolean;
+                headerBounds?: number[];
+                titleBounds?: number[];
+                contentBounds?: number[];
+                browserBounds?: number[];
+                summaryMode?: string;
+                panelBounds?: number[];
+                turnRows: { label: string; bounds: number[]; visible: boolean; entry?: string }[];
+
                 selectedTitle?: string;
                 headerTitle?: string;
                 value: string;
@@ -728,7 +819,59 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
         JSON.stringify(frames, null, 2),
       );
       assert.ok(frames.length > 1);
-      if (first) {
+      if (firstHeader) {
+        const headerFrames = frames.filter((frame) => frame.header);
+        const headerBounds = headerFrames[0]?.headerBounds;
+        assert.ok(headerBounds);
+        for (const frame of headerFrames) {
+          assert.deepEqual(
+            frame.headerBounds,
+            headerBounds,
+            'titlebar bounds persist through handoff',
+          );
+          assert.equal(frame.headerBounds?.[2], frame.panelBounds?.[2]);
+          assert.deepEqual(
+            frame.titleBounds?.slice(0, 2),
+            headerFrames[0]!.titleBounds?.slice(0, 2),
+          );
+        }
+        assert.ok(
+          frames.every((frame) => frame.contentBounds?.[1] === headerBounds[1]! + headerBounds[3]!),
+          'the hidden titlebar reserves the same height before and during first send',
+        );
+        const firstReply = frames.findIndex((frame) => frame.turnRows.some((row) => row.visible));
+        assert.ok(firstReply >= 0);
+        const firstRows = frames[firstReply]!.turnRows.filter((row) => row.visible);
+        assert.equal(firstRows.length, 2);
+        assert.ok(
+          frames.some((frame) => frame.thinkingVisible),
+          'a thinking row is painted before the reply',
+        );
+        for (const frame of frames.slice(firstReply)) {
+          const rows = frame.turnRows.filter((row) => row.visible);
+          assert.equal(
+            rows.length,
+            2,
+            'one first input precedes one status throughout the handoff',
+          );
+          assert.ok(rows[0]!.label.startsWith(source));
+          assert.equal(rows[0]!.entry, firstRows[0]!.entry);
+          assert.equal(rows[1]!.entry, firstRows[1]!.entry);
+          assert.deepEqual(rows[0]!.bounds.slice(0, 2), firstRows[0]!.bounds.slice(0, 2));
+          assert.deepEqual(rows[1]!.bounds.slice(0, 2), firstRows[1]!.bounds.slice(0, 2));
+        }
+        const ready = headerFrames.filter((frame) => !frame.preparationPage);
+        assert.ok(ready.length > 0);
+        for (const frame of ready) {
+          assert.equal(
+            frame.summaryMode,
+            summaryHidden ? 'closed' : width === 1600 ? 'docked' : 'overlay',
+          );
+          assert.ok(frame.browserBounds);
+          assert.deepEqual(frame.browserBounds, ready[0]!.browserBounds);
+        }
+      }
+      if (first && !reconcileFirstInput) {
         const observed = frames.findIndex(
           (frame) => frame.preparationPage && frame.userMessages === 1 && !frame.submittedVisible,
         );
@@ -801,6 +944,10 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
           `${theme}-${width}-${first ? 'first' : 'existing'}-input-accepted.png`,
         ),
       });
+      if (firstHeader) {
+        assert.deepEqual(errors, []);
+        return [{ first, frames }];
+      }
       await page.locator('.composer-action:not([disabled])').waitFor();
       await input.press('Enter');
       await page.locator('.composer-action[aria-busy="true"]').waitFor();
@@ -1025,6 +1172,13 @@ export async function verifyPlanShortcut(first: boolean) {
 }
 
 export async function verifyPromptScenarios() {
+  if (process.argv.includes('--first-header')) {
+    await verifySendingInput('dark', 1600);
+    await verifySendingInput('dark', 1100);
+    await verifySendingInput('light', 1600, true);
+    console.log(JSON.stringify({ firstHeaderCases: 3, artifact }));
+    return;
+  }
   for (const theme of ['light', 'dark'] as const)
     for (const width of [1280, 800]) {
       if (process.argv.includes('--feedback-only')) {

@@ -146,9 +146,25 @@ function suggestions(providers: Provider[], assigned: Set<Brand>, query: string)
 }
 
 function connectionStatus(provider: Provider, item: Connection): ConnectionStatus {
-  if (provider.id === 'codex') return 'automaticSetup';
+  if (provider.id === 'codex')
+    return item.credentialReadiness === 'available'
+      ? 'automaticSetup'
+      : item.credentialReadiness === 'unavailable'
+        ? 'credentialUnavailable'
+        : 'credentialUnverified';
   if (!item.canWrite) return 'readOnly';
-  if (!item.baseURL || (provider.requiresCredential && !item.hasCredential)) return 'notConfigured';
+  if (!item.baseURL) return 'notConfigured';
+  if (
+    provider.requiresCredential &&
+    !item.hasCredential &&
+    item.credentialReadiness !== 'not_required'
+  )
+    return 'notConfigured';
+  if (item.credentialReadiness === 'unavailable') return 'credentialUnavailable';
+  if (item.hasCredential)
+    return item.credentialReadiness === 'available'
+      ? 'credentialAvailable'
+      : 'credentialUnverified';
   return 'configured';
 }
 
@@ -166,10 +182,16 @@ function catalog(providers: Provider[], models: Model[]) {
       });
       const brand = markName(provider.id, item.baseURL);
       let status = connectionStatus(provider, item);
-      if (status === 'configured' && ids.some((id) => byId.get(id)?.configured === false))
+      if (
+        ['configured', 'credentialAvailable', 'credentialUnverified'].includes(status) &&
+        ids.some((id) => byId.get(id)?.configured === false)
+      )
         status = 'notConfigured';
-      const ready = status === 'configured' || status === 'automaticSetup';
-      if (ready) configured.add(brand);
+      // A missing saved key does not erase the existing configured connection or
+      // prevent its editor/catalog from being reached to repair it.
+      const ready = ['configured', 'credentialAvailable', 'automaticSetup'].includes(status);
+      const editableConnection = !['readOnly', 'notConfigured'].includes(status);
+      if (editableConnection) configured.add(brand);
       return {
         key: `${provider.id}/${item.id}`,
         provider,
@@ -177,11 +199,16 @@ function catalog(providers: Provider[], models: Model[]) {
         label: connectionLabel(provider, item),
         ids,
         ready,
+        editableConnection,
         status,
       };
     }),
   );
-  entries.sort((a, b) => Number(b.ready) - Number(a.ready));
+  entries.sort(
+    (a, b) =>
+      Number(b.ready) - Number(a.ready) ||
+      Number(b.editableConnection) - Number(a.editableConnection),
+  );
   return { entries, configured, others: models.filter((model) => !used.has(model.id)) };
 }
 
@@ -387,14 +414,14 @@ export function NativeProviderDirectory({
           : undefined,
       mark: <ProviderMark provider={entry?.provider.id} baseURL={entry?.item.baseURL} />,
       connectionId: entry?.item.id,
-      canImport: entry?.ready && entry.item.canWrite && entry.provider.id !== 'codex',
+      canImport: entry?.editableConnection && entry.item.canWrite && entry.provider.id !== 'codex',
       onRemoveModel:
         !removeBlocked && entry?.item.canWrite && entry.provider.id !== 'codex' && onRemoveModel
           ? (modelName: string) => onRemoveModel(entry.provider, entry.item, modelName)
           : undefined,
       refreshBlocked: removeBlocked && entry?.provider.id !== 'codex',
       updateCatalog:
-        entry?.ready && (entry.item.canWrite || entry.provider.id === 'codex')
+        entry?.editableConnection && (entry.item.canWrite || entry.provider.id === 'codex')
           ? (signal: AbortSignal) => updateCatalog(entry.provider, entry.item, signal)
           : undefined,
       editConnection:

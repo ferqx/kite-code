@@ -2,8 +2,8 @@ import { expect, mock, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildSkillCli } from '../../scripts/build-skill-cli';
-import { skillCliRuntime } from '../../src/skill-cli-runtime';
+import { buildDesktopAssets } from '../../scripts/build-desktop-assets';
+import { desktopRuntime } from '../../src/desktop-runtime';
 import { buildTraceEngineAssets } from '../../src/trace-extensions/engine/build-assets';
 
 if (process.argv[2] === '--fixture') {
@@ -16,8 +16,8 @@ if (process.argv[2] === '--fixture') {
       selectTraceRuntimeAssetPaths: () => ({ engine: assets.directory }),
     }));
     const { fixture } = await import('./shell-configuration.fixture');
-    await buildSkillCli(root);
-    const cli = skillCliRuntime(join(root, 'service.js'))!;
+    buildDesktopAssets(root);
+    const cli = desktopRuntime(join(root, 'service.js'))!;
     expect(cli.desktopCliDigest).toBeTruthy();
     for (const [mode, review] of [
       ['full', 'approve_once'],
@@ -38,12 +38,13 @@ if (process.argv[2] === '--fixture') {
         await f.submit('windows-computer');
         const card = await f.card('computer.execute');
         expect(card.request).toMatchObject({
+          policy: { guiTarget: { requestedApp: 'Calculator', app: 'CalculatorApp' } },
           options: [
             { kind: 'once' },
             {
               kind: 'scope',
               contractId: 'builtin.gui.session',
-              scope: { tool: 'computer.execute', app: 'Calculator' },
+              scope: { tool: 'computer.execute', app: 'CalculatorApp' },
             },
           ],
         });

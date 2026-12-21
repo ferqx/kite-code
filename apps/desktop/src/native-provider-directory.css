@@ -338,7 +338,12 @@
 }
 .kite-client
   .desktop-settings
-  .connection-models-count:is([data-status="readOnly"], [data-status="notConfigured"])
+  .connection-models-count:is(
+    [data-status="readOnly"],
+    [data-status="notConfigured"],
+    [data-status="credentialUnavailable"],
+    [data-status="credentialUnverified"]
+  )
   .provider-status-dot {
   background: var(--attention-foreground);
 }

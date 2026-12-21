@@ -675,7 +675,11 @@ try {
         const r = await fetch(`${t.base}/v1/credentials/${encodeURIComponent(ref)}/revoke`, {
           method: 'POST',
           headers: { ...t.headers, 'content-type': 'application/json' },
-          body: JSON.stringify({ commandId: crypto.randomUUID(), expectedStoreId: storeId }),
+          body: JSON.stringify({
+            commandId: crypto.randomUUID(),
+            expectedStoreId: storeId,
+            credentialOwner: 'models',
+          }),
         });
         if (!r.ok) throw Error(`owned credential cleanup ${r.status}`);
         const receipt = await r.json();
@@ -723,7 +727,11 @@ try {
               {
                 method: 'POST',
                 headers: { ...t!.headers, 'content-type': 'application/json' },
-                body: JSON.stringify({ commandId: crypto.randomUUID(), expectedStoreId: storeId }),
+                body: JSON.stringify({
+                  commandId: crypto.randomUUID(),
+                  expectedStoreId: storeId,
+                  credentialOwner: 'models',
+                }),
               },
             );
             const receipt = await response.json();

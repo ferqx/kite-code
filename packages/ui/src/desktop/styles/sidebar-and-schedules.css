@@ -26,20 +26,36 @@
 .kite-client .sidebar-fold > .collapsible-motion-reveal-inner {
   overflow: visible clip;
 }
-/* Clip only the rows passing behind the transparent sticky heading. */
+/* Move the clip edge with compositor transforms, and counter-move the rows
+ * so they keep their layout positions. The timeline uses the full row height
+ * even while the surrounding fold is animating. */
 @supports (animation-range: exit-crossing 0% exit-crossing 100%) {
-  .kite-client .sidebar-organization-group > .sidebar-fold > .collapsible-motion-reveal-inner {
-    animation: sidebar-clip-rows linear both;
-    animation-timeline: view(block var(--directory-heading-height) 0px);
+  .kite-client .sidebar-organization-group > .sidebar-fold .sidebar-scroll-frame {
+    view-timeline-name: --sidebar-fold-scroll;
+    view-timeline-inset: var(--directory-heading-height) 0px;
+  }
+  .kite-client .sidebar-organization-group > .sidebar-fold .sidebar-scroll-clip {
+    overflow: visible clip;
+    --sidebar-scroll-clip-offset: 100%;
+  }
+  .kite-client .sidebar-organization-group > .sidebar-fold .sidebar-scroll-rows {
+    --sidebar-scroll-clip-offset: -100%;
+  }
+  .kite-client
+    .sidebar-organization-group
+    > .sidebar-fold
+    :is(.sidebar-scroll-clip, .sidebar-scroll-rows) {
+    animation: sidebar-scroll-clip linear both;
+    animation-timeline: --sidebar-fold-scroll;
     animation-range: exit-crossing 0% exit-crossing 100%;
   }
 }
-@keyframes sidebar-clip-rows {
+@keyframes sidebar-scroll-clip {
   from {
-    clip-path: inset(0);
+    transform: translateY(0);
   }
   to {
-    clip-path: inset(100% 0 0);
+    transform: translateY(var(--sidebar-scroll-clip-offset));
   }
 }
 .kite-client .sidebar-organization-group > .sidebar-fold > .sidebar-sessions .session-row {
@@ -322,7 +338,7 @@
   line-height: inherit;
   color: var(--muted-foreground);
 }
-.kite-client .sidebar-sessions > nav {
+.kite-client .sidebar-sessions nav {
   overflow: visible;
 }
 [data-theme="dark"] {

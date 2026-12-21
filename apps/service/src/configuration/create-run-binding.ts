@@ -76,6 +76,7 @@ import {
   readBusinessRunInputs,
   readPlanningIntent,
 } from '../planning-configuration';
+import { projectSkills } from '../project-skills';
 import {
   assertCompressionModelPreference,
   compressionModelPreference,
@@ -875,6 +876,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           desktopEnabled: () => processBindings.controls.enabled('computer-use'),
           desktopAccess: options.computerAccess,
           workspaceRoot,
+          bundledScript: processBindings.options.systemSkills?.installerScript,
           readGitWrites: (cwd) => linkedGitWrites(workspaceContext?.projectRoot, cwd),
           toolIds,
           options:
@@ -977,10 +979,14 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ];
       signal?.throwIfAborted();
       const instructionRuntime = processBindings.policyRuntime;
-      const configured = new Map(effective.skills?.map((skill) => [skill.id, skill]));
+      const localSkills =
+        withoutWorkspace() || skillSelection?.length === 0
+          ? effective.skills
+          : projectSkills(root, userConfiguration.path, effective.skills);
+      const configured = new Map(localSkills?.map((skill) => [skill.id, skill]));
       const modelSkills = options.desktopVisuals
-        ? projectCatalogueSkills(effective.skills, root, settings.workspace, current)
-        : effective.skills;
+        ? projectCatalogueSkills(localSkills, root, settings.workspace, current)
+        : localSkills;
       const skillAvailable = (id: string, latestUser: JsonObject) => {
         if (!allowedSkill(id)) return false;
         if (managedIds.has(id))
@@ -994,7 +1000,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           explicit: current,
         });
         return (
-          latest.skills?.some(
+          projectSkills(root, userConfiguration.path, latest.skills).some(
             (skill) => skill.id === id && skill.enabled !== false && skill.path === original.path,
           ) === true
         );
@@ -1019,7 +1025,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       ) =>
         createWorkspaceAssembly({
           systemSkills: processBindings.options.systemSkills,
-          installerResource: processBindings.installerResource,
           skillRefusal: (id) =>
             processBindings.controls.refusal(id, (latestUser) => skillAvailable(id, latestUser)),
           workspaceRoot,

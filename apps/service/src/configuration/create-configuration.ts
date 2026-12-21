@@ -45,7 +45,7 @@ export function createConfiguration(
     searchTest,
     mcp,
     mcpManagement,
-    vault,
+    credentialStores,
     configurationManagement,
     permissionConfiguration,
     files,
@@ -269,7 +269,6 @@ export function createConfiguration(
     readyPluginMcp: mcpSources.readyPluginMcp,
     skillCatalogue: createDefaultSkillCatalogueSource({
       agentsRoot: processBindings.agentsRoot,
-      installerResource: processBindings.installerResource,
       defaults: configurationDefaults,
       userConfiguration,
       profile: options.profile,
@@ -317,7 +316,7 @@ export function createConfiguration(
         {
           profile: options.profile,
           runtime: () => runtime,
-          credentialVault: vault,
+          credentialVault: credentialStores.mcp,
           subjectId: options.observerSubjectId,
           userConfigurationPath: userConfiguration.path,
         },
@@ -328,7 +327,7 @@ export function createConfiguration(
         ? createUserMcpManagement({
             profile: options.profile,
             runtime: () => runtime,
-            credentialVault: vault,
+            credentialVault: credentialStores.mcp,
             ...(options.observerSubjectId ? { subjectId: options.observerSubjectId } : {}),
             userConfigurationPath: userConfiguration.path,
             ...processBindings.mcpNetworkOptions,

@@ -18,6 +18,16 @@ import {
   WIDE_DOCK_DEFAULT_FRACTION,
 } from './shared';
 
+const SUMMARY_VISIBILITY_STORAGE_KEY = 'kite.desktop.summary-visibility';
+
+function readSummaryVisibility() {
+  try {
+    return window.localStorage.getItem(SUMMARY_VISIBILITY_STORAGE_KEY) !== 'closed';
+  } catch {
+    return true;
+  }
+}
+
 export function useSessionLayout({
   messages,
   fileChanges,
@@ -108,6 +118,7 @@ export function useSessionLayout({
   const scrollbarProbe = useRef<HTMLDivElement>(null);
   const environmentInformation = props.outputLibraryPage ? undefined : props.environmentInformation;
   const hasSummary = !!environmentInformation;
+  const measureSummaryDock = hasSummary || !!props.reserveSummaryDock;
   const newConversationContext = props.newConversation?.sessionBound
     ? undefined
     : props.newConversation;
@@ -120,26 +131,23 @@ export function useSessionLayout({
   );
   const summaryDockMinWidth =
     SESSION_SUMMARY_WIDTH + (welcoming ? 836 : 740) + CONVERSATION_INLINE_RESERVE;
-  type SummaryPreference = 'default' | 'open' | 'closed';
-  const [defaultEnvironmentPreference, setDefaultEnvironmentPreference] =
-    useState<SummaryPreference>('default');
-  const [sessionEnvironmentPreference, setSessionEnvironmentPreference] = useState<{
-    scope: string;
-    value: SummaryPreference;
-  }>();
-  const summaryScope = props.initiallyClosedSummaryScope;
-  const environmentPreference = summaryScope
-    ? sessionEnvironmentPreference?.scope === summaryScope
-      ? sessionEnvironmentPreference.value
-      : 'closed'
-    : defaultEnvironmentPreference;
-  const setEnvironmentPreference = useCallback(
-    (value: SummaryPreference) => {
-      if (summaryScope) setSessionEnvironmentPreference({ scope: summaryScope, value });
-      else setDefaultEnvironmentPreference(value);
-    },
-    [summaryScope],
-  );
+  const [summaryOpen, setSummaryOpen] = useState(readSummaryVisibility);
+  const setEnvironmentPreference = useCallback((value: 'open' | 'closed') => {
+    setSummaryOpen(value === 'open');
+    try {
+      window.localStorage.setItem(SUMMARY_VISIBILITY_STORAGE_KEY, value);
+    } catch {
+      // Keep the user's choice in this window even when storage is unavailable.
+    }
+  }, []);
+  useEffect(() => {
+    const syncSummaryVisibility = (event: StorageEvent) => {
+      if (event.key === SUMMARY_VISIBILITY_STORAGE_KEY || event.key === null)
+        setSummaryOpen(readSummaryVisibility());
+    };
+    window.addEventListener('storage', syncSummaryVisibility);
+    return () => window.removeEventListener('storage', syncSummaryVisibility);
+  }, []);
   const [environmentFits, setEnvironmentFits] = useState(false);
   const latestEnvironmentFit = useRef(false);
   const updateEnvironmentFit = useCallback(
@@ -153,32 +161,14 @@ export function useSessionLayout({
     [summaryDockMinWidth],
   );
   const environmentToggle = useRef<HTMLButtonElement>(null);
-  const environmentMode = !hasSummary
-    ? 'closed'
-    : environmentFits
-      ? environmentPreference === 'closed'
-        ? 'closed'
-        : 'docked'
-      : environmentPreference === 'open'
-        ? 'overlay'
-        : 'closed';
-  const environmentVisible = environmentMode !== 'closed';
-  const lastMessageFocus = useRef(props.focusMessage);
-  useLayoutEffect(() => {
-    if (
-      props.focusMessage &&
-      props.focusMessage !== lastMessageFocus.current &&
-      environmentMode === 'overlay'
-    )
-      setEnvironmentPreference('closed');
-    lastMessageFocus.current = props.focusMessage;
-  }, [props.focusMessage, environmentMode, setEnvironmentPreference]);
+  const environmentVisible = hasSummary && summaryOpen;
+  const environmentMode = environmentVisible ? (environmentFits ? 'docked' : 'overlay') : 'closed';
+  const summaryDockReserved =
+    !hasSummary && props.reserveSummaryDock && summaryOpen && environmentFits;
   const onEnvironmentVisibilityChange = props.onEnvironmentVisibilityChange;
   useLayoutEffect(() => {
     onEnvironmentVisibilityChange?.(environmentVisible);
   }, [environmentVisible, onEnvironmentVisibilityChange]);
-  const previousEnvironmentFits = useRef(environmentFits);
-  const previousEnvironmentMode = useRef(environmentMode);
   const hostDetailsOpen = !!props.detailPanel;
   useLayoutEffect(() => {
     if (hostDetailsOpen) setDockLayer('tabs', undefined);
@@ -842,11 +832,10 @@ export function useSessionLayout({
     sessionViewElement,
     mainPanelElement,
     hasSummary,
+    measureSummaryDock,
+    summaryDockReserved,
     environmentMode,
     updateEnvironmentFit,
-    previousEnvironmentFits,
-    previousEnvironmentMode,
-    environmentFits,
     setEnvironmentPreference,
     hostDetailsOpen,
     activeDock,

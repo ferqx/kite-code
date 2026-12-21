@@ -132,6 +132,11 @@ export default {
   'modelToggleQueueSettingsSavedButRefreshFailedDo':
     'Your model settings were saved, but the view couldn’t refresh. Do not submit again. {0}',
   'customProvider': 'Custom provider',
+  'credentialAvailable': 'Local credential readable (remote not checked)',
+  'credentialUnavailable': 'Credential unavailable',
+  'credentialUnverified': 'Credential not checked',
+  'savedCredentialUnavailableReconnect':
+    'The saved credential cannot be read locally. Enter it again or replace it in provider settings.',
   'automaticSetup': 'Automatic setup',
   'notConfigured': 'Not configured',
   'moreActionsFor0': 'More actions for {0}',

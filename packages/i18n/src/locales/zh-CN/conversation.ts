@@ -72,6 +72,11 @@ export default {
     '草稿尚未确认保存，消息没有发送。请保留当前内容，重新打开会话核对后重试。',
   'sessionCreatedFirstInputNotSentRetryHere':
     '会话已创建，但首条消息未发送。在此重试会继续使用原会话。',
+  'sendFailedSavedCredentialUnavailable':
+    '发送失败：本机无法读取已保存的模型凭据，请检查提供商设置后重试。',
+  'sendFailedCredentialCheckUnavailable':
+    '发送失败：未能核验所选模型的凭据状态，请重新打开模型设置后重试。',
+  'sendFailedReasoningEffortUnavailable': '发送失败：该模型不支持所选思考强度，请更换档位后重试。',
   'sendFailedCheckModelAndRuntime': '发送失败，请检查模型和执行环境后重试。',
   'originalAttachmentUnavailableNotResent': '原附件已不可用，未重发消息。',
   'attachmentUnreadableEditsRetainedRetry': '原附件暂不可读取，编辑内容已保留，请重试。',

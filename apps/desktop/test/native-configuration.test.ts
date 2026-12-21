@@ -926,6 +926,7 @@ test('a lost default-disable receipt keeps the original unknown guard and settle
     }),
   ).toThrow('configuration_mutation_pending');
   expect((await reader.lookup(original.commandId)).phase).toBe('applied');
+  expect((await reader.lookup(original.commandId)).phase).toBe('applied');
   expect(lookups).toEqual([original.commandId]);
   expect(writes).toHaveLength(1);
   const fresh = await reader.read();

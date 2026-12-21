@@ -58,6 +58,7 @@ import { macComputerAccess } from './computer-access';
 import { createDefaultProcessConfiguration, type ShellConfigurationOptions } from './configuration';
 import { desktopModelHost } from './desktop-model-host';
 import { desktopReplyPreviews } from './desktop-reply-preview';
+import { desktopRuntime } from './desktop-runtime';
 import { createDesktopShellEnvironments } from './desktop-shell';
 import { createDesktopStartupWorktreeCoordinator } from './desktop-startup-worktree-coordinator';
 import { createDesktopWorktreeSettings } from './desktop-worktree-settings';
@@ -77,7 +78,6 @@ import {
   runtimeProtectionRoots,
   verifyRuntimeProtection,
 } from './runtime-protection';
-import { skillCliRuntime } from './skill-cli-runtime';
 import { encodeServiceStartupDiagnostic } from './startup-diagnostic';
 import { measureServiceStartup } from './startup-timing';
 import { initializeSystemSkills } from './system-skills';
@@ -316,7 +316,6 @@ export async function assembleProcessService(
             ordinaryHostTools: true,
             systemSkills: await initializeSystemSkills(
               dirname(userConfigurationPath(homedir())),
-              skillCliRuntime()?.installer,
               startup.buildId,
             ),
             computerAccess:
@@ -851,7 +850,7 @@ async function packagedShellAssets(
     : process.execPath;
   const officeSkills = bundledOfficeSkillDirectory();
   const officeCli = bundledOfficeCliAsset();
-  const skillCli = skillCliRuntime();
+  const desktopAssets = desktopRuntime();
   const frameworks = electronFrameworks(process.execPath);
   const ownedKeys = new Set([
     'KITE_DOCUMENTS_BUN',
@@ -891,7 +890,9 @@ async function packagedShellAssets(
         : {}),
       ...(officeSkills ? { KITE_OFFICE_SKILLS_DIR: officeSkills } : {}),
       ...(officeCli ? { KITE_OFFICE_CLI: officeCli } : {}),
-      ...(!windows && skillCli?.desktopCli ? { KITE_AGENT_DESKTOP: skillCli.desktopCli } : {}),
+      ...(!windows && desktopAssets?.desktopCli
+        ? { KITE_AGENT_DESKTOP: desktopAssets.desktopCli }
+        : {}),
     },
     supervisorPath,
     bunExecutable: process.execPath,
@@ -901,13 +902,13 @@ async function packagedShellAssets(
     host: {
       controlBase: profile.coordinationPath,
       ...(macosGui ? { macosGui: true as const } : {}),
-      ...((macosGui || windowsDesktop) && skillCli?.desktopCli
+      ...((macosGui || windowsDesktop) && desktopAssets?.desktopCli
         ? {
-            desktopCli: skillCli.desktopCli,
+            desktopCli: desktopAssets.desktopCli,
             ...(windowsDesktop
               ? {
-                  desktopCliDigest: skillCli.desktopCliDigest,
-                  desktopDisclosureDigest: skillCli.desktopDisclosureDigest,
+                  desktopCliDigest: desktopAssets.desktopCliDigest,
+                  desktopDisclosureDigest: desktopAssets.desktopDisclosureDigest,
                 }
               : {}),
           }
@@ -919,7 +920,7 @@ async function packagedShellAssets(
       runtimeReadOnlyRoots: [
         ...(frameworks ? [frameworks] : []),
         ...(officeCli ? [dirname(officeCli)] : []),
-        ...(skillCli ? [skillCli.root] : []),
+        ...(desktopAssets ? [desktopAssets.root] : []),
         ...(helper ? [dirname(helper)] : []),
         ...(officeSkills ? [officeSkills] : []),
       ],

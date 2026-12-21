@@ -53,6 +53,15 @@ await runServiceProcess({
       fixture.report,
       JSON.stringify({
         pid: process.pid,
+        ...(startup.windowsDesktop
+          ? {
+              desktopEnvironment: hashes({
+                programFiles: process.env['ProgramFiles(x86)'],
+                custom: process.env.KITE_PAIRED_SECRET,
+                empty: process.env.KITE_EMPTY_FIXTURE,
+              }),
+            }
+          : {}),
         proxies: Object.fromEntries(
           proxyKeys.flatMap((key) => {
             const value = process.env[key];

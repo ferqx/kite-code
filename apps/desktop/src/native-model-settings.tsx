@@ -18,6 +18,7 @@ import type {
   NativeModelSettingsFacts,
   NativeModelSettingsSubmission,
   NativeRequest,
+  NativeSettingsCommit,
   NativeSettingsRequestPort,
   NativeSettingsSelection,
 } from './native-bridge';
@@ -28,7 +29,7 @@ export type NativeModelSettingsProps = {
   generation: number;
   selection?: NativeSettingsSelection;
   submissions: readonly NativeModelSettingsSubmission[];
-  onSaved?: () => void | Promise<void>;
+  onSaved?: (commit: NativeSettingsCommit) => void | Promise<void>;
   onRecovered?: () => void;
   onError?: (message: string) => void;
   revision?: number;
@@ -433,15 +434,19 @@ export function NativeModelSwitch({
   const settingsCopy = useTranslation('settings');
 
   const { generation, facts, canToggle, write } = state;
+  // The Service cannot enable an unconfigured route. Existing enabled rows
+  // remain disableable so invalid legacy preferences can always be corrected.
+  const enableBlocked = !model.enabled && !model.configured;
   return (
     <Switch
       id={id}
       aria-label={settingsCopy('enableModel0', { 0: String(model.id) })}
       checked={model.enabled}
       aria-checked={model.enabled}
-      disabled={!canToggle}
+      disabled={!canToggle || enableBlocked}
+      title={enableBlocked ? settingsCopy('incompleteConfiguration') : undefined}
       onCheckedChange={(enabled) => {
-        if (canToggle)
+        if (canToggle && (!enabled || model.configured))
           void write(
             {
               method: 'settings.models.enabled',

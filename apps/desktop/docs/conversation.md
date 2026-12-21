@@ -481,7 +481,9 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 [轮次分组展示缓存](../src/native-transcript-display.ts)沿原NativeDisplayCache预算，仅在同一bridge对象、generation／Store边界及准确Session／Workspace／historyEpoch内保留已验证grouping。metadata加载期间，完整消息与已核全文回复的全部字段仍相等时才复用；正文、来源或附件变化不命中，真实历史／Run／Tool／文件读取错误或非加载期权限不可用撤销对应项。非加载且完整时才更新缓存，`turnActivity`始终取当前fresh transcript；缓存不保存读取lease或操作资格，当前viewSelection的读取门禁保持。
 
-首条输入经 `savedNativeInput` 核实保存后，仅在当前窗口记住所属 Store／commandId 已由历史接管；后续冷读暂时没有该 Message 时，不重新插入旧占位或永久豁免首次分组等待。原 `firstSubmission` 的未知结果查证、失败重试及草稿／附件处理仍保留。[首条输入回归](../test/isolated/native-new-conversation-dom.test.tsx)核创建并保存、离开、history epoch 清除非当前缓存，再返回时分别延迟历史／Run／Tool的完整链。
+首条输入经 `savedNativeInput` 核实保存后，仅在当前窗口记住所属 Store／commandId 已由历史接管；后续冷读暂时没有该 Message 时，不重新插入旧占位或永久豁免首次分组等待。 在原首发页继续观察同一轮次时，短暂缺少持久输入行的历史结果沿用已经显示的原消息行，保持计时在原输入下方。下一份含原消息的历史结果原位接管。原 `firstSubmission` 的未知结果查证、失败重试及草稿／附件处理仍保留。[首条输入回归](../test/isolated/native-new-conversation-dom.test.tsx)核创建并保存、离开、history epoch 清除非当前缓存，再返回时分别延迟历史／Run／Tool的完整链。
+
+[首发桌面浏览器回归](../test/isolated/conversation-interactions-browser.test.ts)在 1100px 的 macOS 布局中，于首条持久记录已显示、Run 仍进行时让一次历史读取暂时缺少该记录。基线的计时行从距窗口顶部 160.75px 移到 80px，原输入补回后移回。修复后，同一消息气泡与计时行都有完整内容，在重读、补回及最终回复接管期间分别保持在 72px 和 160.75px。留存的消息来源只供展示，打开文件和附件仍取当前读取资格。
 
 提交前 review 发现并补齐上述首创会话冷返回边界：新增用例在历史仍被阻挡时复现旧占位提前出现，修复后1项／24断言通过；同一首条输入整文件69项／1317断言通过，原延迟接管、未知查证、失败重试及草稿隔离保持。
 

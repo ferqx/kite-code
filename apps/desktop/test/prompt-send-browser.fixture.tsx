@@ -919,6 +919,12 @@ const bridge: NativeBridge = {
     if (request.method === 'draft.read' || request.method === 'draft.write') {
       let saved = drafts.get(request.sessionId) ?? { content: '', revision: 1 };
       if (request.method === 'draft.write') {
+        if (holdFirstDraft && request.sessionId === 'new-conversation') {
+          holdFirstDraft = false;
+          await new Promise<void>((resolve) => {
+            releaseFirstDraft = resolve;
+          });
+        }
         if (saved.revision !== request.revision) throw Error('draft_revision_conflict');
         saved = { content: request.content, revision: saved.revision + 1 };
         drafts.set(request.sessionId, saved);
@@ -932,7 +938,8 @@ const bridge: NativeBridge = {
         ...saved,
       };
     }
-    if (request.method === 'messages')
+    if (request.method === 'messages') {
+      if (delayedFirstInput?.sessionId === request.sessionId) withheldFirstInputReads++;
       return {
         messages: histories
           .get(request.sessionId)!
@@ -944,6 +951,7 @@ const bridge: NativeBridge = {
         nextAfterSeq: null,
         highWaterSeq: request.upperSeq!,
       };
+    }
     if (request.method === 'background.open') return null;
     let result = await transport.bridge.request(request);
     if (
@@ -1083,6 +1091,9 @@ const bridge: NativeBridge = {
         creationSubmissions: firstPreparation ? [firstPreparation] : result.creationSubmissions,
         selection: {
           ...result.selection,
+          ...(firstThinking?.sessionId === id && {
+            executions: [...result.selection.executions, firstThinking],
+          }),
           ...(guidanceMode && { canReadInputQueue: true }),
           ...(editRunningJob &&
             id === 'a' && {
@@ -1161,10 +1172,57 @@ function metadata(phase: InputMetadata['phase']): InputMetadata {
 }
 const root = createRoot(document.getElementById('root')!);
 Object.defineProperty(window, 'kiteNative', { value: bridge });
-document.documentElement.dataset.platform = 'windows';
+document.documentElement.dataset.platform = new URLSearchParams(location.search).has('macos')
+  ? 'macos'
+  : 'windows';
 document.documentElement.dataset.nativeWindow = 'true';
 const mount = () => root.render(<NativeDesktop nativeWindow />);
+let holdFirstDraft = false;
+let releaseFirstDraft: (() => void) | undefined;
+let firstThinking: NativeSelection['executions'][number] | undefined;
+let delayedFirstInput: Message | undefined;
+let withheldFirstInputReads = 0;
 const control = {
+  holdFirstDraft: () => {
+    holdFirstDraft = true;
+  },
+  firstDraftHeld: () => !!releaseFirstDraft,
+  releaseFirstDraft() {
+    const release = releaseFirstDraft;
+    releaseFirstDraft = undefined;
+    release?.();
+  },
+  think() {
+    const sessionId = pendingSessionId();
+    const run = runs.get(sessionId)!.at(-1)!;
+    firstThinking = {
+      id: 'first-reasoning-execution',
+      originStoreId: 'store',
+      sessionId,
+      runId: run.id,
+      kind: 'model',
+      definitionId: 'model',
+      definitionVersion: '1',
+      status: 'running',
+      result: null,
+      resultRevision: '1',
+      cancelRequestedAt: null,
+    };
+    histories.get(sessionId)!.push({
+      id: 'first-reasoning-message',
+      sessionId,
+      runId: run.id,
+      role: 'assistant',
+      status: 'incomplete',
+      seq: '2',
+      content: '',
+      firstOutput: 'reasoning',
+      sourceIds: [firstThinking.id],
+    });
+    epoch++;
+    transport.publish();
+  },
+
   sample,
   posts,
   forkFileRequests,
@@ -1477,6 +1535,22 @@ const control = {
     transport.registerSession(pending.creation.sessionId);
     this.save();
   },
+  firstInputReadWithheld: () => withheldFirstInputReads > 0,
+  holdFirstInputForNextRead() {
+    const rows = histories.get(pendingSessionId())!;
+    delayedFirstInput = rows.shift();
+    if (delayedFirstInput?.role !== 'user') throw Error('first_message_not_saved');
+    epoch++;
+    transport.publish();
+  },
+  releaseFirstInput() {
+    if (!delayedFirstInput) throw Error('first_message_not_delayed');
+    histories.get(delayedFirstInput.sessionId)!.unshift(delayedFirstInput);
+    delayedFirstInput = undefined;
+    epoch++;
+    persist();
+    transport.publish();
+  },
   rejectFirst() {
     if (pending?.method !== 'conversation.send' || !acknowledgeFirst)
       throw Error('first_send_not_pending');
@@ -1563,6 +1637,13 @@ const control = {
       finishedAt: Date.now(),
     };
     runs.set(id, [...existing.slice(0, -1), run]);
+    if (firstThinking?.sessionId === id) {
+      firstThinking = undefined;
+      histories.set(
+        id,
+        histories.get(id)!.filter(({ id }) => id !== 'first-reasoning-message'),
+      );
+    }
     histories.get(id)!.push({
       id: `reply-${sequence}`,
       sessionId: id,

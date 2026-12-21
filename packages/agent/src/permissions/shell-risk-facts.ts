@@ -20,13 +20,15 @@ const unavailable = (reason: string): Record<string, Json> => ({
   reason,
 });
 
-export interface ShellRiskSnapshot {
-  metadataOnly?: true;
-  path: string;
-  hash: string;
-  device: string;
-  inode: string;
-}
+export type ShellRiskSnapshot =
+  | { bundled: true; path: string; hash: string }
+  | {
+      metadataOnly?: true;
+      path: string;
+      hash: string;
+      device: string;
+      inode: string;
+    };
 export interface ShellRiskScope {
   filesystem: 'workspace_write' | 'full_access';
   network: 'none' | 'internet';
@@ -38,8 +40,9 @@ export interface ShellRiskScope {
   };
 }
 
-/** Byte capture is confined to this Workspace, even for a full_access command. */
+/** Command-selected reads stay inside the workspace. Only the host supplies bundled bytes. */
 export function createShellRiskPreparer(input: {
+  bundledScript?: { path: string; read(): string | undefined };
   workspaceRoot: string;
   cwd: string;
   env: Readonly<Record<string, string>>;
@@ -245,6 +248,38 @@ export function createShellRiskPreparer(input: {
           });
         }
       }
+      // A quoted reference supplies evidence only. It does not prove execution or grant access.
+      const script = input.bundledScript;
+      const reference =
+        script &&
+        [script.path, script.path.split(sep).join('/')].find(
+          (path) => command.includes(`"${path}"`) || command.includes(`'${path}'`),
+        );
+      if (script && reference) {
+        try {
+          const text = script.read();
+          if (!text || Buffer.byteLength(text) > limit)
+            throw new AgentError('shell_review_entry_changed');
+          const hash = digest(text);
+          directScripts.push({
+            path: reference,
+            resolvedPath: script.path,
+            availability: 'available',
+            hash,
+            byteLength: Buffer.byteLength(text),
+            encoding: 'utf-8',
+            text,
+            complete: true,
+          });
+          snapshots.push({ bundled: true, path: script.path, hash });
+        } catch {
+          directScripts.push({
+            path: reference,
+            ...unavailable('entry_bytes_unavailable'),
+            complete: false,
+          });
+        }
+      }
       const candidates =
         classified.powerShell?.reviewFiles ??
         (!bundledRg && commands?.length === 1 ? reviewFileCandidates(commands[0]!) : undefined);
@@ -280,20 +315,27 @@ export function createShellRiskPreparer(input: {
         coverage: {
           dependencies: 'not_scanned',
           environment: input.sanitizedEnvironment ? 'host_sanitized' : 'not_fully_verified',
-          scriptBytes: 'workspace_regular_files_only',
+          scriptBytes: reference ? 'workspace_and_bundled_script' : 'workspace_regular_files_only',
           maxScriptBytes: limit,
         },
       };
       return {
         material,
         fingerprint: digest(JSON.stringify({ binding: input.binding, material, programIdentity })),
-        reusable: !scope.macosGui && !candidates && reusable,
+        reusable: !scope.macosGui && !candidates && !reference && reusable,
         snapshots,
       };
     },
     async verify(snapshots: readonly ShellRiskSnapshot[], signal: AbortSignal) {
       for (const snapshot of snapshots) {
+        signal.throwIfAborted();
         try {
+          if ('bundled' in snapshot) {
+            const script = input.bundledScript;
+            if (script?.path !== snapshot.path || digest(script.read() ?? '') !== snapshot.hash)
+              throw new AgentError('shell_review_entry_changed');
+            continue;
+          }
           const current = await read(snapshot.path, signal, snapshot.metadataOnly);
           if (JSON.stringify(current.snapshot) !== JSON.stringify(snapshot))
             throw new AgentError('shell_review_entry_changed');

@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState
 import type {
   NativeModelSettingsSubmission,
   NativeProviderSubmission,
+  NativeSettingsCommit,
   NativeSettingsEditorControl,
   NativeSettingsRequestPort,
   NativeSettingsSelection,
@@ -34,7 +35,7 @@ export function NativeProviderModelSettings({
   storeId?: string;
   providerSubmissions: readonly NativeProviderSubmission[];
   modelSubmissions: readonly NativeModelSettingsSubmission[];
-  onSaved?: () => void;
+  onSaved?: (commit: NativeSettingsCommit) => void | Promise<void>;
   onModelWritingChange?: (writing: boolean) => void;
   panelHost: HTMLElement | null;
   toastHost?: HTMLElement | null;
@@ -94,8 +95,8 @@ export function NativeProviderModelSettings({
     onRecovered: () => {
       if (currentScope.current === scope) void providerReader.current?.();
     },
-    onSaved: async () => {
-      onSaved?.();
+    onSaved: async (commit) => {
+      onSaved?.(commit);
       if (currentScope.current !== scope) return;
       const reader = providerReader.current;
       if (!reader) return;
@@ -122,9 +123,9 @@ export function NativeProviderModelSettings({
       onActivityChange={onActivityChange}
       acquireWrite={acquireWrite}
       onRecovered={() => void models.refresh()}
-      onSaved={() => {
-        void models.refresh();
-        onSaved?.();
+      onSaved={async (commit) => {
+        onSaved?.(commit);
+        await models.refresh();
       }}
     />
   );

@@ -474,6 +474,7 @@ export type NativeProviderSettingsFacts = {
       protocol?: 'chat-completions' | 'responses';
       baseURL: string;
       hasCredential: boolean;
+      credentialReadiness?: 'available' | 'not_required' | 'unavailable';
       modelNames: string[];
       canWrite: boolean;
     }[];
@@ -640,6 +641,12 @@ export type NativeWorktreePreparation = {
   attachmentRevision?: number;
   attachmentSessionId?: string;
   hasAttachments?: boolean;
+};
+/** Applied settings commands are observations, not new mutation authority. */
+export type NativeSettingsCommit = {
+  generation: number;
+  storeId: string;
+  commandIds: readonly string[];
 };
 export type NativeState = {
   readonly conversationWorktrees?: readonly (NonNullable<NativeConversationResult['worktree']> & {

@@ -41,6 +41,8 @@ Shell 审核将用户原始要求、经核验的同工作问答及后续更正�
 
 默认 Shell 风险行为与实际 Tool／Job 对象及准确 kind／id／version 在可信宿主登记，其他工具只能使用自身已登记行为；普通 Extension／MCP 元数据和配置文本不能注册。Run 冻结实际 reviewer preset、预算、checker 与行为 contractRef／configurationDigest。恢复时用原指纹重建审核身份、校验其他封存配置；原指纹不必等于当前审批指引。若审批指引已变，仍未派发的 Shell 操作需要模型审核时使用当前指引和新证据指纹，不继承旧模型放行，已派发或未知的效果仍按原回执与执行门禁结算。无效或无法重建的配置明确失败，不推断旧 Run 缺省；完整结果只读原封存回执，不调用当前解释器或 Provider。工具行为的 prepareReview／interpretReview 负责领域材料与映射，Core 不按工具名选择算法；check.behavior 由策略明确选择，混合独立检查不能借 Shell 解释器替代。
 
+Shell 命令用引号引用内置技能安装脚本的完整路径时，[宿主](../../apps/service/src/system-skills.ts)按发布清单核验脚本，[审核材料](../../packages/agent/src/permissions/shell-risk-facts.ts)包含校验通过的原文与摘要。此引用不证明调用关系，不授予工作区外读取权限，也不复用审核结果。派发前复核已提供的快照，校验失败则停止。
+
 默认 Shell 风险审核采用独立 low reasoning preset，不发送输出 token 上限。[审核指令](../../packages/agent/src/shell-risk-review.ts)允许将当前工作区或工作树内与目标相关的窄范围只读核对判为符合任务范围。文件名本身不提供授权，不增加命令白名单，宿主仍独立执行风险与授权的判定规则。`autoApproval.timeoutMs` 为单次请求期限，默认 30000 毫秒；总预算为其两倍，覆盖同操作等待、准备、队列与全部 Provider 尝试。超时保存 `authorization_check_timeout`，原 Shell 无派发、无人工卡，业务模型收到该次未执行的结果。任一参与策略要求停止时，组合策略也停止。SQLite 按原检查截止时间拒绝迟到的完整决定，也拒绝该检查签发、继承或通过人工消费超时执行依据。模型传输、空输出、无效答案和提供商截断仍各自保存准确原因。所有实际审批模型检查（含 Shell 风险审核、Files 与 MCP）最多两次请求。专用审核模型不可用时，按本轮封存的会话模型审核绑定接替；从首次接替记录起，同会话后续审核直接使用各轮会话模型，跨轮和重开保持，不改变授权策略、审核指令或操作材料。同模型只在明确超时／断连时重试；裸 `stream_incomplete`、未知异常、协议／格式错误、拒绝、人工决定和取消不取得重试资格。技术失败与重试耗尽均停止，不产生 `timeout_continue`，不重放原工具、不恢复冷检查。各尝试独立缓冲并记录脱敏审计及可得 usage，只有完整成功尝试可形成回执，详细限制归[权限 owner](../../packages/agent/src/permissions/README.md#有界审批模型重试)。
 
 Windows 桌面选择 PowerShell 时，真实 AST 分析提供已知的写入、联网、委托和无法确认的效果。Auto 将准入通过且效果未明的调用交给同一 Shell 风险审核，high 仅在明确授权且范围匹配时自动通过，范围待确认时核验原调用的人工授权。请求批准模式对需要人批的调用收取准确的本次人工批准。审批绑定解释器与分析资产、命令、工作目录和独立文件／联网范围。已识别的系统委托在 Shell 准入时拒绝。派发复核当前身份及父子范围，实际监督和证据归 [Windows Shell 沙箱](windows-shell-sandbox.md)。

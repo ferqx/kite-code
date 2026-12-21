@@ -42,7 +42,14 @@ interface ConnectionNavigation {
 }
 
 /** All models are edited in place on their provider page, even for a one-model connection. */
-export type ConnectionStatus = 'automaticSetup' | 'readOnly' | 'notConfigured' | 'configured';
+export type ConnectionStatus =
+  | 'automaticSetup'
+  | 'readOnly'
+  | 'notConfigured'
+  | 'configured'
+  | 'credentialAvailable'
+  | 'credentialUnavailable'
+  | 'credentialUnverified';
 
 export function NativeConnectionModels({
   state,
@@ -122,6 +129,12 @@ export function NativeConnectionModels({
   const ids = new Set(modelIds);
   const models = state.facts?.models.filter((model) => ids.has(model.id)) ?? [];
   const enabled = models.filter((model) => model.enabled).length;
+  // Provider and model observations are independent. A newly committed catalogue
+  // can arrive before its model rows: do not claim that the connection is empty.
+  const incomplete = ids.size !== models.length;
+  const modelListStatus = incomplete
+    ? uiText(state.reading ? 'loadingModels' : 'modelsUnavailable')
+    : undefined;
   const editorControl = management?.editorControl;
 
   const close = () => {
@@ -193,12 +206,16 @@ export function NativeConnectionModels({
           {status && <span className="provider-status-dot" aria-hidden="true" />}
           {state.facts ? (
             <>
-              {status === 'readOnly' || status === 'notConfigured'
+              {status === 'readOnly' ||
+              status === 'notConfigured' ||
+              status === 'credentialUnavailable' ||
+              status === 'credentialUnverified'
                 ? `${settingsCopy(status)} · `
                 : ''}
-              {models.length
-                ? uiText('modelsEnabled', [enabled, models.length])
-                : uiText('noModels')}
+              {modelListStatus ??
+                (models.length
+                  ? uiText('modelsEnabled', [enabled, models.length])
+                  : uiText('noModels'))}
             </>
           ) : state.reading ? (
             <Spinner aria-label={uiText('loadingModels')} />
@@ -281,6 +298,8 @@ export function NativeConnectionModels({
                       : undefined
                 }
                 busy={state.reading || state.writing}
+                emptyText={modelListStatus}
+                summaryText={modelListStatus}
                 refresh={
                   management?.updateCatalog
                     ? {

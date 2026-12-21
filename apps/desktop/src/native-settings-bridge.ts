@@ -6,6 +6,7 @@ import type {
   NativeReply,
   NativeRequest,
   NativeResult,
+  NativeSettingsCommit,
   NativeSettingsSelection,
   NativeThemePreference,
 } from './native-bridge';
@@ -69,7 +70,8 @@ export function isProfilePluginRequest(request: NativeSettingsRequest) {
 }
 
 export type NativeSettingsIntent =
-  | { type: 'close' | 'saved' }
+  | { type: 'close' }
+  | { type: 'saved'; commit?: NativeSettingsCommit }
   | { type: 'editor'; editor: DesktopEditor }
   | { type: 'theme'; theme: NativeThemePreference };
 export type NativeSettingsAction = { instanceId: string } & (
@@ -421,7 +423,20 @@ export const isNativeSettingsRelease = (request: NativeRequest) =>
 export function isNativeSettingsIntent(v: unknown): v is NativeSettingsIntent {
   return (
     record(v) &&
-    ((keys(v, ['type']) && (v.type === 'close' || v.type === 'saved')) ||
+    ((keys(v, ['type']) && v.type === 'close') ||
+      (keys(v, ['type', 'commit']) &&
+        v.type === 'saved' &&
+        (v.commit === undefined ||
+          (record(v.commit) &&
+            keys(v.commit, ['generation', 'storeId', 'commandIds']) &&
+            count(v.commit.generation) &&
+            scopeId(v.commit.storeId) &&
+            Array.isArray(v.commit.commandIds) &&
+            v.commit.commandIds.length > 0 &&
+            v.commit.commandIds.length <= 1024 &&
+            v.commit.commandIds.every(
+              (id) => typeof id === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(id),
+            )))) ||
       (keys(v, ['type', 'editor']) && v.type === 'editor' && isDesktopEditor(v.editor)) ||
       (keys(v, ['type', 'theme']) && v.type === 'theme' && theme(v.theme)))
   );

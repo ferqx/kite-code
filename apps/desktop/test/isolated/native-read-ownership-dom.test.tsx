@@ -190,6 +190,7 @@ test('failed selection and unavailable observation share one read while the orig
     }
     return undefined;
   });
+  f.dom.window.localStorage.setItem('kite.desktop.summary-visibility', 'closed');
   try {
     await f.render();
     failing = true;

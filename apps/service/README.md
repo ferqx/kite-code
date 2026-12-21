@@ -521,7 +521,7 @@ heap／external／ArrayBuffer明显回落，但RSS仍较高，不能仅据此判
 
 当前认证 Native server identity 返回宿主实际 `subjectId`，Command POST/GET 投影返回实际持久 `subjectId/requestDigest`；不公开请求正文、owner 或内部 lease。摘要仍由 Store 对原闭合请求的 canonical JSON 生成，完整正文和 extensionInputs 保留，不把 command ID/expected Store 加入请求摘要。生成 DTO 的凭证字段为可选，调用者缺字段时必须明确 unknown，不能借旧无凭证 DTO 判断本地记录已受理。[真实完整请求凭证测试](test/isolated/caller-command-proof.test.ts)1 项/51 断言核五种普通申请、实际主体、SDK canonical 摘要和重复原 GET 零新 Run/Provider；实际停止仍独立观察 Execution 终态。
 
-`@kite-ai/service/paired` 提供 `launchPairedService`。调用者启动前通过只读 `@kite-ai/agent/profile` API 选定 profile，并传入选定 entrypoint、instance/build 身份、API major 和必要 capabilities。launcher 发送一行私有 startup JSON（最多 64 KiB），保持 stdin 作为独立父进程存活通道，并读取一行 bootstrap JSON（最多 16 KiB）。凭据和 token 不进入 argv、URL 或继承的模型凭据环境变量。Client 准入将 bootstrap 与认证 HTTP 身份和启动前选择逐项比较，不从响应推导预期 profile；启动失败只清理本次建立的 child。装配失败且资源已收束时，子进程取消并等待原 stdin 读取关闭，使仍在等待 bootstrap 的父进程及时收到失败。[配对回归](test/isolated/paired.test.ts)在父端管道保持打开时验证失败退出。
+`@kite-ai/service/paired` 提供 `launchPairedService`。调用者启动前通过只读 `@kite-ai/agent/profile` API 选定 profile，并传入选定 entrypoint、instance/build 身份、API major 和必要 capabilities。launcher 发送一行私有 startup JSON（最多 64 KiB），保持 stdin 作为独立父进程存活通道，并读取一行 bootstrap JSON（最多 16 KiB）。配对 token 仅经私有管道传递。Client 准入将 bootstrap 与认证 HTTP 身份和启动前选择逐项比较，不从响应推导预期 profile；启动失败只清理本次建立的 child。装配失败且资源已收束时，子进程取消并等待原 stdin 读取关闭，使仍在等待 bootstrap 的父进程及时收到失败。[配对回归](test/isolated/paired.test.ts)在父端管道保持打开时验证失败退出。
 
 [启动计时](src/startup-timing.ts)由 Desktop 开发 builder 的构建常量开启，在 Service stderr 记录 Shell 运行时、配置、Store、Runtime 与 HTTP 五个阶段的开始、完成／失败和单调时钟耗时。普通源码／正式 Service 不产生该日志，不提供环境变量或请求开关。可信 paired 调用者可传 `onStartupTiming` 读取严格闭合的阶段／状态／整数毫秒；每行最多256字符，拒绝额外字段、未知阶段和非法数值，超长行丢弃后继续读取。原始 stderr 仍只按原16KiB上限保留，不透传到开发终端；观察回调失败不改变准入、超时或所属子进程关闭。默认 bootstrap／连接等待仍各10秒，Desktop 开发宿主的有限期限归 [Desktop owner](../desktop/docs/input-and-startup.md#开发热更新与服务重载)。[真实配对与分片回归](test/isolated/paired-startup-timing.test.ts)核阶段顺序、私密字段拒绝、日志回调失败隔离及超时清理。
 
@@ -529,7 +529,9 @@ Native 的 `/v1/session-directory` 可按单一工作区取近期页，或按原
 
 2026-11-05 Windows x64／Bun1.4.4：计时完整文件2项14断言通过，包含真实开发 builder 的冷启动和普通源码保持零阶段日志／空 stderr；原 paired 完整文件6项68断言通过。扩展执行的 [preparation cleanup](test/isolated/preparation-cleanup-ownership.test.ts)在数据不可用后提前退出并于父清理报 EPIPE，同一用例在 Git HEAD 原 Service 装配实现中复现；保留为既有 Windows 夹具失败，不计为本轮通过或完整恢复资格。
 
-paired 环境在原 PATH／LANG／HOME（Windows另含USERPROFILE）之外，只继承可信父进程的大小写 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 以及[配对入口](src/paired.ts)准入的本机凭据目录变量，保留原值、空值和大小写。Windows 也按原值传递显式 `KITE_SHELL_TOOL_DIRS`，供 [Shell 候选查找](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)使用。Bun 解释代理优先级，凭据适配器校验目录路径。模型 key／token、任意秘密和 NODE_OPTIONS／BUN_OPTIONS 等运行注入仍不继承，代理凭据不进入 bootstrap、serverInfo 或诊断。[配对回归](test/isolated/paired-proxy.test.ts)经默认 child 与显式 spawn port 检查 HTTP、HTTPS CONNECT、NO_PROXY 绕过、含空格的目录配置与秘密过滤，只使用 loopback 和合成凭据。
+Windows 桌面端的[配对入口](src/paired.ts)直接复制主进程环境，Service 及普通 Shell 可读取自定义变量、凭据和运行时选项。Electron 的进程角色和 Shell 的工具路径、临时目录、网络策略仍由各自启动器设置。[配对回归](test/isolated/paired-proxy.test.ts)在真实子进程检查带括号的变量名、任意值和空值。
+
+其他 paired 环境在原 PATH／LANG／HOME（Windows另含USERPROFILE）之外，只继承可信父进程的大小写 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 以及[配对入口](src/paired.ts)准入的本机凭据目录变量，保留原值、空值和大小写。Windows 也按原值传递显式 `KITE_SHELL_TOOL_DIRS`，供 [Shell 候选查找](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)使用。Bun 解释代理优先级，凭据适配器校验目录路径。模型 key／token、任意秘密和 NODE_OPTIONS／BUN_OPTIONS 等运行注入仍不继承，代理凭据不进入 bootstrap、serverInfo 或诊断。[配对回归](test/isolated/paired-proxy.test.ts)经默认 child 与显式 spawn port 检查 HTTP、HTTPS CONNECT、NO_PROXY 绕过、含空格的目录配置与秘密过滤，只使用 loopback 和合成凭据。
 
 模型连接由 [model-transport.ts](src/model-transport.ts)补齐系统代理自动发现：有显式代理环境时，Electron Node 由本模块选择协议对应的代理并判断绕过条件，Bun 分支沿用自身解释。无环境代理时复用 [系统设置读取](src/web-fetch-proxy.ts)，选择 Windows HKCU／macOS 手动 HTTP(S) 代理及绕过名单，支持主机通配符、端口、IPv6 与 `<local>`。每个绑定固定所用配置和传输，不改写进程环境、不探测常用端口、不执行 PAC/WPAD、不在失败后直连重发。普通 Chat Completions／Responses、本机认证包装和显式提供商目录查询均消费该传输；`webFetch` 用户配置仍仅属于网页工具，MCP 的网络准入保持原边界。
 
@@ -613,7 +615,7 @@ paired 测试使用真实 Bun child、固定 Model、显式外部效果 ledger �
 
 [配置文件解析](src/configuration-document.ts)分别校验用户和项目主文件。[用户配置源](src/user-configuration.ts)将 `providers.<alias>.models.<name>` 投影到内部模型目录。文件中的 `agent.model` 与角色路由使用 `alias:name`，配置管理和运行绑定沿用稳定的内部 ID。连接协议由提供商及显式 protocol 决定，禁止跨协议回退。设置编辑按原始 ETag 和完整读取集写回声明。命名搜索服务以配置键保存，设置接口只传递不透明的绑定 ID。模型选项支持 temperature、topP、maxOutputTokens、reasoningEffort，活动 Run 冻结已选路由与参数。
 
-模型和 MCP 的 OS 凭据均由当前 Profile 的 `service:kite-agent/accountNamespace:profile-<profileAccessKey>` 管理。主文件只保存 credentialRef。缺失时不能使用其他 Profile 的密钥。读取列表不解析密钥，公开 DTO 与 Run 快照不携带明文。临时后端只可由可信宿主显式注入。
+默认共享用户配置中的模型 OS 凭据使用原有稳定的 `service:kite-agent/accountNamespace:user-models`，不依赖开发/正式 Session Profile 的身份。主文件只保存 credentialRef。显式自定义配置仍使用当前 Profile 的 vault；MCP 的凭据保持 `profile-<profileAccessKey>` 隔离。装配以 `CredentialStores { models, mcp, profile }` 显式区分用途；MCP 与默认通用凭据 API 指向原 Profile vault，保证既有 MCP 引用可用；凭据写入／撤销请求可显式指定 `credentialOwner: "models"`（手工模型引用、失败发布清理），默认或 `"profile"` 均保持旧 Profile 行为。模型配置、模型运行与模型驱动搜索使用 models。短期错误使用 Profile vault 写入的模型引用不自动回退：若共享 namespace 缺少原 UUID，设置页须显式重新保存密钥（或未来由用户明确授权迁移），不搜索、读取或复制任何 Profile 中的旧值。这样共享凭据撤销后，其他 Profile 不可能在冷启动时通过旧副本重新启用。新写入始终归共享 namespace，模型配置发布前须通过同一 vault 读回核对；撤销亦只操作共享 namespace，并验证删除。公开 DTO 与 Run 快照不携带明文。临时后端只可由可信宿主显式注入。
 
 5 项配置集成测试启动真实 paired Bun Service 和本机 fake compatible stream 端点，验证真实 route/options 优先级、跨文件变更的旧 stream 绑定与不可变持久 SQLite 快照、坏/禁用/未知/不支持配置零 fallback、显式临时凭据的隐私与丢失、下一配置无效时取消原 stream，以及真实注册的同名 Tool 按 kind 拒绝。没有调用付费 Provider 或读取旧用户数据。
 
@@ -1102,6 +1104,8 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 受管包的共享资料沿原插件安装快照读取。[Skill 装配](src/skill-source.ts)把单个已安装技能绑定到准确包根及文件清单，[清单读取器](src/installed-user-skills.ts)在知识读取作用域内复核包内容摘要。共享资料清单读取上限为 16 MiB；超限只让共享资料不可用，技能正文仍可加载。技能声明的包内父相对引用经 Agent 核对文件路径和原始字节摘要后才交付。已验证的原路径随知识正文在工具结果及后继请求中提供，保留正文版本和资源回执各自的身份。冷恢复只重绑原快照。安装后缺失、替换、链接、清单异常及越界用隔离包验证。[受管包与恢复回归](test/isolated/agent-plugin-portable-skill.test.ts)
 
+[项目技能发现](src/project-skills.ts)在目录查询和运行绑定时检查项目 `.kite-code/skills/` 的直接子目录，以目录名为 ID。已有配置的 ID 或路径优先，跳过链接、隐藏目录和用户配置根，不写入配置。加载时复核当前来源与启用状态。[发现回归](test/isolated/project-skills.test.ts)
+
 配置技能的空路径按无效配置处理，不读取根目录的 `SKILL.md`。显式路径 `.` 仍指向配置根目录。项目技能目录将用户安装的插件技能标记为用户来源。该来源供桌面引用菜单显示，技能可用性仍按项目目录的准入条件核验。
 
 配对桌面服务按已登记工作区读取技能摘要，无需先建立会话执行授权。目录版本绑定当前项目身份、外部读取范围和授权修订。工作树切换留下的旧根身份不影响目录读取，显式撤销和外部读取范围变化仍受检查。读取目录不修改授权记录。已禁用项目技能可在配对桌面目录保留名称和说明，但不进入可执行技能集合。
@@ -1507,19 +1511,15 @@ MiniMax 两种套餐共用地址。[用户配置](src/user-configuration.ts)保�
 
 ### 桌面技能安装与历史注册
 
-新 Run 通过 [内置安装技能](../../packages/agent/assets/skills/skill-installer/SKILL.md)了解来源核验与安装步骤，通过已有 Shell 工具执行[固定入口](../../packages/agent/assets/skills/skill-installer/scripts/main.ts)。加载技能不会增加工具或登记安装收尾义务。显式工具配置也不能启用旧安装工具。[会话装配回归](test/isolated/assembly-http.test.ts)
+新 Run 通过 [内置安装技能](../../packages/agent/assets/skills/skill-installer/SKILL.md)了解来源核验与安装步骤，通过已有文件和 Shell 工具按当前权限操作。加载技能不会增加工具或登记安装收尾义务。显式工具配置也不能启用旧安装工具。[会话装配回归](test/isolated/assembly-http.test.ts)
 
 macOS 配对服务在已获准的窗口动作启动后经本机带凭据的通道通知 Main，结束或取消时按 Job 身份停止捕获。连续预览不向执行器返回图像，不改变动作成功条件或触发重试。另行授权的视觉操作通过同一私有通道只传递当前窗口的一帧或消费一次图片引用。截图通过工具的视觉结果进入模型，脚本只能取得引用和尺寸。
 
 macOS GUI 宿主具备随包桌面程序和隔离脚本资产时，[默认配置](src/configuration-defaults.ts)选入 `computer.execute`。执行器与浏览器使用同一组构建资产，电脑控制独立于浏览器开关和页面驱动。每次脚本创建独立进程，工具启动及原生动作派发时检查电脑操控开关和宿主提供的辅助功能权限。[本机测试](test/isolated/computer-execute.test.ts)使用受控模型、真实隔离执行器和随包程序检查三种权限模式。
 
-[桌面操作](../../packages/agent/assets/skills/computer-use/SKILL.md) 复用技能程序的只读目录。构建按当前系统和架构从锁定的 agent-desktop npm 包复制 CLI 与平台辅助程序，核对 SHA-256 并附 Apache 2.0 许可。启动时 [运行时](src/skill-cli-runtime.ts) 复核清单，缺失或损坏时不提供桌面程序。Windows x64 构建还使用 MSVC 编译[后台面板展开程序](native/windows-disclosure.cc)，独立校验其摘要，缺失或损坏时不启用该程序。Windows x64 配对桌面宿主把路径与摘要交给专用工具，Shell 环境不注入 `KITE_AGENT_DESKTOP`。[Windows 执行器](src/windows-computer-executor.ts)复用随包 QuickJS WASM，每次单独建立脚本环境，只交换 JSON，不要求启用追踪。程序和执行器就绪时默认选择 `computer.execute`，技能按本轮实际能力加载。见[服务集成回归](test/isolated/windows-computer-execute.test.ts)。其他平台沿用环境变量。[默认宿主](src/process-service.ts) 仅在有此程序时把 `shell.execute` 加入技能允许集，仍与本轮已选工具相交。该允许集适用于声明此依赖的所有技能，不增加 Shell 权限。macOS 仅由配对的 Electron Service 提供已有的 GUI 命令入口。技能通过该入口运行 CLI 检查辅助功能，沿用每条命令的原审批要求。宿主单独向受信任的 macOS GUI Job 提供程序位置。只有[固定应用操作](../../packages/agent/src/jobs/desktop-application.ts)能按应用授权，见[授权回归](test/isolated/desktop-application.test.ts)。[打包验证](test/isolated/skill-cli-runtime.test.ts)
+[桌面操作](../../packages/agent/assets/skills/computer-use/SKILL.md) 使用[独立构建](scripts/build-desktop-assets.ts)的只读目录。构建按当前系统和架构从锁定的 agent-desktop npm 包复制 CLI 与平台辅助程序，核对 SHA-256 并附 Apache 2.0 许可。启动时 [运行时](src/desktop-runtime.ts) 复核清单，缺失或损坏时不提供桌面程序。Windows x64 构建还使用 MSVC 编译[后台面板展开程序](native/windows-disclosure.cc)，独立校验其摘要，缺失或损坏时不启用该程序。Windows x64 配对桌面宿主把路径与摘要交给专用工具，Shell 环境不注入 `KITE_AGENT_DESKTOP`。[Windows 执行器](src/windows-computer-executor.ts)复用随包 QuickJS WASM，每次单独建立脚本环境，只交换 JSON，不要求启用追踪。程序和执行器就绪时默认选择 `computer.execute`，技能按本轮实际能力加载。见[服务集成回归](test/isolated/windows-computer-execute.test.ts)。其他平台沿用环境变量。[默认宿主](src/process-service.ts) 仅在有此程序时把 `shell.execute` 加入技能允许集，仍与本轮已选工具相交。该允许集适用于声明此依赖的所有技能，不增加 Shell 权限。macOS 仅由配对的 Electron Service 提供已有的 GUI 命令入口。技能通过该入口运行 CLI 检查辅助功能，沿用每条命令的原审批要求。宿主单独向受信任的 macOS GUI Job 提供程序位置。只有[固定应用操作](../../packages/agent/src/jobs/desktop-application.ts)能按应用授权，见[授权回归](test/isolated/desktop-application.test.ts)。[打包验证](test/isolated/desktop-runtime.test.ts)
 
-安装命令、来源解析和更新恢复由 [skill-installer 的脚本](../../packages/agent/assets/skills/skill-installer/scripts/commands.ts)维护。脚本只依赖技能目录内的实现、Node 内置模块及[声明的第三方包](../../packages/agent/assets/skills/skill-installer/scripts/package.json)。桌面开发模式监听该脚本目录并将其纳入源码摘要。Service 构建与开发桌面重载通过[构建入口](scripts/build-skill-cli.ts)生成同代启动器、脚本和摘要清单。[运行时](src/skill-cli-runtime.ts)核验它们后将启动器、运行时和必要的自定义配置位置绑定到安装技能。加载后的正文提供按 Shell 转义的绝对命令前缀，目录摘要不含路径。启动器从首个参数读取运行时，脚本按系统用户目录推导个人技能位置，拒绝直接指定技能根目录。只有自定义配置目录才附加 `--user-config`，个人安装按现有普通 JSONC 文件的同级 skills 目录定位，配置无效时停止，不依赖安装专用环境变量。仍沿用终端审批。宿主未提供该制品时不从工作区寻找替代程序。[制品检查](test/isolated/skill-cli-runtime.test.ts)
-
-[命令](../../packages/agent/assets/skills/skill-installer/scripts/commands.ts)支持 list、inspect、install、verify、update 和 recover。个人目录由宿主指定，项目以命令工作目录为根。[来源解析](../../packages/agent/assets/skills/skill-installer/scripts/source.ts)读取本地目录、文档、ZIP32、tar/tgz 或公开 GitHub 和独立 HTTPS 文档，限制容器 64 MiB、单技能 8 MiB 和 256 个文件。文件内容摘要绑定已检查的候选。批量发布逐项报告，部分成功以非零退出码和 partial 返回。[来源测试](test/isolated/skill-cli-source.test.ts)
-
-[安装技能](../../packages/agent/assets/skills/skill-installer/scripts/publication.ts)和[桌面市场](src/skill-publication.ts)分别实现目标独占创建与入口文件最后发布，市场不加载项目配置登记代码。项目技能核对身份、配置版本和目录内容，以保留注释的 JSONC 登记。配置冲突时仅撤回可确认归属的目录。Windows x64 随包程序通过[目录移动](../../packages/agent/assets/skills/skill-installer/scripts/owned-directory.ts)调用[启动器](../../packages/agent/assets/skills/skill-installer/scripts/launcher.rs)，固定祖先和目录句柄后核对卷标识和文件标识，按句柄独占移动原目录。其他环境以同步路径复核和事后身份检查保护移动，不能推导相同的并发保证。强制终止可能留下隐藏的暂存目录或 `.skill-registration-*/original.jsonc`，目录与配置不构成跨文件原子事务。[更新与恢复](../../packages/agent/assets/skills/skill-installer/scripts/state.ts)在 `.kite-install-history` 保存来源及内容哈希回执和升级前备份。无匹配回执需提供独立原版，发现本地修改拒绝升级。安装回执包含来源声明的用途，`runtimeChecked: false` 表示未执行候选。回执仅证明文件和登记，不保证已启用、依赖可用或当前模型已读取。[发布测试](test/isolated/skill-publication.test.ts) · [命令测试](test/isolated/skill-cli.test.ts)
+会话安装随正文发布[固定 Python 脚本](../../packages/agent/assets/skills/skill-installer/scripts/install.py)，不构建或注入安装命令。模型选择来源、版本和范围，经现有 Shell 运行脚本。Service 为审核提供固定安装脚本路径和按发布清单校验原文的读取函数，不接受命令指定的外部读取路径。脚本核验归档、保留原始字节、拒绝覆盖并回读校验。[文件传输回归](test/isolated/skill-installer.test.ts)。Service 不提供跨文件事务或自动回滚。脚本使用系统临时目录，不在技能目录下暂存。复制中断时目标目录可能只包含配套文件，安装失败后须先检查实际落盘状态。无法确认目录归属时保留现场。[桌面市场](src/skill-publication.ts)继续使用独立的发布实现。
 
 旧的 `skills.install`、`skills.register.github`、`skills.resource` 不再注册或按原运行恢复。历史展示仍可读取原记录。依赖旧工具的未完成运行不能改用新入口重放。[恢复边界回归](test/isolated/browser-execution-configuration.test.ts)
 

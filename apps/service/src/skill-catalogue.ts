@@ -32,6 +32,7 @@ import {
 } from './http/schema/skill-catalogue';
 import { discoverInstalledUserSkills, type InstalledUserSkill } from './installed-user-skills';
 import type { PermissionManagementPort } from './permission-management';
+import { projectSkills } from './project-skills';
 import { createConfiguredSkillSource, disabledUserSkillIds } from './skill-source';
 import type { UserConfiguration } from './user-configuration';
 
@@ -138,7 +139,6 @@ function paginate<Entry extends SkillCataloguePage['entries'][number]>(
 /** Reads local knowledge only; never resolves a Model, credential or executor. */
 export function createDefaultSkillCatalogueSource(options: {
   defaults?: JsonObject;
-  installerResource?: import('@kite-ai/agent/skills').InstallerResource;
   profile: ProfileSelection;
   userConfiguration: UserConfiguration;
   agentsRoot?: string;
@@ -205,13 +205,13 @@ export function createDefaultSkillCatalogueSource(options: {
         options.computerAccess,
       );
       effective = settings.effective;
+      effective.skills = projectSkills(root, options.userConfiguration.path, effective.skills);
     } catch {
       return unavailableSkillCatalogue(context, 'configuration_unavailable');
     }
     const toolIds =
       effective.tools?.filter((tool) => tool.enabled !== false).map((tool) => tool.id) ?? [];
     const source = createConfiguredSkillSource({
-      installerResource: options.installerResource,
       knowledgeScope,
       workspaceRoot: root,
       profileSkillsAllowed: async () => {
@@ -296,7 +296,6 @@ export function createDefaultSkillCatalogueSource(options: {
     // A saved off preference and missing macOS authorization are independent.
     const access = await effectiveDisabledSkills(new Set(), options.computerAccess);
     const source = createConfiguredSkillSource({
-      installerResource: options.installerResource,
       knowledgeScope,
       userRoot,
       profile,

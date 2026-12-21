@@ -26,7 +26,7 @@ Kite Code 是 provider-neutral 系统。当前默认 Service 的手动模型来�
 
 Service 私下读取可信宿主提供的本机凭据。客户端、项目配置和公开 HTTP 接口无权指定认证路径或请求目标。只读连接只发布非秘密模型事实，按认证来源和实际账户绑定路由与保存的私有推理状态。同账户令牌轮换可延续，账户或来源变化使用新绑定。凭据损坏、过期或不可读时保留原错误。 [Service 凭据边界](../../apps/service/README.md#本机凭据与模型绑定)
 
-自定义宿主的文件保护范围由可信装配明确提供。Linux 对明确保护的文件核实专用目录身份及轮换后的边界。paired launcher 只传递白名单内的环境变量。 [Shell 保护边界](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码) [Service 代理与启动](../../apps/service/README.md)
+自定义宿主的文件保护范围由可信装配明确提供。Linux 对明确保护的文件核实专用目录身份及轮换后的边界。Windows 桌面端 paired launcher 继承主进程全部环境变量，包括已有的模型凭据。其他 paired 启动仍使用白名单。 [Shell 保护边界](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码) [Service 代理与启动](../../apps/service/README.md)
 
 ## Model Surface V1 与唯一 Gateway
 

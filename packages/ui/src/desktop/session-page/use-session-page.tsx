@@ -101,6 +101,8 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     canShowDetails,
     dockFits,
     hasSummary,
+    measureSummaryDock,
+    summaryDockReserved,
     environmentToggle,
     environmentVisible,
     setEnvironmentPreference,
@@ -799,12 +801,12 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
               data-stable-pixel-split={hasTabs ? '' : undefined}
               onLayoutChange={(layout) => {
                 const collapsed = (layout.details ?? 0) === 0;
-                if (!hasSummary && collapsed === detailsCollapsed) return;
+                if (!measureSummaryDock && collapsed === detailsCollapsed) return;
                 const width = contentGroupElement.current?.getBoundingClientRect().width ?? 0;
                 if (width <= 0) return;
                 // Match the measured fit at whole-pixel precision; split percentages are rounded.
                 // Apply it with the split so the next observer notification cannot shift the column again.
-                if (hasSummary && layout.content !== undefined)
+                if (measureSummaryDock && layout.content !== undefined)
                   updateEnvironmentFit((width * layout.content) / 100);
                 if (collapsed !== detailsCollapsed) setDetailsCollapsed(collapsed);
               }}
@@ -837,11 +839,12 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                   ref={mainPanelElement}
                   className="client-main-panel"
                   style={
-                    hasSummary
+                    measureSummaryDock
                       ? ({ '--environment-width': `${SESSION_SUMMARY_WIDTH}px` } as CSSProperties)
                       : undefined
                   }
                   data-header-overlay={headerOverlay || undefined}
+                  data-summary-dock-reserved={summaryDockReserved || undefined}
                   data-environment-mode={hasSummary ? environmentMode : undefined}
                 >
                   {showSessionHeader &&

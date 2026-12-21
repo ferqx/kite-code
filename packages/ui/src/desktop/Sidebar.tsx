@@ -769,12 +769,14 @@ function SidebarFold({
   id,
   expanded,
   className,
+  clipBelowHeading,
   children,
   ref,
 }: {
   id: string;
   expanded: boolean;
   className: string;
+  clipBelowHeading?: boolean;
   children: ReactNode;
   ref?: Ref<HTMLDivElement>;
 }) {
@@ -786,7 +788,17 @@ function SidebarFold({
       data-state={expanded ? 'open' : 'closed'}
       inert={!expanded}
     >
-      <div className={`collapsible-motion-reveal-inner ${className}`}>{children}</div>
+      <div className={`collapsible-motion-reveal-inner ${className}`}>
+        {clipBelowHeading ? (
+          <div className="sidebar-scroll-frame">
+            <div className="sidebar-scroll-clip">
+              <div className="sidebar-scroll-rows">{children}</div>
+            </div>
+          </div>
+        ) : (
+          children
+        )}
+      </div>
     </div>
   );
 }
@@ -859,7 +871,7 @@ function SessionOrganizationGroup({
       ) : (
         <SidebarSectionHeading {...heading} />
       )}
-      <SidebarFold id={id} className="sidebar-sessions" expanded={expanded}>
+      <SidebarFold id={id} className="sidebar-sessions" expanded={expanded} clipBelowHeading>
         <SessionList label={copy('sectionChats', { name: label })} sessions={sessions} {...props} />
       </SidebarFold>
     </section>
@@ -991,11 +1003,13 @@ const Workspace = memo(function Workspace({
   const [visibleCount, setVisibleCount] = useState(5);
   const id = useId();
   const fold = useRef<HTMLDivElement>(null);
+  const pendingPageClose = useRef(false);
   const projectSessions = visibleSessions ?? workspace.sessions;
   const pendingFirstSession = projectSessions.find(
     (session) => session.pendingFirstSend,
   )?.sessionId;
   const openWorkspace = useCallback(() => {
+    pendingPageClose.current = false;
     // Keep the full list during a closing animation so reversing it does not jump.
     if (fold.current?.offsetHeight === 0) setVisibleCount(5);
     setExpanded(true);
@@ -1020,10 +1034,33 @@ const Workspace = memo(function Workspace({
     },
     [props.paging, workspace.id, workspace.pagingWorkspaceIds],
   );
+  useLayoutEffect(() => {
+    if (expanded || !pendingPageClose.current) return;
+    let active = true;
+    const close = () => {
+      if (!active || !pendingPageClose.current) return;
+      pendingPageClose.current = false;
+      pageWorkspace('workspace.close');
+    };
+    // The paged directory drops the sessions on close. Keep their height until
+    // the fold finishes, including when a large group uses virtual rows.
+    const motion = fold.current
+      ?.getAnimations?.()
+      .find(
+        (animation) =>
+          'transitionProperty' in animation &&
+          animation.transitionProperty === 'grid-template-rows',
+      );
+    if (motion) void motion.finished.then(close, close);
+    else close();
+    return () => {
+      active = false;
+    };
+  }, [expanded, pageWorkspace]);
   const toggleExpanded = useCallback(() => {
     if (expanded) {
+      pendingPageClose.current = !!props.paging;
       setExpanded(false);
-      pageWorkspace('workspace.close');
     } else {
       openWorkspace();
       if (props.paging) pageWorkspace('workspace.open');
@@ -1064,7 +1101,13 @@ const Workspace = memo(function Workspace({
         onRename={props.onRename}
         onRemove={props.onRemove}
       />
-      <SidebarFold id={id} className="sidebar-sessions" expanded={expanded} ref={fold}>
+      <SidebarFold
+        id={id}
+        className="sidebar-sessions"
+        expanded={expanded && !(props.paging && workspace.state === 'idle' && !sessions.length)}
+        clipBelowHeading={workspace.projectless}
+        ref={fold}
+      >
         {workspace.state === 'unavailable' && (
           <SidebarNavigationButton onClick={() => props.onExpand?.(workspace.id)}>
             {copy('chatRetry')}
@@ -1519,6 +1562,7 @@ export function Sidebar({
                 id={projectsId}
                 className="sidebar-project-list"
                 expanded={!grouped || projectsExpanded}
+                clipBelowHeading
               >
                 {projects}
                 {props.paging?.moreWorkspaces && (

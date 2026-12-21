@@ -2,17 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type officeManifest from '../assets/skills/office-manifest.json';
-import { installerFiles } from '../src/skills/installer-files';
 
 export function copySkillAssets(assets: string, destination: string) {
-  const scripts = resolve(destination, 'skill-installer/scripts');
-  mkdirSync(scripts, { recursive: true });
-  for (const file of installerFiles) {
-    writeFileSync(
-      resolve(scripts, file),
-      readFileSync(resolve(assets, 'skill-installer/scripts', file)),
-    );
-  }
   const skillsDestination = resolve(destination, 'office');
   const skillsSource = resolve(assets, 'office');
   const officeSkills: typeof officeManifest = JSON.parse(

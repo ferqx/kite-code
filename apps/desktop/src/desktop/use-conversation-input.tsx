@@ -1535,8 +1535,7 @@ export function useConversationInput(
     (!transcript.turnActivity || ordinaryRun?.isActive)
       ? ordinaryReplyId
       : undefined;
-  const pendingReplyId =
-    visibleFirstPreparation?.commandId ?? pendingFirstReply ?? pendingOrdinaryReply;
+  const pendingReplyId = pendingFirstReply ?? pendingOrdinaryReply;
   const toolPresentation = useRef(new NativeToolPresentation());
   const creationHistory = useRef(new NativeAgentCreationHistory());
   const creationBatches = useMemo(

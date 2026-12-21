@@ -4,6 +4,7 @@ import type {
   NativeModelSettingsFacts,
   NativeModelSettingsSubmission,
   NativeRequest,
+  NativeSettingsCommit,
   NativeSettingsRequestPort,
 } from './native-bridge';
 
@@ -142,7 +143,7 @@ type Options = {
   foreignPending: boolean;
   hardBlocked: boolean;
   acquireWrite?: () => (() => void) | undefined;
-  onSaved?: () => void | Promise<void>;
+  onSaved?: (commit: NativeSettingsCommit) => void | Promise<void>;
   onRecovered?: () => void;
   onError?: (message: string) => void;
   onReadError?: (message: string) => void;
@@ -209,7 +210,10 @@ export class NativeModelToggleQueue {
   private detached = false;
   private invalid = false;
   private readSequence = 0;
-  private needsSaved = false;
+  private savedCommands = new Set<string>();
+  private get needsSaved() {
+    return this.savedCommands.size > 0;
+  }
   private busy = false;
   private draining = false;
   private recoveryTimer?: ReturnType<typeof setTimeout>;
@@ -396,7 +400,7 @@ export class NativeModelToggleQueue {
     } else if (['applied', 'failed'].includes(original.phase)) {
       if (original.phase === 'applied') {
         this.apply(input);
-        this.needsSaved = true;
+        this.savedCommands.add(original.commandId);
       } else this.notifyTerminalFailure(original, onError);
       this.awaitingUnknown = undefined;
       this.unconfirmed = undefined;
@@ -443,7 +447,7 @@ export class NativeModelToggleQueue {
       ) {
         this.needsReadRecovery = true;
         if (this.confirmed) this.confirmed = { ...this.confirmed, canWrite: false };
-        if (entry.phase === 'applied') this.needsSaved = true;
+        if (entry.phase === 'applied') this.savedCommands.add(entry.commandId);
         else this.notifyTerminalFailure(entry, this.options.onError);
         if (this.matches(this.awaitingUnknown, entry)) this.awaitingUnknown = undefined;
         this.publish();
@@ -796,9 +800,14 @@ export class NativeModelToggleQueue {
     );
   }
   private async saved() {
-    if (!this.needsSaved) return;
-    this.needsSaved = false;
-    await this.options.onSaved?.();
+    if (!this.needsSaved || !this.storeId) return;
+    const commandIds = [...this.savedCommands];
+    this.savedCommands.clear();
+    await this.options.onSaved?.({
+      generation: this.generation,
+      storeId: this.storeId,
+      commandIds,
+    });
   }
   private async drain(first?: Mutation) {
     // Only the original head starts a worker; later toggles update the pending Map.
@@ -849,7 +858,7 @@ export class NativeModelToggleQueue {
           break;
         }
         this.apply(next);
-        this.needsSaved = true;
+        this.savedCommands.add(result.commandId);
         if (this.invalid) {
           this.queued.clear();
           this.head = undefined;
@@ -951,7 +960,7 @@ export class NativeModelToggleQueue {
         if (this.confirmed) this.confirmed = { ...this.confirmed, canWrite: false };
         if (result.phase === 'applied') {
           if (this.unconfirmed?.commandId === result.commandId) this.apply(this.unconfirmed.input);
-          this.needsSaved = true;
+          this.savedCommands.add(result.commandId);
           applied = true;
         }
         this.unconfirmed = undefined;

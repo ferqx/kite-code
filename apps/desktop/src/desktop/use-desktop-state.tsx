@@ -32,6 +32,7 @@ import type {
   NativeDirectory,
   NativeDraft,
   NativeHistoryChange,
+  NativeSettingsCommit,
   NativeState,
   NativeWorktreePreparation,
 } from '../native-bridge';
@@ -50,6 +51,7 @@ import { type HistoryState, NativeHistory } from '../native-history';
 import { NativeHistoryDisplay } from '../native-history-display';
 import { useNativeInputImages } from '../native-input-images';
 import { humanReadableOperationError } from '../native-message';
+import { NativeModelCatalogueRevision } from '../native-model-catalogue-revision';
 import {
   type NativeModelChoice,
   type NativeModelDisplay,
@@ -616,6 +618,15 @@ export function useDesktopState(
   const [queueFocusKey, setQueueFocusKey] = useState(0);
   const [editor, setEditor] = useState<DesktopEditor>('auto');
   const [settingsRevision, setSettingsRevision] = useState(0);
+  const settingsCommits = useRef(new NativeModelCatalogueRevision());
+  useLayoutEffect(() => {
+    if (settingsCommits.current.observe(state, directory?.storeId))
+      setSettingsRevision((value) => value + 1);
+  }, [state, directory?.storeId]);
+  const settingsSaved = useCallback((commit?: NativeSettingsCommit) => {
+    if (!commit || settingsCommits.current.commit(commit))
+      setSettingsRevision((value) => value + 1);
+  }, []);
   const [, choiceChanged] = useState(0);
   const modelChoices = useRef(new Map<string, NativeModelChoice>());
   const modelSnapshots = useRef(new NativeModelSnapshots());
@@ -1505,7 +1516,7 @@ export function useDesktopState(
     setResolvedChoice,
     webLinkRequest,
     setEditor,
-    setSettingsRevision,
+    settingsSaved,
     settingsPort,
     workspaceNameEditor,
     sessionSection,

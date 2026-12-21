@@ -12,6 +12,7 @@ import type {
   NativeProviderOperation,
   NativeProviderSettingsFacts,
   NativeProviderSubmission,
+  NativeSettingsCommit,
   NativeSettingsEditorControl,
   NativeSettingsRequestPort,
   NativeSettingsSelection,
@@ -96,7 +97,7 @@ export function NativeProviderSettings({
   generation: number;
   selection?: NativeSettingsSelection;
   submissions: readonly NativeProviderSubmission[];
-  onSaved?: () => void;
+  onSaved?: (commit: NativeSettingsCommit) => void | Promise<void>;
   onRecovered?: () => void;
   panelHost: HTMLElement | null;
   toastHost?: HTMLElement | null;
@@ -207,7 +208,7 @@ export function NativeProviderSettings({
     running: false,
     pendingSaved: undefined as NativeProviderSubmission | undefined,
   });
-  const notified = useRef(new Set<string>());
+  const notified = useRef(new Map<string, Promise<void>>());
   const pendingWatchers = useRef(new Map<string, NativeProviderSubmission>());
   const handledTerminals = useRef(new Set<string>());
   const recoveryAction = useRef<() => Promise<void>>(async () => {});
@@ -410,13 +411,20 @@ export function NativeProviderSettings({
   }
   function notifyApplied(submission: NativeProviderSubmission) {
     const key = JSON.stringify([submission.storeId, submission.commandId]);
-    if (submission.phase !== 'applied' || notified.current.has(key)) return;
-    notified.current.add(key);
+    if (submission.phase !== 'applied') return;
+    const existing = notified.current.get(key);
+    if (existing) return existing;
     if (submission.operation.kind === 'remove')
       feedback.report(key, displayText('activity', 'providerDeleted'));
     else if (submission.operation.removeModelNames?.length)
       feedback.report(key, displayText('activity', 'modelRemoved'));
-    onSaved?.();
+    const synced = Promise.resolve(
+      onSaved?.({ generation, storeId: submission.storeId, commandIds: [submission.commandId] }),
+    );
+    notified.current.set(key, synced);
+    // A failing UI refresh never reverses a confirmed provider mutation.
+    void synced.catch(() => {});
+    return synced;
   }
   function invalidateDirectory() {
     const readId = directoryRead.current;
@@ -1139,7 +1147,10 @@ export function NativeProviderSettings({
       settleSent(response);
       if (!mounted.current) return;
       remember(response);
-      if (current.current === original && response.phase === 'applied') notifyApplied(response);
+      const synced =
+        current.current === original && response.phase === 'applied'
+          ? notifyApplied(response)
+          : undefined;
       if (
         current.current !== original ||
         sequence.current !== request ||
@@ -1147,10 +1158,10 @@ export function NativeProviderSettings({
       )
         return;
       if (response.phase === 'applied') {
-        if (stayOpen) return await read('upsert');
+        if (stayOpen) return (await Promise.all([read('upsert'), synced]))[0];
         if (editorVersion.current !== editing || panelCurrent.current !== operation.provider)
           return;
-        await refreshApplied(operation, editing);
+        await refreshApplied(operation, editing, true, synced);
       } else if (response.phase === 'unknown') {
         setError({ key: 'item0UnconfirmedCheckTheOriginalResult', action });
       } else {
@@ -1199,12 +1210,10 @@ export function NativeProviderSettings({
     operation: NativeProviderOperation,
     editing: number,
     closeEditor = true,
+    synced?: Promise<void>,
   ) {
-    if (
-      (await read(operation.kind ?? 'upsert')) &&
-      editorVersion.current === editing &&
-      closeEditor
-    ) {
+    const [readOK] = await Promise.all([read(operation.kind ?? 'upsert'), synced]);
+    if (readOK && editorVersion.current === editing && closeEditor) {
       const navigatesToModels =
         models &&
         operation.kind !== 'remove' &&
@@ -1244,7 +1253,10 @@ export function NativeProviderSettings({
         throw Error('configuration_unavailable');
       if (!mounted.current) return;
       remember(response);
-      if (response.phase === 'applied' && current.current === original) notifyApplied(response);
+      const synced =
+        response.phase === 'applied' && current.current === original
+          ? notifyApplied(response)
+          : undefined;
       if (current.current === original && editing === editorVersion.current) {
         setError(
           response.phase === 'failed' ? { key: 'providerChangeFailedCheckSettingsAnd' } : '',
@@ -1260,6 +1272,7 @@ export function NativeProviderSettings({
             panelCurrent.current === response.operation.provider &&
               connectionId === response.operation.connectionId &&
               (panelMode === 'remove') === (response.operation.kind === 'remove'),
+            synced,
           );
       }
     } catch {
@@ -1707,6 +1720,11 @@ export function NativeProviderSettings({
                     <ProviderIcon name="shield" />
                     {showCredentialChoice ? settingsCopy('accessCredentials') : 'API key'}
                   </h4>
+                  {connection?.credentialReadiness === 'unavailable' && credential === 'keep' && (
+                    <p className="provider-field-error" role="status">
+                      {settingsCopy('savedCredentialUnavailableReconnect')}
+                    </p>
+                  )}
                   <div className="provider-form-grid provider-credentials">
                     {showCredentialChoice && (
                       <label className="provider-field" htmlFor={`${fieldId}-field-5`}>

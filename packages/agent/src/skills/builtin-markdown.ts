@@ -8,9 +8,15 @@ export function createBuiltinMarkdownSkill(
   body: string,
   requiredCapabilities: string[] = [],
   id = `kite.${name}`,
+  files: Readonly<Record<string, string>> = {},
 ) {
   const sourceId = `builtin:${id}`;
-  const version = createHash('sha256').update(body).digest('hex');
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const paths = Object.keys(files).sort();
+  const version = hash(
+    paths.length ? JSON.stringify([body, paths.map((path) => [path, files[path]])]) : body,
+  );
+  const resources = paths.map((path) => ({ path, id: hash(`${sourceId}:${version}:${path}`) }));
   const summary: SkillSummary = {
     id: sourceId,
     version,
@@ -47,7 +53,7 @@ export function createBuiltinMarkdownSkill(
         check(input.id, input.version);
         if (requiredCapabilities.some((id) => !input.availableCapabilities?.includes(id)))
           throw new SkillError('skill_capability_missing');
-        return { ...structuredClone(document), resources: [] };
+        return { ...structuredClone(document), resources: structuredClone(resources) };
       },
       async readDocument(input: { id: string; version: string; maxTextBytes: number }) {
         check(input.id, input.version);
@@ -56,9 +62,19 @@ export function createBuiltinMarkdownSkill(
         if (Buffer.byteLength(body) > input.maxTextBytes) throw new SkillError('skill_text_limit');
         return structuredClone(document);
       },
-      async readResource(input: { skillId: string; version: string }) {
+      async readResource(input: {
+        skillId: string;
+        version: string;
+        path: string;
+        availableCapabilities?: readonly string[];
+      }) {
         check(input.skillId, input.version);
-        throw new SkillError('skill_resource_not_declared');
+        const resource = resources.find((item) => item.path === input.path);
+        if (!resource) throw new SkillError('skill_resource_not_declared');
+        if (requiredCapabilities.some((id) => !input.availableCapabilities?.includes(id)))
+          throw new SkillError('skill_capability_missing');
+        const content = files[resource.path]!;
+        return { id: resource.id, version: hash(content), body: content };
       },
       async dispose() {
         closed = true;

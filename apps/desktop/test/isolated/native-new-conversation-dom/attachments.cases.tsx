@@ -1019,9 +1019,7 @@ export function registerAttachmentsTests() {
         expect((f.input() as HTMLTextAreaElement).disabled).toBe(false);
         expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
         expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
-        expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe(
-          '正在准备回复…',
-        );
+        expect(f.host.querySelector('.conversation-turn-notice')).toBeNull();
         await f.click('发送首条消息');
         expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
         const edited = editing === 'append' ? `${original}\nAdditional detail` : 'Replacement 雪🙂';

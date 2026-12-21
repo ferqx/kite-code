@@ -366,6 +366,11 @@ export class NativeConfiguration {
     const entry = [...this.entries.values()].find(({ state }) => state.commandId === commandId);
     if (!entry) throw new ClientError('configuration_intent_missing');
     if (entry.promise) return entry.promise;
+    // Once the original terminal receipt has been verified and the durable
+    // pending row removed, a duplicate lookup is a local read, not a second
+    // persistence transaction. Otherwise it can reopen a settled settings gate.
+    if (entry.state.phase === 'applied' || entry.state.phase === 'failed')
+      return Promise.resolve(structuredClone(entry.state));
     entry.promise = this.client
       .getHostMutation(commandId, { storeId: entry.input.expectedStoreId })
       .then((receipt) => {

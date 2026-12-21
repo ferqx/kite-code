@@ -21,6 +21,7 @@ import {
   type replyPreviewRequest,
   replyPreviewResponse,
 } from './desktop-reply-preview';
+import { desktopRuntime } from './desktop-runtime';
 import { desktopShellSettingsPath, desktopShellSettingsSchema } from './desktop-shell';
 import {
   desktopStartupWorktreePath,
@@ -77,7 +78,6 @@ import {
   registryPythonResponseSchema,
 } from './registry-python-runtime';
 import type { RuntimeProtection } from './runtime-protection';
-import { skillCliRuntime } from './skill-cli-runtime';
 import { parseServiceStartupDiagnostic, type ServiceStartupDiagnostic } from './startup-diagnostic';
 import { parseServiceStartupTiming, type ServiceStartupTiming } from './startup-timing';
 import type { retainWindowsPairedArtifact } from './windows-paired-artifact';
@@ -234,6 +234,36 @@ async function deadline<T>(promise: Promise<T>, milliseconds: number, code: stri
   }
 }
 
+function pairedEnvironment(windowsDesktop?: true): Record<string, string> {
+  if (windowsDesktop && process.platform === 'win32')
+    return { ...process.env } as Record<string, string>;
+  const home = homedir();
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '',
+    LANG: 'C.UTF-8',
+    HOME: home,
+    ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
+  };
+  // Preserve the trusted host's network settings, Codex auth and Windows tool directories.
+  // Keep raw values for the owning readers; inherit no other host inputs.
+  for (const key of [
+    'HTTP_PROXY',
+    'http_proxy',
+    'HTTPS_PROXY',
+    'https_proxy',
+    'NO_PROXY',
+    'no_proxy',
+    'CODEX_HOME',
+    'KITE_MARKETPLACE_NPM_REGISTRY',
+    'KITE_MARKETPLACE_PYPI_INDEX',
+    ...(process.platform === 'win32' ? ['KITE_SHELL_TOOL_DIRS'] : []),
+  ]) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
 /** A single private paired launch and connection admission; no execution Manager. */
 export async function launchPairedService(options: PairedServiceOptions) {
   const selected = selectProfile({
@@ -287,32 +317,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
     }
   }
   const command = [executable, ...(artifact?.arguments ?? []), options.entrypoint];
-  // Private startup configuration is sent only through stdin, never inherited
-  // from model credential environment variables or an endpoint query string.
-  const home = homedir();
-  const env: Record<string, string> = {
-    PATH: process.env.PATH ?? '',
-    LANG: 'C.UTF-8',
-    HOME: home,
-    ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
-  };
-  // Preserve the trusted host's network settings, Codex auth and Windows tool directories.
-  // Keep raw values for the owning readers; inherit no other host inputs.
-  for (const key of [
-    'HTTP_PROXY',
-    'http_proxy',
-    'HTTPS_PROXY',
-    'https_proxy',
-    'NO_PROXY',
-    'no_proxy',
-    'CODEX_HOME',
-    'KITE_MARKETPLACE_NPM_REGISTRY',
-    'KITE_MARKETPLACE_PYPI_INDEX',
-    ...(process.platform === 'win32' ? ['KITE_SHELL_TOOL_DIRS'] : []),
-  ]) {
-    const value = process.env[key];
-    if (value !== undefined) env[key] = value;
-  }
+  const env = pairedEnvironment(options.windowsDesktop);
   let child: PairedServiceChild;
   try {
     if (options.spawnChild) child = options.spawnChild(command, { env });
@@ -947,7 +952,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
       async showComputerGuide() {
         if (closing || process.platform !== 'darwin' || !isDesktopPairedStartup(startup))
           return false;
-        const program = skillCliRuntime(options.entrypoint)?.desktopCli;
+        const program = desktopRuntime(options.entrypoint)?.desktopCli;
         return program ? showMacComputerGuide(program) : false;
       },
       pid: child.pid,

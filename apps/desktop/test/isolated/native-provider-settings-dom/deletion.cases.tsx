@@ -100,7 +100,9 @@ export function registerDeletionTests() {
             bridge={bridge}
             generation={1}
             submissions={[]}
-            onSaved={() => applied++}
+            onSaved={() => {
+              applied++;
+            }}
           />,
         ),
       );
@@ -332,7 +334,9 @@ export function registerDeletionTests() {
             bridge={bridge}
             generation={generation}
             submissions={[]}
-            onSaved={() => applied++}
+            onSaved={() => {
+              applied++;
+            }}
             editorControl={editorControl}
           />,
         );

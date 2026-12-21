@@ -77,6 +77,8 @@ export type ProviderSettingsConnection = {
   roleModelIds?: string[];
   baseURL: string;
   hasCredential: boolean;
+  /** Local Vault observation; not an upstream model or authentication probe. */
+  credentialReadiness?: 'available' | 'not_required' | 'unavailable';
   modelNames: string[];
   canWrite: boolean;
 };

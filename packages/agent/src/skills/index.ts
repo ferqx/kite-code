@@ -369,9 +369,4 @@ export function createSkillSource(options: SkillSourceOptions) {
 export { builtinBrowserUseSkillId, createBuiltinBrowserUseSkillSource } from './builtin';
 
 export { bundledOfficeSkillDirectory, officeSkillNotices } from './office-source';
-export {
-  createBuiltinSkillSources,
-  type InstallerResource,
-  installerSkillMarkdown,
-  installerSkillScripts,
-} from './registry';
+export { createBuiltinSkillSources } from './registry';

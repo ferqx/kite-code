@@ -326,8 +326,7 @@ export interface SessionPageProps {
   tabsScopeKey?: string;
   /** Hide the summary and details until the host has an active conversation. */
   hideSessionPanels?: boolean;
-  /** A newly created session starts with its own collapsed summary preference. */
-  initiallyClosedSummaryScope?: string;
+  reserveSummaryDock?: boolean;
   fileChangesPreview?: boolean;
   trajectoryPreview?: boolean;
   /** Optional bounded retention; hosts still own fresh read and operation admission. */

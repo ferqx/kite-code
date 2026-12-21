@@ -98,6 +98,7 @@ let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => {
   if (root) await act(() => root?.unmount());
   root = undefined;
+  dom.window.localStorage.clear();
   document.body.innerHTML = '';
   viewport.matches = false;
 });
@@ -719,24 +720,26 @@ test('the summary uses the undivided main width to dock and respects manual togg
     expect(sessionView().getBoundingClientRect().width).toBe(820);
 
     await resizePanel(1139);
-    expect(panel.dataset.environmentMode).toBe('closed');
+    expect(panel.dataset.environmentMode).toBe('overlay');
+    expect(document.querySelector('.environment-information')).toBe(originalCard);
+    expect(sessionView().getBoundingClientRect().width).toBe(1139);
     await resizePanel(1140);
     expect(panel.dataset.environmentMode).toBe('docked');
     await resizePanel(1000);
-    expect(panel.dataset.environmentMode).toBe('closed');
-    await click('显示会话摘要');
     expect(panel.dataset.environmentMode).toBe('overlay');
     expect(panel.style.getPropertyValue('--environment-overlay-block-start')).toBe('48px');
     expect(summaryClose()).toBeNull();
     await click('隐藏会话摘要');
     expect(panel.dataset.environmentMode).toBe('closed');
+    await render({ readingKey: 'other-session', environmentInformation: card('另一会话摘要') });
     await resizePanel(1140);
     expect(panel.dataset.environmentMode).toBe('closed');
     await click('显示会话摘要');
     expect(panel.dataset.environmentMode).toBe('docked');
+    await render({ readingKey: 'original-session', environmentInformation: card('原会话摘要') });
+    expect(panel.dataset.environmentMode).toBe('docked');
 
     await resizePanel(1000);
-    await click('显示会话摘要');
     expect(panel.dataset.environmentMode).toBe('overlay');
     await act(() => document.querySelector<HTMLElement>('.environment-information')!.click());
     expect(panel.dataset.environmentMode).toBe('overlay');
@@ -759,6 +762,19 @@ test('the summary uses the undivided main width to dock and respects manual togg
     expect(panel.dataset.environmentMode).toBe('closed');
     expect(document.activeElement?.getAttribute('aria-label')).toBe('显示会话摘要');
     outside.remove();
+    await act(() => root!.unmount());
+    root = undefined;
+    await render({ environmentInformation: card('关闭后重开窗口') });
+    expect(document.querySelector<HTMLElement>('.client-main-panel')?.dataset.environmentMode).toBe(
+      'closed',
+    );
+    await click('显示会话摘要');
+    await act(() => root!.unmount());
+    root = undefined;
+    await render({ environmentInformation: card('显示后重开窗口') });
+    expect(document.querySelector<HTMLElement>('.client-main-panel')?.dataset.environmentMode).toBe(
+      'docked',
+    );
   } finally {
     dom.window.HTMLElement.prototype.getBoundingClientRect = originalRect;
   }
@@ -773,7 +789,6 @@ test('the overlay summary ends at the actual composer top as the composer change
   } satisfies Partial<SessionPageProps>;
   await render(props);
   const panel = document.querySelector<HTMLElement>('.client-main-panel')!;
-  await click('显示会话摘要');
   expect(panel.dataset.environmentMode).toBe('overlay');
   const footer = panel.querySelector<HTMLElement>('.conversation-footer')!;
   const composer = footer.querySelector<HTMLFormElement>('form.composer')!;
@@ -795,7 +810,7 @@ test('the overlay summary ends at the actual composer top as the composer change
   expect(TestResizeObserver.observed.has(composer)).toBe(false);
 });
 
-test('new conversations start with the summary closed unless both columns fit', async () => {
+test('the shared welcome layout floats a supplied summary until both columns fit', async () => {
   const originalRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
   let width = 1200;
   dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
@@ -821,7 +836,7 @@ test('new conversations start with the summary closed unless both columns fit', 
         environmentInformation: <aside className="environment-information">会话摘要</aside>,
       });
       const panel = document.querySelector<HTMLElement>('.client-main-panel')!;
-      expect(panel.dataset.environmentMode).toBe(width >= 1236 ? 'docked' : 'closed');
+      expect(panel.dataset.environmentMode).toBe(width >= 1236 ? 'docked' : 'overlay');
       expect(panel.querySelector('.session-header')).toBeNull();
       expect(panel.style.getPropertyValue('--session-header-height')).toBe('0px');
       await act(() => root!.unmount());

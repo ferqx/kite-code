@@ -5,6 +5,20 @@ import { chromium } from 'playwright';
 
 for (const scenario of [
   {
+    name: 'macOS first send keeps the titlebar and reply status stable through history handoff',
+    runner: 'prompt-send-browser-runner.fixture.ts',
+    args: ['--first-header'],
+    env: {},
+    completed: '"firstHeaderCases":3',
+  },
+  {
+    name: 'the summary floats as needed and shares manual visibility across sessions and reloads',
+    runner: 'prompt-send-browser-runner.fixture.ts',
+    args: ['--summary-layout'],
+    env: {},
+    completed: '"summaryLayoutCases":1',
+  },
+  {
     name: 'queued and guided messages keep one continuous presentation across the original Run boundary',
     runner: 'prompt-send-browser-runner.fixture.ts',
     args: ['--guidance'],

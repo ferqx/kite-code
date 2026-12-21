@@ -549,7 +549,8 @@ try {
     (value) => value.heldChecks.length === 2 && value.titleCalls === 1,
     'both real automatic checks and title model observed',
   );
-  await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
+  const showSummary = page.getByRole('button', { name: '显示会话摘要', exact: true });
+  if (await showSummary.isVisible()) await showSummary.click();
   // Native group sections are labelled through aria-label rather than an inferred role.
   const group = page.locator('.background-execution-group[aria-label="子智能体"]');
   await until(
@@ -595,7 +596,7 @@ try {
   assert.equal(existsSync(join(home, 'workspace', 'child-b.txt')), false);
   await page.screenshot({ path: join(home, '01-dual-child-pending.png') });
   log('dual_child_pending', { a: a.id, b: b.id, aRun: oldA.runId, bRun: oldB.runId });
-  await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
+  await showSummary.click();
   await page
     .locator(`li[data-execution-id="${a.id}"]`)
     .getByRole('button', { name: /^查看子 Agent 详情：/ })

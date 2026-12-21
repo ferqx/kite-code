@@ -334,6 +334,7 @@ test('Native reuses the scheduled page and editor with real projects, model vali
     expect(pending?.value ?? '').toBe('');
     expect(pending?.readOnly ?? true).toBe(true);
   };
+  f.dom.window.localStorage.setItem('kite.desktop.summary-visibility', 'closed');
   try {
     await act(async () => f.root.render(<NativeDesktop />));
     await f.click('Original A');
@@ -578,6 +579,7 @@ test('opening a scheduled result selects its original Run model and effort even 
       },
     },
   });
+  f.dom.window.localStorage.setItem('kite.desktop.summary-visibility', 'closed');
   try {
     await act(async () => f.root.render(<NativeDesktop />));
     expect(f.host.querySelector('[data-model-trigger]')?.textContent).toBe('选择模型');

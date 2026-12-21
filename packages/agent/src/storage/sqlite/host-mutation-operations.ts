@@ -483,13 +483,14 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
   } else if (input.kind === 'credential.put' || input.kind === 'credential.revoke') {
     allowed =
       input.kind === 'credential.put'
-        ? ['scope', 'persistence']
-        : ['scope', 'persistence', 'opaqueRef'];
+        ? ['scope', 'persistence', 'credentialOwner']
+        : ['scope', 'persistence', 'opaqueRef', 'credentialOwner'];
     if (
       value.scope !== 'user' ||
       input.scope !== 'user' ||
       typeof value.persistence !== 'string' ||
-      !['os', 'temporary'].includes(value.persistence)
+      !['os', 'temporary'].includes(value.persistence) ||
+      (value.credentialOwner !== undefined && value.credentialOwner !== 'models')
     )
       throw new AgentError('invalid_host_mutation');
     if (

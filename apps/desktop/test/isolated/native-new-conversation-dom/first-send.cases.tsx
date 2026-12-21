@@ -682,7 +682,7 @@ export function registerFirstSendTests() {
 
       await f.click('浏览面板');
       expect(browserToggle()?.getAttribute('aria-expanded')).toBe('true');
-      await f.click('显示会话摘要');
+      if (summaryToggle()?.getAttribute('aria-expanded') === 'false') await f.click('显示会话摘要');
       expect(summaryToggle()?.getAttribute('aria-expanded')).toBe('true');
       await f.click('在 Workspace 中新建对话');
       expectNoRightPanels();
@@ -713,15 +713,19 @@ export function registerFirstSendTests() {
       expect(f.host.activeElement).toBe(editor);
       expect(promptValue(editor)).toBe('接管期间继续编辑');
       expect(browserToggle()?.getAttribute('aria-expanded')).toBe('false');
-      expect(summaryToggle()?.getAttribute('aria-expanded')).toBe('false');
-      await f.click('显示会话摘要');
       expect(summaryToggle()?.getAttribute('aria-expanded')).toBe('true');
+      await f.click('隐藏会话摘要');
       await f.click('浏览面板');
       expect(browserToggle()?.getAttribute('aria-expanded')).toBe('true');
       expect(f.host.querySelector('#session-tabs [role="tab"]')?.textContent).toBe('新标签页');
       await f.click('后退');
       await f.until(() => f.host.querySelector('.breadcrumb strong')?.textContent === 'Original A');
       expect(browserToggle()?.getAttribute('aria-expanded')).toBe('true');
+      expect(summaryToggle()?.getAttribute('aria-expanded')).toBe('false');
+      await f.click('显示会话摘要');
+      await f.click('前进');
+      await f.until(() => f.host.querySelector('.breadcrumb strong')?.textContent === '首发会话');
+      expect(summaryToggle()?.getAttribute('aria-expanded')).toBe('true');
     } finally {
       await f.close();
     }
