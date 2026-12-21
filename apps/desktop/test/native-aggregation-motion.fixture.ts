@@ -53,6 +53,11 @@ export async function verifyMotion(sample: {
   const { theme, width } = sample;
   const { page, errors, label, cdp, stage } = sample;
   await page.setViewportSize({ width, height: 560 });
+  const dismissSummary = async () => {
+    const toggle = page.locator('.environment-information-toggle[aria-expanded="true"]');
+    if (await toggle.isVisible()) await toggle.click();
+  };
+  await dismissSummary();
   await page.evaluate(() => {
     window.liveAggregationFixture.add(1, true);
     window.liveAggregationFixture.startNativeShell('execute-live');
@@ -316,6 +321,7 @@ export async function verifyMotion(sample: {
 
   await page.reload();
   await page.getByRole('button', { name: 'Session A', exact: true }).click();
+  await dismissSummary();
   await page.evaluate(() => {
     const fixture = window.liveAggregationFixture;
     fixture.startNativeShell('execute-live');

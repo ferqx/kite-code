@@ -1216,3 +1216,87 @@ test('select all invalidates retained sections of one long saved turn and includ
     await f.close();
   }
 });
+
+test('expanded history releases distant rows and restores the process when revisited', async () => {
+  const f = await fixture();
+  const history: Message[] = Array.from({ length: 120 }, (_, i): Message[] => [
+    { id: `q-${i}`, role: 'user', text: 'Question', settled: true },
+    {
+      id: `tool-${i}`,
+      role: 'tool',
+      turnId: `run-${i}`,
+      toolName: 'files.read',
+      presentation: 'exploration',
+      status: 'completed',
+      settled: true,
+      text: 'Read',
+    },
+    {
+      id: `a-${i}`,
+      role: 'assistant',
+      turnId: `run-${i}`,
+      text: 'Answer',
+      finalReply: true,
+      settled: true,
+    },
+  ]).flat();
+  const expanded = Object.fromEntries(
+    Array.from({ length: 100 }, (_, i) => [`turn:run-${i}:complete`, true]),
+  );
+  try {
+    await f.render({
+      messages: history,
+      windowHistory: true,
+      initialReading: { top: 0, follow: true, expanded },
+      renderToolActivity: (group) => (
+        <div data-disclosure-id={group[0]!.id}>
+          <div data-tool={group[0]!.id} className="tool-detail">
+            details
+          </div>
+        </div>
+      ),
+    });
+    expect(f.rows().length).toBeLessThan(30);
+    const detail = () => f.host.querySelector('[data-tool="tool-0"]');
+    await f.scroll(0);
+    const node = detail()!;
+    node.scrollTop = 72;
+    node.scrollLeft = 31;
+    node.dispatchEvent(new f.dom.window.Event('scroll'));
+    const late = f.dom.window.document.createElement('div');
+    late.className = 'reasoning-text';
+    node.parentElement!.append(late);
+    late.scrollTop = 55;
+    late.dispatchEvent(new f.dom.window.Event('scroll'));
+    const motion = node.closest('.collapsible-motion-reveal')!;
+    const pending = Promise.withResolvers<void>();
+    Object.defineProperty(motion, 'getAnimations', {
+      value: () => [{ transitionProperty: 'grid-template-rows', finished: pending.promise }],
+    });
+    const event = new f.dom.window.Event('transitionrun', { bubbles: true });
+    Object.defineProperty(event, 'propertyName', { value: 'grid-template-rows' });
+    await act(async () => {
+      motion.dispatchEvent(event);
+    });
+    await f.scroll(f.viewport().scrollHeight - 100);
+    expect(detail()).toBe(node);
+    await act(async () => {
+      pending.resolve();
+    });
+    expect(detail()).toBeNull();
+    for (let i = 0; i < 2; i++) {
+      await f.scroll(0);
+      expect(detail()?.scrollTop).toBe(72);
+      const restored = late.cloneNode() as HTMLElement;
+      await act(async () => {
+        detail()!.parentElement!.append(restored);
+      });
+      expect(restored.scrollTop).toBe(55);
+      expect(detail()?.scrollLeft).toBe(31);
+      await f.scroll(f.viewport().scrollHeight - 100);
+      expect(detail()).toBeNull();
+    }
+  } finally {
+    await f.close();
+  }
+});

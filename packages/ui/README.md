@@ -1050,7 +1050,7 @@ Trace 沿原提交身份显示首条输入的「正在创建会话…」和创�
 
 [会话投影](src/desktop/conversation/use-conversation-projection.tsx)按语言和会话复用已完成工具的摘要。组首消息和有序成员引用共同决定组摘要，纠正同一 ID 的结果会替换对应成员。折叠时沿用 DeferredProcessContent，摘要缓存不保留详情、读取权或操作回调。
 
-[虚拟行量测](src/desktop/conversation/use-conversation-virtualizer.ts)在已连接且支持 ResizeObserver 的视口中按行键复用已测尺寸，重新挂载后由观察回调修正。冷行和缺少观察器的环境仍同步量测。阅读位置由会话统一写入，已在末端时跳过重复写入。
+[虚拟行量测](src/desktop/conversation/use-conversation-virtualizer.ts)在已连接且支持 ResizeObserver 的视口中按行键复用已测尺寸，重新挂载后由观察回调修正。冷行和缺少观察器的环境仍同步量测。阅读位置由会话统一写入，已在末端时跳过重复写入。展开记录与虚拟行挂载分离，焦点、选区、活动轮次以及开合动画所在行继续保留。远离视口的普通展开行可回收，[详情位置](src/desktop/conversation/use-virtual-disclosures.ts)按行和展开项保存，重新挂载时恢复工具与思考区的内部滚动。
 
 [流式 Markdown](src/desktop/streaming-markdown-blocks.ts)在独立段落间复用已提交块，前 64 块后将短段落合并到约 4096 字符再封块。超过 65536 字符的混合文档可在解析器确认的长普通段落前分开，追加时复用首次切分的普通段落判定。引用块、嵌套列表、标题或引用定义等可能影响文档级锚点的内容恢复整篇解析。长文本的 Worker 和主线程共用普通段落解析优化。长流式正文仅对已得到自然尺寸的段落启用浏览器离屏跳过，保留 DOM 和选择。
 

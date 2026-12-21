@@ -889,6 +889,7 @@ export function ToolActivity({
           (!grouped && message.toolName === 'send_agent_message') || undefined
         }
         data-child-color={createdChildColor}
+        data-disclosure-id={activityId ?? message.id}
         data-restored-expanded={restoredExpanded?.has(activityId ?? message.id) || undefined}
         onFocusCapture={(event) =>
           setApprovalFocused(

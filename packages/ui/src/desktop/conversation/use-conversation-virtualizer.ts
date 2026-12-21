@@ -8,6 +8,7 @@ import {
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { useConversationProjection } from './use-conversation-projection';
 import type { useConversationState } from './use-conversation-state';
+import { useVirtualDisclosures } from './use-virtual-disclosures';
 
 type Entries = ReturnType<typeof useConversationProjection>['projection']['visibleEntries'];
 
@@ -50,16 +51,8 @@ export function useConversationVirtualizer(
   forkKey: string | undefined,
   pinned: readonly (string | null)[],
 ) {
-  const {
-    viewport,
-    content,
-    reading,
-    expanded,
-    activeTurnId,
-    initialReading,
-    saveVirtualLayout,
-    following,
-  } = state;
+  const { viewport, content, reading, activeTurnId, initialReading, saveVirtualLayout, following } =
+    state;
   // A new text revision need not invalidate the entire measurement cache.
   const committed = useRef<{ keys: string[]; active: number[] } | undefined>(undefined);
   const rows = useMemo(() => {
@@ -73,8 +66,7 @@ export function useConversationVirtualizer(
             (entry) =>
               (activeTurnId &&
                 (entry.turnId === activeTurnId || entry.groups[0]?.[0]?.turnId === activeTurnId)) ||
-              entry.groups[0]?.[0]?.pendingSave ||
-              (entry.turnId && expanded[`turn:${entry.turnId}:complete`]),
+              entry.groups[0]?.[0]?.pendingSave,
           )
         )
           active.push(keys.length);
@@ -92,7 +84,7 @@ export function useConversationVirtualizer(
     )
       return previous;
     return { keys, active };
-  }, [entries, enabled, expanded, activeTurnId, forkKey, forkIndex]);
+  }, [entries, enabled, activeTurnId, forkKey, forkIndex]);
   useLayoutEffect(() => {
     committed.current = rows;
   }, [rows]);
@@ -107,13 +99,16 @@ export function useConversationVirtualizer(
   const estimate = sample ?? 144;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh unmeasured rows after the initial sample.
   const getItemKey = useCallback((index: number) => keys[index]!, [keys, estimate]);
+  const { moving, restore } = useVirtualDisclosures(viewport, enabled, keys);
   const rangeExtractor = useCallback(
     (range: Range) => {
       const indexes = new Set(defaultRangeExtractor(range));
       for (const index of active) indexes.add(index);
       const [focus, ...selection] = pinned;
-      const focused = focus ? keys.indexOf(focus) : -1;
-      if (focused >= 0) indexes.add(focused);
+      for (const key of [focus, ...moving]) {
+        const index = key ? keys.indexOf(key) : -1;
+        if (index >= 0) indexes.add(index);
+      }
       const pinnedIndexes = selection
         .map((key) => (key ? keys.indexOf(key) : -1))
         .filter((index) => index >= 0);
@@ -124,7 +119,7 @@ export function useConversationVirtualizer(
       }
       return [...indexes].sort((a, b) => a - b);
     },
-    [active, pinned, keys],
+    [active, pinned, keys, moving],
   );
   // The conversation captures the reader before the virtual range changes.
   // All scroll writes (including following and restoring) stay with that owner.
@@ -222,5 +217,18 @@ export function useConversationVirtualizer(
           : element.scrollTop,
     );
   });
-  return { items, total, keys, virtualizer, syncOffset };
+  const measureEntry = useCallback(
+    (node: HTMLDivElement | null) => {
+      const cleanup = node && restore(node);
+      virtualizer.measureElement(node);
+      if (cleanup)
+        return () => {
+          cleanup();
+          virtualizer.measureElement(null);
+        };
+      return undefined;
+    },
+    [restore, virtualizer],
+  );
+  return { items, total, keys, virtualizer, syncOffset, measureEntry };
 }

@@ -134,7 +134,7 @@ export function useConversationViewport(
   const canWindow = windowHistory && !loading && !focusMessage;
   const windowed = canWindow && !showAllHistory;
   const [pinnedHistoryRows, setPinnedHistoryRows] = useState<readonly (string | null)[]>([]);
-  const { items, total, keys, virtualizer, syncOffset } = useConversationVirtualizer(
+  const { items, total, keys, virtualizer, syncOffset, measureEntry } = useConversationVirtualizer(
     conversationState,
     canWindow,
     visibleEntries,
@@ -491,7 +491,7 @@ export function useConversationViewport(
         <Entry
           key={entry.key}
           data-index={virtualIndex}
-          ref={virtualRows ? virtualizer.measureElement : undefined}
+          ref={virtualRows ? measureEntry : undefined}
           className={cn(
             (preserveReadingAnchor || isMarker) && 'conversation-entry',
             traceTurn && 'agent-turn',
@@ -568,7 +568,7 @@ export function useConversationViewport(
     missingEarlierHistory,
     stagedRows,
     virtualRows,
-    virtualizer,
+    measureEntry,
     forkIndex,
     firstMountedRow,
   ]);

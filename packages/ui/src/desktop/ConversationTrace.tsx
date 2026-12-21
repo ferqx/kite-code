@@ -331,6 +331,7 @@ export function ConversationTrace({
                 <TraceCollapsible
                   key={stepKey}
                   className="conversation-reasoning"
+                  data-disclosure-id={stepKey}
                   data-restored-expanded={
                     restoredExpanded.has(stepKey) ||
                     (!grouped && stepOpen === undefined && restoredExpanded.has(id)) ||
