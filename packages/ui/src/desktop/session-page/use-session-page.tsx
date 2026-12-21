@@ -33,6 +33,7 @@ import {
 import { ReadingStateCache } from '../reading-state';
 import { ScheduledTasks } from '../ScheduledTasks';
 import { SessionTabs } from '../SessionTabs';
+import { SessionTitleMenu } from '../Sidebar';
 import { UtilityBackLink } from '../UtilityBackLink';
 import { Button } from '../ui';
 import { Workbench } from '../Workbench';
@@ -642,6 +643,29 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       )}
     </>
   );
+  const titleWorkspace = useMemo(
+    () =>
+      conversationPage && !preparingConversation && props.selected
+        ? props.workspaces.find(
+            (workspace) =>
+              workspace.state === 'loaded' &&
+              workspace.sessions.some((session) => session.sessionId === props.selected),
+          )
+        : undefined,
+    [conversationPage, preparingConversation, props.selected, props.workspaces],
+  );
+  const titleSession = titleWorkspace?.sessions.find(
+    (session) => session.sessionId === props.selected,
+  );
+  const titleLabel =
+    headerSessionLabel === props.sessionLabel ? (
+      <strong>{props.sessionLabel}</strong>
+    ) : (
+      <strong>
+        <span aria-hidden="true">{headerSessionLabel}</span>
+        <span className="sr-only">{props.sessionLabel}</span>
+      </strong>
+    );
   const sessionHeader = (
     // biome-ignore lint/a11y/noStaticElementInteractions: Desktop uses the header surface for native window dragging.
     <header
@@ -662,13 +686,17 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
             <UtilityBackLink {...pluginBackLink} href="#plugin-directory" />
           ) : props.scheduledTasks ? null : props.workbench ? (
             <strong>{copy('workbench')}</strong>
-          ) : headerSessionLabel === props.sessionLabel ? (
-            <strong>{props.sessionLabel}</strong>
+          ) : titleSession && !titleSession.pendingFirstSend ? (
+            <SessionTitleMenu
+              key={titleSession.sessionId}
+              session={titleSession}
+              projectless={titleWorkspace?.projectless}
+              actions={navigation.actions}
+            >
+              {titleLabel}
+            </SessionTitleMenu>
           ) : (
-            <strong>
-              <span aria-hidden="true">{headerSessionLabel}</span>
-              <span className="sr-only">{props.sessionLabel}</span>
-            </strong>
+            titleLabel
           )}
         </div>
       </div>

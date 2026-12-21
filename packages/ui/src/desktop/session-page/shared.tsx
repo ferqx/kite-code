@@ -137,6 +137,7 @@ export function useNavigationCallbacks(
       outputLibrary: () => committed.current.props.actions.outputLibrary?.(),
       settings: () => committed.current.props.actions.settings?.(),
       connection: () => committed.current.props.actions.connection?.run(),
+      openProjectFolder: (id: string) => committed.current.props.actions.openProjectFolder?.(id),
       openProjectlessFolder: () => committed.current.props.actions.openProjectlessFolder?.(),
       openFile: (path: string) => committed.current.props.actions.openFile?.(path),
     }),
@@ -200,6 +201,7 @@ export function useNavigationCallbacks(
   const outputLibrary = !!props.actions.outputLibrary;
   const settings = !!props.actions.settings;
   const openFile = !!props.actions.openFile;
+  const openProjectFolder = !!props.actions.openProjectFolder;
   const openProjectlessFolder = !!props.actions.openProjectlessFolder;
   const connection = props.actions.connection?.label;
   const actions = useMemo<PageActions>(
@@ -228,6 +230,7 @@ export function useNavigationCallbacks(
       outputLibrary: outputLibrary ? callbacks.outputLibrary : undefined,
       settings: settings ? callbacks.settings : undefined,
       openFile: openFile ? callbacks.openFile : undefined,
+      openProjectFolder: openProjectFolder ? callbacks.openProjectFolder : undefined,
       openProjectlessFolder: openProjectlessFolder ? callbacks.openProjectlessFolder : undefined,
       connection:
         connection === undefined ? undefined : { label: connection, run: callbacks.connection },
@@ -257,6 +260,7 @@ export function useNavigationCallbacks(
       outputLibrary,
       settings,
       openFile,
+      openProjectFolder,
       openProjectlessFolder,
       connection,
       callbacks,

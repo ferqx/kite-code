@@ -917,6 +917,28 @@ body {
     align-items: center;
     flex: 1;
   }
+  .session-title-menu {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    gap: 6px;
+    padding: 4px 8px;
+    margin-left: -8px;
+    border-radius: 999px;
+    cursor: pointer;
+    user-select: none;
+    -webkit-app-region: no-drag;
+  }
+  .session-title-menu > svg {
+    flex: none;
+  }
+  .session-title-menu:is(:hover, [aria-expanded="true"]) {
+    background: var(--accent);
+  }
   .breadcrumb strong {
     white-space: nowrap;
     text-overflow: ellipsis;

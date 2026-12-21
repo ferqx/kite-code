@@ -83,6 +83,8 @@ export default {
   'pin': '固定',
   'pinned': '固定済み',
   'unread': '未読',
+  'projectFinder': 'Finder で表示',
+  'projectExplorer': 'エクスプローラーで表示',
   'folder': '作業フォルダーを開く',
   'rename': '名前を変更',
   'read': '既読にする',

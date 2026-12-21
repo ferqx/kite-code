@@ -713,9 +713,26 @@ export async function verifyWorkspaceName(
   await expect(actions).toHaveCount(2);
   await expect(actions.nth(0)).toHaveAccessibleName('Workspace 更多操作');
   await expect(actions.nth(1)).toHaveAccessibleName('在 Workspace 中新建对话');
+  const platform = theme === 'dark' ? 'windows' : 'macos';
+  await page.evaluate((value) => {
+    document.documentElement.dataset.platform = value;
+  }, platform);
   await row.click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Workspace 更多操作', exact: true });
-  await expect(menu.getByRole('menuitem')).toHaveText(['编辑名称', '移除项目']);
+  const folder = platform === 'macos' ? '在 Finder 中显示' : '在文件资源管理器中显示';
+  await expect(menu.getByRole('menuitem')).toHaveText(['编辑名称', folder, '移除项目']);
+  await menu.getByRole('menuitem', { name: folder }).click();
+  assert.deepEqual(
+    await page.evaluate(() => JSON.parse(document.documentElement.dataset.openedProject!)),
+    {
+      method: 'workspace.openProjectFolder',
+      generation: 1,
+      expectedStoreId: 'store',
+      workspaceId: 'w',
+    },
+  );
+  await expect(draft).toHaveValue('Draft A');
+  await row.click({ button: 'right' });
   await expect(row).toHaveAttribute('aria-expanded', expanded!);
   await menu.screenshot({ path: path.join(artifact, `sidebar-${theme}-rename-menu.png`) });
   await edit.click();

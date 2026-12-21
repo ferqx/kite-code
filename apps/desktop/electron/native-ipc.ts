@@ -947,7 +947,10 @@ export function registerNativeIpc(options: {
         if (!options.pickWorkspace) throw Error('native_host_operation_unavailable');
         const picked = await options.pickWorkspace(request.generation, caller);
         value = picked ? { kind: 'workspace.picked', workspaceId: picked.workspaceId } : null;
-      } else if (request.method === 'workspace.openFolder') {
+      } else if (
+        request.method === 'workspace.openFolder' ||
+        request.method === 'workspace.openProjectFolder'
+      ) {
         const host = options.previewFiles;
         if (!host) throw Error('native_host_operation_unavailable');
         const path = caller.workspaceFolderPath(request);

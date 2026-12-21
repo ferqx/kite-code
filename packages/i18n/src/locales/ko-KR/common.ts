@@ -83,6 +83,8 @@ export default {
   'pin': '고정',
   'pinned': '고정됨',
   'unread': '읽지 않음',
+  'projectFinder': 'Finder에서 보기',
+  'projectExplorer': '파일 탐색기에서 보기',
   'folder': '작업 폴더 열기',
   'rename': '이름 바꾸기',
   'read': '읽음으로 표시',

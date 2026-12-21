@@ -83,6 +83,8 @@ export default {
   'pin': 'Pin',
   'pinned': 'Pinned',
   'unread': 'Unread',
+  'projectFinder': 'Show in Finder',
+  'projectExplorer': 'Show in File Explorer',
   'folder': 'Open working folder',
   'rename': 'Rename',
   'read': 'Mark as read',

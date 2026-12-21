@@ -643,6 +643,23 @@ test('the summary opens the bound local folder and refuses stale or replaced tar
       viewSelection: selected.selection!.viewSelection!,
     };
     const send = (value: unknown) => handlers.get(nativeChannel)!(auth.event, value);
+    const projectRequest = {
+      method: 'workspace.openProjectFolder',
+      generation,
+      expectedStoreId: 'store',
+      workspaceId: 'w',
+    };
+    expect(await send(projectRequest)).toEqual({ ok: true, value: null });
+    expect(opened.shift()).toBe(project);
+    for (const invalid of [{ workspaceId: 'missing' }, { expectedStoreId: 'stale' }])
+      expect(await send({ ...projectRequest, ...invalid })).toEqual({
+        ok: false,
+        code: 'workspace_folder_unavailable',
+      });
+    expect(await send({ ...projectRequest, path: worktree })).toEqual({
+      ok: false,
+      code: 'invalid_native_request',
+    });
     const linked = { ...request, executionRootRevision: 'worktree-revision' };
     expect(selected.selection?.workspaceGit?.executionRootUri).toBe(pathToFileURL(worktree).href);
     expect(await send(request)).toEqual({ ok: true, value: null });

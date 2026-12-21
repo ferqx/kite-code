@@ -737,6 +737,7 @@ export async function invokeSettings(
       break;
     case 'workspace.remove':
     case 'workspace.pick':
+    case 'workspace.openProjectFolder':
     case 'workspace.openFolder':
       throw new ClientError('native_host_operation_required');
     case 'detach':

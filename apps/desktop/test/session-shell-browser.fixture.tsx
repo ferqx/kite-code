@@ -341,6 +341,10 @@ if (new URL(location.href).searchParams.has('rename-workspaces')) {
         revision: 0,
         content: '',
       };
+    if (input.method === 'workspace.openProjectFolder') {
+      document.documentElement.dataset.openedProject = JSON.stringify(input);
+      return null;
+    }
     if (input.method === 'workspace.rename') {
       localStorage.setItem(key(input.expectedStoreId, input.workspaceId), input.name);
       return control.bridge.request({ method: 'directory', generation: input.generation });
@@ -348,7 +352,7 @@ if (new URL(location.href).searchParams.has('rename-workspaces')) {
     const value = await request(input);
     if (value && 'workspaces' in value) return withNames(value);
     if (value && 'directory' in value && value.directory)
-      return { ...value, directory: withNames(value.directory) };
+      return { ...value, localFileReferences: true, directory: withNames(value.directory) };
     return value;
   };
 }

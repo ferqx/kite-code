@@ -357,6 +357,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   directory: [],
   detach: [],
   'workspace.pick': [],
+  'workspace.openProjectFolder': ['expectedStoreId', 'workspaceId'],
   'workspace.remove': ['workspaceId'],
   'workspace.openFolder': ['viewSelection', 'executionRootRevision'],
   'workspace.rename': ['expectedStoreId', 'workspaceId', 'name'],

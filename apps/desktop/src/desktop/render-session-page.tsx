@@ -822,6 +822,27 @@ export function renderSessionPage(
             ? openSummaryFolder
             : undefined,
         addWorkspace: requestAddWorkspace,
+        openProjectFolder:
+          bridge &&
+          state?.localFileReferences &&
+          !state.backgroundUnavailable &&
+          !state.callerUnavailable &&
+          directory &&
+          !directory.unavailable &&
+          directoryObservation?.generation === generation.current
+            ? (workspaceId) =>
+                void report(
+                  () =>
+                    bridge.request({
+                      method: 'workspace.openProjectFolder',
+                      generation: directoryObservation.generation,
+                      expectedStoreId: directory.storeId,
+                      workspaceId,
+                    }),
+                  true,
+                  displayText('activity', 'openFolder'),
+                )
+            : undefined,
         renameWorkspace:
           directory?.canRenameWorkspaces && directoryObservation?.generation === generation.current
             ? (workspaceId, trigger) => {

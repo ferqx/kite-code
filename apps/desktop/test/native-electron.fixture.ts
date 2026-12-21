@@ -104,7 +104,7 @@ async function verifyNativeSessionWindow(
   const expanded = await project.getAttribute('aria-expanded');
   assert.deepEqual(
     (await nativeMenu(project)).map((item) => item.label),
-    ['编辑名称', '移除项目'],
+    ['编辑名称', '在 Finder 中显示', '移除项目'],
   );
   assert.equal(await project.getAttribute('aria-expanded'), expanded);
   await nativeMenu(project, '编辑名称');
@@ -118,7 +118,7 @@ async function verifyNativeSessionWindow(
   await primary.getByRole('button', { name: 'Native fixture 更多操作' }).click();
   const more = primary.getByRole('menu', { name: 'Native fixture 更多操作' });
   await more.getByRole('menuitem', { name: '编辑名称' }).waitFor();
-  assert.equal(await more.locator('[role="menuitem"] svg').count(), 2);
+  assert.equal(await more.locator('[role="menuitem"] svg').count(), 3);
   await primary.keyboard.press('Escape');
   await more.waitFor({ state: 'detached' });
   await draft.click();

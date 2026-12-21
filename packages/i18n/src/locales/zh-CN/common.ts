@@ -83,6 +83,8 @@ export default {
   'pin': '置顶',
   'pinned': '已置顶',
   'unread': '未读',
+  'projectFinder': '在 Finder 中显示',
+  'projectExplorer': '在文件资源管理器中显示',
   'folder': '打开工作目录',
   'rename': '重命名',
   'read': '标记为已读',

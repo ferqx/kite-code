@@ -172,11 +172,33 @@ export function sidebarChanged(this: NativeCaller, storeId: string) {
 
 export function workspaceFolderPath(
   this: NativeCaller,
-  request: Extract<NativeRequest, { method: 'workspace.openFolder' }>,
+  request: Extract<
+    NativeRequest,
+    { method: 'workspace.openFolder' | 'workspace.openProjectFolder' }
+  >,
 ): string {
   this.assertGeneration(request.generation);
-  const snapshot = this.messageReadSnapshot();
   const observed = this.workspaceObservation;
+  if (request.method === 'workspace.openProjectFolder') {
+    const { workspaceId, expectedStoreId } = request;
+    if (
+      !this.localFileReferences ||
+      this.directoryUnavailable ||
+      this.observationUnavailable ||
+      observed?.generation !== request.generation ||
+      observed.storeId !== expectedStoreId ||
+      this.client.serverInfo?.storeId !== expectedStoreId ||
+      this.directory?.storeId !== expectedStoreId ||
+      isProjectlessWorkspace(workspaceId)
+    )
+      throw new ClientError('workspace_folder_unavailable');
+    const project = this.directory.workspaces.find(({ id }) => id === workspaceId);
+    const uri = project?.rootUri;
+    if (project?.rootUnavailable || !uri?.startsWith('file:'))
+      throw new ClientError('workspace_folder_unavailable');
+    return fileURLToPath(uri);
+  }
+  const snapshot = this.messageReadSnapshot();
   if (
     !this.localFileReferences ||
     request.viewSelection !== this.selection ||

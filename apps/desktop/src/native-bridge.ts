@@ -1401,6 +1401,12 @@ export type NativeRequest =
       method: 'state' | 'directory' | 'detach' | 'workspace.pick';
       generation: number;
     }
+  | {
+      method: 'workspace.openProjectFolder';
+      generation: number;
+      expectedStoreId: string;
+      workspaceId: string;
+    }
   | { method: 'workspace.remove'; generation: number; workspaceId: string }
   | {
       method: 'workspace.openFolder';

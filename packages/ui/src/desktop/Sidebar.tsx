@@ -225,6 +225,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
   mutationBusy?: boolean;
   onToggle: () => void;
   onNewSession?: (workspaceId: string) => void;
+  onProjectFolder?: PageActions['openProjectFolder'];
   onRename?: PageActions['renameWorkspace'];
   onRemove?: (workspaceId: string) => void;
 }) {
@@ -287,6 +288,22 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
           props.onRename?.(props.id, trigger);
         },
       });
+    if (props.onProjectFolder) {
+      const platform = globalThis.document?.documentElement.dataset.platform;
+      items.push({
+        id: 'folder',
+        label: copy(
+          platform === 'macos'
+            ? 'projectFinder'
+            : platform === 'windows'
+              ? 'projectExplorer'
+              : 'folder',
+        ),
+        icon: 'folder',
+        disabled: props.state === 'unavailable' || props.muted,
+        select: () => props.onProjectFolder?.(props.id),
+      });
+    }
     if (props.onRemove)
       items.push({
         id: 'remove',
@@ -331,7 +348,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
             </span>
           </SidebarNavigationButton>
           <span className="sidebar-actions">
-            {(props.onRemove || canRename) && (
+            {(props.onRemove || canRename || props.onProjectFolder) && (
               <DropdownMenu open={open} onOpenChange={changeOpen}>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -377,18 +394,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
   );
 });
 
-const SessionRow = memo(function SessionRow({
-  session,
-  selected,
-  onOpen,
-  onManage,
-  sessionMenu,
-  sessionSections,
-  trackSessionMove,
-  onOpenFolder,
-  mutationBusy,
-  onMenuState,
-}: {
+type SessionRowProps = {
   session: SessionSummary;
   selected: boolean;
   onOpen?: (id: string) => void;
@@ -399,26 +405,26 @@ const SessionRow = memo(function SessionRow({
   onOpenFolder?: () => void;
   mutationBusy?: boolean;
   onMenuState?: (id: string, open: boolean) => void;
-}) {
-  const copy = useTranslation('common');
+};
 
-  const [tooltipOpen, setTooltipOpen] = useState(false);
-  const awaitingInteraction = Boolean(session.pendingInteractions);
-  const runBusy = session.status === 'running' || session.status === 'waiting_execution';
-  const worktreeLabel =
-    session.worktreePreparation === 'creating'
-      ? copy('creating')
-      : session.worktreePreparation === 'cancelling'
-        ? copy('cancelTree')
-        : session.worktreePreparation === 'continuing'
-          ? copy('switchProject')
-          : undefined;
-  const statusLabel = (!runBusy && worktreeLabel) || sessionStatusLabel(session.status);
+function useSessionActions(
+  {
+    session,
+    onManage,
+    sessionMenu,
+    sessionSections,
+    trackSessionMove,
+    onOpenFolder,
+    mutationBusy,
+  }: SessionRowProps,
+  onVisibilityChange?: () => void,
+) {
+  const copy = useTranslation('common');
   const menuLabel = copy('actions', { name: session.displayName });
   const showPinned = !!sessionSections && !!session.pinned;
   const canPin = !!sessionMenu?.setPinned;
   const pinLabel = session.pinned ? copy('unpin') : copy('pin');
-  const pinWeight = session.pinned ? 'fill' : 'regular';
+  const pinWeight: 'fill' | 'regular' = session.pinned ? 'fill' : 'regular';
   const unreadLabel = sessionMenu ? copy('unread') : copy('recent');
   const canOrganize =
     !!sessionSections &&
@@ -438,19 +444,7 @@ const SessionRow = memo(function SessionRow({
     pointerAnchor,
     openAtPointer,
     openContextMenu,
-  } = useSidebarMenu(!hasMenu || mutationBusy, entries, () => setTooltipOpen(false));
-  const menuVisible = active && hasMenu && !mutationBusy;
-  const onContextMenu = hasMenu ? openAtPointer : undefined;
-  useLayoutEffect(() => {
-    if (!menuVisible) return;
-    onMenuState?.(session.sessionId, true);
-    return () => onMenuState?.(session.sessionId, false);
-  }, [menuVisible, onMenuState, session.sessionId]);
-
-  useEffect(() => {
-    if (open && (!hasMenu || mutationBusy)) changeOpen(false);
-  }, [open, hasMenu, mutationBusy, changeOpen]);
-
+  } = useSidebarMenu(!hasMenu || mutationBusy, entries, onVisibilityChange);
   function applyLayoutAction(action: () => void) {
     if (row.current) trackSessionMove?.(session.sessionId, row.current);
     action();
@@ -558,6 +552,164 @@ const SessionRow = memo(function SessionRow({
     }
     return items;
   }
+
+  return {
+    menuLabel,
+    showPinned,
+    canPin,
+    pinLabel,
+    pinWeight,
+    unreadLabel,
+    hasMenu,
+    row,
+    openingDialog,
+    open,
+    active,
+    changeOpen,
+    pointerAnchor,
+    openAtPointer,
+    openContextMenu,
+    togglePinned,
+    openDialog,
+    entries,
+  };
+}
+
+export function SessionTitleMenu({
+  session,
+  actions,
+  children,
+  projectless,
+}: {
+  session: SessionSummary;
+  actions: PageActions;
+  children: ReactNode;
+  projectless?: boolean;
+}) {
+  const busy =
+    actions.sessionMutationBusy || actions.pendingSessionMutationIds?.has(session.sessionId);
+  const { row, hasMenu, open, changeOpen, entries, menuLabel, openingDialog, openDialog } =
+    useSessionActions({
+      session,
+      selected: true,
+      onManage: actions.manageSession,
+      sessionMenu: actions.sessionMenu,
+      sessionSections: actions.sessionSections,
+      mutationBusy: busy,
+      onOpenFolder: projectless ? actions.openProjectlessFolder : undefined,
+    });
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelClick = useCallback(() => clearTimeout(timer.current), []);
+  useLayoutEffect(() => {
+    if (busy || !hasMenu) {
+      cancelClick();
+      if (open) changeOpen(false);
+    }
+  }, [busy, hasMenu, open, changeOpen, cancelClick]);
+  useLayoutEffect(() => cancelClick, [cancelClick]);
+  if (!hasMenu) return children;
+  return (
+    <DropdownMenu modal={false} open={open && !busy} onOpenChange={changeOpen}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className="session-title-menu"
+          aria-label={menuLabel}
+          disabled={busy}
+          ref={row}
+          onPointerDown={(event) => {
+            if (event.button === 0) {
+              event.preventDefault();
+              event.currentTarget.focus({ preventScroll: true });
+            }
+          }}
+          onClick={(event) => {
+            cancelClick();
+            if (
+              open ||
+              !actions.manageSession ||
+              !event.detail ||
+              !(event.target as Element).closest('strong')
+            )
+              changeOpen(!open);
+            else if (event.detail === 1) timer.current = setTimeout(() => changeOpen(true), 260);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') cancelClick();
+          }}
+          onBlur={cancelClick}
+          onDoubleClick={(event) => {
+            if (!actions.manageSession || !(event.target as Element).closest('strong')) return;
+            event.stopPropagation();
+            cancelClick();
+            changeOpen(false);
+            openDialog('rename');
+          }}
+        >
+          {children}
+          <HugeiconsIcon icon={ArrowDown01Icon} size={14} aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className="sidebar-menu session-menu"
+        aria-label={menuLabel}
+        onCloseAutoFocus={(event) => {
+          if (openingDialog.current) event.preventDefault();
+        }}
+      >
+        <SidebarMenuItems entries={entries} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const SessionRow = memo(function SessionRow(props: SessionRowProps) {
+  const { session, selected, onOpen, sessionMenu, mutationBusy, onMenuState } = props;
+  const copy = useTranslation('common');
+
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  const awaitingInteraction = Boolean(session.pendingInteractions);
+  const runBusy = session.status === 'running' || session.status === 'waiting_execution';
+  const worktreeLabel =
+    session.worktreePreparation === 'creating'
+      ? copy('creating')
+      : session.worktreePreparation === 'cancelling'
+        ? copy('cancelTree')
+        : session.worktreePreparation === 'continuing'
+          ? copy('switchProject')
+          : undefined;
+  const statusLabel = (!runBusy && worktreeLabel) || sessionStatusLabel(session.status);
+  const {
+    menuLabel,
+    showPinned,
+    canPin,
+    pinLabel,
+    pinWeight,
+    unreadLabel,
+    hasMenu,
+    row,
+    openingDialog,
+    open,
+    active,
+    changeOpen,
+    pointerAnchor,
+    openAtPointer,
+    openContextMenu,
+    togglePinned,
+    entries,
+  } = useSessionActions(props, () => setTooltipOpen(false));
+  const menuVisible = active && hasMenu && !mutationBusy;
+  const onContextMenu = hasMenu ? openAtPointer : undefined;
+  useLayoutEffect(() => {
+    if (!menuVisible) return;
+    onMenuState?.(session.sessionId, true);
+    return () => onMenuState?.(session.sessionId, false);
+  }, [menuVisible, onMenuState, session.sessionId]);
+
+  useEffect(() => {
+    if (open && (!hasMenu || mutationBusy)) changeOpen(false);
+  }, [open, hasMenu, mutationBusy, changeOpen]);
 
   return (
     <Tooltip open={tooltipOpen && !menuVisible} onOpenChange={setTooltipOpen}>
@@ -994,6 +1146,7 @@ const Workspace = memo(function Workspace({
     workspace: WorkspaceSummary;
     visibleSessions?: readonly SessionSummary[];
     onNewSession?: (workspaceId: string) => void;
+    onProjectFolder?: PageActions['openProjectFolder'];
     onRename?: PageActions['renameWorkspace'];
     onRemove?: (workspaceId: string) => void;
   }) {
@@ -1103,6 +1256,7 @@ const Workspace = memo(function Workspace({
         mutationBusy={props.mutationBusy}
         onToggle={toggleExpanded}
         onNewSession={props.onNewSession}
+        onProjectFolder={props.onProjectFolder}
         onRename={props.onRename}
         onRemove={props.onRemove}
       />
@@ -1160,6 +1314,7 @@ const Workspace = memo(function Workspace({
 
 /** Only granted operations are supplied by the entry point. Absence means unavailable. */
 export interface PageActions {
+  openProjectFolder?: (id: string) => void;
   openProjectlessFolder?: () => void;
   newSession?: () => void;
   resumeNewConversation?: () => void;
@@ -1351,6 +1506,7 @@ export function Sidebar({
         sessionMenu={workspace.state === 'loaded' ? actions.sessionMenu : undefined}
         onExpand={props.onExpand}
         onNewSession={actions.newWorkspaceSession}
+        onProjectFolder={workspace.projectless ? undefined : actions.openProjectFolder}
         onRename={workspace.projectless ? undefined : actions.renameWorkspace}
         onRemove={workspace.projectless ? undefined : actions.removeWorkspace}
         onOpenFolder={workspace.projectless ? actions.openProjectlessFolder : undefined}
