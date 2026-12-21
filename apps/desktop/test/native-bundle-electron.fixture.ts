@@ -223,7 +223,7 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   assert.ok(
     modelFacts.models.some((model) => model.id === 'fixed' && model.enabled && model.configured),
   );
-  const settings = await openSettingsCategory(page, '执行环境');
+  const settings = await openSettingsCategory(page, '常规');
   const editor = settings.getByRole('combobox', {
     name: '默认文件打开位置',
     exact: true,
@@ -362,7 +362,7 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   await page.getByRole('button', { name: '关闭标签页：变更', exact: true }).focus();
   await page.keyboard.press('Escape');
   await changesPanel.waitFor({ state: 'hidden' });
-  const reopenedSettings = await openSettingsCategory(page, '执行环境');
+  const reopenedSettings = await openSettingsCategory(page, '常规');
   assert.equal(
     (
       await reopenedSettings

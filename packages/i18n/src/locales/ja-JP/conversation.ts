@@ -105,9 +105,9 @@ export default {
   'nextSection': '次の部分',
   'cannotOpenFileCheckExistenceAndPermissions':
     'ファイルを開けません。存在と権限を確認してください。',
-  'appFailedToOpenFileCheckOr': '開けません。実行環境でアプリを確認または変更してください。',
-  'appUnavailableChooseAnotherInGeneral': 'アプリ利用不可。実行環境で選び直してください。',
-  'unsupportedFileTypeChangeAppInGeneral': '形式未対応。実行環境でアプリを変更してください。',
+  'appFailedToOpenFileCheckOr': '開けません。一般設定でアプリを確認または変更してください。',
+  'appUnavailableChooseAnotherInGeneral': 'アプリ利用不可。一般設定で選び直してください。',
+  'unsupportedFileTypeChangeAppInGeneral': '形式未対応。一般設定でアプリを変更してください。',
   'cannotOpenFolderCheckExistenceAndAccess':
     'フォルダーを開けません。存在と権限を確認してください。',
   'systemCouldNotOpenFolderRetry': 'フォルダーを開けません。再試行してください。',

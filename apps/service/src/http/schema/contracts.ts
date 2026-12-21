@@ -457,6 +457,12 @@ const modelSettingsMarker = z.strictObject({
   expectedReadSet: modelSettingsReadSet,
   operation: modelSettingsOperation,
 });
+const modelAlias = z
+  .string()
+  .min(1)
+  .max(120)
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: Display aliases must be single-line text.
+  .regex(/^[^\s\x00-\x1f\x7f](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?$/);
 const providerSettingsOperation = z.strictObject({
   kind: z.enum(['upsert', 'remove']).optional(),
   name: z
@@ -471,12 +477,26 @@ const providerSettingsOperation = z.strictObject({
   connectionId: etag.nullable(),
   baseURL: z.string().min(1).max(4096),
   modelNames: z.array(z.string().min(1).max(256)),
+  modelChanges: z
+    .array(
+      z.strictObject({
+        modelId: definitionId,
+        enabled: z.boolean().optional(),
+        newName: z.string().min(1).max(256).optional(),
+        alias: modelAlias.nullable().optional(),
+        contextWindowTokens: z.number().int().positive().nullable().optional(),
+      }),
+    )
+    .min(1)
+    .optional(),
+  effortChoices: providerEffortSelection.optional(),
   removeModelNames: z.array(z.string().min(1).max(256)).min(1).optional(),
   initialModelSettings: z
     .array(
       z.strictObject({
         name: z.string().min(1).max(256),
         enabled: z.boolean(),
+        alias: modelAlias.optional(),
         contextWindowTokens: z.number().int().positive().optional(),
       }),
     )
@@ -1044,6 +1064,7 @@ export const schemas = {
         provider: z.string().optional(),
         protocol: z.enum(['chat-completions', 'responses']).optional(),
         model: z.string().optional(),
+        alias: modelAlias.optional(),
         connectionId: etag.optional(),
         modelBindingDigest: etag.optional(),
         contextWindowTokens: z.number().int().positive().optional(),
@@ -1113,6 +1134,8 @@ export const schemas = {
       modelNames: true,
       removeModelNames: true,
       initialModelSettings: true,
+      modelChanges: true,
+      effortChoices: true,
       kind: true,
     }),
     secret: z.string().min(1).max(65536).optional(),
@@ -1124,6 +1147,8 @@ export const schemas = {
       modelNames: true,
       removeModelNames: true,
       initialModelSettings: true,
+      modelChanges: true,
+      effortChoices: true,
       kind: true,
     }),
     modelNames: z.array(z.string().min(1).max(256)).min(1),

@@ -323,6 +323,7 @@ try {
     );
     const toggle = settingsUi.getByRole('switch', { name: `启用模型 ${m.id}`, exact: true });
     await toggle.check();
+    await settingsUi.getByRole('button', { name: '保存提供商配置' }).click();
     await until(
       async () =>
         readConfiguration().models?.find((entry) => entry.id === m.id)?.enabled === true &&
@@ -345,6 +346,7 @@ try {
   assert.equal(await defaultToggle.isDisabled(), false);
   for (const enabled of [false, true]) {
     await defaultToggle.setChecked(enabled);
+    await settingsUi.getByRole('button', { name: '保存提供商配置' }).click();
     await until(
       async () => {
         const current = readConfiguration();
@@ -572,7 +574,7 @@ try {
   const original = unknown.providerSettingsSubmissions!.find((s) => s.phase === 'unknown')!;
   originals.push(original);
   counts.push(await app!.evaluate(() => (globalThis as ProviderFixtureGlobal).providerPhysical));
-  assert.equal(counts[0]!.filter((x) => x.method === 'POST').length, 5);
+  assert.equal(counts[0]!.filter((x) => x.method === 'POST').length, 5 + models.length + 2);
   assert.equal(counts[0]!.filter((x) => x.path.includes('/host-mutations/')).length, 0);
   const persisted = await app!.evaluate(
     (_, { home, commandId }) => {

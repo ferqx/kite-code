@@ -1,21 +1,25 @@
 import {
+  AiArtIcon,
+  AiBookIcon,
+  AiChat01Icon,
+  AiComputerIcon,
+  AiEditingIcon,
+  AiElementsIcon,
+  AiIdeaIcon,
+  AiImage01Icon,
+  AiSearch01Icon,
+  AiUserIcon,
+  AiVisionRecognitionIcon,
+  AiWebBrowsingIcon,
   BookOpen01Icon,
-  BotIcon,
-  BubbleChatIcon,
-  ComputerIcon,
-  Edit02Icon,
-  File01Icon,
   Folder01Icon,
   GitBranchIcon,
-  Globe02Icon,
-  Image02Icon,
   Search01Icon,
   Shield01Icon,
   ShieldAlertIcon,
   ShieldCheckIcon,
   TerminalIcon,
   UserQuestion01Icon,
-  Wrench01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { TranslationKey } from '@kite-ai/i18n';
@@ -755,15 +759,18 @@ export function toolIcon(message: Message) {
   if (isShellMessage(message)) return TerminalIcon;
   switch (message.toolName) {
     case 'generate_image':
+      return AiImage01Icon;
     case 'visualize':
+      return AiArtIcon;
     case 'view_images':
-      return Image02Icon;
+      return AiVisionRecognitionIcon;
     case 'read_file':
     case 'read_mcp_resource':
     case 'mcp.resources.read':
+      return BookOpen01Icon;
     case 'load_skill':
     case 'read_skill_resource':
-      return BookOpen01Icon;
+      return AiBookIcon;
     case 'search_skills':
     case 'search_tools':
     case 'tool_search':
@@ -772,23 +779,24 @@ export function toolIcon(message: Message) {
       return Search01Icon;
     case 'edit_file':
     case 'write_file':
-      return Edit02Icon;
+      return AiEditingIcon;
     case 'computer_execute':
-      return ComputerIcon;
+      return AiComputerIcon;
     case 'browser_execute':
       return browserControlIcon;
     case 'web_search':
+      return AiSearch01Icon;
     case 'web_fetch':
-      return Globe02Icon;
+      return AiWebBrowsingIcon;
     case 'follow_up_agent':
-      return BubbleChatIcon;
+      return AiChat01Icon;
     case 'task':
     case 'spawn_agent':
     case 'send_agent_message':
     case 'wait_agent_events':
     case 'list_agents':
     case 'interrupt_agent':
-      return BotIcon;
+      return AiUserIcon;
     case 'ask_user':
       return UserQuestion01Icon;
     case 'list_mcp_resources':
@@ -803,9 +811,9 @@ export function toolIcon(message: Message) {
     case 'planning.write':
     case 'planning.review':
     case 'planning.update':
-      return File01Icon;
+      return AiIdeaIcon;
     default:
-      return Wrench01Icon;
+      return AiElementsIcon;
   }
 }
 

@@ -5,6 +5,7 @@ import type { NativeProviderOperation } from './native-bridge';
 import { NativeContextWindowSelect } from './native-model-selectors';
 import {
   defaultModelWindow,
+  modelIdError,
   NativeProviderModelAddRow,
   useModelAddBatch,
 } from './native-provider-model-add';
@@ -26,14 +27,27 @@ export function useProviderModelDraft() {
     const timeout = setTimeout(() => setMessage(''), 3500);
     return () => clearTimeout(timeout);
   }, [message]);
-  const names = rows.map((row) => row.name);
-  const overrides = rows
-    .filter((row) => row.enabled || row.contextWindowTokens !== undefined)
+  const [idEdits, setIdEdits] = useState(new Map<string, string>());
+  const projected = rows.map((row) => ({ ...row, name: idEdits.get(row.name) ?? row.name }));
+  const names = projected.map((row) => row.name);
+  const errors = new Map<string, string>();
+  for (const [original, value] of idEdits) {
+    const error = modelIdError(
+      value,
+      rows.some((row) => row.name === value) || names.indexOf(value) !== names.lastIndexOf(value),
+    );
+    if (error) errors.set(original, error);
+  }
+  const overrides = projected
+    .filter((row) => !!row.alias || row.enabled || row.contextWindowTokens !== undefined)
     .map((row) =>
-      row.contextWindowTokens === undefined ? { name: row.name, enabled: row.enabled } : row,
+      row.contextWindowTokens === undefined
+        ? { name: row.name, enabled: row.enabled, ...(row.alias ? { alias: row.alias } : {}) }
+        : row,
     );
   function reset() {
     setRows([]);
+    setIdEdits(new Map());
     setEdited(false);
     setAdding(false);
     setMessage('');
@@ -49,7 +63,7 @@ export function useProviderModelDraft() {
     setAdding(false);
   }
   function confirmAdding(): { invalidKey?: number } | undefined {
-    const result = addForm.validate(new Set(names));
+    const result = addForm.validate(new Set([...names, ...rows.map((row) => row.name)]));
     if (!result.settings) return { invalidKey: result.invalidKey };
     setRows((previous) => [...previous, ...result.settings!]);
     setEdited(true);
@@ -60,7 +74,7 @@ export function useProviderModelDraft() {
     return undefined;
   }
   function include(ids: readonly string[], manual = false) {
-    const known = new Set(names);
+    const known = new Set([...names, ...rows.map((row) => row.name)]);
     const fresh = [...new Set(ids)].filter((name) => !known.has(name));
     if (fresh.length) {
       setRows((previous) => [...previous, ...fresh.map((name) => ({ name, enabled: false }))]);
@@ -80,11 +94,31 @@ export function useProviderModelDraft() {
   }, []);
   function remove(name: string) {
     setRows((previous) => previous.filter((row) => row.name !== name));
+    setIdEdits((prev) => {
+      const next = new Map(prev);
+      next.delete(name);
+      return next;
+    });
     setMessage('');
   }
   return {
     rows,
     names,
+    invalidIds: errors.size > 0,
+    idField(original: string) {
+      return {
+        value: idEdits.get(original) ?? original,
+        error: errors.get(original),
+        change(value: string) {
+          setIdEdits((prev) => {
+            const next = new Map(prev);
+            if (value === original) next.delete(original);
+            else next.set(original, value);
+            return next;
+          });
+        },
+      };
+    },
     adding,
     manualRevision,
     message,
@@ -201,6 +235,9 @@ export function NativeProviderModelDraft({
       label={label}
       models={rows.map((row) => ({
         id: row.name,
+        idField: draft.idField(row.name),
+        alias: row.alias,
+        rename: (alias) => change(row.name, { alias }),
         name: row.name,
         enabled: row.enabled,
         context: <DraftContext row={row} writing={writing} change={change} />,
@@ -267,6 +304,7 @@ export function NativeProviderModelDraft({
                       index={index}
                       disabled={writing}
                       onSubmit={confirm}
+                      onRemoveLast={onCancel}
                     />
                   ))}
                 </>

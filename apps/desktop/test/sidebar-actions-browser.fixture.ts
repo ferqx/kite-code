@@ -1847,6 +1847,10 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await settingsSearch.fill('工作树');
       await page.getByRole('button', { name: '执行环境', exact: true }).click();
       await expect(settingsSearch).toHaveValue('');
+      await expect(page.getByRole('combobox', { name: '默认文件打开位置' })).toHaveCount(0);
+      await settingsSearch.fill('默认文件打开位置');
+      await expect(settingsActions).toHaveText(['常规']);
+      await generalCategory.click();
       await expect(page.getByRole('combobox', { name: '默认文件打开位置' })).toBeVisible();
       await appearanceCategory.click();
       await expect(appearanceCategory).toHaveAttribute('aria-pressed', 'true');
@@ -1871,9 +1875,14 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       const day = 'rgb(255, 255, 255)';
       const night = 'rgb(29, 29, 29)';
       assert.deepEqual(previews, [[day, night], [day], [night]]);
+      const options = page.locator('.theme-options');
+      const selected = options.locator('.theme-option:has(input:checked)');
+      await expect(selected.locator('.theme-option-check')).toBeVisible();
+      await options.screenshot({ path: path.join(artifact, `theme-${theme}-system.png`) });
       await preview.nth(2).click();
       await expect(dark).toBeChecked();
       await expect(themeRoot).toHaveAttribute('data-theme', 'dark');
+      await expect(selected.locator('.theme-option-label')).toHaveText('深色');
       await dark.press('ArrowLeft');
       await expect(light).toBeFocused();
       await expect(light).toBeChecked();
@@ -1886,6 +1895,14 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await page.locator('.native-settings-rail').screenshot({
         path: path.join(artifact, `sidebar-${theme}-settings-color.png`),
       });
+      await page.setViewportSize({ width: 420, height: 740 });
+      await expect(options).toBeVisible();
+      assert.ok(await options.evaluate((el) => el.scrollWidth <= el.clientWidth));
+      await options.screenshot({ path: path.join(artifact, `theme-${theme}-compact.png`) });
+      await options.locator('.theme-option-label').nth(1).click();
+      await expect(light).toBeChecked();
+      await preview.first().click();
+      await expect(system).toBeChecked();
       await page.setViewportSize({ width: 800, height: 850 });
       const settingsBack = page.locator('.native-settings-back');
       await expect(settingsBack).toBeVisible();

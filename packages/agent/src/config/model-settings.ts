@@ -1,8 +1,72 @@
 const selectableEfforts = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultar']);
 export const modelEfforts: ReadonlySet<string> = new Set(['none', 'minimal', ...selectableEfforts]);
 
-/** Only the exact model names added by this upsert can receive initial preferences. */
+function validAlias(value: unknown) {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 120 &&
+    value.trim() === value &&
+    [...value].every((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127)
+  );
+}
+
+/** New rows use exact names, existing rows use route IDs. */
 export function validInitialModelSettings(operation: Record<string, unknown>): boolean {
+  if (operation.modelChanges !== undefined || operation.effortChoices !== undefined) {
+    if (
+      operation.kind !== 'upsert' ||
+      operation.provider === 'codex' ||
+      typeof operation.connectionId !== 'string'
+    )
+      return false;
+    if (
+      operation.effortChoices !== undefined &&
+      !validUserModelSetting({
+        kind: 'providerEfforts',
+        connectionId: operation.connectionId,
+        choices: operation.effortChoices,
+      })
+    )
+      return false;
+    if (operation.modelChanges !== undefined) {
+      const rows = operation.modelChanges;
+      if (!Array.isArray(rows) || !rows.length) return false;
+      const seen = new Set<string>();
+      for (const row of rows) {
+        if (
+          !row ||
+          typeof row !== 'object' ||
+          Array.isArray(row) ||
+          Object.keys(row).some(
+            (key) =>
+              !['modelId', 'enabled', 'contextWindowTokens', 'alias', 'newName'].includes(key),
+          ) ||
+          (row.enabled === undefined &&
+            row.contextWindowTokens === undefined &&
+            row.newName === undefined &&
+            row.alias === undefined) ||
+          (row.newName !== undefined &&
+            (typeof row.newName !== 'string' ||
+              !row.newName ||
+              row.newName.trim() !== row.newName ||
+              row.newName.length > 256 ||
+              /[\r\n]/.test(row.newName) ||
+              row.newName.includes(String.fromCharCode(0)))) ||
+          (row.alias !== undefined && row.alias !== null && !validAlias(row.alias)) ||
+          (row.enabled !== undefined && typeof row.enabled !== 'boolean') ||
+          !validUserModelSetting({
+            kind: 'contextWindow',
+            modelId: row.modelId,
+            contextWindowTokens: row.contextWindowTokens ?? null,
+          }) ||
+          seen.has(row.modelId)
+        )
+          return false;
+        seen.add(row.modelId);
+      }
+    }
+  }
   const settings = operation.initialModelSettings;
   if (settings === undefined) return true;
   if (
@@ -19,11 +83,14 @@ export function validInitialModelSettings(operation: Record<string, unknown>): b
     if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
     const { name, enabled, contextWindowTokens } = row;
     return (
-      Object.keys(row).every((key) => ['name', 'enabled', 'contextWindowTokens'].includes(key)) &&
+      Object.keys(row).every((key) =>
+        ['name', 'enabled', 'contextWindowTokens', 'alias'].includes(key),
+      ) &&
       typeof name === 'string' &&
       name.trim() === name &&
       !!name &&
       available.delete(name) &&
+      (row.alias === undefined || validAlias(row.alias)) &&
       typeof enabled === 'boolean' &&
       (contextWindowTokens === undefined ||
         (Number.isSafeInteger(contextWindowTokens) && contextWindowTokens > 0))

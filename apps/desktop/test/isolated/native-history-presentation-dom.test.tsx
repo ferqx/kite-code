@@ -73,7 +73,7 @@ test('message file failures use the current conversation Toast and retire old fi
         Object.assign(Error('fixture editor error'), { code: 'file_editor_open_failed' }),
       ),
     );
-    expect(toast()?.textContent).toContain('所选应用未能打开文件，请检查应用或在执行环境中更换。');
+    expect(toast()?.textContent).toContain('所选应用未能打开文件，请检查应用或在常规设置中更换。');
     expect(f.host.querySelector('.native-file-preview')).toBeNull();
     expect(opens()).toHaveLength(3);
   } finally {

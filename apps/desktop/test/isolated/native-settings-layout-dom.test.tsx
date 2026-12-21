@@ -121,6 +121,8 @@ test('settings routes share a retained list and a separate editor host in one wo
     }
 
     expect(button('网络与安全').closest('section')?.getAttribute('aria-label')).toBe('连接');
+    expect(button('执行环境').closest('section')?.getAttribute('aria-label')).toBe('Agent');
+    expect(target.querySelectorAll('.native-settings-rail nav section')).toHaveLength(3);
     expect(button('外观').closest('section')?.getAttribute('aria-label')).toBe('应用');
     await press(button('网络与安全'));
     expect(target.querySelector('[data-current-page]')?.textContent).toBe('network');

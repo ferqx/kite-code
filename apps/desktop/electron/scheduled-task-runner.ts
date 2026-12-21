@@ -72,7 +72,9 @@ export class ScheduledTaskRunner {
   private readonly legacyChecks = new Map<string, number>();
   private legacyCheckSequence = 0;
   private readonly client: AgentClient;
-  private readonly data: NativeScheduledTaskData & Pick<PrivateData, 'begin' | 'finish'>;
+  private readonly data: NativeScheduledTaskData &
+    Pick<PrivateData, 'begin' | 'finish'> &
+    Partial<Pick<PrivateData, 'configurations'>>;
   private readonly options: {
     clock?: ScheduledTaskClock;
     timeZone?: () => string;
@@ -82,7 +84,9 @@ export class ScheduledTaskRunner {
   };
   constructor(
     client: AgentClient,
-    data: NativeScheduledTaskData & Pick<PrivateData, 'begin' | 'finish'>,
+    data: NativeScheduledTaskData &
+      Pick<PrivateData, 'begin' | 'finish'> &
+      Partial<Pick<PrivateData, 'configurations'>>,
     options: {
       clock?: ScheduledTaskClock;
       timeZone?: () => string;
@@ -212,11 +216,25 @@ export class ScheduledTaskRunner {
     this.changed();
     return this.list();
   }
+  private pendingRemoval(storeId: string, modelId: string) {
+    return this.data
+      .configurations?.()
+      .some(
+        (row) =>
+          row.kind === 'provider' &&
+          row.input.expectedStoreId === storeId &&
+          row.detachModelIds?.includes(modelId),
+      );
+  }
   async toggle(id: string, enabled: boolean) {
     this.syncLocalClock();
     const task = this.data.scheduledTasks().find((task) => task.id === id);
     if (!task) throw Error('scheduled_task_missing');
     const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = task;
+    if (!task.modelId) {
+      if (enabled) throw Error('scheduled_model_unavailable');
+      return this.list();
+    }
     // Pausing must remain possible even when the configured model is unavailable.
     if (!enabled) {
       this.data.saveScheduledTask({ ...input, enabled }, this.clock.now());
@@ -265,6 +283,9 @@ export class ScheduledTaskRunner {
     )
       throw Error('scheduled_task_history_unverified');
     if (this.claimsPaused) throw Error('service_draining');
+    const current = this.data.scheduledTasks().find((task) => task.id === id);
+    if (current && this.pendingRemoval(current.storeId, current.modelId))
+      throw Error('configuration_mutation_pending');
     const run = this.data.claimScheduledTask(id, this.clock.now(), {
       manual: true,
       storeId: this.client.serverInfo?.storeId,
@@ -374,6 +395,7 @@ export class ScheduledTaskRunner {
       if (this.stopped || this.claimsPaused) return;
       if (!task.enabled || task.nextRunAt === null || task.nextRunAt > this.clock.now()) continue;
       if (task.storeId !== this.client.serverInfo?.storeId) continue;
+      if (this.pendingRemoval(task.storeId, task.modelId)) continue;
       const run = this.data.claimScheduledTask(task.id, this.clock.now(), {
         storeId: this.client.serverInfo?.storeId,
       });

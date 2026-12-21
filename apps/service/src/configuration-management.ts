@@ -48,12 +48,18 @@ import {
   providerConnectionId,
   providerConnectionName,
   providerModelNames,
+  providerRenameTargets,
   providerSettingsFacts,
   safeProviderEndpoint,
 } from './model-providers';
 import { modelRoleModelIds } from './model-roles';
 import type { NetworkPolicy } from './network-policy';
-import { type UserConfiguration, withoutProjectModels } from './user-configuration';
+import {
+  projectModelReferences,
+  routeId,
+  type UserConfiguration,
+  withoutProjectModels,
+} from './user-configuration';
 import {
   automaticWebSearchConfiguration,
   isSearchBindingId,
@@ -131,6 +137,7 @@ export interface ModelSettingsView extends ConfigurationLocation {
     provider?: string;
     protocol?: ModelProtocol;
     model?: string;
+    alias?: string;
     connectionId?: string;
     modelBindingDigest?: string;
     contextWindowTokens?: number;
@@ -704,15 +711,6 @@ export function createConfigurationManagement(options: {
         input.secret !== undefined
       )
         throw new AgentError('invalid_request');
-      if (
-        existing.some(
-          (model) => model.id === state.effective.modelId || model.id === state.user.value.modelId,
-        )
-      )
-        throw new AgentError('provider_default_model_in_use');
-      const roleIds = new Set(modelRoleModelIds(state.effective.modelRoles));
-      if (existing.some((model) => typeof model.id === 'string' && roleIds.has(model.id)))
-        throw new AgentError('provider_model_role_in_use');
     } else if (
       (operation.credential === 'replace') !== (input.secret !== undefined) ||
       (operation.credential === 'replace' && !input.secret?.trim()) ||
@@ -909,6 +907,9 @@ export function createConfigurationManagement(options: {
             const explicitModel = state.explicitModels.get(model.id);
             return {
               id: model.id,
+              ...(state.sources.get(model.id)?.alias
+                ? { alias: state.sources.get(model.id)?.alias }
+                : {}),
               protocol: modelProtocol(model.provider, model.protocol),
               enabled: model.enabled !== false,
               configured: diagnostics.length === 0,
@@ -1290,12 +1291,12 @@ export function createConfigurationManagement(options: {
                 createConfigurationSnapshot(effective);
                 if (effective.models?.some((model) => removedIds.has(model.id)))
                   throw new AgentError('provider_settings_override');
-                if (effective.modelId !== fresh.effective.modelId)
+                if (effective.modelId && removedIds.has(effective.modelId))
                   throw new AgentError('provider_default_model_in_use');
                 if (modelRoleModelIds(effective.modelRoles).some((id) => removedIds.has(id)))
                   throw new AgentError('provider_model_role_in_use');
               };
-              validateRemoval({ ...state.user.value, models });
+              validateRemoval(projectModelReferences(state.user.value, models));
               configurationState = 'outcome_unknown';
               let result: ReturnType<typeof updateConfigurationFile>;
               try {
@@ -1345,22 +1346,18 @@ export function createConfigurationManagement(options: {
                 throw new AgentError('provider_settings_override');
               if (removedModels.length !== removeNames.length)
                 throw new AgentError('provider_settings_override');
-              if (
-                removedModels.some(
-                  (model) =>
-                    model.id === state.effective.modelId || model.id === state.user.value.modelId,
-                )
-              )
-                throw new AgentError('provider_default_model_in_use');
-              if (modelRoleModelIds(state.effective.modelRoles).some((id) => removedIds.has(id)))
-                throw new AgentError('provider_model_role_in_use');
             }
             // A directory refresh never changes an existing protocol implicitly.
             const protocol = modelProtocol(provider.id, operation.protocol ?? connection?.protocol);
             if (connection && provider.id === 'openai' && protocol !== connection.protocol)
               throw new AgentError('provider_protocol_locked');
             let names = providerModelNames(operation.modelNames);
-            if (!names.length && !removeNames.length) {
+            if (
+              !names.length &&
+              !removeNames.length &&
+              !operation.modelChanges &&
+              operation.effortChoices === undefined
+            ) {
               const secret =
                 operation.credential === 'replace'
                   ? input.secret
@@ -1400,7 +1397,52 @@ export function createConfigurationManagement(options: {
               else delete model.credentialRef;
               changed.push(model);
             }
-            const existingNames = new Set(changed.map((model) => model.model));
+            const aliases = new Map<string, string | null>();
+            const priorNames = new Map<string, string>();
+            const preferences = new Map(operation.modelChanges?.map((row) => [row.modelId, row]));
+            const originalRows = new Map(changed.map((row) => [row.id, row]));
+            const targets = providerRenameTargets(operation, existing, names);
+            for (const [id, patch] of preferences) {
+              const model = originalRows.get(id);
+              if (!model) throw new AgentError('provider_settings_override');
+              const next = targets.get(id);
+              if (next) {
+                if (typeof model.providerName !== 'string')
+                  throw new AgentError('provider_settings_override');
+                removedIds.add(id);
+                const newId = routeId(model.providerName, next);
+                priorNames.set(newId, String(model.model));
+                model.id = newId;
+                model.model = next;
+              }
+              if (patch.alias !== undefined) aliases.set(String(model.id), patch.alias);
+              if (patch.enabled !== undefined) model.enabled = patch.enabled;
+              const value = patch.contextWindowTokens;
+              if (value !== undefined) {
+                const selected = state.effective.models?.find((entry) => entry.id === id);
+                if (
+                  !selected ||
+                  !contextSettings(
+                    selected,
+                    state.explicitModels.get(id),
+                    state.sources.get(id),
+                    true,
+                  ).contextWindowEditable
+                )
+                  throw new ConfigurationError('model_settings_override');
+                const caps: JsonObject = { ...(model.modelCapabilities as JsonObject | undefined) };
+                if (value === null) delete caps.contextWindowTokens;
+                else caps.contextWindowTokens = value;
+                if (Object.keys(caps).length) model.modelCapabilities = caps;
+                else delete model.modelCapabilities;
+              }
+            }
+            const effort =
+              operation.effortChoices === undefined
+                ? undefined
+                : { connectionId, choices: operation.effortChoices };
+            const effortEdit = effort ? providerEffortEdit(state.user.value, effort) : undefined;
+            const existingNames = new Set(existing.map((model) => model.model));
             if (operation.initialModelSettings?.some((row) => existingNames.has(row.name)))
               throw new AgentError('invalid_request');
             const additions = userConfiguration.createModels(
@@ -1411,6 +1453,7 @@ export function createConfigurationManagement(options: {
             const initial = new Map(operation.initialModelSettings?.map((row) => [row.name, row]));
             for (const identity of additions) {
               const preference = initial.get(identity.model);
+              if (preference?.alias) aliases.set(identity.id, preference.alias);
               const model: JsonObject = {
                 ...identity,
                 provider: provider.id,
@@ -1459,6 +1502,14 @@ export function createConfigurationManagement(options: {
                   configured(actual).length
                 )
                   throw new AgentError('provider_settings_override');
+                const priorName = priorNames.get(String(model.id));
+                const patch = preferences.get(
+                  priorName ? routeId(String(model.providerName), priorName) : String(model.id),
+                );
+                if (patch?.enabled !== undefined && (actual.enabled !== false) !== patch.enabled)
+                  throw new AgentError('provider_settings_override');
+                if (patch?.contextWindowTokens !== undefined)
+                  verifyContextWindow(actual, patch.contextWindowTokens);
                 const preference = initial.get(String(model.model));
                 if (preference && (actual.enabled !== false) !== preference.enabled)
                   throw new AgentError('provider_settings_override');
@@ -1472,7 +1523,7 @@ export function createConfigurationManagement(options: {
                 throw new AgentError('model_settings_default_unconfigured');
             };
             // Preflight the complete candidate before either publication medium is touched.
-            validate({ ...state.user.value, models });
+            validate(projectModelReferences(state.user.value, models, priorNames));
             if (operation.credential === 'replace') {
               credentialState = 'outcome_unknown';
               const stored = await options.modelVault.put(input.secret!);
@@ -1492,12 +1543,20 @@ export function createConfigurationManagement(options: {
             try {
               result = userConfiguration.update({
                 ifMatch,
+                aliases,
+                priorNames,
                 searchCredential:
                   storedRef && input.secret
                     ? searchCredentialHint(baseURL, storedRef, input.secret)
                     : undefined,
-                operations: [{ kind: 'set', path: ['models'], value: models }],
-                validateCandidate: validate,
+                operations: [
+                  { kind: 'set', path: ['models'], value: models },
+                  ...(effortEdit ? [effortEdit] : []),
+                ],
+                validateCandidate(candidate) {
+                  validate(candidate);
+                  if (effort) verifyProviderEfforts(candidate, effort);
+                },
                 validatePublication() {
                   assertReadSet(input.expectedReadSet);
                 },
@@ -1563,10 +1622,12 @@ export function createConfigurationManagement(options: {
             if (operation.role !== 'fast') throw new ConfigurationError('invalid_user_model_role');
             if (operation.value === null) {
               roleValue = null;
-              operations =
-                state.user.value.modelRoles === undefined
-                  ? []
-                  : [{ kind: 'remove', path: ['modelRoles'] }];
+              if (state.user.value.modelRoles === undefined) {
+                if (state.effective.modelRoles?.fast)
+                  throw new ConfigurationError('model_settings_override');
+                return { etag: ifMatch, postReadSet: { ...input.expectedReadSet } };
+              }
+              operations = [{ kind: 'remove', path: ['modelRoles'] }];
             } else {
               const normalized = normalizeModelRoleValue(operation.value);
               const validateTarget = (target: ModelRoleTargetConfiguration) => {

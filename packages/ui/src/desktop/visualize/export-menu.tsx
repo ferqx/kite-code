@@ -1,11 +1,12 @@
-import type { VisualParams, VisualRevision } from '@kite-ai/client/visualize';
 import {
-  CheckIcon,
-  CopySimpleIcon,
-  DownloadSimpleIcon,
-  FileCsvIcon,
-  FileHtmlIcon,
-} from '@phosphor-icons/react';
+  Copy01Icon,
+  Csv01Icon,
+  Download04Icon,
+  HtmlFile01Icon,
+  Tick02Icon,
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import type { VisualParams, VisualRevision } from '@kite-ai/client/visualize';
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   DropdownMenu,
@@ -83,7 +84,7 @@ export function ExportMenu({
     }
   }
 
-  const Icon = status === 'copied' ? CheckIcon : DownloadSimpleIcon;
+  const icon = status === 'copied' ? Tick02Icon : Download04Icon;
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={toggle}>
       <DropdownMenuTrigger
@@ -94,7 +95,7 @@ export function ExportMenu({
         aria-busy={status === 'copying' || undefined}
         disabled={disabled}
       >
-        <Icon size={17} />
+        <HugeiconsIcon icon={icon} size={17} />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
@@ -105,7 +106,7 @@ export function ExportMenu({
           disabled={!writeImage || status === 'copying'}
           onSelect={() => void copy()}
         >
-          <CopySimpleIcon aria-hidden="true" />
+          <HugeiconsIcon icon={Copy01Icon} aria-hidden="true" />
           <span>{localize('copyImage')}</span>
         </DropdownMenuItem>
         <DropdownMenuItem
@@ -114,7 +115,7 @@ export function ExportMenu({
             void exportVisual(row, params, point).catch(() => fail(localize('exportFailedRetry')));
           }}
         >
-          <FileHtmlIcon aria-hidden="true" />
+          <HugeiconsIcon icon={HtmlFile01Icon} aria-hidden="true" />
           <span>{localize('interactiveHTML')}</span>
         </DropdownMenuItem>
         {row.template === 'chart' && (
@@ -128,7 +129,7 @@ export function ExportMenu({
               }
             }}
           >
-            <FileCsvIcon aria-hidden="true" />
+            <HugeiconsIcon icon={Csv01Icon} aria-hidden="true" />
             <span>{localize('chartDataCSV')}</span>
           </DropdownMenuItem>
         )}

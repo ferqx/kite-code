@@ -1,21 +1,21 @@
 import {
+  ArrowDown01Icon,
+  BarChartIcon,
+  Cancel01Icon,
+  DragDropVerticalIcon,
+  RefreshIcon,
+  SidebarLeft01Icon,
+  TextIcon,
+  Tick02Icon,
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
+import {
   type VisualParams,
   type VisualRevision,
   validVisualParams,
   visualFields,
   visualNames,
 } from '@kite-ai/client/visualize';
-import {
-  ArrowCounterClockwiseIcon,
-  CaretDownIcon,
-  ChartBarIcon,
-  CheckIcon,
-  DotsSixVerticalIcon,
-  type Icon,
-  SidebarSimpleIcon,
-  TextTIcon,
-  XIcon,
-} from '@phosphor-icons/react';
 import { type MouseEvent, useId, useRef, useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 import { displayText, useTranslation } from '../i18n';
@@ -125,13 +125,13 @@ const words: Record<string, string> = {
 };
 export function Tool({
   label,
-  icon: Shape,
+  icon,
   active,
   disabled,
   onClick,
 }: {
   label: string;
-  icon: Icon;
+  icon: IconSvgElement;
   active?: boolean;
   disabled?: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
@@ -146,7 +146,7 @@ export function Tool({
       aria-pressed={active}
       onClick={onClick}
     >
-      <Shape size={17} />
+      <HugeiconsIcon icon={icon} size={17} />
     </button>
   );
 }
@@ -181,7 +181,7 @@ export function Mode({
   );
 }
 
-const iconFor = { composer: TextTIcon, sidebar: SidebarSimpleIcon, chart: ChartBarIcon };
+const iconFor = { composer: TextIcon, sidebar: SidebarLeft01Icon, chart: BarChartIcon };
 export const titleOf = (row: VisualRevision, rows: readonly VisualRevision[]) =>
   row.template === 'chart' ||
   rows.some((r) => r.template === row.template && r.objectId !== row.objectId)
@@ -243,7 +243,7 @@ function History({
       {groups.length > 1 ? (
         <div className="kv-tabs" role="tablist" aria-label={localize('designObject')}>
           {groups.map((row, i) => {
-            const Shape = iconFor[row.template];
+            const icon = iconFor[row.template];
             return (
               <button
                 type="button"
@@ -271,7 +271,7 @@ function History({
                   document.getElementById(prefix + target)?.focus({ preventScroll: true });
                 }}
               >
-                <Shape size={15} />
+                <HugeiconsIcon icon={icon} size={15} />
                 {titleOf(row, rows)}
               </button>
             );
@@ -309,7 +309,7 @@ function History({
                   </small>
                 )}
               </span>
-              {row.id === current.id && <CheckIcon size={15} />}
+              {row.id === current.id && <HugeiconsIcon icon={Tick02Icon} size={15} />}
               <small>{summary(row, parent)}</small>
               {style && (
                 <small>
@@ -360,7 +360,7 @@ export function Versions({
             {titleOf(row, rows)} {localize('draftNumberPrefix')} {row.version}{' '}
             {localize('draftSuffix')}
           </span>
-          <CaretDownIcon size={14} />
+          <HugeiconsIcon icon={ArrowDown01Icon} size={14} />
         </PopoverTrigger>
         <PopoverContent
           ref={content}
@@ -418,14 +418,10 @@ export function Inspector({
   return (
     <InspectorPopup title={title} anchor={anchor} expanded={expanded} close={close}>
       <div className="kv-handle">
-        <DotsSixVerticalIcon size={16} />
+        <HugeiconsIcon icon={DragDropVerticalIcon} size={16} />
         <strong>{title}</strong>
-        <Tool
-          label={localize('resetParameters')}
-          icon={ArrowCounterClockwiseIcon}
-          onClick={reset}
-        />
-        <Tool label={localize('collapseParameters')} icon={XIcon} onClick={close} />
+        <Tool label={localize('resetParameters')} icon={RefreshIcon} onClick={reset} />
+        <Tool label={localize('collapseParameters')} icon={Cancel01Icon} onClick={close} />
       </div>
       <div className="kv-grid">
         {Object.entries(params)
@@ -476,7 +472,9 @@ export function Inspector({
                         aria-pressed={k === value}
                         onClick={() => patch({ accent: k })}
                       >
-                        {k === value && <CheckIcon size={14} weight="bold" />}
+                        {k === value && (
+                          <HugeiconsIcon icon={Tick02Icon} size={14} strokeWidth={2} />
+                        )}
                       </button>
                     ))}
                   </div>

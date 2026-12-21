@@ -1,4 +1,4 @@
-import { ArrowRight01Icon, Search01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
+import { AiElementsIcon, ArrowRight01Icon, Search01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   parseDecimal64,
@@ -554,7 +554,7 @@ function RequestTool({ tool }: { tool: Record<string, unknown> }) {
         />
         <HugeiconsIcon
           className="trajectory-request-tool-icon"
-          icon={Wrench01Icon}
+          icon={AiElementsIcon}
           aria-hidden="true"
         />
         <span className="trajectory-request-tool-copy">

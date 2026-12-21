@@ -1,5 +1,5 @@
 import {
-  AlarmClockIcon,
+  AiSchedulingIcon,
   ComputerIcon,
   Delete02Icon,
   Folder01Icon,
@@ -82,7 +82,7 @@ export function ScheduledTaskCard({
       aria-label={task.name}
       aria-busy={pending}
     >
-      <HugeiconsIcon className="scheduled-card-icon" icon={AlarmClockIcon} aria-hidden="true" />
+      <HugeiconsIcon className="scheduled-card-icon" icon={AiSchedulingIcon} aria-hidden="true" />
       <header className="scheduled-card-title">
         <h2>
           <NativeButton
@@ -171,7 +171,7 @@ export function ScheduledTaskCard({
               )}
               {onRunNow && (
                 <DropdownMenuItem
-                  disabled={pending}
+                  disabled={pending || task.draft?.modelId === ''}
                   onSelect={() => void perform(() => onRunNow(task.id))}
                 >
                   <HugeiconsIcon icon={PlayIcon} aria-hidden="true" />
@@ -180,7 +180,7 @@ export function ScheduledTaskCard({
               )}
               {onToggle && (
                 <DropdownMenuItem
-                  disabled={pending}
+                  disabled={pending || task.draft?.modelId === ''}
                   onSelect={() => void perform(() => onToggle(task.id, task.status !== 'active'))}
                 >
                   <HugeiconsIcon

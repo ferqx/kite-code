@@ -1,4 +1,4 @@
-import { ArrowDown01Icon, BulbIcon } from '@hugeicons/core-free-icons';
+import { AiBrain01Icon, ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { browserControlIcon } from './browser-control-icon';
@@ -213,7 +213,7 @@ export function ConversationTrace({
     ? browserControlIcon
     : firstTool
       ? toolIcon(firstTool)
-      : BulbIcon;
+      : AiBrain01Icon;
   const panelId = useId();
   const firstKey = first?.presentationKey ?? first?.id;
   // A running singleton can acquire a group disclosure while its details are
@@ -314,7 +314,7 @@ export function ConversationTrace({
                     {!grouped && thinking && showProgress ? (
                       <TraceProgress />
                     ) : (
-                      <HugeiconsIcon icon={BulbIcon} />
+                      <HugeiconsIcon icon={AiBrain01Icon} />
                     )}
                   </TraceIcon>
                   <TraceTitle aria-live={grouped ? undefined : 'polite'}>

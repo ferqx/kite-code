@@ -29,7 +29,7 @@ function object(
   return row;
 }
 function validate(raw: unknown, commandId: string): void {
-  const row = object(raw, ['kind', 'input', 'state']);
+  const row = object(raw, ['kind', 'input', 'state'], ['detachModelIds']);
   if (row.kind !== 'model' && row.kind !== 'provider') throw Error();
   const provider = row.kind === 'provider';
   const input = object(
@@ -59,13 +59,33 @@ function validate(raw: unknown, commandId: string): void {
     ? object(
         input.operation,
         ['provider', 'connectionId', 'baseURL', 'modelNames', 'credential'],
-        ['protocol', 'kind', 'name', 'removeModelNames', 'initialModelSettings'],
+        [
+          'protocol',
+          'kind',
+          'name',
+          'removeModelNames',
+          'initialModelSettings',
+          'modelChanges',
+          'effortChoices',
+        ],
       )
     : object(
         input.operation,
         ['kind'],
         ['modelId', 'enabled', 'contextWindowTokens', 'connectionId', 'choices'],
       );
+  const detached = row.detachModelIds;
+  if (
+    detached !== undefined &&
+    (!provider ||
+      (operation.kind !== 'remove' && !operation.removeModelNames) ||
+      !Array.isArray(detached) ||
+      !detached.length ||
+      detached.length > 128 ||
+      new Set(detached).size !== detached.length ||
+      !detached.every(modelId))
+  )
+    throw Error();
   if (provider) {
     if (
       (operation.kind !== undefined && !oneOf(operation.kind, ['upsert', 'remove'])) ||

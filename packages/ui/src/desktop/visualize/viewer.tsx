@@ -1,17 +1,17 @@
 import {
+  ArrowDown01Icon,
+  ArrowExpand01Icon,
+  ArrowShrink01Icon,
+  ArrowUp01Icon,
+  Cancel01Icon,
+  LayoutTwoColumnIcon,
+  SlidersHorizontalIcon,
+} from '@hugeicons/core-free-icons';
+import {
   type VisualParams,
   type VisualRevision,
   validVisualParams,
 } from '@kite-ai/client/visualize';
-import {
-  ArrowsInSimpleIcon,
-  ArrowsOutSimpleIcon,
-  CaretDownIcon,
-  CaretUpIcon,
-  ColumnsIcon,
-  SlidersHorizontalIcon,
-  XIcon,
-} from '@phosphor-icons/react';
 import {
   Component,
   type CSSProperties,
@@ -214,7 +214,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
             {!compare && rows.length > 1 && (
               <Tool
                 label={localize('compareVersions')}
-                icon={ColumnsIcon}
+                icon={LayoutTwoColumnIcon}
                 onClick={toggleCompare}
               />
             )}
@@ -255,7 +255,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
         <span className="kv-expand">
           <Tool
             label={expanded ? localize('exitZoom') : localize('enlargePreview')}
-            icon={expanded ? ArrowsInSimpleIcon : ArrowsOutSimpleIcon}
+            icon={expanded ? ArrowShrink01Icon : ArrowExpand01Icon}
             onClick={() => {
               open(undefined);
               change({ collapsed: false });
@@ -266,7 +266,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
         {!expanded && !compare && (
           <Tool
             label={state.collapsed ? localize('expandPreview') : localize('collapsePreview')}
-            icon={state.collapsed ? CaretDownIcon : CaretUpIcon}
+            icon={state.collapsed ? ArrowDown01Icon : ArrowUp01Icon}
             onClick={() => {
               open(undefined);
               inspect(undefined);
@@ -305,7 +305,11 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
               <strong>{localize('compareVersions')}</strong>
               <div className="kv-actions">
                 {windowTools()}
-                <Tool label={localize('endComparison')} icon={XIcon} onClick={toggleCompare} />
+                <Tool
+                  label={localize('endComparison')}
+                  icon={Cancel01Icon}
+                  onClick={toggleCompare}
+                />
               </div>
             </div>
           )}

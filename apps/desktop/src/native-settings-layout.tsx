@@ -1,6 +1,7 @@
 import {
   Button,
   Input,
+  SettingsActionIcon,
   SettingsNavigationIcon,
   SidebarNavigationAction,
   SidebarNavigationHeading,
@@ -44,7 +45,7 @@ export function NativeSettingsLayout({
 
   const [showCategories, setShowCategories] = useState(false);
   const categories = {
-    general: { label: copy('general'), icon: 'general' },
+    general: { label: copy('general'), icon: 'preferences' },
     network: { label: copy('network'), icon: 'network' },
     appearance: { label: copy('appearance'), icon: 'appearance' },
     providers: { label: copy('providers'), icon: 'providers' },
@@ -55,17 +56,16 @@ export function NativeSettingsLayout({
 
   const groups = [
     { label: copy('app'), pages: ['general', 'appearance'] },
-    { label: copy('settingsAgent'), pages: ['modelRoles', 'tools'] },
-    { label: copy('settingsWorkspace'), pages: ['environment'] },
+    { label: copy('settingsAgent'), pages: ['modelRoles', 'tools', 'environment'] },
     { label: copy('settingsConnections'), pages: ['providers', 'network'] },
   ] as const;
   const [search, setSearch] = useState('');
   const settings = useTranslation('settings');
   const language = useTranslation('language');
   const keywords = {
-    general: [language('language')],
+    general: [language('language'), copy('openWith')],
     appearance: [copy('theme')],
-    environment: [copy('openWith'), copy('shell'), copy('defaultTree')],
+    environment: [copy('shell'), copy('defaultTree')],
     tools: [
       copy('computerControl'),
       copy('browserControl'),
@@ -176,7 +176,7 @@ export function NativeSettingsLayout({
           disabled={navigationDisabled}
           onClick={onClose}
         >
-          <CloseIcon />
+          <SettingsActionIcon name="clear" />
         </Button>
       </header>
       <aside className="native-settings-rail">
@@ -206,13 +206,7 @@ export function NativeSettingsLayout({
                 return (
                   <SidebarNavigationAction
                     key={key}
-                    icon={
-                      icon === 'appearance' ? (
-                        <AppearanceIcon />
-                      ) : (
-                        <SettingsNavigationIcon name={icon} />
-                      )
-                    }
+                    icon={<SettingsNavigationIcon name={icon} />}
                     aria-pressed={page === key}
                     disabled={navigationDisabled}
                     onClick={() => {
@@ -241,29 +235,5 @@ export function NativeSettingsLayout({
         </div>
       </div>
     </div>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.7}
-      strokeLinecap="round"
-    >
-      <path d="m6 6 12 12M18 6 6 18" />
-    </svg>
-  );
-}
-
-function AppearanceIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}>
-      <circle cx="12" cy="12" r="8" />
-      <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" />
-    </svg>
   );
 }

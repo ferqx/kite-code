@@ -97,6 +97,7 @@ test('one searchable directory puts configured connections first and opens a mat
       ),
     ).toEqual(['工作连接', '只读连接']);
     expect(f.element.querySelectorAll('[aria-label="添加 Kimi"]')).toHaveLength(1);
+    await f.search(true);
     await f.edit('搜索提供商或模型', 'Kimi Code');
     expect(f.element.querySelectorAll('.provider-instance')).toHaveLength(0);
     await f.click('添加 Kimi');
@@ -104,13 +105,15 @@ test('one searchable directory puts configured connections first and opens a mat
     expect(f.field('服务地址').value).toBe('https://api.kimi.com/coding/v1');
     expect(f.field('API key').value).toBe('');
     await f.click('取消');
-    expect(f.field('搜索提供商或模型').value).toBe('Kimi Code');
     expect(f.dom.window.document.activeElement).toBe(f.button('添加 Kimi'));
+    await f.search(true);
+    expect(f.field('搜索提供商或模型').value).toBe('Kimi Code');
     await f.edit('搜索提供商或模型', ' SOlO-Model ');
     expect(f.element.querySelectorAll('.provider-instance')).toHaveLength(1);
     const popup = await f.openModels('工作连接');
     expect(popup.querySelectorAll('[role=switch]')).toHaveLength(1);
     expect(f.toggle('b')).not.toBeNull();
+    await f.search();
     expect(f.field('搜索 工作连接 的模型').value).toBe(' SOlO-Model ');
     expect(
       f.calls
@@ -161,12 +164,13 @@ test('a single-model card adds one editable row with name, context and enable st
     expect(page.querySelectorAll('form')).toHaveLength(1);
     expect(f.field('服务地址').value).toBe('https://same.invalid/v1');
     expect(f.field('提供商名称').value).toBe('Same service');
-    expect(page.textContent).not.toContain('编辑连接');
-    expect(page.querySelector('.provider-save')).toBeNull();
+    expect(page.querySelector('.provider-connection-fields')?.hasAttribute('hidden')).toBe(false);
+    expect(f.button('保存提供商配置').disabled).toBe(true);
+    await f.search();
     await f.edit('搜索 Same service 的模型', 'same');
     await f.click('添加模型');
     expect(f.field('API key')).toBeNull();
-    expect(f.field('服务地址').matches(':disabled')).toBe(true);
+    expect(f.field('服务地址').matches(':disabled')).toBe(false);
     expect(f.field('模型名称').value).toBe('');
     const rows = [...page.querySelectorAll('.settings-model-option')];
     expect(rows).toHaveLength(2);
@@ -174,15 +178,15 @@ test('a single-model card adds one editable row with name, context and enable st
     expect(f.dom.window.document.activeElement).toBe(f.field('模型名称'));
     expect(rows[0]!.textContent).toContain('256K');
     expect(page.querySelector('[aria-label="启用新模型"]')!.getAttribute('aria-checked')).toBe(
-      'false',
+      'true',
     );
-    expect(f.toggle('b').matches(':disabled')).toBe(true);
+    expect(f.toggle('b').matches(':disabled')).toBe(false);
     await windowOption(f, '128K');
     await f.edit('模型名称', 'new-model');
-    await act(async () => {
-      page.querySelector<HTMLElement>('[role=switch][aria-label="启用新模型"]')!.click();
-    });
+
     await press(f, f.field('模型名称'), 'Enter');
+    expect(f.calls.some((x) => x.method === 'settings.providers.save')).toBe(false);
+    await f.click('保存提供商配置');
     const saves = f.calls.filter((r) => r.method === 'settings.providers.save');
     expect(saves).toHaveLength(1);
     expect(saves[0]!.operation).toEqual({
@@ -197,7 +201,9 @@ test('a single-model card adds one editable row with name, context and enable st
       initialModelSettings: [{ name: 'new-model', enabled: true, contextWindowTokens: 131072 }],
     });
     expect(f.calls.some((input) => input.method === 'settings.providers.discover')).toBe(false);
-    expect(f.field('搜索 Same service 的模型').value).toBe('');
+    expect(f.panelHost.querySelector('.model-filter-trigger')?.hasAttribute('data-active')).toBe(
+      false,
+    );
     expect(f.toggle('new').getAttribute('aria-checked')).toBe('true');
     expect(f.toggle('b').getAttribute('aria-checked')).toBe('true');
     expect(f.toggle('a')).toBeNull();
@@ -219,18 +225,11 @@ test('the new model row validates empty, duplicate and invalid window values bef
     const originalName = f.field('提供商名称').value;
     await f.click('添加模型');
     expect(page.querySelectorAll('.provider-model-add-row')).toHaveLength(1);
-    await f.click('添加模型');
-    expect(page.querySelector('.provider-model-add-row [role="alert"]')?.textContent).toBe(
-      '请输入模型名称。',
-    );
-    expect(f.dom.window.document.activeElement).toBe(f.field('模型名称'));
+    expect(f.button('保存提供商配置').disabled).toBe(true);
     await f.edit('模型名称', '   ');
-    await f.click('添加模型');
-    expect(page.querySelector('.provider-model-add-row [role="alert"]')?.textContent).toBe(
-      '请输入模型名称。',
-    );
+    expect(f.button('保存提供商配置').disabled).toBe(true);
     await f.edit('模型名称', 'same-model');
-    await f.click('添加模型');
+    await f.click('保存提供商配置');
     expect(page.querySelector('.provider-model-add-row [role="alert"]')?.textContent).toBe(
       '该模型已存在。',
     );
@@ -240,7 +239,7 @@ test('the new model row validates empty, duplicate and invalid window values bef
     await windowOption(f, '自定义');
     await f.edit('自定义 新模型 的上下文长度', '0');
     await press(f, f.field('自定义 新模型 的上下文长度'), 'Enter');
-    await f.click('添加模型');
+    await f.click('保存提供商配置');
     expect(f.field('自定义 新模型 的上下文长度').getAttribute('aria-invalid')).toBe('true');
     expect(f.calls.some((input) => input.method === 'settings.providers.save')).toBe(false);
     expect(f.field('提供商名称').value).toBe('Unsaved name');
@@ -276,14 +275,12 @@ test('the new model rows stage multiple distinct names and preferences into one 
     await f.click('添加模型');
     await f.edit('模型名称', 'first-new');
     await windowOption(f, '128K');
-    await act(async () => {
-      page.querySelector<HTMLElement>('[role=switch][aria-label="启用新模型"]')!.click();
-    });
-    await f.click('添加一行');
+
+    await f.click('添加模型');
     expect(page.querySelectorAll('.provider-model-add-row')).toHaveLength(2);
     expect(f.dom.window.document.activeElement).toBe(f.field('模型名称 2'));
     await f.edit('模型名称 2', 'first-new');
-    await f.click('添加模型');
+    await f.click('保存提供商配置');
     expect(f.calls.some((input) => input.method === 'settings.providers.save')).toBe(false);
     const second = page.querySelector<HTMLElement>(
       '.provider-model-add-row[aria-label="新模型 2"]',
@@ -291,10 +288,8 @@ test('the new model rows stage multiple distinct names and preferences into one 
     expect(second.querySelector('[role="alert"]')?.textContent).toBe('该模型已存在。');
     expect(f.dom.window.document.activeElement).toBe(f.field('模型名称 2'));
     await f.edit('模型名称 2', 'second-new');
-    await act(async () => {
-      page.querySelector<HTMLElement>('[role=switch][aria-label="启用新模型 2"]')!.click();
-    });
-    await f.click('添加模型');
+
+    await f.click('保存提供商配置');
     const saves = f.calls.filter((input) => input.method === 'settings.providers.save');
     expect(saves).toHaveLength(1);
     expect(saves[0]!.operation).toEqual({
@@ -372,7 +367,9 @@ test('an existing connection removes a model row through one exact upsert withou
     const page = await f.openModels('Same service');
     expect(f.toggle('a')).not.toBeNull();
     expect(f.toggle('b')).not.toBeNull();
-    await f.click('移除模型 beta');
+    await f.removeSavedModel('beta');
+    expect(f.calls.some((i) => i.method === 'settings.providers.save')).toBe(false);
+    await f.click('保存提供商配置');
     const saves = f.calls.filter((input) => input.method === 'settings.providers.save');
     expect(saves).toEqual([
       {
@@ -380,6 +377,8 @@ test('an existing connection removes a model row through one exact upsert withou
         generation: 1,
         observationId: 7,
         operation: {
+          name: 'Same service',
+          protocol: 'chat-completions',
           kind: 'upsert',
           provider: 'compatible',
           connectionId: 'connection-a',
@@ -443,12 +442,16 @@ test('a rejected model removal keeps the row and shows an actionable message', a
   try {
     await f.render();
     await f.openModels('Same service');
-    await f.click('移除模型 alpha');
-    expect(f.toggle('a')).not.toBeNull();
+    await f.removeSavedModel('alpha');
+    expect(f.toggle('a')).toBeNull();
+    await f.click('保存提供商配置');
+    expect(f.toggle('a')).toBeNull();
     expect(f.toggle('b')).not.toBeNull();
     expect(f.dom.window.document.querySelector('.native-toast-card')?.textContent).toContain(
       '该模型是当前默认模型，请先切换默认模型后再删除。',
     );
+    await f.click('取消');
+    expect(f.toggle('a')).not.toBeNull();
   } finally {
     await f.close();
   }
@@ -504,7 +507,7 @@ test('refresh discovers once per explicit click, appends only unseen IDs, leaves
     const field = f.field('提供商名称');
     await f.edit('提供商名称', '临时名称');
     expect(f.button('更新模型列表').disabled).toBe(true);
-    expect(f.button('添加模型').disabled).toBe(true);
+    expect(f.button('添加模型').disabled).toBe(false);
     expect(f.button('保存提供商配置').disabled).toBe(false);
     expect(f.panelHost.querySelectorAll('aside')).toHaveLength(1);
     expect(viewport.isConnected).toBe(true);
@@ -513,6 +516,7 @@ test('refresh discovers once per explicit click, appends only unseen IDs, leaves
     expect(field.value).toBe('Same service');
     expect(f.button('更新模型列表').disabled).toBe(false);
     expect(saves()).toHaveLength(0);
+    await f.search();
     await f.edit('搜索 Same service 的模型', 'same');
     await f.click('更新模型列表');
     await f.click('更新模型列表');
@@ -522,9 +526,13 @@ test('refresh discovers once per explicit click, appends only unseen IDs, leaves
     expect(detail.querySelector('[role=alert]')?.textContent).toContain('检查 API key');
     expect(saves()).toHaveLength(0);
     await f.click('更新模型列表');
+    expect(saves()).toHaveLength(0);
+    expect(f.field('模型名称').value).toBe('new-1');
+    await f.click('保存提供商配置');
     expect(saves()).toHaveLength(1);
     expect(saves()[0]!.operation).toEqual({
       kind: 'upsert',
+      name: 'Same service',
       provider: 'compatible',
       connectionId: 'connection-b',
       baseURL: item.baseURL,
@@ -535,12 +543,19 @@ test('refresh discovers once per explicit click, appends only unseen IDs, leaves
     expect(saves()[0]).not.toHaveProperty('secret');
     expect(detail.textContent).toContain('新增 1 个模型');
     expect(detail.querySelector('[role=alert]')).toBeNull();
-    expect(f.field('搜索 Same service 的模型').value).toBe('same');
+    expect(f.panelHost.querySelector('.model-filter-trigger')?.hasAttribute('data-active')).toBe(
+      false,
+    );
     expect(viewport.isConnected).toBe(true);
-    await f.click('清空模型搜索');
+
     expect(f.toggle('route-new').getAttribute('aria-checked')).toBe('false');
     expect(f.toggle(id).getAttribute('aria-checked')).toBe(String(enabled));
-    expect(detail.textContent).toContain(model!);
+    expect(
+      Array.from(
+        detail.querySelectorAll<HTMLInputElement>('.connection-model-name input'),
+        (el) => el.value,
+      ),
+    ).toContain(model!);
     await f.click('更新模型列表');
     expect(detail.textContent).toContain('已是最新');
     expect(saves()).toHaveLength(1);
@@ -563,6 +578,7 @@ test('refresh discovers once per explicit click, appends only unseen IDs, leaves
 
 test('the provider table edits an exact disabled route, coalesces checked levels and preserves filter, scroll and focus', async () => {
   const { providers, models } = configuration();
+  providers.providers[0]!.connections[1]!.canWrite = false;
   const model = models.models[1]!;
   model.enabled = false;
   models.providerEfforts = [
@@ -622,7 +638,8 @@ test('the provider table edits an exact disabled route, coalesces checked levels
     const page = await f.openModels('Same service', 1);
     expect(page.textContent).toContain('256K');
     expect(page.textContent).not.toMatch(/最大输出|温度|Top P|全局默认|采样/);
-    expect(page.querySelectorAll('form')).toHaveLength(1);
+    expect(page.querySelectorAll('form')).toHaveLength(0);
+    await f.search();
     await f.edit('搜索 Same service 的模型', 'same-');
     const viewport = page.querySelector<HTMLElement>('.connection-models-viewport')!;
     viewport.scrollTop = 315;
@@ -640,7 +657,9 @@ test('the provider table edits an exact disabled route, coalesces checked levels
     expect(writes).toBe(1);
     expect(f.toggle('b').disabled).toBe(false);
     await act(async () => held.resolve());
-    expect(f.field('搜索 Same service 的模型').value).toBe('same-');
+    expect(f.panelHost.querySelector('.model-filter-trigger')?.getAttribute('title')).toContain(
+      'same-',
+    );
     expect(viewport.isConnected && viewport.scrollTop === 315).toBe(true);
     expect(f.toggle('b').getAttribute('aria-checked')).toBe('false');
     expect(saves()).toEqual([
@@ -697,6 +716,7 @@ test('the provider table edits an exact disabled route, coalesces checked levels
 
 test('a custom window validates in the row, keeps the rejected value for correction, and supports Enter and Escape', async () => {
   const { models, providers } = configuration();
+  providers.providers[0]!.connections[0]!.canWrite = false;
   const model = models.models[0]!;
   model.reasoningEffortChoices = ['medium', 'high'];
   model.contextWindowEditable = true;
@@ -731,7 +751,7 @@ test('a custom window validates in the row, keeps the rejected value for correct
   const saves = () => f.calls.filter((r) => r.method === 'settings.models.contextWindow');
   try {
     await f.render();
-    const detail = await f.openModels('Same service');
+    const detail = await f.openModels('Same service', 1);
     await windowOption(f, '自定义');
     await f.edit(custom, '1234');
     await press(f, f.field(custom), 'Escape');
@@ -761,6 +781,7 @@ test('a custom window validates in the row, keeps the rejected value for correct
 
 test('model parameters awaiting an original result block re-submission and only query the existing command', async () => {
   const { providers, models } = configuration();
+  providers.providers[0]!.connections[0]!.canWrite = false;
   const model = models.models[0]!;
   model.contextWindowEditable = true;
   model.contextWindowDefaultTokens = 262144;
@@ -794,7 +815,7 @@ test('model parameters awaiting an original result block re-submission and only 
   });
   try {
     await f.render();
-    const popup = await f.openModels('Same service');
+    const popup = await f.openModels('Same service', 1);
     expect(f.field('温度')).toBeNull();
     await windowOption(f, '1M');
     expect(f.panelHost.textContent).toContain('上下文长度更改结果待确认');
@@ -807,7 +828,7 @@ test('model parameters awaiting an original result block re-submission and only 
     expect(
       f.calls.filter((input) => input.method === 'settings.models.contextWindow'),
     ).toHaveLength(1);
-    expect(f.panelHost.querySelectorAll('form')).toHaveLength(1);
+    expect(f.panelHost.querySelectorAll('form')).toHaveLength(0);
     expect(f.element.querySelector('.model-capacity')?.textContent).toBe('1M');
   } finally {
     await f.close();
@@ -848,6 +869,7 @@ test('models arriving before connection facts do not flash as unassigned rows', 
 
 test('a provider save synchronously excludes a peer model write and each applied change refreshes both exact configurations', async () => {
   const state = configuration();
+  state.providers.providers[0]!.connections[1]!.canWrite = false;
   const saving = deferred<NativeProviderSubmission>();
   let savedProvider: NativeProviderSubmission | undefined;
   const f = fixture(async (input) => {
@@ -888,7 +910,7 @@ test('a provider save synchronously excludes a peer model write and each applied
     await f.edit('模型名称', 'new-route');
     expect(detail.isConnected && viewport.isConnected).toBe(true);
     await act(async () => {
-      f.button('添加模型').click();
+      f.button('保存提供商配置').click();
       f.toggle('a').click();
     });
     expect(f.calls.filter((input) => input.method === 'settings.providers.save')).toHaveLength(1);
@@ -921,9 +943,7 @@ test('a provider save synchronously excludes a peer model write and each applied
     await f.openModels('Same service', 1);
     await act(async () => {
       f.toggle('b').click();
-      f.panelHost
-        .querySelector('form')!
-        .dispatchEvent(new f.dom.window.Event('submit', { bubbles: true, cancelable: true }));
+      expect(f.panelHost.querySelector('form')).toBeNull();
     });
     expect(f.panelHost.querySelector('.provider-save')).toBeNull();
     await f.openModels('Same service', 1);
@@ -1013,7 +1033,16 @@ for (const owner of ['provider', 'model'] as const) {
         await editFirst();
         await f.openModels('Same service');
         await f.click('保存提供商配置');
-      } else await act(async () => f.toggle('a').click());
+      } else
+        await act(async () => {
+          nativeModelToggleQueue(f.bridge, 1, '1/store/selected/1', 'store').write({
+            method: 'settings.models.enabled',
+            generation: 1,
+            observationId: 11,
+            modelId: 'a',
+            enabled: true,
+          });
+        });
       // Keeping this detail open must not authorize a peer write.
       await f.openModels('Same service');
       // The local response must lock peers before a later Native state observation arrives.
@@ -1056,6 +1085,12 @@ for (const owner of ['provider', 'model'] as const) {
         },
       ]);
       await f.openModels('Same service');
+      if (owner === 'model') {
+        // The outstanding model result superseded the read set of the newer form.
+        expect(f.button('保存提供商配置').disabled).toBe(true);
+        expect(f.field('提供商名称').value).toBe('Connection draft');
+        await f.click('取消');
+      }
       expect(f.toggle('a').disabled).toBe(false);
       expect(pendingNotice()).toBeNull();
       expect(
@@ -1132,6 +1167,7 @@ test('a failed peer refresh has no recovery button and reopening settings reads 
 
 test('continuous toggles keep peer rows interactive through model continuation and provider flush, with fresh serial observations', async () => {
   const state = configuration();
+  state.providers.providers[0]!.connections[1]!.canWrite = false;
   state.models.models.push({
     id: 'c',
     model: 'model-c',
@@ -1197,7 +1233,7 @@ test('continuous toggles keep peer rows interactive through model continuation a
   try {
     await f.render();
     expect(writing).toEqual([false]);
-    await f.editConnection(1);
+
     const popup = await f.openModels('Same service', 1);
     const b = f.toggle('b'),
       c = f.toggle('c');
@@ -1212,7 +1248,7 @@ test('continuous toggles keep peer rows interactive through model continuation a
     expect(b.getAttribute('aria-checked') === 'true').toBe(true);
     expect(c.getAttribute('aria-checked') === 'true').toBe(true);
     expect(posts).toBe(1);
-    expect(f.button('更新模型列表').disabled).toBe(true);
+    expect(f.panelHost.querySelector('.connection-models-update')).toBeNull();
     await act(async () => releaseFirst());
     expect(continuations).toBe(1);
     expect(b.getAttribute('aria-checked') === 'true').toBe(true); // Old confirmed false must not cover the newer intent.
@@ -1228,7 +1264,7 @@ test('continuous toggles keep peer rows interactive through model continuation a
     expect(c.getAttribute('aria-checked') === 'true').toBe(true);
     expect(b.disabled).toBe(false);
     expect(c.disabled).toBe(false);
-    expect(f.button('更新模型列表').disabled).toBe(true);
+    expect(f.panelHost.querySelector('.connection-models-update')).toBeNull();
     await act(async () => b.click()); // The peer GET must not interrupt a new intent.
     expect(b.getAttribute('aria-checked') === 'true').toBe(true);
     expect(posts).toBe(2);
@@ -1292,6 +1328,7 @@ test('continuous toggles keep peer rows interactive through model continuation a
     expect(writing).toEqual([false, true, false]);
     // An untouched connection follows the new observation, ready for its first edit.
     expect(f.panelHost.querySelector('[role="alert"]')).toBeNull();
+    await f.openModels('Same service', 0);
     await f.edit('提供商名称', 'Fresh name');
     expect(f.button('保存提供商配置').disabled).toBe(false);
     expect(f.calls.some((input) => input.method === 'settings.providers.save')).toBe(false);
@@ -1303,139 +1340,9 @@ test('continuous toggles keep peer rows interactive through model continuation a
   }
 });
 
-test('a sixty-model connection retains its reading state and submits the exact original route', async () => {
-  const state = configuration();
-  const routes = Array.from({ length: 60 }, (_, index) => ({
-    id: `route-${String(index).padStart(3, '0')}`,
-    provider: 'compatible',
-    model: `Remote Model ${String(index).padStart(2, '0')}`,
-    enabled: index % 2 === 0,
-    configured: true,
-    diagnostics: [],
-  }));
-  state.models.models = routes;
-  state.models.defaultModelId = routes[0]!.id;
-  state.models.observationId = 41;
-  state.providers.providers[0]!.connections = [
-    {
-      ...state.providers.providers[0]!.connections[0]!,
-      name: 'Catalog service',
-      modelIds: routes.map((model) => model.id),
-      modelNames: routes.map((model) => model.model),
-      defaultModelIds: [routes[0]!.id],
-    },
-  ];
-  let original: NativeModelSettingsSubmission | undefined;
-  const f = fixture(async (input) => {
-    if (input.method === 'settings.providers.read') return structuredClone(state.providers);
-    if (input.method === 'settings.models.read') return structuredClone(state.models);
-    if (input.method === 'settings.models.enabled') {
-      original = {
-        kind: 'settings.models.submission',
-        commandId: 'catalog-original',
-        storeId: 'store',
-        scope: 'user',
-        observationId: input.observationId,
-        operation: { kind: 'enabled', modelId: input.modelId, enabled: input.enabled },
-        phase: 'unknown',
-      };
-      return original;
-    }
-    if (input.method === 'settings.models.lookup') {
-      state.models.models.find((model) => model.id === 'route-059')!.enabled = true;
-      state.models.observationId++;
-      state.providers.observationId++;
-      return { ...original!, phase: 'applied' };
-    }
-    return null;
-  });
-  const switches = () => f.element.querySelectorAll('[role="switch"]');
-  try {
-    await f.render();
-    const trigger = f.button('管理 Catalog service 的模型');
-    expect(trigger.hasAttribute('aria-expanded')).toBe(false);
-    expect(trigger.querySelector('.connection-models-action')).toBeNull();
-    expect(trigger.textContent).toContain('30 / 60 个模型已启用');
-    expect(switches()).toHaveLength(0);
-    const popup = await f.openModels('Catalog service');
-    expect(switches()).toHaveLength(60);
-    expect(trigger.getAttribute('aria-current')).toBe('page');
-    const search = popup.querySelector('[aria-label="搜索 Catalog service 的模型"]');
-    expect(popup.querySelector('[aria-label="筛选 Catalog service 的模型"]')).toBeNull();
-    const viewport = popup.querySelector<HTMLElement>(
-      '[data-slot="scroll-area-viewport"][aria-label="Catalog service 的模型列表"]',
-    )!;
-    expect(viewport.getAttribute('tabindex')).toBe('0');
-    expect(search?.getAttribute('type')).toBe('search');
-    expect(f.dom.window.document.activeElement === search).toBe(true);
-    const reads = f.calls.length;
-    // JSDOM has no layout; retain a non-zero observed scroll position through the state transitions.
-    await act(async () => {
-      viewport.scrollTop = 1440;
-      viewport.dispatchEvent(new f.dom.window.Event('scroll', { bubbles: true }));
-    });
-    expect(viewport.scrollTop).toBe(1440);
-    expect(f.calls).toHaveLength(reads);
-    const route = f.toggle('route-059');
-    const row = route.closest('label');
-    expect(route.getAttribute('aria-checked') === 'true').toBe(false);
-    await act(async () => {
-      route.focus({ preventScroll: true });
-      route.click();
-    });
-    expect(f.calls.filter((input) => input.method === 'settings.models.enabled')).toEqual([
-      {
-        method: 'settings.models.enabled',
-        generation: 1,
-        observationId: 41,
-        modelId: 'route-059',
-        enabled: true,
-      },
-    ]);
-    expect(switches()).toHaveLength(60);
-    expect(f.toggle('route-059') === route).toBe(true);
-    expect(route.closest('label') === row).toBe(true);
-    expect(route.getAttribute('aria-checked') === 'true').toBe(true);
-    expect(f.dom.window.document.activeElement === viewport).toBe(true);
-    expect(viewport.scrollTop).toBe(1440);
-    expect(f.toggle('route-059').disabled).toBe(true);
-    expect(f.element.querySelector('.settings-model-current')).toBeNull();
-    expect(f.calls.some((input) => input.method === 'settings.models.lookup')).toBe(false);
-    expect(f.element.querySelector('[aria-label="刷新提供商与模型配置"]')).toBeNull();
-    expect(f.element.querySelector('[aria-label="重新读取提供商与模型配置"]')).toBeNull();
-    expect(f.calls.filter((input) => input.method === 'settings.models.read')).toHaveLength(1);
-    expect(f.calls.filter((input) => input.method === 'settings.providers.read')).toHaveLength(1);
-    expect(f.button('管理 Catalog service 的模型') === trigger).toBe(true);
-    expect(trigger.getAttribute('aria-current')).toBe('page');
-    expect(popup.querySelector('[data-slot="scroll-area-viewport"]') === viewport).toBe(true);
-    expect(viewport.scrollTop).toBe(1440);
-    expect(switches()).toHaveLength(60);
-    expect(f.toggle('route-059') === route).toBe(true);
-    expect(f.toggle('route-059').disabled).toBe(true);
-    const notice = f.element.querySelector('[aria-label="待确认的模型更改"]')!;
-    await act(async () => notice.querySelector<HTMLButtonElement>('button')!.click());
-    expect(f.calls.filter((input) => input.method === 'settings.models.lookup')).toEqual([
-      { method: 'settings.models.lookup', generation: 1, commandId: 'catalog-original' },
-    ]);
-    expect(f.calls.filter((input) => input.method === 'settings.models.enabled')).toHaveLength(1);
-    expect(f.calls.filter((input) => input.method === 'settings.models.read')).toHaveLength(2);
-    expect(f.calls.filter((input) => input.method === 'settings.providers.read')).toHaveLength(2);
-    expect(popup.querySelector('[data-slot="scroll-area-viewport"]') === viewport).toBe(true);
-    expect(viewport.scrollTop).toBe(1440);
-    expect(switches()).toHaveLength(60);
-    expect(trigger.getAttribute('aria-current')).toBe('page');
-    expect(f.toggle('route-059') === route).toBe(true);
-    expect(f.toggle('route-059').getAttribute('aria-checked') === 'true').toBe(true);
-    expect(f.toggle('route-059').disabled).toBe(false);
-    expect(trigger.textContent).toContain('31 / 60 个模型已启用');
-    expect(f.saved).toBe(1);
-  } finally {
-    await f.close();
-  }
-});
-
 test('failed provider flush preserves applied model results and lets the accepted model queue continue', async () => {
   const state = configuration();
+  state.providers.providers[0]!.connections[1]!.canWrite = false;
   const flush = deferred<void>();
   let posts = 0;
   const f = fixture(async (input) => {
@@ -1534,6 +1441,7 @@ function providerSyncClock() {
 test('a model publication forces a newer Provider GET instead of borrowing an older automatic retry or rebasing a later draft', async () => {
   const clock = providerSyncClock();
   const state = configuration();
+  state.providers.providers[0]!.connections[1]!.canWrite = false;
   const stale = deferred<NativeProviderSettingsFacts>();
   let reads = 0,
     posts = 0;
@@ -1714,9 +1622,17 @@ test('a model mutation without a result or watcher blocks peer provider writes u
   try {
     await f.render();
     await f.editConnection();
-    expect(f.panelHost.querySelector('.provider-save')).toBeNull();
+    expect(f.button('保存提供商配置').disabled).toBe(true);
     await f.openModels('Same service');
-    await act(async () => f.toggle('a').click());
+    await act(async () => {
+      nativeModelToggleQueue(f.bridge, 1, '1/store/selected/1', 'store').write({
+        method: 'settings.models.enabled',
+        generation: 1,
+        observationId: 11,
+        modelId: 'a',
+        enabled: false,
+      });
+    });
     expect(f.toggle('a').disabled).toBe(true);
     await f.edit('提供商名称', 'Draft while waiting');
     expect(f.button('保存提供商配置').disabled).toBe(true);

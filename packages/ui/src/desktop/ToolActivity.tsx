@@ -1,4 +1,9 @@
-import { ArrowDown01Icon, Image02Icon, Tick02Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
+import {
+  AiElementsIcon,
+  AiVisionRecognitionIcon,
+  ArrowDown01Icon,
+  Tick02Icon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Fragment,
@@ -821,7 +826,9 @@ export function ToolActivity({
         ) : (
           <HugeiconsIcon
             className="tool-activity-kind-icon"
-            icon={imageOnly ? Image02Icon : grouped ? Wrench01Icon : toolIcon(message)}
+            icon={
+              imageOnly ? AiVisionRecognitionIcon : grouped ? AiElementsIcon : toolIcon(message)
+            }
           />
         )}
       </TraceIcon>

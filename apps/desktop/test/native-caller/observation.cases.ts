@@ -1537,9 +1537,23 @@ export function registerObservationTests() {
         await gate;
         return { models: [{ id: 'local-model', enabled: true, configured: true }] };
       },
-      updateProviderSettings: async () => {
+      updateProviderSettings: async (input: import('@kite-ai/client').ProviderSettingsRequest) => {
         writes++;
-        throw Error('unexpected_delete');
+        return {
+          kind: 'provider_settings.update',
+          scope: 'user',
+          commandId: input.commandId,
+          originStoreId: 'store',
+          ifMatch: input.expectedReadSet.userEtag,
+          providerSettings: { expectedReadSet: input.expectedReadSet, operation: input.operation },
+          state: 'applied',
+          receipt: {
+            status: 'applied',
+            configurationState: 'published',
+            credentialState: 'unchanged',
+            etag: 'd'.repeat(64),
+          },
+        };
       },
     });
     const caller = new NativeCaller(port, () => {}, data);
@@ -1586,9 +1600,13 @@ export function registerObservationTests() {
       expect(writes).toBe(0);
       release();
       await save;
-      expect(await checked).toMatchObject({ code: 'provider_scheduled_model_in_use' });
-      expect(data.scheduledTasks()).toHaveLength(1);
-      expect(writes).toBe(0);
+      expect(await checked).toBeNull();
+      expect(data.scheduledTasks()[0]).toMatchObject({
+        enabled: false,
+        modelId: '',
+        nextRunAt: null,
+      });
+      expect(writes).toBe(1);
     } finally {
       release();
       await caller.close();

@@ -786,9 +786,7 @@ export function registerSettingsTests() {
       const manager = f.host.querySelector<HTMLElement>('aside[aria-label="其他模型 的模型管理"]')!;
       expect(manager).not.toBeNull();
       expect(manager.closest('.desktop-settings')).not.toBeNull();
-      const search = manager.querySelector(
-        'input[type="search"][aria-label="搜索 其他模型 的模型"]',
-      );
+      const search = manager.querySelector('.model-filter-trigger');
       expect(search).not.toBeNull();
       expect(f.host.activeElement === search).toBe(true);
       expect(f.host.querySelector('.settings-content')!.contains(manager)).toBe(false);
@@ -970,7 +968,8 @@ export function registerSettingsTests() {
       expect(rail.querySelector<HTMLInputElement>('[aria-label="API key"]')!.value).toBe('');
       await editSecret('return-only-secret');
       await f.click('关闭设置');
-      await f.click('放弃更改');
+      expect(f.host.querySelector('.native-settings-discard')).toBeNull();
+      expect(f.host.querySelector('.desktop-settings-dialog')).toBeNull();
       expect(f.host.querySelector('.settings-editor-panel')).toBeNull();
       expect(f.input('当前会话私有草稿')).toBe(input);
       expect(promptValue(input)).toBe('provider settings draft');

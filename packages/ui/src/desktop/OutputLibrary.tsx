@@ -1,8 +1,8 @@
 import {
+  AiFolder01Icon,
   ArrowDown02Icon,
   Delete02Icon,
   Download04Icon,
-  LibraryIcon,
   MoreHorizontalIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons';
@@ -366,7 +366,7 @@ export function OutputLibrary(props: {
           {props.notice && <div className="output-library-notice">{props.notice}</div>}
           {props.results && !items.length && !props.busy && !props.notice && (
             <div className="output-library-notice output-library-empty">
-              <HugeiconsIcon icon={filtered ? Search01Icon : LibraryIcon} aria-hidden="true" />
+              <HugeiconsIcon icon={filtered ? Search01Icon : AiFolder01Icon} aria-hidden="true" />
               <p role="status">
                 {filtered
                   ? localize('noMatchingFiles')

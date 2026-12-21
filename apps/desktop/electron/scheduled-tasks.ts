@@ -13,6 +13,7 @@ import type {
 
 export type NativeScheduledTaskData = {
   scheduledTasks(): ScheduledTask[];
+  detachScheduledModels(storeId: string, modelIds: readonly string[]): void;
   syncScheduledTaskTimeZone(timeZone: string, now: number, storeId: string): void;
   saveScheduledTask(input: ScheduledTaskInput, now?: number): ScheduledTask;
   deleteScheduledTask(id: string): void;
@@ -82,6 +83,9 @@ export function parseScheduledTaskSaveInput(value: unknown): ScheduledTaskSaveIn
   return { ...clean, schedule: wallClock };
 }
 export function parseScheduledTaskInput(value: unknown): ScheduledTaskInput {
+  return parseTaskFields(value, false);
+}
+function parseTaskFields(value: unknown, allowUnbound: boolean): ScheduledTaskInput {
   if (
     !value ||
     typeof value !== 'object' ||
@@ -111,9 +115,13 @@ export function parseScheduledTaskInput(value: unknown): ScheduledTaskInput {
     Object.keys(schedule).some((k) => !['frequency', 'time', 'weekday', 'timeZone'].includes(k))
   )
     fail();
-  return validateScheduledTaskInput(value as ScheduledTaskInput);
+  return validateTask(value as ScheduledTaskInput, allowUnbound);
 }
 export function validateScheduledTaskInput(input: ScheduledTaskInput): ScheduledTaskInput {
+  return validateTask(input, false);
+}
+// Only stored paused tasks may have no model. New requests and run snapshots stay bound.
+function validateTask(input: ScheduledTaskInput, allowUnbound: boolean): ScheduledTaskInput {
   if (
     !input ||
     typeof input !== 'object' ||
@@ -121,7 +129,13 @@ export function validateScheduledTaskInput(input: ScheduledTaskInput): Scheduled
     (input.workspaceId !== null && !idValid(input.workspaceId)) ||
     !idValid(input.storeId) ||
     typeof input.modelId !== 'string' ||
-    !/^[A-Za-z0-9_.:/-]{1,128}$/.test(input.modelId) ||
+    (!(
+      allowUnbound &&
+      input.modelId === '' &&
+      input.enabled === false &&
+      input.reasoningEffort === undefined
+    ) &&
+      !/^[A-Za-z0-9_.:/-]{1,128}$/.test(input.modelId)) ||
     typeof input.name !== 'string' ||
     !input.name.trim() ||
     Buffer.byteLength(input.name) > 512 ||
@@ -291,7 +305,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
     )
       fail();
     const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = t;
-    parseScheduledTaskInput(input);
+    parseTaskFields(input, true);
     if (
       !idValid(t.id) ||
       !timeValid(t.createdAt) ||
@@ -339,6 +353,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
       fail();
     const task = parseTask(r.task);
     if (
+      !task.modelId ||
       task.id !== r.taskId ||
       (r.workspaceId !== undefined &&
         (task.workspaceId !== null || r.workspaceId !== sharedProjectlessWorkspaceId))
@@ -409,6 +424,17 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
   };
   const port: NativeScheduledTaskData = {
     scheduledTasks: tasks,
+    detachScheduledModels(storeId, modelIds) {
+      const removed = new Set(modelIds);
+      transaction(() => {
+        const now = Date.now();
+        for (const task of tasks()) {
+          if (task.storeId !== storeId || !removed.has(task.modelId)) continue;
+          const { reasoningEffort: _effort, ...rest } = task;
+          writeTask({ ...rest, enabled: false, modelId: '', nextRunAt: null, updatedAt: now });
+        }
+      });
+    },
     syncScheduledTaskTimeZone(timeZone, now, storeId) {
       if (
         !timeValid(now) ||
@@ -451,7 +477,10 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
         const all = tasks(),
           old = clean.id ? all.find((t) => t.id === clean.id) : undefined;
         if (!old && all.length >= 128) throw Error('scheduled_task_capacity_exceeded');
-        if (old && JSON.stringify(validateScheduledTaskInput(old)) === JSON.stringify(clean))
+        if (
+          old?.modelId &&
+          JSON.stringify(validateScheduledTaskInput(old)) === JSON.stringify(clean)
+        )
           return old;
         const task: ScheduledTask = {
           ...clean,
@@ -499,6 +528,10 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
         if (!task) throw Error('scheduled_task_not_found');
         if (options.storeId !== undefined && options.storeId !== task.storeId)
           throw Error('scheduled_task_store_changed');
+        if (!task.modelId) {
+          if (options.manual) throw Error('scheduled_model_unavailable');
+          return null;
+        }
         if (!options.manual && (!task.enabled || task.nextRunAt === null || task.nextRunAt > now))
           return null;
         const history = runs();

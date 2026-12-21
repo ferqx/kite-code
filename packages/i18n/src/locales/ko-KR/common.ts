@@ -2,7 +2,7 @@ export default {
   'computerControl': '컴퓨터 제어',
   'browserControl': '브라우저',
   'settingsAgent': '에이전트',
-  'settingsWorkspace': '작업 공간',
+  'noEnvironmentSettings': '이 환경에서 변경할 수 있는 실행 설정이 없습니다.',
   'settingsConnections': '연결',
   'executionEnvironment': '실행 환경',
   'settingsTools': '도구 및 기능',

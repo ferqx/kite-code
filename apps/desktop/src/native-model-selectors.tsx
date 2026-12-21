@@ -279,6 +279,7 @@ export function NativeProviderEffortSelect({
           title={settingsCopy('availableForAllModelsFromThis', { 0: String(full) })}
           disabled={!writable}
         >
+          <SettingsActionIcon name="reasoning" className="effort-icon" />
           <span className="provider-effort-label">{settingsCopy('reasoningEffort')}</span>
           <span>{summary}</span>
           <SettingsActionIcon name="expand" />

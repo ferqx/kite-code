@@ -2,7 +2,7 @@ export default {
   'computerControl': '電腦操控',
   'browserControl': '瀏覽器',
   'settingsAgent': 'Agent',
-  'settingsWorkspace': '工作空間',
+  'noEnvironmentSettings': '目前環境沒有可調整的執行設定。',
   'settingsConnections': '連線',
   'executionEnvironment': '執行環境',
   'settingsTools': '工具與能力',

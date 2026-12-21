@@ -25,6 +25,10 @@ const target = z.strictObject({ model: route, reasoningEffort: effort.optional()
 const model = z
   .strictObject({
     enabled: z.boolean().optional(),
+    alias: text
+      .max(120)
+      .refine((value) => [...value].every((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127))
+      .optional(),
     contextWindowTokens: count.optional(),
     maxOutputTokens: count.optional(),
     options: z

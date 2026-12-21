@@ -31,7 +31,11 @@ export function registerChoicesTests() {
       watch: () => () => {},
       request: async (input) => {
         calls.push(input);
-        return { ...facts, defaultModelId };
+        return {
+          ...facts,
+          defaultModelId,
+          models: facts.models.map((m) => (m.id === 'b' ? { ...m, alias: '编程助手' } : m)),
+        };
       },
     };
     function Host({ revision }: { revision: string }) {
@@ -68,6 +72,7 @@ export function registerChoicesTests() {
       await f.click('选择模型，当前 未选择');
       await f.click('deepseek');
       await f.click('选择模型 b');
+      expect(trigger?.textContent).toContain('编程助手');
       expect(changes).toEqual([{ modelId: 'b' }]);
       expect(ready.at(-1)).toEqual([true, { modelId: 'b', reasoningEffort: 'medium' }]);
       defaultModelId = 'a';

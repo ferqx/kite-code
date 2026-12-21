@@ -117,7 +117,7 @@ export function useNativeModelSettings({
     const group = groups.get(provider);
     if (group) group.push(model);
     else groups.set(provider, [model]);
-    const name = JSON.stringify([provider, model.model ?? model.id]);
+    const name = JSON.stringify([provider, model.alias ?? model.model ?? model.id]);
     names.set(name, (names.get(name) ?? 0) + 1);
   }
   queue.update({
@@ -147,7 +147,7 @@ export function useNativeModelSettings({
   const selectableModels = facts?.models.filter((model) => model.enabled && model.configured) ?? [];
   const selectedModel = selectableModels.find((model) => model.id === facts?.defaultModelId);
   function modelName(model: NativeModelSettingsFacts['models'][number]) {
-    const name = model.model ?? model.id;
+    const name = model.alias ?? model.model ?? model.id;
     return names.get(JSON.stringify([model.provider ?? settingsCopy('other'), name]))! > 1
       ? `${name} · ${model.id}`
       : name;
@@ -306,9 +306,12 @@ export function NativeDefaultModelSettings({ state }: { state: NativeModelSettin
                         model.enabled &&
                         model.configured &&
                         (!needle ||
-                          [model.id, model.model ?? '', model.provider ?? ''].some((value) =>
-                            value.toLocaleLowerCase().includes(needle),
-                          )),
+                          [
+                            model.id,
+                            model.alias ?? '',
+                            model.model ?? '',
+                            model.provider ?? '',
+                          ].some((value) => value.toLocaleLowerCase().includes(needle))),
                     );
                     return selectable.length ? (
                       <DropdownMenuGroup key={provider}>
@@ -341,8 +344,8 @@ export function NativeDefaultModelSettings({ state }: { state: NativeModelSettin
                   })}
                 </DropdownMenuRadioGroup>
                 {!selectableModels.some((model) =>
-                  [model.id, model.model ?? '', model.provider ?? ''].some((value) =>
-                    value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+                  [model.id, model.alias ?? '', model.model ?? '', model.provider ?? ''].some(
+                    (value) => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
                   ),
                 ) && (
                   <p className="settings-model-search-empty">

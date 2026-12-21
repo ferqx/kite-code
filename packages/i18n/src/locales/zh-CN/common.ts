@@ -2,7 +2,7 @@ export default {
   'computerControl': '电脑操控',
   'browserControl': '浏览器',
   'settingsAgent': 'Agent',
-  'settingsWorkspace': '工作空间',
+  'noEnvironmentSettings': '当前环境没有可调整的执行设置。',
   'settingsConnections': '连接',
   'executionEnvironment': '执行环境',
   'settingsTools': '工具与能力',

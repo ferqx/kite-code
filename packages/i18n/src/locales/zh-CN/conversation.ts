@@ -101,10 +101,10 @@ export default {
   'previousSection': '上一段',
   'nextSection': '下一段',
   'cannotOpenFileCheckExistenceAndPermissions': '无法打开文件，请确认文件仍存在且可读取。',
-  'appFailedToOpenFileCheckOr': '所选应用未能打开文件，请检查应用或在执行环境中更换。',
-  'appUnavailableChooseAnotherInGeneral': '所选应用已不可用，请在执行环境中重新选择。',
+  'appFailedToOpenFileCheckOr': '所选应用未能打开文件，请检查应用或在常规设置中更换。',
+  'appUnavailableChooseAnotherInGeneral': '所选应用已不可用，请在常规设置中重新选择。',
   'unsupportedFileTypeChangeAppInGeneral':
-    '所选方式无法打开此文件类型，请在执行环境中更换打开方式。',
+    '所选方式无法打开此文件类型，请在常规设置中更换打开方式。',
   'cannotOpenFolderCheckExistenceAndAccess': '无法打开文件夹，请确认当前目录仍存在且可访问。',
   'systemCouldNotOpenFolderRetry': '系统未能打开文件夹，请重试。',
   'projectMissingSelectAgain': '未找到所选项目，请重新选择。',

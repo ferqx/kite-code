@@ -80,10 +80,14 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
     id === undefined ? undefined : facts.models.find((model) => model.id === id);
   const selectable = (id: string | undefined) =>
     id === undefined || selectableModels.some((model) => model.id === id);
-  const modelSelectorOption = (model: Model, name = model.model ?? model.id): ModelOption => ({
+  const modelSelectorOption = (
+    model: Model,
+    name = model.alias ?? model.model ?? model.id,
+  ): ModelOption => ({
     id: model.id,
     provider: model.provider ?? settingsCopy('other'),
     name,
+    ...(model.alias ? { originalName: model.model ?? model.id } : {}),
     ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
     reasoningEffortChoices: effortChoices(model, facts),
   });
@@ -95,7 +99,9 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
         model
           ? modelSelectorOption(
               model,
-              settingsCopy('item0Unavailable', { 0: String(model.model ?? model.id) }),
+              settingsCopy('item0Unavailable', {
+                0: String(model.alias ?? model.model ?? model.id),
+              }),
             )
           : {
               id: current,

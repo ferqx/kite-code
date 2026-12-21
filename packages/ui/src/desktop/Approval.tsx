@@ -1,9 +1,9 @@
 import {
+  AiElementsIcon,
   ArrowDown01Icon,
   Cursor01Icon,
   Edit02Icon,
   TerminalIcon,
-  Wrench01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ApprovalOptionView } from '@kite-ai/client';
@@ -343,7 +343,10 @@ export function Approval({
             <div className="approval-tool-line">
               {!operation && (
                 <span className="approval-tool-label">
-                  <HugeiconsIcon icon={command ? TerminalIcon : Wrench01Icon} aria-hidden="true" />
+                  <HugeiconsIcon
+                    icon={command ? TerminalIcon : AiElementsIcon}
+                    aria-hidden="true"
+                  />
                   {toolLabel ?? (command ? 'Shell' : uiText('tool'))}
                 </span>
               )}

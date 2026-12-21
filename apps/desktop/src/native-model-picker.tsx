@@ -408,7 +408,7 @@ export function NativeModelPicker({
         ? {
             id: selected.id,
             provider: selected.provider ?? settingsCopy('other'),
-            name: selected.model ?? selected.id,
+            name: selected.alias ?? selected.model ?? selected.id,
             reasoningEffortChoices: chatEffortChoices(selected, facts),
           }
         : undefined,
@@ -577,7 +577,7 @@ export function NativeModelPicker({
                 ? {
                     id: selected.id,
                     provider: selected.provider ?? settingsCopy('other'),
-                    name: selected.model ?? selected.id,
+                    name: selected.alias ?? selected.model ?? selected.id,
                   }
                 : undefined
           }
@@ -589,7 +589,8 @@ export function NativeModelPicker({
               : models.map((model) => ({
                   id: model.id,
                   provider: model.provider ?? settingsCopy('other'),
-                  name: model.model ?? model.id,
+                  name: model.alias ?? model.model ?? model.id,
+                  ...(model.alias ? { originalName: model.model ?? model.id } : {}),
                   reasoningEffort: model.reasoningEffort ?? undefined,
                   reasoningEffortChoices: chatEffortChoices(model, facts),
                   ...(fastIds.has(model.id) ? { roleBadges: [settingsCopy('fast')] } : {}),

@@ -1,5 +1,5 @@
 import {
-  AlarmClockIcon,
+  AiSchedulingIcon,
   ArrowDown01Icon,
   Calendar03Icon,
   ComputerIcon,
@@ -90,7 +90,7 @@ export function ScheduledTaskDetails({
             </div>
             <div>
               <dt>
-                <HugeiconsIcon icon={AlarmClockIcon} aria-hidden="true" />
+                <HugeiconsIcon icon={AiSchedulingIcon} aria-hidden="true" />
                 <span className="sr-only">{localize('schedule')}</span>
               </dt>
               <dd>{task.scheduleLabel}</dd>

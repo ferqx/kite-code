@@ -54,7 +54,7 @@ export async function verifySettings(sample: {
     );
     assert.deepEqual(
       choiceRequests.filter(
-        (request) => !['draft.write', 'outputs.sources'].includes(request.method),
+        (request) => !['draft.write', 'outputs.sources', 'outputs.query'].includes(request.method),
       ),
       [],
       'choosing a model submitted or persisted an intent',
@@ -213,6 +213,13 @@ export async function verifySettings(sample: {
   await page.mouse.move(width - 10, 900, { steps: 8 });
   await settingsNavigation.getByRole('button', { name: '常规', exact: true }).focus();
   await page.keyboard.press('Shift+Tab');
+  assert.equal(
+    await page
+      .getByRole('searchbox', { name: '搜索设置' })
+      .evaluate((node) => node === document.activeElement),
+    true,
+  );
+  await page.keyboard.press('Shift+Tab');
   assert.equal(await back.evaluate((node) => node === document.activeElement), true);
   await stage('settings-return-focus');
   const focus = await geometry();
@@ -274,7 +281,7 @@ export async function verifySettings(sample: {
       await page.mouse.move(1, 1);
       const bounds = await panel.evaluate(async (node) => {
         const header = getComputedStyle(node.querySelector('.native-settings-detail-header')!);
-        const search = node.querySelector('.connection-models-search')!.getBoundingClientRect();
+        const search = node.querySelector('.model-filter-trigger')!.getBoundingClientRect();
         const toolbar = node.querySelector('.connection-models-toolbar')!.getBoundingClientRect();
         const controls = [
           ...node.querySelectorAll(
@@ -293,7 +300,7 @@ export async function verifySettings(sample: {
           width: rect.width,
           height: rect.height,
           headerRule: [header.borderBottomWidth, header.boxShadow],
-          searchGap: search.top - toolbar.bottom,
+          searchInToolbar: search.top >= toolbar.top - 1 && search.bottom <= toolbar.bottom + 1,
           surfaces: [
             ...new Set(controls.map((control) => getComputedStyle(control).backgroundColor)),
           ],
@@ -314,7 +321,7 @@ export async function verifySettings(sample: {
       });
       assert.ok(bounds.inside && !bounds.overflow);
       assert.deepEqual(bounds.headerRule, ['0px', 'none']);
-      assert.ok(bounds.searchGap >= 6);
+      assert.ok(bounds.searchInToolbar);
       assert.deepEqual(bounds.surfaces, ['rgba(0, 0, 0, 0)']);
       assert.equal(bounds.columns.length, 1);
       return bounds;
@@ -322,7 +329,7 @@ export async function verifySettings(sample: {
     await manager('Fixture Connection').waitFor();
     assert.equal(
       await page
-        .locator('.provider-model-settings .settings-page-heading')
+        .locator('.provider-model-settings :is(.settings-page-heading, .provider-directory-tools)')
         .getByRole('button', { name: /刷新|重新读取/ })
         .count(),
       0,
@@ -338,13 +345,19 @@ export async function verifySettings(sample: {
         const box = card.getBoundingClientRect();
         return { x: box.x, y: box.y, width: box.width, height: box.height };
       }),
-      headingBottom: node
-        .closest('.provider-settings')!
-        .querySelector('.settings-page-heading')!
-        .getBoundingClientRect().bottom,
+      headingBottom: Math.max(
+        node
+          .closest('.provider-settings')!
+          .querySelector('.settings-page-heading')!
+          .getBoundingClientRect().bottom,
+        node
+          .closest('.native-settings-layout')!
+          .querySelector('.native-settings-titlebar')!
+          .getBoundingClientRect().bottom,
+      ),
       directoryTop: node
-        .closest('.provider-settings')!
-        .querySelector('.provider-directory')!
+        .closest('.provider-directory')!
+        .querySelector('.provider-directory-tools')!
         .getBoundingClientRect().top,
     }));
     assert.equal(
@@ -364,16 +377,36 @@ export async function verifySettings(sample: {
     assert.ok(grid.cards[0]!.height <= 88);
     assert.equal(grid.cards[0]!.y, grid.cards[1]!.y);
     assert.ok(grid.cards[0]!.x + grid.cards[0]!.width < grid.cards[1]!.x);
+    const filter = page.getByRole('button', { name: '搜索与筛选', exact: true });
+    const clearFilter = page.getByRole('button', { name: '全部', exact: true });
+    await filter.click();
+    await page.getByRole('button', { name: '更多提供商', exact: true }).click();
+    assert.equal(await manager('Fixture Connection').isVisible(), false);
+    await clearFilter.click();
+    await page.keyboard.press('Escape');
     const closedCards = await cardGeometry();
     await manager('Fixture Connection').click();
     await toggle('model-a').waitFor();
     const modelSearch = primary.getByRole('searchbox', {
       name: '搜索 Fixture Connection 的模型',
     });
-    await page.waitForFunction(
-      () => document.activeElement?.getAttribute('aria-label') === '搜索 Fixture Connection 的模型',
+    await page.waitForFunction(() =>
+      document.activeElement?.classList.contains('model-filter-trigger'),
     );
+    assert.equal(await modelSearch.isVisible(), false);
+    await filter.click();
     assert.equal(await primary.getByRole('switch').count(), 60);
+    await modelSearch.fill('bulk-model-012');
+    await page
+      .locator('.model-filter-options')
+      .getByRole('button', { name: '已启用', exact: true })
+      .click();
+    assert.equal(await primary.getByRole('switch').count(), 0);
+    await clearFilter.click();
+    assert.equal(await modelSearch.inputValue(), 'bulk-model-012');
+    assert.equal(await primary.getByRole('switch').count(), 1);
+    await modelSearch.fill('');
+    await modelSearch.press('Enter');
     const primaryDetail = await assertDetail('Fixture Connection', 60);
     const list = page.getByRole('region', {
       name: 'Fixture Connection 的模型列表',
@@ -417,6 +450,14 @@ export async function verifySettings(sample: {
     await list.focus();
     await page.keyboard.press('Home');
     await stage('settings-sixty-top');
+    const more = primary.locator('.model-actions').first();
+    await more.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.getByRole('menuitem', { name: '移除模型 fixture-model-a' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('model-actions'));
+    assert.ok(await more.evaluate((node) => node === document.activeElement));
+    await list.focus();
     const listTop = await scrollState();
     assert.ok(listTop.height > 0 && listTop.height < primaryDetail.height);
     assert.ok(listTop.scrollHeight > listTop.height);
@@ -451,6 +492,7 @@ export async function verifySettings(sample: {
     assert.equal(listBottom.fadeBottom, 0);
     assert.ok(listBottom.fadeTop > 0);
     assert.equal(listBottom.horizontal, false);
+    await filter.click();
     await modelSearch.pressSequentially('BULK-MODEL-05');
     await stage('settings-search-by-name');
     assert.equal(await modelSearch.inputValue(), 'BULK-MODEL-05');
@@ -469,6 +511,9 @@ export async function verifySettings(sample: {
     assert.equal(await primary.getByRole('switch').count(), 1);
     assert.equal(await toggle('model-b').isChecked(), false);
     await page.keyboard.press('Escape');
+    await modelSearch.waitFor({ state: 'hidden' });
+    assert.equal(await primary.getByRole('switch').count(), 1);
+    await page.keyboard.press('Escape');
     await primary.waitFor({ state: 'hidden' });
     await stage('settings-detail-escape');
     assert.equal(await page.locator('.desktop-settings-dialog').isVisible(), true);
@@ -479,6 +524,7 @@ export async function verifySettings(sample: {
     assert.deepEqual(await cardGeometry(), closedCards);
     await manager('Fixture Connection').click();
     await primary.waitFor();
+    await filter.click();
     assert.equal(await modelSearch.inputValue(), '');
     await modelSearch.fill('fixture-model-a');
     const shortList = await scrollState();
@@ -565,14 +611,35 @@ export async function verifySettings(sample: {
       window.liveAggregationPhase = 'settings-edit-opening';
     });
     const nameField = primary.getByRole('textbox', { name: '提供商名称', exact: true });
-    assert.equal(await primary.getByRole('button', { name: '编辑连接', exact: true }).count(), 0);
+    assert.equal(await settingsNavigation.isVisible(), false);
+    await nameField.waitFor();
+    const saveDraft = primary.getByRole('button', { name: '保存提供商配置' });
+    const cancelDraft = primary.getByRole('button', { name: '取消', exact: true });
+    assert.equal(await saveDraft.isDisabled(), true);
+    await primary.getByRole('button', { name: '添加模型', exact: true }).click();
+    await primary.locator('[data-model-name]').fill('draft-test');
+    await primary.locator('.model-capacity').first().click();
+    await page.getByRole('option', { name: '自定义…' }).click();
+    await primary.locator('[data-model-window-input]').fill('192K');
+    await page.keyboard.press('Enter');
+    await toggle('model-a').click();
+    await stage('settings-draft-edited');
+    assert.equal(await saveDraft.isEnabled(), true);
+    assert.equal(
+      (await state()).audit.filter((entry) => entry.method.startsWith('update')).length,
+      0,
+    );
+    await cancelDraft.click();
+    assert.equal(await toggle('model-a').isChecked(), true);
+    assert.equal(await primary.locator('[data-model-name]').count(), 0);
+    await stage('settings-connection-expanded');
     assert.equal(await nameField.inputValue(), 'Fixture Connection');
     const originalRow = await toggle('model-a').elementHandle();
     assert.ok(await primary.isVisible());
     await page
       .getByRole('textbox', { name: '提供商名称', exact: true })
       .fill('Fixture Connection Updated');
-    assert.equal(await toggle('model-a').isDisabled(), true);
+    assert.equal(await toggle('model-a').isDisabled(), false);
     await page.evaluate(() => window.liveAggregationFixture.settings('hold'));
     await page.getByRole('button', { name: '保存提供商配置', exact: true }).click();
     await waitForState((snapshot) => snapshot.pending === 1);
@@ -590,7 +657,7 @@ export async function verifySettings(sample: {
       .waitFor({ state: 'hidden' });
     assert.ok(await toggle('model-a').evaluate((node, original) => node === original, originalRow));
     assert.equal(
-      await primary.locator('.connection-model-name strong').first().textContent(),
+      await primary.locator('.connection-model-name input').first().inputValue(),
       'fixture-model-a',
     );
     await page.waitForFunction(
@@ -599,6 +666,7 @@ export async function verifySettings(sample: {
           ?.disabled,
     );
     await stage('settings-provider-applied');
+    await nameField.waitFor({ state: 'hidden' });
     const providerApplied = await page.evaluate(() =>
       window.liveAggregationFixture.settings('state'),
     );
@@ -645,7 +713,12 @@ export async function verifySettings(sample: {
     await page.evaluate(() => window.liveAggregationFixture.settings('hold'));
     await page.evaluate(() => window.liveAggregationFixture.settings('hold-model-reads'));
     const updatedSearch = primary.getByRole('searchbox');
+    await filter.click();
     await updatedSearch.fill('fixture-model-b');
+    await updatedSearch.press('Enter');
+    await page.waitForFunction(() =>
+      document.activeElement?.classList.contains('model-filter-trigger'),
+    );
     assert.equal(await primary.getByRole('switch').count(), 1);
     const filteredRow = await toggle('model-b').elementHandle();
     for (let step = 0; step < 8 && (await focusState()).label !== '启用模型 model-b'; step++)
@@ -654,7 +727,7 @@ export async function verifySettings(sample: {
     await page.keyboard.press('Space');
     await waitForState((snapshot) => snapshot.pending === 1);
     await stage('settings-search-switch-pending');
-    assert.equal(await updatedSearch.inputValue(), 'fixture-model-b');
+    assert.equal(await filter.getAttribute('data-active'), 'true');
     assert.equal(await primary.getByRole('switch').count(), 1);
     assert.equal(await toggle('model-b').isChecked(), true);
     assert.equal(await toggle('model-b').isDisabled(), false);
@@ -663,7 +736,10 @@ export async function verifySettings(sample: {
       true,
     );
     assert.equal((await focusState()).label, '启用模型 model-b');
+    await filter.click();
+    assert.equal(await updatedSearch.inputValue(), 'fixture-model-b');
     await updatedSearch.fill('');
+    await updatedSearch.press('Enter');
     await intent('model-b', false);
     await intent('model-b', true);
     await intent('model-b', false);
@@ -672,18 +748,9 @@ export async function verifySettings(sample: {
     const enabledPending = await state();
     assert.equal(modelPosts(enabledPending).length, 1);
     assert.equal(enabledPending.maxConcurrentWrites, 1);
-    // Provider fields remain inspectable; a model drain retains the write lease.
-    await page.evaluate(() => {
-      window.liveAggregationPhase = 'settings-queue-provider-inspect';
-    });
-    await nameField.fill('Held draft');
     assert.equal(await primary.getByRole('switch').count(), 60);
-    assert.equal(
-      await page.getByRole('button', { name: '保存提供商配置', exact: true }).isDisabled(),
-      true,
-    );
+    assert.equal(await saveDraft.count(), 0);
     await stage('settings-queue-provider-blocked');
-    await primary.getByRole('button', { name: '取消', exact: true }).click();
     const beforeVerification = await state();
     await page.evaluate(() => window.liveAggregationFixture.settings('release'));
     await waitForState((snapshot) => snapshot.pendingModelReads === 1);
@@ -741,7 +808,10 @@ export async function verifySettings(sample: {
     await page.evaluate(() => window.liveAggregationFixture.settings('failed-provider-read-next'));
     await page.evaluate(() => window.liveAggregationFixture.settings('release-provider-reads'));
     await page.waitForFunction(
-      () => !!document.querySelector('.native-toast-card, .provider-model-settings [role="alert"]'),
+      () =>
+        !!document.querySelector(
+          '.native-toast-card, .connection-models-page .provider-notice[role="alert"]',
+        ),
     );
     await waitForState((snapshot) => snapshot.pending === 1);
     await stage('settings-provider-flush-failed');
@@ -758,7 +828,7 @@ export async function verifySettings(sample: {
     await waitForState((snapshot) => snapshot.pendingProviderReads > 0);
     await page.evaluate(() => window.liveAggregationFixture.settings('release-provider-reads'));
     await page.waitForFunction(
-      () => !document.querySelector('.provider-model-settings [role="alert"]'),
+      () => !document.querySelector('.connection-models-page .provider-notice[role="alert"]'),
     );
     await stage('settings-provider-flush-auto-recovered');
     const providerFlushRecovered = await state();

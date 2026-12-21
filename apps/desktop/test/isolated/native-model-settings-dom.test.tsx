@@ -524,6 +524,7 @@ test('a provider detail with a large model list filters by name and retains focu
     await act(async () => trigger.click());
     const popup = f.element.querySelector('[aria-label="服务一 的模型管理"]')!;
     const viewport = f.element.querySelector<HTMLDivElement>('[aria-label="服务一 的模型列表"]')!;
+    await act(async () => popup.querySelector<HTMLButtonElement>('.model-filter-trigger')!.click());
     const search = popup.querySelector<HTMLInputElement>('[aria-label="搜索 服务一 的模型"]')!;
     expect(viewport.classList.contains('scroll-fade-y')).toBe(true);
     expect(viewport.getAttribute('tabindex')).toBe('0');
@@ -597,7 +598,9 @@ test('a provider detail with a large model list filters by name and retains focu
     expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(0);
     await act(async () => trigger.click());
     expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(60);
-    expect(f.element.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('');
+    expect(f.element.querySelector('.model-filter-trigger')?.hasAttribute('data-active')).toBe(
+      false,
+    );
     expect(f.toggle('route-059').getAttribute('aria-checked') === 'true').toBe(true);
     expect(f.calls.filter((input) => input.method === 'settings.models.enabled')).toHaveLength(1);
   } finally {
@@ -753,6 +756,7 @@ test('connection manager portals inside its settings dialog, closes only itself 
     expect(popup.closest('.fixture-provider-card')).toBeNull();
     expect(popup.closest('.connection-models')).toBeNull();
     expect(popup.parentElement === f.element).toBe(false);
+    await act(async () => popup.querySelector<HTMLButtonElement>('.model-filter-trigger')!.click());
     const search = popup.querySelector<HTMLInputElement>('input[type="search"]')!;
     expect(f.dom.window.document.activeElement === search).toBe(true);
     await act(async () => setField(f, '搜索 服务一 的模型', 'BROKEN'));
@@ -767,6 +771,19 @@ test('connection manager portals inside its settings dialog, closes only itself 
         }),
       ),
     );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(popup.isConnected).toBe(true);
+    await act(async () => {
+      popup.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
@@ -786,6 +803,9 @@ test('connection manager portals inside its settings dialog, closes only itself 
     expect(f.toggle('b').disabled).toBe(true);
     expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(4);
     expect(f.element.querySelectorAll('[role="switch"]:disabled')).toHaveLength(4);
+    await act(async () =>
+      f.element.querySelector<HTMLButtonElement>('.model-filter-trigger')!.click(),
+    );
     await act(async () => setField(f, '搜索 服务一 的模型', 'disabled'));
     expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(1);
     expect(f.toggle('c').disabled).toBe(true);

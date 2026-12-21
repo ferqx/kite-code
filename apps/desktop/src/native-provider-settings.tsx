@@ -17,6 +17,7 @@ import type {
   NativeSettingsRequestPort,
   NativeSettingsSelection,
 } from './native-bridge';
+import { useConnectionDraft } from './native-connection-draft';
 import type { ConnectionAction } from './native-connection-models';
 import { NativeToast } from './native-message';
 import type { NativeModelSettingsState } from './native-model-settings';
@@ -33,7 +34,11 @@ import {
 import { NativeProviderImportPanel, type ProviderDirectoryState } from './native-provider-import';
 import { providerKeyHelp } from './native-provider-key-help';
 import { providerDisplayLabel } from './native-provider-labels';
-import { NativeProviderModelAddRow, useModelAddBatch } from './native-provider-model-add';
+import {
+  modelIdError,
+  NativeProviderModelAddRow,
+  useModelAddBatch,
+} from './native-provider-model-add';
 import { NativeProviderModelDraft, useProviderModelDraft } from './native-provider-model-draft';
 import {
   type CompatibleProviderPreset,
@@ -150,7 +155,8 @@ export function NativeProviderSettings({
     ? { ...directoryState, error: directoryError(directoryState.error) }
     : directoryState;
   const draft = useProviderModelDraft();
-  const pendingModel = useModelAddBatch();
+  const pendingModel = useModelAddBatch(true);
+  const edits = useConnectionDraft();
   const creating = panelMode === 'add';
   const needsModel = !!compatiblePreset?.manualModel || draft.edited;
   const directoryRead = useRef<string | undefined>(undefined);
@@ -298,14 +304,25 @@ export function NativeProviderSettings({
     });
   }, [reading, writing, pending, activityStoreId, onActivityChange]);
   const savedNames = new Set(creating ? draft.names : connection?.modelNames);
+  const editedIds = new Map<string, { value: string; error: string }>();
+  for (const patch of edits.changes) {
+    if (patch.newName === undefined) continue;
+    const value = patch.newName;
+    const error = modelIdError(
+      value,
+      savedNames.has(value) ||
+        edits.changes.some((other) => other !== patch && other.newName === value),
+    );
+    editedIds.set(patch.modelId, { value, error });
+  }
+  const invalidIds = creating
+    ? draft.invalidIds
+    : [...editedIds.values()].some((entry) => entry.error);
   const additions = [...selectedModels].filter((model) => !savedNames.has(model)).length;
   const inline = panelMode === 'edit' && !!models && !!connection;
-  const addingModels = inline && detailAction.current === 'add-models';
-  const panelTitle = addingModels
-    ? settingsCopy('addModel')
-    : panelMode === 'edit'
-      ? settingsCopy('editProvider')
-      : settingsCopy('addProvider');
+  const addingModels = inline && edits.adding;
+  const panelTitle =
+    panelMode === 'edit' ? settingsCopy('editProvider') : settingsCopy('addProvider');
   const editingLabel =
     provider && connection
       ? connectionLabel(provider, connection)
@@ -545,6 +562,7 @@ export function NativeProviderSettings({
     setImported(undefined);
     draft.reset();
     pendingModel.reset();
+    edits.reset();
     setProviderId(undefined);
     setCompatiblePreset(undefined);
     setPanelMode(undefined);
@@ -650,6 +668,7 @@ export function NativeProviderSettings({
     detailAction.current = action;
     draft.reset();
     pendingModel.reset();
+    edits.reset();
     invalidateDirectory();
     editorVersion.current++;
     if (button) origin.current = button;
@@ -674,7 +693,7 @@ export function NativeProviderSettings({
           ? 'responses'
           : (preset?.protocol ?? 'chat-completions'),
       baseURL: existing?.baseURL ?? preset?.baseURL ?? entry.defaultBaseURL,
-      modelNames: action === 'add-models' ? '' : (existing?.modelNames.join('\n') ?? ''),
+      modelNames: existing?.modelNames.join('\n') ?? '',
       credential: existing?.hasCredential
         ? 'keep'
         : (preset ? !preset.optionalCredential : entry.requiresCredential)
@@ -752,6 +771,7 @@ export function NativeProviderSettings({
   function close() {
     draft.reset();
     pendingModel.reset();
+    edits.reset();
     invalidateDirectory();
     restoreFocus.current = true;
     editorVersion.current++;
@@ -786,7 +806,8 @@ export function NativeProviderSettings({
     !!initial &&
     (draft.rows.length > 0 ||
       draft.pendingDirty ||
-      pendingModel.dirty ||
+      edits.dirty ||
+      (addingModels && pendingModel.rows.some((row) => row.value.name.trim())) ||
       name !== initial.name ||
       protocol !== initial.protocol ||
       baseURL !== initial.baseURL ||
@@ -796,7 +817,7 @@ export function NativeProviderSettings({
   function resetConnection() {
     if (!inline || !provider || !connection) return;
     choose(provider, connection, 'edit', undefined, undefined, 'edit');
-    if (!addingModels) nameField.current?.focus({ preventScroll: true });
+    nameField.current?.focus({ preventScroll: true });
   }
   // A clean form follows the latest verified snapshot. Unsaved fields, including
   // credentials, stay bound to the exact observation on which the user edited them.
@@ -930,18 +951,21 @@ export function NativeProviderSettings({
     return true;
   }
   async function save() {
-    if (creating && draft.adding) return;
-    if (inline && !addingModels && !dirty.current) return;
+    if (invalidIds || (creating && draft.adding)) return;
+    if (inline && !dirty.current) return;
     if (!facts || !provider || !writable || directoryRead.current || flight.current) return;
     let pendingRows: ReturnType<typeof pendingModel.validate>['settings'];
     if (addingModels) {
-      const result = pendingModel.validate(savedNames);
+      const result = pendingModel.validate(
+        new Set([...savedNames, ...Array.from(editedIds.values(), (entry) => entry.value)]),
+        true,
+      );
       if (!result.settings) {
         const selector =
           result.invalidKey === undefined
             ? '.provider-model-add-row input[data-model-name]'
             : `.provider-model-add-row[data-added-key="${result.invalidKey}"] input[data-model-name]`;
-        document.querySelector<HTMLInputElement>(selector)?.focus({ preventScroll: true });
+        (panelHost ?? document).querySelector<HTMLInputElement>(selector)?.focus();
         return;
       }
       pendingRows = result.settings;
@@ -964,7 +988,7 @@ export function NativeProviderSettings({
     }
     if (!validNames()) return;
     const initialSettings = pendingRows?.filter(
-      (row) => row.enabled || row.contextWindowTokens !== undefined,
+      (row) => !!row.alias || row.enabled || row.contextWindowTokens !== undefined,
     );
     const operation: NativeProviderOperation = {
       kind: 'upsert',
@@ -975,9 +999,13 @@ export function NativeProviderSettings({
       protocol,
       modelNames: creating
         ? draft.names
-        : addingModels
-          ? pendingRows!.map((row) => row.name)
+        : inline
+          ? [
+              ...(pendingRows?.map((row) => row.name) ?? []),
+              ...(!pendingRows?.length && !edits.removed.length ? [...selectedModels] : []),
+            ]
           : [...selectedModels],
+      ...(inline ? edits.patch : {}),
       ...(creating
         ? draft.settings
         : initialSettings?.length
@@ -987,33 +1015,12 @@ export function NativeProviderSettings({
     };
     await submit(operation, credential === 'replace' ? secret : undefined);
   }
-  async function removeModel(entry: Provider, item: Connection, modelName: string) {
-    if (
-      !inline ||
-      panelMode !== 'edit' ||
-      addingModels ||
-      dirty.current ||
-      !facts ||
-      !provider ||
-      !connection ||
-      connection.id !== item.id ||
-      !writable
-    )
-      return;
-    await submit(
-      {
-        kind: 'upsert',
-        provider: entry.id,
-        connectionId: item.id,
-        baseURL: item.baseURL,
-        ...(item.protocol ? { protocol: item.protocol } : {}),
-        modelNames: [],
-        removeModelNames: [modelName],
-        credential: item.hasCredential ? 'keep' : 'none',
-      },
-      undefined,
-      true,
+  function removeModel(_entry: Provider, item: Connection, modelName: string) {
+    if (!inline || !writable || item.id !== connectionId) return;
+    const model = models?.facts?.models.find(
+      (row) => item.modelIds?.includes(row.id) && (row.model ?? row.id) === modelName,
     );
+    if (model) edits.remove(modelName, model.id);
   }
   async function updateCatalog(entry: Provider, item: Connection, signal: AbortSignal) {
     if (
@@ -1085,23 +1092,13 @@ export function NativeProviderSettings({
       if (directoryRead.current === readId) directoryRead.current = undefined;
     }
     if (!names.length) return settingsCopy('upToDate');
-    const applied = await submit(
-      {
-        kind: 'upsert',
-        ...target,
-        modelNames: names,
-        ...(item.protocol ? { protocol: item.protocol } : {}),
-      },
-      undefined,
-      true,
-    );
-    if (applied) return settingsCopy('add0Models', { 0: String(names.length) });
-    return;
+    pendingModel.importNames(names);
+    edits.setAdding(true);
+    return settingsCopy('add0Models', { 0: String(names.length) });
   }
   async function submit(
     operation: NativeProviderOperation,
     key?: string,
-    stayOpen = false,
   ): Promise<boolean | undefined> {
     if (!facts || flight.current || models?.reading || models?.writing || models?.pending) return;
     const release = acquireWrite?.();
@@ -1112,6 +1109,8 @@ export function NativeProviderSettings({
     feedback.reset('operation');
     const removesModels = !!operation.removeModelNames?.length;
     const removes = operation.kind === 'remove' || removesModels;
+    const changesIdentity =
+      removesModels || !!operation.modelChanges?.some((row) => row.newName !== undefined);
     const action = removes ? 'delete' : 'save';
     const sent: SentProviderChange = {
       storeId: facts.storeId,
@@ -1158,7 +1157,6 @@ export function NativeProviderSettings({
       )
         return;
       if (response.phase === 'applied') {
-        if (stayOpen) return (await Promise.all([read('upsert'), synced]))[0];
         if (editorVersion.current !== editing || panelCurrent.current !== operation.provider)
           return;
         await refreshApplied(operation, editing, true, synced);
@@ -1170,8 +1168,8 @@ export function NativeProviderSettings({
         setError({
           key: 'item0FailedCheckCurrentSettingsAnd',
           action,
-          blocked: removesModels || operation.kind === 'remove' ? response.error : undefined,
-          models: removesModels,
+          blocked: changesIdentity || operation.kind === 'remove' ? response.error : undefined,
+          models: changesIdentity,
         });
       }
     } catch (cause) {
@@ -1192,8 +1190,9 @@ export function NativeProviderSettings({
               ? 'item0FailedCheckCurrentSettingsAnd'
               : 'item0UnconfirmedCheckTheOriginalResult',
             action,
-            blocked: rejected && (removesModels || operation.kind === 'remove') ? code : undefined,
-            models: removesModels,
+            blocked:
+              rejected && (changesIdentity || operation.kind === 'remove') ? code : undefined,
+            models: changesIdentity,
           });
       }
     } finally {
@@ -1475,38 +1474,27 @@ export function NativeProviderSettings({
       <Button
         className="provider-button"
         type="button"
-        disabled={inline && writing}
+        disabled={inline && (writing || (!dirty.current && !addingModels))}
         onClick={inline ? resetConnection : requestEditorClose}
       >
         {settingsCopy('cancel')}
       </Button>
-      {addingModels && (
-        <Button
-          className="provider-button"
-          type="button"
-          variant="ghost"
-          disabled={writing}
-          onClick={pendingModel.addRow}
-        >
-          {settingsCopy('addRow')}
-        </Button>
-      )}
       <Button
         className="provider-button provider-save"
         type="submit"
         form={`${fieldId}-connection-form`}
-        aria-label={addingModels ? settingsCopy('addModel') : settingsCopy('saveProviderSettings')}
-        disabled={!writable || directory.loading || (creating && draft.adding)}
+        aria-label={settingsCopy('saveProviderSettings')}
+        disabled={
+          invalidIds ||
+          !writable ||
+          (inline && !dirty.current) ||
+          directory.loading ||
+          (creating && draft.adding)
+        }
         aria-busy={writingOperation === 'save' || undefined}
       >
         <ButtonSpinner active={writingOperation === 'save'} />
-        {addingModels
-          ? pendingModel.rows.length > 1
-            ? settingsCopy('providerSettingsAdd0Models', { 0: String(pendingModel.rows.length) })
-            : settingsCopy('addModel')
-          : inline
-            ? settingsCopy('save')
-            : settingsCopy('saveProviderSettings')}
+        {inline ? settingsCopy('save') : settingsCopy('saveProviderSettings')}
       </Button>
     </>
   );
@@ -1515,19 +1503,14 @@ export function NativeProviderSettings({
         <NativeProviderModelAddRow
           key={row.key}
           form={pendingModel}
+          onRemoveLast={() => {
+            pendingModel.reset();
+            edits.setAdding(false);
+            panelHost?.querySelector<HTMLButtonElement>('.connection-models-add')?.focus();
+          }}
           rowKey={row.key}
           index={index}
           disabled={writing}
-          onSubmit={() => {
-            const invalid = document.querySelector<HTMLInputElement>(
-              '.provider-model-add-row [data-model-window-input][aria-invalid="true"]',
-            );
-            if (invalid) {
-              invalid.focus();
-              return;
-            }
-            void save();
-          }}
         />
       ))
     : undefined;
@@ -1573,12 +1556,10 @@ export function NativeProviderSettings({
                 onSubmit={(event) => {
                   event.preventDefault();
                   const scope =
-                    event.currentTarget.closest<HTMLElement>('.connection-models-page') ??
+                    event.currentTarget.closest<HTMLElement>('.native-settings-detail') ??
                     event.currentTarget.parentElement;
                   const invalid = scope?.querySelector<HTMLInputElement>(
-                    addingModels
-                      ? '.provider-model-add-row [data-model-window-input][aria-invalid="true"]'
-                      : '[data-model-window-input][aria-invalid="true"]',
+                    '[data-model-window-input][aria-invalid="true"]',
                   );
                   if (invalid) {
                     invalid.focus();
@@ -1839,6 +1820,20 @@ export function NativeProviderSettings({
         )}
       </div>
     ) : null;
+  const addProviderButton = (
+    <Button
+      ref={addButton}
+      aria-expanded={panelMode === 'add'}
+      aria-controls={panelMode === 'add' ? `${fieldId}-editor` : undefined}
+      className="provider-button provider-save"
+      type="button"
+      disabled={!facts}
+      onClick={(event) => add(event.currentTarget)}
+    >
+      <ProviderIcon name="plus" />
+      {settingsCopy('addProvider')}
+    </Button>
+  );
   return (
     <section
       aria-label={
@@ -1850,8 +1845,8 @@ export function NativeProviderSettings({
       <NativeSettingsHeading
         title={models ? settingsCopy('providersModels') : settingsCopy('provider')}
         actions={
-          <div className="provider-page-actions">
-            {!models && (
+          !models && (
+            <div className="provider-page-actions">
               <Button
                 className="provider-button provider-refresh"
                 type="button"
@@ -1865,20 +1860,9 @@ export function NativeProviderSettings({
                 <ProviderIcon name="refresh" />
                 <span>{settingsCopy('refreshSettings')}</span>
               </Button>
-            )}
-            <Button
-              ref={addButton}
-              aria-expanded={panelMode === 'add'}
-              aria-controls={panelMode === 'add' ? `${fieldId}-editor` : undefined}
-              className="provider-button provider-save"
-              type="button"
-              disabled={!facts}
-              onClick={(event) => add(event.currentTarget)}
-            >
-              <ProviderIcon name="plus" />
-              {settingsCopy('addProvider')}
-            </Button>
-          </div>
+              {addProviderButton}
+            </div>
+          )
         }
       />
       {!feedback.handled && (
@@ -1892,6 +1876,7 @@ export function NativeProviderSettings({
       <div className="provider-workspace">
         <NativeProviderDirectory
           key={identity}
+          addProviderButton={addProviderButton}
           facts={facts}
           models={models}
           imported={imported}
@@ -1899,7 +1884,42 @@ export function NativeProviderSettings({
           editor={
             inline
               ? {
-                  action: addingModels ? 'add-models' : 'edit',
+                  epoch: edits.epoch,
+                  pendingCounts: {
+                    total: pendingModel.rows.filter((row) => row.value.name.trim()).length,
+                    enabled: pendingModel.rows.filter(
+                      (row) => row.value.name.trim() && row.value.enabled,
+                    ).length,
+                  },
+                  disabled: !writable,
+                  removed: edits.removed,
+                  idField: (id, original) => ({
+                    value: editedIds.get(id)?.value ?? original,
+                    error: editedIds.get(id)?.error,
+                    change: (value) => {
+                      if (writable && connection.modelIds?.includes(id))
+                        edits.changeId(id, value, original);
+                    },
+                  }),
+                  rename: (id, alias) => {
+                    if (!writable || !connection.modelIds?.includes(id)) return;
+                    edits.rename(id, alias, models.facts?.models.find((m) => m.id === id)?.alias);
+                  },
+                  state: edits.project(models, connection.id, !!writable),
+                  add: () => {
+                    if (!writable) return;
+                    if (!addingModels) edits.setAdding(true);
+                    else {
+                      const empty = pendingModel.rows.find((row) => !row.value.name.trim());
+                      if (!empty) pendingModel.addRow();
+                      else
+                        panelHost
+                          ?.querySelector<HTMLInputElement>(
+                            `[data-added-key="${empty.key}"] input[data-model-name]`,
+                          )
+                          ?.focus();
+                    }
+                  },
                   content: form,
                   addRow,
                   actions,

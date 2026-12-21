@@ -57,16 +57,24 @@ export function registerDraftTests() {
       const content = f.panelHost;
       expect(content.textContent).not.toContain('连接设置');
       expect(content.querySelector('textarea')).toBeNull();
-      expect(content.querySelector('.connection-models-toolbar')?.textContent).toContain(
+      expect(content.querySelector('.connection-models-columns')?.textContent).toContain(
         '0 / 0 已启用',
       );
+      await act(async () =>
+        content.querySelector<HTMLButtonElement>('.model-filter-trigger')!.click(),
+      );
       expect(f.field('搜索 OpenAI 的模型').getAttribute('placeholder')).toBe('搜索模型名称');
-      expect(content.querySelector('.connection-models-columns')?.textContent).toContain(
-        '上下文长度',
+      await act(async () =>
+        content.querySelector<HTMLButtonElement>('.model-filter-trigger')!.click(),
       );
       await f.edit('API key', 'fixture-key');
       await f.addModels('alpha\nbeta\nwrong');
       expect(f.draftNames()).toEqual(['alpha', 'beta', 'wrong']);
+      await f.edit('编辑 alpha 的模型 ID', 'beta');
+      expect(f.button('保存提供商配置').disabled).toBe(true);
+      await f.edit('编辑 alpha 的模型 ID', 'updated');
+      expect(f.draftNames()).toEqual(['updated', 'beta', 'wrong']);
+      await f.edit('编辑 alpha 的模型 ID', 'alpha');
       expect(f.dom.window.document.activeElement).toBe(f.button('添加模型'));
       expect(f.button('启用模型 alpha').getAttribute('aria-checked')).toBe('false');
       await f.click('启用模型 alpha');
@@ -80,6 +88,9 @@ export function registerDraftTests() {
       await f.edit('自定义 beta 的上下文长度', '211111');
       await f.click('确认 beta 的上下文长度');
       await f.click('移除模型 wrong');
+      await act(async () =>
+        content.querySelector<HTMLButtonElement>('.model-filter-trigger')!.click(),
+      );
       await f.edit('搜索 OpenAI 的模型', 'BE');
       expect(f.draftNames()).toEqual(['beta']);
       await f.click('清空模型搜索');
@@ -94,7 +105,7 @@ export function registerDraftTests() {
       expect(f.field('alpha 的上下文长度').textContent).toBe('128K');
       expect(f.field('beta 的上下文长度').getAttribute('title')).toBe('211,111 tokens');
       await f.click('启用模型 gamma');
-      expect(content.querySelector('.connection-models-toolbar')?.textContent).toContain(
+      expect(content.querySelector('.connection-models-columns')?.textContent).toContain(
         '2 / 3 已启用',
       );
       expect(requests.map(({ method }) => method)).toEqual(['settings.providers.discover']);

@@ -265,6 +265,8 @@ function settingsBackend() {
         assert.equal(operation.connectionId, connection.id);
         assert.equal(operation.kind ?? 'upsert', 'upsert');
         connection.name = operation.name ?? connection.name;
+        // Exercise the independent model queue after this connection becomes host-managed.
+        connection.canWrite = false;
         connection.baseURL = operation.baseURL;
         connection.protocol = operation.protocol ?? 'chat-completions';
         connection.modelNames = [...operation.modelNames];
@@ -498,6 +500,12 @@ function settingsBackend() {
       else if (action === 'foreign-read-next') foreignReadNext = true;
       try {
         switch (input?.method) {
+          case 'settings.providers.discover':
+            value = {
+              kind: 'settings.providers.directory',
+              modelNames: ['fixture-model-a', 'fresh-1', 'fresh-2', 'fresh-3'],
+            };
+            break;
           case 'settings.providers.read':
             value = await providers.read();
             break;

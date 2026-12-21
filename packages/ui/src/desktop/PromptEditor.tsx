@@ -1,3 +1,5 @@
+import { AiBookIcon, AiElementsIcon, File01Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Fragment,
   type ReactNode,
@@ -655,28 +657,12 @@ const referenceLabels = {
   },
 };
 const referencePlaceholderRows = Array.from({ length: 12 }, (_, index) => `row-${index}`);
-const referenceIcons = {
-  file: (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <path d="M5 3h9l5 5v13H5zM14 3v6h5" />
-    </svg>
-  ),
-  skill: (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <path d="m12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z" />
-    </svg>
-  ),
-  plugin: (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <path d="M9 3v5m6-5v5M7 8h10v4a5 5 0 0 1-10 0zm5 9v4" />
-    </svg>
-  ),
-};
+const referenceIcons = { file: File01Icon, skill: AiBookIcon, plugin: AiElementsIcon };
 
 export function PromptReferenceIcon({ kind }: { kind: keyof typeof referenceIcons }) {
   return (
     <span aria-hidden="true" className="prompt-reference-icon">
-      {referenceIcons[kind]}
+      <HugeiconsIcon icon={referenceIcons[kind]} aria-hidden="true" />
     </span>
   );
 }

@@ -381,6 +381,8 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
                 'modelNames',
                 'removeModelNames',
                 'initialModelSettings',
+                'modelChanges',
+                'effortChoices',
                 'provider',
                 'protocol',
                 'kind',

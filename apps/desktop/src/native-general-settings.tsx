@@ -9,13 +9,32 @@ import { NativeSettingsSelect } from './native-settings-select';
 import { NativeShellSettings } from './native-shell-settings';
 import { NativeWorktreeSettings } from './native-worktree-settings';
 
-export function NativeGeneralSettings() {
+export function NativeGeneralSettings({
+  bridge,
+  generation,
+  editor,
+  onEditorChange,
+}: {
+  bridge: NativeSettingsRequestPort;
+  generation: number;
+  editor: DesktopEditor;
+  onEditorChange: (editor: DesktopEditor) => void;
+}) {
+  const fieldId = useId();
   const copy = useTranslation('common');
   return (
     <section className="general-settings" aria-label={copy('generalSettings')}>
       <NativeSettingsHeading title={copy('general')} />
       <div>
         <LanguageSetting />
+        <NativeFileApplicationSettings
+          key={generation}
+          id={fieldId}
+          bridge={bridge}
+          generation={generation}
+          editor={editor}
+          onEditorChange={onEditorChange}
+        />
       </div>
     </section>
   );
@@ -25,34 +44,24 @@ export function NativeEnvironmentSettings({
   bridge,
   generation,
   storeId,
-  editor,
-  onEditorChange,
   windowsShell,
   canConfigureWorktrees,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
   storeId?: string;
-  editor: DesktopEditor;
-  onEditorChange: (editor: DesktopEditor) => void;
   windowsShell?: boolean;
   canConfigureWorktrees?: boolean;
 }) {
   const copy = useTranslation('common');
 
-  const fieldId = useId();
   return (
     <section className="general-settings" aria-label={copy('executionEnvironment')}>
       <NativeSettingsHeading title={copy('executionEnvironment')} />
       <div>
-        <NativeFileApplicationSettings
-          key={generation}
-          id={`${fieldId}-field-1`}
-          bridge={bridge}
-          generation={generation}
-          editor={editor}
-          onEditorChange={onEditorChange}
-        />
+        {!windowsShell && !(canConfigureWorktrees && storeId) && (
+          <p>{copy('noEnvironmentSettings')}</p>
+        )}
         {windowsShell && (
           <NativeShellSettings
             key={`${generation}:${storeId}`}

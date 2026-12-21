@@ -11,6 +11,7 @@ export type NativeConfigurationRecord =
   | { kind: 'model'; input: ModelSettingsRequest; state: NativeModelSettingsSubmission }
   | {
       kind: 'provider';
+      detachModelIds?: string[];
       input: Omit<ProviderSettingsRequest, 'secret'>;
       state: NativeProviderSubmission;
     };
@@ -28,7 +29,10 @@ export function parseConfigurationRecord(value: unknown): NativeConfigurationRec
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail();
   const row = value as NativeConfigurationRecord;
   if (
-    Object.keys(row).sort().join(',') !== 'input,kind,state' ||
+    Object.keys(row).sort().join(',') !==
+      (row.kind === 'provider' && row.detachModelIds !== undefined
+        ? 'detachModelIds,input,kind,state'
+        : 'input,kind,state') ||
     !['model', 'provider'].includes(row.kind)
   )
     fail();
@@ -76,6 +80,15 @@ export function parseConfigurationRecord(value: unknown): NativeConfigurationRec
       fail();
   } else {
     if (
+      (row.detachModelIds !== undefined &&
+        ((row.input.operation.kind !== 'remove' && !row.input.operation.removeModelNames?.length) ||
+          !Array.isArray(row.detachModelIds) ||
+          !row.detachModelIds.length ||
+          row.detachModelIds.length > 128 ||
+          new Set(row.detachModelIds).size !== row.detachModelIds.length ||
+          row.detachModelIds.some(
+            (id) => typeof id !== 'string' || !/^[A-Za-z0-9_.:/-]{1,128}$/.test(id),
+          ))) ||
       row.input.expectedReadSet.workspaceEtag !== null ||
       (row.state.credentialState !== undefined &&
         !['unchanged', 'stored', 'outcome_unknown'].includes(row.state.credentialState)) ||

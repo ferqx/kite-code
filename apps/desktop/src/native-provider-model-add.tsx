@@ -1,7 +1,9 @@
-import { Button, Input, SettingsActionIcon, Switch } from '@kite-ai/ui/desktop';
+import { Input, Switch } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeProviderOperation } from './native-bridge';
+import { NativeModelAlias } from './native-model-alias';
+import { NativeModelRemoveButton } from './native-model-remove-button';
 import { NativeContextWindowSelect } from './native-model-selectors';
 
 export type NewModelSetting = NonNullable<NativeProviderOperation['initialModelSettings']>[number];
@@ -13,38 +15,56 @@ type AddRowState = {
   error: string;
 };
 
-const blankValue = (): NewModelSetting => ({ name: '', enabled: false });
+const blankValue = (enabled = false): NewModelSetting => ({ name: '', enabled });
+
+export function modelIdError(name: string, duplicate: boolean) {
+  if (!name.trim()) return displayText('settings', 'enterAModelName');
+  if (
+    name.trim() !== name ||
+    name.length > 256 ||
+    /[\r\n]/.test(name) ||
+    name.includes(String.fromCharCode(0))
+  )
+    return displayText('settings', 'checkModelIDUpTo256');
+  return duplicate ? displayText('settings', 'modelAlreadyExists') : '';
+}
 
 /** Validates and stages one or more manually entered model rows before a connection save. */
-export function useModelAddBatch() {
+export function useModelAddBatch(inline = false) {
   const sequence = useRef(1);
   const [rows, setRows] = useState<AddRowState[]>(() => [
-    { key: 0, value: blankValue(), error: '' },
+    { key: 0, value: blankValue(inline), error: '' },
   ]);
-  const reset = useCallback((initialError = '') => {
-    setRows([
-      {
-        key: sequence.current++,
-        value: blankValue(),
-        error: initialError,
-      },
-    ]);
-  }, []);
+  const reset = useCallback(
+    (initialError = '') => {
+      setRows([
+        {
+          key: sequence.current++,
+          value: blankValue(inline),
+          error: initialError,
+        },
+      ]);
+    },
+    [inline],
+  );
   const addRow = useCallback(() => {
     setRows((previous) => [
       ...previous,
-      { key: sequence.current++, value: blankValue(), error: '' },
+      { key: sequence.current++, value: blankValue(inline), error: '' },
     ]);
-  }, []);
-  const removeRow = useCallback((key: number) => {
-    setRows((previous) =>
-      previous.length > 1
-        ? previous.filter((row) => row.key !== key)
-        : previous.map((row) =>
-            row.key === key ? { ...row, value: blankValue(), error: '' } : row,
-          ),
-    );
-  }, []);
+  }, [inline]);
+  const removeRow = useCallback(
+    (key: number) => {
+      setRows((previous) =>
+        previous.length > 1
+          ? previous.filter((row) => row.key !== key)
+          : previous.map((row) =>
+              row.key === key ? { ...row, value: blankValue(inline), error: '' } : row,
+            ),
+      );
+    },
+    [inline],
+  );
   const change = useCallback((key: number, patch: Partial<NewModelSetting>) => {
     setRows((previous) =>
       previous.map((row) =>
@@ -55,22 +75,15 @@ export function useModelAddBatch() {
   const validate = useCallback(
     (
       existing: ReadonlySet<string>,
+      skipEmpty = false,
     ): { settings: NewModelSetting[] | undefined; invalidKey?: number } => {
       const seen = new Set(existing);
       let invalidKey: number | undefined;
       const settings: NewModelSetting[] = [];
       const next = rows.map((row) => {
         const name = row.value.name.trim();
-        let error = '';
-        if (!name) error = displayText('settings', 'enterAModelName');
-        else if (
-          name.length > 256 ||
-          name.includes('\r') ||
-          name.includes('\n') ||
-          name.includes(String.fromCharCode(0))
-        )
-          error = displayText('settings', 'checkModelIDUpTo256');
-        else if (seen.has(name)) error = displayText('settings', 'modelAlreadyExists');
+        if (!name && skipEmpty) return row;
+        const error = modelIdError(name, seen.has(name));
         if (error) {
           invalidKey ??= row.key;
           return row.error === error ? row : { ...row, error };
@@ -79,6 +92,7 @@ export function useModelAddBatch() {
         settings.push({
           name,
           enabled: row.value.enabled,
+          ...(row.value.alias ? { alias: row.value.alias } : {}),
           ...(row.value.contextWindowTokens === undefined
             ? {}
             : { contextWindowTokens: row.value.contextWindowTokens }),
@@ -98,6 +112,15 @@ export function useModelAddBatch() {
   );
   return {
     rows,
+    importNames(names: string[]) {
+      setRows(
+        names.map((name) => ({
+          key: sequence.current++,
+          value: { name, enabled: false },
+          error: '',
+        })),
+      );
+    },
     error: rows.find((row) => row.error)?.error ?? '',
     reset,
     addRow,
@@ -105,6 +128,7 @@ export function useModelAddBatch() {
     change,
     validate,
     dirty,
+    inline,
   };
 }
 
@@ -117,6 +141,7 @@ export function NativeProviderModelAddRow({
   inputRef: externalInput,
   disabled = false,
   onSubmit,
+  onRemoveLast,
 }: {
   form: ModelAddBatch;
   rowKey: number;
@@ -124,6 +149,7 @@ export function NativeProviderModelAddRow({
   inputRef?: RefObject<HTMLInputElement | null>;
   disabled?: boolean;
   onSubmit?: () => void;
+  onRemoveLast: () => void;
 }) {
   const settingsCopy = useTranslation('settings');
 
@@ -141,7 +167,10 @@ export function NativeProviderModelAddRow({
       : settingsCopy('enableNewModel0', { 0: String(index + 1) });
   // biome-ignore lint/correctness/useExhaustiveDependencies: Focus only when a new row mounts.
   useLayoutEffect(() => {
-    inputRef.current?.focus({ preventScroll: true });
+    if (!form.inline || !row.value.name) {
+      inputRef.current?.focus({ preventScroll: true });
+      inputRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }
   }, []);
   return (
     <fieldset
@@ -171,26 +200,17 @@ export function NativeProviderModelAddRow({
             }
           }}
         />
-        {form.rows.length > 1 && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="provider-model-add-remove"
-            aria-label={settingsCopy('removeNewRow0', { 0: String(index + 1) })}
-            title={settingsCopy('removeNewRow')}
-            disabled={disabled}
-            onClick={() => form.removeRow(row.key)}
-          >
-            <SettingsActionIcon name="clear" />
-          </Button>
-        )}
         {row.error && (
           <small className="model-setting-error" id={errorId} role="alert">
             {row.error}
           </small>
         )}
       </div>
+      <NativeModelAlias
+        name={row.value.name.trim() || label}
+        alias={row.value.alias}
+        onChange={(alias) => form.change(row.key, { alias })}
+      />
       <div className="model-context">
         <NativeContextWindowSelect
           name={label}
@@ -211,6 +231,11 @@ export function NativeProviderModelAddRow({
         aria-checked={row.value.enabled}
         disabled={disabled}
         onCheckedChange={(enabled) => form.change(row.key, { enabled })}
+      />
+      <NativeModelRemoveButton
+        label={settingsCopy('removeNewRow0', { 0: String(index + 1) })}
+        disabled={disabled}
+        onRemove={() => (form.rows.length === 1 ? onRemoveLast() : form.removeRow(row.key))}
       />
     </fieldset>
   );

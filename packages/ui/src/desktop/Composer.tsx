@@ -1,8 +1,8 @@
 import {
   Add01Icon,
+  AiIdeaIcon,
   ArrowUp02Icon,
   Attachment01Icon,
-  BulbIcon,
   Cancel01Icon,
   StopIcon,
 } from '@hugeicons/core-free-icons';
@@ -1258,7 +1258,7 @@ export function Composer(incoming: ComposerProps) {
                   editor.current?.focus();
                 }}
               >
-                <HugeiconsIcon icon={BulbIcon} aria-hidden="true" />
+                <HugeiconsIcon icon={AiIdeaIcon} aria-hidden="true" />
                 {copy('plan')}
               </ShadcnButton>
             )}

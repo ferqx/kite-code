@@ -247,6 +247,29 @@ export function validateRequest(
       name === 'ProviderSettingsRequest'
         ? (value as API.ProviderSettingsRequest).operation
         : (value as API.ProviderSettingsRequest['operation']);
+    if (operation.modelChanges || operation.effortChoices !== undefined) {
+      const ids = new Set<string>();
+      if (
+        operation.kind !== 'upsert' ||
+        operation.connectionId === null ||
+        operation.provider === 'codex' ||
+        operation.modelChanges?.some((row) => {
+          if (
+            ids.has(row.modelId) ||
+            (row.enabled === undefined &&
+              row.contextWindowTokens === undefined &&
+              row.newName === undefined &&
+              row.alias === undefined)
+          )
+            return true;
+          ids.add(row.modelId);
+          return false;
+        }) ||
+        (operation.effortChoices &&
+          new Set(operation.effortChoices).size !== operation.effortChoices.length)
+      )
+        throw new ClientError('invalid_request');
+    }
     if (operation.removeModelNames) {
       const added = new Set(operation.modelNames.map((name) => name.trim()));
       const removals = operation.removeModelNames;

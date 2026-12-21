@@ -1,4 +1,4 @@
-import { FileDiffIcon, Flowchart01Icon, ListIcon } from '@hugeicons/core-free-icons';
+import { AiNetworkIcon, FileDiffIcon, ListIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ComponentProps, CSSProperties } from 'react';
 import {
@@ -637,7 +637,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
             else openToolPanel('trajectory');
           }}
         >
-          <HugeiconsIcon icon={Flowchart01Icon} aria-hidden="true" />
+          <HugeiconsIcon icon={AiNetworkIcon} aria-hidden="true" />
           {toolsInBrowser && <span>{uiText('executionTrace')}</span>}
         </Button>
       )}

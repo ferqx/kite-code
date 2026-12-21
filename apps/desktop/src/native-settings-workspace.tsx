@@ -4,9 +4,10 @@ import {
   DialogDescription,
   DialogTitle,
   ErrorFeedbackContext,
+  SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DesktopEditor } from './file-changes-bridge';
 import type {
   NativeSettingsCommit,
@@ -28,37 +29,71 @@ import { NativeBoundWebSearchSettings } from './native-web-search-settings';
 
 import './native-settings-workspace.css';
 
+function ThemeScene({ mode }: { mode: 'light' | 'dark' }) {
+  const sky = useId();
+  const day = mode === 'light';
+  return (
+    <svg aria-hidden="true" data-theme={mode} viewBox="0 0 240 132">
+      <defs>
+        <linearGradient id={sky} x1="0" y1="0" x2="0" y2="1">
+          <stop stopColor={day ? '#a9c8f0' : '#141c41'} />
+          <stop offset=".62" stopColor={day ? '#f7e2dc' : '#575990'} />
+          <stop offset="1" stopColor={day ? '#ffcca6' : '#ad81a3'} />
+        </linearGradient>
+      </defs>
+      <path fill={`url(#${sky})`} d="M0 0h240v132H0z" />
+      {day ? (
+        <g fill="#fff7da">
+          <circle cx="46" cy="31" r="18" opacity=".2" />
+          <circle cx="46" cy="31" r="12" />
+        </g>
+      ) : (
+        <g fill="#fff6db">
+          <path d="M196 19a12 12 0 1 0 10 18 13 13 0 0 1-10-18Z" />
+          <path d="m157 23 1 3 3 1-3 1-1 3-1-3-3-1 3-1zM51 16l1 2 2 1-2 1-1 2-1-2-2-1 2-1z" />
+          <path
+            d="M22 39h.1M85 28h.1M125 13h.1M177 12h.1M222 43h.1M136 36h.1M70 10h.1"
+            stroke="#fff"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        </g>
+      )}
+      <path fill={day ? '#c1bddb' : '#494d83'} d="M0 74 37 55 83 77 144 58 193 74 240 48V132H0Z" />
+      <path fill={day ? '#929eca' : '#333967'} d="M0 62 45 83 97 71 155 95 217 68 240 76V132H0Z" />
+      <path fill={day ? '#6c81ab' : '#242746'} d="M0 96Q64 70 121 106Q188 109 240 85V132H0Z" />
+      <g transform="translate(34 44)">
+        <rect x="-2" y="1" width="176" height="97" rx="10" fill="#11152a" opacity=".12" />
+        <rect width="172" height="96" rx="8" fill="var(--background)" />
+        <path d="M8 0H49V96H0V8Q0 0 8 0Z" fill="var(--sidebar)" />
+        <path d="M9 9h4l-4 6zm7 0h3l-4 6h-3zm-7 6h3l-3 4zm4 0h3l3 4h-3z" fill="var(--primary)" />
+        <rect x="6" y="26" width="37" height="11" rx="3" fill="var(--control-selected)" />
+        <g stroke="var(--foreground)" strokeLinecap="round">
+          <path d="M11 31.5h21M11 44h24M11 56h16" opacity=".45" strokeWidth="2.5" />
+          <path d="M61 13h31" strokeWidth="3" opacity=".65" />
+          <path d="M61 48h71M61 56h46" strokeWidth="3" opacity=".38" />
+        </g>
+        <rect x="107" y="24" width="53" height="14" rx="7" fill="var(--message-tint)" />
+        <rect x="60" y="69" width="100" height="23" rx="7" fill="var(--field-background)" />
+        <circle cx="149" cy="80" r="6" fill="var(--primary)" />
+        <path
+          stroke="var(--background)"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+          d="M149 83v-6m-2 2 2-2 2 2"
+        />
+      </g>
+    </svg>
+  );
+}
+
 function ThemePreview({ theme }: { theme: ThemePreference }) {
   return (
-    <span className="theme-preview">
-      {(['light', 'dark'] as const).map(
-        (mode) =>
-          (theme === 'system' || theme === mode) && (
-            <svg
-              key={mode}
-              aria-hidden="true"
-              data-theme={mode}
-              viewBox="0 0 160 96"
-              fill="var(--muted-foreground)"
-            >
-              <path fill="var(--sidebar)" d="M0 0h46v96H0z" />
-              <circle cx="11" cy="12" r="4" fill="var(--primary)" />
-              <rect x="6" y="24" width="34" height="9" rx="3" fill="var(--control-selected)" />
-              <path
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                opacity=".45"
-                d="M11 28h19m-19 12h21m-21 10h14M59 12h30"
-              />
-              <rect x="98" y="25" width="49" height="13" rx="6" fill="var(--message-tint)" />
-              <rect x="58" y="44" width="65" height="4" rx="2" />
-              <rect x="58" y="53" width="42" height="4" rx="2" opacity=".55" />
-              <rect x="58" y="68" width="89" height="19" rx="6" fill="var(--field-background)" />
-              <circle cx="137" cy="77.5" r="5" fill="var(--primary)" />
-            </svg>
-          ),
-      )}
+    <span className="theme-preview" aria-hidden="true">
+      {theme !== 'dark' && <ThemeScene mode="light" />}
+      {theme !== 'light' && <ThemeScene mode="dark" />}
     </span>
   );
 }
@@ -120,7 +155,7 @@ export function NativeSettingsWorkspace({
       scopeOwner.current = '';
     };
   }, [scope]);
-  const guard = (proceed: () => void) => {
+  const guard = (proceed: () => void, confirmDraft = true) => {
     const editor = editorControl.current;
     const act = () => {
       if (
@@ -129,7 +164,7 @@ export function NativeSettingsWorkspace({
         editor?.blocksNavigation?.()
       )
         return;
-      if (editor?.hasUnsavedChanges?.()) {
+      if (confirmDraft && editor?.hasUnsavedChanges?.()) {
         setDiscard(() => () => {
           if (scopeOwner.current === scope && editorControl.current === editor) proceed();
         });
@@ -204,19 +239,22 @@ export function NativeSettingsWorkspace({
             page={page}
             onPageChange={changePage}
             canReadWebSearch={state.canReadWebSearch}
-            onClose={closeSettings}
+            onClose={() => guard(onClose, page !== 'providers')}
             onEditorBack={closeEditor}
             setEditorHost={setEditorHost}
           >
             {page === 'general' ? (
-              <NativeGeneralSettings />
+              <NativeGeneralSettings
+                bridge={bridge}
+                generation={generation}
+                editor={state.editor}
+                onEditorChange={onEditorChange}
+              />
             ) : page === 'environment' ? (
               <NativeEnvironmentSettings
                 bridge={bridge}
                 generation={generation}
                 storeId={storeId}
-                editor={state.editor}
-                onEditorChange={onEditorChange}
                 windowsShell={state.windowsShell}
                 canConfigureWorktrees={state.canConfigureWorktrees}
               />
@@ -237,7 +275,10 @@ export function NativeSettingsWorkspace({
                         checked={state.appearance === value}
                         onChange={() => onThemeChange(value)}
                       />
-                      {label}
+                      <span className="theme-option-label">{label}</span>
+                      <span className="theme-option-check" aria-hidden="true">
+                        <SettingsActionIcon name="confirm" />
+                      </span>
                     </label>
                   ))}
                 </fieldset>

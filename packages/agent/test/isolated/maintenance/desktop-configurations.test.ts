@@ -301,6 +301,7 @@ test('DB6 backup preserves a named provider deletion as cold GET metadata withou
         credential: 'none',
         modelNames: [],
       };
+      value.detachModelIds = ['local-model'];
       value.state.operation = value.input.operation;
       db.query("UPDATE configuration_intents SET state=? WHERE command_id='provider-original'").run(
         JSON.stringify(value),
@@ -330,6 +331,9 @@ test('DB6 backup preserves a named provider deletion as cold GET metadata withou
       connectionId: 'e'.repeat(64),
       modelNames: [],
       credential: 'none',
+    });
+    expect(cold.configurations.find((row) => row.kind === 'provider')).toMatchObject({
+      detachModelIds: ['local-model'],
     });
     expect(cold.httpRequests).toBe(0);
     expect(cold.configurations.find((row) => row.kind === 'provider')!.state.phase).toBe('unknown');

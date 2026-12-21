@@ -1,6 +1,6 @@
 import {
+  AiIdeaIcon,
   ArrowRight01Icon,
-  BulbIcon,
   CheckmarkCircle02Icon,
   CircleDotIcon,
   CircleIcon,
@@ -230,7 +230,7 @@ export function PlanExecutionHistory<T extends PlanExecutionSnapshot>({
         aria-controls={stepsId}
         onClick={() => setOpen(!open)}
       >
-        <HugeiconsIcon icon={BulbIcon} aria-hidden="true" />
+        <HugeiconsIcon icon={AiIdeaIcon} aria-hidden="true" />
         {open ? uiText('collapseSteps') : uiText('viewSteps')}
       </Button>
       <div id={stepsId} hidden={!open}>

@@ -782,14 +782,29 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     const operation = record(input.operation);
     const save = method === 'settings.providers.save';
     exact(operation, [
-      ...(save ? ['kind', 'name', 'modelNames', 'removeModelNames', 'initialModelSettings'] : []),
+      ...(save
+        ? [
+            'kind',
+            'name',
+            'modelNames',
+            'removeModelNames',
+            'initialModelSettings',
+            'modelChanges',
+            'effortChoices',
+          ]
+        : []),
       'provider',
       'protocol',
       'connectionId',
       'baseURL',
       'credential',
     ]);
-    if (operation.initialModelSettings !== undefined || operation.removeModelNames !== undefined) {
+    if (
+      operation.modelChanges !== undefined ||
+      operation.effortChoices !== undefined ||
+      operation.initialModelSettings !== undefined ||
+      operation.removeModelNames !== undefined
+    ) {
       try {
         validateRequest('ProviderSettingsOperation', operation);
       } catch {

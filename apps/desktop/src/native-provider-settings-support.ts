@@ -21,8 +21,17 @@ export function matchesProviderChange(sent: SentProviderChange, entry: NativePro
       value.protocol,
       value.modelNames,
       value.removeModelNames,
-      value.initialModelSettings?.map(({ name, enabled, contextWindowTokens }) => [
+      value.modelChanges?.map((row) => [
+        row.modelId,
+        row.newName,
+        row.alias === undefined ? [] : [row.alias],
+        row.enabled,
+        row.contextWindowTokens === undefined ? 'unchanged' : row.contextWindowTokens,
+      ]),
+      value.effortChoices === undefined ? 'unchanged' : value.effortChoices,
+      value.initialModelSettings?.map(({ name, alias, enabled, contextWindowTokens }) => [
         name,
+        alias,
         enabled,
         contextWindowTokens,
       ]),

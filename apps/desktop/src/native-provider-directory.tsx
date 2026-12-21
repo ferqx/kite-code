@@ -6,7 +6,6 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  Input,
   SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
@@ -24,6 +23,7 @@ import {
   type ConnectionStatus,
   NativeConnectionModels,
 } from './native-connection-models';
+import { type ListScope, NativeModelSearch } from './native-model-search';
 import {
   NativeModelSettingsFeedback,
   type NativeModelSettingsState,
@@ -115,6 +115,17 @@ export function ProviderMark({
   );
 }
 
+// A stable accent follows a connection from the directory into its editor.
+function ConnectionMark({ provider, item }: { provider: Provider; item: Connection }) {
+  let tone = 0;
+  for (const char of item.id) tone = (tone * 31 + char.charCodeAt(0)) >>> 0;
+  return (
+    <span className="connection-mark" data-tone={tone % 5} aria-hidden="true">
+      <ProviderMark provider={provider.id} baseURL={item.baseURL} />
+    </span>
+  );
+}
+
 function match(query: string, ...parts: (string | undefined)[]) {
   return !query || parts.some((value) => value?.toLocaleLowerCase().includes(query));
 }
@@ -198,6 +209,7 @@ function catalog(providers: Provider[], models: Model[]) {
         item,
         label: connectionLabel(provider, item),
         ids,
+        aliases: ids.map((id) => byId.get(id)?.alias),
         ready,
         editableConnection,
         status,
@@ -314,6 +326,7 @@ function connectionSummary(entry: Entry) {
 }
 
 export function NativeProviderDirectory({
+  addProviderButton,
   facts,
   models,
   editing,
@@ -331,6 +344,7 @@ export function NativeProviderDirectory({
   notices,
   updateCatalog,
 }: {
+  addProviderButton: ReactNode;
   facts?: NativeProviderSettingsFacts;
   models?: NativeModelSettingsState;
   editing?: string;
@@ -358,22 +372,28 @@ export function NativeProviderDirectory({
 }) {
   const settingsCopy = useTranslation('settings');
 
+  const [scope, setScope] = useState<ListScope>('all');
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<string>();
-  const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLocaleLowerCase();
   const { entries, configured, others } = catalog(
     facts?.providers ?? [],
     models?.facts?.models ?? [],
   );
-  const visible = entries.filter(
-    ({ provider, item, label, key }) =>
-      expanded === key ||
-      match(needle, label, provider.label, item.baseURL, protocolLabel(item.protocol)) ||
-      item.modelNames.some((name) => match(needle, name)),
-  );
-  const available = suggestions(facts?.providers ?? [], configured, needle);
+  const visible =
+    scope === 'available'
+      ? []
+      : entries.filter(
+          ({ provider, item, label, key, aliases }) =>
+            expanded === key ||
+            match(needle, label, provider.label, item.baseURL, protocolLabel(item.protocol)) ||
+            aliases.some((alias) => match(needle, alias)) ||
+            item.modelNames.some((name) => match(needle, name)),
+        );
+  const available =
+    scope === 'connected' ? [] : suggestions(facts?.providers ?? [], configured, needle);
   const showOther =
+    scope !== 'available' &&
     !!facts &&
     !!others.length &&
     (match(needle, settingsCopy('otherModels')) || others.some((m) => match(needle, m.model)));
@@ -389,6 +409,7 @@ export function NativeProviderDirectory({
           : !imported.previousIds.includes(item.id)),
     );
     setQuery('');
+    setScope('all');
     if (targets.length === 1) setExpanded(targets[0]!.key);
   }, [imported]);
   const missing =
@@ -412,11 +433,15 @@ export function NativeProviderDirectory({
         imported?.provider === entry?.provider.id && imported?.connectionId === entry?.item.id
           ? imported?.revision
           : undefined,
-      mark: <ProviderMark provider={entry?.provider.id} baseURL={entry?.item.baseURL} />,
+      mark: entry ? (
+        <ConnectionMark provider={entry.provider} item={entry.item} />
+      ) : (
+        <ProviderMark />
+      ),
       connectionId: entry?.item.id,
       canImport: entry?.editableConnection && entry.item.canWrite && entry.provider.id !== 'codex',
       onRemoveModel:
-        !removeBlocked && entry?.item.canWrite && entry.provider.id !== 'codex' && onRemoveModel
+        entry?.item.canWrite && entry.provider.id !== 'codex' && onRemoveModel
           ? (modelName: string) => onRemoveModel(entry.provider, entry.item, modelName)
           : undefined,
       refreshBlocked: removeBlocked && entry?.provider.id !== 'codex',
@@ -442,33 +467,21 @@ export function NativeProviderDirectory({
         </div>
       )}
       {models && (
-        <div className="provider-search">
-          <SettingsActionIcon name="search" />
-          <Input
-            ref={search}
-            type="search"
-            aria-label={settingsCopy('searchProvidersOrModels')}
+        <div className="provider-directory-tools">
+          <NativeModelSearch
+            directory
+            label={settingsCopy('searchProvidersOrModels')}
             placeholder={settingsCopy('searchProvidersOrModels')}
-            value={query}
-            onInput={(event) => {
+            clearLabel={settingsCopy('providerDirectoryClearSearch')}
+            query={query}
+            onQuery={(value) => {
               setExpanded(undefined);
-              setQuery(event.currentTarget.value);
+              setQuery(value);
             }}
+            scope={scope}
+            onScope={setScope}
           />
-          {query && (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={settingsCopy('providerDirectoryClearSearch')}
-              onClick={() => {
-                setQuery('');
-                search.current?.focus();
-              }}
-            >
-              <SettingsActionIcon name="clear" />
-            </Button>
-          )}
+          {addProviderButton}
         </div>
       )}
       {models && !!visible.length && (
@@ -484,7 +497,11 @@ export function NativeProviderDirectory({
           const title = models && local ? provider.label : label;
           const identity = (
             <>
-              <ProviderMark provider={provider.id} baseURL={item.baseURL} />
+              {models ? (
+                <ConnectionMark provider={provider} item={item} />
+              ) : (
+                <ProviderMark provider={provider.id} baseURL={item.baseURL} />
+              )}
               <strong className="provider-card-name" title={label}>
                 {title}
               </strong>
@@ -499,7 +516,12 @@ export function NativeProviderDirectory({
                     label={label}
                     modelIds={ids}
                     management={management(key, entry)}
-                    initialQuery={item.modelNames.some((name) => match(needle, name)) ? query : ''}
+                    initialQuery={
+                      entry.aliases.some((alias) => match(needle, alias)) ||
+                      item.modelNames.some((name) => match(needle, name))
+                        ? query
+                        : ''
+                    }
                     summary={summary}
                     status={status}
                     identity={identity}
@@ -601,7 +623,7 @@ export function NativeProviderDirectory({
         !visible.length &&
         !showOther &&
         (!models || !available.length) &&
-        (needle ? (
+        (needle || scope !== 'all' ? (
           <p className="provider-no-results" role="status">
             {settingsCopy('noMatchingProvidersOrModels')}
           </p>

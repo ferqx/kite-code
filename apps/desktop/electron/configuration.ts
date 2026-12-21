@@ -161,6 +161,7 @@ export class NativeConfiguration {
           ...(model.provider === undefined ? {} : { provider: model.provider }),
           ...(model.protocol === undefined ? {} : { protocol: model.protocol }),
           ...(model.model === undefined ? {} : { model: model.model }),
+          ...(model.alias ? { alias: model.alias } : {}),
           ...(model.modelBindingDigest === undefined
             ? {}
             : { modelBindingDigest: model.modelBindingDigest }),

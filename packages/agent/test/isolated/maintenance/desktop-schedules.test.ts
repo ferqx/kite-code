@@ -219,3 +219,22 @@ test('DB10 maintenance checks SQL bindings, complete UTF8 and one active run per
       else expect(() => verifyDesktopScheduleRows(db)).not.toThrow();
     });
 });
+
+test('only paused tasks may be unbound and recorded run snapshots always retain a model', () => {
+  scheduleRows((db) => {
+    const task = { ...scheduleTask(), modelId: '', enabled: false, nextRunAt: null };
+    const write = (value: unknown) =>
+      db.query('UPDATE scheduled_tasks SET state=?').run(JSON.stringify(value));
+    write(task);
+    expect(() => verifyDesktopScheduleRows(db)).not.toThrow();
+    write({ ...task, reasoningEffort: 'high' });
+    expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+    write({ ...scheduleTask(), modelId: '' });
+    expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+    write(task);
+    db.query('UPDATE scheduled_task_runs SET state=?').run(
+      JSON.stringify({ ...scheduleRun(), task }),
+    );
+    expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+  });
+});

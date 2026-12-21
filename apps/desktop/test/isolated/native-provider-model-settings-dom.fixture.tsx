@@ -209,6 +209,25 @@ export function fixture(
     dom,
     element,
     openMenu,
+    search: async (directory = false) => {
+      const trigger = (directory ? element : panelHost).querySelector<HTMLButtonElement>(
+        '.model-filter-trigger',
+      )!;
+      if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => trigger.click());
+    },
+    removeSavedModel: async (name: string) => {
+      const more = button('移除模型 ' + name);
+      await act(async () => {
+        more.dispatchEvent(
+          new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+        );
+      });
+      await act(async () =>
+        element
+          .querySelector<HTMLElement>('[role="menuitem"][aria-label="移除模型 ' + name + '"]')!
+          .click(),
+      );
+    },
     editConnection: async (index = 0) => {
       const menu = await openMenu(index);
       await act(async () => menu.querySelector<HTMLElement>('[aria-label^="编辑 "]')!.click());
@@ -237,7 +256,7 @@ export function fixture(
       const popup = element.querySelector<HTMLElement>(`aside[aria-label="${label} 的模型管理"]`)!;
       expect(popup).not.toBeNull();
       expect(panelHost.querySelectorAll('.connection-models-page')).toHaveLength(1);
-      expect(popup.querySelector('[role="dialog"]')).toBeNull();
+      expect(popup.querySelector('[role="dialog"]:not(.connection-settings-popup)')).toBeNull();
       return popup;
     },
     get saved() {

@@ -1,34 +1,45 @@
 import {
+  AiBookIcon,
+  AiBrain01Icon,
+  AiBrowserIcon,
+  AiCloud01Icon,
+  AiComputerIcon,
+  AiElementsIcon,
+  AiProgrammingIcon,
+  AiSearch01Icon,
+  AiSecurity01Icon,
   ArrowLeft02Icon,
-  BookOpen01Icon,
-  BrowserIcon,
-  CommandLineIcon,
-  Cursor01Icon,
-  DashboardSquare01Icon,
-  Globe02Icon,
-  Link01Icon,
+  ContrastIcon,
   PlugSocketIcon,
-  Search01Icon,
   Settings02Icon,
-  UserCogIcon,
+  SlidersHorizontalIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 
 const icons = {
-  tools: DashboardSquare01Icon,
-  environment: CommandLineIcon,
-  computer: Cursor01Icon,
-  browser: BrowserIcon,
-  back: ArrowLeft02Icon,
   general: Settings02Icon,
-  network: Globe02Icon,
-  providers: Link01Icon,
-  roles: UserCogIcon,
-  webSearch: Search01Icon,
+  preferences: SlidersHorizontalIcon,
+  appearance: ContrastIcon,
+  roles: AiBrain01Icon,
+  tools: AiElementsIcon,
+  environment: AiProgrammingIcon,
+  providers: AiCloud01Icon,
+  network: AiSecurity01Icon,
+  computer: AiComputerIcon,
+  browser: AiBrowserIcon,
+  back: ArrowLeft02Icon,
+  webSearch: AiSearch01Icon,
   mcp: PlugSocketIcon,
-  skills: BookOpen01Icon,
-};
+  skills: AiBookIcon,
+} as const;
 
 export function SettingsNavigationIcon({ name }: { name: keyof typeof icons }) {
-  return <HugeiconsIcon icon={icons[name]} data-icon="inline-start" aria-hidden="true" />;
+  return (
+    <HugeiconsIcon
+      icon={icons[name]}
+      strokeWidth={1.75}
+      data-icon="inline-start"
+      aria-hidden="true"
+    />
+  );
 }

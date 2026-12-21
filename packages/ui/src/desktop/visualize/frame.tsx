@@ -1,14 +1,15 @@
-import type { VisualParams, VisualRevision } from '@kite-ai/client/visualize';
 import {
-  ArrowUpIcon,
-  CaretDownIcon,
-  FileTextIcon,
-  ImageIcon,
-  MagnifyingGlassIcon,
-  PlusIcon,
-  PushPinSimpleIcon,
-  XIcon,
-} from '@phosphor-icons/react';
+  Add01Icon,
+  ArrowDown01Icon,
+  ArrowUp02Icon,
+  Cancel01Icon,
+  File01Icon,
+  Image02Icon,
+  Search01Icon,
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import type { VisualParams, VisualRevision } from '@kite-ai/client/visualize';
+import { PushPinSimpleIcon } from '@phosphor-icons/react';
 import { type CSSProperties, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -66,7 +67,7 @@ function Composer({ params: p, trial, update }: Props) {
           <option key={name}>{name}</option>
         ))}
       </select>
-      <CaretDownIcon size={13} />
+      <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" size={13} />
     </label>
   );
   return (
@@ -84,9 +85,9 @@ function Composer({ params: p, trial, update }: Props) {
             aria-label={localize('removeAttachment')}
             onClick={() => update({ file: undefined })}
           >
-            <FileTextIcon size={16} />
+            <HugeiconsIcon icon={File01Icon} aria-hidden="true" size={16} />
             {trial.file}
-            <XIcon size={14} />
+            <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" size={14} />
           </button>
         )}
         <div
@@ -139,7 +140,7 @@ function Composer({ params: p, trial, update }: Props) {
               aria-expanded={open}
               onClick={() => setOpen(!open)}
             >
-              <PlusIcon size={19} />
+              <HugeiconsIcon icon={Add01Icon} aria-hidden="true" size={19} />
             </button>
             <div className="addmenu" hidden={!open}>
               {samples().map((name, i) => (
@@ -152,7 +153,11 @@ function Composer({ params: p, trial, update }: Props) {
                     editor.current?.focus();
                   }}
                 >
-                  {i === 0 ? <ImageIcon /> : <FileTextIcon />}
+                  {i === 0 ? (
+                    <HugeiconsIcon icon={Image02Icon} aria-hidden="true" />
+                  ) : (
+                    <HugeiconsIcon icon={File01Icon} aria-hidden="true" />
+                  )}
                   {name}
                 </button>
               ))}
@@ -167,7 +172,7 @@ function Composer({ params: p, trial, update }: Props) {
             disabled={!ready}
             onClick={send}
           >
-            <ArrowUpIcon size={19} weight="bold" />
+            <HugeiconsIcon icon={ArrowUp02Icon} aria-hidden="true" size={19} strokeWidth={2} />
           </button>
         </div>
       </div>
@@ -251,12 +256,12 @@ function Sidebar({ params: p, trial, update }: Props) {
               });
             }}
           >
-            <PlusIcon size={18} />
+            <HugeiconsIcon icon={Add01Icon} aria-hidden="true" size={18} />
           </button>
         </header>
         {p.search && (
           <label className="search">
-            <MagnifyingGlassIcon size={16} />
+            <HugeiconsIcon icon={Search01Icon} aria-hidden="true" size={16} />
             <input
               aria-label={localize('searchChats')}
               placeholder={localize('searchChats')}

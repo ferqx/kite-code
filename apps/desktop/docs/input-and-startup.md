@@ -535,6 +535,8 @@ Windows Mica 与 macOS Vibrancy 窗口的[启动样式](../src/native-startup.cs
 
 ## 原主题与窗口背景联动
 
+[外观选项](../src/native-settings-workspace.tsx)使用同组原生单选框，日夜场景中的窗口按各自主题取色，跟随系统在同一预览中左右拼合。选中描边与勾选标记留在卡片内，键盘焦点单独显示。设置内容区不超过 500px 时改为单列。
+
 [useNativeTheme](../src/native-theme.ts)通过「设置 → 外观」切换深色、浅色或跟随系统，沿用 `kite.desktop.theme` 本机偏好、DOM theme／color-scheme 和系统媒体监听。现有[preload](../electron/preload.ts)固定提供 `NativeThemeBridge`；业务 `NativeBridge` 仍只持原请求与观察，有限展示夹具可不提供窗口端口。主题沿独立固定 IPC 到[Main](../electron/main.ts)，只接受原三个值、当前窗口的准确主 frame 与 renderer URL；额外字段、陌生值、其他 frame 和已销毁窗口在改变外观前拒绝。
 
 Main 迁入原 nativeTheme.themeSource、创建时背景和 updated 监听，无系统材质时[窗口底色](../electron/native-window-appearance.ts)为浅色 `#ffffff`／深色 `#1d1d1d`，关闭后移除所属监听。Mica／Vibrancy 的窗口继续透明，左侧导航仅叠半透明侧栏底色，不以主体实色覆盖。macOS 会话[侧栏](../src/native-navigation-material.css)使用 AppKit 的原生模糊和原有半透明底色，运行指示器更新时不再经过额外的网页背景模糊层。固定主题随原偏好立即同步，跟随系统时由实际外观引擎更新；恢复本机偏好沿同一 Hook。窗口外观端口不打开业务 caller，连接或初始化失败不妨碍同步已有偏好，也不改变 Store、任务、草稿或 Service 生命周期。公共 HTTP 和私有数据格式保持。
@@ -571,7 +573,7 @@ Native [renderer 入口](../src/native-main.tsx)明确开启 `NativeDesktop` 的
 
 [Main](../electron/main.ts)创建主窗口时设置 `minWidth: 800`（Electron逻辑像素），初始尺寸保持1100×780；系统调宽受此下限约束。当前没有保存／恢复窗口尺寸的独立路径。共享页面仍适应缩放后的CSS宽度，左侧栏仅由按钮收展；标题栏和侧栏导航项的内边距不随窗口宽度切换。
 
-[Native CSS](../src/native-tailwind.css)通过明确的 `data-native-window`和平台属性限定窗口展示；共享 Web 页面不因此变为可拖拽。Windows／Linux 只由独立顶栏声明 drag，内容区使用剩余高度，设置由独立的原生浮窗承载，所有宽度的侧栏都留在该内容区内，仅由按钮收展。macOS 的顶栏元素改为左上角80×48px的绝对定位区域，不占流式高度；侧栏顶部隐藏重复品牌文字，侧栏收起时通过已有 `sidebar-visible` 状态将安全间距转移到主 header。设置侧栏顶部统一保留48px窗口操作空间，导航另留与主侧栏一致的8px顶部间距，保持键盘焦点轮廓完整；“返回应用”置于同一分类导航首项，在其下方按正常列表排列，不再单独增加横向避让。返回按钮使用共享ghost按钮，带14px返回箭头，32px高、10px图文间距，与主侧栏“新对话”规范一致；其余四个分类沿共享SettingsNavigationIcon提供齿轮、链接、插头及书本，统一14px、10px间距和左右10px内边距，宽窄窗口均与返回行的图标及文字列对齐，分类保留原36px行高；关闭设置仍恢复原会话、草稿与焦点生命周期。macOS 的侧栏、会话、右栏与设置 header 空白声明 drag，内部按钮、链接和表单控件声明 no-drag。顶栏区域在 modal 遮罩之上保留窗口操作。此变更不增加 Service 能力，不改变关闭隐藏与原退出收尾。
+[Native CSS](../src/native-tailwind.css)通过明确的 `data-native-window`和平台属性限定窗口展示；共享 Web 页面不因此变为可拖拽。Windows／Linux 只由独立顶栏声明 drag，内容区使用剩余高度，设置由独立的原生浮窗承载，所有宽度的侧栏都留在该内容区内，仅由按钮收展。macOS 的顶栏元素改为左上角80×48px的绝对定位区域，不占流式高度；侧栏顶部隐藏重复品牌文字，侧栏收起时通过已有 `sidebar-visible` 状态将安全间距转移到主 header。设置侧栏顶部统一保留48px窗口操作空间，导航另留与主侧栏一致的8px顶部间距，保持键盘焦点轮廓完整；“返回应用”置于同一分类导航首项，在其下方按正常列表排列，不再单独增加横向避让。返回按钮使用共享ghost按钮，带14px返回箭头，32px高、10px图文间距，与主侧栏“新对话”规范一致；设置分类沿用共享 [SettingsNavigationIcon](../../../packages/ui/src/desktop/SettingsNavigationIcon.tsx) 的 Hugeicons 图标，统一14px、10px间距和左右10px内边距，宽窄窗口均与返回行的图标及文字列对齐，分类使用共享导航行高；关闭设置仍恢复原会话、草稿与焦点生命周期。macOS 的侧栏、会话、右栏与设置 header 空白声明 drag，内部按钮、链接和表单控件声明 no-drag。顶栏区域在 modal 遮罩之上保留窗口操作。此变更不增加 Service 能力，不改变关闭隐藏与原退出收尾。
 
 macOS 的新对话准备页复用资料空间和插件页的 48px 原生拖动区。主内容沿用原布局，窗口导航按钮由既有点击区域保留交互。[顶栏回归](../test/session-shell-browser-runner.fixture.ts)用 `--window-header` 核对新对话进入后、侧栏收起时的拖动区域和搜索按钮。
 

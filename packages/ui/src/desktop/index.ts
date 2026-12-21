@@ -245,6 +245,7 @@ export {
   SidebarNavigationHeading,
   SidebarNavigationList,
 } from './SidebarNavigationAction';
+export { StoreIcon } from './StoreIcon';
 export {
   SidebarContextMenuHost,
   type SidebarContextMenuRequest,

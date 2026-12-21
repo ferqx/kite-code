@@ -32,6 +32,7 @@ export interface ModelOption {
   readonly id?: string;
   readonly provider: string;
   readonly name: string;
+  readonly originalName?: string;
   readonly reasoningEffort?: string;
   readonly reasoningEffortChoices?: readonly (ThinkingEffort | 'none' | 'minimal')[];
   readonly roleBadges?: readonly string[];
@@ -419,7 +420,10 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                                 data-current={selected === model || undefined}
                               >
                                 <span className="model-effort-option-name">
-                                  <span className="truncate" title={model.name}>
+                                  <span
+                                    className="truncate"
+                                    title={model.originalName ?? model.name}
+                                  >
                                     {model.name}
                                     {model.id &&
                                       props.models.filter(

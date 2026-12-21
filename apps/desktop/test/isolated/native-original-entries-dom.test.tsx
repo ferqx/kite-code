@@ -15,7 +15,9 @@ Object.assign(globalThis, { window: bootstrap.window, document: bootstrap.window
 const { createRoot } = await import('react-dom/client');
 const { ErrorFeedbackContext, MessageContent } = await import('@kite-ai/ui/desktop');
 const { NativeNetworkSettings } = await import('../../src/native-network-settings');
-const { NativeEnvironmentSettings } = await import('../../src/native-general-settings');
+const { NativeEnvironmentSettings, NativeGeneralSettings } = await import(
+  '../../src/native-general-settings'
+);
 const { NativeModelOutputMessage } = await import('../../src/native-model-output-message');
 Object.assign(globalThis, initialGlobals);
 bootstrap.window.close();
@@ -51,7 +53,7 @@ function fixture() {
     },
   };
 }
-test('General keeps the Windows Shell choice through failed preparation and updates it on confirmed retry', async () => {
+test('Environment keeps the Windows Shell choice through failed preparation and updates it on confirmed retry', async () => {
   const f = fixture(),
     requests: NativeRequest[] = [],
     errors: string[] = [];
@@ -94,8 +96,6 @@ test('General keeps the Windows Shell choice through failed preparation and upda
             bridge={bridge}
             generation={1}
             storeId="store"
-            editor="vscode"
-            onEditorChange={() => {}}
             windowsShell={windowsShell}
           />
         </ErrorFeedbackContext.Provider>,
@@ -103,6 +103,8 @@ test('General keeps the Windows Shell choice through failed preparation and upda
     );
   try {
     await render(false);
+    expect(f.host.textContent).toContain('当前环境没有可调整的执行设置');
+    expect(f.host.textContent).not.toContain('默认文件打开位置');
     expect(f.host.textContent).not.toContain('集成终端 Shell');
     expect(requests.some(({ method }) => method.startsWith('settings.general.shell.'))).toBe(false);
     await render(true);
@@ -163,6 +165,8 @@ test('General keeps the Windows Shell choice through failed preparation and upda
     expect(shellRequests()).toEqual([read, read, save, read, save]);
 
     await render(false);
+    expect(f.host.textContent).toContain('当前环境没有可调整的执行设置');
+    expect(f.host.textContent).not.toContain('默认文件打开位置');
     settings = { ...settings, powerShellVersion: '5.1.26100.10066', powerShell7Version: null };
     await render(true);
     const afterUninstall = f.host.querySelector('[role="combobox"][aria-label="集成终端 Shell"]')!;
@@ -186,7 +190,7 @@ test('General keeps the Windows Shell choice through failed preparation and upda
   }
 });
 
-test('General shows a working-tree spinner only while saving the directory', async () => {
+test('Environment shows a working-tree spinner only while saving the directory', async () => {
   const f = fixture();
   const picker = Promise.withResolvers<void>();
   const saving = Promise.withResolvers<void>();
@@ -217,8 +221,6 @@ test('General shows a working-tree spinner only while saving the directory', asy
           bridge={bridge}
           generation={1}
           storeId="store"
-          editor="vscode"
-          onEditorChange={() => {}}
           canConfigureWorktrees
         />,
       ),
@@ -271,7 +273,7 @@ test('General shows detected applications with icons and selects a detected targ
   const render = (editor: 'auto' | 'system-default') =>
     act(async () =>
       f.root.render(
-        <NativeEnvironmentSettings
+        <NativeGeneralSettings
           bridge={bridge}
           generation={1}
           editor={editor}
@@ -284,8 +286,8 @@ test('General shows detected applications with icons and selects a detected targ
     expect(f.host.textContent).toContain('默认文件打开位置');
     expect(f.host.textContent).not.toContain('模型');
     const rows = f.host.querySelectorAll('.settings-row');
-    expect(rows).toHaveLength(1);
-    expect(f.host.textContent).not.toContain('界面语言');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain('界面语言');
     const editor = f.host.querySelector('[role="combobox"][aria-label="默认文件打开位置"]')!;
     expect(editor.textContent).toBe('VS Code');
     expect(editor.querySelector('img')?.getAttribute('src')).toBe(icon);
@@ -435,15 +437,7 @@ test('network TLS preference reads and saves explicit toggles for the active sto
   } as NativeBridge;
   try {
     await act(async () =>
-      f.root.render(
-        <NativeEnvironmentSettings
-          bridge={bridge}
-          generation={1}
-          storeId="store"
-          editor="vscode"
-          onEditorChange={() => {}}
-        />,
-      ),
+      f.root.render(<NativeEnvironmentSettings bridge={bridge} generation={1} storeId="store" />),
     );
     expect(f.host.querySelector('[aria-label="跳过 SSL 证书校验"]')).toBeNull();
     await act(async () =>

@@ -60,13 +60,31 @@ export type ProviderSettingsOperation = {
   connectionId: string | null;
   baseURL: string;
   modelNames: string[];
+  modelChanges?: {
+    modelId: string;
+    newName?: string;
+    alias?: string | null;
+    enabled?: boolean;
+    contextWindowTokens?: number | null;
+  }[];
+  effortChoices?: import('./model-parameters').ProviderEfforts['choices'];
   removeModelNames?: string[];
-  initialModelSettings?: { name: string; enabled: boolean; contextWindowTokens?: number }[];
+  initialModelSettings?: {
+    name: string;
+    alias?: string;
+    enabled: boolean;
+    contextWindowTokens?: number;
+  }[];
   credential: 'keep' | 'replace' | 'none';
 };
 export type ProviderDiscoveryOperation = Omit<
   ProviderSettingsOperation,
-  'modelNames' | 'removeModelNames' | 'initialModelSettings' | 'kind'
+  | 'modelNames'
+  | 'removeModelNames'
+  | 'initialModelSettings'
+  | 'modelChanges'
+  | 'effortChoices'
+  | 'kind'
 >;
 export type ProviderSettingsConnection = {
   protocol: ModelProtocol;
@@ -236,6 +254,27 @@ export function safeProviderEndpoint(value: string): string {
 }
 
 export { providerModelFetch } from './model-transport';
+export function providerRenameTargets(
+  operation: ProviderSettingsOperation,
+  existing: readonly JsonObject[],
+  additions: readonly string[],
+) {
+  const reserved = new Set([...additions, ...existing.map((row) => row.model)]);
+  const targets = new Map<string, string>();
+  for (const { modelId, newName } of operation.modelChanges ?? []) {
+    if (newName === undefined) continue;
+    if (
+      providerModelNames([newName])[0] !== newName ||
+      reserved.has(newName) ||
+      targets.has(modelId)
+    )
+      throw new AgentError('invalid_provider_model_names');
+    reserved.add(newName);
+    targets.set(modelId, newName);
+  }
+  return targets;
+}
+
 export function providerModelNames(names: readonly string[]): string[] {
   const result = [...new Set(names.map((name) => name.trim()))];
   if (

@@ -10,7 +10,9 @@ import {
 import { NativeConfiguration } from '../electron/configuration';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import { NativeProviderSettings } from '../electron/provider-settings';
+import { ScheduledTaskRunner } from '../electron/scheduled-task-runner';
 import { memoryPrivateData } from './private-data.fixture';
+import { fakeClient, fixture as scheduledFixture } from './scheduled-task-runner/fixture';
 
 const view: ProviderSettingsView = {
   storeId: 'store',
@@ -179,6 +181,28 @@ test('provider saves can carry preferences for exact, distinct added model names
     operation: { ...save.operation, connectionId: 'c'.repeat(64) },
   };
   expect(decodeNativeRequest(existing)).toEqual(existing);
+  const change = { modelId: 'model-active', enabled: false, contextWindowTokens: null };
+  const mixed = {
+    ...existing,
+    operation: {
+      ...existing.operation,
+      kind: 'upsert' as const,
+      modelChanges: [change],
+      effortChoices: ['high' as const],
+    },
+  };
+  expect(decodeNativeRequest(mixed)).toEqual(mixed);
+  for (const invalid of [
+    { modelChanges: [change, change] },
+    { modelChanges: [{ modelId: 'only' }] },
+    { effortChoices: ['low', 'low'] },
+    { connectionId: null },
+    { modelChanges: [{ ...change, secret: 'extra' }] },
+  ]) {
+    expect(() =>
+      decodeNativeRequest({ ...mixed, operation: { ...mixed.operation, ...invalid } }),
+    ).toThrow('invalid_native_request');
+  }
   for (const op of [
     [],
     [row, row],
@@ -546,7 +570,7 @@ test('Native Provider retains separate known credential/config outcomes and refu
   expect(writes).toBe(1);
 });
 
-test('Native Provider model deletion protects defaults, scheduled references and unknown names before removing one route', async () => {
+test('Native Provider model deletion unbinds only affected tasks and rejects unknown names before removing one route', async () => {
   const data = memoryPrivateData();
   const currentView = structuredClone(view);
   const connection = {
@@ -604,11 +628,6 @@ test('Native Provider model deletion protects defaults, scheduled references and
   ])
     expect(() => manager.submit(facts.observationId, invalid)).toThrow('invalid_request');
   connection.defaultModelIds = ['local-model'];
-  facts = await manager.read();
-  expect(() => manager.submit(facts.observationId, remove)).toThrow(
-    'provider_default_model_in_use',
-  );
-  connection.defaultModelIds = [];
   const roleTask = data.saveScheduledTask({
     name: 'Morning report',
     storeId: 'store',
@@ -620,10 +639,12 @@ test('Native Provider model deletion protects defaults, scheduled references and
   });
   connection.roleModelIds = ['local-model'];
   facts = await manager.read();
-  expect(() => manager.submit(facts.observationId, remove)).toThrow('provider_model_role_in_use');
-  connection.roleModelIds = [];
-  facts = await manager.read();
-  expect(() => manager.submit(facts.observationId, remove)).toThrow(
+  const rename = {
+    ...remove,
+    removeModelNames: undefined,
+    modelChanges: [{ modelId: 'local-model', newName: 'local-next' }],
+  };
+  expect(() => manager.submit(facts.observationId, rename)).toThrow(
     'provider_scheduled_model_in_use',
   );
   const removeOther = { ...remove, removeModelNames: ['other'] };
@@ -635,10 +656,18 @@ test('Native Provider model deletion protects defaults, scheduled references and
   expect(writes).toHaveLength(1);
   expect(writes[0]).not.toHaveProperty('secret');
   expect(writes[0]?.operation).toEqual(removeOther);
-  expect(data.scheduledTasks().map((entry) => entry.id)).toEqual([roleTask.id]);
+  expect(data.scheduledTasks()).toEqual([roleTask]);
+  facts = await manager.read();
+  expect(await manager.submit(facts.observationId, remove)).toMatchObject({ phase: 'applied' });
+  expect(data.scheduledTasks()[0]).toMatchObject({
+    id: roleTask.id,
+    modelId: '',
+    enabled: false,
+    nextRunAt: null,
+  });
 });
 
-test('Native Provider deletion protects fresh default, scheduled and unfinished-run references and never includes a secret', async () => {
+test('provider deletion preserves rebound tasks and unfinished run snapshots without sending secrets', async () => {
   const data = memoryPrivateData();
   const currentView = structuredClone(view);
   const connection = {
@@ -713,12 +742,9 @@ test('Native Provider deletion protects fresh default, scheduled and unfinished-
     enabled: false,
     schedule: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
   });
-  expect(() => manager.submit(facts.observationId, remove)).toThrow(
-    'provider_scheduled_model_in_use',
-  );
-  expect(() => manager.removalSummary(facts.observationId, 'ollama', connection.id, true)).toThrow(
-    'provider_scheduled_model_in_use',
-  );
+  expect(
+    manager.removalSummary(facts.observationId, 'ollama', connection.id, true).modelCount,
+  ).toBe(1);
   facts = await manager.read();
   expect(() =>
     manager.removalSummary(confirmation.observationId, 'ollama', connection.id, true),
@@ -735,21 +761,11 @@ test('Native Provider deletion protects fresh default, scheduled and unfinished-
     enabled: false,
     schedule: task.schedule,
   });
-  expect(() => manager.submit(facts.observationId, remove)).toThrow(
-    'provider_scheduled_model_in_use',
-  );
-  data.updateScheduledTaskRun(run.id, { status: 'cancelled', settlementVersion: 1 });
-  data.deleteScheduledTask(task.id);
   connection.defaultModelIds = ['local-model'];
   facts = await manager.read();
-  expect(() => manager.removalSummary(facts.observationId, 'ollama', connection.id, true)).toThrow(
-    'provider_default_model_in_use',
-  );
-  expect(() => manager.submit(facts.observationId, remove)).toThrow(
-    'provider_default_model_in_use',
-  );
-  connection.defaultModelIds = [];
-  facts = await manager.read();
+  expect(
+    manager.removalSummary(facts.observationId, 'ollama', connection.id, true).modelCount,
+  ).toBe(1);
   expect(() => manager.submit(facts.observationId, remove, 'must-never-transmit')).toThrow(
     'invalid_request',
   );
@@ -760,7 +776,8 @@ test('Native Provider deletion protects fresh default, scheduled and unfinished-
   expect(writes).toHaveLength(1);
   expect(writes[0]).not.toHaveProperty('secret');
   expect(writes[0]?.operation).toEqual(remove);
-  expect(data.scheduledTasks()).toHaveLength(0);
+  expect(data.scheduledTasks()[0]?.modelId).toBe('other-model');
+  expect(data.scheduledTaskRuns()[0]).toEqual(run);
 });
 
 test('Native Provider delete persists its original identity, locks scheduling on unknown and cold lookup sends no second mutation', async () => {
@@ -836,18 +853,54 @@ test('Native Provider delete persists its original identity, locks scheduling on
         operation,
       }),
     ).toThrow('invalid_native_request');
+  const bound = data.saveScheduledTask({
+    name: 'pending',
+    storeId: 'store',
+    workspaceId: 'work',
+    modelId: 'local-model',
+    prompt: 'keep',
+    enabled: true,
+    reasoningEffort: 'high',
+    schedule: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
+  });
+  const foreign = data.saveScheduledTask({
+    name: 'foreign',
+    storeId: 'other',
+    workspaceId: 'work',
+    modelId: 'local-model',
+    prompt: 'foreign',
+    enabled: true,
+    schedule: bound.schedule,
+  });
   const first = manager.submit(facts.observationId, remove);
   expect(manager.submit(facts.observationId, remove)).toBe(first);
   expect(() => manager.assertSchedulingAllowed()).toThrow('configuration_mutation_pending');
   release();
   await rejection(first, 'network_outcome_unknown');
+  expect(data.scheduledTasks().find((t) => t.id === bound.id)).toEqual(bound);
+  expect(data.configurations()[0]).toMatchObject({ detachModelIds: ['local-model'] });
+  const interrupted = new NativeProviderSettings(client, scope, () => {}, {
+    ...data,
+    detachScheduledModels() {
+      throw Error('fixture_write_interrupted');
+    },
+  });
+  await expect(interrupted.lookup(writes[0]!.commandId)).rejects.toThrow(
+    'fixture_write_interrupted',
+  );
+  expect(data.configurations()).toHaveLength(1);
+  expect(data.scheduledTasks().find((t) => t.id === bound.id)).toEqual(bound);
   const cold = new NativeProviderSettings(client, scope, () => {}, data);
   expect(() => cold.assertSchedulingAllowed()).toThrow('configuration_mutation_pending');
-  expect(gets).toHaveLength(0);
+  expect(gets).toHaveLength(1);
   expect(await cold.lookup(writes[0]!.commandId)).toMatchObject({ phase: 'applied' });
   expect(() => cold.assertSchedulingAllowed()).not.toThrow();
   expect(await cold.lookup(writes[0]!.commandId)).toMatchObject({ phase: 'applied' });
-  expect(gets).toEqual([writes[0]!.commandId]);
+  const detached = data.scheduledTasks().find((t) => t.id === bound.id)!;
+  expect(detached).toMatchObject({ modelId: '', enabled: false, nextRunAt: null, prompt: 'keep' });
+  expect(detached.reasoningEffort).toBeUndefined();
+  expect(data.scheduledTasks().find((t) => t.id === foreign.id)).toEqual(foreign);
+  expect(gets).toEqual([writes[0]!.commandId, writes[0]!.commandId]);
   expect(writes).toHaveLength(1);
 });
 
@@ -895,4 +948,150 @@ test('known unattempted provider publication releases gate without replaying an 
   expect(writes).toHaveLength(2);
   expect(writes[0]!.commandId).not.toBe(writes[1]!.commandId);
   expect(JSON.stringify(reader.submissions)).not.toContain('synthetic-');
+});
+
+test('provider removal pauses future occurrences while the current run completes on its frozen binding', async () => {
+  const f = scheduledFixture();
+  const c = fakeClient(f);
+  const current = structuredClone(view);
+  const connection = {
+    id: 'd'.repeat(64),
+    baseURL: 'http://localhost:11434/v1',
+    hasCredential: false,
+    protocol: 'chat-completions' as const,
+    modelNames: ['daily'],
+    modelIds: ['fixed'],
+    canWrite: true,
+  };
+  current.providers.find((row) => row.id === 'ollama')!.connections.push(connection);
+  const writes: ProviderSettingsRequest[] = [];
+  const client = Object.assign(c.client, {
+    getProviderSettings: async () => structuredClone(current),
+    listAllWorkspaces: async () => [{ id: f.task.workspaceId }],
+    getModelSettings: async () => ({
+      models: [{ id: 'replacement', enabled: true, configured: true }],
+    }),
+    updateProviderSettings: async (input: ProviderSettingsRequest) => {
+      writes.push(input);
+      return {
+        ...receipt(input),
+        receipt: {
+          status: 'applied',
+          credentialState: 'unchanged',
+          configurationState: 'published',
+        },
+      };
+    },
+  });
+  const runner = new ScheduledTaskRunner(client, f.data, { clock: f.clock, timeZone: () => 'UTC' });
+  const manager = new NativeProviderSettings(
+    client,
+    () => ({ generation: 1, selection: 1, storeId: 'store' }),
+    () => {},
+    { ...memoryPrivateData(), ...f.data },
+  );
+  const remove: ProviderSettingsRequest['operation'] = {
+    kind: 'remove',
+    provider: 'ollama',
+    connectionId: connection.id,
+    baseURL: connection.baseURL,
+    modelNames: [],
+    credential: 'none',
+  };
+  try {
+    const facts = await manager.read();
+    const attempt = () => manager.submit(facts.observationId, remove);
+    runner.start();
+    f.advance(60000);
+    await runner.tick();
+    const run = runner.list().runs[0]!;
+    expect(run.status).toBe('waiting');
+    const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = f.task;
+    expect(await attempt()).toMatchObject({ phase: 'applied' });
+    expect(runner.list().tasks[0]).toMatchObject({ modelId: '', enabled: false, nextRunAt: null });
+    expect(f.data.scheduledTaskRuns()[0]?.task.modelId).toBe('fixed');
+    expect(runner.list().runs[0]?.status).toBe('waiting');
+    Object.assign(c.runs.get(run.serviceRunId!)!, { status: 'completed', isActive: false });
+    await runner.tick();
+    expect(runner.list().runs[0]?.status).toBe('completed');
+    f.advance(86400000);
+    await runner.tick();
+    await expect(runner.runNow('task')).rejects.toThrow('scheduled_model_unavailable');
+    await expect(runner.toggle('task', true)).rejects.toThrow('scheduled_model_unavailable');
+    await runner.save({ ...input, enabled: false, modelId: 'replacement' }, 'update');
+    expect(runner.list().tasks[0]).toMatchObject({ modelId: 'replacement', enabled: false });
+    await runner.toggle('task', true);
+    expect(runner.list().tasks[0]?.enabled).toBe(true);
+    expect(writes).toHaveLength(1);
+    expect(c.posts).toEqual(['create', 'start']);
+  } finally {
+    await runner.stop();
+    f.db.close();
+  }
+});
+
+test('failed deletion leaves schedules untouched and uncertain deletion only holds claims on its routes', async () => {
+  const f = scheduledFixture();
+  const data = { ...memoryPrivateData(), ...f.data };
+  const c = fakeClient(f);
+  const current = structuredClone(view);
+  const connection = {
+    id: 'd'.repeat(64),
+    baseURL: 'http://localhost:11434/v1',
+    protocol: 'chat-completions' as const,
+    hasCredential: false,
+    modelNames: ['daily'],
+    modelIds: ['fixed'],
+    canWrite: true,
+  };
+  current.providers.find((row) => row.id === 'ollama')!.connections.push(connection);
+  const gate = Promise.withResolvers<void>();
+  const client = Object.assign(c.client, {
+    getProviderSettings: async () => structuredClone(current),
+    updateProviderSettings: async (input: ProviderSettingsRequest) => {
+      await gate.promise;
+      return {
+        ...receipt(input),
+        state: 'failed',
+        receipt: {
+          status: 'failed',
+          code: 'configuration_conflict',
+          configurationState: 'not_attempted',
+          credentialState: 'unchanged',
+        },
+      };
+    },
+  });
+  const runner = new ScheduledTaskRunner(client, data, { clock: f.clock, timeZone: () => 'UTC' });
+  const manager = new NativeProviderSettings(
+    client,
+    () => ({ generation: 1, selection: 1, storeId: 'store' }),
+    () => {},
+    data,
+  );
+  try {
+    const facts = await manager.read();
+    const deleting = manager.submit(facts.observationId, {
+      kind: 'remove',
+      provider: 'ollama',
+      connectionId: connection.id,
+      baseURL: connection.baseURL,
+      modelNames: [],
+      credential: 'none',
+    });
+    runner.start();
+    f.advance(60000);
+    await runner.tick();
+    expect(c.posts).toEqual([]);
+    await expect(runner.runNow('task')).rejects.toThrow('configuration_mutation_pending');
+    gate.resolve();
+    expect(await deleting).toMatchObject({ phase: 'failed' });
+    expect(data.scheduledTasks()[0]).toEqual(f.task);
+    await runner.tick();
+    expect(c.posts).toEqual(['create', 'start']);
+  } finally {
+    gate.resolve();
+    await runner.stop();
+    f.db.close();
+  }
 });

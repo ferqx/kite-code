@@ -1124,3 +1124,90 @@ test('a Chat parent keeps its protocol while its independent child uses a truste
     await f.close();
   }
 }, 20000);
+
+test('removing a provider during a held model call preserves the tool continuation but rejects a new run on the retired route', async () => {
+  const f = await fixture(false, true);
+  const held = Promise.withResolvers<void>();
+  const modelId = runIdFor('openai');
+  const { expectedStoreId, subjectId } = f.base;
+  try {
+    writeFileSync(
+      f.file,
+      JSON.stringify({
+        ...f.document(f.config.models),
+        agent: {
+          model: 'openai:actual-openai',
+          modelRoles: { fast: { model: 'openai:actual-openai' } },
+        },
+      }),
+    );
+    f.holdNextResponse(held.promise);
+    await f.client.startRun('s', {
+      kind: 'run.start',
+      expectedStoreId,
+      commandId: 'held-provider',
+      content: 'read configuration',
+      modelId,
+    });
+    await until(
+      async () => f.requests.length,
+      (n) => n === 1,
+    );
+    const original = (await f.store.getView('s')).runs[0]!;
+    const manager = f.host.configurationManagement!(f.runtime);
+    const facts = await manager.readProviders({ expectedStoreId });
+    const connection = facts.providers.find((row) => row.id === 'openai')!.connections[0]!;
+    const deletion = await manager.updateProviders({
+      subjectId,
+      expectedStoreId,
+      commandId: 'remove-active-provider',
+      expectedReadSet: facts.readSet!,
+      operation: {
+        kind: 'remove',
+        provider: 'openai',
+        connectionId: connection.id,
+        baseURL: connection.baseURL,
+        credential: 'none',
+        modelNames: [],
+      },
+    });
+    expect(deletion).toMatchObject({ state: 'applied' });
+    const published = JSON.parse(readFileSync(f.file, 'utf8'));
+    expect(published.providers.openai).toBeUndefined();
+    expect(published.agent?.model).toBeUndefined();
+    expect(published.agent?.modelRoles).toBeUndefined();
+    expect((await f.store.getRun(original.id))?.isActive).toBe(true);
+    held.resolve();
+    const completed = await until(
+      () => f.store.getRun(original.id),
+      (run) => !!run && !run.isActive,
+    );
+    expect(completed).toMatchObject({ status: 'completed', configuration: { modelId } });
+    expect(f.requests.map((req) => req.body.model)).toEqual(['actual-openai', 'actual-openai']);
+    expect(f.requests[1]?.body.messages).toEqual(
+      expect.arrayContaining([expect.objectContaining({ role: 'tool' })]),
+    );
+    await f.client.startRun('s', {
+      expectedStoreId,
+      commandId: 'retired-route',
+      kind: 'run.start',
+      content: 'New task: retry',
+      modelId,
+    });
+    const retired = await until(
+      () => f.client.getCommand('retired-route'),
+      (row) => row.status === 'applied' || row.status === 'rejected',
+    );
+    expect(retired).toMatchObject({ status: 'rejected', receipt: { reason: 'model_unavailable' } });
+    expect(f.requests).toHaveLength(2);
+    await f.submit('explicit-replacement', {
+      kind: 'run.start',
+      content: 'New task: hello',
+      modelId: runIdFor('compatible'),
+    });
+    expect(f.requests.at(-1)?.body.model).toBe('actual-compatible');
+  } finally {
+    held.resolve();
+    await f.close();
+  }
+}, 20000);

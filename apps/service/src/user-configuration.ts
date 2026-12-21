@@ -33,6 +33,55 @@ export const routeId = (provider: string, name: string) =>
     .slice(0, 40)}`;
 const roleObject = (value: Json | undefined): JsonObject | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonObject) : undefined;
+// Apply the same reference changes to the preflight projection and the JSONC write.
+export function projectModelReferences(
+  original: JsonObject,
+  models: JsonObject[],
+  priorNames?: ReadonlyMap<string, string>,
+) {
+  const result: JsonObject = { ...original, models };
+  const retained = new Set(models.map((row) => String(row.id)));
+  const removed = new Set(
+    (original.models as JsonObject[])
+      .map((row) => String(row.id))
+      .filter((id) => !retained.has(id)),
+  );
+  if (!removed.size) return result;
+  const renamed = new Map<string, string>();
+  for (const row of models) {
+    const prior = priorNames?.get(String(row.id));
+    if (prior) renamed.set(routeId(String(row.providerName), prior), String(row.id));
+  }
+  const selected = String(original.modelId);
+  if (removed.has(selected)) result.modelId = renamed.get(selected) ?? null;
+  const roles = roleObject(structuredClone(original.modelRoles));
+  const fast = roleObject(roles?.fast);
+  if (!roles || !fast) return result;
+  const update = (target: JsonObject) => {
+    const id = String(target.model);
+    if (!removed.has(id)) return true;
+    const replacement = renamed.get(id);
+    if (!replacement) return false;
+    target.model = replacement;
+    return true;
+  };
+  // An absent fast role follows the default, including its normal effort policy.
+  if (!update(fast)) {
+    delete result.modelRoles;
+    return result;
+  }
+  const purposes = roleObject(fast.purposes);
+  if (purposes) {
+    for (const key of ['sessionTitle', 'autoApproval']) {
+      const target = roleObject(purposes[key]);
+      if (target && !update(target)) delete purposes[key];
+    }
+    if (!Object.keys(purposes).length) delete fast.purposes;
+  }
+  result.modelRoles = roles;
+  return result;
+}
+
 // Preserve comments inside a provider when editing an unrelated model or option.
 function providerEdits(
   path: string[],
@@ -267,7 +316,10 @@ export function createUserConfiguration(
         const metadata = object(entry);
         const contextWindowTokens = metadata.contextWindowTokens;
         const enabled = provider.enabled !== false && metadata.enabled !== false;
-        sources?.set(id, { inheritedWindow: undefined });
+        sources?.set(id, {
+          inheritedWindow: undefined,
+          alias: typeof metadata.alias === 'string' ? metadata.alias : undefined,
+        });
         const options = {
           ...(provider.effort ? { reasoningEffort: provider.effort } : {}),
           ...object(metadata.options ?? {}),
@@ -390,6 +442,8 @@ export function createUserConfiguration(
     operations: readonly ConfigurationEdit[],
     removeProviderConnection?: string,
     searchCredential?: SearchCredentialHint,
+    aliases?: ReadonlyMap<string, string | null>,
+    priorNames?: ReadonlyMap<string, string>,
   ) {
     const data = userSettings(raw);
     const original = normalize(raw);
@@ -464,6 +518,10 @@ export function createUserConfiguration(
     }
     const models = desired.models as JsonObject[];
     if (operations.some((op) => op.path[0] === 'models')) {
+      const refs = projectModelReferences(original, models, priorNames);
+      if (data.agent?.model) desired.modelId = refs.modelId!;
+      if (refs.modelRoles === undefined) delete desired.modelRoles;
+      else desired.modelRoles = refs.modelRoles;
       if (typeof removedAlias === 'string')
         edits.push({ kind: 'remove', path: ['providers', removedAlias] });
       const groups = new Map<string, JsonObject[]>();
@@ -478,9 +536,21 @@ export function createUserConfiguration(
         rows.push(row);
         groups.set(row.providerName, rows);
       }
+      // Removing the final model keeps its connection available for later imports.
+      const previousOwners = new Set(
+        (original.models as JsonObject[]).map((row) => String(row.providerName)),
+      );
+      for (const owner of previousOwners) {
+        if (owner !== removedAlias && !groups.has(owner))
+          edits.push({ kind: 'set', path: ['providers', owner, 'models'], value: {} });
+      }
       for (const [alias, rows] of groups) {
         const previous = (original.models as JsonObject[]).filter((m) => m.providerName === alias);
-        if (JSON.stringify(previous) === JSON.stringify(rows)) continue;
+        if (
+          JSON.stringify(previous) === JSON.stringify(rows) &&
+          !rows.some((row) => aliases?.has(String(row.id)))
+        )
+          continue;
         const first = rows[0]!;
         const key = first.provider === 'codex' ? 'codex' : alias;
         const old = data.providers?.[key];
@@ -505,12 +575,21 @@ export function createUserConfiguration(
         const catalogue: JsonObject = Object.create(null);
         for (const row of rows) {
           const name = String(row.model);
-          const entry: JsonObject = { ...old?.models?.[name] };
-          const before = previous.find((m) => m.id === row.id);
+          const priorName = priorNames?.get(String(row.id)) ?? name;
+          const entry: JsonObject = { ...old?.models?.[priorName] };
+          // Presentation metadata stays out of effective models and their binding digests.
+          const display = aliases?.get(String(row.id));
+          if (display === null) delete entry.alias;
+          else if (display !== undefined) entry.alias = display;
+          const before = previous.find((m) => m.model === priorName);
           if (before?.enabled !== row.enabled) entry.enabled = row.enabled !== false;
           const caps = object(row.modelCapabilities ?? {});
-          if (!before && caps.contextWindowTokens)
-            entry.contextWindowTokens = caps.contextWindowTokens;
+          if (
+            caps.contextWindowTokens !== object(before?.modelCapabilities ?? {}).contextWindowTokens
+          ) {
+            if (caps.contextWindowTokens === undefined) delete entry.contextWindowTokens;
+            else entry.contextWindowTokens = caps.contextWindowTokens;
+          }
           if (JSON.stringify(row.options) !== JSON.stringify(before?.options)) {
             if (row.options === undefined) delete entry.options;
             else entry.options = row.options;
@@ -521,8 +600,19 @@ export function createUserConfiguration(
         const path = ['providers', key];
         const changes = providerEdits(path, old as JsonObject | undefined, provider);
         // Large catalogue imports must still fit the atomic edit limit.
-        if (changes.length > 48) edits.push({ kind: 'set', path, value: provider });
-        else edits.push(...changes);
+        if (changes.length > 48) {
+          // Fold sibling effort edits into a whole-provider replacement as well.
+          const i = edits.findIndex(
+            (edit) =>
+              edit.path[0] === 'providers' && edit.path[1] === key && edit.path[2] === 'efforts',
+          );
+          if (i >= 0) {
+            const [edit] = edits.splice(i, 1);
+            if (edit!.kind === 'remove') delete provider.efforts;
+            else provider.efforts = edit!.value;
+          }
+          edits.push({ kind: 'set', path, value: provider });
+        } else edits.push(...changes);
       }
     }
     if (
@@ -602,6 +692,8 @@ export function createUserConfiguration(
       path?: string;
       removeProviderConnection?: string;
       searchCredential?: SearchCredentialHint;
+      aliases?: ReadonlyMap<string, string | null>;
+      priorNames?: ReadonlyMap<string, string>;
     },
   ) {
     const result = updateConfigurationFile({
@@ -614,6 +706,8 @@ export function createUserConfiguration(
           options.operations,
           options.removeProviderConnection,
           options.searchCredential,
+          options.aliases,
+          options.priorNames,
         ),
       validateCandidate: (candidate) => options.validateCandidate?.(normalize(candidate)),
     });

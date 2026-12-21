@@ -76,9 +76,8 @@
 .kite-client .desktop-settings .settings-content .theme-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(8px, 2cqi, 18px);
+  gap: clamp(10px, 2cqi, 16px);
   min-inline-size: 0;
-  max-inline-size: 620px;
   border: 0;
   background: transparent;
   padding: 0;
@@ -86,56 +85,104 @@
 }
 .kite-client .desktop-settings .settings-content .theme-options legend {
   padding: 0;
-  margin-block-end: 18px;
+  margin-block-end: 14px;
 }
 .kite-client .theme-options .theme-option {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: center;
-  gap: 14px 6px;
+  column-gap: 8px;
+  padding: 5px;
   margin: 0;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 14px;
   cursor: pointer;
 }
-.theme-preview {
+.theme-option .theme-preview {
+  grid-column: 1 / -1;
   position: relative;
-  width: 100%;
-  aspect-ratio: 5 / 3;
-  border-radius: 12px;
+  aspect-ratio: 20 / 11;
+  border-radius: 9px;
   overflow: hidden;
-  outline: 1px solid var(--input);
-  outline-offset: 0;
-  transition: outline-color var(--control-duration) var(--control-easing);
 }
 .theme-preview svg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  color: var(--foreground);
   background: var(--background);
 }
 .theme-preview svg + svg {
-  clip-path: polygon(57% 0, 100% 0, 100% 100%, 43% 100%);
+  clip-path: inset(0 0 0 50%);
 }
 .theme-option input[type="radio"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   margin: 0;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--primary);
-  cursor: pointer;
+  clip-path: inset(50%);
 }
-.theme-option:hover .theme-preview {
-  outline-color: var(--ring);
+.theme-option-label {
+  padding: 12px 0 7px 8px;
+  overflow-wrap: anywhere;
 }
-.theme-option:has(:checked) .theme-preview {
+.theme-option-check {
+  display: grid;
+  place-items: center;
+  margin: 5px 8px 0 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  visibility: hidden;
+}
+.theme-option-check svg {
+  width: 13px;
+  height: 13px;
+}
+.kite-client .theme-option:hover {
+  background: var(--control-hover);
+  border-color: var(--ring);
+}
+.kite-client .theme-option:has(:checked) {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.theme-option:has(:checked) .theme-option-check {
+  visibility: visible;
+}
+.kite-client .theme-option:has(:focus-visible) {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: 3px;
+}
+@container settings-content (max-width: 500px) {
+  .kite-client .desktop-settings .settings-content .theme-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kite-client .theme-options .theme-option {
+    grid-template-columns: min(34%, 112px) minmax(0, 1fr) auto;
+  }
+  .theme-option .theme-preview {
+    grid-column: 1;
+  }
+  .theme-option-label {
+    padding-block: 0;
+  }
+  .theme-option-check {
+    margin-top: 0;
+  }
 }
 @media (forced-colors: active) {
-  .theme-option:has(:checked) .theme-preview {
-    outline-color: Highlight;
+  .kite-client .theme-option:has(:checked) {
+    border-color: Highlight;
+  }
+  .theme-option-check {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
   }
 }
 .kite-client.native-settings-discard {

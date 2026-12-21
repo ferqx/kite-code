@@ -17,7 +17,7 @@ export function verifyDesktopScheduleRows(db: Database) {
     )
       throw Error();
   };
-  const task = (v: unknown) => {
+  const task = (v: unknown, allowUnbound = false) => {
     const t = object(v);
     keys(
       t,
@@ -40,7 +40,13 @@ export function verifyDesktopScheduleRows(db: Database) {
       ![t.id, t.storeId].every(id) ||
       (t.workspaceId !== null && !id(t.workspaceId)) ||
       typeof t.modelId !== 'string' ||
-      !/^[A-Za-z0-9_.:/-]{1,128}$/.test(t.modelId) ||
+      (!(
+        allowUnbound &&
+        t.modelId === '' &&
+        t.enabled === false &&
+        t.reasoningEffort === undefined
+      ) &&
+        !/^[A-Za-z0-9_.:/-]{1,128}$/.test(t.modelId)) ||
       typeof t.name !== 'string' ||
       !t.name.trim() ||
       Buffer.byteLength(t.name) > 512 ||
@@ -107,7 +113,7 @@ export function verifyDesktopScheduleRows(db: Database) {
         const v = object(JSON.parse(text));
         if (v.id !== row.id) throw Error();
         if (table === 'scheduled_tasks') {
-          task(v);
+          task(v, true);
           tasks.add(String(v.id));
           continue;
         }

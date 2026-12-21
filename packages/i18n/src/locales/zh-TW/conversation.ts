@@ -102,10 +102,10 @@ export default {
   'previousSection': '上一段',
   'nextSection': '下一段',
   'cannotOpenFileCheckExistenceAndPermissions': '無法開啟檔案，請確認檔案仍存在且可讀取。',
-  'appFailedToOpenFileCheckOr': '所選應用未能開啟檔案，請檢查應用或在執行環境中更換。',
-  'appUnavailableChooseAnotherInGeneral': '所選應用已不可用，請在執行環境中重新選擇。',
+  'appFailedToOpenFileCheckOr': '所選應用未能開啟檔案，請檢查應用或在常規設定中更換。',
+  'appUnavailableChooseAnotherInGeneral': '所選應用已不可用，請在常規設定中重新選擇。',
   'unsupportedFileTypeChangeAppInGeneral':
-    '所選方式無法開啟此檔案類型，請在執行環境中更換開啟方式。',
+    '所選方式無法開啟此檔案類型，請在常規設定中更換開啟方式。',
   'cannotOpenFolderCheckExistenceAndAccess': '無法開啟資料夾，請確認目前目錄仍存在且可存取。',
   'systemCouldNotOpenFolderRetry': '系統未能開啟資料夾，請重試。',
   'projectMissingSelectAgain': '未找到所選專案，請重新選擇。',

@@ -1,5 +1,8 @@
 import {
-  AlarmClockIcon,
+  AiChat01Icon,
+  AiElementsIcon,
+  AiFolder01Icon,
+  AiSchedulingIcon,
   ArrowDown01Icon,
   Clock01Icon,
   CommentAdd01Icon,
@@ -7,10 +10,7 @@ import {
   Folder02Icon,
   FolderPlusIcon,
   Home03Icon,
-  LibraryIcon,
   MoreHorizontalIcon,
-  PencilEdit02Icon,
-  PuzzleIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -1634,7 +1634,7 @@ export function Sidebar({
               aria-current={newConversationSelected ? 'page' : undefined}
               disabled={!actions.resumeNewConversation && (props.busy || props.mutationBusy)}
               onClick={actions.resumeNewConversation ?? actions.newSession}
-              icon={<HugeiconsIcon data-icon="inline-start" icon={PencilEdit02Icon} />}
+              icon={<HugeiconsIcon data-icon="inline-start" icon={AiChat01Icon} />}
             >
               {copy('newChat')}
             </SidebarNavigationAction>
@@ -1655,7 +1655,7 @@ export function Sidebar({
               className={activePage === 'outputLibrary' ? 'selected' : undefined}
               aria-current={activePage === 'outputLibrary' ? 'page' : undefined}
               onClick={actions.outputLibrary}
-              icon={<HugeiconsIcon data-icon="inline-start" icon={LibraryIcon} />}
+              icon={<HugeiconsIcon data-icon="inline-start" icon={AiFolder01Icon} />}
             >
               {copy('library')}
             </SidebarNavigationAction>
@@ -1665,7 +1665,7 @@ export function Sidebar({
               className="scheduled-tasks-navigation"
               aria-current={activePage === 'scheduledTasks' ? 'page' : undefined}
               onClick={actions.scheduledTasks}
-              icon={<HugeiconsIcon data-icon="inline-start" icon={AlarmClockIcon} />}
+              icon={<HugeiconsIcon data-icon="inline-start" icon={AiSchedulingIcon} />}
             >
               {copy('schedule')}
             </SidebarNavigationAction>
@@ -1674,7 +1674,7 @@ export function Sidebar({
             <SidebarNavigationAction
               aria-current={activePage === 'plugins' ? 'page' : undefined}
               onClick={actions.plugins}
-              icon={<HugeiconsIcon data-icon="inline-start" icon={PuzzleIcon} />}
+              icon={<HugeiconsIcon data-icon="inline-start" icon={AiElementsIcon} />}
             >
               {copy('plugins')}
             </SidebarNavigationAction>

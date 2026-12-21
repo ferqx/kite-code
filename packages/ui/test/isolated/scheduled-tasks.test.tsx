@@ -1017,3 +1017,27 @@ test('schedule headings and run counts switch languages without losing the task 
     Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   }
 });
+
+test('detached task can be edited but cannot be started or enabled until a model is selected', async () => {
+  await render(
+    <ScheduledTasks
+      {...base}
+      tasks={[{ ...task, status: 'paused', draft: { ...draft, modelId: '' } }]}
+      onUpdate={() => {}}
+      onToggle={() => {}}
+      onRunNow={() => {}}
+    />,
+  );
+  await openTaskMenu();
+  const items = Array.from(document.querySelectorAll('[role=menuitem]'));
+  for (const text of ['立即运行', '启用'])
+    expect(items.find((item) => item.textContent === text)?.getAttribute('aria-disabled')).toBe(
+      'true',
+    );
+  await click('编辑');
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(nameInput().value).toBe(task.name);
+  expect(document.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(true);
+});

@@ -187,7 +187,7 @@ try {
                 ).length,
                 headerRefreshControls: [
                   ...document.querySelectorAll(
-                    '.provider-model-settings .settings-page-heading button',
+                    '.provider-model-settings :is(.settings-page-heading, .provider-directory-tools) button',
                   ),
                 ].filter((node) =>
                   /刷新|重新读取/.test(node.getAttribute('aria-label') ?? node.textContent ?? ''),

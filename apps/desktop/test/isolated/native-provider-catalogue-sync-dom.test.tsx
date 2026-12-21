@@ -59,24 +59,60 @@ test('catalogue success waits for the matching model read, then the imported row
     await f.render();
     const detail = await f.openModels('Same service', 1);
     await f.click('更新模型列表');
+    expect(held).toBe(false);
+    expect(f.field('模型名称').value).toBe('fresh-model');
+    const submit = f.click('保存提供商配置');
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(held).toBe(true);
-    expect(f.button('更新模型列表').getAttribute('aria-busy')).toBe('true');
-    expect(detail.textContent).toContain('正在读取模型');
-    expect(detail.textContent).not.toContain('新增 1 个模型');
+    expect(f.button('保存提供商配置').getAttribute('aria-busy')).toBe('true');
+    expect(detail.querySelectorAll('.provider-model-add-row')).toHaveLength(1);
+    expect(f.button('保存提供商配置').disabled).toBe(true);
     expect(f.toggle('fresh')).toBeNull();
-    await act(async () => slow.resolve());
-    expect(detail.textContent).toContain('新增 1 个模型');
+    slow.resolve();
+    await submit;
     expect(f.toggle('fresh').getAttribute('aria-checked')).toBe('false');
     await act(async () => f.toggle('fresh').click());
     expect(f.toggle('fresh').getAttribute('aria-checked')).toBe('true');
-    expect(f.calls.find((input) => input.method === 'settings.models.enabled')).toMatchObject({
-      observationId: 12,
-      modelId: 'fresh',
-      enabled: true,
-    });
-    expect(f.saved).toBe(2);
+    expect(f.calls.some((i) => i.method === 'settings.models.enabled')).toBe(false);
+    expect(f.button('保存提供商配置').disabled).toBe(false);
+    expect(f.saved).toBe(1);
   } finally {
     slow.resolve();
+    await f.close();
+  }
+});
+
+test('refresh leaves both ID and alias editable on imported and saved rows until cancelled', async () => {
+  const { providers, models } = configuration();
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    if (input.method === 'settings.providers.discover')
+      return {
+        kind: 'settings.providers.directory',
+        modelNames: ['fresh-1', 'fresh-2', 'fresh-3', 'same-model'],
+      };
+    return null;
+  });
+  try {
+    await f.render();
+    const page = await f.openModels('Same service', 1);
+    await f.click('更新模型列表');
+    expect(page.querySelectorAll('.provider-model-add-row')).toHaveLength(3);
+    for (const row of page.querySelectorAll('.settings-model-option')) {
+      expect(row.querySelectorAll('input')).toHaveLength(2);
+    }
+    await f.edit('编辑 same-model 的模型 ID', 'renamed');
+    await f.edit('编辑 same-model 的别名', '常用');
+    await f.edit('模型名称', 'first');
+    await f.edit('编辑 first 的别名', '新模型');
+    expect(f.field('编辑 same-model 的模型 ID').value).toBe('renamed');
+    expect(f.field('编辑 first 的别名').value).toBe('新模型');
+    await f.click('取消');
+    expect(page.querySelectorAll('.provider-model-add-row')).toHaveLength(0);
+    expect(f.field('编辑 same-model 的模型 ID').value).toBe('same-model');
+    expect(f.calls.some((call) => call.method === 'settings.providers.save')).toBe(false);
+  } finally {
     await f.close();
   }
 });

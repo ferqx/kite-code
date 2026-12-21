@@ -63,7 +63,12 @@ export function registerDeletionTests() {
     const f = fixture(),
       state = structuredClone(facts),
       calls: NativeRequest[] = [];
-    state.providers[2]!.connections[0]!.name = '可删除服务';
+    Object.assign(state.providers[2]!.connections[0]!, {
+      name: '可删除服务',
+      defaultModelIds: ['model-a'],
+      roleModelIds: ['model-a'],
+      scheduledTaskNames: ['每日报告'],
+    });
     let release!: () => void;
     let applied = 0;
     const bridge: NativeBridge = {

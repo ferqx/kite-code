@@ -37,7 +37,7 @@
 
 [电脑操控步骤](src/desktop/ComputerToolStep.tsx)按同一轮内连续的目标应用独立折叠，中间的思考和已完成的只读文件检查保留自己的记录，不拆组。步骤使用本地化的“电脑操作”和动作描述。自动审核中和已批准的调用留在同一应用分组内，保留审核图标。默认浏览器使用本地化名称，失败和结果未知的记录独立展示，保留审核与恢复入口。只有已完成的结果才投影返回值和日志。每步通过 TraceCollapsible 与 DeferredProcessContent 默认折叠，展开时显示脚本返回值和日志，收起动画结束后卸载正文。只有宿主提供的动作事实能标记已核实的保存，脚本对象仅作结果显示。参见[分组回归](test/desktop-computer-tasks.test.tsx)。
 
-普通内置网页沿 [SessionTabs](src/desktop/SessionTabs.tsx) 回报标题、网站图标和任务关联。浏览器工具行和受控标签共用[窗口与指针图标](src/desktop/browser-control-icon.ts)，平时标签显示[网站图标](src/desktop/SiteMark.tsx)。[会话投影](src/desktop/conversation/use-conversation-projection.tsx)将实时卡片和可收展的活动摘要放在思考过程外。[任务分组](src/desktop/browser-task-groups.ts)在普通调用结算后按正文和用户消息分段，只有最新一段能打开本轮网页。标题优先取首条已确认且不以等待开头的操作说明，步骤按序包含浏览器记录和夹在同组浏览器操作之间的成功命令摘要。命令输出仍由原工具行负责。
+普通内置网页沿 [SessionTabs](src/desktop/SessionTabs.tsx) 回报标题、网站图标和任务关联。浏览器工具行和受控标签共用[AI 浏览器图标](src/desktop/browser-control-icon.ts)，平时标签显示[网站图标](src/desktop/SiteMark.tsx)。[会话投影](src/desktop/conversation/use-conversation-projection.tsx)将实时卡片和可收展的活动摘要放在思考过程外。[任务分组](src/desktop/browser-task-groups.ts)在普通调用结算后按正文和用户消息分段，只有最新一段能打开本轮网页。标题优先取首条已确认且不以等待开头的操作说明，步骤按序包含浏览器记录和夹在同组浏览器操作之间的成功命令摘要。命令输出仍由原工具行负责。
 
 首次浏览器调用在卡片处分隔思维链。单行浏览器摘要只在图标后显示标题，原页可用时点击图标可返回。工具详情直接展示步骤和结果，省略单独的常规进度或结束标签。保留真实错误、待确认的结果和用户操作提示。浏览器摘要与思维链共用 TraceCollapsible、DeferredProcessContent 和箭头动效。后续连续调用更新预览和步骤。若前后都是思考，沿用卡片下方同一组的展开状态和步骤顺序。后续调用仍分隔工具组和图片组，审批、失败及恢复行各自保留原位置。当前页上报文字等待时，卡片显示「进行中」。完成时使用最后一步的说明，缺失或以等待开头时回退到网页标题。已确认的浏览器停止合并到卡片，独立完成后的其他任务被取消仍显示本轮停止提示。后续工具可单独成行或形成新分组，收展状态按边界分别保存。技能加载保留在原位置。同一张卡的浏览器回执共同决定状态。若用户在两次调用之间停止任务，交还页面时不会因上一次读取成功而短暂显示「已完成」。会话已取消但浏览器的原始执行仍在等待持久回执时，卡片保留「进行中」。回执确认停止才显示「已停止」，效果未知则直接显示「待确认」。后续成功不会掩盖先前的失败或待确认结果。未显示过卡片时，沿用[工具摘要](src/desktop/tool-activity-labels.tsx)，成功的浏览器操作可与同组完成的 `browser-use` 技能准备步骤汇总为「已使用浏览器」。多页任务选用当前清单中本轮最近关联的存活页。页面状态变化不改变面板开合或选中项。显式点击卡片才选择对应标签并展开浏览面板。恢复未定或阅读失效期间不执行点击。
 
@@ -212,7 +212,9 @@ Desktop 入口导出公共 shadcn Input、Textarea、Select 和 Switch 供 Nativ
 
 [公共 Button](src/desktop/components/ui/button.tsx)按[桌面规范](../../docs/handbook/clients/desktop/README.md)提供 `icon-xs/icon-sm/icon/icon-lg` 四档，消费[共享样式](src/desktop/style.css)的 `--icon-button-size-*`、`--icon-button-size` 与公共 `--button-radius`；各档显式取消 padding、内部 gap 和最小高度叠加，使用居中图标形成固定留白。普通SVG默认消费`--ui-icon-size:14px`，Button、菜单、Command、Spinner及Trace／Marker沿同一变量；原16px的工具／轮次箭头、输入操作及菜单局部覆盖同步调整，按钮点击区域和图标轨道容器尺寸保持，原独立的大图标按用途保留。文字按钮的 padding／min-height 规则排除所有 `icon*` 尺寸，包装 Button、设置、审批及结果区域保持同一几何规则。输入区和侧栏切换使用32px标准档，标签关闭、审批翻页和代码复制使用24px紧凑档，移除相关局部尺寸与图标覆盖。
 
-[SettingsNavigationIcon](src/desktop/SettingsNavigationIcon.tsx)由UI workspace拥有Hugeicons依赖，为Native设置导航提供返回、常规、提供商与模型、MCP与Skills五种装饰图标，统一标记`data-icon="inline-start"`与`aria-hidden`；宿主沿共享14px尺寸变量控制布局，图标不增加Tab停靠或业务行为。
+桌面端的 AI 功能使用 Hugeicons 免费包。侧栏与详情共用对应的功能图形，技能引用和插件目录使用 AI 书本，网页搜索和网页读取使用不同图形。[插件目录图标](src/desktop/StoreIcon.tsx)由 UI 包提供，宿主按分类选用。文件类型、品牌、置顶状态和运行中动画沿用各自的图标。
+
+[SettingsNavigationIcon](src/desktop/SettingsNavigationIcon.tsx)使用 Hugeicons 免费线性图标，主侧栏设置入口使用齿轮，设置页按常规、外观、模型与推理、工具与能力、执行环境、模型提供商、网络与安全分别使用滑杆、明暗对比、AI 大脑、工具组合、AI 编程、AI 云和 AI 安全图标。导航图标统一标记`data-icon="inline-start"`与`aria-hidden`；宿主沿共享14px尺寸变量控制布局，图标不增加Tab停靠或业务行为。
 
 Desktop入口导出现有[Popover](src/desktop/components/ui/popover.tsx)的 Root、Content 与 Trigger，供宿主组合按钮锚定浮层；Content可选 `container` 转交原Radix Portal，未指定时仍沿原body目标。Native设置将浮层挂在当前设置Dialog内，保留主题和焦点范围并避开卡片／滚动区裁剪；浮层状态和配置操作仍归宿主。
 
@@ -292,7 +294,7 @@ Native 提供 `retainedPresentation` 时，输入区的模型或审核标签可�
 
 同一组件的 `.response-status` 与 `.message-meta` 沿[共享 CSS](src/desktop/style.css)共用28px信息行高度并垂直居中。独立流式消息直接在原 `.message-meta` 中显示提示，完成后替换为原时间与具备资格的复制控件；回复期间不叠加第二行时间或额外占位。准确轮次的提示继续位于处理过程折叠区外；上方为展开过程的最后一条Agent正文时，与完成后的工具栏同样距正文2px，轮次底部保留8px，避免原24px轮次留白造成完成时下一条消息上移16px。上方为展开工具时仍使用原混合间距，收起过程或尚无正文时保留原正文块间距。显示提示时过程区不叠加底部padding。底部跟随继续由阅读内容高度驱动，复制资格、过程内无信息栏与活动状态的来源规则保持。
 
-思考和准备阶段的提示使用 `--conversation-text-size`（默认14px）和 `--muted-foreground`，使用 [shadcn shimmer](https://ui.shadcn.com/docs/utils/shimmer) 的全局光带宽度和颜色，每 1.5 秒扫过一次。全局光带较宽，默认 1.6 秒扫过一次。深色主题在动画期间压低中性文字底色并提高亮峰，浅色主题加深峰值。峰值保留部分文字原色。强制颜色模式使用静态文本。思维链、工具和空回复提示将运行状态交给共享 `TraceLine`。[ConversationTrace](src/desktop/ConversationTrace.tsx) 在活动摘要或单条活动思考的 `TraceIcon` 槽显示 14px「思考火花」图标。每 2.5 秒完成一轮，主星先转半圈并停住，右上和左下的星点依次亮起后再继续转动。当前段在已核实运行的工具交接期维持图标，标题沿用原动作。静态摘要取第一条可见工具的图标，纯思考使用灯泡。工具图标使用 `TraceIcon` 的统一尺寸。思维链中的图标和开合箭头按当前字体度量做视觉对齐，文字沿用原来的行高和间距。折叠箭头保持布局占位，只旋转内部 SVG，并遵循系统的减少动态效果设置。工具动作和描述共用一个 `TraceTitle`，由 shadcn 默认流光覆盖整段文字。启用减少动态效果时，进行中图标和标题静态显示。
+思考和准备阶段的提示使用 `--conversation-text-size`（默认14px）和 `--muted-foreground`，使用 [shadcn shimmer](https://ui.shadcn.com/docs/utils/shimmer) 的全局光带宽度和颜色，每 1.5 秒扫过一次。全局光带较宽，默认 1.6 秒扫过一次。深色主题在动画期间压低中性文字底色并提高亮峰，浅色主题加深峰值。峰值保留部分文字原色。强制颜色模式使用静态文本。思维链、工具和空回复提示将运行状态交给共享 `TraceLine`。[ConversationTrace](src/desktop/ConversationTrace.tsx) 在活动摘要或单条活动思考的 `TraceIcon` 槽显示 14px「思考火花」图标。每 2.5 秒完成一轮，主星先转半圈并停住，右上和左下的星点依次亮起后再继续转动。当前段在已核实运行的工具交接期维持图标，标题沿用原动作。静态摘要取第一条可见工具的图标，纯思考使用 AI 大脑图标。工具图标使用 `TraceIcon` 的统一尺寸。思维链中的图标和开合箭头按当前字体度量做视觉对齐，文字沿用原来的行高和间距。折叠箭头保持布局占位，只旋转内部 SVG，并遵循系统的减少动态效果设置。工具动作和描述共用一个 `TraceTitle`，由 shadcn 默认流光覆盖整段文字。启用减少动态效果时，进行中图标和标题静态显示。
 
 `17dcef51f` 加当前工作树在 Windows Chromium 158 运行[会话交互浏览器回归](../../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)的工具过渡场景。深浅主题下逐帧检查工具回执交接、全部工具结算但轮次仍运行、轮次结束，以及 14px 图标槽与标题位置。浏览器还核对了半圈停止与小星点接力、结束时恢复原工具图标，以及减少动态效果下的静态星形。等待与执行权待核实由[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖。
 
@@ -668,7 +670,7 @@ SessionPage 的可选 `covered` 保留主panel树、尺寸和阅读实例，以o
 
 [Clipboard context 与 hook](src/desktop/clipboard.tsx)复用原消息复制生命周期；Conversation 提供宿主 port，正文内的代码复制同时消费原 `copyText` 资格，包含自定义正文 reader 子树。预览或未核实最终回复不提供代码复制，已核实正文关闭后撤销；停用、换文或换 port 的迟到结果失效，已完成反馈沿原两秒截止时间保留。复制不从 DOM 重建文本，不新开宿主或业务接口。
 
-[ToolActivity](src/desktop/ToolActivity.tsx) 的可选 `childAgent` 只消费宿主交付的准确身份和名称，不接收子任务生命周期或新鲜度。Trace 复用彩色图标、14px 单行名称和来自原 Message 的静态工具标题；子任务完成、失败、中断或后续工作不改写历史操作，Trace 状态与运行动画只按该次工具调用的原事实显示，不从子任务派生。图标与 [ApprovalHeader](src/desktop/ApprovalHeader.tsx) 共用 `ChildAgentIcon` 的稳定身份分配，图形使用 Phosphor 的 16 个轮廓，超出图形库范围按首次创建序号显示；已识别的子 Agent 行使用原生共享 Button，整行调用准确 `childDetail.onOpen`，没有折叠入口、独立详情按钮或回执内容，旧 `expanded=true` 也不挂载原正文 reader。缺少详情回调时禁用整行，普通工具和真实工具失败、取消、结果未知仍沿原披露路径，不建立执行或导航 authority。[消息 DOM 回归](test/isolated/desktop-agent-activity.test.tsx)核创建／继续操作在旧生命周期输入变化后文字、ARIA、DOM 和原工具状态不变，保文本选择、直接导航、旧展开隔离与真实工具失败边界；宿主关联和窗口证据归 [Desktop owner](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)。
+[ToolActivity](src/desktop/ToolActivity.tsx) 的可选 `childAgent` 只消费宿主交付的准确身份和名称，不接收子任务生命周期或新鲜度。Trace 复用彩色图标、14px 单行名称和来自原 Message 的静态工具标题；子任务完成、失败、中断或后续工作不改写历史操作，Trace 状态与运行动画只按该次工具调用的原事实显示，不从子任务派生。图标与 [ApprovalHeader](src/desktop/ApprovalHeader.tsx) 共用 `ChildAgentIcon` 的稳定身份分配，图形使用 Hugeicons 的 16 个轮廓，超出图形库范围按首次创建序号显示；已识别的子 Agent 行使用原生共享 Button，整行调用准确 `childDetail.onOpen`，没有折叠入口、独立详情按钮或回执内容，旧 `expanded=true` 也不挂载原正文 reader。缺少详情回调时禁用整行，普通工具和真实工具失败、取消、结果未知仍沿原披露路径，不建立执行或导航 authority。[消息 DOM 回归](test/isolated/desktop-agent-activity.test.tsx)核创建／继续操作在旧生命周期输入变化后文字、ARIA、DOM 和原工具状态不变，保文本选择、直接导航、旧展开隔离与真实工具失败边界；宿主关联和窗口证据归 [Desktop owner](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)。
 
 宿主确认同一批次的相邻创建后，以固定阅读身份从首条创建起显示工具组。组头可先显示创建数量和进度，再填入已核实的身份图标、名称和状态。已结束和仍在工作的成员分别使用「已完成」「工作中」标注，沿用同一个默认折叠的 Trace 控件。各子 Agent 的状态行可独立打开详情，宿主核实归属的等待在组内复用原 Tool 行。会话折叠与阅读缓存同时保留组头和组内工具的身份。[Conversation](src/desktop/Conversation.tsx)、[ChildAgentCreationLine](src/desktop/ChildAgentCreationLine.tsx)
 
@@ -714,11 +716,13 @@ SessionPage／Conversation 的 `renderMessageContent` 和 `renderToolActivity` �
 
 上述ModelEffortSelector默认`combined`模式保持输入区的组合入口。可选`model`模式只显示模型名，直接打开原双栏，聚焦当前提供商，选中准确ID后关闭；`effort`模式只显示档位，打开同一思考面板和GemSlider，不附带模型切换按钮。两种模式共用原候选、稀疏档位映射、具体默认档位与禁用规则，不复制浮层实现。无模型、无档位回调或无可选档位时，独立思考入口禁用。[浮层回归](test/isolated/model-effort.test.tsx)核独立入口与原组合模式；[Native DOM](../../apps/desktop/test/isolated/native-model-picker-dom.test.tsx)继续核会话模型／档位契约。
 
-定时任务模块的侧栏、页面、新建／编辑面板、搜索、筛选、空状态和删除确认统一使用“定时任务”；侧栏、空状态及任务列表复用 `AlarmClockIcon` 闹钟图标，其他功能的图标不受影响。公共组件接口与宿主调度语义保持。
+定时任务模块的侧栏、页面、新建／编辑面板、搜索、筛选、空状态和删除确认统一使用“定时任务”；侧栏、空状态及任务列表复用 `AiSchedulingIcon` 定时任务图标。公共组件接口与宿主调度语义保持。
 
 2026-11-04，定时任务筛选组使用公共Tabs的className统一内外胶囊圆角：原整文件20项回归、UI typecheck和定向Biome通过。隔离Chrome在明暗主题×1280／800／390px六组30阶段逐步核全部、已启用、已暂停及Home／End键盘切换，容器与选项四角均达到各自半高的胶囊轮廓，焦点无重复outline且无横向溢出；此修正只作用于该筛选组，其他Tabs的默认外观与运行逻辑保持。本机原始证据已缺失。
 
 同日仅调整定时任务更多菜单弹出层的紧凑排版：隔离Chrome深浅主题×1280／800px四组实际对比确认选项由42px收紧为28px、文字13px，外部标题、按钮、筛选与统计的计算字号及数量保持。逐步核打开、Escape焦点恢复、键盘重开、暂停后的计数／启用菜单及删除确认取消，页面零异常；本轮CSS Biome通过。本机原始证据已缺失。
+
+已解绑的定时任务保留编辑入口，禁用立即运行和启用。编辑时模型选择器为空，选择新模型后才能保存。
 
 [ScheduledTasks](src/desktop/ScheduledTasks.tsx)负责定时任务页、状态筛选与任务／说明／项目文字搜索；全部／已启用／已暂停复用[公共Tabs](src/desktop/components/ui/tabs.tsx)的TabsList／TabsTrigger，选项通过共享 `utility-page-filters` 使用胶囊圆角与选中底色，数量保留在标签旁，受控选择继续与搜索取交集，结果由对应TabsContent关联；不再保留任务页自建筛选按钮的底色、边框、选中和焦点样式，没有任何任务时不产生无对应页签的tabpanel。搜索框复用公共 Input 的无边框底色、字号和键盘焦点状态，搜索图标位于框内且不拦截输入，label通过htmlFor关联准确输入ID；[ScheduledTaskCard](src/desktop/ScheduledTaskCard.tsx)负责任务行、更多菜单、删除复核与任务详情入口；更多菜单弹出层沿共享选择器指标使用13px文字、18px行高、28px选项及4px／8px上下／左右内边距；选项显式采用border-box，避免Portal脱离主区盒模型后把最小高度和padding相加。页面和触发按钮字号保持原规则；[ScheduledTaskEditor](src/desktop/ScheduledTaskEditor.tsx)负责弹窗表单，项目直接复用[新对话的ProjectSelector／ContextMenu](src/desktop/NewConversation.tsx)，模型和思考程度分行使用上述ModelEffortSelector的`model`／`effort`模式。权限行与会话输入框复用[权限选择器](src/desktop/PermissionSelector.tsx)的模式、图标与菜单。定时任务权限菜单直接列出图标、模式名称和选中标记，选中后更新表单，随创建或保存提交。新建选中「自动审核」，编辑时显示已保存的模式或旧任务的「跟随默认」。定时任务表单可以选择「不关联项目」，通过空项目标识交给宿主；项目菜单、选中标记与普通新对话同源，不保留自建TaskChoice或选择浮层样式。模型目录保留准确ID、提供商、名称、已配置思考程度和可选档位，选择模型后按新模型配置显示，保存当前显示的具体档位，未调整时也解析并保存模型配置或缺省medium。已保存但当前不支持的档位不能保存，不静默改成其他档位。[类型与校验](src/desktop/scheduled-task-types.ts)保存宿主契约，原ScheduledTasks入口继续重导出类型、编辑器和校验函数；实际持久化与派发归Desktop。定时任务标题由页面首行呈现，SessionPage 的顶栏保留窗口与导航控件。任务列表始终单列。表头和任务行用同一网格对齐名称、项目、运行计划和运行记录，名称下方提供一行说明。内容区不超过 760px 时把项目与次数移到下一行，不超过 480px 时纵向排列。页头随列表滚动固定在顶部，窗口高度不超过 440px 时恢复正常滚动。更换筛选和搜索条件时列表回到顶部。任务行用留白分隔，悬停反馈和资料空间共用 `utility-page-row`。未读完成标记在行尾显示为绿点，并为任务入口提供无障碍说明。精细指针设备在悬停、聚焦或打开菜单时原位显示更多图标，触屏上常显。逐次运行状态由详情展示。编辑、立即运行、暂停／启用和删除由同一菜单提供。编辑在菜单关闭后打开弹窗，关闭后归还菜单按钮焦点。任务操作进行中由原菜单按钮显示圆环，菜单项暂停接受操作。窄区中搜索移至筛选下方。清除筛选后复用原搜索框并归还焦点。
 
@@ -784,7 +788,7 @@ Conversation 在调用宿主 `renderMessage` 之前统一排除 thinking、timin
 
 ## 公共表单与观察
 
-设置动作图标由 [SettingsActionIcon](src/desktop/SettingsActionIcon.tsx)统一使用共享图标库；[DropdownMenu](src/desktop/components/ui/dropdown-menu.tsx)公开普通菜单项和分隔线，Content 可指定 Portal container，使设置内的菜单留在所属 Dialog 的焦点及 Escape 边界内。宿主决定菜单内容与业务资格，公共组件不建立连接或授权。同一菜单组件导出复选项供桌面按提供商连接统一勾选思考档位。上下文选择沿用共享 [Select](src/desktop/components/ui/select.tsx)，自定义值和作用域由宿主负责。
+设置动作图标由 [SettingsActionIcon](src/desktop/SettingsActionIcon.tsx)统一使用 Hugeicons 免费线性图标；[DropdownMenu](src/desktop/components/ui/dropdown-menu.tsx)公开普通菜单项和分隔线，Content 可指定 Portal container，使设置内的菜单留在所属 Dialog 的焦点及 Escape 边界内。宿主决定菜单内容与业务资格，公共组件不建立连接或授权。同一菜单组件导出复选项供桌面按提供商连接统一勾选思考档位。上下文选择沿用共享 [Select](src/desktop/components/ui/select.tsx)，自定义值和作用域由宿主负责。
 
 普通问题共用中立的 [原 schema 解析器](src/question.ts)。DOM [Questionnaire](src/questionnaire.tsx) 为完整可表达的标量或浅 object 提供单选、有限多选、闭合自由输入与多步骤；可以先浏览未回答的题目，最终明确点击提交时才发送完整答案。多选由有界且唯一的字符串选项数组表达，独立保存勾选状态并提交原选项 ID 数组。原字段和 choice 值、Unicode codepoint 长度与非空白约束保持；仅闭合浅 object 加明确 null alternative 的根 oneOf 可作为整份问卷的另一项决定，桌面 `ask_user` 的 `desktopAskUserForm` 可在选项无法呈现时使用明确的自由回答分支，也可将整段回复作为字符串数组的单项。无格式限制时使用普通文本框，无法确定文本映射时卡内提示，不显示原 JSON。其他工具和 TUI 保持原回退规则。选项名称左对齐，说明通过名称旁的信息图标在悬停或聚焦时显示，原生单选和复选控件通过 `aria-describedby` 引用说明。题头的原问题给选项组提供无障碍名称。多题导航沿用审批样式，以左右箭头和当前题号／总题数呈现，翻页后聚焦题目并重置卡片内部滚动。鼠标点选“自定义输入”进入文本框，原生单选的键盘方向键仍留在选项组内。翻页和最终提交各有独立按钮身份，避免浏览器将导航解释为提交。
 

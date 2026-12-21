@@ -1,4 +1,4 @@
-import { Add01Icon, AlarmClockIcon, Search01Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, AiSchedulingIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -135,7 +135,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
       ) : (
         <section className="scheduled-empty">
           <div className="scheduled-empty-icon">
-            <HugeiconsIcon icon={AlarmClockIcon} aria-hidden="true" />
+            <HugeiconsIcon icon={AiSchedulingIcon} aria-hidden="true" />
           </div>
           <h2>{localize('noScheduledTasks')}</h2>
           {props.onCreate && <p>{localize('chooseAProjectAndTimeForKite')}</p>}
@@ -290,7 +290,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
                 <DialogHeader>
                   <DialogTitle>
                     <span className="scheduled-dialog-icon" aria-hidden="true">
-                      <HugeiconsIcon icon={AlarmClockIcon} />
+                      <HugeiconsIcon icon={AiSchedulingIcon} />
                     </span>
                     {editor.task ? localize('editScheduledTask') : localize('newScheduledTask')}
                   </DialogTitle>

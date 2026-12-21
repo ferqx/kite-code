@@ -1,4 +1,4 @@
-import { ArrowDown01Icon, Wifi01Icon } from '@hugeicons/core-free-icons';
+import { AiCloud01Icon, ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   AnimatedCollapsibleContent,
@@ -30,7 +30,7 @@ export function ModelConnection({
   const content = (
     <>
       <TraceIcon className="tool-activity-marker-icon">
-        <HugeiconsIcon className="tool-activity-kind-icon" icon={Wifi01Icon} />
+        <HugeiconsIcon className="tool-activity-kind-icon" icon={AiCloud01Icon} />
       </TraceIcon>
       <TraceTitle className="tool-label">
         {[message.title, message.text].filter(Boolean).join(' · ')}

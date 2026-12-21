@@ -1,35 +1,33 @@
 import {
+  AiSearch01Icon,
+  AiWebBrowsingIcon,
+  AnchorIcon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
-  CursorPointer01Icon,
-  Edit02Icon,
-  File01Icon,
-  GitBranchIcon,
-  Globe02Icon,
-  PlugSocketIcon,
-  Search01Icon,
-  Shield01Icon,
-  TerminalIcon,
-} from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
-import {
-  AnchorIcon,
   BellIcon,
   CameraIcon,
   CloudIcon,
+  CursorPointer01Icon,
   DiamondIcon,
+  Edit02Icon,
+  File01Icon,
   FlagIcon,
+  FlashIcon,
   FlowerIcon,
   GiftIcon,
+  GitBranchIcon,
   KeyIcon,
   LeafIcon,
-  LightningIcon,
   MoonIcon,
   MusicNoteIcon,
+  PlugSocketIcon,
+  Shield01Icon,
   StarIcon,
   SunIcon,
+  TerminalIcon,
   UmbrellaIcon,
-} from '@phosphor-icons/react';
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
 import { createContext, type ReactNode, useContext } from 'react';
 import { displayText, useTranslation } from './i18n';
 
@@ -43,7 +41,7 @@ const childIcons = [
   MoonIcon,
   LeafIcon,
   CloudIcon,
-  LightningIcon,
+  FlashIcon,
   MusicNoteIcon,
   FlagIcon,
   AnchorIcon,
@@ -83,8 +81,8 @@ export function ChildAgentIcon({
   neutral?: boolean;
 }) {
   const appearance = useChildAgentAppearance(identity);
-  const Icon = appearance ? childIcons[appearance.icon] : identity ? undefined : FlowerIcon;
-  const numbered = !!appearance && !Icon;
+  const glyph = appearance ? childIcons[appearance.icon] : identity ? undefined : FlowerIcon;
+  const numbered = !!appearance && !glyph;
   const placeholder = !!identity && !appearance;
   return (
     <span
@@ -98,8 +96,8 @@ export function ChildAgentIcon({
       data-neutral={neutral || undefined}
       aria-hidden="true"
     >
-      {Icon ? (
-        <Icon size="var(--ui-icon-size, 14px)" weight="regular" aria-hidden="true" />
+      {glyph ? (
+        <HugeiconsIcon icon={glyph} size="var(--ui-icon-size, 14px)" aria-hidden="true" />
       ) : (
         numbered && appearance.icon + 1
       )}
@@ -154,8 +152,8 @@ export function ApprovalHeader({
               ? TerminalIcon
               : operationKind
                 ? {
-                    search: Search01Icon,
-                    read: Globe02Icon,
+                    search: AiSearch01Icon,
+                    read: AiWebBrowsingIcon,
                     mcp: PlugSocketIcon,
                     fileRead: File01Icon,
                     fileWrite: Edit02Icon,

@@ -140,9 +140,11 @@ export function fixture() {
       }
     },
     draftNames: () =>
-      [...element.querySelectorAll('.provider-create-body .connection-model-name strong')].map(
-        (entry) => entry.textContent,
-      ),
+      [
+        ...element.querySelectorAll<HTMLInputElement>(
+          '.provider-create-body .connection-model-name input',
+        ),
+      ].map((entry) => entry.value),
     toast: () => dom.window.document.querySelector<HTMLElement>('.native-toast-card'),
     pending: () => main.querySelector<HTMLElement>('[aria-label="待确认的提供商更改"]'),
     requestRemoval: () => {
@@ -260,6 +262,7 @@ export function unknownDeletionFixture(
   const data = memoryPrivateData();
   state.providers[2]!.connections[0]!.id = 'a'.repeat(64);
   state.providers[2]!.connections[0]!.name = 'Deleted connection';
+  state.providers[2]!.connections[0]!.modelIds = ['route-one'];
   state.providers[2]!.connections[1]!.name = 'Other connection';
   const readSet = {
     userEtag: 'b'.repeat(64),

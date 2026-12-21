@@ -199,7 +199,8 @@ export function useNativeScheduledTasks(options: {
             .map((model) => ({
               id: model.id,
               provider: model.provider ?? displayText('content', 'other'),
-              name: model.model ?? model.id,
+              name: model.alias ?? model.model ?? model.id,
+              ...(model.alias ? { originalName: model.model ?? model.id } : {}),
               reasoningEffort: model.reasoningEffort ?? undefined,
               reasoningEffortChoices: model.reasoningEffortChoices ?? [],
             })),

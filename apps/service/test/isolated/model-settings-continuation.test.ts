@@ -441,7 +441,7 @@ test('absent candidate evidence does not turn an applied write into failure and 
   }
 });
 
-test('model role settings resolve provider-form routes, guard referenced connections and clear cleanly', async () => {
+test('model role settings resolve provider-form routes, follow the default after removing the fast model connection', async () => {
   const f = await fixture();
   try {
     const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
@@ -525,7 +525,7 @@ test('model role settings resolve provider-form routes, guard referenced connect
     )!;
     const connection = provider.connections.find((entry) => entry.modelIds?.includes(a.id))!;
     expect([...(connection.roleModelIds ?? [])].sort()).toEqual([a.id, b.id].sort());
-    const refused = await f.client.updateProviderSettings({
+    const removed = await f.client.updateProviderSettings({
       commandId: 'remove-role-connection',
       expectedStoreId: f.storeId,
       expectedReadSet: providers.readSet!,
@@ -538,12 +538,13 @@ test('model role settings resolve provider-form routes, guard referenced connect
         credential: 'none',
       },
     });
-    expect(refused.receipt).toMatchObject({
-      code: 'provider_model_role_in_use',
-      configurationState: 'not_attempted',
-      credentialState: 'unchanged',
+    expect(removed).toMatchObject({
+      state: 'applied',
+      receipt: { configurationState: 'published', credentialState: 'unchanged' },
     });
     view = await read();
+    expect(view.defaultModelId).toBe(local.id);
+    expect(view.modelRoles).toBeUndefined();
     await f.client.updateModelSettings('user', {
       commandId: 'role-clear',
       expectedStoreId: f.storeId,

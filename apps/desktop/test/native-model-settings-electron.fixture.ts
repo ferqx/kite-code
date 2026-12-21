@@ -16,11 +16,120 @@ import {
 
 async function openSettings(rootPage: import('playwright').Page) {
   const page = await openNativeSettingsPage(app, rootPage);
+  if (await page.locator('.connection-models-page').isVisible()) return page;
   const category = page
     .getByRole('navigation', { name: '设置分类', exact: true })
     .getByRole('button', { name: '模型提供商', exact: true });
   if ((await category.getAttribute('aria-pressed')) !== 'true') await category.click();
   return page;
+}
+
+async function providerLifecycle(page: import('playwright').Page) {
+  let settings = await openSettings(page);
+  const button = (name: string) => settings.getByRole('button', { name, exact: true });
+  const field = (name: string) => settings.getByRole('textbox', { name, exact: true });
+  const select = async (name: string, option: string) => {
+    await settings.getByRole('combobox', { name, exact: true }).click();
+    await settings.getByRole('option', { name: option, exact: true }).click();
+  };
+  const label = 'Lifecycle Lab';
+  const url = control + '/lifecycle/v1';
+  const before = mainConfig();
+  await button('新增提供商').click();
+  await select('服务商预设', '自定义服务商');
+  await field('提供商名称').fill(label);
+  await field('服务地址').fill(url);
+  await select('凭据处理', '不使用凭据');
+  await button('添加模型').click();
+  await field('模型名称').fill('test-one');
+  await button('添加模型').click();
+  await field('编辑 test-one 的别名').fill('First alias');
+  await settings.getByRole('switch', { name: '启用模型 test-one', exact: true }).check();
+  await button('保存提供商配置').click();
+  await settings.getByRole('complementary', { name: label + ' 的模型管理', exact: true }).waitFor();
+  const key = Object.keys(mainConfig().providers).find(
+    (id) => mainConfig().providers[id].name === label,
+  )!;
+  eq(mainConfig().providers[key].models['test-one'].alias, 'First alias');
+  eq(mainConfig().providers[key].baseURL, url);
+  await field('编辑 test-one 的模型 ID').fill('test-renamed');
+  await button('添加模型').click();
+  await field('模型名称').fill('test-two');
+  await field('编辑 test-two 的别名').fill('Second alias');
+  await button('保存提供商配置').click();
+  await field('编辑 test-renamed 的模型 ID').waitFor();
+  eq(mainConfig().providers[key].models['test-two'].alias, 'Second alias');
+  eq(mainConfig().providers[key].models['test-renamed'].alias, 'First alias');
+  await closeNativeSettingsPage(app);
+  await page.getByRole('button', { name: '定时任务', exact: true }).click();
+  const schedules = page.getByRole('region', { name: '定时任务', exact: true });
+  await schedules.getByRole('button', { name: '新建', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: '新建定时任务', exact: true });
+  await editor.getByRole('textbox', { name: '名称', exact: true }).fill('Fixture schedule');
+  await editor.getByRole('textbox', { name: '任务说明', exact: true }).fill('Fixture prompt');
+  await editor.locator('input[type=time]').fill(new Date().getHours() === 9 ? '13:35' : '09:35');
+  await editor.locator('[data-model-trigger]').click();
+  await page.getByText(label, { exact: true }).click();
+  await page.getByText('First alias', { exact: true }).last().click();
+  await editor.getByRole('button', { name: '创建', exact: true }).click();
+  await editor.waitFor({ state: 'hidden' });
+  const task = page.locator('.scheduled-card').filter({ hasText: 'Fixture schedule' });
+  await task.waitFor();
+  step('schedule-created');
+  settings = await openSettings(page);
+  const remove = async () => {
+    await button(label + ' 的更多操作').click();
+    await settings.getByRole('menuitem', { name: '删除 ' + label, exact: true }).click();
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const dialog = app.windows().find((w) => w.url().endsWith('/global-dialog.html'));
+      if (dialog && (await dialog.getByRole('alertdialog').isVisible())) {
+        eq((await dialog.getByRole('alertdialog').innerText()).includes('2 个关联模型'), true);
+        return dialog;
+      }
+      await settings.waitForTimeout(30);
+    }
+    throw Error('provider removal dialog missing');
+  };
+  const cancel = await remove();
+  await cancel.getByRole('button', { name: '取消', exact: true }).click();
+  await button(label + ' 的更多操作').waitFor();
+  eq(!!mainConfig().providers[key], true);
+  const confirm = await remove();
+  await confirm.getByRole('button', { name: '确认删除提供商', exact: true }).click();
+  await button(label + ' 的更多操作').waitFor({ state: 'detached' });
+  eq(mainConfig().providers[key], undefined);
+  assert.deepEqual(mainConfig().providers.lab, before.providers.lab);
+  eq(mainConfig().agent.model, before.agent.model);
+  await closeNativeSettingsPage(app);
+  await task.getByText('已暂停', { exact: true }).waitFor();
+  await task.getByRole('button', { name: /更多操作/ }).click();
+  eq(await page.getByRole('menuitem', { name: '立即运行', exact: true }).isDisabled(), true);
+  eq(await page.getByRole('menuitem', { name: '启用', exact: true }).isDisabled(), true);
+  await page.getByRole('menuitem', { name: '编辑', exact: true }).click();
+  eq(await page.locator('[data-model-trigger]:visible').last().innerText(), '选择模型');
+  eq(await page.getByRole('button', { name: '保存', exact: true }).isDisabled(), true);
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await quitOwned();
+  app = await launch();
+  const reopened = await nativeRootPage(app, 30000);
+  reopened.setDefaultTimeout(8000);
+  await reopened.getByRole('button', { name: '定时任务', exact: true }).click();
+  const retained = reopened.locator('.scheduled-card').filter({ hasText: 'Fixture schedule' });
+  await retained.getByText('已暂停', { exact: true }).waitFor();
+  await retained.getByRole('button', { name: /更多操作/ }).click();
+  await reopened.getByRole('menuitem', { name: '编辑', exact: true }).click();
+  const trigger = reopened.locator('[data-model-trigger]:visible').last();
+  eq(await trigger.innerText(), '选择模型');
+  await trigger.click();
+  await reopened.getByText('fixed-B', { exact: true }).last().click();
+  await reopened.getByRole('button', { name: '保存', exact: true }).click();
+  await reopened.getByRole('dialog', { name: '编辑定时任务' }).waitFor({ state: 'hidden' });
+  await retained.getByText('已暂停', { exact: true }).waitFor();
+  await retained.getByRole('button', { name: /更多操作/ }).click();
+  eq(await reopened.getByRole('menuitem', { name: '启用', exact: true }).isEnabled(), true);
+  await reopened.keyboard.press('Escape');
+  step('provider-lifecycle-complete');
 }
 
 async function openSessionTools(page: import('playwright').Page) {
@@ -522,18 +631,25 @@ try {
     .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: `启用模型 ${A}`, exact: true })
     .uncheck();
+  await settingsPage.getByRole('button', { name: '保存提供商配置' }).click();
   step('stale-dispatched');
   const failed = await waitState(
     page,
     (s) =>
-      s.modelSettingsSubmissions?.some(
-        (v) => v.operation.kind === 'enabled' && v.phase === 'failed',
+      s.providerSettingsSubmissions?.some(
+        (v) =>
+          v.operation.modelChanges?.some(
+            (change) => change.modelId === A && change.enabled === false,
+          ) && v.phase === 'failed',
       ) === true,
   );
-  const stale = failed.modelSettingsSubmissions!.find(
-    (v) => v.operation.kind === 'enabled' && v.phase === 'failed',
+  const stale = failed.providerSettingsSubmissions!.find(
+    (v) =>
+      v.operation.modelChanges?.some(
+        (change) => change.modelId === A && change.enabled === false,
+      ) && v.phase === 'failed',
   )!;
-  eq(stale.scope, 'user');
+  eq(stale.operation.kind, 'upsert');
   eq(stale.error, 'configuration_read_set_conflict');
   const retained = await (await controlFetch('configuration')).text();
   eq(retained.includes('// external editor retained'), true);
@@ -545,10 +661,18 @@ try {
   );
   eq(await count(), 1);
   await settingsPage
-    .getByText('暂时无法读取或更新模型配置，请稍后重新打开设置。', { exact: true })
+    .getByText(/未能完成|配置已变化|重新打开提供商/)
     .first()
     .waitFor();
   await capture(settingsPage, '02-stale-rejected');
+  await settingsPage
+    .locator('.connection-save')
+    .getByRole('button', { name: '取消', exact: true })
+    .click();
+  eq(
+    await settingsPage.getByRole('switch', { name: `启用模型 ${A}`, exact: true }).isChecked(),
+    true,
+  );
   await controlFetch('release');
   await waitState(
     page,
@@ -616,6 +740,9 @@ try {
   const endpoint = settingsPage.getByRole('textbox', { name: '服务地址', exact: true });
   eq(await endpoint.inputValue(), control + '/v1');
   const edited = control + '/edited/v1';
+  const alias = settingsPage.getByRole('textbox', { name: '编辑 fixed-A 的别名', exact: true });
+  await alias.fill('A Alias');
+  await alias.press('Enter');
   await endpoint.fill(edited);
   const save = settingsPage.getByRole('button', { name: '保存提供商配置', exact: true });
   await capture(settingsPage, '02-provider-edit');
@@ -627,7 +754,9 @@ try {
         (v) => v.phase === 'applied' && v.configurationState === 'published',
       ) === true,
   );
-  await save.waitFor({ state: 'hidden' });
+  await settingsPage
+    .locator('.connection-save .provider-save:disabled:not([aria-busy=true])')
+    .waitFor();
   eq(mainConfig().providers.lab.baseURL, edited);
   eq(mainConfig().agent.model, 'lab:fixed-B');
   await capture(settingsPage, '02-provider-saved');
@@ -640,15 +769,23 @@ try {
   settingsPage = await openSettings(page);
   await openConnectionModels(settingsPage, 'OpenAI-compatible');
   const aSwitch = settingsPage.getByRole('switch', { name: `启用模型 ${A}`, exact: true });
+  await settingsPage
+    .getByRole('textbox', { name: '编辑 fixed-A 的模型 ID', exact: true })
+    .fill('fixed-A-next');
   await aSwitch.uncheck();
+  await settingsPage.getByRole('button', { name: '保存提供商配置' }).click();
   await waitState(
     page,
     (s) =>
-      s.modelSettingsSubmissions?.some(
-        (v) => v.operation.kind === 'enabled' && v.phase === 'applied',
+      s.providerSettingsSubmissions?.some(
+        (v) =>
+          v.operation.modelChanges?.some(
+            (change) => change.modelId === A && change.enabled === false,
+          ) && v.phase === 'applied',
       ) === true,
   );
-  eq(mainConfig().providers.lab.models['fixed-A'].enabled, false);
+  eq(mainConfig().providers.lab.models['fixed-A'], undefined);
+  eq(mainConfig().providers.lab.models['fixed-A-next'].enabled, false);
   eq(mainConfig().agent.model, 'lab:fixed-B');
   await capture(settingsPage, '07-model-saved');
   await closeNativeSettingsPage(app);
@@ -668,6 +805,12 @@ try {
     .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: `启用模型 ${B}`, exact: true });
   await enabledB.waitFor();
+  eq(
+    await settingsPage
+      .getByRole('textbox', { name: '编辑 fixed-A-next 的别名', exact: true })
+      .inputValue(),
+    'A Alias',
+  );
   eq(await enabledB.getAttribute('aria-checked'), 'true');
   eq(await enabledB.locator('..').getByText('默认', { exact: true }).count(), 0);
   const coldConfiguration = await (await controlFetch('configuration')).text();
@@ -679,7 +822,10 @@ try {
   eq(await count(), 4);
   eq((await state(page)).selection!.runs.length, 3);
   eq(
-    await settingsPage.getByRole('switch', { name: `启用模型 ${A}`, exact: true }).isChecked(),
+    await settingsPage
+      .getByRole('group', { name: 'fixed-A-next', exact: true })
+      .getByRole('switch')
+      .isChecked(),
     false,
   );
   eq(
@@ -715,6 +861,7 @@ try {
   eq(await count(), 7);
   eq(readFileSync(join(root, '.kite-code', 'kite-code.jsonc'), 'utf8'), savedMain);
   eq(readFileSync(join(root, '.kite-code', 'mcp.json'), 'utf8'), savedMcp);
+  await providerLifecycle(page);
   await quitOwned();
   console.log(
     'Native Model Settings Node assertions:',

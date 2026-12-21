@@ -14,7 +14,7 @@ export type ProviderEfforts = {
   connectionId: string;
   choices: (typeof reasoningEffortLevels)[number][] | null;
 };
-export type ProviderParameterSource = { inheritedWindow?: Json };
+export type ProviderParameterSource = { inheritedWindow?: Json; alias?: string };
 
 function orderedChoices(value: Json | undefined): ProviderEfforts['choices'] {
   if (value === undefined || value === null) return null;

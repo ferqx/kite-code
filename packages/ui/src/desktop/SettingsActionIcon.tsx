@@ -1,18 +1,21 @@
 import {
   Add01Icon,
+  AiBrain01Icon,
+  AiChipIcon,
   ArrowDown01Icon,
   Cancel01Icon,
   CloudDownloadIcon,
   Delete02Icon,
   Edit02Icon,
+  FilterHorizontalIcon,
   InformationCircleIcon,
   Key01Icon,
-  Layers01Icon,
   Link01Icon,
   LockedIcon,
   MoreHorizontalIcon,
   RefreshIcon,
   Search01Icon,
+  Settings02Icon,
   SourceCodeIcon,
   SquareTerminalIcon,
   Tick02Icon,
@@ -28,16 +31,19 @@ const icons = {
   edit: Edit02Icon,
   remove: Delete02Icon,
   plus: Add01Icon,
+  reasoning: AiBrain01Icon,
+  filter: FilterHorizontalIcon,
+  settings: Settings02Icon,
   search: Search01Icon,
   clear: Cancel01Icon,
   connection: Link01Icon,
   locked: LockedIcon,
   shield: Key01Icon,
-  models: Layers01Icon,
+  models: AiChipIcon,
   confirm: Tick02Icon,
   discover: CloudDownloadIcon,
   info: InformationCircleIcon,
-};
+} as const;
 
 export function SettingsActionIcon({
   name,
@@ -46,5 +52,7 @@ export function SettingsActionIcon({
   name: keyof typeof icons;
   className?: string;
 }) {
-  return <HugeiconsIcon icon={icons[name]} className={className} aria-hidden="true" />;
+  return (
+    <HugeiconsIcon icon={icons[name]} strokeWidth={1.75} className={className} aria-hidden="true" />
+  );
 }

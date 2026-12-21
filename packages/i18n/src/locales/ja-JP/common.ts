@@ -2,7 +2,7 @@ export default {
   'computerControl': 'コンピュータ操作',
   'browserControl': 'ブラウザ',
   'settingsAgent': 'エージェント',
-  'settingsWorkspace': 'ワークスペース',
+  'noEnvironmentSettings': 'この環境で変更できる実行設定はありません。',
   'settingsConnections': '接続',
   'executionEnvironment': '実行環境',
   'settingsTools': 'ツールと機能',

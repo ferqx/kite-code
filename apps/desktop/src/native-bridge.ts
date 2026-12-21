@@ -423,6 +423,7 @@ export type NativeModelSettingsFacts = {
     provider?: string;
     protocol?: 'chat-completions' | 'responses';
     model?: string;
+    alias?: string;
     modelBindingDigest?: string;
     contextWindowTokens?: number;
     connectionId?: string;
@@ -448,7 +449,13 @@ export type NativeProvider = 'openai' | 'deepseek' | 'compatible' | 'ollama' | '
 export type NativeProviderOperation = ProviderSettingsRequest['operation'];
 export type NativeProviderDiscoveryOperation = Omit<
   NativeProviderOperation,
-  'kind' | 'name' | 'modelNames' | 'removeModelNames' | 'initialModelSettings'
+  | 'kind'
+  | 'name'
+  | 'modelNames'
+  | 'removeModelNames'
+  | 'initialModelSettings'
+  | 'modelChanges'
+  | 'effortChoices'
 >;
 export type NativeProviderDirectory = {
   kind: 'settings.providers.directory';

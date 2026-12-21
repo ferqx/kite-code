@@ -1,4 +1,4 @@
-import { Button, Spinner } from '@kite-ai/ui/desktop';
+import { Button, DialogFooter, Spinner } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,9 +16,16 @@ export type { CatalogUpdateResult } from './native-provider-model-list';
 export type ConnectionAction = 'edit' | 'add-models';
 
 export type ConnectionEditor = {
-  action: ConnectionAction;
+  epoch: number;
+  disabled: boolean;
+  removed: string[];
+  idField: (id: string, original: string) => import('./native-provider-model-list').ModelIdField;
+  rename: (id: string, alias: string | undefined) => void;
+  state: NativeModelSettingsState;
+  add: () => void;
   content: ReactNode;
   addRow?: ReactNode;
+  pendingCounts: { total: number; enabled: number };
   actions: ReactNode;
   dirty: boolean;
   close: () => void;
@@ -75,7 +82,6 @@ export function NativeConnectionModels({
 
   const [localOpen, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
   const restoreFocus = useRef(false);
   const detailId = useId();
   const open = management?.open ?? localOpen;
@@ -94,8 +100,8 @@ export function NativeConnectionModels({
       updateRequest.current = null;
     };
   }, [open]);
-  const adding = editor?.action === 'add-models';
-  const editing = !!editor?.dirty || adding;
+  const preview = editor?.state ?? state;
+  const editing = !!editor?.dirty || !!editor?.addRow;
   const refreshBlocked =
     management?.refreshBlocked || editing || state.reading || state.writing || state.pending;
   async function updateCatalog() {
@@ -119,7 +125,6 @@ export function NativeConnectionModels({
       }
     }
   }
-  const lastAction = useRef<ConnectionAction | undefined>(undefined);
   const dirty = useRef(false);
   dirty.current = !!editor?.dirty;
   const host = management
@@ -156,33 +161,23 @@ export function NativeConnectionModels({
       return;
     }
     if (!host) return;
-    searchRef.current?.focus({ preventScroll: true });
+    host.querySelector<HTMLButtonElement>('.model-filter-trigger')?.focus({ preventScroll: true });
     const control = { close: () => closeRef.current(), hasUnsavedChanges: () => dirty.current };
     if (editorControl) editorControl.current = control;
     return () => {
       if (editorControl?.current === control) editorControl.current = null;
     };
   }, [open, host, editorControl]);
-  const action = editor?.action;
-  useLayoutEffect(() => {
-    const prior = lastAction.current;
-    lastAction.current = action;
-    if (open && prior === 'add-models' && action !== 'add-models')
-      focusSettingsOrigin(
-        host?.querySelector<HTMLButtonElement>('.connection-models-add') ?? searchRef.current,
-      );
-  }, [action, open, host]);
   const onEditConnection = management?.editConnection;
   // A saved connection and its fields share one page, including the page reached
   // after importing a new connection. Read-only and locally managed entries have no form.
   useLayoutEffect(() => {
     if (open && !editor && triggerRef.current) onEditConnection?.(triggerRef.current, 'edit');
   }, [open, editor, onEditConnection]);
-  const addModels = (origin: HTMLButtonElement) => {
-    if (editing || updating) return;
-    setUpdateResult(undefined);
-    onEditConnection?.(origin, 'add-models');
-  };
+  const shown =
+    preview.facts?.models.filter(
+      (model) => ids.has(model.id) && !editor?.removed.includes(model.model ?? model.id),
+    ) ?? [];
   return (
     <div className="connection-models">
       <Button
@@ -237,19 +232,14 @@ export function NativeConnectionModels({
             mark={management?.mark}
             onClose={close}
             extra={
-              <>
-                {management?.connectionId && (
-                  <NativeProviderEffortSelect
-                    state={state}
-                    name={label}
-                    connectionId={management.connectionId}
-                    disabled={editing || updating}
-                  />
-                )}
-                {editor?.action === 'edit' && editor.dirty && (
-                  <div className="provider-settings provider-inline-actions">{editor.actions}</div>
-                )}
-              </>
+              management?.connectionId && (
+                <NativeProviderEffortSelect
+                  state={preview}
+                  name={label}
+                  connectionId={management.connectionId}
+                  disabled={updating}
+                />
+              )
             }
           >
             <section
@@ -259,19 +249,25 @@ export function NativeConnectionModels({
               {management && <NativeModelSettingsFeedback state={state} />}
               {management?.notices}
               {editor && (
-                <fieldset className="provider-connection-fields" disabled={updating || adding}>
+                <fieldset className="provider-connection-fields" disabled={updating}>
                   {editor.content}
                 </fieldset>
               )}
               <NativeProviderModelList
+                savedConnection
                 label={label}
-                models={models.map((model) => {
+                models={shown.map((model) => {
                   const name = management?.connectionId
                     ? (model.model ?? model.id)
                     : state.modelName(model);
                   return {
                     id: model.id,
                     name,
+                    idField: editor?.idField(model.id, name),
+                    alias: model.alias,
+                    rename: editor
+                      ? (alias: string | undefined) => editor.rename(model.id, alias)
+                      : undefined,
                     filterName: model.model ?? model.id,
                     enabled: model.enabled,
                     details: (
@@ -282,21 +278,22 @@ export function NativeConnectionModels({
                         ))}
                       </>
                     ),
-                    context: <NativeModelContextSelect state={state} model={model} name={name} />,
-                    toggle: <NativeModelSwitch state={state} model={model} />,
+                    context: (
+                      <NativeModelContextSelect
+                        key={editor?.epoch}
+                        state={preview}
+                        model={model}
+                        name={name}
+                      />
+                    ),
+                    toggle: <NativeModelSwitch state={preview} model={model} />,
                   };
                 })}
                 initialQuery={initialQuery}
                 importedRevision={management?.importedRevision}
-                searchRef={searchRef}
-                disabled={editing}
-                disabledReason={
-                  adding
-                    ? undefined
-                    : editor?.dirty
-                      ? uiText('saveOrCancelChangesAboveFirst')
-                      : undefined
-                }
+                disabled={editor?.disabled}
+                pendingRows={editor?.addRow}
+                pendingCounts={editor?.pendingCounts}
                 busy={state.reading || state.writing}
                 emptyText={modelListStatus}
                 summaryText={modelListStatus}
@@ -310,7 +307,14 @@ export function NativeConnectionModels({
                       }
                     : undefined
                 }
-                onAdd={management?.canImport ? addModels : undefined}
+                onAdd={
+                  management?.canImport && editor
+                    ? () => {
+                        setUpdateResult(undefined);
+                        editor.add();
+                      }
+                    : undefined
+                }
                 onRemove={
                   management?.onRemoveModel
                     ? (id) => {
@@ -319,8 +323,12 @@ export function NativeConnectionModels({
                       }
                     : undefined
                 }
-                adding={adding ? { actions: editor.actions, row: editor.addRow } : undefined}
               />
+              {editor && (
+                <DialogFooter className="provider-settings provider-inline-actions connection-save">
+                  {editor.actions}
+                </DialogFooter>
+              )}
             </section>
           </NativeSettingsDetail>,
           host,

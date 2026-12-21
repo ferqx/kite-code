@@ -1212,6 +1212,9 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         if (
           existing &&
           (existing.kind !== record.kind ||
+            (existing.kind === 'provider' &&
+              record.kind === 'provider' &&
+              JSON.stringify(existing.detachModelIds) !== JSON.stringify(record.detachModelIds)) ||
             JSON.stringify(existing.input) !== JSON.stringify(record.input))
         )
           throw Error('configuration_storage_unavailable');

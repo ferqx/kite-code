@@ -1,12 +1,12 @@
 import {
   Add01Icon,
+  AiNetworkIcon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Cancel01Icon,
   ComputerIcon,
   File01Icon,
   FileDiffIcon,
-  Flowchart01Icon,
   Globe02Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
@@ -210,7 +210,7 @@ type SessionTabsAction =
 const tabIcons = {
   computer: ComputerIcon,
   changes: FileDiffIcon,
-  trajectory: Flowchart01Icon,
+  trajectory: AiNetworkIcon,
   file: File01Icon,
   shell: TerminalIcon,
   workspace: Globe02Icon,

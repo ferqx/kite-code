@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { BookOpen01Icon, BulbIcon, TerminalIcon } from '@hugeicons/core-free-icons';
+import { AiBrain01Icon, BookOpen01Icon, TerminalIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
@@ -927,7 +927,7 @@ export function registerRenderingTests() {
     const summary = '.conversation-trace > button > .conversation-trace-line';
     const paths = (node: ParentNode) =>
       [...node.querySelectorAll('path')].map((path) => path.getAttribute('d'));
-    const expectIcon = (line: Element, icon: typeof BulbIcon) => {
+    const expectIcon = (line: Element, icon: typeof AiBrain01Icon) => {
       const marker = line.firstElementChild!;
       expect(line.hasAttribute('data-trace-line')).toBe(true);
       expect(marker.getAttribute('data-slot')).toBe('trace-icon');
@@ -950,7 +950,7 @@ export function registerRenderingTests() {
     expectProgress(traceHeadings(renderTrace([thought]))[0]!);
     const completedThought = traceHeadings(renderTrace([complete(thought)]))[0]!;
     expect(completedThought.textContent).toBe('已思考');
-    expectIcon(completedThought, BulbIcon);
+    expectIcon(completedThought, AiBrain01Icon);
     expectIcon(traceHeadings(renderTrace([complete(read)]))[0]!, BookOpen01Icon);
     const running = renderTrace([complete(thought), read, shell]).querySelector(summary)!;
     expect(running.textContent).toBe('运行命令');
@@ -963,7 +963,7 @@ export function registerRenderingTests() {
     const reasoningLine = grouped.querySelector(
       '.conversation-reasoning .conversation-trace-line',
     )!;
-    expectIcon(reasoningLine, BulbIcon);
+    expectIcon(reasoningLine, AiBrain01Icon);
     expect(reasoningLine.textContent).toBe('已思考');
     expectIcon(
       grouped.querySelector('.conversation-trace-steps .tool-activity-step')!,

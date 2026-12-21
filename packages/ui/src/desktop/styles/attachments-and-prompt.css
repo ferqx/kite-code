@@ -969,6 +969,7 @@ html[data-platform="macos"] .image-gallery-toolbar {
 .kite-client .prompt-reference-icon > svg {
   display: block;
   width: 100%;
+  height: auto;
 }
 .kite-client .prompt-reference-label {
   display: flex;

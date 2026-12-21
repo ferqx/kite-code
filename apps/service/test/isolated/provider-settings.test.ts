@@ -224,25 +224,20 @@ for (const format of ['populated', 'empty'] as const) {
         connectionId,
         modelNames: [],
       };
-      saved.agent = { model: alias + ':keep', modelRoles: { fast: { model: alias + ':drop' } } };
-      writeFileSync(f.file, `${text.slice(0, text.indexOf('{'))}${JSON.stringify(saved)}\n`);
-      const roleBaseline = readFileSync(f.file, 'utf8');
-      const roleRefused = await f.client.updateProviderSettings(
-        await f.input('removal-role-model', { ...removeBase, removeModelNames: ['drop'] }),
-      );
-      expect(roleRefused.state).toBe('failed');
-      expect(roleRefused.receipt).toMatchObject({ code: 'provider_model_role_in_use' });
-      expect(readFileSync(f.file, 'utf8')).toBe(roleBaseline);
-      saved.agent = { model: alias + ':keep' };
-      writeFileSync(f.file, `${text.slice(0, text.indexOf('{'))}${JSON.stringify(saved)}\n`);
+      saved.agent = {
+        model: alias + ':keep',
+        modelRoles: {
+          fast: {
+            model: alias + ':keep',
+            purposes: {
+              sessionTitle: { model: alias + ':drop' },
+              autoApproval: { model: alias + ':keep' },
+            },
+          },
+        },
+      };
+      writeFileSync(f.file, text.slice(0, text.indexOf('{')) + JSON.stringify(saved) + '\n');
       const baseline = readFileSync(f.file, 'utf8');
-      view = await read();
-      const refused = await f.client.updateProviderSettings(
-        await f.input('removal-default-model', { ...removeBase, removeModelNames: ['keep'] }),
-      );
-      expect(refused.state).toBe('failed');
-      expect(refused.receipt).toMatchObject({ code: 'provider_default_model_in_use' });
-      expect(readFileSync(f.file, 'utf8')).toBe(baseline);
       const unknown = await f.client.updateProviderSettings(
         await f.input('removal-unknown-model', { ...removeBase, removeModelNames: ['missing'] }),
       );
@@ -290,6 +285,22 @@ for (const format of ['populated', 'empty'] as const) {
       const kept = (output.providers as Record<string, { models: object }>)[alias]!.models;
       expect(Object.keys(kept)).toEqual(['keep']);
       expect(kept).toMatchObject({ keep: { contextWindowTokens: 131072 } });
+      expect(after.modelRoles).toEqual({
+        fast: { model: keep.id, purposes: { autoApproval: { model: keep.id } } },
+      });
+      const last = await f.client.updateProviderSettings(
+        await f.input('remove-last', { ...removeBase, removeModelNames: ['keep'] }),
+      );
+      expect(last).toMatchObject({ state: 'applied' });
+      const empty = await read();
+      expect(empty.models).toHaveLength(0);
+      expect(empty.defaultModelId).toBeNull();
+      expect(empty.modelRoles).toBeUndefined();
+      const remaining = await f.client.getProviderSettings({ storeId: f.storeId });
+      expect(
+        remaining.providers.flatMap((row) => row.connections).find((c) => c.id === connectionId)
+          ?.modelNames,
+      ).toEqual([]);
     } finally {
       await f.close();
     }
@@ -937,7 +948,7 @@ test('explicit protocol round-trips on compatible, DeepSeek and Ollama connectio
   }
 });
 
-test('connection CRUD keeps identical endpoints separate, survives edits, protects defaults and never revokes vault secrets', async () => {
+test('connection CRUD keeps identical endpoints separate, survives edits, detaches defaults and never revokes vault secrets', async () => {
   const f = await fixture();
   const connections = async () =>
     (await f.client.getProviderSettings({ storeId: f.storeId })).providers.find(
@@ -1017,17 +1028,7 @@ test('connection CRUD keeps identical endpoints separate, survives edits, protec
       modelNames: [],
       credential: 'none',
     });
-    const file = readFileSync(f.file, 'utf8');
     expect((await connections())[0]!.defaultModelIds).toEqual(before[0]!.modelIds);
-    const refused = await f.client.updateProviderSettings(
-      await f.input('remove-default', remove(before[0]!.id)),
-    );
-    expect(refused.receipt).toMatchObject({
-      code: 'provider_default_model_in_use',
-      configurationState: 'not_attempted',
-      credentialState: 'unchanged',
-    });
-    expect(readFileSync(f.file, 'utf8')).toBe(file);
     const request = await f.input('remove-personal', remove(before[1]!.id));
     const removed = await f.client.updateProviderSettings(request);
     expect(removed.receipt).toMatchObject({
@@ -1047,6 +1048,14 @@ test('connection CRUD keeps identical endpoints separate, survives edits, protec
     expect(final.defaultModelId).toBe(before[0]!.modelIds![0]!);
     expect(readFileSync(f.file, 'utf8')).toContain('// preserve this comment');
     expect(readFileSync(f.file, 'utf8')).not.toContain('owned-');
+    const removedDefault = await f.client.updateProviderSettings(
+      await f.input('remove-default', remove(before[0]!.id)),
+    );
+    expect(removedDefault).toMatchObject({ state: 'applied' });
+    expect(
+      (await f.client.getModelSettings('user', { storeId: f.storeId })).defaultModelId,
+    ).toBeNull();
+    expect(f.keys.size).toBe(3);
   } finally {
     await f.close();
   }
@@ -1699,6 +1708,139 @@ test('generic credential put requires verified readback before a durable applied
       },
     );
     expect(f.puts).toBe(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('one provider submission stages existing preferences, additions, removals and effort choices together', async () => {
+  const f = await fixture();
+  try {
+    const create = await f.input(
+      'combined-create',
+      { ...manual('deepseek'), kind: 'upsert', modelNames: ['first', 'second', 'third'] },
+      'fixture-key',
+    );
+    await f.client.updateProviderSettings(create);
+    const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
+    const before = await read();
+    const model = before.models.find((m) => m.model === 'second')!;
+    const op: ProviderSettingsRequest['operation'] = {
+      ...create.operation,
+      connectionId: model.connectionId!,
+      credential: 'keep',
+      modelNames: ['fourth'],
+      initialModelSettings: [{ name: 'fourth', alias: '新模型', enabled: true }],
+      removeModelNames: ['third'],
+      modelChanges: [{ modelId: model.id, enabled: true, contextWindowTokens: 211111 }],
+      effortChoices: ['high'],
+    };
+    const invalid = await f.input('wrong-target', {
+      ...op,
+      modelChanges: [{ modelId: 'not-a-member', enabled: true }],
+    });
+    const bytes = readFileSync(f.file, 'utf8');
+    expect((await f.client.updateProviderSettings(invalid)).state).toBe('failed');
+    expect(readFileSync(f.file, 'utf8')).toBe(bytes);
+    const request = await f.input('combined-save', op);
+    const receipt = await f.client.updateProviderSettings(request);
+    expect(receipt.state).toBe('applied');
+    expect(await f.client.updateProviderSettings(request)).toEqual(receipt);
+    const after = await read();
+    expect(after.models.find((m) => m.id === model.id)).toMatchObject({
+      enabled: true,
+      contextWindowTokens: 211111,
+    });
+    expect(after.models.some((m) => m.model === 'third')).toBe(false);
+    expect(after.models.find((m) => m.model === 'fourth')).toMatchObject({
+      enabled: true,
+      alias: '新模型',
+    });
+    expect(
+      after.providerEfforts?.find((p) => p.connectionId === model.connectionId)?.choices,
+    ).toEqual(['high']);
+    const aliasRequest = await f.input('alias-only', {
+      ...create.operation,
+      connectionId: model.connectionId!,
+      credential: 'keep',
+      modelNames: [],
+      modelChanges: [{ modelId: model.id, alias: '日常 x1' }],
+    });
+    expect((await f.client.updateProviderSettings(aliasRequest)).state).toBe('applied');
+    const renamed = await read();
+    expect(renamed.models.find((m) => m.id === model.id)).toEqual({
+      ...after.models.find((m) => m.id === model.id)!,
+      alias: '日常 x1',
+    });
+    expect(renamed.readSet?.effectiveDigest).toBe(after.readSet?.effectiveDigest);
+    expect(renamed.readSet?.userEtag).not.toBe(after.readSet?.userEtag);
+    for (const alias of ['', '   ', 'bad\nname', 'x'.repeat(121)]) {
+      await expect(
+        f.client.updateProviderSettings({
+          ...aliasRequest,
+          commandId: crypto.randomUUID(),
+          operation: { ...aliasRequest.operation, modelChanges: [{ modelId: model.id, alias }] },
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    const reset = await f.input('combined-reset', {
+      ...create.operation,
+      connectionId: model.connectionId!,
+      credential: 'keep',
+      modelNames: [],
+      modelChanges: [{ modelId: model.id, alias: null, contextWindowTokens: null }],
+      effortChoices: null,
+    });
+    expect((await f.client.updateProviderSettings(reset)).state).toBe('applied');
+    const cleared = await read();
+    expect(cleared.models.find((m) => m.id === model.id)?.alias).toBeUndefined();
+    expect(cleared.models.find((m) => m.id === model.id)).toMatchObject({
+      enabled: true,
+      contextWindowTokens: 262144,
+    });
+    const fourth = cleared.models.find((row) => row.model === 'fourth')!;
+    const raw = readFileSync(f.file, 'utf8');
+    const saved = JSON.parse(raw.slice(raw.indexOf('{')));
+    const providerKey = Object.keys(saved.providers)[0]!;
+    const ref = providerKey + ':fourth';
+    saved.agent = {
+      ...saved.agent,
+      model: ref,
+      modelRoles: { fast: { model: ref, purposes: { sessionTitle: { model: ref } } } },
+    };
+    writeFileSync(f.file, JSON.stringify(saved));
+    const rename = await f.input('rename-model-id', {
+      ...aliasRequest.operation,
+      modelNames: ['first', 'second', 'fourth'],
+      modelChanges: [{ modelId: fourth.id, newName: 'fourth-next', contextWindowTokens: 155555 }],
+    });
+    expect(await f.client.updateProviderSettings(rename)).toMatchObject({ state: 'applied' });
+    const afterIdChange = await read();
+    expect(afterIdChange.models.some((row) => row.id === fourth.id)).toBe(false);
+    const next = afterIdChange.models.find((row) => row.model === 'fourth-next')!;
+    expect(next).toMatchObject({
+      enabled: true,
+      alias: '新模型',
+      contextWindowTokens: 155555,
+      connectionId: fourth.connectionId,
+    });
+    const newRef = providerKey + ':fourth-next';
+    expect(JSON.parse(readFileSync(f.file, 'utf8')).agent).toMatchObject({
+      model: newRef,
+      modelRoles: { fast: { model: newRef, purposes: { sessionTitle: { model: newRef } } } },
+    });
+    const duplicate = await f.input('rename-duplicate', {
+      ...aliasRequest.operation,
+      modelChanges: [{ modelId: next.id, newName: 'second' }],
+    });
+    expect(await f.client.updateProviderSettings(duplicate)).toMatchObject({
+      state: 'failed',
+      receipt: { code: 'invalid_provider_model_names' },
+    });
+    expect((await read()).models).toEqual(afterIdChange.models);
+    expect(
+      cleared.providerEfforts?.find((p) => p.connectionId === model.connectionId)?.choices,
+    ).toBeNull();
   } finally {
     await f.close();
   }

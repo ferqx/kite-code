@@ -18,10 +18,13 @@ import type { NativeConfigurationData } from './configuration-journal';
 import type { NativeScheduledTaskData } from './scheduled-tasks';
 
 type ProviderData = NativeConfigurationData &
-  Partial<Pick<NativeScheduledTaskData, 'scheduledTasks' | 'scheduledTaskRuns'>>;
+  Partial<
+    Pick<NativeScheduledTaskData, 'scheduledTasks' | 'scheduledTaskRuns' | 'detachScheduledModels'>
+  >;
 
 type Scope = { generation: number; selection: number; storeId: string; sessionId?: string };
 type Entry = {
+  detachModelIds?: string[];
   input: Omit<ProviderSettingsRequest, 'secret'>;
   state: NativeProviderSubmission;
   promise?: Promise<NativeProviderSubmission>;
@@ -61,6 +64,7 @@ export class NativeProviderSettings {
         if (row.kind === 'provider')
           this.entries.set(`cold:${row.input.commandId}`, {
             input: row.input,
+            detachModelIds: row.detachModelIds,
             state: { ...row.state, phase: 'unknown' },
           });
       }
@@ -78,7 +82,9 @@ export class NativeProviderSettings {
       [...this.entries.values()].some(
         (entry) =>
           entry.state.storeId === storeId &&
-          entry.input.operation.kind === 'remove' &&
+          (entry.input.operation.kind === 'remove' ||
+            !!entry.input.operation.removeModelNames?.length ||
+            !!entry.input.operation.modelChanges?.some((change) => change.newName !== undefined)) &&
           ['submitting', 'unknown'].includes(entry.state.phase),
       )
     )
@@ -187,13 +193,13 @@ export class NativeProviderSettings {
     const connection = provider?.connections[index];
     if (!provider || provider.id === 'codex' || !connection?.canWrite)
       throw new ClientError('provider_settings_override');
-    if (confirmed) this.requireUnreferencedRemoval(facts.storeId, connection);
+    if (confirmed) this.scheduledModelsForRemoval(facts.storeId, connection);
     return {
       label: (connection.name?.trim() || `${provider.label} ${index + 1}`).slice(0, 256),
       modelCount: connection.modelNames.length,
     };
   }
-  private requireUnreferencedRemoval(
+  private scheduledModelsForRemoval(
     storeId: string,
     connection: NativeProviderSettingsFacts['providers'][number]['connections'][number],
     removeModelNames?: readonly string[],
@@ -203,18 +209,17 @@ export class NativeProviderSettings {
           removeModelNames.includes(connection.modelNames[index] ?? ''),
         )
       : (connection.modelIds ?? []);
-    if (
-      removeModelNames
-        ? removedIds.some((id) => connection.defaultModelIds?.includes(id))
-        : connection.defaultModelIds?.length
-    )
-      throw new ClientError('provider_default_model_in_use');
-    if (
-      removeModelNames
-        ? removedIds.some((id) => connection.roleModelIds?.includes(id))
-        : connection.roleModelIds?.length
-    )
-      throw new ClientError('provider_model_role_in_use');
+    if (!connection.modelIds || connection.modelIds.length !== connection.modelNames.length)
+      throw new ClientError('provider_settings_override');
+    if (!this.data?.scheduledTasks) throw new ClientError('configuration_storage_unavailable');
+    const refs = this.data
+      .scheduledTasks()
+      .filter((task) => task.storeId === storeId && removedIds.includes(task.modelId));
+    if (refs.length && !this.data.detachScheduledModels)
+      throw new ClientError('configuration_storage_unavailable');
+    return [...new Set(refs.map((task) => task.modelId))];
+  }
+  private requireUnscheduled(storeId: string, removedIds: readonly string[]) {
     if (!this.data?.scheduledTasks || !this.data?.scheduledTaskRuns)
       throw new ClientError('configuration_storage_unavailable');
     if (this.scheduledReferences(storeId, removedIds).length)
@@ -311,6 +316,7 @@ export class NativeProviderSettings {
       throw new ClientError('invalid_provider_name');
     const target = this.requireConnection(observed, operation);
     const { connection } = target;
+    let detachModelIds: string[] = [];
     if (operation.kind === 'remove') {
       if (
         !connection ||
@@ -320,8 +326,15 @@ export class NativeProviderSettings {
         operation.removeModelNames !== undefined
       )
         throw new ClientError('invalid_request');
-      this.requireUnreferencedRemoval(observed.scope.storeId, connection);
+      detachModelIds = this.scheduledModelsForRemoval(observed.scope.storeId, connection);
     } else {
+      const renamed = operation.modelChanges?.filter((row) => row.newName !== undefined);
+      if (renamed?.length) {
+        const ids = renamed.map((row) => row.modelId);
+        if (ids.some((id) => !connection?.modelIds?.includes(id)))
+          throw new ClientError('provider_settings_override');
+        this.requireUnscheduled(observed.scope.storeId, ids);
+      }
       if (operation.removeModelNames !== undefined) {
         if (
           !connection ||
@@ -340,7 +353,7 @@ export class NativeProviderSettings {
           throw new ClientError('invalid_request');
         if (operation.removeModelNames.some((name) => !connection.modelNames.includes(name)))
           throw new ClientError('provider_settings_override');
-        this.requireUnreferencedRemoval(
+        detachModelIds = this.scheduledModelsForRemoval(
           observed.scope.storeId,
           connection,
           operation.removeModelNames,
@@ -386,6 +399,7 @@ export class NativeProviderSettings {
     };
     const entry: Entry = {
       input,
+      ...(detachModelIds.length ? { detachModelIds } : {}),
       state: {
         kind: 'settings.providers.submission',
         commandId: input.commandId,
@@ -396,7 +410,7 @@ export class NativeProviderSettings {
       },
     };
     this.cancelDiscovery();
-    this.data?.saveConfiguration({ kind: 'provider', input, state: entry.state });
+    this.persist(entry);
     this.entries.set(key, entry);
     this.notify();
     // The secret is carried by this one hot transport and never retained in Entry/private SQLite.
@@ -404,13 +418,13 @@ export class NativeProviderSettings {
       .updateProviderSettings({ ...input, ...(secret !== undefined ? { secret } : {}) })
       .then((receipt) => {
         this.apply(entry, receipt);
-        this.data?.saveConfiguration({ kind: 'provider', input, state: entry.state });
+        this.persist(entry);
         return structuredClone(entry.state);
       })
       .catch((error: unknown) => {
         entry.state.phase = 'unknown';
         entry.state.error = code(error);
-        this.data?.saveConfiguration({ kind: 'provider', input, state: entry.state });
+        this.persist(entry);
         throw error;
       })
       .finally(() => {
@@ -418,6 +432,22 @@ export class NativeProviderSettings {
         this.notify();
       });
     return entry.promise;
+  }
+  private persist(entry: Entry) {
+    const { input, state, detachModelIds } = entry;
+    // Commit idempotent task updates before retiring the original journal entry.
+    // On interruption, the original GET can finish this without another provider POST.
+    if (state.phase === 'applied' && detachModelIds?.length) {
+      if (!this.data?.detachScheduledModels)
+        throw new ClientError('configuration_storage_unavailable');
+      this.data.detachScheduledModels(input.expectedStoreId, detachModelIds);
+    }
+    this.data?.saveConfiguration({
+      kind: 'provider',
+      input,
+      state,
+      ...(detachModelIds?.length ? { detachModelIds } : {}),
+    });
   }
   private apply(entry: Entry, receipt: HostMutation) {
     if (
@@ -474,7 +504,7 @@ export class NativeProviderSettings {
       .getHostMutation(commandId, { storeId: entry.input.expectedStoreId })
       .then((receipt) => {
         this.apply(entry, receipt);
-        this.data?.saveConfiguration({ kind: 'provider', input: entry.input, state: entry.state });
+        this.persist(entry);
         return structuredClone(entry.state);
       })
       .catch((error: unknown) => {

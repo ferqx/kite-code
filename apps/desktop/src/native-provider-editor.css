@@ -1,5 +1,5 @@
 .kite-client .desktop-settings .native-settings-detail-header .provider-symbol {
-  --provider-mark-size: 34px;
+  --provider-mark-size: 26px;
 }
 .kite-client
   .desktop-settings
@@ -311,12 +311,11 @@
   border: none;
   flex: none;
 }
-.kite-client .desktop-settings .connection-models-page .provider-inline-editor {
+.kite-client .desktop-settings .provider-connection-fields .provider-inline-editor {
   height: auto;
   flex: none;
-  margin-bottom: 16px;
-  padding-bottom: 18px;
-  border-block-end: 1px solid var(--border);
+  margin: 0;
+  padding: 0;
 }
 .kite-client .desktop-settings .provider-inline-editor .right-sidebar-editor {
   height: auto;
@@ -327,10 +326,10 @@
   overflow: visible;
   padding: 0;
   display: grid;
-  --field-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  --field-columns: minmax(0, 1.18fr) minmax(0, 1fr);
   grid-template-columns: var(--field-columns);
-  column-gap: 24px;
-  row-gap: 10px;
+  column-gap: 16px;
+  row-gap: 14px;
   align-items: start;
 }
 .kite-client .desktop-settings .provider-inline-editor .provider-form-section {
@@ -356,8 +355,8 @@
 }
 .kite-client .desktop-settings .provider-inline-editor .provider-basics {
   grid-template-columns: var(--field-columns);
-  column-gap: 24px;
-  row-gap: 10px;
+  column-gap: 16px;
+  row-gap: 14px;
 }
 .kite-client .desktop-settings .provider-inline-editor .provider-credentials {
   grid-template-columns: minmax(0, 1fr);
@@ -417,6 +416,12 @@
 .kite-client .desktop-settings .provider-inline-editor .provider-model-directory {
   max-height: 144px;
 }
+@container provider-editor (min-width: 581px) {
+  .kite-client .desktop-settings .provider-connection-fields .provider-editor .provider-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
 @container provider-editor (max-width: 580px) {
   .kite-client .desktop-settings .provider-inline-editor .right-sidebar-editor-body {
     --field-columns: minmax(0, 1fr);
@@ -430,7 +435,7 @@
     grid-row: auto;
   }
 }
-@container provider-editor (max-width: 258px) {
+@container provider-editor (max-width: 280px) {
   .kite-client .desktop-settings .provider-connection-fields .provider-editor .provider-field {
     grid-template-columns: minmax(0, 1fr);
     gap: 3px;
