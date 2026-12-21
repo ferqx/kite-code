@@ -45,10 +45,12 @@ export class ReplyDisplay {
   update(value: Message) {
     this.value = value;
     if (this.frame !== undefined) return;
+    // Publish the first change immediately, then collapse a burst to the last snapshot.
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
-      for (const listener of this.listeners) listener();
+      if (this.value !== value) for (const listener of this.listeners) listener();
     });
+    for (const listener of this.listeners) listener();
   }
   cancel() {
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);

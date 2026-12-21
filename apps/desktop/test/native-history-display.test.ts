@@ -39,7 +39,7 @@ test('only verified inline changes share a frame and terminal publication cancel
     expect(display.accept(state('ab'), true)).toBe(false);
     expect(display.accept(state('abc'), true)).toBe(false);
     expect(frames.size).toBe(1);
-    expect(seen).toBe('');
+    expect(seen).toBe('ab');
     frames.get(1)!(0);
     frames.clear();
     expect(seen).toBe('abc');

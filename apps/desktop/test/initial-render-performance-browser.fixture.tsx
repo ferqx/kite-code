@@ -17,6 +17,7 @@ import '@kite-ai/ui/desktop/style.css';
 
 const metrics = {
   active: false,
+  child: 0,
   projection: 0,
   render: 0,
   mount: 0,
@@ -539,7 +540,20 @@ const publishLarge = (next: readonly Message[], changed: readonly Message[], kin
   );
   revision++;
   events.push({ kind, at: now(), version: historyVersion, count: changed.length });
-  for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
+  for (const listener of listeners)
+    listener(
+      kind === 'bg-tick' && params.get('mode') !== 'refresh'
+        ? {
+            kind: 'messages.changed',
+            generation: 1,
+            storeId: 'store',
+            sessionId: 'large',
+            viewSelection: view,
+            historyEpoch: 0,
+            cursor: String(historyVersion),
+          }
+        : { kind: 'changed', generation: 1 },
+    );
 };
 const updateTail = (content: string, status: Message['status'], kind: string) => {
   const current = histories.get('large')!;

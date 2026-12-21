@@ -877,8 +877,8 @@ export function useNativeToolMessages({
     const current = cache.current;
     let active = true,
       readId: string | undefined;
-    const publish = (error?: string) =>
-      setState({
+    const publish = (error?: string) => {
+      const next = {
         scope,
         entries: [...current.read.values()].flatMap((item) => (item.fact ? [item.fact] : [])),
         error:
@@ -886,7 +886,19 @@ export function useNativeToolMessages({
           ([...current.read.values()].some((item) => item.inputReadFailed)
             ? displayText('activity', 'someToolStatesCouldNotBeVerified')
             : undefined),
-      });
+      };
+      // A View revision can finish with no new tool evidence. Keep the published
+      // collection (including pending membership) stable across that refresh.
+      setState((previous) =>
+        previous.scope === scope &&
+        previous.error === next.error &&
+        previous.entries.length === next.entries.length &&
+        previous.entries.every((fact, i) => fact === next.entries[i]) &&
+        !hasRequests
+          ? previous
+          : next,
+      );
+    };
     if (
       !bridge ||
       !storeId ||
@@ -979,6 +991,7 @@ export function useNativeToolMessages({
       settlementOnly.set(message.id, revision);
       return true;
     });
+    const hasRequests = pending.length > 0;
     // Mark the new read as pending now; retaining the last error would report
     // loading=false and let background recovery restart this in-flight request.
     if (pending.length) publish();

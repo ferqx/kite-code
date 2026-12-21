@@ -3,12 +3,14 @@ import type { Browser } from 'playwright';
 export async function measureGrowth(browser: Browser, url: string) {
   for (const [kind, size] of [
     ['tools', 9],
+    ['refresh', 9],
     ['prose', 560],
     ['turns', 600],
     ['turns', 2000],
     ['legacy', 2000],
   ] as const) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 800 }, locale: 'zh-CN' });
+
     page.setDefaultTimeout(9000);
     page.on('pageerror', (e) => console.error(e));
     await page.goto(url + '?turns=' + (kind === 'legacy' ? size : 3) + '&latency=10&mode=' + kind);
@@ -61,7 +63,7 @@ export async function measureGrowth(browser: Browser, url: string) {
         document.querySelector('.conversation-viewport')?.textContent?.includes('BG-20'),
       );
       await page.waitForTimeout(450);
-      if (kind === 'tools') {
+      if (kind === 'tools' || kind === 'refresh') {
         await page.locator('.conversation-trace-trigger').last().click();
         await page.locator('.shell-activity button').last().click();
         await page.locator('.shell-output').last().waitFor();
@@ -95,13 +97,21 @@ export async function measureGrowth(browser: Browser, url: string) {
         requestAnimationFrame(frame);
         for (let i = 1; i <= count; i++) {
           const t = performance.now();
-          f.tickBackground(i);
-          while (
-            !document.querySelector('.conversation-viewport')?.textContent?.includes('DELTA-' + i)
-          ) {
-            if (performance.now() - t > 3000) throw Error('missing delta ' + i);
-            await new Promise(requestAnimationFrame);
-          }
+          await new Promise<void>((resolve, reject) => {
+            const viewport = document.querySelector('.conversation-viewport')!;
+            const timer = setTimeout(() => {
+              observer.disconnect();
+              reject(Error('missing delta ' + i));
+            }, 3000);
+            const observer = new MutationObserver(() => {
+              if (!viewport.textContent?.includes('DELTA-' + i)) return;
+              clearTimeout(timer);
+              observer.disconnect();
+              resolve();
+            });
+            observer.observe(viewport, { childList: true, characterData: true, subtree: true });
+            f.tickBackground(i);
+          });
           updates.push(performance.now() - t);
           await new Promise((r) => setTimeout(r, 80));
         }
@@ -141,9 +151,11 @@ export async function measureGrowth(browser: Browser, url: string) {
         ]),
       }),
     );
-    if (kind === 'tools') {
+    if (kind === 'tools' || kind === 'refresh') {
       assert.ok(data.previous.render && data.previous.mount && data.previous.projection);
-      assert.equal(data.delta.mount, 0);
+      for (const key of ['mount', 'render', 'projection', 'child', 'reads'])
+        assert.equal(data.delta[key], 0, key);
+      await page.locator('.shell-output').last().waitFor();
     }
     await page.close();
   }

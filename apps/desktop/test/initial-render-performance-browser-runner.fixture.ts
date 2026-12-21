@@ -51,6 +51,11 @@ const structuralTiming = {
   enforce: 'pre' as const,
   transform(source: string, id: string) {
     if (growth) {
+      if (id.endsWith('/native-child-detail.tsx'))
+        return source.replace(
+          '}: NativeChildDetailProps) {',
+          '}: NativeChildDetailProps) {window.metrics.child++;',
+        );
       if (id.endsWith('/native-transcript.ts'))
         return source.replace(
           'const transcript = desktopTranscript(',
