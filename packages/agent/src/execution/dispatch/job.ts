@@ -1,5 +1,6 @@
 import type { JobDefinition, JobHandle, StopConfirmation, ToolResult } from '../../extensions';
 import { JobStartError } from '../../extensions';
+import { executionArtifactId } from '../../extensions/artifact-id';
 import {
   beginWindowsShellDiagnostic,
   bindWindowsShellDiagnostic,
@@ -262,6 +263,43 @@ export async function performJob(
             executionId,
             signal: scope.signal,
             dispatchAuthorization,
+            ...(definition.resultArtifacts &&
+            this.options.artifacts &&
+            typeof operation?.extensionId === 'string'
+              ? {
+                  resultArtifacts: {
+                    publish: async (value: {
+                      key: string;
+                      content: Uint8Array;
+                      mediaType: string;
+                    }) => {
+                      if (!/^[A-Za-z0-9_.-]{1,128}$/.test(value.key))
+                        throw new AgentError('artifact_key_invalid');
+                      const ref = await this.options.artifacts!.publish({
+                        expectedStoreId: scope.command.originStoreId,
+                        sessionId: scope.command.sessionId,
+                        subjectId: scope.command.subjectId,
+                        refId: await executionArtifactId(
+                          scope.command.originStoreId,
+                          scope.command.sessionId,
+                          executionId,
+                          operation.extensionId as string,
+                          value.key,
+                        ),
+                        scope: { kind: 'execution', id: executionId },
+                        content: value.content,
+                        mediaType: value.mediaType,
+                      });
+                      return {
+                        id: ref.id,
+                        mediaType: ref.mediaType,
+                        size: ref.size,
+                        scope: ref.scope,
+                      };
+                    },
+                  },
+                }
+              : {}),
           },
           shellDiagnostic,
         ),

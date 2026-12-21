@@ -4,7 +4,10 @@ import {
   type JsonObject,
   type ModelConfiguration,
 } from '@kite-ai/agent/config';
-import { DEFAULT_CONTEXT_WINDOW_TOKENS, modelInputCapacity } from '@kite-ai/agent/context-estimate';
+import {
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+  effectiveModelInputCapacity,
+} from '@kite-ai/agent/context-estimate';
 import type { Json } from '@kite-ai/agent/extensions';
 import { reasoningEffortLevels } from '@kite-ai/ai';
 import { parseModelPreset } from './model-options';
@@ -115,7 +118,7 @@ export function contextWindowEdit(
 export function verifyContextWindow(model: ModelConfiguration, value: number | null) {
   const window = model.modelCapabilities?.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
   if (value !== null && window !== value) throw new ConfigurationError('model_settings_override');
-  const capacity = modelInputCapacity(
+  const capacity = effectiveModelInputCapacity(
     { ...model.modelCapabilities, contextWindowTokens: window },
     parseModelPreset(model.options).maxOutputTokens,
   );

@@ -7,6 +7,7 @@ import {
   startLaunchdSupervisor,
 } from '../platform/process/darwin-launchd-supervisor';
 import { claimDarwinOwnedCoalition } from '../platform/process/darwin-owned-coalition';
+import { assertMcpLaunchCommandIdentity } from './launch-command-identity';
 import {
   type McpStdioProcessRecord,
   mcpStdioKernelState,
@@ -17,6 +18,7 @@ interface Start {
   type: 'start';
   nonce: string;
   command: string;
+  commandTarget?: string;
   args: string[];
   cwd: string;
   env: Record<string, string>;
@@ -161,6 +163,7 @@ async function run() {
     }
   }
   try {
+    assertMcpLaunchCommandIdentity(input.command, input.commandTarget);
     child = spawn(input.command, input.args, {
       cwd: input.cwd,
       env: input.env,
@@ -262,6 +265,8 @@ incoming.on('data', (chunk: Buffer) => {
           frame.type !== 'start' ||
           typeof frame.nonce !== 'string' ||
           !isAbsolute(frame.command) ||
+          (frame.commandTarget !== undefined &&
+            (typeof frame.commandTarget !== 'string' || !isAbsolute(frame.commandTarget))) ||
           !isAbsolute(frame.cwd) ||
           !isAbsolute(frame.controlBase) ||
           !Array.isArray(frame.args) ||

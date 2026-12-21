@@ -5,6 +5,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -1557,3 +1558,50 @@ test('custom HTTP declarations keep automatic, anonymous and OAuth policies sepa
     await f.close();
   }
 });
+
+test.skipIf(process.platform === 'win32')(
+  'user Add persists the actual invocation and exact canonical target in the durable source binding',
+  async () => {
+    const f = await fixture();
+    try {
+      const command = join(f.root, 'runtime-link'),
+        target = realpathSync.native(process.execPath);
+      symlinkSync(target, command);
+      const saved = await f.mutate('linked-launch-save', {
+        kind: 'add',
+        name: 'linked-launch',
+        entry: { type: 'stdio', command, cwd: f.root, args: ['two words'] },
+      });
+      expect(saved.state).toBe('applied');
+      const document = JSON.parse(readFileSync(f.path, 'utf8'));
+      expect(document.mcpServers['linked-launch']).toMatchObject({
+        command,
+        commandTarget: target,
+        cwd: f.root,
+        args: ['two words'],
+      });
+      const source = readMcpSources({
+        profilePath: f.profile.profilePath,
+        userRoot: f.profile.profilePath,
+        scope: {
+          mode: 'user',
+          profileId: f.profile.profileAccessKey,
+          storeId: f.expectedStoreId,
+          sessionId: null,
+          workspaceId: null,
+        },
+      }).entries.find((row) => row.server.name === 'linked-launch')!;
+      expect(source.transport).toMatchObject({ command, commandTarget: target });
+      expect(source.server.transportDigest).toBe(
+        digest({ version: 1, transport: source.transport }),
+      );
+      const publicSource = (await f.manager().read(f.identity)).sources.find(
+        (row) => row.name === 'linked-launch',
+      )!;
+      expect(publicSource.address).toBe(command);
+      expect(JSON.stringify(publicSource)).not.toContain('commandTarget');
+    } finally {
+      await f.close();
+    }
+  },
+);

@@ -8,6 +8,7 @@ import type { JSONRPCMessage, Transport } from '@modelcontextprotocol/client';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/core';
 import { findExecutable, runtimeEnvironment } from '../platform/runtime';
 import { createMcpAdapter, type McpLifecycleTransportPort } from './index';
+import { assertMcpLaunchCommandIdentity } from './launch-command-identity';
 import {
   isUserMcpTransportBinding,
   type McpHostTransportBinding,
@@ -62,6 +63,7 @@ type Binding = McpHostTransportBinding;
 type Configuration = {
   type: 'stdio';
   command: string;
+  commandTarget?: string;
   args: string[];
   cwd: string;
   env: Record<string, string>;
@@ -144,6 +146,9 @@ function createHostMcpStdioTransportPort<B extends Binding>(
       if (
         configuration.type !== 'stdio' ||
         !isAbsolute(configuration.command) ||
+        (configuration.commandTarget !== undefined &&
+          (!isAbsolute(configuration.commandTarget) ||
+            configuration.commandTarget.length > 4096)) ||
         !isAbsolute(configuration.cwd) ||
         Buffer.byteLength(JSON.stringify(configuration)) > 256 * 1024 ||
         configuration.args.length > 128 ||
@@ -240,6 +245,7 @@ function createHostMcpStdioTransportPort<B extends Binding>(
         if (Buffer.byteLength(JSON.stringify(configuration)) > 256 * 1024)
           throw new McpStdioPortError('mcp_stdio_environment_denied');
       }
+      assertMcpLaunchCommandIdentity(configuration.command, configuration.commandTarget);
       if (![guardianPath, bun, configuration.command, configuration.cwd].every(existsSync))
         throw new McpStdioPortError('mcp_stdio_asset_unavailable');
       if (process.platform === 'linux') {

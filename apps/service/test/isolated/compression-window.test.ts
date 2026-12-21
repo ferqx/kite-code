@@ -134,14 +134,15 @@ for (const tokens of [32768, 209715, 209716]) {
   });
 }
 
-test('an output reservation does not turn an undeclared window into a hard budget', async () => {
+test('the effective default window enforces the actual output reserve even without a declared window', async () => {
   const compressor = createSummaryCompressor({
     automatic: { requestMaxOutputTokens: 128000 },
   });
-  expect(compressor.windowBudget?.usableInputTokens).toBeUndefined();
-  expect(compressor.validateExpanded).toBeUndefined();
-  expect(await compressor.shouldCompress!(measured(209715))).toBe(false);
-  expect(await compressor.shouldCompress!(measured(209716))).toBe(true);
+  const usable = 262144 - 128000 - Math.floor(262144 * 0.02);
+  expect(compressor.windowBudget?.usableInputTokens).toBe(usable);
+  expect(compressor.validateExpanded).toBeDefined();
+  expect(await compressor.shouldCompress!(measured(usable - 1))).toBe(false);
+  expect(await compressor.shouldCompress!(measured(usable))).toBe(true);
 });
 
 test('hard capacity can accept a reduced window still above the maintenance target', async () => {
@@ -543,4 +544,57 @@ test('Host Source ID collisions do not hide reducible history or add its cost to
   expect(
     await compressor.validateSummary!({ ...withEvidence, summary: 'Completed evidence.' }),
   ).toBe(true);
+});
+
+test('70K measured context remains below declared 256K normal waterline; explicit 24K policy still triggers', async () => {
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'Actual task' },
+    {
+      role: 'assistant',
+      content: 'Reviewed evidence',
+      sourceIds: ['prior'],
+      continuation: {
+        protocol: 'responses',
+        version: 1,
+        binding: 'fixture',
+        modelId: 'fixed',
+        content: [
+          {
+            type: 'reasoning',
+            text: '',
+            providerOptions: { openai: { reasoningEncryptedContent: 'aB0/x+'.repeat(12000) } },
+          },
+          { type: 'text', text: 'Reviewed evidence' },
+        ],
+      },
+    },
+  ];
+  const value = input(messages, {
+    tokenBaseline: {
+      executionId: 'prior',
+      request: { modelId: 'fixed', messages, tools },
+      inputTokens: 70 * 1024,
+    },
+  });
+  const normal = createSummaryCompressor({
+    automatic: { contextWindowTokens: 256 * 1024, maxOutputTokens: 4096 },
+  });
+  expect(await normal.shouldCompress!(value)).toBe(false);
+  expect((await normal.prepare(value))?.measurement).toMatchObject({
+    triggerTokens: 70 * 1024,
+    thresholdTokens: 209716,
+    triggerBasis: 'reported_baseline',
+  });
+  const narrow = createSummaryCompressor({
+    automatic: {
+      contextWindowTokens: 256 * 1024,
+      maxOutputTokens: 4096,
+      thresholdTokens: 24 * 1024,
+    },
+  });
+  expect(await narrow.shouldCompress!(value)).toBe(true);
+  expect((await narrow.prepare(value))?.measurement).toMatchObject({
+    triggerTokens: 70 * 1024,
+    thresholdTokens: 24 * 1024,
+  });
 });

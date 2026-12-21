@@ -19,6 +19,7 @@ import {
   estimateModelContext,
   frozenModelInputLimit,
   projectModelContextAsync,
+  runtimeModelInputLimit,
 } from '../context-estimate';
 import type { ExecutionScope, ScopedBindings } from '../execution';
 import { type ImageWindowScope, imageWindowScope } from '../execution/image-window';
@@ -531,6 +532,11 @@ export function createLoopContext(
               return await this.execution.model(
                 {
                   ...dispatch,
+                  contextInputLimit: runtimeModelInputLimit(
+                    dispatch.run.configuration,
+                    requestForAttempt.modelId,
+                    liveRun.windowBudget?.usableInputTokens,
+                  ),
                   ...(retry ? { modelRetry: retry } : {}),
                   continuation: await continuationState(),
                 },
@@ -729,7 +735,11 @@ export function createLoopContext(
               if (deadline) actual = { ...actual, messages: [...actual.messages, deadline] };
             }
           }
-          const usableInput = wireWindow ? undefined : liveRun.windowBudget?.usableInputTokens;
+          const usableInput = runtimeModelInputLimit(
+            liveRun.run.configuration,
+            liveRun.modelId,
+            liveRun.windowBudget?.usableInputTokens,
+          );
           if (overflowRecovery || usableInput !== undefined) {
             const surface = createModelToolSurface(actual, scope.bindings.tools);
             const sizedRequest = surface.request;
@@ -761,6 +771,7 @@ export function createLoopContext(
               decisionSources: liveRun.captured,
               checkFreshness: query ? freshImageScope : checkFreshness,
               ...(wireWindow ? { imageWindow: wireWindow } : {}),
+              ...(usableInput === undefined ? {} : { contextInputLimit: usableInput }),
               ...(selectedForRequest.length
                 ? {
                     imageAvailabilityProjection: true as const,

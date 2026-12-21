@@ -290,6 +290,7 @@ export default {
   'loadingContextUsage': '컨텍스트 사용량 불러오는 중',
   'contextUsageUnknown': '컨텍스트 사용량 알 수 없음',
   'estimatedContext': '예상 컨텍스트 {0}, {1}',
+  'reportedContext': '컨텍스트 실측 기준 + 추가 추정 {0}, {1}',
   'cacheHitRate': '캐시 적중률',
   'noData': '데이터 없음',
   'totalHitsInputTokens': '누적 적중 {0} / 입력 {1} 토큰',

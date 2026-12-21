@@ -1288,7 +1288,12 @@ export function Composer(incoming: ComposerProps) {
                         aria-description={
                           !canInspectUsage
                             ? undefined
-                            : uiText('estimatedContext', [context.exactTokens, cacheDescription])
+                            : uiText(
+                                props.contextUsage?.reportedBaseline
+                                  ? 'reportedContext'
+                                  : 'estimatedContext',
+                                [context.exactTokens, cacheDescription],
+                              )
                         }
                       >
                         <circle className="composer-context-track" cx="8" cy="8" r="6" />

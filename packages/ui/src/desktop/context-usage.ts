@@ -3,7 +3,9 @@ import { currentLanguage, displayText } from './i18n';
 import { formatTokenQuantity } from './token-quantity';
 
 export type ContextUsage = Readonly<
-  Partial<Pick<ContextEstimate, 'totalInputTokens' | 'contextWindowTokens' | 'breakdown'>>
+  Partial<Pick<ContextEstimate, 'totalInputTokens' | 'contextWindowTokens' | 'breakdown'>> & {
+    reportedBaseline?: true;
+  }
 >;
 
 const percentFormat = () =>
@@ -45,7 +47,11 @@ export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
     label:
       percentage ??
       (loading ? displayText('activity', 'loading') : displayText('activity', 'unknown')),
-    details: displayText('activity', 'estimatedTotalTokens', [usedLabel, capacityLabel]),
+    details: displayText(
+      'activity',
+      usage?.reportedBaseline ? 'reportedTotalTokens' : 'estimatedTotalTokens',
+      [usedLabel, capacityLabel],
+    ),
     exactTokens: `${used ?? displayText('activity', 'unknown')} / ${capacity ?? displayText('activity', 'unknown')} tokens`,
   };
 }

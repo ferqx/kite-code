@@ -5,11 +5,13 @@ import {
   startWindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
+import { assertMcpLaunchCommandIdentity } from './launch-command-identity';
 
 interface Start {
   type: 'start';
   nonce: string;
   command: string;
+  commandTarget?: string;
   args: string[];
   cwd: string;
   env: Record<string, string>;
@@ -117,6 +119,7 @@ async function run() {
     self = retainWindowsOwnedProcessObservation(process.pid);
     if (!self.creationTime || !self.verify()) throw Error('identity_unavailable');
     const input = start!;
+    assertMcpLaunchCommandIdentity(input.command, input.commandTarget);
     child = startWindowsOwnedChild({
       executable: input.command,
       argv: input.args,
@@ -176,6 +179,8 @@ process.stdin.on('data', (chunk: Buffer) => {
           typeof frame.command !== 'string' ||
           !isAbsolute(frame.command) ||
           !/\.exe$/i.test(frame.command) ||
+          (frame.commandTarget !== undefined &&
+            (typeof frame.commandTarget !== 'string' || !isAbsolute(frame.commandTarget))) ||
           typeof frame.cwd !== 'string' ||
           !isAbsolute(frame.cwd) ||
           !Array.isArray(frame.args) ||

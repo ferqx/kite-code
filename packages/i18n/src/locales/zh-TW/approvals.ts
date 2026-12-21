@@ -169,6 +169,8 @@ export default {
   'nextApproval': '下一項核准',
   'about': '約 {0}',
   'estimatedTotalTokens': '估算 {0} / 總量 {1} tokens',
+  'reportedTotalTokens': '實測基準 + 增量估算 {0} / 總量 {1} tokens',
+  'contextBreakdownLocalEstimate': '各項為獨立本機估算，合計可能與實測基準總量不同。',
   'planReview': '計畫審核',
   'interactionHistoryBridgeAwaitingAnswer': '待回答',
   'answerSaved': '已儲存回答',

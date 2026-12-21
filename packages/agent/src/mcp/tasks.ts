@@ -7,6 +7,7 @@ import {
   GetTaskResultSchema,
 } from '@modelcontextprotocol/core';
 import type {
+  JobContext,
   JobDefinition,
   JobHandle,
   Json,
@@ -16,11 +17,8 @@ import type {
 } from '../extensions';
 import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
 import { McpAdapterError } from './errors';
-import {
-  mcpTaskStatusContent,
-  mcpToolResultContent,
-  mcpUnconfirmedContent,
-} from './result-feedback';
+import { deliverMcpResult, deliverMcpToolResult } from './result-delivery';
+import { mcpTaskStatusContent, mcpUnconfirmedContent } from './result-feedback';
 
 /** Private live adapter: no cold restoration and no I/O until the ordinary Job starts. */
 export function createTaskBinding(options: {
@@ -40,6 +38,7 @@ export function createTaskBinding(options: {
     JobHandle,
     {
       taskId: string;
+      delivery: { executionId: string; artifacts?: JobContext['resultArtifacts'] };
       signal: AbortSignal;
       release: () => Promise<void>;
       terminal?: ToolResult;
@@ -71,6 +70,7 @@ export function createTaskBinding(options: {
     return value;
   }
   const job: JobDefinition = {
+    resultArtifacts: true,
     id: jobId,
     version: options.tool.version,
     description:
@@ -124,6 +124,7 @@ export function createTaskBinding(options: {
         };
         states.set(handle, {
           taskId: created.task.taskId,
+          delivery: { executionId: context.executionId, artifacts: context.resultArtifacts },
           signal: context.signal,
           release,
           ended: false,
@@ -149,32 +150,41 @@ export function createTaskBinding(options: {
           if (task.status === 'completed') {
             const value = await wire('tasks/result', active.taskId, active.signal);
             active.ended = true;
-            result =
+            const invalid =
               !value.isError &&
-              !(await options.validateOutput(value.structuredContent, active.signal))
-                ? unknown('mcp_task_output_invalid')
-                : {
-                    outcome: value.isError ? 'failed' : 'succeeded',
-                    content: mcpToolResultContent(value),
-                    details: JSON.parse(JSON.stringify(value)) as Json,
-                  };
+              !(await options.validateOutput(value.structuredContent, active.signal));
+            const delivered = await deliverMcpToolResult(
+              value,
+              active.delivery,
+              invalid ? 'outcome_unknown' : value.isError ? 'failed' : 'succeeded',
+              false,
+            );
+            result = invalid
+              ? {
+                  ...delivered,
+                  content: `${mcpUnconfirmedContent('mcp_task_output_invalid')}\n${delivered.content}`,
+                  details: {
+                    ...(delivered.details as Record<string, Json>),
+                    code: 'mcp_task_output_invalid',
+                    remoteStopConfirmed: false,
+                  },
+                }
+              : delivered;
             break;
           }
           if (task.status === 'failed' || task.status === 'cancelled') {
             active.ended = true;
-            result = {
-              outcome: task.status === 'cancelled' ? 'cancelled' : 'failed',
-              content: mcpTaskStatusContent({
-                taskId: task.taskId,
-                status: task.status,
-                ...(task.statusMessage === undefined ? {} : { statusMessage: task.statusMessage }),
-              }),
-              details: {
+            result = await deliverMcpResult(
+              {
                 taskId: task.taskId,
                 status: task.status,
                 ...(task.statusMessage === undefined ? {} : { statusMessage: task.statusMessage }),
               },
-            };
+              active.delivery,
+              (value) => mcpTaskStatusContent(value as Parameters<typeof mcpTaskStatusContent>[0]),
+              task.status === 'cancelled' ? 'cancelled' : 'failed',
+              false,
+            );
             break;
           }
           if (task.status === 'input_required') {
@@ -218,23 +228,19 @@ export function createTaskBinding(options: {
           if (value.taskId !== active.taskId) return { status: 'unknown' };
           if (value.status === 'cancelled') {
             active.ended = true;
-            active.terminal = {
-              outcome: 'cancelled',
-              content: mcpTaskStatusContent({
-                taskId: value.taskId,
-                status: 'cancelled',
-                ...(value.statusMessage === undefined
-                  ? {}
-                  : { statusMessage: value.statusMessage }),
-              }),
-              details: {
+            active.terminal = await deliverMcpResult(
+              {
                 taskId: value.taskId,
                 status: 'cancelled',
                 ...(value.statusMessage === undefined
                   ? {}
                   : { statusMessage: value.statusMessage }),
               },
-            };
+              active.delivery,
+              (value) => mcpTaskStatusContent(value as Parameters<typeof mcpTaskStatusContent>[0]),
+              'cancelled',
+              false,
+            );
             return { status: 'stopped' };
           }
           if (value.status === 'completed' || value.status === 'failed') {

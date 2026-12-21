@@ -180,6 +180,9 @@ export default {
   'nextApproval': 'Next approval',
   'about': 'About {0}',
   'estimatedTotalTokens': 'Estimated {0} / {1} total tokens',
+  'reportedTotalTokens': 'Measured baseline + estimated addition: {0} / {1} tokens',
+  'contextBreakdownLocalEstimate':
+    'Category values are independent local estimates; they need not add up to the measured total.',
   'planReview': 'Plan review',
   'interactionHistoryBridgeAwaitingAnswer': 'Awaiting answer',
   'answerSaved': 'Answer saved',

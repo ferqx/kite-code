@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -45,6 +46,7 @@ async function until<T>(read: () => Promise<T | null>) {
 async function fixture(
   options: {
     ask?: boolean;
+    autoConnectionReview?: 'approve' | 'deny-job';
     broken?: boolean;
     disabled?: boolean;
     stoppedStdio?: boolean;
@@ -138,6 +140,16 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
 `,
     );
   }
+  const reviewSocket =
+    options.autoConnectionReview && options.stoppedStdio && process.platform !== 'win32'
+      ? join('/tmp', `kite-mcp-review-${crypto.randomUUID().slice(0, 12)}.sock`)
+      : undefined;
+  const socketServer = reviewSocket ? createServer() : undefined;
+  if (socketServer && reviewSocket)
+    await new Promise<void>((resolve, reject) => {
+      socketServer.once('error', reject);
+      socketServer.listen(reviewSocket, resolve);
+    });
   const sourcePath = join(profile.profilePath, 'mcp.json');
   const source = {
     mcpServers: {
@@ -146,7 +158,12 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
           ? {
               type: 'stdio',
               command: process.execPath,
-              args: [stdioServer, stdioLedger, failedOnce],
+              args: [
+                stdioServer,
+                stdioLedger,
+                failedOnce,
+                ...(reviewSocket ? ['--endpoint', reviewSocket] : []),
+              ],
               cwd: workspace,
               env: {},
             }
@@ -170,14 +187,16 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       const body = (await request.json()) as Record<string, unknown>;
       bodies.push(body);
       let review = false;
-      if (options.register) {
+      let reviewRequest: ReturnType<typeof fixtureReviewRequest>;
+      if (options.register || options.autoConnectionReview) {
         try {
           const messages = body.messages as { role: string; content: string }[];
           const last = messages
             .slice()
             .reverse()
             .find((message) => message.role === 'user');
-          review = fixtureReviewRequest(last?.content)?.purpose === 'authorization_check';
+          reviewRequest = fixtureReviewRequest(last?.content);
+          review = reviewRequest?.purpose === 'authorization_check';
         } catch {}
       }
       const actualStep = review ? -1 : step++;
@@ -238,8 +257,10 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
         const name = JSON.stringify(body.messages).match(
           /mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/,
         )?.[0];
-        expect(name).toBeDefined();
-        call = { name: name!, input: { value: 'exact' } };
+        if (options.autoConnectionReview !== 'deny-job') {
+          expect(name).toBeDefined();
+          call = { name: name!, input: { value: 'exact' } };
+        }
       } else if (useExisting) {
         call = null;
       } else if (options.broken || options.disabled) {
@@ -274,10 +295,14 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
                 }
               : {
                   content:
-                    review && options.validRegistrationReview
+                    review && (options.validRegistrationReview || options.autoConnectionReview)
                       ? JSON.stringify({
-                          decision: 'approve_once',
-                          reason: 'Test permits the exact proposal only',
+                          decision:
+                            options.autoConnectionReview === 'deny-job' &&
+                            reviewRequest?.target?.definitionId === mcpSourceConnectionJobId
+                              ? 'reject'
+                              : 'approve_once',
+                          reason: 'Fixture reviewer; exact original request only',
                         })
                       : 'done',
                 },
@@ -359,7 +384,9 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
   const runtime = createRuntime({
     store,
     ...(workspaceSerialLocks ? { workspaceSerialLocks } : {}),
-    ...(options.stoppedStdio ? { artifacts: createArtifactStore({ profile, store }) } : {}),
+    ...(options.stoppedStdio || options.autoConnectionReview
+      ? { artifacts: createArtifactStore({ profile, store }) }
+      : {}),
     permissions: host.permissions!,
     extensions: host.extensions,
     supportsExtensionInputs: host.supportsExtensionInputs,
@@ -428,6 +455,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
   const f = {
     root,
     workspace,
+    reviewSocket,
     profile,
     client,
     runtime,
@@ -547,6 +575,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       await workspaceSerialLocks?.close();
       provider.stop(true);
       remote.stop(true);
+      if (socketServer) await new Promise<void>((resolve) => socketServer.close(() => resolve()));
       rmSync(root, { recursive: true, force: true });
     },
   };
@@ -1406,3 +1435,77 @@ test('plain service mentions only surface selected matches and plugin directory 
     await f.close();
   }
 });
+
+test('actual default source Run review obtains nonsecret selected HTTP connection facts before dispatch', async () => {
+  const f = await fixture({ registrationMode: 'auto', autoConnectionReview: 'approve' });
+  try {
+    await f.submit();
+    const run = await f.done();
+    expect(run.status).toBe('completed');
+    const reviews = f.bodies.flatMap((body) =>
+      (body.messages as { content: unknown }[])
+        .map((m) => fixtureReviewRequest(m.content))
+        .filter(Boolean),
+    );
+    const connect = reviews.find((r) => r.target?.definitionId === 'mcp.connect');
+    const job = reviews.find((r) => r.target?.definitionId === mcpSourceConnectionJobId);
+    expect(connect).toBeDefined();
+    expect(job).toBeDefined();
+    for (const review of [connect, job]) {
+      const parsed = JSON.stringify(review.policy);
+      expect(parsed).toContain('"kind":"verified_selected_source"');
+      expect(parsed).toContain('"selectionOrigin":"user"');
+      expect(parsed).toContain('"hostname":"127.0.0.1"');
+      expect(parsed).not.toContain('owned-model-secret');
+      expect(parsed).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
+      if (!('url' in f.source.mcpServers.owned)) throw Error('HTTP fixture required');
+      expect(parsed).not.toContain(f.source.mcpServers.owned.url);
+    }
+    expect(f.effects).toBe(1);
+  } finally {
+    await f.close();
+  }
+}, 25000);
+
+test('actual local STDIO source Job review exposes verified path facts, rejects without opening and surfaces precise permission denial', async () => {
+  const f = await fixture({
+    registrationMode: 'auto',
+    autoConnectionReview: 'deny-job',
+    stoppedStdio: true,
+  });
+  try {
+    await f.submit();
+    const run = await f.done();
+    expect(run.status).toBe('completed');
+    const reviews = f.bodies.flatMap((body) =>
+      (body.messages as { content: unknown }[])
+        .map((m) => fixtureReviewRequest(m.content))
+        .filter(Boolean),
+    );
+    const review = reviews.find((r) => r.target?.definitionId === mcpSourceConnectionJobId);
+    expect(review).toBeDefined();
+    const policy = JSON.stringify(review.policy);
+    expect(policy).toContain('"kind":"verified_selected_source"');
+    expect(policy).toContain('"kind":"stdio"');
+    expect(policy).toContain(f.workspace);
+    expect(policy).toContain('owned-stdio.ts');
+    expect(policy).toContain('local_process_network_access_not_established');
+    expect(policy).toContain('"networkAccess":"unknown"');
+    if (f.reviewSocket) {
+      expect(policy).toContain('"kind":"socket"');
+      expect(policy).toContain(f.reviewSocket);
+    }
+    expect(policy).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
+    const executions = await f.store.listExecutions('s');
+    const child = executions.find((e) => e.definitionId === mcpSourceConnectionJobId);
+    const parent = executions.find((e) => e.definitionId === 'mcp.connect');
+    expect(child?.status).toBe('failed');
+    expect(child?.authorization?.dispatched).toBe(false);
+    expect(parent?.status).toBe('failed');
+    expect((parent?.result as { content: string })?.content).toBe('permission_denied');
+    expect(f.effects).toBe(0);
+    expect(f.rpc).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 25000);

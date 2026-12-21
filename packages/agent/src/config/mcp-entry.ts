@@ -119,6 +119,8 @@ export type McpSourceEntry =
   | {
       type: 'stdio';
       command: string;
+      /** Host-resolved canonical target for a noncanonical invocation path. */
+      commandTarget?: string;
       args?: string[];
       env?: Record<string, string>;
       envPassthrough?: string[];
@@ -168,7 +170,12 @@ function fail(code = 'mcp_source_mutation_invalid'): never {
 /** Finite, nonsecret declaration. Environment references contain names, never host values. */
 export function validateMcpSourceEntry(
   value: unknown,
-  options: { allowLaunchNames?: boolean; sourceDocument?: boolean; literalStdio?: boolean } = {},
+  options: {
+    allowLaunchNames?: boolean;
+    sourceDocument?: boolean;
+    literalStdio?: boolean;
+    allowResolvedCommandTarget?: boolean;
+  } = {},
 ): asserts value is McpSourceEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail();
   const entry = value as Record<string, unknown>;
@@ -176,7 +183,17 @@ export function validateMcpSourceEntry(
     fail('mcp_configuration_limit');
   const keys =
     entry.type === 'stdio'
-      ? ['type', 'command', 'args', 'env', 'envPassthrough', 'cwd']
+      ? [
+          'type',
+          'command',
+          'args',
+          'env',
+          'envPassthrough',
+          'cwd',
+          ...(options.sourceDocument || options.allowResolvedCommandTarget
+            ? ['commandTarget']
+            : []),
+        ]
       : ['type', 'auth', 'certificate', 'url', 'bearerTokenEnv', 'headers', 'headersFromEnv'];
   if (Object.keys(entry).some((key) => !keys.includes(key))) fail();
   const map = (input: unknown, validate: (key: string, value: unknown) => boolean, max: number) => {
@@ -200,6 +217,11 @@ export function validateMcpSourceEntry(
       !entry.command ||
       (!isAbsolute(entry.command as string) &&
         !(options.allowLaunchNames && /^[A-Za-z0-9._-]+$/.test(entry.command as string)))
+    )
+      fail('mcp_absolute_command_required');
+    if (
+      entry.commandTarget !== undefined &&
+      (!text(entry.commandTarget, 4096) || !isAbsolute(entry.commandTarget as string))
     )
       fail('mcp_absolute_command_required');
     if (

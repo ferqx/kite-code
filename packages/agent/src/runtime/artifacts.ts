@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { ArtifactReadInput } from '../artifact-port';
+import { CONTEXT_ESTIMATE_VERSION } from '../context-estimate';
 import { inputFileContent, inputFileReferences } from '../input-files';
 import { decodeInputImage, inputImages } from '../input-images';
 import {
@@ -672,13 +673,79 @@ export async function readContextEstimate(
   },
 ): Promise<TurnContextEstimate> {
   const { signal, includeBreakdown, atTurnEnd, ...scope } = input;
-  const present = ({ breakdown, ...estimate }: TurnContextEstimate) =>
+  const present = ({
+    breakdown,
+    accountingVersion: _derivedVersion,
+    ...estimate
+  }: TurnContextEstimate) =>
     includeBreakdown && breakdown ? { ...estimate, breakdown } : estimate;
   signal?.throwIfAborted();
   const store = (await this.options.conversationReads?.estimates()) ?? this.options.store;
   const saved = await store.readSavedTurnContext({ ...scope, atTurnEnd });
   signal?.throwIfAborted();
-  if (saved) return present(saved);
+  const stale =
+    saved && !saved.origin && saved.accountingVersion !== CONTEXT_ESTIMATE_VERSION
+      ? saved
+      : undefined;
+  if (saved && !stale) return present(saved);
+  if (stale) {
+    // Legacy numbers are only lazily replaced while the original selection
+    // remains validated as current by the Store. Historical immutable receipts
+    // with later edits/selections cannot be recomputed from today's history.
+    const current = atTurnEnd
+      ? await store.readSavedTurnContext({ ...scope, atTurnEnd: false })
+      : stale;
+    if (!current || current.contextSelectionId !== stale.contextSelectionId) return present(stale);
+    try {
+      const key = canonicalJson([
+        CONTEXT_ESTIMATE_VERSION,
+        scope.expectedStoreId,
+        scope.sessionId,
+        scope.subjectId,
+        scope.executionId,
+      ]);
+      const refreshed = await observeTurnContext(
+        this.contextWork.run(`estimate-upgrade:${key}`, async (workSignal) => {
+          const before = await store.getContextObservationRevision(scope);
+          const cached = this.contextForecasts.get(key);
+          if (cached?.revision === before.revision) return cached.estimate;
+          const projected = await this.forecastContextEstimate(scope, true, workSignal);
+          const after = await store.getContextObservationRevision(scope);
+          const stillCurrent = await store.readSavedTurnContext({ ...scope, atTurnEnd: false });
+          if (
+            before.revision !== after.revision ||
+            !stillCurrent ||
+            projected.contextSelectionId !== stale.contextSelectionId ||
+            projected.runId !== stale.runId ||
+            projected.modelInputExecutionId !== stale.modelInputExecutionId ||
+            projected.modelId !== stale.modelId ||
+            projected.origin
+          )
+            throw new AgentError('context_estimate_changed');
+          this.contextForecasts.set(key, { revision: after.revision, estimate: projected });
+          if (this.contextForecasts.size > 64)
+            this.contextForecasts.delete(this.contextForecasts.keys().next().value!);
+          return projected;
+        }),
+        signal,
+      );
+      return present(
+        atTurnEnd
+          ? {
+              ...refreshed,
+              highWaterSeq: stale.highWaterSeq,
+              snapshotCursor: stale.snapshotCursor,
+              cumulativeUsage: stale.cumulativeUsage,
+            }
+          : refreshed,
+      );
+    } catch (error) {
+      signal?.throwIfAborted();
+      // A transient missing artifact/old formatter is not grounds to invent a number.
+      if (!(error instanceof AgentError)) throw error;
+      return present(stale);
+    }
+  }
   if (!this.options.deferTurnContext) {
     if (atTurnEnd) throw new AgentError('context_estimate_unavailable');
     return this.forecastContextEstimate(scope, includeBreakdown, signal);

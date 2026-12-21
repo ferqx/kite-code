@@ -9,6 +9,7 @@ import {
   mcpSourceConnectionJobId,
 } from '@kite-ai/agent/mcp';
 import { type CapabilityDescription, createUntrustedMcpTool } from '@kite-ai/agent/permissions';
+import { mcpConnectionReviewTransport } from './mcp-connection-review-facts';
 import { createMcpSkills } from './mcp-skills';
 
 const key = (kind: string, id: string, version: string) => JSON.stringify([kind, id, version]);
@@ -37,6 +38,21 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
   );
   function describe(request: AuthorizationRequest): CapabilityDescription | null {
     if (!lifecycle) return null;
+    if (
+      request.kind === 'tool' &&
+      request.definitionId === 'mcp.result.read' &&
+      request.definitionVersion === '1' &&
+      tools.has('mcp.result.read')
+    )
+      return {
+        kind: 'tool',
+        definitionId: request.definitionId,
+        definitionVersion: '1',
+        revision: 'builtin.mcp.result-read:1',
+        effects: ['read'],
+        safeRead: true,
+        hardAllowed: true,
+      };
     if (
       (request.kind === 'tool' &&
         tools.has(request.definitionId) &&
@@ -174,7 +190,11 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           configDigest: source.configDigest,
         });
     }
-    if (!options?.scopedSources && toolIds.some((id) => tools.has(id)) && !selected.size)
+    if (
+      !options?.scopedSources &&
+      toolIds.some((id) => id !== 'mcp.result.read' && tools.has(id)) &&
+      !selected.size
+    )
       throw new AgentError('mcp_selection_required');
     const snapshot = {
       servers: [...selected].map(([id, server]) => ({ id, configDigest: server.configDigest })),
@@ -386,7 +406,26 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         const { serverId } = object(request.input);
         if (typeof serverId !== 'string' || !selected.has(serverId)) return;
         const name = sourceNames.get(serverId) ?? serverId;
-        return { serverId, serverName: name };
+        const registered = options?.servers?.find((server) => server.id === serverId);
+        const configDigest = servers.get(serverId)?.configDigest;
+        const staticFacts =
+          registered &&
+          configDigest &&
+          selected.get(serverId)?.configDigest === configDigest &&
+          (request.kind === 'tool'
+            ? request.definitionVersion === '1'
+            : request.definitionId === `mcp.connection.${serverId}` &&
+              request.definitionVersion === configDigest &&
+              object(request.input).configDigest === configDigest)
+            ? {
+                kind: 'verified_registered_source',
+                selectionOrigin: 'programmatic',
+                configDigest,
+                sourceAdmitted: true,
+                transport: mcpConnectionReviewTransport(registered.transport),
+              }
+            : undefined;
+        return { serverId, serverName: name, ...(staticFacts ? { sourceFacts: staticFacts } : {}) };
       },
       approvalNames(
         request: AuthorizationRequest,
@@ -402,6 +441,15 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           : null;
       },
       admissionError(request: AuthorizationRequest, resolvedInput: Json = request.input) {
+        // Local scoped artifact retrieval is not a remote invocation. The Tool
+        // independently proves the original owner, Store/Session and dispatch.
+        if (
+          request.kind === 'tool' &&
+          request.definitionId === 'mcp.result.read' &&
+          request.definitionVersion === '1' &&
+          tools.has('mcp.result.read')
+        )
+          return null;
         if (
           (request.kind === 'tool' && tools.has(request.definitionId)) ||
           (request.kind === 'job' &&

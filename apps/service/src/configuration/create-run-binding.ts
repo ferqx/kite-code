@@ -678,7 +678,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 mcpSources.extension.version === '1'
                 ? mcpSources.extension
                 : undefined
-              : ['mcp.connect', ...mcpReadToolIds].includes(id)
+              : ['mcp.connect', 'mcp.result.read', ...mcpReadToolIds].includes(id)
                 ? mcp.extension?.id === 'builtin.mcp' && mcp.extension.version === '1'
                   ? mcp.extension
                   : undefined
@@ -1721,7 +1721,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               toolIds: [
                 ...bundle.assembly.toolIds,
                 ...(discoverMcp || mcpResourceSource || selectedMcp.snapshot.servers.length
-                  ? (options.ordinaryHostTools ? mcpReadToolIds : mcpResourceModelToolIds).filter(
+                  ? [
+                      'mcp.result.read',
+                      ...(options.ordinaryHostTools ? mcpReadToolIds : mcpResourceModelToolIds),
+                    ].filter(
                       (id) =>
                         allowedTool(id) &&
                         !bundle.assembly.toolIds.includes(id) &&

@@ -6,8 +6,8 @@ import {
 } from '@kite-ai/agent';
 import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
+  effectiveModelInputCapacity,
   estimateModelContext,
-  modelInputCapacity,
   projectModelContext,
   projectModelContextAsync,
 } from '@kite-ai/agent/context-estimate';
@@ -63,9 +63,10 @@ export function createSummaryCompressor(
   const waterline = options.automatic?.thresholdTokens ?? Math.max(1, Math.ceil(window * 0.8));
   if (!Number.isSafeInteger(waterline) || waterline <= 0)
     throw new AgentError('invalid_compression_threshold');
-  const { usableInputTokens, reservedOutputTokens } = modelInputCapacity(
+  const { usableInputTokens, reservedOutputTokens } = effectiveModelInputCapacity(
     options.automatic,
     options.automatic?.requestMaxOutputTokens,
+    options.automatic ? window : undefined,
   );
   const threshold = Math.min(waterline, usableInputTokens ?? Number.POSITIVE_INFINITY);
   const oldWindowFits = (input: CompressionInput, inputTokens: number) =>

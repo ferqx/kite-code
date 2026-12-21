@@ -178,6 +178,9 @@ export default {
   'nextApproval': '다음 승인',
   'about': '약 {0}',
   'estimatedTotalTokens': '예상 {0} / 총 {1} 토큰',
+  'reportedTotalTokens': '실측 기준 + 추가 추정 {0} / 총 {1} 토큰',
+  'contextBreakdownLocalEstimate':
+    '항목별 수치는 독립적인 로컬 추정값이므로 실측 기준 합계와 다를 수 있습니다.',
   'planReview': '계획 검토',
   'interactionHistoryBridgeAwaitingAnswer': '답변 대기 중',
   'answerSaved': '답변 저장됨',

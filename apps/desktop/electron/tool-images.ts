@@ -15,15 +15,36 @@ export function nativeLocalToolImageType(value: unknown) {
     : undefined;
 }
 
+/** MCP delivery marker is host-produced, and the image reader additionally binds
+ * every reference to the observed original execution, session and Store. */
+export function nativeMcpImageReceipt(execution: Execution): boolean {
+  const result = object(execution.result);
+  return (
+    execution.kind === 'tool' &&
+    execution.authorization?.dispatched === true &&
+    /^(?:mcp\.[^.]+\.[a-f0-9]{32}|mcp\.resources\.read|mcp\.prompts\.get)$/.test(
+      execution.definitionId,
+    ) &&
+    object(result?.details)?.mcpDelivery === 1
+  );
+}
+
 /** Display metadata from exact successful image receipts, never model-authored paths. */
 export function nativeToolImages(execution: Execution) {
   const result = object(execution.result);
   const generated =
     execution.definitionId === 'image.generate' && execution.definitionVersion === '1';
-  const references = generated ? result?.artifactRefs : result?.modelImages;
+  const mcp = nativeMcpImageReceipt(execution);
+  const references =
+    mcp && Array.isArray(result?.artifactRefs)
+      ? result.artifactRefs.filter((item) => nativeLocalToolImageType(object(item)?.mediaType))
+      : generated
+        ? result?.artifactRefs
+        : result?.modelImages;
   if (
     !(
       generated ||
+      mcp ||
       (execution.definitionId === 'files.read' && execution.definitionVersion === '5') ||
       (execution.definitionId === 'files.view_images' && execution.definitionVersion === '1')
     ) ||
@@ -35,7 +56,7 @@ export function nativeToolImages(execution: Execution) {
   const local = execution.definitionId === 'files.view_images';
   if (
     !Array.isArray(references) ||
-    references.length > (local ? 10 : 4) ||
+    references.length > (mcp ? 60 : local ? 10 : 4) ||
     (generated && (references.length !== 1 || result.modelImages !== undefined)) ||
     !Array.isArray(result.artifactRefs)
   )
@@ -81,11 +102,12 @@ export function nativeToolImages(execution: Execution) {
   return references.map((value, index) => {
     const ref = object(value),
       scope = object(ref?.scope);
-    const mediaType = local
-      ? nativeLocalToolImageType(ref?.mediaType)
-      : ref?.mediaType === 'image/png'
-        ? 'image/png'
-        : undefined;
+    const mediaType =
+      local || mcp
+        ? nativeLocalToolImageType(ref?.mediaType)
+        : ref?.mediaType === 'image/png'
+          ? 'image/png'
+          : undefined;
     if (
       !ref ||
       typeof ref.id !== 'string' ||
@@ -93,7 +115,7 @@ export function nativeToolImages(execution: Execution) {
       !mediaType ||
       typeof ref.size !== 'string' ||
       !/^[1-9][0-9]{0,8}$/.test(ref.size) ||
-      (local && BigInt(ref.size) > 8n * 1024n * 1024n) ||
+      ((local || mcp) && BigInt(ref.size) > 8n * 1024n * 1024n) ||
       scope?.kind !== 'execution' ||
       scope.id !== execution.id ||
       !(result.artifactRefs as unknown[]).some((candidate) => {
@@ -110,12 +132,12 @@ export function nativeToolImages(execution: Execution) {
     )
       throw new ClientError('tool_images_invalid');
     total += BigInt(ref.size);
-    if (total > 16n * 1024n * 1024n) throw new ClientError('tool_images_invalid');
+    if (!mcp && total > 16n * 1024n * 1024n) throw new ClientError('tool_images_invalid');
     const page = object(pages[index])?.number ?? pages[index];
     return {
       ...(dimensions ? { dimensions } : {}),
       name:
-        imageNames[index] ??
+        (mcp ? `MCP ${index + 1}.${mediaType.split('/')[1]}` : imageNames[index]) ??
         (Number.isSafeInteger(page) && Number(page) > 0
           ? `PDF ${nativeText('page', { n: Number(page) })}`
           : nativeText('pdfPageImage', { n: index + 1 })),

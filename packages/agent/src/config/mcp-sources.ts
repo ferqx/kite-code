@@ -576,10 +576,13 @@ function pickBinding(value: JsonObject | McpSourceBinding): McpSourceBinding {
     transportDigest: value.transportDigest as string,
   };
 }
-function userOnlyFields(raw: unknown) {
+function userOnlyFields(raw: unknown, trustedPluginStdio = false) {
   if (!record(raw)) return false;
   if ((raw.type ?? 'stdio') === 'stdio')
-    return Array.isArray(raw.envPassthrough) && raw.envPassthrough.length > 0;
+    return (
+      (raw.commandTarget !== undefined && !trustedPluginStdio) ||
+      (Array.isArray(raw.envPassthrough) && raw.envPassthrough.length > 0)
+    );
   return (
     raw.type === 'http' &&
     ((record(raw.auth) &&
@@ -608,7 +611,7 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
   const fields =
     type === 'http'
       ? ['url', 'headers', 'headersFromEnv', 'certificate', 'auth']
-      : ['command', 'args', 'env', 'envPassthrough', 'cwd'];
+      : ['command', 'commandTarget', 'args', 'env', 'envPassthrough', 'cwd'];
   if (
     !closed(raw, [...common, ...fields]) ||
     (raw.name !== undefined && !string(raw.name)) ||
@@ -684,6 +687,7 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
     const declaration = {
       type,
       command,
+      ...(raw.commandTarget !== undefined ? { commandTarget: raw.commandTarget } : {}),
       args,
       env,
       ...(cwd ? { cwd } : {}),
@@ -1016,7 +1020,8 @@ export function readMcpSources(
         server.transport = 'stdio';
         fail('mcp_registry_package_config_required');
       }
-      if (source.kind !== 'user' && userOnlyFields(raw)) fail('mcp_user_configuration_required');
+      if (source.kind !== 'user' && userOnlyFields(raw, !!plugin?.stdio))
+        fail('mcp_user_configuration_required');
       // The host already expanded only the two portable plugin placeholders.
       transport = plugin?.stdio
         ? {
@@ -1407,6 +1412,8 @@ export function writeMcpSourceEntry(
     mutation: McpSourceEntryMutation;
     /** Trusted actual Action Execution ID; not a caller's declaration field. */
     operationId: string;
+    /** Only the trusted user launch resolver may add a resolved command target. */
+    allowResolvedCommandTarget?: boolean;
     validatePublication: () => void;
     afterPublication?: (receipt: McpSourceEntryReceipt) => void;
   },
@@ -1439,7 +1446,10 @@ export function writeMcpSourceEntry(
     if (mutation.scope !== 'user' && userOnlyFields(mutation.entry))
       fail('mcp_user_configuration_required');
     try {
-      validateMcpSourceEntry(mutation.entry);
+      validateMcpSourceEntry(mutation.entry, {
+        allowResolvedCommandTarget:
+          options.allowResolvedCommandTarget === true && mutation.scope === 'user',
+      });
     } catch (error) {
       if (
         error instanceof ConfigurationError &&

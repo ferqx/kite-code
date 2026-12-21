@@ -1224,7 +1224,7 @@ Native `file_recovery` 仅在实际唯一 `builtin.files` 登记 `files.checkpoi
 
 新 Run 的模型目录移除 `propose_mcp_source`，包括旧配置显式列出该工具的情况。只有原 Run 封存了 `builtin.mcp.sources` 的 `mcp.source.register` v1 才重新选择旧 Tool。已有来源继续通过模型的来源目录和连接能力使用。原用户设置、插件和项目来源走各自的配置入口及授权。[装配与恢复回归](test/isolated/mcp-source-default-configuration.test.ts)
 
-[启动配置](src/mcp-launch-configuration.ts)仅在保存时将明确命令名解析为宿主 PATH 中的准确程序，忽略当前目录和相对 PATH 项，并展开 `~/` 工作目录；不执行命令或安装依赖。Windows `npx`／`npm` 的已知安装布局转换为准确 Node `.exe` 与 CLI 脚本 argv，任意批处理包装器继续拒绝；底层 port 仍只接收绝对程序和独立 argv。设置中的 STDIO 初始化期限为60秒，HTTP保持10秒；原取消和已停止／未知资源语义不变，SDK request timeout 映射为有限连接超时提示。 插件目录经同一个启动配置解析器进入 Electron Main。运行时校验直接引用 MCP 声明模块，[Node 打包回归](../desktop/test/isolated/native-mcp-input-node.test.ts)核对插件目录能从独立 CJS 制品启动。
+[启动配置](src/mcp-launch-configuration.ts)仅在保存时将明确命令名解析为宿主 PATH 中的准确程序，忽略当前目录和相对 PATH 项，并展开 `~/` 工作目录；不执行命令或安装依赖。Windows `npx`／`npm` 的已知安装布局转换为准确 Node `.exe` 与 CLI 脚本 argv，任意批处理包装器继续拒绝；底层 port 仍只接收绝对程序和独立 argv。保留绝对调用路径（例如 Python 虚拟环境的解释器链接）而不是用 realpath 替换；当两者不同，仅可信用户入口将解析出的 canonical target 一起存入用户来源并纳入来源/传输摘要，派发前与 Darwin/Windows guardian 启动前复核，目标变化拒绝且不会自动回退到另一程序。旧直连配置无需迁移。设置中的 STDIO 初始化期限为60秒，HTTP保持10秒；原取消和已停止／未知资源语义不变，SDK request timeout 映射为有限连接超时提示。 插件目录经同一个启动配置解析器进入 Electron Main。运行时校验直接引用 MCP 声明模块，[Node 打包回归](../desktop/test/isolated/native-mcp-input-node.test.ts)核对插件目录能从独立 CJS 制品启动。
 
 环境引用只对用户来源开放；项目条目不能借普通来源批准读取宿主环境。读取列表不读取这些变量或 Vault；HTTP 的 `environment` 策略只说明引用已配置，不冒充已登录，也不自动获得 OAuth 资格。原连接经过准确准入及 freshness 检查后，私有 port 才按所列名称读取：STDIO 除显式变量外只加入固定平台运行所需 PATH、HOME／USERPROFILE、临时目录与 Windows 系统目录变量；HTTP 只解析明确 Bearer／标头名称，协议保留标头与重复键拒绝。敏感 literal 键、proxy／loader/runtime 注入名仍拒绝，环境读取到的值不进入配置、SQL、journal、registry或普通结果。变量缺失保持零对应 RPC，可在修正后显式重试；授权撤销与 OS 环境管理不混用。
 

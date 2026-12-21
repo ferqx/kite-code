@@ -183,6 +183,9 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
       return {
         type: 'stdio',
         command: String(transport.command),
+        ...(typeof transport.commandTarget === 'string'
+          ? { commandTarget: transport.commandTarget }
+          : {}),
         cwd: typeof transport.cwd === 'string' ? transport.cwd : root,
         args: transport.args as string[],
         env: transport.env as Record<string, string>,

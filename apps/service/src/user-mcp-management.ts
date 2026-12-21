@@ -314,6 +314,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       return {
         type: 'stdio',
         command: value.command,
+        ...(typeof value.commandTarget === 'string' ? { commandTarget: value.commandTarget } : {}),
         args: value.args as string[],
         env: value.env as Record<string, string>,
         cwd: typeof value.cwd === 'string' ? value.cwd : profile.profilePath,
@@ -847,6 +848,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
             ...observed.source,
             expectedReadSet: observed.state.readSet,
             operationId: input.commandId,
+            allowResolvedCommandTarget: true,
             mutation: {
               ...op,
               entry: resolveMcpLaunchEntry(op.entry, options.environment),

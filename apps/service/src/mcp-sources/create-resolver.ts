@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mcpCanonical, registryApplicationStageVariable } from '@kite-ai/agent/config';
-import type { Json } from '@kite-ai/agent/extensions';
+import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
 import {
   createMcpAdapter,
   createMcpStdioTransportPort,
@@ -12,6 +12,7 @@ import {
   mcpSourceConnectionJobId,
   registryLocalStartupFailure,
 } from '@kite-ai/agent/mcp';
+import { mcpConnectionReviewTransport } from '../mcp-connection-review-facts';
 import { createMcpHttpTransportPort } from '../mcp-http-port';
 import { mcpHttpHeaders, mcpStdioEnvironment } from '../mcp-launch-configuration';
 import type { createMcpOAuthSession } from '../mcp-oauth-session';
@@ -737,6 +738,103 @@ export function createResolver(
         : {}),
     });
   }
+  /** Host-derived, non-secret metadata for the exact selected opening only.
+   * No transport open, credential lookup, or permission decision occurs here. */
+  async function connectionReviewFacts(
+    request: AuthorizationRequest,
+  ): Promise<Record<string, Json> | undefined> {
+    if (
+      request.definitionVersion !== '1' ||
+      !(
+        (request.kind === 'tool' && request.definitionId === 'mcp.connect') ||
+        (request.kind === 'job' && request.definitionId === mcpSourceConnectionJobId)
+      )
+    )
+      return;
+    const input = object(request.input);
+    if (typeof input.serverId !== 'string') return;
+    try {
+      const source = await scope(request.sessionId);
+      const own = await source.host.getExecution(request.executionId);
+      if (
+        !own ||
+        own.originStoreId !== source.sourceScope.storeId ||
+        own.sessionId !== request.sessionId ||
+        own.kind !== request.kind ||
+        own.definitionId !== request.definitionId ||
+        own.definitionVersion !== request.definitionVersion ||
+        hash(own.input) !== hash(request.input)
+      )
+        return;
+      const parent =
+        request.kind === 'job' && own.parentExecutionId
+          ? await source.host.getExecution(own.parentExecutionId)
+          : own;
+      if (
+        !parent ||
+        parent.originStoreId !== own.originStoreId ||
+        parent.sessionId !== own.sessionId ||
+        parent.rootWorkCommandId !== own.rootWorkCommandId ||
+        parent.rootWorkSeq !== own.rootWorkSeq ||
+        parent.kind !== 'tool' ||
+        (request.kind === 'job' && parent.authorization?.dispatched !== true) ||
+        parent.definitionId !== 'mcp.connect' ||
+        parent.definitionVersion !== '1' ||
+        object(parent.input).serverId !== input.serverId
+      )
+        return;
+      const state = await original(source, parent);
+      const expected = state.snapshot;
+      const observed = assertSnapshot(
+        source,
+        expected,
+        input.serverId,
+        request.signal,
+        'derivations' in state ? (state.derivations ?? []) : [],
+      );
+      const entry = observed.state.entries.find((entry) => entry.server.id === input.serverId);
+      if (!entry) return;
+      const transport = configuration(entry, source.root);
+      if (!transport) return;
+      const configDigest = createMcpAdapter({ id: input.serverId, transport }).getCatalogue()
+        .configDigest;
+      if (
+        expected.servers.find((server) => server.id === input.serverId)?.configDigest !==
+        configDigest
+      )
+        return;
+      const captureDigest = hash({ snapshot: expected, serverId: input.serverId });
+      if (
+        request.kind === 'job' &&
+        (input.parentExecutionId !== parent.id ||
+          input.parentInputDigest !== hash(parent.input) ||
+          input.captureDigest !== captureDigest ||
+          input.configDigest !== configDigest)
+      )
+        return;
+      await acceptedMetadata(source, observed.state, entry);
+      assertSnapshot(
+        source,
+        expected,
+        input.serverId,
+        request.signal,
+        'derivations' in state ? (state.derivations ?? []) : [],
+      );
+      return {
+        kind: 'verified_selected_source',
+        selectionOrigin: entry.managedPlugin ? 'managed_plugin' : entry.server.source.kind,
+        sourceAdmitted: true,
+        selectionExplicit: expected.selection.present,
+        configDigest,
+        captureDigest,
+        transport: mcpConnectionReviewTransport(transport),
+      };
+    } catch {
+      request.signal.throwIfAborted();
+      // A stale or unverified source must not be represented as verified.
+      return undefined;
+    }
+  }
   const sourcePort: McpScopedSourcePort = {
     resolve: (input, options) => resolveSource(input, options),
     resolveReplacement: (input, options) => resolveSource(input, options, input),
@@ -750,5 +848,5 @@ export function createResolver(
     const items = remaining.slice(0, limit);
     return { items, nextAfterId: remaining.length > limit ? items.at(-1)!.id : null };
   }
-  return { page, sourcePort };
+  return { page, sourcePort, connectionReviewFacts };
 }

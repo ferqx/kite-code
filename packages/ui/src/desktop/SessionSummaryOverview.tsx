@@ -262,6 +262,11 @@ export function SessionSummaryOverview({
             />
           )}
         </div>
+        {context?.reportedBaseline && breakdown && (
+          <div className="summary-secondary" data-context-breakdown-basis="local-estimate">
+            {uiText('contextBreakdownLocalEstimate')}
+          </div>
+        )}
         <dl className="summary-context-tokens">
           {tokenGroups().map(([key, label]) => {
             const tokens =

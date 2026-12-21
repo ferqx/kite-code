@@ -181,6 +181,9 @@ export default {
   'nextApproval': '次の承認',
   'about': '約 {0}',
   'estimatedTotalTokens': '推定 {0} / 合計 {1} トークン',
+  'reportedTotalTokens': '実測ベースライン + 増分推定 {0} / 合計 {1} トークン',
+  'contextBreakdownLocalEstimate':
+    '内訳は独立したローカル推定値のため、実測ベースラインの合計とは一致しない場合があります。',
   'planReview': 'プランの確認',
   'interactionHistoryBridgeAwaitingAnswer': '回答待ち',
   'answerSaved': '回答を保存しました',

@@ -169,6 +169,8 @@ export default {
   'nextApproval': '下一项审批',
   'about': '约 {0}',
   'estimatedTotalTokens': '估算 {0} / 总量 {1} tokens',
+  'reportedTotalTokens': '实测基线 + 增量估算 {0} / 总量 {1} tokens',
+  'contextBreakdownLocalEstimate': '分项为独立本地估算，合计可能与实测基线总量不同。',
   'planReview': '计划审核',
   'interactionHistoryBridgeAwaitingAnswer': '待回答',
   'answerSaved': '已保存回答',

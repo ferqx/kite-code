@@ -1,3 +1,4 @@
+import { projectAssembledToolHistory } from './context-estimate';
 /// <reference path="./prompts/markdown.d.ts" />
 
 import { createHash } from 'node:crypto';
@@ -169,7 +170,10 @@ export function assembleModelContext(
         return content === undefined ? message : { ...message, content };
       })
     : history;
-  return [...modelContextPrefix(sources, resourcesInToolResults), ...projected];
+  return projectAssembledToolHistory(
+    [...modelContextPrefix(sources, resourcesInToolResults), ...projected],
+    history,
+  );
 }
 
 function runtimeStateMessage(source: ContextSource, content = source.content): ModelMessage {

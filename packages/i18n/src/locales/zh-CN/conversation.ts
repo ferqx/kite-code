@@ -280,6 +280,7 @@ export default {
   'loadingContextUsage': '正在读取上下文占用',
   'contextUsageUnknown': '上下文占用未知',
   'estimatedContext': '上下文估算 {0}；{1}',
+  'reportedContext': '上下文实测基线 + 增量估算 {0}；{1}',
   'cacheHitRate': '缓存命中率',
   'noData': '暂无数据',
   'totalHitsInputTokens': '累计命中 {0} / 输入 {1} tokens',

@@ -10,6 +10,7 @@ import {
   reconnectionType,
 } from '../reconnection-proof';
 import { readReconnection } from '../reconnection-query';
+import { deliverMcpResult, mcpResultReadTool } from '../result-delivery';
 import { readToolsPage, readToolsSnapshot, toolsSnapshotType } from '../tools-metadata';
 import type { createConnections } from './create-connections';
 import type { createRegistry } from './create-registry';
@@ -281,7 +282,39 @@ export function createMcpExtension(
       ...(descriptors ? { descriptors } : {}),
     });
     try {
-      const large = Buffer.byteLength(body) > 8192;
+      if (!id.endsWith('.list')) {
+        const delivered = await deliverMcpResult(
+          raw,
+          context,
+          (result) => JSON.stringify({ source: 'external_mcp_data', binding, request, result }),
+          'succeeded',
+          'runId' in context,
+        );
+        const resultArtifact = delivered.artifactRefs?.find(
+          (ref) => ref.mediaType === 'text/plain; charset=utf-8',
+        );
+        await context.records.write({
+          key: `${family}/${own.id}`,
+          expectedRevision: null,
+          contentType: recordType,
+          contentVersion: 1,
+          executable: true,
+          value: {
+            kind: family === 'resources' ? 'read' : 'get',
+            binding,
+            request,
+            bodyBytes: Buffer.byteLength(delivered.content),
+            ...(resultArtifact
+              ? { resultArtifact: resultArtifact as unknown as Json }
+              : { result: delivered.details ?? null }),
+          },
+        });
+        return {
+          ...delivered,
+          details: { ...object(delivered.details), binding, recordKey: `${family}/${own.id}` },
+        };
+      }
+      const large = Buffer.byteLength(body) > 8192 && !('runId' in context);
       if (large && !context.artifacts)
         return {
           outcome: 'outcome_unknown',
@@ -336,7 +369,6 @@ export function createMcpExtension(
         ...(artifact
           ? {
               artifactRefs: [artifact],
-              modelContent: { kind: 'artifact', reference: artifact, encoding: 'utf-8' },
             }
           : {}),
       };
@@ -354,6 +386,7 @@ export function createMcpExtension(
     apiMajor: 1,
     jobs,
     tools: [
+      mcpResultReadTool,
       {
         id: 'mcp.connect',
         version: '1',
@@ -484,15 +517,24 @@ export function createMcpExtension(
             context.executionId,
           );
           const query = context.mcpSearch?.query;
-          if (!query || listed.outcome !== 'succeeded') return listed;
+          if (listed.outcome !== 'succeeded') return listed;
+          if (!query && Buffer.byteLength(listed.content) <= 16384) return listed;
           // Filter only after issuing references against the original descriptor positions.
           const details = object(listed.details);
-          const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+          const words = (query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
           const descriptors = (details.descriptors as Json[]).filter((row) => {
             const text = JSON.stringify(object(row).descriptor).toLowerCase();
             return words.every((word) => text.includes(word));
           });
-          return { ...listed, content: JSON.stringify({ ...details, descriptors }) };
+          const delivery = await deliverMcpResult({ ...details, descriptors }, context, (value) =>
+            JSON.stringify(value),
+          );
+          // Opaque references name the original descriptor positions. Keep that
+          // receipt authoritative; filtering/paging is only a model presentation.
+          return {
+            ...delivery,
+            details: { ...object(delivery.details), ...details },
+          };
         },
       })),
     ],

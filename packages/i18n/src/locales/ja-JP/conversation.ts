@@ -298,6 +298,7 @@ export default {
   'loadingContextUsage': 'コンテキスト使用量を読み込み中',
   'contextUsageUnknown': 'コンテキスト使用量不明',
   'estimatedContext': 'コンテキスト推定値 {0}、{1}',
+  'reportedContext': 'コンテキスト実測ベースライン + 増分推定値 {0}、{1}',
   'cacheHitRate': 'キャッシュヒット率',
   'noData': 'データなし',
   'totalHitsInputTokens': '累計ヒット {0} / 入力 {1} トークン',

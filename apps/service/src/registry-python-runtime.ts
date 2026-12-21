@@ -141,17 +141,18 @@ export function createRegistryRuntime(
     for (const command of ['python3.13', 'python3.14', 'python3', 'python']) {
       try {
         const found = resolveMcpLaunchEntry({ type: 'stdio', command }, environment);
-        if (
-          found.type !== 'stdio' ||
-          /[\\/]Microsoft[\\/]WindowsApps[\\/]|^\/usr\/bin\/python3?$/iu.test(found.command)
-        )
+        if (found.type !== 'stdio') continue;
+        // Registry-managed Python discovery explicitly identifies the real
+        // host interpreter, unlike user-configured STDIO invocation paths.
+        const executable = found.commandTarget ?? found.command;
+        if (/[\\/]Microsoft[\\/]WindowsApps[\\/]|^\/usr\/bin\/python3?$/iu.test(executable))
           continue;
-        const info = lstatSync(found.command);
+        const info = lstatSync(executable);
         if (info.isFile())
           return {
-            executable: found.command,
+            executable,
             identity: createHash('sha256')
-              .update(JSON.stringify([found.command, info.dev, info.ino, info.size, info.mtimeMs]))
+              .update(JSON.stringify([executable, info.dev, info.ino, info.size, info.mtimeMs]))
               .digest('hex'),
             managed: false,
           };

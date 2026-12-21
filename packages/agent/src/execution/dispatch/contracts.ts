@@ -184,6 +184,8 @@ export interface ExecutionScope {
   modelRetry?: import('../../model-attempt').ModelRetrySource;
   contextRefreshOf?: string;
   overflowRecovery?: import('../../compression-window').ContextOverflowRecovery;
+  /** Exact host input budget applies to all model dispatch phases. */
+  contextInputLimit?: number;
   compressionId?: string;
   /** Original receipt to recheck when the summary replaces its history. */
   workspaceActivityId?: string;

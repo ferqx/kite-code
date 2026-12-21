@@ -10,7 +10,7 @@ import {
   isSystemContextSource,
   type SourceRequest,
 } from '../context';
-import { frozenModelInputLimit } from '../context-estimate';
+import { runtimeModelInputLimit } from '../context-estimate';
 import { type SkillReceiptCursor, selectedSkillReads } from '../context-skill-receipts';
 import { DesktopWebApprovalPaused, PendingUserCancellation } from '../execution';
 import { isRegisteredSkillReadTool } from '../execution/definition-owner';
@@ -1014,7 +1014,7 @@ export async function executeRunWithThread(
         compressionSummaryMessages,
         scope.bindings.tools,
         undefined,
-        frozenModelInputLimit(run.configuration, modelId),
+        runtimeModelInputLimit(run.configuration, modelId, windowBudget?.usableInputTokens),
         localImages,
         session.parentSessionId === null ? imageGuidance : undefined,
         historySnapshot,
@@ -1469,7 +1469,7 @@ export async function executeRunWithThread(
           undefined,
           scope.bindings.tools,
           undefined,
-          frozenModelInputLimit(run.configuration, modelId),
+          runtimeModelInputLimit(run.configuration, modelId, windowBudget?.usableInputTokens),
           resetImages,
         );
         if (resetImages.size) {

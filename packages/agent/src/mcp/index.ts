@@ -20,7 +20,8 @@ import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
 import { bindMcpLabel, bindToolInputValidator } from '../tool-behavior';
 import { McpAdapterError } from './errors';
 import { createPluginCatalogue, type PluginCatalogueQuery } from './plugin-catalogue';
-import { mcpToolResultContent, mcpUnconfirmedContent } from './result-feedback';
+import { deliverMcpToolResult } from './result-delivery';
+import { mcpUnconfirmedContent } from './result-feedback';
 import { createMcpSchemaValidation } from './schema-validation';
 import { captureSkillReader } from './skill-reader';
 import { createTaskBinding } from './tasks';
@@ -40,6 +41,7 @@ export type McpTransportConfiguration =
   | {
       type: 'stdio';
       command: string;
+      commandTarget?: string;
       args: readonly string[];
       cwd: string;
       env: Readonly<Record<string, string>>;
@@ -197,6 +199,8 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       !isAbsolute(configuration.command) ||
       !isAbsolute(configuration.cwd) ||
       configuration.command.length > 4096 ||
+      (configuration.commandTarget !== undefined &&
+        (!isAbsolute(configuration.commandTarget) || configuration.commandTarget.length > 4096)) ||
       configuration.cwd.length > 4096 ||
       configuration.args.length > 128 ||
       configuration.args.some((arg) => typeof arg !== 'string' || arg.length > 8192) ||
@@ -903,22 +907,28 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                         result.structuredContent,
                         context.signal,
                       )))
-                  )
+                  ) {
+                    const delivered = await deliverMcpToolResult(
+                      result,
+                      context,
+                      'outcome_unknown',
+                    );
                     return {
-                      outcome: 'outcome_unknown',
-                      content: `${mcpUnconfirmedContent('mcp_output_invalid')}\n${mcpToolResultContent(result)}`,
+                      ...delivered,
+                      content: `${mcpUnconfirmedContent('mcp_output_invalid')}\n${delivered.content}`,
                       details: {
+                        ...(delivered.details as Record<string, Json>),
                         code: 'mcp_output_invalid',
                         remoteStopConfirmed: false,
-                        actualResult: JSON.parse(JSON.stringify(result)) as Json,
                       },
                     };
+                  }
                   assertFresh(assertToolResultFresh);
-                  return {
-                    outcome: result.isError ? 'failed' : 'succeeded',
-                    content: mcpToolResultContent(result),
-                    details: JSON.parse(JSON.stringify(result)) as Json,
-                  };
+                  return await deliverMcpToolResult(
+                    result,
+                    context,
+                    result.isError ? 'failed' : 'succeeded',
+                  );
                 } catch (error) {
                   if (isWorkerCleanupFailure(error)) throw error;
                   if (

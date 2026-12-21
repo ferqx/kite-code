@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ModelMessage, ModelRequest, ModelTool } from '@kite-ai/ai';
+import {
+  isBudgetedToolPresentation,
+  markBudgetedToolPresentation,
+  projectAssembledToolHistory,
+} from '../context-estimate';
 import type { ScopedBindings } from '../execution';
 import { canonicalJson } from '../json';
 import type { createModelToolSurface } from '../model-tools';
@@ -384,8 +389,9 @@ export class SessionPrefix {
     this.system ??= assembled.filter((message) => message.role === 'system');
     assembled = [...this.system, ...assembled.filter((message) => message.role !== 'system')];
     const previous = this.previous;
-    if (!previous) return assembled;
-    if (summary && !previous.some((message) => key(message) === key(summary))) return assembled;
+    if (!previous) return projectAssembledToolHistory(assembled, history);
+    if (summary && !previous.some((message) => key(message) === key(summary)))
+      return projectAssembledToolHistory(assembled, history);
     if (!history.length) throw new AgentError('session_prefix_mismatch');
     const start = assembled.length - history.length;
     const context = assembled.slice(0, start);
@@ -404,11 +410,14 @@ export class SessionPrefix {
         const fresh = incoming[used++];
         if (!fresh || key(fresh) !== identity) throw new AgentError('session_prefix_mismatch');
         // Images and private continuations are requalified for every delivery.
-        prior.push({
+        const projected = {
           ...fresh,
-          content: message.content,
+          content: isBudgetedToolPresentation(fresh) ? fresh.content : message.content,
           ...(message.toolCalls ? { toolCalls: message.toolCalls } : {}),
-        });
+        };
+        prior.push(
+          isBudgetedToolPresentation(fresh) ? markBudgetedToolPresentation(projected) : projected,
+        );
       } else {
         if (message.role === 'assistant' || message.role === 'tool' || message.images?.length)
           throw new AgentError('session_prefix_mismatch');
@@ -420,6 +429,6 @@ export class SessionPrefix {
       (message) => !isDeepStrictEqual(lastContext.get(key(message)), message),
     );
     // Keep the complete new assistant/tool group together after its new sources.
-    return [...prior, ...additions, ...incoming.slice(used)];
+    return projectAssembledToolHistory([...prior, ...additions, ...incoming.slice(used)], history);
   }
 }

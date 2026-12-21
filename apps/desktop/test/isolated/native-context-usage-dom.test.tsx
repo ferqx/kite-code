@@ -665,7 +665,7 @@ test('context reads and retained ratios remain bound to their Session, model, ep
     await render('b', 3);
     expect(
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
-    ).toContain('上下文估算 50 / 250 tokens');
+    ).toContain('上下文实测基线 + 增量估算 50 / 250 tokens');
     await render('s', 4, false);
     expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
       '上下文占用约 68%',
@@ -685,7 +685,7 @@ test('context reads and retained ratios remain bound to their Session, model, ep
     await render('b', 5, false, 'route', 0, [message('b')], 250);
     expect(
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
-    ).toContain('上下文估算 50 / 250');
+    ).toContain('上下文实测基线 + 增量估算 50 / 250');
     await render('b', 5, false, 'different-route');
     const ring = f.host.querySelector('.composer-context-usage')!;
     expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
@@ -1157,6 +1157,79 @@ test('a same-ID model rebind uses local context until a reply on the current bin
     expect(estimate()).toContain('31 / 1000');
     await render(newBinding, 1, 1000, [message(), nextReply]);
     expect(estimate()).toContain('410 / 1000');
+  } finally {
+    await f.close();
+  }
+});
+
+test('reported context total labels independent unscaled category estimates, and model rebinding restores local basis', async () => {
+  const f = fixture();
+  const binding = 'a'.repeat(64);
+  const breakdown = {
+    mcpTools: 283,
+    systemTools: 6744,
+    systemPrompt: 2786,
+    skills: 686,
+    messages: 39675,
+    projectFiles: 0,
+    other: 0,
+  };
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      const reply = page(request, 's', 27892, 262144);
+      return {
+        ...reply,
+        context: {
+          ...reply.context!,
+          reportedBaseline: true,
+          modelBindingDigest: binding,
+          breakdown,
+        },
+      };
+    },
+  } as NativeBridge;
+  const render = (modelBindingDigest: string, modelRevision: number) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          modelId="route"
+          modelBindingDigest={modelBindingDigest}
+          modelRevision={modelRevision}
+          modelContextWindow={262144}
+          showSummary
+        />,
+      ),
+    );
+  const summary = () => f.host.querySelector('.session-summary-overview')!;
+  const meter = () => summary().querySelector('meter')?.getAttribute('value');
+  const basis = () => summary().querySelector('[data-context-breakdown-basis]');
+  try {
+    await render(binding, 0);
+    expect(meter()).toBe('27892');
+    expect(summary().querySelector('.summary-context-total')?.textContent).toContain(
+      '实测基线 + 增量估算',
+    );
+    expect(basis()?.textContent).toContain('分项为独立本地估算');
+    expect(summary().querySelector('[data-kind="messages"] dd')?.getAttribute('title')).toBe(
+      '39675 tokens',
+    );
+    expect(summary().querySelector('[data-kind="systemTools"] dd')?.getAttribute('title')).toBe(
+      '6744 tokens',
+    );
+    expect(
+      f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
+    ).toContain('实测基线 + 增量估算 27892 / 262144');
+    await render('b'.repeat(64), 1);
+    expect(meter()).toBe('50174');
+    expect(basis()).toBeNull();
+    expect(summary().querySelector('.summary-context-total')?.textContent).not.toContain(
+      '实测基线',
+    );
+    expect(summary().querySelector('[data-kind="messages"] dd')?.getAttribute('title')).toBe(
+      '39675 tokens',
+    );
   } finally {
     await f.close();
   }

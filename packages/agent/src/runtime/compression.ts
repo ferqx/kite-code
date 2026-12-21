@@ -11,7 +11,11 @@ import type {
   ContextSourceSelection,
   SourceRequest,
 } from '../context';
-import { estimateModelContext, projectModelContextAsync } from '../context-estimate';
+import {
+  estimateModelContext,
+  projectModelContextAsync,
+  runtimeModelInputLimit,
+} from '../context-estimate';
 import { latestSkillReceipts, skillReceiptMessage } from '../context-skill-receipts';
 import type { ScopedBindings } from '../execution';
 import { canonicalJson, semanticDigest } from '../json';
@@ -284,8 +288,13 @@ export function createCompression(
         : overflow
           ? Math.min(recentHistoryTokens, Math.floor(overflow.inputTokens * 0.15))
           : recentHistoryTokens;
+    const effectiveInputLimit = runtimeModelInputLimit(
+      liveRun.run.configuration,
+      liveRun.modelId,
+      liveRun.windowBudget?.usableInputTokens,
+    );
     const replacementLimit = Math.min(
-      liveRun.windowBudget?.usableInputTokens ?? Number.POSITIVE_INFINITY,
+      effectiveInputLimit ?? Number.POSITIVE_INFINITY,
       overflow?.inputTokens ?? Number.POSITIVE_INFINITY,
     );
     let plannedWindow = await planWindow(recentTokens);
@@ -418,7 +427,7 @@ export function createCompression(
         sourceIds: [`compression-${requestId}`],
       };
       const summaryLimit = Math.min(
-        liveRun.windowBudget?.usableInputTokens ?? Number.POSITIVE_INFINITY,
+        effectiveInputLimit ?? Number.POSITIVE_INFINITY,
         overflow ? overflow.inputTokens - 1 : Number.POSITIVE_INFINITY,
       );
       const originalExactInputs = new Set(
@@ -503,6 +512,7 @@ export function createCompression(
               ...scope,
               signal,
               compressionId: pending.id,
+              contextInputLimit: effectiveInputLimit,
               workspaceActivityId: liveRun.historySnapshot.workspaceActivity?.id,
               ...(overflow ? { overflowRecovery: overflow } : {}),
               ...(preserveDirectory ? { imageArchiveDirectory: true as const } : {}),
@@ -535,6 +545,21 @@ export function createCompression(
             (await compressor.validateSummary(validationInput)) !== true
           )
             throw new AgentError('compression_not_reducible');
+          if (!response.toolCalls.length && effectiveInputLimit !== undefined) {
+            const base =
+              replacementMessages ??
+              assembleModelContext(
+                replacementSources ?? liveRun.captured,
+                retainedMessages,
+                liveRun.historySnapshot.skillProjection,
+              );
+            const expanded = estimateModelContext({
+              messages: [...base, { role: 'user', content: validationInput.renderedSummary }],
+              tools: presented.tools,
+            }).estimate.totalInputTokens;
+            if (expanded > effectiveInputLimit)
+              throw new AgentError('compression_insufficient_space');
+          }
           if (!response.toolCalls.length && compressor.validateSummaryReport) {
             const report = await compressor.validateSummaryReport(validationInput);
             if (report.accepted !== true) throw new AgentError('compression_not_reducible');

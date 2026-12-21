@@ -13,16 +13,32 @@ import { createDefaultProcessConfiguration } from '@kite-ai/service/configuratio
 import { presentedFileRead } from '../../../../packages/agent/test/fixtures/presented-file-read';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
-for (const mode of ['declared-1m', 'default-256k', 'explicit-threshold'] as const)
+for (const mode of [
+  'declared-32k',
+  'declared-128k',
+  'declared-256k',
+  'declared-1m',
+  'default-256k',
+  'explicit-threshold',
+] as const)
   test(`user provider window and compression threshold survive default SDK assembly: ${mode}`, async () => {
-    const contextWindow = mode === 'default-256k' ? undefined : 1048576;
+    const contextWindow =
+      mode === 'default-256k'
+        ? undefined
+        : mode === 'declared-32k'
+          ? 32768
+          : mode === 'declared-128k'
+            ? 131072
+            : mode === 'declared-256k'
+              ? 262144
+              : 1048576;
     const expectedWindow = contextWindow;
     const shouldCompress = mode === 'explicit-threshold';
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-user-window-compression-')));
     const workspace = join(root, 'workspace');
     mkdirSync(workspace);
     const evidence = 'Original user-window tool evidence, retained without compression.\n'.repeat(
-      5000,
+      mode === 'declared-32k' ? 1000 : 5000,
     );
     writeFileSync(join(workspace, 'evidence.txt'), evidence);
     writeFileSync(join(workspace, 'active-evidence.txt'), 'LATEST_UNCONSUMED_EVIDENCE\n');
@@ -240,10 +256,11 @@ for (const mode of ['declared-1m', 'default-256k', 'explicit-threshold'] as cons
       const estimate = await retainedReader
         .readContextEstimate({ ...scope, executionId: models.at(-1)!.id })
         .finally(() => retainedReader.close());
-      expect(estimate.contextWindowTokens).toBe(expectedWindow);
+      expect(estimate.contextWindowTokens).toBe(expectedWindow ?? 262144);
+      expect(estimate.usableInputTokens).toBeDefined();
       if (!shouldCompress) {
-        expect(estimate.totalInputTokens).toBeGreaterThan(32768);
-        expect(estimate.totalInputTokens).toBeLessThan(262144 * 0.8);
+        expect(estimate.totalInputTokens).toBeGreaterThan(mode === 'declared-32k' ? 1000 : 32768);
+        expect(estimate.totalInputTokens).toBeLessThan((expectedWindow ?? 262144) * 0.8);
       }
       // Cold historical estimates use the original Run, even after the user's file changes.
       writeFileSync(
@@ -297,7 +314,7 @@ for (const mode of ['declared-1m', 'default-256k', 'explicit-threshold'] as cons
           ...scope,
           executionId: models.at(-1)!.id,
         });
-        expect(coldEstimate.contextWindowTokens).toBe(expectedWindow);
+        expect(coldEstimate.contextWindowTokens).toBe(expectedWindow ?? 262144);
         expect(coldEstimate.totalInputTokens).toBe(estimate.totalInputTokens);
         expect((await coldStore.getView('s')).executions.map((execution) => execution.id)).toEqual(
           executionIds,

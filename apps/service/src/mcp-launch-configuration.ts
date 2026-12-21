@@ -76,13 +76,20 @@ export function resolveMcpLaunchEntry(
   const cwd = input.cwd ? expandHome(input.cwd) : undefined;
   if (cwd && (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()))
     fail('mcp_working_directory_invalid');
+  // The invocation pathname can carry runtime context (e.g. virtualenv's
+  // pyvenv.cfg or a multicall executable's name). Preserve it while sealing
+  // the exact resolved target for revalidation before any launch.
+  const commandTarget = realpathSync.native(command);
+  if (process.platform === 'win32' && !/\.exe$/i.test(commandTarget))
+    fail('mcp_command_launcher_unsupported');
   const result: McpSourceEntry = {
     ...structuredClone(input),
-    command: realpathSync.native(command),
+    command,
+    ...(command !== commandTarget ? { commandTarget } : {}),
     ...(args.length ? { args } : {}),
     ...(cwd ? { cwd: realpathSync.native(cwd) } : {}),
   };
-  validateMcpSourceEntry(result);
+  validateMcpSourceEntry(result, { allowResolvedCommandTarget: true });
   return result;
 }
 

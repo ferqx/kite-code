@@ -281,6 +281,7 @@ export default {
   'loadingContextUsage': '正在讀取上下文佔用',
   'contextUsageUnknown': '上下文佔用未知',
   'estimatedContext': '上下文估算 {0}；{1}',
+  'reportedContext': '上下文實測基準 + 增量估算 {0}；{1}',
   'cacheHitRate': '快取命中率',
   'noData': '暫無資料',
   'totalHitsInputTokens': '累計命中 {0} / 輸入 {1} tokens',

@@ -479,12 +479,21 @@ export function createRegistry(options: McpLifecycleOptions) {
     const terminal = async (): Promise<never> => {
       for (;;) {
         try {
-          await operations.wait(ref, {
+          const completed = await operations.wait(ref, {
             signal: waitSignal,
             // A bounded read is not the connection's startup deadline. A Job may
             // still be waiting for its ordinary human approval with zero I/O.
             timeoutMs: 30000,
           });
+          if (
+            completed.id === ref.executionId &&
+            completed.sessionId === ref.sessionId &&
+            completed.originStoreId === ref.originStoreId &&
+            completed.status === 'failed' &&
+            completed.authorization?.dispatched === false &&
+            object(object(completed.result).details).code === 'permission_denied'
+          )
+            throw new McpAdapterError('permission_denied');
         } catch (error) {
           if (!waitSignal.aborted && (error as { code?: string }).code === 'wait_timeout') continue;
           throw error;
