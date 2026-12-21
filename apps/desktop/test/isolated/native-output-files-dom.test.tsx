@@ -34,6 +34,7 @@ test('new browser tabs show session tools below search with saved attachments an
       mediaType: 'application/octet-stream',
     },
   };
+  const sourceIdentity = 'd'.repeat(64);
   f.bridge.request = async (input) => {
     const result = await request(input);
     if (result && 'generation' in result && 'selection' in result && result.selection)
@@ -60,12 +61,15 @@ test('new browser tabs show session tools below search with saved attachments an
     if (input.method === 'input.file.preview')
       return {
         kind: 'input.file.preview',
-        handleId: 'upload-preview',
+        handleId: input.expectedSourceIdentity ? 'upload-renewed' : 'upload-preview',
+        sourceIdentity,
         storeId: 'store',
         sessionId: 'a',
         name: upload.name,
         mediaType: upload.reference.mediaType,
       };
+    if (input.method === 'localPreview.open')
+      return { kind: 'outputs.preview', status: 'ready', mediaType: upload.reference.mediaType };
     return result;
   };
   const click = (label: string) =>
@@ -133,6 +137,30 @@ test('new browser tabs show session tools below search with saved attachments an
         checkNewTab();
       }
     }
+    await act(async () =>
+      [...f.host.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((tab) => tab.textContent === upload.name)!
+        .dispatchEvent(new f.dom.window.MouseEvent('mousedown', { bubbles: true, button: 0 })),
+    );
+    await f.click('b');
+    await f.ready('b');
+    await f.click('a');
+    await f.ready('a');
+    await f.until(() =>
+      f.requests.some((r) => r.method === 'localPreview.open' && r.handleId === 'upload-renewed'),
+    );
+    const admissions = f.requests.filter((r) => r.method === 'input.file.preview');
+    expect(admissions).toHaveLength(2);
+    expect(admissions[1]).toMatchObject({
+      method: 'input.file.preview',
+      referenceId: 'upload-1',
+      messageId: 'u-a',
+      expectedSourceIdentity: sourceIdentity,
+      generation: 1,
+      historyEpoch: 0,
+    });
+    expect(admissions[1]!.viewSelection).not.toBe(admissions[0]!.viewSelection);
+    expect(f.query('[role="tab"][aria-selected="true"]').textContent).toBe(upload.name);
   } finally {
     await f.close();
   }

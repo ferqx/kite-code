@@ -1041,6 +1041,10 @@ export function useDesktopWorkspace(
     viewSelection: selection?.viewSelection ?? selection?.viewGeneration,
     historyEpoch: state?.historyEpoch ?? 0,
     pendingReading,
+    localPreviewAvailable:
+      !!displayedSelection &&
+      !displayedSelection.permissionUnavailable &&
+      !displayedSelection.viewLoading,
     display: state?.outputFilesDisplay,
     openingOutputs: historyState.window?.openingOutputs,
     readBaselineOutputs: canReadSavedOutputs && !deferOpeningMetadata,

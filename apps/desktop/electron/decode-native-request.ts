@@ -542,6 +542,14 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       throw Error('invalid_native_request');
   }
   if (
+    (method === 'input.file.preview' || method === 'messageFile.open') &&
+    input.expectedSourceIdentity !== undefined &&
+    (typeof input.expectedSourceIdentity !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(input.expectedSourceIdentity) ||
+      (method === 'messageFile.open' && input.line !== undefined))
+  )
+    throw Error('invalid_native_request');
+  if (
     method === 'input.file.preview' &&
     (!Number.isSafeInteger(input.viewSelection) ||
       Number(input.viewSelection) < 1 ||

@@ -164,6 +164,8 @@ PDF 分页预览收到 `pdf_font_invalid` 时在内容区提示换用嵌入可�
 
 [Main](../electron/native-ipc.ts)按连接代次跟踪待核验的打开请求。关闭操作按原预览 ID 和连接代次撤销对应请求。切换或断开会话前先核实请求所属的连接，当前打开请求完成原文件的来源与权限核验后才取得视图。交付文件、原路径和已有 Office 副本共用这个顺序。[Windows Electron 回归](../test/isolated/office-preview-security.test.ts)控制同一文件重开的回执顺序，并在核验期间投递其他连接代次的请求，检查当前预览内容和视图释放。
 
+本地文件标签保留已验证消息链接或附件的来源身份，而不是把临时读取句柄当作长期授权。离开会话仍撤销所有该次选择的句柄；返回并确认当前 Store、会话、选择代次及历史 epoch 后，[恢复读者](../src/restorable-local-file-preview.tsx)按原消息／附件来源重新准入新的句柄。Main 接受同一规范路径和文件身份内的合法内容更新，拒绝替换后的身份或失去权限的来源；上传附件核对原不可变引用。关闭期间迟到的准入只释放自己的句柄，不更新新标签或重放修改请求。旧标签没有可信来源描述时不猜测路径。[真实入口与会话恢复 DOM 回归](../test/isolated/restorable-local-file-preview-dom.test.tsx)。
+
 2026-11-19 在 Windows x64／Electron 44.3.0 的普通窗口用已归档的五页 PPT 做修前修后对照。预览读取被控制为旧请求晚于新请求。基线 `6b59a1bd9` 关闭新预览并显示「预览失败」。修后新请求从加载直接进入可见的五页预览，关闭后再次打开也显示五页。原会话保持 10 次模型调用。
 
 Word、Excel、PPT 和 PDF 的[交付文件预览](../src/native-file-preview.tsx)从内容选区提交修改请求，沿用会话的 Skill 选择。Main 继续复核原版本和选区。Word、Excel、PPT 和 PDF 在沙箱 iframe 中渲染。Main 按当前 Root、子帧和文件范围准入 `kite-office-preview` 资源，并在该帧的隔离世界运行构建期渲染器。页面自身脚本由 CSP 禁止。Word 禁止加载嵌入 HTML，PPT 禁止外部媒体。用户安装的 Skill 可通过受管 Shell 使用所需编辑工具。原文件的读取、选区定位和请求表单均由 Desktop 负责。内置 Skill 的资源边界见 [Office owner](../../../packages/agent/src/tools/documents/README.md#内置-office-skills)。

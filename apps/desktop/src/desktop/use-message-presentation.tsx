@@ -651,7 +651,25 @@ export function useMessagePresentation(
               .catch(() => {});
             return;
           }
-          outputFiles.openPreview({ ...result, kind: 'local-preview' });
+          outputFiles.openPreview({
+            ...result,
+            kind: 'local-preview',
+            ...(result.sourceIdentity && line === undefined
+              ? {
+                  source: {
+                    kind: 'message' as const,
+                    messageId: message.id,
+                    path,
+                    identity: result.sourceIdentity,
+                    lease: {
+                      generation: state.generation,
+                      viewSelection: selection.viewSelection ?? selection.viewGeneration,
+                      historyEpoch: sourceEpoch,
+                    },
+                  },
+                }
+              : {}),
+          });
         },
         false,
         displayText('activity', 'openFile'),

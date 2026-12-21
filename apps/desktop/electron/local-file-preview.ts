@@ -20,6 +20,8 @@ export class LocalFilePreview {
   readonly id = randomUUID();
   readonly name: string;
   readonly mediaType: string;
+  /** Stable location/inode identity; each new handle independently checks fresh full stat. */
+  readonly sourceIdentity: string;
   private released = false;
   private readonly path: string;
   private readonly baseline: string;
@@ -38,6 +40,9 @@ export class LocalFilePreview {
     this.scope = scope;
     this.name = basename(path);
     this.mediaType = mediaType;
+    this.sourceIdentity = createHash('sha256')
+      .update(JSON.stringify(['local-preview-location-v1', path, ...baseline.split(':', 2)]))
+      .digest('hex');
   }
   async verifyAccess() {
     await this.withOriginal(async () => {});

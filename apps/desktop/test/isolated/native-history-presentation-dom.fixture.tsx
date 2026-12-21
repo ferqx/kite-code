@@ -40,6 +40,7 @@ export function fixture(
     foldedReads?: boolean;
     permissionDuringCatchup?: boolean;
     openMessageFile?: () => Promise<NativeResult>;
+    localPreviewRequest?: (request: NativeRequest) => Promise<NativeResult>;
     planningStop?: 'skip' | 'manual';
     skillStop?: boolean;
     openingWindow?: 'active' | 'completed';
@@ -525,6 +526,10 @@ export function fixture(
         }
         case 'messageFile.open':
           return options.openMessageFile?.() ?? null;
+        case 'localPreview.open':
+        case 'localPreview.check':
+        case 'localPreview.release':
+          return options.localPreviewRequest?.(request) ?? null;
         case 'messages.text':
           expect(request.messageId).toBe('tool-1');
           return new Promise((resolve) => {

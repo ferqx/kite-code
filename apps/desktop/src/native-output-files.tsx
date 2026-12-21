@@ -24,7 +24,6 @@ import {
 } from 'react';
 import type { NativeBridge } from './native-bridge';
 import { NativeFilePreview } from './native-file-preview';
-import { NativeLocalFilePreview } from './native-local-file-preview';
 import { NativeOutputReadCache } from './native-output-read-cache';
 import {
   type LocalOfficeRequest,
@@ -35,6 +34,7 @@ import {
   type OfficeEditContext,
   type OfficeRequestOutcome,
 } from './output-files-bridge';
+import { RestorableLocalFilePreview } from './restorable-local-file-preview';
 
 function target(file: OutputFileTarget): OutputFileTarget {
   return {
@@ -79,6 +79,7 @@ export function useNativeOutputFiles(input: {
   referencesVisible?: boolean;
   deferSourceRead?: boolean;
   available?: boolean;
+  localPreviewAvailable?: boolean;
   onError?: (message: string) => void;
   onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => Promise<void>;
   onRequestEdit?: (
@@ -530,6 +531,18 @@ export function useNativeOutputFiles(input: {
               sessionId: result.sessionId,
               name: result.name,
               mediaType: result.mediaType,
+              ...(result.sourceIdentity
+                ? {
+                    source: {
+                      ...('referenceId' in file
+                        ? { kind: 'upload' as const, referenceId: file.referenceId }
+                        : { kind: 'attachment' as const, fileIndex: file.fileIndex }),
+                      messageId: file.messageId,
+                      identity: result.sourceIdentity,
+                      lease: { generation, viewSelection, historyEpoch },
+                    },
+                  }
+                : {}),
             },
             title: result.name,
             requestId,
@@ -682,19 +695,42 @@ export function useNativeOutputFiles(input: {
     },
     renderFile: ({
       target: source,
+      visible = true,
     }: {
       target: Exclude<SessionFileTarget, { kind: 'plan-file-preview' }>;
+      visible?: boolean;
     }) =>
       'handleId' in source ? (
-        <NativeLocalFilePreview
+        <RestorableLocalFilePreview
           key={source.handleId}
           bridge={input.bridge}
           generation={input.generation}
           target={source}
+          scope={
+            input.available !== false &&
+            input.localPreviewAvailable !== false &&
+            input.storeId === source.storeId &&
+            input.sessionId === source.sessionId &&
+            input.viewSelection !== undefined &&
+            input.historyEpoch !== undefined
+              ? {
+                  generation: input.generation,
+                  viewSelection: input.viewSelection,
+                  historyEpoch: input.historyEpoch,
+                }
+              : undefined
+          }
+          visible={visible}
+          scopeUnavailable={
+            input.available === false &&
+            input.storeId === source.storeId &&
+            input.sessionId === source.sessionId &&
+            !input.pendingReading
+          }
           onError={(message) => operationHandlers.current.onError?.(message)}
           onRequestEdit={
             input.onRequestLocalEdit
-              ? (request) => input.onRequestLocalEdit!(source, request)
+              ? (request, resolvedTarget) => input.onRequestLocalEdit!(resolvedTarget, request)
               : undefined
           }
         />

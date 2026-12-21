@@ -158,6 +158,7 @@ export type NativeOutputRequest =
   | { method: 'outputs.library.remove'; generation: number; target: OutputFileTarget }
   | ({
       method: 'input.file.preview';
+      expectedSourceIdentity?: string;
       generation: number;
       viewSelection: number;
       historyEpoch: number;
@@ -309,6 +310,7 @@ export type NativeOutputResult =
   | { kind: 'localPreview.interaction'; interaction: LocalOfficePreviewInteraction }
   | {
       kind: 'messageFile.preview' | 'input.file.preview';
+      sourceIdentity?: string;
       handleId: string;
       name: string;
       mediaType: string;
