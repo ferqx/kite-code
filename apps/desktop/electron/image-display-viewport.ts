@@ -132,6 +132,7 @@ export function imageDisplayViewportScript(
       next.onload = async () => {
         try { await next.decode(); } catch { fail(); return; }
         if (retired || id !== serial || document.hidden) { discard(next); return; }
+        next.onload = next.onerror = null;
         discard(current); current = next; candidate = undefined; position(next); stage.append(next);
         next.setAttribute('data-image-region', 'current'); status.hidden = true;
       };
@@ -175,8 +176,13 @@ export function imageDisplayViewportScript(
       else { if (zoomOut) zoomOut.disabled = scale <= minimumScale(); schedule(); }
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { stopMotion(); clearTimeout(timer); serial++; last = ''; discard(candidate); candidate = undefined; discard(current); current = undefined; }
-      else schedule();
+      if (document.hidden) {
+        stopMotion(); clearTimeout(timer); serial++;
+        // A hidden view still owns its committed image. Cancel only unfinished work;
+        // compare the next visible geometry to the tile that actually committed.
+        discard(candidate); candidate = undefined;
+        last = current ? JSON.stringify(current.region) : '';
+      } else schedule();
     });
     addEventListener('pagehide', () => { retired = true; stopMotion(); clearTimeout(timer); serial++; discard(candidate); discard(current); });
     layout(fitScale(), true); scrollTo(0, 0);

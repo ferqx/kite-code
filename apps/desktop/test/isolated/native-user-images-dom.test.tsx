@@ -402,9 +402,16 @@ test('history images share a read queue and reuse verified thumbnails when scrol
     );
     expect(f.calls.filter((request) => request.method === 'input.image.open')).toHaveLength(6);
     expect(f.urls).toHaveLength(6);
+    const displayed = [...f.host.querySelectorAll('img')];
     await f.visibility(false);
-    expect(f.host.querySelectorAll('img')).toHaveLength(0);
-    expect(f.revoked).toEqual(f.urls);
+    await f.intersect(false); // hidden Chromium can report zero-sized intersections
+    expect([...f.host.querySelectorAll('img')]).toEqual(displayed);
+    expect(f.revoked).toHaveLength(0);
+    await f.visibility(true);
+    await f.intersect(true);
+    expect([...f.host.querySelectorAll('img')]).toEqual(displayed);
+    expect(f.calls.filter((request) => request.method === 'input.image.open')).toHaveLength(6);
+    expect(f.urls).toHaveLength(6);
   } finally {
     await f.close();
   }
@@ -491,7 +498,7 @@ test('cached image identity survives a new read selection and eviction releases 
   }
 });
 
-test('removing an active image and hiding the window release media even for paused cached trees', async () => {
+test('window hiding preserves verified pixels in paused cached trees without rereading originals', async () => {
   const f = await fixture();
   try {
     await f.render(1, true, 1, 'a');
@@ -503,14 +510,23 @@ test('removing an active image and hiding the window release media even for paus
     await f.render(1, true, 1, 'a');
     await f.intersect(true);
     await f.until(() => f.host.querySelectorAll('img').length === 1);
+    const retained = f.host.querySelector('img')!;
+    const src = retained.getAttribute('src');
+    const original = f.originalRecords[0]!;
+    // Admit the actual measured cached tree before switching Sessions.
+    await f.measured();
     await f.render(1, true, 2, 'b');
+    expect(retained.isConnected).toBe(false);
     await f.visibility(false);
-    expect(f.revoked).toEqual(f.urls);
+    expect(f.revoked).toHaveLength(0);
+    expect(f.cached(original)).toBeUndefined();
     await f.render(1, false, 3, 'a');
-    expect(f.host.querySelectorAll('img')).toHaveLength(0);
+    expect(f.host.querySelector('img')).toBe(retained);
+    expect(retained.getAttribute('src')).toBe(src);
     const before = f.calls.filter((r) => r.method === 'input.image.open').length;
     await f.visibility(true);
     expect(f.calls.filter((r) => r.method === 'input.image.open').length).toBe(before);
+    expect(f.host.querySelector('img')).toBe(retained);
   } finally {
     await f.close();
   }
@@ -568,7 +584,7 @@ test('tool exit keeps verified pixels through clipping and reopening reuses the 
   }
 });
 
-test('window hiding still releases a thumbnail retained during tool exit', async () => {
+test('window hiding preserves the verified thumbnail retained during tool exit', async () => {
   const f = await fixture();
   try {
     await f.render();
@@ -578,10 +594,13 @@ test('window hiding still releases a thumbnail retained during tool exit', async
     const body = f.host.querySelector('.conversation-viewport')!;
     body.classList.add('tool-activity-content');
     body.setAttribute('data-state', 'closed');
+    const image = f.host.querySelector('img');
     await f.intersect(false);
     await f.visibility(false);
-    expect(f.host.querySelector('img')).toBeNull();
-    expect(f.revoked).toEqual(f.urls);
+    expect(f.host.querySelector('img')).toBe(image);
+    expect(f.revoked).toHaveLength(0);
+    await f.visibility(true);
+    expect(f.host.querySelector('img')).toBe(image);
   } finally {
     await f.close();
   }
@@ -1178,6 +1197,81 @@ test('a late close refusal from a retired activation cannot close the next exact
     await f.release();
     await f.until(() => f.blobs.length === 2);
     expect(f.originalRecords.at(-1)?.accepted).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('completed inline thumbnail keeps the same DOM and URL on window hide/show; a new image source replaces it', async () => {
+  const f = await fixture();
+  const opens = () => f.calls.filter((request) => request.method === 'input.image.open').length;
+  try {
+    await f.render(1, true, 1, 'focused');
+    await f.intersect(true);
+    await f.release();
+    await f.until(() => !!f.host.querySelector('img'));
+    const image = f.host.querySelector('img')!;
+    const url = image.getAttribute('src');
+    await act(async () => {
+      f.document.defaultView!.dispatchEvent(new f.document.defaultView!.Event('blur'));
+      f.document.defaultView!.dispatchEvent(new f.document.defaultView!.Event('focus'));
+    });
+    expect(f.host.querySelector('img')).toBe(image);
+    expect(opens()).toBe(1);
+
+    await f.visibility(false);
+    await f.intersect(false);
+    expect(f.host.querySelector('img')).toBe(image);
+    expect(f.revoked).toHaveLength(0);
+    await f.visibility(true);
+    await f.intersect(true);
+    expect(f.host.querySelector('img')).toBe(image);
+    expect(image.getAttribute('src')).toBe(url);
+    expect(opens()).toBe(1);
+    expect(f.urls).toHaveLength(1);
+
+    await f.render(1, true, 1, 'focused', { sourceRevision: '-changed' });
+    await f.intersect(true);
+    await f.until(() => opens() === 2);
+    await f.release();
+    await f.until(() => !!f.host.querySelector('img'));
+    expect(f.host.querySelector('img')).not.toBe(image);
+    expect(f.host.querySelector('img')!.getAttribute('src')).not.toBe(url);
+  } finally {
+    await f.close();
+  }
+  expect(f.revoked).toEqual(f.urls);
+});
+
+test('window hide aborts pending thumbnails and defers hidden starts; visible resumes the original exact source once', async () => {
+  const f = await fixture();
+  const opens = () => f.calls.filter((request) => request.method === 'input.image.open');
+  try {
+    await f.render(2, true, 1, 'hidden-read');
+    await f.intersect(true);
+    expect(opens()).toHaveLength(1);
+    const pending = opens()[0]!;
+    await f.visibility(false);
+    await f.intersect(false);
+    await f.release();
+    expect(f.urls).toHaveLength(0);
+    expect(opens()).toHaveLength(1);
+    expect(
+      f.calls.some(
+        (request) => request.method === 'input.image.close' && request.readId === pending.readId,
+      ),
+    ).toBe(true);
+
+    await f.visibility(true);
+    await f.intersect(true);
+    for (let index = 0; index < 2; index++) {
+      await f.until(() => opens().length === index + 2);
+      await f.release();
+      await f.until(() => f.host.querySelectorAll('img').length === index + 1);
+    }
+    expect(opens()).toHaveLength(3);
+    expect(f.urls).toHaveLength(2);
+    expect(f.peak()).toBe(1);
   } finally {
     await f.close();
   }
