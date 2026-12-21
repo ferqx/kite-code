@@ -29,6 +29,7 @@ import {
   usedBrowserLabel,
 } from '../tool-activity-labels';
 import type { Message } from '../types';
+import { HistorySection } from './HistorySection';
 import {
   AgentMailNotice,
   AgentResultNotice,
@@ -52,6 +53,7 @@ import {
   turnElapsedMilliseconds,
 } from './messages';
 import { SettledMessageView } from './SettledMessageView';
+import { useConversationIndex } from './use-conversation-index';
 import type { useConversationState } from './use-conversation-state';
 
 export function useConversationProjection(
@@ -84,6 +86,8 @@ export function useConversationProjection(
     renderTurnDiff,
     renderTurnOutputs,
     windowHistory,
+    showAllHistory,
+    focusMessage,
     committedOpenTurns,
     deferredTools,
     pendingTraceToolTurns,
@@ -100,6 +104,7 @@ export function useConversationProjection(
     restoredMarkerSignature,
   } = conversationState;
 
+  const structure = useConversationIndex(messages);
   // Titles, controls and readers update through the card's own subscription.
   const browserTurnIds = JSON.stringify(
     [...useContext(BrowserTasksContext)].map(([turnId, page]) => [
@@ -115,24 +120,15 @@ export function useConversationProjection(
       messages,
       isOngoingTurn(turnActivity) ? turnActivity?.turnId : undefined,
     );
-    const visibleToolIds = new Set(
-      messages.filter(isVisibleTool).map((message) => message.id.slice(5)),
-    );
-    const allToolIds = new Set(
-      messages.filter((message) => message.role === 'tool').map((message) => message.id.slice(5)),
-    );
-    const children = new Map<string, Message[]>();
-    const childTools = new Map<string, Message[]>();
-    const groupedTools = new Map<string, Message[]>();
-    for (const message of messages) {
-      if (message.role !== 'tool' || !message.presentationOwner) continue;
-      const owner = message.presentationOwner;
-      const [index, key] =
-        'subagentId' in owner ? [childTools, owner.subagentId] : [groupedTools, owner.toolGroupId];
-      const group = index.get(key);
-      if (group) group.push(message);
-      else index.set(key, [message]);
-    }
+    const {
+      visibleToolIds,
+      askToolIds,
+      timingByTurn,
+      terminalByTurn,
+      children,
+      childTools,
+      groupedTools,
+    } = structure;
     const childWithUniqueSteps = (child: Message): Message => {
       if (child.role !== 'subagent') return child;
       const toolIds = new Set(childTools.get(child.id.slice(9))?.map((tool) => tool.id));
@@ -143,17 +139,6 @@ export function useConversationProjection(
         ),
       };
     };
-    for (const message of messages) {
-      if (
-        message.role !== 'subagent' ||
-        !message.parentToolCallId ||
-        !allToolIds.has(message.parentToolCallId)
-      )
-        continue;
-      const group = children.get(message.parentToolCallId) ?? [];
-      group.push(message);
-      children.set(message.parentToolCallId, group);
-    }
     const childDetail = (child: Message) => {
       if (child.role !== 'subagent' || !child.id.startsWith('subagent:')) return undefined;
       const childSessionId = childSessionIdsByTaskId?.get(child.id.slice('subagent:'.length));
@@ -168,12 +153,6 @@ export function useConversationProjection(
       const candidates = children.get(message.id.slice(5));
       return candidates?.length === 1 ? childDetail(candidates[0]!) : undefined;
     };
-    const askToolIds = new Set(
-      messages
-        .filter((message) => message.systemKind === 'ask')
-        .map((message) => message.ask?.toolCallId)
-        .filter(Boolean),
-    );
     const structural = (message: Message) =>
       (message.role === 'thinking' && !traceTurns) ||
       message.systemKind === 'turn_timing' ||
@@ -322,22 +301,12 @@ export function useConversationProjection(
       if (message.role === 'tool') runningToolTurns.add(message.turnId);
     }
     const finalReplyByTurn = new Map<string, Message>();
-    const timingByTurn = new Map(
-      messages
-        .filter((message) => message.systemKind === 'turn_timing' && message.turnId)
-        .map((message) => [message.turnId!, message]),
-    );
     const turnEntryKey = (turnId: string) => {
       const submission =
         timingByTurn.get(turnId)?.presentationKey ??
         (turnActivity?.turnId === turnId ? turnActivity.presentationKey : undefined);
       return submission ? `turn:submission:${JSON.stringify(submission)}` : `turn:${turnId}`;
     };
-    const terminalByTurn = new Map(
-      messages
-        .filter((message) => message.systemKind === 'turn_terminal' && message.turnId)
-        .map((message) => [message.turnId!, message]),
-    );
     const detailedFailureTurns = new Set<string>();
     for (const message of shown) {
       if (message.turnId && (isTurnFailure(message) || message.modelConnectionFailure))
@@ -470,14 +439,13 @@ export function useConversationProjection(
         groups: [],
       });
     }
-    const lastEntryByTurn = new Map(
-      entries.filter((entry) => entry.turnId).map((entry) => [entry.turnId, entry]),
-    );
-    const lastByOwner = new Map(
-      entries
-        .filter((entry) => entry.turnId && entry.conversationTurnId)
-        .map((entry) => [entry.conversationTurnId, entry]),
-    );
+    const lastEntryByTurn = new Map<string, (typeof entries)[number]>();
+    const lastByOwner = new Map<string, (typeof entries)[number]>();
+    for (const entry of entries) {
+      if (!entry.turnId) continue;
+      lastEntryByTurn.set(entry.turnId, entry);
+      if (entry.conversationTurnId) lastByOwner.set(entry.conversationTurnId, entry);
+    }
     const contiguousOwners = new Set(
       [...conversationTurnsByUserRun]
         .filter(([run]) => contiguousInputTurns.has(run))
@@ -1316,7 +1284,7 @@ export function useConversationProjection(
           !ended &&
           !activity?.executionUnconfirmed &&
           (!activity || activity.status === 'running' || activity.status === 'waiting');
-        const renderBody = (group: Message[], showReply = false) => {
+        const renderBody = (group: Message[], showReply = false, defer = false) => {
           const message = group[0]!;
           const imageTool = isImageViewTool(message);
           // The live tail and its saved reply use the same action space.
@@ -1336,17 +1304,22 @@ export function useConversationProjection(
               className={cn('agent-turn-body', message.finalReply && 'agent-turn-final')}
               data-reply-actions-pending={reserveReplyActions || undefined}
             >
-              {renderGroup(group, showReply || message.finalReply ? 'result' : 'process', {
-                defaultImageOpen: imageTool && ongoing && turnActive,
-                parentDisclosureOpen: !imageTool || !hasProcess || open,
-                showReplyMetadata:
-                  message.finalReply === true &&
-                  !entry.intermediateReply &&
-                  (!agentSummaryContinuation ||
-                    (message === finalGroup?.[0] && !!assistantTurnCopies.get(message.id))),
-                turnDiff: message.id === finalGroup?.[0]?.id ? turnDiff : undefined,
-                turnOutputs: message.id === finalGroup?.[0]?.id ? turnOutputs : undefined,
-              })}
+              <HistorySection
+                defer={defer}
+                render={() =>
+                  renderGroup(group, showReply || message.finalReply ? 'result' : 'process', {
+                    defaultImageOpen: imageTool && ongoing && turnActive,
+                    parentDisclosureOpen: !imageTool || !hasProcess || open,
+                    showReplyMetadata:
+                      message.finalReply === true &&
+                      !entry.intermediateReply &&
+                      (!agentSummaryContinuation ||
+                        (message === finalGroup?.[0] && !!assistantTurnCopies.get(message.id))),
+                    turnDiff: message.id === finalGroup?.[0]?.id ? turnDiff : undefined,
+                    turnOutputs: message.id === finalGroup?.[0]?.id ? turnOutputs : undefined,
+                  })
+                }
+              />
             </div>
           );
         };
@@ -1509,28 +1482,78 @@ export function useConversationProjection(
             {statusContent}
           </div>
         ) : null;
-        const content = segments.flatMap(({ start, blocks: section, collapsible }) => {
-          // Historical tools in the first page can belong to a block whose
-          // beginning or classification is still being read. Keep prose readable.
-          const renderSection = () =>
-            collapsible && traceLayoutPending
-              ? null
-              : section.map((block, index) => renderBlock(block, start + index));
-          if (!hasProcess || !collapsible) return renderSection();
-          const boundary = precedingMessage(start);
-          return [
-            <DeferredProcessContent
-              key={boundary ? `process:${traceKey(boundary)}` : turnKey}
-              id={processId(start)}
-              open={open}
-              aria-busy={
-                traceLayoutPending || pendingTraceToolTurns?.has(entry.turnId!) || undefined
-              }
-              className="agent-turn-content"
-              render={() => <div className="conversation-trace-process">{renderSection()}</div>}
-            />,
-          ];
-        });
+        const longTurn =
+          windowHistory &&
+          !focusMessage &&
+          !showAllHistory &&
+          segments.length > 48 &&
+          !unsuccessful;
+        const content = segments.flatMap(
+          ({ start, blocks: section, collapsible }, segmentIndex) => {
+            // Historical tools in the first page can belong to a block whose
+            // beginning or classification is still being read. Keep prose readable.
+            const renderSection = () =>
+              collapsible && traceLayoutPending
+                ? null
+                : section.map((block, index) => renderBlock(block, start + index));
+            const first = section[0];
+            const head = Array.isArray(first) ? first[0] : undefined;
+            const distant = longTurn && segmentIndex < segments.length - 28;
+            if (!hasProcess || !collapsible) {
+              if (
+                distant &&
+                section.length === 1 &&
+                Array.isArray(first) &&
+                head?.role === 'assistant' &&
+                head !== reply &&
+                head.settled &&
+                !head.delivery &&
+                !head.hasAttachments &&
+                head.text.length < 120 &&
+                !isConversationTraceStep(head) &&
+                !isImageGenerationTool(head)
+              )
+                return [renderBody(first, false, true)];
+              return renderSection();
+            }
+            const boundary = precedingMessage(start);
+            return [
+              <DeferredProcessContent
+                key={boundary ? `process:${traceKey(boundary)}` : turnKey}
+                id={processId(start)}
+                open={open}
+                aria-busy={
+                  traceLayoutPending || pendingTraceToolTurns?.has(entry.turnId!) || undefined
+                }
+                className="agent-turn-content"
+                render={() => (
+                  <HistorySection
+                    defer={
+                      !!(
+                        distant &&
+                        section.length === 1 &&
+                        Array.isArray(first) &&
+                        first.length &&
+                        first.every(
+                          (row) =>
+                            row.role === 'tool' &&
+                            row.settled &&
+                            row.status === 'completed' &&
+                            row.toolName === 'read_file' &&
+                            !row.approval &&
+                            !row.tracePending,
+                        )
+                      )
+                    }
+                    render={() => (
+                      <div className="conversation-trace-process">{renderSection()}</div>
+                    )}
+                  />
+                )}
+              />,
+            ];
+          },
+        );
         if (lastTurnEntry && terminalStatus && (terminalStatus !== 'completed' || finalGroup))
           content.push(
             <Fragment key="turn-details">
@@ -1813,6 +1836,8 @@ export function useConversationProjection(
       const childRows = [...rows, ...related].filter((row) => row.role === 'subagent');
       return [
         diagnostics,
+        showAllHistory,
+        !!focusMessage,
         !!turnId && browserTasks.has(turnId),
         ...(turnId
           ? [...(browserTasks.get(turnId) ?? [])].flatMap((card) => [
@@ -1874,6 +1899,7 @@ export function useConversationProjection(
     };
   }, [
     uiText,
+    structure,
     browserTurnIds,
     messages,
     turnActivity,
@@ -1904,6 +1930,8 @@ export function useConversationProjection(
     missingEarlierHistory,
     openingInputIds,
     windowHistory,
+    showAllHistory,
+    focusMessage,
     preserveReadingAnchor,
     traceContentId,
   ]);

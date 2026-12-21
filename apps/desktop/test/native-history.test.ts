@@ -1624,3 +1624,221 @@ test('Native fixed-high-water EOF publishes saved messages while queued same-sco
     for (const release of releases) release();
   }
 });
+
+test('recent changes overtake both a held opening and older pages without sealing the baseline', async () => {
+  const opening = Promise.withResolvers<void>(),
+    older = Promise.withResolvers<void>();
+  const input: Message = {
+    id: 'input',
+    runId: 'run',
+    sessionId: 's',
+    seq: '1',
+    role: 'user',
+    status: 'complete',
+    content: 'ask',
+  };
+  const reply: Message = { ...input, id: 'reply', role: 'assistant', seq: '2', content: 'v1' };
+  const previews: string[] = [];
+  const active = new Set<string>();
+  const reader = new NativeHistory(
+    {
+      async request(r) {
+        if (r.method === 'messages.close') {
+          active.delete(r.readId);
+          return null;
+        }
+        if (r.method !== 'messages') throw Error('unexpected');
+        active.add(r.readId!);
+        if (r.changes) {
+          const v = r.changes.upperCursor;
+          if (r.previews) previews.push(v);
+          return {
+            messages: [{ ...reply, content: `v${v}` }],
+            highWaterSeq: '3',
+            nextAfterSeq: null,
+            changes: { ...r.changes, nextCursor: v, removedIds: [] },
+          };
+        }
+        await (r.beforeSeq ? older : opening).promise;
+        return {
+          messages: [r.beforeSeq ? input : reply],
+          highWaterSeq: '3',
+          nextAfterSeq: null,
+          window: {
+            snapshotCursor: '1',
+            runs: [],
+            tools: [],
+            executions: [],
+            reviews: [],
+            nextBeforeSeq: r.beforeSeq ? null : '2',
+          },
+        };
+      },
+    } as NativeBridge,
+    () => {},
+    true,
+  );
+  const current = {
+    ...incrementalSelection(1, '3'),
+    canReadConversationWindow: true,
+    canReadHistoryPreviews: true,
+  };
+  reader.select(1, current);
+  reader.select(1, { ...current, historyTargetCursor: '2' });
+  await until(() => previews.includes('2') && active.size === 1);
+  opening.resolve();
+  await until(() => reader.state.observation === 'recent');
+  expect(reader.state.messages.at(-1)?.content).toBe('v2');
+  reader.advance({
+    kind: 'messages.changed',
+    generation: 1,
+    viewSelection: 1,
+    historyEpoch: 0,
+    storeId: 'store',
+    sessionId: 's',
+    cursor: '3',
+  });
+  await until(() => reader.state.messages.at(-1)?.content === 'v3');
+  expect(reader.state.phase).toBe('loading');
+  expect(reader.state.cursor).toBeUndefined();
+  older.resolve();
+  await until(() => reader.state.phase === 'complete');
+  expect(reader.state.cursor).toBe('3');
+  expect(reader.state.messages.map((x) => x.content)).toEqual(['ask', 'v3']);
+  reader.dispose();
+});
+
+test('a queued navigation interrupts a very large baseline before it is admitted', async () => {
+  const reader = new NativeHistory(
+    {
+      async request(request) {
+        if (request.method !== 'messages') return null;
+        const count = request.sessionId === 's' ? 30000 : 1;
+        const messages: Message[] = Array.from({ length: count }, (_, i) => ({
+          sessionId: request.sessionId,
+          id: String(i),
+          runId: 'run',
+          seq: String(i + 1),
+          role: 'assistant',
+          status: 'complete',
+          content: 'saved',
+        }));
+        return { messages, highWaterSeq: request.upperSeq!, nextAfterSeq: null };
+      },
+    } as NativeBridge,
+    (state) => {
+      if (state.phase === 'complete') seen.push(state.messages[0]!.sessionId);
+    },
+  );
+  const seen: string[] = [];
+  setTimeout(() => reader.select(1, selection('next', '2')), 0);
+  reader.select(1, selection('s', '30001'));
+  await until(() => seen.includes('next'));
+  expect(seen).toEqual(['next']);
+  reader.dispose();
+});
+
+test('matching saved history can render after selection verification but never grants a write while reading', async () => {
+  const held = Promise.withResolvers<void>();
+  let reload = false;
+  const original: Message = {
+    id: 'm',
+    seq: '1',
+    sessionId: 's',
+    runId: 'r',
+    role: 'assistant',
+    status: 'complete',
+    content: 'original',
+  };
+  const reader = new NativeHistory(
+    {
+      async request(request) {
+        if (request.method !== 'messages') return null;
+        if (reload) await held.promise;
+        return {
+          messages: request.sessionId === 's' ? [original] : [],
+          nextAfterSeq: null,
+          highWaterSeq: request.upperSeq!,
+        };
+      },
+    } as NativeBridge,
+    () => {},
+    true,
+  );
+  const current = { ...incrementalSelection(1), canReadHistoryPreviews: true };
+  try {
+    reader.select(1, current);
+    await until(() => reader.state.phase === 'complete');
+    reader.preview('other');
+    reader.select(1, selection('other', '0'));
+    await until(() => reader.state.phase === 'complete');
+    reload = true;
+    reader.preview('s');
+    expect(reader.state.cacheValidation).toBe('pending');
+    reader.select(1, { ...current, viewSelection: 3 });
+    expect(reader.state).toMatchObject({
+      cacheValidation: 'matched',
+      phase: 'loading',
+      observation: 'pending',
+    });
+    expect(reader.state.messages[0]).toBe(original);
+    held.resolve();
+    await until(() => reader.state.phase === 'complete');
+  } finally {
+    held.resolve();
+    reader.dispose();
+  }
+});
+
+test('late or incomplete preview changes cannot mutate a newer window or replace a canceled selection', async () => {
+  const { NativeHistoryTail } = await import('../src/native-history-tail');
+  const original: Message = {
+    id: 'r',
+    sessionId: 's',
+    runId: 'r',
+    role: 'assistant',
+    seq: '1',
+    status: 'incomplete',
+    content: 'current',
+  };
+  const gate = Promise.withResolvers<void>();
+  let published = 0;
+  const closed: string[] = [];
+  const tail = new NativeHistoryTail(
+    {
+      async request(request) {
+        if (request.method === 'messages.close') {
+          closed.push(request.readId);
+          return null;
+        }
+        if (request.method !== 'messages' || !request.changes) throw Error('unexpected');
+        const version = request.changes.upperCursor;
+        if (version === '4') await gate.promise;
+        return {
+          messages: [{ ...original, content: version }],
+          highWaterSeq: '2',
+          nextAfterSeq: version === '3' ? '1' : null,
+          changes: { ...request.changes, nextCursor: version, removedIds: [] },
+        };
+      },
+    } as NativeBridge,
+    { generation: 1, sessionId: 's', storeId: 'store' },
+    '1',
+    () => published++,
+  );
+  const rows = [original];
+  tail.confirmOpening('3');
+  tail.advance('2');
+  await until(() => closed.length === 1);
+  expect(tail.project(rows)).toBe(rows);
+  tail.advance('3');
+  await until(() => closed.length === 2);
+  expect(tail.project(rows)).toBe(rows);
+  tail.advance('4');
+  tail.close();
+  gate.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(published).toBe(1);
+  expect(tail.project(rows)).toBe(rows);
+  expect(new Set(closed).size).toBe(3);
+});

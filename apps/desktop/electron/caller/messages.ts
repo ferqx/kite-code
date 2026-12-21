@@ -22,6 +22,10 @@ export async function invokeMessages(
   let result: NativeResult;
   switch (request.method) {
     case 'messages.close':
+      if (this.previewRead?.readId === request.readId) {
+        this.previewRead.abort.abort();
+        this.previewRead = undefined;
+      }
       if (this.messageRead?.readId === request.readId) {
         this.messageRead.abort.abort();
         this.messageRead = undefined;
@@ -166,17 +170,19 @@ export async function invokeMessages(
       if (request.changes && BigInt(request.changes.upperCursor) > BigInt(historyCursor))
         throw new ClientError('history_high_water_unavailable');
       const readId = request.readId ?? crypto.randomUUID();
+      // Preview changes are speculative and must not cancel or checkpoint the baseline.
+      const lane = request.previews && request.changes ? 'previewRead' : 'messageRead';
       if (
-        this.messageRead?.readId !== readId ||
-        this.messageRead.generation !== request.generation ||
-        this.messageRead.selection !== selection ||
-        this.messageRead.sessionId !== request.sessionId ||
-        this.messageRead.storeId !== snapshot.view.storeId ||
-        this.messageRead.upperSeq !== upperSeq ||
-        this.messageRead.abort.signal.aborted
+        this[lane]?.readId !== readId ||
+        this[lane].generation !== request.generation ||
+        this[lane].selection !== selection ||
+        this[lane].sessionId !== request.sessionId ||
+        this[lane].storeId !== snapshot.view.storeId ||
+        this[lane].upperSeq !== upperSeq ||
+        this[lane].abort.signal.aborted
       ) {
-        this.messageRead?.abort.abort();
-        this.messageRead = {
+        this[lane]?.abort.abort();
+        this[lane] = {
           readId,
           generation: request.generation,
           selection,
@@ -186,7 +192,7 @@ export async function invokeMessages(
           abort: new AbortController(),
         };
       }
-      const reading = this.messageRead!;
+      const reading = this[lane]!;
       if (request.window) {
         if (!this.client.serverInfo?.capabilities.includes('conversation_window'))
           throw new ClientError('capability_unavailable');
@@ -228,7 +234,7 @@ export async function invokeMessages(
               );
         signal.throwIfAborted();
         if (
-          this.messageRead !== reading ||
+          this[lane] !== reading ||
           this.selected !== session.id ||
           this.selection !== selection ||
           this.historyEpoch !== historyEpoch
@@ -333,7 +339,7 @@ export async function invokeMessages(
           });
         reading.abort.signal.throwIfAborted();
         if (
-          this.messageRead !== reading ||
+          this[lane] !== reading ||
           selection !== this.selection ||
           historyEpoch !== this.historyEpoch ||
           this.selected !== request.sessionId
@@ -424,10 +430,11 @@ export async function invokeMessages(
           }
         } catch (error) {
           if (
+            lane === 'messageRead' &&
             request.changes &&
             (error as { code?: string }).code === 'cursor_expired' &&
             !reading.abort.signal.aborted &&
-            this.messageRead === reading &&
+            this[lane] === reading &&
             historyEpoch === this.historyEpoch &&
             selection === this.selection &&
             request.sessionId === this.selected
@@ -451,7 +458,7 @@ export async function invokeMessages(
           selection !== this.selection ||
           historyEpoch !== this.historyEpoch ||
           request.sessionId !== this.selected ||
-          this.messageRead !== reading
+          this[lane] !== reading
         )
           throw new ClientError('native_selection_changed');
         const page = {
@@ -480,6 +487,10 @@ export async function invokeMessages(
         }
         if (changesPage) reading.upperSeq = changesPage.highWaterSeq;
         reading.effectiveLimit = Math.min(reading.effectiveLimit ?? Infinity, limit);
+        if (lane === 'previewRead') {
+          result = page;
+          break;
+        }
         this.historyResume.advance(historyKey, changesPage, request.afterSeq);
         const observed = messages.map((message) => structuredClone(message));
         for (const message of observed) this.observedMessages.set(message.id, message);

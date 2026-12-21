@@ -10,6 +10,7 @@ import {
 } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -585,8 +586,25 @@ export function useDesktopState(
     if (globalThis.indexedDB) void cleanupNativeTrajectoryCaches().catch(() => {});
   }, []);
   const history = useRef<NativeHistory | undefined>(undefined);
-  if (bridge && !history.current)
-    history.current = new NativeHistory(bridge, setHistoryState, true);
+  if (bridge && !history.current) {
+    let previous: HistoryState['observation'] = 'pending';
+    history.current = new NativeHistory(
+      bridge,
+      (next) => {
+        // Only bulk installation is interruptible. Revocation, selection and
+        // incremental updates retain their original scheduling priority.
+        const bulk =
+          previous === 'recent' &&
+          next.observation === 'baseline' &&
+          next.phase !== 'unavailable' &&
+          next.messages.length > 512;
+        previous = next.observation;
+        if (bulk) startTransition(() => setHistoryState(next));
+        else setHistoryState(next);
+      },
+      true,
+    );
+  }
   const [savedDrafts, setSavedDrafts] = useState<{
     drafts: Omit<NativeDraft, 'content'>[];
     nextId: string | null;

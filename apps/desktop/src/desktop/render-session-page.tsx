@@ -510,7 +510,7 @@ export function renderSessionPage(
           !historyState.window &&
           (historyState.phase === 'loading' || runMessages.loading || toolMessages.loading)) ||
           (historyState.phase === 'loading'
-            ? historyObservation === 'pending'
+            ? historyObservation === 'pending' && historyState.cacheValidation !== 'matched'
             : !selection.canReadHistoryPreviews &&
               ((canCompose &&
                 !waitingForPlanReview &&
@@ -534,10 +534,11 @@ export function renderSessionPage(
           : undefined
       }
       retainedPresentation={
-        // A cached live tail may have grown while another session was visible.
-        // Reuse its tree only after the current opening is admitted, not as
-        // an already-ready first frame.
-        !cachedComposer?.active &&
+        // A selection preview owns its DOM, but cannot prove an unchanged tail.
+        (historyState.cacheValidation === 'matched' ||
+          (cachedComposer?.legacyHistory &&
+            !cachedComposer.active &&
+            !historyState.cacheValidation)) &&
         (!!cachedComposer || (!!pendingReading && restoreInteractiveConversation))
       }
       renderMessageContent={renderNativeMessage}

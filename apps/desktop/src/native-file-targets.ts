@@ -9,6 +9,22 @@ import { nativeReadDeadline } from './native-read-deadline';
 import { sameToolHistory } from './native-tool-facts';
 import { sameToolReceipt } from './native-tool-messages';
 
+// Receipts are immutable. Avoid JSON exceptions for ordinary command output.
+const paths = new WeakMap<Message, boolean>();
+function hasPath(message: Message) {
+  const cached = paths.get(message);
+  if (cached !== undefined) return cached;
+  let found = false;
+  if (/^\s*\{/.test(message.content)) {
+    try {
+      found = typeof JSON.parse(message.content)?.path === 'string';
+    } catch {
+      /* Non-JSON tool output. */
+    }
+  }
+  paths.set(message, found);
+  return found;
+}
 type FileTargetRead = { receipt: Message; entry?: NativeFileChange };
 type VerifiedFileTargetRead = { receipt: Message; entry: NativeFileChange };
 
@@ -61,11 +77,7 @@ export function useNativeFileTargets({
               return false;
             if (!includeRead) return true;
             // This is only a request filter. Main verifies the original Files definition and result.
-            try {
-              return typeof JSON.parse(message.content)?.path === 'string';
-            } catch {
-              return false;
-            }
+            return hasPath(message);
           })
         : [],
     [hasSelection, toolHistory, includeRead],

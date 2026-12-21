@@ -383,6 +383,8 @@ export function useConversationViewport(
         ? {
             facts: [
               ...plainHistoryFacts,
+              showAllHistory,
+              !!focusMessage,
               projection.browserTurnIds,
               diagnostics,
               openFile,
@@ -551,6 +553,8 @@ export function useConversationViewport(
     messageNavigation,
     loading,
     plainHistoryFacts,
+    showAllHistory,
+    focusMessage,
     messages,
     traceTurns,
     pendingTraceToolTurns,

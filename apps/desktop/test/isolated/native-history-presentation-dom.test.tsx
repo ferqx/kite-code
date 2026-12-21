@@ -383,42 +383,48 @@ for (const openingWindow of ['completed', 'active'] as const) {
   });
 }
 
-for (const nextStatus of ['completed', 'active'] as const) {
-  test(`returning to a previously active conversation waits for its newly saved ${nextStatus} tail`, async () => {
-    const f = fixture(false, false, false, { openingWindow: 'active' });
-    const updated = `Original hidden update: ${nextStatus}`;
-    const history = () => f.host.querySelector<HTMLElement>('.history-panel');
-    try {
-      await f.render(false, false);
-      await f.release('runs');
-      await f.release('tools');
-      await f.until(() => !!f.host.textContent?.includes('Other ready'));
-      await f.publishWindowConversation();
-      await f.select('Original');
-      await f.until(() => f.pendingHistoryReads() === 1);
-      await f.releaseHistoryRead();
-      await f.until(() => !!history()?.querySelector('.conversation-trace-trigger'));
-      await f.until(() => history()?.hasAttribute('inert') === false);
-      expect(history()?.textContent).toContain(final);
-      const original = history()?.querySelector('[data-message-id="final"]');
+for (const openingWindow of ['active', 'completed'] as const)
+  for (const nextStatus of ['completed', 'active'] as const) {
+    test(`returning to a previously ${openingWindow} conversation waits for its newly saved ${nextStatus} tail`, async () => {
+      const f = fixture(false, false, false, { openingWindow });
+      const updated = `Original hidden update: ${nextStatus}`;
+      const history = () => f.host.querySelector<HTMLElement>('.history-panel');
+      try {
+        await f.render(false, false);
+        await f.release('runs');
+        await f.release('tools');
+        await f.until(() => !!f.host.textContent?.includes('Other ready'));
+        await f.publishWindowConversation();
+        await f.select('Original');
+        await f.until(() => f.pendingHistoryReads() === 1);
+        await f.releaseHistoryRead();
+        await f.until(
+          () =>
+            !!history()?.querySelector(
+              openingWindow === 'active' ? '.conversation-trace-trigger' : elapsedTrigger,
+            ),
+        );
+        await f.until(() => history()?.hasAttribute('inert') === false);
+        expect(history()?.textContent).toContain(final);
+        const original = history()?.querySelector('[data-message-id="final"]');
 
-      await f.select('Other session');
-      await f.until(() => !!history()?.textContent?.includes('Other ready'));
-      f.prepareUpdatedWindow(updated, nextStatus);
-      await f.select('Original');
-      await f.until(() => f.pendingHistoryReads() === 1);
-      expect(history()?.hasAttribute('inert')).toBe(true);
-      await f.releaseHistoryRead();
-      await f.until(() => history()?.hasAttribute('inert') === false);
-      expect(history()?.textContent).toContain(updated);
-      expect(history()?.textContent).not.toContain(final);
-      expect(history()?.textContent).not.toContain('Other ready');
-      expect(history()?.querySelector('[data-message-id="final"]')).toBe(original);
-    } finally {
-      await f.close();
-    }
-  });
-}
+        await f.select('Other session');
+        await f.until(() => !!history()?.textContent?.includes('Other ready'));
+        f.prepareUpdatedWindow(updated, nextStatus);
+        await f.select('Original');
+        await f.until(() => f.pendingHistoryReads() === 1);
+        expect(history()?.hasAttribute('inert')).toBe(true);
+        await f.releaseHistoryRead();
+        await f.until(() => history()?.hasAttribute('inert') === false);
+        expect(history()?.textContent).toContain(updated);
+        expect(history()?.textContent).not.toContain(final);
+        expect(history()?.textContent).not.toContain('Other ready');
+        expect(history()?.querySelector('[data-message-id="final"]')).toBe(original);
+      } finally {
+        await f.close();
+      }
+    });
+  }
 
 test('a cold Native view shows the verified baseline while newer streaming reads remain pending', async () => {
   const f = fixture(false, false, false, { historyCatchup: true });

@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
-import type { NativeState } from '../src/native-bridge';
+import type { NativeResult, NativeState } from '../src/native-bridge';
+import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import {
   nativeRootPage,
   nativeRootWithChild,
@@ -13,7 +14,9 @@ import {
 } from './native-root-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 
-const [outdir, root, executablePath, control, protocol, mode] = process.argv.slice(2) as string[];
+const [outdir, root, executablePath, control, protocol, modelId, mode] = process.argv.slice(
+  2,
+) as string[];
 const app = await _electron.launch({
   executablePath,
   args: [outdir!, `--user-data-dir=${join(root!, 'electron-data')}`],
@@ -245,11 +248,7 @@ try {
     );
   });
   phase = 'send';
-  const model = page.locator('[data-model-picker] [data-model-trigger]');
-  await model.click();
-  await page.getByRole('button', { name: '选择模型，当前 未选择', exact: true }).click();
-  await page.getByRole('option', { name: '选择模型 fixture', exact: true }).click();
-  await page.keyboard.press('Escape');
+  await selectNativeFixtureModel(page, 'fixture', modelId);
   await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).fill('STREAM_PARENT');
   const send = page.getByRole('button', { name: '发送明确的新轮次', exact: true });
   await until(() => send.isEnabled(), Boolean, 'send enabled');
@@ -438,6 +437,11 @@ try {
   assert.ok(firstLabel?.startsWith('查看子 Agent 详情：'));
   const firstTitle = firstLabel!.slice('查看子 Agent 详情：'.length);
   const beforeColdCalls = (await count()).calls;
+  await until(
+    () => app.evaluate(() => Reflect.get(globalThis, 'childStreamReads').active),
+    (active) => active === 0,
+    'initial parent directory read has yielded the lease',
+  );
   await app.evaluate(() => {
     const host = globalThis as typeof globalThis & {
       coldChildDirectoryGate?: {
@@ -499,7 +503,20 @@ try {
         surface: 'environment' as const,
       };
       try {
-        const result = await window.kiteNative!.request({ method: 'background.open', ...lease });
+        // The visible Environment may win the single directory lease. Its real
+        // response is held by the same gate. Retry only contention until release.
+        const deadline = performance.now() + 20000;
+        let result: NativeResult;
+        for (;;) {
+          try {
+            result = await window.kiteNative!.request({ method: 'background.open', ...lease });
+            break;
+          } catch (error) {
+            if (!String(error).includes('background_read_busy') || performance.now() >= deadline)
+              throw error;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        }
         if (
           !result ||
           !('readId' in result) ||
@@ -860,8 +877,8 @@ try {
       );
     }, toolTarget.id);
     try {
-      // Formal readonly reselect creates a new real Main viewSelection. The
-      // renderer must reopen auxiliary Tool metadata for that observation scope.
+      // The recent window may already contain the spawn fact. Explicitly start
+      // a real auxiliary read, as for the held background directory above.
       await page.evaluate(async () => {
         await window.kiteNative!.request({ method: 'select', generation: 1, sessionId: 'parent' });
       });
@@ -873,6 +890,43 @@ try {
           !value.selection!.viewLoading,
         'readonly same-parent select publishes a new actual viewSelection',
       );
+      const db = new DatabaseSync(join(root!, 'data', 'desktop', 'core.db'), { readOnly: true });
+      const receipt = db
+        .prepare(
+          "SELECT id FROM message WHERE session_id='parent' AND role='tool' AND json_extract(source_json,'$.sourceIds[0]')=?",
+        )
+        .get(toolTarget.id);
+      db.close();
+      assert.ok(receipt?.id);
+      const auxiliary = page.evaluate(
+        async ({ messageId, viewSelection, historyEpoch }) => {
+          const readId = crypto.randomUUID();
+          try {
+            await window.kiteNative!.request({
+              method: 'toolMessages.list',
+              generation: 1,
+              viewSelection,
+              historyEpoch,
+              readId,
+              messageIds: [messageId],
+            });
+          } finally {
+            await window.kiteNative!.request({
+              method: 'toolMessages.close',
+              generation: 1,
+              readId,
+            });
+          }
+        },
+        {
+          messageId: String(receipt.id),
+          viewSelection: selectedAgain.selection!.viewSelection!,
+          historyEpoch: selectedAgain.historyEpoch ?? 0,
+        },
+      );
+      void auxiliary.catch(() => {
+        /* Switching the parent cancels this lease. The HTTP gate verifies actual delivery. */
+      });
       const metadataGate = await until(
         () =>
           app.evaluate(() => {
@@ -1088,7 +1142,7 @@ try {
       }
       // The same verified parent can inspect its permission menu during a
       // refresh. No permission write may leave Main while the read is held.
-      const permission = page.locator('.composer[data-session-loading] [data-permission-trigger]');
+      const permission = page.locator('.composer [data-permission-trigger]');
       await permission.waitFor({ state: 'visible' });
       await page.waitForTimeout(300);
       assert.equal(await permission.isEnabled(), true);

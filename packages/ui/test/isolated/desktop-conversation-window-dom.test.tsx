@@ -1183,3 +1183,36 @@ test('cold async history gives the scroller its first content only when real row
     await f.close();
   }
 });
+
+test('select all invalidates retained sections of one long saved turn and includes every paragraph', async () => {
+  const f = await fixture(0);
+  try {
+    class Offscreen {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    Object.defineProperty(f.dom.window, 'IntersectionObserver', { value: Offscreen });
+    const paragraphs: Message[] = Array.from({ length: 96 }, (_, i) => ({
+      id: `a${i}`,
+      text: `Message ${i}.`,
+      role: 'assistant',
+      turnId: 'same',
+      settled: true,
+      finalReply: i === 95,
+    }));
+    await f.render({
+      messages: paragraphs,
+      windowHistory: true,
+      traceTurns: true,
+      historyEntryFacts: () => [],
+      plainHistoryFacts: [],
+    });
+    expect(f.host.querySelectorAll('[data-history-section-pending]').length).toBeGreaterThan(0);
+    const text = await f.selectAll();
+    for (const row of paragraphs) expect(text).toContain(row.text);
+    expect(f.host.querySelectorAll('[data-history-section-pending]').length).toBe(0);
+  } finally {
+    await f.close();
+  }
+});

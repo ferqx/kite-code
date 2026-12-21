@@ -619,6 +619,10 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 首窗已覆盖当前读取水位、且无需应用缓存变更时，主会话读者首次发布完整基线。SQLite 使用原公共记录位置确认续页，恰好填满一页也可一次读完。消息列始终按自然高度从顶部排版；跟随末尾时只在实际滚动范围内定位。放大窗口、收起工具和图片布局变化时继续使用同一规则。[主会话读者](../src/native-history.ts) · [视口回归](../../../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)
 
+[主会话历史](../src/native-history.ts)把缓存节点复用和正文可见性分开。首次返回时校验连接、Store、会话、历史代次、上下文、读取能力、序号上界与历史游标，不能通过离开时的执行状态推断当前版本。无窗口且无游标的旧服务仍保留原有只读预览。重连时已在阅读的正文继续遵守原有恢复规则。
+
+打开窗口期间，[尾部增量](../src/native-history-tail.ts)使用带 previews 的 changes 请求。[Main](../electron/caller/messages.ts)为其保留独立的可取消读取，不写入授权用的已观察消息或完整历史恢复凭据。只将完整、已核实且有界的批次叠加到当前显示。遇到跨页变更、大间隔、过期或失败时，完整读取继续核验并接管。后续历史页与索引按[主线程时间预算](../src/native-history-budget.ts)让出执行权，大批量首次基线通过 React 过渡提交。普通流式变更、撤销和选择保持原优先级。见[历史回归](../test/native-history.test.ts)和[真实服务回归](../test/isolated/native-history-incremental-http.test.ts)。
+
 主会话展示近期历史时，最新轮次仍在读取工具回执也能显示已核实的消息。[历史工具按需读取](../src/native-history-tool-demand.ts)保留原始时间线和读取水位。原输入、本地已完成 Run 和最终回复齐全时，先根据原工具调用或窗口回执判断能否延后构建工具行。普通文件读取、网页搜索、技能读取和无需环境或后台核对的前台命令可等展开时再补齐。缺少工具类型且仍有调用身份的旧记录按实际可见轮次核实。没有可靠归属、含独立卡片、写入、规划、后台任务、需要核实 Shell 环境或当前已观察到活动的轮次继续使用原读取路径。服务随历史页返回的事实仍按原身份核对，模型调用只用来选择读取时机。见[读取范围回归](../test/isolated/native-history-tool-demand.test.ts)。
 
 工具名称、目标、结果和操作资格继续来自原回执与当前选择。工具和文件目标在同一读取范围内[按帧合并中间更新](../src/native-history-publication.ts)，已完成的读取与失败直接发布，切换范围会撤销排队中的更新。最近的预览批次和 Shell 命令续页可先发布已核实的同批工具。工具组和详情逐层挂载，收起时不会被迟到结果重新打开。见[近期历史回归](../test/isolated/native-history-presentation-dom.test.tsx)和[大历史实窗回归](../test/initial-render-performance-browser-runner.fixture.ts)。

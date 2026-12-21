@@ -652,6 +652,7 @@ export function useConversationInput(
     const display =
       resolvedChoice?.identity === choiceIdentity ? resolvedChoice.display : undefined;
     composerSnapshots.current.set(imageScope(selection.storeId, selection.session.id), {
+      legacyHistory: !selection.canReadConversationWindow && selection.historyCursor === undefined,
       sourceId: composerSource.current!.id,
       storeId: selection.storeId,
       sessionId: selection.session.id,

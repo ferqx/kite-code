@@ -6,6 +6,7 @@ import { nativeRootPage } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
+  if (!(await toggle.count())) return;
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
@@ -20,6 +21,23 @@ async function readLastStoredSegment(page: import('playwright').Page) {
 }
 
 async function readFirstStoredMessage(page: import('playwright').Page) {
+  // Ordinary reading keeps only the viewport mounted. The same Select All
+  // command used by the desktop reader must materialize the entire timeline.
+  await page.locator('.history-panel .conversation-viewport').evaluate((node) => {
+    const handled = !node.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+    if (!handled) throw Error('history_selection_not_handled');
+  });
+  await page.waitForFunction(
+    () => document.querySelectorAll('article[data-message-id]').length === 5051,
+  );
+  assert.deepEqual(
+    await page
+      .locator('article[data-message-id]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-message-id'))),
+    Array.from({ length: 5051 }, (_, i) => 'stored-' + (i + 1)),
+  );
   await page
     .locator('article[data-message-id="stored-1"]')
     .getByText('STORED_SHORT_1', { exact: true })
@@ -80,28 +98,17 @@ try {
     .locator('[role="status"]')
     .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
     .waitFor();
+  assert.ok((await page.locator('article').count()) < 5051);
   await readFirstStoredMessage(page);
   eq(await page.locator('article').count(), 5051);
   phase('initial_complete_5051');
-  eq(
-    await page
-      .locator('article .typeset-chat > p')
-      .getByText('STORED_SHORT_1', { exact: true })
-      .count(),
-    1,
-  );
-  eq(
-    await page
-      .locator('article .typeset-chat > p')
-      .getByText('STORED_SHORT_5001', { exact: true })
-      .count(),
-    1,
-  );
+  eq(await page.locator('article').getByText('STORED_SHORT_1', { exact: true }).count(), 1);
+  eq(await page.locator('article').getByText('STORED_SHORT_5001', { exact: true }).count(), 1);
   eq((await page.locator('main').textContent())!.includes('LARGE_HISTORY_TAIL_5051'), true);
   eq(Number(await (await fetch(`${control}/count`)).text()), 0);
   phase('failed_refresh_begin');
   await app.evaluate(
-    `(()=>{const original=globalThis.fetch;globalThis.__historyOriginal=original;globalThis.__historyFail=true;globalThis.fetch=(input,init)=>{const request=new Request(input,init);if(globalThis.__historyFail&&request.method==='GET'&&['/sessions/s/messages','/sessions/s/message-changes'].some(path=>new URL(request.url).pathname.endsWith(path))){return Promise.reject(new TypeError('owned_history_page_failed'));}return original(input,init);};})()`,
+    `(()=>{const original=globalThis.fetch;globalThis.__historyOriginal=original;globalThis.__historyFail=true;globalThis.fetch=(input,init)=>{const request=new Request(input,init);if(globalThis.__historyFail&&request.method==='GET'&&['/sessions/s/messages','/sessions/s/conversation-window','/sessions/s/message-changes'].some(path=>new URL(request.url).pathname.endsWith(path))){return Promise.reject(new TypeError('owned_history_page_failed'));}return original(input,init);};})()`,
   );
   await page.evaluate(async () => {
     const facts = await window.kiteNative!.request({
@@ -137,7 +144,7 @@ try {
   phase('reload_complete');
   phase('held_refresh_begin');
   await app.evaluate(
-    `(()=>{globalThis.__historyHeld=false;globalThis.__historyRelease=undefined;globalThis.fetch=async(input,init)=>{const request=new Request(input,init),url=new URL(request.url);const response=await globalThis.__historyOriginal(input,init);if(!globalThis.__historyHeld&&url.pathname.endsWith('/sessions/s/messages')&&Number(url.searchParams.get('afterSeq'))>=200){globalThis.__historyHeld=true;await new Promise(resolve=>globalThis.__historyRelease=resolve);}return response;};})()`,
+    `(()=>{globalThis.__historyHeld=false;globalThis.__historyRelease=undefined;globalThis.fetch=async(input,init)=>{const request=new Request(input,init),url=new URL(request.url);const response=await globalThis.__historyOriginal(input,init);if(!globalThis.__historyHeld&&((url.pathname.endsWith('/sessions/s/messages')&&Number(url.searchParams.get('afterSeq'))>=200)||(url.pathname.endsWith('/sessions/s/conversation-window')&&url.searchParams.has('beforeSeq')))){globalThis.__historyHeld=true;await new Promise(resolve=>globalThis.__historyRelease=resolve);}return response;};})()`,
   );
   await page.evaluate(async () => {
     const facts = await window.kiteNative!.request({
@@ -189,7 +196,14 @@ try {
     ready: number;
     changes: number;
     posts: string[];
-    messages: { kind: string; session: string; after: string; upper: string; status?: number }[];
+    messages: {
+      kind: string;
+      session: string;
+      after: string;
+      before?: string;
+      upper: string;
+      status?: number;
+    }[];
     paused: boolean;
     held: boolean;
   };
@@ -257,6 +271,7 @@ try {
     if (switchDuringRead) {
       await until('globalThis.__nativeHistoryNetwork.held');
       eq(await app.evaluate('typeof globalThis.__nativeHistoryNetwork.releaseHistory'), 'function');
+      await readFirstStoredMessage(page);
       eq(await page.locator('article').count(), 5051);
       eq((await page.locator('main').textContent())!.includes('LARGE_HISTORY_TAIL_5051'), true);
       eq(await page.getByRole('button', { name: '发送明确的新轮次' }).isEnabled(), false);
@@ -284,25 +299,13 @@ try {
     }
     await readFirstStoredMessage(page);
     eq(await page.locator('article').count(), 5051);
-    eq(
-      await page
-        .locator('article .typeset-chat > p')
-        .getByText('STORED_SHORT_1', { exact: true })
-        .count(),
-      1,
-    );
-    eq(
-      await page
-        .locator('article .typeset-chat > p')
-        .getByText('STORED_SHORT_5001', { exact: true })
-        .count(),
-      1,
-    );
+    eq(await page.locator('article').getByText('STORED_SHORT_1', { exact: true }).count(), 1);
+    eq(await page.locator('article').getByText('STORED_SHORT_5001', { exact: true }).count(), 1);
     phase(`${gap}_history_complete_5051`);
     // The retained reading remains complete while a new baseline is in flight.
     // Wait for this reconnect's final stored page before inspecting its transport facts.
     await until(
-      `globalThis.__nativeHistoryNetwork.messages.slice(${before.messages.length}).some(r=>r.kind==='full' && r.session==='s' && Number(r.after)>=5001 && Number(r.upper)>=5051 && r.status===200)`,
+      `globalThis.__nativeHistoryNetwork.messages.slice(${before.messages.length}).some(r=>r.kind==='full' && r.session==='s' && (Number(r.after)>=5001||Number(r.before)<=49) && Number(r.upper)>=5051 && r.status===200)`,
     );
     const after = await network();
     eq(after.posts.length, before.posts.length + 1);
@@ -326,7 +329,10 @@ try {
       true,
     );
     eq(
-      reads.some((read) => Number(read.after) >= 5001 && Number(read.upper) >= 5051),
+      reads.some(
+        (read) =>
+          (Number(read.after) >= 5001 || Number(read.before) <= 49) && Number(read.upper) >= 5051,
+      ),
       true,
     );
     gapFacts.push({

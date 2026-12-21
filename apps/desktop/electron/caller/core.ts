@@ -234,6 +234,7 @@ export class NativeCaller {
     cursor: string;
   };
   observationUnavailable = false;
+  previewRead: NativeCaller['messageRead'];
   messageRead:
     | {
         readId: string;

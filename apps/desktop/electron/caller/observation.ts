@@ -44,6 +44,7 @@ export async function startObservation(this: NativeCaller) {
     this.toolMessages.release();
     this.interactionHistory.release();
     this.attachmentReads.release();
+    this.previewRead?.abort.abort();
     this.messageRead?.abort.abort();
     this.context.release();
     this.recovery.release();
@@ -126,6 +127,7 @@ export async function startObservation(this: NativeCaller) {
               this.admissionView = undefined;
               this.admissionRevision++;
               this.historyHead = undefined;
+              this.previewRead?.abort.abort();
               this.messageRead?.abort.abort();
             }
             readySeen = true;

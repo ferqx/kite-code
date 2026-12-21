@@ -171,6 +171,41 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
     )!;
     await until(() => caller!.state().selection?.viewLoading !== true);
     await Bun.sleep(120);
+    // A read-only change page may run while a recent-window lease is still
+    // open. Neither opening nor closing it can cancel the baseline in Main.
+    const tailCursor = reader!.state.cursor!;
+    const baseId = crypto.randomUUID(),
+      deltaId = crypto.randomUUID();
+    const common = {
+      method: 'messages' as const,
+      generation: 1,
+      sessionId: 's',
+      expectedStoreId: storeId,
+      previews: true as const,
+    };
+    const current = caller!.state().selection!;
+    await caller!.invoke({
+      ...common,
+      window: true,
+      readId: baseId,
+      upperSeq: current.session.nextSeq,
+      limit: 24,
+    });
+    const baseline = caller!.messageRead;
+    expect(baseline?.readId).toBe(baseId);
+    const changes = await caller!.invoke({
+      ...common,
+      readId: deltaId,
+      afterSeq: '0',
+      changes: { afterCursor: (BigInt(tailCursor) - 1n).toString(), upperCursor: tailCursor },
+    });
+    expect(changes).toHaveProperty('changes.nextCursor', tailCursor);
+    expect(caller!.previewRead?.readId).toBe(deltaId);
+    await caller!.invoke({ method: 'messages.close', generation: 1, readId: deltaId });
+    expect(caller!.messageRead).toBe(baseline);
+    expect(baseline!.abort.signal.aborted).toBe(false);
+    expect(caller!.previewRead).toBeUndefined();
+    await caller!.invoke({ method: 'messages.close', generation: 1, readId: baseId });
     const passiveStart = requests.length;
     await artifacts.publish({
       expectedStoreId: storeId,

@@ -47,6 +47,7 @@ export function resetEditedHistory(this: NativeCaller) {
   this.historyResume.clear();
   this.closeRecentHistory();
   this.historyHead = undefined;
+  this.previewRead?.abort.abort();
   this.messageRead?.abort.abort();
 }
 
@@ -597,6 +598,7 @@ export function releaseReads(
   this.imageReads.release();
   this.interactionHistory.release();
   this.closeRecentHistory();
+  this.previewRead?.abort.abort();
   this.messageRead?.abort.abort();
   this.messageRead = undefined;
   this.outputReads.release();

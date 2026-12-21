@@ -153,6 +153,14 @@ export function projectNativeAgentGroups(
   const operationGroups = new Map<string, OperationGroup>();
   const groupByCarrier = new Map<string, CreationGroup>();
   const groupedWaits = new Set<string>();
+  if (
+    !batches.length &&
+    !rows.some(
+      (row) =>
+        row.toolName && (agentOperations.has(row.toolName) || row.toolName === 'wait_agent_events'),
+    )
+  )
+    return { creationGroups, operationGroups, groupedWaits, messages: rows };
   const owners = new Map<string, string>();
   const representatives = new Map<number, DesktopMessage>();
   const positions = new Map(rows.map((row, index) => [rowKey(row), { index, row }]));

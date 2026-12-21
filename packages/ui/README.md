@@ -433,6 +433,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [Conversation](src/desktop/Conversation.tsx) 的消息视口使用 shadcn/ui Message Scroller。启用窗口历史时，[TanStack Virtual](src/desktop/conversation/use-conversation-virtualizer.ts) 按稳定条目身份确定挂载范围、测量行高并提供总高度。Message Scroller 提供视口和内容容器。首次打开窗口历史时，等消息准备好再挂载消息列与尾部占位，使用 `defaultScrollPosition="end"` 和仅作用于视口的 `data-pending-scroll` 样式完成初始定位。已有阅读位置或定向跳转时使用 `start`，由 Conversation 恢复锚点。后续滚动写入归 Conversation。其他历史可通过 `content-visibility` 推迟已知行高的离屏布局。首次构建长历史先挂载近期条目，较早的条目以可中断的 React 更新逐批插入。插入时跟随最新内容的视口留在尾部，手动阅读时保持当前消息的位置。键盘全选及消息刻度可立即补齐尚未挂载的已读条目。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。实际窗口验证见 [Desktop owner](../../apps/desktop/docs/conversation.md#大会话首次构建)。
 
+[会话索引](src/desktop/conversation/use-conversation-index.ts)独立维护工具归属、子任务和轮次状态，相关行与顺序不变时复用。超长轮次沿同一视口[按接近程度挂载](src/desktop/conversation/HistorySection.tsx)未访问的短中间正文和成功文件读取组。已挂载内容随原折叠面板保留，定向跳转和全文选择直接准备全部所需内容。单独的长纯文本段经[固定 Markdown 解析器](src/desktop/markdown-parser.ts)核实段落边界后还原原文及位置，含上下文语法的内容回退完整解析。
+
 会话工具、思考和轮次详情共用按展开状态挂载的内容。首开和恢复只为实际展开的内容建立 DOM，避免挂载时同步查询折叠动画样式。触发器关联同一内容 ID。打开短会话中的工具时保存当时的阅读位置，后续正文首次撑满视口也保持原位置，用户回到底部可恢复跟随。 [折叠内容](src/desktop/DeferredProcessContent.tsx) · [桌面回归](test/isolated/desktop-deferred-process.test.tsx)
 
 [阅读位置](src/desktop/conversation-window.ts)优先跟随视口顶部正在阅读的内容。顶部落在处理过程时，思考详情随后补齐也保持该过程的位置。顶部落在正文时，按原消息身份恢复。[滚动处理](src/desktop/conversation/use-conversation-state.tsx)让尚未投递的手动滚动先确定新位置，避免尺寸观察或流式更新抢先写回旧位置。首屏测量结束后，[输出文件卡](src/desktop/OutputFiles.tsx)只在自身数量发生变化时请求校正。[锚点回归](test/isolated/desktop-conversation-window.test.ts) · [滚动回归](test/isolated/desktop-conversation-scroll.test.tsx)
