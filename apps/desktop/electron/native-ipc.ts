@@ -857,16 +857,14 @@ export function registerNativeIpc(options: {
       } else if (request.method === 'outputs.preview.control') {
         caller.checkOutputGeneration(request.generation);
         if (!preview) throw Error('preview_replaced');
-        if (preview.isLocal(request.previewId, request.generation)) {
-          await preview.control(request.previewId, request.generation, request.control);
-          return { ok: true, value: null };
+        if (!preview.isLocal(request.previewId, request.generation)) {
+          const interaction = await preview.readInteraction(
+            request.previewId,
+            request.generation,
+            false,
+          );
+          caller.checkOutputScope(request.generation, interaction.target);
         }
-        const interaction = await preview.readInteraction(
-          request.previewId,
-          request.generation,
-          false,
-        );
-        caller.checkOutputScope(request.generation, interaction.target);
         value =
           (await preview.control(request.previewId, request.generation, request.control)) ?? null;
       } else if (request.method === 'outputs.preview.bounds') {

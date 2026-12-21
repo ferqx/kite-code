@@ -3,7 +3,7 @@ import type { OutputFileSummary } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { filePreviewFormat, previewOfficeKind } from './file-preview-format';
+import { previewOfficeKind } from './file-preview-format';
 import type { NativeBridge } from './native-bridge';
 import {
   type FilePreviewState,
@@ -57,6 +57,7 @@ function FilePreview(props: Props) {
   >('');
   const [retry, setRetry] = useState(0);
   const [previewMediaType, setPreviewMediaType] = useState<string>();
+  const [imageZoom, setImageZoom] = useState(false);
 
   const [interaction, setInteraction] = useState<OfficePreviewInteraction>();
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
@@ -138,6 +139,7 @@ function FilePreview(props: Props) {
     let cancelled = false;
     setStatus('loading');
     setPreviewMediaType(undefined);
+    setImageZoom(false);
     setIssue('');
     setInteraction(undefined);
     setPresentation(false);
@@ -307,6 +309,7 @@ function FilePreview(props: Props) {
         if (prepared && result.status === 'frame') await frame.load(result.url);
         if (cancelled || previewUnavailable) return;
         ready = prepared && (result.status === 'ready' || result.status === 'frame');
+        setImageZoom(prepared && result.status === 'ready' && result.imageZoom === true);
         setStatus(ready ? 'ready' : filePreviewFailure());
         if (ready) presentation.ready();
         if (ready && paged) {
@@ -397,7 +400,7 @@ function FilePreview(props: Props) {
         <NativePreviewToolbar
           name={file.name}
           reading={
-            filePreviewFormat(file.name, mediaType) === 'image' ? (
+            imageZoom ? (
               <NativeImageZoom
                 bridge={props.bridge}
                 generation={props.generation}

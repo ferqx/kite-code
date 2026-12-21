@@ -432,7 +432,7 @@ export class NativeOutputPreview {
             displayType === 'image/gif' &&
             display.animated &&
             Number(file.size) <= nativeImageDisplayOutputByteLimit;
-          active.hostedImage = !!active.target;
+          active.hostedImage = !!active.target || !!active.localHandleId;
           if (active.hostedImage) hostedImageScript = imageDisplayViewportScript(display, true);
           // Only the bounded display copy enters the preview manifest.
           const image = join(active.directory, 'display-image');
@@ -1044,7 +1044,12 @@ export class NativeOutputPreview {
       current();
       contentReady = true;
       sync();
-      return { kind: 'outputs.preview' as const, status: 'ready' as const, mediaType };
+      return {
+        kind: 'outputs.preview' as const,
+        status: 'ready' as const,
+        mediaType,
+        ...(active.hostedImage ? { imageZoom: true as const } : {}),
+      };
     } catch (error) {
       if (this.active === active) this.close(input.id);
       throw error;
@@ -1492,7 +1497,7 @@ export class NativeOutputPreview {
       throw Error('preview_replaced');
     active.check?.();
     if (command.kind === 'image-zoom') {
-      if (!active.target || !active.hostedImage || !active.view)
+      if ((!active.target && !active.localHandleId) || !active.hostedImage || !active.view)
         throw Error('preview_control_invalid');
       validateImageZoom(command);
       const state = await active.view.webContents.executeJavaScriptInIsolatedWorld(

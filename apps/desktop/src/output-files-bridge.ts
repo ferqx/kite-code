@@ -324,7 +324,7 @@ export type NativeOutputResult =
   | { kind: 'outputs.info'; file: OutputFileSummary }
   | { kind: 'outputs.page'; page: OutputFilesPage }
   | { kind: 'outputs.saved'; cancelled: boolean }
-  | { kind: 'outputs.preview'; status: 'ready'; mediaType?: string }
+  | { kind: 'outputs.preview'; status: 'ready'; mediaType?: string; imageZoom?: true }
   | { kind: 'outputs.preview'; status: 'unavailable' }
   | { kind: 'outputs.preview'; status: 'frame'; url: string; mediaType?: string };
 export function isOutputFileTarget(value: unknown): value is OutputFileTarget {

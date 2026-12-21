@@ -387,3 +387,166 @@ test('local PDF Enter dispatches each frozen request once while only receipts re
       else Reflect.deleteProperty(globalThis, key);
   }
 });
+
+test('local image toolbar uses verified capability and exact handle instead of the file name', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+  const keys = [
+    'window',
+    'document',
+    'navigator',
+    'HTMLElement',
+    'HTMLFormElement',
+    'DocumentFragment',
+    'NodeFilter',
+    'HTMLInputElement',
+    'Element',
+    'CustomEvent',
+    'Node',
+    'MutationObserver',
+    'getComputedStyle',
+    'IS_REACT_ACT_ENVIRONMENT',
+  ] as const;
+  const old = keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const key of keys)
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : Reflect.get(dom.window, key),
+    });
+  const { createRoot } = await import('react-dom/client');
+  const { NativeLocalFilePreview } = await import('../../src/native-local-file-preview');
+  const root = createRoot(document.getElementById('root')!);
+  const requests: NativeRequest[] = [];
+  const opened = new Map<string, ReturnType<typeof Promise.withResolvers<NativeResult>>>();
+  const oldZoom = Promise.withResolvers<NativeResult>();
+  let oldPreviewId: string | undefined;
+  const bridge = {
+    async request(request: NativeRequest): Promise<NativeResult> {
+      requests.push(request);
+      if (request.method === 'localPreview.open') {
+        const result = Promise.withResolvers<NativeResult>();
+        opened.set(request.handleId, result);
+        return result.promise;
+      }
+      if (request.method === 'outputs.preview.control' && request.control.kind === 'image-zoom') {
+        if (request.previewId === oldPreviewId && request.control.value === '1')
+          return oldZoom.promise;
+        return {
+          kind: 'outputs.preview.imageZoom',
+          zoom: { fit: true, scale: 0.5, minimum: 0.01 },
+        };
+      }
+      return null;
+    },
+  } as NativeBridge;
+  const show = async (handleId: string, generation = 1) =>
+    act(async () =>
+      root.render(
+        <NativeLocalFilePreview
+          bridge={bridge}
+          generation={generation}
+          target={{
+            kind: 'local-preview',
+            storeId: 'store',
+            sessionId: 'session',
+            handleId,
+            name: 'same.png',
+            mediaType: 'image/png',
+          }}
+        />,
+      ),
+    );
+  const imageZoom = () => document.querySelector<HTMLButtonElement>('[aria-label="图片缩放"]');
+  const toolbar = () => document.querySelector('.native-preview-toolbar')!;
+  try {
+    await show('first');
+    expect(imageZoom()).toBeNull();
+    const first = requests.find((r) => r.method === 'localPreview.open');
+    if (first?.method !== 'localPreview.open') throw Error('missing first preview');
+    oldPreviewId = first.previewId;
+    await act(async () =>
+      opened.get('first')!.resolve({
+        kind: 'outputs.preview',
+        status: 'ready',
+        mediaType: 'image/png',
+        imageZoom: true,
+      }),
+    );
+    expect(document.querySelectorAll('.native-preview-toolbar')).toHaveLength(1);
+    expect(toolbar().contains(imageZoom())).toBe(true);
+    expect(toolbar().querySelector('[aria-label="打开文件"]')).not.toBeNull();
+    expect(imageZoom()?.textContent).toBe('适应');
+    await act(async () =>
+      imageZoom()!.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', {
+          key: 'ArrowDown',
+          bubbles: true,
+        }),
+      ),
+    );
+    await act(async () =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent === '100% 原始大小')!
+        .click(),
+    );
+    expect(requests).toContainEqual({
+      method: 'outputs.preview.control',
+      generation: 1,
+      previewId: oldPreviewId,
+      control: { kind: 'image-zoom', value: '1' },
+    });
+    await show('second', 2);
+    expect(imageZoom()).toBeNull();
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: 'outputs.preview.close',
+        generation: 1,
+        previewId: oldPreviewId,
+      }),
+    );
+    await act(async () =>
+      opened.get('second')!.resolve({
+        kind: 'outputs.preview',
+        status: 'ready',
+        mediaType: 'image/tiff',
+      }),
+    );
+    await act(async () =>
+      oldZoom.resolve({
+        kind: 'outputs.preview.imageZoom',
+        zoom: { fit: false, scale: 1, minimum: 0.01 },
+      }),
+    );
+    expect(toolbar().querySelector('[aria-label="打开文件"]')).not.toBeNull();
+    expect(imageZoom()).toBeNull();
+    expect(
+      requests.filter((r) => r.method === 'outputs.preview.control' && r.generation === 2),
+    ).toHaveLength(0);
+    await show('third', 2);
+    await act(async () =>
+      opened.get('third')!.resolve({
+        kind: 'outputs.preview',
+        status: 'ready',
+        mediaType: 'image/png',
+        imageZoom: true,
+      }),
+    );
+    expect(imageZoom()?.textContent).toBe('适应');
+    const third = requests.find((r) => r.method === 'localPreview.open' && r.handleId === 'third');
+    if (third?.method !== 'localPreview.open') throw Error('missing third preview');
+    expect(third.previewId).not.toBe(oldPreviewId);
+    expect(requests).toContainEqual({
+      method: 'outputs.preview.control',
+      generation: 2,
+      previewId: third.previewId,
+      control: { kind: 'image-zoom', value: 'state' },
+    });
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of old)
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+  }
+});
