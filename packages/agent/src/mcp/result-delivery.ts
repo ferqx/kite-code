@@ -183,6 +183,63 @@ export function deliverMcpToolResult(
   );
 }
 
+/** Legacy complete resource/prompt bodies used this explicit external-data envelope.
+ * Do not treat arbitrary nested JSON/base64 as an image or follow the URI. */
+function legacyImagePayload(protocol: unknown, definitionId: string | undefined, index: number) {
+  const envelope = object(protocol);
+  const definition = definitionId?.replace(/^builtin\.mcp\//, '');
+  let selected: Record<string, unknown> | undefined;
+  let field: 'data' | 'blob' = 'data';
+  if (definition === 'mcp.resources.read' || definition === 'mcp.prompts.get') {
+    const request = object(envelope?.request);
+    const result = object(envelope?.result);
+    if (
+      envelope?.source !== 'external_mcp_data' ||
+      !object(envelope.binding) ||
+      !request ||
+      !result
+    )
+      return;
+    if (definition === 'mcp.resources.read') {
+      if (typeof request.uri !== 'string' || !Array.isArray(result.contents)) return;
+      selected = object(result.contents[index]);
+      if (selected?.uri !== request.uri) return;
+      field = 'blob';
+    } else {
+      if (typeof request.name !== 'string' || !Array.isArray(result.messages)) return;
+      const message = object(result.messages[index]);
+      if (message?.role !== 'user' && message?.role !== 'assistant') return;
+      selected = object(message.content);
+    }
+  } else {
+    const list = Array.isArray(protocol) ? protocol : envelope?.content;
+    if (!Array.isArray(list)) return;
+    selected = object(list[index]);
+  }
+  if (field === 'data') {
+    if (selected?.type === 'resource') {
+      selected = object(selected.resource);
+      field = 'blob';
+    } else if (selected?.type !== 'image') return;
+  }
+  const encoded = selected?.[field];
+  if (
+    typeof encoded !== 'string' ||
+    !isLocalImageMediaType(selected?.mimeType) ||
+    encoded.length > Math.ceil(imageLimit / 3) * 4
+  )
+    return;
+  const bytes = Buffer.from(encoded, 'base64');
+  if (
+    !bytes.length ||
+    bytes.length > imageLimit ||
+    bytes.toString('base64') !== encoded ||
+    !matchesImageType(bytes, selected.mimeType)
+  )
+    return;
+  return { bytes, mediaType: selected.mimeType };
+}
+
 export const mcpResultReadTool: ToolDefinition = {
   id: 'mcp.result.read',
   version: '1',
@@ -201,7 +258,7 @@ export const mcpResultReadTool: ToolDefinition = {
         type: 'integer',
         minimum: 0,
         description:
-          'Index of image block in a legacy inline MCP result, when no artifact_id exists.',
+          'Zero-based index of an original image block, resource contents entry or prompt message in a legacy MCP result, including its saved complete artifact. Omit artifact_id.',
       },
     },
   },
@@ -215,6 +272,11 @@ export const mcpResultReadTool: ToolDefinition = {
       !value ||
       typeof value.executionId !== 'string' ||
       (value.artifactId !== undefined && typeof value.artifactId !== 'string') ||
+      (value.imageIndex !== undefined &&
+        (typeof value.imageIndex !== 'number' ||
+          !Number.isSafeInteger(value.imageIndex) ||
+          value.imageIndex < 0 ||
+          value.artifactId !== undefined)) ||
       !context.artifacts
     )
       return fail();
@@ -253,11 +315,42 @@ export const mcpResultReadTool: ToolDefinition = {
       if (value.artifactId === undefined) {
         if (object(result.details)?.mcpDelivery === 1 && Array.isArray(result.artifactRefs))
           return fail();
-        const oldBody = object(result.modelContent)?.reference as ArtifactRef | undefined;
+        const modelContent = object(result.modelContent);
+        const oldBody = modelContent?.reference as ArtifactRef | undefined;
         if (oldBody?.scope?.kind === 'execution' && oldBody.scope.id === original.id) {
+          if (
+            value.imageIndex !== undefined &&
+            (modelContent?.kind !== 'artifact' ||
+              modelContent.encoding !== 'utf-8' ||
+              oldBody.mediaType !== 'application/json; charset=utf-8' ||
+              !Array.isArray(result.artifactRefs) ||
+              !result.artifactRefs.some((candidate) => {
+                const ref = object(candidate);
+                const scope = object(ref?.scope);
+                return (
+                  ref?.id === oldBody.id &&
+                  ref.mediaType === oldBody.mediaType &&
+                  ref.size === oldBody.size &&
+                  scope?.kind === 'execution' &&
+                  scope.id === original.id
+                );
+              }))
+          )
+            return fail();
           bytes = await context.artifacts.read(oldBody);
           mediaType = oldBody.mediaType;
+          if (value.imageIndex !== undefined) {
+            if (String(bytes.length) !== oldBody.size) return fail();
+            const payload = legacyImagePayload(
+              JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+              original.definitionId,
+              value.imageIndex as number,
+            );
+            if (!payload) return fail();
+            ({ bytes, mediaType } = payload);
+          }
         } else {
+          if (value.imageIndex !== undefined && result.modelContent !== undefined) return fail();
           if (typeof result.content !== 'string') return fail();
           if (value.imageIndex !== undefined) {
             let protocol: unknown;
@@ -266,23 +359,13 @@ export const mcpResultReadTool: ToolDefinition = {
             } catch {
               protocol = JSON.parse(result.content.split('\n').at(-1)!);
             }
-            const list = Array.isArray(protocol) ? protocol : object(protocol)?.content;
-            const selected =
-              Array.isArray(list) &&
-              typeof value.imageIndex === 'number' &&
-              Number.isSafeInteger(value.imageIndex)
-                ? object(list[value.imageIndex])
-                : undefined;
-            if (
-              selected?.type !== 'image' ||
-              typeof selected.data !== 'string' ||
-              !isLocalImageMediaType(selected.mimeType) ||
-              selected.data.length > Math.ceil(imageLimit / 3) * 4
-            )
-              return fail();
-            bytes = Buffer.from(selected.data, 'base64');
-            if (Buffer.from(bytes).toString('base64') !== selected.data) return fail();
-            mediaType = selected.mimeType;
+            const payload = legacyImagePayload(
+              protocol,
+              original.definitionId,
+              value.imageIndex as number,
+            );
+            if (!payload) return fail();
+            ({ bytes, mediaType } = payload);
           } else {
             bytes = new TextEncoder().encode(result.content);
             mediaType = 'text/plain; charset=utf-8';

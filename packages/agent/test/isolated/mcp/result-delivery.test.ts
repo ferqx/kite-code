@@ -5,7 +5,11 @@ import {
   deliverMcpToolResult,
   mcpResultReadTool,
 } from '../../../src/mcp/result-delivery';
-import { boundedMcpHistory } from '../../../src/mcp-result-presentation';
+import {
+  boundedMcpHistory,
+  isMcpResultDefinition,
+  mcpInlineResultBytes,
+} from '../../../src/mcp-result-presentation';
 import { toolImages } from '../../../src/tool-images';
 
 function fixture() {
@@ -430,4 +434,196 @@ test('legacy image inspection and subsequent scoped reread never needs remote RP
       )
     ).outcome,
   ).toBe('failed');
+});
+
+test('legacy complete resource and prompt artifacts deliver only their explicit original image, with text paging unchanged', async () => {
+  const { writer, data } = fixture();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const encoded = image.toString('base64');
+  const gif = Buffer.from([71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 0, 0, 0, 59]);
+  const resource = {
+    source: 'external_mcp_data',
+    binding: { serverId: 'fixture' },
+    request: { uri: 'fixture://image' },
+    result: {
+      contents: [
+        {
+          uri: 'fixture://image',
+          mimeType: 'text/plain',
+          text: 'complete text marker ' + 'x'.repeat(9000),
+        },
+        { uri: 'fixture://image', mimeType: 'image/png', blob: encoded },
+      ],
+    },
+  };
+  const prompt = {
+    source: 'external_mcp_data',
+    binding: { serverId: 'fixture' },
+    request: { name: 'legacy-prompt' },
+    result: {
+      messages: [
+        {
+          role: 'user',
+          content: { type: 'text', text: 'complete text marker ' + 'x'.repeat(9000) },
+        },
+        {
+          role: 'assistant',
+          content: { type: 'image', mimeType: 'image/gif', data: gif.toString('base64') },
+        },
+      ],
+    },
+  };
+  const records = new Map<string, PublicExecution>();
+  const reader = {
+    id: 'reader',
+    sessionId: 's',
+    originStoreId: 'store',
+    kind: 'tool',
+    definitionId: 'mcp.result.read',
+  } as unknown as PublicExecution;
+  const context = {
+    sessionId: 's',
+    executionId: 'reader',
+    artifacts: writer('reader'),
+    getExecution: async (id: string) => records.get(id) ?? (id === 'reader' ? reader : undefined),
+  } as ToolContext;
+  async function legacy(id: string, definitionId: string, body: Uint8Array) {
+    const ref = await writer(id).publish({
+      key: 'old-body',
+      content: body,
+      mediaType: 'application/json; charset=utf-8',
+    });
+    const record = {
+      id,
+      sessionId: 's',
+      originStoreId: 'store',
+      kind: 'tool',
+      definitionId,
+      extensionId: 'builtin.mcp',
+      status: 'succeeded',
+      authorization: { dispatched: true },
+      result: {
+        outcome: 'succeeded',
+        content: 'Complete external MCP data in the original scoped artifact.',
+        artifactRefs: [ref],
+        modelContent: { kind: 'artifact', reference: ref, encoding: 'utf-8' },
+      },
+    } as unknown as PublicExecution;
+    records.set(id, record);
+    return { record, ref };
+  }
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  for (const [id, definitionId, envelope, original, mediaType] of [
+    ['resource', 'mcp.resources.read', resource, image, 'image/png'],
+    ['prompt', 'builtin.mcp/mcp.prompts.get', prompt, gif, 'image/gif'],
+  ] as const) {
+    const { record } = await legacy(id, definitionId, bytes(envelope));
+    const originalReceipt = JSON.stringify(record.result);
+    const result = await mcpResultReadTool.execute({ executionId: id, imageIndex: 1 }, context);
+    expect(result.outcome).toBe('succeeded');
+    expect(result.content).toBe('Original MCP image.');
+    expect(result.modelImages?.[0]?.mediaType).toBe(mediaType);
+    expect(data.get(result.modelImages![0]!.id)).toEqual(original);
+    expect(JSON.stringify(record.result)).toBe(originalReceipt);
+    const page = await mcpResultReadTool.execute({ executionId: id, offset: 0 }, context);
+    expect(page.outcome).toBe('succeeded');
+    expect(page.content).toContain('complete text marker');
+    expect(page.details).toEqual({ nextOffset: 3072, eof: false });
+    expect(page.modelImages).toBeUndefined();
+    for (const imageIndex of [0, 2, -1, 0.5]) {
+      const failed = await mcpResultReadTool.execute({ executionId: id, imageIndex }, context);
+      expect(failed).toEqual({ outcome: 'failed', content: 'mcp_result_artifact_unavailable' });
+    }
+  }
+  // Legacy wrapper also existed inline below 8192 bytes.
+  const { record: inline } = await legacy('inline', 'mcp.resources.read', bytes(resource));
+  inline.result = {
+    outcome: 'succeeded',
+    content: JSON.stringify(resource),
+  } as PublicExecution['result'];
+  const reread = await mcpResultReadTool.execute({ executionId: 'inline', imageIndex: 1 }, context);
+  expect(reread.modelImages?.[0]?.mediaType).toBe('image/png');
+  expect(data.get(reread.modelImages![0]!.id)).toEqual(image);
+  const invalid = [
+    ['wrong-source', { ...resource, source: 'arbitrary' }],
+    [
+      'wrong-uri',
+      {
+        ...resource,
+        result: { contents: [{ ...resource.result.contents[1], uri: 'fixture://other' }] },
+      },
+    ],
+    [
+      'wrong-mime',
+      {
+        ...resource,
+        result: { contents: [{ ...resource.result.contents[1], mimeType: 'image/gif' }] },
+      },
+    ],
+    [
+      'broken-base64',
+      {
+        ...resource,
+        result: { contents: [{ ...resource.result.contents[1], blob: encoded + '!' }] },
+      },
+    ],
+    [
+      'oversize',
+      {
+        ...resource,
+        result: {
+          contents: [
+            {
+              ...resource.result.contents[1],
+              blob: 'A'.repeat(Math.ceil((8 * 1024 * 1024) / 3) * 4 + 4),
+            },
+          ],
+        },
+      },
+    ],
+  ] as const;
+  for (const [id, envelope] of invalid) {
+    await legacy(id, 'mcp.resources.read', bytes(envelope));
+    expect(await mcpResultReadTool.execute({ executionId: id, imageIndex: 0 }, context)).toEqual({
+      outcome: 'failed',
+      content: 'mcp_result_artifact_unavailable',
+    });
+  }
+  await legacy('bad-json', 'mcp.resources.read', new Uint8Array([0xff]));
+  expect(
+    await mcpResultReadTool.execute({ executionId: 'bad-json', imageIndex: 0 }, context),
+  ).toEqual({ outcome: 'failed', content: 'mcp_result_artifact_unavailable' });
+  const { record: unbound } = await legacy('unbound', 'mcp.resources.read', bytes(resource));
+  (unbound.result as { artifactRefs: unknown[] }).artifactRefs = [];
+  expect(
+    await mcpResultReadTool.execute({ executionId: 'unbound', imageIndex: 1 }, context),
+  ).toEqual({ outcome: 'failed', content: 'mcp_result_artifact_unavailable' });
+});
+
+test('shared presentation counts UTF-8 bytes and recognizes only existing MCP result definition shapes', () => {
+  const exact = '雪'.repeat(Math.floor(mcpInlineResultBytes / 3)) + 'x';
+  expect(Buffer.byteLength(exact)).toBe(mcpInlineResultBytes);
+  expect(boundedMcpHistory(exact, 'origin')).toBe(exact);
+  const oversized = boundedMcpHistory(exact + 'x', 'origin');
+  expect(oversized).toContain('read_mcp_result, execution_id=origin');
+  expect(oversized).not.toContain(exact);
+  for (const id of [
+    toolId,
+    toolId + '.task',
+    'builtin.mcp/mcp.resources.read',
+    'mcp.prompts.get',
+    'mcp.result.read',
+  ])
+    expect(isMcpResultDefinition(id)).toBe(true);
+  for (const id of [
+    undefined,
+    'mcp.connect',
+    'mcp.fixture.not-a-digest',
+    'other/mcp.resources.read',
+    'mcp.result.read.extra',
+  ])
+    expect(isMcpResultDefinition(id)).toBe(false);
 });
