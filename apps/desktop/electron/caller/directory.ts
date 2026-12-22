@@ -224,6 +224,7 @@ export function workspaceFolderPath(
       },
       workspace.rootUri,
       request.executionRootRevision,
+      this.workspaceChanges.selectedOverview()?.executionRootEpoch,
     );
     return fileURLToPath(root.rootUri);
   }

@@ -115,6 +115,7 @@ export class NativeWorkspaceChanges {
         ...(project.status ?? { repository: false, truncated: false, branchPending: true }),
         executionRootUri: project.rootUri,
         executionRootRevision: overview.rootRevision,
+        executionRootEpoch: overview.rootEpoch,
         filesRevision: project.filesRevision,
       }
     );
@@ -166,9 +167,9 @@ export class NativeWorkspaceChanges {
     const abort = new AbortController();
     const resolved = this.executionRoot
       ? this.executionRoot(scope, abort.signal)
-      : Promise.resolve({ rootUri: registered.rootUri, revision: undefined });
+      : Promise.resolve({ rootUri: registered.rootUri, revision: undefined, epoch: undefined });
     const bound = resolved.then(
-      ({ rootUri, revision }) => {
+      ({ rootUri, revision, epoch }) => {
         const selection = this.overviewSelection;
         const current = this.current();
         if (selection?.abort !== abort || !current || !sameChangeScope(scope, current)) return;
@@ -190,6 +191,7 @@ export class NativeWorkspaceChanges {
         }
         selection.project = project;
         selection.rootRevision = revision;
+        selection.rootEpoch = epoch;
         clearTimeout(this.projectWatchHandoff);
         this.projectWatchHandoff = undefined;
         if (this.activeProject !== project) {
@@ -475,7 +477,7 @@ export class NativeWorkspaceChanges {
   /** A durable session root change retires bytes and IDs from the preceding root. */
   invalidateExecutionRoot() {
     const previous = this.lease;
-    if (previous) this.observedExecutionRoot = undefined;
+    this.observedExecutionRoot = undefined;
     this.releaseSelection();
     if (previous)
       this.changed?.({

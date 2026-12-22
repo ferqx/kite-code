@@ -936,6 +936,9 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 
 [本机 Electron 工具循环夹具](../test/native-startup-worktree-electron-runner.fixture.ts)的 `--tool-cycle` 路径使用隔离项目、本机模拟模型及真实 Git。自动审核模式下核对创建并进入、默认 `pwd` 位于新树、退出后默认 `pwd` 回到原目录、右侧目录随会话变化，且来源未提交内容和新树文件都保留。该场景不访问用户模型登录态，也不代证 Windows 或真实模型的工具选择。
 
+
+环境和「变更」只采用属于当前 Service 执行代次的 Shell 观察。执行根变更后，旧工具结果仍保留，已失效的目录和差异不会覆盖当前内容。
+
 在仓库根运行 `bun apps/desktop/test/initial-render-performance-browser-runner.fixture.ts --growth`。仅隔离 Chrome 制品注入[增长采样](../test/conversation-growth.fixture.ts)，记录回切与随后追加的渲染线程任务时间、布局和脚本毫秒数，帧间隔及从触发到 MutationObserver 观察到正文的 P50、P95、最大值。后者不包含合成等待，分别测 messages.changed 和整页 changed。3600 条工具样本先展开最后一组和其中的 Shell，再分别统计完整投影、工具渲染与挂载、量测、滚动写入和元数据读取。
 
 [正文订阅](../src/native-history-display.ts)仅消费 NativeHistory 已核验的增量批次。完整基线中只有末条未完成的普通内联回复发生正文变化时，原消息对象对应的读者通过 React 外部存储立即接收首个变化，同帧后续通知合并到下一帧。历史游标仍由 NativeHistory 同步推进。结构、来源、窗口、终态和错误变化沿原状态通道交付并取消旧帧，批量历史安装保留可中断优先级。

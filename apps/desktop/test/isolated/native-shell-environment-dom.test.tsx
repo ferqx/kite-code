@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { act } from 'react';
+import { decodeNativeRequest } from '../../electron/decode-native-request';
 import { fixture } from './native-session-shell-dom.fixture';
 
 test('a verified Shell worktree binds the summary, changes and folder to one checkout', async () => {
@@ -176,5 +177,117 @@ test('a delayed selection snapshot cannot fold another project or put it back in
     expect(other.querySelector('.sidebar-fold')?.getAttribute('data-state')).toBe('open');
   } finally {
     await f.close();
+  }
+});
+
+test('committed root changes retire earlier Shell activity without another run and after reopening', async () => {
+  const f = fixture({
+    active: false,
+    workspaceGit: true,
+    openFolder: async () => {},
+  });
+  const checkout = `activity-${'a'.repeat(64)}` as const;
+  const request = f.bridge.request.bind(f.bridge);
+  let epoch = '1';
+  f.bridge.request = async (input) => {
+    const result = await request(input);
+    if (result && 'selection' in result && result.selection?.session.id === 'a') {
+      const git = result.selection.workspaceGit!;
+      return {
+        ...result,
+        selection: {
+          ...result.selection,
+          workspaceGit: {
+            ...git,
+            branch: epoch === '1' ? 'linked-root' : 'source-root',
+            executionRootUri: epoch === '1' ? git.executionRootUri : 'file:///workspace',
+            executionRootRevision: `root-${epoch}`,
+            executionRootEpoch: epoch,
+          },
+        },
+      };
+    }
+    if (input.method === 'messages' && result && 'messages' in result)
+      return {
+        ...result,
+        messages: result.messages.map((message) =>
+          message.id === 'm-a'
+            ? { ...message, role: 'tool' as const, sourceIds: ['prior-shell'] }
+            : message,
+        ),
+      };
+    if (
+      input.method === 'toolMessages.list' &&
+      input.messageIds.includes('m-a') &&
+      result &&
+      'kind' in result &&
+      result.kind === 'toolMessages.page'
+    )
+      return {
+        ...result,
+        entries: [
+          {
+            messageId: 'm-a',
+            executionId: 'prior-shell',
+            executionRootEpoch: '1',
+            definitionId: 'shell.execute',
+            definitionVersion: '1',
+            status: 'succeeded',
+            resultRevision: '1',
+            shellExecutionEnvironment: {
+              cwd: '/checkout-linked-activity',
+              branch: 'prior-shell-branch',
+              checkout,
+              rootUri: 'file:///checkout-linked-activity',
+            },
+          },
+        ],
+      };
+    return result;
+  };
+  const show = async () => {
+    const open = f.query<HTMLButtonElement>('[aria-label="显示会话摘要"]');
+    if (open) await act(async () => open.click());
+  };
+  const environment = () => f.query('.summary-folder-row')?.textContent ?? '';
+  const changeSummary = () => f.query('.summary-change-row')?.textContent ?? '';
+  try {
+    await f.render();
+    await show();
+    await f.until(() => environment().includes('/checkout-linked-activity'));
+    expect(f.host.textContent).not.toContain('切换工作树');
+    expect(f.host.textContent).not.toContain('回到项目目录');
+    await act(async () => {
+      epoch = '2';
+      f.refresh(false);
+    });
+    await f.until(
+      () => environment().includes('/workspace') && changeSummary().includes('source-root'),
+    );
+    expect(environment()).not.toContain('/checkout-linked-activity');
+    expect(changeSummary()).not.toContain('prior-shell-branch');
+    expect(f.requests.some(({ method }) => method === 'caller.submit')).toBe(false);
+    await f.click('b');
+    await f.click('a');
+    await show();
+    await f.until(
+      () => environment().includes('/workspace') && changeSummary().includes('source-root'),
+    );
+    expect(environment()).not.toContain('/checkout-linked-activity');
+  } finally {
+    await f.close();
+  }
+});
+
+test('former manual Worktree switches are not accepted over Desktop IPC', () => {
+  for (const target of ['source', 'worktree']) {
+    expect(() =>
+      decodeNativeRequest({
+        method: 'workspace.worktreeHandoff',
+        generation: 1,
+        viewSelection: 1,
+        target,
+      }),
+    ).toThrow('invalid_native_request');
   }
 });

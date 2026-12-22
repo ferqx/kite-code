@@ -94,6 +94,7 @@ export class NativeToolMessages {
     scope: NativeToolMessageScope,
     cwd: string,
     signal: AbortSignal,
+    epoch?: string,
   ) => Promise<
     string | null | undefined | NonNullable<NativeToolMessageFact['shellExecutionEnvironment']>
   >;
@@ -107,6 +108,7 @@ export class NativeToolMessages {
       scope: NativeToolMessageScope,
       cwd: string,
       signal: AbortSignal,
+      epoch?: string,
     ) => Promise<
       string | null | undefined | NonNullable<NativeToolMessageFact['shellExecutionEnvironment']>
     >,
@@ -916,24 +918,34 @@ export class NativeToolMessages {
       await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
       const branch = this.shellBranch;
-      const environments = new Map<string, { cwd: string; branch?: string | null }[]>();
+      const environments = new Map<
+        string,
+        {
+          cwd: string;
+          epoch?: string;
+          facts: NonNullable<NativeToolMessageFact['shellExecutionEnvironment']>[];
+        }
+      >();
       // A late poll can accompany a newer starter in the same page. Bound
       // branch reads to distinct directories rather than trusting message delivery order.
       for (const entry of [...entries].reverse()) {
         const environment = entry.shellExecutionEnvironment;
         if (!environment) continue;
-        const same = environments.get(environment.cwd);
-        if (same) same.push(environment);
-        else if (environments.size < 4) environments.set(environment.cwd, [environment]);
+        const epoch = entry.executionRootEpoch;
+        const key = JSON.stringify([environment.cwd, epoch]);
+        const same = environments.get(key);
+        if (same) same.facts.push(environment);
+        else if (environments.size < 4)
+          environments.set(key, { cwd: environment.cwd, epoch, facts: [environment] });
       }
       if (branch && environments.size) {
         const signal = AbortSignal.any([lease.abort.signal, AbortSignal.timeout(1200)]);
         await Promise.all(
-          [...environments].map(async ([cwd, same]) => {
+          [...environments.values()].map(async ({ cwd, epoch, facts }) => {
             try {
-              const observed = await branch(scope, cwd, signal);
+              const observed = await branch(scope, cwd, signal, epoch);
               if (observed !== undefined)
-                for (const value of same) {
+                for (const value of facts) {
                   if (observed !== null && typeof observed === 'object')
                     Object.assign(value, observed);
                   else value.branch = observed;

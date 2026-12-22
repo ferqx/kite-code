@@ -129,8 +129,28 @@ export function executionResponse(execution: ExecutionRecord | SessionStateExecu
       : execution;
   // A Tool's model-facing arguments are display facts. Never publish Model
   // request bodies, credential-bearing Job programs or recovery manifests here.
-  if (execution.kind === 'tool')
-    return { ...publicExecution, toolCallId: execution.callId, toolInput: execution.input };
+  if (execution.kind === 'tool') {
+    const root =
+      source && typeof source === 'object' && !Array.isArray(source)
+        ? source.executionRoot
+        : undefined;
+    // Project only the sealed generation, never the private decision source or its path.
+    const epoch =
+      root &&
+      typeof root === 'object' &&
+      !Array.isArray(root) &&
+      root.sessionId === execution.sessionId &&
+      typeof root.epoch === 'string' &&
+      /^(0|[1-9][0-9]{0,18})$/.test(root.epoch)
+        ? root.epoch
+        : undefined;
+    return {
+      ...publicExecution,
+      toolCallId: execution.callId,
+      toolInput: execution.input,
+      ...(epoch !== undefined && { executionRootEpoch: epoch }),
+    };
+  }
   const result = execution.result;
   if (!result || typeof result !== 'object' || Array.isArray(result) || !result.modelOutput)
     return publicExecution;

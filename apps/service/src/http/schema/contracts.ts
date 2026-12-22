@@ -1364,6 +1364,7 @@ export const schemas = {
     cancelWithParent: z.boolean().optional(),
     toolCallId: z.string().min(1).max(512).optional(),
     toolInput: json.optional(),
+    executionRootEpoch: sequence.optional(),
     mcpDisplay: z
       .object({
         server: z.string().max(128),
@@ -1662,5 +1663,6 @@ export const schemas = {
     workspaceId: id,
     rootUri: z.string().min(1).max(8192).startsWith('file://'),
     revision: z.string().regex(/^[a-f0-9]{64}$/),
+    epoch: sequence.optional(),
   }),
 };
