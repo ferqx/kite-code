@@ -94,6 +94,9 @@ test('only a qualified attached Mac Shell Tool can offer its proof for an exact 
     worktree: async () => {
       throw Error('Unexpected separate bridge');
     },
+    mcpConnection: async () => {
+      throw Error('Unexpected MCP bridge');
+    },
     shell: async (proof: Json) => {
       proofs.push(proof);
       return null;

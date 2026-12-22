@@ -43,6 +43,7 @@ export interface ToolBehaviorContext {
 export interface ParentAuthorizationBridge {
   worktree(): Promise<import('./storage/port').AutoAuthorizationEvidence | null>;
   shell(proof: Json): Promise<import('./storage/port').AutoAuthorizationEvidence | null>;
+  mcpConnection(proof: Json): Promise<import('./storage/port').AutoAuthorizationEvidence | null>;
 }
 /** Core owns this private preparation until dispatch or disposal. It is never serialized. */
 export interface PreparedToolExecution {

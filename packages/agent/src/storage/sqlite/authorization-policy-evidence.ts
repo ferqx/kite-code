@@ -5,7 +5,7 @@ import {
 } from '../../authorization-check-input';
 import type { PermissionDecision } from '../../extensions';
 import { canonicalJson } from '../../json';
-import { isShellHandoffContract } from '../../permission-grants';
+import { isShellHandoffContract, selectedApprovalOption } from '../../permission-grants';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
 import { isAutoWorktreeDecision } from '../../permissions/worktree-authorization';
 import { shellOperationKey } from '../../shell-input';
@@ -664,6 +664,150 @@ function verifyShellSource(db: SqliteOperations, parent: Row, accepted: Record<s
   verifyPermissionGrantDispatch(db, input);
 }
 
+/** A one-time permit for exactly the opening Job of a manually selected workspace stdio connection. */
+export function mcpHumanConnectionBoundary(
+  db: SqliteOperations,
+  target: Row,
+  decision: PermissionDecision,
+  proof: Json,
+) {
+  const witness = obj(proof);
+  const parent = target.parent_execution_id
+    ? db.row('SELECT * FROM execution WHERE id=?', target.parent_execution_id)
+    : undefined;
+  if (
+    !parent?.dispatched ||
+    parent.cancel_requested ||
+    !['dispatching', 'running'].includes(String(parent.state)) ||
+    parent.run_id === null ||
+    (target.run_id !== null && target.run_id !== parent.run_id) ||
+    target.root_session_id !== parent.root_session_id ||
+    !sameScope(target, parent) ||
+    parent.adapter_id !== 'mcp.connect' ||
+    parent.definition_version !== '1' ||
+    target.adapter_id !== 'mcp.source.connection' ||
+    target.definition_version !== '1' ||
+    target.cancel_with_parent ||
+    !trustedParentBridge(db, target, parent, proof) ||
+    !parent.dispatch_authorization_json ||
+    witness.childInputDigest !== hash(JSON.parse(String(target.intent_json))) ||
+    !decision.snapshot ||
+    !decision.approval ||
+    decision.allowed ||
+    decision.check ||
+    decision.reason !== 'approval_required' ||
+    db.row(
+      "SELECT id FROM execution WHERE kind='job' AND parent_execution_id=? AND id<>? LIMIT 1",
+      parent.id!,
+      target.id!,
+    )
+  )
+    throw new AgentError('authorization_policy_unverifiable');
+  const parentOrigin = db.row(
+    'SELECT subject_id, cancelled FROM command WHERE id=?',
+    parent.origin_command_id!,
+  );
+  const jobOrigin = db.row('SELECT * FROM command WHERE id=?', target.origin_command_id!);
+  const job = parsed(target.intent_json),
+    parentInput = parsed(parent.intent_json);
+  const operation = parsed(jobOrigin?.request_json);
+  if (
+    !parentOrigin ||
+    parentOrigin.cancelled ||
+    jobOrigin?.kind !== 'operation.job' ||
+    jobOrigin.extension_id !== 'builtin.mcp' ||
+    jobOrigin.scope_kind !== 'session' ||
+    jobOrigin.scope_id !== target.session_id ||
+    jobOrigin.origin_store_id !== parent.origin_store_id ||
+    jobOrigin.subject_id !== parentOrigin.subject_id ||
+    jobOrigin.cancelled ||
+    operation.kind !== 'operation.job' ||
+    operation.extensionId !== 'builtin.mcp' ||
+    operation.cancellation !== 'detached' ||
+    operation.definitionId !== target.adapter_id ||
+    operation.definitionVersion !== target.definition_version ||
+    operation.parentExecutionId !== parent.id ||
+    operation.operationKey !== jobOrigin.operation_key ||
+    operation.operationKey !== `connection/${job.serverId}/${job.key}` ||
+    canonicalJson(operation.input!) !== target.intent_json ||
+    typeof job.serverId !== 'string' ||
+    job.serverId !== parentInput.serverId ||
+    job.originStoreId !== parent.origin_store_id ||
+    job.configDigest !== witness.configDigest ||
+    job.captureDigest !== witness.captureDigest ||
+    job.parentExecutionId !== parent.id ||
+    job.parentInputDigest !== witness.parentInputDigest
+  )
+    throw new AgentError('authorization_policy_unverifiable');
+  const accepted = parsed(parent.dispatch_authorization_json);
+  if (
+    accepted.allowed !== true ||
+    typeof accepted.interactionId !== 'string' ||
+    accepted.grant ||
+    accepted.policyEvidenceId ||
+    accepted.checkExecutionId ||
+    accepted.executionConfirmation ||
+    accepted.inputDigest !== witness.parentInputDigest ||
+    !sameWorktreeJson(accepted.controlReads, decision.controlReads)
+  )
+    throw new AgentError('authorization_policy_unverifiable');
+  for (const [snapshot, execution] of [
+    [accepted.snapshot!, parent],
+    [decision.snapshot as unknown as Json, target],
+  ] as const) {
+    const leaves = [
+      ...dispatchScopeLeaves(
+        snapshot as unknown as NonNullable<DispatchInput['authorization']['snapshot']>,
+        'authorization_policy_unverifiable',
+      ),
+    ];
+    if (leaves.length !== 1) throw new AgentError('authorization_policy_unverifiable');
+    const [{ namespace, data }] = leaves as [(typeof leaves)[number]];
+    const capability = obj(data.capability);
+    if (
+      namespace !== 'builtin.permissions' ||
+      data.mode !== 'accept_edits' ||
+      data.workspaceTrust !== true ||
+      capability.hardAllowed !== true ||
+      capability.kind !== execution.kind ||
+      capability.definitionId !== execution.adapter_id ||
+      capability.definitionVersion !== execution.definition_version ||
+      capability.autoReviewKey !== witness.operationDigest
+    )
+      throw new AgentError('authorization_policy_unverifiable');
+  }
+  if (
+    !sameWorktreeJson(
+      bridgePolicy(accepted.snapshot!),
+      bridgePolicy(decision.snapshot as unknown as Json),
+    )
+  )
+    throw new AgentError('authorization_policy_unverifiable');
+  const approval = db.row(
+    'SELECT request_json, answer_json FROM interaction WHERE id=?',
+    accepted.interactionId,
+  );
+  const recorded = parsed(approval?.request_json),
+    answer = parsed(approval?.answer_json);
+  const oldSource = obj(obj(recorded.policy).mcpConnectionApproval);
+  const newSource = obj(obj(decision.approval.request).mcpConnectionApproval);
+  if (
+    oldSource.serverId !== job.serverId ||
+    oldSource.sourceKind !== 'workspace' ||
+    !sameWorktreeJson(oldSource, newSource) ||
+    answer.kind !== 'approval' ||
+    answer.decision !== 'approve' ||
+    selectedApprovalOption(recorded, answer.optionId).kind !== 'once'
+  )
+    throw new AgentError('authorization_policy_unverifiable');
+  verifyInteractionDispatch(db, parent, {
+    expectedStoreId: String(parent.origin_store_id),
+    executionId: String(parent.id),
+    authorization: accepted,
+  } as unknown as DispatchInput);
+  return { parent };
+}
+
 function evidence(
   db: SqliteOperations,
   id: string,
@@ -687,6 +831,17 @@ function evidence(
     )
       throw new AgentError('authorization_policy_changed');
     verifyShellSource(db, boundary.parent, boundary.accepted);
+  } else if (source.kind === 'mcp_connection') {
+    const decision = obj(payload.mcpDecision) as unknown as PermissionDecision;
+    const boundary = mcpHumanConnectionBoundary(db, target, decision, payload.parentProof!);
+    if (
+      payload.reason !== 'parent_review' ||
+      source.targetExecutionId !== boundary.parent.id ||
+      payload.policyRevision !== decision.revision ||
+      !sameWorktreeJson(payload.snapshot, decision.snapshot) ||
+      !sameWorktreeJson(payload.controlReads, decision.controlReads)
+    )
+      throw new AgentError('authorization_policy_changed');
   } else if (source.kind === 'worktree') {
     const decision = obj(payload.worktreeDecision) as unknown as PermissionDecision;
     const boundary = worktreeAuthorizationBoundary(db, target, decision);
@@ -979,6 +1134,39 @@ export function resolveShellAuthorization(
       requestedSnapshot: input.decision.snapshot as unknown as Json,
       reason: 'parent_review',
       source: { kind: 'shell', targetExecutionId: String(boundary.parent.id) },
+    };
+    return persistParentAuthorization(db, target, payload, input.decision);
+  });
+}
+
+export function resolveMcpConnectionAuthorization(
+  db: SqliteOperations,
+  input: Parameters<Store['resolveMcpConnectionAuthorization']>[0],
+): AutoAuthorizationEvidence | null {
+  return db.tx(() => {
+    const target = currentTarget(db, input);
+    let boundary: ReturnType<typeof mcpHumanConnectionBoundary>;
+    try {
+      boundary = mcpHumanConnectionBoundary(db, target, input.decision, input.proof);
+    } catch {
+      // No exact human proof: fall back to this Job's own policy, never to allow.
+      return null;
+    }
+    const payload: Json = {
+      targetExecutionId: String(target.id),
+      inputDigest: hash(JSON.parse(String(target.intent_json))),
+      sourceDigest: hash(JSON.parse(String(target.decision_source_json))),
+      ownerGeneration: String(target.owner_generation),
+      policyRevision: input.decision.revision,
+      operationKey: obj(input.proof).operationDigest!,
+      autoContext: autoAuthorizationContext(db, target),
+      mcpDecision: input.decision as unknown as Json,
+      parentProof: input.proof,
+      controlReads: (input.decision.controlReads as unknown as Json) ?? null,
+      snapshot: input.decision.snapshot as unknown as Json,
+      requestedSnapshot: input.decision.snapshot as unknown as Json,
+      reason: 'parent_review',
+      source: { kind: 'mcp_connection', targetExecutionId: String(boundary.parent.id) },
     };
     return persistParentAuthorization(db, target, payload, input.decision);
   });
@@ -1497,7 +1685,7 @@ export function authorizationPolicyObservation(
       sourceExecutionId: string | undefined,
       checkExecutionId: string | undefined;
     for (let depth = 0; depth < 5; depth++) {
-      if (source.kind === 'worktree') {
+      if (source.kind === 'worktree' || source.kind === 'mcp_connection') {
         sourceExecutionId = String(source.targetExecutionId);
         const parent = db.row(
           'SELECT dispatch_authorization_json FROM execution WHERE id=?',

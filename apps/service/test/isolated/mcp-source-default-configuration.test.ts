@@ -603,7 +603,43 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
   return f;
 }
 
-test('named lookup of an unapproved workspace MCP stays read-only until explicit source approval', async () => {
+test('MCP connection approvals carry only exact display facts before transport opens', async () => {
+  const f = await fixture({ ask: true });
+  try {
+    await f.submit();
+    const outer = await f.pending();
+    for (const [expectedId, current] of [
+      ['mcp.connect', outer],
+      [mcpSourceConnectionJobId, undefined],
+    ] as const) {
+      const approval = current ?? (await f.pending());
+      expect(approval.definitionId).toBe(expectedId);
+      const request = approval.request as {
+        policy: { mcpConnectionApproval: Record<string, unknown> };
+      };
+      expect(request.policy.mcpConnectionApproval).toEqual({
+        serverId: expect.any(String),
+        serverName: 'owned',
+        sourceKind: 'user',
+      });
+      expect(f.rpc).toEqual([]);
+      if (current) await f.approve(approval);
+      else {
+        await f.client.answerInteraction('s', approval.id, {
+          expectedStoreId: f.expectedStoreId,
+          commandId: 'deny-after-reading-display',
+          expectedRevision: approval.revision,
+          answer: { kind: 'approval', decision: 'deny' },
+        });
+      }
+    }
+    expect(f.effects).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('named lookup of an unapproved workspace MCP never falls through and explicit approval allows a new run', async () => {
   const f = await fixture();
   try {
     const configFolder = join(f.workspace, '.kite-code');
@@ -668,6 +704,16 @@ test('named lookup of an unapproved workspace MCP stays read-only until explicit
         ).toBe(false);
       }
     }
+    await f.submit('approved-project');
+    const run = await f.done();
+    expect(run.status).toBe('completed');
+    expect(f.effects).toBe(1);
+    expect(f.rpc).toEqual(['server/discover', 'initialize', 'tools/list', 'tools/call']);
+    const call = (await f.store.listExecutions('s')).find(
+      (e) => e.runId === run.id && e.definitionId.startsWith(`mcp.${workspaceServer.id}.`),
+    );
+    expect(call?.status).toBe('succeeded');
+    expect(JSON.stringify(call?.result)).toContain('actual effect once');
   } finally {
     await f.close();
   }

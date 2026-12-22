@@ -21,6 +21,7 @@ import {
 } from '../authorization-check';
 import {
   resolveAutoAuthorization,
+  resolveMcpConnectionAuthorization,
   resolveShellAuthorization,
   resolveWorktreeAuthorization,
 } from '../authorization-policy-evidence';
@@ -180,6 +181,11 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       return resolveShellAuthorization(
         this,
         args[0] as Parameters<Store['resolveShellAuthorization']>[0],
+      );
+    case 'resolveMcpConnectionAuthorization':
+      return resolveMcpConnectionAuthorization(
+        this,
+        args[0] as Parameters<Store['resolveMcpConnectionAuthorization']>[0],
       );
     case 'readExecutionEvidence':
       return readExecutionEvidence(this, args[0] as Parameters<Store['readExecutionEvidence']>[0]);

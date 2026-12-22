@@ -238,6 +238,47 @@ function mcpApprovalSummary(policy: unknown): string | undefined {
   }
   return undefined;
 }
+const mcpSourceLabels = {
+  user: 'approvalSourcePersonal',
+  workspace: 'approvalSourceWorkspace',
+  managed_plugin: 'fromPlugins',
+  programmatic: 'approvalSourceBuiltIn',
+} as const;
+
+function mcpConnectionApprovalSummary(
+  policy: unknown,
+  definitionId: string,
+  definitionVersion: string,
+  input: Record<string, unknown> | undefined,
+): string | undefined {
+  const serverId = input?.serverId;
+  if (typeof serverId !== 'string' || !serverId) return;
+  const builtin = definitionId === 'mcp.connect' || definitionId === 'mcp.source.connection';
+  const staticConnection =
+    /^[a-f0-9]{64}$/u.test(definitionVersion) &&
+    input?.configDigest === definitionVersion &&
+    definitionId === `mcp.connection.${serverId}`;
+  if (!(builtin && definitionVersion === '1') && !staticConnection) return;
+  const pending = [policy];
+  while (pending.length) {
+    const entry = object(pending.pop());
+    if (!entry) continue;
+    if (Array.isArray(entry.policies)) pending.push(...entry.policies);
+    if (entry.kind === 'approval_after_check_timeout') pending.push(entry.originalRequest);
+    const fact = object(entry.mcpConnectionApproval);
+    const name = plainApprovalText(fact?.serverName, 200);
+    const source = fact?.sourceKind;
+    if (
+      fact?.serverId === serverId &&
+      name &&
+      typeof source === 'string' &&
+      Object.hasOwn(mcpSourceLabels, source)
+    )
+      return `${name} · ${displayText('settings', mcpSourceLabels[source as keyof typeof mcpSourceLabels])}`;
+  }
+  return undefined;
+}
+
 function shellOnceLabel(policy: ReturnType<typeof approvalPolicy>) {
   if (policy.macosGui) return displayText('activity', 'allowGraphicalExecutionThisTimeOnly');
   if (policy.nativeWindows) return displayText('activity', 'justThisOnce');
@@ -560,6 +601,14 @@ export function NativeApproval({
       ? plainApprovalText(input.query, 1024)
       : undefined;
   const mcpSummary = exact && ordinaryMcp ? mcpApprovalSummary(policy) : undefined;
+  const mcpConnectionSummary = exact
+    ? mcpConnectionApprovalSummary(
+        policy,
+        interaction.definitionId,
+        interaction.definitionVersion,
+        input,
+      )
+    : undefined;
   const allowedOptions = ordinaryMcp
     ? options.filter(
         (o) =>
@@ -621,6 +670,7 @@ export function NativeApproval({
       ? (searchQuery ?? (exact ? uiText('couldNotVerifySearch') : unavailableSummary))
       : mcp
         ? (mcpSummary ??
+          mcpConnectionSummary ??
           (exact ? (ordinaryMcp ? uiText('toolUnavailable') : '') : unavailableSummary))
         : worktree
           ? treeOperation === 'exit'
@@ -661,6 +711,7 @@ export function NativeApproval({
     search || mcp || generation
       ? (searchQuery ??
         mcpSummary ??
+        mcpConnectionSummary ??
         (imagePrompt ? plainApprovalText(input?.prompt, 32000) : undefined))
       : worktree
         ? worktreeTarget

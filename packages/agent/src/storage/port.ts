@@ -1268,6 +1268,9 @@ export interface Store {
       proof: Json;
     },
   ): Promise<AutoAuthorizationEvidence | null>;
+  resolveMcpConnectionAuthorization(
+    input: Parameters<Store['resolveShellAuthorization']>[0],
+  ): Promise<AutoAuthorizationEvidence | null>;
   readExecutionEvidence(
     input: ExecutionEvidenceStoreInput,
   ): Promise<import('../business/execution-evidence').ExecutionEvidencePage>;

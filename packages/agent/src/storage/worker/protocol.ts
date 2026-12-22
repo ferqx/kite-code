@@ -199,6 +199,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'resolveAutoAuthorization',
   'resolveWorktreeAuthorization',
   'resolveShellAuthorization',
+  'resolveMcpConnectionAuthorization',
   'readExecutionEvidence',
   'prepareAuthorizationCheck',
   'dispatchAuthorizationCheck',

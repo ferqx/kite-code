@@ -1584,16 +1584,22 @@ test('MCP approval uses the same concrete action name as original tool-message r
     'mcp.result.read',
   ];
   const answers: unknown[] = [];
-  const render = (definitionId: string, definitionVersion = '1', input: ApprovalJson = {}) => {
+  const render = (
+    definitionId: string,
+    definitionVersion = '1',
+    input: ApprovalJson = {},
+    policy: ApprovalJson = { reason: 'approval_required', effects: ['network'] },
+    requestVersion = definitionVersion,
+  ) => {
     const original = {
       ...card,
       definitionId,
       definitionVersion,
       request: {
         definitionId,
-        definitionVersion,
+        definitionVersion: requestVersion,
         input,
-        policy: { reason: 'approval_required', effects: ['network'] },
+        policy,
         options: [displayOnlyOnce],
       },
     } as Interaction;
@@ -1649,6 +1655,31 @@ test('MCP approval uses the same concrete action name as original tool-message r
     expect(f.host.textContent).not.toContain('mcp.nonexistent');
     await render('mcp.connection.docs', version, { serverId: 'wrong', configDigest: version });
     expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('MCP 操作');
+    const fact = {
+      serverId: 'docs',
+      serverName: 'Docs integration',
+      sourceKind: 'workspace',
+      privateDetail: 'PRIVATE_TRANSPORT',
+    };
+    const named = { mcpConnectionApproval: fact };
+    const input = { serverId: 'docs', serverName: 'UNTRUSTED_INPUT_NAME' };
+    await render('mcp.connect', '1', input, named);
+    expect(f.host.textContent).toContain('Docs integration · 工作区配置');
+    expect(f.host.textContent).not.toMatch(/PRIVATE_TRANSPORT|UNTRUSTED_INPUT_NAME/);
+    await render('mcp.source.connection', '1', input, {
+      kind: 'approval_after_check_timeout',
+      originalRequest: named,
+    });
+    expect(f.host.textContent).toContain('Docs integration · 工作区配置');
+    for (const [definition, candidate, supplied, requestVersion] of [
+      ['mcp.connect', { serverId: 'different' }, named, '1'],
+      ['mcp.connect', input, named, '2'],
+      ['mcp.connect', input, { mcpConnectionApproval: { ...fact, sourceKind: 'unknown' } }, '1'],
+      ['mcp.tools.search', input, named, '1'],
+    ] as const) {
+      await render(definition, '1', candidate, supplied, requestVersion);
+      expect(f.host.textContent).not.toContain('Docs integration');
+    }
   } finally {
     await f.close();
   }

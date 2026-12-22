@@ -9,7 +9,7 @@ import {
   type RuntimeOptions,
   type TrustedToolBehavior,
 } from '@kite-ai/agent';
-import type { ModelConfiguration } from '@kite-ai/agent/config';
+import { type ModelConfiguration, mcpCanonical } from '@kite-ai/agent/config';
 import type { AuthorizationRequest, Extension, Json, Permissions } from '@kite-ai/agent/extensions';
 import { imageGenerationExtensionId, imageGenerationToolId } from '@kite-ai/agent/files';
 import { mcpModelInputHint, mcpSourceConnectionJobId } from '@kite-ai/agent/mcp';
@@ -573,6 +573,7 @@ export function createDefaultPermissionConfiguration(options: {
     readOnlyDefinitions: readonly (CapabilityIdentity & { kind: 'tool' })[];
     recoveryRunIdentity?: { runId: string; sessionId: string };
     mcpConnectionReviewHandoff?: boolean;
+    mcpHumanConnectionReviewHandoff?: boolean;
     shellReviewEquivalence?: boolean;
     /** Frozen per-Run default; absence preserves legacy/custom review semantics. */
     defaultAutoReview?: 'shell_risk';
@@ -635,6 +636,55 @@ export function createDefaultPermissionConfiguration(options: {
         ? facts
         : undefined;
     }
+    const mcpConnectTool =
+      input.mcpHumanConnectionReviewHandoff &&
+      mcpConnectionJob &&
+      mcp.extension?.tools?.find((tool) => tool.id === 'mcp.connect' && tool.version === '1');
+    const mcpHumanBehavior: TrustedToolBehavior[] = mcpConnectTool
+      ? [
+          {
+            capability: { kind: 'tool', definitionId: mcpConnectTool.id, definitionVersion: '1' },
+            definition: mcpConnectTool,
+            contractRef: 'builtin.mcp.connection-human-parent.v1',
+            configurationDigest: createHash('sha256')
+              .update('builtin.mcp.connection-human-parent.v1')
+              .digest('hex'),
+            async authorizeChild(request, decision, context, bridge) {
+              if (
+                !decision.approval ||
+                decision.allowed ||
+                decision.check ||
+                decision.reason !== 'approval_required'
+              )
+                return null;
+              const parent = context.parent;
+              const evidence = await mcpConnectionReview(request);
+              if (
+                !parent ||
+                !evidence ||
+                evidence.facts.selectionOrigin !== 'workspace' ||
+                evidence.parentExecutionId !== parent.executionId ||
+                evidence.parentInputDigest !== parent.inputDigest
+              )
+                return null;
+              return bridge.mcpConnection({
+                parentExecutionId: evidence.parentExecutionId,
+                parentInputDigest: evidence.parentInputDigest,
+                childInputDigest: createHash('sha256')
+                  .update(mcpCanonical(request.input))
+                  .digest('hex'),
+                operationDigest: evidence.operationDigest,
+                parentBindings: [
+                  { kind: 'tool', definitionId: 'mcp.connect', definitionVersion: '1' },
+                ],
+                cancelWithParent: false,
+                configDigest: evidence.facts.configDigest!,
+                captureDigest: evidence.facts.captureDigest!,
+              });
+            },
+          },
+        ]
+      : [];
     const mcpParentBehavior: TrustedToolBehavior[] = mcpConnectionJob
       ? [
           {
@@ -686,6 +736,7 @@ export function createDefaultPermissionConfiguration(options: {
           : runExtensions,
       behaviors: [
         ...mcpParentBehavior,
+        ...mcpHumanBehavior,
         ...createShellToolBehaviors({
           ...shell,
           enableReview: defaultAutoReview !== undefined,
@@ -769,7 +820,7 @@ export function createDefaultPermissionConfiguration(options: {
       policy?: Readonly<PermissionPolicySnapshot>,
     ) {
       if (
-        policy?.mode !== 'auto' ||
+        (policy?.mode !== 'auto' && (!mcpConnectTool || policy?.mode !== 'accept_edits')) ||
         !mcpConnectionJob ||
         !(
           (request.kind === 'tool' &&
@@ -782,10 +833,20 @@ export function createDefaultPermissionConfiguration(options: {
       )
         return description;
       const evidence = await mcpConnectionReview(request);
-      if (!evidence) return description;
+      if (
+        !evidence ||
+        (policy.mode === 'accept_edits' && evidence.facts.selectionOrigin !== 'workspace')
+      )
+        return description;
       return {
         ...description,
-        effects: ['external', 'unknown'] as CapabilityDescription['effects'],
+        // Bind both checkpoints to the union of their effects. The parent consent
+        // must cover the same unknown stdio opening risk as the worker.
+        effects: (policy.mode === 'auto'
+          ? ['external', 'unknown']
+          : [
+              ...new Set([...description.effects, 'external', 'unknown'] as const),
+            ].sort()) as CapabilityDescription['effects'],
         autoReviewKey: evidence.operationDigest,
       };
     }
@@ -1257,7 +1318,7 @@ export function createDefaultPermissionConfiguration(options: {
         const checkRequest = authorized.check?.request;
         const serverIdentity = selectedMcp.connectionIdentity(request);
         const reviewContext =
-          authorized.check && serverIdentity
+          (authorized.check || authorized.approval) && serverIdentity
             ? await mcpSources.connectionReviewContext(request)
             : undefined;
         const sourceFacts = reviewContext?.facts;
@@ -1308,7 +1369,20 @@ export function createDefaultPermissionConfiguration(options: {
                 },
               }
             : authorized;
-        if (!names || !decision.approval) return decision;
+        const sourceKind = (sourceFacts ?? serverIdentity?.sourceFacts)?.selectionOrigin;
+        const connection =
+          serverIdentity &&
+          (sourceKind === 'user' ||
+            sourceKind === 'workspace' ||
+            sourceKind === 'managed_plugin' ||
+            sourceKind === 'programmatic')
+            ? {
+                serverId: serverIdentity.serverId,
+                serverName: serverIdentity.serverName,
+                sourceKind,
+              }
+            : undefined;
+        if ((!names && !connection) || !decision.approval) return decision;
         const policyRequest = decision.approval.request;
         if (!policyRequest || typeof policyRequest !== 'object' || Array.isArray(policyRequest))
           return decision;
@@ -1316,7 +1390,11 @@ export function createDefaultPermissionConfiguration(options: {
           ...decision,
           approval: {
             ...decision.approval,
-            request: { ...policyRequest, mcpApprovalNames: names },
+            request: {
+              ...policyRequest,
+              ...(names ? { mcpApprovalNames: names } : {}),
+              ...(connection ? { mcpConnectionApproval: connection } : {}),
+            },
           },
         };
       },

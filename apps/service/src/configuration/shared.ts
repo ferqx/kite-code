@@ -24,6 +24,16 @@ export function savedBatchFetch(web: Json | undefined) {
   return true;
 }
 
+/** New admissions retain the two checks until the installed-client stdio and drift matrix qualifies. */
+export function selectMcpHumanConnectionHandoff(
+  continuing: boolean,
+  saved: Json | undefined,
+  recovered?: boolean,
+) {
+  if (recovered !== undefined) return recovered;
+  return continuing && saved === 1;
+}
+
 /** Decode the same saved Service binding after each caller verifies its own outer identity. */
 export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
   if (
@@ -51,6 +61,7 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     recovery: {
       digest: snapshot.digest,
       mcpConnectionReviewHandoff: snapshot.mcpConnectionReviewHandoff === true,
+      mcpHumanConnectionReviewHandoff: snapshot.mcpHumanConnectionReviewHandoff === 1,
       shellReviewEquivalence: snapshot.shellReviewEquivalence === 1,
       shellReviewWorktree: snapshot.shellReviewWorktree === 1,
       // Keep configured shape separate from actually exposed capability. An old

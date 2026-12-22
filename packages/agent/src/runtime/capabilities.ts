@@ -352,6 +352,8 @@ export async function authorizeParent(
   return behavior.authorizeChild(request, decision, context, {
     worktree: () => this.options.store.resolveWorktreeAuthorization(input),
     shell: (proof) => this.options.store.resolveShellAuthorization({ ...input, proof }),
+    mcpConnection: (proof) =>
+      this.options.store.resolveMcpConnectionAuthorization({ ...input, proof }),
   });
 }
 

@@ -495,6 +495,21 @@ test('workspace MCP source review is one-time, exact, and does not connect on ei
     expect(f.posts).toBe(2);
     expect(f.wire).toEqual([]);
     expect(f.credentialReads).toBe(0);
+    const available = await f.manager.read();
+    const server = available.sources.find(
+      (item) => item.name === 'project' && item.source.kind === 'workspace',
+    )!;
+    const connected = await operate(f, { kind: 'connect', serverId: server.id });
+    expect(connected.phase).toBe('completed');
+    expect(connected.serverId).toBe(server.id);
+    expect(f.wire).toEqual(['server/discover', 'initialize', 'tools/list']);
+    const catalog = await f.manager.read();
+    expect(catalog.snapshots).toHaveLength(1);
+    const result = await f.manager.tools(catalog.observationId, catalog.snapshots[0]!.recordKey, 0);
+    expect(result.page.entries).toHaveLength(1);
+    expect(result.page.entries[0]).toMatchObject({ label: 'native_echo' });
+    expect(f.authorizations).toContain('job:mcp.source.connection');
+    expect(f.wire).not.toContain('tools/call');
   } finally {
     await f.close();
   }

@@ -110,6 +110,7 @@ import {
   type readServiceRecoverySnapshot,
   recoverProjectSkillCapabilityFacts,
   savedBatchFetch,
+  selectMcpHumanConnectionHandoff,
 } from './shared';
 
 export function createRunBinding(processBindings: ReturnType<typeof createBindings>) {
@@ -215,6 +216,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         : existingRunIdentity
           ? activeSnapshot?.mcpConnectionReviewHandoff === true
           : true;
+      const mcpHumanConnectionReviewHandoff = selectMcpHumanConnectionHandoff(
+        !!existingRunIdentity,
+        activeSnapshot?.mcpHumanConnectionReviewHandoff,
+        recovery?.mcpHumanConnectionReviewHandoff,
+      );
       const shellReviewEquivalence = recovery
         ? recovery.shellReviewEquivalence
         : existingRunIdentity
@@ -1426,6 +1432,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           readOnlyDefinitions,
           recoveryRunIdentity: existingRunIdentity,
           mcpConnectionReviewHandoff,
+          mcpHumanConnectionReviewHandoff,
           shellReviewEquivalence,
           ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
           trustedExtensions: runExtensions,
@@ -1555,6 +1562,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 readOnlyDefinitions,
                 recoveryRunIdentity: { runId: input.run.id, sessionId: input.session.id },
                 mcpConnectionReviewHandoff,
+                mcpHumanConnectionReviewHandoff,
                 shellReviewEquivalence,
                 ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
                 trustedExtensions: extensions,
@@ -1818,6 +1826,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
             ...(mcpConnectionReviewHandoff ? { mcpConnectionReviewHandoff: true } : {}),
+            ...(mcpHumanConnectionReviewHandoff ? { mcpHumanConnectionReviewHandoff: 1 } : {}),
             ...(shellReviewEquivalence ? { shellReviewEquivalence: 1 } : {}),
             ...(shellReviewWorktree ? { shellReviewWorktree: 1 } : {}),
             ...(!recovery
