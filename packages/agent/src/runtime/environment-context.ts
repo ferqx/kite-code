@@ -1,21 +1,57 @@
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { ContextSource } from '../context';
 import type { ScopedBindings } from '../execution';
 import { readExecutionToolOwner } from '../execution/definition-owner';
 import type { Store } from '../storage/port';
 import type { ExecutionRecord, Json, SessionExecutionRoot } from '../storage/types';
-import { renderEnvironmentContext } from '../working-environment';
+import { renderEnvironmentContext, type WorktreeActivity } from '../working-environment';
+import type { WorktreeActivityReceipt } from './worktree-history';
 
 export const environmentId = 'agent:environment';
+type EnvironmentStore = Pick<Store, 'getExecution' | 'getRun'>;
 
 function record(value: Json | undefined) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
 }
 
+/** Do not let ordinary default-directory activity evict alternate checkout evidence. */
+export function isAdditionalWorktreeObservation(tool: ExecutionRecord) {
+  const binding = record(record(tool.decisionSource)?.executionRoot);
+  const result = record(tool.result);
+  if (!binding || result?.outcome !== tool.status) return false;
+  const details = record(result.details);
+  if (tool.definitionId === 'shell.execute') {
+    const job = record(details?.execution);
+    if (!job) return false;
+    // An outstanding original Job may later produce verified CWD.
+    if (details?.terminal === false) return true;
+    const cwd = record(record(job.result)?.details)?.executionCwd;
+    return (
+      typeof cwd === 'string' &&
+      isAbsolute(cwd) &&
+      pathToFileURL(cwd).href !== binding.effectiveRootUri
+    );
+  }
+  if (tool.definitionId === 'files.write' || tool.definitionId === 'files.edit') {
+    const path = record(details?.fileChange)?.path ?? record(details?.fileOutput)?.path;
+    return (
+      typeof path === 'string' &&
+      isAbsolute(path) &&
+      pathToFileURL(dirname(path)).href !== binding.effectiveRootUri
+    );
+  }
+  return tool.definitionId === 'git.worktree' && details?.action === 'create';
+}
+
 // Only the last operation in the selected history can override the default.
 // Never infer a checkout from shell text, stdout or a user-supplied message.
-async function activityDirectory(store: Store, tool: ExecutionRecord, root: SessionExecutionRoot) {
+async function activityDirectory(
+  store: EnvironmentStore,
+  tool: ExecutionRecord,
+  root: SessionExecutionRoot,
+) {
   if (tool.sessionId !== root.sessionId || !tool.authorization?.dispatched) return;
   const binding = record(record(tool.decisionSource)?.executionRoot);
   if (binding?.epoch !== root.epoch || binding?.effectiveRootUri !== root.effectiveRootUri) return;
@@ -67,15 +103,120 @@ async function activityDirectory(store: Store, tool: ExecutionRecord, root: Sess
   return undefined;
 }
 
-export async function environmentSource(
-  store: Store,
+async function createdDirectory(
+  store: EnvironmentStore,
+  tool: ExecutionRecord,
+  root: SessionExecutionRoot,
+) {
+  if (
+    tool.kind !== 'tool' ||
+    tool.definitionId !== 'git.worktree' ||
+    tool.definitionVersion !== '1' ||
+    tool.sessionId !== root.sessionId ||
+    tool.status !== 'succeeded' ||
+    !tool.authorization?.dispatched ||
+    record(tool.input)?.action !== 'create'
+  )
+    return;
+  const binding = record(record(tool.decisionSource)?.executionRoot);
+  if (binding?.epoch !== root.epoch || binding?.effectiveRootUri !== root.effectiveRootUri) return;
+  const result = record(tool.result);
+  const details = record(result?.details);
+  const operation = record(details?.operation);
+  const ref = record(operation?.ref);
+  const path = details?.path;
+  if (
+    result?.outcome !== 'succeeded' ||
+    details?.action !== 'create' ||
+    details.mutation !== 'completed' ||
+    details.cwdChanged !== false ||
+    typeof path !== 'string' ||
+    !isAbsolute(path) ||
+    operation?.ownerExecutionId !== tool.id ||
+    ref?.extensionId !== 'builtin.shell' ||
+    ref.originStoreId !== tool.originStoreId ||
+    ref.sessionId !== tool.sessionId ||
+    typeof ref.executionId !== 'string' ||
+    (await readExecutionToolOwner(store, tool)) !== 'builtin.shell'
+  )
+    return;
+  const job = await store.getExecution(ref.executionId);
+  if (
+    job?.kind === 'job' &&
+    job.definitionId === 'shell.command' &&
+    job.status === 'succeeded' &&
+    job.parentExecutionId === tool.id &&
+    job.sessionId === tool.sessionId &&
+    job.originStoreId === tool.originStoreId
+  )
+    return path;
+  return undefined;
+}
+
+export type TaskWorktreeResolver = (execution: ExecutionRecord) => Promise<string | undefined>;
+
+export function taskWorktreeResolver(
+  store: EnvironmentStore,
   bindings: Pick<ScopedBindings, 'executionRoot' | 'sources'>,
-  tool?: ExecutionRecord,
+): TaskWorktreeResolver | undefined {
+  const root = bindings.executionRoot;
+  const sources = bindings.sources;
+  if (!root || !sources?.verifyWorktreeActivity) return;
+  // Reuse only within one selected-history read. Presentation revalidates Git later,
+  // so a deleted or changed registration never becomes a retained display claim.
+  const paths = new Map<string, string | undefined>();
+  return async (tool) => {
+    const used = await activityDirectory(store, tool, root);
+    const directory = used ?? (await createdDirectory(store, tool, root));
+    if (!directory) return;
+    const key = JSON.stringify([directory, !used]);
+    if (!paths.has(key)) {
+      if (paths.size === 64) return;
+      paths.set(key, sources.verifyWorktreeActivity!(directory, !used));
+    }
+    return paths.get(key);
+  };
+}
+
+export async function environmentSource(
+  store: EnvironmentStore,
+  bindings: Pick<ScopedBindings, 'executionRoot' | 'sources'>,
+  history: {
+    workspaceActivity?: ExecutionRecord;
+    taskWorktreeActivity?: readonly WorktreeActivityReceipt[];
+    coveredTaskWorktreeActivity?: readonly WorktreeActivityReceipt[];
+  } = {},
+  runId?: string,
 ): Promise<ContextSource | undefined> {
+  const { workspaceActivity: tool } = history;
+  const taskWorktreeActivity = [
+    ...(history.coveredTaskWorktreeActivity ?? []),
+    ...(history.taskWorktreeActivity ?? []),
+  ];
   const root = bindings.executionRoot;
   if (!bindings.sources?.modelEnvironment) return;
   const activity = root && tool ? await activityDirectory(store, tool, root) : undefined;
-  const facts = await bindings.sources.modelEnvironment(activity);
+  const taskWorktrees: WorktreeActivity[] = [];
+  if (root && taskWorktreeActivity?.length) {
+    const byDirectory = new Map<string, WorktreeActivity>();
+    for (const { execution: item, checkout } of taskWorktreeActivity.reverse()) {
+      const used = item.id === tool?.id ? activity : await activityDirectory(store, item, root);
+      const directory = used ?? (await createdDirectory(store, item, root));
+      if (!directory || pathToFileURL(directory).href === root.effectiveRootUri) continue;
+      const priorRun = runId && item.runId !== runId ? (true as const) : undefined;
+      const previous = byDirectory.get(checkout);
+      if (previous) {
+        if (used && previous.priorRun === priorRun) previous.status = 'used';
+      } else if (byDirectory.size < 4)
+        byDirectory.set(checkout, {
+          directory,
+          status: used ? 'used' : 'created',
+          ...(priorRun && { priorRun }),
+        });
+    }
+    taskWorktrees.push(...byDirectory.values());
+  }
+  const facts = await bindings.sources.modelEnvironment(activity, taskWorktrees);
   const content = renderEnvironmentContext(facts);
   return {
     id: environmentId,

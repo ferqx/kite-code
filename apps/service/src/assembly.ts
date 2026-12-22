@@ -751,18 +751,53 @@ export async function createWorkspaceAssembly(options: {
       }
       return result;
     };
+    const projectRoot = options.projectRoot ?? root;
+    const verifyWorktreeActivity = (directory: string, created: boolean) => {
+      if (directory === root || directory === projectRoot) return;
+      const verified = inspectGitCheckout(projectRoot, directory);
+      if (
+        !verified ||
+        verified.directory === projectRoot ||
+        verified.directory === root ||
+        (created && verified.directory !== directory)
+      )
+        return;
+      return verified;
+    };
     const sources: ContextSources = {
+      verifyWorktreeActivity: (directory, created) =>
+        verifyWorktreeActivity(directory, created)?.directory,
       freezeSessionSystem: true,
-      async modelEnvironment(activity) {
-        const projectRoot = options.projectRoot ?? root;
+      async modelEnvironment(activity, taskActivity) {
         const checkout =
           (activity && activity !== root ? inspectGitCheckout(projectRoot, activity) : null) ??
           inspectGitCheckout(projectRoot, root);
+        const taskWorktrees: NonNullable<
+          Awaited<ReturnType<NonNullable<ContextSources['modelEnvironment']>>>['taskWorktrees']
+        >[number][] = [];
+        if (taskActivity?.length) {
+          const inspected = new Map<string, ReturnType<typeof verifyWorktreeActivity>>();
+          for (const { directory, status, priorRun } of taskActivity) {
+            const key = JSON.stringify([directory, status]);
+            if (!inspected.has(key))
+              inspected.set(key, verifyWorktreeActivity(directory, status === 'created'));
+            const verified = inspected.get(key);
+            if (!verified) continue;
+            const existing = taskWorktrees.find(
+              ({ directory }) => directory === verified.directory,
+            );
+            if (existing) {
+              if (status === 'used' && existing.priorRun === priorRun) existing.status = status;
+            } else if (taskWorktrees.length < 3)
+              taskWorktrees.push({ ...verified, status, ...(priorRun && { priorRun }) });
+          }
+        }
         return {
           ...(options.workingEnvironment ?? { platform: process.platform }),
           projectRoot,
           cwd: root,
           checkout: checkout ?? undefined,
+          ...(taskWorktrees.length && { taskWorktrees }),
           permissionMode: await options.readPermissionMode?.().catch(() => undefined),
         };
       },

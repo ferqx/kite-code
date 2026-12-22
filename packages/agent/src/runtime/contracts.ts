@@ -344,6 +344,9 @@ export function sealSources(sources: ContextSources | undefined): ContextSources
   return Object.freeze({
     ...(sources.freezeSessionSystem ? { freezeSessionSystem: true as const } : {}),
     capture,
+    ...(sources.verifyWorktreeActivity && {
+      verifyWorktreeActivity: sources.verifyWorktreeActivity.bind(sources),
+    }),
     ...(sources.modelEnvironment
       ? { modelEnvironment: sources.modelEnvironment.bind(sources) }
       : {}),
@@ -353,6 +356,10 @@ export function sealSources(sources: ContextSources | undefined): ContextSources
 
 export interface RunHistorySnapshot extends CompressionHistory {
   workspaceActivity?: ExecutionRecord;
+  /** Bounded original results from the selected transcript of this Session. */
+  taskWorktreeActivity?: import('./worktree-history').WorktreeActivityReceipt[];
+  coveredTaskWorktreeActivity?: import('./worktree-history').WorktreeActivityReceipt[];
+  resolveTaskWorktree?: import('./environment-context').TaskWorktreeResolver;
   archiveImages?: true;
   currentRunCompacted?: true;
   skillReads?: Awaited<ReturnType<typeof readSkillReceipts>>;

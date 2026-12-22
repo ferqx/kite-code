@@ -161,6 +161,7 @@ async function exerciseRootSwitch(
   const root = persistentWorktreeDirectory('session-root-');
   const source = join(root, 'source');
   let target = join(root, 'target');
+  const sibling = join(root, 'sibling');
   const unregistered = join(root, 'unregistered');
   mkdirSync(source);
   git(source, 'init', '-b', 'main');
@@ -186,6 +187,11 @@ async function exerciseRootSwitch(
   }
   git(source, 'add', '.');
   git(source, 'commit', '-m', 'initial');
+  if (autoCreate === 'shell') {
+    git(source, 'worktree', 'add', '--detach', sibling, 'HEAD');
+    writeFileSync(join(sibling, 'where.txt'), 'sibling-content\n');
+    mkdirSync(join(source, 'source-subdir'));
+  }
   if (onWindows) {
     mkdirSync(unregistered);
     writeFileSync(join(source, 'ledger.ts'), 'export const root = "source,17";\n');
@@ -223,6 +229,18 @@ async function exerciseRootSwitch(
               ['exec_command', { cmd: 'pwd && cat where.txt' }],
               ['read_file', { path: 'where.txt' }],
               ['exec_command', { cmd: 'git switch -c checkout-context', workdir: target }],
+              ['exec_command', { cmd: 'pwd && cat where.txt' }],
+              ['exec_command', { cmd: 'cat where.txt', workdir: sibling }],
+              ['exec_command', { cmd: 'mkdir alias-subdir', workdir: target }],
+              ...Array.from({ length: 9 }, (_, step): [string, Record<string, unknown>] => [
+                'exec_command',
+                { cmd: 'pwd', workdir: step % 2 === 0 ? target : join(target, 'alias-subdir') },
+              ]),
+              ...Array.from({ length: 9 }, (): [string, Record<string, unknown>] => [
+                'exec_command',
+                { cmd: 'pwd', workdir: join(source, 'source-subdir') },
+              ]),
+              ['exec_command', { cmd: 'pwd && cat where.txt' }],
             ]
           : [
               ['git_worktree', { action: 'create', new_branch: 'automatic-test-branch' }],
@@ -303,6 +321,10 @@ async function exerciseRootSwitch(
     tools?: { function: { name: string; description: string } }[];
   };
   const requests: ModelRequest[] = [];
+  const confirmSibling = 'Verify the sibling fixture checkout.';
+  const resumeA = 'Continue in the same checkout as the earlier edit; update its marker.';
+  let siblingRead = false;
+  let followUpEdit = false;
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -324,11 +346,64 @@ async function exerciseRootSwitch(
       if (discover) searched = true;
       if (review) reviews.push(review);
       else if (!discover) requests.push(body);
-      const call: [string, Record<string, unknown>] | undefined = review
-        ? undefined
-        : discover
-          ? ['search_tools', { name: 'git_worktree' }]
-          : calls[index++];
+      const latestUser = body.messages
+        .filter(
+          (message) =>
+            message.role === 'user' && !String(message.content).startsWith('<environment_context>'),
+        )
+        .at(-1);
+      const environment = () =>
+        String(
+          body.messages
+            .filter(
+              (message) =>
+                message.role === 'user' &&
+                String(message.content).startsWith('<environment_context>'),
+            )
+            .at(-1)?.content,
+        );
+      let call: [string, Record<string, unknown>] | undefined;
+      if (!review && !discover && latestUser?.content === confirmSibling && !siblingRead) {
+        siblingRead = true;
+        expect(environment()).not.toContain('<task_worktree>');
+        call = ['exec_command', { cmd: 'cat where.txt', workdir: sibling }];
+      } else if (!review && !discover && latestUser?.content === resumeA && !followUpEdit) {
+        followUpEdit = true;
+        const input = environment();
+        expect(input).toContain(`<default_shell_cwd>${source}</default_shell_cwd>`);
+        const observed = [
+          ...input.matchAll(
+            /<task_worktree>\s*<directory>([^<]*)<\/directory>[\s\S]*?<observed_action>used<\/observed_action>\s*<observation_scope>prior_run<\/observation_scope>\s*<\/task_worktree>/g,
+          ),
+        ];
+        expect(observed.map((item) => item[1])).toEqual([target, sibling]);
+        // Repeated visits to A/its subdirectory did not evict B. Choose from actual history.
+        const candidates = observed.map((item) => item[1]!);
+        const previousEdit = body.messages
+          .flatMap((message) =>
+            (
+              (message as { tool_calls?: { function: { name: string; arguments: string } }[] })
+                .tool_calls ?? []
+            )
+              .filter((item) => item.function.name === 'edit_file')
+              .map((item) => JSON.parse(item.function.arguments) as { path: string }),
+          )
+          .at(-1);
+        const checkout = candidates.find(
+          (candidate) => previousEdit?.path === join(candidate, 'where.txt'),
+        );
+        expect(checkout).toBe(target);
+        call = [
+          'edit_file',
+          {
+            path: join(checkout!, 'where.txt'),
+            old_string: 'checkout-only',
+            new_string: 'checkout-followup',
+          },
+        ];
+      } else if (!review) {
+        call = discover ? ['search_tools', { name: 'git_worktree' }] : calls[index++];
+      }
       if (autoCreate && autoCreate !== 'shell' && call && index === 2) {
         const created = (await store!.listExecutions('s')).find(
           (row) => row.kind === 'tool' && row.definitionId === 'git.worktree',
@@ -440,26 +515,28 @@ async function exerciseRootSwitch(
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'fixed',
-        ...(autoCreate === 'shell'
-          ? { compression: { automatic: true, validateExpanded: true } }
-          : {}),
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        providers: {
+          fixture: {
+            type: 'openai-compatible',
+            protocol: 'chat-completions',
             baseURL: `http://127.0.0.1:${server.port}/v1`,
+            models: { fixed: { enabled: true, contextWindowTokens: 262144 } },
           },
-        ],
-        tools: [
-          { id: 'git.worktree' },
-          { id: 'files.read' },
-          ...(autoCreate === 'shell' ? [{ id: 'files.edit' }] : []),
-          { id: 'shell.execute' },
-          ...(onWindows ? [{ id: 'files.view_images' }] : []),
-          ...(background ? [{ id: 'shell.read' }] : []),
-        ],
+        },
+        agent: {
+          model: 'fixture:fixed',
+          tools: {
+            mode: 'selected',
+            include: [
+              'git.worktree',
+              'files.read',
+              ...(autoCreate === 'shell' ? ['files.edit'] : []),
+              'shell.execute',
+              ...(onWindows ? ['files.view_images'] : []),
+              ...(background ? ['shell.read'] : []),
+            ],
+          },
+        },
       }),
     );
     const supervisor = await Bun.build({
@@ -476,68 +553,77 @@ async function exerciseRootSwitch(
     expect(supervisor.success).toBe(true);
     const windows = onWindows ? await windowsShellFixture() : undefined;
     const documentHelper = onWindows ? await verifyDocumentHelper() : undefined;
-    const host = createDefaultProcessConfiguration({
-      profile,
-      localCodex: false,
-      userConfigurationPath: join(profile.profilePath, 'config.jsonc'),
-      credentialBackend: createTemporaryCredentialBackend(),
-      shell: {
-        platform: onWindows ? 'win32' : 'darwin',
-        configurationId: 'session-root-fixture',
-        env: onWindows
-          ? {
-              PATH: process.env.PATH!,
-              SystemRoot: process.env.SystemRoot!,
-              HOME: hostRoot,
-              USERPROFILE: hostRoot,
-              GIT_CONFIG_NOSYSTEM: '1',
-              GIT_CONFIG_GLOBAL: 'NUL',
-              KITE_DOCUMENTS_BUN: process.execPath,
-              KITE_DOCUMENTS_HELPER: documentHelper!,
-            }
-          : { PATH: '/usr/bin:/bin', HOME: source },
-        supervisorPath: windows?.runner ?? supervisor.outputs[0]!.path,
-        bunExecutable: process.execPath,
-        shellExecutable: windows?.shell ?? '/bin/sh',
-        ...(windows
-          ? {
-              windows: {
-                kind: 'bash' as const,
-                fullShellExecutable: windows.fullShell,
-                stateRoot: join(hostRoot, 'sandbox'),
-              },
-            }
-          : {}),
-        host: {
-          controlBase: join(hostRoot, 'control'),
-          // Match the production host: its own staging path is not a protected parent.
-          protectedRoots: [
-            join(hostRoot, 'control'),
-            ...(protectProfile ? [profile.dataRoot] : []),
-          ],
-          readonlyAssets: [join(hostRoot, 'assets')],
-          runtimeReadOnlyRoots: [dirname(process.execPath)],
+    const openHost = () =>
+      createDefaultProcessConfiguration({
+        profile,
+        localCodex: false,
+        userConfigurationPath: join(profile.profilePath, 'config.jsonc'),
+        credentialBackend: createTemporaryCredentialBackend(),
+        shell: {
+          platform: onWindows ? 'win32' : 'darwin',
+          configurationId: 'session-root-fixture',
+          env: onWindows
+            ? {
+                PATH: process.env.PATH!,
+                SystemRoot: process.env.SystemRoot!,
+                HOME: hostRoot,
+                USERPROFILE: hostRoot,
+                GIT_CONFIG_NOSYSTEM: '1',
+                GIT_CONFIG_GLOBAL: 'NUL',
+                KITE_DOCUMENTS_BUN: process.execPath,
+                KITE_DOCUMENTS_HELPER: documentHelper!,
+              }
+            : { PATH: '/usr/bin:/bin', HOME: source },
+          supervisorPath: windows?.runner ?? supervisor.outputs[0]!.path,
+          bunExecutable: process.execPath,
+          shellExecutable: windows?.shell ?? '/bin/sh',
+          ...(windows
+            ? {
+                windows: {
+                  kind: 'bash' as const,
+                  fullShellExecutable: windows.fullShell,
+                  stateRoot: join(hostRoot, 'sandbox'),
+                },
+              }
+            : {}),
+          host: {
+            controlBase: join(hostRoot, 'control'),
+            // Match the production host: its own staging path is not a protected parent.
+            protectedRoots: [
+              join(hostRoot, 'control'),
+              ...(protectProfile ? [profile.dataRoot] : []),
+            ],
+            readonlyAssets: [join(hostRoot, 'assets')],
+            runtimeReadOnlyRoots: [dirname(process.execPath)],
+          },
         },
-      },
-    });
-    store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
-    host.bindWorkspaceSerialLocks?.(locks);
-    runtime = createRuntime({
-      ...host,
-      workspaceSerialLocks: locks,
-      resolveRunConfiguration: autoCreate
-        ? host.resolveRunConfiguration!
-        : legacyWorktreeModel(host.resolveRunConfiguration!),
-      permissions: host.permissions!,
-      store,
-      artifacts: createArtifactStore({ profile, store }),
-      outputCollections: {
-        prepare: (context, identity) => prepareOutputDirectory(runtime!, context, identity),
-      },
-      processConcurrency: 2,
-      modelConcurrency: 1,
-    });
-    host.permissionManagement!(runtime);
+      });
+    const reopen = async () => {
+      const host = openHost();
+      const freshStore = await openSqliteStore({
+        dataRoot: profile.dataRoot,
+        profile: profile.profile,
+      });
+      host.bindWorkspaceSerialLocks?.(locks);
+      const freshRuntime = createRuntime({
+        ...host,
+        workspaceSerialLocks: locks,
+        resolveRunConfiguration: autoCreate
+          ? host.resolveRunConfiguration!
+          : legacyWorktreeModel(host.resolveRunConfiguration!),
+        permissions: host.permissions!,
+        store: freshStore,
+        artifacts: createArtifactStore({ profile, store: freshStore }),
+        outputCollections: {
+          prepare: (context, identity) => prepareOutputDirectory(freshRuntime, context, identity),
+        },
+        processConcurrency: 2,
+        modelConcurrency: 1,
+      });
+      host.permissionManagement!(freshRuntime);
+      return { runtime: freshRuntime, store: freshStore };
+    };
+    ({ runtime, store } = await reopen());
     if (autoCreate === 'activation-unconfirmed') {
       const prepare = runtime.prepareSessionExecutionRoot.bind(runtime);
       runtime.prepareSessionExecutionRoot = async (request) => {
@@ -656,6 +742,57 @@ async function exerciseRootSwitch(
         git_branch: 'checkout-context',
       };
       expect(paths(8)).toEqual(linked);
+      expect(paths(9)).toEqual(originalPaths);
+      const burst = calls.length - 11;
+      expect(paths(11 + burst)).toEqual(originalPaths);
+      const transient = String(environments(11 + burst).at(-1)?.content);
+      expect(transient).toContain(`<directory>${sibling}</directory>`);
+      expect(transient).toContain(`<directory>${target}</directory>`);
+      expect(transient).toContain('<observation_scope>current_run</observation_scope>');
+      expect(git(target, 'rev-parse', 'HEAD')).toBe(git(sibling, 'rev-parse', 'HEAD'));
+      const second = { ...base, sessionId: 'other' };
+      await runtime.submitCommand({
+        ...second,
+        commandId: 'observe-sibling',
+        request: { kind: 'run.start', content: confirmSibling },
+      });
+      expect((await runtime.waitForCommand('observe-sibling', { timeoutMs: 10000 })).status).toBe(
+        'applied',
+      );
+      const siblingTools = (await store.listExecutions('other')).filter(
+        ({ kind }) => kind === 'tool',
+      );
+      expect(siblingTools).toHaveLength(1);
+      expect(String((siblingTools[0]?.result as { content: string }).content)).toContain(
+        'sibling-content',
+      );
+      const siblingEnvironment = String(environments(13 + burst).at(-1)?.content);
+      expect(siblingEnvironment).toContain(`<directory>${sibling}</directory>`);
+      expect(siblingEnvironment).not.toContain(`<directory>${target}</directory>`);
+      await runtime.close();
+      ({ runtime, store } = await reopen());
+      expect((await store.getMetadata()).storeId).toBe(base.expectedStoreId);
+      expect(await runtime.getSessionExecutionRoot({ sessionId: 's' })).toMatchObject({
+        epoch: '0',
+        effectiveRootUri: pathToFileURL(source).href,
+      });
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'resume-a',
+        request: { kind: 'run.start', content: resumeA },
+      });
+      expect((await runtime.waitForCommand('resume-a', { timeoutMs: 10000 })).status).toBe(
+        'applied',
+      );
+      expect(followUpEdit).toBe(true);
+      expect(readFileSync(join(target, 'where.txt'), 'utf8')).toBe('checkout-followup\n');
+      expect(readFileSync(join(source, 'where.txt'), 'utf8')).toBe('source-root-content\n');
+      expect(readFileSync(join(sibling, 'where.txt'), 'utf8')).toBe('sibling-content\n');
+      for (const sessionId of ['s', 'other'])
+        expect(await runtime.getSessionExecutionRoot({ sessionId })).toMatchObject({
+          epoch: '0',
+          effectiveRootUri: pathToFileURL(source).href,
+        });
       const session = await runtime.getSession('s');
       await runtime.submitCommand({
         ...base,
@@ -668,7 +805,10 @@ async function exerciseRootSwitch(
       expect((await runtime.waitForCommand('compact-activity', { timeoutMs: 10000 })).status).toBe(
         'applied',
       );
-      expect(paths(9)).toEqual(linked);
+      expect(paths(16 + burst)).toEqual(linked);
+      await runtime.close();
+      ({ runtime, store } = await reopen());
+      expect((await store.getMetadata()).storeId).toBe(base.expectedStoreId);
       git(target, 'switch', '-c', 'after-compression');
       await runtime.submitCommand({
         ...base,
@@ -678,8 +818,14 @@ async function exerciseRootSwitch(
       expect((await runtime.waitForCommand('after-compression', { timeoutMs: 10000 })).status).toBe(
         'applied',
       );
-      expect(paths(10)).toEqual({ ...linked, git_branch: 'after-compression' });
-      expect(environments(10)).toHaveLength(1);
+      expect(paths(17 + burst)).toEqual({ ...linked, git_branch: 'after-compression' });
+      expect(environments(17 + burst)).toHaveLength(1);
+      const coldCompacted = String(environments(17 + burst).at(-1)?.content);
+      expect(coldCompacted).toContain('<task_worktree>');
+      expect(coldCompacted).toContain(`<directory>${target}</directory>`);
+      expect(coldCompacted).toContain(`<directory>${sibling}</directory>`);
+      expect(coldCompacted).toContain(`<git_worktree_root>${target}</git_worktree_root>`);
+      expect(coldCompacted).toContain(`<default_shell_cwd>${source}</default_shell_cwd>`);
       await initializeLivePermissionFixture({
         runtime,
         profile,
@@ -695,8 +841,48 @@ async function exerciseRootSwitch(
       expect((await runtime.waitForCommand('mode-changed', { timeoutMs: 10000 })).status).toBe(
         'applied',
       );
-      expect(paths(11, 'accept_edits')).toEqual({ ...linked, git_branch: 'after-compression' });
-      expect(environments(11)).toHaveLength(2);
+      expect(paths(18 + burst, 'accept_edits')).toEqual({
+        ...linked,
+        git_branch: 'after-compression',
+      });
+      expect(environments(18 + burst)).toHaveLength(2);
+      const secondSelection = (await runtime.getSession('s'))!.contextSelectionId;
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'compact-activity-again',
+        request: { kind: 'context.compress', expectedContextSelectionId: secondSelection },
+      });
+      expect(
+        (await runtime.waitForCommand('compact-activity-again', { timeoutMs: 10000 })).status,
+      ).toBe('applied');
+      await runtime.close();
+      ({ runtime, store } = await reopen());
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'after-second-compaction',
+        request: { kind: 'run.start', content: 'Confirm both prior candidate checkouts.' },
+      });
+      expect(
+        (await runtime.waitForCommand('after-second-compaction', { timeoutMs: 10000 })).status,
+      ).toBe('applied');
+      const twice = String(environments(20 + burst).at(-1)?.content);
+      expect(twice).toContain(`<directory>${target}</directory>`);
+      expect(twice).toContain(`<directory>${sibling}</directory>`);
+      expect(twice).toContain(`<default_shell_cwd>${source}</default_shell_cwd>`);
+      git(sibling, 'restore', '--', 'where.txt'); // owned test checkout only
+      git(source, 'worktree', 'remove', sibling);
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'after-sibling-removed',
+        request: { kind: 'run.start', content: 'Check the remaining checkout candidates.' },
+      });
+      expect(
+        (await runtime.waitForCommand('after-sibling-removed', { timeoutMs: 10000 })).status,
+      ).toBe('applied');
+      const remaining = String(environments(21 + burst).at(-1)?.content);
+      expect(remaining).toContain(`<directory>${target}</directory>`);
+      expect(remaining).not.toContain(`<directory>${sibling}</directory>`);
+      expect(remaining).toContain(`<default_shell_cwd>${source}</default_shell_cwd>`);
       const nested = join(target, 'nested');
       mkdirSync(nested);
       expect(inspectGitCheckout(source, nested)).toEqual({
@@ -707,8 +893,33 @@ async function exerciseRootSwitch(
       expect(inspectGitCheckout(source, nested)).toBeNull();
       expect(inspectGitCheckout(root, root)).toBeNull();
       expect(git(source, 'status', '--porcelain')).toBe('');
-      expect(readFileSync(join(target, 'where.txt'), 'utf8')).toBe('checkout-only\n');
+      expect(readFileSync(join(target, 'where.txt'), 'utf8')).toBe('checkout-followup\n');
       expect((await runtime.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe('0');
+      const sealedCompactions = (await store.listExecutions('s', 250)).filter((row) => {
+        const facts = row.decisionSource as { compressionId?: string } | null;
+        return row.kind === 'model' && row.status === 'succeeded' && !!facts?.compressionId;
+      });
+      expect(sealedCompactions).toHaveLength(2);
+      for (const row of sealedCompactions) {
+        const refs = (row.decisionSource as { worktreeActivityRefs: unknown[] })
+          .worktreeActivityRefs;
+        expect(refs.length).toBeGreaterThan(1);
+        expect(refs.length).toBeLessThanOrEqual(8);
+        expect(Object.keys(refs[0] as object).sort()).toEqual(['executionId', 'messageId', 'seq']);
+        expect(JSON.stringify(refs)).not.toContain(target);
+        expect(JSON.stringify(refs)).not.toContain(sibling);
+      }
+      await runtime.submitCommand({
+        ...second,
+        commandId: 'other-after-compaction',
+        request: { kind: 'run.start', content: 'Check this separate session again.' },
+      });
+      expect(
+        (await runtime.waitForCommand('other-after-compaction', { timeoutMs: 10000 })).status,
+      ).toBe('applied');
+      const separate = String(environments(22 + burst).at(-1)?.content);
+      expect(separate).not.toContain(`<directory>${target}</directory>`);
+      expect(separate).not.toContain(`<directory>${sibling}</directory>`);
       return;
     }
     if (autoCreate === 'batch-rejected') {

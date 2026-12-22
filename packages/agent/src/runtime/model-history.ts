@@ -47,6 +47,7 @@ import {
   type RunHistorySnapshot,
 } from './contracts';
 import type { AgentRuntime } from './core';
+import { isAdditionalWorktreeObservation } from './environment-context';
 import {
   deliveredMcpVisuals,
   type McpVisualDelivered,
@@ -54,6 +55,7 @@ import {
   mcpVisualSummaryDigest,
 } from './mcp-visual-receipt';
 import { presentBackgroundShellCompletion, type SelectedShellReceipt } from './shell-completion';
+import { rememberWorktreeActivity, restoreWorktreeActivity } from './worktree-history';
 
 export async function modelMessages(
   this: AgentRuntime,
@@ -359,6 +361,21 @@ export async function modelMessages(
         const tool = await this.options.store.getExecution(activityId);
         if (tool?.kind === 'tool' && tool.originStoreId === storeId && tool.sessionId === sessionId)
           historySnapshot.workspaceActivity = tool;
+      }
+      if (historySnapshot?.resolveTaskWorktree) {
+        for (const activity of await restoreWorktreeActivity(this.options.store, {
+          checkpoint: original,
+          compressionModel: execution,
+          storeId,
+          sessionId,
+          subjectId,
+          selectionId: page.selection.id,
+          resolveTaskWorktree: historySnapshot.resolveTaskWorktree,
+          signal,
+        })) {
+          historySnapshot.coveredTaskWorktreeActivity ??= [];
+          rememberWorktreeActivity(historySnapshot.coveredTaskWorktreeActivity, activity);
+        }
       }
       const value = execution.result as Record<string, Json>;
       let summary = typeof value.content === 'string' ? value.content : '';
@@ -836,6 +853,28 @@ export async function modelMessages(
                     ['files.write', 'files.edit'].includes(execution.definitionId)))
               )
                 historySnapshot.workspaceActivity = execution;
+              if (
+                historySnapshot?.resolveTaskWorktree &&
+                execution.sessionId === sessionId &&
+                execution.kind === 'tool' &&
+                execution.runId !== null &&
+                execution.authorization?.dispatched === true &&
+                isAdditionalWorktreeObservation(execution)
+              ) {
+                const checkout = await historySnapshot.resolveTaskWorktree(execution);
+                if (checkout) {
+                  historySnapshot.taskWorktreeActivity ??= [];
+                  rememberWorktreeActivity(historySnapshot.taskWorktreeActivity, {
+                    execution,
+                    checkout,
+                    reference: {
+                      executionId: execution.id,
+                      messageId: selectedMessage.id,
+                      seq: selectedMessage.seq,
+                    },
+                  });
+                }
+              }
               if (
                 historySnapshot &&
                 execution.runId === resultWork?.id &&
