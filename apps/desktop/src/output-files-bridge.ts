@@ -104,10 +104,18 @@ export type OfficeEditContext = {
   editor?: OfficeEditorReference;
 };
 export type OfficeRequestOutcome = { status: 'accepted' | 'failed' | 'unknown'; message?: string };
-export type OfficeInlineRequest = { requestId: string; prompt: string; context: OfficeEditContext };
+export type OfficeInlineRequest = {
+  draft?: boolean;
+  path?: string;
+  requestId: string;
+  prompt: string;
+  context: OfficeEditContext;
+};
 /** Display-only identity; never edit context or authorization. */
 export type OfficeExcelSelectionView = { selectionSerial: number; activeAddress: string };
 export type OfficePreviewInteraction = {
+  mark?: number;
+  markPoint?: { x: number; y: number; tracking?: boolean; hidden?: boolean };
   previewId: string;
   generation: number;
   sourceHash: string;
@@ -127,7 +135,14 @@ export type LocalOfficePreviewInteraction = Omit<OfficePreviewInteraction, 'targ
   handleId: string;
 };
 export type LocalOfficeRequest = { handleId: string; previewId: string; requestId: string };
+export type OfficeReferenceControl = {
+  kind: 'reference-marks';
+  sourceHash: string;
+  items: { number: number; selection: OfficeSelection }[];
+  focus?: number;
+};
 export type OfficePreviewControl =
+  | OfficeReferenceControl
   | { kind: 'request-edit' }
   | { kind: 'locate-selection'; selectionSerial: number }
   | { kind: 'zoom'; value: number | 'fit' }
@@ -458,11 +473,12 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
   }
   if (v.selection === undefined) return true;
   const q = v.selection as Record<string, unknown>;
-  const str = (x: unknown, n: number) =>
-    typeof x === 'string' && x.length <= n && !x.includes(String.fromCharCode(0));
+  const str = (x: unknown, n?: number) =>
+    typeof x === 'string' &&
+    (n === undefined || x.length <= n) &&
+    !x.includes(String.fromCharCode(0));
   const path = (x: unknown) => str(x, 512) && (x as string).startsWith('/');
-  if (!q || typeof q !== 'object' || Array.isArray(q) || JSON.stringify(q).length > 32768)
-    return false;
+  if (!q || typeof q !== 'object' || Array.isArray(q)) return false;
   if (q.kind === 'pdf') {
     const point = (v: unknown) => {
       const p = v as Record<string, unknown>;
@@ -474,8 +490,7 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
         Number(p.item) >= 0 &&
         Number(p.item) < 10000 &&
         Number.isSafeInteger(p.offset) &&
-        Number(p.offset) >= 0 &&
-        Number(p.offset) <= 16000
+        Number(p.offset) >= 0
       );
     };
     return (
@@ -490,7 +505,6 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
           ? 'end,kind,page,pageBasis,rects,scope,start,text'
           : 'kind,page,pageBasis,rects,scope') &&
       Array.isArray(q.rects) &&
-      q.rects.length <= 256 &&
       (q.scope === 'page' ? q.rects.length === 0 : q.rects.length > 0) &&
       q.rects.every(
         (r) =>
@@ -505,12 +519,11 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
           r.x + r.width <= 1.000001 &&
           r.y + r.height <= 1.000001,
       ) &&
-      (q.scope !== 'text' || (point(q.start) && point(q.end) && str(q.text, 16000) && !!q.text))
+      (q.scope !== 'text' || (point(q.start) && point(q.end) && str(q.text) && !!q.text))
     );
   }
   if (q.kind === 'word') {
     if (q.scope === 'page') {
-      if (new TextEncoder().encode(JSON.stringify(q)).byteLength > 32768) return false;
       const seen = new Set<string>();
       return (
         Object.keys(q).sort().join(',') === 'blocks,kind,layoutGeneration,page,pageBasis,scope' &&
@@ -522,7 +535,6 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
         Number(q.layoutGeneration) >= 1 &&
         Array.isArray(q.blocks) &&
         q.blocks.length > 0 &&
-        q.blocks.length <= 256 &&
         q.blocks.every((block) => {
           if (
             !block ||
@@ -532,7 +544,7 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
             !path(block.path) ||
             !/^\/body\//.test(block.path) ||
             /[\r\n]/.test(block.path) ||
-            !str(block.text, 16000) ||
+            !str(block.text) ||
             seen.has(block.path)
           )
             return false;
@@ -557,11 +569,10 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
       Object.keys(q).sort().join(',') === 'end,kind,start,text' &&
       !!point(q.start) &&
       !!point(q.end) &&
-      str(q.text, 16000)
+      str(q.text)
     );
   }
   if (q.kind === 'excel') {
-    if (new TextEncoder().encode(JSON.stringify(q)).byteLength > 32768) return false;
     if (!str(q.sheet, 128) || !(q.sheet as string).length || /[\r\n]/.test(q.sheet as string))
       return false;
     if (q.scope === 'sheet') return Object.keys(q).sort().join(',') === 'kind,scope,sheet';
@@ -583,7 +594,7 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
     if (!low || !high || low.col > high.col || low.row > high.row) return false;
     const width = high.col - low.col + 1,
       area = width * (high.row - low.row + 1);
-    if (area > 256 || !Array.isArray(q.cells) || q.cells.length !== area) return false;
+    if (!Array.isArray(q.cells) || q.cells.length !== area) return false;
     return q.cells.every((c, i) => {
       if (
         !c ||
@@ -592,8 +603,8 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
         !['address,path,value', 'address,formula,path,value'].includes(
           Object.keys(c).sort().join(','),
         ) ||
-        !str(c.value, 4096) ||
-        (c.formula !== undefined && !str(c.formula, 4096))
+        !str(c.value) ||
+        (c.formula !== undefined && !str(c.formula))
       )
         return false;
       const point = address(c.address);
@@ -612,7 +623,7 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
       Number(q.slide) >= 1 &&
       Number(q.slide) <= 10000 &&
       (q.objectPath === undefined || path(q.objectPath)) &&
-      (q.text === undefined || str(q.text, 16000))
+      (q.text === undefined || str(q.text))
     );
   return false;
 }

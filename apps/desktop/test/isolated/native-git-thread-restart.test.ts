@@ -78,3 +78,65 @@ parentPort.on('message', ({kind, id, scope, command}) => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('root invalidation rejects queued Git replies from the same session', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kite-git-root-fence-'));
+  const fixture = join(root, 'worker.cjs');
+  writeFileSync(
+    fixture,
+    `const {parentPort} = require('node:worker_threads');
+let held;
+parentPort.on('message', (message) => {
+  const {kind, id, scope, rootObservation, command} = message;
+  if (kind !== 'command') return;
+  if (command.method === 'workspaceChanges.list') {
+    held = message;
+  } else if (command.method === 'selection.invalidate') {
+    parentPort.postMessage({kind:'overview', scope, rootObservation: held.rootObservation,
+      overview: { executionRootUri: 'file:///old', executionRootEpoch: '1' }});
+    parentPort.postMessage({kind:'result', id:held.id, result:{executionRootUri:'file:///old'}});
+    parentPort.postMessage({kind:'overview', scope, rootObservation,
+      overview: { executionRootUri: 'file:///new', executionRootEpoch: '2' }});
+    parentPort.postMessage({kind:'result', id});
+  } else if (command.method === 'shutdown') {
+    parentPort.postMessage({kind:'result', id});
+    parentPort.close();
+  }
+});`,
+  );
+  const scope = {
+    generation: 1,
+    viewSelection: 1,
+    storeId: 'store',
+    sessionId: 's',
+    workspaceId: 'w',
+  };
+  const published: (string | undefined)[] = [];
+  const thread = new NativeGitThread(
+    () => scope,
+    [],
+    async () => ({ rootUri: 'file:///new', revision: 'new', epoch: '2' }),
+    () => {},
+    () => {
+      published.push(thread.selectedOverview()?.executionRootUri);
+    },
+    fixture,
+  );
+  try {
+    const late = thread
+      .list({
+        method: 'workspaceChanges.list',
+        readId: 'held',
+        generation: scope.generation,
+        viewSelection: scope.viewSelection,
+      })
+      .catch((error) => error);
+    await thread.invalidateExecutionRoot();
+    expect(await late).toEqual(new Error('workspace_changes_stale'));
+    expect(thread.selectedOverview()?.executionRootEpoch).toBe('2');
+    expect(published).toEqual(['file:///new']);
+  } finally {
+    await thread.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

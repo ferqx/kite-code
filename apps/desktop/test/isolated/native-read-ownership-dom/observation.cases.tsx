@@ -700,6 +700,8 @@ export function registerObservationTests() {
           sessionId: 'a',
           revision: 7,
           content: raw,
+          references: [],
+          outputFiles: [],
           browserAnnotations: [],
           annotationImageOffset: 0,
         },
@@ -728,6 +730,8 @@ export function registerObservationTests() {
         sessionId: 'b',
         revision: 1,
         content: 'other text',
+        references: [],
+        outputFiles: [],
         browserAnnotations: [],
         annotationImageOffset: 0,
       });
@@ -751,6 +755,143 @@ export function registerObservationTests() {
       await f.close();
     }
   });
+
+  for (const outcome of [
+    'old main',
+    'not written',
+    'lost reply',
+    'different reference',
+    'missing reference',
+  ] as const) {
+    test(`reference-only draft retries after autosave: ${outcome}`, async () => {
+      const key = JSON.stringify(['store', 'a']);
+      let saved: NativeDraft = {
+        id: 'a'.repeat(64),
+        storeId: 'store',
+        workspaceId: 'w',
+        rootSessionId: 'a',
+        revision: 1,
+        content: '',
+      };
+      const ref = {
+        id: 'quote',
+        comment: '',
+        after: [],
+        source: {
+          kind: 'message' as const,
+          messageId: 'msg',
+          quote: '原文',
+          start: 0,
+          end: 2,
+          before: '',
+          after: '',
+        },
+      };
+      const restore = BrowserAnnotationDrafts.prototype.restore;
+      let owner: BrowserAnnotationDrafts | undefined;
+      BrowserAnnotationDrafts.prototype.restore = function (scope, notes, refs) {
+        restore.call(this, scope, notes, refs);
+        if (scope === key) owner = this;
+      };
+      let writes = 0;
+      const submitted: Extract<NativeRequest, { method: 'submit' }>[] = [];
+      const f = fixture((request) => {
+        if (request.method === 'draft.read' && request.sessionId === 'a') return saved;
+        if (request.method === 'draft.write' && request.sessionId === 'a') {
+          writes++;
+          if (request.revision !== saved.revision) throw Error('draft_revision_conflict');
+          if (outcome === 'old main' && request.references?.some((r) => !r.comment))
+            throw Error('content_reference_invalid');
+          if (writes === 1 && outcome === 'not written') throw Error('draft_storage_unavailable');
+          saved = {
+            ...saved,
+            revision: saved.revision + 1,
+            content: request.content,
+            references:
+              outcome === 'different reference'
+                ? [{ ...ref, comment: '别处的修改' }]
+                : outcome === 'missing reference'
+                  ? undefined
+                  : request.references,
+          };
+          if (writes === 1 && outcome !== 'missing reference')
+            throw Error('draft_storage_unavailable');
+          return saved;
+        }
+        if (request.method === 'submit') {
+          submitted.push(request);
+          return {
+            sessionId: request.sessionId,
+            intent: {
+              kind: request.intent.kind,
+              commandId: request.intent.commandId,
+              expectedStoreId: request.intent.expectedStoreId,
+            },
+            phase: 'failed',
+          };
+        }
+        return undefined;
+      }, true);
+      try {
+        await f.render();
+        await f.click('Original A');
+        await f.chooseModel();
+        if (outcome === 'old main')
+          await act(async () =>
+            setPromptText(
+              f.dom.window.document.querySelector(
+                '[role="textbox"][aria-label="当前会话私有草稿"]',
+              )!,
+              '这个是什么意思',
+            ),
+          );
+        await act(async () => owner!.replaceReferences(key, [ref]));
+        await until(() => writes === (outcome === 'old main' ? 2 : 1));
+        expect(submitted).toHaveLength(0);
+        await f.click('发送明确的新轮次');
+        if (outcome === 'old main') {
+          await until(() => submitted.length === 1);
+          expect(saved.content).toBe(
+            '这个是什么意思\n\n<reference source="message">\n  <quote>原文</quote>\n</reference>',
+          );
+          expect(submitted[0]!.intent.content).toBe(saved.content);
+          expect(writes).toBe(2);
+        } else if (outcome === 'different reference' || outcome === 'missing reference') {
+          await until(() => submitted.length === 1);
+          expect(submitted[0]!.draftDocument?.references).toEqual([ref]);
+          expect(submitted[0]!.intent.content).toBe(
+            '<reference source="message">\n  <quote>原文</quote>\n</reference>',
+          );
+          expect(writes).toBe(1);
+          expect(owner!.references(key)).toEqual([ref]);
+          await f.click('Other B');
+          await f.click('Original A');
+          expect(f.dom.window.document.querySelector('.kite-ref-chip')?.textContent).toContain(
+            '原文',
+          );
+          const reads = () =>
+            f.calls.filter((call) => call.method === 'draft.read' && call.sessionId === 'a').length;
+          const before = reads();
+          await f.click('发送明确的新轮次');
+          await until(() => reads() > before);
+          expect(writes).toBe(1);
+          await until(() => submitted.length === 2);
+          expect(submitted[1]!.intent.content).toBe(submitted[0]!.intent.content);
+          expect(submitted[1]!.intent.commandId).not.toBe(submitted[0]!.intent.commandId);
+        } else {
+          await until(() => submitted.length === 1);
+          expect(submitted[0]!.intent.content).toBe(
+            '<reference source="message">\n  <quote>原文</quote>\n</reference>',
+          );
+          expect(saved.references).toEqual([ref]);
+          expect(writes).toBe(outcome === 'lost reply' ? 1 : 2);
+        }
+      } finally {
+        BrowserAnnotationDrafts.prototype.restore = restore;
+        await f.close();
+      }
+    });
+  }
 
   test('an existing window annotation stays separate from prompt text, scoped across sessions and sealed on unknown send', async () => {
     // Seed a pre-existing in-memory draft without reintroducing the retired browser picker.

@@ -1097,6 +1097,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           toolConfigurations: effective.tools,
           skillAllowed: allowedSkill,
           skills: modelSkills,
+          diagnosticSkills: localSkills,
           installedUserSkills,
           remoteSkills,
           selectedSkills: skillSelection,
@@ -1438,6 +1439,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           reference?: ContextSource,
         ): NonNullable<RunConfiguration['sources']> => ({
           freezeSessionSystem: true,
+          verifyWorktreeActivity: assembly.sources.verifyWorktreeActivity,
           modelEnvironment: assembly.sources.modelEnvironment,
           async capture(
             request: Parameters<NonNullable<RunConfiguration['sources']>['capture']>[0],

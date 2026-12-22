@@ -2,6 +2,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 # Store 边界
 
+普通用户输入与排队输入沿用[共享额度](../../../trajectory/src/input-budget.ts)。规范引用内的原文不占正文和评论的 UTF-8 额度，完整命令仍受传输容量约束。引用内容不改变命令来源或文件权限。
+
 当前未投产版本按用户确认统一为 Store `formatMajor=1`、内部自动审核回执 `version=1`，公开 API 保持 `/v1`。当前 reviewed schema 与新版审批完整合同保持；既有 Tool／Job、Native 私库和备份清单版本不属于本次重编号。Profile 的 `schemaChecksum` 在打开 SQLite 前区分历史同编号旧结构，实际数据库仍完整核 schema/checksum。`0001-baseline` 保持原字节；新增的受支持迁移及只读／写入准入见下节。
 
 [命令读取](sqlite/operations/commands.ts)在 `waitForCommand` 等待尚未启动的根会话扩展操作时核对未知效果。即使原 owner 仍在监督其他工作，受阻操作也返回 `recovery_required`。普通读取保留原 accepted 事实，取消中的命令、已启动执行和有独立证明的输出收集不走该分支。
@@ -41,6 +43,8 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 [执行根 owner](sqlite/session-execution-root.ts)保留 Session 的逻辑 `workspaceId`、父子关系与共享 Workspace 不变，在私有 `extension_record` 的 `host.session-execution-root`／`scope_kind=host` 保存每个 Session 的 current、历史 epoch、原 Tool preparation 与 activation receipt。普通 Extension 的 session records 无权写该 scope。没有新增表、baseline 修改、迁移或 Store 格式升级；没有记录的旧 Session 只读解释为 Workspace 根、epoch `0`、未钉住的物理身份，读取不写历史或推进游标。
 
 `git.worktree` 的新 `create` 与 `exit` 在 Host 核实实际目录和 Git 关系后准备候选；内部兼容的 `use` 继续走旧控制路径。只有原创建 Journal 持久证明工作树创建成功，且新操作确认自动进入，`create` 才能绑定。无法确认进入时保留原创建结果及文件，不重新执行 Git。prepare 核准确 Store、root owner generation、原 Tool／Model／Run／root work、Core 封存的单 Tool 批次及完整 Model 输出计数、当前 epoch、原请求路径和 dispatch control reads。它既不改 current，也不发布成功。`finishExecution` 在同一事务再次核取消、epoch 和并发前沿，确认原成功结果准确引用候选后，原子发布 current、历史、幂等 receipt、`session.execution_root.changed` 与 Tool 终态。SQL 故障整体回滚；失败、取消和 unknown 不激活。已有原 receipt 不重复推进 epoch；prepared 与 committed 冷读明确区分，准备记录本身不是恢复执行许可。
+
+历史 `desktop.worktree_handoff` 记录不再有写入入口，已绑定的会话执行根与历史代次保持可读。其宿主证明不经公开命令读取或会话导出发出。
 
 `session.execution_root` 是当前 Session 的最终派发 control read，revision 为十进制 epoch；不能借用父或兄弟 Session 的 epoch。切换后缺少证明或旧 epoch 的新派发拒绝。相同 Session 的未结算 Model／Tool 阻止切换；已派发 Job 不迁移，保原执行根和历史身份。Host 在下一 Step 重建能力和目录边界；持久根不代表旧批准自动适用于新目录，实际物理目录校验由 Host 负责。
 

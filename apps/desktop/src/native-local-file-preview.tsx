@@ -1,7 +1,9 @@
+import { fitsPromptBudget } from '@kite-ai/trajectory';
 import type { SessionFileTarget } from '@kite-ai/ui/desktop';
+import { exceedsMessageTokens } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
-
 import { useLayoutEffect, useRef, useState } from 'react';
+import { officeBlock } from './content-references';
 import { previewOfficeKind } from './file-preview-format';
 import type { NativeBridge } from './native-bridge';
 import {
@@ -20,13 +22,17 @@ import type {
   OfficePreviewControl,
   OfficeRequestOutcome,
 } from './output-files-bridge';
+import { officeMarkAnchor, useOfficeMarks } from './use-office-marks';
 
 type Target = Extract<SessionFileTarget, { kind: 'local-preview' }>;
 type Props = {
+  marks?: import('./use-office-marks').OfficeMarks;
   bridge?: NativeBridge;
   generation: number;
   target: Target;
-  onRequestEdit?: (request: LocalOfficeRequest) => Promise<OfficeRequestOutcome>;
+  onRequestEdit?: (
+    request: LocalOfficeRequest & { draft?: import('./output-files-bridge').OfficeInlineRequest },
+  ) => Promise<OfficeRequestOutcome>;
   onError?: (message: string) => void;
 };
 /** Use the scoped local read handle for preview and selection requests. */
@@ -39,12 +45,14 @@ export function NativeLocalFilePreview(props: Props) {
     />
   );
 }
-function LocalFilePreview({ bridge, generation, target, onRequestEdit, onError }: Props) {
+function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, onError }: Props) {
   const uiText = useTranslation('activity');
   const contentText = useTranslation('content');
 
   const viewport = useRef<HTMLDivElement>(null);
   const preview = useRef<string | undefined>(undefined);
+  const currentMarks = useRef(marks);
+  currentMarks.current = marks;
   const requestEdit = useRef(onRequestEdit);
   requestEdit.current = onRequestEdit;
   const [previewMediaType, setPreviewMediaType] = useState<string>();
@@ -58,6 +66,10 @@ function LocalFilePreview({ bridge, generation, target, onRequestEdit, onError }
     | 'selectionNavigationFailedRetry'
   >('');
   const [requestOpen, setRequestOpen] = useState(false);
+  const [hash, setHash] = useState<string>();
+  useOfficeMarks(bridge, generation, preview.current, hash, requestOpen, marks, () =>
+    setIssue('selectionNavigationFailedRetry'),
+  );
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [excelInteraction, setExcelInteraction] =
     useState<Pick<LocalOfficePreviewInteraction, 'selection' | 'excelSelection'>>();
@@ -118,6 +130,7 @@ function LocalFilePreview({ bridge, generation, target, onRequestEdit, onError }
       unavailable,
     );
     setStatus('loading');
+    setHash(undefined);
     setPreviewMediaType(undefined);
     setImageZoom(false);
     setRequestOpen(false);
@@ -224,6 +237,18 @@ function LocalFilePreview({ bridge, generation, target, onRequestEdit, onError }
         if (value.zoom !== undefined) setZoom(value.zoom);
         const edit = requestEdit.current;
         if (!edit) return;
+        setHash(value.sourceHash);
+        const evidence = result.interaction;
+        if (
+          evidence.mark &&
+          evidence.markPoint &&
+          viewport.current &&
+          currentMarks.current?.sourceHash === evidence.sourceHash
+        )
+          currentMarks.current.onEdit?.(
+            evidence.mark,
+            officeMarkAnchor(viewport.current, evidence.markPoint),
+          );
         setRequestOpen(!!value.requestOpen);
         if (officeKind === 'excel') {
           const view = value.excelSelection;
@@ -243,11 +268,30 @@ function LocalFilePreview({ bridge, generation, target, onRequestEdit, onError }
         void (async () => {
           let outcome: OfficeRequestOutcome;
           try {
-            outcome = await edit({
-              handleId: target.handleId,
-              previewId,
-              requestId: request.requestId,
-            });
+            const selection = request.context.selection;
+            const reason = request.draft
+              ? undefined
+              : !fitsPromptBudget(request.prompt)
+                ? 'promptAndCommentsTooLong'
+                : (await exceedsMessageTokens(
+                      officeBlock(
+                        request.path ?? target.name,
+                        selection,
+                        request.prompt,
+                        selection?.kind === 'pdf' && selection.scope !== 'text' ? 1 : undefined,
+                      ),
+                    ))
+                  ? 'messageEnvelopeTooLong'
+                  : undefined;
+            if (cancelled || revoked) return;
+            outcome = reason
+              ? { status: 'failed', message: displayText('activity', reason) }
+              : await edit({
+                  ...(request.draft ? { draft: request } : {}),
+                  handleId: target.handleId,
+                  previewId,
+                  requestId: request.requestId,
+                });
           } catch {
             outcome = {
               status: 'unknown',

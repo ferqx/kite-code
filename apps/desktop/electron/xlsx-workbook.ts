@@ -52,8 +52,9 @@ export function makeRange(
   const bottom = Math.max(from.row, to.row);
   const left = Math.min(from.col, to.col);
   const right = Math.max(from.col, to.col);
-  if ((bottom - top + 1) * (right - left + 1) > 256)
-    return { error: nativeText('selectUpTo256Cells') } as const;
+  // Stop building a range once its cells alone cannot fit a desktop draft.
+  const encoder = new TextEncoder();
+  let bytes = 0;
   const cells: SheetRange['cells'] = [];
   for (let row = top; row <= bottom; row++) {
     for (let col = left; col <= right; col++) {
@@ -61,14 +62,15 @@ export function makeRange(
       if (cell?.isMerged) return { error: nativeText('areaUnavailableSelectAgain') } as const;
       const cellAddress = address({ row, col });
       const data = cellDisplay(cell, date1904);
-      if (data.value.length > 4096 || (data.formula?.length ?? 0) > 4096)
-        return { error: nativeText('selectionTooLongSelectASmallerRange') } as const;
       cells.push({
         path: `/${sheet.name}/${cellAddress}`,
         address: cellAddress,
         value: data.value,
         ...(data.formula ? { formula: data.formula } : {}),
       });
+      bytes += encoder.encode(JSON.stringify(cells.at(-1))).byteLength;
+      if (bytes > 1048576)
+        return { error: nativeText('selectionTooLongSelectASmallerRange') } as const;
     }
   }
   const first = cells[0]!.address;
@@ -79,8 +81,6 @@ export function makeRange(
     range: first === last ? first : `${first}:${last}`,
     cells,
   };
-  if (new TextEncoder().encode(JSON.stringify(selection)).byteLength > 32768)
-    return { error: nativeText('selectionTooLongSelectASmallerRange') } as const;
   return { selection, activeAddress: address(from), top, bottom, left, right };
 }
 

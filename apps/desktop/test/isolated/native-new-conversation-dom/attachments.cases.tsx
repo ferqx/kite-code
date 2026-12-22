@@ -474,7 +474,7 @@ export function registerAttachmentsTests() {
     }
   });
 
-  test('a first attachment save failure retains editable input without inventing an unknown submission', async () => {
+  test('a failed attachment autosave does not prevent sending the prepared attachment', async () => {
     const f = fixture(true);
     const bridge = f.dom.window.kiteNative! as NativeBridge,
       request = bridge.request;
@@ -517,16 +517,12 @@ export function registerAttachmentsTests() {
       await f.until(() => !!rejectSave);
       await f.click('发送首条消息');
       await act(async () => rejectSave(Error('disk_full')));
-      await f.until(() => promptValue(f.input()!) === 'Keep my unsent request');
-      expect(
-        f.calls.some((call) =>
-          ['conversation.send', 'conversation.lookup', 'submit'].includes(call.method),
-        ),
-      ).toBe(false);
-      expect(f.host.querySelector('form .composer-attachment-name')?.textContent).toBe('new.txt');
-      expect(
-        f.host.querySelector('[aria-label="发送首条消息"]')?.getAttribute('aria-busy'),
-      ).not.toBe('true');
+      await f.until(() => f.calls.some((c) => c.method === 'conversation.send'));
+      const sends = f.calls.filter((c) => c.method === 'conversation.send');
+      expect(sends).toHaveLength(1);
+      expect(sends[0]!.intent.content).toBe('Keep my unsent request');
+      expect(sends[0]!.intent.files?.[0]?.name).toBe('new.txt');
+      expect(sends[0]!.attachmentRevision).toBeUndefined();
       expect(f.host.body.textContent).not.toContain('发送结果待确认');
       await f.edit('Still editable after save failure');
       expect(promptValue(f.input()!)).toBe('Still editable after save failure');
@@ -988,7 +984,7 @@ export function registerAttachmentsTests() {
   });
 
   for (const editing of ['append', 'replace'] as const)
-    test(`first-send local preparation keeps the original editor until dispatch and preserves a concurrent ${editing}`, async () => {
+    test(`a pending autosave allows dispatch and preserves a concurrent ${editing}`, async () => {
       const f = fixture(true, true, 'accept_edits', { withoutSelection: true });
       const bridge = f.dom.window.kiteNative! as NativeBridge,
         request = bridge.request;
@@ -1014,40 +1010,26 @@ export function registerAttachmentsTests() {
         await f.until(() => !!releaseSave);
         expect(f.input()).toBe(editor);
         expect(f.host.activeElement).toBe(editor);
-        expect(promptValue(f.input())).toBe(original);
-        expect((f.input() as HTMLTextAreaElement).readOnly).toBe(false);
-        expect((f.input() as HTMLTextAreaElement).disabled).toBe(false);
-        expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
-        expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
-        expect(f.host.querySelector('.conversation-turn-notice')).toBeNull();
-        await f.click('发送首条消息');
-        expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
+        await f.until(() => f.calls.some((c) => c.method === 'conversation.send'));
+        expect(promptValue(f.input())).toBe('');
+        expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
         const edited = editing === 'append' ? `${original}\nAdditional detail` : 'Replacement 雪🙂';
         await f.edit(edited);
         await act(async () => releaseSave!());
-        await f.until(
-          () =>
-            !!f.host
-              .querySelector('.native-toast-card')
-              ?.textContent?.includes('草稿在发送前已更新'),
-        );
         expect(promptValue(f.input())).toBe(edited);
         expect(f.input()).toBe(editor);
         expect(f.host.activeElement).toBe(editor);
-        expect(f.host.querySelector('.native-toast-card')?.textContent).toContain('消息没有发送');
-        expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
-        expect(f.host.querySelector('.session-row[aria-label="新对话"]')).toBeNull();
-        expect(f.host.querySelector('.conversation-turn-notice')).toBeNull();
-        expect(
-          f.calls.filter((call) =>
-            ['conversation.send', 'conversation.lookup', 'submit', 'lookup'].includes(call.method),
-          ),
-        ).toHaveLength(0);
+        expect(f.host.querySelector('.native-toast-card')).toBeNull();
+        const sends = f.calls.filter((call) => call.method === 'conversation.send');
+        expect(sends).toHaveLength(1);
+        expect(sends[0]!.intent.content).toBe(original);
+        await f.resolve('accepted');
+        await f.until(() => !!f.input('当前会话私有草稿'));
         await act(async () => f.flushDrafts());
-        expect(f.drafts.get('new-conversation')).toBe(edited);
+        expect(f.drafts.get(sends[0]!.creation.sessionId)).toBe(edited);
         await f.remount();
-        expect(promptValue(f.input())).toBe(edited);
-        expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
+        expect(promptValue(f.input('当前会话私有草稿'))).toBe(edited);
+        expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
       } finally {
         releaseSave?.();
         await f.close();
@@ -1075,15 +1057,16 @@ export function registerAttachmentsTests() {
       await f.edit('Exact first message');
       await f.click('发送首条消息');
       await f.until(() => !!releaseSave);
-      expect(promptValue(f.input())).toBe('Exact first message');
-      expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
+      await f.until(() => f.calls.some((c) => c.method === 'conversation.send'));
+      expect(promptValue(f.input())).toBe('');
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
       await act(async () => releaseSave!());
       await f.until(() => f.calls.some((call) => call.method === 'conversation.send'));
       expect(promptValue(f.input())).toBe('');
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
       const send = f.calls.find((call) => call.method === 'conversation.send')!;
       expect(send.intent.content).toBe('Exact first message');
-      expect(send.preparationRevision).toBeGreaterThan(1);
+      expect(send.preparationRevision).toBeUndefined();
       await f.edit('Next draft after real dispatch');
       await f.resolve('accepted');
       await f.until(() => !!f.input('当前会话私有草稿'));
@@ -1100,7 +1083,7 @@ export function registerAttachmentsTests() {
   });
 
   for (const failure of ['changed', 'storage'] as const)
-    test(`a first-send retry retires the old failed delivery before reporting local ${failure} failure`, async () => {
+    test(`a first-send retry delivers once despite a late ${failure} autosave result`, async () => {
       const f = fixture(true, true, 'accept_edits', { withoutSelection: true });
       const bridge = f.dom.window.kiteNative! as NativeBridge,
         request = bridge.request;
@@ -1126,14 +1109,14 @@ export function registerAttachmentsTests() {
         saveRetry = true;
         await f.click('发送首条消息');
         await f.until(() => !!finishSave);
-        expect(promptValue(f.input())).toBe('Explicit retry still in editor');
-        await f.edit('Explicit retry still in editor\nNew detail');
+        await f.until(() => f.calls.filter((c) => c.method === 'conversation.send').length === 2);
+        await f.edit('New detail');
         await act(async () => finishSave!());
-        await f.until(
-          () => !!f.host.querySelector('.native-toast-card')?.textContent?.includes('消息没有发送'),
-        );
-        expect(promptValue(f.input())).toBe('Explicit retry still in editor\nNew detail');
-        expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+        expect(promptValue(f.input())).toBe('New detail');
+        const sends = f.calls.filter((c) => c.method === 'conversation.send');
+        expect(sends).toHaveLength(2);
+        expect(sends[1]!.intent.content).toBe('Explicit retry still in editor');
+        expect(f.host.body.textContent).not.toContain('消息没有发送');
         expect(f.calls.filter((call) => call.method === 'conversation.lookup')).toHaveLength(0);
       } finally {
         finishSave?.();

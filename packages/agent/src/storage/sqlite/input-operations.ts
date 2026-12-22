@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { reasoningEfforts } from '@kite-ai/ai';
+import { fitsInputEnvelope } from '@kite-ai/trajectory';
 import { canSteerQueuedFollowUp } from '../../business/planning/queued-input';
 import { lifecycleActionCommandId } from '../../extensions/lifecycle';
 import { canonicalJson } from '../../json';
@@ -295,7 +296,7 @@ export function validateInputRequest(
     typeof value.content !== 'string' ||
     (value.reasoningEffort !== undefined && !reasoningEfforts.includes(value.reasoningEffort)) ||
     (!value.content.trim() && !value.images?.length && !value.files?.length) ||
-    Buffer.byteLength(value.content) > 1024 * 1024
+    !fitsInputEnvelope(value.content)
   )
     throw new AgentError('invalid_input_request');
   if (

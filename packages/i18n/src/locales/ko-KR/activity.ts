@@ -1,4 +1,20 @@
 export default {
+  'promptAndCommentsTooLong': '본문과 인용 댓글의 합계가 1 MiB를 초과합니다. 줄인 후 전송하세요.',
+  'messageEnvelopeTooLong':
+    '예상 메시지 길이가 100,000 토큰을 초과합니다. 본문, 댓글 또는 인용문을 줄인 후 전송하세요.',
+  'messageEstimateFailed': '메시지 길이를 추정할 수 없습니다. 다시 시도하세요.',
+  'messageLimitDismiss': '확인',
+  'referenceAdd': '대화에 추가',
+  'referenceComment': '댓글 추가(선택 사항)…',
+  'referenceRemove': '인용 삭제',
+  'referenceCountOne': '주석 {0}개',
+  'referenceCount': '주석 {0}개',
+  'referenceSelectedText': '선택한 텍스트:',
+  'referenceLocate': '원문으로 이동',
+  'referenceUnavailable': '원문을 찾을 수 없음',
+  'referenceInvalid': '인용을 읽을 수 없습니다. 다시 선택하세요.',
+  'referenceSave': '저장',
+  'referenceCancel': '취소',
   'computerCapturePermission': '미리 보려면 시스템 설정에서 Kite의 화면 기록을 허용하세요.',
   'computerCaptureUnavailable': '창을 미리 볼 수 없습니다.',
   'computerPoint': '이미지에서 클릭 {0}',
@@ -224,9 +240,9 @@ export default {
   'couldNotSaveSwitchRequestTryAgain': '전환 요청을 저장하지 못했습니다. 다시 시도하세요.',
   'couldNotSaveStopRequestTryAgain': '중지 요청을 저장하지 못했습니다. 다시 시도하세요.',
   'draftSaveUnconfirmedTextRemainsInThis':
-    '초안 저장이 확인되지 않았습니다. 이 창에 내용이 남아 있습니다. 원래 채팅을 다시 열어 확인하세요.',
+    '초안 저장을 확인하지 못했습니다. 창을 닫으면 전송하지 않은 내용이 사라질 수 있습니다.',
   'newChatDraftSaveUnconfirmedTextRemains':
-    '새 채팅 초안 저장 미확인. 이 창에 내용이 남아 있습니다. 새 채팅을 다시 열어 확인하세요.',
+    '새 채팅 초안 저장을 확인하지 못했습니다. 창을 닫으면 전송하지 않은 내용이 사라질 수 있습니다.',
   'theSavedNewChatDraftConflictsWith':
     '저장된 새 채팅 초안과 이 창의 편집 내용이 충돌합니다. 덮어쓰지 않았습니다. 먼저 이 창의 내용을 복사하고 저장본을 확인하세요.',
   'newChatDraftLoadingUnconfirmedKeepThis':

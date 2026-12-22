@@ -297,6 +297,79 @@ try {
   });
   checked.push('bounded-hot-consumption-proof');
 
+  const referenceScope = { storeId: 'store', workspaceId: 'workspace', rootSessionId: 'quoted' };
+  const references = [
+    {
+      id: 'ref',
+      comment: '',
+      source: {
+        kind: 'message' as const,
+        messageId: 'msg',
+        quote: '引用',
+        start: 0,
+        end: 2,
+        before: '',
+        after: '',
+      },
+    },
+  ];
+  const largeScope = { ...referenceScope, rootSessionId: 'many-quotes' };
+  const many = Array.from({ length: 150 }, (_, i) => ({
+    ...references[0]!,
+    id: 'quote-' + i,
+    comment: i === 149 ? '长评论'.repeat(6000) : '',
+  }));
+  data.save(largeScope, 0, '提问', [], 0, [], many);
+  const quoted = data.save(referenceScope, 0, '', [], 0, [], references);
+  close();
+  data = await open();
+  assert.deepEqual(data.read(referenceScope).references, references);
+  assert.deepEqual(data.read(largeScope).references, many);
+  assert.throws(() => data.save(referenceScope, quoted.revision, 'overwrite'));
+  const quotedIntent: StartCommandRequest = {
+    kind: 'run.start',
+    expectedStoreId: 'store',
+    commandId: 'quoted',
+    content: composeBrowserDraft(quoted),
+  };
+  const quotedScope = { storeId: 'store', workspaceId: 'workspace', sessionId: 'quoted' };
+  data.beginCaller({
+    phase: 'submitting',
+    intent: {
+      request: quotedIntent,
+      scope: quotedScope,
+      subjectId: 'local-user',
+      target: callerTarget(quotedScope, quotedIntent),
+      referenceSpan: [0, quotedIntent.content.length],
+      bodyDigest: callerDigest(quotedIntent),
+      requestDigest: callerTextDigest(canonicalCallerCommandRequest(quotedIntent)),
+      draft: {
+        id: quoted.id,
+        revision: '1',
+        textDigest: callerTextDigest(browserDraftProofText(quoted)),
+      },
+    },
+  });
+  data.finishCaller('quoted', 'accepted');
+  assert.equal(data.read(referenceScope).references, undefined);
+  assert.equal(data.read(referenceScope).revision, 2);
+  data.finishCaller('quoted', 'applied');
+  data.clearCaller('quoted');
+  close();
+  data = await open();
+  assert.deepEqual(
+    data.referenceSpan?.('store', 'local-user', 'quoted', 'quoted', quotedIntent.content),
+    [0, quotedIntent.content.length],
+  );
+  assert.equal(
+    data.referenceSpan?.('store', 'local-user', 'other', 'quoted', quotedIntent.content),
+    undefined,
+  );
+  assert.equal(
+    data.referenceSpan?.('store', 'local-user', 'quoted', 'quoted', `${quotedIntent.content}!`),
+    undefined,
+  );
+
   // An actual historical envelope bypasses the new writer: cold read must not
   // rewrite or discard its sparse range, ordinary prompt, or other attachment.
   const legacyScope = { storeId: 'store', workspaceId: 'workspace', rootSessionId: 'legacy-excel' };

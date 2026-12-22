@@ -1,11 +1,14 @@
-import { createHash } from 'node:crypto';
 import {
   ClientError,
   type InputFileReference,
   interactionAttachment,
   requiresInteractionAttachment,
 } from '@kite-ai/client';
-import { browserDraftMatches, composeBrowserDraft } from '../../src/browser-annotation-content';
+import {
+  browserDraftMatches,
+  composeDirectOffice,
+  referenceSpan,
+} from '../../src/browser-annotation-content';
 import { inputMetadata } from '../../src/input';
 import { isOrdinaryNativeApproval } from '../../src/native-approval-priority';
 import type { NativeRequest, NativeResult } from '../../src/native-bridge';
@@ -13,8 +16,8 @@ import { isNativeAskUserQuestion } from '../../src/native-input';
 import { projectlessDraftWorkspace } from '../../src/native-projectless';
 import { callerCanonical, nativeDraftProof } from '../caller-journal';
 import { verifyNativeMcpSourceAnswer } from '../mcp-source-answer';
-import { nativeText } from '../native-copy';
 import type { NativeCaller } from './core';
+import { publishReferenceInputs } from './reference-inputs';
 import type { RequestContext } from './request';
 
 export async function invokeSubmission(
@@ -109,24 +112,52 @@ export async function invokeSubmission(
           !registered ||
           registered.generation !== generation ||
           callerCanonical(registered.file) !== callerCanonical(file) ||
-          composeBrowserDraft(document) !== request.intent.content
+          composeDirectOffice(document) !== request.intent.content
         )
           throw new ClientError('output_draft_mismatch');
       }
       if (localSourceCheck) await localSourceCheck();
+      const savedReferences =
+        request.draftDocument ??
+        (!request.officeDocument && !localSourceCheck
+          ? this.requirePrivateData().read({
+              storeId: snapshot.view.storeId,
+              workspaceId: snapshot.view.session.workspaceId,
+              rootSessionId: request.sessionId,
+            })
+          : undefined);
       let intent = request.intent;
       try {
-        if (previewInputs?.image) {
-          const id = createHash('sha256').update(intent.commandId).digest('hex');
-          const image = await this.client.uploadInputImage(request.sessionId, {
-            expectedStoreId: snapshot.view.storeId,
-            id: `local-pdf-${id}`,
-            name: nativeText('pdfSelectionImage'),
-            mediaType: 'image/png',
-            data: previewInputs.image.toString('base64'),
-          });
-          intent = { ...intent, images: [image] };
+        if (request.draftDocument) {
+          if (
+            request.draft ||
+            request.officeDocument ||
+            localSourceCheck ||
+            !browserDraftMatches(request.draftDocument, intent.content)
+          )
+            throw Error('draft_content_mismatch');
+          for (const file of request.draftDocument.outputFiles ?? []) {
+            if (!request.fileIds?.includes(file.id)) throw Error('output_draft_mismatch');
+            await this.prepareOfficeDraft(file, generation);
+          }
         }
+        if (
+          savedReferences?.references?.length &&
+          !browserDraftMatches(savedReferences, request.intent.content)
+        )
+          throw Error('output_draft_mismatch');
+        const extra = await publishReferenceInputs(
+          this,
+          generation,
+          snapshot.view.storeId,
+          request.sessionId,
+          intent.commandId,
+          savedReferences?.references,
+          request.imageIds?.length ?? 0,
+          previewInputs,
+        );
+        if (extra.images.length)
+          intent = { ...intent, images: [...(intent.images ?? []), ...extra.images] };
         if (request.imageIds?.length) {
           const images = await this.images.publish(
             this.client,
@@ -137,9 +168,8 @@ export async function invokeSubmission(
           this.assertGeneration(generation);
           if (originalSelection !== this.selection || this.selected !== request.sessionId)
             throw new ClientError('native_selection_changed');
-          intent = { ...request.intent, images };
+          intent = { ...intent, images: [...(intent.images ?? []), ...images] };
         }
-        const upload = previewInputs?.upload;
         let files: InputFileReference[] | undefined;
         if (request.fileIds?.length) {
           files = await this.inputFiles.publish(
@@ -149,26 +179,8 @@ export async function invokeSubmission(
             request.fileIds,
             (target) => this.admitOutputTarget(generation, target),
           );
-        } else if (upload) {
-          // Input imports are bound to one command. Create a fresh reference to the
-          // already verified bytes, then use the normal working-copy preparation.
-          const id = createHash('sha256')
-            .update(`preview-upload:${intent.commandId}`)
-            .digest('hex');
-          const file = await this.client.uploadInputFile(
-            request.sessionId,
-            {
-              expectedStoreId: snapshot.view.storeId,
-              id,
-              name: upload.name,
-              mediaType: upload.mediaType,
-              size: upload.size,
-              hash: upload.sourceHash,
-            },
-            await upload.read(),
-          );
-          files = [file];
         }
+        if (extra.files.length) files = [...(files ?? []), ...extra.files];
         if (files?.length) {
           this.assertGeneration(generation);
           if (originalSelection !== this.selection || this.selected !== request.sessionId)
@@ -203,12 +215,18 @@ export async function invokeSubmission(
         break;
       }
       let draftProof = request.draft;
-      if (!request.officeDocument && !localSourceCheck) {
+      if (!request.draftDocument && !request.officeDocument && !localSourceCheck) {
         const savedOutputDraft = this.requirePrivateData().read({
           storeId: snapshot.view.storeId,
           workspaceId: snapshot.view.session.workspaceId,
           rootSessionId: snapshot.view.session.rootSessionId ?? snapshot.view.session.id,
         });
+        if (
+          savedReferences?.references?.length &&
+          'revision' in savedReferences &&
+          savedOutputDraft.revision !== savedReferences.revision
+        )
+          throw Error('output_draft_mismatch');
         if (savedOutputDraft.outputFiles?.some((file) => !request.fileIds?.includes(file.id)))
           throw new ClientError('output_draft_mismatch');
         if (!draftProof) {
@@ -218,7 +236,7 @@ export async function invokeSubmission(
             rootSessionId: request.sessionId,
           });
           if (
-            saved.browserAnnotations?.length &&
+            (saved.references?.length || saved.browserAnnotations?.length) &&
             !browserDraftMatches(saved, request.intent.content)
           )
             throw new ClientError('caller_draft_unavailable');
@@ -232,6 +250,13 @@ export async function invokeSubmission(
         intent,
         draftProof,
         localSourceCheck,
+        undefined,
+        request.officeDocument || localSourceCheck
+          ? [0, intent.content.length]
+          : savedReferences && (draftProof || request.draftDocument)
+            ? referenceSpan(savedReferences)
+            : undefined,
+        request.draftDocument,
       );
       try {
         this.assertGeneration(generation);
@@ -563,6 +588,7 @@ export async function invokeSubmission(
         if (
           request.method === 'draft.write' &&
           (request.browserAnnotations?.length ||
+            request.references?.length ||
             request.outputFiles?.length ||
             request.annotationImageOffset)
         )
@@ -614,6 +640,7 @@ export async function invokeSubmission(
               request.browserAnnotations,
               request.annotationImageOffset,
               request.outputFiles,
+              request.references,
             );
       if (retained && request.method === 'draft.read' && result.outputFiles?.length) {
         // Output attachments still depend on a fresh business View. Read the
@@ -632,17 +659,32 @@ export async function invokeSubmission(
         result = this.requirePrivateData().read(scope);
       }
       if (result.outputFiles?.length) {
+        const unavailable: string[] = [];
+        const savedRefs = result.references;
         for (const file of result.outputFiles) {
           if (file.target.storeId !== snapshot.view.storeId)
             throw new ClientError('output_scope_unavailable');
           this.assertGeneration(generation);
           if (this.selected !== request.sessionId || this.selection !== originalSelection)
             throw new ClientError('output_scope_unavailable');
-          await this.prepareOfficeDraft(file, generation);
+          try {
+            await this.prepareOfficeDraft(file, generation);
+          } catch (error) {
+            if (
+              request.method !== 'draft.read' ||
+              !savedRefs?.some((r) => r.source.kind === 'output' && r.source.fileId === file.id)
+            )
+              throw error;
+            this.assertGeneration(generation);
+            if (this.selection !== originalSelection) throw error;
+            this.inputFiles.release(file.id);
+            unavailable.push(file.id);
+          }
           if (this.selection !== originalSelection)
             throw new ClientError('output_scope_unavailable');
           this.assertDraftAssociationLive(request.sessionId);
         }
+        if (unavailable.length) result = { ...result, unavailableReferenceIds: unavailable };
       }
       break;
     }

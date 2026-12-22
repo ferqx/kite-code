@@ -6,7 +6,7 @@ import {
   Notification01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import type { ComponentPropsWithoutRef } from 'react';
+import type { ComponentPropsWithoutRef, MouseEvent as ReactMouseEvent } from 'react';
 import {
   createContext,
   memo,
@@ -247,8 +247,34 @@ function MarkdownFileLink({
 }) {
   const openFile = useContext(FileLinkContext);
   const readActive = useConversationReadActive();
-  const activate = () => {
-    if (readActive) openFile?.(path, line);
+  const pending = useRef<number | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Cancel a queued click if the link target or its read permission changes.
+  useLayoutEffect(
+    () => () => window.clearTimeout(pending.current),
+    [path, line, readActive, openFile],
+  );
+  const activate = (event?: ReactMouseEvent<HTMLElement>) => {
+    window.clearTimeout(pending.current);
+    if (!readActive || !openFile) return;
+    const link = event?.currentTarget;
+    const viewport = link?.closest('[data-message-references]');
+    if (!event?.detail || !link || !viewport) {
+      openFile(path, line);
+      return;
+    }
+    // Wait for a possible word/paragraph selection before opening a message link.
+    if (event.detail !== 1) return;
+    pending.current = window.setTimeout(() => {
+      if (
+        !viewport.isConnected ||
+        !viewport.contains(link) ||
+        !viewport.hasAttribute('data-message-references')
+      )
+        return;
+      const selection = link.ownerDocument.getSelection();
+      if (!selection?.isCollapsed && selection?.containsNode(link, true)) return;
+      openFile(path, line);
+    }, 300);
   };
   if (line !== undefined) {
     if (!openFile) return <span>{children}</span>;
@@ -281,7 +307,7 @@ function MarkdownReference({
   path: string;
   line: number;
   readActive: boolean;
-  activate: () => void;
+  activate: (event?: ReactMouseEvent<HTMLElement>) => void;
   children: ReactNode;
 }) {
   const uiText = useTranslation('activity');

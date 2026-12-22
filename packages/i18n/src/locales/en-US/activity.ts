@@ -1,4 +1,20 @@
 export default {
+  'promptAndCommentsTooLong': 'Your prompt and comments exceed 1 MiB. Shorten them to send.',
+  'messageEnvelopeTooLong':
+    'This message is estimated to exceed 100,000 tokens. Shorten the prompt, comments or quotes to send.',
+  'messageEstimateFailed': 'Could not estimate the message length. Please try again.',
+  'messageLimitDismiss': 'OK',
+  'referenceAdd': 'Add to chat',
+  'referenceComment': 'Add an optional comment…',
+  'referenceRemove': 'Remove reference',
+  'referenceCountOne': '{0} annotation',
+  'referenceCount': '{0} annotations',
+  'referenceSelectedText': 'Selected text:',
+  'referenceLocate': 'Go to source',
+  'referenceUnavailable': 'Source unavailable',
+  'referenceInvalid': 'Couldn’t read the reference. Select it again.',
+  'referenceSave': 'Save',
+  'referenceCancel': 'Cancel',
   'computerCapturePermission':
     'Allow screen recording for Kite in System Settings to preview the window.',
   'computerCaptureUnavailable': 'Window preview unavailable.',
@@ -224,9 +240,9 @@ export default {
   'couldNotSaveSwitchRequestTryAgain': 'Could not save switch request. Try again.',
   'couldNotSaveStopRequestTryAgain': 'Could not save stop request. Try again.',
   'draftSaveUnconfirmedTextRemainsInThis':
-    'Couldn’t confirm that the draft was saved. Your text is still in this window. Reopen the original chat to check.',
+    'Couldn’t confirm that the draft was saved. Closing this window may lose unsent changes.',
   'newChatDraftSaveUnconfirmedTextRemains':
-    'Couldn’t confirm that the new draft was saved. Your text is still in this window. Reopen New chat to check.',
+    'Couldn’t confirm that the new draft was saved. Closing this window may lose unsent changes.',
   'theSavedNewChatDraftConflictsWith':
     'The saved new chat draft conflicts with edits here. Nothing was overwritten. Copy this window’s text first, then check the saved version.',
   'newChatDraftLoadingUnconfirmedKeepThis':

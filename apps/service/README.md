@@ -116,7 +116,7 @@ Windows 配套 Node Service 的普通、可搬移 SDK 模型连接由[当前 Ser
 
 2026-12-06，Windows x64／Bun 1.4.4，在 `beeee0d53` 加本次差量运行上述 Service 回归。使用较短的隔离根时共 199 项断言通过。已验证旧目录兼容、自定义目录首次创建、Service 重启前恢复默认，以及重启后仍沿原目标接管已创建的工作树。较深的夹具路径曾在 Windows 旧尝试清理阶段超时。
 
-[执行根解析](src/session-execution-root.ts)以 Store 的 Session／epoch 与实际目录 dev/ino 为可信根，不改共享 Workspace。使用工作树只切执行目录，会话仍属于原空间并保留在原空间会话列表中，Session ID 与父子身份不变；exit 返回原空间的原始目录，不迁移会话。明确 `git_worktree use/exit` 由[Host](src/worktree-host.ts)绑定原 Tool；目标审批前核同仓库 linked 指针，执行前重验。Tool 成功与根变更在同一持久事务提交，下一 step 重装 Files、Shell、权限及检查点，会话的根目录指令沿用原快照。创建通知、Shell workdir、客户端阅读导航没有这种 authority。
+[执行根解析](src/session-execution-root.ts)以 Store 的 Session／epoch 与实际目录 dev/ino 为可信根，不改共享 Workspace。使用工作树只切执行目录，会话仍属于原空间并保留在原空间会话列表中，Session ID 与父子身份不变；exit 返回原空间的原始目录，不迁移会话。明确 `git_worktree use/exit` 由[Host](src/worktree-host.ts)绑定原 Tool；目标审批前核同仓库 linked 指针，执行前重验。Tool 成功与根变更在同一持久事务提交，下一 step 重装 Files、Shell、权限及检查点，会话的根目录指令沿用原快照。创建通知、Shell workdir、客户端阅读导航没有这种 authority。 模型环境将已核实的同仓库工作树与默认 Shell 目录分开呈现，并区分当前任务和历史候选。仅使用有限的、当前会话选中历史内的原始执行回执。同一工作树与其子目录共用一项，原项目及其子目录不占名额。压缩在覆盖范围内按已核实工作树保留有限的原回执引用，不受尚未压缩的尾部记录抢占。恢复及展示时重新核验已登记目录，移除或失效的工作树不会显示。
 
 工作树选择沿用列表及创建的已授权仓库核验。`use` 在批准前绑定源与目标的实际仓库和目录身份，派发时用相同证据复核。源仓库、目标登记和路径变化的核验错误沿原工具回执返回。 [工作树 owner](../../packages/agent/src/tools/git-worktree/README.md)
 
@@ -754,7 +754,7 @@ HTTP 来源支持 none、由真实原 question 绑定且尚未过期/撤销的 o
 
 W08 追加输入使用原命令入口：`input.steer` 显式携带 `content`、`targetRunId`、`contextSelectionId`；`input.follow_up` 显式携带 `content`、`afterRunId`（可为 null）、`contextSelectionId` 和可选 `modelId`。两者要求固定 `expectedStoreId` 与原 `commandId`，只允许 root Session，主体由宿主提供。202 返回原 accepted 命令，应用结果须查原命令的 `input_applied` 回执，不能把接收视为新消息或 Run 已产生。精确取消尚未应用的输入不会产生消息或新 Run；取消原 Run 保留独立 follow-up 意图。Store、目标和上下文不匹配返回有限错误，不重选当前目标。
 
-`GET /v1/sessions/{id}/inputs?storeId=&kind=&targetRunId=&afterSeq=&limit=` 是纯只读、最多 200 条的待应用输入 keyset 页面，包含原内容、目标、context 及命令投影，不执行消费，不公开主体或 owner。`seq`、`nextAfterSeq`、`snapshotCursor` 均保持十进制字符串。消息投影保留 `originCommandId`、`contextSelectionId`、`inputKind` 和 `sourceIds`。输入内容必须非空白且不超过 1 MiB UTF-8；默认命令 HTTP frame 为 8 MiB，以容纳最坏 JSON 转义与固定 envelope，显式宿主 `maxBodyBytes` 仍生效。
+`GET /v1/sessions/{id}/inputs?storeId=&kind=&targetRunId=&afterSeq=&limit=` 是纯只读、最多 200 条的待应用输入 keyset 页面，包含原内容、目标、context 及命令投影，不执行消费，不公开主体或 owner。`seq`、`nextAfterSeq`、`snapshotCursor` 均保持十进制字符串。消息投影保留 `originCommandId`、`contextSelectionId`、`inputKind` 和 `sourceIds`。非空白正文及引用评论按 UTF-8 合计不超过 1 MiB，规范引用原文和定位信息仅占传输容量；默认命令 HTTP frame 为 8 MiB，以容纳最坏 JSON 转义与固定 envelope，显式宿主 `maxBodyBytes` 仍生效。
 
 [真实 Core/HTTP 输入测试](../../tests/isolated/unified-agent/client-inputs.test.ts) 在 macOS/Bun、临时 SQLite Worker 和固定模型下通过五项测试：12 条 steer 无隐式八条限制、旧模型请求不改写、旧 Tool 零派发且消息配对完整、独立 follow-up 与精准取消、Store/目标/context 拒绝零事实、真实 child 的直接输入拒绝，以及完整 1 MiB 内容的转义 frame。它证明当前公共协议及同 Loop 消费；正式客户端交互展示、后续 context selection 切换和跨平台发布资格另有负责验证，不能由本测试推出。
 

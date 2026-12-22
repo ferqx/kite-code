@@ -64,6 +64,9 @@ export function nativeOutputRunId(
   return undefined;
 }
 export function useNativeOutputFiles(input: {
+  onEditReference?: (id: string, anchor: DOMRect) => void;
+  quotes?: readonly import('./content-references').ContentReference[];
+  quoteFiles?: readonly import('./output-files-bridge').OutputDraftFile[];
   bridge?: NativeBridge;
   generation: number;
   storeId?: string;
@@ -86,13 +89,54 @@ export function useNativeOutputFiles(input: {
     file: OutputFileSummary,
     context: OfficeEditContext,
     prompt: string,
+    toDraft?: boolean,
   ) => Promise<OfficeRequestOutcome>;
   onRequestLocalEdit?: (
     target: Extract<SessionFileTarget, { kind: 'local-preview' }>,
-    request: LocalOfficeRequest,
+    request: LocalOfficeRequest & { draft?: import('./output-files-bridge').OfficeInlineRequest },
   ) => Promise<OfficeRequestOutcome>;
   turnLabel: (runId: string) => string;
 }) {
+  const [focus, setFocus] = useState<{
+    source: import('./content-references').ReferenceSource;
+    revision: number;
+  }>();
+  function marks(target: Exclude<SessionFileTarget, { kind: 'plan-file-preview' }>) {
+    const data: import('./use-office-marks').OfficeMarks = {
+      kind: 'reference-marks',
+      onEdit: (number, anchor) => {
+        const item = input.quotes?.[number - 1];
+        if (item && data.items.some((i) => i.number === number))
+          input.onEditReference?.(item.id, anchor);
+      },
+      sourceHash: '',
+      items: [],
+    };
+    input.quotes?.forEach(({ source }, i) => {
+      if (source.kind === 'message') return;
+      if (source.kind === 'local') {
+        if (!('handleId' in target) || target.source?.identity !== source.origin.identity) return;
+        data.sourceHash = source.sourceHash;
+      } else {
+        const file = input.quoteFiles?.find((f) => f.id === source.fileId);
+        if (
+          !file?.context ||
+          'handleId' in target ||
+          file.target.sessionId !== target.sessionId ||
+          file.target.fileId !== target.fileId ||
+          JSON.stringify(target.locator) !== JSON.stringify(file.target.locator)
+        )
+          return;
+        data.sourceHash = file.context.sourceHash;
+      }
+      data.items.push({ selection: source.selection, number: i + 1 });
+      if (focus?.source === source) {
+        data.focus = i + 1;
+        data.revision = focus.revision;
+      }
+    });
+    return data.items.length ? data : undefined;
+  }
   const [request, setRequest] = useState<{
     scope: string;
     rootKey?: string;
@@ -573,6 +617,41 @@ export function useNativeOutputFiles(input: {
           .catch(() => {});
       }
     },
+    locateReference: (
+      source: import('./content-references').ReferenceSource,
+      files: readonly import('./output-files-bridge').OutputDraftFile[],
+    ) => {
+      if (!canOperate() || !input.storeId || !input.sessionId) return;
+      setFocus((last) => ({ source, revision: (last?.revision ?? 0) + 1 }));
+      if (source.kind === 'output') {
+        const file = files.find((f) => f.id === source.fileId);
+        if (file)
+          setRequest({
+            scope: key,
+            rootKey,
+            ownerRunId: file.ownerRunId,
+            value: { target: file.target, title: file.name, requestId: ++sequence.current },
+          });
+      } else if (source.kind === 'local') {
+        const file = {
+          kind: 'local-preview' as const,
+          storeId: input.storeId,
+          sessionId: input.sessionId,
+          handleId: crypto.randomUUID(),
+          name: source.name,
+          mediaType: '',
+          ...(source.origin.kind === 'upload' ? { uploaded: true as const } : {}),
+          source: {
+            ...source.origin,
+            lease: { generation: -1, viewSelection: -1, historyEpoch: -1 },
+          },
+        };
+        setRequest({
+          scope: key,
+          value: { target: file, title: file.name, requestId: ++sequence.current },
+        });
+      }
+    },
     openPreview: (file: Exclude<SessionFileTarget, OutputFileTarget>) => {
       if (file.storeId !== input.storeId || file.sessionId !== input.sessionId) return;
       setRequest({
@@ -702,6 +781,7 @@ export function useNativeOutputFiles(input: {
     }) =>
       'handleId' in source ? (
         <RestorableLocalFilePreview
+          marks={marks(source)}
           key={source.handleId}
           bridge={input.bridge}
           generation={input.generation}
@@ -736,6 +816,7 @@ export function useNativeOutputFiles(input: {
         />
       ) : (
         <NativeFilePreview
+          marks={marks(source)}
           bridge={input.bridge}
           generation={input.generation}
           target={source}

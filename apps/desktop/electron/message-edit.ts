@@ -201,7 +201,15 @@ export class NativeMessageEdit {
         ...(publishedImages.length ? { images: publishedImages } : {}),
         ...(publishedFiles.length ? { files: publishedFiles } : {}),
       };
-      await journal.prepareMessageEdit(sessionId, intent, verify, deadline(10000));
+      const original = (message as Message & { referenceSpan?: readonly [number, number] })
+        .referenceSpan;
+      let span: readonly [number, number] | undefined;
+      if (original) {
+        const block = message.content.slice(original[0], original[1]);
+        if (!block || !content.endsWith(block)) throw Error('message_edit_source_changed');
+        span = [content.length - block.length, content.length];
+      }
+      await journal.prepareMessageEdit(sessionId, intent, verify, deadline(10000), span);
       try {
         verify();
       } catch (error) {

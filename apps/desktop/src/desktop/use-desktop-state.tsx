@@ -300,6 +300,7 @@ export function useDesktopState(
     creation: NativeCreation['input'];
     commandId: string;
     text: string;
+    referenceSpan?: readonly [number, number];
     draft: { content: string };
     preparationRevision: number;
     savedPreparationRevision?: number;
@@ -308,7 +309,7 @@ export function useDesktopState(
     plan?: { scope: string; token?: symbol };
     permissionMode: 'accept_edits' | 'auto' | 'full';
     imageIds?: readonly string[];
-    images?: readonly { name: string }[];
+    images?: readonly { name: string; thumbnailKey?: string }[];
     files?: readonly {
       id: string;
       name: string;
@@ -437,10 +438,13 @@ export function useDesktopState(
   );
   const imageDraftsRef = useRef(imageDrafts);
   imageDraftsRef.current = imageDrafts;
+  // Attach may restore the selected Session before the first sidebar page.
+  // Its arrival must not replace the freshly hydrated annotation owner.
+  const noteStoreId = directory?.storeId ?? state?.selection?.storeId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Prepared bytes must not cross a Store boundary.
   const browserNotes = useMemo(
     () => new BrowserAnnotationDrafts(bridge, state?.generation),
-    [bridge, state?.generation, directory?.storeId],
+    [bridge, state?.generation, noteStoreId],
   );
   const browserNotesRef = useRef(browserNotes);
   browserNotesRef.current = browserNotes;
@@ -458,7 +462,8 @@ export function useDesktopState(
         savedContent?: string;
         consumedCommand?: string;
         restoredPlain?: { snapshot: { content: string }; reading: boolean };
-        uncertain?: boolean;
+        uncertain?: string;
+        messageQuotesAsText?: boolean;
         managed?: boolean;
       }
     >(),
@@ -472,6 +477,7 @@ export function useDesktopState(
   const noteText = useTranslation('activity');
   type NoteError =
     | ''
+    | 'referenceInvalid'
     | 'annotationSnapshotNotReadyOrOriginalDelivery'
     | 'imagesAndAnnotationSnapshotsCannotExceed10';
   const latestNoteSaveError = useRef<{ key: string; reason: NoteError }>({
@@ -950,11 +956,12 @@ export function useDesktopState(
         targetRunId?: string;
         afterMessageId?: string;
         afterInputCommandId?: string;
+        referenceSpan?: readonly [number, number];
         text: string;
         phase: 'sending' | 'unknown' | 'failed' | 'accepted';
         error?: string;
         files?: readonly { name: string }[];
-        images?: readonly { name: string }[];
+        images?: readonly { name: string; thumbnailKey?: string }[];
       }
     >(),
   );

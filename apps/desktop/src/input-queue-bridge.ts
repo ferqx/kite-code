@@ -48,6 +48,7 @@ export type NativeInputQueueSubmission = {
   phase: 'submitting' | 'unknown' | 'applied' | 'rejected';
   /** Only a verified withdrawn text-only edit returns the Main-owned original text. */
   text?: string;
+  references?: readonly import('./content-references').ContentReference[];
   error?: string;
 };
 export type NativeInputQueueObservation = {
@@ -60,6 +61,7 @@ export type NativeInputQueueObservation = {
   submissions: NativeInputQueueSubmission[];
 };
 export type NativeQueuedInput = {
+  referenceSpan?: readonly [number, number];
   id: string;
   text: string;
   editable: boolean;

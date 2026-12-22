@@ -287,7 +287,7 @@ test('draft feedback retires a held autosave notice when quit starts, even after
 });
 
 for (const leave of [false, true])
-  test(`draft feedback for a delayed first-send local save rejection ${leave ? 'cannot retarget a later page' : 'appears immediately without sending or lookup'}`, async () => {
+  test(`draft feedback for a delayed first-send local save rejection ${leave ? 'cannot retarget a later page' : 'does not block or repeat delivery'}`, async () => {
     const f = fixture(true, true, 'accept_edits', { withoutSelection: true });
     const bridge = f.dom.window.kiteNative! as NativeBridge,
       request = bridge.request;
@@ -313,18 +313,13 @@ for (const leave of [false, true])
         rejectSave!();
         await new Promise((resolve) => setTimeout(resolve, 20));
       });
-      if (leave) {
-        expect(f.host.querySelector('.native-toast-card')).toBeNull();
-      } else {
-        expect(f.host.querySelector('.native-toast-card')?.textContent).toContain('消息没有发送');
-        expect(promptValue(f.input())).toBe('first send remains unsent 雪🙂');
-        expect((f.input() as HTMLTextAreaElement).readOnly).toBe(false);
-      }
+      expect(f.host.querySelector('.native-toast-card')).toBeNull();
       expect(f.host.querySelector('.composer-input-error')).toBeNull();
+      const sends = f.calls.filter((c) => c.method === 'conversation.send');
+      expect(sends).toHaveLength(1);
+      expect(sends[0]!.intent.content).toBe('first send remains unsent 雪🙂');
       expect(
-        f.calls.filter((call) =>
-          ['conversation.send', 'submit', 'conversation.lookup', 'lookup'].includes(call.method),
-        ),
+        f.calls.filter((c) => c.method === 'submit' || c.method === 'conversation.lookup'),
       ).toHaveLength(0);
     } finally {
       rejectSave?.();
@@ -687,7 +682,7 @@ test('draft feedback preserves existing annotation validation recovery after a c
   }
 });
 
-test('draft feedback does not replay an earlier autosave Toast after the explicit send failure is dismissed', async () => {
+test('an earlier autosave error never blocks or duplicates an explicit send', async () => {
   const f = fixture(true),
     bridge = f.dom.window.kiteNative! as NativeBridge,
     request = bridge.request;
@@ -703,11 +698,11 @@ test('draft feedback does not replay an earlier autosave Toast after the explici
     });
     expect(f.host.querySelector('.native-toast-card')?.textContent).toContain('草稿尚未确认保存');
     await f.click('发送明确的新轮次');
-    expect(f.host.querySelector('.native-toast-card')?.textContent).toContain('消息没有发送');
-    await f.click('关闭提示');
-    expect(f.host.querySelector('.native-toast-card')).toBeNull();
-    expect(promptValue(f.input('当前会话私有草稿'))).toBe('unsaved text remains');
-    expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(0);
+    await f.until(() => f.calls.some((c) => c.method === 'submit'));
+    expect(f.host.body.textContent).not.toContain('消息没有发送');
+    const sends = f.calls.filter((c) => c.method === 'submit');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]!.intent.content).toBe('unsaved text remains');
   } finally {
     await f.close();
   }

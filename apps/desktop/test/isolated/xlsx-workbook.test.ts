@@ -49,9 +49,11 @@ test('an XLSX preserves formatted values, formulas and original selection identi
   expect(makeRange(original, { row: 4, col: 3 }, { row: 4, col: 4 }, false)).toEqual({
     error: '此区域不可用，请重新选择',
   });
-  expect(makeRange(original, { row: 0, col: 0 }, { row: 16, col: 16 }, false)).toEqual({
-    error: '最多选择 256 个单元格',
-  });
+  const long = '单元格'.repeat(5000);
+  original.getCell('A10').value = long;
+  const large = makeRange(original, { row: 9, col: 0 }, { row: 25, col: 16 }, false);
+  expect(large.selection?.cells).toHaveLength(289);
+  expect(large.selection?.cells[0]?.value).toBe(long);
   await expect(assertOfficeArchive(new ArrayBuffer(32))).rejects.toThrow(
     'preview_office_archive_invalid',
   );

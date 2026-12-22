@@ -1,5 +1,7 @@
 import type { ReorderPendingInputsRequest, WithdrawPendingInputRequest } from '@kite-ai/client';
 import { validateRequest } from '@kite-ai/client';
+import { fitsPromptBudget } from '@kite-ai/trajectory';
+import { readContentReferences } from '../src/content-references';
 import type { NativeInputQueueSubmission } from '../src/input-queue-bridge';
 import { callerCanonical, callerDigest } from './caller-journal';
 
@@ -11,10 +13,19 @@ export type NativeQueueRecord = {
   phase: NativeInputQueueSubmission['phase'];
   requestDigest: string;
   text?: string;
+  references?: NativeInputQueueSubmission['references'];
   error?: string;
   delivered?: boolean;
 };
 export interface NativeQueueData {
+  caller?(id: string): import('../src/native-bridge').NativeCallerRecord | undefined;
+  referenceSpan?(
+    store: string,
+    subject: string,
+    session: string,
+    command: string,
+    content: string,
+  ): readonly [number, number] | undefined;
   inputQueueRecords(): NativeQueueRecord[];
   saveInputQueueRecord(record: NativeQueueRecord): void;
 }
@@ -34,6 +45,7 @@ export function parseNativeQueueRecord(raw: unknown): NativeQueueRecord {
           'phase',
           'requestDigest',
           'text',
+          'references',
           'error',
           'delivered',
         ].includes(k),
@@ -47,6 +59,18 @@ export function parseNativeQueueRecord(raw: unknown): NativeQueueRecord {
     !object(raw.request) ||
     (raw.operation === 'edit' ? typeof raw.delivered !== 'boolean' : raw.delivered !== undefined) ||
     (raw.delivered === true && raw.phase !== 'applied')
+  )
+    throw Error('input_queue_storage_unavailable');
+  const refs = readContentReferences(raw.references as NativeQueueRecord['references']);
+  if (
+    raw.references !== undefined &&
+    (!refs.length ||
+      raw.operation !== 'edit' ||
+      typeof raw.text !== 'string' ||
+      !fitsPromptBudget(
+        raw.text,
+        refs.map((ref) => ref.comment),
+      ))
   )
     throw Error('input_queue_storage_unavailable');
   const request = raw.request;
@@ -72,7 +96,9 @@ export function parseNativeQueueRecord(raw: unknown): NativeQueueRecord {
       ? !['edit', 'delete'].includes(String(raw.operation))
       : raw.operation !== 'reorder') ||
     (raw.operation === 'edit'
-      ? typeof raw.text !== 'string' || !raw.text.trim() || Buffer.byteLength(raw.text) > 1048576
+      ? typeof raw.text !== 'string' ||
+        (!refs.length && !raw.text.trim()) ||
+        Buffer.byteLength(raw.text) > 1048576
       : raw.text !== undefined) ||
     (raw.error !== undefined &&
       (typeof raw.error !== 'string' || !/^[a-z][a-z0-9_]{0,127}$/.test(raw.error)))

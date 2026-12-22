@@ -100,11 +100,13 @@ function observePromptLayout(element: Element, measure: PromptMeasurement) {
 /** Submitted prompts share the complete renderer used by Agent replies. */
 export const PromptMarkdown = memo(function PromptMarkdown({
   text,
+  comments,
   openFile,
   fileRootUri,
   files,
 }: {
   text: string;
+  comments?: string;
   files?: readonly { name: string }[];
   openFile?: (path: string, line?: number) => void;
   fileRootUri?: string;
@@ -137,13 +139,13 @@ export const PromptMarkdown = memo(function PromptMarkdown({
   const legacy = message.references.filter((ref) => !inline.includes(ref));
   useLayoutEffect(() => {
     const element = root.current;
-    const content = element?.querySelector('.typeset-chat');
+    const content = element?.querySelector(comments ? '.prompt-with-comments' : '.typeset-chat');
     const viewport = content?.parentElement;
     const toggle = controls.current;
     // The text is already admitted for display. Its crop depends only on its
     // geometry, even when the surrounding history reader is catching up.
     if (!element || !content || !viewport || !toggle) return;
-    if (!text) {
+    if (!text && !comments) {
       measuredTrim.current = undefined;
       setLineTrim(undefined);
       return;
@@ -168,7 +170,7 @@ export const PromptMarkdown = memo(function PromptMarkdown({
       measuredTrim.current = next;
       return () => setLineTrim(next);
     });
-  }, [text]);
+  }, [text, comments]);
   useLayoutEffect(() => {
     if (expanded && revealing.current) {
       revealing.current.scrollIntoView?.({ block: 'nearest' });
@@ -180,6 +182,14 @@ export const PromptMarkdown = memo(function PromptMarkdown({
       block: 'nearest',
     });
   }, [expanded]);
+  const body = message.text && (
+    <MessageContent
+      text={message.text}
+      openFile={openFile}
+      fileRootUri={fileRootUri}
+      inlineMentions={inline.length ? [...fileMentions, ...inline] : undefined}
+    />
+  );
   return (
     <div ref={root} className="prompt-markdown" data-expanded={(expanded && overflow) || undefined}>
       <div
@@ -196,13 +206,15 @@ export const PromptMarkdown = memo(function PromptMarkdown({
           }
         }}
       >
-        {message.text && (
-          <MessageContent
-            text={message.text}
-            openFile={openFile}
-            fileRootUri={fileRootUri}
-            inlineMentions={inline.length ? [...fileMentions, ...inline] : undefined}
-          />
+        {comments ? (
+          <div className="prompt-with-comments">
+            {body}
+            <div className="typeset typeset-chat prompt-comments">
+              <p>{comments}</p>
+            </div>
+          </div>
+        ) : (
+          body
         )}
         {!!legacy.length && (
           <ul className="prompt-message-references" aria-label={localize('messageReferences')}>

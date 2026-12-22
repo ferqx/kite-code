@@ -256,6 +256,7 @@ async function fixture(nativeHost = false) {
       cacheIdentity?: string,
       options: {
         imageCount?: number;
+        withReferences?: boolean;
         tool?: boolean;
         childHandle?: string;
         historyEpoch?: number;
@@ -273,6 +274,7 @@ async function fixture(nativeHost = false) {
               generation={1}
               viewSelection={viewSelection}
               historyEpoch={options.historyEpoch ?? 0}
+              references={options.withReferences ? <span>两条引用</span> : undefined}
               childHandle={options.childHandle}
               readAvailable={available}
               images={
@@ -285,6 +287,19 @@ async function fixture(nativeHost = false) {
               }
               message={
                 {
+                  ...(options.withReferences
+                    ? {
+                        referenceFileIds: ['input-file-preview-test'],
+                        files: [
+                          {
+                            name: '隐藏.docx',
+                            uri: 'file:///ref',
+                            reference: { id: 'input-file-preview-test' },
+                          },
+                          { name: '普通.pdf', uri: 'file:///ordinary' },
+                        ],
+                      }
+                    : {}),
                   id: `message-${index}`,
                   role: 'user',
                   status: 'complete',
@@ -294,7 +309,10 @@ async function fixture(nativeHost = false) {
                   images: Array.from({ length: options.imageCount ?? 1 }, (_, imageIndex) => ({
                     name: `${index}-${imageIndex}.png`,
                     reference: {
-                      id: `image-${index}${options.sourceRevision ?? ''}`,
+                      id:
+                        options.withReferences && !imageIndex
+                          ? 'input-image-local-pdf-test'
+                          : `image-${index}${options.sourceRevision ?? ''}`,
                       storeId: 'store',
                       sessionId,
                       subjectId: 'owner',
@@ -1272,6 +1290,22 @@ test('window hide aborts pending thumbnails and defers hidden starts; visible re
     expect(opens()).toHaveLength(3);
     expect(f.urls).toHaveLength(2);
     expect(f.peak()).toBe(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('reference resources stay hidden and ordinary image reads keep their stored index', async () => {
+  const f = await fixture();
+  try {
+    await f.render(1, true, 1, undefined, { imageCount: 2, withReferences: true });
+    expect(f.host.textContent).toContain('两条引用');
+    expect(f.host.textContent).toContain('普通.pdf');
+    expect(f.host.textContent).not.toContain('隐藏.docx');
+    await f.intersect(true);
+    expect(f.calls.filter((c) => c.method === 'input.image.open').map((c) => c.index)).toEqual([1]);
+    await f.release();
+    await f.until(() => f.host.querySelectorAll('img').length === 1);
   } finally {
     await f.close();
   }

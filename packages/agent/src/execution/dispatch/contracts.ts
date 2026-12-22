@@ -194,6 +194,8 @@ export interface ExecutionScope {
   compressionId?: string;
   /** Original receipt to recheck when the summary replaces its history. */
   workspaceActivityId?: string;
+  /** Bounded original results covered by this compression checkpoint. */
+  worktreeActivityRefs?: readonly import('../../working-environment').WorktreeActivityReference[];
   /** Core-owned state at the boundary before this replaceable Model attempt. */
   continuation?: Json;
   run: RunRecord;

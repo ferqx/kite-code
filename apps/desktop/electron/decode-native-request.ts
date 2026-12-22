@@ -9,10 +9,12 @@ import {
   evidenceCloseRequestSchema,
   evidenceOpenSchema,
   evidenceReadRequestSchema,
+  fitsInputEnvelope,
   trajectoryReadRequestSchema,
   trajectoryScopeSchema,
 } from '@kite-ai/trajectory';
 import { composeBrowserDraft, readBrowserAnnotations } from '../src/browser-annotation-content';
+import { readContentReferences } from '../src/content-references';
 import { isDesktopEditor } from '../src/file-changes-bridge';
 import { isFilePreviewCopyAction } from '../src/file-preview-actions';
 import { type ImageZoomControl, validateImageZoom } from '../src/image-zoom';
@@ -36,6 +38,7 @@ import { WORKSPACE_HISTORY_LIMIT, WORKSPACE_HISTORY_PAGE } from '../src/workspac
 import { parseNativeMcpOperation, parseNativeUserMcpOperation } from './mcp-input';
 import { fields, requestBytes } from './native-request-fields';
 import { officeInteractionControlScript } from './office-preview-interaction';
+import { officeReferenceScript } from './office-reference-marks';
 import { parseScheduledTaskSaveInput } from './scheduled-tasks';
 import { decodeNativeTraceOperation } from './trace-extensions';
 import { validateSearchOperation } from './web-search-ipc';
@@ -73,8 +76,19 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   )
     throw Error('invalid_native_request');
   if (
+    (candidate.method === 'draft.write' &&
+      typeof candidate.content === 'string' &&
+      Buffer.byteLength(candidate.content) > 1048576) ||
+    (candidate.method === 'conversation.send' &&
+      typeof candidate.draftLineEndings === 'string' &&
+      candidate.draftLineEndings.length >= 1048576)
+  )
+    throw Error('native_request_too_large');
+  if (
     bytes >
-    (candidate.method === 'caller.prepare' ||
+    (candidate.method === 'draft.write' ||
+    candidate.method === 'conversation.send' ||
+    candidate.method === 'caller.prepare' ||
     candidate.method === 'submit' ||
     candidate.method === 'messageEdit.send' ||
     candidate.method === 'extensions.invoke'
@@ -195,6 +209,8 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (method === 'outputs.preview.control') {
     const control = record(input.control);
     if (control.kind === 'image-zoom') validateImageZoom(control as ImageZoomControl);
+    else if (control.kind === 'reference-marks')
+      officeReferenceScript(control as import('../src/output-files-bridge').OfficeReferenceControl);
     else
       officeInteractionControlScript(
         control as import('../src/output-files-bridge').OfficePreviewControl,
@@ -1049,11 +1065,18 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     (input.browserAnnotations !== undefined || input.annotationImageOffset !== undefined)
   ) {
     readBrowserAnnotations(input.browserAnnotations);
-    composeBrowserDraft({ ...input, outputFiles: undefined } as unknown as Parameters<
-      typeof composeBrowserDraft
-    >[0]);
+    composeBrowserDraft({
+      ...input,
+      references: undefined,
+      outputFiles: undefined,
+    } as unknown as Parameters<typeof composeBrowserDraft>[0]);
   }
-  if (method === 'conversation.send' && input.draftDocument !== undefined) {
+  if (
+    (method === 'conversation.send' || method === 'submit') &&
+    input.draftDocument !== undefined
+  ) {
+    if (input.officeDocument !== undefined || input.draft !== undefined)
+      throw Error('invalid_native_request');
     const doc = input.draftDocument;
     if (
       !doc ||
@@ -1061,12 +1084,19 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       Array.isArray(doc) ||
       Object.keys(doc).some(
         (key) =>
-          !['content', 'browserAnnotations', 'annotationImageOffset', 'outputFiles'].includes(key),
+          ![
+            'content',
+            'browserAnnotations',
+            'annotationImageOffset',
+            'outputFiles',
+            'references',
+          ].includes(key),
       )
     )
       throw Error('invalid_native_request');
     composeBrowserDraft(doc as Parameters<typeof composeBrowserDraft>[0]);
   }
+  if (method === 'draft.write') readContentReferences(input.references);
   if (method === 'draft.write')
     readOutputDraftFiles(input.outputFiles, { allowLegacyExcelRanges: true });
   if (method === 'draft.write' && typeof input.content !== 'string')
@@ -1294,7 +1324,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (
     method === 'messageEdit.send' &&
     (typeof input.content !== 'string' ||
-      Buffer.byteLength(input.content) > 1048576 ||
+      !fitsInputEnvelope(input.content) ||
       input.modelId === undefined)
   )
     throw Error('invalid_native_request');
@@ -1668,8 +1698,6 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     exact(document, ['content', 'outputFiles']);
     if (
       typeof document.content !== 'string' ||
-      !document.content.trim() ||
-      document.content.length > 16000 ||
       input.draft !== undefined ||
       (input.imageIds !== undefined && (!Array.isArray(input.imageIds) || input.imageIds.length))
     )

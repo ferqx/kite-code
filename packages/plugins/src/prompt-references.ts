@@ -18,7 +18,7 @@ export function splitPromptReferences(
   const start = draft.lastIndexOf(heading);
   if (start < 0) return { text: draft, references: [] };
   const context = submitted
-    ? /\n\n(?:网页注释（历史快照上下文）|办公文件修改范围（已附精确版本）)\n/u.exec(
+    ? /\n\n(?:<reference (?:source="message"|file="[^"\n]*")[^\n]*>|网页注释（历史快照上下文）|办公文件修改范围（已附精确版本）)\n/u.exec(
         draft.slice(start),
       )
     : null;

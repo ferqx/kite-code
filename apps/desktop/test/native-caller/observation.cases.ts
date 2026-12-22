@@ -179,15 +179,17 @@ export function registerObservationTests() {
         intent: { kind: 'run.start', subjectId: 'intruder' },
       }),
     ).toThrow('invalid_native_request');
-    expect(() =>
-      decodeNativeRequest({
-        method: 'draft.write',
-        generation: 1,
-        sessionId: 's',
-        revision: 0,
-        content: 'x'.repeat(1048576),
-      }),
-    ).toThrow('native_request_too_large');
+    const exact = {
+      method: 'draft.write' as const,
+      generation: 1,
+      sessionId: 's',
+      revision: 0,
+      content: 'x'.repeat(1048576),
+    };
+    expect(decodeNativeRequest(exact)).toEqual(exact);
+    expect(() => decodeNativeRequest({ ...exact, content: `${exact.content}x` })).toThrow(
+      'native_request_too_large',
+    );
     let handler!: (event: IpcMainInvokeEvent, value: unknown) => Promise<unknown>,
       calls = 0;
     const ipcMain = {

@@ -58,6 +58,7 @@ import {
 } from './contracts';
 import type { AgentRuntime } from './core';
 import { decisionBudgetRequest, type decisionNotices } from './decision-input';
+import { coveredWorktreeActivity } from './worktree-history';
 
 export async function validateResetWindow(
   runtime: AgentRuntime,
@@ -639,6 +640,11 @@ export function createCompression(
               contextMeasuredOutputs: measuredOutputs,
               contextCalibration: calibration,
               workspaceActivityId: liveRun.historySnapshot.workspaceActivity?.id,
+              worktreeActivityRefs: coveredWorktreeActivity(
+                liveRun.historySnapshot.coveredTaskWorktreeActivity,
+                liveRun.historySnapshot.taskWorktreeActivity,
+                pending.coveredThroughSeq,
+              ),
               ...(overflow ? { overflowRecovery: overflow } : {}),
               ...(preserveDirectory ? { imageArchiveDirectory: true as const } : {}),
               decisionSources: liveRun.captured,

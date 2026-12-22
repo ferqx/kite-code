@@ -112,9 +112,14 @@ export async function readActivityCheckout(
 // Only a verified receipt can populate this window-local table. A renderer
 // passes back a revision, never a directory or a Git administrative path.
 export class ActivityCheckouts {
-  private readonly roots = new Map<string, { project: string; path: string }>();
+  private readonly roots = new Map<string, { project: string; path: string; epoch?: string }>();
 
-  private inspect(scope: NativeWorkspaceChangeScope, project: string, path: string) {
+  private inspect(
+    scope: NativeWorkspaceChangeScope,
+    project: string,
+    path: string,
+    epoch?: string,
+  ) {
     const verified = inspectWorktreeExecutionRoot(fileURLToPath(project), path);
     const commonDir = verified.commonDirectory.path;
     const checkout = {
@@ -124,17 +129,24 @@ export class ActivityCheckouts {
     };
     const digest = createHash('sha256')
       .update(
-        JSON.stringify([gitScopeKey(scope), project, path, verified.repositoryRevision, checkout]),
+        JSON.stringify([
+          gitScopeKey(scope),
+          project,
+          path,
+          epoch,
+          verified.repositoryRevision,
+          checkout,
+        ]),
       )
       .digest('hex');
     const revision: ActivityCheckout = `activity-${digest}`;
     return { revision, rootUri: pathToFileURL(path).href, checkout };
   }
 
-  register(scope: NativeWorkspaceChangeScope, project: string, path: string) {
-    const root = this.inspect(scope, project, path);
+  register(scope: NativeWorkspaceChangeScope, project: string, path: string, epoch?: string) {
+    const root = this.inspect(scope, project, path, epoch);
     this.roots.delete(root.revision);
-    this.roots.set(root.revision, { project, path });
+    this.roots.set(root.revision, { project, path, epoch });
     if (this.roots.size > 64) this.roots.delete(this.roots.keys().next().value!);
     return root;
   }
@@ -143,10 +155,15 @@ export class ActivityCheckouts {
     scope: NativeWorkspaceChangeScope,
     project: string | undefined,
     revision: string,
+    epoch?: string,
   ): ExecutionRoot {
     const held = this.roots.get(revision);
-    if (held && project === held.project) {
-      const root = this.inspect(scope, project, held.path);
+    if (
+      held &&
+      project === held.project &&
+      (held.epoch === epoch || (held.epoch === undefined && epoch === '0'))
+    ) {
+      const root = this.inspect(scope, project, held.path, held.epoch);
       if (root.revision === revision) return root;
     }
     throw Error('workspace_changes_related_changed');

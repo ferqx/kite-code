@@ -3,11 +3,14 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { Attachment, AttachmentMedia, AttachmentTitle } from './components/ui/attachment';
 import { NativeButton } from './components/ui/button';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 import { FileTypeIcon } from './FileTypeIcon';
 import { outputFileFormat } from './output-file-format';
 import { Button } from './ui';
 
 interface AttachmentCardProps {
+  compact?: boolean;
+  order?: number;
   name: string;
   media?: ReactNode;
   preview?: { label: string; open: () => void; disabled?: boolean; busy?: boolean };
@@ -15,10 +18,22 @@ interface AttachmentCardProps {
   children?: ReactNode;
 }
 
-export function AttachmentCard({ name, media, preview, remove, children }: AttachmentCardProps) {
+export function AttachmentCard({
+  compact,
+  order,
+  name,
+  media,
+  preview,
+  remove,
+  children,
+}: AttachmentCardProps) {
   const format = media === undefined ? outputFileFormat(name) : undefined;
-  return (
-    <Attachment orientation="vertical" className="composer-attachment">
+  const card = (
+    <Attachment
+      style={order === undefined ? undefined : { order }}
+      orientation="vertical"
+      className="composer-attachment"
+    >
       <AttachmentMedia className="composer-attachment-preview">
         {preview ? (
           <NativeButton
@@ -57,19 +72,34 @@ export function AttachmentCard({ name, media, preview, remove, children }: Attac
       )}
     </Attachment>
   );
+  if (!compact) return card;
+  return (
+    <TooltipProvider delayDuration={350}>
+      <Tooltip>
+        <TooltipTrigger asChild data-slot="attachment">
+          {card}
+        </TooltipTrigger>
+        <TooltipContent sideOffset={6} className="max-w-72 break-all">
+          {name}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
 }
 
 export function AttachmentFileCard({
+  compact,
   name,
   preview,
   children,
 }: {
+  compact?: boolean;
   name: string;
   preview?: AttachmentCardProps['preview'];
   children?: ReactNode;
 }) {
   return (
-    <AttachmentCard name={name}>
+    <AttachmentCard compact={compact} name={name}>
       {preview && (
         <NativeButton
           type="button"

@@ -88,6 +88,23 @@ export class NativeInputQueue {
       Object.entries(scope).every(([k, v]) => now[k as keyof Scope] === v)
     );
   }
+  private referenceInfo(scope: Scope, id: string, content: string) {
+    if (!content.includes('<reference ')) return {};
+    const data = this.data();
+    const saved = data.caller?.(id)?.intent;
+    if (
+      saved &&
+      saved.subjectId === scope.subjectId &&
+      sameIdentity(saved.scope, scope) &&
+      'content' in saved.request &&
+      saved.request.content === content &&
+      saved.referenceSpan
+    )
+      return { span: saved.referenceSpan, refs: saved.queuedReferences };
+    return {
+      span: data.referenceSpan?.(scope.storeId, scope.subjectId, scope.sessionId, id, content),
+    };
+  }
   private records(scope: Scope) {
     return this.data()
       .inputQueueRecords()
@@ -104,7 +121,7 @@ export class NativeInputQueue {
         : {}),
       phase: row.phase === 'submitting' ? 'unknown' : row.phase,
       ...(includeText && row.phase === 'applied' && row.operation === 'edit' && !row.delivered
-        ? { text: row.text! }
+        ? { text: row.text!, ...(row.references ? { references: row.references } : {}) }
         : {}),
       ...(row.error ? { error: row.error } : {}),
     };
@@ -194,9 +211,11 @@ export class NativeInputQueue {
           // The default revision marker is recreated by an ordinary send.
           // Explicit plans and skills cannot be reconstructed from the text.
           const plainFollowUp = input.kind === 'input.follow_up' && canSteerQueuedFollowUp(input);
+          const { span, refs } = this.referenceInfo(scope, command.id, input.content);
           const editable =
+            (!span || !!refs) &&
             !!input.content.trim() &&
-            Buffer.byteLength(input.content) <= 1048576 &&
+            (!!refs || Buffer.byteLength(input.content) <= 1048576) &&
             !input.images?.length &&
             !input.files?.length &&
             (input.kind !== 'input.follow_up' || plainFollowUp);
@@ -216,6 +235,7 @@ export class NativeInputQueue {
               : undefined;
           items.push({
             id: command.id,
+            ...(span ? { referenceSpan: span } : {}),
             text: input.content.trim()
               ? input.content
               : input.images?.length || input.files?.length
@@ -283,7 +303,9 @@ export class NativeInputQueue {
   async prepareSteer(
     request: Extract<NativeInputQueueRequest, { method: 'input.queue.steer' }>,
   ): Promise<
-    { scope: Scope; intent: SteerCommandRequest } | { deferred: true } | { continuing: true }
+    | { scope: Scope; intent: SteerCommandRequest; referenceSpan?: readonly [number, number] }
+    | { deferred: true }
+    | { continuing: true }
   > {
     const { scope, facts, inputs } = this.observation(request.observationId);
     if (
@@ -318,6 +340,7 @@ export class NativeInputQueue {
     this.observed = undefined;
     return {
       scope,
+      referenceSpan: this.referenceInfo(scope, command.id, input.content).span,
       intent: {
         expectedStoreId: scope.storeId,
         commandId: randomUUID(),
@@ -397,6 +420,19 @@ export class NativeInputQueue {
           ? { kind: 'input.withdraw' as const, ...base, targetCommandId: request.targetCommandId }
           : { kind: 'input.reorder' as const, ...base, commandIds: [...request.commandIds] };
       const { expectedStoreId: _store, commandId: _command, ...body } = input;
+      const editRefs =
+        target?.referenceSpan &&
+        request.method === 'input.queue.withdraw' &&
+        request.purpose === 'edit'
+          ? this.referenceInfo(scope, target.id, target.text).refs
+          : undefined;
+      if (
+        target?.referenceSpan &&
+        request.method === 'input.queue.withdraw' &&
+        request.purpose === 'edit' &&
+        !editRefs
+      )
+        throw unavailable();
       const row = parseNativeQueueRecord({
         scope: {
           storeId: scope.storeId,
@@ -409,7 +445,13 @@ export class NativeInputQueue {
         operation: request.method === 'input.queue.withdraw' ? request.purpose : 'reorder',
         phase: 'submitting',
         ...(request.method === 'input.queue.withdraw' && request.purpose === 'edit'
-          ? { text: target!.text, delivered: false }
+          ? {
+              text: editRefs
+                ? target!.text.slice(0, Math.max(0, target!.referenceSpan![0] - 2))
+                : target!.text,
+              ...(editRefs ? { references: editRefs } : {}),
+              delivered: false,
+            }
           : {}),
       });
       this.data().saveInputQueueRecord(row);

@@ -1,7 +1,9 @@
 import type { OutputFileSummary } from '@kite-ai/client';
+import { fitsPromptBudget } from '@kite-ai/trajectory';
+import { exceedsMessageTokens } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 
-import { composeBrowserDraft } from './browser-annotation-content';
+import { composeDirectOffice } from './browser-annotation-content';
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import { nativeTextIntent } from './native-input';
 import type { NativeModelChoice } from './native-model-picker';
@@ -21,7 +23,7 @@ export async function submitOfficeRequest(options: {
   plan?: boolean;
 }): Promise<OfficeRequestOutcome> {
   const { bridge, generation, selection, file, isCurrent } = options;
-  if (!options.prompt.trim() || !isCurrent() || file.storeId !== selection.storeId)
+  if (!isCurrent() || file.storeId !== selection.storeId)
     return {
       status: 'failed',
       message: displayText('activity', 'chatChangedOrRequestEmptySelectAgain'),
@@ -49,10 +51,16 @@ export async function submitOfficeRequest(options: {
   let dispatched = false;
   let preparationAttempted = false;
   try {
+    const content = composeDirectOffice(officeDocument);
+    if (!fitsPromptBudget(options.prompt))
+      return { status: 'failed', message: displayText('activity', 'promptAndCommentsTooLong') };
+    if (await exceedsMessageTokens(content))
+      return { status: 'failed', message: displayText('activity', 'messageEnvelopeTooLong') };
+    if (!isCurrent()) throw Error('native_selection_changed');
     const intent = nativeTextIntent(
       selection,
       commandId,
-      composeBrowserDraft(officeDocument),
+      content,
       options.plan,
       options.modelChoice,
     );

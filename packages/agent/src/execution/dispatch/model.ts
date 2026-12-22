@@ -196,6 +196,13 @@ export async function performModel(
               ...(scope.workspaceActivityId
                 ? { workspaceActivityId: scope.workspaceActivityId }
                 : {}),
+              ...(scope.worktreeActivityRefs?.length
+                ? {
+                    worktreeActivityRefs: scope.worktreeActivityRefs.map(
+                      ({ executionId, messageId, seq }) => ({ executionId, messageId, seq }),
+                    ),
+                  }
+                : {}),
               ...(scope.imageArchiveDirectory ? { imageArchiveDirectory: true } : {}),
             }
           : {}),

@@ -1,5 +1,11 @@
 # UI
 
+## 桌面引用与附件
+
+草稿中的[附件卡片](src/desktop/AttachmentFileCard.tsx)保留原有卡片尺寸、右上角12px无边框移除图标及24px点击区域、缩略图、类型图标及无障碍名称，悬停或聚焦时显示文件名。已发送消息的引用合并为一个注释计数标签，与附件同排。附件沿用输入框的卡片样式，不显示移除按钮。[PromptMarkdown](src/desktop/PromptMarkdown.tsx) 在同一个气泡中展示正文和纯文本评论，共用长消息的展开和收起控件。会话页通过 `followInputId` 在本地引用发送时退出历史阅读位置，同一命令的回执不会再次抢占滚动。
+
+[Composer](src/desktop/Composer.tsx)接收宿主的引用标签、评论、关联资源 ID 和排列顺序。正文与各条评论按 UTF-8 字节合计。发送前用 [cl100k_base 估算器](src/desktop/message-limit.tsx)核对整条消息，包含引用原文和定位。小于等于 100,000 字节的消息无需加载词表。超额弹窗保留输入，估算期间编辑或切换会话会取消本次提交。已被引用标签代表的资源不再重复显示成普通附件，但发送和容量校验仍包含原资源。草稿、来源和提交由[桌面宿主](../../apps/desktop/docs/input-and-startup.md#引用草稿与提交)管理。
+
 ## 桌面端国际化
 
 [独立语言包](../i18n/README.md)负责语言注册、区域匹配、词典与插值。UI 的 [React 适配层](src/desktop/i18n.tsx)负责偏好存储、切换订阅和选择器。新增语言在独立包内完成。
@@ -256,7 +262,7 @@ Composer 在原停止按钮内使用 Hugeicons `StopIcon` 的实心方块，填�
 
 输入区附件列表取消 Attachment 容器的 `:focus-within` 外圈高亮。移除与图片预览按钮各自显示 `:focus-visible` 提示，可用[独立附件窗口](../../apps/desktop/test/input-attachments-browser-runner.fixture.ts)核对。
 
-用户消息由 [Conversation](src/desktop/Conversation.tsx) 分为宿主 `renderMessageAttachments` 附件插槽和 `.user-message-body` 正文气泡，时间／复制继续属于同一原消息；空正文不保留气泡。普通用户的Markdown正文由`PromptMarkdown`默认限制在约360px气泡内，短窗口按半个视口收敛；超出时在裁切上限内按文字实际排版保留完整行，气泡底部单独显示“展开”，展开后可在底部收起。只裁切展示，完整源文、全文复制、附件和发送失败／结果未知提示保留；短消息不显示折叠按钮。CSS先限制高度，再在布局阶段及内容／窗口尺寸变化时判断溢出，避免先显示全文后收起；活动页才保留观察，暂停时按钮不可用。手动选择沿同一消息节点保留，历史接管和缓存返回不重置，冷重开默认收起。键盘聚焦裁切区内的链接或代码操作时展开并定位，收起后保持按钮可见。`SessionPage` 透传附件插槽，Agent 内容和工具不消费它。[MessageAttachments](src/desktop/MessageAttachments.tsx) 使用 [shadcn AttachmentGroup](src/desktop/components/ui/attachment.tsx) 的横向滚动、吸附与边缘渐隐，按实际宽度决定附件总数和前后按钮，读取或缓存资格不由滚动控件授予。尺寸／数量变化重新测量，滚动只更新端点按钮；隐藏缓存暂停观察，恢复重新测量。导航文字不进入聊天全选。[AttachmentFileCard](src/desktop/AttachmentFileCard.tsx) 与 Native 图片共用 Attachment／Media／Title，保留当前148px卡宽、80px预览、8px间隔与消息卡片12px圆角；shadcn 源码仅调整本地导入，使用已有 Radix Slot、Button 和样式工具，不增加依赖。输入区沿原移除与选择流程。
+用户消息由 [Conversation](src/desktop/Conversation.tsx) 分为宿主 `renderMessageAttachments` 附件插槽和 `.user-message-body` 正文气泡，时间／复制继续属于同一原消息；空正文不保留气泡。普通用户的Markdown正文由`PromptMarkdown`默认限制在约360px气泡内，短窗口按半个视口收敛；超出时在裁切上限内按文字实际排版保留完整行，气泡底部单独显示“展开”，展开后可在底部收起。只裁切展示，完整源文、全文复制、附件和发送失败／结果未知提示保留；短消息不显示折叠按钮。CSS先限制高度，再在布局阶段及内容／窗口尺寸变化时判断溢出，避免先显示全文后收起；活动页才保留观察，暂停时按钮不可用。手动选择沿同一消息节点保留，历史接管和缓存返回不重置，冷重开默认收起。键盘聚焦裁切区内的链接或代码操作时展开并定位，收起后保持按钮可见。`SessionPage` 透传附件插槽，Agent 内容和工具不消费它。[MessageAttachments](src/desktop/MessageAttachments.tsx) 使用 [shadcn AttachmentGroup](src/desktop/components/ui/attachment.tsx) 的横向滚动、吸附与边缘渐隐，按实际宽度决定附件总数和前后按钮，读取或缓存资格不由滚动控件授予。尺寸／数量变化重新测量，滚动只更新端点按钮；隐藏缓存暂停观察，恢复重新测量。导航文字不进入聊天全选。[AttachmentFileCard](src/desktop/AttachmentFileCard.tsx) 与 Native 图片共用 Attachment／Media／Title，草稿和用户消息的附件卡片统一为100 × 80px，预览区填满剩余空间，错误提示可撑高整行，仅图片隐藏文件名行，其他文件名使用12px字号。卡片间隔8px。shadcn 源码仅调整本地导入，使用已有 Radix Slot、Button 和样式工具，不增加依赖。输入区沿原移除与选择流程。
 
 [Conversation](src/desktop/Conversation.tsx)将宿主提供的空回复 `model_connection` 消息放在所属 Turn，共用 Trace 行组件和原阅读位置。宿主确认回复重试耗尽并提供可读原因时，[ModelConnection](src/desktop/ModelConnection.tsx)显示详情折叠按钮。每次已派发的模型重连接受一条「正在尝试重连」工具行，使用原文字样式和 Wi-Fi 图标，默认收起，展开显示上一次失败的说明。重连原因不替代轮次终态提示。重连期间原轮次保留进行中但省略其计时。普通网络重连的展示事实归 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#普通客户端与测试诊断)。会话执行异常由 [TurnFailure](src/desktop/TurnFailure.tsx) 使用公共 [Alert](src/desktop/components/ui/alert.tsx)，以中性圆形信息图标、细边框和说明正文表达原因与建议，无障碍名称保留准确摘要。[诊断回归](test/desktop-diagnostics.test.tsx)核普通开发与正式客户端的内部诊断门禁。
 
@@ -328,7 +334,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 桌面正文的网页链接和已确认的输出文件动作默认显示下划线。输出链接只向宿主提交解析出的单个文件名。宿主用原轮次的已核实产物提供另存动作，未绑定的标签按普通文字排版。Markdown 原文、选中复制和流式语法处理沿用现有路径。
 
-文件引用展示由 `MessageContent` 负责。反引号内的路径保留为行内代码。显式 Markdown 文件链接沿用作者标签，并按目标路径的扩展名复用附件列表的 [FileTypeIcon](src/desktop/FileTypeIcon.tsx)。普通状态无下划线，悬停或键盘聚焦时显示细虚线。带行号的引用额外显示行号与悬停或焦点提示。宿主可提供当前项目的 `fileRootUri` 供提示展示，原相对路径和可选行号仍独立交给 `openFile`。读权限暂停时关闭提示并禁止激活。未提供 `openFile` 时带行号的链接保留标签文本。具体排版、打开资格与验证见 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)。
+文件引用展示由 `MessageContent` 负责。支持消息引用的视口内，鼠标单击正文文件链接等待300ms，连续点击选词或选段时取消打开。键盘激活仍直接打开。反引号内的路径保留为行内代码。显式 Markdown 文件链接沿用作者标签，并按目标路径的扩展名复用附件列表的 [FileTypeIcon](src/desktop/FileTypeIcon.tsx)。普通状态无下划线，悬停或键盘聚焦时显示细虚线。带行号的引用额外显示行号与悬停或焦点提示。宿主可提供当前项目的 `fileRootUri` 供提示展示，原相对路径和可选行号仍独立交给 `openFile`。读权限暂停时关闭提示并禁止激活。未提供 `openFile` 时带行号的链接保留标签文本。具体排版、打开资格与验证见 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)。
 
 行内文件图标和任务复选框按 `em` 跟随字号，并以当前字体的大写字高 `cap` 为参照对齐文字基线。设置导航等具备独立图标槽的控件以文字行盒和图标框的中心对齐。失败提示的图标沿首行行高居中，描述换行后继续对齐首行。
 

@@ -746,6 +746,12 @@ test('tool loading failure offers an explicit retry and schemas stay collapsed u
                   inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
                 },
               },
+              {
+                index: 1,
+                definitionId: 'no-schema',
+                definitionVersion: '2'.repeat(64),
+                descriptor: { name: 'ping', description: 'No parameters.' },
+              },
             ],
           },
         };
@@ -757,7 +763,10 @@ test('tool loading failure offers an explicit retry and schemas stay collapsed u
     await act(async () => Bun.sleep(20));
     expect(toolReads).toBe(1);
     await act(async () => button(panel, '重试').click());
-    expect(panel.textContent).toContain('Full tool description.');
+    expect(button(panel, 'search').textContent).toContain('Full tool description.');
+    const plainTool = panel.querySelector('.mcp-tool-list li:last-child');
+    expect(plainTool?.textContent).toContain('No parameters.');
+    expect(plainTool?.querySelector('button')).toBeNull();
     expect(panel.querySelector('[data-mcp-schema]')).toBeNull();
     await act(async () => button(panel, 'search').click());
     expect(panel.querySelector('[data-mcp-schema="input"]')?.textContent).toContain('query');

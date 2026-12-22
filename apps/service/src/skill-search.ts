@@ -1,6 +1,56 @@
 import { createHash } from 'node:crypto';
 import type { ToolDefinition } from '@kite-ai/agent/extensions';
 import { UnconfirmedSkillRead } from '@kite-ai/agent/mcp';
+import { skillUnavailableReasons } from './http/schema/skill-catalogue';
+import type { ConfiguredSkillState } from './skill-source';
+
+function matchingOffset(cursor: string | undefined, key: string, length: number) {
+  if (cursor === undefined) return 0;
+  const offset = Number(cursor.split('.')[1]);
+  return cursor === `${key}.${offset}` &&
+    Number.isSafeInteger(offset) &&
+    offset >= 1 &&
+    offset < length
+    ? offset
+    : null;
+}
+
+function projectDiagnostic(
+  catalogue: readonly ConfiguredSkillState[],
+  words: readonly string[],
+  limit: number,
+  cursor?: string,
+) {
+  const matches = catalogue
+    .filter(
+      (entry) =>
+        entry.source?.scope === 'project' &&
+        words.every((word) => entry.id.toLowerCase().includes(word)),
+    )
+    .map(({ id, state, reason }) => ({
+      scope: 'project',
+      alias: id,
+      state,
+      reason: reason
+        ? (skillUnavailableReasons.find((code) => code === reason) ?? 'skill_unavailable')
+        : null,
+    }));
+  const key = createHash('sha256')
+    .update(JSON.stringify(['project_skill_diagnostics', words, matches]))
+    .digest('hex');
+  const offset = matchingOffset(cursor, key, matches.length);
+  if (offset === null)
+    return { outcome: 'failed', content: 'skill_search_cursor_invalid' } as const;
+  const end = offset + limit;
+  return {
+    outcome: 'succeeded',
+    content: JSON.stringify({
+      source: 'project_skill_diagnostics',
+      items: matches.slice(offset, end),
+      next_cursor: end < matches.length ? `${key}.${end}` : null,
+    }),
+  } as const;
+}
 
 interface Entry {
   id: string;
@@ -18,6 +68,7 @@ export function skillSearch(
   catalogue: () => Promise<readonly Entry[]>,
   unavailable: (id: string) => Promise<unknown>,
   remote?: import('./mcp-skills').McpSkills,
+  projectStates?: () => Promise<readonly ConfiguredSkillState[]>,
 ): ToolDefinition {
   return {
     id: 'skills.search',
@@ -32,6 +83,16 @@ export function skillSearch(
         query: { type: 'string', minLength: 1, maxLength: 256 },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
         cursor: { type: 'string', maxLength: 80, minLength: 1 },
+        ...(projectStates
+          ? {
+              inspect: {
+                type: 'string',
+                enum: ['project'],
+                description:
+                  'Inspect current project Skill aliases and catalogue status (not load eligibility). Optional query matches aliases.',
+              },
+            }
+          : {}),
       },
     },
     async execute(input, context) {
@@ -39,8 +100,17 @@ export function skillSearch(
         query = '',
         limit = 20,
         cursor,
-      } = input as { query?: string; limit?: number; cursor?: string };
+        inspect,
+      } = input as { query?: string; limit?: number; cursor?: string; inspect?: 'project' };
       const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      if (inspect === 'project' && projectStates) {
+        if (context.signal.aborted)
+          return { outcome: 'cancelled', content: 'cancelled_skill_search' };
+        const states = await projectStates();
+        if (context.signal.aborted)
+          return { outcome: 'cancelled', content: 'cancelled_skill_search' };
+        return projectDiagnostic(states, words, limit, cursor);
+      }
       const local = await catalogue();
       let shared: Awaited<ReturnType<NonNullable<typeof remote>['list']>> | undefined;
       try {
@@ -63,17 +133,8 @@ export function skillSearch(
       const key = createHash('sha256')
         .update(JSON.stringify([words, matches.map(({ id, version }) => [id, version])]))
         .digest('hex');
-      let offset = 0;
-      if (cursor !== undefined) {
-        offset = Number(cursor.split('.')[1]);
-        if (
-          cursor !== key + '.' + offset ||
-          !Number.isSafeInteger(offset) ||
-          offset < 1 ||
-          offset >= matches.length
-        )
-          return { outcome: 'failed', content: 'skill_search_cursor_invalid' };
-      }
+      const offset = matchingOffset(cursor, key, matches.length);
+      if (offset === null) return { outcome: 'failed', content: 'skill_search_cursor_invalid' };
       const items = [];
       let nextCursor: string | null = null;
       for (let index = offset; index < matches.length; index++) {
@@ -83,7 +144,7 @@ export function skillSearch(
           matches[index]!;
         if (await unavailable(id)) continue;
         if (items.length === limit) {
-          nextCursor = key + '.' + index;
+          nextCursor = `${key}.${index}`;
           break;
         }
         items.push({

@@ -267,8 +267,7 @@ function installPdf(labels: ReturnType<typeof pdfLabels>, railInstaller: typeof 
         ),
       )
       .join('');
-    if (!content.trim() || content.length > 16000) return;
-    if (range.getClientRects().length > 256) return;
+    if (!content.trim()) return;
     const rects = [...range.getClientRects()]
       .map((r) => {
         const low = point(r.x, r.y),
@@ -337,6 +336,14 @@ function installPdf(labels: ReturnType<typeof pdfLabels>, railInstaller: typeof 
       }
     },
     control(command: { kind: string; value?: number | 'fit' }) {
+      if (
+        command.kind === 'reference-page' &&
+        !request &&
+        typeof command.value === 'number' &&
+        command.value !== page &&
+        rail.querySelector(`[data-page="${command.value}"]`)
+      )
+        show(command.value);
       if (command.kind === 'request-edit') begin();
       if (command.kind === 'zoom' && !request) {
         hide();

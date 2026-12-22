@@ -346,8 +346,7 @@ export class AgentClient {
       parseCursorSequence((intent as AnswerInteractionRequest).expectedRevision);
     if (requestShape === 'SteerCommandRequest' || requestShape === 'FollowUpCommandRequest') {
       const content = (intent as SteerCommandRequest | FollowUpCommandRequest).content;
-      if (!content.trim() || new TextEncoder().encode(content).byteLength > 1048576)
-        throw new ClientError('invalid_request', 'Invalid input content.');
+      if (!content.trim()) throw new ClientError('invalid_request', 'Invalid input content.');
     }
     // No mutation retry, no ID regeneration and no expectedStoreId rebinding.
     return this.fetchJSON(path, responseShape, { method: 'POST', body: intent, signal });

@@ -25,6 +25,7 @@ import { callerTextDigest, NativeCallerJournal } from '../electron/caller-journa
 import { NativeCaller } from '../electron/native-caller';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import type { NativeWorktreeStart } from '../electron/private-data';
+import { composeBrowserDraft, referenceSpan } from '../src/browser-annotation-content';
 import type { NativeConversationResult, NativeDraft, NativeRequest } from '../src/native-bridge';
 import { sharedProjectlessWorkspaceId } from '../src/native-projectless';
 import {
@@ -245,10 +246,17 @@ function fixture(
   const id = (scope: unknown) => createHash('sha256').update(JSON.stringify(scope)).digest('hex');
   data.read = (scope) =>
     drafts.get(id(scope)) ?? { id: id(scope), ...scope, content: '', revision: 0 };
-  data.save = (scope, revision, content) => {
+  data.save = (scope, revision, content, _notes, _offset, _files, references) => {
     const old = data.read(scope);
     if (old.revision !== revision) throw Error('draft_revision_conflict');
-    const draft = { ...old, content, revision: revision + 1 };
+    if (old.references?.length && references === undefined)
+      throw Error('content_references_required');
+    const draft = {
+      ...old,
+      content,
+      revision: revision + 1,
+      ...(references ? { references } : {}),
+    };
     drafts.set(draft.id, draft);
     return draft;
   };
@@ -1854,6 +1862,54 @@ test('projectless first sends share one directory and a retry or fresh caller ke
     } finally {
       await reopened.close();
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test('created session retry sends the saved structured draft and retains its exact history span', async () => {
+  const f = fixture();
+  try {
+    await f.ready();
+    f.failPermission(true);
+    expect(await f.caller.invoke(f.request)).toMatchObject({
+      phase: 'failed',
+      stage: 'permission',
+    });
+    f.failPermission(false);
+    const references = [
+      {
+        id: 'ref',
+        comment: '评论',
+        source: {
+          kind: 'message' as const,
+          messageId: 'prior',
+          quote: '原文',
+          start: 0,
+          end: 2,
+          before: '',
+          after: '',
+        },
+      },
+    ];
+    const scope = { storeId: 'store', workspaceId: 'w', rootSessionId: 'new-session' };
+    const draftDocument = {
+      content: '',
+      references,
+      browserAnnotations: [],
+      annotationImageOffset: 0,
+      outputFiles: [],
+    };
+    f.data.save(scope, f.data.read(scope).revision, '', [], 0, [], references);
+    const commandId = 'ref-retry';
+    const retry = decodeNativeRequest({
+      ...f.request,
+      draftDocument,
+      intent: { ...f.request.intent, commandId, content: composeBrowserDraft(draftDocument) },
+    });
+    expect(await f.caller.invoke(retry)).toMatchObject({ phase: 'accepted' });
+    expect(f.data.caller(commandId)?.intent.referenceSpan).toEqual(referenceSpan(draftDocument));
+    expect(f.counts()).toMatchObject({ creates: 1, starts: 1 });
   } finally {
     await f.close();
   }

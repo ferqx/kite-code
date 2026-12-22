@@ -12,10 +12,13 @@ import {
 } from '@kite-ai/client';
 import {
   annotationReceiptRefs,
+  type BrowserDraftDocument,
   browserDraftImagesMatch,
   browserDraftMatches,
   browserDraftProofText,
+  composeBrowserDraft,
 } from '../src/browser-annotation-content';
+import { projectReferences, readContentReferences } from '../src/content-references';
 import type {
   NativeCallerCommandRequest,
   NativeCallerIntent,
@@ -47,6 +50,9 @@ export function nativeDraftProof(draft: NativeDraft): NonNullable<NativeCallerIn
     id: draft.id,
     revision: String(draft.revision),
     textDigest: callerTextDigest(browserDraftProofText(draft)),
+    ...(refs.length && (draft.references?.length || draft.outputFiles?.length)
+      ? { projectionDigest: callerTextDigest(composeBrowserDraft(draft)) }
+      : {}),
     ...(refs.length
       ? { browserAnnotations: refs, promptTextDigest: callerTextDigest(draft.content) }
       : {}),
@@ -118,7 +124,39 @@ export function validateCallerRecord(raw: unknown): NativeCallerRecord {
     'bodyDigest',
     'requestDigest',
     ...(hasDraft ? ['draft'] : []),
+    ...(item && typeof item === 'object' && 'queuedReferences' in item ? ['queuedReferences'] : []),
+    ...(item && typeof item === 'object' && 'referenceSpan' in item ? ['referenceSpan'] : []),
   ]);
+  if ('referenceSpan' in item) {
+    const span = item.referenceSpan;
+    if (
+      !Array.isArray(span) ||
+      span.length !== 2 ||
+      !span.every(Number.isSafeInteger) ||
+      span[0] < 0 ||
+      span[1] <= span[0] ||
+      typeof (item.request as { content?: unknown })?.content !== 'string' ||
+      span[1] > (item.request as { content: string }).content.length
+    )
+      throw Error('caller_storage_unavailable');
+  }
+  if ('queuedReferences' in item) {
+    const refs = readContentReferences(item.queuedReferences as NativeDraft['references']);
+    const request = item.request as { content?: string; kind?: string };
+    if (
+      !refs.length ||
+      (request?.kind !== 'input.follow_up' && request?.kind !== 'input.steer') ||
+      typeof request.content !== 'string' ||
+      !Array.isArray(item.referenceSpan) ||
+      item.referenceSpan[1] !== request.content.length ||
+      projectReferences(
+        request.content.slice(0, Math.max(0, item.referenceSpan[0] - 2)),
+        [],
+        refs,
+      ) !== request.content
+    )
+      throw Error('caller_storage_unavailable');
+  }
   closed(item.scope, ['storeId', 'sessionId', 'workspaceId']);
   if (
     !Object.values(item.scope).every(id) ||
@@ -146,6 +184,12 @@ export function validateCallerRecord(raw: unknown): NativeCallerRecord {
       'id',
       'revision',
       'textDigest',
+      ...(annotated &&
+      item.draft &&
+      typeof item.draft === 'object' &&
+      'projectionDigest' in item.draft
+        ? ['projectionDigest']
+        : []),
       ...(annotated ? ['browserAnnotations', 'promptTextDigest'] : []),
     ]);
     if (annotated) {
@@ -156,7 +200,7 @@ export function validateCallerRecord(raw: unknown): NativeCallerRecord {
         typeof item.draft.promptTextDigest !== 'string' ||
         !/^[a-f0-9]{64}$/.test(item.draft.promptTextDigest) ||
         !('content' in request) ||
-        callerTextDigest(request.content) !== item.draft.textDigest
+        callerTextDigest(request.content) !== (item.draft.projectionDigest ?? item.draft.textDigest)
       )
         throw Error('caller_storage_unavailable');
       for (const ref of item.draft.browserAnnotations) {
@@ -201,7 +245,7 @@ export function validateCallerRecord(raw: unknown): NativeCallerRecord {
   return structuredClone(raw) as NativeCallerRecord;
 }
 export function callerMetadata(row: NativeCallerRecord): NativeCallerMetadata {
-  const { request, ...rest } = row.intent;
+  const { request, queuedReferences: _private, ...rest } = row.intent;
   return {
     ...rest,
     request: {
@@ -249,8 +293,15 @@ export class NativeCallerJournal {
     draft?: NativeCallerIntent['draft'],
     beforePersist?: () => Promise<void>,
     observedView?: Pick<SessionView, 'storeId' | 'session'>,
+    referenceSpan?: readonly [number, number],
+    submission?: BrowserDraftDocument,
   ) {
-    return this.prepareIntent(sessionId, raw, draft, { beforePersist, observedView });
+    return this.prepareIntent(sessionId, raw, draft, {
+      submission,
+      beforePersist,
+      observedView,
+      referenceSpan,
+    });
   }
 
   prepareWorktree(sessionId: string, raw: NativeCallerCommandRequest) {
@@ -321,6 +372,8 @@ export class NativeCallerJournal {
     draft?: NativeCallerIntent['draft'],
     {
       backgroundRoot,
+      submission,
+      referenceSpan,
       beforePersist,
       beforeDispatch,
       originalDraft,
@@ -328,6 +381,8 @@ export class NativeCallerJournal {
       editSignal,
     }: {
       backgroundRoot?: string;
+      submission?: BrowserDraftDocument;
+      referenceSpan?: readonly [number, number];
       beforePersist?: () => Promise<void> | void;
       beforeDispatch?: () => void;
       originalDraft?: NativeDraft;
@@ -405,7 +460,33 @@ export class NativeCallerJournal {
       )
         throw Error('caller_scope_unavailable');
     }
-    if (draft) {
+    let queuedReferences: NativeDraft['references'];
+    // Delivery owns the immutable click-time snapshot. Only attach a consumption
+    // proof if a matching autosave exists, never consume a different revision.
+    if (submission) {
+      if (
+        !('content' in request) ||
+        !browserDraftMatches(submission, request.content) ||
+        !browserDraftImagesMatch(submission, 'images' in request ? request.images : undefined)
+      )
+        throw Error('draft_content_mismatch');
+      try {
+        const saved = this.data.read({
+          storeId: scope.storeId,
+          workspaceId: scope.workspaceId,
+          rootSessionId: sessionId,
+        });
+        if (
+          browserDraftProofText(saved) === browserDraftProofText(submission) &&
+          browserDraftMatches(saved, request.content)
+        )
+          draft = nativeDraftProof(saved);
+      } catch {
+        /* Draft storage is optional. The command journal below is still required. */
+      }
+    }
+    let document = submission;
+    if (draft && !submission) {
       const original = originalDraft ?? this.data.readId(draft.id);
       if (
         original.storeId !== scope.storeId ||
@@ -418,6 +499,20 @@ export class NativeCallerJournal {
         !browserDraftImagesMatch(original, 'images' in request ? request.images : undefined)
       )
         throw Error('caller_draft_unavailable');
+      document = original;
+    }
+    if (document) {
+      const original = document;
+      if (
+        (request.kind === 'input.follow_up' || request.kind === 'input.steer') &&
+        referenceSpan &&
+        original.references?.length &&
+        !request.images?.length &&
+        !request.files?.length &&
+        !original.browserAnnotations?.length &&
+        !original.outputFiles?.length
+      )
+        queuedReferences = original.references;
     }
     const pending = beforePersist?.();
     if (pending) await pending;
@@ -429,6 +524,8 @@ export class NativeCallerJournal {
         target: callerTarget(scope, request),
         bodyDigest: callerDigest(request),
         requestDigest: callerTextDigest(canonical),
+        ...(queuedReferences ? { queuedReferences } : {}),
+        ...(referenceSpan ? { referenceSpan } : {}),
         ...(draft ? { draft } : {}),
       },
       phase: 'submitting',
@@ -452,8 +549,10 @@ export class NativeCallerJournal {
     request: Extract<NativeCallerCommandRequest, { kind: 'run.start' }>,
     verify: () => void,
     signal: AbortSignal,
+    referenceSpan?: readonly [number, number],
   ) {
     return this.prepareIntent(sessionId, request, undefined, {
+      referenceSpan,
       beforePersist: verify,
       beforeDispatch: verify,
       editSignal: signal,

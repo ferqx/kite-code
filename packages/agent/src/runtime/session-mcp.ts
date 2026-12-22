@@ -54,6 +54,16 @@ function makeSearch(skills: boolean): ModelTool {
               }
             : {}),
         },
+        ...(skills
+          ? {
+              inspect: {
+                type: 'string',
+                enum: ['project'],
+                description:
+                  'With type=skill only, use project when the user asks to inspect the current project Skill catalogue, including disabled or unavailable entries. Omit for ordinary discovery.',
+              },
+            }
+          : {}),
         name: {
           type: 'string',
           minLength: 1,
@@ -273,7 +283,8 @@ export function decodeMcp(
     if (
       !supportsSkillLookup(gateway) ||
       call.name !== search.id ||
-      !keys('query', 'limit', 'cursor') ||
+      !keys('query', 'limit', 'cursor', 'inspect') ||
+      (input.inspect !== undefined && input.inspect !== 'project') ||
       (input.cursor !== undefined &&
         (typeof input.cursor !== 'string' || !/^([a-f0-9]{64})\.[1-9]\d*$/.test(input.cursor))) ||
       (input.limit !== undefined &&

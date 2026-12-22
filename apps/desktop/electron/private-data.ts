@@ -7,6 +7,7 @@ import {
   canonicalFileRecoveryIntent,
   parseFileRecoveryIntent,
 } from '@kite-ai/client/file-recovery-intent';
+import { fitsPromptBudget } from '@kite-ai/trajectory';
 import {
   annotationReceiptRefs,
   type BrowserSavedAnnotation,
@@ -15,6 +16,7 @@ import {
   composeBrowserDraft,
   readBrowserAnnotations,
 } from '../src/browser-annotation-content';
+import { type ContentReference, readContentReferences } from '../src/content-references';
 import type { NativePendingAttachment } from '../src/input-images-bridge';
 import type {
   NativeCallerRecord,
@@ -117,6 +119,13 @@ export type PrivateData = NativeScheduledTaskData &
   WorkspaceRemovalData &
   NativeFileRecoveryJournal &
   NativeAnswerData & {
+    referenceSpan?(
+      storeId: string,
+      subjectId: string,
+      sessionId: string,
+      commandId: string,
+      content: string,
+    ): readonly [number, number] | undefined;
     browserResults?: ReturnType<typeof browserResults>;
     attachments?: NativePendingAttachmentData;
     officeEditorRoot?(): string;
@@ -138,6 +147,7 @@ export type PrivateData = NativeScheduledTaskData &
       browserAnnotations?: readonly BrowserSavedAnnotation[],
       annotationImageOffset?: number,
       outputFiles?: readonly OutputDraftFile[],
+      references?: readonly ContentReference[],
     ): NativeDraft;
     list(after?: string): { drafts: Omit<NativeDraft, 'content'>[]; nextId: string | null };
     readId(id: string): NativeDraft;
@@ -167,6 +177,15 @@ export type PrivateData = NativeScheduledTaskData &
   } & NativeConfigurationData &
   NativeUserMcpData;
 const require = createRequire(import.meta.url);
+const referenceSchema =
+  'CREATE TABLE reference_spans(identity TEXT PRIMARY KEY,start INTEGER NOT NULL,end INTEGER NOT NULL)';
+const referenceIdentity = (
+  storeId: string,
+  subjectId: string,
+  sessionId: string,
+  commandId: string,
+  content: string,
+) => callerTextDigest(JSON.stringify([storeId, subjectId, sessionId, commandId, content]));
 const worktreeStartSchemas = [
   'CREATE TABLE worktree_starts(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
   'CREATE TABLE worktree_attachment_chunks(draft_id TEXT NOT NULL,attachment_id TEXT NOT NULL,offset INTEGER NOT NULL,bytes BLOB NOT NULL,PRIMARY KEY(draft_id,attachment_id,offset))',
@@ -186,10 +205,12 @@ function encodeDraft(
   notes?: readonly BrowserSavedAnnotation[],
   imageOffset = 0,
   outputFiles?: readonly OutputDraftFile[],
+  references?: readonly ContentReference[],
 ): string {
   const annotations = readBrowserAnnotations(notes);
   const files = readOutputDraftFiles(outputFiles, { allowLegacyExcelRanges: true });
-  if (!annotations.length && !files.length) return JSON.stringify(content);
+  const refs = readContentReferences(references);
+  if (!refs.length && !annotations.length && !files.length) return JSON.stringify(content);
   composeBrowserDraft({
     content,
     browserAnnotations: annotations,
@@ -197,12 +218,20 @@ function encodeDraft(
   });
   const encoded = JSON.stringify({
     kind: 'browser_annotation_draft',
+    ...(refs.length ? { references: refs } : {}),
     ...(files.length ? { outputFiles: files } : {}),
     content,
     browserAnnotations: annotations,
     annotationImageOffset: imageOffset,
   });
-  if (Buffer.byteLength(encoded) > 1048576) throw Error('draft_capacity_exceeded');
+  if (
+    Buffer.byteLength(encoded) > 4 * 1048576 ||
+    !fitsPromptBudget(
+      content,
+      refs.map((r) => r.comment),
+    )
+  )
+    throw Error('draft_capacity_exceeded');
   return encoded;
 }
 
@@ -280,7 +309,8 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       version !== 11 &&
       version !== 12 &&
       version !== 13 &&
-      version !== 14
+      version !== 14 &&
+      version !== 15
     )
       failure();
     if (
@@ -346,6 +376,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
             ]
           : []),
         'recovery_intents',
+        ...(version >= 15 ? ['reference_spans'] : []),
         ...(version >= 10 ? ['scheduled_task_runs', 'scheduled_tasks'] : []),
         ...(version >= 12 ? ['session_read_turns'] : []),
         ...(version >= 8 ? ['workspace_removal_intents'] : []),
@@ -419,6 +450,12 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         )
           failure();
       }
+    if (
+      version >= 15 &&
+      db.prepare("SELECT sql FROM sqlite_master WHERE name='reference_spans'").get()?.sql !==
+        referenceSchema
+    )
+      failure();
     if (version >= 14)
       for (const schema of worktreeStartSchemas) {
         const name = schema.split(' ')[2]!.split('(')[0]!;
@@ -728,6 +765,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     } catch {
       failure();
     }
+    let references: readonly ContentReference[] = [];
     let outputFiles: readonly OutputDraftFile[] = [];
     let browserAnnotations: readonly BrowserSavedAnnotation[] = [],
       annotationImageOffset = 0;
@@ -737,12 +775,15 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         ![
           'annotationImageOffset,browserAnnotations,content,kind',
           'annotationImageOffset,browserAnnotations,content,kind,outputFiles',
+          'annotationImageOffset,browserAnnotations,content,kind,references',
+          'annotationImageOffset,browserAnnotations,content,kind,outputFiles,references',
         ].includes(Object.keys(envelope).sort().join(',')) ||
         envelope.kind !== 'browser_annotation_draft' ||
-        Buffer.byteLength(String(row.content)) > 1048576
+        Buffer.byteLength(String(row.content)) > 4 * 1048576
       )
         failure();
       try {
+        references = readContentReferences(envelope.references);
         outputFiles = readOutputDraftFiles(envelope.outputFiles, { allowLegacyExcelRanges: true });
         browserAnnotations = readBrowserAnnotations(envelope.browserAnnotations);
         if (typeof envelope.annotationImageOffset !== 'number') failure();
@@ -764,6 +805,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       revision: Number(row.revision),
       content,
       ...(browserAnnotations.length ? { browserAnnotations, annotationImageOffset } : {}),
+      ...(references.length ? { references } : {}),
       ...(outputFiles.length ? { outputFiles } : {}),
     };
   };
@@ -887,7 +929,13 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       : [];
     if (!exact && (!partial || remaining.length === (saved.browserAnnotations?.length ?? 0)))
       return;
-    if (!saved.content && !saved.browserAnnotations?.length && !saved.outputFiles?.length) return;
+    if (
+      !saved.references?.length &&
+      !saved.content &&
+      !saved.browserAnnotations?.length &&
+      !saved.outputFiles?.length
+    )
+      return;
     if (!Number.isSafeInteger(saved.revision + 1)) throw Error('draft_revision_conflict');
     const result = database()
       .prepare('UPDATE drafts SET revision=?,content=? WHERE id=? AND revision=?')
@@ -898,6 +946,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
           remaining,
           saved.annotationImageOffset,
           exact ? [] : saved.outputFiles,
+          exact ? [] : saved.references,
         ),
         saved.id,
         saved.revision,
@@ -912,7 +961,8 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
   }
   const read = (scope: DraftScope): NativeDraft => {
     const saved = readDraft(scope);
-    if (!saved.content && !saved.browserAnnotations?.length) return withConsumption(saved);
+    if (!saved.references?.length && !saved.content && !saved.browserAnnotations?.length)
+      return withConsumption(saved);
     // Older clients kept accepted input as a saved draft. Reconcile only its exact proof;
     // opening history performs no command lookup, retry or new submission.
     const accepted = [
@@ -999,7 +1049,34 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     }
   }
   if (db) reclaimSupersededStarts();
+  function ensureWorktreeTables() {
+    ensureAttachmentSchema();
+    if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14) {
+      for (const schema of worktreeStartSchemas) database().exec(schema);
+      database().exec('PRAGMA user_version=14');
+    }
+  }
   const port: PrivateData = {
+    referenceSpan(store, subject, session, command, content) {
+      if (
+        !content.includes('<reference ') ||
+        Number(database().prepare('PRAGMA user_version').get()!.user_version) < 15
+      )
+        return;
+      const row = database()
+        .prepare('SELECT start,end FROM reference_spans WHERE identity=?')
+        .get(referenceIdentity(store, subject, session, command, content));
+      if (
+        row &&
+        typeof row.start === 'number' &&
+        typeof row.end === 'number' &&
+        row.start >= 0 &&
+        row.end <= content.length &&
+        row.end > row.start
+      )
+        return [row.start, row.end];
+      return undefined;
+    },
     browserResults: browserResults(join(profilePath, 'desktop-private')),
     attachments,
     worktreeStarts() {
@@ -1027,11 +1104,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     },
     saveWorktreeStart(value) {
       return transaction(() => {
-        ensureAttachmentSchema();
-        if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14) {
-          for (const schema of worktreeStartSchemas) database().exec(schema);
-          database().exec('PRAGMA user_version=14');
-        }
+        ensureWorktreeTables();
         const table = database();
         table
           .prepare(`DELETE FROM worktree_starts WHERE command_id IN (
@@ -1325,6 +1398,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
           saved.revision === proof.from.revision + 1 &&
           saved.content === '' &&
           !saved.browserAnnotations?.length &&
+          !saved.references?.length &&
           !saved.outputFiles?.length
         )
           return saved.revision;
@@ -1353,6 +1427,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
           retained.revision !== target.revision ||
           retained.content !== target.content ||
           retained.browserAnnotations?.length ||
+          retained.references?.length ||
           retained.outputFiles?.length
         ) {
           // The applied receipt may already have consumed the target copy.
@@ -1366,6 +1441,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         if (
           source.content !== target.content ||
           source.browserAnnotations?.length ||
+          source.references?.length ||
           source.outputFiles?.length
         )
           throw Error('draft_content_mismatch');
@@ -1378,10 +1454,20 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       });
       rememberConsumption(consumed);
     },
-    save(scope, revision, content, browserAnnotations, annotationImageOffset, outputFiles) {
+    save(
+      scope,
+      revision,
+      content,
+      browserAnnotations,
+      annotationImageOffset,
+      outputFiles,
+      references,
+    ) {
       if (Buffer.byteLength(content) > 1048576) throw Error('draft_capacity_exceeded');
       const result = transaction(() => {
         const previous = readDraft(scope);
+        if (previous.references?.length && references === undefined)
+          throw Error('content_references_required');
         if (previous.outputFiles?.length && outputFiles === undefined)
           throw Error('output_draft_required');
         readOutputDraftFiles(outputFiles, { allowLegacyExcelRanges: true });
@@ -1399,17 +1485,25 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
             scope.workspaceId,
             scope.rootSessionId,
             revision + 1,
-            encodeDraft(content, browserAnnotations, annotationImageOffset, outputFiles),
+            encodeDraft(
+              content,
+              browserAnnotations,
+              annotationImageOffset,
+              outputFiles,
+              references,
+            ),
           );
         const {
           browserAnnotations: _notes,
           annotationImageOffset: _offset,
+          references: _references,
           outputFiles: _files,
           ...base
         } = previous;
         return {
           ...base,
           content,
+          ...(references?.length ? { references: structuredClone(references) } : {}),
           ...(outputFiles?.length ? { outputFiles: structuredClone(outputFiles) } : {}),
           ...(browserAnnotations?.length
             ? {
@@ -1694,6 +1788,31 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
             .run(JSON.stringify(value), commandId);
         }
         if (!original || value.phase === 'applied') {
+          const { referenceSpan, request, scope, subjectId } = value.intent;
+          if (
+            referenceSpan &&
+            !withdrawn &&
+            ['accepted', 'applied'].includes(value.phase) &&
+            'content' in request
+          ) {
+            ensureWorktreeTables();
+            if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 15) {
+              database().exec(referenceSchema);
+              database().exec('PRAGMA user_version=15');
+            }
+            database()
+              .prepare('INSERT OR IGNORE INTO reference_spans VALUES(?,?,?)')
+              .run(
+                referenceIdentity(
+                  scope.storeId,
+                  subjectId,
+                  scope.sessionId,
+                  request.commandId,
+                  request.content,
+                ),
+                ...referenceSpan,
+              );
+          }
           consumed = consumeDraft(value, withdrawn);
           attachments.consume(value, withdrawn, original);
         }

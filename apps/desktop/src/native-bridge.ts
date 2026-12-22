@@ -221,6 +221,8 @@ export type NativeWindowAppearanceReply =
   | { ok: false; code: string };
 export type NativeCallerCommandRequest = CallerCommandRequest | ExtensionCommandRequest;
 export type NativeCallerIntent = {
+  queuedReferences?: NativeDraft['references'];
+  referenceSpan?: readonly [number, number];
   scope: { storeId: string; sessionId: string; workspaceId: string };
   subjectId: string;
   request: NativeCallerCommandRequest;
@@ -237,13 +239,14 @@ export type NativeCallerIntent = {
     textDigest: string;
     browserAnnotations?: readonly BrowserAnnotationReceiptRef[];
     promptTextDigest?: string;
+    projectionDigest?: string;
   };
 };
 export type NativeCallerRecord = {
   intent: NativeCallerIntent;
   phase: 'submitting' | 'unknown' | 'accepted' | 'applied' | 'rejected';
 };
-export type NativeCallerMetadata = Omit<NativeCallerIntent, 'request'> & {
+export type NativeCallerMetadata = Omit<NativeCallerIntent, 'request' | 'queuedReferences'> & {
   attachmentRecovery?: import('./input-images-bridge').NativeAttachmentRecovery;
   attachmentDraft?: { sessionId: string; workspaceId: string; revision: number; ids: string[] };
   request: Pick<NativeCallerCommandRequest, 'kind' | 'commandId' | 'expectedStoreId'> & {
@@ -331,6 +334,8 @@ export type NativeSettingsSelection = Pick<NativeSelection, 'storeId' | 'viewSel
   session: Pick<NativeSelection['session'], 'id'>;
 };
 export type NativeDraft = {
+  unavailableReferenceIds?: readonly string[];
+  references?: readonly import('./content-references').ContentReference[];
   outputFiles?: readonly OutputDraftFile[];
   id: string;
   storeId: string;
@@ -1108,6 +1113,8 @@ export type NativeRequest =
       /** Private preparation only; appended to intent.content when retaining the original draft. */
       draftLineEndings?: string;
       draftDocument?: {
+        references?: NativeDraft['references'];
+        outputFiles?: NativeDraft['outputFiles'];
         content: string;
         browserAnnotations?: readonly BrowserSavedAnnotation[];
         annotationImageOffset?: number;
@@ -1492,6 +1499,7 @@ export type NativeRequest =
     }
   | {
       method: 'submit';
+      draftDocument?: BrowserDraftDocument;
       attachmentRevision?: number;
       officeDocument?: BrowserDraftDocument;
       generation: number;
@@ -1535,6 +1543,7 @@ export type NativeRequest =
   | {
       method: 'draft.write';
       workspaceId?: string;
+      references?: readonly import('./content-references').ContentReference[];
       outputFiles?: readonly OutputDraftFile[];
       generation: number;
       sessionId: string;

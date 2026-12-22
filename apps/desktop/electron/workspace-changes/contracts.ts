@@ -303,6 +303,7 @@ export type OverviewSelection = {
   bound: Promise<void>;
   project?: ProjectGit;
   rootRevision?: string;
+  rootEpoch?: string;
   failedAt?: number;
 };
 export type RepositoryStatus = Pick<

@@ -1724,6 +1724,9 @@ export function nativeToolMessageFact({
         ? { browserNoPage: true }
         : {}),
     ...(failureOperation ? { failureOperation } : {}),
+    ...(execution.executionRootEpoch !== undefined && {
+      executionRootEpoch: execution.executionRootEpoch,
+    }),
     ...(shellExecutionEnvironment ? { shellExecutionEnvironment } : {}),
     ...(localMutation
       ? isAbsolute(mutationPath)

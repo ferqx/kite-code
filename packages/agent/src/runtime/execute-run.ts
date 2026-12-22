@@ -61,7 +61,7 @@ import {
 } from './contracts';
 import type { AgentRuntime } from './core';
 import { decisionNotices } from './decision-input';
-import { environmentId, environmentSource } from './environment-context';
+import { environmentId, environmentSource, taskWorktreeResolver } from './environment-context';
 import { createLoopContext } from './loop-context';
 import { settleCancelledHandoff } from './recovery';
 import { SessionPrefix } from './session-prefix';
@@ -861,11 +861,7 @@ export async function executeRunWithThread(
       // retained for the next Model, but cannot widen an unrelated Tool's check.
       environment = sealed
         ? sealed.sources.find(({ id }) => id === environmentId || id === 'agent:workspace-paths')
-        : await environmentSource(
-            this.options.store,
-            scope.bindings,
-            historySnapshot.workspaceActivity,
-          );
+        : await environmentSource(this.options.store, scope.bindings, historySnapshot, run.id);
       capturedRequests = projection.requests;
       sourceSelection = projection.selection;
       const spawn = scope.bindings.tools.get('task.spawn');
@@ -995,6 +991,7 @@ export async function executeRunWithThread(
       historySnapshot = {
         decodedOutputs,
         toolBodies,
+        resolveTaskWorktree: taskWorktreeResolver(this.options.store, scope.bindings),
         mcpVisualReceipt: historySnapshot.mcpVisualReceipt,
         ...(windowBudget ? { boundInputs: true } : {}),
         ...(command.kind === 'context.compress' ? { archiveImages: true } : {}),

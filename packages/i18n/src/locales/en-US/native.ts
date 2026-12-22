@@ -1,11 +1,11 @@
 export default {
+  'referenceDraft': 'Add to draft',
   'webAnnotationSnapshot': 'Web annotation-{id}-snapshot.jpg',
   'pdfSelectionImage': 'PDF selection.png',
   'sending': 'Sending…',
   'closeChangeRequest': 'Close change request',
   'closeTheEditorWithoutWithdrawingTheSentRequest':
     'Close the editor without withdrawing the sent request',
-  'maximum16000Characters': 'Maximum 16,000 characters',
   'deliveryUnconfirmed':
     'Couldn’t confirm delivery. Check the original request in the chat. Kite won’t send it again.',
   'notSentCheckChatStatusAndTryAgain': 'Not sent. Check chat status and try again.',
@@ -171,7 +171,6 @@ export default {
   'highResolutionUnavailable': 'High resolution unavailable',
   'couldNotPlayAnimation': 'Could not play animation',
   'imagePreview': 'Image preview',
-  'selectUpTo256Cells': 'Select up to 256 cells',
   'areaUnavailableSelectAgain': 'Area unavailable. Select again.',
   'selectionTooLongSelectASmallerRange': 'Selection too long. Select a smaller range.',
   'kiteCannotAccessDataSafely': 'Kite cannot access data safely',

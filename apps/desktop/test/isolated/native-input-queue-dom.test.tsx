@@ -45,12 +45,14 @@ async function fixture(handler: NativeBridge['request']) {
     window: globalThis.window,
     document: globalThis.document,
     navigator: globalThis.navigator,
+    DOMParser: globalThis.DOMParser,
   };
   const restore = prepareDesktopDom(dom);
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
+    DOMParser: dom.window.DOMParser,
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   const host = dom.window.document.getElementById('root')!,
@@ -345,6 +347,25 @@ test('ordinary same-scope refresh retains queue DOM while revoking mutations, an
     await f.render(selection('other'), false);
     expect(f.host.querySelector('span')).toBeNull();
     expect(f.state.queue).toBeUndefined();
+  } finally {
+    await f.close();
+  }
+});
+
+test('only a trusted queue span becomes a compact reference preview', async () => {
+  const text =
+    '正文\n\n<reference source="message"><quote>选区</quote><comment>评论</comment></reference>';
+  const f = await fixture(async (request) => {
+    if (request.method !== 'input.queue.read') return null;
+    const value = observed(request);
+    value.entries = [{ id: 'a', editable: true, text, referenceSpan: [4, text.length] }];
+    return value;
+  });
+  try {
+    await f.render();
+    expect(f.host.textContent).toContain('正文');
+    expect(f.host.textContent).toContain('评论');
+    expect(f.host.textContent).not.toContain('<reference');
   } finally {
     await f.close();
   }

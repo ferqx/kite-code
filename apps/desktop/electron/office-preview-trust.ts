@@ -13,8 +13,13 @@ export function readOfficeDescription(
     throw Error('preview_selection_budget');
   };
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
-  if (JSON.stringify(value).length > 131072) return fail();
   const item = value as Record<string, unknown>;
+  // A frozen and a live selection may both describe the same large excerpt.
+  // Budget the remaining preview metadata separately from the draft payload.
+  const { selection: current, floatingSelection: frozen, ...metadata } = item;
+  if (JSON.stringify(metadata).length > 131072) return fail();
+  for (const part of [current, frozen])
+    if (part != null && Buffer.byteLength(JSON.stringify(part)) > 1048576) return fail();
   const selection = (candidate: unknown): OfficeSelection => {
     if (
       !kind ||

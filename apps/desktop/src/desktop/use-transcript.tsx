@@ -16,6 +16,7 @@ import {
 } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { messageSpan } from '../message-edit';
 import {
   nativeAgentActivityForSpawn,
   nativeAgentActivityForTool,
@@ -53,6 +54,7 @@ import { insertNativePlanReviewHistory, nativePendingInputMessage } from '../nat
 import { visibleCompressionMessages, visibleEditPrefix } from '../native-transcript-display';
 import { useNativeTurnNotifications } from '../native-turn-notifications';
 import { insertWorktreePreparation } from '../native-worktree-preparation';
+import { referenceCopyText } from '../reference-history';
 import type { NativeToolMessageFact } from '../tool-messages-bridge';
 import { type InteractionDraft, savedNativeInput } from './shared';
 import type { useConversationInput } from './use-conversation-input';
@@ -546,7 +548,23 @@ export function useTranscript(
   const agentGroups = useMemo(() => {
     const factFor = (row: DesktopMessage) =>
       toolFactsById.get(row.id) ?? toolPresentation.current.retainedFact(row);
-    return projectNativeAgentGroups(messageModels, {
+    const rows = messageModels.map((row) => {
+      if (row.role !== 'user' || row.copyText === null || !row.text.includes('<reference '))
+        return row;
+      const message = messagesById.get(row.id);
+      const span =
+        messageSpan(message) ??
+        state?.callerSubmissions?.find(
+          (c) =>
+            c.referenceSpan &&
+            c.scope.sessionId === message?.sessionId &&
+            c.request.commandId ===
+              (message?.humanInput?.publicCommandId ?? message?.originCommandId),
+        )?.referenceSpan;
+      const copyText = referenceCopyText(row.text, span);
+      return copyText === undefined ? row : { ...row, copyText };
+    });
+    return projectNativeAgentGroups(rows, {
       factFor,
       activityFor: (row) => childActivityForTool(row, factFor(row)),
       messageFor: (row) => messagesById.get(row.id),
@@ -560,6 +578,7 @@ export function useTranscript(
     childActivityForTool,
     executionUnconfirmed,
     liveAgentWaits,
+    state?.callerSubmissions,
     messageModels,
     messagesById,
     toolFactsById,

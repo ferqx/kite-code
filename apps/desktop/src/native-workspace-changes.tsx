@@ -127,10 +127,12 @@ export function useNativeWorkspaceChangePair({
   const [state, setState] = useState<{
     bridge: NativeBridge;
     scope: string;
+    refreshKey: string;
     pair?: NativeWorkspaceChangePair;
   }>();
   const request = useRef<() => void>(undefined);
-  const current = !!scope && state?.scope === scope && state.bridge === bridge;
+  const current =
+    !!scope && state?.scope === scope && state.bridge === bridge && state.refreshKey === refreshKey;
   const pair = current ? state.pair : undefined;
   const refresh = useCallback(() => request.current?.(), []);
   useEffect(() => {
@@ -157,15 +159,21 @@ export function useNativeWorkspaceChangePair({
         setState((previous) =>
           previous?.bridge === bridge &&
           previous.scope === scope &&
+          previous.refreshKey === refreshKey &&
           JSON.stringify(previous.pair) === JSON.stringify(responsePair)
             ? previous
-            : { bridge, scope, pair: responsePair },
+            : { bridge, scope, refreshKey, pair: responsePair },
         );
       } catch {
         if (active)
           setState((previous) => {
-            if (previous?.bridge !== bridge || previous.scope !== scope || !previous.pair)
-              return { bridge, scope };
+            if (
+              previous?.bridge !== bridge ||
+              previous.scope !== scope ||
+              previous.refreshKey !== refreshKey ||
+              !previous.pair
+            )
+              return { bridge, scope, refreshKey };
             const { pair } = previous;
             if (pair.source.state !== 'ready' && pair.worktree.state !== 'ready') return previous;
             const unavailable = (root: NativeWorkspaceChangeRoot): NativeWorkspaceChangeRoot =>
@@ -175,6 +183,7 @@ export function useNativeWorkspaceChangePair({
             return {
               bridge,
               scope,
+              refreshKey,
               pair: {
                 ...pair,
                 source: unavailable(pair.source),
@@ -201,13 +210,12 @@ export function useNativeWorkspaceChangePair({
       window.removeEventListener('focus', focus);
       document.removeEventListener('visibilitychange', focus);
     };
-  }, [bridge, generation, scope, viewSelection]);
-  const previousRefresh = useRef({ refreshKey, watching });
+  }, [bridge, generation, scope, viewSelection, refreshKey]);
+  const previousWatching = useRef(watching);
   useEffect(() => {
-    const previous = previousRefresh.current;
-    previousRefresh.current = { refreshKey, watching };
-    if (previous.refreshKey !== refreshKey || (!previous.watching && watching)) refresh();
-  }, [refresh, refreshKey, watching]);
+    if (!previousWatching.current && watching) refresh();
+    previousWatching.current = watching;
+  }, [refresh, watching]);
   const observing = !!pair && watching;
   useEffect(() => {
     if (!observing) return;

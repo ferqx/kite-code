@@ -25,6 +25,7 @@ export class NativeGitThread {
   private worker?: Worker;
   private closed = false;
   private nextId = 0;
+  private rootObservation = 0;
   private workspaces: readonly GitWorkspace[] = [];
   private warmProjects = false;
   private lastScope?: string;
@@ -101,6 +102,7 @@ export class NativeGitThread {
     worker.unref();
     this.post(worker, {
       kind: 'command',
+      rootObservation: this.rootObservation,
       scope: this.current(),
       relatedScope: this.relatedScope?.(),
       command: { method: 'projects', workspaces: this.workspaces, warm: this.warmProjects },
@@ -131,7 +133,11 @@ export class NativeGitThread {
         return;
       case 'overview': {
         const scope = gitScopeKey(message.scope);
-        if (scope !== gitScopeKey(this.current())) return;
+        if (
+          message.rootObservation !== this.rootObservation ||
+          scope !== gitScopeKey(this.current())
+        )
+          return;
         const revision = JSON.stringify(message.overview);
         if (this.revision === revision && this.lastScope === scope) return;
         this.lastScope = scope;
@@ -154,9 +160,13 @@ export class NativeGitThread {
   ) {
     const abort = new AbortController();
     this.rootReads.set(id, abort);
+    const rootObservation = this.rootObservation;
     const check = () => {
       abort.signal.throwIfAborted();
-      if (gitScopeKey(scope) !== gitScopeKey(side ? this.relatedScope?.() : this.current()))
+      if (
+        rootObservation !== this.rootObservation ||
+        gitScopeKey(scope) !== gitScopeKey(side ? this.relatedScope?.() : this.current())
+      )
         throw Error('workspace_changes_stale');
     };
     try {
@@ -186,16 +196,18 @@ export class NativeGitThread {
     const scope = this.current();
     const relatedScope = this.relatedScope?.();
     const related = 'side' in command && !!command.side;
+    const rootObservation = this.rootObservation;
     const pending = Promise.withResolvers<GitResult>();
     this.pending.set(id, pending);
     worker.ref();
     try {
-      this.post(worker, { kind: 'command', id, scope, relatedScope, command });
+      this.post(worker, { kind: 'command', rootObservation, id, scope, relatedScope, command });
       const result = await pending.promise;
       if (
         command.method.startsWith('workspaceChanges.') &&
-        gitScopeKey(related ? relatedScope : scope) !==
-          gitScopeKey(related ? this.relatedScope?.() : this.current())
+        (rootObservation !== this.rootObservation ||
+          gitScopeKey(related ? relatedScope : scope) !==
+            gitScopeKey(related ? this.relatedScope?.() : this.current()))
       )
         throw Error('workspace_changes_stale');
       return result as T;
@@ -209,6 +221,7 @@ export class NativeGitThread {
     if (this.worker && !this.closed)
       this.post(this.worker, {
         kind: 'command',
+        rootObservation: this.rootObservation,
         scope: this.current(),
         relatedScope: this.relatedScope?.(),
         command,
@@ -238,6 +251,8 @@ export class NativeGitThread {
     this.notify({ method: 'selection.release', keepWatch });
   }
   async invalidateExecutionRoot() {
+    this.rootObservation++;
+    for (const read of this.rootReads.values()) read.abort();
     this.overview = undefined;
     this.revision = undefined;
     if (this.worker) await this.request<undefined>({ method: 'selection.invalidate' });

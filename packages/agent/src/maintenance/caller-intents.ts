@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants, fstatSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { fitsInputEnvelope, inputEnvelopeBytes } from '@kite-ai/trajectory';
 import { canonicalJson } from '../json';
 import type { Json } from '../storage/types';
 import { closePrivate as closeSync, openPrivate, privateDirectory } from './files';
@@ -103,7 +104,8 @@ function requestTarget(
   let request: Record<string, unknown>, target: Record<string, unknown>;
   if (kind === 'run.start') {
     request = object(value, [...common, 'content'], optional);
-    text(request.content, 0, 262144);
+    text(request.content, 0, inputEnvelopeBytes);
+    if (!fitsInputEnvelope(request.content as string)) throw invalid();
     selection(request);
     target = { kind: 'session', id: sessionId };
   } else if (kind === 'input.steer') {
@@ -114,7 +116,7 @@ function requestTarget(
     );
     if (request.queuedInputCommandId !== undefined && !id(request.queuedInputCommandId))
       throw invalid();
-    text(request.content, currentDesktop ? 0 : 1, 1048576);
+    text(request.content, currentDesktop ? 0 : 1, inputEnvelopeBytes);
     if (!id(request.targetRunId) || !id(request.contextSelectionId)) throw invalid();
     target = {
       kind: 'run',
@@ -123,7 +125,7 @@ function requestTarget(
     };
   } else if (kind === 'input.follow_up') {
     request = object(value, [...common, 'content', 'afterRunId', 'contextSelectionId'], optional);
-    text(request.content, currentDesktop ? 0 : 1, 1048576);
+    text(request.content, currentDesktop ? 0 : 1, inputEnvelopeBytes);
     selection(request);
     if ((request.afterRunId !== null && !id(request.afterRunId)) || !id(request.contextSelectionId))
       throw invalid();
@@ -279,7 +281,7 @@ function verifyDesktopCallerMedia(
   if (request.kind === 'input.steer' || request.kind === 'input.follow_up') {
     const content = request.content as string;
     if (
-      Buffer.byteLength(content) > 1048576 ||
+      !fitsInputEnvelope(content) ||
       (!content.trim() &&
         !(Array.isArray(request.images) && request.images.length) &&
         !(Array.isArray(request.files) && request.files.length))

@@ -547,6 +547,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       deferredTools={props.deferredTools}
       pendingTraceToolTurns={props.pendingTraceToolTurns}
       openingInputIds={props.openingInputIds}
+      followInputId={props.followInputId}
       renderReasoning={props.renderReasoning}
       turnActivity={props.turnActivity}
       preserveReadingAnchor={keepAlive}

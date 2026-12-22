@@ -166,22 +166,31 @@ export function McpToolCatalogue({
               const info = toolInfo(entry.descriptor);
               const canExpand = info.inputSchema !== undefined || info.outputSchema !== undefined;
               const open = expanded === entry.index;
+              const descriptionId = `${id}-description-${entry.index}`;
+              const summary = (
+                <span className="mcp-tool-summary">
+                  <strong>{info.name}</strong>
+                  {info.description && <span id={descriptionId}>{info.description}</span>}
+                </span>
+              );
               return (
                 <li key={entry.index}>
                   {canExpand ? (
                     <Button
+                      variant="plain"
                       className="mcp-tool-trigger"
+                      aria-label={info.name}
+                      aria-describedby={info.description ? descriptionId : undefined}
                       aria-expanded={open}
                       aria-controls={`${id}-${entry.index}`}
                       onClick={() => setExpanded(open ? undefined : entry.index)}
                     >
-                      <strong>{info.name}</strong>
+                      {summary}
                       <SettingsActionIcon name="expand" className={open ? 'rotate-180' : ''} />
                     </Button>
                   ) : (
-                    <strong>{info.name}</strong>
+                    summary
                   )}
-                  {info.description && <p className="provider-field-help">{info.description}</p>}
                   {open && (
                     <div id={`${id}-${entry.index}`}>
                       {info.inputSchema !== undefined && (

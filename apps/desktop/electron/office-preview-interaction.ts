@@ -25,6 +25,7 @@ export const officeInteractionWorld = 1004;
 
 export type WordTextSource = {
   text: string;
+  includes: (node: Node) => boolean;
   offsetAt: (renderedOffset: number) => number;
 };
 
@@ -72,8 +73,7 @@ function installInteraction(
       path.length <= 512 &&
       path.startsWith('/') &&
       !/[\r\n]/.test(path) &&
-      !path.includes(String.fromCharCode(0)) &&
-      text.length <= 32768
+      !path.includes(String.fromCharCode(0))
     ) {
       const wordOffset = kind === 'word' ? element.getAttribute('data-kite-word-offset') : null;
       entries.set(element, {
@@ -269,7 +269,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         ? start.source.text.slice(start.position.offset, end.position.offset)
         : selection.toString();
     clear();
-    if (start && end && text.length > 0 && text.length <= 8192) {
+    if (start && end && text.length > 0) {
       wordRange = range.cloneRange();
       selected = { kind: 'word', start: start.position, end: end.position, text };
       show(range.getBoundingClientRect());
@@ -387,7 +387,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
           kind: 'powerpoint',
           slide,
           objectPath: data.path,
-          text: data.text.slice(0, 8192),
+          text: data.text,
         };
         highlighted = [el];
         el.setAttribute('data-kite-selected', '');
@@ -495,6 +495,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     if (e.isTrusted && kind === 'word' && e.key.startsWith('Arrow')) wordSelection();
   });
   function control(command: OfficePreviewControl) {
+    if (command.kind === 'reference-marks') return;
     closeMenu();
     if (command.kind === 'request-edit') {
       requestSelection(true);
@@ -550,6 +551,11 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   function controller() {
     return {
       control,
+      // Highlighting uses the same authored text as selection, excluding
+      // generated footnote numbers and other presentation-only characters.
+      isWordText(element: Element, node: Node) {
+        return !wordSources || !!wordSources.get(element)?.includes(node);
+      },
       zoomScale() {
         if (requestScopeSerial) return;
         if (zoom !== 'fit') return zoom;
@@ -893,13 +899,12 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         button.append(number);
         rail.append(button);
         const elements = Array.from(body.querySelectorAll('[data-path]'));
-        let complete = elements.length > 0 && elements.length <= 256;
+        let complete = elements.length > 0;
         const blocks: { path: string; text: string }[] = [];
         for (const element of elements) {
           const item = valid(element);
           if (
             !item?.path.startsWith('/body/') ||
-            item.text.length > 16000 ||
             paths.get(item.path) !== 1 ||
             element.parentElement?.closest('[data-path]')
           ) {
@@ -926,8 +931,6 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
           layoutGeneration: next,
           blocks,
         };
-        if (new TextEncoder().encode(JSON.stringify(selection)).byteLength > 32768)
-          complete = false;
         const bodyText = body.textContent;
         const geometry = elements.map((el) => shape(el, page)),
           pageShape = shape(page, page),
@@ -1144,10 +1147,11 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
 export const officeInteractionInstallScript = (kind: 'word' | 'powerpoint') =>
   `(${installInteraction.toString()})(${JSON.stringify(officeLabels())},${JSON.stringify(kind)},${JSON.stringify(officeChromeCss)},${sharedPageRail.toString()})`;
 export const officeInteractionReadScript =
-  'globalThis.kiteOfficeInteraction?.read() ?? {selection:null}';
+  '(()=>{const result=globalThis.kiteOfficeInteraction?.read()??{selection:null};const mark=globalThis.kiteClickedMark;delete globalThis.kiteClickedMark;return mark?{...result,mark}:result})()';
 export const officeInteractionPeekScript =
   'globalThis.kiteOfficeInteraction?.read(false) ?? {selection:null}';
 export function officeInteractionControlScript(command: OfficePreviewControl) {
+  if (command.kind === 'reference-marks') throw Error('preview_control_invalid');
   if (command.kind === 'locate-selection') {
     if (
       Object.keys(command).sort().join(',') !== 'kind,selectionSerial' ||
