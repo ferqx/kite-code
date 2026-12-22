@@ -190,11 +190,13 @@ test('native HTTP reads the committed Session root through use and exit without 
       sessionId: 's',
       workspaceId: 'w',
       rootUri: pathToFileURL(f.source).href,
+      epoch: '0',
     });
     const before = await f.store.getSession('s');
     await f.switchRoot('use');
     const used = await f.read();
     expect(used.rootUri).toBe(pathToFileURL(f.target).href);
+    expect(used.epoch).toBe('1');
     expect(used.revision).not.toBe(original.revision);
     expect((await f.read('other')).rootUri).toBe(original.rootUri);
     expect((await f.store.getWorkspace('w'))?.rootUri).toBe(original.rootUri);
@@ -208,6 +210,7 @@ test('native HTTP reads the committed Session root through use and exit without 
     const cursor = (await f.store.getMetadata()).lastChangeCursor;
     const restored = await f.read();
     expect(restored.rootUri).toBe(original.rootUri);
+    expect(restored.epoch).toBe('2');
     expect(restored.revision).not.toBe(original.revision);
     expect(restored.revision).not.toBe(used.revision);
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);

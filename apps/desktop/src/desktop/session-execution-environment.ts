@@ -8,6 +8,7 @@ export function latestSessionShellEnvironmentFact(
   sessionId: string,
   messages: readonly Message[],
   facts: readonly NativeToolMessageFact[],
+  executionRootEpoch?: string,
 ): NativeToolMessageFact | undefined {
   const scopedIds = new Set(
     messages
@@ -15,7 +16,14 @@ export function latestSessionShellEnvironmentFact(
       .map((message) => message.id),
   );
   const byMessage = new Map(
-    facts.filter((fact) => scopedIds.has(fact.messageId)).map((fact) => [fact.messageId, fact]),
+    facts
+      .filter(
+        (fact) =>
+          scopedIds.has(fact.messageId) &&
+          (executionRootEpoch === undefined ||
+            (fact.executionRootEpoch ?? '0') === executionRootEpoch),
+      )
+      .map((fact) => [fact.messageId, fact]),
   );
   const byStarter = new Map<string, NativeToolMessageFact>();
   for (const message of messages) {
@@ -43,8 +51,9 @@ export function sessionShellEnvironment(
   sessionId: string,
   messages: readonly Message[],
   facts: readonly NativeToolMessageFact[],
+  executionRootEpoch?: string,
 ): Environment | undefined {
-  const fact = latestSessionShellEnvironmentFact(sessionId, messages, facts);
+  const fact = latestSessionShellEnvironmentFact(sessionId, messages, facts, executionRootEpoch);
   const environment = fact?.shellExecutionEnvironment;
   return !fact?.shellExecutionEnvironmentReset && environment?.branch !== undefined
     ? environment

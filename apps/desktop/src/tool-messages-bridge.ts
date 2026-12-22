@@ -130,6 +130,8 @@ export type NativeToolMessageFact = Pick<
   failureOperation?: string;
   worktreeAction?: 'list' | 'create' | 'remove' | 'observe' | 'use' | 'exit';
   /** Derived from a native Shell Job or settled file mutation. No renderer path grants. */
+  /** Durable root generation at dispatch, not the generation when the result was read. */
+  executionRootEpoch?: string;
   shellExecutionEnvironment?: {
     cwd: string;
     branch?: string | null;

@@ -1305,5 +1305,6 @@ export const schemas = {
     workspaceId: id,
     rootUri: z.string().min(1).max(8192).startsWith('file://'),
     revision: z.string().regex(/^[a-f0-9]{64}$/),
+    epoch: sequence.optional(),
   }),
 };

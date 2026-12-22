@@ -578,12 +578,18 @@ export function useConversationSummary(
     ]);
   const currentWorkspaceGit = summaryWorkspace && displayedSelection?.workspaceGit;
   const previousWorkspaceGit = summaryKey ? workspaceSnapshots.current.get(summaryKey) : undefined;
+  const confirmingExecutionRoot =
+    previousWorkspaceGit?.executionRootEpoch !== undefined &&
+    !!displayedSelection &&
+    !displayedSelection.workspaceUnavailable &&
+    !currentWorkspaceGit;
   // An incomplete refresh of the same checkout can keep its display facts.
   // Opening the folder and reading changes still require the current observation.
   const workspaceGit =
     previousWorkspaceGit &&
-    (!currentWorkspaceGit ||
-      ((currentWorkspaceGit.branchPending || currentWorkspaceGit.stale) &&
+    ((!currentWorkspaceGit && !confirmingExecutionRoot) ||
+      (currentWorkspaceGit &&
+        (currentWorkspaceGit.branchPending || currentWorkspaceGit.stale) &&
         !currentWorkspaceGit.branch &&
         !currentWorkspaceGit.detached &&
         currentWorkspaceGit.executionRootUri === previousWorkspaceGit.executionRootUri &&
@@ -611,7 +617,15 @@ export function useConversationSummary(
       )?.status,
     ]),
   });
-  const worktreePair = relatedChanges.pair;
+  const candidatePair = relatedChanges.pair;
+  const worktreePair =
+    confirmingExecutionRoot ||
+    (currentWorkspaceGit?.executionRootEpoch !== undefined &&
+      candidatePair &&
+      candidatePair[candidatePair.current].executionRootUri !==
+        currentWorkspaceGit.executionRootUri)
+      ? undefined
+      : candidatePair;
   const executionCheckout = worktreePair?.[worktreePair.current];
   const [worktreeChoice, setWorktreeChoice] = useState<{
     scope: string;
@@ -637,8 +651,14 @@ export function useConversationSummary(
     state?.localFileReferences &&
     displayedSelection &&
     !displayedSelection.permissionUnavailable &&
-    !displayedSelection.workspaceUnavailable
-      ? sessionShellEnvironment(displayedSelection.session.id, messages, toolMessages.entries)
+    !displayedSelection.workspaceUnavailable &&
+    currentWorkspaceGit
+      ? sessionShellEnvironment(
+          displayedSelection.session.id,
+          messages,
+          toolMessages.entries,
+          currentWorkspaceGit.executionRootEpoch,
+        )
       : undefined;
   const activity =
     !worktreePair &&
@@ -736,6 +756,7 @@ export function useConversationSummary(
     enabled:
       observeChanges &&
       !coldPending &&
+      !confirmingExecutionRoot &&
       !previewActivity &&
       !worktreePair &&
       !relatedChanges.pending,
@@ -753,7 +774,7 @@ export function useConversationSummary(
     ]),
   });
   const workspaceChanges =
-    previewActivity || coldPending
+    previewActivity || coldPending || confirmingExecutionRoot
       ? { bridge, loading: true }
       : activity
         ? { ...observation, target: activity.checkout }
@@ -790,9 +811,10 @@ export function useConversationSummary(
     previousActivity.summary.changes?.branch === liveSummary.changes?.branch
       ? previousActivity.summary
       : undefined;
-  const summaryChanges = coldPending
-    ? { changes: undefined }
-    : (previewActivity?.summary ?? cachedSummary ?? liveSummary);
+  const summaryChanges =
+    coldPending || confirmingExecutionRoot
+      ? { changes: undefined }
+      : (previewActivity?.summary ?? cachedSummary ?? liveSummary);
   const summaryEnvironmentBranch =
     activityRoot || previewActivity ? summaryChanges.changes?.branch : undefined;
   useLayoutEffect(() => {

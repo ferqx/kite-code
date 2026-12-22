@@ -21,10 +21,11 @@ let scope: NativeWorkspaceChangeScope | undefined;
 let relatedScope: NativeWorkspaceChangeScope | undefined;
 let workspaces = new Map<string, GitWorkspace>();
 let nextRootId = 0;
+let rootObservation = 0;
 let stopping = false;
 const rootReads = new Map<number, ReturnType<typeof Promise.withResolvers<ExecutionRoot>>>();
 const publishOverview = () =>
-  send({ kind: 'overview', scope, overview: changes.selectedOverview() });
+  send({ kind: 'overview', rootObservation, scope, overview: changes.selectedOverview() });
 
 function createChanges(side?: NativeWorkspaceChangeTarget) {
   return new NativeWorkspaceChanges(
@@ -78,10 +79,12 @@ function changeReader(side?: NativeWorkspaceChangeTarget) {
 
 async function run({
   command,
+  rootObservation: observation,
   scope: current,
   relatedScope: currentRelated,
 }: Extract<GitWorkerInput, { kind: 'command' }>) {
   if (stopping) throw Error('native_git_worker_closed');
+  rootObservation = observation;
   scope = current;
   relatedScope = currentRelated;
   switch (command.method) {

@@ -969,3 +969,37 @@ test('ordinary new input can switch again after owner loss during a prepared swi
     await f.close();
   }
 });
+
+test('retired Desktop root records without Tool activation remain readable', async () => {
+  const f = await fixture();
+  try {
+    const binding = {
+      sessionId: 's',
+      workspaceId: 'w',
+      effectiveRootUri: target.rootUri,
+      epoch: '1',
+      identity: target.identity,
+    };
+    // Exact persisted shape of the retired native idle handoff; it had no Tool activation.
+    f.physical
+      .query(
+        `INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json)
+         VALUES('host.session-execution-root','host','s',?,1,'application/vnd.kite.session-execution-root+json',1,?,?)`,
+      )
+      .run('current', f.expectedStoreId, JSON.stringify(binding));
+    f.physical
+      .query(
+        `INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json)
+         VALUES('host.session-execution-root','host','s',?,1,'application/vnd.kite.session-execution-root+json',1,?,?)`,
+      )
+      .run('epoch:1', f.expectedStoreId, JSON.stringify(binding));
+    expect(await f.store.getSessionExecutionRoot({ sessionId: 's' })).toEqual(binding);
+    expect(await f.store.getSessionExecutionRoot({ sessionId: 's', epoch: '1' })).toEqual(binding);
+    expect(await f.store.getSessionExecutionRoot({ sessionId: 'other' })).toMatchObject({
+      effectiveRootUri: original.rootUri,
+      epoch: '0',
+    });
+  } finally {
+    await f.close();
+  }
+});

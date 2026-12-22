@@ -724,7 +724,7 @@ export class NativeCaller {
         );
       },
       () => !this.permissionUnavailable && this.controller.snapshot?.sessionId === this.selected,
-      async (scope, cwd, signal) => {
+      async (scope, cwd, signal, factEpoch) => {
         const selectionIsCurrent = () => {
           const current = messageScope();
           return (
@@ -749,9 +749,11 @@ export class NativeCaller {
           signal,
         );
         if (signal.aborted || !selectionIsCurrent() || !observed) return;
+        const rootEpoch = this.workspaceChanges.selectedOverview()?.executionRootEpoch;
+        if (rootEpoch !== undefined && (factEpoch ?? '0') !== rootEpoch) return;
         const { directory, branch } = observed;
         if (fileURLToPath(project.rootUri) === directory) return { cwd: directory, branch };
-        const root = this.activityCheckouts.register(scope, project.rootUri, directory);
+        const root = this.activityCheckouts.register(scope, project.rootUri, directory, factEpoch);
         return { cwd: directory, branch, checkout: root.revision, rootUri: root.rootUri };
       },
     );
@@ -823,7 +825,12 @@ export class NativeCaller {
             this.controller.snapshot?.workspaceUnavailable
           )
             throw Error('workspace_changes_related_unavailable');
-          return this.activityCheckouts.resolve(scope, project?.rootUri, side);
+          const root = await client.getSessionExecutionRoot(scope.sessionId, {
+            storeId: scope.storeId,
+            workspaceId: scope.workspaceId,
+            signal,
+          });
+          return this.activityCheckouts.resolve(scope, project?.rootUri, side, root.epoch);
         }
         const pair = await this.worktreeChanges(scope, signal);
         const root = pair?.[side];

@@ -15,6 +15,7 @@ export type GitWorkspace = Pick<Workspace, 'id' | 'rootUri'>;
 export type ExecutionRoot = {
   rootUri: string;
   revision: string;
+  epoch?: string;
   checkout?: { identity: string; commonDir: string; commonIdentity: string };
 };
 export type GitCommand =
@@ -36,6 +37,7 @@ export type GitResult =
 export type GitWorkerInput =
   | {
       kind: 'command';
+      rootObservation: number;
       id?: number;
       scope?: NativeWorkspaceChangeScope;
       relatedScope?: NativeWorkspaceChangeScope;
@@ -53,7 +55,12 @@ export type GitWorkerOutput =
     }
   | { kind: 'cancelExecutionRoot'; id: number }
   | { kind: 'event'; event: NativeWorkspaceChangeEvent }
-  | { kind: 'overview'; scope?: NativeWorkspaceChangeScope; overview?: NativeWorkspaceGitStatus };
+  | {
+      kind: 'overview';
+      rootObservation: number;
+      scope?: NativeWorkspaceChangeScope;
+      overview?: NativeWorkspaceGitStatus;
+    };
 
 export function gitScopeKey(scope?: NativeWorkspaceChangeScope) {
   return (
