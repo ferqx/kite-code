@@ -53,6 +53,23 @@ export function compressionDisplay(
     published && record.compression?.adopted === true && record.compression.accounting !== undefined
       ? compressionAccountingSchema.safeParse(record.compression.accounting)
       : undefined;
+  // Preserve the sealed local comparison for diagnostics. Conversation rows
+  // prefer the verified forecast that actually drove this compression.
+  const observation = record.compression;
+  const trigger = observation?.triggerTokens;
+  const measured = observation?.measuredInputTokens;
+  const added = observation?.estimatedInputTokens;
+  const verified =
+    observation?.triggerBasis === 'reported_baseline' &&
+    trigger !== undefined &&
+    Number.isSafeInteger(trigger) &&
+    measured !== undefined &&
+    Number.isSafeInteger(measured) &&
+    measured >= 0 &&
+    added !== undefined &&
+    Number.isSafeInteger(added) &&
+    added >= 0 &&
+    trigger === measured + added;
   const reason =
     !published && record.trigger === 'manual'
       ? compressionFailureCode(
@@ -68,7 +85,9 @@ export function compressionDisplay(
     id: record.id,
     trigger: record.trigger,
     ...(reason ? { reason } : {}),
-    ...(accounting?.success ? { accounting: accounting.data } : {}),
+    ...(accounting?.success
+      ? { accounting: verified ? { ...accounting.data, beforeTokens: trigger } : accounting.data }
+      : {}),
     status: published
       ? 'completed'
       : execution.state === 'failed'

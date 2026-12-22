@@ -431,7 +431,7 @@ for (const accountingReport of ['accepted', 'rejected', 'invalid'] as const)
           expect(summary?.compression).toMatchObject({
             id: page.compression!.id,
             status: 'completed',
-            accounting: { basis: 'local-context-estimate-v1', beforeTokens: 333, afterTokens: 111 },
+            accounting: { basis: 'local-context-estimate-v1', beforeTokens: 444, afterTokens: 111 },
           });
         else expect(summary?.compression?.accounting).toBeUndefined();
       }

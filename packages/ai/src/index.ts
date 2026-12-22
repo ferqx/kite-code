@@ -126,6 +126,7 @@ export interface ModelUsage {
   /** Reported total; never reconstructed from partial input/output measurements. */
   readonly totalTokens?: number;
   readonly cachedInputTokens?: number;
+  readonly cacheWriteInputTokens?: number;
   readonly reasoningTokens?: number;
   /** The Provider usage object only, excluding response text, headers and credentials. */
   readonly raw?: Readonly<Record<string, Json>>;

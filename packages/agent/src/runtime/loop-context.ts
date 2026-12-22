@@ -17,6 +17,8 @@ import type {
 } from '../context';
 import {
   contextBudgetBinding,
+  contextCounter,
+  contextEncoding,
   estimateModelContext,
   FinalContextBudgetRefusal,
   frozenModelInputLimit,
@@ -757,6 +759,7 @@ export function createLoopContext(
               if (deadline) actual = { ...actual, messages: [...actual.messages, deadline] };
             }
           }
+          const encoding = contextEncoding(liveRun.run.configuration, liveRun.modelId);
           const usableInput = runtimeModelInputLimit(
             liveRun.run.configuration,
             liveRun.modelId,
@@ -770,8 +773,8 @@ export function createLoopContext(
               sizedRequest.tools = [...scope.sessionPrefix.budgetTools(surface, scope.bindings)];
             if (
               overflowRecovery &&
-              estimateModelContext(sizedRequest).estimate.totalInputTokens >=
-                overflowRecovery.inputTokens
+              estimateModelContext(sizedRequest, undefined, undefined, contextCounter(encoding))
+                .estimate.totalInputTokens >= overflowRecovery.inputTokens
             )
               throw new AgentError('model_context_overflow');
             if (usableInput !== undefined) {
@@ -797,6 +800,7 @@ export function createLoopContext(
                 baseline,
                 signal,
                 measuredOutputs,
+                encoding,
               );
               preparedContextBudget = freeze({
                 binding: contextBudgetBinding(liveRun.run, prepared.modelId, usableInput),
@@ -907,10 +911,15 @@ export function createLoopContext(
               throw new AgentError('model_context_overflow');
             overflowRecovery = {
               executionId: actual.requestId,
-              inputTokens: estimateModelContext({
-                ...createModelToolSurface(actual, scope.bindings.tools).request,
-                ...(scope.sessionPrefix?.tools ? { tools: scope.sessionPrefix.tools } : {}),
-              }).estimate.totalInputTokens,
+              inputTokens: estimateModelContext(
+                {
+                  ...createModelToolSurface(actual, scope.bindings.tools).request,
+                  ...(scope.sessionPrefix?.tools ? { tools: scope.sessionPrefix.tools } : {}),
+                },
+                undefined,
+                undefined,
+                contextCounter(contextEncoding(liveRun.run.configuration, liveRun.modelId)),
+              ).estimate.totalInputTokens,
             };
             current = {
               ...current,

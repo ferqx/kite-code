@@ -1171,7 +1171,10 @@ test('a same-ID model rebind waits for a projection on the current binding', asy
   }
 });
 
-test('reported context total labels independent unscaled category estimates; model rebind cannot reprice them', async () => {
+test.each([
+  true,
+  false,
+])('reported context labels only independent legacy estimates and clears on rebind (calibrated=%s)', async (calibrated) => {
   const f = fixture();
   const binding = 'a'.repeat(64);
   const breakdown = {
@@ -1179,7 +1182,7 @@ test('reported context total labels independent unscaled category estimates; mod
     systemTools: 6744,
     systemPrompt: 2786,
     skills: 686,
-    messages: 39675,
+    messages: calibrated ? 17393 : 39675,
     projectFiles: 0,
     other: 0,
   };
@@ -1220,9 +1223,10 @@ test('reported context total labels independent unscaled category estimates; mod
     expect(summary().querySelector('.summary-context-total')?.textContent).toContain(
       '实测基线 + 增量估算',
     );
-    expect(basis()?.textContent).toContain('分项为独立本地估算');
+    if (calibrated) expect(basis()).toBeNull();
+    else expect(basis()?.textContent).toContain('分项为独立本地估算');
     expect(summary().querySelector('[data-kind="messages"] dd')?.getAttribute('title')).toBe(
-      '39675 tokens',
+      calibrated ? '17393 tokens' : '39675 tokens',
     );
     expect(summary().querySelector('[data-kind="systemTools"] dd')?.getAttribute('title')).toBe(
       '6744 tokens',

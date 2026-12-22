@@ -186,6 +186,16 @@ export function SessionSummaryOverview({
   const usage = describeContextUsage(context);
   const { capacity, meterValue } = usage;
   const breakdown = context?.breakdown;
+  // Older saved estimates may have independently counted category totals.
+  const independent =
+    breakdown &&
+    breakdown.mcpTools +
+      breakdown.systemTools +
+      breakdown.systemPrompt +
+      breakdown.projectFiles +
+      breakdown.skills +
+      breakdown.messages !==
+      context?.totalInputTokens;
   const projectLabel = environment?.project && (
     <span
       className="summary-folder-label"
@@ -275,7 +285,7 @@ export function SessionSummaryOverview({
         {usage.lastActualDescription && (
           <div className="summary-secondary">{usage.lastActualDescription}</div>
         )}
-        {context?.reportedBaseline && breakdown && (
+        {context?.reportedBaseline && independent && (
           <div className="summary-secondary" data-context-breakdown-basis="local-estimate">
             {uiText('contextBreakdownLocalEstimate')}
           </div>

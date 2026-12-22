@@ -13,6 +13,8 @@ import type {
   SourceRequest,
 } from '../context';
 import {
+  contextCounter,
+  contextEncoding,
   estimateModelContext,
   type FinalContextBudgetRefusal,
   projectModelContextAsync,
@@ -36,7 +38,7 @@ import {
   verifyImageSources,
 } from '../model-body/image-delivery';
 import { assembleModelContext, modelHistory } from '../model-context';
-import { createModelToolSurface } from '../model-tools';
+import { createModelToolSurface, modelToolMessages } from '../model-tools';
 import {
   AgentError,
   type CommandRecord,
@@ -228,9 +230,11 @@ export function createCompression(
         presented.messages,
         signal,
       ));
+    const encoding = contextEncoding(liveRun.run.configuration, liveRun.modelId);
+    const countChunk = contextCounter(encoding);
     const inputProjection =
       refused?.projection ??
-      (await projectModelContextAsync(presented, tokenBaseline, signal, measuredOutputs));
+      (await projectModelContextAsync(presented, tokenBaseline, signal, measuredOutputs, encoding));
     const conversation = scope.sessionPrefix
       ? liveRun.selectedHistory
       : modelHistory(liveRun.captured, projected);
@@ -273,6 +277,14 @@ export function createCompression(
             liveRun.run.id,
             recentTokens,
             retainImagesFrom,
+            (messages) =>
+              estimateModelContext(
+                { messages: modelToolMessages(messages), tools: [], modelId: liveRun.modelId },
+                undefined,
+                undefined,
+                countChunk,
+                measuredOutputs,
+              ).estimate.totalInputTokens,
           )
         : undefined;
       const boundary = window ? BigInt(window.coveredThroughSeq) : undefined;
@@ -321,10 +333,12 @@ export function createCompression(
         replacementScope: sourcesChange ? replacementScope : undefined,
         replacementSources,
         replacementMessages: replacementSources
-          ? assembleModelContext(
-              replacementSources,
-              [...liveRun.selectedHistory.filter(keep), ...skillReceipts],
-              liveRun.historySnapshot.skillProjection,
+          ? modelToolMessages(
+              assembleModelContext(
+                replacementSources,
+                [...liveRun.selectedHistory.filter(keep), ...skillReceipts],
+                liveRun.historySnapshot.skillProjection,
+              ),
             )
           : undefined,
       };
@@ -351,12 +365,13 @@ export function createCompression(
       Number.isFinite(replacementLimit) &&
       estimateModelContext(
         {
+          modelId: liveRun.modelId,
           messages: plannedWindow.replacementMessages,
           tools: presented.tools,
         },
         undefined,
         undefined,
-        undefined,
+        countChunk,
         measuredOutputs,
       ).estimate.totalInputTokens +
         (liveRun.windowBudget?.summaryReserveTokens ?? 1024) >=
@@ -501,10 +516,10 @@ export function createCompression(
         overflow ||
         (Number.isFinite(summaryLimit) &&
           estimateModelContext(
-            { messages: summaryMessages, tools: [] },
+            { modelId: liveRun.modelId, messages: summaryMessages, tools: [] },
             undefined,
             undefined,
-            undefined,
+            countChunk,
             measuredOutputs,
           ).estimate.totalInputTokens > summaryLimit)
       ) {
@@ -515,10 +530,10 @@ export function createCompression(
         );
         if (
           estimateModelContext(
-            { messages: summaryMessages, tools: [] },
+            { modelId: liveRun.modelId, messages: summaryMessages, tools: [] },
             undefined,
             undefined,
-            undefined,
+            countChunk,
             measuredOutputs,
           ).estimate.totalInputTokens > summaryLimit
         ) {
@@ -625,12 +640,13 @@ export function createCompression(
               );
             const expanded = estimateModelContext(
               {
+                modelId: liveRun.modelId,
                 messages: [...base, { role: 'user', content: validationInput.renderedSummary }],
                 tools: presented.tools,
               },
               undefined,
               undefined,
-              undefined,
+              countChunk,
               measuredOutputs,
             ).estimate.totalInputTokens;
             if (expanded > effectiveInputLimit)

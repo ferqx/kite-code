@@ -11,6 +11,7 @@ import {
 } from '@kite-ai/ai';
 import {
   contextBudgetBinding,
+  contextEncoding,
   FinalContextBudgetRefusal,
   projectModelContextAsync,
   runtimeModelInputLimit,
@@ -359,6 +360,7 @@ export async function performModel(
               preparedBudget?.baseline,
               scope.signal,
               preparedBudget?.measuredOutputs ?? scope.contextMeasuredOutputs,
+              contextEncoding(scope.run.configuration, preparedWire.modelId),
             );
       if (estimate.totalInputTokens > inputLimit) {
         localBudgetRefused = true;

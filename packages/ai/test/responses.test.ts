@@ -13,6 +13,8 @@ const completed = (output?: unknown[]) =>
       usage: {
         input_tokens: 17,
         output_tokens: 9,
+        total_tokens: 29,
+        vendor_extra: { image_tokens: 2 },
         input_tokens_details: { cached_tokens: 3 },
         output_tokens_details: { reasoning_tokens: 4 },
       },
@@ -399,7 +401,14 @@ test('Responses HTTP preserves streaming, tool call IDs, encrypted reasoning and
     expect(finish).toMatchObject({
       type: 'finish',
       reason: 'tool_calls',
-      usage: { inputTokens: 17, outputTokens: 9, cachedInputTokens: 3, reasoningTokens: 4 },
+      usage: {
+        inputTokens: 17,
+        outputTokens: 9,
+        cachedInputTokens: 3,
+        reasoningTokens: 4,
+        totalTokens: 29,
+        raw: { vendor_extra: { image_tokens: 2 } },
+      },
     });
     if (finish.type !== 'finish') throw new Error('finish missing');
     expect(JSON.stringify(finish.continuation)).toContain('encrypted-complete');

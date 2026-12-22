@@ -21,6 +21,7 @@ const measured = {
   outputTokens: 5,
   totalTokens: 20,
   cachedInputTokens: 7,
+  cacheWriteInputTokens: 2,
   reasoningTokens: 3,
   raw,
 };
@@ -119,6 +120,24 @@ test.each([
       commandId: 'work',
       request: { kind: 'run.start', content: 'Local fixture' },
     });
+    if (mode === 'failed') {
+      // A filtered stream fails the attempt and then waits for reconnect.
+      // Stop after its durable receipt, before a second attempt adds more usage.
+      const deadline = Date.now() + 4000;
+      while (
+        !(await runtime.getView('session')).executions.some(
+          (entry) => entry.kind === 'model' && entry.status === 'failed',
+        )
+      ) {
+        if (Date.now() >= deadline) throw Error('missing failed model receipt');
+        await Bun.sleep(20);
+      }
+      await runtime.cancelCommand({
+        ...input,
+        commandId: 'stop-reconnect',
+        targetCommandId: 'work',
+      });
+    }
     if (mode === 'cancelled') {
       await usageReceived;
       await runtime.cancelCommand({ ...input, commandId: 'cancel', targetCommandId: 'work' });

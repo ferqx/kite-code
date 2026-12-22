@@ -287,6 +287,7 @@ test('separate usage-only chunk preserves reported totals, original nested detai
         outputTokens: 45,
         totalTokens: 170,
         cachedInputTokens: 50,
+        cacheWriteInputTokens: 12,
         reasoningTokens: 9,
         raw: usage,
       },
@@ -305,7 +306,11 @@ test('repeated Provider usage is replaced by the final snapshot rather than adde
   const first = { prompt_tokens: 31, completion_tokens: 2, total_tokens: 33 };
   const last = { prompt_tokens: 31, completion_tokens: 7, total_tokens: 38 };
   const data = endpoint(() =>
-    sse(`${chunk({ content: 'Partial' }, null, first)}${chunk({}, 'stop', last)}data: [DONE]\n\n`),
+    sse(
+      chunk({ content: 'Partial' }, null, first) +
+        chunk({}, 'stop', last) +
+        'data: {"choices":[],"usage":{}}\n\ndata: [DONE]\n\n',
+    ),
   );
   try {
     const result = await collect(data.adapter);

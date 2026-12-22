@@ -2,6 +2,7 @@ import type { ModelMessage, ModelRequest, ReasoningEffort } from '@kite-ai/ai';
 import {
   CONTEXT_ESTIMATE_VERSION,
   type ContextTokenBaseline,
+  contextEncoding,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   effectiveModelInputCapacity,
   frozenModelInputLimit,
@@ -666,6 +667,7 @@ export async function projectContextEstimate(
       request,
       baseline,
       measuredOutputs,
+      encoding: contextEncoding(run.configuration, request.modelId),
       ...(session && saved.metadata.assembly
         ? {
             breakdown: {
@@ -754,10 +756,64 @@ async function privateTokenInput(
   };
 }
 
+// SessionPrefix can retain an earlier Run's planning observation even though
+// the final capture identifies only the current Run. Ignore that historical
+// copy for comparison only when the captured observation is otherwise exact.
+function retainedTerminalHistory(
+  original: readonly ModelMessage[],
+  isSource: (message: ModelMessage) => boolean,
+  isNotice: (message: ModelMessage) => boolean,
+) {
+  const planning = (m: ModelMessage) =>
+    m.role === 'user' &&
+    m.sourceIds?.length === 1 &&
+    m.sourceIds[0]!.startsWith('builtin.planning:runtime:');
+  const captured = original.filter((m) => isSource(m) && planning(m));
+  return original.filter(
+    (m) =>
+      !isSource(m) &&
+      !isNotice(m) &&
+      !(
+        planning(m) &&
+        captured.some((source) =>
+          sameContextMessage({ ...m, sourceIds: source.sourceIds! }, source),
+        )
+      ),
+  );
+}
+
+// A reconstruction must preserve captured sources and may retain only the
+// latest kernel capacity. It cannot invent copies or drop a distinct source.
+function sameTerminalPresentation(
+  original: readonly ModelMessage[],
+  selected: readonly ModelMessage[],
+  isSource: (message: ModelMessage) => boolean,
+  isNotice: (message: ModelMessage) => boolean,
+) {
+  const sources = selected.filter(isSource);
+  const remaining = original.filter(isSource);
+  for (const source of sources) {
+    const index = remaining.findIndex((candidate) => sameContextMessage(candidate, source));
+    if (index < 0) return false;
+    remaining.splice(index, 1);
+  }
+  if (remaining.length) return false;
+  const prior = original.filter(isNotice);
+  const current = selected.filter(isNotice);
+  if (prior.length && (!current.length || !sameContextMessage(prior.at(-1)!, current.at(-1)!)))
+    return false;
+  for (const notice of current) {
+    const index = prior.findIndex((candidate) => sameContextMessage(candidate, notice));
+    if (index < 0) return false;
+    prior.splice(index, 1);
+  }
+  return true;
+}
+
 /** A terminal-only measured forecast can retain the last sent presentation
  * despite purely presentational source movement and duplicate kernel notices.
- * All durable messages (including private continuations), and all captured
- * source occurrences must otherwise be exactly identical. */
+ * All durable messages (including private continuations), and all distinct captured
+ * sources must otherwise be exactly identical. */
 export function terminalMeasuredMessages(
   original: readonly ModelMessage[],
   current: readonly ModelMessage[],
@@ -770,7 +826,7 @@ export function terminalMeasuredMessages(
   const isNotice = (m: ModelMessage) => !!kernelNotice && isChildCapacityNotice(m);
   const durable = (messages: readonly ModelMessage[]) =>
     messages.filter((m) => !isSource(m) && !isNotice(m));
-  const before = durable(original),
+  const before = retainedTerminalHistory(original, isSource, isNotice),
     after = durable(current);
   const added = after.at(-1);
   if (
@@ -780,21 +836,11 @@ export function terminalMeasuredMessages(
     added.sourceIds?.length !== 1 ||
     added.sourceIds[0] !== executionId ||
     added.toolCalls?.length ||
+    original.some((message) => message.sourceIds?.includes(executionId)) ||
     !before.every((m, i) => sameContextMessage(m, after[i]!))
   )
     return;
-  const priorSources = original.filter(isSource);
-  const remaining = current.filter(isSource);
-  if (priorSources.length !== remaining.length) return;
-  for (const source of priorSources) {
-    const index = remaining.findIndex((m) => sameContextMessage(m, source));
-    if (index < 0) return;
-    remaining.splice(index, 1);
-  }
-  // Only duplicate removal is allowed; changed or newly added notices cannot
-  // be attributed to the measured request.
-  const notices = (messages: readonly ModelMessage[]) => messages.filter(isNotice).length;
-  if (notices(current) > notices(original)) return;
+  if (!sameTerminalPresentation(original, current, isSource, isNotice)) return;
   return [...original, added];
 }
 
@@ -812,12 +858,11 @@ export function terminalSealedReceiptMessages(
   const isNotice = (m: ModelMessage) => !!kernelNotice && isChildCapacityNotice(m);
   const durable = (messages: readonly ModelMessage[]) =>
     messages.filter((m) => !isSource(m) && !isNotice(m));
-  const before = durable(original),
+  const before = retainedTerminalHistory(original, isSource, isNotice),
     after = durable(selected);
   const added = after.pop();
   if (
-    !added ||
-    added.role !== 'assistant' ||
+    added?.role !== 'assistant' ||
     added.sourceIds?.length !== 1 ||
     added.sourceIds[0] !== executionId ||
     added.toolCalls?.length ||
@@ -846,13 +891,8 @@ export function terminalSealedReceiptMessages(
     }
     return true;
   };
-  if (!match(before, after) || !match(original.filter(isSource), selected.filter(isSource))) return;
-  const priorNotices = original.filter(isNotice);
-  for (const notice of selected.filter(isNotice)) {
-    const index = priorNotices.findIndex((candidate) => sameContextMessage(notice, candidate));
-    if (index < 0) return;
-    priorNotices.splice(index, 1);
-  }
+  if (!match(before, after) || !sameTerminalPresentation(original, selected, isSource, isNotice))
+    return;
   return [...original, added];
 }
 

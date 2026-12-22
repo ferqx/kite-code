@@ -5,6 +5,8 @@ import {
   modelHistory,
 } from '@kite-ai/agent';
 import {
+  contextCounter,
+  contextEncoding,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   effectiveModelInputCapacity,
   estimateModelContext,
@@ -32,6 +34,10 @@ export interface SummaryCompressionOptions {
   ) => Promise<boolean>;
   readonly validateExpanded?: (input: CompressionInput) => Promise<boolean>;
 }
+function counter(input: CompressionInput) {
+  return contextCounter(contextEncoding(input.run?.configuration, input.modelId));
+}
+
 function fixedContext(input: CompressionInput) {
   if (input.replacementMessages) return input.replacementMessages;
   const history = modelHistory(input.sources, input.messages);
@@ -84,7 +90,7 @@ export function createSummaryCompressor(
         { modelId: input.modelId, messages: input.messages, tools },
         undefined,
         undefined,
-        undefined,
+        counter(input),
         input.measuredOutputs,
       ).estimate.totalInputTokens,
       afterTokens: estimateModelContext(
@@ -103,7 +109,7 @@ export function createSummaryCompressor(
         },
         undefined,
         undefined,
-        undefined,
+        counter(input),
         input.measuredOutputs,
       ).estimate.totalInputTokens,
     };
@@ -124,6 +130,7 @@ export function createSummaryCompressor(
               input.tokenBaseline,
               input.signal,
               input.measuredOutputs,
+              contextEncoding(input.run?.configuration, input.modelId),
             );
             if (!input.recoveringOverflow && projection.totalInputTokens < threshold) return false;
             const fixed = fixedContext(input);
@@ -138,14 +145,14 @@ export function createSummaryCompressor(
                     request,
                     undefined,
                     undefined,
-                    undefined,
+                    counter(input),
                     input.measuredOutputs,
                   ).estimate.totalInputTokens;
             const fixedTokens = estimateModelContext(
               { modelId: input.modelId, messages: fixed, tools: request.tools },
               undefined,
               undefined,
-              undefined,
+              counter(input),
               input.measuredOutputs,
             ).estimate.totalInputTokens;
             const originalFits = oldWindowFits(input, projection.totalInputTokens);
@@ -174,7 +181,7 @@ export function createSummaryCompressor(
                     tools: input.tools ?? options.automatic.tools ?? [],
                   },
                   input.tokenBaseline,
-                  undefined,
+                  counter(input),
                   input.measuredOutputs,
                 ).totalInputTokens,
               );
@@ -202,7 +209,7 @@ export function createSummaryCompressor(
               },
               undefined,
               undefined,
-              undefined,
+              counter(input),
               input.measuredOutputs,
             ).estimate.totalInputTokens <= usableInputTokens);
   return Object.freeze({
@@ -230,7 +237,7 @@ export function createSummaryCompressor(
           tools: input.tools ?? options.automatic?.tools ?? [],
         },
         input.tokenBaseline,
-        undefined,
+        counter(input),
         input.measuredOutputs,
       );
       return {

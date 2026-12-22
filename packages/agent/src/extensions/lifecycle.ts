@@ -207,7 +207,9 @@ export function modelSettledEvent(execution: ExecutionRecord): ModelSettledEvent
   if (measured && typeof measured === 'object' && !Array.isArray(measured)) {
     const count = (value: unknown) =>
       typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
-    const optional = (key: 'totalTokens' | 'cachedInputTokens' | 'reasoningTokens') => {
+    const optional = (
+      key: 'totalTokens' | 'cachedInputTokens' | 'cacheWriteInputTokens' | 'reasoningTokens',
+    ) => {
       const value = count(measured[key]);
       return value === null ? {} : { [key]: value };
     };
@@ -216,6 +218,7 @@ export function modelSettledEvent(execution: ExecutionRecord): ModelSettledEvent
       outputTokens: count(measured.outputTokens),
       ...optional('totalTokens'),
       ...optional('cachedInputTokens'),
+      ...optional('cacheWriteInputTokens'),
       ...optional('reasoningTokens'),
     });
   }

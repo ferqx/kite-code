@@ -7,25 +7,47 @@ import { AgentError, type RunRecord } from './storage/types';
 /** Default presentation and compression window when a configured model declares none. */
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 256 * 1024;
 /** Derived presentation only; original model and compression receipts are unchanged. */
-export const CONTEXT_ESTIMATE_VERSION = 2;
+export const CONTEXT_ESTIMATE_VERSION = 3;
 
-type CountTokenChunk = (text: string) => number;
-let tokenizer: CountTokenChunk | undefined;
+type Encoding = 'cl100k_base' | 'o200k_base';
+type CountTokenChunk = (text: string, encoding?: Encoding) => number;
+const tokenizers: Partial<Record<Encoding, (text: string) => number>> = {};
 
-function countTokenChunk(text: string) {
-  // Keep vocabulary initialization off the startup path and out of capacity-only reads.
-  tokenizer ??= (
-    require('gpt-tokenizer/encoding/cl100k_base') as typeof import('gpt-tokenizer/encoding/cl100k_base')
-  ).countTokens;
-  return tokenizer(text);
+/** Select only from the frozen upstream model, never a display alias or opaque route id. */
+export function contextEncoding(configuration: unknown, modelId?: string): Encoding {
+  const model = frozenTokenModel(configuration, modelId);
+  if (
+    model &&
+    typeof model.model === 'string' &&
+    /^(?:gpt-(?:4o|4\.1|4\.5|5|6)|o[134])(?:-|\.|$)/i.test(model.model)
+  )
+    return 'o200k_base';
+  return 'cl100k_base';
+}
+
+function countTokenChunk(text: string, encoding: Encoding = 'cl100k_base') {
+  tokenizers[encoding] ??=
+    encoding === 'o200k_base'
+      ? (
+          require('gpt-tokenizer/encoding/o200k_base') as typeof import('gpt-tokenizer/encoding/o200k_base')
+        ).countTokens
+      : (
+          require('gpt-tokenizer/encoding/cl100k_base') as typeof import('gpt-tokenizer/encoding/cl100k_base')
+        ).countTokens;
+  return tokenizers[encoding](text);
+}
+
+export function contextCounter(encoding: Encoding, count: CountTokenChunk = countTokenChunk) {
+  return (text: string) => count(text, encoding);
 }
 
 /** Prime the process-local vocabulary with a fixed string; request counts stay lazy. */
 export function prewarmModelTokenizer(): void {
-  if (!tokenizer) countTokenChunk('ready');
+  if (!tokenizers.cl100k_base) countTokenChunk('ready');
 }
 
 export interface ContextProjectionInput {
+  encoding?: Encoding;
   request: Pick<ModelRequest, 'modelId' | 'messages' | 'tools'>;
   baseline?: ContextTokenBaseline;
   /** Verified same-Run originating model output usage for observation, never invented. */
@@ -115,15 +137,19 @@ export async function projectModelContextAsync(
   baseline?: ContextTokenBaseline,
   signal?: AbortSignal,
   measuredOutputs?: ReadonlyMap<string, number>,
+  encoding: Encoding = 'cl100k_base',
 ): Promise<ContextTokenProjection> {
   signal?.throwIfAborted();
   const result = await backgroundProjection?.(
-    { request, baseline, measuredOutputs },
+    { request, baseline, measuredOutputs, encoding },
     'execution',
     signal,
   );
   signal?.throwIfAborted();
-  return result?.projection ?? projectModelContext(request, baseline, undefined, measuredOutputs);
+  return (
+    result?.projection ??
+    projectModelContext(request, baseline, contextCounter(encoding), measuredOutputs)
+  );
 }
 
 /** A configured host handles optional observations without a synchronous fallback. */
@@ -141,39 +167,68 @@ export async function projectContextObservationAsync(
 }
 
 export function computeContextProjection(
-  { request, baseline, breakdown, measuredOutputs }: ContextProjectionInput,
-  countChunk?: CountTokenChunk,
+  {
+    request,
+    baseline,
+    breakdown,
+    measuredOutputs,
+    encoding = 'cl100k_base',
+  }: ContextProjectionInput,
+  counter?: CountTokenChunk,
 ): ContextProjectionResult {
+  const countChunk = contextCounter(encoding, counter);
   const projection = projectModelContext(request, baseline, countChunk, measuredOutputs);
   if (!breakdown) return { projection };
-  return {
-    projection,
-    breakdown: estimateContextBreakdown(
-      request,
-      breakdown.sourceIds,
-      breakdown.toolBindings,
-      breakdown.workspaceId,
-      breakdown.publicToolOrder,
-      countChunk,
-      breakdown.skillResultIds,
-      breakdown.runtimeState,
-      measuredOutputs,
-    ),
-  };
+  const groups = estimateContextBreakdown(
+    request,
+    breakdown.sourceIds,
+    breakdown.toolBindings,
+    breakdown.workspaceId,
+    breakdown.publicToolOrder,
+    countChunk,
+    breakdown.skillResultIds,
+    breakdown.runtimeState,
+    measuredOutputs,
+  );
+  // The provider reports a total, not per-source usage. Apportion local weights
+  // by rounded cumulative boundaries so the displayed rows add up exactly.
+  if (projection.source === 'reported_baseline') {
+    const keys = [
+      'mcpTools',
+      'systemTools',
+      'systemPrompt',
+      'projectFiles',
+      'skills',
+      'messages',
+    ] as const;
+    const total = keys.reduce((sum, key) => sum + groups[key], 0);
+    if (!total && projection.totalInputTokens) return { projection };
+    if (total) {
+      let weight = 0,
+        previous = 0;
+      for (const key of keys) {
+        weight += groups[key];
+        const boundary = Math.round((weight / total) * projection.totalInputTokens);
+        groups[key] = boundary - previous;
+        previous = boundary;
+      }
+    }
+  }
+  return { projection, breakdown: groups };
 }
 
 /** A bounded Runtime-local cache of numeric counts, keyed without retaining input text. */
 export function createContextObservationCounter(): CountTokenChunk {
   const counts = new Map<string, number>();
-  return (text) => {
-    const key = createHash('sha256').update(text, 'utf16le').digest('base64url');
+  return (text, encoding = 'cl100k_base') => {
+    const key = createHash('sha256').update(encoding).update(text, 'utf16le').digest('base64url');
     const previous = counts.get(key);
     if (previous !== undefined) {
       counts.delete(key);
       counts.set(key, previous);
       return previous;
     }
-    const count = countTokenChunk(text);
+    const count = countTokenChunk(text, encoding);
     if (counts.size === 4096) counts.delete(counts.keys().next().value!);
     counts.set(key, count);
     return count;
@@ -305,7 +360,7 @@ export function sameContextBudgetInput(
   );
 }
 
-/** Approximate cl100k accounting of the saved request, never Provider billing or admission. */
+/** Approximate local accounting of the saved request, never Provider billing or admission. */
 export interface ContextTokenEstimate {
   systemTokens: number;
   transcriptTokens: number;
@@ -517,27 +572,36 @@ export function contextBudgetBinding(
   ]);
 }
 
-export function frozenTokenModel(configuration: unknown, modelId?: string) {
-  const frozen = configuration as {
+type TokenSnapshot = {
+  configuration?: { models?: Record<string, Json>[] };
+  contextTokenModelBindingDigest?: unknown;
+  modelBindingDigest?: unknown;
+};
+
+/** A child role wraps the service snapshot once. Never search arbitrary nested settings. */
+function tokenSnapshot(configuration: unknown) {
+  const manifest = configuration as {
     modelId?: string;
-    configuration?: { models?: Record<string, Json>[] };
-    snapshot?: { configuration?: { models?: Record<string, Json>[] } };
+    snapshot?: TokenSnapshot & { roleId?: unknown; roleVersion?: unknown };
   } | null;
-  const models = (frozen?.snapshot?.configuration ?? frozen?.configuration)?.models;
-  const id = modelId ?? frozen?.modelId;
+  const snapshot = manifest?.snapshot;
+  if (typeof snapshot?.roleId === 'string' && typeof snapshot.roleVersion === 'string')
+    return snapshot.configuration as TokenSnapshot | undefined;
+  return snapshot ?? (configuration as TokenSnapshot | null);
+}
+
+export function frozenTokenModel(configuration: unknown, modelId?: string) {
+  const models = tokenSnapshot(configuration)?.configuration?.models;
+  const id = modelId ?? (configuration as { modelId?: string } | null)?.modelId;
   if (typeof id !== 'string' || !Array.isArray(models)) return;
   const matches = models.filter((model) => model?.id === id);
   return matches.length === 1 ? matches[0] : undefined;
 }
 
 export function frozenTokenModelBinding(configuration: unknown, modelId: string) {
-  const manifest = configuration as {
-    modelId?: string;
-    snapshot?: { contextTokenModelBindingDigest?: unknown; modelBindingDigest?: unknown };
-  } | null;
-  if (manifest?.modelId !== modelId) return;
-  const digest =
-    manifest.snapshot?.contextTokenModelBindingDigest ?? manifest.snapshot?.modelBindingDigest;
+  if ((configuration as { modelId?: string } | null)?.modelId !== modelId) return;
+  const snapshot = tokenSnapshot(configuration);
+  const digest = snapshot?.contextTokenModelBindingDigest ?? snapshot?.modelBindingDigest;
   return typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest) ? digest : undefined;
 }
 
@@ -640,15 +704,35 @@ function simpleOpaqueResponses(message: ModelMessage, modelId?: string): boolean
       options && typeof options === 'object' && !Array.isArray(options)
         ? options.openai
         : undefined;
+    if (part.type !== 'reasoning' && openai !== undefined) {
+      if (
+        !openai ||
+        typeof openai !== 'object' ||
+        Array.isArray(openai) ||
+        Object.keys(openai).some(
+          (key) => key !== 'itemId' && !(part.type === 'text' && key === 'phase'),
+        ) ||
+        (openai.itemId !== undefined && typeof openai.itemId !== 'string') ||
+        (openai.phase !== undefined && openai.phase !== null && typeof openai.phase !== 'string')
+      )
+        return false;
+    }
     if (part.type === 'reasoning') {
       if (
         !openai ||
         typeof openai !== 'object' ||
         Array.isArray(openai) ||
-        typeof openai.reasoningEncryptedContent !== 'string'
+        Object.keys(openai).some(
+          (key) => key !== 'itemId' && key !== 'reasoningEncryptedContent',
+        ) ||
+        (openai.itemId !== undefined && typeof openai.itemId !== 'string') ||
+        (part.text !== undefined && typeof part.text !== 'string')
       )
         return false;
-      opaque = true;
+      // A Responses stream can split one reasoning item into summary fragments
+      // and a final encrypted part. Only the whole verified output is measured.
+      if (typeof openai.reasoningEncryptedContent === 'string') opaque = true;
+      else if (openai.reasoningEncryptedContent !== undefined || !openai.itemId) return false;
     }
   }
   return opaque;
