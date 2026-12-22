@@ -28,6 +28,8 @@ export interface ReviewPreparation {
   readonly parentProof?: Json;
 }
 export interface ToolBehaviorContext {
+  /** Current policy's operation identity for review, not a caller-provided grant. */
+  readonly reviewOperationKey?: string;
   readonly parent?: {
     readonly executionId: string;
     readonly kind: CapabilityBinding['kind'];
@@ -50,6 +52,8 @@ export interface PreparedToolExecution {
 /** Functions are host code, never reconstructed from configuration JSON or extension records. */
 export interface TrustedToolBehavior extends ToolBehaviorBinding {
   readonly definition: ToolDefinition | JobDefinition | ActionDefinition;
+  /** Review-only identity; never replaces the exact full execution owner binding. */
+  readonly reviewEquivalenceBinding?: ToolBehaviorBinding;
   fileQueueKey?(root: string | undefined, path: string): string;
   fileEditBatchTarget?(
     request: AuthorizationRequest,
@@ -213,13 +217,29 @@ export function createToolBehaviorRegistry(input: {
       (behavior.grantOffers !== undefined && typeof behavior.grantOffers !== 'function') ||
       (behavior.prepareParentProof !== undefined &&
         typeof behavior.prepareParentProof !== 'function') ||
+      (behavior.reviewEquivalenceBinding !== undefined &&
+        (!behavior.prepareReview ||
+          key(behavior.reviewEquivalenceBinding.capability) !== identity ||
+          behavior.reviewEquivalenceBinding.contractRef !== behavior.contractRef ||
+          !/^[a-f0-9]{64}$/.test(behavior.reviewEquivalenceBinding.configurationDigest))) ||
       (behavior.autoReview === 'check' && !behavior.prepareReview)
     )
       throw new AgentError('tool_behavior_binding_invalid');
     if (selected.has(identity)) throw new AgentError('tool_behavior_duplicate_binding');
     selected.set(
       identity,
-      Object.freeze({ ...behavior, capability: Object.freeze({ ...behavior.capability }) }),
+      Object.freeze({
+        ...behavior,
+        capability: Object.freeze({ ...behavior.capability }),
+        ...(behavior.reviewEquivalenceBinding
+          ? {
+              reviewEquivalenceBinding: Object.freeze({
+                ...behavior.reviewEquivalenceBinding,
+                capability: Object.freeze({ ...behavior.reviewEquivalenceBinding.capability }),
+              }),
+            }
+          : {}),
+      }),
     );
   }
   const behaviors = Object.freeze([...selected.values()]);

@@ -27,6 +27,7 @@ import type { AuthorizationRequest, PermissionDecision } from '../extensions';
 import { canonicalJson, semanticDigest } from '../json';
 import { semanticDigestBytes } from '../model-body/digest';
 import { captureModelRequestMetadata, modelMetadataJson } from '../model-snapshot';
+import { reviewPolicyFacts } from '../permissions/auto-check';
 import type {
   AutoAuthorizationEvidence,
   ExecutionAdmission,
@@ -117,7 +118,16 @@ export async function checkAutoOperation(
   const behavior = this.reviewBehavior(scope, request, checker, decision);
   const preparedReview =
     behavior.prepareReview || behavior.prepareParentProof
-      ? await this.prepareToolReview(scope, request, behavior, deadlineAt)
+      ? await this.prepareToolReview(
+          scope,
+          request,
+          behavior,
+          deadlineAt,
+          decision.check.operationKey,
+          decision.check.reviewOwnerBindings
+            ? (reviewPolicyFacts(decision.check.request, request) ?? undefined)
+            : undefined,
+        )
       : undefined;
   const usesBehavior = !!behavior.prepareReview;
   scope.signal.throwIfAborted();
@@ -270,6 +280,8 @@ export async function prepareToolReview(
   request: AuthorizationRequest,
   behavior: TrustedToolBehavior,
   deadlineAt: number,
+  reviewOperationKey?: string,
+  policyContributions?: Json[],
 ): Promise<{ review: ReviewPreparation | null; parentProof?: Json; failure?: string }> {
   scope.signal.throwIfAborted();
   if (Date.now() >= deadlineAt) return { review: null };
@@ -297,22 +309,46 @@ export async function prepareToolReview(
         const parent = execution?.parentExecutionId
           ? await this.options.store.getExecution(execution.parentExecutionId)
           : null;
-        const context = parent
-          ? {
-              parent: freeze({
-                executionId: parent.id,
-                kind: parent.kind,
-                definitionId: parent.definitionId,
-                definitionVersion: parent.definitionVersion,
-                input: structuredClone(parent.input),
-                inputDigest: await semanticDigest(parent.input),
-              }),
-            }
-          : {};
+        const context = {
+          ...(reviewOperationKey ? { reviewOperationKey } : {}),
+          ...(parent
+            ? {
+                parent: freeze({
+                  executionId: parent.id,
+                  kind: parent.kind,
+                  definitionId: parent.definitionId,
+                  definitionVersion: parent.definitionVersion,
+                  input: structuredClone(parent.input),
+                  inputDigest: await semanticDigest(parent.input),
+                }),
+              }
+            : {}),
+        };
         const invocation = { ...request, signal: controller.signal };
         const parentProof = await behavior.prepareParentProof?.(invocation, context);
         const review = await behavior.prepareReview?.(invocation, context);
-        return { review: review ?? null, ...(parentProof ? { parentProof } : {}) };
+        // An opted-in owner must preserve every policy fact. Invalid custom
+        // preparation takes the existing unavailable path (no review or dispatch).
+        if (
+          policyContributions &&
+          (!review?.material ||
+            typeof review.material !== 'object' ||
+            Array.isArray(review.material) ||
+            Object.hasOwn(review.material, 'policyContributions'))
+        )
+          return { review: null };
+        const prepared =
+          review && policyContributions
+            ? {
+                ...review,
+                material: { ...(review.material as Record<string, Json>), policyContributions },
+                fingerprint: await semanticDigest({
+                  fingerprint: review.fingerprint,
+                  policyContributions,
+                }),
+              }
+            : review;
+        return { review: prepared ?? null, ...(parentProof ? { parentProof } : {}) };
       }),
       scope.bindings?.retain(),
     );
@@ -578,6 +614,10 @@ export async function performAuthorizationCheck(
                 request,
                 timing.behavior,
                 timing.deadlineAt,
+                decision.check?.operationKey,
+                decision.check?.reviewOwnerBindings
+                  ? (reviewPolicyFacts(decision.check.request, request) ?? undefined)
+                  : undefined,
               );
               if (
                 fresh.failure ||

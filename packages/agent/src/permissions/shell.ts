@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   createLinuxHostShellJob,
@@ -109,6 +109,11 @@ import {
 } from './shell-dispatch-scope';
 import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence';
 import { shellExplorationPresentation } from './shell-presentation';
+import {
+  shellReviewDirectory,
+  shellReviewWithDirectory,
+  verifyShellReviewDirectory,
+} from './shell-review-worktree';
 import { createShellRiskPreparer, type ShellRiskSnapshot } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
 import { windowsReadPair } from './windows-read-pair';
@@ -638,6 +643,8 @@ export async function createShellConfiguration(input: {
   desktopEnabled?: () => boolean;
   desktopAccess?: () => Promise<boolean>;
   workspaceRoot: string;
+  /** Host-selected repository anchor for non-authorizing review evidence only. */
+  reviewProjectRoot?: string;
   readGitWrites?: (cwd: string) => { path: string; dev: string; ino: string }[] | undefined;
   toolIds: readonly string[];
   options?: ShellConfigurationOptions;
@@ -846,21 +853,13 @@ export async function createShellConfiguration(input: {
         asset: bundledOfficeCliBinding,
       });
     };
-    const executionDirectory = async (workdir?: string) => {
-      const requested = workdir === undefined ? cwd : resolve(cwd, workdir);
-      if (powerShell && workdir !== undefined && requested.startsWith('\\\\'))
-        throw new AgentError('shell_workdir_unavailable');
-      const path = workdir === undefined ? cwd : await realpath(requested);
-      const stat = await lstat(path);
-      if (!stat.isDirectory()) throw new AgentError('shell_workdir_unavailable');
-
-      return {
-        path,
-        dev: String(stat.dev),
-        ino: String(stat.ino),
-        ...(gitWrites ? { gitWrites } : {}),
-      };
-    };
+    const executionDirectory = shellReviewDirectory(
+      cwd,
+      gitWrites,
+      !!powerShell,
+      host ? input.reviewProjectRoot : undefined,
+      riskOptions.protectedPaths,
+    );
     function worktreeCommandDigest(request: AuthorizationRequest) {
       if (!worktree?.profile) return undefined;
       return createHash('sha256')
@@ -1652,32 +1651,16 @@ export async function createShellConfiguration(input: {
         if (delivery) return delivery;
         const prepared = await preparer.prepare(value.command, reviewScope, request.signal);
         request.signal.throwIfAborted();
-        // Report the same configured roots the confined launch already uses,
-        // not inferred command effects or a new authorization. A Windows
-        // read-only launch may narrow this workspace-write ceiling further.
-        const hostWriteBoundary =
-          host && !value.gui && reviewScope.filesystem === 'workspace_write'
-            ? {
-                workspaceRoot: cwd,
-                linkedGitMetadataWriteRoots: (directory.gitWrites ?? []).map(({ path }) => path),
-                notUserAuthorization: true,
-              }
-            : undefined;
-        if (hostWriteBoundary && !isDeepStrictEqual(readWrites(), directory.gitWrites))
-          throw new AgentError('shell_workdir_changed');
+        const current = await verifyShellReviewDirectory(
+          directory,
+          () => executionDirectory(value.workdir),
+          host && !value.gui && reviewScope.filesystem === 'workspace_write' ? cwd : undefined,
+          readWrites,
+          !value.gui,
+        );
         if (kind === 'job' && prepared.snapshots.length)
           riskSnapshots.set(request.executionId, { preparer, snapshots: prepared.snapshots });
-        const material: typeof prepared.material = {
-          ...prepared.material,
-          ...(hostWriteBoundary ? { hostWriteBoundary } : {}),
-        };
-        return {
-          material,
-          fingerprint: hostWriteBoundary
-            ? digest({ base: prepared.fingerprint, hostWriteBoundary })
-            : prepared.fingerprint,
-          reusable: prepared.reusable,
-        };
+        return shellReviewWithDirectory(prepared, current);
       },
       async describeRequest(
         request: AuthorizationRequest,

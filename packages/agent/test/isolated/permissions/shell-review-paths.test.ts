@@ -1,16 +1,30 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createFixedModel, type ModelEvent, type ModelRequest } from '@kite-ai/ai';
+import { createArtifactStore } from '../../../src/artifacts';
 import { authorizationCheckText } from '../../../src/authorization-check-input';
 import type { AuthorizationRequest } from '../../../src/extensions';
+import { createPermissionPolicy } from '../../../src/permissions';
 import { createShellConfiguration, linkedGitWrites } from '../../../src/permissions/shell';
-
+import { createRuntime } from '../../../src/runtime';
 import {
   shellRiskInstructions,
   shellRiskReviewContractDigest,
 } from '../../../src/shell-risk-review';
+import { openSqliteStore } from '../../../src/sqlite';
 import { createShellToolBehaviors } from '../../../src/tools/shell-approval';
+import { fixtureReviewBinding } from '../../fixtures/review-behavior';
 
 test('Shell review retains independent risk assessment and in-scope project reads', () => {
   expect(shellRiskInstructions.startsWith('Assess one exact Shell operation.')).toBe(true);
@@ -190,9 +204,10 @@ test.skipIf(process.platform !== 'darwin' || !Bun.which('git'))(
       const supervisor = join(root, 'supervisor.js');
       writeFileSync(supervisor, '// fixed fixture, never launched');
       let current = repo;
-      const config = async () =>
+      const config = async (workspaceRoot = worktree, reviewProjectRoot?: string) =>
         createShellConfiguration({
-          workspaceRoot: worktree,
+          workspaceRoot,
+          reviewProjectRoot,
           readGitWrites: (path) => linkedGitWrites(current, path),
           toolIds: ['shell.execute'],
           options: {
@@ -249,6 +264,71 @@ test.skipIf(process.platform !== 'darwin' || !Bun.which('git'))(
         input: { command: 'git add -- convert.py result.json', filesystem: 'full_access' },
       });
       expect(full?.material).not.toHaveProperty('hostWriteBoundary');
+      const exact = { ...request, input: { command: 'pwd', workdir: worktree } };
+      const checker = await config(repo, repo);
+      const legacy = await config(repo);
+      const verified = await checker.prepareRiskReview(exact);
+      const baseline = await legacy.prepareRiskReview(exact);
+      const sealed = (value: typeof verified) =>
+        JSON.parse(
+          authorizationCheckText({
+            behavior: { contractRef: 'builtin.shell.risk-and-command' },
+            review: { material: { material: value?.material ?? null } },
+            authorizationContext: { availability: 'available', taskInputs: [] },
+          }),
+        ).material;
+      expect(sealed(baseline)).not.toHaveProperty('worktreeRelationship');
+      expect(sealed(verified).worktreeRelationship).toEqual({
+        kind: 'registered_linked_checkout',
+        cwd: worktree,
+        projectRoot: repo,
+        notUserAuthorization: true,
+      });
+      expect(sealed(verified).scope).toEqual(sealed(baseline).scope);
+      expect(sealed(verified).hostWriteBoundary).toEqual(sealed(baseline).hostWriteBoundary);
+      expect(verified?.fingerprint).not.toEqual(baseline?.fingerprint);
+      const before = await checker.describeRequest(exact);
+      expect(before?.executionScope).toEqual((await legacy.describeRequest(exact))?.executionScope);
+      expect(before?.safeRead).toEqual((await legacy.describeRequest(exact))?.safeRead);
+      const missing = join(root, 'pending');
+      mkdirSync(missing);
+      expect(
+        sealed(
+          await checker.prepareRiskReview({
+            ...exact,
+            input: { command: 'pwd', workdir: missing },
+          }),
+        ),
+      ).not.toHaveProperty('worktreeRelationship');
+      const link = join(root, 'linked-by-symlink');
+      symlinkSync(worktree, link);
+      expect(
+        sealed(
+          await checker.prepareRiskReview({ ...exact, input: { command: 'pwd', workdir: link } }),
+        ),
+      ).not.toHaveProperty('worktreeRelationship');
+      const foreign = await config(repo, missing);
+      expect(sealed(await foreign.prepareRiskReview(exact))).not.toHaveProperty(
+        'worktreeRelationship',
+      );
+      const marker = join(worktree, '.git');
+      const original = readFileSync(marker, 'utf8');
+      writeFileSync(marker, `gitdir: ${missing}\n`);
+      expect(sealed(await checker.prepareRiskReview(exact))).not.toHaveProperty(
+        'worktreeRelationship',
+      );
+      expect((await checker.describeRequest(exact))?.commandDigest).not.toBe(before?.commandDigest);
+      writeFileSync(marker, original);
+      expect((await checker.prepareRiskReview(exact))?.fingerprint).not.toBe(verified?.fingerprint);
+      expect((await checker.describeRequest(exact))?.commandDigest).not.toBe(before?.commandDigest);
+      const received = await captureWorktreeReview(root, repo, worktree, checker);
+      expect(received.material.worktreeRelationship).toEqual(sealed(verified).worktreeRelationship);
+      expect(received.material.scope).toEqual(sealed(verified).scope);
+      const stale = await captureWorktreeReview(root, repo, worktree, checker, () =>
+        writeFileSync(marker, `gitdir: ${missing}\n`),
+      );
+      expect(stale.material.worktreeRelationship).toEqual(received.material.worktreeRelationship);
+      writeFileSync(marker, original);
       current = root;
       await expect(linked.prepareRiskReview(request)).rejects.toThrow('shell_workdir_changed');
       const unverified = await (await config()).prepareRiskReview(request);
@@ -262,3 +342,131 @@ test.skipIf(process.platform !== 'darwin' || !Bun.which('git'))(
     }
   },
 );
+
+async function captureWorktreeReview(
+  root: string,
+  repo: string,
+  worktree: string,
+  checker: Awaited<ReturnType<typeof createShellConfiguration>>,
+  revokeRelationship?: () => void,
+) {
+  const profile = { dataRoot: mkdtempSync(join(root, 'runtime-')), profile: 'fixture' };
+  const store = await openSqliteStore(profile);
+  const expectedStoreId = (await store.getMetadata()).storeId;
+  const behaviors = createShellToolBehaviors(checker);
+  const finish = {
+    type: 'finish',
+    reason: 'stop',
+    usage: { inputTokens: 1, outputTokens: 1 },
+  } satisfies ModelEvent;
+  const captured: ModelRequest[] = [];
+  const runtime = createRuntime({
+    store,
+    artifacts: createArtifactStore({ profile, store }),
+    extensions: checker.extensions,
+    toolBehaviors: behaviors,
+    modelId: 'fixture',
+    model: createFixedModel([
+      [
+        {
+          type: 'tool_call',
+          id: 'worktree-read',
+          name: 'exec_command',
+          arguments: JSON.stringify({ cmd: 'pwd; git status --short', workdir: worktree }),
+        },
+        { ...finish, reason: 'tool_calls' },
+      ],
+      [finish],
+    ]),
+    permissions: createPermissionPolicy({
+      readPolicy: () => ({
+        mode: 'auto',
+        workspaceTrust: true,
+        revision: 'fixture',
+        allowed: [
+          { kind: 'model', definitionId: 'fixture', definitionVersion: '1' },
+          { kind: 'tool', definitionId: 'shell.execute', definitionVersion: '1' },
+        ],
+      }),
+      async describeCapability(request) {
+        const base = {
+          kind: request.kind,
+          definitionId: request.definitionId,
+          definitionVersion: request.definitionVersion,
+          revision: 'fixture',
+          hardAllowed: true,
+          safeRead: true,
+          effects: ['read' as const],
+        };
+        if (request.kind !== 'tool') return base;
+        return {
+          ...base,
+          ...(await checker.describeRequest(request)),
+          safeRead: false,
+          effects: ['process', 'unknown', 'record_write'],
+          autoReview: 'check',
+          reviewBehavior: fixtureReviewBinding(behaviors, request),
+        };
+      },
+    }),
+    authorizationCheck: {
+      id: 'reviewer',
+      version: '1',
+      modelId: 'reviewer',
+      timeoutMs: 5000,
+      model: {
+        async *stream(request) {
+          captured.push(request);
+          const staleApprove = captured.length === 1 && revokeRelationship !== undefined;
+          if (staleApprove) revokeRelationship?.();
+          yield {
+            type: 'text_delta',
+            text: JSON.stringify({
+              risk: staleApprove ? 'ordinary' : 'critical',
+              authorization: staleApprove ? 'medium' : 'low',
+              scopeMatch: staleApprove ? 'matched' : 'uncertain',
+              reason: staleApprove ? 'Checked the original checkout.' : 'Controlled denial.',
+            }),
+          };
+          yield finish;
+        },
+      },
+    },
+  });
+  const scope = { sessionId: 's', expectedStoreId, subjectId: 'owner' };
+  try {
+    await runtime.createWorkspace({
+      id: 'w',
+      expectedStoreId,
+      name: 'fixture',
+      rootUri: pathToFileURL(repo).href,
+    });
+    await runtime.createSession({
+      ...scope,
+      workspaceId: 'w',
+      title: 'fixture',
+      commandId: 'create',
+    });
+    await runtime.submitCommand({
+      ...scope,
+      commandId: 'work',
+      request: { kind: 'run.start', content: 'Inspect one scoped operation.' },
+    });
+    expect((await runtime.waitForCommand('work', { timeoutMs: 10000 })).status).toBe('applied');
+    if (revokeRelationship) expect(captured.length).toBeGreaterThanOrEqual(1);
+    else expect(captured).toHaveLength(1);
+    const rows = await store.listExecutions('s');
+    expect(rows.find((r) => r.definitionId === 'shell.execute')).toMatchObject({
+      status: 'failed',
+      authorization: { dispatched: false },
+    });
+    if (revokeRelationship)
+      expect(rows.find((r) => r.definitionId === 'shell.execute')?.result).toMatchObject({
+        details: { code: 'authorization_check_binding_changed' },
+      });
+    expect(rows.some((r) => r.definitionId === 'shell.command')).toBe(false);
+    return JSON.parse(captured[0]!.messages.find((m) => m.role === 'user')!.content);
+  } finally {
+    await runtime.close();
+  }
+}

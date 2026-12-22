@@ -11,6 +11,7 @@ import type {
   ToolDefinition,
 } from '../extensions';
 import { canonicalJson, semanticDigest } from '../json';
+import { bindReviewPolicy, reviewPolicyFacts } from '../permissions/auto-check';
 import type { AutoAuthorizationEvidence } from '../storage/port';
 import { AgentError, type Json, type RunRecord } from '../storage/types';
 import {
@@ -379,6 +380,37 @@ export function reviewBehavior(
       behavior.capability.definitionVersion === request.definitionVersion,
   );
   if (decision.check?.behavior) {
+    const ownerBindings = decision.check.reviewOwnerBindings;
+    if (ownerBindings) {
+      const facts = reviewPolicyFacts(decision.check.request, request);
+      const actual = selected && this.reviewBinding(selected);
+      if (
+        !selected?.prepareReview ||
+        !selected.reviewEquivalenceBinding ||
+        !actual ||
+        !facts?.length ||
+        facts.length !== ownerBindings.length ||
+        !ownerBindings.every(
+          (binding) =>
+            binding.contractRef === actual.contractRef &&
+            /^[a-f0-9]{64}$/.test(binding.configurationDigest) &&
+            canonicalJson(binding.capability as unknown as Json) ===
+              canonicalJson(actual.capability as unknown as Json),
+        ) ||
+        !ownerBindings.some(
+          (binding) =>
+            canonicalJson(binding as unknown as Json) === canonicalJson(actual as unknown as Json),
+        ) ||
+        !facts.every(
+          (policy) =>
+            canonicalJson(
+              bindReviewPolicy(selected.reviewEquivalenceBinding!, policy) as unknown as Json,
+            ) === canonicalJson(decision.check!.behavior as unknown as Json),
+        )
+      )
+        throw new AgentError('authorization_check_binding_invalid');
+      return selected;
+    }
     if (
       !selected?.prepareReview ||
       canonicalJson(this.reviewBinding(selected) as unknown as Json) !==

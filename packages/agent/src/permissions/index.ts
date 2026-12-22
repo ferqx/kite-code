@@ -15,6 +15,7 @@ import {
 } from '../permission-grants';
 import type { Json } from '../storage';
 import type { ToolBehaviorBinding } from '../tool-behavior';
+import { bindReviewPolicy } from './auto-check';
 import { isBuiltinBrowserApprovalExempt } from './capabilities';
 import { mcpQueryOffer, mcpSessionOffer } from './mcp-session';
 import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
@@ -72,6 +73,7 @@ export interface CapabilityDescription extends CapabilityIdentity {
   /** Digest of the app bundle, verified desktop program location and fixed adapter. */
   readonly desktopApplication?: string;
   readonly reviewBehavior?: ToolBehaviorBinding;
+  readonly reviewEquivalenceBinding?: ToolBehaviorBinding;
   readonly grantOffers?: readonly GrantCandidate[];
   readonly grantBehavior?: { readonly contractRef: string; readonly configurationDigest: string };
   readonly grantSatisfiesDefaultCheck?: true;
@@ -855,7 +857,15 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             : undefined;
         request.signal.throwIfAborted();
         const { signal: _signal, ...invocation } = request;
-        const behavior = dedicatedReview ? description.reviewBehavior : undefined;
+        const ownerBehavior = dedicatedReview ? description.reviewBehavior : undefined;
+        const equivalent = ownerBehavior && description.reviewEquivalenceBinding;
+        const behavior = equivalent
+          ? bindReviewPolicy(equivalent, {
+              mode: policy.mode,
+              effects: [...description.effects],
+              executionScope: description.executionScope ?? null,
+            })
+          : ownerBehavior;
         return {
           ...offerProof,
           allowed: false,
@@ -865,7 +875,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             ...(modelOnly ? { modelOnly: true as const } : {}),
             ...(description.autoReviewKey ? { operationKey: description.autoReviewKey } : {}),
             ...(behavior
-              ? { behavior, stopOnTimeout: true }
+              ? {
+                  behavior,
+                  ...(equivalent && ownerBehavior ? { reviewOwnerBindings: [ownerBehavior] } : {}),
+                  stopOnTimeout: true,
+                }
               : modelOnly || description.autoTimeoutScope === 'stop'
                 ? { stopOnTimeout: true }
                 : { timeoutScope: description.autoTimeoutScope ?? 'governed' }),

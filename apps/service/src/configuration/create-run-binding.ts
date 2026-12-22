@@ -208,6 +208,23 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         : undefined;
       const businessInputs = readBusinessRunInputs(command.request);
       const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
+      // Exact old Runs keep their original authorization behavior. New Runs
+      // can bind the same-operation connection proof without changing history.
+      const mcpConnectionReviewHandoff = recovery
+        ? recovery.mcpConnectionReviewHandoff
+        : existingRunIdentity
+          ? activeSnapshot?.mcpConnectionReviewHandoff === true
+          : true;
+      const shellReviewEquivalence = recovery
+        ? recovery.shellReviewEquivalence
+        : existingRunIdentity
+          ? activeSnapshot?.shellReviewEquivalence === 1
+          : true;
+      const shellReviewWorktree = recovery
+        ? recovery.shellReviewWorktree
+        : existingRunIdentity
+          ? activeSnapshot?.shellReviewWorktree === 1
+          : true;
       const frozenCapabilities = recovery?.actualCapabilities ?? activeSnapshot?.actualCapabilities;
       const hasFrozenTool = (id: string, extensionId: string) =>
         frozenCapabilities &&
@@ -887,6 +904,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           desktopAccess: options.computerAccess,
           workspaceRoot,
           bundledScript: processBindings.options.systemSkills?.installerScript,
+          reviewProjectRoot: shellReviewWorktree ? workspaceContext?.projectRoot : undefined,
           readGitWrites: (cwd) => linkedGitWrites(workspaceContext?.projectRoot, cwd),
           toolIds,
           options:
@@ -1406,6 +1424,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           revisionOnly,
           readOnlyDefinitions,
           recoveryRunIdentity: existingRunIdentity,
+          mcpConnectionReviewHandoff,
+          shellReviewEquivalence,
           ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
           trustedExtensions: runExtensions,
           readOnlyTask: selection?.readOnlyTask === true,
@@ -1532,6 +1552,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 revisionOnly,
                 readOnlyDefinitions,
                 recoveryRunIdentity: { runId: input.run.id, sessionId: input.session.id },
+                mcpConnectionReviewHandoff,
+                shellReviewEquivalence,
                 ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
                 trustedExtensions: extensions,
                 readOnlyTask: selection?.readOnlyTask === true,
@@ -1793,6 +1815,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(workspaceUnavailable ? { workspaceUnavailable: true } : {}),
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
+            ...(mcpConnectionReviewHandoff ? { mcpConnectionReviewHandoff: true } : {}),
+            ...(shellReviewEquivalence ? { shellReviewEquivalence: 1 } : {}),
+            ...(shellReviewWorktree ? { shellReviewWorktree: 1 } : {}),
             ...(!recovery
               ? { contextTokenModelBindingDigest }
               : recovery.contextTokenModelBindingDigest === undefined

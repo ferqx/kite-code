@@ -551,6 +551,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
   }
   return {
     extension: lifecycle?.extension,
+    verifyConnectionReviewJob: lifecycle?.verifyConnectionReviewJob,
     reserveManagedPublication: lifecycle?.reserveManagedPublication,
     pluginCatalogue: lifecycle?.readPluginCatalogue,
 

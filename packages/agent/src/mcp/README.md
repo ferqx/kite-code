@@ -309,6 +309,9 @@ Service 的专用只读 `mcp.server.locations` v1 Query 另提供已核实的固
 
 [Service source factory](../../../../apps/service/src/mcp-source-configuration.ts)以晚绑定的实际 Runtime 读取 Store/Session/Workspace/Execution；仅明确注入的Linux原生资产在装配时核完整只读seal，用户来源／凭据与transport仍不在构造时读取或执行。Host 的一般 JSONC 命名选择只收窄已 admitted 来源；字段 absent 默认选 raw enabled 来源，显式空集合选择零项。静态 programmatic registration 保持原 Job；动态来源统一使用 `mcp.source.connection@1`，避免与合法 programmatic ID `source` 对应的 `mcp.connection.source` 冲突。持久 Job input 只含 safe server/config/capture digest、原 Store、key、bootstrap ID、实际父 Execution ID/input digest，不含 URL、command/env、Bearer ref 或 private source。
 
+自动审核下，新的 Run 为动态 STDIO 来源的同一次已批准连接建立所有者证明。父 Tool 与实际派生的打开连接 Job 具有相同的保守外部／未知效果，精确匹配原父执行、来源选择、捕获配置、启动事实及当前连接票据时，通过现有持久父审核证据完成最终授权，不重复请求模型审核。证明不可用、来源改动、不同工作或用户拒绝时继续原独立审核或停止；后续远程 Tool 的权限不继承。已封存且缺少此合同的旧 Run 保留原审核路径。
+
+
 `builtin.mcp.sources` 注册一次。普通 `mcp.sources.list` Tool 和只读 `mcp.sources` Query 公开分页 safe ID/name/transport/摘要及局部 unavailable code，不连接、不取凭据；目录不是 grant。Host 可将原 Run 冻结 selected metadata 作为低信任 user ContextSources 贡献，首次 Model 可见 safe ID，而实际 list/connect/Job/wire 仍独立检查原 capture。未 bind Runtime 的 standalone 装配使用纯 `unboundSelection`：原实际 command/session/workspace 形成零 selected、`readSet:null`，不读文件、不猜原 source 或 granted 权限。坏 source、热漂移或 unavailable Query 不启动恢复；无 selected source 的普通 Model 没有 raw MCP 文件恢复依赖。
 
 普通 Actions `mcp.source.approve` 与 `mcp.credential.bind` 要求原 server/readSet（bind 另含有限 expiry），始终产生实际独立 Question，并核 Store 中原 answered Interaction、accepted revision、subject、原 request 和原 Execution。宽 policy 不代替用户决定。准确 source/approval/binding locks 内 CAS 后，通过独立内部 HostMutation ID 保存原 receipt；文件/SQLite publication 非原子，unknown 只保原 ID，不自动重做。长期来源批准和 credential binding 绑定 Profile+Store+canonical Workspace/source/server/auth-profile/purpose，允许同 Workspace 后续 Session 重用来源事实；每次 Tool/Job 的 Session/Run/Execution 权限仍独立核验。保存 proof 的原 Session 不重标，恢复至新 Store 不自动重绑。

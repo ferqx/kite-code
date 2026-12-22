@@ -50,6 +50,9 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot,
     recovery: {
       digest: snapshot.digest,
+      mcpConnectionReviewHandoff: snapshot.mcpConnectionReviewHandoff === true,
+      shellReviewEquivalence: snapshot.shellReviewEquivalence === 1,
+      shellReviewWorktree: snapshot.shellReviewWorktree === 1,
       // Keep configured shape separate from actually exposed capability. An old
       // read-only child may have retained the default row without exposing it.
       legacyReinspectionConfigured:

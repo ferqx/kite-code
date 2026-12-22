@@ -607,6 +607,8 @@ export interface PermissionDecision {
   check?: {
     /** Exact trusted interpreter selected by this policy, preserved only by unanimous composition. */
     behavior?: import('../tool-behavior').ToolBehaviorBinding;
+    /** Exact owner bindings agreeing on a separately versioned review-only identity. */
+    reviewOwnerBindings?: readonly import('../tool-behavior').ToolBehaviorBinding[];
     request: Json;
     requireApproval?: boolean;
     /** Only an explicit check approval can authorize this call. */

@@ -1689,5 +1689,51 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
       };
     }
   }
-  return { jobs, connect, refresh, reconnect };
+  function verifyConnectionReviewJob(
+    input: Json,
+    executionId: string,
+    sessionId: string,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    const value = object(input);
+    const admission =
+      typeof value.bootstrapId === 'string' ? admitted.get(value.bootstrapId) : undefined;
+    if (
+      !admission?.source ||
+      !admission.server ||
+      admission.withdrawn ||
+      admission.server.transport.type !== 'stdio'
+    )
+      return false;
+    const ticket = admission.ticket;
+    if (
+      registryState.closed ||
+      ticket.mode !== 'opening' ||
+      !ticket.ensureAttempted ||
+      ticket.bootstrapExecutionId !== executionId ||
+      ticket.jobDefinitionId !== mcpSourceConnectionJobId ||
+      ticket.jobDefinitionVersion !== '1' ||
+      ticket.jobInputDigest !== proofHash(input) ||
+      admission.sessionId !== sessionId ||
+      admission.storeId !== value.originStoreId ||
+      admission.serverId !== value.serverId ||
+      admission.key !== value.key ||
+      admission.parentExecutionId !== value.parentExecutionId ||
+      admission.parentInputDigest !== value.parentInputDigest ||
+      admission.source.captureDigest !== value.captureDigest ||
+      admission.server.configDigest !== value.configDigest
+    )
+      return false;
+    try {
+      assertTicket(ticket);
+      assertManagedSourceNotRemoving(admission.storeId, admission.source);
+      admission.source.assertFresh({ signal });
+      return true;
+    } catch {
+      signal.throwIfAborted();
+      return false;
+    }
+  }
+  return { jobs, connect, refresh, reconnect, verifyConnectionReviewJob };
 }

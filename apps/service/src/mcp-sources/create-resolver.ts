@@ -740,9 +740,7 @@ export function createResolver(
   }
   /** Host-derived, non-secret metadata for the exact selected opening only.
    * No transport open, credential lookup, or permission decision occurs here. */
-  async function connectionReviewFacts(
-    request: AuthorizationRequest,
-  ): Promise<Record<string, Json> | undefined> {
+  async function connectionReviewContext(request: AuthorizationRequest) {
     if (
       request.definitionVersion !== '1' ||
       !(
@@ -820,7 +818,7 @@ export function createResolver(
         request.signal,
         'derivations' in state ? (state.derivations ?? []) : [],
       );
-      return {
+      const facts: Record<string, Json> = {
         kind: 'verified_selected_source',
         selectionOrigin: entry.managedPlugin ? 'managed_plugin' : entry.server.source.kind,
         sourceAdmitted: true,
@@ -829,11 +827,26 @@ export function createResolver(
         captureDigest,
         transport: mcpConnectionReviewTransport(transport),
       };
+      // This is not sent to the reviewer. The precise parent execution scopes
+      // reuse to one admitted connection, never another connect of this source.
+      return {
+        facts,
+        parentExecutionId: parent.id,
+        parentInputDigest: hash(parent.input),
+        operationDigest: hash({
+          parentExecutionId: parent.id,
+          parentInputDigest: hash(parent.input),
+          facts,
+        }),
+      };
     } catch {
       request.signal.throwIfAborted();
       // A stale or unverified source must not be represented as verified.
       return undefined;
     }
+  }
+  async function connectionReviewFacts(request: AuthorizationRequest) {
+    return (await connectionReviewContext(request))?.facts;
   }
   const sourcePort: McpScopedSourcePort = {
     resolve: (input, options) => resolveSource(input, options),
@@ -848,5 +861,5 @@ export function createResolver(
     const items = remaining.slice(0, limit);
     return { items, nextAfterId: remaining.length > limit ? items.at(-1)!.id : null };
   }
-  return { page, sourcePort, connectionReviewFacts };
+  return { page, sourcePort, connectionReviewFacts, connectionReviewContext };
 }

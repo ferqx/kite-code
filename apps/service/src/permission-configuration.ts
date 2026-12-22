@@ -7,11 +7,12 @@ import {
   createToolBehaviorRegistry,
   type RunConfiguration,
   type RuntimeOptions,
+  type TrustedToolBehavior,
 } from '@kite-ai/agent';
 import type { ModelConfiguration } from '@kite-ai/agent/config';
 import type { AuthorizationRequest, Extension, Json, Permissions } from '@kite-ai/agent/extensions';
 import { imageGenerationExtensionId, imageGenerationToolId } from '@kite-ai/agent/files';
-import { mcpModelInputHint } from '@kite-ai/agent/mcp';
+import { mcpModelInputHint, mcpSourceConnectionJobId } from '@kite-ai/agent/mcp';
 import {
   builtinCapability,
   type CapabilityDescription,
@@ -571,6 +572,8 @@ export function createDefaultPermissionConfiguration(options: {
     revisionOnly: boolean;
     readOnlyDefinitions: readonly (CapabilityIdentity & { kind: 'tool' })[];
     recoveryRunIdentity?: { runId: string; sessionId: string };
+    mcpConnectionReviewHandoff?: boolean;
+    shellReviewEquivalence?: boolean;
     /** Frozen per-Run default; absence preserves legacy/custom review semantics. */
     defaultAutoReview?: 'shell_risk';
     defaultAutoReviewDigest?: string;
@@ -606,13 +609,88 @@ export function createDefaultPermissionConfiguration(options: {
             (extension.id === webSearchExtensionId && request.definitionId === webSearchToolId)) &&
           extension.tools?.some((tool) => tool.id === request.definitionId && tool.version === '1'),
       );
+    const mcpConnectionJob =
+      input.mcpConnectionReviewHandoff && mcp.extension && toolIds.includes('mcp.connect')
+        ? mcp.extension.jobs?.find(
+            (job) => job.id === mcpSourceConnectionJobId && job.version === '1',
+          )
+        : undefined;
+    async function mcpConnectionReview(request: AuthorizationRequest) {
+      if (!mcpConnectionJob || !selectedMcp.connectionIdentity(request)) return;
+      if (
+        request.kind === 'job' &&
+        !mcp.verifyConnectionReviewJob?.(
+          request.input,
+          request.executionId,
+          request.sessionId,
+          request.signal,
+        )
+      )
+        return;
+      const facts = await mcpSources.connectionReviewContext(request);
+      return facts?.facts.transport &&
+        typeof facts.facts.transport === 'object' &&
+        !Array.isArray(facts.facts.transport) &&
+        facts.facts.transport.kind === 'stdio'
+        ? facts
+        : undefined;
+    }
+    const mcpParentBehavior: TrustedToolBehavior[] = mcpConnectionJob
+      ? [
+          {
+            capability: {
+              kind: 'job',
+              definitionId: mcpConnectionJob.id,
+              definitionVersion: mcpConnectionJob.version,
+            },
+            definition: mcpConnectionJob,
+            contractRef: 'builtin.mcp.connection-parent-review.v1',
+            configurationDigest: createHash('sha256')
+              .update('builtin.mcp.connection-parent-review.v1')
+              .digest('hex'),
+            async prepareParentProof(request, context) {
+              const evidence = await mcpConnectionReview(request);
+              const parent = context?.parent;
+              if (
+                !evidence ||
+                context?.reviewOperationKey !== evidence.operationDigest ||
+                !parent ||
+                parent.executionId !== evidence.parentExecutionId ||
+                parent.inputDigest !== evidence.parentInputDigest ||
+                parent.kind !== 'tool' ||
+                parent.definitionId !== 'mcp.connect' ||
+                parent.definitionVersion !== '1'
+              )
+                return null;
+              return {
+                parentExecutionId: evidence.parentExecutionId,
+                parentInputDigest: evidence.parentInputDigest,
+                operationDigest: evidence.operationDigest,
+                parentBindings: [
+                  {
+                    kind: 'tool',
+                    definitionId: parent.definitionId,
+                    definitionVersion: parent.definitionVersion,
+                  },
+                ],
+                cancelWithParent: false,
+              };
+            },
+          },
+        ]
+      : [];
     const toolBehaviorRegistry = createToolBehaviorRegistry({
-      extensions: runExtensions,
+      extensions:
+        mcpConnectionJob && mcp.extension && !runExtensions.includes(mcp.extension)
+          ? [...runExtensions, mcp.extension]
+          : runExtensions,
       behaviors: [
+        ...mcpParentBehavior,
         ...createShellToolBehaviors({
           ...shell,
           enableReview: defaultAutoReview !== undefined,
           savedReviewIdentity: input.defaultAutoReviewDigest,
+          reviewEquivalence: input.shellReviewEquivalence,
           commandPrefix: async (request) =>
             ((await input.shellForRequest?.(request)) ?? shell).commandPrefix(request),
           commandDigest: async (request) =>
@@ -654,6 +732,7 @@ export function createDefaultPermissionConfiguration(options: {
             ...selected,
             enableReview: defaultAutoReview !== undefined,
             savedReviewIdentity: input.defaultAutoReviewDigest,
+            reviewEquivalence: input.shellReviewEquivalence,
           }),
         });
         shellRegistries.set(selected, registry);
@@ -684,6 +763,32 @@ export function createDefaultPermissionConfiguration(options: {
       });
     const refineTask: RefineCapability = (request, view) =>
       view === 'ordinary' ? describeDefaultTask(request) : undefined;
+    async function withMcpConnectionReview(
+      description: CapabilityDescription,
+      request: AuthorizationRequest,
+      policy?: Readonly<PermissionPolicySnapshot>,
+    ) {
+      if (
+        policy?.mode !== 'auto' ||
+        !mcpConnectionJob ||
+        !(
+          (request.kind === 'tool' &&
+            request.definitionId === 'mcp.connect' &&
+            request.definitionVersion === '1') ||
+          (request.kind === 'job' &&
+            request.definitionId === mcpSourceConnectionJobId &&
+            request.definitionVersion === '1')
+        )
+      )
+        return description;
+      const evidence = await mcpConnectionReview(request);
+      if (!evidence) return description;
+      return {
+        ...description,
+        effects: ['external', 'unknown'] as CapabilityDescription['effects'],
+        autoReviewKey: evidence.operationDigest,
+      };
+    }
     const describeRegistered = async (
       request: AuthorizationRequest,
       view: DescriptionView,
@@ -703,7 +808,9 @@ export function createDefaultPermissionConfiguration(options: {
       if (!entry) {
         if (input.workspaceUnavailable?.()) return null;
         const mcpDescription = mcpSources.describe(request) ?? selectedMcp.describe(request);
-        return mcpDescription ? mcpToolPermissionDescription(mcpDescription) : null;
+        return mcpDescription
+          ? withMcpConnectionReview(mcpToolPermissionDescription(mcpDescription), request, policy)
+          : null;
       }
       // Resolve the original execution root once for both parts of this description.
       // Final authorization and the dispatch read set remain independent.
@@ -730,9 +837,11 @@ export function createDefaultPermissionConfiguration(options: {
               tool.id === request.definitionId && tool.version === request.definitionVersion,
           ),
       );
-      const description = mcpOwned
-        ? mcpToolPermissionDescription(registeredDescription)
-        : registeredDescription;
+      const description = await withMcpConnectionReview(
+        mcpOwned ? mcpToolPermissionDescription(registeredDescription) : registeredDescription,
+        request,
+        policy,
+      );
       const behavior = selectedShell
         ? shellBehavior(selectedShell, request)
         : toolBehaviorRegistry.get(request);
@@ -768,6 +877,9 @@ export function createDefaultPermissionConfiguration(options: {
           : {}),
         ...(behavior?.prepareReview
           ? {
+              ...(behavior.reviewEquivalenceBinding
+                ? { reviewEquivalenceBinding: behavior.reviewEquivalenceBinding }
+                : {}),
               reviewBehavior: {
                 capability: { ...behavior.capability },
                 contractRef: behavior.contractRef,
@@ -1144,10 +1256,31 @@ export function createDefaultPermissionConfiguration(options: {
         );
         const checkRequest = authorized.check?.request;
         const serverIdentity = selectedMcp.connectionIdentity(request);
-        const sourceFacts =
+        const reviewContext =
           authorized.check && serverIdentity
-            ? await mcpSources.connectionReviewFacts(request)
+            ? await mcpSources.connectionReviewContext(request)
             : undefined;
+        const sourceFacts = reviewContext?.facts;
+        // The operation key is usable only when the exact owner facts placed
+        // in this review request match the facts used by policy. If a second
+        // observation is unavailable or changed, retain ordinary review.
+        let check = authorized.check;
+        if (
+          mcpConnectionJob &&
+          serverIdentity &&
+          check?.operationKey &&
+          (reviewContext?.operationDigest !== check.operationKey ||
+            (request.kind === 'job' &&
+              !mcp.verifyConnectionReviewJob?.(
+                request.input,
+                request.executionId,
+                request.sessionId,
+                request.signal,
+              )))
+        ) {
+          const { operationKey: _unverified, ...independent } = check;
+          check = independent;
+        }
         const decision =
           (serverIdentity || catalogueReference) &&
           authorized.check &&
@@ -1157,7 +1290,7 @@ export function createDefaultPermissionConfiguration(options: {
             ? {
                 ...authorized,
                 check: {
-                  ...authorized.check,
+                  ...check!,
                   request: {
                     ...checkRequest,
                     ...(catalogueReference

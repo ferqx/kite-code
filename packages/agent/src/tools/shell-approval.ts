@@ -19,6 +19,7 @@ export function createShellToolBehaviors(options: {
   readonly enableReview?: boolean;
   /** Trusted, sealed Run identity used for cold recovery, not policy selection. */
   readonly savedReviewIdentity?: string;
+  readonly reviewEquivalence?: boolean;
   readonly commandPrefix?: (
     request: AuthorizationRequest,
   ) => Promise<{ prefix: string[]; environmentDigest: string } | undefined>;
@@ -36,6 +37,10 @@ export function createShellToolBehaviors(options: {
     reviewContract: enableReview ? reviewIdentity : null,
   });
   const result: TrustedToolBehavior[] = [];
+  // The full snapshot is still the grant, execution and recovery identity.
+  // Only the host-owned review projection omits unrelated exposed definitions.
+  const reviewSnapshot = options.snapshot as Record<string, Json>;
+  const { tools: _unrelatedRoster, ...riskSnapshot } = reviewSnapshot;
   const parentBindings = options.extensions.flatMap((extension) =>
     (extension.tools ?? [])
       .filter((tool) => tool.version === '1' && ['shell.execute', 'shell.launch'].includes(tool.id))
@@ -123,6 +128,20 @@ export function createShellToolBehaviors(options: {
             capability,
             contractRef: 'builtin.shell.risk-and-command',
             configurationDigest,
+            ...(options.reviewEquivalence && enableReview
+              ? {
+                  reviewEquivalenceBinding: {
+                    capability,
+                    contractRef: 'builtin.shell.risk-and-command',
+                    configurationDigest: grantDigest({
+                      version: 1,
+                      capability,
+                      riskSnapshot,
+                      reviewContract: reviewIdentity,
+                    }),
+                  },
+                }
+              : {}),
             prepareParentProof,
             ...(kind === 'tool' && attachedMac
               ? {

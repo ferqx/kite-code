@@ -83,7 +83,7 @@ export function createSourceEntries(
     select,
     unboundSelection,
   } = selectionContext;
-  const { page, sourcePort, connectionReviewFacts } = resolver;
+  const { page, sourcePort, connectionReviewFacts, connectionReviewContext } = resolver;
 
   function clientApps(workspaceId: string) {
     const ids = new Map<string, string>();
@@ -1030,6 +1030,7 @@ export function createSourceEntries(
     deriveChildSelection,
     sourcePort,
     connectionReviewFacts,
+    connectionReviewContext,
     extension,
     capture,
     select,

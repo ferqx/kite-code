@@ -8,7 +8,10 @@ export function createMcpLifecycle(...args: Parameters<typeof createRegistry>) {
   const registryState = createRegistry(...args);
   const connectionActions = createConnections(registryState);
   const mcpExtension = createMcpExtension(registryState, connectionActions);
-  return createLifecycle(registryState, mcpExtension);
+  return {
+    ...createLifecycle(registryState, mcpExtension),
+    verifyConnectionReviewJob: connectionActions.verifyConnectionReviewJob,
+  };
 }
 export {
   type McpLifecycleOptions,
