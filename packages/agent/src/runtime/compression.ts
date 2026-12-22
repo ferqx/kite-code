@@ -54,6 +54,7 @@ import {
   type SealedModelSources,
 } from './contracts';
 import type { AgentRuntime } from './core';
+import { coveredWorktreeActivity } from './worktree-history';
 
 export function createCompression(
   this: AgentRuntime,
@@ -584,6 +585,11 @@ export function createCompression(
               contextInputLimit: effectiveInputLimit,
               contextMeasuredOutputs: measuredOutputs,
               workspaceActivityId: liveRun.historySnapshot.workspaceActivity?.id,
+              worktreeActivityRefs: coveredWorktreeActivity(
+                liveRun.historySnapshot.coveredTaskWorktreeActivity,
+                liveRun.historySnapshot.taskWorktreeActivity,
+                pending.coveredThroughSeq,
+              ),
               ...(overflow ? { overflowRecovery: overflow } : {}),
               ...(preserveDirectory ? { imageArchiveDirectory: true as const } : {}),
               decisionSources: liveRun.captured,

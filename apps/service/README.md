@@ -116,7 +116,7 @@ Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发�
 
 2026-12-06，Windows x64／Bun 1.4.4，在 `beeee0d53` 加本次差量运行上述 Service 回归。使用较短的隔离根时共 199 项断言通过。已验证旧目录兼容、自定义目录首次创建、Service 重启前恢复默认，以及重启后仍沿原目标接管已创建的工作树。较深的夹具路径曾在 Windows 旧尝试清理阶段超时。
 
-[执行根解析](src/session-execution-root.ts)以 Store 的 Session／epoch 与实际目录 dev/ino 为可信根，不改共享 Workspace。使用工作树只切执行目录，会话仍属于原空间并保留在原空间会话列表中，Session ID 与父子身份不变；exit 返回原空间的原始目录，不迁移会话。明确 `git_worktree use/exit` 由[Host](src/worktree-host.ts)绑定原 Tool；目标审批前核同仓库 linked 指针，执行前重验。Tool 成功与根变更在同一持久事务提交，下一 step 重装 Files、Shell、权限及检查点，会话的根目录指令沿用原快照。创建通知、Shell workdir、客户端阅读导航没有这种 authority。
+[执行根解析](src/session-execution-root.ts)以 Store 的 Session／epoch 与实际目录 dev/ino 为可信根，不改共享 Workspace。使用工作树只切执行目录，会话仍属于原空间并保留在原空间会话列表中，Session ID 与父子身份不变；exit 返回原空间的原始目录，不迁移会话。明确 `git_worktree use/exit` 由[Host](src/worktree-host.ts)绑定原 Tool；目标审批前核同仓库 linked 指针，执行前重验。Tool 成功与根变更在同一持久事务提交，下一 step 重装 Files、Shell、权限及检查点，会话的根目录指令沿用原快照。创建通知、Shell workdir、客户端阅读导航没有这种 authority。 模型环境将已核实的同仓库工作树与默认 Shell 目录分开呈现，并区分当前任务和历史候选。仅使用有限的、当前会话选中历史内的原始执行回执。同一工作树与其子目录共用一项，原项目及其子目录不占名额。压缩在覆盖范围内按已核实工作树保留有限的原回执引用，不受尚未压缩的尾部记录抢占。恢复及展示时重新核验已登记目录，移除或失效的工作树不会显示。
 
 工作树选择沿用列表及创建的已授权仓库核验。`use` 在批准前绑定源与目标的实际仓库和目录身份，派发时用相同证据复核。源仓库、目标登记和路径变化的核验错误沿原工具回执返回。 [工作树 owner](../../packages/agent/src/tools/git-worktree/README.md)
 
