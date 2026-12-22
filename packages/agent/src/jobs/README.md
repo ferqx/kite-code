@@ -36,6 +36,12 @@ Store output paging preserves the one MiB JSON/row-overhead budget independently
 
 Ordinary builtin Shell publishes its stable prefix live and buffers a bounded suffix in the Shell adapter. Before publishing the Job terminal event it writes at most one omitted-byte range per stream, followed by the retained suffix. The Store accepts that suffix after a gap for the exact builtin Shell operation, within the same one MiB budget. Published cursor positions and old output records stay valid. The Git worktree worker keeps its existing framed output path. The separate model preview budget is described in [Shell tools](../tools/shell.README.md).
 
+## 跨调用临时目录
+
+[ShellScratch](shell-scratch.ts) 由一次 Service 命令绑定持有，按会话和规范工作区根惰性分配随机目录。普通受管 Shell 通过 `KITE_SCRATCH_DIR` 复用它。工作目录变化不影响同一工作区的复用。目录在工作区外，按宿主目录身份复核。macOS 把该目录加入启动身份与写入范围，沿用临时目录的执行限制。Windows 的可写调用单独授予本次运行的临时权限。命令输入不能指定目录。
+
+任务内单次 Job 失败不影响后续读取。绑定释放时仅清理原身份、无使用者的目录。未确认停止的调用仍持有目录，迟到的停止证明允许最后一个使用者清理。目录不进快照，冷恢复重新分配。宿主异常退出或始终无法确认停止时可能保留原目录。宿主不扫描、不按文件名清理用户工作区。参见[生命周期测试](../../test/isolated/jobs/shell-scratch.test.ts)和[设计取舍](../../../../.agents/notes/implemented/architecture/2026-12-22-shell-scratch.md)。
+
 ## 宿主输出目录的生命周期
 
 可信宿主可通过 `ShellJobOptions.outputCollection.prepare(context, runtimeTemp)` 异步登记本次实际 Job 的输出 allocation，并返回注入业务进程的环境变量及 `cleanupTransferred: true`。准备位于进程派发前，不进入同步 `trustedWorkerLaunch` resolver，不改变 Shell 模型参数、definition version 或 native 协议。macOS 的 `host.temporaryRoot` 可指向持久协调区；Workspace 包含该 staging base 时允许创建身份封存的独立 Job 子目录，只沿原 Workspace 及准确 runtimeTemp 写范围授权，不额外授权整个 Profile。

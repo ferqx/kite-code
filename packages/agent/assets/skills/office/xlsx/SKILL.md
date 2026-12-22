@@ -11,11 +11,11 @@ description: "Create, inspect, or revise editable Excel workbooks (.xlsx) in Kit
 
 Kite provides the bundled `officecli` on the Shell PATH. Start with the document operation. Use the actual Shell dialect and version shown in the Shell tool description.
 
-- **Use a workspace copy for edits.** Inspect the supplied file and honor the requested selection and template. Create a separate named copy in the workspace for changes. Keep intermediate documents and operation files there. Each Shell call starts with fresh process state, so define variables again and reopen the saved copy by path.
-- **Use standalone commands by default.** Set `$env:OFFICECLI_NO_AUTO_RESIDENT = '1'` in PowerShell or `export OFFICECLI_NO_AUTO_RESIDENT=1` in Git Shell and other POSIX shells in each call that edits the file. Group related edits with `officecli batch "$FILE" --input "$OPS" --json` and a UTF-8 JSON operation file. This avoids native argument quoting issues with multiline text, non-ASCII text and formulas. If a task explicitly requires a resident session, open, edit, save and close it in the same Shell call. Check the exit status and batch result before proceeding.
-- **Deliver the verified file.** Keep the saved final file in the workspace or at the user's requested location. Run `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER stage --input $FILE` in PowerShell or `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input "$FILE"` in Git Shell and POSIX shells. The successful call queues the file card and returns `absolutePath` and `markdownTarget` for the saved file. Write `[filename](<markdownTarget>)` using the returned Markdown path verbatim. If the helper is unavailable, follow the Shell delivery instructions. Keep previews, operation files and drafts in the workspace.
+- **Work in scratch.** Inspect the supplied file and honor the requested selection and template. Create or copy the editable document under `$KITE_SCRATCH_DIR` (PowerShell `$env:KITE_SCRATCH_DIR`). Preserve the original. Use distinct names for concurrent drafts. Keep scripts, previews, retries and any operation files there. Each Shell call starts fresh. Resolve the variable again and confirm the draft exists before resuming. If unavailable, keep all intermediate work in a single call using its private temporary directory. Never fall back to the workspace for drafts.
+- **Use standalone commands by default.** Set `$env:OFFICECLI_NO_AUTO_RESIDENT = '1'` in PowerShell or `export OFFICECLI_NO_AUTO_RESIDENT=1` in Git Shell and other POSIX shells in each call that edits the file. Group related edits with `officecli batch "$FILE" --json` using UTF-8 JSON on stdin. For large or replayable batches use `--input` with a unique file in scratch. This avoids native argument quoting issues with multiline text, non-ASCII text and formulas. If a task explicitly requires a resident session, open, edit, save and close it in the same Shell call. Check the exit status and batch result before proceeding.
+- **Deliver the verified file.** After validation, copy only the finished document to a durable workspace or user-requested path. Check that the copy succeeded. Do not overwrite existing files without authorization. In a separate Shell call, substitute the actual saved path for `sales.xlsx` in `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER stage --input 'sales.xlsx'` (PowerShell) or `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input 'sales.xlsx'` (POSIX/Git Shell). Never stage or link a scratch file. Use the returned `absolutePath` and write `[filename](<markdownTarget>)` with the returned Markdown path verbatim. If the helper is unavailable, follow the Shell delivery instructions.
 - **Check what is available.** Use `officecli help` for uncertain flags and check exit status or JSON instead of matching localized messages. Match the requested document language and formats. Use the available preview or viewer when visual verification is needed. Report the checks you actually ran.
-- **Verify recovery before retrying.** If a call times out or encounters a file lock, inspect the original Shell result. Resume from the last confirmed workspace file once the process has stopped and the file is available.
+- **Verify recovery before retrying.** If a call times out or encounters a file lock, inspect the original Shell result. Resume from the last confirmed scratch file once the process has stopped and the file is available.
 
 ## ⚠️ Help-First Rule
 
@@ -36,10 +36,10 @@ Help reflects the installed CLI version. When this skill and help disagree, **he
 
 - ALWAYS quote element paths: `"/Sheet1/row[1]"`, not `/Sheet1/row[1]`.
 - Use **single quotes** for any prop value containing `$`: `numFmt='$#,##0'`.
-- For formulas with cross-sheet `!` references, pass them in a UTF-8 JSON file with `batch --input`.
+- For formulas with cross-sheet `!` references, send literal UTF-8 JSON on batch stdin.
 - `\n` and `\t` in a prop value ARE interpreted by the CLI — `\n` is a real in-cell line break (pair with `--prop wrapText=true`), `\t` a tab — consistent across xlsx / docx / pptx. Double them (`\\n`) for a literal backslash-n (rarely wanted). (`$` is the shell layer above — single-quote it.)
 
-Check each command or batch result before continuing. The Bash recipes below use `"$FILE"` for the workspace copy. Translate continuations and heredocs when the active Shell is PowerShell.
+Check each command or batch result before continuing. The Bash recipes below use `"$FILE"` for the scratch copy. Translate continuations and heredocs when the active Shell is PowerShell.
 
 ## Requirements for Outputs
 
@@ -120,33 +120,40 @@ Any hardcoded number without a source is an undocumented assumption — a review
 
 Six steps. Every non-trivial build follows this shape.
 
-1. Create a new workspace workbook with `officecli create "$FILE"` or copy the supplied workbook for editing.
+1. Create a new scratch workbook with `officecli create "$FILE"` or copy the supplied workbook for editing.
 2. Inspect existing sheets, named ranges and the requested cells with `view "$FILE" outline` and `get` before editing.
-3. Group related cell edits with `batch --input`. Build input ranges before dependent formulas and charts. Inspect new sheets, charts or pivots before using them as the basis for later edits.
+3. Group related cell edits using `batch` with stdin. Build input ranges before dependent formulas and charts. Inspect new sheets, charts or pivots before using them as the basis for later edits.
 4. **Format.** Column widths, number formats, freeze panes, tab colors, header fills. Formatting is not optional polish — per "Requirements for Outputs" it is part of the deliverable.
 5. Reopen the saved workbook and verify the formulas, references and cached results that readers will see. Check inputs before refreshing any downstream formulas with standalone `set`. A cached value can be empty or stale, especially in cross-sheet chains. If it needs recalculation in Excel, say so in the delivery message.
-6. Run the relevant checks below and deliver the saved `.xlsx` through the current Shell call's output directory.
+6. Run the relevant checks below and copy the verified workbook to its durable destination, then stage it in a separate Shell call.
 
 ### Verify a summary before delivery
 
 For a standalone, directly referenced, same-sheet integer SUM (at most 16 numeric input cells), use the [bundled checker](verify-sum.ts) on your authorized edited working copy, after all inputs are final. Supply the existing formula verbatim and the integer you independently expect from the final inputs. This example expects 33:
 
 ```sh
-"$KITE_DOCUMENTS_BUN" --no-install "$KITE_OFFICE_SKILLS_DIR/xlsx/verify-sum.ts" edited.xlsx verified.xlsx /Sheet1/D2 'SUM(B2:C2)' 33
+"$KITE_DOCUMENTS_BUN" --no-install "$KITE_OFFICE_SKILLS_DIR/xlsx/verify-sum.ts" "$KITE_SCRATCH_DIR/edited.xlsx" "$KITE_SCRATCH_DIR/verified.xlsx" /Sheet1/D2 'SUM(B2:C2)' 33
 ```
 
 ```powershell
-& $env:KITE_DOCUMENTS_BUN --no-install "$env:KITE_OFFICE_SKILLS_DIR/xlsx/verify-sum.ts" edited.xlsx verified.xlsx /Sheet1/D2 'SUM(B2:C2)' 33
+& $env:KITE_DOCUMENTS_BUN --no-install "$env:KITE_OFFICE_SKILLS_DIR/xlsx/verify-sum.ts" "$env:KITE_SCRATCH_DIR/edited.xlsx" "$env:KITE_SCRATCH_DIR/verified.xlsx" /Sheet1/D2 'SUM(B2:C2)' 33
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-Only stage `verified.xlsx` if verification succeeds. The checker creates a new file without overwriting either input or destination. It refuses shared, array, data-table, or otherwise unverified formula structures; do not bypass a refusal by resetting the formula. It refreshes the same standalone formula using bundled OfficeCLI if necessary and checks both the saved cache and the independently computed CLI result after reopening. A structural `validate` or a successful `get` with only `computedValue` does not prove the result is stored. OfficeCLI can refresh or remove other formulas' cached results during a save. Do not assume those caches are unchanged; verify other important results before delivery. For formulas outside this scope, retain the formula, verify saved results independently when possible, and tell the user which results still need recalculation in Excel; never report an unverified value as saved.
+Only after verification succeeds, copy the verified workbook to the final destination and stage that saved copy. The checker creates a new file without overwriting either input or destination. It refuses shared, array, data-table, or otherwise unverified formula structures; do not bypass a refusal by resetting the formula. It refreshes the same standalone formula using bundled OfficeCLI if necessary and checks both the saved cache and the independently computed CLI result after reopening. A structural `validate` or a successful `get` with only `computedValue` does not prove the result is stored. OfficeCLI can refresh or remove other formulas' cached results during a save. Do not assume those caches are unchanged; verify other important results before delivery. For formulas outside this scope, retain the formula, verify saved results independently when possible, and tell the user which results still need recalculation in Excel; never report an unverified value as saved.
 
 ## Quick Start
 
-Save this UTF-8 operation array as `xlsx-ops.json` in the workspace. Use the requested data and number formats in the finished workbook.
+Adapt the following content to the task. These examples create a fresh scratch document. Use a new name if a draft already exists.
 
-```json
+```powershell
+$ErrorActionPreference = 'Stop'
+$env:OFFICECLI_NO_AUTO_RESIDENT = '1'
+$FILE = Join-Path $env:KITE_SCRATCH_DIR 'sales.xlsx'
+officecli create $FILE
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@'
 [
   {"command":"set","path":"/Sheet1/A1","props":{"value":"月份","font.bold":"true"}},
   {"command":"set","path":"/Sheet1/B1","props":{"value":"销售额","font.bold":"true"}},
@@ -157,30 +164,31 @@ Save this UTF-8 operation array as `xlsx-ops.json` in the workspace. Use the req
   {"command":"set","path":"/Sheet1/A4","props":{"value":"合计","font.bold":"true"}},
   {"command":"set","path":"/Sheet1/B4","props":{"formula":"SUM(B2:B3)","numFmt":"#,##0","font.bold":"true"}}
 ]
-```
-
-In PowerShell, check the exit code after each OfficeCLI command.
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$env:OFFICECLI_NO_AUTO_RESIDENT = '1'
-$FILE = 'sales.xlsx'
-officecli create $FILE
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-officecli batch $FILE --input xlsx-ops.json --json
+'@ | officecli batch $FILE --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 officecli validate $FILE --json
 exit $LASTEXITCODE
 ```
 
-In Git Shell or another POSIX shell, chain the successful steps.
+In Git Shell or another POSIX shell:
 
 ```bash
 export OFFICECLI_NO_AUTO_RESIDENT=1
-FILE="sales.xlsx"
-officecli create "$FILE" &&
-  officecli batch "$FILE" --input xlsx-ops.json --json &&
-  officecli validate "$FILE" --json
+FILE="${KITE_SCRATCH_DIR:?}/sales.xlsx"
+officecli create "$FILE" || exit $?
+officecli batch "$FILE" --json <<'JSON' || exit $?
+[
+  {"command":"set","path":"/Sheet1/A1","props":{"value":"月份","font.bold":"true"}},
+  {"command":"set","path":"/Sheet1/B1","props":{"value":"销售额","font.bold":"true"}},
+  {"command":"set","path":"/Sheet1/A2","props":{"value":"一月"}},
+  {"command":"set","path":"/Sheet1/B2","props":{"value":"42000","numFmt":"#,##0"}},
+  {"command":"set","path":"/Sheet1/A3","props":{"value":"二月"}},
+  {"command":"set","path":"/Sheet1/B3","props":{"value":"45000","numFmt":"#,##0"}},
+  {"command":"set","path":"/Sheet1/A4","props":{"value":"合计","font.bold":"true"}},
+  {"command":"set","path":"/Sheet1/B4","props":{"formula":"SUM(B2:B3)","numFmt":"#,##0","font.bold":"true"}}
+]
+JSON
+officecli validate "$FILE" --json
 ```
 
 Confirm the batch results and use `officecli get "$FILE" "/Sheet1/B4" --json` to check the `SUM(B2:B3)` formula and expected value of 87000.
@@ -195,7 +203,7 @@ officecli import "$FILE" /Sheet1 --file data.tsv --format tsv --header
 officecli import "$FILE" /Sheet1 --stdin --start-cell B2 < data.csv
 ```
 
-For custom type coercion, create the UTF-8 operation file with the file tools or a runtime available in the selected Shell. Use `set` items with the target cell path and intended value or formula. Import directly with OfficeCLI when the source can be used as-is.
+For custom type coercion, pipe UTF-8 operations to batch stdin. Keep any generated CSV or TSV in scratch. Use `set` items with the target cell path and intended value or formula. Import directly with OfficeCLI when the source can be used as-is.
 
 ## Reading & Analysis
 
@@ -217,12 +225,12 @@ officecli view "$FILE" text --start 1 --end 50 --cols A,B,C
 
 Other `view` modes worth knowing: `annotated` (cell values + types/formulas + warnings), `stats` (numeric summaries), `issues` (broken formulas, empty sheets, missing refs).
 
-**Round-trip dump.** `officecli dump "$FILE" [path]` serializes the workbook — or one worksheet (`/Sheet1`, `/sheet[N]`) — into a replayable batch JSON; `officecli batch new.xlsx --input dump.json` replays it. Use it to learn from an existing workbook's structure or clone/adapt a template instead of reading raw OOXML. Coverage per `dump --help`; subtree dumps don't carry workbook-level resources (settings, named ranges) — the replay target must already define them.
+**Round-trip dump.** `officecli dump "$FILE" [path]` serializes the workbook — or one worksheet (`/Sheet1`, `/sheet[N]`) — into a replayable batch JSON; `officecli batch "$KITE_SCRATCH_DIR/new.xlsx" --input "$KITE_SCRATCH_DIR/dump.json"` replays it. Use it to learn from an existing workbook's structure or clone/adapt a template instead of reading raw OOXML. Coverage per `dump --help`; subtree dumps don't carry workbook-level resources (settings, named ranges) — the replay target must already define them.
 
 ```bash
-officecli dump "$FILE" -o blueprint.json            # whole workbook
-officecli dump "$FILE" /Sheet1 -o sheet.json        # one worksheet
-officecli batch new.xlsx --input blueprint.json
+officecli dump "$FILE" -o "$KITE_SCRATCH_DIR/blueprint.json"            # whole workbook
+officecli dump "$FILE" /Sheet1 -o "$KITE_SCRATCH_DIR/sheet.json"        # one worksheet
+officecli batch "$KITE_SCRATCH_DIR/new.xlsx" --input "$KITE_SCRATCH_DIR/blueprint.json"
 ```
 
 **Inspect one element.** Use XPath-style paths. Always quote — shells glob `[N]`.
@@ -422,7 +430,7 @@ Your first workbook is almost never correct. Treat QA as a bug hunt, not a confi
 - [ ] **Cached value sanity on every summary cell.** Any cell that aggregates (COUNTA / COUNTIF / SUMPRODUCT / INDEX&MATCH) must have a plausible `cachedValue`. If a progress tracker shows `199 / 199 / 100%` on a blank template, the cache is lying — re-touch the formula via `set` (forces recompute) or manually set a correct cached value. Do NOT ship "validate passes but the numbers are fiction".
 - [ ] **Spot-check one cell per numeric column.** `%` columns showing integer `0.0%` throughout means the denominator is wrong or the numerator is cached stale — investigate one cell, fix the pattern.
 - [ ] Ranges include every row: off-by-one on `SUM(B2:B12)` when data goes to `B13` is the most common bug.
-- [ ] Check cross-sheet formulas with `officecli get`. If `Sheet1!A1` appears with an extra backslash, rewrite the formula via `batch --input`.
+- [ ] Check cross-sheet formulas with `officecli get`. If `Sheet1!A1` appears with an extra backslash, rewrite the formula via literal JSON on batch stdin.
 - [ ] Named ranges (`officecli get "$FILE" "/namedrange[1]"`) point at what their names claim.
 - [ ] Every `/` denominator is guarded — `IFERROR(x/y, 0)` or `IF(y=0, 0, x/y)`.
 - [ ] Chart data vs source cells: for every chart with inline data, spot-check data points against `officecli get` of the source cells.
@@ -452,7 +460,7 @@ When you finish a workbook, open it fresh. Read `view text` / HTML preview top-t
 
 Shells (bash history expansion, zsh splitting) and CLI arg parsing mangle `!` in `Sheet1!A1` into `\!`. A formula containing `\!` is silently broken — it renders as literal text and references nothing.
 
-Save this batch operation in a UTF-8 JSON file, then use `officecli batch "$FILE" --input ops.json --json`.
+Pipe this UTF-8 JSON array to `officecli batch "$FILE" --json` on stdin.
 
 ```json
 [{"command":"set","path":"/Summary/B2","props":{"formula":"Revenue!B13"}}]

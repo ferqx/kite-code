@@ -23,6 +23,7 @@ import {
 import type { JobContext, ToolResult } from '../../../src/extensions';
 import { JobStartError } from '../../../src/extensions';
 import { withBundledRipgrep } from '../../../src/jobs/ripgrep';
+import { ShellScratch } from '../../../src/jobs/shell-scratch';
 import { msysCompatibilityImage } from '../../../src/jobs/windows-git-bash';
 import { discoverWindowsPowerShell } from '../../../src/jobs/windows-powershell';
 import { createWindowsShellJob } from '../../../src/jobs/windows-shell';
@@ -143,9 +144,11 @@ native(
         filesystem: 'read_only' | 'workspace_write' | 'full_access',
         cwd = workspace,
         pinRipgrep?: 'command' | 'script',
+        scratch?: ShellScratch,
       ) => {
         const job = await createWindowsShellJob({
           kind: 'powershell',
+          scratch,
           powerShell,
           cwd,
           workspaceRoot: workspace,
@@ -176,9 +179,32 @@ native(
         }
         await job.dispose(handle);
         expect(result?.details).toMatchObject({ cleanupConfirmed: true, processTreeStopped: true });
-        expect(readdirSync(controlBase)).toEqual([]);
+        if (!scratch) expect(readdirSync(controlBase)).toEqual([]);
         return { result, output, stderr };
       };
+      const scratch = new ShellScratch();
+      try {
+        const write = await run(
+          "Set-Content (Join-Path $env:KITE_SCRATCH_DIR 'draft') 'saved'",
+          'workspace_write',
+          workspace,
+          undefined,
+          scratch,
+        );
+        expect(write.result?.outcome).toBe('succeeded');
+        const read = await run(
+          "Get-Content (Join-Path $env:KITE_SCRATCH_DIR 'draft')",
+          'workspace_write',
+          workspace,
+          undefined,
+          scratch,
+        );
+        expect(read.output.trim()).toBe('saved');
+        expect(readdirSync(controlBase)).toHaveLength(1);
+      } finally {
+        await scratch.dispose();
+      }
+      expect(readdirSync(controlBase)).toEqual([]);
       const wrote = await run(
         "Set-Content -LiteralPath '中文.txt' -Value '你好' -Encoding utf8; rg.exe --no-config '你好' '中文.txt'",
         'workspace_write',

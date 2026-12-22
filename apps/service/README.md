@@ -1463,7 +1463,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 `output_library_removal` 提供 `POST /v1/output-library/remove`。请求绑定 Store、原会话与精确文件 target。Service 验证主体、根会话及原件引用后保存该主体的目录移除记录，重复请求返回同一 target。目录在分页前过滤该记录，会话交付和原件仍可读取。 [HTTP 回归](test/isolated/output-files.test.ts)
 
-默认生产装配独立准备通用 Shell，并只读提供已核验的 PDF helper、字体和内置 Skill 资源。用户选定的 Skill 经通用权限和 Shell 路径使用自身依赖。真实 Shell Job 在私有持久 staging 分配后才启动，`KITE_OUTPUT_DIR` 由宿主派生。交付归[现有 Files/Job owner](../../packages/agent/src/business/output-collection.README.md)。
+默认生产装配独立准备通用 Shell，并只读提供已核验的 PDF helper、字体和内置 Skill 资源。用户选定的 Skill 经通用权限和 Shell 路径使用自身依赖。[命令绑定](src/configuration/create-run-binding.ts)持有[任务临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)，共享给同会话、同工作区的受管 Shell，并在绑定释放时发起回收。真实 Shell Job 在私有持久 staging 分配后才启动，`KITE_OUTPUT_DIR` 由宿主派生。交付归[现有 Files/Job owner](../../packages/agent/src/business/output-collection.README.md)。
 
 默认宿主配置随 Shell 一起提供输出目录准备，正式进程与直接嵌入 Runtime 共用该配置。准备仍通过当前 Job 的原执行身份登记暂存，失败且清理已确认时在启动前结束。 [原生 Shell 和归档回归](test/isolated/shell-configuration.test.ts)
 

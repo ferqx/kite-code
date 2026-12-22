@@ -24,6 +24,7 @@ import {
   imageGenerationExtensionId,
   imageGenerationToolId,
 } from '@kite-ai/agent/files';
+import { ShellScratch } from '@kite-ai/agent/jobs/shell';
 import {
   createMcpResourceModelSource,
   mcpReadToolIds,
@@ -882,6 +883,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ? createDesktopBrowserClient(options.desktopBrowser)
           : undefined;
       const previewId = crypto.randomUUID();
+      const scratch = new ShellScratch();
       const makeShell = (workspaceRoot: string) =>
         createShellConfiguration({
           computerExecutor: browser.computerExecutor,
@@ -921,6 +923,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                       join(options.profile.coordinationPath, 'shell-staging'),
                     ),
                   },
+                  scratch,
                   outputCollection: {
                     prepare(context, identity) {
                       if (!processBindings.policyRuntime)
@@ -1142,6 +1145,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               if (skillFileReaders.get(runId)?.read === read) skillFileReaders.delete(runId);
             await Promise.all([...epochAssemblies].map((entry) => entry.dispose()));
           }),
+          scratch.dispose(),
           Promise.resolve().then(() => webBinding?.dispose()),
           Promise.resolve().then(() => browser.disposeCommand(session.id, command.id)),
           Promise.resolve().then(() => modelTransport?.close()),

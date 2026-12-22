@@ -16,9 +16,12 @@ export async function stageDocument(source: string, signal?: AbortSignal, source
   if (!configuredOutput || !isAbsolute(configuredOutput))
     throw Error('document_output_directory_invalid');
   const [absolutePath, output] = await Promise.all([realpath(source), realpath(configuredOutput)]);
-  const fromJob = relative(dirname(output), absolutePath);
-  if (!isAbsolute(fromJob) && fromJob !== '..' && !fromJob.startsWith(`..${sep}`))
-    throw Error('document_requires_saved_source');
+  const scratch = process.env.KITE_SCRATCH_DIR;
+  for (const root of [dirname(output), ...(scratch ? [await realpath(scratch)] : [])]) {
+    const part = relative(root, absolutePath);
+    if (!isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`))
+      throw Error('document_requires_saved_source');
+  }
   if (sourceIdentity && absolutePath !== source) throw Error('document_source_changed');
   await exportDocument(absolutePath, join(output, basename(absolutePath)), signal, sourceIdentity);
   const linkPath = process.platform === 'win32' ? absolutePath.replaceAll('\\', '/') : absolutePath;

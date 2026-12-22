@@ -127,6 +127,7 @@ export interface ShellConfigurationOptions {
   readonly shellExecutable: string;
   readonly graceMs?: number;
   readonly maxQueuedBytes?: number;
+  readonly scratch?: import('../jobs/shell-scratch').ShellScratch;
   readonly outputCollection?: ShellOutputCollection;
   readonly windows?: WindowsShellBackend & { readonly stateRoot: string };
   /** Default host boundary; explicit macOS legacy assembly may omit it. */
@@ -657,7 +658,7 @@ export async function createShellConfiguration(input: {
         undefined as { action: string; phase?: string } | undefined,
     };
   if (!input.options) throw new AgentError('shell_unavailable');
-  const { outputCollection, ...serializableOptions } = input.options;
+  const { outputCollection, scratch, ...serializableOptions } = input.options;
   const options = structuredClone(serializableOptions);
   const powerShell =
     options.windows?.kind === 'powershell' ? options.windows.powerShell : undefined;
@@ -1002,6 +1003,7 @@ export async function createShellConfiguration(input: {
       cwd,
       env: options.env,
       outputCollection,
+      scratch,
       supervisorPath: supervisor.path,
       bunExecutable: bun.path,
       shellExecutable: shell.path,

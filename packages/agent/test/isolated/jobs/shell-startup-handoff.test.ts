@@ -124,7 +124,7 @@ try{
   runtime=createRuntime({store,resourceCapacity:{model:1,process:1},permissions:{async authorize(){return{allowed:true,revision:'fixture-1'}}},async resolveRunConfiguration({session}){
    const selected=session.id==='cancel'?macosJob:healthy;
    const command=session.id==='cancel'?"printf cancelled > '"+effect+"'":"printf healthy > '"+effect+"'";
-   return{model:createFixedModel([[{type:'tool_call',id:'one',name:'shell_execute',arguments:JSON.stringify({command})},{...finish,reason:'tool_calls'}],[finish]]),modelId:'fixed',extensions:[createShellExtension({job:selected})],snapshot:{},async dispose(){bindingDisposals++;}};
+   return{model:createFixedModel([[{type:'tool_call',id:'one',name:'exec_command',arguments:JSON.stringify({cmd:command})},{...finish,reason:'tool_calls'}],[finish]]),modelId:'fixed',extensions:[createShellExtension({job:selected})],snapshot:{},async dispose(){bindingDisposals++;}};
   }});
   const expectedStoreId=(await store.getMetadata()).storeId;
   await runtime.createWorkspace({expectedStoreId,id:'w',rootUri:pathToFileURL(workspace).href,name:'fixture'});
@@ -162,7 +162,7 @@ try{
   const finish={type:'finish',reason:'stop',usage:{inputTokens:1,outputTokens:1}};
   runtime=createRuntime({store,permissions:{async authorize(){return{allowed:true,revision:'preflight-1'}}},async resolveRunConfiguration({session}){
    const selected=createShellJob({cwd:root,env:{PATH:'/usr/bin:/bin'},supervisorPath:session.id==='healthy'?built.outputs[0].path:missing});
-   return{model:createFixedModel([[{type:'tool_call',id:'one',name:'shell_execute',arguments:JSON.stringify({command:"printf '%s' 'healthy' > '"+root+"/healthy.txt'"})},{...finish,reason:'tool_calls'}],[finish]]),modelId:'fixed',extensions:[createShellExtension({job:selected})],snapshot:{},async dispose(){disposals++;}};
+   return{model:createFixedModel([[{type:'tool_call',id:'one',name:'exec_command',arguments:JSON.stringify({cmd:"printf '%s' 'healthy' > '"+root+"/healthy.txt'"})},{...finish,reason:'tool_calls'}],[finish]]),modelId:'fixed',extensions:[createShellExtension({job:selected})],snapshot:{},async dispose(){disposals++;}};
   }});
   const expectedStoreId=(await store.getMetadata()).storeId;await runtime.createWorkspace({expectedStoreId,id:'w',rootUri:pathToFileURL(root).href,name:'fixture'});
   for(const id of ['bad0','bad1','bad2','bad3','healthy']){

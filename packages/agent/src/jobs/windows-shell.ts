@@ -360,6 +360,7 @@ export type WindowsShellOptions = WindowsShellBackend & {
     command: string,
     context: JobContext,
   ) => (TrustedWorkerLaunch & { readonly powerShellCommand?: string }) | undefined;
+  scratch?: import('./shell-scratch').ShellScratch;
   outputCollection?: ShellOutputCollection;
 };
 /** Live native Job/HANDLE owner; durable references never reconstruct a process from a PID. */
@@ -656,6 +657,14 @@ async function createWindowsShellJobBackend(
         }
       })();
       const invocation = `kitecode.${randomBytes(16).toString('hex')}`;
+      const scratch =
+        scope.filesystem !== 'read_only' && !trusted
+          ? options.scratch?.directory(
+              context.sessionId,
+              workspaceRoot,
+              realpathSync.native(options.controlBase),
+            )
+          : undefined;
       const temp = realpathSync.native(mkdtempSync(join(options.controlBase, 'shell-')));
       const tempIdentity = launchIdentity(temp);
       const collection =
@@ -670,7 +679,15 @@ async function createWindowsShellJobBackend(
       const inheritedPath = Object.hasOwn(env, 'PATH')
         ? env.PATH
         : Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1];
-      const replaced = new Set(['PATH', 'TEMP', 'TMP', 'TMPDIR', 'BASH_ENV', 'ENV']);
+      const replaced = new Set([
+        'PATH',
+        'TEMP',
+        'TMP',
+        'TMPDIR',
+        'BASH_ENV',
+        'ENV',
+        'KITE_SCRATCH_DIR',
+      ]);
       if (powerShell)
         for (const key of [
           'SYSTEMROOT',
@@ -685,6 +702,7 @@ async function createWindowsShellJobBackend(
           replaced.add(key);
       for (const name of Object.keys(env)) if (replaced.has(name.toUpperCase())) delete env[name];
       Object.assign(env, {
+        ...(scratch ? { KITE_SCRATCH_DIR: scratch.root.canonical } : {}),
         TEMP: temp,
         TMP: temp,
         HOME: env.HOME ?? env.USERPROFILE ?? temp,
@@ -774,6 +792,15 @@ async function createWindowsShellJobBackend(
         version: protocol,
         directWorkspace: {
           runtimeCapabilitySid: capabilitySid(),
+          ...(scratch
+            ? {
+                scratchRoot: {
+                  path: scratch.root.canonical,
+                  dev: scratch.root.device,
+                  ino: scratch.root.inode,
+                },
+              }
+            : {}),
           ...(scope.filesystem === 'workspace_write' && options.worktreeRoots?.length
             ? { worktreeRoots: options.worktreeRoots }
             : {}),
@@ -801,6 +828,7 @@ async function createWindowsShellJobBackend(
         timeoutMs: null,
         networkMode: scope.network === 'none' ? 'off' : 'allow_all',
       };
+      const releaseScratch = scratch?.acquire();
       let owner: WindowsOwnedChild;
       try {
         owner = startWindowsOwnedChild({
@@ -820,6 +848,7 @@ async function createWindowsShellJobBackend(
         if (error instanceof WindowsOwnedChildStartError) {
           await error.cleanup;
         }
+        releaseScratch?.();
         await cleanup();
         throw error;
       }
@@ -1022,6 +1051,7 @@ async function createWindowsShellJobBackend(
             evidence = owner.readEvidence();
             if (!evidence.closed || evidence.closeUnknown)
               throw Error('windows_shell_close_unconfirmed');
+            releaseScratch?.();
             await cleanup();
           } catch {
             confirmed = false;

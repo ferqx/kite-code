@@ -152,7 +152,7 @@ DNS/private/allowlist/pinned-address 检查，并忽略环境 proxy。并发 sib
 
 ## Native filesystem projection
 
-macOS Seatbelt profile 在生成任何 allow rule 前 canonicalize Workspace 与受控 runtime temp。
+macOS Seatbelt profile 在生成任何 allow rule 前 canonicalize Workspace 与受控 runtime temp。普通受管 Shell 还可写入当前[任务临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)，启动前复核原目录身份，禁止从该目录直接执行程序或映射可执行文件。此范围不包含其他任务的临时目录或整个暂存根。
 Hardened Shell environment从只读`/private/var/select/developer_dir`解析当前Apple developer toolchain，并把其
 真实`usr/bin`置于sandbox PATH首位；不得通过`/usr/bin/git`的xcrun shim写入Seatbelt scope外的
 `DARWIN_USER_CACHE_DIR`，也不得为该cache扩大系统临时目录写权限。

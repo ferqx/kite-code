@@ -393,6 +393,22 @@ fn cleanup_restricted_token_request(request: &InvocationRequest) -> i32 {
             failures.push(error.to_string());
         }
     }
+    if let Some(expected) = &config.scratch_root {
+        match direct_workspace::pin_scratch(
+            expected,
+            &request.workspace_root,
+            &request.runtime_root,
+        ) {
+            Ok((root, _pins)) => {
+                if let Err(error) =
+                    kite_windows_runner::acl::revoke_access(&root, runtime_capability.as_psid())
+                {
+                    failures.push(error.to_string());
+                }
+            }
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
     if let Some(ephemeral_workspace_sid) = &config.ephemeral_workspace_capability_sid {
         match CapabilitySid::parse(ephemeral_workspace_sid) {
             Ok(workspace_capability) => {
@@ -569,6 +585,7 @@ fn execute_restricted_token_invocation(
     let security = direct_workspace::prepare_direct_workspace(
         &request.workspace_root,
         &request.runtime_root,
+        direct.scratch_root.as_ref(),
         request.filesystem_scope,
         &direct.runtime_capability_sid,
         &direct.worktree_roots,

@@ -45,6 +45,10 @@ test.each(officeSkills)('packaged %s skill loads its pinned document', async (ke
     expect(loaded.body).toContain('OFFICECLI_NO_AUTO_RESIDENT');
     expect(loaded.body).toContain('stage --input');
     expect(loaded.body).toContain('absolutePath');
+    expect(loaded.body).toContain('KITE_SCRATCH_DIR');
+    expect(loaded.body).toContain('officecli batch "$FILE" --json <<');
+    expect(loaded.body).toContain('| officecli batch $FILE --json');
+    expect(loaded.body).not.toMatch(/-ops\.json|workspace copy|in the workspace for changes/u);
     expect(loaded.body).not.toMatch(/d\.officecli\.ai\/install|officecli\s+--version/u);
   }
   if (key === 'xlsx') {
@@ -173,14 +177,21 @@ test('staging reports the saved absolute path and Markdown target before collect
     await mkdir(workspace);
     await mkdir(staging, { recursive: true });
     const name = '新品 #1 终稿 %23 &amp;.pptx';
+    const scratch = join(root, 'scratch');
+    await mkdir(scratch);
+    const draft = join(scratch, name);
+    await writeFile(draft, 'draft');
     const saved = join(workspace, name);
     await writeFile(saved, 'verified draft');
     const helper = join(import.meta.dir, '../../../../src/tools/documents/kite-documents.ts');
     const stage = (input: string) =>
       Bun.spawnSync([process.execPath, '--no-install', helper, 'stage', '--input', input], {
         cwd: workspace,
-        env: { ...process.env, KITE_OUTPUT_DIR: staging },
+        env: { ...process.env, KITE_OUTPUT_DIR: staging, KITE_SCRATCH_DIR: scratch },
       });
+    const refused = stage(draft);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr.toString()).toContain('document_requires_saved_source');
     const receipt = stage(name);
     expect(receipt.stderr.toString()).toBe('');
     expect(receipt.exitCode).toBe(0);

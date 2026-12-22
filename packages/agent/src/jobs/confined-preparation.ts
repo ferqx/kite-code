@@ -19,6 +19,7 @@ export interface PreparedMacosShellLaunch {
   argv: string[];
   cwd: string;
   temp: string;
+  scratch?: ReturnType<import('./shell-scratch').ShellScratch['directory']>;
   identities: import('./launch-identity').LaunchIdentity[];
   runtimeTemp: import('./launch-identity').LaunchIdentity;
   profileDigest?: string;

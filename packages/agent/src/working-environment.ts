@@ -110,7 +110,7 @@ export function shellGuidance(shell?: WorkingEnvironment['shell']): string {
     );
   }
   lines.push(
-    'Each Shell call starts a fresh process in the session execution root or the requested workdir. Directory and environment changes are local to the call. Save intermediate files needed by later Jobs in the workspace.',
+    'Each Shell call starts a fresh process in the session execution root or the requested workdir. Directory and environment changes are local to the call. Prefer stdin for transient input. Keep temporary scripts, drafts, previews and other intermediates in KITE_SCRATCH_DIR, shared across managed Shell calls in this task and workspace. Re-read it each call. If unavailable, use stdin or a single call with its private temp directory. Never use the workspace for scratch files. Preserve existing files and save only requested outputs and intended changes in the workspace or authorized destination. Scratch files expire when the task ends.',
   );
   return lines.join('\n');
 }

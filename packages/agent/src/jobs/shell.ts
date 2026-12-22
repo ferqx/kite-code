@@ -51,6 +51,7 @@ export {
   type ShellProcessEvidence,
   shellProcessEvidenceEnded,
 } from './shell-process-evidence';
+export { ShellScratch } from './shell-scratch';
 export { stageWindowsGitBash } from './windows-git-bash';
 export { windowsGitBashPreparation } from './windows-git-bash-preparation';
 export { verifyWindowsPowerShell } from './windows-powershell';
@@ -387,17 +388,26 @@ function shellJob(
         ? {
             ...env,
             ...(confined.preserveHostHome ? {} : { HOME: confined.temp }),
+            ...(confined.scratch ? { KITE_SCRATCH_DIR: confined.scratch.root.canonical } : {}),
             TMPDIR: confined.temp,
             TMP: confined.temp,
             TEMP: confined.temp,
           }
         : env;
-      const proc = spawn(bun, [...(trusted?.bunFlags ?? []), supervisor], {
-        cwd: workdir,
-        env: runtimeEnvironment(bun, launchEnv),
-        detached: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      const releaseScratch = confined?.scratch?.acquire();
+      let proc: ChildProcess;
+      try {
+        proc = spawn(bun, [...(trusted?.bunFlags ?? []), supervisor], {
+          cwd: workdir,
+          env: runtimeEnvironment(bun, launchEnv),
+          detached: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+      } catch (error) {
+        releaseScratch?.();
+        if (!collection) confined?.cleanup();
+        throw error;
+      }
       let settle!: () => void;
       let proveStop!: () => void;
       let acknowledge!: () => void;
@@ -406,7 +416,10 @@ function shellJob(
       const state: State = {
         nonce,
         process: proc,
-        cleanup: collection ? undefined : confined?.cleanup,
+        cleanup: () => {
+          releaseScratch?.();
+          if (!collection) confined?.cleanup();
+        },
         queue: [],
         queuedBytes: 0,
         gaps: new Map(),

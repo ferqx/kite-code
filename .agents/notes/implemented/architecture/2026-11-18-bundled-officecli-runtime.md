@@ -12,7 +12,7 @@ Status: implemented
 
 随包固定上次实测的上游 OfficeCLI 1.0.161。Agent build 按原生目标选择官方资产，核对大小和 SHA-256 后放入既有 `platform/process/tools`。Terminal 和 Native 继续复用该 Agent 树。包内清单保留实际摘要与上游摘要，macOS 在既有签名过程中刷新实际摘要。
 
-Service 校验包内程序并沿既有 Shell 工具目录提供 PATH。Office 操作通过普通 Shell Job 和文件交付。随包的 `docx`、`pptx` 和 `xlsx` 与 `pdf` 同级，使用各自的基础配置 ID。技能指引优先从工作区文件读取和落盘，常规 OfficeCLI 修改采用单进程批处理，以适应每次 Shell 调用独立的进程生命周期。技能标注 Kite 的改动，上游许可证、署名和第三方声明一同随包。用户安装的技能沿独立来源读取。
+Service 校验包内程序并沿既有 Shell 工具目录提供 PATH。Office 操作通过普通 Shell Job 和文件交付。随包的 `docx`、`pptx` 和 `xlsx` 与 `pdf` 同级，使用各自的基础配置 ID。中间文件位置已由[受管临时目录决定](2026-12-22-shell-scratch.md)更新，常规 OfficeCLI 修改采用单进程批处理，以适应每次 Shell 调用独立的进程生命周期。技能标注 Kite 的改动，上游许可证、署名和第三方声明一同随包。用户安装的技能沿独立来源读取。
 
 ## Alternatives considered
 
