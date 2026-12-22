@@ -188,16 +188,16 @@
 }
 
 .plugin-page-detail {
-  --detail-gutter: max(calc(50% - 26rem), clamp(16px, 4%, 40px));
+  --detail-gutter: max(calc(50cqi - 26rem), clamp(16px, 4cqi, 40px));
+  --detail-inset: calc(var(--detail-gutter) + 0.25rem);
+}
+/* Only the skill reader owns a separate, bounded reading pane. */
+.plugin-page-detail:has(.skill-reading) {
   inline-size: calc(100% - 2 * var(--detail-gutter));
   margin-inline: auto;
 }
-/* The article scrolls to the page edge. Skills scroll inside their reading pane. */
-.plugin-page-detail:has(.plugin-entry):not(:has(.skill-reading)) {
-  inline-size: 100%;
-}
 .plugin-page-editor > .plugin-entry:not(:has(> .skill-reading)) {
-  padding-inline: calc(var(--detail-gutter) + 0.25rem);
+  padding-inline: var(--detail-inset);
 }
 .kite-client .kite-plugin-page .plugin-page-editor > .native-settings-detail {
   border: 0;
@@ -209,6 +209,7 @@
   display: none;
 }
 .kite-client .plugin-page-editor .native-settings-detail-header {
+  margin-inline: var(--detail-gutter);
   padding: 1.75rem 0.25rem 1rem;
   box-shadow: none;
 }
@@ -254,10 +255,23 @@
   padding: 0;
   overflow: auto;
 }
+/* Size the column from the full pane so a non-overlay scrollbar consumes only the gutter. */
+.kite-client .plugin-page-editor .right-sidebar-content:not(:has(.right-sidebar-editor)),
 .kite-client .plugin-page-editor .right-sidebar-editor-body {
-  padding: 0.25rem 0.25rem 2rem;
+  display: grid;
+  grid-template-columns: calc(100cqi - 2 * var(--detail-inset));
+  align-content: start;
+  padding-inline-start: var(--detail-inset);
+  padding-inline-end: 0;
+}
+.kite-client .plugin-page-editor .right-sidebar-editor-body {
+  padding-block: 0.25rem 2rem;
+}
+.plugin-page-editor .mcp-settings .right-sidebar-editor-body > :is(form, .provider-form-section) {
+  container: provider-editor / inline-size;
 }
 .kite-client .plugin-page-editor .right-sidebar-editor-footer {
+  margin-inline: var(--detail-inset);
   padding: 0.875rem 0 1.125rem;
   max-block-size: 48%;
   overflow: auto;

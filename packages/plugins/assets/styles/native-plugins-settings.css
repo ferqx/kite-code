@@ -449,7 +449,40 @@
 
 .kite-client .desktop-settings .mcp-settings-embedded .settings-list-row-trigger {
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 10px;
+  gap: 12px;
+  padding-block: 14px;
+}
+
+.kite-client
+  .desktop-settings
+  .mcp-settings-embedded
+  .settings-list-row-trigger
+  .provider-instance-info
+  strong {
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+
+.kite-client
+  .desktop-settings
+  .mcp-settings-embedded
+  .settings-list-row-trigger
+  .provider-instance-info
+  > span {
+  font-size: 0.75rem;
+}
+
+@container plugin-option (max-width: 25rem) {
+  .kite-client .desktop-settings .mcp-settings-embedded .settings-list-row-trigger {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .mcp-settings-embedded .settings-list-row-trigger .mcp-settings-service-icon {
+    display: none;
+  }
+  .mcp-settings-embedded .settings-list-row-trigger .settings-list-row-status {
+    grid-column: 1;
+  }
 }
 
 .mcp-settings-embedded .settings-list-row-status {
@@ -472,7 +505,8 @@
   block-size: 16px;
 }
 
-.mcp-settings-embedded .provider-instance-list .settings-catalogue-summary {
+.kite-client .desktop-settings .mcp-settings-embedded .settings-catalogue-summary {
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

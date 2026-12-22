@@ -71,6 +71,7 @@ export async function verifyPromptLayout(page: Page) {
     if (section === '插件') await page.getByRole('tab', { name: '应用', exact: true }).click();
     await button(action).click();
     const dialog = page.locator('.dialog-prompt');
+    await dialog.waitFor();
     const draft = dialog.locator('input').first();
     assert.equal(await dialog.getByRole('button', { name: '关闭', exact: true }).count(), 0);
     const colors = () =>
@@ -152,6 +153,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
       try {
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
+        await openSettingsCategory(page, '执行环境');
         await verifySettingsSelectPlacement(page);
         const worktree = page.locator('.settings-worktree-controls');
         const save = worktree.getByRole('button', { name: '保存', exact: true });
@@ -273,7 +275,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
             });
         await openPluginMcpAdd(page);
         await page.waitForTimeout(220);
-        const mcpWidth = await detailWidth('.right-sidebar');
+        const mcpWidth = await detailWidth('.native-settings-detail-header');
         assert(
           mcpWidth > 0 && mcpWidth < width && !(await page.getByRole('dialog').count()),
           'MCP uses the page',
@@ -406,6 +408,19 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
   return cases;
 }
 
+async function checkMcpScroll(page: Page, selector: string) {
+  const pane = page.locator('.kite-plugin-page');
+  const scroll = pane.locator(selector);
+  const bounds = await pane.boundingBox();
+  const area = await scroll.boundingBox();
+  assert(bounds && area);
+  assert(
+    Math.abs(area.x + area.width - bounds.x - bounds.width) < 1,
+    'scrollbar reaches the page edge',
+  );
+  assert(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth));
+}
+
 export async function verifyMcpSettingsProduct(browser: Browser, url: string, artifact: string) {
   const cases = [];
   for (const theme of ['light', 'dark'] as const) {
@@ -473,7 +488,12 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
           'MCP heading has space above and refresh is right aligned',
         );
         await page.screenshot({ path: path.join(artifact, `mcp-list-${theme}-${width}.png`) });
-        await page.getByRole('button', { name: '管理 Knowledge', exact: true }).click();
+        await checkMcpScroll(page, '.kite-storefront-scroll');
+        const serviceRow = page.getByRole('button', { name: '管理 Knowledge', exact: true });
+        await serviceRow.hover();
+        const hoveredRow = await readListRow('.mcp-settings .settings-list-row');
+        assert.equal(hoveredRow.triggerBackground, 'rgba(0, 0, 0, 0)');
+        await serviceRow.click();
         const mcpRow = await readListRow('.mcp-settings .settings-list-row');
         assert.equal(
           mcpRow.triggerBackground,
@@ -492,7 +512,59 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         assert.equal(await panel.getByRole('button', { name: '查看工具', exact: true }).count(), 0);
         assert.equal(await panel.getByRole('button', { name: '检查状态', exact: true }).count(), 0);
         assert.equal(await panel.getByRole('button', { name: '建立连接', exact: true }).count(), 0);
-        await panel.getByRole('button', { name: 'search_knowledge', exact: true }).dblclick();
+        const searchTool = panel.getByRole('button', { name: 'search_knowledge', exact: true });
+        const description = searchTool.getByText('搜索知识库中的文档与参考资料。', { exact: true });
+        const toolColors = () =>
+          searchTool.evaluate(async (node) => {
+            const parts = [node, ...node.querySelectorAll('strong, .mcp-tool-summary > span, svg')];
+            const read = () =>
+              parts.map((part) => {
+                const style = getComputedStyle(part);
+                return [style.backgroundColor, style.color, style.borderColor];
+              });
+            const initial = read();
+            await Promise.all(
+              node
+                .getAnimations({ subtree: true })
+                .map((animation) => animation.finished.catch(() => {})),
+            );
+            return [initial, read()];
+          });
+        await panel.locator('h2').hover();
+        const idle = await toolColors();
+        assert.equal(idle[1]?.[0]?.[0], 'rgba(0, 0, 0, 0)');
+        await searchTool.locator('strong').hover();
+        assert.deepEqual(await toolColors(), idle);
+        await description.hover();
+        assert.deepEqual(await toolColors(), idle);
+        await page.screenshot({ path: path.join(artifact, `mcp-${theme}-${width}-hover.png`) });
+        await description.click();
+        const schema = panel.locator('[data-mcp-schema="input"]');
+        await schema.waitFor();
+        await checkMcpScroll(page, '.right-sidebar-editor-body');
+        assert(await schema.evaluate((node) => node.scrollWidth <= node.clientWidth));
+        await page.screenshot({ path: path.join(artifact, `mcp-${theme}-${width}-expanded.png`) });
+        await schema.click();
+        assert.deepEqual(await toolColors(), idle);
+        await searchTool.hover({
+          position: { x: (await searchTool.boundingBox())!.width - 10, y: 20 },
+        });
+        assert.deepEqual(await toolColors(), idle, 'expanded tool stays neutral over the arrow');
+        await searchTool.press('Enter');
+        assert(
+          await searchTool.evaluate((node) => {
+            const style = getComputedStyle(node);
+            return (
+              node.matches(':focus-visible') &&
+              parseFloat(style.outlineWidth) > 0 &&
+              parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) <= 0
+            );
+          }),
+          'keyboard outline stays inside the scrolling pane',
+        );
+        await page.screenshot({ path: path.join(artifact, `mcp-${theme}-${width}-focus.png`) });
+        await schema.waitFor({ state: 'hidden' });
+        await searchTool.dblclick();
         assert.equal(
           await page.locator('.plugin-page-editor .native-settings-detail').count(),
           1,
@@ -772,6 +844,33 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
         await page.getByRole('button', { name: '插件', exact: true }).click();
         await openPluginMcpAdd(page);
         const panel = page.locator('.plugin-page-editor');
+        await panel.locator('.mcp-auth-fields').waitFor();
+        await checkMcpScroll(page, '.right-sidebar-editor-body');
+        const aligned = await panel.evaluate((node) =>
+          [
+            '.native-settings-heading',
+            '.mcp-connection-fields',
+            '.right-sidebar-editor-footer',
+          ].map((selector) => {
+            const rect = node.querySelector(selector)!.getBoundingClientRect();
+            return [Math.round(rect.left), Math.round(rect.right)];
+          }),
+        );
+        assert.deepEqual(aligned[0], aligned[1]);
+        assert.deepEqual(aligned[1], aligned[2]);
+        const [name, transport, address, auth, token] = await panel
+          .locator('.mcp-connection-fields .provider-field, .mcp-auth-fields .provider-field')
+          .evaluateAll((fields) => fields.map((field) => field.getBoundingClientRect().toJSON()));
+        if (width === 1280) {
+          assert.equal(name.top, transport.top);
+          assert.equal(auth.top, token.top);
+          assert.equal(transport.right, address.right);
+          assert.equal(transport.left, token.left);
+        } else {
+          assert(transport.top > name.bottom);
+          assert(token.top > auth.bottom);
+        }
+        assert(address.top > transport.bottom);
         await panel.getByRole('combobox', { name: '类型', exact: true }).click();
         await page.getByRole('option', { name: 'STDIO 本地命令', exact: true }).click();
         await panel.getByLabel('名称', { exact: true }).fill('server-memory');
@@ -796,6 +895,19 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
         await panel.getByLabel('环境变量传递 1', { exact: true }).fill('SERVICE_TOKEN');
         await panel.getByLabel('工作目录', { exact: true }).fill('~/code');
         await panel.getByLabel('工作目录', { exact: true }).blur();
+        const body = panel.locator('.right-sidebar-editor-body');
+        const header = panel.locator('.native-settings-detail-header');
+        const footer = panel.locator('.right-sidebar-editor-footer');
+        const headerBox = await header.boundingBox();
+        const footerBox = await footer.boundingBox();
+        await body.evaluate((node) => node.scrollTo(0, 0));
+        await body.hover({ position: { x: (await body.boundingBox())!.width - 12, y: 40 } });
+        await page.mouse.wheel(0, 800);
+        await page.waitForFunction(
+          () => document.querySelector('.right-sidebar-editor-body')!.scrollTop > 0,
+        );
+        assert.deepEqual(await header.boundingBox(), headerBox);
+        assert.deepEqual(await footer.boundingBox(), footerBox);
         const controls = await panel.locator('input:not([type="hidden"])').evaluateAll((nodes) =>
           nodes.map((node) => {
             const style = getComputedStyle(node);
