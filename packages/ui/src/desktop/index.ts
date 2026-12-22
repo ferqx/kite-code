@@ -170,6 +170,7 @@ export {
   rememberDesktopMarkdownParse,
 } from './markdown-parse-cache';
 export type { DesktopMenuIcon } from './menu-icons';
+export { exceedsMessageTokens, MessageLimitDialog, type MessageLimitReason } from './message-limit';
 export type { OutputFileSummary, OutputFilesProps } from './OutputFiles';
 export { OutputFiles, OutputReferences } from './OutputFiles';
 export {

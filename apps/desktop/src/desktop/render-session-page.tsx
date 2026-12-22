@@ -27,6 +27,8 @@ import { isProjectlessWorkspace } from '../native-projectless';
 import { renderNativeReasoning } from '../native-reasoning';
 import { NativeTurnDiff, TurnDiffSource } from '../native-turn-diff';
 import { NativeWebSearchActivity } from '../native-web-search-evidence';
+import { draftSignature } from '../note-draft-revision';
+import { ReferenceChips } from '../reference-chips';
 import { VisualSession } from '../visualize/session';
 import type { createPageOptions } from './create-page-options';
 import { sessionPanelProps } from './session-panel-props';
@@ -519,6 +521,15 @@ export function renderSessionPage(
                 fileTargets.loading)))
       }
       historyStart={displayedSelection ? historyState.historyStart : undefined}
+      followInputId={
+        displayedSelection &&
+        desktopState.dispatchingInputDraft?.key ===
+          imageScope(displayedSelection.storeId, displayedSelection.session.id) &&
+        desktopState.inputDeliveries.get(desktopState.dispatchingInputDraft.commandId)
+          ?.referenceSpan
+          ? desktopState.dispatchingInputDraft.commandId
+          : undefined
+      }
       openingInputIds={displayedSelection ? historyState.window?.openingInputIds : undefined}
       earlierHistoryPending={
         !!displayedSelection && historyState.phase === 'loading' && historyObservation === 'recent'
@@ -1252,7 +1263,24 @@ export function renderSessionPage(
                     onSteer: () => {},
                   }
                 : undefined,
-              contextHasInput: browserNotes.get(composerPreviewScope).length > 0,
+              referenceComments: browserNotes
+                .visibleReferences(composerPreviewScope)
+                .map((r) => r.comment),
+              referenceChips: (
+                <ReferenceChips
+                  key={composerPreviewScope}
+                  scope={composerPreviewScope}
+                  owner={browserNotes}
+                  disabled
+                  files={imageDrafts
+                    .files(composerPreviewScope)
+                    .flatMap((file) => (file.output ? [file.output] : []))}
+                  removeFile={() => {}}
+                />
+              ),
+              contextHasInput:
+                !!browserNotes.visibleReferences(composerPreviewScope).length ||
+                browserNotes.get(composerPreviewScope).length > 0,
               ...visibleComposerAttachments(composerPreviewScope),
               onRemoveFile: () => {},
               onRemoveImage: () => {},
@@ -1415,9 +1443,67 @@ export function renderSessionPage(
                     imageScope(selection.storeId, selection.session.id),
                     draft,
                   ),
+                  messageForEstimate: conversationInput.messageForEstimate,
+                  referenceComments: browserNotes
+                    .visibleReferences(imageScope(selection.storeId, selection.session.id))
+                    .map((r) => r.comment),
+                  referenceChips: (
+                    <ReferenceChips
+                      key={imageScope(selection.storeId, selection.session.id)}
+                      scope={imageScope(selection.storeId, selection.session.id)}
+                      owner={browserNotes}
+                      disabled={
+                        pending ||
+                        sending ||
+                        historyState.phase !== 'complete' ||
+                        !!selection.viewLoading ||
+                        !!selection.session.parentSessionId ||
+                        draftOwner.current !== imageScope(selection.storeId, selection.session.id)
+                      }
+                      files={imageDrafts
+                        .files(imageScope(selection.storeId, selection.session.id))
+                        .flatMap((f) => (f.output ? [f.output] : []))}
+                      unavailable={
+                        new Set(
+                          imageDrafts
+                            .files(imageScope(selection.storeId, selection.session.id))
+                            .filter((f) => f.error)
+                            .map((f) => f.id),
+                        )
+                      }
+                      attachmentIds={[
+                        ...imageDrafts.files(imageScope(selection.storeId, selection.session.id)),
+                        ...imageDrafts.get(imageScope(selection.storeId, selection.session.id)),
+                      ].map((f) => f.id)}
+                      removeFile={(id) => imageDrafts.removeIds([id])}
+                      onLocate={(item) =>
+                        outputFiles.locateReference(
+                          item.source,
+                          imageDrafts
+                            .files(imageScope(selection.storeId, selection.session.id))
+                            .flatMap((f) => (f.output ? [f.output] : [])),
+                        )
+                      }
+                    />
+                  ),
+                  attachmentOrder: (id) => {
+                    const refs = browserNotes.visibleReferences(
+                      imageScope(selection.storeId, selection.session.id),
+                    );
+                    const position = refs.findIndex((ref) => ref.after?.includes(id));
+                    return (position < 0 ? refs.length : position) * 2;
+                  },
+                  referenceFileIds: new Set(
+                    browserNotes
+                      .visibleReferences(imageScope(selection.storeId, selection.session.id))
+                      .flatMap((r) => (r.source.kind === 'output' ? [r.source.fileId] : [])),
+                  ),
                   contextHasInput:
+                    !!browserNotes.visibleReferences(
+                      imageScope(selection.storeId, selection.session.id),
+                    ).length ||
                     browserNotes.get(imageScope(selection.storeId, selection.session.id)).length >
-                    0,
+                      0,
                   context: (
                     <>
                       <BrowserAnnotationCards
@@ -1655,6 +1741,10 @@ export function renderSessionPage(
                               // Reconcile only the CAS revision; keep the payload from this click.
                               const payload = {
                                 content: draftCache.current.get(key)?.content ?? draft,
+                                references: browserNotes.references(key),
+                                outputFiles: imageDrafts
+                                  .files(key)
+                                  .flatMap((file) => (file.output ? [file.output] : [])),
                                 ...(browserNotes.get(key).length ||
                                 noteDraftStates.current.get(key)?.signature
                                   ? {
@@ -1730,14 +1820,9 @@ export function renderSessionPage(
                                 const current = noteDraftStates.current.get(key);
                                 if (current) {
                                   current.revision = saved.revision;
-                                  current.signature = JSON.stringify({
-                                    content: saved.content,
-                                    browserAnnotations: saved.browserAnnotations ?? [],
-                                    annotationImageOffset: saved.annotationImageOffset ?? 0,
-                                    outputFiles: saved.outputFiles ?? [],
-                                  });
+                                  current.signature = draftSignature(saved);
                                   current.managed = true;
-                                  current.uncertain = false;
+                                  current.uncertain = undefined;
                                   current.consumedCommand = undefined;
                                 }
                               }

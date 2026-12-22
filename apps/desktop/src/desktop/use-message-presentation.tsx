@@ -9,7 +9,7 @@ import {
 import { displayText } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react';
 import type { DesktopEditor, NativeFileChange } from '../file-changes-bridge';
-import { editableUserMessage, messageEditWorkBlock } from '../message-edit';
+import { editableUserMessage, messageEditWorkBlock, messageSpan } from '../message-edit';
 import { forkReplySource } from '../message-fork';
 import {
   nativeAgentActivityForSpawn,
@@ -31,6 +31,7 @@ import { NativePendingAttachments, NativeUserImages } from '../native-user-image
 import { type NativeSearchReader, NativeWebSearchToolDetails } from '../native-web-search-evidence';
 import { NativeWindowFrame } from '../native-window-frame';
 import { worktreePreparationEnded } from '../native-worktree-preparation';
+import { ReferenceHistory, readReferenceHistory, referenceComments } from '../reference-history';
 import { directorySessionError, NativePlanReviewMessage } from './shared';
 import type { useConversationInput } from './use-conversation-input';
 import type { useConversationSummary } from './use-conversation-summary';
@@ -209,12 +210,43 @@ export function useMessagePresentation(
     pageIntent.current,
   );
   const isEditingMessage = (id: string) => messageEditor.draft?.messageId === id;
+  // Share the verified parse between the attachment row and the message body.
+  const parsed = new WeakMap<DesktopMessage, ReturnType<typeof readReferenceHistory>>();
+  function historyFor(model: DesktopMessage, message?: Message) {
+    if (
+      !model.text ||
+      model.role !== 'user' ||
+      message?.agentMessage ||
+      message?.agentResult ||
+      message?.outputBody ||
+      message?.contentFormat === 'unsupported'
+    )
+      return;
+    if (!parsed.has(model)) {
+      const span =
+        messageSpan(message) ??
+        inputDeliveries.get(model.id)?.referenceSpan ??
+        inputQueue.guidance.get(model.id)?.referenceSpan ??
+        (model.id === firstSubmission?.commandId ? firstSubmission.referenceSpan : undefined) ??
+        state?.callerSubmissions?.find(
+          (row) =>
+            row.referenceSpan &&
+            row.scope.sessionId === message?.sessionId &&
+            row.request.commandId ===
+              (message?.humanInput?.publicCommandId ?? message?.originCommandId),
+        )?.referenceSpan;
+      parsed.set(model, readReferenceHistory(model.text, span));
+    }
+    return parsed.get(model);
+  }
   const renderNativeAttachments: NonNullable<SessionPageProps['renderMessageAttachments']> = (
     model,
   ) => {
     const currentMessage = messagesById.get(model.id);
     const message =
       currentMessage ?? (retainedFirstMessage?.id === model.id ? retainedFirstMessage : undefined);
+    const history = historyFor(model, message);
+    const references = history && <ReferenceHistory items={history.items} />;
     if (model.role === 'user' && !message?.images?.length && !message?.files?.length) {
       const firstPending =
         firstVisible &&
@@ -226,6 +258,7 @@ export function useMessagePresentation(
       if (failedWorktree)
         return (
           <NativePendingAttachments
+            references={references}
             failed
             files={firstPending ? firstSubmission.files : undefined}
             images={failedWorktree.failedImages}
@@ -234,6 +267,8 @@ export function useMessagePresentation(
       if (firstPending)
         return (
           <NativePendingAttachments
+            previews={imageDrafts.previews}
+            references={references}
             files={
               firstSubmission.files ??
               (firstSubmission.imageScope
@@ -249,10 +284,26 @@ export function useMessagePresentation(
     }
     const delivery = inputDeliveries.get(model.id);
     if (delivery && !messagesById.has(model.id))
-      return <NativePendingAttachments files={delivery.files} images={delivery.images} />;
-    if (!message || !selection || !state) return null;
+      return (
+        <NativePendingAttachments
+          previews={imageDrafts.previews}
+          references={references}
+          files={delivery.files}
+          images={delivery.images}
+        />
+      );
+    if (!message || !selection || !state)
+      return references ? <NativePendingAttachments references={references} /> : null;
     return (
       <NativeUserImages
+        submissionId={
+          message.originMessage
+            ? undefined
+            : (model.presentationKey ??
+              message.humanInput?.publicCommandId ??
+              message.originCommandId)
+        }
+        references={references}
         bridge={bridge}
         previews={imageDrafts.previews}
         generation={state.generation}
@@ -692,10 +743,14 @@ export function useMessagePresentation(
           !message.agentResult &&
           !message.outputBody &&
           message.contentFormat !== 'unsupported'))
-    )
-      return model.text ? (
+    ) {
+      const history = historyFor(model, message);
+      const text = history?.body ?? model.text;
+      const comments = history && referenceComments(history.items);
+      return text || comments ? (
         <PromptMarkdown
-          text={model.text}
+          comments={comments}
+          text={text}
           openFile={message ? openFile : undefined}
           fileRootUri={messageFileRootUri}
           files={
@@ -704,6 +759,7 @@ export function useMessagePresentation(
           }
         />
       ) : null;
+    }
     if (!message || !selection || !state) return null;
     if (message.agentMessage)
       return <NativeModelOutputMessage message={message} storeId={selection.storeId} />;

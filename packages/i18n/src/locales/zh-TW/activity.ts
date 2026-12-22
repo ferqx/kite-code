@@ -1,4 +1,19 @@
 export default {
+  'promptAndCommentsTooLong': '正文和引用評論合計超過 1 MiB，請縮短後傳送。',
+  'messageEnvelopeTooLong': '這則訊息預估超過 100,000 token，請縮短正文、評論或引用後再傳送。',
+  'messageEstimateFailed': '無法估算訊息長度，請重試。',
+  'messageLimitDismiss': '知道了',
+  'referenceAdd': '新增至對話',
+  'referenceComment': '新增選填評論…',
+  'referenceRemove': '移除引用',
+  'referenceCountOne': '{0} 則註解',
+  'referenceCount': '{0} 則註解',
+  'referenceSelectedText': '所選文字：',
+  'referenceLocate': '定位原文',
+  'referenceUnavailable': '無法定位原文',
+  'referenceInvalid': '無法讀取引用，請重新選取。',
+  'referenceSave': '儲存',
+  'referenceCancel': '取消',
   'computerCapturePermission': '請在系統設定中允許 Kite 錄製螢幕以預覽視窗。',
   'computerCaptureUnavailable': '暫時無法預覽目標視窗。',
   'computerPoint': '按圖點擊 {0}',
@@ -212,10 +227,9 @@ export default {
   'currentCommit': '目前提交',
   'couldNotSaveSwitchRequestTryAgain': '無法儲存切換請求，請重試。',
   'couldNotSaveStopRequestTryAgain': '無法儲存停止請求，請重試。',
-  'draftSaveUnconfirmedTextRemainsInThis':
-    '草稿尚未確認儲存。內容仍保留在視窗中，請重新開啟原對話核對。',
+  'draftSaveUnconfirmedTextRemainsInThis': '草稿尚未確認儲存。關閉視窗可能遺失未傳送的內容。',
   'newChatDraftSaveUnconfirmedTextRemains':
-    '新對話草稿尚未確認儲存。內容仍保留在視窗中，請重新開啟新對話核對。',
+    '新對話草稿尚未確認儲存。關閉視窗可能遺失未傳送的內容。',
   'theSavedNewChatDraftConflictsWith':
     '已儲存的新對話草稿與本視窗的修改衝突，未覆蓋任何內容。請先複製本視窗的文字，再核對已儲存的版本。',
   'newChatDraftLoadingUnconfirmedKeepThis':

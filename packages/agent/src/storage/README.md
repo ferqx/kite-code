@@ -2,6 +2,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 # Store 边界
 
+普通用户输入与排队输入沿用[共享额度](../../../trajectory/src/input-budget.ts)。规范引用内的原文不占正文和评论的 UTF-8 额度，完整命令仍受传输容量约束。引用内容不改变命令来源或文件权限。
+
 当前未投产版本按用户确认统一为 Store `formatMajor=1`、内部自动审核回执 `version=1`，公开 API 保持 `/v1`。当前 reviewed schema 与新版审批完整合同保持；既有 Tool／Job、Native 私库和备份清单版本不属于本次重编号。Profile 的 `schemaChecksum` 在打开 SQLite 前区分历史同编号旧结构，实际数据库仍完整核 schema/checksum。`0001-baseline` 保持原字节；新增的受支持迁移及只读／写入准入见下节。
 
 [命令读取](sqlite/operations/commands.ts)在 `waitForCommand` 等待尚未启动的根会话扩展操作时核对未知效果。即使原 owner 仍在监督其他工作，受阻操作也返回 `recovery_required`。普通读取保留原 accepted 事实，取消中的命令、已启动执行和有独立证明的输出收集不走该分支。

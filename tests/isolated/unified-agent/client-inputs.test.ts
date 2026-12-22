@@ -745,6 +745,37 @@ test.each([
   }
 }, 15000);
 
+test('a quote larger than one MiB reaches the pending command intact without using the prompt budget', async () => {
+  const f = await fixture();
+  try {
+    const content =
+      '<reference source="message">\n  <quote>start' +
+      ' '.repeat(1100000) +
+      'end</quote>\n  <comment>核对</comment>\n</reference>';
+    const commandId = 'large-reference';
+    const result = await f.client.followUp('s', {
+      expectedStoreId: f.expectedStoreId,
+      kind: 'input.follow_up',
+      afterRunId: f.run.id,
+      contextSelectionId: f.contextSelectionId,
+      commandId,
+      content,
+    });
+    expect(result.status).toBe('accepted');
+    const page = await f.client.getPendingInputQueue('s', { storeId: f.expectedStoreId });
+    const original = page.commands.find((c) => c.id === commandId)?.request;
+    expect(original && 'content' in original && original.content === content).toBe(true);
+    await f.client.cancelCommand('s', {
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'cancel-large-reference',
+      kind: 'command.cancel',
+      targetCommandId: commandId,
+    });
+  } finally {
+    f.model.release();
+    await f.close();
+  }
+}, 15000);
 test('a complete one MiB escaped input fits the HTTP frame and precise cancellation prevents its application', async () => {
   const f = await fixture();
   try {

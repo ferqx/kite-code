@@ -5,7 +5,7 @@ import { callerTextDigest, NativeCallerJournal } from '../../electron/caller-jou
 import { NativeCaller } from '../../electron/native-caller';
 import { decodeNativeRequest } from '../../electron/native-ipc';
 import type { NativeBackgroundPage } from '../../src/background-bridge';
-import { composeBrowserDraft } from '../../src/browser-annotation-content';
+import { composeDirectOffice } from '../../src/browser-annotation-content';
 import { decodeNativeEvent, type NativeRequest, type NativeState } from '../../src/native-bridge';
 import { backgroundItem } from '../background-item.fixture';
 import { memoryPrivateData } from '../private-data.fixture';
@@ -836,7 +836,7 @@ export function registerSubmissionTests() {
             kind: 'run.start',
             commandId,
             expectedStoreId: 'store',
-            content: composeBrowserDraft(officeDocument),
+            content: composeDirectOffice(officeDocument),
           },
         });
       for (const file of [
@@ -861,7 +861,7 @@ export function registerSubmissionTests() {
             kind: 'run.start',
             commandId: 'forged-extra-file',
             expectedStoreId: 'store',
-            content: composeBrowserDraft(document),
+            content: composeDirectOffice(document),
             files: [
               { name: 'injected.pptx', uri: 'file:///other.pptx', reference: reference as never },
             ],
@@ -875,7 +875,7 @@ export function registerSubmissionTests() {
       expect(data.callers()[0]?.phase).toBe('unknown');
       expect(data.callers()[0]?.intent.draft).toBeUndefined();
       expect(data.callers()[0]?.intent.request).toMatchObject({
-        content: composeBrowserDraft(document),
+        content: composeDirectOffice(document),
       });
       expect(await caller.invoke({ method: 'draft.read', generation, sessionId: 's' })).toEqual(
         before,

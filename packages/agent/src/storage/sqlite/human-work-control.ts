@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { fitsInputEnvelope } from '@kite-ai/trajectory';
 import { inputFileReferences } from '../../input-files';
 import { canonicalJson } from '../../json';
 import type {
@@ -243,7 +244,7 @@ function registerHumanInputWork(
     typeof input.content !== 'string' ||
     (!input.content.trim() && publicCommandId === null) ||
     (input.content.length === 0 && !hasAttachments) ||
-    Buffer.byteLength(input.content) > 1024 * 1024
+    !fitsInputEnvelope(input.content)
   )
     throw new AgentError('invalid_input_request');
   const request = {

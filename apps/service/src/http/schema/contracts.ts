@@ -1,4 +1,8 @@
-import { compressionPresentationSchema } from '@kite-ai/trajectory';
+import {
+  compressionPresentationSchema,
+  fitsInputEnvelope,
+  inputEnvelopeBytes,
+} from '@kite-ai/trajectory';
 import { z } from 'zod';
 import {
   schemas as conversation,
@@ -30,10 +34,7 @@ export { definitionId, executionStatus, forkModel, runStatus } from './conversat
 
 export { id, json, sequence };
 
-const additionalInputContent = z
-  .string()
-  .max(1048576)
-  .refine((content) => new TextEncoder().encode(content).byteLength <= 1048576);
+const additionalInputContent = z.string().max(inputEnvelopeBytes).refine(fitsInputEnvelope);
 export const steerInput = z.strictObject({
   kind: z.literal('input.steer'),
   queuedInputCommandId: id.optional(),
@@ -1245,7 +1246,7 @@ export const schemas = {
     expectedStoreId: id,
     commandId: id,
     kind: z.literal('run.start'),
-    content: z.string().max(262144),
+    content: additionalInputContent,
     images: inputImages.optional(),
     files: inputFiles.optional(),
     modelId: z.string().max(256).optional(),

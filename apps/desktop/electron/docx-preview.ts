@@ -152,6 +152,7 @@ startOfficePreview('document.docx', async (root, bytes) => {
       if (start) fragment.setAttribute('data-kite-word-offset', String(start));
       wordSources.set(fragment, {
         text,
+        includes: (node) => sourceNodes.has(node),
         offsetAt(renderedOffset) {
           let position = start;
           for (const run of runs) {

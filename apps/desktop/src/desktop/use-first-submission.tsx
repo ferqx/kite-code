@@ -1,16 +1,15 @@
 import { ClientError } from '@kite-ai/client';
 import { fallbackSessionTitle } from '@kite-ai/trajectory';
 import { displayText } from '@kite-ai/ui/desktop/messages';
-
 import { useCallback, useEffect, useRef } from 'react';
-import type { BrowserDraftDocument } from '../browser-annotation-content';
+import { type BrowserDraftDocument, composeBrowserDraft } from '../browser-annotation-content';
 import type { NativeConversationResult, NativeResult } from '../native-bridge';
 import { manualCompressionFailure } from '../native-compression-status';
 import { nativeInputErrorText } from '../native-input';
 import { preparationWorkspaceId, sharedProjectlessWorkspaceId } from '../native-projectless';
 import { nativeReadDeadline } from '../native-read-deadline';
 import { worktreePreparationEnded, worktreeProgress } from '../native-worktree-preparation';
-import { reconciledNoteRevision } from '../note-draft-revision';
+import { draftSignature, opportunisticSave, reconciledNoteRevision } from '../note-draft-revision';
 import { promptTextForSend } from '../prompt-text';
 import {
   firstConversationPublished,
@@ -339,9 +338,10 @@ export function useFirstSubmission(
     if (value.phase !== 'sending' || (worktreeCreation && !previous.result?.creation))
       void readDirectory().catch(() => {});
     if (value.creation?.phase === 'created' && published) {
-      if (original.preparationScope && original.savedPreparationRevision !== undefined) {
+      if (original.preparationScope) {
         const saved = noteDraftStates.current.get(original.preparationScope);
-        if (saved) saved.consumedCommand = original.commandId;
+        if (saved && original.savedPreparationRevision !== undefined)
+          saved.consumedCommand = original.commandId;
         if (preparationDrafts.current.get(original.preparationScope) === original.draft)
           preparationDrafts.current.set(original.preparationScope, { content: '' });
       }
@@ -708,7 +708,7 @@ export function useFirstSubmission(
             original.text = promptTextForSend(original.draft.content);
           }
         }
-        await saveBrowserDraft(
+        const saving = saveBrowserDraft(
           original.preparationScope,
           newDraftSessionId,
           {
@@ -719,10 +719,26 @@ export function useFirstSubmission(
           },
           projectless ? undefined : original.creation.workspaceId,
         );
+        // A worktree launch needs its durable transfer record. Ordinary sends
+        // can use the live editor snapshot while autosave runs independently.
+        if (original.worktree) await saving;
+        else await opportunisticSave(saving);
         const savedDraft = noteDraftStates.current.get(original.preparationScope)!;
         const savedDraftId = savedDraft.id;
-        original.savedPreparationRevision = savedDraft.revision;
-        original.attachmentRevision = await imageDrafts.flush(original.imageScope);
+        const prepared =
+          original.worktree ||
+          firstInputRetryToken ||
+          savedDraft.signature ===
+            draftSignature({
+              content: original.draft.content,
+              browserAnnotations: [],
+              annotationImageOffset: 0,
+              outputFiles: [],
+            });
+        original.savedPreparationRevision = prepared ? savedDraft.revision : undefined;
+        original.attachmentRevision = original.worktree
+          ? await imageDrafts.flush(original.imageScope)
+          : imageDrafts.revisionForSend(original.imageScope);
         if (
           generation.current !== current ||
           pageIntent.current !== page ||
@@ -739,6 +755,11 @@ export function useFirstSubmission(
           parkedFirstSubmissions.current.delete(original.commandId);
         }
         setReopenWorktree(undefined);
+        original.images = imageDrafts.submittedImages(
+          original.creation.sessionId,
+          original.commandId,
+          images,
+        );
         firstRef.current = original;
         latestInputCommands.current.set(
           imageScope(original.creation.expectedStoreId, original.creation.sessionId),
@@ -755,7 +776,7 @@ export function useFirstSubmission(
         const owner = noteDraftStates.current.get(original.preparationScope);
         if (owner?.id === savedDraftId && owner.revision === original.savedPreparationRevision)
           owner.consumedCommand = original.commandId;
-        if (boundWorktreeDraft)
+        if (boundWorktreeDraft && original.savedPreparationRevision !== undefined)
           submittedWorktreeDrafts.current.set(sessionKey, {
             commandId: original.commandId,
             id: savedDraftId,
@@ -889,9 +910,9 @@ export function useFirstSubmission(
     document: BrowserDraftDocument,
     workspaceId?: string,
     stillCurrent: () => boolean = () => true,
+    passive = false,
   ): Promise<void> {
-    const serialized = JSON.stringify(document),
-      currentGeneration = generation.current,
+    const currentGeneration = generation.current,
       owner = noteDraftStates.current.get(key),
       snapshot =
         sessionId === 'new-conversation'
@@ -911,11 +932,22 @@ export function useFirstSubmission(
         throw Error('native_selection_changed');
       if (!ownsSnapshot()) return;
       const saved = owner;
-      if (!saved || saved.uncertain) throw Error('browser_draft_save_unconfirmed');
-      if (saved.signature === serialized) {
-        if (snapshot?.content === document.content) dirtyDrafts.current.delete(key);
-        return;
-      }
+      if (!saved) throw Error('browser_draft_save_unconfirmed');
+      // A still-running Main from before optional comments rejects these drafts
+      // during decoding. Only message snapshots are self-contained. Never flatten
+      // Office sources, attachments requiring validation, or annotation bindings.
+      const canUseText =
+        !!document.references?.length &&
+        document.references.every((r) => r.source.kind === 'message') &&
+        !document.outputFiles?.length &&
+        !document.browserAnnotations?.length;
+      const asText = (): BrowserDraftDocument => ({
+        content: composeBrowserDraft(document),
+        outputFiles: [],
+        annotationImageOffset: 0,
+      });
+      let payload = saved.messageQuotesAsText && canUseText ? asText() : document;
+      let serialized = draftSignature(payload);
       const readDraft = async () => {
         const observed = await bridge.request({
           method: 'draft.read',
@@ -948,6 +980,7 @@ export function useFirstSubmission(
           observed.revision !== saved.revision &&
           (observed.content !== '' ||
             observed.browserAnnotations?.length ||
+            observed.references?.length ||
             observed.outputFiles?.length)
         )
           throw Error('browser_draft_save_unconfirmed');
@@ -957,27 +990,79 @@ export function useFirstSubmission(
         // The exact committed clear updates the durable baseline even if this
         // write has been superseded. A later edit may retype the consumed text.
         saved.revision = revision;
-        saved.signature = JSON.stringify({
-          content: observed.content,
-          browserAnnotations: observed.browserAnnotations ?? [],
-          annotationImageOffset: observed.annotationImageOffset ?? 0,
-          outputFiles: observed.outputFiles ?? [],
-        });
+        saved.signature = draftSignature(observed);
+        saved.consumedCommand = undefined;
         return true;
       };
+      const confirm = (revision: number, content: string, signature: string) => {
+        saved.consumedCommand = undefined;
+        saved.revision = revision;
+        saved.managed = true;
+        saved.savedContent = content;
+        saved.signature = signature;
+        if (generation.current === currentGeneration && selected.current === sessionId)
+          draftRevision.current = revision;
+      };
+      if (saved.uncertain) {
+        // Navigation must not start a second stalled write for the same failed
+        // autosave. Explicit send, a new edit or a fresh quit can retry it.
+        if (passive && saved.uncertain === serialized)
+          throw Error('browser_draft_save_unconfirmed');
+        // A failed IPC reply can mean either side of the commit. Only adopt the
+        // exact attempted write, never rebase an edit onto another writer's draft.
+        const observed = await readDraft();
+        if (
+          observed.revision === saved.revision + 1 &&
+          draftSignature(observed) === saved.uncertain
+        )
+          confirm(observed.revision, observed.content, saved.uncertain);
+        else if (observed.revision === saved.revision) {
+          if (saved.signature && draftSignature(observed) !== saved.signature)
+            throw Error('browser_draft_save_unconfirmed');
+        } else if (!(await reconcile(observed))) throw Error('browser_draft_save_unconfirmed');
+        saved.uncertain = undefined;
+        if (!ownsSnapshot()) return;
+      }
       await reconcile();
       if (!ownsSnapshot()) return;
+      if (saved.signature === serialized) {
+        if (!snapshot || snapshot.content === document.content) dirtyDrafts.current.delete(key);
+        clearDraftPersistenceError(key);
+        return;
+      }
       let expectedRevision = saved.revision;
-      const write = () =>
+      const persist = () =>
         bridge.request({
           method: 'draft.write',
           generation: currentGeneration,
           sessionId,
           ...(workspaceId ? { workspaceId } : {}),
           revision: expectedRevision,
-          ...document,
-          browserAnnotations: document.browserAnnotations ?? [],
+          ...payload,
+          browserAnnotations: payload.browserAnnotations ?? [],
+          references: payload.references ?? [],
         });
+      const write = async () => {
+        try {
+          return await persist();
+        } catch (error) {
+          const code = (error as { code?: string })?.code ?? (error as Error)?.message;
+          if (code !== 'content_reference_invalid' || !canUseText || payload !== document)
+            throw error;
+          if (
+            !ownsSnapshot() ||
+            generation.current !== currentGeneration ||
+            noteDraftStates.current.get(key) !== saved
+          )
+            throw Error('native_selection_changed');
+          payload = asText();
+          serialized = draftSignature(payload);
+          saved.messageQuotesAsText = true;
+          // Same revision and scope. This retries only a rejected local write,
+          // never a submit or an ambiguous IPC failure.
+          return persist();
+        }
+      };
       let result: NativeResult;
       try {
         try {
@@ -998,12 +1083,7 @@ export function useFirstSubmission(
           } else {
             if (code !== 'draft_revision_conflict') throw cause;
             const observed = await readDraft();
-            const observedDocument = JSON.stringify({
-              content: observed.content,
-              browserAnnotations: observed.browserAnnotations ?? [],
-              annotationImageOffset: observed.annotationImageOffset ?? 0,
-              outputFiles: observed.outputFiles ?? [],
-            });
+            const observedDocument = draftSignature(observed);
             if (observed.revision === expectedRevision + 1 && observedDocument === serialized) {
               result = observed;
             } else {
@@ -1018,7 +1098,7 @@ export function useFirstSubmission(
         }
       } catch (cause) {
         const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
-        if (code !== 'native_selection_changed') saved.uncertain = true;
+        if (code !== 'native_selection_changed') saved.uncertain = serialized;
         throw cause;
       }
       if (
@@ -1028,19 +1108,18 @@ export function useFirstSubmission(
         result.revision !== expectedRevision + 1 ||
         result.id !== saved.id ||
         result.workspaceId !== saved.workspaceId ||
-        result.content !== document.content
+        (sessionId === 'new-conversation'
+          ? JSON.stringify([result.storeId, 'new-conversation'])
+          : imageScope(result.storeId, result.rootSessionId)) !== key ||
+        draftSignature(result) !== serialized
       ) {
-        saved.uncertain = true;
+        saved.uncertain = serialized;
         throw Error('browser_draft_save_unconfirmed');
       }
-      saved.consumedCommand = undefined;
-      saved.revision = result.revision;
-      saved.managed = true;
-      saved.savedContent = result.content;
-      saved.signature = serialized;
-      if (ownsSnapshot() && snapshot?.content === document.content) dirtyDrafts.current.delete(key);
-      if (generation.current === currentGeneration && selected.current === sessionId)
-        draftRevision.current = result.revision;
+      confirm(result.revision, result.content, serialized);
+      if (ownsSnapshot() && (!snapshot || snapshot.content === document.content))
+        dirtyDrafts.current.delete(key);
+      clearDraftPersistenceError(key);
     };
     const pendingSave = noteSaveQueue.current.then(task, task).catch((error) => {
       dirtyDrafts.current.add(key);
@@ -1065,6 +1144,7 @@ export function useFirstSubmission(
       browserNotes.blocked(key) ||
       (!(draftCache.current.get(key)?.content ?? draft) &&
         !dirtyDrafts.current.has(key) &&
+        !browserNotes.references(key).length &&
         !browserNotes.get(key).length &&
         !imageDrafts.files(key).some((file) => file.output) &&
         !noteDraftStates.current.get(key)?.managed)
@@ -1073,6 +1153,7 @@ export function useFirstSubmission(
     try {
       const document = {
         content: draftCache.current.get(key)?.content ?? draft,
+        ...browserNotes.referenceFields(key),
         browserAnnotations: browserNotes.document(key),
         annotationImageOffset: imageDrafts.get(key).length,
         outputFiles: imageDrafts.files(key).flatMap((file) => (file.output ? [file.output] : [])),
@@ -1083,6 +1164,7 @@ export function useFirstSubmission(
         document,
         undefined,
         () => !isPendingFirstDraft(key),
+        notify,
       ).then(
         () => clearDraftPersistenceError(key),
         (error) => {
@@ -1361,7 +1443,13 @@ export function useFirstSubmission(
   }, [preparing, newDraft, newTextScope, newDraftReady]);
   const flushDrafts = useRef<() => Promise<void>>(() => Promise.resolve());
   flushDrafts.current = async () => {
+    const quitEpoch = quitFeedback.current.active ? quitFeedback.current.epoch : undefined;
     await persistPreparationDraft.current(false);
+    if (
+      quitEpoch !== undefined &&
+      (!quitFeedback.current.active || quitEpoch !== quitFeedback.current.epoch)
+    )
+      throw Error('draft_save_unconfirmed');
     await persistNoteDraft.current(false);
     await imageDrafts.flushForQuit();
     // Existing asynchronous handoffs may have delivered a newer draft while

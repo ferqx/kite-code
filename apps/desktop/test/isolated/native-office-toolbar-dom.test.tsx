@@ -444,6 +444,7 @@ test('Read-only Office keeps source selections, viewport movement and late-resul
 
 test('trusted Excel bar preserves drag anchor, text-only formula and local expansion', async () => {
   const dom = new JSDOM('<!doctype html><div id="bar"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',

@@ -25,7 +25,7 @@ export default {
   'files': 'ファイル',
   'none': 'なし',
   'attachmentDraftSaveUnconfirmedReopenChatAnd':
-    '添付の保存未確認。チャットを開き直して確認後に送信してください。',
+    '添付ファイルの保存を確認できません。ウィンドウを閉じると未送信の添付ファイルが失われる場合があります。',
   'file404': 'ファイル 404',
   'attachmentExpiredRemoveAndAddAgain': '添付が失効しました。削除して追加し直してください。',
   'windowAttachmentLimitReachedRemoveAttachmentsIn':
@@ -68,7 +68,7 @@ export default {
     'メッセージは送信されませんでした。この会話で安全に再試行できないため、やり直すには「新しい会話」を開いてください。',
   'anotherFirstMessageIsUnconfirmedNotSent': '別の初回送信未確認。未送信で下書きを保持しました。',
   'draftSaveUnconfirmedNotSentKeepContent':
-    '保存未確認で未送信。内容を保持し開き直して確認後に再試行してください。',
+    '下書きの保存を確認できず、送信されませんでした。このウィンドウを開いたまま内容を確認し、再試行してください。',
   'sessionCreatedFirstInputNotSentRetryHere':
     '会話は作成されましたが、最初のメッセージは送信されていません。ここで再試行すると、同じ会話を使用します。',
   'sendFailedSavedCredentialUnavailable':

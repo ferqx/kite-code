@@ -492,10 +492,25 @@ void app
           });
         };
         const selectRange = async (frame: Electron.WebFrameMain) => {
-          const endpoints = (await frame.executeJavaScript(`[[3,3],[6,4]].map(([row,col])=>{
-            const rect = document.querySelector('[data-row="' + row + '"][data-col="' + col + '"]').getBoundingClientRect();
-            return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
-          })`)) as [Point, Point];
+          let previous: string | undefined;
+          const endpoints = await until(async () => {
+            const points = (await frame.executeJavaScript(`[[3,3],[6,4]].map(([row,col])=>{
+              const el=document.querySelector('.xlsx-cell[data-row="'+row+'"][data-col="'+col+'"]');
+              if(!el)return null;
+              const rect=el.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+              return el.contains(document.elementFromPoint(x,y))?{x,y}:null;
+            })`)) as [Point | null, Point | null];
+            if (!points[0] || !points[1]) return;
+            const geometry = JSON.stringify([await frameBounds(), points]);
+            const stable = previous === geometry;
+            previous = geometry;
+            await pointer('mouseMoved', points[0], 0);
+            const hovered = await frame.executeJavaScript(
+              `!!document.querySelector('.xlsx-cell[data-row="3"][data-col="3"]:hover')`,
+            );
+            return stable && hovered ? (points as [Point, Point]) : undefined;
+          }, Boolean);
+          assert.ok(endpoints);
           await pointer('mousePressed', endpoints[0], 1);
           await pointer('mouseMoved', endpoints[1], 1);
           assert.equal(await onHost('!!document.querySelector(".native-excel-readonly")'), false);
@@ -514,7 +529,16 @@ void app
             return document.elementFromPoint(x,y) === button ? {x,y} : null;
           })()`) as Promise<Point | null>;
         const openSelectionRequest = async (frame: Electron.WebFrameMain) => {
-          const button = await until(() => requestButton(frame), Boolean);
+          // The formula bar changes the iframe origin after the pointer is released.
+          // Require both the host and the actual target to agree across consecutive paints.
+          let previous: string | undefined;
+          const button = await until(async () => {
+            const point = await requestButton(frame);
+            const geometry = JSON.stringify([await frameBounds(), point]);
+            const stable = previous === geometry;
+            previous = geometry;
+            return stable ? point : null;
+          }, Boolean);
           assert.ok(button);
           await pointer('mouseMoved', button, 0);
           await pointer('mousePressed', button, 1);
@@ -551,6 +575,45 @@ void app
         key('Escape', cancelled);
         await until(async () => cancelled.isDestroyed(), Boolean);
         assert.equal(replySubmissions.length, 0);
+        const collecting = await openSelectionRequest(localFrame);
+        assert.equal(
+          await collecting.executeJavaScript(
+            `!document.querySelector('[data-send]').disabled&&!document.querySelector('[data-draft]').disabled`,
+          ),
+          true,
+        );
+        const point = await collecting.executeJavaScript(
+          `(()=>{const b=document.querySelector('[data-draft]').getBoundingClientRect();return {x:Math.round(b.x+b.width/2),y:Math.round(b.y+b.height/2)}})()`,
+        );
+        for (const type of ['mouseDown', 'mouseUp'] as const)
+          collecting.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
+        await until(async () => collecting.isDestroyed(), Boolean);
+        const saved = JSON.parse(
+          await onHost('document.querySelector("#saved-reference").textContent'),
+        );
+        await until(
+          () =>
+            localFrame.executeJavaScript(
+              '!!document.querySelector("[data-kite-reference-layer] span")',
+            ),
+          Boolean,
+        );
+        for (const number of [1, 2]) {
+          const badge = await localFrame.executeJavaScript(
+            `(()=>{const mark=Array.from(document.querySelectorAll('[data-kite-reference-layer] span')).find(el=>el.textContent==='${number}');const b=mark.getBoundingClientRect();const x=b.x+b.width/2,y=b.y+b.height/2;return document.elementFromPoint(x,y)===mark?{x,y}:null})()`,
+          );
+          assert.ok(badge, 'Each overlapping selection needs its own click target');
+          await pointer('mousePressed', badge as Point, 1);
+          await pointer('mouseReleased', badge as Point, 0);
+          await until(
+            () => onHost('document.body.dataset.openQuote'),
+            (n) => n === String(number),
+          );
+        }
+        assert.equal(saved.prompt, '');
+        assert.equal(saved.context.sourceHash, sourceHash);
+        assert.equal(saved.context.selection.range, 'D4:E7');
+        assert.equal(replySubmissions.length, 0);
         const sending = await openSelectionRequest(localFrame);
         await sending.insertText('调整所选销量');
         key('Enter', sending);
@@ -560,22 +623,20 @@ void app
         );
         assert.equal(
           await sending.executeJavaScript(
-            `document.querySelector('textarea').readOnly && document.querySelector('[role="status"]').textContent`,
+            `document.querySelector('textarea').readOnly && document.querySelector('[data-draft]').disabled`,
           ),
-          '正在发送…',
+          true,
         );
         key('Enter', sending);
         await pause();
         assert.equal(replySubmissions.length, 1);
-        const [prompt, , label, detail] = replySubmissions[0]!.content.split('\n');
+        const content = replySubmissions[0]!.content;
         assert.equal(replySubmissions[0]!.upload, undefined);
-        assert.equal(prompt, '调整所选销量');
-        assert.match(label!, /^Excel 修改范围/);
-        const reference = JSON.parse(detail!);
-        assert.equal(reference.path, replyPath);
-        assert.equal(reference.sourceHash, sourceHash);
-        assert.equal(reference.selection.range, 'D4:E7');
-        assert.equal(reference.selection.cells[0].formula, '=SUM(B2:C3)');
+        assert.ok(content.includes('<comment>调整所选销量</comment>'));
+        assert.ok(content.includes(`file="${replyPath}"`));
+        assert.ok(!content.includes(sourceHash));
+        assert.ok(content.includes('range="D4:E7"'));
+        assert.ok(content.includes('=SUM(B2:C3)'));
         replyReceipt.resolve();
         await until(async () => sending.isDestroyed(), Boolean);
         await until(() => requestButton(localFrame), Boolean);
@@ -591,7 +652,6 @@ void app
         assert.ok(uploadedFrame && uploadedFrame !== localFrame);
         await selectRange(uploadedFrame);
         const uploadedRequest = await openSelectionRequest(uploadedFrame);
-        await uploadedRequest.insertText('调整上传文件中的销量');
         key('Enter', uploadedRequest);
         await until(
           async () => replySubmissions.length,
@@ -601,10 +661,11 @@ void app
         assert.equal(upload?.name, attachment.name);
         assert.equal(upload?.sourceHash, attachment.reference.hash);
         assert.deepEqual(await upload?.read(), bytes);
-        const uploadDetail = JSON.parse(replySubmissions[1]!.content.split('\n')[3]!);
-        assert.equal(uploadDetail.path, undefined);
-        assert.equal(uploadDetail.sourceHash, sourceHash);
-        assert.equal(uploadDetail.selection.range, 'D4:E7');
+        const uploadDetail = replySubmissions[1]!.content;
+        assert.ok(!uploadDetail.includes('<comment>'));
+        assert.ok(!uploadDetail.includes(replyPath));
+        assert.ok(!uploadDetail.includes(sourceHash));
+        assert.ok(uploadDetail.includes('range="D4:E7"'));
         await until(async () => uploadedRequest.isDestroyed(), Boolean);
         await until(() => requestButton(uploadedFrame), Boolean);
         checks.push('uploaded-excel-selection-preserves-the-exact-attachment');
@@ -1562,6 +1623,23 @@ void app
       checks.push('word-footnote-source-offsets');
       await capture('footnote-selection');
       const wordFrame = doc()!;
+      await preview.control(currentId, currentGeneration, {
+        kind: 'reference-marks',
+        sourceHash: hash(notes),
+        items: [{ number: 1, selection: word.selection }],
+      });
+      await until(
+        () =>
+          wordFrame.executeJavaScript(
+            '!!document.querySelector("[data-kite-reference-layer] span")',
+          ),
+        Boolean,
+      );
+      await preview.control(currentId, currentGeneration, {
+        kind: 'reference-marks',
+        sourceHash: hash(notes),
+        items: [],
+      });
       await verifyOfficePreviewTheme(
         wordFrame,
         [{ selector: 'html', axis: 'vertical' }, { selector: '.kite-word-rail' }],

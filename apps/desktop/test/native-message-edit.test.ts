@@ -60,6 +60,18 @@ const request = {
   reasoningEffort: 'medium',
 } satisfies MessageEditRequest;
 
+test('attachments and reference blocks do not supply editable user text', () => {
+  const files = [{ name: 'brief.txt', uri: 'file:///brief.txt' }];
+  const block =
+    '<reference source="message"><quote>excerpt</quote><comment>note</comment></reference>';
+  const referenceOnly = { ...target, content: block, referenceSpan: [0, block.length] as const };
+  expect(editableUserMessage({ ...target, files, content: '' })).toBe(false);
+  expect(editableUserMessage({ ...target, files, content: '  \n ' })).toBe(false);
+  expect(editableUserMessage(referenceOnly)).toBe(false);
+  expect(editableUserMessage({ ...target, files })).toBe(true);
+  expect(editableUserMessage({ ...target, content: block })).toBe(true);
+});
+
 test('only durable ordinary user messages can be edited', () => {
   expect(editableUserMessage(target)).toBe(true);
   expect(editableUserMessage({ ...target, inputKind: 'input.follow_up' })).toBe(true);

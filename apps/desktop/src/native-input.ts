@@ -114,8 +114,19 @@ export function nativeInputErrorText(
     return displayText('activity', 'notSentLocalFileProcessingUnavailableKeep');
   if (reason === 'prompt_references_unavailable')
     return displayText('activity', 'notSentCannotVerifySkillsOrPlugins');
-  if (reason === 'native_request_too_large')
+  if (
+    reason === 'native_request_too_large' ||
+    reason === 'draft_capacity_exceeded' ||
+    reason === 'output_draft_too_large'
+  )
     return displayText('activity', 'messageOrAttachmentsTooLargeReduceAnd');
+  if (
+    reason === 'local_preview_changed' ||
+    reason === 'local_preview_unavailable' ||
+    reason === 'content_reference_invalid' ||
+    reason === 'output_draft_mismatch'
+  )
+    return displayText('activity', 'referenceInvalid');
   if (reason === 'input_image_invalid')
     return displayText('activity', 'notSentRemoveUnreadableOrInvalidImages');
   if (reason === 'git_workspace_dirty')

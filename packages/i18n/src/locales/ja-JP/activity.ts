@@ -1,4 +1,21 @@
 export default {
+  'promptAndCommentsTooLong':
+    '本文と引用コメントの合計が 1 MiB を超えています。短くしてから送信してください。',
+  'messageEnvelopeTooLong':
+    '推定トークン数が 100,000 を超えています。本文、コメント、引用文を短くしてから送信してください。',
+  'messageEstimateFailed': 'メッセージの長さを推定できません。もう一度お試しください。',
+  'messageLimitDismiss': '閉じる',
+  'referenceAdd': 'チャットに追加',
+  'referenceComment': 'コメントを追加（任意）…',
+  'referenceRemove': '引用を削除',
+  'referenceCountOne': '注釈 {0} 件',
+  'referenceCount': '注釈 {0} 件',
+  'referenceSelectedText': '選択したテキスト：',
+  'referenceLocate': '引用元へ移動',
+  'referenceUnavailable': '引用元を開けません',
+  'referenceInvalid': '引用を読み込めません。選択し直してください。',
+  'referenceSave': '保存',
+  'referenceCancel': 'キャンセル',
   'computerCapturePermission': 'プレビューにはシステム設定で Kite の画面収録を許可してください。',
   'computerCaptureUnavailable': 'ウィンドウをプレビューできません。',
   'computerPoint': '画像上でクリック {0}',
@@ -226,9 +243,9 @@ export default {
   'couldNotSaveSwitchRequestTryAgain': '切り替え要求を保存できません。再試行してください。',
   'couldNotSaveStopRequestTryAgain': '停止要求を保存できません。再試行してください。',
   'draftSaveUnconfirmedTextRemainsInThis':
-    '下書きの保存は未確認です。このウィンドウに本文が残っています。元のチャットを開き直して確認してください。',
+    '下書きの保存を確認できません。ウィンドウを閉じると未送信の内容が失われる場合があります。',
   'newChatDraftSaveUnconfirmedTextRemains':
-    '新しいチャットの下書きの保存は未確認です。このウィンドウに本文が残っています。新しいチャットを開き直して確認してください。',
+    '新しいチャットの下書きの保存を確認できません。ウィンドウを閉じると未送信の内容が失われる場合があります。',
   'theSavedNewChatDraftConflictsWith':
     '保存済みの新しいチャットの下書きと編集内容が競合しています。上書きしていません。このウィンドウの本文をコピーしてから保存版を確認してください。',
   'newChatDraftLoadingUnconfirmedKeepThis':

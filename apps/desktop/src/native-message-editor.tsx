@@ -1,12 +1,22 @@
 import type { Message } from '@kite-ai/client';
-import { Button, Spinner, Textarea } from '@kite-ai/ui/desktop';
+import { fitsPromptBudget, inputEnvelopeBytes } from '@kite-ai/trajectory';
+import {
+  Button,
+  exceedsMessageTokens,
+  MessageLimitDialog,
+  type MessageLimitReason,
+  Spinner,
+  Textarea,
+} from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { messageSpan } from './message-edit';
 import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
 import type { NativeModelChoice } from './native-model-picker';
 import { nativeReadDeadline } from './native-read-deadline';
+import { readReferenceHistory } from './reference-history';
 import { visualPlainText } from './visualize/legacy';
 
 type Scope = {
@@ -27,6 +37,7 @@ type Draft = {
   commandId: string;
   text: string;
   hasAttachments: boolean;
+  references?: string;
   loading?: boolean;
   sending?: boolean;
   unknown?: boolean;
@@ -42,7 +53,8 @@ async function originalText(
   const { sha256, bytes } = message.deferredText;
   const invalid = () => Error('message_text_unavailable');
   const byteLength = Number(bytes);
-  if (!Number.isSafeInteger(byteLength) || byteLength > 1048576 || byteLength <= 0) throw invalid();
+  if (!Number.isSafeInteger(byteLength) || byteLength > inputEnvelopeBytes || byteLength <= 0)
+    throw invalid();
   const body = await readNativeBodyChunks({
     byteLength,
     readId: message.id,
@@ -129,6 +141,7 @@ export function useNativeMessageEditor(
   const uiText = useTranslation('activity');
 
   const key = scope && JSON.stringify([scope.storeId, scope.sessionId]);
+  const [limit, setLimit] = useState<{ id: string; reason: MessageLimitReason }>();
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const [accepted, setAccepted] = useState(new Map<string, AcceptedEdit>());
   const draft = key ? drafts.get(key) : undefined;
@@ -166,6 +179,9 @@ export function useNativeMessageEditor(
     const trigger = button.closest<HTMLElement>('.message');
     if (trigger) triggers.current.set(key, trigger);
     opening.current.set(key, commandId);
+    const span = messageSpan(message);
+    const refs = span && readReferenceHistory(message.content, span);
+    const references = refs && span ? message.content.slice(span[0], span[1]) : undefined;
     setDraft({
       messageId: message.id,
       message,
@@ -173,9 +189,10 @@ export function useNativeMessageEditor(
       storeId: scope.storeId,
       editorId: commandId,
       commandId,
-      text: message.deferredText ? '' : visualPlainText(message.content, 'draft'),
+      text: message.deferredText ? '' : visualPlainText(refs?.body ?? message.content, 'draft'),
+      references,
       loading: !!message.deferredText,
-      hasAttachments: !!(message.images?.length || message.files?.length),
+      hasAttachments: !!(references || message.images?.length || message.files?.length),
     });
     if (message.deferredText)
       void originalText(bridge, scope, message, () => {
@@ -252,6 +269,28 @@ export function useNativeMessageEditor(
     let requested = false;
     try {
       check();
+      const content = draft.references
+        ? [draft.text, draft.references].filter(Boolean).join('\n\n')
+        : draft.text;
+      if (!draft.unknown) {
+        const comments = draft.references
+          ? readReferenceHistory(draft.references, [0, draft.references.length])?.items.map(
+              (i) => i.comment,
+            )
+          : undefined;
+        const reason = !fitsPromptBudget(draft.text, comments)
+          ? 'promptAndCommentsTooLong'
+          : (await exceedsMessageTokens(content))
+            ? 'messageEnvelopeTooLong'
+            : undefined;
+        if (sending.current.get(key) !== attempt) return;
+        check();
+        if (reason) {
+          setLimit({ id: draft.editorId, reason });
+          setDraft({ ...submission, sending: false });
+          return;
+        }
+      }
       requested = true;
       const target = {
         generation: scope.generation,
@@ -265,7 +304,7 @@ export function useNativeMessageEditor(
             ? {
                 method: 'messageEdit.send',
                 ...target,
-                content: draft.text,
+                content,
                 modelId,
                 ...(model?.reasoningEffort === undefined
                   ? {}
@@ -351,6 +390,9 @@ export function useNativeMessageEditor(
           }
         }}
       >
+        {limit?.id === draft.editorId && (
+          <MessageLimitDialog reason={limit.reason} close={() => setLimit(undefined)} />
+        )}
         <Textarea
           aria-label={uiText('editUserMessage')}
           value={draft.text}

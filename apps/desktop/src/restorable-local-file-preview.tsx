@@ -9,6 +9,7 @@ import type { LocalOfficeRequest, OfficeRequestOutcome } from './output-files-br
 type Target = Extract<SessionFileTarget, { kind: 'local-preview' }>;
 type Scope = { generation: number; viewSelection: number; historyEpoch: number };
 type Props = {
+  marks?: import('./use-office-marks').OfficeMarks;
   bridge?: NativeBridge;
   generation: number;
   target: Target;
@@ -16,7 +17,10 @@ type Props = {
   visible: boolean;
   scopeUnavailable?: boolean;
   onError?: (message: string) => void;
-  onRequestEdit?: (request: LocalOfficeRequest, target: Target) => Promise<OfficeRequestOutcome>;
+  onRequestEdit?: (
+    request: LocalOfficeRequest & { draft?: import('./output-files-bridge').OfficeInlineRequest },
+    target: Target,
+  ) => Promise<OfficeRequestOutcome>;
 };
 const sourceUnavailable = {
   key: 'fileOrAccessChangedCloseAndReopen',
@@ -38,6 +42,7 @@ function WaitingFile({ target, state }: { target: Target; state: FilePreviewStat
 function PresentedFile({ target, ...props }: Props) {
   return (
     <NativeLocalFilePreview
+      marks={props.marks}
       bridge={props.bridge}
       generation={props.generation}
       target={target}

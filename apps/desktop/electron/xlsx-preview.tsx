@@ -126,6 +126,7 @@ function selectionEdges(
 
 function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean }) {
   const sheets = workbook.worksheets.filter((sheet) => sheet.state === 'visible');
+  const pendingLocation = useRef<SheetPosition>();
   const [sheet, setSheet] = useState(sheets[0]!);
   const { rows, cols } = useMemo(() => sheetDimensions(sheet), [sheet]);
   const merges = useMemo(() => mergeBounds(sheet), [sheet]);
@@ -318,6 +319,11 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
   }
 
   useLayoutEffect(() => {
+    if (pendingLocation.current) {
+      rowVirtual.scrollToIndex(pendingLocation.current.row, { align: 'center' });
+      colVirtual.scrollToIndex(pendingLocation.current.col, { align: 'center' });
+      pendingLocation.current = undefined;
+    }
     const controller = {
       zoomScale: () => (request.current || drag.current ? undefined : scale),
       read(consume = true): OfficeInteraction {
@@ -344,8 +350,30 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
           zoom,
         };
       },
-      control(command: OfficePreviewControl) {
+      control(
+        command:
+          | OfficePreviewControl
+          | { kind: 'reference-cell'; sheet: string; row?: number; col?: number },
+      ) {
         if (request.current) return;
+        if (command.kind === 'reference-cell') {
+          const next = sheets.find((item) => item.name === command.sheet);
+          if (!next || drag.current) return;
+          const target =
+            command.row !== undefined && command.col !== undefined
+              ? { row: command.row, col: command.col }
+              : undefined;
+          if (next !== sheet) {
+            pendingLocation.current = target;
+            offsetsBySheet.current.set(sheet.id, scroll);
+            clear();
+            setSheet(next);
+          } else if (target) {
+            rowVirtual.scrollToIndex(target.row, { align: 'center' });
+            colVirtual.scrollToIndex(target.col, { align: 'center' });
+          }
+          return;
+        }
         if (command.kind === 'zoom') setZoom(command.value);
         else if (
           command.kind === 'locate-selection' &&

@@ -754,7 +754,7 @@ HTTP 来源支持 none、由真实原 question 绑定且尚未过期/撤销的 o
 
 W08 追加输入使用原命令入口：`input.steer` 显式携带 `content`、`targetRunId`、`contextSelectionId`；`input.follow_up` 显式携带 `content`、`afterRunId`（可为 null）、`contextSelectionId` 和可选 `modelId`。两者要求固定 `expectedStoreId` 与原 `commandId`，只允许 root Session，主体由宿主提供。202 返回原 accepted 命令，应用结果须查原命令的 `input_applied` 回执，不能把接收视为新消息或 Run 已产生。精确取消尚未应用的输入不会产生消息或新 Run；取消原 Run 保留独立 follow-up 意图。Store、目标和上下文不匹配返回有限错误，不重选当前目标。
 
-`GET /v1/sessions/{id}/inputs?storeId=&kind=&targetRunId=&afterSeq=&limit=` 是纯只读、最多 200 条的待应用输入 keyset 页面，包含原内容、目标、context 及命令投影，不执行消费，不公开主体或 owner。`seq`、`nextAfterSeq`、`snapshotCursor` 均保持十进制字符串。消息投影保留 `originCommandId`、`contextSelectionId`、`inputKind` 和 `sourceIds`。输入内容必须非空白且不超过 1 MiB UTF-8；默认命令 HTTP frame 为 8 MiB，以容纳最坏 JSON 转义与固定 envelope，显式宿主 `maxBodyBytes` 仍生效。
+`GET /v1/sessions/{id}/inputs?storeId=&kind=&targetRunId=&afterSeq=&limit=` 是纯只读、最多 200 条的待应用输入 keyset 页面，包含原内容、目标、context 及命令投影，不执行消费，不公开主体或 owner。`seq`、`nextAfterSeq`、`snapshotCursor` 均保持十进制字符串。消息投影保留 `originCommandId`、`contextSelectionId`、`inputKind` 和 `sourceIds`。非空白正文及引用评论按 UTF-8 合计不超过 1 MiB，规范引用原文和定位信息仅占传输容量；默认命令 HTTP frame 为 8 MiB，以容纳最坏 JSON 转义与固定 envelope，显式宿主 `maxBodyBytes` 仍生效。
 
 [真实 Core/HTTP 输入测试](../../tests/isolated/unified-agent/client-inputs.test.ts) 在 macOS/Bun、临时 SQLite Worker 和固定模型下通过五项测试：12 条 steer 无隐式八条限制、旧模型请求不改写、旧 Tool 零派发且消息配对完整、独立 follow-up 与精准取消、Store/目标/context 拒绝零事实、真实 child 的直接输入拒绝，以及完整 1 MiB 内容的转义 frame。它证明当前公共协议及同 Loop 消费；正式客户端交互展示、后续 context selection 切换和跨平台发布资格另有负责验证，不能由本测试推出。
 

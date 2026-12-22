@@ -766,6 +766,10 @@ export function registerNativeIpc(options: {
           request.method === 'localPreview.interaction' && request.consumeRequest !== false,
         );
         if (request.method === 'localPreview.interaction') {
+          if (interaction.inlineRequest?.draft) {
+            const source = await file.reference(interaction.sourceHash);
+            if ('path' in source) interaction.inlineRequest.path = source.path;
+          }
           value = { kind: 'localPreview.interaction', interaction };
         } else if (request.method === 'localPreview.request.result') {
           await preview.settleRequest(
@@ -779,6 +783,7 @@ export function registerNativeIpc(options: {
           const inline = interaction.inlineRequest;
           if (
             !inline ||
+            inline.draft ||
             inline.requestId !== request.requestId ||
             inline.context.sourceHash !== interaction.sourceHash ||
             !inline.context.selection

@@ -46,7 +46,7 @@
 
 同一准确 scope 的普通 View／历史校准保留已观察队列的 DOM 和全文悬浮层，只暂停编辑、删除和调序；重新核实时不靠卸载组件重置展示。真实观察失败仍显示错误并禁写；切换 Store、会话或读取代次不复用旧队列。
 
-[队列](../../../packages/ui/src/desktop/QueuedMessages.tsx)显示在输入框上方，支持拖动和 Alt+↑／↓ 调序。编辑时 Main 撤回选中的待处理输入，核对原命令、目标、主体、摘要和当前会话，并确认收到 `applied` 与 `input_withdrawn` 后才将原文交给草稿。用户自行重新发送。删除保留当前草稿。输入已被消费时刷新队列，活动轮次继续执行。
+[队列](../../../packages/ui/src/desktop/QueuedMessages.tsx)显示在输入框上方，支持拖动和 Alt+↑／↓ 调序。编辑时 Main 撤回选中的待处理输入，核对原命令、目标、主体、摘要和当前会话，并确认收到 `applied` 与 `input_withdrawn` 后才将原文交给草稿。可编辑的无附件引用随原提交保存在本机。Main 核对会话、主体、命令和原文后提供展示范围，撤回成功后才返回分开的正文与结构化引用。无法完整恢复引用的条目不开放编辑。用户自行重新发送。删除保留当前草稿。输入已被消费时刷新队列，活动轮次继续执行。
 
 [queue journal](../electron/native-input-queue-journal.ts)沿 [private-data](../electron/private-data.ts)懒迁移 DB11 `input_queue_intents`，保存 Main 分配的原操作 ID、闭合 request、scope、subject、digest 与编辑原文。首次 POST 前持久提交；未知／冷记录只 GET 原 ID，不重发。read 恢复未决元数据和已 applied 未交付编辑，但不自动回填；显式 lookup 核实后返回原文，renderer 成功填入普通输入框后以 `input.queue.ack` 标记交付，之后不再提示或返回旧文。草稿沿原普通编辑／显式保存合同，不将交付 ack 当作草稿已落盘。128行／16MiB局部容量不裁未决或未交付编辑，已交付终态记录有界剪裁。切会话、Store、代次或关闭撤销原读取，晚到结果只记账，不向替换视图回填。
 

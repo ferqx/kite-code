@@ -1,5 +1,7 @@
 # Trajectory
 
+[输入额度](src/input-budget.ts)供 Client、Service 和普通用户输入存储共用。仅在计算 UTF-8 额度时识别规范引用末段，不能据此确认来源、授权或还原历史展示。
+
 `@kite-ai/trajectory` 负责共享 V1 执行事实协议、运行时校验与 JSON Schema、原始身份、Decimal64 顺序和确定性的 as-of 投影。它不依赖 Agent、Store、Provider、React、Electron、文件系统或网络。运行时校验使用 Zod；workspace 的 `build` 保留外部依赖，由发行闭包复制声明的依赖与 notices。它是明确选中的 workspace，不恢复旧 Kernel／Host 包。
 
 产品范围见[会话手册](../../docs/handbook/features/sessions.md#执行轨迹与只读重放)，持久取舍见[事实与消费者决定](../../.agents/notes/implemented/architecture/2026-11-08-trajectory-facts-and-trace-consumers.md)。本包提供纯协议、确定性 Projector 和离线 manifest；本包测试不代替实际 Reader／Evidence、Desktop、隔离、可靠投递或 OTel 的产品资格。

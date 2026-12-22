@@ -1,7 +1,6 @@
 import type { OutputFileTarget } from '@kite-ai/client';
 import type { OutputFileSummary } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { previewOfficeKind } from './file-preview-format';
 import type { NativeBridge } from './native-bridge';
@@ -21,8 +20,10 @@ import type {
   OfficePreviewInteraction,
   OfficeRequestOutcome,
 } from './output-files-bridge';
+import { officeMarkAnchor, useOfficeMarks } from './use-office-marks';
 
 type Props = {
+  marks?: import('./use-office-marks').OfficeMarks;
   bridge?: NativeBridge;
   generation: number;
   target: OutputFileTarget;
@@ -33,6 +34,7 @@ type Props = {
     file: OutputFileSummary,
     context: OfficeEditContext,
     prompt: string,
+    toDraft?: boolean,
   ) => Promise<OfficeRequestOutcome>;
 };
 export function NativeFilePreview(props: Props) {
@@ -45,6 +47,8 @@ function FilePreview(props: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const alive = useRef(true);
   const preview = useRef<string | undefined>(undefined);
+  const currentMarks = useRef(props.marks);
+  currentMarks.current = props.marks;
   const [fileRead, setFileRead] = useState<{ file: OutputFileSummary; retry: number }>();
   const file = fileRead?.file;
   const [status, setStatus] = useState<FilePreviewState>('loading');
@@ -66,6 +70,15 @@ function FilePreview(props: Props) {
   onRequestEdit.current = props.onRequestEdit;
   const mediaType = previewMediaType ?? file?.mediaType;
   const office = file && previewOfficeKind(file.name, mediaType);
+  useOfficeMarks(
+    props.bridge,
+    props.generation,
+    interaction?.previewId,
+    interaction?.sourceHash,
+    interaction?.requestOpen,
+    props.marks,
+    () => setIssue('previewActionIncompleteRetry'),
+  );
   const selectionReady = status === 'ready' && !interaction?.requestOpen;
   const bridge = props.bridge;
   const actions: NativePreviewActions | undefined =
@@ -230,6 +243,17 @@ function FilePreview(props: Props) {
           'interaction' in result
         ) {
           setInteraction(result.interaction);
+          const evidence = result.interaction;
+          if (
+            evidence.mark &&
+            evidence.markPoint &&
+            viewport.current &&
+            currentMarks.current?.sourceHash === evidence.sourceHash
+          )
+            currentMarks.current.onEdit?.(
+              evidence.mark,
+              officeMarkAnchor(viewport.current, evidence.markPoint),
+            );
           if (result.interaction.presentation !== undefined)
             setPresentation(result.interaction.presentation);
           if (result.interaction.zoom !== undefined) setZoom(result.interaction.zoom);
@@ -252,7 +276,12 @@ function FilePreview(props: Props) {
               let outcome: OfficeRequestOutcome;
               try {
                 outcome = onRequestEdit.current
-                  ? await onRequestEdit.current(file, request.context, request.prompt)
+                  ? await onRequestEdit.current(
+                      file,
+                      request.context,
+                      request.prompt,
+                      request.draft,
+                    )
                   : { status: 'failed', message: localize('chatNotReadyTryAgainLater') };
               } catch {
                 outcome = {

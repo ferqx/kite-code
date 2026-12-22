@@ -1125,42 +1125,42 @@
   white-space: nowrap;
   font-weight: 400;
 }
-/* Keep the thumbnail overlay opaque above the generic ghost button styles. */
+/* Keep the hit target larger than the visible close icon. */
 .kite-client .composer-attachment > .composer-attachment-remove {
   position: absolute;
   z-index: 1;
-  top: 4px;
-  right: 4px;
+  top: 1px;
+  right: 1px;
   width: 24px;
   height: 24px;
   min-width: 24px;
   min-height: 24px;
   padding: 0;
-  border: 1px solid rgb(255 255 255 / 80%);
-  border-radius: 50%;
-  background: #252525;
-  color: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 40%);
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  box-shadow: none;
+}
+.kite-client .composer-attachment:has(.composer-image-preview-trigger img) {
+  isolation: isolate;
 }
 .kite-client
-  .composer-attachment
-  > .composer-attachment-remove:hover:is(:not(:disabled), [data-read-gated="true"]) {
-  background: #414141;
-  color: #fff;
-}
-.kite-client
-  .composer-attachment
-  > .composer-attachment-remove:active:is(:not(:disabled), [data-read-gated="true"]) {
-  background: #171717;
+  .composer-attachment:has(.composer-image-preview-trigger img)
+  > .composer-attachment-remove {
+  color: white;
+  mix-blend-mode: difference;
 }
 .kite-client .composer-attachment > .composer-attachment-remove:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 2px;
-  box-shadow: 0 0 0 4px #252525;
+  outline: 1px solid currentColor;
+  outline-offset: -3px;
 }
 .kite-client .composer-attachment-remove > svg {
   width: 12px;
   height: 12px;
+  opacity: 0.75;
+}
+.kite-client .composer-attachment-remove:is(:hover, :focus-visible) > svg {
+  opacity: 1;
 }
 .kite-client .composer-input-error {
   margin: 0 6px 6px;
@@ -1201,8 +1201,44 @@
 .kite-client .message-attachments-list::-webkit-scrollbar {
   display: block;
 }
-.kite-client .message-attachments-list > .composer-attachment {
-  border-radius: 12px;
+.kite-client :is(.composer, .message.user) .composer-attachment-name {
+  font-size: 12px;
+  line-height: 16px;
+}
+.kite-client :is(.composer, .message.user) .composer-attachment {
+  flex-basis: 100px;
+  min-height: 80px;
+}
+.kite-client :is(.composer, .message.user) .composer-attachment-preview > svg[data-document-icon] {
+  width: 34px;
+  height: 34px;
+}
+.kite-client :is(.composer, .message.user) .composer-attachment > .composer-attachment-preview {
+  flex: 1 0 32px;
+}
+.kite-client .composer .composer-image-preview-trigger {
+  height: 100%;
+}
+.kite-client
+  .composer
+  .composer-attachment:has(.composer-image-preview-trigger)
+  .composer-attachment-name,
+.kite-client .message.user .native-user-image .composer-attachment-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.kite-client .message.user .message-attachments-list {
+  align-items: center;
+}
+.kite-client .message.user .native-user-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .kite-client .message-attachments-navigation + .message-attachments-list {
   padding-bottom: 8px;

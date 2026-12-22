@@ -70,6 +70,7 @@ import { NativeWorkspaceRemovalPort } from '../workspace-removal';
 import { createNativeCallerGenerationOwner } from './contracts';
 import * as directoryOps from './directory';
 import * as observationOps from './observation';
+import { publishReferenceInputs } from './reference-inputs';
 import * as referencesOps from './references';
 import * as requestOps from './request';
 import * as sessionOps from './session';
@@ -629,6 +630,19 @@ export class NativeCaller {
       sharedWorktreesFrom?.conversation.worktrees,
       worktreesChanged,
       (request) => this.prepareProjectlessWorkspace(request),
+      async (request, draft) => {
+        for (const file of draft.outputFiles ?? [])
+          await this.prepareOfficeDraft(file, request.generation);
+        return publishReferenceInputs(
+          this,
+          request.generation,
+          request.creation.expectedStoreId,
+          request.creation.sessionId,
+          request.intent.commandId,
+          draft.references,
+          request.imageIds?.length ?? 0,
+        );
+      },
     );
     const current = () =>
       !this.closed && this.selected

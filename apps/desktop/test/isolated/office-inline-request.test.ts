@@ -38,13 +38,19 @@ function fixture() {
     close: () => win.close(),
   };
 }
-test('inline Office Enter captures one exact prompt; blank, repeat, synthetic and IME Enter do not submit', () => {
-  const f = fixture();
-  for (const value of ['', '   ']) {
+test('Office Enter accepts an empty selection comment or a long one without truncation', () => {
+  for (const value of ['', '   ', '评'.repeat(20000)]) {
+    const f = fixture();
+    expect(f.input.hasAttribute('maxlength')).toBe(false);
     f.input.value = value;
+    f.fire('input');
     f.fire('keydown', { key: 'Enter' });
-    expect(f.read().pending).toBeUndefined();
+    expect(f.read().pending).toEqual({ serial: 1, prompt: value.trim() });
+    f.close();
   }
+});
+test('inline Office Enter captures one exact prompt; repeat, synthetic and IME Enter do not submit', () => {
+  const f = fixture();
   f.input.value = '请精简这一段\n保留结论';
   f.fire('keydown', { key: 'Enter', target: f.win.document.querySelector('[data-cancel]') });
   expect(f.read().pending).toBeUndefined();
@@ -157,7 +163,10 @@ test('isolated Office IPC rejects hidden generic attachments and ordinary draft 
       ],
     },
   };
-  expect(decodeNativeRequest(request)).toBeDefined();
+  for (const content of ['', '评'.repeat(20000), request.officeDocument.content])
+    expect(
+      decodeNativeRequest({ ...request, officeDocument: { ...request.officeDocument, content } }),
+    ).toBeDefined();
   for (const intent of [
     { ...request.intent, files: [] },
     { ...request.intent, images: [] },
@@ -208,8 +217,8 @@ test('isolated Office chrome follows the client palette and platform font withou
   expect(value(officeChromeCss, 'office-font')).toBe('var(--font-ui)');
   expect(officeChromeCss).toContain('prefers-color-scheme: dark');
   expect(officeRequestHtml).not.toMatch(/<script|<link|url\(/i);
-  expect(officeRequestHtml).toContain(`border-radius:${value(shared, 'radius')}`);
-  expect(officeRequestHtml).toContain(`border-radius:${value(shared, 'button-radius')}`);
+  expect(officeRequestHtml).toContain('border-radius:22px');
+  expect(officeRequestHtml).toContain('border-radius:50%');
   for (const rule of [
     'button:hover:not(:disabled)',
     'button:active:not(:disabled)',
@@ -231,7 +240,8 @@ test('request form keeps the idle surface concise and keyboard help discoverable
   expect(f.input.getAttribute('aria-label')).toBe('修改要求');
   f.input.value = '修改';
   f.fire('keydown', { key: 'Enter' });
-  expect(f.win.document.querySelector('[role="status"]')?.textContent).toBe('正在发送…');
+  expect(f.win.document.querySelector('[role="status"]')?.textContent).toBe('');
+  expect(f.win.document.querySelector<HTMLButtonElement>('[data-draft]')?.disabled).toBe(true);
   f.settle(1, 'unknown');
   expect(f.win.document.querySelector('[role="status"]')?.textContent).toContain('不会重复发送');
   f.close();

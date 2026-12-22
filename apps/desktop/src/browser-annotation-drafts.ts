@@ -1,5 +1,4 @@
 import { displayText } from '@kite-ai/ui/desktop/messages';
-
 import type { AgentBrowserAnnotation, AgentBrowserView } from './agent-browser-view';
 import {
   type BrowserAnnotationCapture,
@@ -9,6 +8,7 @@ import {
   browserNoteWindowLimit,
   readBrowserAnnotations,
 } from './browser-annotation-content';
+import { type ContentReference, readContentReferences } from './content-references';
 import { inputImageChunkBytes } from './input-image-encoding';
 import type { NativeBridge } from './native-bridge';
 export type BrowserNoteInput = BrowserAnnotationCapture;
@@ -53,6 +53,7 @@ export type BrowserNoteDraft = BrowserNoteInput & {
   imageHash: string;
 };
 export type BrowserNoteBatch = {
+  references?: readonly ContentReference[];
   key: string;
   entries: readonly { id: string; version: number; imageId: string; imageHash: string }[];
 };
@@ -60,6 +61,43 @@ type Binding = BrowserNoteBatch & { phase: 'sending' | 'unknown' };
 
 /** Window-only, Session-scoped context. These historical refs never become browser commands. */
 export class BrowserAnnotationDrafts {
+  private referenceEditors = new Map<string, (id: string, anchor: DOMRect) => void>();
+  registerEditor(key: string, open: (id: string, anchor: DOMRect) => void) {
+    this.referenceEditors.set(key, open);
+    return () => {
+      if (this.referenceEditors.get(key) === open) this.referenceEditors.delete(key);
+    };
+  }
+  editReference(key: string, id: string, anchor: DOMRect) {
+    this.referenceEditors.get(key)?.(id, anchor);
+  }
+  forgetReferences(key: string) {
+    if (!this.blocked(key)) this.referenceDrafts.delete(key);
+  }
+  private referenceDrafts = new Map<string, readonly ContentReference[]>();
+  references(key: string) {
+    return this.referenceDrafts.get(key) ?? [];
+  }
+  // Only presentation moves at dispatch. Keep the exact draft for rejection and recovery.
+  visibleReferences(key: string) {
+    const refs = this.references(key);
+    return refs.length &&
+      [...this.bindings.values()].some(
+        (binding) =>
+          binding.key === key && binding.phase === 'sending' && binding.references === refs,
+      )
+      ? []
+      : refs;
+  }
+  referenceFields(key: string) {
+    const references = this.references(key);
+    return references.length ? { references } : {};
+  }
+  replaceReferences(key: string, refs: readonly ContentReference[]) {
+    if (this.closed || this.blocked(key)) throw Error('browser_notes_changed');
+    this.referenceDrafts.set(key, readContentReferences(refs));
+    this.changed();
+  }
   private drafts = new Map<string, BrowserNoteDraft[]>();
   private bindings = new Map<string, Binding>();
   private listeners = new Set<() => void>();
@@ -166,7 +204,13 @@ export class BrowserAnnotationDrafts {
       })),
     );
   }
-  restore(key: string, saved: readonly BrowserSavedAnnotation[] | undefined) {
+  restore(
+    key: string,
+    saved: readonly BrowserSavedAnnotation[] | undefined,
+    refs?: readonly ContentReference[],
+  ) {
+    if (!this.referenceDrafts.has(key) && refs?.length)
+      this.referenceDrafts.set(key, readContentReferences(refs));
     if (this.drafts.has(key)) return;
     const notes = readBrowserAnnotations(saved).map((note) => ({
       ...structuredClone(note),
@@ -188,6 +232,7 @@ export class BrowserAnnotationDrafts {
       throw Error('browser_notes_not_ready');
     return {
       key,
+      ...this.referenceFields(key),
       entries: this.get(key).map(({ id, version, imageId, imageHash }) => ({
         id,
         version,
@@ -197,7 +242,12 @@ export class BrowserAnnotationDrafts {
     };
   }
   bind(commandId: string, batch: BrowserNoteBatch) {
-    if (!batch.entries.length) return;
+    if (
+      batch.references !== this.referenceDrafts.get(batch.key) &&
+      (batch.references?.length || this.references(batch.key).length)
+    )
+      throw Error('browser_notes_changed');
+    if (!batch.entries.length && !batch.references?.length) return;
     if (
       this.closed ||
       this.blocked(batch.key) ||
@@ -215,6 +265,19 @@ export class BrowserAnnotationDrafts {
     )
       throw Error('browser_notes_changed');
     this.bindings.set(commandId, { ...batch, entries: [...batch.entries], phase: 'sending' });
+    this.changed();
+  }
+  restoreReferenceBinding(commandId: string, key: string, phase: string) {
+    const references = this.references(key);
+    if (!references.length || !['unknown', 'submitting'].includes(phase)) return;
+    const bound = this.bindings.get(commandId);
+    if (bound?.references) return;
+    this.bindings.set(commandId, {
+      key,
+      entries: bound?.entries ?? [],
+      references,
+      phase: 'unknown',
+    });
     this.changed();
   }
   restoreBinding(
@@ -245,6 +308,8 @@ export class BrowserAnnotationDrafts {
     const binding = this.bindings.get(commandId);
     if (!binding || (key !== undefined && binding.key !== key)) return;
     if (['accepted', 'applied', 'terminal'].includes(phase)) {
+      if (binding.references && binding.references === this.referenceDrafts.get(binding.key))
+        this.referenceDrafts.delete(binding.key);
       const submitted = new Set(binding.entries.map((entry) => `${entry.id}:${entry.version}`));
       const removed = this.get(binding.key).filter((item) =>
         submitted.has(`${item.id}:${item.version}`),
@@ -329,6 +394,8 @@ export class BrowserAnnotationDrafts {
   close() {
     this.closed = true;
     for (const rows of this.drafts.values()) for (const item of rows) this.release(item);
+    this.referenceDrafts.clear();
+    this.referenceEditors.clear();
     this.drafts.clear();
     this.bindings.clear();
     this.listeners.clear();

@@ -25,7 +25,7 @@ export default {
   'files': 'Files',
   'none': 'None',
   'attachmentDraftSaveUnconfirmedReopenChatAnd':
-    'Couldn’t confirm that the attachments were saved. Reopen the chat and check before sending.',
+    'Couldn’t confirm that the attachments were saved. Closing this window may lose unsent attachments.',
   'file404': 'File 404',
   'attachmentExpiredRemoveAndAddAgain': 'Attachment expired. Remove and add again.',
   'windowAttachmentLimitReachedRemoveAttachmentsIn':
@@ -69,7 +69,7 @@ export default {
   'anotherFirstMessageIsUnconfirmedNotSent':
     'Another chat’s first message is still unconfirmed. This message wasn’t sent. Your draft is preserved.',
   'draftSaveUnconfirmedNotSentKeepContent':
-    'Couldn’t confirm that the draft was saved. The message wasn’t sent. Keep the text and reopen the chat to check before retrying.',
+    'Couldn’t confirm that the draft was saved. The message wasn’t sent. Keep this window open, check the draft and retry.',
   'sessionCreatedFirstInputNotSentRetryHere':
     'Conversation created, but your first message was not sent. Retry here to keep this conversation.',
   'sendFailedSavedCredentialUnavailable':

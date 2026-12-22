@@ -381,9 +381,16 @@ export async function invoke(
       )
         throw new ClientError('input_queue_observation_unavailable');
       const journal = this.requireCaller();
-      await journal.prepare(sessionId, intent, undefined, async () => {
-        if (!stillSelected()) throw new ClientError('input_queue_observation_unavailable');
-      });
+      await journal.prepare(
+        sessionId,
+        intent,
+        undefined,
+        async () => {
+          if (!stillSelected()) throw new ClientError('input_queue_observation_unavailable');
+        },
+        undefined,
+        prepared.referenceSpan,
+      );
       this.changed();
       try {
         await journal.submit(intent.commandId);

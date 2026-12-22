@@ -1,3 +1,4 @@
+import { fitsInputEnvelope } from '@kite-ai/trajectory';
 import { ClientError } from './client-error';
 import type * as API from './generated/api';
 import { queryInput, requestValidators, responseValidators } from './generated/validators.js';
@@ -232,6 +233,12 @@ export function validateRequest(
   value: unknown,
 ): void {
   const validate = requestValidators[name];
+  if (
+    ['StartCommandRequest', 'SteerCommandRequest', 'FollowUpCommandRequest'].includes(name) &&
+    typeof (value as { content?: unknown })?.content === 'string' &&
+    !fitsInputEnvelope((value as { content: string }).content)
+  )
+    throw new ClientError('invalid_request');
   if (!validate(value)) throw new ClientError('invalid_request', `Invalid ${name} request.`);
   if (name === 'ProviderSettingsRequest' || name === 'ProviderSettingsOperation') {
     const operation =

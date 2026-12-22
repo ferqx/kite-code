@@ -1,10 +1,10 @@
 export default {
+  'referenceDraft': '下書きに追加',
   'webAnnotationSnapshot': 'ウェブ注釈-{id}-スナップショット.jpg',
   'pdfSelectionImage': 'PDF 選択範囲.png',
   'sending': '送信中…',
   'closeChangeRequest': '変更依頼を閉じる',
   'closeTheEditorWithoutWithdrawingTheSentRequest': '送信済みの依頼を取り消さずに入力を閉じる',
-  'maximum16000Characters': '最大 16,000 文字',
   'deliveryUnconfirmed':
     '送信結果を確認できません。チャットで元の依頼を確認してください。再送はしません。',
   'notSentCheckChatStatusAndTryAgain': '未送信です。チャットの状態を確認して再試行してください。',
@@ -175,7 +175,6 @@ export default {
   'highResolutionUnavailable': '高解像度を利用できません',
   'couldNotPlayAnimation': 'アニメーションを再生できません',
   'imagePreview': '画像プレビュー',
-  'selectUpTo256Cells': '最大 256 セルまで選択できます',
   'areaUnavailableSelectAgain': 'この範囲は利用できません。選択し直してください',
   'selectionTooLongSelectASmallerRange': '選択内容が長すぎます。範囲を狭めてください',
   'kiteCannotAccessDataSafely': 'Kite はデータに安全にアクセスできません',

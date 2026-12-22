@@ -1,7 +1,7 @@
 import type { ImagePreviewSource } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 import {
   encodeInputImageChunk,
   hashInputImage,
@@ -19,7 +19,11 @@ import {
   pendingAttachmentBytesMissing,
 } from './input-images-bridge';
 import type { NativeBridge } from './native-bridge';
-import { NativeImagePreviews } from './native-image-previews';
+import {
+  type ImagePreview,
+  NativeImagePreviews,
+  submissionThumbnailKey,
+} from './native-image-previews';
 import type { OutputDraftFile } from './output-files-bridge';
 
 type ImageDraft = {
@@ -95,6 +99,37 @@ export function useNativeInputImages(
   // biome-ignore lint/correctness/useExhaustiveDependencies: Every connection boundary retires its waiters.
   const preparationOwner = useMemo(() => new AbortController(), [bridge, generation, storeId]);
   const drafts = useRef(new Map<string, (ImageDraft | FileDraft)[]>());
+  const thumbnails = useRef(
+    new WeakMap<
+      ImageDraft,
+      { lease: ReturnType<NativeImagePreviews['draftThumbnail']>; hash: string; mediaType: string }
+    >(),
+  );
+  function setThumbnail(item: ImageDraft, preview: ImagePreview, hash: string, mediaType: string) {
+    const lease = previews.draftThumbnail(preview);
+    thumbnails.current.set(item, { lease, hash, mediaType });
+    item.url = lease.url;
+    item.previewFrame = preview.frame;
+  }
+  const releaseThumbnail = useCallback((item: ImageDraft) => {
+    thumbnails.current.get(item)?.lease.release();
+    thumbnails.current.delete(item);
+  }, []);
+  function submittedImages(sessionId: string, commandId: string, images: readonly ImageDraft[]) {
+    return images.map((image) => {
+      const thumbnail = thumbnails.current.get(image);
+      if (!thumbnail || image.abort.signal.aborted) return { name: image.name };
+      const thumbnailKey = submissionThumbnailKey(
+        sessionId,
+        commandId,
+        thumbnail.hash,
+        thumbnail.mediaType,
+        image.size,
+      );
+      thumbnail.lease.publish(thumbnailKey, window.document);
+      return { name: image.name, thumbnailKey };
+    });
+  }
   // Retain original Files under the existing draft budgets, never original URLs.
   // Stale UI callbacks only hold the item, not the removed File's bytes.
   const originals = useRef(new Map<ImageDraft, { file: Blob; mediaType: string; blob?: Blob }>());
@@ -131,7 +166,7 @@ export function useNativeInputImages(
         for (const image of images) {
           if (!('url' in image)) continue;
           image.abort.abort();
-          if (image.url) URL.revokeObjectURL(image.url);
+          releaseThumbnail(image);
           if (bridge && generation && storeId)
             void bridge
               .request({ method: 'input.images.release', generation, id: image.id })
@@ -141,7 +176,7 @@ export function useNativeInputImages(
       drafts.current.clear();
       savedScopes.current.clear();
     };
-  }, [bridge, generation, storeId, previews, preparationOwner]);
+  }, [bridge, generation, storeId, previews, preparationOwner, releaseThumbnail]);
   function all(key: string) {
     return drafts.current.get(key)?.filter((image) => image.generation === generation) ?? [];
   }
@@ -368,8 +403,7 @@ export function useNativeInputImages(
       item.previewSource = originalSource(key, item);
       const preview = await previews.prepare(blob, saved.hash!, item.abort.signal);
       if (alive()) {
-        item.url = URL.createObjectURL(preview.blob);
-        item.previewFrame = preview.frame;
+        setThumbnail(item, preview, saved.hash!, saved.mediaType!);
       }
     } catch {
       if (alive()) item.previewError = displayText('activity', 'previewUnavailable');
@@ -611,12 +645,17 @@ export function useNativeInputImages(
       signal.removeEventListener('abort', cancel);
     }
   }
+  function revisionForSend(key: string) {
+    const scope = savedScopes.current.get(key);
+    if (!scope || scope.error || !scope.ready) return;
+    const entries = document(key);
+    return entries.length && scope.signature === normalized(entries) ? scope.revision : undefined;
+  }
   function blocked(key: string, requiresRestore = false) {
     const scope = savedScopes.current.get(key);
     if (!scope) return requiresRestore;
     return (
       !scope.ready ||
-      !!scope.error ||
       !!scope.moving ||
       !!scope.recoveryErrors?.size ||
       !!scope.recoveryPending?.size
@@ -813,6 +852,7 @@ export function useNativeInputImages(
       id?: string;
       prepared?: boolean;
       output?: OutputDraftFile;
+      error?: string;
     }[],
   ) {
     if (
@@ -869,7 +909,7 @@ export function useNativeInputImages(
         image.abort.abort();
         originals.current.delete(image);
         image.previewSource = undefined;
-        if (image.url) URL.revokeObjectURL(image.url);
+        releaseThumbnail(image);
         if (bridge && generation)
           releases.push(() => {
             void bridge
@@ -1099,8 +1139,7 @@ export function useNativeInputImages(
               item.abort.signal,
             );
             if (!alive()) return;
-            item.url = URL.createObjectURL(preview.blob);
-            item.previewFrame = preview.frame;
+            setThumbnail(item, preview, hash, mediaType);
           } catch {
             if (!alive()) return;
             // Preview failure does not change or prevent the original image submission.
@@ -1134,7 +1173,7 @@ export function useNativeInputImages(
           if (!alive()) return;
           preparationFailures.current++;
           item.loading = false;
-          if (item.url) URL.revokeObjectURL(item.url);
+          releaseThumbnail(item);
           item.url = '';
           item.size = 0;
           originals.current.delete(item);
@@ -1309,8 +1348,10 @@ export function useNativeInputImages(
     fileReferences,
     validateAttachments,
     previews,
+    submittedImages,
     restore,
     flush,
+    revisionForSend,
     flushForQuit,
     blocked,
     restoreError,

@@ -21,6 +21,8 @@ export class NativeOfficeRequestView {
   private shown = true;
   private ready = false;
   private readonly window: NativeRootWindow;
+  private lastBounds?: Bounds;
+  private height = 54;
   private anchor: OfficeRequestAnchor;
   constructor(window: NativeRootWindow, anchor: OfficeRequestAnchor) {
     this.window = window;
@@ -75,9 +77,10 @@ export class NativeOfficeRequestView {
       this.view.setVisible(shown && this.ready);
   }
   bounds(bounds: Bounds, anchor?: OfficeRequestAnchor) {
+    this.lastBounds = bounds;
     if (anchor) this.anchor = { ...anchor };
     const width = Math.max(1, Math.min(420, bounds.width));
-    const height = Math.max(1, Math.min(194, bounds.height));
+    const height = Math.max(1, Math.min(this.height, bounds.height));
     const x = Math.max(0, Math.min(bounds.width - width, this.anchor.x));
     const below = this.anchor.y + this.anchor.height + 6;
     const y = Math.max(
@@ -94,11 +97,23 @@ export class NativeOfficeRequestView {
       height,
     });
   }
-  async read(): Promise<{ cancelled: boolean; pending?: { serial: number; prompt: string } }> {
+  async read(): Promise<{
+    cancelled: boolean;
+    pending?: { serial: number; prompt: string; draft?: true };
+  }> {
     if (!this.view || this.closed) return { cancelled: true };
-    return this.view.webContents.executeJavaScriptInIsolatedWorld(officeRequestWorld, [
-      { code: officeRequestReadScript },
-    ]);
+    const result = await this.view.webContents.executeJavaScriptInIsolatedWorld(
+      officeRequestWorld,
+      [{ code: officeRequestReadScript }],
+    );
+    if (this.lastBounds && Number.isFinite(result?.height)) {
+      const height = Math.max(54, Math.min(218, Math.ceil(result.height)));
+      if (height !== this.height) {
+        this.height = height;
+        this.bounds(this.lastBounds);
+      }
+    }
+    return result;
   }
   async settle(serial: number, outcome: OfficeRequestOutcome) {
     if (!this.view || this.closed) return;

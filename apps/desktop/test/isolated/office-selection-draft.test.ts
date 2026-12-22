@@ -41,7 +41,9 @@ test('selection context persists in exact draft proof and model projection witho
   const document = { content: 'Shorten this sentence.', outputFiles: [file] };
   const content = composeBrowserDraft(document);
   expect(content).toContain('Shorten this sentence.');
-  expect(content).toContain(hash);
+  expect(content).not.toContain(hash);
+  expect(content).not.toContain('SHA-256');
+  expect(browserDraftProofText(document)).toContain(hash);
   expect(content).toContain('/body/p[2]');
   expect(content).toContain('quoted');
   expect(document.content).toBe('Shorten this sentence.');
@@ -67,7 +69,7 @@ test('selection IPC rejects non-hash versions, extra capabilities, huge context,
     { ...file.context, sourceHash: '/etc/passwd' },
     { ...file.context, path: '/etc/passwd' },
     { ...file.context, editor: { editorId: 'editor', revision: 2, sourceHash: 'b'.repeat(64) } },
-    { ...file.context, selection: { ...file.context!.selection, text: 'x'.repeat(16001) } },
+    { ...file.context, selection: { ...file.context!.selection, text: 'x\0' } },
   ])
     expect(() =>
       decodeNativeRequest({
@@ -209,7 +211,7 @@ test('scope labels and sheet requests preserve precise file and sheet context wi
     }),
   ).toMatchObject({ context });
   expect(composeBrowserDraft({ content: '修改整表格式', outputFiles: [item] })).toContain(
-    '"scope":"sheet"',
+    'sheet="预算"',
   );
   for (const extra of [
     { range: 'A1' },
@@ -249,12 +251,12 @@ test('range decoder requires ordered complete unique bounded rectangles and exac
     [cells[1], cells[0], cells[2], cells[3]],
     cells.map((c, i) => (i ? c : { ...c, path: '/另一表/B2' })),
     cells.map((c, i) => (i ? c : { ...c, address: 'D2' })),
-    cells.map((c, i) => (i ? c : { ...c, value: 'x'.repeat(4097) })),
-    cells.map((c, i) => (i ? c : { ...c, formula: 'x'.repeat(4097) })),
+    cells.map((c, i) => (i ? c : { ...c, value: 'x\0' })),
+    cells.map((c, i) => (i ? c : { ...c, formula: 'x\0' })),
     cells.map((c, i) => (i ? c : { ...c, execute: true })),
   ])
     expect(valid({ cells: value })).toBe(false);
-  expect(valid({ cells: cells.map((c) => ({ ...c, value: '汉'.repeat(3000) })) })).toBe(false);
+  expect(valid({ cells: cells.map((c) => ({ ...c, value: '汉'.repeat(5000) })) })).toBe(true);
   expect(valid({ cells: cells.map((c) => ({ ...c, formula: 'SUM(A1)', value: '' })) })).toBe(true);
 });
 
@@ -276,7 +278,7 @@ test('Word preview page scope encodes bounded complete blocks and explicit HTML 
       content: '修改该预览页',
       outputFiles: [{ ...file, context: { sourceHash: hash, selection } }],
     }),
-  ).toContain('"pageBasis":"html-preview"');
+  ).toContain('previewPage="2"');
   for (const patch of [
     { pageBasis: 'native-word' },
     { page: 0 },
@@ -287,7 +289,7 @@ test('Word preview page scope encodes bounded complete blocks and explicit HTML 
     { blocks: [selection.blocks[0], selection.blocks[0]] },
     { blocks: [{ path: '/other/p[1]', text: 'x' }] },
     { blocks: [{ path: '/body/p[1]', text: 'x', offset: 1 }] },
-    { blocks: [{ path: '/body/p[1]', text: 'x'.repeat(16001) }] },
+    { blocks: [{ path: '/body/p[1]', text: 'x\0' }] },
     { start: { path: '/body/p[1]', offset: 0 } },
   ])
     expect(valid(patch)).toBe(false);
@@ -372,13 +374,13 @@ test('legacy sparse Excel is readable only as draft data, remains marked for res
   expect(composeBrowserDraft(removed)).toBe(doc.content);
 });
 
-test('historically valid long Chinese Word and PPT text keep their character budget while new scopes enforce byte limits', () => {
-  const text = '汉'.repeat(12000);
+test('long Word, PPT and Excel references keep full Chinese text', () => {
+  const text = '汉'.repeat(50000);
   for (const selection of [
     {
       kind: 'word' as const,
       start: { path: '/body/p[1]', offset: 0 },
-      end: { path: '/body/p[1]', offset: 12000 },
+      end: { path: '/body/p[1]', offset: text.length },
       text,
     },
     { kind: 'powerpoint' as const, slide: 1, objectPath: '/slide[1]/shape[1]', text },
@@ -400,7 +402,7 @@ test('historically valid long Chinese Word and PPT text keep their character bud
         blocks: [{ path: '/body/p[1]', text }],
       },
     }),
-  ).toBe(false);
+  ).toBe(true);
   const selection = {
     kind: 'excel',
     sheet: 'S',
@@ -411,7 +413,7 @@ test('historically valid long Chinese Word and PPT text keep their character bud
       value: '汉'.repeat(3000),
     })),
   };
-  expect(isOfficeEditContext({ sourceHash: hash, selection })).toBe(false);
+  expect(isOfficeEditContext({ sourceHash: hash, selection })).toBe(true);
   expect(
     readOutputDraftFiles([{ ...file, context: { sourceHash: hash, selection } }], {
       allowLegacyExcelRanges: true,
