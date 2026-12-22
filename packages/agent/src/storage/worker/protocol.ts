@@ -175,6 +175,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'readHistoricallyConfirmedImageMembers',
   'readImageWindowFacts',
   'getSessionTokenUsage',
+  'readContextCalibration',
   'getTurnContextModel',
   'listPendingTurnContexts',
   'readPendingTurnContext',

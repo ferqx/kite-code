@@ -273,6 +273,7 @@ describe('real unified SQLite Store', () => {
         'blob_ref',
         'change_event',
         'command',
+        'context_calibration',
         'context_snapshot',
         'event_history',
         'execution',

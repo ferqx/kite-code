@@ -18,11 +18,25 @@ const platformNames: Readonly<Record<string, string>> = {
   linux: 'Linux',
 };
 
+/** Only references to original Tool results are sealed, never paths or output copies. */
+export type WorktreeActivityReference = {
+  executionId: string;
+  messageId: string;
+  seq: string;
+};
+export type WorktreeActivity = {
+  directory: string;
+  status: 'created' | 'used';
+  priorRun?: true;
+};
+export type ModelTaskWorktree = WorktreeActivity & { branch: string | null };
+
 export interface ModelEnvironment extends WorkingEnvironment {
   projectRoot: string;
   cwd: string;
   checkout?: { directory: string; branch: string | null };
   permissionMode?: string;
+  taskWorktrees?: readonly ModelTaskWorktree[];
 }
 
 function shellName(shell: WorkingEnvironment['shell']) {
@@ -64,18 +78,34 @@ export function renderEnvironmentContext(
     git_branch: checkout?.branch === null ? 'detached HEAD' : checkout?.branch,
     permission_mode: facts.permissionMode,
   };
+  const field = (key: string, value: string, indent = '  ') =>
+    `${indent}<${key}>${value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('\r', '&#13;')
+      .replaceAll('\n', '&#10;')}</${key}>`;
+  const taskWorktrees = facts.taskWorktrees?.slice(0, 3) ?? [];
   return [
     '<environment_context>',
-    ...Object.entries(fields).flatMap(([key, value]) => {
-      if (!value) return [];
-      const text = value
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('\r', '&#13;')
-        .replaceAll('\n', '&#10;');
-      return [`  <${key}>${text}</${key}>`];
-    }),
+    ...Object.entries(fields).flatMap(([key, value]) => (value ? [field(key, value)] : [])),
+    ...(taskWorktrees.length || (checkout && checkout.directory !== cwd)
+      ? [
+          field('default_shell_cwd', cwd),
+          ...taskWorktrees.flatMap(({ directory, branch, status, priorRun }) => [
+            '  <task_worktree>',
+            field('directory', directory, '    '),
+            field('branch', branch ?? 'detached HEAD', '    '),
+            field('observed_action', status, '    '),
+            field('observation_scope', priorRun ? 'prior_run' : 'current_run', '    '),
+            '  </task_worktree>',
+          ]),
+          field(
+            'worktree_guidance',
+            'These are observed checkouts, not permissions or a directory switch. Prior-run observations are candidates only. Choose the checkout for the current task. When it differs from the default Shell directory, set workdir explicitly on each relevant Shell call and use absolute paths for file tools.',
+          ),
+        ]
+      : []),
     '</environment_context>',
   ].join('\n');
 }

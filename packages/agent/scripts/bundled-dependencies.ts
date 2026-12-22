@@ -6,7 +6,6 @@ export const agentBundledDependencies: readonly string[] = Object.freeze([
   '@modelcontextprotocol/core',
   'ajv',
   'drizzle-orm',
-  'gpt-tokenizer',
   'ignore',
   'minimatch',
   'yaml',

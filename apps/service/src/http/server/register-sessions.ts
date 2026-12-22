@@ -265,6 +265,7 @@ export function registerSessions(serviceHost: ReturnType<typeof createServer>) {
         workspaceId: query.workspaceId,
         rootUri: pathToFileURL(selected.root).href,
         revision: selected.revision,
+        epoch: selected.binding.epoch,
       }),
     );
   });
@@ -847,7 +848,8 @@ export function registerSessions(serviceHost: ReturnType<typeof createServer>) {
   });
   app.get('/v1/commands/:id', async (context) => {
     const result = await runtime.getCommand(context.req.param('id'));
-    if (!result) throw new HttpFailure('command_not_found', 404);
+    if (!result || String(result.kind) === 'desktop.worktree_handoff')
+      throw new HttpFailure('command_not_found', 404);
     return context.json(publicCommand(result));
   });
   app.get('/v1/runs/:id', async (context) => {

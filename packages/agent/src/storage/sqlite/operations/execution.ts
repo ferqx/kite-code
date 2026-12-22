@@ -12,6 +12,7 @@ import {
 import { settleAgentMessages } from '../agent-mail-operations';
 import { cancelWorkBody, undispatchedToolSettlement, userStopCommand } from '../cancel-operations';
 import { assertCurrentExecutionPurpose } from '../child-operations';
+import { learnAtSettlement, readCalibration } from '../context-calibration';
 import { readHistoricallyConfirmedImageMembers } from '../historical-image-members';
 import { verifyHostControlReads } from '../host-control-dispatch';
 import { closeUndispatchedApprovalAfterFailure } from '../interaction-operations';
@@ -389,6 +390,14 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
           'UPDATE execution SET completed_cursor=(SELECT last_change_cursor FROM storage_meta WHERE singleton=1) WHERE id=?',
           input.executionId,
         );
+        if (
+          input.calibrationSample &&
+          execution.kind === 'model' &&
+          status === 'succeeded' &&
+          execution.run_id !== null &&
+          !imageScope
+        )
+          learnAtSettlement(this, input.calibrationSample, result);
         for (const { member, result } of coveredEdits ?? []) {
           if (BigInt(member.resultRevision) >= 9223372036854775807n)
             throw new AgentError('sequence_exhausted');
@@ -492,6 +501,10 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
         );
       }
       return execution;
+    }
+    case 'readContextCalibration': {
+      this.identity(input.expectedStoreId);
+      return readCalibration(this, (args[0] as { key: string }).key);
     }
     case 'getSessionTokenUsage':
       return this.sessionTokenUsage(input.expectedStoreId, input.sessionId);

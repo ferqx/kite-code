@@ -189,10 +189,13 @@ export interface ExecutionScope {
   /** Core-verified prepared business projection and settled provider receipt; transient, never supplied by a Tool. */
   preparedContextBudget?: import('../../context-estimate').PreparedContextBudget;
   /** Verified retained output usage for a non-business model request in this Run. */
+  contextCalibration?: import('../../context-calibration/estimate').Calibration;
   contextMeasuredOutputs?: ReadonlyMap<string, number>;
   compressionId?: string;
   /** Original receipt to recheck when the summary replaces its history. */
   workspaceActivityId?: string;
+  /** Bounded original results covered by this compression checkpoint. */
+  worktreeActivityRefs?: readonly import('../../working-environment').WorktreeActivityReference[];
   /** Core-owned state at the boundary before this replaceable Model attempt. */
   continuation?: Json;
   run: RunRecord;

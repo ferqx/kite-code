@@ -1811,8 +1811,7 @@ export async function verifyColdSessionToolbarWidth(
           const detail = await tooltip.textContent();
           assert(detail?.includes('上下文占用'));
           assert(!detail?.includes('NaN') && !detail?.includes('undefined'));
-          if (mode === 'cache' || mode === 'none')
-            assert(detail?.includes('估算 未知 / 总量 未知'));
+          if (mode === 'cache' || mode === 'none') assert(detail?.includes('未知 / 未知'));
           await page.screenshot({
             path: path.join(artifact, `toolbar-${theme}-${width}-${mode}-tooltip.png`),
           });

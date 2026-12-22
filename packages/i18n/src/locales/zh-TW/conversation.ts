@@ -285,7 +285,6 @@ export default {
   'nextContextEstimateUsage': '下次請求上下文估算',
   'lastActualContextUnavailable': '上次實際輸入 {0}；下次估算未知；{1}',
   'estimatedContext': '上下文估算 {0}；{1}',
-  'reportedContext': '上下文實測基準 + 增量估算 {0}；{1}',
   'cacheHitRate': '快取命中率',
   'noData': '暫無資料',
   'totalHitsInputTokens': '累計命中 {0} / 輸入 {1} tokens',

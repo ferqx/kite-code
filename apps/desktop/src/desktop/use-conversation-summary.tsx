@@ -7,7 +7,6 @@ import { useNativeCacheMetrics } from '../native-cache-metrics';
 import { useNativeContextUsage } from '../native-context-usage';
 import { NativeDisplayCache } from '../native-display-cache';
 import { isNativeAskUserQuestion } from '../native-input';
-import { nativeModelScope } from '../native-model-picker';
 import { afterNativePresentation } from '../native-presentation-frame';
 import { NativeSessionRecovery } from '../native-session-recovery';
 import {
@@ -69,8 +68,6 @@ export function useConversationSummary(
     messages,
     resolvedChoice,
     modelChoices,
-    settingsRevision,
-    modelSnapshots,
     historyObservation,
     cachedComposer,
     workspaceSnapshots,
@@ -512,15 +509,6 @@ export function useConversationSummary(
     nextModelReady && currentModel?.choice?.modelId === selectedModelId
       ? currentModel?.choice
       : undefined;
-  const modelScope = nativeModelScope(
-    state?.generation ?? generation.current,
-    selection,
-    undefined,
-    String(settingsRevision),
-  );
-  const contextModel = modelSnapshots.current
-    .get(modelScope)
-    ?.models.find((model) => model.id === selectedModelId && model.enabled && model.configured);
   const contextUsage = useNativeContextUsage({
     bridge,
     generation: state?.generation ?? generation.current,
@@ -533,10 +521,6 @@ export function useConversationSummary(
     pauseReads:
       pauseUsageReads || (historyState.phase === 'loading' && historyObservation === 'pending'),
     suspended: settingsOpen || !!state?.callerUnavailable || !!state?.backgroundUnavailable,
-    modelRevision: settingsRevision,
-    modelId: selectedModelId,
-    modelBindingDigest: contextModel?.modelBindingDigest,
-    modelContextWindow: contextModel?.contextWindowTokens,
   });
   const updateContextEstimate = useEffectEvent(contextUsage.estimateReady);
   const usageLoadingAvailable =
@@ -578,12 +562,18 @@ export function useConversationSummary(
     ]);
   const currentWorkspaceGit = summaryWorkspace && displayedSelection?.workspaceGit;
   const previousWorkspaceGit = summaryKey ? workspaceSnapshots.current.get(summaryKey) : undefined;
+  const confirmingExecutionRoot =
+    previousWorkspaceGit?.executionRootEpoch !== undefined &&
+    !!displayedSelection &&
+    !displayedSelection.workspaceUnavailable &&
+    !currentWorkspaceGit;
   // An incomplete refresh of the same checkout can keep its display facts.
   // Opening the folder and reading changes still require the current observation.
   const workspaceGit =
     previousWorkspaceGit &&
-    (!currentWorkspaceGit ||
-      ((currentWorkspaceGit.branchPending || currentWorkspaceGit.stale) &&
+    ((!currentWorkspaceGit && !confirmingExecutionRoot) ||
+      (currentWorkspaceGit &&
+        (currentWorkspaceGit.branchPending || currentWorkspaceGit.stale) &&
         !currentWorkspaceGit.branch &&
         !currentWorkspaceGit.detached &&
         currentWorkspaceGit.executionRootUri === previousWorkspaceGit.executionRootUri &&
@@ -611,7 +601,15 @@ export function useConversationSummary(
       )?.status,
     ]),
   });
-  const worktreePair = relatedChanges.pair;
+  const candidatePair = relatedChanges.pair;
+  const worktreePair =
+    confirmingExecutionRoot ||
+    (currentWorkspaceGit?.executionRootEpoch !== undefined &&
+      candidatePair &&
+      candidatePair[candidatePair.current].executionRootUri !==
+        currentWorkspaceGit.executionRootUri)
+      ? undefined
+      : candidatePair;
   const executionCheckout = worktreePair?.[worktreePair.current];
   const [worktreeChoice, setWorktreeChoice] = useState<{
     scope: string;
@@ -637,8 +635,14 @@ export function useConversationSummary(
     state?.localFileReferences &&
     displayedSelection &&
     !displayedSelection.permissionUnavailable &&
-    !displayedSelection.workspaceUnavailable
-      ? sessionShellEnvironment(displayedSelection.session.id, messages, toolMessages.entries)
+    !displayedSelection.workspaceUnavailable &&
+    currentWorkspaceGit
+      ? sessionShellEnvironment(
+          displayedSelection.session.id,
+          messages,
+          toolMessages.entries,
+          currentWorkspaceGit.executionRootEpoch,
+        )
       : undefined;
   const activity =
     !worktreePair &&
@@ -736,6 +740,7 @@ export function useConversationSummary(
     enabled:
       observeChanges &&
       !coldPending &&
+      !confirmingExecutionRoot &&
       !previewActivity &&
       !worktreePair &&
       !relatedChanges.pending,
@@ -753,7 +758,7 @@ export function useConversationSummary(
     ]),
   });
   const workspaceChanges =
-    previewActivity || coldPending
+    previewActivity || coldPending || confirmingExecutionRoot
       ? { bridge, loading: true }
       : activity
         ? { ...observation, target: activity.checkout }
@@ -790,9 +795,10 @@ export function useConversationSummary(
     previousActivity.summary.changes?.branch === liveSummary.changes?.branch
       ? previousActivity.summary
       : undefined;
-  const summaryChanges = coldPending
-    ? { changes: undefined }
-    : (previewActivity?.summary ?? cachedSummary ?? liveSummary);
+  const summaryChanges =
+    coldPending || confirmingExecutionRoot
+      ? { changes: undefined }
+      : (previewActivity?.summary ?? cachedSummary ?? liveSummary);
   const summaryEnvironmentBranch =
     activityRoot || previewActivity ? summaryChanges.changes?.branch : undefined;
   useLayoutEffect(() => {

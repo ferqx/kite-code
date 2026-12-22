@@ -21,6 +21,7 @@ const measured = {
   outputTokens: 5,
   totalTokens: 20,
   cachedInputTokens: 7,
+  cacheWriteInputTokens: 2,
   reasoningTokens: 3,
   raw,
 };
@@ -30,6 +31,7 @@ test.each([
   'failed',
   'cancelled',
   'missing',
+  'conflict',
 ] as const)('SDK usage is retained through real SQLite completion and cold reads: %s', async (mode) => {
   const temporary = realpathSync(tmpdir());
   const root = realpathSync(mkdtempSync(join(temporary, 'kite-model-usage-')));
@@ -63,7 +65,12 @@ test.each([
               ],
               null,
             ) +
-            (mode === 'missing' ? '' : chunk([], raw)) +
+            (mode === 'missing'
+              ? ''
+              : mode === 'conflict'
+                ? chunk([], { prompt_tokens: 15, prompt_cache_hit_tokens: 7 }) +
+                  chunk([], { total_tokens: 10 })
+                : chunk([], raw)) +
             'data: [DONE]\n\n',
           { headers: { 'content-type': 'text/event-stream' } },
         );
@@ -119,6 +126,24 @@ test.each([
       commandId: 'work',
       request: { kind: 'run.start', content: 'Local fixture' },
     });
+    if (mode === 'failed') {
+      // A filtered stream fails the attempt and then waits for reconnect.
+      // Stop after its durable receipt, before a second attempt adds more usage.
+      const deadline = Date.now() + 4000;
+      while (
+        !(await runtime.getView('session')).executions.some(
+          (entry) => entry.kind === 'model' && entry.status === 'failed',
+        )
+      ) {
+        if (Date.now() >= deadline) throw Error('missing failed model receipt');
+        await Bun.sleep(20);
+      }
+      await runtime.cancelCommand({
+        ...input,
+        commandId: 'stop-reconnect',
+        targetCommandId: 'work',
+      });
+    }
     if (mode === 'cancelled') {
       await usageReceived;
       await runtime.cancelCommand({ ...input, commandId: 'cancel', targetCommandId: 'work' });
@@ -127,19 +152,20 @@ test.each([
     const view = await runtime.getView('session');
     const executions = view.executions.filter((entry) => entry.kind === 'model');
     expect(executions).toHaveLength(1);
-    expect(executions[0]!.status).toBe(mode === 'missing' ? 'succeeded' : mode);
-    const expected = mode === 'missing' ? { inputTokens: null, outputTokens: null } : measured;
+    const unknown = mode === 'missing' || mode === 'conflict';
+    expect(executions[0]!.status).toBe(unknown ? 'succeeded' : mode);
+    const expected = unknown ? { inputTokens: null, outputTokens: null } : measured;
     expect(executions[0]!.result).toMatchObject({ usage: expected });
     const cumulative = await store.getSessionTokenUsage({ expectedStoreId, sessionId: 'session' });
     expect(cumulative).toMatchObject({
       executionCount: 1,
-      missingInputCount: mode === 'missing' ? 1 : 0,
-      missingOutputCount: mode === 'missing' ? 1 : 0,
-      ...(mode === 'missing' ? {} : { inputTokens: 13, outputTokens: 5 }),
+      missingInputCount: unknown ? 1 : 0,
+      missingOutputCount: unknown ? 1 : 0,
+      ...(unknown ? {} : { inputTokens: 13, outputTokens: 5 }),
     });
     expect(view.sessionUsage).toEqual(cumulative);
     expect((await runtime.getSessionState('session')).sessionUsage).toEqual(cumulative);
-    expect(cumulative.cachedInputTokens).toBe(mode === 'missing' ? undefined : 7);
+    expect(cumulative.cachedInputTokens).toBe(unknown ? undefined : 7);
     expect(view.executions.some((entry) => entry.kind === 'tool')).toBe(false);
     expect(calls).toBe(1);
     await runtime.close();

@@ -61,9 +61,8 @@ function createProjectionWorker(activeTimeoutMs: number, idleMs?: number) {
     const instance = new Worker(
       `const { parentPort, workerData } = require('node:worker_threads');
        import(workerData).then(({
-         computeContextProjection, createContextObservationCounter, prewarmModelTokenizer
+         computeContextProjection, createContextObservationCounter
        }) => {
-         prewarmModelTokenizer();
          const count = createContextObservationCounter();
          parentPort.on('message', ({ id, input }) => {
            let result;

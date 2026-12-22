@@ -60,6 +60,8 @@ test('retained opaque reasoning across ordinary turns uses its original measured
       model,
       modelId: 'fixed',
       snapshot: {
+        contextTokenModelBindingDigest: (requests.length ? 'b' : 'a').repeat(64),
+        modelBindingDigest: 'c'.repeat(64),
         configuration: {
           models: [
             {
@@ -110,6 +112,20 @@ test('retained opaque reasoning across ordinary turns uses its original measured
       requests[1]!.messages,
     );
     expect(measured.get(prior.id)).toBe(100);
+    const changedPreset = structuredClone(run.configuration) as {
+      snapshot: { modelBindingDigest?: string };
+    };
+    for (const digest of ['d'.repeat(64), 'invalid', undefined]) {
+      if (digest === undefined) delete changedPreset.snapshot.modelBindingDigest;
+      else changedPreset.snapshot.modelBindingDigest = digest;
+      const mismatch = await readMeasuredContinuationOutputs(
+        runtime,
+        { ...run, configuration: changedPreset },
+        'fixed',
+        requests[1]!.messages,
+      );
+      expect(mismatch.has(prior.id)).toBe(false);
+    }
     const raw = estimateModelContext(requests[1]!).estimate.totalInputTokens;
     const calibrated = estimateModelContext(requests[1]!, undefined, undefined, undefined, measured)
       .estimate.totalInputTokens;

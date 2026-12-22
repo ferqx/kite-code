@@ -209,6 +209,7 @@ export const schemas = {
     cancelWithParent: z.boolean().optional(),
     toolCallId: z.string().min(1).max(512).optional(),
     toolInput: json.optional(),
+    executionRootEpoch: sequence.optional(),
     mcpDisplay: z
       .object({
         server: z.string().max(128),

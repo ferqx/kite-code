@@ -178,7 +178,7 @@ Windows 桌面 [Shell 偏好和会话绑定](src/storage/sqlite/desktop-shell.ts
 - [Files 原生模块](native/files/README.md)：固定 cap-std／napi-rs 的 Node-API 能力 owner，官方 SDK 补齐 Windows 完整身份、句柄发布及关闭未知；build 携带固定原生资产，运行期无编译或旧 FFI 回退。
 - [Artifact 入口](src/artifacts/README.md)：不可变文件先发布，再事务登记原 Store、主体、Session 与准确授权 scope；相同 hash 不授予其他 scope 读取资格。
 - [完整 Model 正文与实际输入检查](src/model-body/README.md)：原产物正文与大 Model/Auto 请求以准确 scope 的不可变 Artifact 交接，Provider 前完整展开并核实 hash；只读原 Execution 请求及固定上界调用目录不捕获现在来源、不初始化 Provider，Worker 仍使用有限传输。
-- [上下文显示估算](src/context-estimate.ts)：独立 `@kite-ai/agent/context-estimate` 纯函数，沿原 cl100k 计数消息、调用与工具 Schema。每次估算按不拆 Unicode scalar 的最多 1024 个 UTF-16 code unit 分块，完整计入全部原字符；短文本保持原计数，长文本块边界允许近似差异。单次最多 128 块的局部缓存避免连续重复大段触发 BPE 病态耗时，调用结束不保留文本。取舍见[估算分块](../../.agents/notes/implemented/bug-fix/2026-10-15-context-estimate-bounded-tokenization.md)。最近请求显示优先取准确原请求已返回的输入统计，该 leaf 提供缺失时的独立本地估算；容量只接原冻结模型的明确窗口／输出预算，不猜容量、不修改请求或取得派发资格，累计 Provider 用量不代替当前请求大小。
+- [上下文显示估算](src/context-estimate.ts)：独立 `@kite-ai/agent/context-estimate` 纯函数，按[冻结模型与估算规则](src/context-estimate.README.md)计数消息、调用与工具 Schema。已保留的推理输出按实际执行配置核对原始回执。回合估算在保存与冷读取时均核对实测来源及计数关系。自动压缩预检和发送前检查共用[决策输入](src/runtime/decision-input.ts)，历史重建与实际执行共用 Shell 完成记录处理。每次估算按不拆 Unicode scalar 的最多 1024 个 UTF-16 code unit 分块，完整计入全部原字符；短文本保持原计数，长文本块边界允许近似差异。单次最多 128 块的局部缓存避免连续重复大段触发 BPE 病态耗时，调用结束不保留文本。取舍见[估算分块](../../.agents/notes/implemented/bug-fix/2026-10-15-context-estimate-bounded-tokenization.md)。最近请求显示优先取准确原请求已返回的输入统计，该 leaf 提供缺失时的独立本地估算；容量只接原冻结模型的明确窗口／输出预算，不猜容量、不修改请求或取得派发资格，累计 Provider 用量不代替当前请求大小。
 - [Model 用量结算](src/execution/index.ts)消费独立 `usage` 快照，在成功、失败和取消结果中保存已收统计及原始明细；用量不授予成功终态或 Tool 派发资格。未收到的字段仍未知，无 SQL baseline／公开 HTTP schema 变更。真实 SDK→Core→SQLite→冷只读的[回归](test/isolated/execution/model-usage.test.ts)核四种结算；算法与取舍归 [AI owner](../ai/README.md)及[用量决定](../../.agents/notes/implemented/bug-fix/2026-10-16-provider-token-accounting.md)。
 - [完整 Model 输出](src/model-output/README.md)：原 Execution linked segments 的完整 EOF、历史展开与 child 正文；私有 reviewer 另封存有限答案凭据，最终 Store 只核原 descriptor 和不可变登记，不以 preview 代替全文。
 - [Task 入口](src/extensions/task/README.md)与[Shell Tools](src/tools/shell.README.md)：可信角色和原 Job 的普通控制工具，使用同一受控 operations；容量、输入与实际执行资格由 owner 记录。
@@ -501,6 +501,8 @@ Store 的锁与事务见[存储 owner](src/storage/README.md)。[Runtime 实测]
 [执行器](src/execution/index.ts)按同一自适应节奏同时保存 small reasoning 和 content；失败保留实际前缀，未完整 Tool 参数仍不派发。optional reasoning 使用原 JSON message bytes，不改 DDL／format／备份合同，完整 reader 仍核原 scope／hash。Runtime 仅对实际压缩 Session 临时保存 preparing／summarizing／validating，公开 View 按原 active Run／Store投影，finally 清除；冷状态不造阶段。[真实 reasoning](test/isolated/model-output/live-reasoning.test.ts)及[压缩进度](test/isolated/context/compression-progress.test.ts)覆盖这两项来源。
 
 上下文的累计实际用量、最近请求实际输入与下一请求预算分别核对。普通回合结算时计算并保存可核实的估算，当前窗口未变时从该记录读取。实时重建复用封存输入的工具正文，核对原执行、不可变终态和消息来源。主／子 Loop 与 step 工具共用同一路径。Core 基线、完整累计 SQL、只读预测 API 与压缩交接归[上下文统计与预算](src/context-estimate.README.md)。
+
+正式运行使用[字符特征](src/context-calibration/measure.ts)和[校准器](src/context-calibration/estimate.ts)，在模型结果提交时保存数值参数。[回归](test/isolated/context/calibration-persistence.test.ts)核对重开与连接隔离。[离线拟合](scripts/context-calibration/prior.ts)和[回放参数库](scripts/context-calibration/store.ts)仅用于离线验证，不打开生产数据库。
 
 活动Run的有限可信控制Action与只读work资格候选见[生命周期](src/lifecycle.README.md#活动run的有限控制响应候选)。它保留原owner和正常鉴权，禁止新工作，普通Action仍串行；不是新的Browser业务内核或通用并发入口。异步人工请求的耐久记录/响应Job/result.include来源和失效政策归[Browser owner](src/tools/browser/README.md#异步人工交接候选未发布)。
 

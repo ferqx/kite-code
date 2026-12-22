@@ -294,7 +294,6 @@ export default {
   'nextContextEstimateUsage': '다음 요청 컨텍스트 추정',
   'lastActualContextUnavailable': '이전 실제 입력 {0}; 다음 추정 없음; {1}',
   'estimatedContext': '예상 컨텍스트 {0}, {1}',
-  'reportedContext': '컨텍스트 실측 기준 + 추가 추정 {0}, {1}',
   'cacheHitRate': '캐시 적중률',
   'noData': '데이터 없음',
   'totalHitsInputTokens': '누적 적중 {0} / 입력 {1} 토큰',

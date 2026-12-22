@@ -466,8 +466,9 @@ export async function startObservation(this: NativeCaller) {
               change.sessionId === this.selected &&
               change.type === 'session.execution_root.changed'
             ) {
-              await this.workspaceChanges.invalidateExecutionRoot().catch(() => {});
+              const invalidate = this.workspaceChanges.invalidateExecutionRoot();
               if (this.localFileReferences) this.changed();
+              await invalidate.catch(() => {});
             }
             const outputDisplayChanged = this.outputDisplayVersions.changed(change, outputRecord);
             const outputSourceChanged =

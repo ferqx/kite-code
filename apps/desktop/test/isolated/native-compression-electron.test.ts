@@ -38,7 +38,7 @@ async function bounded<T>(promise: Promise<T>, milliseconds = 15000) {
   }
 }
 test.skipIf(process.platform !== 'darwin')(
-  'actual Electron preserves focused compression and cold history, then switches the context window and composer summary model',
+  'actual Electron preserves focused compression and cold history, and retains the window until compression with the newly selected model',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-native-compression-')),
       barrier = gate(),

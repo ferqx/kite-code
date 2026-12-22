@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -1220,6 +1220,202 @@ test('search_tools type skill discovers new user Skills and withdraws disabled o
     expect(JSON.stringify(f.records[0]!.tools)).toContain('search_tools');
     expect(JSON.stringify(f.records[0]!.messages)).not.toContain('AlphaGuide');
     expect(JSON.stringify(f.records[1]!.messages)).toContain('AlphaGuide');
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('search_tools explicitly inspects project Skill aliases without admitting or exposing other Skills', async () => {
+  const f = await fixture();
+  try {
+    const personal = join(f.userRoot, 'skills', 'private-catalogue');
+    mkdirSync(personal, { recursive: true });
+    writeFileSync(
+      join(personal, 'SKILL.md'),
+      '---\nname: private-catalogue\ndescription: SECRET_DESCRIPTION\n---\nSECRET_BODY',
+    );
+    mkdirSync(join(f.workspace, 'pinned'));
+    writeFileSync(
+      join(f.workspace, 'pinned', 'SKILL.md'),
+      '---\nname: pinned\ndescription: wrong version\n---\nPINNED_BODY',
+    );
+    symlinkSync(
+      join(f.workspace, 'alpha'),
+      join(f.workspace, 'shared'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    writeFileSync(
+      f.configPath,
+      JSON.stringify({
+        ...f.config,
+        skillSources: [
+          { id: 'first-pinned', path: 'alpha', digest: 'f'.repeat(64) },
+          { id: 'later-alias', path: 'shared' },
+          { id: 'independent', path: 'beta' },
+          { id: 'off', path: 'missing-disabled', enabled: false },
+          { id: 'broken-alias', path: 'missing' },
+          { id: 'locked', path: 'pinned', digest: 'f'.repeat(64) },
+          { id: 'outside', path: personal },
+        ],
+      }),
+    );
+    let n = 0;
+    const search = async (input: Json, state: 'succeeded' | 'failed' = 'succeeded') => {
+      f.search(input);
+      const commandId = `inspect-${++n}`;
+      await f.runtime.submitCommand({
+        ...f.base,
+        commandId,
+        request: { kind: 'run.start', content: 'Inspect project Skill aliases and their status.' },
+      });
+      const command = await f.runtime.waitForCommand(commandId);
+      expect(command.status).toBe('applied');
+      const runId = (command.receipt as { runId: string }).runId;
+      const call = (await f.store.listExecutions('s', 100)).find(
+        (entry) => entry.runId === runId && entry.definitionId === 'skills.search',
+      );
+      expect(call?.status).toBe(state);
+      const result = (call!.result as { content: string }).content;
+      return state === 'succeeded' ? JSON.parse(result) : result;
+    };
+    const exactPage = await search({ inspect: 'project' });
+    expect(exactPage).toEqual({
+      source: 'project_skill_diagnostics',
+      items: [
+        {
+          scope: 'project',
+          alias: 'broken-alias',
+          state: 'unavailable',
+          reason: 'skill_unavailable',
+        },
+        {
+          scope: 'project',
+          alias: 'first-pinned',
+          state: 'unavailable',
+          reason: 'duplicate_skill_location',
+        },
+        { scope: 'project', alias: 'independent', state: 'available', reason: null },
+        {
+          scope: 'project',
+          alias: 'later-alias',
+          state: 'unavailable',
+          reason: 'duplicate_skill_location',
+        },
+        {
+          scope: 'project',
+          alias: 'locked',
+          state: 'unavailable',
+          reason: 'skill_version_changed',
+        },
+        { scope: 'project', alias: 'off', state: 'disabled', reason: null },
+      ],
+      next_cursor: null,
+    });
+    const first = await search({ inspect: 'project', limit: 1 });
+    expect(first.items).toEqual(exactPage.items.slice(0, 1));
+    expect((await search({ inspect: 'project', cursor: first.next_cursor })).items).toEqual(
+      exactPage.items.slice(1),
+    );
+    expect(await search({ cursor: first.next_cursor }, 'failed')).toBe(
+      'skill_search_cursor_invalid',
+    );
+    expect((await search({ inspect: 'project', query: 'PINNED' })).items).toEqual([
+      exactPage.items[1],
+    ]);
+    const ordinary = await search({ query: 'guidance' });
+    expect(ordinary).toMatchObject({
+      source: 'skill_guides',
+      items: [{ skill_id: 'independent' }],
+    });
+    expect(ordinary.items).toHaveLength(1);
+    expect(JSON.stringify(f.records[0]!.tools)).toContain('"inspect"');
+    expect(JSON.stringify(f.records.map(({ messages }) => messages))).not.toContain('PINNED_BODY');
+    f.load('later-alias');
+    const loadCommand = 'inspect-no-load';
+    await f.runtime.submitCommand({
+      ...f.base,
+      commandId: loadCommand,
+      request: { kind: 'run.start', content: 'Try loading the unavailable alias.' },
+    });
+    const loadReceipt = await f.runtime.waitForCommand(loadCommand);
+    const loadRunId = (loadReceipt.receipt as { runId: string }).runId;
+    const load = (await f.store.listExecutions('s', 100)).find(
+      (entry) => entry.runId === loadRunId && entry.definitionId === 'skills.load',
+    );
+    expect(load?.status).toBe('failed');
+    expect(existsSync(join(f.workspace, '..', 'script-effect'))).toBe(false);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('desktop reports an installed disabled project Skill without exposing or loading it', async () => {
+  const f = await fixture(false, true);
+  try {
+    const folder = join(f.workspace, '.kite-code');
+    const projectSkill = join(folder, 'skills', 'paused');
+    const personal = join(f.userRoot, 'skills', 'personal-skill');
+    mkdirSync(projectSkill, { recursive: true });
+    mkdirSync(personal, { recursive: true });
+    writeFileSync(
+      join(projectSkill, 'SKILL.md'),
+      '---\nname: paused\ndescription: Project instructions\n---\nPAUSED_SKILL_BODY',
+    );
+    writeFileSync(
+      join(personal, 'SKILL.md'),
+      '---\nname: personal-skill\ndescription: User instructions\n---\nPERSONAL_SKILL_BODY',
+    );
+    writeFileSync(
+      join(folder, 'kite-code.jsonc'),
+      JSON.stringify({
+        skillSources: [{ id: 'paused', path: '.kite-code/skills/paused', enabled: false }],
+      }),
+    );
+    const invoke = async (commandId: string, definitionId: 'skills.load' | 'skills.search') => {
+      await f.runtime.submitCommand({
+        ...f.base,
+        commandId,
+        request: { kind: 'run.start', content: 'Check workspace Skill availability.' },
+      });
+      const receipt = await f.runtime.waitForCommand(commandId);
+      expect(receipt.status).toBe('applied');
+      const { runId } = receipt.receipt as { runId: string };
+      const execution = (await f.store.listExecutions('s', 100)).find(
+        (entry) => entry.runId === runId && entry.definitionId === definitionId,
+      );
+      expect(execution).toBeDefined();
+      return {
+        status: execution!.status,
+        content: (execution!.result as { content: string }).content,
+      };
+    };
+    f.search({ inspect: 'project' });
+    const diagnostic = await invoke('diagnose-paused', 'skills.search');
+    expect(diagnostic.status).toBe('succeeded');
+    expect(JSON.parse(diagnostic.content)).toEqual({
+      source: 'project_skill_diagnostics',
+      items: [
+        { scope: 'project', alias: 'alpha', state: 'available', reason: null },
+        { scope: 'project', alias: 'beta', state: 'available', reason: null },
+        { scope: 'project', alias: 'paused', state: 'disabled', reason: null },
+      ],
+      next_cursor: null,
+    });
+
+    f.search({});
+    const ordinary = await invoke('search-paused', 'skills.search');
+    expect(ordinary.status).toBe('succeeded');
+    const ids = JSON.parse(ordinary.content).items.map(
+      ({ skill_id }: { skill_id: string }) => skill_id,
+    );
+    expect(ids).not.toContain('paused');
+    expect(ids).not.toContain('project-skill.paused');
+    expect(ids).toContain('user-skill.personal-skill');
+
+    f.load('paused');
+    const load = await invoke('load-paused', 'skills.load');
+    expect(load).toEqual({ status: 'failed', content: 'skill_disabled' });
+    expect(JSON.stringify(f.records)).not.toContain('PAUSED_SKILL_BODY');
   } finally {
     await f.close();
   }

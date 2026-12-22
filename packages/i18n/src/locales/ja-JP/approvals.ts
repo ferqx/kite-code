@@ -185,8 +185,7 @@ export default {
   'lastActualInputTokens': '前回の実測入力 {0} トークン',
   'previousContextEstimate': '前回の推定{0}（更新待ち）',
   'previousEstimatedTotalTokens': '前回の推定 {0} / 合計 {1} トークン（更新待ち）',
-  'estimatedTotalTokens': '推定 {0} / 合計 {1} トークン',
-  'reportedTotalTokens': '実測ベースライン + 増分推定 {0} / 合計 {1} トークン',
+  'contextTokenCounts': '{0} / {1} トークン',
   'contextBreakdownLocalEstimate':
     '内訳は独立したローカル推定値のため、実測ベースラインの合計とは一致しない場合があります。',
   'planReview': 'プランの確認',

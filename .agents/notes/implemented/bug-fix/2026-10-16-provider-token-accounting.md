@@ -10,10 +10,12 @@ TUI 把准确原请求的本地 cl100k 估算作为唯一上下文数值；通�
 
 ## Decision
 
-- AI 的中立 `usage` 事件独立传递已收到的单次请求统计快照，`finish` 继续代表完整响应。重复快照替换而不累计；Core 不从统计生成成功、工具调用或派发资格，已收快照可随 failed／cancelled 结果保存。
+2026-12-22 更新：保留原始回执、来源校验和有限分块的决定，以下早期固定词表回退已被[自适应统计](../../../../packages/agent/src/context-estimate.README.md)替代。标准协议能统一部分用量字段，不能推导第三方模型的分词规则。以实际输入校准字符特征，按冻结连接隔离参数，在原成功结算事务内学习，避免跨模型污染和重复结算。冷启动和无可靠用量仍可能低估，只给自动压缩另加余量，保留服务商明确超窗时的有界恢复。回放中留出整个模型的输入与普通已校准输入误差不同，继续分开验收。
+
+- AI 的中立 `usage` 事件独立传递已收到的单次请求统计快照，`finish` 继续代表完整响应。同一次请求的分片回执按字段更新，重复快照不累计。新总量可以单独否定先前的输入或输出，不能靠相减推造缺项。回合落库和读取还要核对原执行，避免加总自洽却引用错误的基线；Core 不从统计生成成功、工具调用或派发资格，已收快照可随 failed／cancelled 结果保存。
 - 兼容绑定从 SDK raw chunk 仅捕获原 `usage` 叶子。保留原 `total_tokens` 和完整原明细，不复制消息、headers、凭据或其他响应字段。标准缓存字段优先，缺失时回退 `prompt_cache_hit_tokens`；明确 0 有效，无效 normalized 数值保持未知，原始明细仍可核对。任意外部 SDK Model 沿其明确 normalized usage／raw，不猜协议。
 - TUI 仍核准确 Store／Session／Run／Model 输入身份与冻结容量，分子优先采用同原 Execution 的非负安全整数 `inputTokens`；该请求缺失时用原本地估算。不可变输入缓存与实测用量观察分开，状态变化后可更新；下一调用没有统计时不借上一调用的值。累计当前已核 View 的测量按原 Execution 去重，包含有已收输入统计的失败／取消尝试，不声称账户完整消费。
-- 保留当前 `gpt-tokenizer` cl100k 分块作为回退，不在本次任务中自动换词表或引入远程预计数。2026-10-16 核对到该库 [4.0.0 发布](https://github.com/niieani/gpt-tokenizer/releases/tag/4.0.0)，但新版本不使 cl100k 自动适用于第三方模型。[OpenAI 的词表映射](https://github.com/openai/tiktoken/blob/main/tiktoken/model.py)和 [DeepSeek 用量说明](https://api-docs.deepseek.com/quick_start/token_usage/)分别说明模型／分词差异及实际统计的范围；精确本地计数还需要该具体模型的词表和请求模板。原[有限分块决定](2026-10-15-context-estimate-bounded-tokenization.md)继续约束回退路径。
+- 早期实现保留 `gpt-tokenizer` cl100k 分块作为回退，不在本次任务中自动换词表或引入远程预计数。2026-10-16 核对到该库 [4.0.0 发布](https://github.com/niieani/gpt-tokenizer/releases/tag/4.0.0)，但新版本不使 cl100k 自动适用于第三方模型。[OpenAI 的词表映射](https://github.com/openai/tiktoken/blob/main/tiktoken/model.py)和 [DeepSeek 用量说明](https://api-docs.deepseek.com/quick_start/token_usage/)分别说明模型／分词差异及实际统计的范围；精确本地计数还需要该具体模型的词表和请求模板。原[有限分块决定](2026-10-15-context-estimate-bounded-tokenization.md)继续约束回退路径。
 
 ## Alternatives considered
 

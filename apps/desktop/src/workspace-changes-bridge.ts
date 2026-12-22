@@ -62,6 +62,7 @@ export const WORKSPACE_CHANGE_LIMIT = 16_000;
 export type NativeWorkspaceGitStatus = {
   executionRootUri: string;
   executionRootRevision?: string;
+  executionRootEpoch?: string;
   filesRevision?: number;
   repository: boolean;
   branch?: string;

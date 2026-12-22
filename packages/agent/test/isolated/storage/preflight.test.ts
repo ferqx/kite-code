@@ -411,6 +411,10 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     new URL('../../../src/storage/migrations/0020-event-lookup-indexes.sql', import.meta.url),
     join(packageRoot, 'dist/storage/migrations/0020-event-lookup-indexes.sql'),
   );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0021-context-calibration.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0021-context-calibration.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

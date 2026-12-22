@@ -42,7 +42,7 @@ import {
   reasoningEfforts,
 } from './request-snapshot';
 import { discoveryPlan, supportsResponsesToolSearch } from './tool-discovery';
-import { compatibleModelUsage, sdkModelUsage } from './usage';
+import { compatibleModelUsage, sdkModelUsage, streamModelUsage } from './usage';
 import { boundSearchResponse, NativeWebSearchStream } from './web-search';
 
 export { type ReasoningEffort, reasoningEffortLevels, reasoningEfforts } from './request-snapshot';
@@ -774,22 +774,21 @@ export function createSdkModelAdapter(options: {
                 for (const observation of search.read(value))
                   yield { type: 'web_search', observation };
               if (provider) readToolPositions(value, provider.protocol, recordPosition);
-              if (
-                value !== null &&
-                typeof value === 'object' &&
-                'usage' in value &&
-                value.usage !== null &&
-                typeof value.usage === 'object' &&
-                !Array.isArray(value.usage)
-              ) {
-                recordedUsage = compatibleModelUsage(value.usage);
+              const snapshot =
+                (provider?.protocol === 'responses' &&
+                  wireObject(wireObject(frame?.response)?.usage)) ||
+                wireObject(frame?.usage);
+              if (snapshot && Object.keys(snapshot).length) {
+                recordedUsage = streamModelUsage(recordedUsage, snapshot, provider?.protocol);
                 yield { type: 'usage', usage: recordedUsage };
               }
               break;
             }
             case 'finish-step':
               if (!recordedUsage) {
-                recordedUsage = sdkModelUsage(part.usage);
+                recordedUsage = provider
+                  ? compatibleModelUsage(undefined)
+                  : sdkModelUsage(part.usage);
                 yield { type: 'usage', usage: recordedUsage };
               }
               break;
@@ -885,7 +884,9 @@ export function createSdkModelAdapter(options: {
                 yield { type: 'text_delta', text: suffix };
               }
               finished = true;
-              const usage = recordedUsage ?? sdkModelUsage(part.totalUsage);
+              const usage =
+                recordedUsage ??
+                (provider ? compatibleModelUsage(undefined) : sdkModelUsage(part.totalUsage));
               if (provider)
                 callIds.sort((left, right) => positions.get(left)! - positions.get(right)!);
               const calls = callIds.map((id) => completedCalls.get(id)!);
@@ -1213,13 +1214,17 @@ export function createCompatibleModelBinding(options: {
             const input = measured.inputTokens ?? undefined;
             const output = measured.outputTokens ?? undefined;
             const cached = measured.cachedInputTokens;
+            const written = measured.cacheWriteInputTokens;
             const reasoning = measured.reasoningTokens;
             return {
               inputTokens: {
                 total: input,
-                noCache: input !== undefined && cached !== undefined ? input - cached : undefined,
+                noCache:
+                  input !== undefined && cached !== undefined && written !== undefined
+                    ? input - cached - written
+                    : undefined,
                 cacheRead: cached,
-                cacheWrite: undefined,
+                cacheWrite: written,
               },
               outputTokens: {
                 total: output,

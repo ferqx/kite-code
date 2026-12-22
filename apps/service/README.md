@@ -76,7 +76,7 @@ Windows 配套 Node Service 的普通、可搬移 SDK 模型连接由[当前 Ser
 
 原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文与本地执行共用[保存条件](../../packages/agent/src/model-checkpoint.ts)，首段正文立即提交，后续按已保存长度合并，结束时提交剩余正文。检查点通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、本机 OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
 
-Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发出后，Service 直接向估算 Worker 投递固定输入，核对统计分项和压缩计算结果。启动验证失败时注销计算回调，记录 `context_projection_worker_failed`，后续请求沿用 Core 本地计算。正常运行期间的队列饱和、取消与待重试估算仍遵守原有边界。读取同一版本的估算请求共享后台工作。Service 核对快照并组装输入后，把纯分词及分类交给有界计算 Worker。压缩计算优先取得下一执行位置，统计取消或失败保留待估算事实，供后续读取或重启恢复。已准入请求的统计快照、分块索引和文件引用沿各自的只读队列核实。 [计算调度](src/context-projection-worker.ts) · [凭据事务及重放条件](../../packages/agent/src/storage/sqlite/turn-context-estimates.ts) · [设计剩余范围](../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
+默认压缩器复用 Core 的原请求预测，独立调用缺少预测时才自行组装计数输入。自动压缩在 Core 预测之上单独检查安全余量。可压缩性判断、固定内容、摘要替换和展开预检通过同一计数入口接收 Core 提供的冻结校准状态。发布对比保留未加余量的触发测量与同口径本地对比。Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发出后，Service 直接向估算 Worker 投递固定输入，核对统计分项和压缩计算结果。启动验证失败时注销计算回调，记录 `context_projection_worker_failed`，后续请求沿用 Core 本地计算。正常运行期间的队列饱和、取消与待重试估算仍遵守原有边界。读取同一版本的估算请求共享后台工作。Service 核对快照并组装输入后，把字符计数及分类交给有界计算 Worker。压缩计算优先取得下一执行位置，统计取消或失败保留待估算事实，供后续读取或重启恢复。已准入请求的统计快照、分块索引和文件引用沿各自的只读队列核实。 [计算调度](src/context-projection-worker.ts) · [凭据事务及重放条件](../../packages/agent/src/storage/sqlite/turn-context-estimates.ts) · [设计剩余范围](../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
 
 统计 Worker 同时运行一项工作。活跃任务取消或超过 15 秒后，宿主等原 Worker 退出，再接续等待的请求。压缩在 Worker 饱和或不可用时保留同步估算。Windows Node 24 的隔离对照使用约 698 KB 历史，统计结果一致，主线程定时器实际等待为 65.75 → 2.01 ms。这组数据只覆盖纯计算和线程往返。 [估算回归](test/isolated/context-token-estimate.test.ts)
 
@@ -116,7 +116,7 @@ Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发�
 
 2026-12-06，Windows x64／Bun 1.4.4，在 `beeee0d53` 加本次差量运行上述 Service 回归。使用较短的隔离根时共 199 项断言通过。已验证旧目录兼容、自定义目录首次创建、Service 重启前恢复默认，以及重启后仍沿原目标接管已创建的工作树。较深的夹具路径曾在 Windows 旧尝试清理阶段超时。
 
-[执行根解析](src/session-execution-root.ts)以 Store 的 Session／epoch 与实际目录 dev/ino 为可信根，不改共享 Workspace。使用工作树只切执行目录，会话仍属于原空间并保留在原空间会话列表中，Session ID 与父子身份不变；exit 返回原空间的原始目录，不迁移会话。明确 `git_worktree use/exit` 由[Host](src/worktree-host.ts)绑定原 Tool；目标审批前核同仓库 linked 指针，执行前重验。Tool 成功与根变更在同一持久事务提交，下一 step 重装 Files、Shell、权限及检查点，会话的根目录指令沿用原快照。创建通知、Shell workdir、客户端阅读导航没有这种 authority。
+[执行根解析](src/session-execution-root.ts)以 Store 的 Session／epoch 与实际目录 dev/ino 为可信根，不改共享 Workspace。使用工作树只切执行目录，会话仍属于原空间并保留在原空间会话列表中，Session ID 与父子身份不变；exit 返回原空间的原始目录，不迁移会话。明确 `git_worktree use/exit` 由[Host](src/worktree-host.ts)绑定原 Tool；目标审批前核同仓库 linked 指针，执行前重验。Tool 成功与根变更在同一持久事务提交，下一 step 重装 Files、Shell、权限及检查点，会话的根目录指令沿用原快照。创建通知、Shell workdir、客户端阅读导航没有这种 authority。 模型环境将已核实的同仓库工作树与默认 Shell 目录分开呈现，并区分当前任务和历史候选。仅使用有限的、当前会话选中历史内的原始执行回执。同一工作树与其子目录共用一项，原项目及其子目录不占名额。压缩在覆盖范围内按已核实工作树保留有限的原回执引用，不受尚未压缩的尾部记录抢占。恢复及展示时重新核验已登记目录，移除或失效的工作树不会显示。
 
 工作树选择沿用列表及创建的已授权仓库核验。`use` 在批准前绑定源与目标的实际仓库和目录身份，派发时用相同证据复核。源仓库、目标登记和路径变化的核验错误沿原工具回执返回。 [工作树 owner](../../packages/agent/src/tools/git-worktree/README.md)
 
@@ -314,7 +314,7 @@ Planning 仅为计划模式。 默认 Planning 的原人答 deny 会保存简短
 
 ### 生命周期性能测量
 
-Windows 桌面配套 Service 使用 Electron Node 时，在发出可用 Store 的启动回执后启动独立线程加载分词词表。线程以固定文本预热，随后用真实输入计算模型准备阶段的上下文投影。HTTP 接纳无需等待线程就绪或词表加载。[估算调度](src/context-projection-worker.ts)在当前任务与等待队列都清空后计时，连续空闲 60 秒释放线程与词表，保留计算入口。新 Run 和需要重新计算的估算提前触发预热，复用已保存结果无需唤醒。空闲退出期间到达的请求等旧线程实际退出后再派发，沿用压缩优先级、队列上限及取消处理。服务关闭时停止预热和计时，等待在途回收结束。直接冷调用可能仍需等待词表初始化。估算算法和上下文容量规则见[上下文估算](../../packages/agent/src/context-estimate.README.md)。
+Windows 桌面配套 Service 使用 Electron Node 时，在发出可用 Store 的启动回执后启动独立估算线程。线程以固定文本预热，随后用真实输入计算模型准备阶段的上下文投影。HTTP 接纳无需等待线程就绪。[估算调度](src/context-projection-worker.ts)在当前任务与等待队列都清空后计时，连续空闲 60 秒释放线程及计数缓存，保留计算入口。新 Run 和需要重新计算的估算提前触发预热，复用已保存结果无需唤醒。空闲退出期间到达的请求等旧线程实际退出后再派发，沿用压缩优先级、队列上限及取消处理。服务关闭时停止预热和计时，等待在途回收结束。估算算法和上下文容量规则见[上下文估算](../../packages/agent/src/context-estimate.README.md)。
 
 2026-12-05，Windows x64／Electron 44.3.0 开发构建使用默认 Node 24.20.0 配套 Service。沿用同一隔离 Profile、系统文件缓存、已优化的 Shell 链路和固定等待 200 ms 的本地模型，在两项优化实施前与审查修复后交错重启。冷启动每版 3 次，点击发送到首段回复可见中位数均为 3,550 ms，Run 到模型收到请求由 620 ms 降至 472 ms。三次词表初始化均在独立线程中完成且早于发送。同进程的新会话首条消息每版 9 次，回复可见中位数为 3,179 ms 和 3,092 ms，差值处于样本波动内。应用输入与摄取结果的阶段冷态中位数为 82 ms 和 34 ms，热态为 32 ms 和 16 ms。该阶段包含[原位置的 Job 水位复核](../../packages/agent/src/storage/sqlite/context/README.md)。
 
@@ -426,7 +426,7 @@ Session 原始记录导出使用可选 `session_exports` 与四个有限 GET：`
 
 Context 提供 `POST /v1/sessions/{id}/context/compress` 和 `/context/compression/reset`。人工压缩携原 Store、Command、selection、可选完整 `focus` 和可选模型 ID／思考档位。传入模型时，默认装配按准确路由解析和封存，继续核对会话协议。省略模型时可沿上一成功业务模型的原偏好。说明没有 4096 字符算法门禁，HTTP 仍遵守宿主统一 JSON 传输预算并明确拒绝超限，不能裁剪后提交。重置另携原 `expectedCompressionId`（无活动点为 null）。202 只表示原命令受理，最终结果读取该命令的实际 Run；丢回复只查询原 ID。SelectedContext 的有限 `compression` 记录保留原 Store/Session、实际 Model Execution、覆盖范围、旧点引用及算法快照，原历史和实际模型正文保持可读。
 
-默认装配的 `createSummaryCompressor` 从公开 `/configuration` 导出，纯描述摘要请求；所有实际模型调用与发布仍由同一 Core 执行。宿主可明确选择一个可信 `compressor`，启动时绑定其 `prepare/shouldCompress/validateSummary/validateSummaryReport/validateExpanded`，后来改对象或 JSONC 字段不能替换回调。多个候选冲突明确拒绝。`shouldCompress` 缺省不自动触发；`validateSummary` 可基于宿主准确模型事实拒绝真实输出，`validateExpanded` 必须明确返回 true 才允许清除活动点。普通宿主的默认预检仅在本次冻结模型明确提供窗口和输出预留时运行，优先用实际请求输出上限，扣除现有安全余量，并以完整展开后的上下文与当前可见工具 Schema 做本地 token 估算。预算未知或不足时保留原活动点。估算使用本地 tokenizer；Reset 预检不发 Provider 请求。摘要在后续请求中按带准确 source ID 的低权限用户数据呈现，不获得 Tool 或审批权。默认维护说明明确自身仅用于本次内部 checkpoint，不改变业务目标或父委派，也不把禁止执行／工具的本次限制延续到后继请求；摘要应交接原任务。实际 SDK 自动压缩回归核维护请求绑定原压缩来源、没有成为独立业务历史或新 Command，原输入来源与后继请求保持；另核摘要请求和后继真实 HTTP 采用相同可信 contract，原 Tool 退出窗口不授权重放、原次数限制继续有效，历史承接与当前状态／新回执／授权保持区别。固定模型断言证明实际请求边界，真实模型是否遵循由原窗口独立核验。
+默认装配的 `createSummaryCompressor` 从公开 `/configuration` 导出，纯描述摘要请求；所有实际模型调用与发布仍由同一 Core 执行。宿主可明确选择一个可信 `compressor`，启动时绑定其 `prepare/shouldCompress/validateSummary/validateSummaryReport/validateExpanded`，后来改对象或 JSONC 字段不能替换回调。多个候选冲突明确拒绝。`shouldCompress` 缺省不自动触发；`validateSummary` 可基于宿主准确模型事实拒绝真实输出，`validateExpanded` 必须明确返回 true 才允许清除活动点。普通宿主的默认预检仅在本次冻结模型明确提供窗口和输出预留时运行，优先用实际请求输出上限，扣除现有安全余量，并以完整展开后的上下文与当前可见工具 Schema 做本地 token 估算。预算未知或不足时保留原活动点。估算使用本地字符统计；Reset 预检不发 Provider 请求。摘要在后续请求中按带准确 source ID 的低权限用户数据呈现，不获得 Tool 或审批权。默认维护说明明确自身仅用于本次内部 checkpoint，不改变业务目标或父委派，也不把禁止执行／工具的本次限制延续到后继请求；摘要应交接原任务。实际 SDK 自动压缩回归核维护请求绑定原压缩来源、没有成为独立业务历史或新 Command，原输入来源与后继请求保持；另核摘要请求和后继真实 HTTP 采用相同可信 contract，原 Tool 退出窗口不授权重放、原次数限制继续有效，历史承接与当前状态／新回执／授权保持区别。固定模型断言证明实际请求边界，真实模型是否遵循由原窗口独立核验。
 
 [默认权限整文件](test/isolated/permission-configuration.test.ts)以显式注入的自定义任务审核器覆盖只读项目探索的自动拒绝场景：实际 resolver、compatible SDK、SQLite与Files执行读取→占位写入被拒→模型取得具体原因→继续读取→最终答复。默认风险审核不以任务语义审查 Files；此用例验证保留的自定义审核合同。目标写入未派发、adapter零调用、原配置字节保持；没有人工卡或自动cancelCommand，后续读取仍经原策略。历史记录：2026-10-25，macOS arm64／Bun1.4.2，`bfdb6a273`加当时工作树，原完整文件11项／147断言通过；Provider是本机受控HTTP服务，不是付费真实模型。自动与人工拒绝的权限边界归[Agent权限owner](../../packages/agent/src/permissions/README.md)。
 

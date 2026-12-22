@@ -40,7 +40,9 @@ const descriptors: Record<SessionExportSection, Descriptor> = {
   },
   commands: {
     table: 'command t',
-    scope: 't.session_id IN (SELECT id FROM session WHERE root_id=?)',
+    // Exact Desktop handoff receipts contain host-only physical directory identity.
+    scope:
+      "t.session_id IN (SELECT id FROM session WHERE root_id=?) AND t.kind<>'desktop.worktree_handoff'",
     session: 't.session_id',
     id: 't.id',
     columns: [

@@ -199,6 +199,7 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
         '0018-event-history',
         '0019-indexed-facts',
         '0020-event-lookup-indexes',
+        '0021-context-calibration',
       ]);
       coreChecksum = schema.checksum;
       originalAudits = sourceCore.query('SELECT * FROM recovery_audit ORDER BY run_id').all();

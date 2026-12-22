@@ -297,6 +297,7 @@ test('real HTTP exposes projected facts, distinguishes initialization writes and
         { id: '0018-event-history' },
         { id: '0019-indexed-facts' },
         { id: '0020-event-lookup-indexes' },
+        { id: '0021-context-calibration' },
       ]);
       expect(db.query('SELECT COUNT(*) AS count FROM command').get()).toEqual({ count: 0 });
     } finally {
