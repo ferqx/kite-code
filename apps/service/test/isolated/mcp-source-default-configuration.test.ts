@@ -603,6 +603,76 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
   return f;
 }
 
+test('named lookup of an unapproved workspace MCP stays read-only until explicit source approval', async () => {
+  const f = await fixture();
+  try {
+    const configFolder = join(f.workspace, '.kite-code');
+    mkdirSync(configFolder, { recursive: true });
+    const file = join(configFolder, 'mcp.json');
+    writeFileSync(file, JSON.stringify(f.source));
+    const metadata = (await f.query()) as {
+      items: { id: string; source: { kind: string } }[];
+      readSet: Json;
+    };
+    const workspaceServer = metadata.items.find(({ source }) => source.kind === 'workspace')!;
+    expect(workspaceServer).toBeDefined();
+    await f.submit('named-tools');
+    expect((await f.done()).status).toBe('completed');
+    const pending = (await f.store.listExecutions('s')).filter(
+      (e) => e.rootWorkCommandId === 'named-tools',
+    );
+    expect(pending.filter((e) => e.definitionId === 'mcp.sources.list')).toHaveLength(4);
+    expect(pending.some((e) => e.definitionId === 'mcp.connect')).toBe(false);
+    expect(JSON.stringify(f.bodies)).toContain('needs_source_approval');
+    expect(f.rpc).toEqual([]);
+    for (const decision of ['rejected', 'approved'] as const) {
+      const current = (await f.query()) as { readSet: Json };
+      const id = `exact-workspace-source-${decision}`;
+      await f.client.invokeExtension('s', {
+        kind: 'extension.invoke',
+        expectedStoreId: f.expectedStoreId,
+        commandId: id,
+        extensionId: 'builtin.mcp.sources',
+        actionId: 'mcp.source.approve',
+        definitionVersion: '1',
+        input: { serverId: workspaceServer.id, expectedReadSet: current.readSet },
+      });
+      const card = await until(
+        async () =>
+          (
+            await f.client.listInteractions('s', { storeId: f.expectedStoreId, state: 'pending' })
+          ).interactions.find((candidate) => candidate.kind === 'question') ?? null,
+      );
+      expect(card.request).toMatchObject({
+        kind: 'mcp_source_approval',
+        server: { id: workspaceServer.id, name: 'owned', source: { kind: 'workspace' } },
+      });
+      await f.client.answerInteraction('s', card.id, {
+        expectedStoreId: f.expectedStoreId,
+        commandId: `answer-${id}`,
+        expectedRevision: card.revision,
+        answer: { kind: 'question', answers: { decision } },
+      });
+      await until(async () => {
+        const original = (await f.store.listExecutions('s')).find((e) => e.originCommandId === id);
+        return original?.status === 'succeeded' ? original : null;
+      });
+      expect(f.rpc).toEqual([]);
+      if (decision === 'rejected') {
+        const rejected = await f.query();
+        expect(JSON.stringify(rejected)).toContain('mcp_project_approval_rejected');
+        expect(
+          (await f.store.listExecutions('s')).some(
+            (e) => e.definitionId === mcpSourceConnectionJobId,
+          ),
+        ).toBe(false);
+      }
+    }
+  } finally {
+    await f.close();
+  }
+}, 15000);
+
 test('default raw user MCP selection reaches actual Model and independently approves connect Tool, source Job and remote Tool', async () => {
   const f = await fixture({ ask: true });
   try {

@@ -1608,6 +1608,43 @@ test('schema-valid saved approval cannot self-report original accepted decision 
   }
 });
 
+test('model directory returns a typed pending workspace source without selecting or connecting it', async () => {
+  const f = await fixture(true, false, false, false, true);
+  try {
+    f.directoryModel();
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 'a',
+      commandId: 'pending-project-directory',
+      subjectId: 'user',
+      request: { kind: 'run.start', content: 'Show current MCP sources' },
+    });
+    await f.runtime.waitForCommand('pending-project-directory', { timeoutMs: 5000 });
+    const metadata = await f.query();
+    const workspace = (metadata.items as Json[]).find(
+      (item) => object(object(item).source).kind === 'workspace',
+    );
+    const executions = await f.store.listExecutions('a');
+    const tool = executions.find((item) => item.definitionId === 'mcp.sources.list')!;
+    expect(tool.status).toBe('succeeded');
+    const payload = JSON.parse(String(object(tool.result).content));
+    expect(payload.items).toContainEqual({
+      id: object(workspace).id,
+      name: 'local',
+      connected: false,
+      availability: 'needs_source_approval',
+      source_scope: 'workspace',
+    });
+    expect(JSON.stringify(f.modelBodies[1])).toContain('needs_source_approval');
+    expect(JSON.stringify(f.modelBodies[1])).not.toContain(f.raw.url);
+    expect(executions.some((item) => item.definitionId === 'mcp.source.connection')).toBe(false);
+    expect(f.wire).toEqual([]);
+    expect(f.lookups).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
 test('old Run source capture refuses local directory drift; next Run captures changed source without changing old projection', async () => {
   const f = await fixture(false, false, false, false, true);
   try {

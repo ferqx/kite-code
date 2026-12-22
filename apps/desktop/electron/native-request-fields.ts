@@ -218,6 +218,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'settings.googleWorkspace.disconnect': ['service'],
   'settings.userMcp.read': [],
   'settings.workspaceMcp.read': ['expectedStoreId', 'sessionId', 'workspaceId'],
+  'settings.workspaceMcp.review': ['expectedStoreId', 'sessionId', 'workspaceId', 'reviewId'],
   'settings.userMcp.close': [],
   'settings.userMcp.submit': ['observationId', 'operation'],
   'settings.userMcp.lookup': ['commandId'],

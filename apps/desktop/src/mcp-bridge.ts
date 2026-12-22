@@ -120,6 +120,7 @@ export type NativeMcpDescriptorChunk = {
 
 export type NativeMcpRequest =
   | NativeWorkspaceMcpRequest
+  | NativeWorkspaceMcpReviewRequest
   | { method: 'settings.mcp.read' | 'settings.mcp.close'; generation: number }
   | { method: 'settings.mcp.sources'; generation: number; observationId: number; afterId: string }
   | {
@@ -177,16 +178,25 @@ export type NativeWorkspaceMcpRequest = {
   workspaceId: string;
   sessionId: string;
 };
+export type NativeWorkspaceMcpReviewRequest = Omit<NativeWorkspaceMcpRequest, 'method'> & {
+  method: 'settings.workspaceMcp.review';
+  reviewId: string;
+};
+export type NativeWorkspaceMcpReview = {
+  kind: 'settings.workspaceMcp.reviewRequested';
+};
 export type NativeWorkspaceMcpDirectory = {
   directoryScope: Omit<NativeWorkspaceMcpRequest, 'method'>;
   kind: 'settings.workspaceMcp.directory';
   sources: readonly {
     name: string;
     state: 'configured' | 'needs_approval' | 'disabled' | 'unavailable';
+    reviewId?: string;
   }[];
 };
 export type NativeMcpResult =
   | NativeWorkspaceMcpDirectory
+  | NativeWorkspaceMcpReview
   | NativeMcpFacts
   | NativeMcpSources
   | NativeMcpSnapshots

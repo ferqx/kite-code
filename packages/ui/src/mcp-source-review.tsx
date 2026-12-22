@@ -76,7 +76,7 @@ type ManagedProof = {
   pathDigest: string;
   local: boolean;
 };
-type ReviewFacts = { decisions: readonly string[]; managed?: ManagedProof };
+type ReviewFacts = { decisions: readonly string[]; managed?: ManagedProof; workspaceName?: string };
 
 function sourceAnswerError(cause: unknown, managed: boolean) {
   const failure = cause as { code?: unknown; message?: unknown } | undefined;
@@ -218,7 +218,10 @@ function sourceReviewFacts(interaction: Interaction): ReviewFacts | undefined {
     )
       return;
   }
-  return { decisions, ...(managed ? { managed } : {}) };
+  return {
+    decisions,
+    ...(managed ? { managed } : !binding ? { workspaceName: server.name } : {}),
+  };
 }
 
 export function mcpSourceDecisions(interaction: Interaction): readonly string[] | undefined {
@@ -260,6 +263,7 @@ export function McpSourceReview({
 
   const facts = sourceReviewFacts(interaction);
   const managed = facts?.managed;
+  const sourceName = managed?.name ?? facts?.workspaceName;
   const [verification, setVerification] = useState<{ interaction: Interaction; ok: boolean }>();
   const flight = useRef(false);
   const [answerState, setAnswerState] = useState<'idle' | 'submitting' | 'sent'>('idle');
@@ -292,15 +296,15 @@ export function McpSourceReview({
   const answerDisabled = disabled || waiting || answerState !== 'idle';
   return (
     <section aria-label={localize('mcpSourceReview')}>
-      {managed ? (
+      {sourceName ? (
         <>
           <p>
             {localize('allowMCP')}
-            {managed.name}
+            {sourceName}
             {localize('asASourceForThisWorkspace')}
           </p>
           <p>
-            {managed.local
+            {managed?.local
               ? localize('whenConnectedKiteStartsThePluginS')
               : localize('allowingThisSourceDoesNotConnectOr')}
           </p>

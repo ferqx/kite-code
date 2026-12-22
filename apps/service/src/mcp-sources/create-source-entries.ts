@@ -23,7 +23,7 @@ import type {
   ToolResult,
 } from '@kite-ai/agent/extensions';
 import { McpAdapterError, type McpOAuthVault, mcpSourceConnectionJobId } from '@kite-ai/agent/mcp';
-import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
+import { fileServerId, managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { createMcpSourceCapabilityDescription } from '@kite-ai/agent/permissions';
 import type { WorkspaceRecord } from '@kite-ai/agent/storage';
 import {
@@ -124,7 +124,12 @@ export function createSourceEntries(
           ...(() => {
             const request = object(input),
               cursor = request.cursor;
-            const query = (context.mcpSearch?.query ?? '').trim().toLowerCase();
+            const named = object(context.mcpSearch as unknown).server_name;
+            const pendingName = typeof named === 'string' ? named : undefined;
+            const query =
+              pendingName === undefined
+                ? (context.mcpSearch?.query ?? '').trim().toLowerCase()
+                : '';
             const catalogue = object(context.mcpDirectorySnapshot).catalogue;
             const raw = new Map(state.snapshot.servers.map((server) => [server.id, server]));
             const servers =
@@ -133,8 +138,54 @@ export function createSourceEntries(
                 : discoveryServers(catalogue);
             const descriptions = options.pluginDescriptions?.(source.workspace.id);
             const filter = context.mcpSearch?.source;
+            // Live workspace metadata explains why a named source cannot be used. It is
+            // deliberately outside the frozen selected servers and grants no connection authority.
+            const selected = new Set(servers.map(({ id }) => id));
+            const pending = new Map<string, 'needs_source_approval' | 'source_approval_declined'>();
+            if (filter !== 'plugin') {
+              try {
+                const { capture } = observe(source);
+                const identity = capture.readSet?.workspace?.identity;
+                if (identity) {
+                  for (const item of capture.servers) {
+                    if (
+                      !selected.has(item.id) &&
+                      !item.admitted &&
+                      item.enabled &&
+                      item.source.kind === 'workspace' &&
+                      mcpCanonical(item.source) === mcpCanonical(identity) &&
+                      item.id === fileServerId(item.name, 'workspace') &&
+                      (item.reason === 'mcp_project_approval_pending' ||
+                        item.reason === 'mcp_project_approval_rejected')
+                    ) {
+                      pending.set(
+                        item.id,
+                        item.reason === 'mcp_project_approval_pending'
+                          ? 'needs_source_approval'
+                          : 'source_approval_declined',
+                      );
+                      servers.push({ id: item.id, name: item.name, connected: false });
+                    }
+                  }
+                }
+              } catch {
+                // An unavailable workspace metadata read must not hide selected sources.
+              }
+            }
+            const sameName =
+              pendingName === undefined
+                ? []
+                : servers.filter(({ id, name }) => pending.has(id) && name === pendingName);
             const matches = servers
               .filter(({ id }) => filter !== 'plugin' || context.discovery?.plugins.has(id))
+              .filter(
+                (item) =>
+                  pendingName === undefined ||
+                  (pending.has(item.id) &&
+                    (sameName.length
+                      ? sameName.includes(item)
+                      : item.name.toLowerCase() === pendingName.toLowerCase())),
+              )
               .filter(
                 ({ name, id }) =>
                   name.toLowerCase().includes(query) ||
@@ -144,12 +195,15 @@ export function createSourceEntries(
               .sort(
                 (a, b) => Number(b.connected) - Number(a.connected) || a.id.localeCompare(b.id),
               );
+            if (pendingName !== undefined && !matches.length)
+              throw new McpAdapterError('source_not_found');
             const digest = hash([
               context.sessionId,
               state.snapshot.scopeDigest,
               query,
               filter ?? null,
               matches,
+              [...pending],
             ]);
             let start = 0;
             if (cursor !== undefined) {
@@ -181,6 +235,9 @@ export function createSourceEntries(
                 ...item,
                 ...(descriptions?.has(item.id) ? { description: descriptions.get(item.id) } : {}),
                 ...(apps.has(item.id) ? { connection: 'client_managed' } : {}),
+                ...(pending.has(item.id)
+                  ? { availability: pending.get(item.id), source_scope: 'workspace' }
+                  : {}),
               })),
               next_cursor:
                 next >= matches.length
@@ -894,8 +951,17 @@ export function createSourceEntries(
             returned_count: value.returned_count,
             has_more: value.has_more,
             items: value.items.map((item) => {
-              const { id, name, connected, connection, description } = object(item);
-              return { server_id: id, name, connected, connection, description };
+              const { id, name, connected, connection, description, availability, source_scope } =
+                object(item);
+              return {
+                server_id: id,
+                name,
+                connected,
+                connection,
+                description,
+                availability,
+                source_scope,
+              };
             }),
           });
         },

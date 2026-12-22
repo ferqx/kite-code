@@ -366,7 +366,7 @@ async function fixture(withPlugin = false) {
 async function settle(
   f: Awaited<ReturnType<typeof fixture>>,
   submission: NativeMcpSubmission,
-  decision?: 'approved' | 'bind' | 'revoke',
+  decision?: 'approved' | 'rejected' | 'bind' | 'revoke',
   review?: (card: Interaction) => void,
 ): Promise<NativeMcpSubmission> {
   const deadline = Date.now() + 15000;
@@ -439,6 +439,66 @@ async function operate(
   const submission = await f.manager.submit(facts.observationId, operation);
   return settle(f, submission, decision);
 }
+
+test('workspace MCP source review is one-time, exact, and does not connect on either decision', async () => {
+  const f = await fixture();
+  try {
+    const scope = {
+      generation: 1,
+      expectedStoreId: f.scope.storeId,
+      sessionId: 's',
+      workspaceId: 'w',
+    };
+    const read = () =>
+      f.manager.workspaceDirectory({ method: 'settings.workspaceMcp.read', ...scope });
+    const review = (reviewId: string) =>
+      f.manager.workspaceReview({ method: 'settings.workspaceMcp.review', ...scope, reviewId });
+    const lookup = async () => {
+      const directory = await read();
+      expect(directory.sources).toHaveLength(1);
+      const source = directory.sources[0]!;
+      expect(source).toMatchObject({ name: 'project', state: 'needs_approval' });
+      expect(source.reviewId).toBeDefined();
+      return source.reviewId!;
+    };
+    const userConfig = JSON.parse(readFileSync(f.user, 'utf8'));
+    userConfig.mcpServers.project = {
+      ...userConfig.mcpServers.original,
+      url: new URL('/missing-mcp', f.remote.url).href,
+    };
+    writeFileSync(f.user, JSON.stringify(userConfig));
+    const initialBytes = readFileSync(f.project, 'utf8');
+    const stale = await lookup();
+    writeFileSync(f.project, initialBytes + '\n');
+    await expect(review(stale)).rejects.toThrow('mcp_workspace_directory_changed');
+    expect(f.posts).toBe(0);
+    expect(f.wire).toEqual([]);
+    const stable = await lookup();
+    expect(await review(stable)).toEqual({ kind: 'settings.workspaceMcp.reviewRequested' });
+    await expect(review(stable)).rejects.toThrow('mcp_workspace_directory_changed');
+    expect(f.posts).toBe(1);
+    const assertTarget = (card: Interaction) => {
+      expect(card.request).toMatchObject({
+        kind: 'mcp_source_approval',
+        server: { name: 'project', source: { kind: 'workspace' } },
+      });
+    };
+    await settle(f, f.manager.submissions.at(-1)!, 'rejected', assertTarget);
+    expect((await read()).sources[0]?.state).toBe('needs_approval');
+    expect(f.wire).toEqual([]);
+    const secondReview = await lookup();
+    await review(secondReview);
+    expect((await settle(f, f.manager.submissions.at(-1)!, 'approved', assertTarget)).phase).toBe(
+      'completed',
+    );
+    expect((await read()).sources).toEqual([{ name: 'project', state: 'configured' }]);
+    expect(f.posts).toBe(2);
+    expect(f.wire).toEqual([]);
+    expect(f.credentialReads).toBe(0);
+  } finally {
+    await f.close();
+  }
+}, 20000);
 
 test('Native Main preserves verified authentication and runtime connection failures for recovery', async () => {
   const f = await fixture();

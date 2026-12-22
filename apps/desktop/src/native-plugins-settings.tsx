@@ -397,6 +397,7 @@ export function NativePluginDirectory({
       addFrom={addFrom?.choice === 'mcp' ? addFrom : undefined}
       onDirectory={setConnections}
       query={tab === 'mcp' ? query : ''}
+      showWorkspaceReview={tab === 'mcp' && !page.settingsOpen}
       listFocus={searchField}
       marketplaces={customPlugins}
       marketSession={marketSession}

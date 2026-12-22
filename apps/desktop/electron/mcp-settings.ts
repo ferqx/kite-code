@@ -34,6 +34,8 @@ import type {
   NativeMcpTools,
   NativeWorkspaceMcpDirectory,
   NativeWorkspaceMcpRequest,
+  NativeWorkspaceMcpReview,
+  NativeWorkspaceMcpReviewRequest,
 } from '../src/mcp-bridge';
 import { parseNativeMcpOperation } from './mcp-input';
 import {
@@ -85,6 +87,13 @@ export class NativeMcpSettings {
   >();
   private readonly lookups = new Map<string, Promise<NativeMcpSubmission>>();
   private observed?: Observation;
+  private workspaceRead = 0;
+  private workspaceReviews?: {
+    scope: Scope;
+    workspaceId: string;
+    page: McpSourcesPage;
+    targets: ReadonlyMap<string, McpSourceItem>;
+  };
   private sequence = 0;
   private unavailable = false;
   private readonly client: AgentClient;
@@ -143,6 +152,8 @@ export class NativeMcpSettings {
     for (const descriptor of this.descriptors.values()) descriptor.reader?.abort();
     this.descriptors.clear();
     this.observed = undefined;
+    this.workspaceReviews = undefined;
+    ++this.workspaceRead;
   }
   private scope(): Scope {
     const scope = this.current();
@@ -284,13 +295,9 @@ export class NativeMcpSettings {
   async workspaceDirectory(
     request: NativeWorkspaceMcpRequest,
   ): Promise<NativeWorkspaceMcpDirectory> {
-    const scope = this.scope();
-    if (
-      scope.storeId !== request.expectedStoreId ||
-      scope.generation !== request.generation ||
-      scope.sessionId !== request.sessionId
-    )
-      throw new ClientError('mcp_scope_unavailable');
+    const scope = this.workspaceScope(request);
+    const read = ++this.workspaceRead;
+    this.workspaceReviews = undefined;
     return this.reading(scope, async (signal) => {
       const view = await this.client.getView(scope.sessionId, { signal });
       if (
@@ -301,6 +308,7 @@ export class NativeMcpSettings {
       )
         throw new ClientError('mcp_scope_unavailable');
       const sources: NativeWorkspaceMcpDirectory['sources'][number][] = [];
+      const targets = new Map<string, McpSourceItem>();
       let afterId: string | null = null,
         first: McpSourcesPage | undefined;
       for (let index = 0; index < 64; index++) {
@@ -336,19 +344,32 @@ export class NativeMcpSettings {
             item.id !== fileServerId(item.name, 'workspace')
           )
             continue;
+          const reviewable =
+            item.enabled &&
+            !item.admitted &&
+            (item.reason === 'mcp_project_approval_pending' ||
+              item.reason === 'mcp_project_approval_rejected');
+          const reviewId =
+            reviewable && this.data && !this.unavailable ? crypto.randomUUID() : undefined;
+          if (reviewId) targets.set(reviewId, item);
           sources.push({
             name: item.name,
             state: !item.enabled
               ? 'disabled'
               : item.admitted
                 ? 'configured'
-                : item.reason === 'mcp_project_approval_pending'
+                : reviewable
                   ? 'needs_approval'
                   : 'unavailable',
+            ...(reviewId ? { reviewId } : {}),
           });
         }
         afterId = page.nextAfterId;
-        if (!afterId)
+        if (!afterId) {
+          signal.throwIfAborted();
+          if (!this.same(scope)) throw new ClientError('native_selection_changed');
+          if (read !== this.workspaceRead) throw new ClientError('mcp_workspace_directory_changed');
+          this.workspaceReviews = { scope, workspaceId: request.workspaceId, page, targets };
           return {
             kind: 'settings.workspaceMcp.directory',
             directoryScope: {
@@ -359,9 +380,51 @@ export class NativeMcpSettings {
             },
             sources: sources.sort((left, right) => left.name.localeCompare(right.name)),
           };
+        }
       }
       throw new ClientError('mcp_workspace_directory_limit');
     });
+  }
+  private workspaceScope(request: Omit<NativeWorkspaceMcpRequest, 'method'>): Scope {
+    const scope = this.scope();
+    if (
+      scope.storeId !== request.expectedStoreId ||
+      scope.generation !== request.generation ||
+      scope.sessionId !== request.sessionId
+    )
+      throw new ClientError('mcp_scope_unavailable');
+    return scope;
+  }
+  async workspaceReview(
+    request: NativeWorkspaceMcpReviewRequest,
+  ): Promise<NativeWorkspaceMcpReview> {
+    const scope = this.workspaceScope(request);
+    const pendingReview = this.workspaceReviews;
+    const target = pendingReview?.targets.get(request.reviewId);
+    if (
+      !pendingReview ||
+      !target ||
+      !equal(pendingReview.scope, scope) ||
+      pendingReview.workspaceId !== request.workspaceId
+    )
+      throw new ClientError('mcp_workspace_directory_changed');
+    // Resolve the one-time intent from Main's own observation; the renderer cannot replace its source.
+    const facts = await this.read();
+    const observation = this.observation(facts.observationId);
+    const page = observation.source;
+    if (
+      !page ||
+      facts.workspaceId !== request.workspaceId ||
+      !equal(page.readSet, pendingReview.page.readSet) ||
+      page.registryRevision !== pendingReview.page.registryRevision
+    )
+      throw new ClientError('mcp_workspace_directory_changed');
+    // Paging in workspaceDirectory already checked that the whole directory used the same read set.
+    observation.sources.set(target.id, target);
+    const result = await this.submit(facts.observationId, { kind: 'approve', serverId: target.id });
+    if (!this.same(scope) || (result.phase !== 'pending' && result.phase !== 'completed'))
+      throw new ClientError(result.error ?? 'mcp_workspace_directory_changed');
+    return { kind: 'settings.workspaceMcp.reviewRequested' };
   }
   async sources(observationId: number, afterId: string): Promise<NativeMcpSources> {
     const observed = this.observation(observationId);

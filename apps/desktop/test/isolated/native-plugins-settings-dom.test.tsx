@@ -943,7 +943,7 @@ test('The plugin page offers the existing custom MCP form even when there are no
     [],
   ));
 
-test('The plugin page filters and manages Profile-wide components without reading a workspace directory', async () => {
+test('The plugin page keeps Profile-wide components separate from the selected workspace MCP directory', async () => {
   let installed = remotePlugin;
   const search = async (doc: Document, value: string) => {
     const input = doc.querySelector<HTMLInputElement>('.kite-marketplace-search input')!;
@@ -1022,7 +1022,11 @@ test('The plugin page filters and manages Profile-wide components without readin
       expect(toggle().getAttribute('aria-checked')).toBe('true');
       expect(doc.querySelector<HTMLInputElement>('.kite-marketplace-search input')?.value).toBe('');
       expect(doc.querySelector('[aria-label="工作区 MCP"]')).toBeNull();
-      expect(send.some(({ method }) => method === 'settings.workspaceMcp.read')).toBe(false);
+      expect(
+        send
+          .filter(({ method }) => method === 'settings.workspaceMcp.read')
+          .map((r) => ('workspaceId' in r ? r.workspaceId : undefined)),
+      ).toEqual(['a', 'b']);
       expect(send.filter(({ method }) => method === 'settings.plugins.setEnabled')).toEqual([
         expect.objectContaining({ pluginId: remotePlugin.pluginId, enabled: false }),
         expect.objectContaining({ pluginId: remotePlugin.pluginId, enabled: true }),
@@ -1084,6 +1088,49 @@ test('The plugin page filters and manages Profile-wide components without readin
       return undefined;
     },
     [],
+  );
+});
+
+test('workspace MCP asks for review only from the scoped row and returns to the original session', () => {
+  const reviewId = '2417dc7a-d827-44d6-83db-c7e245b23825';
+  return settingsFixture(
+    async ({ render, doc, send, button, closes }) => {
+      await render('a', 'session-a');
+      await press(settingsTab(doc, 'MCP'));
+      expect(doc.querySelector('[aria-label="工作区 MCP"]')?.textContent).toContain('owned');
+      expect(send.some((r) => r.method === 'settings.workspaceMcp.review')).toBe(false);
+      await press(button('审查 owned 的来源'));
+      expect(send.filter((r) => r.method === 'settings.workspaceMcp.review')).toEqual([
+        {
+          method: 'settings.workspaceMcp.review',
+          expectedStoreId: 'store',
+          generation: 1,
+          sessionId: 'session-a',
+          workspaceId: 'a',
+          reviewId,
+        },
+      ]);
+      expect(closes()).toBe(1);
+      await render('b', 'session-b');
+      expect(button('审查 owned 的来源')).toBeUndefined();
+    },
+    async (request) => {
+      if (request.method === 'settings.workspaceMcp.read') {
+        const { method: _method, ...directoryScope } = request;
+        return {
+          kind: 'settings.workspaceMcp.directory',
+          directoryScope,
+          sources:
+            request.workspaceId === 'a'
+              ? [{ name: 'owned', state: 'needs_approval', reviewId }]
+              : [],
+        };
+      }
+      if (request.method === 'settings.workspaceMcp.review') {
+        return { kind: 'settings.workspaceMcp.reviewRequested' };
+      }
+      return undefined;
+    },
   );
 });
 

@@ -683,10 +683,15 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   )
     throw Error('invalid_native_request');
   if (
-    method === 'settings.workspaceMcp.read' &&
+    method.startsWith('settings.workspaceMcp.') &&
     [input.expectedStoreId, input.sessionId, input.workspaceId].some(
       (part) => typeof part !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(part),
     )
+  )
+    throw Error('invalid_native_request');
+  if (
+    method === 'settings.workspaceMcp.review' &&
+    (typeof input.reviewId !== 'string' || !/^[0-9a-f-]{36}$/.test(input.reviewId))
   )
     throw Error('invalid_native_request');
   if (method.startsWith('settings.mcp.')) {

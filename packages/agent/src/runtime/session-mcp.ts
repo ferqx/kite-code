@@ -355,8 +355,19 @@ export function decodeMcp(
           const value = serverName(entry);
           return typeof value === 'string' && value.toLowerCase() === name.toLowerCase();
         });
-    if (!matches.length)
+    if (!matches.length) {
+      // The owner may know an exact workspace source that is awaiting admission.
+      // Querying it must not dispatch a connection or broaden the selected catalogue.
+      if (
+        call.name === search.id &&
+        input.source !== 'plugin' &&
+        input.cursor === undefined &&
+        keys('server_name', 'query', 'name', 'limit', 'source') &&
+        valid('mcp.sources.list')
+      )
+        return route('mcp.sources.list', {});
       return reject(call.name === search.id ? 'source_not_found' : 'tool_not_available');
+    }
     if (matches.length !== 1)
       return reject(call.name === search.id ? 'ambiguous_source' : 'invalid_tool_arguments');
     const id = record(matches[0]).id;

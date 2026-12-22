@@ -49,6 +49,7 @@ import { StoreIcon } from './native-plugin-storefront';
 import { useNativeSettingsFeedback } from './native-settings-feedback';
 import { NativeSettingsDetail } from './native-settings-heading';
 import { NativeSettingsListRow } from './native-settings-list-row';
+import { NativeWorkspaceMcpSources } from './native-workspace-mcp-sources';
 import type { NativeInstalledPlugin, NativePluginComponentToggle } from './plugin-bridge';
 
 type Source = UserMcpSettingsView['sources'][number];
@@ -134,6 +135,7 @@ export function NativeMcpSettings({
   addFrom,
   settingsOpen = false,
   switchesOnly = false,
+  showWorkspaceReview = false,
   onDirectory,
   query = '',
   listFocus,
@@ -153,6 +155,7 @@ export function NativeMcpSettings({
   addFrom?: { readonly trigger: HTMLElement };
   settingsOpen?: boolean;
   switchesOnly?: boolean;
+  showWorkspaceReview?: boolean;
   onDirectory?(state: { empty: boolean; writable: boolean }): void;
   query?: string;
   listFocus?: RefObject<HTMLElement | null>;
@@ -937,7 +940,8 @@ export function NativeMcpSettings({
   const hasMatches = !!matchingSources?.length || matchingPlugins.length > 0;
 
   const readFailed = !!readError || !!facts?.errors.length;
-  const empty = !!facts && !hasMatches && !readFailed && !error;
+  const [hasProjectSources, setHasProjectSources] = useState(false);
+  const empty = !!facts && !hasMatches && !hasProjectSources && !readFailed && !error;
   useLayoutEffect(() => {
     onDirectory?.({ empty, writable });
   }, [onDirectory, empty, writable]);
@@ -966,6 +970,16 @@ export function NativeMcpSettings({
       aria-label={settingsCopy('mcpSettings')}
       aria-busy={reading || undefined}
     >
+      {showWorkspaceReview && marketSession && onReturnToSession && (
+        <NativeWorkspaceMcpSources
+          key={JSON.stringify(marketSession)}
+          bridge={bridge}
+          scope={marketSession}
+          query={query}
+          onReturnToSession={onReturnToSession}
+          onDirectory={setHasProjectSources}
+        />
+      )}
       <div>
         {!panel && alert}
         {!readError &&
