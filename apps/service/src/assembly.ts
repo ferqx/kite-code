@@ -13,7 +13,7 @@ import {
 } from '@kite-ai/agent/extensions';
 import { createFileTools, createWorkspaceFiles } from '@kite-ai/agent/files';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
-import { inspectGitCheckout } from '@kite-ai/agent/shell';
+import { inspectGitCheckout, inspectGitCheckoutObservation } from '@kite-ai/agent/shell';
 import {
   registerSkillReadTool,
   type SkillBody,
@@ -757,7 +757,7 @@ export async function createWorkspaceAssembly(options: {
     const projectRoot = options.projectRoot ?? root;
     const verifyWorktreeActivity = (directory: string, created: boolean) => {
       if (directory === root || directory === projectRoot) return;
-      const verified = inspectGitCheckout(projectRoot, directory);
+      const verified = inspectGitCheckoutObservation(projectRoot, directory);
       if (
         !verified ||
         verified.directory === projectRoot ||
@@ -768,31 +768,46 @@ export async function createWorkspaceAssembly(options: {
       return verified;
     };
     const sources: ContextSources = {
-      verifyWorktreeActivity: (directory, created) =>
-        verifyWorktreeActivity(directory, created)?.directory,
+      verifyWorktreeActivity(directory, created) {
+        const checkout = verifyWorktreeActivity(directory, created);
+        return checkout?.checkoutIdentity
+          ? { directory: checkout.directory, checkoutIdentity: checkout.checkoutIdentity }
+          : undefined;
+      },
       freezeSessionSystem: true,
-      async modelEnvironment(activity, taskActivity) {
+      async modelEnvironment(activity, taskActivity, activityCheckoutIdentity) {
+        const observed =
+          activity && activity !== root && activityCheckoutIdentity
+            ? verifyWorktreeActivity(activity, false)
+            : undefined;
         const checkout =
-          (activity && activity !== root ? inspectGitCheckout(projectRoot, activity) : null) ??
-          inspectGitCheckout(projectRoot, root);
+          observed && observed.checkoutIdentity === activityCheckoutIdentity
+            ? { directory: observed.directory, branch: observed.branch }
+            : inspectGitCheckout(projectRoot, root);
         const taskWorktrees: NonNullable<
           Awaited<ReturnType<NonNullable<ContextSources['modelEnvironment']>>>['taskWorktrees']
         >[number][] = [];
         if (taskActivity?.length) {
           const inspected = new Map<string, ReturnType<typeof verifyWorktreeActivity>>();
-          for (const { directory, status, priorRun } of taskActivity) {
+          for (const { directory, status, priorRun, checkoutIdentity } of taskActivity) {
             const key = JSON.stringify([directory, status]);
             if (!inspected.has(key))
               inspected.set(key, verifyWorktreeActivity(directory, status === 'created'));
             const verified = inspected.get(key);
-            if (!verified) continue;
+            if (!verified || !checkoutIdentity || verified.checkoutIdentity !== checkoutIdentity)
+              continue;
             const existing = taskWorktrees.find(
               ({ directory }) => directory === verified.directory,
             );
             if (existing) {
               if (status === 'used' && existing.priorRun === priorRun) existing.status = status;
             } else if (taskWorktrees.length < 3)
-              taskWorktrees.push({ ...verified, status, ...(priorRun && { priorRun }) });
+              taskWorktrees.push({
+                directory: verified.directory,
+                branch: verified.branch,
+                status,
+                ...(priorRun && { priorRun }),
+              });
           }
         }
         return {

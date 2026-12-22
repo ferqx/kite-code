@@ -52,7 +52,11 @@ function shell(id: string, cwd: string) {
           sessionId: 'session',
           parentExecutionId: id,
           originStoreId: 'store',
-          result: { outcome: 'succeeded', details: { exitCode: 0, executionCwd: cwd } },
+          result: {
+            outcome: 'succeeded',
+            worktreeObservation: cwd,
+            details: { exitCode: 0, executionCwd: cwd },
+          },
         },
       },
     },
@@ -66,6 +70,7 @@ test('worktree activity is separate from default cwd, bounded to sealed receipts
     input: { action: 'create' },
     result: {
       outcome: 'succeeded',
+      worktreeObservation: created,
       details: {
         action: 'create',
         mutation: 'completed',
@@ -152,8 +157,8 @@ test('worktree activity is separate from default cwd, bounded to sealed receipts
     },
   );
   expect(observed).toEqual([
-    { directory: linked, status: 'used' },
-    { directory: created, status: 'created' },
+    { directory: linked, checkoutIdentity: linked, status: 'used' },
+    { directory: created, checkoutIdentity: created, status: 'created' },
   ]);
   expect(environment).toMatchObject({ role: 'user', placement: 'after_history', scope: source });
   expect(environment?.content).toContain(`<default_shell_cwd>${source}</default_shell_cwd>`);

@@ -1,3 +1,4 @@
+import { dirname, isAbsolute } from 'node:path';
 import { frozenModelInputLimit } from '../../context-estimate';
 import type {
   ActionContext,
@@ -40,6 +41,7 @@ import {
   toolResultSnapshot,
 } from './contracts';
 import type { UnifiedExecution } from './core';
+import { captureCheckoutIdentity, captureWorktreeObservation } from './worktree-observation';
 
 export async function tool(
   this: UnifiedExecution,
@@ -447,6 +449,7 @@ export async function performTool(
   let dispatched = Boolean(resuming);
   let attempted = false;
   let cancelledBeforeAdapter = false;
+  let startingCheckout: string | undefined;
   let preparedTool: PreparedToolExecution | null = null;
   let result: ToolResult;
   const progress = createProgressWriter((content) =>
@@ -605,6 +608,11 @@ export async function performTool(
     };
     scope.signal.throwIfAborted();
     attempted = true;
+    if (!resuming && 'run' in scope && ['files.write', 'files.edit'].includes(definition.id)) {
+      const path = (input as Record<string, Json> | null)?.path;
+      if (typeof path === 'string' && isAbsolute(path))
+        startingCheckout = captureCheckoutIdentity(scope.bindings?.sources, dirname(path));
+    }
     result = toolResultSnapshot(
       await (async () => {
         const toolContext: ToolContext = {
@@ -906,6 +914,10 @@ export async function performTool(
     }
     if (cancelledBeforeAdapter && scope.signal.reason instanceof PendingUserCancellation)
       await scope.signal.reason.persisted;
+    const worktreeObservation =
+      dispatched && attempted && 'run' in scope
+        ? captureWorktreeObservation(scope.bindings?.sources, definition.id, result)
+        : undefined;
     const finished = await this.options.store.finishExecution({
       expectedStoreId: work.originStoreId,
       owner: scope.owner,
@@ -914,6 +926,10 @@ export async function performTool(
       ...(cancelledBeforeAdapter ? { cancelledBeforeAdapter: true } : {}),
       result: {
         ...result,
+        ...(worktreeObservation &&
+        (definition.id === 'git.worktree' || worktreeObservation === startingCheckout)
+          ? { worktreeObservation }
+          : {}),
         ...(progressFailure
           ? { progressPersistence: { state: 'failed', code: progressFailure } }
           : {}),

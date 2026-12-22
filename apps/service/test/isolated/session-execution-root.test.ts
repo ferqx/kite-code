@@ -322,6 +322,8 @@ async function exerciseRootSwitch(
   };
   const requests: ModelRequest[] = [];
   const confirmSibling = 'Verify the sibling fixture checkout.';
+  const observeReplacement = 'Read the marker from the new checkout.';
+  let readReplacement = false;
   const resumeA = 'Continue in the same checkout as the earlier edit; update its marker.';
   let siblingRead = false;
   let followUpEdit = false;
@@ -366,6 +368,15 @@ async function exerciseRootSwitch(
       if (!review && !discover && latestUser?.content === confirmSibling && !siblingRead) {
         siblingRead = true;
         expect(environment()).not.toContain('<task_worktree>');
+        call = ['exec_command', { cmd: 'cat where.txt', workdir: sibling }];
+      } else if (
+        !review &&
+        !discover &&
+        latestUser?.content === observeReplacement &&
+        !readReplacement
+      ) {
+        readReplacement = true;
+        expect(environment()).not.toContain(`<directory>${sibling}</directory>`);
         call = ['exec_command', { cmd: 'cat where.txt', workdir: sibling }];
       } else if (!review && !discover && latestUser?.content === resumeA && !followUpEdit) {
         followUpEdit = true;
@@ -871,6 +882,23 @@ async function exerciseRootSwitch(
       expect(twice).toContain(`<default_shell_cwd>${source}</default_shell_cwd>`);
       git(sibling, 'restore', '--', 'where.txt'); // owned test checkout only
       git(source, 'worktree', 'remove', sibling);
+      git(source, 'worktree', 'add', '-b', 'replacement-sibling', sibling, 'HEAD');
+      writeFileSync(join(sibling, 'where.txt'), 'new checkout marker\n');
+      const oldHead = git(target, 'rev-parse', 'HEAD');
+      git(
+        target,
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'normal HEAD advance',
+      );
+      expect(git(target, 'rev-parse', 'HEAD')).not.toBe(oldHead);
+      await runtime.close();
+      ({ runtime, store } = await reopen());
       await runtime.submitCommand({
         ...base,
         commandId: 'after-sibling-removed',
@@ -883,6 +911,19 @@ async function exerciseRootSwitch(
       expect(remaining).toContain(`<directory>${target}</directory>`);
       expect(remaining).not.toContain(`<directory>${sibling}</directory>`);
       expect(remaining).toContain(`<default_shell_cwd>${source}</default_shell_cwd>`);
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'read-replacement',
+        request: { kind: 'run.start', content: observeReplacement },
+      });
+      expect((await runtime.waitForCommand('read-replacement', { timeoutMs: 10000 })).status).toBe(
+        'applied',
+      );
+      expect(readReplacement).toBe(true);
+      const newObservation = String(environments(23 + burst).at(-1)?.content);
+      expect(newObservation).toContain(`<directory>${sibling}</directory>`);
+      expect(newObservation).toContain('<branch>replacement-sibling</branch>');
+      expect(newObservation).toContain('<observation_scope>current_run</observation_scope>');
       const nested = join(target, 'nested');
       mkdirSync(nested);
       expect(inspectGitCheckout(source, nested)).toEqual({
@@ -917,7 +958,7 @@ async function exerciseRootSwitch(
       expect(
         (await runtime.waitForCommand('other-after-compaction', { timeoutMs: 10000 })).status,
       ).toBe('applied');
-      const separate = String(environments(22 + burst).at(-1)?.content);
+      const separate = String(environments(24 + burst).at(-1)?.content);
       expect(separate).not.toContain(`<directory>${target}</directory>`);
       expect(separate).not.toContain(`<directory>${sibling}</directory>`);
       return;

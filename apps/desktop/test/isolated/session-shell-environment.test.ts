@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inspectGitCheckoutObservation } from '@kite-ai/agent/shell';
 import { NativeProcessOwner } from '../../electron/native-processes';
 import { readActivityCheckout } from '../../electron/workspace-changes/shell-environment';
 import { sessionShellEnvironment } from '../../src/desktop/session-execution-environment';
@@ -38,20 +39,51 @@ test('a real Git-created linked checkout reports its branch or detached HEAD; fo
     git(foreign, 'init');
     const child = join(linked, 'src');
     mkdirSync(child);
-    const read = (cwd: string, protectedRoots: string[] = []) =>
+    const read = (cwd: string, identity?: string, protectedRoots: string[] = []) =>
       readActivityCheckout(
         processes,
         protectedRoots,
         pathToFileURL(source).href,
         cwd,
         new AbortController().signal,
+        identity,
       );
-    expect(await read(child)).toEqual({ directory: linked, branch: 'experiment' });
-    expect(await read(detached)).toEqual({ directory: detached, branch: null });
-    expect(await read(foreign)).toBeUndefined();
-    expect(await read(linked, [linked])).toBeUndefined();
+    const identity = (path: string) =>
+      inspectGitCheckoutObservation(source, path)?.checkoutIdentity;
+    const oldLinked = identity(linked);
+    const oldDetached = identity(detached);
+    expect(oldLinked).toBeDefined();
+    expect(oldDetached).toBeDefined();
+    expect(await read(child, oldLinked)).toEqual({ directory: linked, branch: 'experiment' });
+    expect(await read(detached, oldDetached)).toEqual({ directory: detached, branch: null });
+    expect(await read(foreign, oldLinked)).toBeUndefined();
+    expect(await read(linked, oldLinked, [linked])).toBeUndefined();
+    expect(await read(linked)).toBeUndefined();
+    expect(await read(source)).toEqual({ directory: source, branch: 'main' });
+    git(linked, 'switch', '-c', 'same-checkout');
+    git(
+      linked,
+      '-c',
+      'user.name=Kite',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'ordinary HEAD advance',
+    );
+    expect(await read(child, oldLinked)).toEqual({ directory: linked, branch: 'same-checkout' });
     git(linked, 'init', 'nested');
-    expect(await read(join(linked, 'nested'))).toBeUndefined();
+    expect(await read(join(linked, 'nested'), oldLinked)).toBeUndefined();
+    rmSync(join(linked, 'nested'), { recursive: true });
+    git(source, 'worktree', 'remove', linked);
+    expect(await read(linked, oldLinked)).toBeUndefined();
+    git(source, 'worktree', 'add', '-b', 'replacement', linked);
+    const fresh = identity(linked);
+    expect(fresh).toBeDefined();
+    expect(fresh).not.toBe(oldLinked);
+    expect(await read(linked, oldLinked)).toBeUndefined();
+    expect(await read(linked, fresh)).toEqual({ directory: linked, branch: 'replacement' });
   } finally {
     await processes.close();
     rmSync(fixture, { recursive: true, force: true });

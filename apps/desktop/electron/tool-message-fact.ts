@@ -649,6 +649,16 @@ export function verifiedShellExecutionCwd(details: Record<string, unknown> | und
   return cwd && isAbsolute(cwd) && Number.isSafeInteger(details?.exitCode) ? cwd : undefined;
 }
 
+/** Read only from the already authenticated Tool or native Job result. */
+export function worktreeObservationIdentity(result: Record<string, unknown> | undefined) {
+  const identity = result?.worktreeObservation;
+  return typeof identity === 'string' && /^[a-f0-9]{64}$/.test(identity) ? identity : undefined;
+}
+
+export function shellEnvironmentEvidence(cwd: string, result: Record<string, unknown> | undefined) {
+  const checkoutIdentity = worktreeObservationIdentity(result);
+  return { cwd, ...(checkoutIdentity && { checkoutIdentity }) };
+}
 function numericShellReceipt(
   execution: Execution,
   shell: NativeShellInput,
@@ -744,7 +754,9 @@ function numericShellReceipt(
       ? verifiedShellExecutionCwd(jobDetails)
       : undefined;
   return {
-    ...(cwd && !job.forkProvenance ? { shellExecutionEnvironment: { cwd } } : {}),
+    ...(cwd && !job.forkProvenance
+      ? { shellExecutionEnvironment: shellEnvironmentEvidence(cwd, jobResult) }
+      : {}),
     shellSession: {
       sessionId,
       jobExecutionId: job.id,
@@ -1730,7 +1742,7 @@ export function nativeToolMessageFact({
     ...(shellExecutionEnvironment ? { shellExecutionEnvironment } : {}),
     ...(localMutation
       ? isAbsolute(mutationPath)
-        ? { shellExecutionEnvironment: { cwd: dirname(mutationPath) } }
+        ? { shellExecutionEnvironment: shellEnvironmentEvidence(dirname(mutationPath), result) }
         : { shellExecutionEnvironmentReset: true as const }
       : {}),
     ...(worktreeAction ? { worktreeAction } : {}),

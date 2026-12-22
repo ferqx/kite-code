@@ -27,6 +27,7 @@ export type WorktreeActivityReference = {
 export type WorktreeActivity = {
   directory: string;
   status: 'created' | 'used';
+  checkoutIdentity?: string;
   priorRun?: true;
 };
 export type ModelTaskWorktree = WorktreeActivity & { branch: string | null };

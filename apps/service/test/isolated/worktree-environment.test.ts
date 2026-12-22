@@ -52,16 +52,19 @@ test('Host labels two distinct registered worktrees without following the most r
       profile: selectProfile({ dataRoot: join(temporary, 'data'), profile: 'test' }),
       toolIds: [],
     });
-    expect(assembly.sources.verifyWorktreeActivity?.(a, false)).toBe(a);
-    expect(assembly.sources.verifyWorktreeActivity?.(nested, false)).toBe(a);
+    const originalA = assembly.sources.verifyWorktreeActivity?.(a, false);
+    const originalB = assembly.sources.verifyWorktreeActivity?.(b, false);
+    expect(originalA?.directory).toBe(a);
+    expect(originalB?.directory).toBe(b);
+    expect(assembly.sources.verifyWorktreeActivity?.(nested, false)).toEqual(originalA);
     expect(assembly.sources.verifyWorktreeActivity?.(sourceNested, false)).toBeUndefined();
     expect(assembly.sources.verifyWorktreeActivity?.(foreign, false)).toBeUndefined();
     const read = assembly.sources.modelEnvironment!;
     const result = await read(project, [
       { directory: foreign, status: 'used' },
-      { directory: b, status: 'created' },
-      { directory: nested, status: 'used' },
-      { directory: a, status: 'created' },
+      { directory: b, status: 'created', checkoutIdentity: originalB?.checkoutIdentity },
+      { directory: nested, status: 'used', checkoutIdentity: originalA?.checkoutIdentity },
+      { directory: a, status: 'created', checkoutIdentity: originalA?.checkoutIdentity },
       { directory: project, status: 'used' },
     ]);
     expect(result.cwd).toBe(project);
@@ -78,6 +81,23 @@ test('Host labels two distinct registered worktrees without following the most r
     expect(
       (await read(project, [{ directory: b, status: 'created' }])).taskWorktrees,
     ).toBeUndefined();
+    git(project, 'worktree', 'add', '-b', 'replacement', b, 'HEAD');
+    const replacement = assembly.sources.verifyWorktreeActivity?.(b, false);
+    expect(replacement?.checkoutIdentity).not.toBe(originalB?.checkoutIdentity);
+    expect(
+      (
+        await read(project, [
+          { directory: b, status: 'used', checkoutIdentity: originalB?.checkoutIdentity },
+        ])
+      ).taskWorktrees,
+    ).toBeUndefined();
+    expect(
+      (
+        await read(project, [
+          { directory: b, status: 'used', checkoutIdentity: replacement?.checkoutIdentity },
+        ])
+      ).taskWorktrees,
+    ).toEqual([{ directory: b, branch: 'replacement', status: 'used' }]);
   } finally {
     await assembly?.dispose();
     removeTemporaryDirectory(temporary);

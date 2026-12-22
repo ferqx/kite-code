@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { JobDefinition, JobHandle, StopConfirmation, ToolResult } from '../../extensions';
 import { JobStartError } from '../../extensions';
 import { executionArtifactId } from '../../extensions/artifact-id';
@@ -21,6 +23,7 @@ import { AuthorizationCheckUnavailableError } from '../authorization-check-feedb
 import { isPublicAuthorizationDeniedError } from '../interactions';
 import { authorizationDeniedContent, type StandaloneScope } from './contracts';
 import type { UnifiedExecution } from './core';
+import { captureCheckoutIdentity, captureWorktreeObservation } from './worktree-observation';
 
 export async function job(
   this: UnifiedExecution,
@@ -121,6 +124,7 @@ export async function performJob(
     input.resumedChild && input.resumedChild !== 'activation' ? input.resumedChild : undefined;
   let attempted = Boolean(handle);
   let observedTerminal = false;
+  let startingCheckout: string | undefined;
   let supervisionEnded = false;
   let confirmation: StopConfirmation | undefined;
   let cancellation: Promise<void> | undefined;
@@ -258,6 +262,22 @@ export async function performJob(
     };
     scope.signal.throwIfAborted();
     attempted = true;
+    // A path can be replaced while the process is running. Record an observation
+    // only when the trusted launch directory and the terminal receipt agree.
+    if (isBuiltinShellJob && !input.resumedChild) {
+      const workdir = (input.request as Record<string, Json> | null)?.workdir;
+      const rootUri = scope.bindings?.executionRoot?.effectiveRootUri;
+      if (rootUri && typeof workdir === 'string') {
+        try {
+          startingCheckout = captureCheckoutIdentity(
+            scope.bindings?.sources,
+            resolve(fileURLToPath(rootUri), workdir),
+          );
+        } catch {
+          /* No identity, no historical observation. */
+        }
+      }
+    }
     handle =
       (input.resumedChild !== 'activation' ? input.resumedChild : undefined) ??
       (await definition.start(
@@ -415,7 +435,16 @@ export async function performJob(
     await cancellation;
   }
   try {
-    await this.finishJobResult(scope, existing, result!);
+    const worktreeObservation =
+      isBuiltinShellJob && observedTerminal
+        ? captureWorktreeObservation(scope.bindings?.sources, definition.id, result!)
+        : undefined;
+    await this.finishJobResult(
+      scope,
+      existing,
+      result!,
+      startingCheckout === worktreeObservation ? worktreeObservation : undefined,
+    );
   } finally {
     try {
       shellDiagnostic?.finish(result?.outcome ?? 'outcome_unknown');
@@ -522,6 +551,7 @@ export async function finishJobResult(
   scope: StandaloneScope,
   execution: ExecutionRecord,
   result: ToolResult,
+  worktreeObservation?: string,
 ): Promise<void> {
   const owner = {
     expectedStoreId: scope.command.originStoreId,
@@ -545,7 +575,12 @@ export async function finishJobResult(
       const input: FinishExecutionInput = {
         ...owner,
         status: result.outcome,
-        result: JSON.parse(JSON.stringify(result)) as Json,
+        result: JSON.parse(
+          JSON.stringify({
+            ...result,
+            worktreeObservation,
+          }),
+        ) as Json,
         requirements,
       };
       if (execution.childSessionId)

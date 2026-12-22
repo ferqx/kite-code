@@ -4,7 +4,7 @@ import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { inspectGitCheckout, inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
+import { inspectGitCheckoutObservation, inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
 import type {
   ActivityCheckout,
   NativeWorkspaceChangeScope,
@@ -48,6 +48,7 @@ export async function readActivityCheckout(
   rootUri: string,
   cwd: string,
   signal: AbortSignal,
+  expectedCheckoutIdentity?: string,
 ): Promise<{ directory: string; branch: string | null } | undefined> {
   const root = await realpath(fileURLToPath(rootUri));
   const protectedPaths = protectedRoots.map(canonicalProtectedPath);
@@ -92,8 +93,13 @@ export async function readActivityCheckout(
       normalize(top.text.replace(/\r?\n$/, '')) !== found.directory
     )
       return;
-    const checkout = inspectGitCheckout(root, cwd);
+    const checkout = inspectGitCheckoutObservation(root, cwd);
     if (!checkout || checkout.directory !== found.directory) return;
+    if (
+      checkout.directory !== root &&
+      (!expectedCheckoutIdentity || checkout.checkoutIdentity !== expectedCheckoutIdentity)
+    )
+      return;
     if (checkout.branch === null) {
       const head = await git.call(host, read, cwd, ['rev-parse', '--verify', 'HEAD'], 128);
       if (
@@ -103,7 +109,7 @@ export async function readActivityCheckout(
       )
         return;
     }
-    return checkout;
+    return { directory: checkout.directory, branch: checkout.branch };
   } finally {
     signal.removeEventListener('abort', cancel);
   }
@@ -143,8 +149,22 @@ export class ActivityCheckouts {
     return { revision, rootUri: pathToFileURL(path).href, checkout };
   }
 
-  register(scope: NativeWorkspaceChangeScope, project: string, path: string, epoch?: string) {
+  register(
+    scope: NativeWorkspaceChangeScope,
+    project: string,
+    path: string,
+    epoch?: string,
+    expectedCheckoutIdentity?: string,
+  ) {
     const root = this.inspect(scope, project, path, epoch);
+    // Re-check before creating a fresh activity binding so a replaced checkout
+    // cannot inherit links to open its files or changes.
+    if (
+      expectedCheckoutIdentity &&
+      inspectGitCheckoutObservation(fileURLToPath(project), path)?.checkoutIdentity !==
+        expectedCheckoutIdentity
+    )
+      throw Error('workspace_changes_related_changed');
     this.roots.delete(root.revision);
     this.roots.set(root.revision, { project, path, epoch });
     if (this.roots.size > 64) this.roots.delete(this.roots.keys().next().value!);

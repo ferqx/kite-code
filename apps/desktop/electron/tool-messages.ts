@@ -40,6 +40,7 @@ import {
   nativeToolMessageEligible,
   nativeToolMessageFact,
   nativeWebFetchBatchCandidate,
+  shellEnvironmentEvidence,
   verifiedShellExecutionCwd,
 } from './tool-message-fact';
 
@@ -95,6 +96,7 @@ export class NativeToolMessages {
     cwd: string,
     signal: AbortSignal,
     epoch?: string,
+    checkoutIdentity?: string,
   ) => Promise<
     string | null | undefined | NonNullable<NativeToolMessageFact['shellExecutionEnvironment']>
   >;
@@ -109,6 +111,7 @@ export class NativeToolMessages {
       cwd: string,
       signal: AbortSignal,
       epoch?: string,
+      checkoutIdentity?: string,
     ) => Promise<
       string | null | undefined | NonNullable<NativeToolMessageFact['shellExecutionEnvironment']>
     >,
@@ -894,7 +897,7 @@ export class NativeToolMessages {
                 const details = object(result?.details);
                 const cwd =
                   result?.outcome === job.status ? verifiedShellExecutionCwd(details) : undefined;
-                if (cwd) fact.shellExecutionEnvironment = { cwd };
+                if (cwd) fact.shellExecutionEnvironment = shellEnvironmentEvidence(cwd, result);
               }
               if (!nativeShellJobMatches(job, identity)) finishWatch?.('mismatch');
               else if (['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(job.status))
@@ -923,6 +926,7 @@ export class NativeToolMessages {
         {
           cwd: string;
           epoch?: string;
+          checkoutIdentity?: string;
           facts: NonNullable<NativeToolMessageFact['shellExecutionEnvironment']>[];
         }
       >();
@@ -932,18 +936,24 @@ export class NativeToolMessages {
         const environment = entry.shellExecutionEnvironment;
         if (!environment) continue;
         const epoch = entry.executionRootEpoch;
-        const key = JSON.stringify([environment.cwd, epoch]);
+        const checkoutIdentity = environment.checkoutIdentity;
+        const key = JSON.stringify([environment.cwd, epoch, checkoutIdentity]);
         const same = environments.get(key);
         if (same) same.facts.push(environment);
         else if (environments.size < 4)
-          environments.set(key, { cwd: environment.cwd, epoch, facts: [environment] });
+          environments.set(key, {
+            cwd: environment.cwd,
+            epoch,
+            checkoutIdentity,
+            facts: [environment],
+          });
       }
       if (branch && environments.size) {
         const signal = AbortSignal.any([lease.abort.signal, AbortSignal.timeout(1200)]);
         await Promise.all(
-          [...environments.values()].map(async ({ cwd, epoch, facts }) => {
+          [...environments.values()].map(async ({ cwd, epoch, checkoutIdentity, facts }) => {
             try {
-              const observed = await branch(scope, cwd, signal, epoch);
+              const observed = await branch(scope, cwd, signal, epoch, checkoutIdentity);
               if (observed !== undefined)
                 for (const value of facts) {
                   if (observed !== null && typeof observed === 'object')
@@ -959,6 +969,7 @@ export class NativeToolMessages {
       this.check(lease);
       for (const entry of entries) {
         const environment = entry.shellExecutionEnvironment;
+        if (environment) delete environment.checkoutIdentity;
         if (environment && environment.branch === undefined) {
           delete entry.shellExecutionEnvironment;
           entry.shellExecutionEnvironmentReset = true;

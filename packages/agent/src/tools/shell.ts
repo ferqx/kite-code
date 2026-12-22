@@ -787,5 +787,9 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
     ],
   };
 }
-export { inspectGitCheckout, inspectWorktreeExecutionRoot } from './git-worktree/execution-root';
+export {
+  inspectGitCheckout,
+  inspectGitCheckoutObservation,
+  inspectWorktreeExecutionRoot,
+} from './git-worktree/execution-root';
 export { createShellToolBehaviors } from './shell-approval';

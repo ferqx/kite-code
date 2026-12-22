@@ -112,10 +112,14 @@ export interface ContextSources {
   /** Kite business sessions keep the system projection of their first model request. */
   readonly freezeSessionSystem?: true;
   /** Host observation only. No execution or permission binding. */
-  verifyWorktreeActivity?(directory: string, created: boolean): string | undefined;
+  verifyWorktreeActivity?(
+    directory: string,
+    created: boolean,
+  ): { directory: string; checkoutIdentity: string } | undefined;
   modelEnvironment?(
     activity?: string,
     taskWorktrees?: readonly import('./working-environment').WorktreeActivity[],
+    activityCheckoutIdentity?: string,
   ): Promise<import('./working-environment').ModelEnvironment>;
   capture(request: SourceRequest, selection?: ContextSourceSelection): Promise<ContextSource[]>;
   /** Complete requests at one checkpoint. No cross-checkpoint cache or discarded inputs. */

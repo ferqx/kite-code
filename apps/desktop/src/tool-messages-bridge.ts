@@ -134,6 +134,8 @@ export type NativeToolMessageFact = Pick<
   executionRootEpoch?: string;
   shellExecutionEnvironment?: {
     cwd: string;
+    /** Main-only execution evidence. Never sent in a renderer page. */
+    checkoutIdentity?: string;
     branch?: string | null;
     checkout?: import('./workspace-changes-bridge').ActivityCheckout;
     rootUri?: string;

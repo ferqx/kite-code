@@ -236,6 +236,11 @@ export function linkedGitWrites(project: string | undefined, cwd: string) {
 
 /** Read-only model context. No Git command or execution-root change. */
 export function inspectGitCheckout(project: string, directory: string) {
+  const observed = inspectGitCheckoutObservation(project, directory);
+  return observed && { directory: observed.directory, branch: observed.branch };
+}
+
+export function inspectGitCheckoutObservation(project: string, directory: string) {
   try {
     const origin = inspectWorktreeSource(project);
     if (origin.kind === 'bare') return null;
@@ -257,7 +262,15 @@ export function inspectGitCheckout(project: string, directory: string) {
     )
       return null;
     if (!sameWorktreeRepositoryAnchor(target, checkout(path))) return null;
-    return { directory: target.root, branch };
+    // Lifetime proof, not a branch/ref version. Git may update HEAD and files
+    // inside the administrative directory without replacing that directory.
+    const anchors = [target.rootIdentity, target.gitIdentity, target.commonIdentity];
+    const checkoutIdentity = anchors.every(
+      ({ ino, birthtimeNs }) => BigInt(ino) > 0n && BigInt(birthtimeNs) > 0n,
+    )
+      ? sha256(JSON.stringify(anchors.map(({ dev, ino, birthtimeNs }) => [dev, ino, birthtimeNs])))
+      : undefined;
+    return { directory: target.root, branch, checkoutIdentity };
   } catch {
     // Git is optional. Missing, unrelated and replaced checkouts provide no path.
     return null;

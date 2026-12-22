@@ -88,7 +88,7 @@ async function activityDirectory(
       typeof cwd === 'string' &&
       isAbsolute(cwd)
     )
-      return cwd;
+      return { directory: cwd, checkoutIdentity: result?.worktreeObservation };
   } else if (tool.definitionId === 'files.write' || tool.definitionId === 'files.edit') {
     const path = record(details?.fileChange)?.path ?? record(details?.fileOutput)?.path;
     if (
@@ -98,7 +98,7 @@ async function activityDirectory(
       path === record(tool.input)?.path &&
       (await readExecutionToolOwner(store, tool)) === 'builtin.files'
     )
-      return dirname(path);
+      return { directory: dirname(path), checkoutIdentity: result?.worktreeObservation };
   }
   return undefined;
 }
@@ -149,7 +149,7 @@ async function createdDirectory(
     job.sessionId === tool.sessionId &&
     job.originStoreId === tool.originStoreId
   )
-    return path;
+    return { directory: path, checkoutIdentity: result.worktreeObservation };
   return undefined;
 }
 
@@ -162,19 +162,24 @@ export function taskWorktreeResolver(
   const root = bindings.executionRoot;
   const sources = bindings.sources;
   if (!root || !sources?.verifyWorktreeActivity) return;
-  // Reuse only within one selected-history read. Presentation revalidates Git later,
-  // so a deleted or changed registration never becomes a retained display claim.
-  const paths = new Map<string, string | undefined>();
+  // Bounded per history read; final presentation checks the live identity again.
+  const verified = new Map<
+    string,
+    ReturnType<NonNullable<typeof sources.verifyWorktreeActivity>>
+  >();
   return async (tool) => {
     const used = await activityDirectory(store, tool, root);
-    const directory = used ?? (await createdDirectory(store, tool, root));
-    if (!directory) return;
-    const key = JSON.stringify([directory, !used]);
-    if (!paths.has(key)) {
-      if (paths.size === 64) return;
-      paths.set(key, sources.verifyWorktreeActivity!(directory, !used));
+    const observation = used ?? (await createdDirectory(store, tool, root));
+    if (!observation || typeof observation.checkoutIdentity !== 'string') return undefined;
+    const key = JSON.stringify([observation.directory, !used, observation.checkoutIdentity]);
+    if (!verified.has(key)) {
+      if (verified.size >= 64) return undefined;
+      verified.set(key, sources.verifyWorktreeActivity!(observation.directory, !used));
     }
-    return paths.get(key);
+    const checkout = verified.get(key);
+    return checkout?.checkoutIdentity === observation.checkoutIdentity
+      ? checkout.directory
+      : undefined;
   };
 }
 
@@ -196,27 +201,49 @@ export async function environmentSource(
   const root = bindings.executionRoot;
   if (!bindings.sources?.modelEnvironment) return;
   const activity = root && tool ? await activityDirectory(store, tool, root) : undefined;
+  const verifiedActivity =
+    activity && pathToFileURL(activity.directory).href === root?.effectiveRootUri
+      ? activity.directory
+      : tool
+        ? await taskWorktreeResolver(store, bindings)?.(tool)
+        : undefined;
   const taskWorktrees: WorktreeActivity[] = [];
   if (root && taskWorktreeActivity?.length) {
     const byDirectory = new Map<string, WorktreeActivity>();
     for (const { execution: item, checkout } of taskWorktreeActivity.reverse()) {
       const used = item.id === tool?.id ? activity : await activityDirectory(store, item, root);
-      const directory = used ?? (await createdDirectory(store, item, root));
-      if (!directory || pathToFileURL(directory).href === root.effectiveRootUri) continue;
+      const observation = used ?? (await createdDirectory(store, item, root));
+      if (
+        !observation ||
+        typeof observation.checkoutIdentity !== 'string' ||
+        pathToFileURL(observation.directory).href === root.effectiveRootUri
+      )
+        continue;
+      const { directory, checkoutIdentity } = observation;
       const priorRun = runId && item.runId !== runId ? (true as const) : undefined;
       const previous = byDirectory.get(checkout);
       if (previous) {
-        if (used && previous.priorRun === priorRun) previous.status = 'used';
+        if (
+          used &&
+          previous.checkoutIdentity === checkoutIdentity &&
+          previous.priorRun === priorRun
+        )
+          previous.status = 'used';
       } else if (byDirectory.size < 4)
         byDirectory.set(checkout, {
           directory,
+          checkoutIdentity,
           status: used ? 'used' : 'created',
           ...(priorRun && { priorRun }),
         });
     }
     taskWorktrees.push(...byDirectory.values());
   }
-  const facts = await bindings.sources.modelEnvironment(activity, taskWorktrees);
+  const facts = await bindings.sources.modelEnvironment(
+    verifiedActivity,
+    taskWorktrees,
+    typeof activity?.checkoutIdentity === 'string' ? activity.checkoutIdentity : undefined,
+  );
   const content = renderEnvironmentContext(facts);
   return {
     id: environmentId,

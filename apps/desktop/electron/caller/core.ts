@@ -710,7 +710,7 @@ export class NativeCaller {
         );
       },
       () => !this.permissionUnavailable && this.controller.snapshot?.sessionId === this.selected,
-      async (scope, cwd, signal, factEpoch) => {
+      async (scope, cwd, signal, factEpoch, checkoutIdentity) => {
         const selectionIsCurrent = () => {
           const current = messageScope();
           return (
@@ -733,13 +733,20 @@ export class NativeCaller {
           project.rootUri,
           cwd,
           signal,
+          checkoutIdentity,
         );
         if (signal.aborted || !selectionIsCurrent() || !observed) return;
         const rootEpoch = this.workspaceChanges.selectedOverview()?.executionRootEpoch;
         if (rootEpoch !== undefined && (factEpoch ?? '0') !== rootEpoch) return;
         const { directory, branch } = observed;
         if (fileURLToPath(project.rootUri) === directory) return { cwd: directory, branch };
-        const root = this.activityCheckouts.register(scope, project.rootUri, directory, factEpoch);
+        const root = this.activityCheckouts.register(
+          scope,
+          project.rootUri,
+          directory,
+          factEpoch,
+          checkoutIdentity,
+        );
         return { cwd: directory, branch, checkout: root.revision, rootUri: root.rootUri };
       },
     );
