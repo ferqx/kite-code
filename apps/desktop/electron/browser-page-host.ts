@@ -483,6 +483,17 @@ export class NativeBrowserPageHost {
         : existingPage
           ? owned.find((page) => page.port.id === existingPage.pageId)
           : (matches[0] ?? (blank.length === 1 ? blank[0] : undefined));
+      // A plain URL can match a user-owned page after manual navigation.
+      // Once a page has been acquired before, a new URL-only grant must not
+      // silently reclaim it. The exact retained identity is required unless
+      // the user explicitly armed that page again in the native client.
+      if (
+        target?.acquiredBefore &&
+        target.control.phase === 'human' &&
+        !existingPage &&
+        !armed.includes(target)
+      )
+        throw hostError('browser_page_existing_mismatch');
       const detail = target && this.grantContext.describe(target.port.id);
       if (input.requireExisting) {
         if (!target) throw hostError('browser_page_existing_missing');

@@ -42,6 +42,8 @@ type Tab = {
   state?: string;
   observationRequired?: true;
   waitingForUser?: true;
+  resumeAvailable?: true;
+  taskBound?: true;
   lastUserAction?: string;
   url: string;
   title: string;
@@ -109,10 +111,13 @@ export async function runPageOperation(input: {
     };
   };
   const fresh = async () => show(await capture());
-  const bind = async (tab: Tab) => {
-    if (tab.waitingForUser) throw Error('browser_waiting_for_user');
+  const bind = async (tab: Tab, resume = false) => {
+    if (tab.waitingForUser && (!resume || !tab.resumeAvailable))
+      throw Error('browser_waiting_for_user');
+    if (resume && !tab.waitingForUser) throw Error('browser_page_not_waiting');
     if (state.active && state.active !== tab.id) await action('switchAway');
     state.active = tab.id;
+    if (resume) await action('resumePage');
     return fresh();
   };
   let result: Json;
@@ -131,6 +136,8 @@ export async function runPageOperation(input: {
               state: tab.state ?? 'active',
               ...(tab.observationRequired ? { observation_required: true } : {}),
               ...(tab.waitingForUser ? { waitingForUser: true } : {}),
+              ...(tab.resumeAvailable ? { resumeAvailable: true } : {}),
+              ...(tab.taskBound ? { taskBound: true } : {}),
               ...(tab.lastUserAction ? { lastUserAction: tab.lastUserAction } : {}),
               url: tab.url,
               title: tab.title,
@@ -141,7 +148,8 @@ export async function runPageOperation(input: {
             listed.find((candidate) => tabId(candidate) === args.tab_id),
             'browser_tab_stale',
           );
-          if (args.action === 'select') result = await bind(tab);
+          if (args.action === 'select' || args.action === 'resume')
+            result = await bind(tab, args.action === 'resume');
           else {
             if (tab.id !== state.active) throw Error('browser_tab_selection_required');
             result = await action('switchAway');

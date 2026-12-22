@@ -200,10 +200,25 @@ export function createBrowserController(options: {
         page.identity?.pageId !== identity.pageId ||
         page.identity.incarnation !== identity.incarnation,
     );
-    pages.push(copyReleased(page));
-    releasedPages.delete(sessionId);
-    releasedPages.set(sessionId, pages.slice(-8));
-    if (releasedPages.size > 128) releasedPages.delete(releasedPages.keys().next().value!);
+    const prior =
+      identity &&
+      releasedPages
+        .get(sessionId)
+        ?.find(
+          (p) =>
+            p.identity?.pageId === identity.pageId &&
+            p.identity.incarnation === identity.incarnation,
+        );
+    // An interrupted resume may release again before a fresh model observation.
+    // Keep the original hold until that exact observation settles.
+    pages.push(
+      copyReleased(
+        prior?.handoffAfter
+          ? { ...page, handoffAfter: prior.handoffAfter, lastUserAction: prior.lastUserAction }
+          : page,
+      ),
+    );
+    releasedPages.set(sessionId, pages);
   };
   const rememberReleased = (state: Session) => {
     if (state.view.state !== 'closed' || !state.sharedPageBound) return;
@@ -1430,6 +1445,30 @@ export function createBrowserController(options: {
         }),
       );
     },
+    completeResumedObservation(sessionId, target, afterSeq) {
+      const state = get(sessionId, target);
+      const identity = state?.view.state === 'agent' ? state.sharedPageIdentity : undefined;
+      if (!identity) return;
+      const pages = releasedPages.get(sessionId);
+      if (!pages) return;
+      releasedPages.set(
+        sessionId,
+        pages.map((page) => {
+          if (
+            page.identity?.pageId !== identity.pageId ||
+            page.identity.incarnation !== identity.incarnation ||
+            page.handoffAfter !== afterSeq
+          )
+            return page;
+          return {
+            url: page.url,
+            title: page.title,
+            identity: { ...identity },
+            ...(page.observationRequired ? { observationRequired: true } : {}),
+          };
+        }),
+      );
+    },
     async continuationSequence(sessionId, executionId, afterSeq, signal) {
       return continuationSequence(
         options.runtime?.(),
@@ -1450,7 +1489,14 @@ export function createBrowserController(options: {
       const current = await options.readReleasedPage(scope, identity, signal);
       signal.throwIfAborted();
       if (knownReleased(scope.sessionId) !== pages) throw Error('browser_page_stale');
-      if (!current) return null;
+      if (!current) {
+        // Trusted Main returned a definitive missing original (not a transport
+        // error). Retire only this exact identity; do not create a replacement.
+        const remaining = pages.filter((page) => page !== prior);
+        if (remaining.length) releasedPages.set(scope.sessionId, remaining);
+        else releasedPages.delete(scope.sessionId);
+        return null;
+      }
       const url = canonicalUrl(current.url);
       if (
         !url ||

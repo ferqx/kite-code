@@ -121,6 +121,8 @@ export interface BrowserController {
     sessionId: string,
     pages: readonly { identity: BrowserSharedPageIdentity; reason?: string }[],
   ): Promise<void>;
+  /** Clear only the matching original hold after a successful fresh snapshot. */
+  completeResumedObservation?(sessionId: string, target: BrowserTarget, afterSeq: string): void;
   continuationSequence?(
     sessionId: string,
     executionId: string,

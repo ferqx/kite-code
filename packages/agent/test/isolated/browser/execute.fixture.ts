@@ -407,6 +407,16 @@ export async function fixture(
     runtime: () => runtime,
     scripted: true,
     ...(options.sharedPage ? { sharedPage: true as const } : {}),
+    async readReleasedPage(_scope, identity, signal) {
+      signal.throwIfAborted();
+      const found = retainedMainPages.find(
+        ({ identity: candidate }) =>
+          candidate.pageId === identity.pageId && candidate.incarnation === identity.incarnation,
+      );
+      return found
+        ? { url: found.page.url, title: 'Local form', identity: { ...found.identity } }
+        : null;
+    },
     createTransport(_context, binding) {
       owners++;
       enteredTransport();

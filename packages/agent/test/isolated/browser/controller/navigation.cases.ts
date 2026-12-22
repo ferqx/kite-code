@@ -466,7 +466,7 @@ export function registerNavigationTests() {
     expect(f.acquisitions).toHaveLength(2);
   });
 
-  test('released metadata is bounded to eight identities in each of at most 128 sessions', async () => {
+  test('live retained metadata does not evict exact identities across tabs or sessions', async () => {
     const f = releasedPagesFixture();
     for (let index = 0; index < 9; index++) {
       await f.visit(`https://example.test/page-${index}`, {
@@ -474,8 +474,10 @@ export function registerNavigationTests() {
         incarnation: `incarnation-${index}`,
       });
     }
-    expect(f.controller.releasedPages!('session')).toHaveLength(8);
-    expect(f.controller.releasedPage!('session', 'https://example.test/page-0')).toBeNull();
+    expect(f.controller.releasedPages!('session')).toHaveLength(9);
+    expect(
+      f.controller.releasedPage!('session', 'https://example.test/page-0')?.identity?.pageId,
+    ).toBe('page-0');
     expect(f.controller.releasedPage!('session')?.identity?.pageId).toBe('page-8');
     for (let index = 0; index < 128; index++) {
       await f.visit(
@@ -484,7 +486,14 @@ export function registerNavigationTests() {
         `session-${index}`,
       );
     }
-    expect(f.controller.releasedPages!('session')).toEqual([]);
+    expect(f.controller.releasedPages!('session')).toHaveLength(9);
+    expect(
+      f.controller.invalidateMissingReleasedPage!('session', {
+        pageId: 'page-0',
+        incarnation: 'incarnation-0',
+      }),
+    ).toBe(true);
+    expect(f.controller.releasedPages!('session')).toHaveLength(8);
     expect(f.controller.releasedPages!('session-0')).toHaveLength(1);
     expect(f.controller.releasedPages!('session-127')).toHaveLength(1);
   });

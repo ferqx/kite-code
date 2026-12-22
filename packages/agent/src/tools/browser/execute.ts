@@ -63,6 +63,7 @@ type BoundPage = {
   target: BrowserTarget;
   refs: Map<string, { ref: string; seq: string }>;
   images?: Map<string, string>;
+  resumeObservationRequired?: string;
 };
 type PendingPage = {
   bindingUrl: string;
@@ -70,6 +71,7 @@ type PendingPage = {
   identity?: BrowserSharedPageIdentity;
   newPage?: true;
   binding?: Promise<BoundPage>;
+  resumeAfter?: string;
 };
 const pageIdentityKey = (identity: BrowserSharedPageIdentity) =>
   JSON.stringify([identity.pageId, identity.incarnation]);
@@ -431,25 +433,27 @@ export function createBrowserExecution(options: {
       }
       // The host owns held-page identity. A new interpreter (or a new
       // tab alias) cannot turn an unrelated input into a continuation.
-      const held = releasedPages(context.sessionId).filter((p) => p.handoffAfter);
-      const latest = held.reduce((seq, page) => {
+      const held = () => releasedPages(context.sessionId).filter((p) => p.handoffAfter);
+      const holds = held();
+      const earliest = holds.reduce<bigint | undefined>((seq, page) => {
         const after = BigInt(page.handoffAfter!);
-        return seq > after ? seq : after;
-      }, 0n);
-      const resume = held.length
-        ? ((await options.controller.continuationSequence?.(
-            context.sessionId,
-            context.executionId,
-            String(latest),
-            context.signal,
-          )) ?? 0n)
-        : 0n;
+        return seq === undefined || after < seq ? after : seq;
+      }, undefined);
+      const resume =
+        earliest !== undefined
+          ? ((await options.controller.continuationSequence?.(
+              context.sessionId,
+              context.executionId,
+              String(earliest),
+              context.signal,
+            )) ?? 0n)
+          : 0n;
       context.signal.throwIfAborted();
-      // A generic continuation can only address the latest handoff group.
-      const waiting = (page: BrowserReleasedPage) =>
-        !!page.handoffAfter && (BigInt(page.handoffAfter) !== latest || resume <= latest);
-      const heldAddress = (url: string) =>
-        held.some((p) => waiting(p) && canonicalUrl(p.url) === url);
+      // Fresh owner input proves provenance, not intent or permission. Only
+      // an explicit target selected by the model may re-observe a held page.
+      const resumeAvailable = (page: BrowserReleasedPage) =>
+        !!page.handoffAfter && !!page.identity && resume > BigInt(page.handoffAfter);
+      const heldAddress = (url: string) => held().some((p) => canonicalUrl(p.url) === url);
       const journalKey = `code/${context.executionId}`;
       if (await context.records.get(journalKey))
         return {
@@ -745,9 +749,12 @@ export function createBrowserExecution(options: {
         )
           throw invalid('browser_page_already_open');
         if (
-          held.some(
+          held().some(
             (page) =>
-              waiting(page) &&
+              (!pending.resumeAfter ||
+                pending.resumeAfter !== page.handoffAfter ||
+                !pending.identity ||
+                !resumeAvailable(page)) &&
               (pending.identity
                 ? page.identity &&
                   pageIdentityKey(page.identity) === pageIdentityKey(pending.identity)
@@ -764,6 +771,11 @@ export function createBrowserExecution(options: {
               )
             : undefined;
         const currentAddress = await refresh();
+        if (
+          pending.resumeAfter &&
+          (!currentAddress || currentAddress.handoffAfter !== pending.resumeAfter)
+        )
+          throw invalid('browser_page_existing_mismatch');
         const destination = currentAddress?.url ?? pending.bindingUrl;
         if (
           !pending.identity &&
@@ -829,6 +841,7 @@ export function createBrowserExecution(options: {
         const page: BoundPage = {
           target: { browserId, generation: acquired.generation },
           refs: new Map(),
+          ...(pending.resumeAfter ? { resumeObservationRequired: pending.resumeAfter } : {}),
         };
         current.pages.clear();
         current.pages.set(pageId, page);
@@ -963,10 +976,19 @@ export function createBrowserExecution(options: {
                   id,
                   identity: candidateKey,
                   state: 'released',
+                  ...(identity &&
+                  current.scriptTask?.pages.get(identity.incarnation) === candidateKey
+                    ? { taskBound: true }
+                    : {}),
                   bindingRequired: true,
                   lastKnown: true,
                   ...(released.observationRequired ? { observationRequired: true } : {}),
-                  ...(waiting(released) ? { waitingForUser: true } : {}),
+                  ...(released.handoffAfter
+                    ? {
+                        waitingForUser: true,
+                        ...(resumeAvailable(released) ? { resumeAvailable: true } : {}),
+                      }
+                    : {}),
                   ...(released.lastUserAction ? { lastUserAction: released.lastUserAction } : {}),
                   url: bindingUrl,
                   title: snapshotTextPrefix(released.title.slice(0, 256), 512),
@@ -994,6 +1016,23 @@ export function createBrowserExecution(options: {
           let page = current.pages.get(pageId);
           if (!page) throw invalid('browser_page_stale');
           if ('bindingUrl' in page) {
+            if (method === 'resumePage') {
+              const identity = page.identity;
+              const original =
+                identity &&
+                held().find(
+                  (p) => p.identity && pageIdentityKey(p.identity) === pageIdentityKey(identity),
+                );
+              if (!original || !resumeAvailable(original))
+                throw invalid('browser_waiting_for_user');
+              page.resumeAfter = original.handoffAfter;
+              try {
+                await bindPending(pageId, page);
+                return null;
+              } finally {
+                delete page.resumeAfter;
+              }
+            }
             if (method !== 'snapshot') throw invalid('browser_page_binding_required');
             page = await bindPending(pageId, page);
           }
@@ -1011,6 +1050,11 @@ export function createBrowserExecution(options: {
               page.target,
               AbortSignal.any([context.signal, current.abort.signal]),
             ) ?? Promise.resolve({ url: view.url, title: view.title });
+          if (
+            page.resumeObservationRequired &&
+            !['snapshot', 'observationPage', 'close', 'switchAway'].includes(method)
+          )
+            throw invalid('browser_resume_observation_required');
           if (method === 'observationPage') return { ...(await readObservationPage()) };
 
           if (method === 'snapshot') {
@@ -1080,6 +1124,14 @@ export function createBrowserExecution(options: {
             }
             for (const element of observation.elements)
               page.refs.set(element.ref, refs.get(element.ref)!);
+            if (page.resumeObservationRequired) {
+              options.controller.completeResumedObservation?.(
+                context.sessionId,
+                page.target,
+                page.resumeObservationRequired,
+              );
+              delete page.resumeObservationRequired;
+            }
             return observation;
           }
           if (method === 'screenshot') {
@@ -1292,7 +1344,7 @@ export function createBrowserExecution(options: {
       const dispatch = scriptDispatch(
         current.pageState,
         call,
-        (value, phase, reason) => {
+        (value, phase, reason, handoffTab) => {
           scriptEnd = { value, phase, reason };
           current.releasing = true;
           // The close child has settled. Record the page boundary here,
@@ -1305,14 +1357,22 @@ export function createBrowserExecution(options: {
             const pending = releasedPages(context.sessionId).flatMap(({ identity }) => {
               if (!identity) return [];
               const key = pageIdentityKey(identity);
-              const reason = pendingChecks?.get(tabIds.get(key) ?? '');
+              const observedReason = pendingChecks?.get(tabIds.get(key) ?? '');
+              const selected = handoffTab !== undefined && tabIds.get(key) === handoffTab;
+              const pageReason =
+                observedReason ??
+                (selected || (!handoffTab && lastRelease && pageIdentityKey(lastRelease) === key)
+                  ? reason
+                  : undefined);
               if (
-                !reason &&
-                current.scriptTask?.pages.get(identity.incarnation) !== key &&
-                (!lastRelease || pageIdentityKey(lastRelease) !== key)
+                !observedReason &&
+                (handoffTab
+                  ? !selected
+                  : current.scriptTask?.pages.get(identity.incarnation) !== key) &&
+                (handoffTab || !lastRelease || pageIdentityKey(lastRelease) !== key)
               )
                 return [];
-              return [{ identity, reason }];
+              return [{ identity, reason: pageReason }];
             });
             handingOff = options.controller.holdForUser?.(context.sessionId, pending);
           }
@@ -1442,7 +1502,7 @@ export function createBrowserExecution(options: {
         const autoHandoff = needsUser && !current.pageState.unreadCandidates?.size;
         if (autoHandoff) await dispatch('handoff', {});
         if (current.releasing && (!result.failure || scriptEnd)) {
-          if (autoHandoff && handingOff) await handingOff;
+          if (handingOff) await handingOff;
           const end = await close(current);
           releaseConfirmed = !!scriptEnd && end.confirmed;
           if (!end.confirmed)
@@ -1484,11 +1544,12 @@ export function createBrowserExecution(options: {
               : scriptEnd?.phase === 'handoff'
                 ? {
                     state: 'waiting_for_user',
+                    ...(scriptEnd.reason ? { reason: scriptEnd.reason } : {}),
                     ...(current.pageState.pendingChecks?.size === 1 &&
                     (current.scriptTask?.pages.size ?? 0) > 1
                       ? {
                           guidance:
-                            'Stop now. On explicit user continuation, start with the unique original in (await browser.tabs.list()).filter(t => t.lastUserAction). Verify its live destination and userAction. Keep independent pages separate and collect all requested evidence before release.',
+                            'Stop now. When the user wants to continue, identify the original from a fresh browser.tabs.list() and explicitly resume it. Verify its live destination and userAction. Keep independent pages separate and collect all requested evidence before release.',
                         }
                       : {}),
                   }

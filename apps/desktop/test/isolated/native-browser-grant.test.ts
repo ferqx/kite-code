@@ -1010,3 +1010,62 @@ test('a task label is bound by the original Service proposal, appears on attachm
     f.dispose();
   }
 });
+
+test('URL-only grants cannot reclaim previously acquired human pages after manual navigation', async () => {
+  const f = fixture();
+  try {
+    const page = f.add('retained');
+    const first = await f.prepare();
+    await f.commitAuthorized(first.requestId);
+    const { leaseId } = (await f.acquire(first.requestId)) as { leaseId: string };
+    await f.host.request({ op: 'confirm', leaseId });
+    await f.host.request({ op: 'revoke', leaseId });
+    await f.host.request({ op: 'release', leaseId, channelRevoked: true });
+    const identity = retainedIdentity(f.host, 'retained');
+    const previousUrl = page.url;
+    page.url = 'https://other.test/user-finished';
+    f.host.navigate('retained');
+    expect(f.host.state('retained')?.phase).toBe('human');
+    await expect(
+      f.prepare(createBrowserGrantRequestId(), 'implicit', { url: page.url }),
+    ).rejects.toThrow('browser_page_existing_mismatch');
+    expect(f.host.state('retained')?.phase).toBe('human');
+    expect(page.attached).toBe(1);
+    expect(f.created).toEqual([]);
+    expect(f.sent).toEqual([]);
+
+    // Stale original address cannot rebind this exact page. An authorized
+    // fresh observation can bind the actual current URL and incarnation.
+    await expect(
+      f.prepare(createBrowserGrantRequestId(), 'stale', {
+        url: previousUrl,
+        requireExisting: true,
+        existingPage: identity,
+      }),
+    ).rejects.toThrow('browser_page_existing_mismatch');
+    const fresh = await f.prepare(createBrowserGrantRequestId(), 'explicit', {
+      url: page.url,
+      requireExisting: true,
+      existingPage: identity,
+    });
+    await f.commitAuthorized(fresh.requestId);
+    const next = (await f.acquire(fresh.requestId, 'explicit')) as { leaseId: string };
+    expect(next).toMatchObject(identity);
+    expect(page.attached).toBe(2);
+    expect(f.created).toEqual([]);
+    expect(f.sent).toEqual([]);
+
+    // A direct native manual arm is an independent explicit user action.
+    await f.host.request({ op: 'confirm', leaseId: next.leaseId });
+    await f.host.request({ op: 'revoke', leaseId: next.leaseId });
+    await f.host.request({ op: 'release', leaseId: next.leaseId, channelRevoked: true });
+    f.host.arm('retained', scope);
+    const manual = await f.prepare(createBrowserGrantRequestId(), 'manual', { url: page.url });
+    expect(manual).toMatchObject({ state: 'ready', page: { id: 'retained' } });
+    await f.commitAuthorized(manual.requestId);
+    expect(await f.acquire(manual.requestId, 'manual')).toMatchObject(identity);
+    expect(page.attached).toBe(3);
+  } finally {
+    f.dispose();
+  }
+});

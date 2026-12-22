@@ -131,7 +131,15 @@ export function browserFacade(
   // them forces another acquisition just to read a receipt already obtained.
   function release(method: 'finish' | 'handoff', data: unknown) {
     const result = data && typeof data === 'object' && 'result' in data ? data.result : data;
-    return call(method, { result });
+    return call(method, {
+      result,
+      ...(method === 'handoff' && data && typeof data === 'object' && 'result' in data
+        ? {
+            reason: 'reason' in data ? data.reason : undefined,
+            tabId: 'tabId' in data ? data.tabId : undefined,
+          }
+        : {}),
+    });
   }
   async function list(method: 'pages' | 'tabs', url?: string) {
     const pages = await call(method, url === undefined ? {} : { url });
@@ -159,6 +167,7 @@ export function browserFacade(
       list: (options?: { url?: string }) => list('tabs', options?.url),
       new: async (url: string) => tab(await call('new', { url })),
       select: async (id: string) => tab(await call('select', { id })),
+      resume: async (id: string) => tab(await call('resume', { id })),
     }),
     handoff: (data?: unknown) => release('handoff', data),
     finish: (data?: unknown) => release('finish', data),

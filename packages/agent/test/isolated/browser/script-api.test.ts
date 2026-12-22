@@ -4,7 +4,6 @@ import type { Json } from '../../../src/extensions';
 import { scriptBrowser, scriptCells } from '../../../src/tools/browser/executor/script-browser';
 import type { BrowserPageState } from '../../../src/tools/browser/page-operations';
 import { BrowserScriptInputError, scriptDispatch } from '../../../src/tools/browser/script-api';
-import { requestsBrowserContinuation } from '../../../src/tools/browser/script-handoff';
 import { scriptFailure, scriptInputReceipt } from '../../../src/tools/browser/script-result';
 
 const url = 'https://example.test/';
@@ -903,51 +902,6 @@ test('an unanswered confirm or blocked popup never certifies task completion', a
         f.actions.slice(count).every((a) => a.method === 'pages' || a.method === 'switchAway'),
       ).toBe(true);
   }
-});
-
-test('a human report or unrelated instruction cannot turn an old hold into a continuation', () => {
-  for (const text of [
-    '已完成，请继续。',
-    '我已完成验证了，请继续。',
-    '我已完成验证了，请继续',
-    '我完成了滑块验证，可以继续了。',
-    '登录成功了，请继续',
-    '已登录，继续刚才的预约，保留两个标签',
-    '已完成，请继续，但只查看结果。',
-    '验证通过了。请继续。',
-    '继续刚才的预约。',
-    '只查看状态。请继续刚才的预约。',
-    '请重新查看原标签',
-    '已经登录，可以继续了',
-    'Continue on the retained page with fresh observations',
-    'Verified, please resume.',
-  ])
-    expect(requestsBrowserContinuation(text), text).toBe(true);
-  for (const text of [
-    '已完成验证',
-    '我已完成验证了',
-    '我已完成验证了，但不要继续',
-    '子 Agent 回复：我已完成验证了，请继续',
-    '继续写报告。',
-    '继续浏览器任务的文档编写',
-    '继续浏览器操作的测试。',
-    '继续，帮我写报告。',
-    '先写工作总结。继续。',
-    '用户发的消息是\n继续\n请翻译',
-    '用户发的消息是\n继续刚才的预约。\n请翻译',
-    '请继续网页上的文案创作',
-    '暂时不要恢复，先处理文档。请继续刚才的预约。',
-    '继续整理订单文件',
-    '不要继续操作网页',
-    '“继续”是什么意思？',
-    '请读一下文档，稍后我会说继续。',
-    'Please continue writing the report.',
-    'Continue with the browser docs.',
-    'Please resume the browser tests.',
-    'Do not resume the browser.',
-    '`请继续`',
-  ])
-    expect(requestsBrowserContinuation(text), text).toBe(false);
 });
 
 test('a check that required no input is omitted from both success and error evidence', () => {

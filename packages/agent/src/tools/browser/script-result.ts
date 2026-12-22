@@ -27,9 +27,11 @@ const recoveries: Record<string, string> = {
     'Inspect the matches. Use a unique ref from the same view only if verified.',
   browser_locator_incomplete: 'The view is truncated. Stop if you cannot verify a unique target.',
   browser_tab_stale:
-    'After waiting_for_user, stop until the user asks to continue. Otherwise match the exact original in a fresh browser.tabs.list(), pass its current id to browser.tabs.select(id) and read tab.snapshot(). Never reuse an expired id.',
+    'After waiting_for_user, stop until the user asks to continue. Otherwise match the exact original in a fresh browser.tabs.list(), pass its current id to browser.tabs.resume(id) for a held tab when the user wants to continue; otherwise browser.tabs.select(id), and read tab.snapshot(). Never reuse an expired id.',
   browser_page_selection_required:
     'Use browser.tabs.list(). Select the exact original tab with browser.tabs.select(id), then read tab.snapshot().',
+  browser_resume_observation_required:
+    'Take a fresh successful snapshot of the exact resumed original before any further input or navigation.',
   browser_page_binding_required:
     'Use browser.tabs.select(id) on the exact listed candidate, then read tab.snapshot().',
   browser_page_dialog_pending:

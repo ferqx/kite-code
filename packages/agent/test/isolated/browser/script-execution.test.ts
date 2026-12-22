@@ -479,7 +479,10 @@ for (const [label, next, allowed] of [
       const f = await fixture([open, open], {
         scripted: true,
         sharedPage: true,
-        realCodes: [hold, takeBack],
+        realCodes: [
+          hold,
+          allowed || !next ? takeBack.replace('tabs.select', 'tabs.resume') : takeBack,
+        ],
         ...(next ? { followupFrom: 1 } : {}),
       });
       try {
@@ -640,9 +643,9 @@ realTest(
       await browser.tabs.select(auth.id);return 'must not be reached'`,
       `const all=await browser.tabs.list();const other=all.find(t=>!t.lastUserAction);
       await browser.tabs.select(other.id);return 'must not be reached'`,
-      `const all=await browser.tabs.list();const auth=all.filter(t=>t.lastUserAction && !t.waitingForUser);
+      `const all=await browser.tabs.list();const auth=all.filter(t=>t.lastUserAction && t.waitingForUser && t.resumeAvailable);
       if(auth.length!==1)throw Error('missing tagged original');
-      const t=await browser.tabs.select(auth[0].id);
+      const t=await browser.tabs.resume(auth[0].id);
       return await browser.handoff({result:(await t.snapshot()).url})`,
     ];
     const f = await fixture(
