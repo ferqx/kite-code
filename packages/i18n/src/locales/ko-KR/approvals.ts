@@ -182,8 +182,7 @@ export default {
   'lastActualInputTokens': '이전 실제 입력 {0} 토큰',
   'previousContextEstimate': '이전 추정 {0} (업데이트 대기)',
   'previousEstimatedTotalTokens': '이전 추정 {0} / 총 {1} 토큰 (업데이트 대기)',
-  'estimatedTotalTokens': '예상 {0} / 총 {1} 토큰',
-  'reportedTotalTokens': '실측 기준 + 추가 추정 {0} / 총 {1} 토큰',
+  'contextTokenCounts': '{0} / {1} 토큰',
   'contextBreakdownLocalEstimate':
     '항목별 수치는 독립적인 로컬 추정값이므로 실측 기준 합계와 다를 수 있습니다.',
   'planReview': '계획 검토',

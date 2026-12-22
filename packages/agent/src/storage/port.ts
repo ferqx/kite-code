@@ -226,6 +226,7 @@ export interface DispatchInput extends OwnedWrite {
   freshness: { checked: boolean; source: Json };
 }
 export interface FinishExecutionInput extends OwnedWrite {
+  calibrationSample?: import('../context-calibration/estimate').CalibrationSample;
   executionId: string;
   status: Extract<ExecutionStatus, 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown'>;
   result: Json;
@@ -1124,6 +1125,10 @@ export interface Store {
     }[];
   }>;
   listExecutions(sessionId: string, limit?: number): Promise<ExecutionRecord[]>;
+  readContextCalibration(input: {
+    expectedStoreId: string;
+    key: string;
+  }): Promise<import('../context-calibration/estimate').CalibrationState | undefined>;
   getSessionTokenUsage(input: {
     expectedStoreId: string;
     sessionId: string;

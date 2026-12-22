@@ -1,53 +1,55 @@
 import { createHash } from 'node:crypto';
 import type { Json, ModelMessage, ModelRequest, ModelTool } from '@kite-ai/ai';
 import { skillCatalogueSourceIds } from './context';
+import { type Calibration, type CalibrationSample, forecast } from './context-calibration/estimate';
+import { countTextChunk, type Measurement, measureProjection } from './context-calibration/measure';
 import { canonicalJson } from './json';
+import type { Store } from './storage/port';
 import { AgentError, type RunRecord } from './storage/types';
 
 /** Default presentation and compression window when a configured model declares none. */
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 256 * 1024;
 /** Derived presentation only; original model and compression receipts are unchanged. */
-export const CONTEXT_ESTIMATE_VERSION = 4;
+export const CONTEXT_ESTIMATE_VERSION = 5;
 
-type Encoding = 'cl100k_base' | 'o200k_base';
-type CountTokenChunk = (text: string, encoding?: Encoding) => number;
-const tokenizers: Partial<Record<Encoding, (text: string) => number>> = {};
-
-/** Select only from the frozen upstream model, never a display alias or opaque route id. */
-export function contextEncoding(configuration: unknown, modelId?: string): Encoding {
-  const model = frozenTokenModel(configuration, modelId);
-  if (
-    model &&
-    typeof model.model === 'string' &&
-    /^(?:gpt-(?:4o|4\.1|4\.5|5|6)|o[134])(?:-|\.|$)/i.test(model.model)
-  )
-    return 'o200k_base';
-  return 'cl100k_base';
+type CountTokenChunk = (text: string) => number;
+export const countTokenChunk: CountTokenChunk = (text) => countTextChunk(text);
+export async function contextCalibration(
+  store: Store,
+  run: Pick<RunRecord, 'configuration' | 'originStoreId'>,
+  modelId: string,
+): Promise<Calibration> {
+  const identity = continuationBinding(run.configuration, modelId);
+  if (!identity || !frozenTokenModel(run.configuration, modelId)) return {};
+  const key = createHash('sha256')
+    .update(JSON.stringify(['adaptive-3', run.originStoreId, modelId, identity]))
+    .digest('hex');
+  const state = await store
+    .readContextCalibration?.({ expectedStoreId: run.originStoreId, key })
+    .catch(() => undefined);
+  return { key, state };
 }
-
-function countTokenChunk(text: string, encoding: Encoding = 'cl100k_base') {
-  tokenizers[encoding] ??=
-    encoding === 'o200k_base'
-      ? (
-          require('gpt-tokenizer/encoding/o200k_base') as typeof import('gpt-tokenizer/encoding/o200k_base')
-        ).countTokens
-      : (
-          require('gpt-tokenizer/encoding/cl100k_base') as typeof import('gpt-tokenizer/encoding/cl100k_base')
-        ).countTokens;
-  return tokenizers[encoding](text);
+const decisions = new WeakMap<
+  ContextTokenProjection,
+  { buffer: number; sample?: CalibrationSample; calibration?: Calibration }
+>();
+export function contextDecision(projection: ContextTokenProjection) {
+  return decisions.get(projection);
 }
-
-export function contextCounter(encoding: Encoding, count: CountTokenChunk = countTokenChunk) {
-  return (text: string) => count(text, encoding);
+/** Absolute local comparison. Both sides of a replacement use the same snapshot, never the prior input baseline or safety buffer. */
+export function localContextTokens(
+  request: Pick<ModelRequest, 'messages' | 'tools'> & Partial<Pick<ModelRequest, 'modelId'>>,
+  calibration?: Calibration,
+  measuredOutputs?: ReadonlyMap<string, number>,
+) {
+  return computeContextProjection({
+    request: { modelId: request.modelId ?? '', messages: request.messages, tools: request.tools },
+    calibration,
+    measuredOutputs,
+  }).projection.totalInputTokens;
 }
-
-/** Prime the process-local vocabulary with a fixed string; request counts stay lazy. */
-export function prewarmModelTokenizer(): void {
-  if (!tokenizers.cl100k_base) countTokenChunk('ready');
-}
-
 export interface ContextProjectionInput {
-  encoding?: Encoding;
+  calibration?: Calibration;
   request: Pick<ModelRequest, 'modelId' | 'messages' | 'tools'>;
   baseline?: ContextTokenBaseline;
   /** Verified same-Run originating model output usage for observation, never invented. */
@@ -114,6 +116,8 @@ export function verifiedFinalContextRefusal(
 export interface ContextProjectionResult {
   projection: ContextTokenProjection;
   breakdown?: ReturnType<typeof estimateContextBreakdown>;
+  measurement?: Measurement;
+  buffer?: number;
 }
 
 type BackgroundProjection = (
@@ -137,19 +141,22 @@ export async function projectModelContextAsync(
   baseline?: ContextTokenBaseline,
   signal?: AbortSignal,
   measuredOutputs?: ReadonlyMap<string, number>,
-  encoding: Encoding = 'cl100k_base',
+  calibration?: Calibration,
 ): Promise<ContextTokenProjection> {
   signal?.throwIfAborted();
-  const result = await backgroundProjection?.(
-    { request, baseline, measuredOutputs, encoding },
-    'execution',
-    signal,
-  );
+  const input = { request, baseline, measuredOutputs, calibration };
+  const result =
+    (await backgroundProjection?.(input, 'execution', signal)) ?? computeContextProjection(input);
   signal?.throwIfAborted();
-  return (
-    result?.projection ??
-    projectModelContext(request, baseline, contextCounter(encoding), measuredOutputs)
-  );
+  if (result.measurement && result.buffer !== undefined)
+    decisions.set(result.projection, {
+      buffer: result.buffer,
+      calibration,
+      sample: calibration?.key
+        ? { key: calibration.key, measurement: result.measurement }
+        : undefined,
+    });
+  return result.projection;
 }
 
 /** A configured host handles optional observations without a synchronous fallback. */
@@ -167,18 +174,22 @@ export async function projectContextObservationAsync(
 }
 
 export function computeContextProjection(
-  {
-    request,
-    baseline,
-    breakdown,
-    measuredOutputs,
-    encoding = 'cl100k_base',
-  }: ContextProjectionInput,
+  input: ContextProjectionInput,
   counter?: CountTokenChunk,
 ): ContextProjectionResult {
-  const countChunk = contextCounter(encoding, counter);
-  const projection = projectModelContext(request, baseline, countChunk, measuredOutputs);
-  if (!breakdown) return { projection };
+  const { request, baseline, breakdown, measuredOutputs, calibration } = input;
+  const countChunk = counter ?? countTokenChunk;
+  const result: ContextProjectionResult = calibration
+    ? measureProjection(input, calibration.state?.usageMissing === true && !baseline)
+    : { projection: projectModelContext(request, baseline, countChunk, measuredOutputs) };
+  const { projection, measurement } = result;
+  if (measurement) {
+    const { value, buffer } = forecast(measurement, calibration?.state);
+    projection.totalInputTokens = value;
+    projection.estimatedInputTokens = value - projection.measuredInputTokens;
+    result.buffer = buffer;
+  }
+  if (!breakdown) return result;
   const groups = estimateContextBreakdown(
     request,
     breakdown.sourceIds,
@@ -188,11 +199,11 @@ export function computeContextProjection(
     countChunk,
     breakdown.skillResultIds,
     breakdown.runtimeState,
-    measuredOutputs,
+    measurement?.unreliable ? undefined : measuredOutputs,
   );
   // The provider reports a total, not per-source usage. Apportion local weights
   // by rounded cumulative boundaries so the displayed rows add up exactly.
-  if (projection.source === 'reported_baseline') {
+  if (measurement || projection.source === 'reported_baseline') {
     const keys = [
       'mcpTools',
       'systemTools',
@@ -202,7 +213,7 @@ export function computeContextProjection(
       'messages',
     ] as const;
     const total = keys.reduce((sum, key) => sum + groups[key], 0);
-    if (!total && projection.totalInputTokens) return { projection };
+    if (!total && projection.totalInputTokens) return result;
     if (total) {
       let weight = 0,
         previous = 0;
@@ -214,21 +225,21 @@ export function computeContextProjection(
       }
     }
   }
-  return { projection, breakdown: groups };
+  return { ...result, breakdown: groups };
 }
 
 /** A bounded Runtime-local cache of numeric counts, keyed without retaining input text. */
 export function createContextObservationCounter(): CountTokenChunk {
   const counts = new Map<string, number>();
-  return (text, encoding = 'cl100k_base') => {
-    const key = createHash('sha256').update(encoding).update(text, 'utf16le').digest('base64url');
+  return (text) => {
+    const key = createHash('sha256').update(text, 'utf16le').digest('base64url');
     const previous = counts.get(key);
     if (previous !== undefined) {
       counts.delete(key);
       counts.set(key, previous);
       return previous;
     }
-    const count = countTokenChunk(text, encoding);
+    const count = countTokenChunk(text);
     if (counts.size === 4096) counts.delete(counts.keys().next().value!);
     counts.set(key, count);
     return count;
@@ -858,11 +869,12 @@ export function estimateModelContext(
   countChunk = countTokenChunk,
   measuredOutputs?: ReadonlyMap<string, number>,
 ): ModelContextEstimate {
-  // BPE on one multi-megabyte word can grow quadratically. Display accounting
-  // includes every character, but bounds each tokenizer input. Counts at long
+  // Keep a bounded chunk size for feature extraction and caching. Display accounting
+  // includes every character, but bounds each counting operation. Counts at long
   // chunk seams are approximate; short strings retain the original tokenization.
   const chunkCharacters = 1024;
-  const counts = new Map<string, number>();
+  // External counters own their cache: a feature accumulator needs every occurrence.
+  const counts = countChunk === countTokenChunk ? new Map<string, number>() : undefined;
   const countText = (text: string) => {
     let total = 0;
     for (let start = 0; start < text.length; ) {
@@ -870,6 +882,11 @@ export function estimateModelContext(
       // Never turn one Unicode scalar into two replacement characters.
       if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
       const chunk = text.slice(start, end);
+      if (!counts) {
+        total += countChunk(chunk);
+        start = end;
+        continue;
+      }
       let count = counts.get(chunk);
       if (count === undefined) {
         count = countChunk(chunk);

@@ -180,6 +180,11 @@ export interface CompressionInput {
   readonly renderedSummary?: string;
   readonly modelId?: string;
   readonly tools?: readonly import('@kite-ai/ai').ModelTool[];
+  /** Shared by fixed, summary and replacement estimates. Never included in the published snapshot. */
+  readonly calibration?: import('./context-calibration/estimate').Calibration;
+  /** Only for the automatic threshold. Never counted in measured usage or displayed occupancy. */
+  readonly automaticSafetyTokens?: number;
+  readonly tokenProjection?: import('./context-estimate').ContextTokenProjection;
   readonly tokenBaseline?: import('./context-estimate').ContextTokenBaseline;
   readonly measuredOutputs?: ReadonlyMap<string, number>;
   readonly sources: readonly ContextSource[];

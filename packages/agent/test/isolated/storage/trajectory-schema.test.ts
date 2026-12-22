@@ -110,6 +110,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0018-event-history',
       '0019-indexed-facts',
       '0020-event-lookup-indexes',
+      '0021-context-calibration',
     ]);
     expect(
       db
@@ -196,6 +197,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0018-event-history.sql',
       '0019-indexed-facts.sql',
       '0020-event-lookup-indexes.sql',
+      '0021-context-calibration.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -219,6 +221,7 @@ test.each([
   '0018-event-history',
   '0019-indexed-facts',
   '0020-event-lookup-indexes',
+  '0021-context-calibration',
 ])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {

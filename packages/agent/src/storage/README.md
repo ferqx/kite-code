@@ -202,6 +202,8 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 [0020](migrations/0020-event-lookup-indexes.sql)在 change_event 上为执行完成和 Agent 邮件就绪建立部分索引。等待时从索引核对水位，游标已追平时略过事件页查询。消息更新另按会话、对象和游标建立部分索引，首次写入消息无需倒查同会话其他对象。两个索引均不含正文，不改变保留范围与重放语义。
 
+[0021](migrations/0021-context-calibration.sql)新增独立校准表。每个冻结连接摘要保存数值权重、协方差、次数、用量中断标记与校验摘要，不保留输入正文。成功 Model 结算在原事务内更新，重复结算不重复学习。旧库升级后从空表开始，历史账单和已保存回合不重算。只读旧库缺表时走冷启动。
+
 [0018](migrations/0018-event-history.sql)把原正式桌面完整轨迹拆成 change_event 游标索引和同一游标指向的不可变 event_history。旧列只保留兼容占位。时间、日志字段和轨迹在原事务内封存，历史材料仍按证据版本授权读取。recorded_event 视图兼容旧内联行。升级不扫描重写已有正文。回收只删除所属索引行，关联历史和证据随之级联释放。目录读取沿用原消息时间语义。
 
 [Worker](worker/main.ts)在提交成功后投递本次请求的公开变更，回滚、需要补查输出归属和超出通知批次的情况交给游标补读。内存通知无重放职责。见[回滚和冷读回归](../../test/isolated/storage/session-logs.test.ts)。
@@ -308,7 +310,7 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 [会话项目指令迁移](migrations/0010-session-project-instructions.sql)按会话保存默认 Service 取得的根目录系统指令。初始化写入在短事务中核会话和工作区身份，已存在的快照直接复用，空数组也表示已初始化。旧库可从原业务 Model 的已派发来源计算首份根目录记录。迁移保留此前有效恢复证明。会话历史回收一并清除对应快照。
 
-[回合统计迁移](migrations/0008-turn-context-estimates.sql)以 Run 与原 Model Execution 持久保存估算。SQLite 在 `run.finished` 同一事务内核选区和统计起点后的相关事件，并封存结算时的游标、会话上界及累计用量。读取核当前主体与原 Model 身份。旧库可继续只读，写模式迁移保留原有历史与有效恢复证明。历史回收同时清理统计记录。 [统计读取与失效](../context-estimate.README.md)
+[回合统计迁移](migrations/0008-turn-context-estimates.sql)以 Run 与原 Model Execution 持久保存估算。SQLite 在 `run.finished` 同一事务内核选区和统计起点后的相关事件，并封存结算时的游标、会话上界及累计用量。读取核当前主体与原 Model 身份，保存与读取都核实原始输入基线和预测加总关系。旧库可继续只读，写模式迁移保留原有历史与有效恢复证明。历史回收同时清理统计记录。 [统计读取与失效](../context-estimate.README.md)
 
 `getView` 在同一短只读事务读取原 Session、Store、通知水位与显示投影。Run 选取该 Session 最近200个分配身份，加全部 `is_active=1`；Execution 选取最近200个身份，加全部 `planned/dispatching/running/outcome_unknown` 原事实。两组身份分别去重后按原 rowid 顺序返回，历史数量不能隐藏当前 Run、较早的运行中 Job 或未知结果。未知结果即使另有核实证明，也不在此查询中改写原状态；显示不授予恢复或取消权限。
 

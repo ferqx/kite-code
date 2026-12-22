@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ModelAdapter, ModelRequest } from '@kite-ai/ai';
 import { createArtifactStore } from '../../../src/artifacts';
-import { projectModelContext } from '../../../src/context-estimate';
+import { computeContextProjection, projectModelContext } from '../../../src/context-estimate';
 import { defineExtension } from '../../../src/extensions';
 import { createTaskExtension } from '../../../src/extensions/task';
 import { createRuntime } from '../../../src/runtime';
@@ -21,6 +21,7 @@ test('60 successive actual model requests carry no repeated unchanged capacity n
   const expectedStoreId = (await store.getMetadata()).storeId;
   const scope = { expectedStoreId, sessionId: 's', subjectId: 'owner' };
   const requests: ModelRequest[] = [];
+  const previews: (number | undefined)[] = [];
   let capacity = 3;
   const transitionEntered = Promise.withResolvers<void>(),
     transitionHeld = Promise.withResolvers<void>();
@@ -95,6 +96,17 @@ test('60 successive actual model requests carry no repeated unchanged capacity n
           ],
         },
       },
+      compressor: {
+        id: 'forecast',
+        version: '1',
+        async shouldCompress(input) {
+          previews.push(input.tokenProjection?.totalInputTokens);
+          return false;
+        },
+        async prepare() {
+          return null;
+        },
+      },
       sources: { freezeSessionSystem: true, capture: async () => [] },
       toolIds: ['fixture.read', 'task.spawn'],
     }),
@@ -162,6 +174,27 @@ test('60 successive actual model requests carry no repeated unchanged capacity n
     expect(result.forecastUnavailable).toBeUndefined();
     expect(result.lastActualInput).toEqual({ executionId: prior.requestId, inputTokens: 1590 });
     expect(result.totalInputTokens).toBe(forecast.totalInputTokens);
+    // Between publication and the next dispatch the sealed anchor still
+    // describes the previous window. Only modelMessages identifies a summary.
+    const core = runtime as AgentRuntime;
+    const original = core.modelMessages;
+    const summary = { role: 'user' as const, sourceIds: ['checkpoint'], content: 'summary' };
+    try {
+      core.modelMessages = async (...args) => {
+        args[8]?.push(summary);
+        return [summary];
+      };
+      const replacement = await core.projectContextEstimate({
+        ...scope,
+        executionId: prior.requestId,
+      });
+      expect(replacement.source).toBe('local_estimate');
+      expect(replacement.measuredInputTokens).toBe(0);
+      expect(replacement.lastActualInput).toBeUndefined();
+      expect(replacement.forecastUnavailable).toBeUndefined();
+    } finally {
+      core.modelMessages = original;
+    }
     held.resolve();
     await runtime.waitForCommand('run', { timeoutMs: 10000 });
     capacity = 5;
@@ -172,6 +205,23 @@ test('60 successive actual model requests carry no repeated unchanged capacity n
     });
     await runtime.waitForCommand('next', { timeoutMs: 10000 });
     expect(requests).toHaveLength(61);
+    expect(previews).toHaveLength(61);
+    for (const [i, request] of requests.entries()) {
+      const previous = requests[i - 1];
+      const forecast = computeContextProjection({
+        request,
+        calibration: {},
+        baseline: previous
+          ? {
+              executionId: previous.requestId,
+              request: previous,
+              inputTokens: i === 60 ? 10000 : 1000 + i * 10,
+              outputTokens: i === 60 ? 1 : 8,
+            }
+          : undefined,
+      }).projection;
+      expect({ i, total: previews[i] }).toEqual({ i, total: forecast.totalInputTokens });
+    }
     expect(requests[60]!.messages.filter(isChildCapacityNotice).at(-1)?.content).toContain(
       'limit: 5. Available slots: 5.',
     );

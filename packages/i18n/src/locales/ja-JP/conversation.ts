@@ -302,7 +302,6 @@ export default {
   'nextContextEstimateUsage': '次回リクエストのコンテキスト推定',
   'lastActualContextUnavailable': '前回の実測入力 {0}、次回推定は不明、{1}',
   'estimatedContext': 'コンテキスト推定値 {0}、{1}',
-  'reportedContext': 'コンテキスト実測ベースライン + 増分推定値 {0}、{1}',
   'cacheHitRate': 'キャッシュヒット率',
   'noData': 'データなし',
   'totalHitsInputTokens': '累計ヒット {0} / 入力 {1} トークン',

@@ -29,7 +29,6 @@ type RequestTarget = MessageTarget | LatestTarget | ActiveTarget;
 type EstimateReady = Extract<NativeEvent, { kind: 'context.estimateReady' }>;
 
 type Snapshot = {
-  modelRevision?: number;
   resetId?: string;
   context: NativeContextUsage;
   /** Display only: the last numeric projection before this capacity-only observation. */
@@ -88,39 +87,6 @@ function latestCovers(
 
 const contextRetryDelays = [500, 1000, 2000, 4000, 8000, 16000, 30000] as const;
 
-function forSelectedModel(
-  context: NativeContextUsage | undefined,
-  modelId: string | undefined,
-  contextWindowTokens: number | undefined,
-  modelBindingDigest: string | undefined,
-): NativeContextUsage | undefined {
-  if (!context) return;
-  const id = modelId ?? context.modelId;
-  const sameModel = context.modelId === id;
-  const differentBinding =
-    !!modelBindingDigest &&
-    !!context.modelBindingDigest &&
-    modelBindingDigest !== context.modelBindingDigest;
-  const differentWindow =
-    contextWindowTokens !== undefined &&
-    context.contextWindowTokens !== undefined &&
-    contextWindowTokens !== context.contextWindowTokens;
-  // A forecast describes the Core's assembled request. A different route or
-  // binding needs a new forecast, not arithmetic on an old tool breakdown.
-  if (
-    !sameModel ||
-    differentBinding ||
-    differentWindow ||
-    (modelId !== undefined &&
-      context.reportedBaseline &&
-      (!modelBindingDigest || !context.modelBindingDigest))
-  )
-    return contextWindowTokens === undefined
-      ? undefined
-      : { modelId: id, contextSelectionId: context.contextSelectionId, contextWindowTokens };
-  return context;
-}
-
 function previousForObservation(
   previous: NativeContextUsage | undefined,
   current: NativeContextUsage,
@@ -153,10 +119,6 @@ export function useNativeContextUsage({
   historyEpoch,
   messages,
   historyComplete,
-  modelId,
-  modelContextWindow,
-  modelBindingDigest,
-  modelRevision,
   suspended = false,
   pauseReads = false,
 }: {
@@ -167,10 +129,6 @@ export function useNativeContextUsage({
   historyEpoch: number;
   messages: readonly Message[];
   historyComplete: boolean;
-  modelId?: string;
-  modelContextWindow?: number;
-  modelBindingDigest?: string;
-  modelRevision?: number;
   suspended?: boolean;
   pauseReads?: boolean;
 }) {
@@ -290,20 +248,15 @@ export function useNativeContextUsage({
     }
   }
   const resetId = latestReset?.id;
-  const scope = JSON.stringify([boundary, storeId, displayKey, viewSelection, modelRevision]);
+  const scope = JSON.stringify([boundary, storeId, displayKey, viewSelection]);
   const basis = JSON.stringify([scope, resetId]);
   const published = latestObservation
     ? latestObservation.phase === 'unavailable'
       ? undefined
       : latestObservation.compressionContextUsage
     : selection?.compressionContextUsage;
-  const checkpoint = useMemo(
-    () =>
-      readable && published?.contextSelectionId === contextSelectionId
-        ? forSelectedModel(published, modelId, modelContextWindow, modelBindingDigest)
-        : undefined,
-    [readable, published, contextSelectionId, modelId, modelContextWindow, modelBindingDigest],
-  );
+  const checkpoint =
+    readable && published?.contextSelectionId === contextSelectionId ? published : undefined;
   const canStart =
     readable &&
     !pauseReads &&
@@ -405,7 +358,6 @@ export function useNativeContextUsage({
       if (
         !readyEstimate &&
         previous &&
-        previous.modelRevision === modelRevision &&
         (latestCovers(previous.latest, next, current.current.revision) ||
           (next.kind === 'latest' && sameRevision(previous.revision, next)))
       )
@@ -512,13 +464,11 @@ export function useNativeContextUsage({
         if (waitingForEvidence && requested.kind === 'active') {
           retry(requested, attempt);
         } else if (waitingForEvidence) awaitingEvidence = requested;
-        const samePreviousScope =
-          previous?.modelRevision === modelRevision && previous?.resetId === resetId;
         const previousContext =
-          waitingForEvidence && samePreviousScope
+          waitingForEvidence && previous && previous.resetId === resetId
             ? previousForObservation(
-                previous?.context.totalInputTokens === undefined
-                  ? previous?.previousContext
+                previous.context.totalInputTokens === undefined
+                  ? previous.previousContext
                   : previous.context,
                 context,
               )
@@ -526,14 +476,12 @@ export function useNativeContextUsage({
         const previousWindow =
           waitingForEvidence &&
           context.contextWindowTokens === undefined &&
-          previous?.modelRevision === modelRevision &&
           previous?.context.modelId === context.modelId
             ? previous.context.contextWindowTokens
             : undefined;
         const value = {
           basis,
           target: requested,
-          modelRevision,
           resetId,
           revision:
             page.revision?.upperSeq === requestRevision?.upperSeq &&
@@ -605,7 +553,6 @@ export function useNativeContextUsage({
     contextSelectionId,
     viewSelection,
     historyEpoch,
-    modelRevision,
     resetId,
   ]);
 
@@ -615,31 +562,20 @@ export function useNativeContextUsage({
       ? local.value
       : cache.get(displayKey)
     : undefined;
-  const compatible =
-    snapshot?.modelRevision === modelRevision && snapshot?.resetId === resetId
-      ? snapshot
+  // Usage belongs to the observed request, independent of the next model picker choice.
+  const compatible = snapshot?.resetId === resetId ? snapshot : undefined;
+  const context =
+    live && compatible?.context.modelId !== live.definitionId ? undefined : compatible?.context;
+  const previousNumeric =
+    compatible && context && context.totalInputTokens === undefined
+      ? previousForObservation(compatible.previousContext, context)
       : undefined;
-  const context = useMemo(() => {
-    if (live) {
-      if (compatible?.context.modelId !== live.definitionId) return undefined;
-      if (compatible?.target.kind === 'active') return compatible.context;
-    }
-    return forSelectedModel(compatible?.context, modelId, modelContextWindow, modelBindingDigest);
-  }, [compatible, live, modelId, modelContextWindow, modelBindingDigest]);
-  const previousNumeric = useMemo(() => {
-    if (!readable || !compatible || !context || context.totalInputTokens !== undefined) return;
-    const old = previousForObservation(compatible.previousContext, context);
-    if (!old) return;
-    if (live) return old.modelId === live.definitionId ? old : undefined;
-    const selected = forSelectedModel(old, modelId, modelContextWindow, modelBindingDigest);
-    return selected?.totalInputTokens !== undefined ? selected : undefined;
-  }, [compatible, context, live, readable, modelId, modelContextWindow, modelBindingDigest]);
   const hasExactEstimate =
     sameTarget(compatible?.target, target) ||
     latestCovers(compatible?.latest, target, revision) ||
     (!historyComplete && sameRevision(compatible?.revision, revision));
   // A new activation owns the next read, but an estimate retained for this
-  // exact Store, Session, context, model revision and reset remains readable.
+  // exact Store, Session, context and reset remains readable.
   const showEstimate = hasExactEstimate || (!!compatible && (!!target || !historyComplete));
   const waitingForEvidence =
     observation?.cache === cache &&
@@ -659,18 +595,13 @@ export function useNativeContextUsage({
     target &&
     previousCheckpoint?.basis === basis &&
     !(checked && observation !== previousCheckpoint.observation)
-      ? forSelectedModel(previousCheckpoint.value, modelId, modelContextWindow, modelBindingDigest)
+      ? previousCheckpoint.value
       : undefined;
   const previousContext =
     previousCheckpoint?.scope === scope ? previousCheckpoint.value : snapshot?.context;
-  const resetModelId = modelId ?? previousContext?.modelId;
+  const resetModelId = previousContext?.modelId;
   const fallbackWindow =
-    readable && !context
-      ? (modelContextWindow ??
-        (resetId && resetModelId === previousContext?.modelId
-          ? previousContext?.contextWindowTokens
-          : undefined))
-      : undefined;
+    readable && !context && resetId ? previousContext?.contextWindowTokens : undefined;
   useLayoutEffect(() => {
     if (checkpoint && published)
       retainedCheckpoint.current = { basis, scope, value: published, observation };

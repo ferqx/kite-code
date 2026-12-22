@@ -7,7 +7,6 @@ import { useNativeCacheMetrics } from '../native-cache-metrics';
 import { useNativeContextUsage } from '../native-context-usage';
 import { NativeDisplayCache } from '../native-display-cache';
 import { isNativeAskUserQuestion } from '../native-input';
-import { nativeModelScope } from '../native-model-picker';
 import { afterNativePresentation } from '../native-presentation-frame';
 import { NativeSessionRecovery } from '../native-session-recovery';
 import {
@@ -69,8 +68,6 @@ export function useConversationSummary(
     messages,
     resolvedChoice,
     modelChoices,
-    settingsRevision,
-    modelSnapshots,
     historyObservation,
     cachedComposer,
     workspaceSnapshots,
@@ -512,15 +509,6 @@ export function useConversationSummary(
     nextModelReady && currentModel?.choice?.modelId === selectedModelId
       ? currentModel?.choice
       : undefined;
-  const modelScope = nativeModelScope(
-    state?.generation ?? generation.current,
-    selection,
-    undefined,
-    String(settingsRevision),
-  );
-  const contextModel = modelSnapshots.current
-    .get(modelScope)
-    ?.models.find((model) => model.id === selectedModelId && model.enabled && model.configured);
   const contextUsage = useNativeContextUsage({
     bridge,
     generation: state?.generation ?? generation.current,
@@ -533,10 +521,6 @@ export function useConversationSummary(
     pauseReads:
       pauseUsageReads || (historyState.phase === 'loading' && historyObservation === 'pending'),
     suspended: settingsOpen || !!state?.callerUnavailable || !!state?.backgroundUnavailable,
-    modelRevision: settingsRevision,
-    modelId: selectedModelId,
-    modelBindingDigest: contextModel?.modelBindingDigest,
-    modelContextWindow: contextModel?.contextWindowTokens,
   });
   const updateContextEstimate = useEffectEvent(contextUsage.estimateReady);
   const usageLoadingAvailable =

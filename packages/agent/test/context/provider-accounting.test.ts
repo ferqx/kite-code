@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import type { ModelMessage } from '@kite-ai/ai';
 import {
   computeContextProjection,
-  contextEncoding,
   continuationBinding,
   createContextObservationCounter,
   frozenTokenModelBinding,
@@ -49,20 +48,16 @@ test('output binding uses the applied preset, preserves legacy isolation and rej
   ).toBeUndefined();
 });
 
-test('parent and child use the frozen upstream vocabulary, isolated by encoding in the worker cache', () => {
-  expect(contextEncoding({ modelId, snapshot })).toBe('o200k_base');
-  expect(contextEncoding(child)).toBe('o200k_base');
+test('opaque and custom routes share the same cold string counter without losing binding identity', () => {
   expect(frozenTokenModelBinding(child, modelId)).toBe(snapshot.contextTokenModelBindingDigest);
-  expect(contextEncoding(child, 'gpt-6-luna')).toBe('cl100k_base');
-  expect(
-    contextEncoding({ modelId, configuration: { models: [{ id: modelId, model: 'private' }] } }),
-  ).toBe('cl100k_base');
   const counter = createContextObservationCounter();
-  const count = (encoding: ReturnType<typeof contextEncoding>) =>
-    computeContextProjection({ request, encoding }, counter).projection.totalInputTokens;
-  const original = count('cl100k_base');
-  expect(count('o200k_base')).toBeLessThan(original);
-  expect(count('cl100k_base')).toBe(original);
+  const original = computeContextProjection({ request }, counter).projection;
+  const other = computeContextProjection(
+    { request: { ...request, modelId: 'custom' } },
+    counter,
+  ).projection;
+  expect(other).toEqual(original);
+  expect(original.totalInputTokens).toBeGreaterThan(0);
 });
 
 test('mixed Responses reasoning uses one verified output and never discounts unknown provider data', () => {

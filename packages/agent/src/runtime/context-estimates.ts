@@ -2,7 +2,7 @@ import type { ModelMessage, ModelRequest, ReasoningEffort } from '@kite-ai/ai';
 import {
   CONTEXT_ESTIMATE_VERSION,
   type ContextTokenBaseline,
-  contextEncoding,
+  contextCalibration,
   continuationBinding,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   effectiveModelInputCapacity,
@@ -408,6 +408,7 @@ export async function projectContextEstimate(
   const liveMcpSources =
     !fork && !seed && run.isActive && !settling ? new Set<string>() : undefined;
   const skillResultIds = includeBreakdown ? new Set<string>() : undefined;
+  const summaries: ModelMessage[] = [];
   const history = await this.modelMessages(
     input.sessionId,
     input.expectedStoreId,
@@ -421,7 +422,7 @@ export async function projectContextEstimate(
       ? undefined
       : run,
     undefined,
-    undefined,
+    summaries,
     definitions,
     { recordedTools, skillResultIds, liveMcpSources },
     liveMcpSources
@@ -559,6 +560,7 @@ export async function projectContextEstimate(
       }
     }
   }
+  let rebuiltAfterCompression = false;
   if (
     !fork &&
     !seed &&
@@ -580,21 +582,22 @@ export async function projectContextEstimate(
     try {
       const prefix = new SessionPrefix();
       prefix.restore(saved, saved, null);
-      const summary = historyMessages.find(
-        (m) =>
-          m.role === 'user' &&
-          m.sourceIds?.length === 1 &&
-          m.sourceIds[0]!.startsWith('compression-'),
-      );
       let messages = prefix.append(
         [...uniqueSources.values(), ...historyMessages],
         historyMessages,
-        summary,
+        summaries[0],
       );
       if (childCapacity)
         messages = appendChildCapacityNotice(messages, this.childCapacityMessage(run));
       if (childDeadline) messages = [...messages, childDeadline];
       request = { ...request, messages };
+      // An adopted summary begins a new window. The prior receipt belongs to
+      // the removed history, even if this is still the same Run and model.
+      const summary = summaries[0];
+      rebuiltAfterCompression =
+        !!summary &&
+        messages.some((m) => sameContextMessage(m, summary)) &&
+        !saved.request.messages.some((m) => sameContextMessage(m, summary));
     } catch {
       /* An incompatible presentation must not inherit measured input. */
     }
@@ -655,6 +658,7 @@ export async function projectContextEstimate(
       baseline = previous;
     if (['planned', 'dispatching', 'running'].includes(execution.status)) request = saved.request;
   }
+  if (rebuiltAfterCompression) baseline = undefined;
   const lastActualInput =
     (live || (terminalReceipt && !seed && !settling)) && baseline
       ? { executionId: baseline.executionId, inputTokens: baseline.inputTokens }
@@ -664,7 +668,7 @@ export async function projectContextEstimate(
       request,
       baseline,
       measuredOutputs,
-      encoding: contextEncoding(run.configuration, request.modelId),
+      calibration: await contextCalibration(this.options.store, run, request.modelId),
       ...(session && saved.metadata.assembly
         ? {
             breakdown: {

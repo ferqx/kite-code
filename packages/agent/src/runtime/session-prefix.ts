@@ -230,7 +230,13 @@ export class SessionPrefix {
         ids.push(id);
       }
     }
-    return { tools, ids, fixed, catalogue };
+    // Budget and dispatch must serialize schemas in the same key order.
+    return {
+      tools: JSON.parse(canonicalJson(tools as unknown as Json)) as ModelTool[],
+      ids,
+      fixed,
+      catalogue,
+    };
   }
 
   private fixed(
@@ -279,12 +285,11 @@ export class SessionPrefix {
   surface(live: Surface, request: ModelRequest, bindings: ScopedBindings) {
     const currentOwners = this.ownersFor(bindings);
     const {
-      tools: visible,
+      tools,
       ids: bindingIds,
       fixed,
       catalogue,
     } = this.project(live, currentOwners, bindings);
-    const tools = JSON.parse(canonicalJson(visible as unknown as Json)) as ModelTool[];
     for (const tool of request.tools) {
       const extension = currentOwners.get(tool.id);
       if (this.baseline && extension !== 'builtin.planning') continue;

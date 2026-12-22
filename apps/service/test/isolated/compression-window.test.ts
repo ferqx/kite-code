@@ -95,6 +95,31 @@ function measured(tokens: number): CompressionInput {
   return value;
 }
 
+test('automatic compression uses the same frozen decision forecast for the threshold and receipt', async () => {
+  const compressor = createSummaryCompressor({
+    automatic: { contextWindowTokens: 10000, maxOutputTokens: 512 },
+  });
+  const value = measured(7999);
+  const tokenProjection = projectModelContext(
+    {
+      modelId: 'fixed',
+      messages: [...value.messages, { role: 'user', content: 'current slot availability' }],
+      tools,
+    },
+    value.tokenBaseline,
+  );
+  const preview = { ...value, tokenProjection };
+  expect(await compressor.shouldCompress!(value)).toBe(false);
+  const guarded = { ...value, automaticSafetyTokens: 1 };
+  expect(await compressor.shouldCompress!(guarded)).toBe(true);
+  expect((await compressor.prepare(guarded))?.measurement?.triggerTokens).toBe(7999);
+  expect(await compressor.shouldCompress!(preview)).toBe(true);
+  expect((await compressor.prepare(preview))?.measurement?.triggerTokens).toBe(
+    tokenProjection.totalInputTokens,
+  );
+  expect(preview.messages).toHaveLength(2);
+});
+
 for (const tokens of [7500, 7999, 8000, 8001]) {
   test(`automatic maintenance uses 80 percent of the total window at ${tokens} measured tokens`, async () => {
     const compressor = createSummaryCompressor({
@@ -597,4 +622,40 @@ test('70K measured context remains below declared 256K normal waterline; explici
     triggerTokens: 70 * 1024,
     thresholdTokens: 24 * 1024,
   });
+});
+test('fixed, full and replacement inputs use one calibrated scale when raw fixed tokens exceed the threshold', async () => {
+  const { computeContextProjection } = await import('@kite-ai/agent/context-estimate');
+  const make = (role: ModelMessage['role'], n: number) => ({
+    role,
+    content: Array.from({ length: n }, (_, i) => 'step' + i + ' item value; ').join(''),
+  });
+  const messages = [make('system', 2400), make('user', 140), make('assistant', 140)];
+  const fixed = messages.slice(0, 1);
+  const project = (messages: ModelMessage[]) =>
+    computeContextProjection({ request: { modelId: 'fixed', messages, tools }, calibration: {} });
+  const full = project(messages),
+    part = project(fixed);
+  const thresholdTokens = Math.floor(
+    (full.projection.totalInputTokens + part.projection.totalInputTokens) / 2,
+  );
+  expect(part.measurement!.raw).toBeGreaterThan(thresholdTokens);
+  const c = createSummaryCompressor({ automatic: { contextWindowTokens: 50000, thresholdTokens } });
+  const decision = {
+    ...input(messages),
+    replacementMessages: fixed,
+    tokenProjection: full.projection,
+    automaticSafetyTokens: full.buffer,
+    calibration: {},
+  };
+  expect(await c.shouldCompress!(decision)).toBe(true);
+  expect(await c.prepare(decision)).not.toBeNull();
+  const validated = await c.validateSummaryReport!({
+    ...decision,
+    summary: 'short',
+    renderedSummary: 'short',
+  });
+  expect(validated.accepted).toBe(true);
+  expect(validated.accounting?.afterTokens).toBe(
+    project([...fixed, { role: 'user', content: 'short' }]).projection.totalInputTokens,
+  );
 });

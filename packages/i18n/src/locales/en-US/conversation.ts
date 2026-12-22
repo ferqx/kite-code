@@ -303,7 +303,6 @@ export default {
   'nextContextEstimateUsage': 'Next request context estimate',
   'lastActualContextUnavailable': 'Last actual input {0}; next estimate unavailable; {1}',
   'estimatedContext': 'Estimated context: {0}; {1}',
-  'reportedContext': 'Context (measured baseline + estimated addition): {0}; {1}',
   'cacheHitRate': 'Cache hit rate',
   'noData': 'No data',
   'totalHitsInputTokens': 'Total hits {0} / {1} input tokens',

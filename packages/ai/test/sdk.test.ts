@@ -302,6 +302,30 @@ test('separate usage-only chunk preserves reported totals, original nested detai
   }
 });
 
+test('Chat split usage retains measured input and explicit zero without inventing a raw object', async () => {
+  const first = {
+    prompt_tokens: 31,
+    completion_tokens: 2,
+    total_tokens: 33,
+    prompt_cache_hit_tokens: 0,
+  };
+  const last = { completion_tokens: 7 };
+  const data = endpoint(() =>
+    sse(chunk({ content: 'Partial' }, null, first) + chunk({}, 'stop', last) + 'data: [DONE]\n\n'),
+  );
+  try {
+    const result = await collect(data.adapter);
+    const usage = { inputTokens: 31, outputTokens: 7, cachedInputTokens: 0, raw: last };
+    expect(result.events.filter((event) => event.type === 'usage').at(-1)).toEqual({
+      type: 'usage',
+      usage,
+    });
+    expect(result.events.at(-1)).toEqual({ type: 'finish', reason: 'stop', usage });
+  } finally {
+    await data.close();
+  }
+});
+
 test('repeated Provider usage is replaced by the final snapshot rather than added', async () => {
   const first = { prompt_tokens: 31, completion_tokens: 2, total_tokens: 33 };
   const last = { prompt_tokens: 31, completion_tokens: 7, total_tokens: 38 };
@@ -1072,4 +1096,32 @@ test('concurrent requests on one binding distinguish serialization from an in-fl
     release.resolve();
   }
   expect(ModelAttemptError.isInstance((await first).error)).toBe(true);
+});
+test('streamed gateway cache buckets and a late total yield one inclusive usage receipt', async () => {
+  const data = endpoint(() =>
+    sse(
+      chunk({ content: 'OK' }, null, { input_tokens: 20, output_tokens: 5 }) +
+        chunk({}, null, { cache_read_input_tokens: 80 }) +
+        chunk({}, 'stop', { total_tokens: 105 }) +
+        'data: [DONE]\n\n',
+    ),
+  );
+  try {
+    const result = await collect(data.adapter);
+    expect(result.error).toBeNull();
+    expect(result.events.at(-1)).toMatchObject({
+      type: 'finish',
+      reason: 'stop',
+      usage: {
+        inputTokens: 100,
+        outputTokens: 5,
+        cachedInputTokens: 80,
+        totalTokens: 105,
+        raw: { total_tokens: 105 },
+      },
+    });
+    expect(data.calls).toBe(1);
+  } finally {
+    await data.close();
+  }
 });

@@ -60,7 +60,8 @@ export function compressionDisplay(
   const measured = observation?.measuredInputTokens;
   const added = observation?.estimatedInputTokens;
   const verified =
-    observation?.triggerBasis === 'reported_baseline' &&
+    (observation?.triggerBasis === 'reported_baseline' ||
+      (observation?.triggerBasis === 'local_estimate' && measured === 0)) &&
     trigger !== undefined &&
     Number.isSafeInteger(trigger) &&
     measured !== undefined &&

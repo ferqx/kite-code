@@ -818,7 +818,10 @@ export function Composer(incoming: ComposerProps) {
       ? Math.round(((props.cacheMetrics?.cacheHitTokens ?? 0) / cacheTokenTotal) * 100)
       : undefined;
   const contextUsageLoading = props.contextUsageLoading ?? props.metricsLoading;
-  const context = describeContextUsage(props.contextUsage, contextUsageLoading);
+  const context = useMemo(
+    () => describeContextUsage(props.contextUsage, contextUsageLoading, locale),
+    [props.contextUsage, contextUsageLoading, locale],
+  );
   const cacheMetricsLoading = props.cacheMetricsLoading ?? props.metricsLoading;
   const canInspectUsage =
     !contextUsageLoading || context.capacity !== undefined || cacheHitPercentage !== undefined;
@@ -1297,9 +1300,7 @@ export function Composer(incoming: ComposerProps) {
                                     ? 'lastActualContextUnavailable'
                                     : context.previousEstimate
                                       ? 'previousEstimatedContext'
-                                      : props.contextUsage?.reportedBaseline
-                                        ? 'reportedContext'
-                                        : 'estimatedContext',
+                                      : 'estimatedContext',
                                   [context.exactTokens, cacheDescription],
                                 ),
                                 context.lastActualDescription,

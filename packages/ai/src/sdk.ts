@@ -42,7 +42,7 @@ import {
   reasoningEfforts,
 } from './request-snapshot';
 import { discoveryPlan, supportsResponsesToolSearch } from './tool-discovery';
-import { compatibleModelUsage, sdkModelUsage } from './usage';
+import { compatibleModelUsage, sdkModelUsage, streamModelUsage } from './usage';
 import { boundSearchResponse, NativeWebSearchStream } from './web-search';
 
 export { type ReasoningEffort, reasoningEffortLevels, reasoningEfforts } from './request-snapshot';
@@ -779,14 +779,16 @@ export function createSdkModelAdapter(options: {
                   wireObject(wireObject(frame?.response)?.usage)) ||
                 wireObject(frame?.usage);
               if (snapshot && Object.keys(snapshot).length) {
-                recordedUsage = compatibleModelUsage(snapshot, provider?.protocol);
+                recordedUsage = streamModelUsage(recordedUsage, snapshot, provider?.protocol);
                 yield { type: 'usage', usage: recordedUsage };
               }
               break;
             }
             case 'finish-step':
               if (!recordedUsage) {
-                recordedUsage = sdkModelUsage(part.usage);
+                recordedUsage = provider
+                  ? compatibleModelUsage(undefined)
+                  : sdkModelUsage(part.usage);
                 yield { type: 'usage', usage: recordedUsage };
               }
               break;
@@ -882,7 +884,9 @@ export function createSdkModelAdapter(options: {
                 yield { type: 'text_delta', text: suffix };
               }
               finished = true;
-              const usage = recordedUsage ?? sdkModelUsage(part.totalUsage);
+              const usage =
+                recordedUsage ??
+                (provider ? compatibleModelUsage(undefined) : sdkModelUsage(part.totalUsage));
               if (provider)
                 callIds.sort((left, right) => positions.get(left)! - positions.get(right)!);
               const calls = callIds.map((id) => completedCalls.get(id)!);

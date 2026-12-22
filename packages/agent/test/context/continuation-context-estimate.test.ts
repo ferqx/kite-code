@@ -61,9 +61,14 @@ test('DeepSeek counts plaintext reasoning; opaque unknown envelopes remain conse
       mac: opaque,
     },
   };
-  expect(tokens([message])).toBeLessThan(1000);
+  expect(tokens([message])).toBe(
+    tokens([
+      { role: 'assistant', content: 'answer' },
+      { role: 'assistant', content: reasoning },
+    ]),
+  );
   expect(tokens([message])).toBeGreaterThan(500);
-  expect(tokens([message], 'mismatch')).toBeGreaterThan(1000);
+  expect(tokens([message], 'mismatch')).toBeGreaterThan(tokens([message]));
   expect(tokens([{ ...message, continuation: { other: opaque } }])).toBeGreaterThan(1000);
 });
 test('measured exact private baseline and output, changed encrypted bytes fall back', () => {
