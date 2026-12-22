@@ -226,7 +226,7 @@ Desktop 入口导出公共 shadcn Input、Textarea、Select 和 Switch 供 Nativ
 
 Desktop入口导出现有[Popover](src/desktop/components/ui/popover.tsx)的 Root、Content 与 Trigger，供宿主组合按钮锚定浮层；Content可选 `container` 转交原Radix Portal，未指定时仍沿原body目标。Native设置将浮层挂在当前设置Dialog内，保留主题和焦点范围并避开卡片／滚动区裁剪；浮层状态和配置操作仍归宿主。
 
-[MessageCopyButton](src/desktop/MessageCopyButton.tsx)沿公共 `icon-sm` 使用28px按钮、14px图标及统一8px圆角，默认、成功和失败状态保持相同尺寸；不再单独指定按钮宽高。`--control-gap: 4px` 统一控制按钮与时间的横向间距，`--message-meta-offset: 2px` 保留用户气泡／Agent正文到信息栏的垂直间距；含信息栏的消息保留 `28 + 2 + 8 = 38px` 底部空间，确保工具栏与下一条消息至少间隔8px。已确认最终回复的信息栏直接显示，空闲的复制和分叉按钮用较淡的主题色，悬停和键盘聚焦时使用前景色。共享全文阅读器在绘制前交付当前已核实正文，复制按钮与完整正文同帧出现。用户消息的信息栏在悬停或键盘聚焦时显示。复制仍使用原文及现有准入条件。
+[MessageCopyButton](src/desktop/MessageCopyButton.tsx)中的桌面消息栏复制、编辑和分支图标及加载指示器均为13px。按钮每侧内边距按图标尺寸的一半向下取整，当前为6px，按钮为25px，圆角8px。首个回复图标按同一内边距与正文对齐，切换状态时尺寸不变。`--control-gap: 4px` 统一控制按钮与时间的横向间距，`--message-meta-offset: 2px` 保留用户气泡／Agent正文到信息栏的垂直间距；含信息栏的消息保留 `28 + 2 + 8 = 38px` 底部空间，确保工具栏与下一条消息至少间隔8px。已确认最终回复的信息栏直接显示，空闲的复制和分叉按钮用较淡的主题色，悬停和键盘聚焦时使用前景色。共享全文阅读器在绘制前交付当前已核实正文，复制按钮与完整正文同帧出现。用户消息的信息栏在悬停或键盘聚焦时显示。复制仍使用原文及现有准入条件。
 
 [Conversation](src/desktop/Conversation.tsx)的 `.message-meta` 将复制与时间放在正文下方同一行，用户消息反向排列为时间在左、复制在右。渲染按真实位置区分独立消息、Turn 过程和轮次结果。首条输入、用户引导及符合复制资格的最终回复使用信息栏。过程内的非用户正文和子 Agent 结果通知没有信息栏，也不为它留空。点击复制直接写入原文。信息栏使用 `user-select: none`，聊天全选寻找正文端点时同样排除它。[时间格式](src/desktop/message-time.ts)只接宿主 `Message.createdAtMs`，按本地日历区分当天、昨天、本年日期和其他年份；不以24小时差推断昨天，完整 `time` 语义保留 ISO instant、秒与原时刻 UTC 偏移。悬停／聚焦消息重新计算日期标签；缺失或无效时间保持未知，不调用当前时间补造来源。格式回归见[日期边界](test/desktop-message-time.test.ts)，复制与全选回归沿原[消息复制文件](test/isolated/desktop-message-copy.test.tsx)。
 
