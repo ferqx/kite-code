@@ -4,11 +4,11 @@ type Environment = NonNullable<NativeToolMessageFact['shellExecutionEnvironment'
 type Message = { id: string; sessionId: string; originMessage?: unknown };
 
 /** Use transcript order of the original start, not the order that background polls finish. */
-export function sessionShellEnvironment(
+export function latestSessionShellEnvironmentFact(
   sessionId: string,
   messages: readonly Message[],
   facts: readonly NativeToolMessageFact[],
-): Environment | undefined {
+): NativeToolMessageFact | undefined {
   const scopedIds = new Set(
     messages
       .filter((message) => message.sessionId === sessionId && !message.originMessage)
@@ -17,14 +17,13 @@ export function sessionShellEnvironment(
   const byMessage = new Map(
     facts.filter((fact) => scopedIds.has(fact.messageId)).map((fact) => [fact.messageId, fact]),
   );
-  const byStarter = new Map<string, Environment | null>();
+  const byStarter = new Map<string, NativeToolMessageFact>();
   for (const message of messages) {
     const fact = byMessage.get(message.id);
     if (!fact) continue;
-    const environment = fact.shellExecutionEnvironment;
     const starter = fact.shellSession?.starterExecutionId ?? fact.executionId;
-    if (fact.shellExecutionEnvironmentReset) byStarter.set(starter, null);
-    else if (environment?.branch !== undefined) byStarter.set(starter, environment);
+    if (fact.shellExecutionEnvironmentReset || fact.shellExecutionEnvironment)
+      byStarter.set(starter, fact);
   }
   for (let i = messages.length - 1; i >= 0; i--) {
     const fact = byMessage.get(messages[i]!.id);
@@ -35,7 +34,19 @@ export function sessionShellEnvironment(
       fact.worktreeSummary?.entered
     )
       return;
-    if (byStarter.has(fact.executionId)) return byStarter.get(fact.executionId) ?? undefined;
+    if (byStarter.has(fact.executionId)) return byStarter.get(fact.executionId);
   }
   return;
+}
+
+export function sessionShellEnvironment(
+  sessionId: string,
+  messages: readonly Message[],
+  facts: readonly NativeToolMessageFact[],
+): Environment | undefined {
+  const fact = latestSessionShellEnvironmentFact(sessionId, messages, facts);
+  const environment = fact?.shellExecutionEnvironment;
+  return !fact?.shellExecutionEnvironmentReset && environment?.branch !== undefined
+    ? environment
+    : undefined;
 }

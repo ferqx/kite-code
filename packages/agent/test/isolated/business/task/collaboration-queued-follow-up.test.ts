@@ -29,7 +29,10 @@ async function until<T>(read: () => Promise<T | null>): Promise<T> {
     await Bun.sleep(5);
   }
 }
-test('the same active child can finish before admission and receive exactly one new turn', async () => {
+test.each([
+  'exact continuation reply',
+  '',
+])('a reused child returns only its exact new turn reply (%j)', async (nextReply) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-queued-follow-up-')));
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
   const store = await openSqliteStore(profile);
@@ -93,9 +96,13 @@ test('the same active child can finish before admission and receive exactly one 
   };
   const child: ModelAdapter = {
     async *stream(request) {
-      if (JSON.stringify(request.messages).includes('Hold blocker')) await blocker;
-      else if (++targetCalls === 1) await releaseTarget.promise;
-      yield { type: 'text_delta', text: 'Child finished' };
+      if (JSON.stringify(request.messages).includes('Hold blocker')) {
+        await blocker;
+        yield { type: 'text_delta', text: 'Blocker completed' };
+      } else if (++targetCalls === 1) {
+        await releaseTarget.promise;
+        yield { type: 'text_delta', text: 'exact original reply' };
+      } else if (nextReply) yield { type: 'text_delta', text: nextReply };
       yield finish;
     },
   };
@@ -155,10 +162,26 @@ test('the same active child can finish before admission and receive exactly one 
       state: 'running',
     });
     await until(async () =>
-      targetCalls === 2 && (await carriers()).at(-1)?.status === 'succeeded' ? true : null,
+      targetCalls >= 2 && (await carriers()).at(-1)?.status === (nextReply ? 'succeeded' : 'failed')
+        ? true
+        : null,
     );
     expect(continuedDispatch).not.toBe(originalDispatch);
-    expect((await carriers()).map(({ id }) => id)).toEqual([originalDispatch, continuedDispatch]);
+    const exactCarriers = await carriers();
+    expect(exactCarriers.map(({ id }) => id)).toEqual([originalDispatch, continuedDispatch]);
+    expect(exactCarriers[0]?.result).toMatchObject({
+      outcome: 'succeeded',
+      content: 'exact original reply',
+    });
+    expect(exactCarriers[1]?.result).toMatchObject(
+      nextReply
+        ? { outcome: 'succeeded', content: nextReply }
+        : {
+            outcome: 'failed',
+            content: 'model_reconnect_exhausted',
+            details: { status: 'failed', reason: 'model_reconnect_exhausted' },
+          },
+    );
     expect((await store.getView(targetId)).runs).toHaveLength(2);
     const directory = await store.listBackgroundExecutions({
       expectedStoreId,

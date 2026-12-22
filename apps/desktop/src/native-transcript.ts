@@ -895,6 +895,7 @@ export function desktopTranscript({
     compressionRun?.isActive && compressionRun.originStoreId === compressionProgress?.originStoreId;
   const displayMessages = messages.filter(
     (message) =>
+      (!message.childBatchSummary || message.sessionId === sessionId) &&
       message.compression?.status !== 'running' &&
       !(
         compressing &&
@@ -960,8 +961,20 @@ export function desktopTranscript({
     string,
     NonNullable<NonNullable<Message['originMessage']>['turnTiming']>
   >();
-  const modeled = desktopMessages(displayMessages).map((model, index) => {
-    const message = displayMessages[index]!;
+  const displayMessagesById = new Map(displayMessages.map((message) => [message.id, message]));
+  const modeled = desktopMessages(displayMessages).map((model) => {
+    if (model.childBatchSummary)
+      return {
+        ...model,
+        childBatchSummary: {
+          ...model.childBatchSummary,
+          members: model.childBatchSummary.members.map((member) => ({
+            ...member,
+            identity: JSON.stringify([storeId, member.childSessionId]),
+          })),
+        },
+      };
+    const message = displayMessagesById.get(model.id)!;
     const origin = message.originMessage;
     const sealedTurnId =
       traceTurns &&

@@ -6,6 +6,7 @@ import {
 } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { latestSessionShellEnvironmentFact } from './desktop/session-execution-environment';
 import { nativeLiveAgentWaitDispatchIds } from './native-agent-activity';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { NativeDisplayCache, sameNativeDisplayValue } from './native-display-cache';
@@ -698,6 +699,14 @@ function useNativeLiveToolInputs({
     : { facts: emptyToolFacts };
 }
 
+/** Saved transcript facts do not grant a current-view checkout binding. */
+function needsCurrentCheckout(fact: NativeToolMessageFact, activityMessageId?: string) {
+  return (
+    (fact.messageId === activityMessageId && !!fact.shellExecutionEnvironment) ||
+    (fact.status === 'succeeded' && ['files.write', 'files.edit'].includes(fact.definitionId))
+  );
+}
+
 /** Exact history metadata, including receipts beyond the bounded current View. */
 export function useNativeToolMessages({
   bridge,
@@ -769,11 +778,28 @@ export function useNativeToolMessages({
           fact &&
           message.sessionId === sessionId &&
           sameToolReceipt(previous, message)
-          ? [[message.id, fact] as const]
+          ? [
+              [
+                message.id,
+                fact.shellExecutionEnvironment
+                  ? {
+                      ...fact,
+                      shellExecutionEnvironment: { cwd: fact.shellExecutionEnvironment.cwd },
+                    }
+                  : fact,
+              ] as const,
+            ]
           : [];
       }),
     );
   }, [eligible, sessionId, storeId, window]);
+  // Only the newest trusted activity (in original starter order) needs a
+  // Shell checkout read. Older receipts remain static transcript data.
+  const windowActivityId = useMemo(() => {
+    if (!sessionId) return;
+    return latestSessionShellEnvironmentFact(sessionId, eligible, [...windowTools.values()])
+      ?.messageId;
+  }, [eligible, sessionId, windowTools]);
   const [retryRevision, setRetryRevision] = useState(0);
   const liveRead = useNativeLiveToolInputs({
     bridge,
@@ -799,6 +825,7 @@ export function useNativeToolMessages({
         callRevision?: string;
         inputReadFailed?: boolean;
         shellJobRevision?: string;
+        unboundWindowActivity?: true;
       }
     >(),
   });
@@ -986,17 +1013,15 @@ export function useNativeToolMessages({
         inWindow.status !== 'outcome_unknown' &&
         (inWindow.label ||
           !/^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(inWindow.definitionId)) &&
-        // A saved window has no current checkout binding. Reverify writes on reopen.
-        !(
-          inWindow.status === 'succeeded' &&
-          ['files.write', 'files.edit'].includes(inWindow.definitionId)
-        ) &&
+        // Shell cwd and file mutation receipts need a fresh current-view binding.
+        !needsCurrentCheckout(inWindow, windowActivityId) &&
         !inWindow.shellJobExecutionId &&
         (!inWindow.shellInput?.commandNextOffset || !!message.deferredText)
       ) {
         current.read.set(message.id, {
           message,
           fact: inWindow,
+          ...(inWindow.shellExecutionEnvironment ? { unboundWindowActivity: true } : {}),
           observationRevision,
           callRevision: inputRevisions.get(message.id)?.call,
           inputRevision: inputRevisions.get(message.id)?.omission,
@@ -1005,6 +1030,7 @@ export function useNativeToolMessages({
       }
       if (
         !previous ||
+        (previous.unboundWindowActivity && message.id === windowActivityId) ||
         previous.commandPending ||
         (!previous.inputReadFailed &&
           previous.fact &&
@@ -1036,6 +1062,8 @@ export function useNativeToolMessages({
     });
     void (async () => {
       const batches: Message[][] = [];
+      const activityIndex = pending.findIndex((message) => message.id === windowActivityId);
+      if (activityIndex !== -1) batches.push(pending.splice(activityIndex, 1));
       if (savedSelection?.canReadHistoryPreviews) {
         pending.reverse();
         // Publish the visible tail before requests for older receipts.
@@ -1262,6 +1290,7 @@ export function useNativeToolMessages({
     inputRevisions,
     observedJobs,
     windowTools,
+    windowActivityId,
   ]);
   const error = state.scope === scope ? state.error : undefined;
   const pendingMessageIds = useMemo(() => {
@@ -1269,17 +1298,21 @@ export function useNativeToolMessages({
     return new Set(
       eligible
         .filter((message) => {
-          if (windowTools.has(message.id)) return false;
+          const inWindow = windowTools.get(message.id);
+          if (inWindow && !needsCurrentCheckout(inWindow, windowActivityId)) return false;
           if (cache.current.scope !== scope || cache.current.retryRevision !== retryRevision)
             return true;
           const previous = cache.current.read.get(message.id);
           return (
-            !previous || previous.commandPending || !sameToolReceipt(previous.message, message)
+            !previous ||
+            (previous.unboundWindowActivity && message.id === windowActivityId) ||
+            previous.commandPending ||
+            !sameToolReceipt(previous.message, message)
           );
         })
         .map((message) => message.id),
     );
-  }, [eligible, retryRevision, scope, state, windowTools]);
+  }, [eligible, retryRevision, scope, state, windowTools, windowActivityId]);
   return {
     pendingMessageIds,
     entries: useMemo(() => {

@@ -457,7 +457,9 @@ export function environmentDisplay(
             : e.status === 'dispatching'
               ? 'starting'
               : e.status === 'outcome_unknown'
-                ? 'unknown'
+                ? e.childSessionId
+                  ? 'failed'
+                  : 'unknown'
                 : e.status;
     const childAgentIdentity = e.childSessionId
       ? JSON.stringify([e.originStoreId, e.childSessionId])

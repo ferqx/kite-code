@@ -7,6 +7,7 @@ import { associateAgentMailWithResult, sealParentAgentMailAdoption } from './age
 import { agentReportContext } from './agent-report-context';
 import { groupedReportRunSql, reportGroupParentsSql } from './agent-report-groups';
 import { latestReportConversationTurn } from './agent-result-display';
+import { registerChildBatchSummary } from './child-batch-summary';
 import { verifyFirstActivation } from './child-first-activation';
 import { callContextSelection } from './context-selection-operations';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
@@ -504,6 +505,7 @@ export function registerJobReport(db: SqliteOperations, executionId: string): vo
     );
   db.event(String(execution.session_id), commandId, 'job.report_registered');
   registerContinuedReport(db, db.row('SELECT * FROM execution WHERE id=?', executionId)!);
+  registerChildBatchSummary(db, String(binding.parentRunId));
 }
 export function listPendingJobReports(
   db: SqliteOperations,

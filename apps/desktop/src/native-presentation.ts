@@ -354,11 +354,74 @@ export function rememberDesktopHistoryMessages(
   }
 }
 
+function isChildBatchSummaryMessage(message: Message) {
+  const summary = message.childBatchSummary;
+  if (!summary) return false;
+  const counts = summary.counts;
+  const statuses = ['succeeded', 'failed', 'cancelled', 'outcome_unknown'] as const;
+  return (
+    /^child-batch-summary-[a-f0-9]{64}$/.test(message.id) &&
+    message.role === 'system' &&
+    message.status === 'complete' &&
+    message.runId === null &&
+    message.content === '' &&
+    !message.originMessage &&
+    !message.originCommandId &&
+    !message.sourceIds &&
+    !message.toolCalls &&
+    !message.toolCallId &&
+    !message.images &&
+    !message.files &&
+    !message.agentMessage &&
+    !message.agentResult &&
+    !message.compression &&
+    !message.outputBody &&
+    !message.humanInput &&
+    !message.inputKind &&
+    summary.parentRunId.length > 0 &&
+    summary.members.length >= 2 &&
+    new Set(summary.members.map(({ executionId }) => executionId)).size ===
+      summary.members.length &&
+    counts.succeeded > 0 &&
+    counts.outcome_unknown > 0 &&
+    statuses.every((outcome) => {
+      const shown = summary.members.filter((member) => member.outcome === outcome).length;
+      const count = counts[outcome];
+      return Number.isSafeInteger(count) && count === shown;
+    }) &&
+    summary.members.every(
+      ({ outcome, content, contentTruncated, reason }) =>
+        (content === undefined || (outcome === 'succeeded' && content.length <= 2048)) &&
+        (!contentTruncated || outcome === 'succeeded') &&
+        (!reason || (outcome !== 'succeeded' && /^[a-z][a-z0-9_]{0,80}$/.test(reason))),
+    ) &&
+    new TextEncoder().encode(summary.members.map(({ content }) => content ?? '').join('')).length <=
+      32768
+  );
+}
+
 export function desktopMessages(messages: readonly Message[]): DesktopMessage[] {
-  const visible = messages.filter((message) => message.compression?.status !== 'running');
+  const summaries = new Set<string>();
+  const visible = messages.filter((message) => {
+    if (message.compression?.status === 'running') return false;
+    if (!message.childBatchSummary && !message.id.startsWith('child-batch-summary-')) return true;
+    if (!isChildBatchSummaryMessage(message) || summaries.has(message.id)) return false;
+    summaries.add(message.id);
+    return true;
+  });
   return visible.map((message) => {
     const prepared = preparedHistoryMessages.get(message);
     if (prepared) return prepared;
+    if (message.childBatchSummary)
+      return {
+        id: message.id,
+        ...(message.createdAt === undefined ? {} : { createdAtMs: message.createdAt }),
+        role: 'system',
+        systemKind: 'child_batch_summary',
+        childBatchSummary: message.childBatchSummary,
+        text: '',
+        settled: true,
+      };
     const agentMessage = message.agentMessage;
     if (agentMessage)
       return {

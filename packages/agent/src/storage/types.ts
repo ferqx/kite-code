@@ -545,6 +545,20 @@ export interface MessageRecord extends MessageContent {
     name: string;
     contentComplete: boolean;
   };
+  /** Deterministic transcript projection only, never a Model or tool input. */
+  childBatchSummary?: {
+    parentRunId: string;
+    counts: { succeeded: number; failed: number; cancelled: number; outcome_unknown: number };
+    members: {
+      executionId: string;
+      childSessionId: string;
+      name: string;
+      outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+      content?: string;
+      contentTruncated?: true;
+      reason?: string;
+    }[];
+  };
   /** Read-only provenance of one accepted child result; never execution authority. */
   agentResult?: {
     sourceId: string;
@@ -565,6 +579,7 @@ export interface MessageRecord extends MessageContent {
       childSessionId: string;
       name: string;
       outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+      reason?: string;
     }[];
   };
   /** Read-only SQL proof linking presentation rows to one original human input. */

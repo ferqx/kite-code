@@ -1,6 +1,7 @@
 import type { Store } from '../port';
 import { AgentError } from '../types';
 import { readPublicMessages } from './agent-result-display';
+import { childBatchSummaryPositionsSql } from './child-batch-summary';
 import { manualCompressionFailurePositionsSql } from './compression-display';
 import type { SqliteOperations } from './operations';
 
@@ -83,13 +84,24 @@ export function readMessageChanges(
       ${
         derived
           ? `UNION ALL SELECT id,seq FROM context_snapshot WHERE session_id=? AND kind='result_ref'
-             UNION ALL SELECT id,seq FROM (${manualCompressionFailurePositionsSql})`
+             UNION ALL SELECT id,seq FROM (${manualCompressionFailurePositionsSql})
+             UNION ALL SELECT id,seq FROM (${childBatchSummaryPositionsSql})`
           : ''
       }
     ) WHERE seq>? AND seq<=? ORDER BY seq LIMIT ?`,
     input.sessionId,
     ...direct,
-    ...(derived ? [input.sessionId, input.sessionId, input.afterSeq ?? '0', upperSeq] : []),
+    ...(derived
+      ? [
+          input.sessionId,
+          input.sessionId,
+          input.afterSeq ?? '0',
+          upperSeq,
+          input.sessionId,
+          input.afterSeq ?? '0',
+          upperSeq,
+        ]
+      : []),
     input.afterSeq ?? '0',
     upperSeq,
     pageLimit,

@@ -110,7 +110,7 @@ test('a working child group keeps its icon order and identifies the result of ea
     ),
   );
   const trigger = dom.window.document.querySelector('button')!;
-  const label = '项目入口 已完成 · 客户端测试 工作中 · 核心架构 结果未知';
+  const label = '项目入口 已完成 · 客户端测试 工作中 · 核心架构 失败';
   expect(trigger.getAttribute('aria-label')).toBe(label);
   expect(trigger.title).toBe(label);
   expect(
@@ -118,7 +118,7 @@ test('a working child group keeps its icon order and identifies the result of ea
       trigger.querySelectorAll('.tool-agent-name, [data-slot="trace-description"]'),
       (part) => part.textContent,
     ),
-  ).toEqual(['项目入口', '已完成', '客户端测试', '工作中', '核心架构', '结果未知']);
+  ).toEqual(['项目入口', '已完成', '客户端测试', '工作中', '核心架构', '失败']);
   expect(
     Array.from(trigger.querySelectorAll('[data-child-icon]'), (icon) =>
       icon.getAttribute('data-child-icon'),
@@ -135,6 +135,7 @@ test('environment child rows share the stable message and approval icon across n
     ['queued', '排队中'],
     ['completed', '已完成'],
     ['restored', '恢复历史，只读'],
+    ['failed', '失败'],
   ] as const) {
     const name = status === 'running' ? 'Original' : 'Renamed';
     const dom = new JSDOM(

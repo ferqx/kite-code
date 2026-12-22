@@ -12,6 +12,8 @@ macOS 使用私有 [Darwin owned-child port](../platform/process/darwin-owned-ch
 
 guardian 连续排空 stdout/stderr，不等待业务观察回调；每块 UTF-8 内容最多 32 KiB。adapter 默认输出队列 256 KiB，超限保留明确 output_dropped 字节区间，控制终态不会被丢弃；单消费者迟缓或尚未 observe 时也不会无限缓存输出。输入、内部协议帧和启动/停止等待均有界。
 
+已确认 READY 后，原监督进程的 stdin 控制通道出错只停止向该通道写新控制消息；继续在现有停止期限内观察同一个进程的 stdout。对应终态和清理证据完整时按原证据结算；macOS 宿主仍核原 coalition、注册清理及 broker 的实际回收，已核实 terminal 后沿用原有 broker-close 期限。期限前没有可用终态、原连接丢失或证明不完整时仍保留结果未知，晚到清理证明不改写已发布结果。未确认 READY 的行为保持。[私有控制通道回归](../../test/isolated/jobs/shell.test.ts)使用真实原 Shell 和监督进程，只在适配器侧注入控制 I/O 错误，核验正常收尾、重复错误、晚到证明和不重发取消。
+
 stdout／stderr读取拒绝按helper失败收尾，不调用用户取消入口。两项drain各关闭自己的stream，closing等待两项settled后沿原组／coalition证明清理；未确认停止仍unknown。首次输出错误只保128字节内的安全标识符与可用整数errno，不保存stack、路径或命令。私有terminal的failureCode／failureErrno由Shell adapter严格核验后保为结果details.supervisorFailure／supervisorErrno，原自然退出／取消／首个closing及输出预算不变。[独立输出失败整例](../../test/isolated/jobs/shell-drain-failure.test.ts)在私有真实guardian注入迭代拒绝，核failed、helper125、原组停止与原错误；适用macOS／Linux，Windows沿原unsupported skip。本机执行不授Linux原生或完整资源观测资格，也不证明之前间歇连续任务的首个触发源。
 
 Darwin pipe读取使用 `readSync` 的同次原生错误快照，仅 `EAGAIN`／`EINTR` 继续原有轮询；其他错误保留helper失败及可用的正整数errno。原非阻塞FD仍由owned-child关闭，每轮最多32KiB，buffer、backpressure和准确回收保持。[原生整文件回归](../../test/isolated/jobs/darwin-owned-child.test.ts)在真实空pipe返回暂态错误后立即将线程errno改成EPERM，仍须取得完整双流、exit23及准确reap；旧分离FFI读取版本在同一干扰下报 `darwin_owned_child_read/1`。这证明错误观测边界的修复，不证明2026-10-19默认负载中自然EPERM的具体底层触发源，原失败现场继续保留。

@@ -268,12 +268,15 @@ export function startDarwinOwnedChild(input: {
     const waited = info.readInt32LE(12);
     if (waited === 0) return false;
     const code = info.readInt32LE(8);
-    const status = info.readInt32LE(20);
     if (waited !== pid || ![1, 2, 3].includes(code)) {
       observationFailed = true;
       resolveExit(null);
       return false;
     }
+    // Darwin waitid(CLD_EXITED) preserves the full exit value, whereas the
+    // exact waitpid reap below attests to WEXITSTATUS (its low eight bits).
+    // Compare the same kernel representation without changing signal statuses.
+    const status = code === 1 ? info.readUInt32LE(20) & 0xff : info.readInt32LE(20);
     if (
       observed &&
       (observedCode !== (code === 1 ? status : null) ||

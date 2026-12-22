@@ -85,6 +85,7 @@ export interface Message {
     | 'approval'
     | 'agent_message'
     | 'agent_result'
+    | 'child_batch_summary'
     | 'turn_timing'
     | 'turn_terminal'
     | 'model_connection'
@@ -121,6 +122,24 @@ export interface Message {
       readonly childSessionId: string;
       readonly name: string;
       readonly outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+      readonly reason?: string;
+    }[];
+  };
+  /** Display-only terminal facts, not a child Source or model continuation. */
+  readonly childBatchSummary?: {
+    readonly parentRunId: string;
+    readonly counts: Readonly<
+      Record<'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown', number>
+    >;
+    readonly members: readonly {
+      readonly executionId: string;
+      readonly childSessionId: string;
+      readonly name: string;
+      readonly outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+      readonly content?: string;
+      readonly contentTruncated?: true;
+      readonly reason?: string;
+      readonly identity?: string;
     }[];
   };
   /** Safe terminal facts for a reply failure; never an executable retry instruction. */

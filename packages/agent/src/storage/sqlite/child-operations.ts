@@ -778,6 +778,76 @@ export function inspectChildSettlement(
   }
 }
 
+/** Identify the final committed Model under the original child's execution authority. */
+export function readCompletedChildReply(
+  db: SqliteOperations,
+  input: Parameters<Store['readCompletedChildReply']>[0],
+) {
+  db.db.run('BEGIN');
+  try {
+    db.identity(input.expectedStoreId);
+    const run = db.row('SELECT * FROM run WHERE id=?', input.runId);
+    const command = run && db.row('SELECT * FROM command WHERE id=?', run.origin_command_id!);
+    const carrier = command && db.childCarrier(command, input.runId);
+    if (
+      !run ||
+      run.origin_store_id !== input.expectedStoreId ||
+      run.status !== 'completed' ||
+      run.is_active !== 0n ||
+      !command ||
+      command.status !== 'applied' ||
+      command.subject_id !== input.subjectId ||
+      command.session_id !== run.session_id ||
+      command.origin_store_id !== input.expectedStoreId ||
+      command.root_work_command_id !== run.root_work_command_id ||
+      command.root_work_seq !== run.root_work_seq ||
+      !carrier ||
+      carrier.id !== input.executionId ||
+      carrier.kind !== 'job' ||
+      carrier.state !== 'running' ||
+      carrier.child_session_id !== run.session_id ||
+      carrier.origin_store_id !== input.expectedStoreId ||
+      carrier.root_work_command_id !== run.root_work_command_id ||
+      carrier.root_work_seq !== run.root_work_seq ||
+      String(carrier.owner_generation) !== input.owner.generation ||
+      !run.context_selection_id ||
+      db.owner(input.owner, String(run.session_id)).context_selection_id !==
+        run.context_selection_id
+    )
+      throw new AgentError('child_reply_unverifiable');
+    // Cull internal compaction but never select the last successful Model in
+    // preference to a later failed or unfinished business Model.
+    const model = db.row(
+      `SELECT id,state,dispatched FROM execution
+       WHERE run_id=? AND session_id=? AND origin_store_id=? AND origin_command_id=?
+         AND root_work_command_id=? AND root_work_seq=?
+         AND kind='model' AND parent_execution_id=?
+         AND json_extract(decision_source_json,'$.kind')='model_request'
+         AND json_extract(decision_source_json,'$.compressionId') IS NULL
+       ORDER BY rowid DESC LIMIT 1`,
+      input.runId,
+      run.session_id!,
+      input.expectedStoreId,
+      command.id!,
+      run.root_work_command_id!,
+      run.root_work_seq!,
+      input.executionId,
+    );
+    if (model?.state !== 'succeeded' || model.dispatched !== 1n)
+      throw new AgentError('child_reply_unverifiable');
+    const hasTools = !!db.row(
+      "SELECT id FROM execution WHERE session_id=? AND run_id=? AND origin_store_id=? AND kind='tool' LIMIT 1",
+      run.session_id!,
+      input.runId,
+      input.expectedStoreId,
+    );
+    db.db.run('COMMIT');
+    return { modelExecutionId: String(model.id), hasTools };
+  } catch (error) {
+    return db.rollback(error);
+  }
+}
+
 /** Inputs accepted against one queued carrier are only attached to that carrier's actual Run. */
 function activateQueuedAgentInputs(
   db: SqliteOperations,

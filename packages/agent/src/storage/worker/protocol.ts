@@ -134,6 +134,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'splitUndispatchedFileEditBatch',
   'activateChildRun',
   'inspectChildSettlement',
+  'readCompletedChildReply',
   'acceptAgentInput',
   'applyAgentCommand',
   'listStableAgents',

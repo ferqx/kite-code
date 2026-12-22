@@ -275,6 +275,7 @@ export function useConversationRows(
       // Keep preparation activities, unlinked receipts and documents separate from Run traces.
       if (
         message.preparationWorktree ||
+        message.systemKind === 'child_batch_summary' ||
         (message.systemKind === 'agent_result' &&
           !(
             traceTurns &&

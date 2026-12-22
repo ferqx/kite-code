@@ -33,6 +33,7 @@ import {
   AgentMailNotice,
   AgentResultNotice,
   agentSummaryTurnLabel,
+  ChildBatchSummaryNotice,
   ConversationTraceSegment,
   formatTurnElapsed,
   isLiveTurn,
@@ -192,6 +193,15 @@ export function useConversationProjection(
               {turnOutputs}
             </article>
           </div>
+        );
+      if (message.systemKind === 'child_batch_summary' && message.childBatchSummary)
+        return (
+          <ChildBatchSummaryNotice
+            key={message.id}
+            messageId={message.id}
+            summary={message.childBatchSummary}
+            onOpenChild={onOpenAgentResultChild}
+          />
         );
       if (message.systemKind === 'agent_result' && message.agentResult)
         return (
@@ -1397,7 +1407,9 @@ export function useConversationProjection(
         openFile,
         writeClipboardText,
         onOpenChildSession,
-        rows.some((row) => row.agentResult) ? onOpenAgentResultChild : undefined,
+        rows.some((row) => row.agentResult || row.childBatchSummary)
+          ? onOpenAgentResultChild
+          : undefined,
         turnId,
         entry.conversationTurnId,
         entry.chainId,

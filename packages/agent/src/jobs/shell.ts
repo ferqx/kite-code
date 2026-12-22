@@ -112,6 +112,8 @@ interface State {
   readyEvidence?: ShellProcessEvidence;
   pendingTerminal?: ToolResult;
   terminalTimer?: ReturnType<typeof setTimeout>;
+  controlDisconnected?: true;
+  controlDisconnectTimer?: ReturnType<typeof setTimeout>;
   brokerExit?: { code: number | null; signal: string | null; reaped: true };
   terminal: Promise<void>;
   stopped: Promise<void>;
@@ -255,7 +257,12 @@ function shellJob(
     state.wake?.();
     state.wake = undefined;
   }
+  function clearControlDisconnectTimer(state: State): void {
+    if (state.controlDisconnectTimer) clearTimeout(state.controlDisconnectTimer);
+    state.controlDisconnectTimer = undefined;
+  }
   function finish(state: State, result: ToolResult, groupStopped: boolean): void {
+    clearControlDisconnectTimer(state);
     if (groupStopped) {
       state.cleanup?.();
       state.cleanup = undefined;
@@ -301,7 +308,12 @@ function shellJob(
       return { status: 'unknown', details: { processGroupId: state.groupId ?? null } };
     if (state.stopping) return state.stopping;
     state.stopping = (async () => {
-      if (!brokerExited && !state.pendingTerminal && state.process.stdin?.writable)
+      if (
+        !brokerExited &&
+        !state.pendingTerminal &&
+        !state.controlDisconnected &&
+        state.process.stdin?.writable
+      )
         state.process.stdin.write(`${JSON.stringify({ type: 'cancel', nonce: state.nonce })}\n`);
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
@@ -488,11 +500,23 @@ function shellJob(
       let startupCancelled = false;
       let stdoutEnded = false;
       proc.stdin!.on('error', () => {
-        finish(
-          state,
-          { outcome: 'outcome_unknown', content: 'Shell supervisor control disconnected' },
-          false,
-        );
+        const disconnected = () =>
+          finish(
+            state,
+            { outcome: 'outcome_unknown', content: 'Shell supervisor control disconnected' },
+            false,
+          );
+        if (state.controlDisconnected || state.result) return;
+        state.controlDisconnected = true;
+        if (state.groupId !== undefined) {
+          // The original supervisor's authenticated stdout can still prove its
+          // terminal after losing stdin. Keep that exact observer, without writing
+          // another control request or relaxing any terminal/cleanup proof.
+          if (!state.pendingTerminal)
+            state.controlDisconnectTimer = setTimeout(disconnected, grace + 4000);
+          return;
+        }
+        disconnected();
         state.rejectReady(new Error('shell_supervisor_disconnected'));
       });
       proc.stdout!.setEncoding('utf8');
@@ -692,6 +716,8 @@ function shellJob(
                   throw Error('invalid_private_process_evidence');
                 state.evidence = evidence;
                 state.pendingTerminal = result;
+                // The validated terminal now has its own existing broker-close deadline.
+                clearControlDisconnectTimer(state);
                 state.terminalTimer ??= setTimeout(() => {
                   proc.stdin!.end();
                   finish(

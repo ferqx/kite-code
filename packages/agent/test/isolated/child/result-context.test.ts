@@ -12,6 +12,7 @@ import {
 import { createRuntime } from '../../../src';
 import type { JobEvent, OperationRef, ToolDefinition } from '../../../src/extensions';
 import { openSqliteStore } from '../../../src/sqlite';
+import { AgentError } from '../../../src/storage/types';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
@@ -52,7 +53,9 @@ async function fact<T>(read: () => Promise<T | undefined>): Promise<T> {
     await Bun.sleep(5);
   }
 }
-async function fixture() {
+type ResultHistoryFault = 'control' | 'transient' | 'persistent' | 'denied';
+
+async function fixture(historyFault?: ResultHistoryFault) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-child-result-')));
   const profile = { dataRoot: join(root, 'data'), profile: 'new' };
   const store = await openSqliteStore(profile);
@@ -68,6 +71,7 @@ async function fixture() {
   const childRequests: ModelRequest[] = [];
   const ledger = { starts: 0, ends: 0, cancels: 0, launches: 0 };
   let childRef: OperationRef | undefined, jobRef: OperationRef | undefined;
+  let historyReadFailures = 0;
   const child: ModelAdapter = {
     async *stream(request, { signal }) {
       childRequests.push(structuredClone(request));
@@ -107,7 +111,7 @@ async function fixture() {
         ledger.launches++;
         jobRef = await context.operations.ensure({
           key: 'ordinary',
-          cancellation: 'detached',
+          ...(historyFault === undefined ? { cancellation: 'detached' as const } : {}),
           request: { kind: 'job', definitionId: 'fixture.job', definitionVersion: '1', input: {} },
         });
         await context.operations.wait(jobRef, { signal: context.signal, timeoutMs: 4000 });
@@ -120,6 +124,44 @@ async function fixture() {
   ];
   const runtime = createRuntime({
     store,
+    ...(historyFault !== undefined && {
+      conversationReads: {
+        async forSession() {
+          return store;
+        },
+        readConversationWindow: store.readConversationWindow.bind(store),
+        async children() {
+          return store;
+        },
+        async events() {
+          return store;
+        },
+        async estimates() {
+          return store;
+        },
+        async close() {},
+        async modelHistory(sessionId) {
+          if (
+            historyFault !== 'control' &&
+            childRef?.childSessionId === sessionId &&
+            (historyFault !== 'transient' || historyReadFailures === 0)
+          ) {
+            const run = (await store.getView(sessionId)).runs[0];
+            const effect = jobRef?.executionId
+              ? await store.getExecution(jobRef.executionId)
+              : undefined;
+            if (run?.status === 'completed' && !run.isActive && effect?.status === 'succeeded') {
+              historyReadFailures++;
+              throw new AgentError(
+                historyFault === 'denied' ? 'authorization_denied' : 'SQLITE_BUSY',
+                'Injected before the local result history read.',
+              );
+            }
+          }
+          return store;
+        },
+      },
+    }),
     model: parent,
     modelId: 'root-fixed',
     modelConcurrency: 1,
@@ -201,6 +243,9 @@ async function fixture() {
     releaseModel,
     started,
     releaseJob,
+    get historyReadFailures() {
+      return historyReadFailures;
+    },
     get childRef() {
       return childRef!;
     },
@@ -399,3 +444,47 @@ test('precise child Job cancellation suppresses its source without cancelling ca
     await f.close();
   }
 }, 10000);
+
+test.each([
+  'control',
+  'transient',
+  'persistent',
+  'denied',
+] as const)('an owned terminal child uses its sealed reply even if optional history is busy (%s)', async (fault) => {
+  const f = await fixture(fault);
+  try {
+    await f.submit();
+    await f.done();
+    await bounded(f.started.promise);
+    f.releaseJob.release();
+    await bounded(f.entered.promise);
+    f.releaseModel.release();
+    const carrier = await fact(async () => {
+      const saved = await f.store.getExecution(f.childRef.executionId!);
+      return saved && ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(saved.status)
+        ? saved
+        : undefined;
+    });
+    const sessionId = f.childRef.childSessionId!;
+    const run = (await f.store.getView(sessionId)).runs[0]!;
+    const effect = await f.store.getExecution(f.jobRef.executionId!);
+    expect(run).toMatchObject({ status: 'completed', isActive: false });
+    expect(effect).toMatchObject({ status: 'succeeded', cancelWithParent: true });
+    expect(f.ledger).toEqual({ starts: 1, ends: 1, cancels: 0, launches: 1 });
+    expect(f.historyReadFailures).toBe(fault === 'control' ? 0 : 1);
+    expect(carrier.status).toBe(fault === 'denied' ? 'outcome_unknown' : 'succeeded');
+    if (carrier.status === 'succeeded')
+      expect(carrier.result).toMatchObject({ outcome: 'succeeded', content: 'child summary' });
+    else expect(carrier.result).toMatchObject({ outcome: 'outcome_unknown' });
+
+    const decisions = await f.store.listExecutions(sessionId);
+    await f.runtime.getView(sessionId);
+    await f.runtime.getView(sessionId);
+    expect(await f.store.listExecutions(sessionId)).toEqual(decisions);
+    expect(f.parent.requests).toHaveLength(2);
+    expect(f.childRequests).toHaveLength(2);
+    expect(f.ledger).toEqual({ starts: 1, ends: 1, cancels: 0, launches: 1 });
+  } finally {
+    await f.close();
+  }
+});

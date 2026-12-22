@@ -25,7 +25,12 @@ import {
   resolveWorktreeAuthorization,
 } from '../authorization-policy-evidence';
 import { readBackgroundExecutions } from '../background-directory';
-import { activateChildRun, ensureAgent, inspectChildSettlement } from '../child-operations';
+import {
+  activateChildRun,
+  ensureAgent,
+  inspectChildSettlement,
+  readCompletedChildReply,
+} from '../child-operations';
 import {
   confirmCancelledAgentStart,
   getAgentSummary,
@@ -209,6 +214,11 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       return inspectChildSettlement(
         this,
         args[0] as Parameters<Store['inspectChildSettlement']>[0],
+      );
+    case 'readCompletedChildReply':
+      return readCompletedChildReply(
+        this,
+        args[0] as Parameters<Store['readCompletedChildReply']>[0],
       );
     case 'activateChildRun':
       return activateChildRun(this, args[0] as Parameters<Store['activateChildRun']>[0]);

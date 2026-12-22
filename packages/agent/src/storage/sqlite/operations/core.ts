@@ -21,6 +21,7 @@ import { markStorageTransactionUnconfirmed } from '../../worker/error';
 import { acceptedAgentReportPositionSql } from '../agent-result-display';
 import { executionAuthorizationObservation } from '../authorization-review';
 import { recordStoppedTools, userStopCommand } from '../cancel-operations';
+import { registerChildBatchSummary } from '../child-batch-summary';
 import { verifyFirstActivation } from '../child-first-activation';
 import { compressionDisplay } from '../compression-display';
 import { validateMessageEdit } from '../context-selection-operations';
@@ -1370,6 +1371,7 @@ export class SqliteOperations {
       input.runId,
     );
     this.event(String(run.session_id), String(input.runId), 'run.finished');
+    if (status === 'completed') registerChildBatchSummary(this, input.runId);
     const turnContext = input.turnContext;
     if (turnContext && turnContext.contextSelectionId === run.context_selection_id)
       saveTurnContext(this, input.expectedStoreId, input.runId, turnContext);

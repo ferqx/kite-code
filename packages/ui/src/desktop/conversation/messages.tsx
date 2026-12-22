@@ -326,6 +326,118 @@ function AgentNoticeDisclosure({
   );
 }
 
+function childBatchReasonKey(
+  outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown',
+  reason?: string,
+) {
+  switch (outcome) {
+    case 'failed':
+      switch (reason) {
+        case 'provider_request_failed':
+          return 'childBatchProviderRequestFailed';
+        case 'stream_incomplete':
+        case 'model_response_incomplete':
+          return 'childBatchModelResponseIncomplete';
+        case 'model_context_limit':
+          return 'childBatchModelContextLimit';
+        case 'child_deadline_exceeded':
+          return 'childBatchDeadlineExceeded';
+        case 'step_limit':
+          return 'childBatchStepLimit';
+        case 'run_start_failed':
+          return 'childBatchRunStartFailed';
+        default:
+          return 'childBatchFailureReasonUnrecorded';
+      }
+    case 'cancelled':
+      switch (reason) {
+        case 'execution_cancel':
+        case 'cancel_requested':
+          return 'childBatchExecutionCancelled';
+        case 'child_deadline_exceeded':
+          return 'childBatchDeadlineExceeded';
+        default:
+          return 'childBatchCancelReasonUnrecorded';
+      }
+    default:
+      return undefined;
+  }
+}
+
+export function ChildBatchSummaryNotice({
+  messageId,
+  summary,
+  onOpenChild,
+}: {
+  messageId: string;
+  summary: NonNullable<Message['childBatchSummary']>;
+  onOpenChild?: (messageId: string, executionId: string) => void;
+}) {
+  const uiText = useTranslation('activity');
+  const heading = uiText('childBatchTerminalSummary');
+  const language = useLanguage();
+  const number = new Intl.NumberFormat(language);
+  const counts = Object.entries({
+    succeeded: summary.counts.succeeded,
+    failed: summary.counts.failed + summary.counts.outcome_unknown,
+    cancelled: summary.counts.cancelled,
+  })
+    .filter(([, count]) => count > 0)
+    .map(
+      ([outcome, count]) =>
+        `${childAgentStatusLabels[outcome as keyof typeof summary.counts]} ${number.format(count)}`,
+    )
+    .join(' · ');
+  return (
+    <article
+      className="message tool-activity agent-result-group conversation-trace"
+      aria-label={heading}
+      data-message-id={messageId}
+      data-child-batch-summary="true"
+    >
+      <Trace className="conversation-trace-steps">
+        <TraceTitle>{heading}</TraceTitle>
+        <TraceDescription>{counts}</TraceDescription>
+        {summary.members.map(
+          ({
+            executionId,
+            childSessionId,
+            identity,
+            name,
+            outcome,
+            content,
+            contentTruncated,
+            reason,
+          }) => {
+            const reasonKey = childBatchReasonKey(outcome, reason);
+            return (
+              <div key={executionId} data-child-batch-outcome={outcome}>
+                <ChildAgentStatusButton
+                  child={{
+                    name: name || uiText('subagent'),
+                    identity: identity ?? childSessionId,
+                    status: outcome,
+                    onOpen: onOpenChild ? () => onOpenChild(messageId, executionId) : undefined,
+                  }}
+                />
+                {reasonKey && <TraceDescription>{uiText(reasonKey)}</TraceDescription>}
+                {outcome === 'succeeded' && content && (
+                  <div className="whitespace-pre-wrap break-words">
+                    {contentTruncated && (
+                      <TraceDescription>{uiText('childBatchResultExcerpt')}</TraceDescription>
+                    )}
+                    {content}
+                  </div>
+                )}
+              </div>
+            );
+          },
+        )}
+      </Trace>
+    </article>
+  );
+}
+
 export function AgentResultNotice({
   messageId,
   result,
@@ -381,13 +493,7 @@ export function AgentResultNotice({
   const unconfirmed =
     children?.filter((member) => member.outcome === 'outcome_unknown').length ?? 0;
   const receiptLabel =
-    children && unconfirmed > 0
-      ? uiText(
-          unconfirmed === children.length
-            ? 'agentResultsUnconfirmed'
-            : 'someAgentResultsUnconfirmed',
-        )
-      : uiText('reportReceived');
+    children && unconfirmed > 0 ? uiText('childBatchTerminalSummary') : uiText('reportReceived');
   const openingLabel = children
     ? unconfirmed
       ? receiptLabel
@@ -410,20 +516,26 @@ export function AgentResultNotice({
       name: string;
       identity: string;
       outcome: NonNullable<Message['agentResult']>['outcome'];
+      reason?: string;
     },
     receivedLabel?: string,
-  ) => (
-    <ChildAgentStatusButton
-      key={child.executionId}
-      receiptLabel={receivedLabel}
-      child={{
-        name: child.name || uiText('subagent'),
-        identity: child.identity,
-        status: child.outcome,
-        onOpen: onOpenChild ? () => onOpenChild(messageId, child.executionId) : undefined,
-      }}
-    />
-  );
+  ) => {
+    const reason = children ? childBatchReasonKey(child.outcome, child.reason) : undefined;
+    return (
+      <div key={child.executionId}>
+        <ChildAgentStatusButton
+          receiptLabel={receivedLabel}
+          child={{
+            name: child.name || uiText('subagent'),
+            identity: child.identity,
+            status: child.outcome,
+            onOpen: onOpenChild ? () => onOpenChild(messageId, child.executionId) : undefined,
+          }}
+        />
+        {reason && <TraceDescription>{uiText(reason)}</TraceDescription>}
+      </div>
+    );
+  };
   const article = (
     <article
       className={cn(

@@ -448,3 +448,103 @@ process.stdin.on('end',()=>{if(child){try{process.kill(-child.pid,'SIGKILL')}cat
     }
   },
 );
+
+for (const proof of ['before deadline', 'after terminal', 'after deadline'] as const) {
+  posixTest(
+    `a control pipe error keeps the original result proof ${proof} exact`,
+    async () => {
+      const f = await fixture();
+      const gate = join(f.root, 'finish-original-command');
+      const script = join(f.root, 'control-error.js');
+      // Inject only the host-side I/O notification. The real supervisor still emits
+      // its own identity, original command output, exact terminal, and stop proof.
+      writeFileSync(
+        script,
+        `import {mock} from 'bun:test';
+const cp = await import('node:child_process');
+const actualSpawn = cp.spawn;
+let owner;
+mock.module('node:child_process',()=>({...cp,spawn(...args){
+  owner=actualSpawn(...args);
+  return owner;
+}}));
+const {createShellJob}=await import(${JSON.stringify(join(import.meta.dir, '../../../src/jobs/shell.ts'))});
+const job=createShellJob({graceMs:0,cwd:${JSON.stringify(f.root)},env:{PATH:'/usr/bin:/bin'},supervisorPath:${JSON.stringify(f.path)}});
+const handle=await job.start({command:${JSON.stringify(`while [ ! -f ${quote(gate)} ]; do /bin/sleep 0.01; done; printf 'exact terminal output'; exit 7`)}},{sessionId:'s',executionId:'control-race',signal:new AbortController().signal});
+const closed=new Promise(resolve=>owner.once('close',resolve));
+const phase=${JSON.stringify(proof)};
+let brokerOutput='',errors=0,controlWrites=0;
+const write=owner.stdin.write.bind(owner.stdin);
+owner.stdin.write=(...args)=>{controlWrites++;return write(...args);};
+const disconnect=()=>{
+  errors++;
+  owner.stdin.emit('error',Object.assign(new Error('synthetic control-pipe error'),{code:'EPIPE'}));
+};
+owner.stdout.on('data',chunk=>{
+  brokerOutput+=chunk;
+  if(phase==='after terminal' && !errors && brokerOutput.includes('"type":"terminal"')) disconnect();
+});
+if(phase!=='after terminal'){disconnect();disconnect();}
+const inFlightStop=phase==='after terminal'?null:job.cancel(handle);
+const events=[];
+const observed=(async()=>{for await(const event of job.observe(handle)) events.push(event);})();
+if (phase==='after deadline') await observed;
+await Bun.write(${JSON.stringify(gate)},'finish');
+await observed;
+await closed;
+console.log(JSON.stringify({events,errors,controlWrites,inFlightStop:await inFlightStop,stop:await job.cancel(handle),brokerTerminal:brokerOutput.trim().split('\\n').map(line=>JSON.parse(line)).find(frame=>frame.type==='terminal')}));
+await job.dispose(handle);
+`,
+      );
+      const child = Bun.spawn([process.execPath, script], { stdout: 'pipe', stderr: 'pipe' });
+      const [out, err] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect(await child.exited, err).toBe(0);
+      const { events, stop, brokerTerminal, errors, controlWrites, inFlightStop } = JSON.parse(
+        out,
+      ) as {
+        events: JobEvent[];
+        stop: { status: string };
+        brokerTerminal: unknown;
+        errors: number;
+        controlWrites: number;
+        inFlightStop: { status: string } | null;
+      };
+      expect(errors).toBe(proof === 'after terminal' ? 1 : 2);
+      expect(controlWrites).toBe(0);
+      expect(inFlightStop?.status).toBe(
+        proof === 'after terminal' ? undefined : proof === 'after deadline' ? 'unknown' : 'stopped',
+      );
+      expect(brokerTerminal).toMatchObject({ outcome: 'failed', exitCode: 7, groupStopped: true });
+      if (proof !== 'after deadline') {
+        expect(events.filter((event) => event.type === 'terminal')).toEqual([
+          expect.objectContaining({
+            supervision: 'ended',
+            result: expect.objectContaining({
+              outcome: 'failed',
+              details: expect.objectContaining({ exitCode: 7, groupStopped: true }),
+            }),
+          }),
+        ]);
+        expect(events.find((event) => event.type === 'output')).toMatchObject({
+          content: 'exact terminal output',
+        });
+      } else {
+        expect(events).toEqual([
+          expect.objectContaining({
+            type: 'terminal',
+            supervision: 'unknown',
+            result: {
+              outcome: 'outcome_unknown',
+              content: 'Shell supervisor control disconnected',
+            },
+          }),
+        ]);
+      }
+      expect(stop.status).toBe('already_finished');
+    },
+    10_000,
+  );
+}

@@ -679,6 +679,7 @@ test('an unknown group outcome leaves the known report pending behind the owner 
     wake: 'after_parent_turn',
     batchStatus: true,
     unknownChildren: [2],
+    reuseDispatchAuthorization: true,
   });
   try {
     await f.submit();
@@ -689,7 +690,9 @@ test('an unknown group outcome leaves the known report pending behind the owner 
       return report?.receipt.reason === 'child_batch_pending' ? report : null;
     });
     expect(f.requests).toHaveLength(2);
+    const afterCursor = (await f.store.getMetadata()).lastChangeCursor;
     f.childGates[1]!.release();
+    await until(async () => (f.reports().length === 2 ? true : null));
     await expect(f.runtime.waitForCommand(early.id, { timeoutMs: 5000 })).rejects.toThrow(
       /recovery_required/u,
     );
@@ -709,7 +712,128 @@ test('an unknown group outcome leaves the known report pending behind the owner 
     expect(f.requests).toHaveLength(2);
     expect(f.policies()).toBe(0);
     expect((await f.store.getView('root')).runs).toHaveLength(1);
-    expect((await f.store.listMessages('root')).some(({ agentResult }) => agentResult)).toBe(false);
+    const messages = await f.store.listMessages('root');
+    expect(messages.some(({ agentResult }) => agentResult)).toBe(false);
+    const summaries = messages.filter(({ childBatchSummary }) => childBatchSummary);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      role: 'system',
+      runId: null,
+      content: '',
+      childBatchSummary: {
+        members: [
+          { name: 'Child C1', outcome: 'succeeded', content: 'Complete result C1' },
+          { name: 'Child C2', outcome: 'outcome_unknown', reason: 'outcome_unknown' },
+        ],
+      },
+    });
+    expect(summaries[0]!.sourceIds).toBeUndefined();
+    expect(summaries[0]!.childBatchSummary!.members[1]!.content).toBeUndefined();
+    expect(
+      (await f.store.listMessages('root')).filter(({ childBatchSummary }) => childBatchSummary),
+    ).toEqual(summaries);
+    expect(
+      (
+        await f.store.listMessageChanges({
+          ...f.base,
+          sessionId: 'root',
+          afterCursor,
+          upperCursor: (await f.store.getMetadata()).lastChangeCursor,
+        })
+      ).messages.filter(({ childBatchSummary }) => childBatchSummary),
+    ).toEqual(summaries);
+    expect(f.db.query('SELECT id FROM message WHERE id=?').get(summaries[0]!.id)).toBeNull();
+    expect(
+      f.db.query('SELECT id FROM context_snapshot WHERE id=?').get(summaries[0]!.id),
+    ).toBeNull();
+    expect(
+      f.db
+        .query("SELECT id FROM command WHERE id=? AND kind='job.report.batch_display'")
+        .get(summaries[0]!.id),
+    ).toEqual({ id: summaries[0]!.id });
+    const reopened = await openSqliteStore(f.profile);
+    try {
+      expect(
+        (await reopened.listMessages('root')).filter(({ childBatchSummary }) => childBatchSummary),
+      ).toEqual(summaries);
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('one partial display lists successful, failed, cancelled and unknown children in dispatch order', async () => {
+  const f = await fixture(4, false, false, false, 0, {
+    wake: 'after_parent_turn',
+    batchStatus: true,
+    reuseDispatchAuthorization: true,
+    failChild: 2,
+    unknownChildren: [4],
+  });
+  try {
+    await f.submit();
+    const original = await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    const rows = await f.store.listExecutions('root');
+    const cancelSource = rows.find(({ callId }) => callId === 'spawn-2')!;
+    const cancelled = rows.find(({ parentExecutionId }) => parentExecutionId === cancelSource.id)!;
+    f.childGates[0]!.release();
+    await until(async () => (f.reports().length === 1 ? true : null));
+    f.childGates[3]!.release();
+    await until(async () => (f.reports().length === 2 ? true : null));
+    expect(
+      (await f.store.listMessages('root')).some(({ childBatchSummary }) => childBatchSummary),
+    ).toBe(false);
+    f.childGates[1]!.release();
+    await until(async () => (f.reports().length === 3 ? true : null));
+    await f.runtime.cancelExecution({
+      ...f.base,
+      sessionId: 'root',
+      commandId: 'cancel-before-summary',
+      executionId: cancelled.id,
+    });
+    f.childGates[2]!.release();
+    await until(async () => (f.reports().length === 4 ? true : null));
+    const summaries = (await f.store.listMessages('root')).flatMap(({ childBatchSummary }) =>
+      childBatchSummary ? [childBatchSummary] : [],
+    );
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      parentRunId: (original.receipt as { runId: string }).runId,
+      counts: { succeeded: 1, failed: 1, cancelled: 1, outcome_unknown: 1 },
+      members: [
+        { name: 'Child C1', outcome: 'succeeded', content: 'Complete result C1' },
+        { name: 'Child C2', outcome: 'failed', reason: 'execution_failed' },
+        { name: 'Child C3', outcome: 'cancelled', reason: 'execution_cancel' },
+        { name: 'Child C4', outcome: 'outcome_unknown', reason: 'outcome_unknown' },
+      ],
+    });
+    expect(summaries[0]!.members.slice(1).every(({ content }) => content === undefined)).toBe(true);
+    expect(f.requests).toHaveLength(2);
+    expect((await f.store.getView('root')).runs).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an unknown cohort without reusable original grants publishes no partial display', async () => {
+  const f = await fixture(2, false, false, false, 0, {
+    wake: 'after_parent_turn',
+    batchStatus: true,
+    unknownChildren: [2],
+  });
+  try {
+    await f.submit();
+    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    f.childGates[0]!.release();
+    await until(async () => (f.reports().length === 1 ? true : null));
+    f.childGates[1]!.release();
+    await until(async () => (f.reports().length === 2 ? true : null));
+    expect(
+      (await f.store.listMessages('root')).some(({ childBatchSummary }) => childBatchSummary),
+    ).toBe(false);
+    expect((await f.store.getView('root')).runs).toHaveLength(1);
   } finally {
     await f.close();
   }
@@ -720,6 +844,7 @@ test('a grouped batch of only unknown terminals preserves their states and never
     wake: 'after_parent_turn',
     batchStatus: true,
     unknownChildren: [1, 2],
+    reuseDispatchAuthorization: true,
   });
   try {
     await f.submit();
@@ -735,6 +860,9 @@ test('a grouped batch of only unknown terminals preserves their states and never
     expect(f.policies()).toBe(0);
     expect((await f.store.listMessages('root')).some(({ agentResult }) => agentResult)).toBe(false);
     expect((await f.store.getView('root')).runs).toHaveLength(1);
+    expect(
+      (await f.store.listMessages('root')).some(({ childBatchSummary }) => childBatchSummary),
+    ).toBe(false);
   } finally {
     await f.close();
   }

@@ -1,6 +1,11 @@
 import type { Store } from '../port';
 import type { MessageRecord, SessionHistoryEntry } from '../types';
 import {
+  childBatchMemberReason,
+  childBatchSummaryPositionsSql,
+  readChildBatchSummary,
+} from './child-batch-summary';
+import {
   manualCompressionFailureMessage,
   manualCompressionFailurePositionsSql,
 } from './compression-display';
@@ -256,7 +261,9 @@ function publicMessagePositions(
       NULL,NULL,NULL,NULL FROM accepted WHERE seq>? AND seq<=?${byId}
     UNION ALL SELECT id,seq,run_id,'manual_compression',NULL,NULL,NULL,
       session_id,run_status,reason,origin_command_id
-      FROM (${manualCompressionFailurePositionsSql}) WHERE 1=1${byId})
+      FROM (${manualCompressionFailurePositionsSql}) WHERE 1=1${byId}
+    UNION ALL SELECT id,seq,NULL,'child_batch_summary',NULL,parent_run_id,NULL,session_id,NULL,NULL,NULL
+      FROM (${childBatchSummaryPositionsSql}) WHERE 1=1${byId})
     SELECT * FROM transcript WHERE ${visible.sql}
     ORDER BY seq ${newestFirst ? 'DESC' : 'ASC'} LIMIT ?`,
     sessionId,
@@ -264,6 +271,10 @@ function publicMessagePositions(
     afterSeq,
     upperSeq,
     ...(ids ?? []),
+    afterSeq,
+    upperSeq,
+    ...(ids ?? []),
+    sessionId,
     afterSeq,
     upperSeq,
     ...(ids ?? []),
@@ -325,7 +336,7 @@ function readCompletionBatch(
   // Sibling Tools are recorded concurrently. Use the bound Model's committed call
   // order when it is provable; leave the existing ordering for older receipts.
   const rows = db.rows(
-    `SELECT peer.id,peer.child_session_id,peer.state,child.title,
+    `SELECT peer.id,peer.child_session_id,peer.state,peer.origin_store_id,peer.result_json,peer.delivery_reason,child.title,
       (SELECT MIN(CAST(call.key AS INTEGER)) FROM json_each(${modelResult},'$.toolCalls') call
        WHERE json_type(${modelResult},'$.toolCalls')='array'
          AND json_extract(${safeJson('call.value')},'$.id')=tool.call_id
@@ -388,11 +399,13 @@ function readCompletionBatch(
   for (const row of rows) {
     const outcome = row.state;
     if (outcome !== 'succeeded' && outcome !== 'failed' && outcome !== 'cancelled') return;
+    const reason = childBatchMemberReason(db, row);
     members.push({
       executionId: String(row.id),
       childSessionId: String(row.child_session_id),
       name: String(row.title),
       outcome,
+      ...(reason ? { reason } : {}),
     });
   }
   const anchor = members.find(({ executionId }) => executionId === result.executionId);
@@ -583,9 +596,10 @@ function projectPublicMessages(
           .map((message) => [message.id, message] as const)
       : [],
   );
-  return rows.map((row) => {
+  const projected = rows.map((row) => {
     if (row.display_kind === 'message') return messages.get(String(row.id))!;
     if (row.display_kind === 'manual_compression') return manualCompressionFailureMessage(row);
+    if (row.display_kind === 'child_batch_summary') return readChildBatchSummary(db, row);
     // Read the same persisted source/carrier identities, never names claimed by result JSON.
     const source = db.row('SELECT * FROM context_snapshot WHERE id=?', row.id!)!;
     const execution = db.row('SELECT * FROM execution WHERE id=?', source.execution_id!)!;
@@ -651,4 +665,5 @@ function projectPublicMessages(
       },
     };
   });
+  return projected.filter((value): value is MessageRecord => value !== null);
 }

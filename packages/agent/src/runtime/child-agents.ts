@@ -660,8 +660,35 @@ export function childDefinition(
           : current.status === 'cancelled'
             ? ('cancelled' as const)
             : ('failed' as const);
+    let finalReply: string | undefined;
+    let hasTools = false;
+    if (outcome === 'succeeded') {
+      if (!carrierExecutionId) throw new AgentError('child_reply_unverifiable');
+      const reply = await this.options.store.readCompletedChildReply({
+        expectedStoreId: parent.command.originStoreId,
+        subjectId: parent.command.subjectId,
+        owner: parent.owner,
+        executionId: carrierExecutionId,
+        runId: activation.run.id,
+      });
+      const sealed = await this.readModelOutput({
+        expectedStoreId: parent.command.originStoreId,
+        subjectId: parent.command.subjectId,
+        sessionId: activation.session.id,
+        executionId: reply.modelExecutionId,
+      });
+      if (
+        sealed.runId !== activation.run.id ||
+        sealed.sessionId !== activation.session.id ||
+        !sealed.output.complete ||
+        sealed.output.toolCalls.length
+      )
+        throw new AgentError('child_reply_unverifiable');
+      finalReply = sealed.output.content;
+      hasTools = reply.hasTools;
+    }
     let messages: ModelMessage[] = [];
-    if (outcome === 'succeeded' || outcome === 'failed') {
+    if (hasTools || outcome === 'failed') {
       try {
         messages = await this.modelMessages(
           activation.session.id,
@@ -679,20 +706,18 @@ export function childDefinition(
           new Map<string, LocalImageSource>(),
         );
       } catch (error) {
-        // A failed child may have an incomplete/unreadable frontier. Preserve its
-        // actual terminal reason; absent preview never proves absent prior work.
-        if (outcome === 'succeeded') throw error;
+        if (
+          outcome === 'succeeded' &&
+          (!(error instanceof AgentError) ||
+            !['SQLITE_BUSY', 'SQLITE_BUSY_TIMEOUT', 'worker_unavailable'].includes(error.code))
+        )
+          throw error;
+        // Optional original tool evidence remains in child history. An unavailable
+        // projection must not change the verified final Model or carrier settlement.
       }
     }
-    const assistant =
-      outcome === 'succeeded'
-        ? messages
-            .slice()
-            .reverse()
-            .find((message) => message.role === 'assistant')
-        : undefined;
     const content =
-      assistant?.content ??
+      finalReply ??
       current?.reason ??
       (outcome === 'cancelled' &&
       carrier?.cancelRequestedAt !== null &&
@@ -731,7 +756,14 @@ export function childDefinition(
           )
         );
       },
-    );
+    ).catch((error) => {
+      if (
+        !(error instanceof AgentError) ||
+        !['SQLITE_BUSY', 'SQLITE_BUSY_TIMEOUT', 'worker_unavailable'].includes(error.code)
+      )
+        throw error;
+      return undefined;
+    });
     let modelContent: import('../extensions').ToolResult['modelContent'];
     if (Buffer.byteLength(content) > 64 * 1024) {
       if (!this.options.artifacts || !carrierExecutionId)

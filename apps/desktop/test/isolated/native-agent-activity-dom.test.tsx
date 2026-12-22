@@ -9,7 +9,7 @@ import type { NativeBridge, NativeRequest, NativeSelection } from '../../src/nat
 import { environmentDisplay, useNativeEnvironment } from '../../src/native-environment';
 import { desktopToolMessage } from '../../src/native-tool-messages';
 import type { NativeToolMessageFact } from '../../src/tool-messages-bridge';
-import { backgroundItem } from '../background-item.fixture';
+import { backgroundItem, backgroundShellItem } from '../background-item.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
 test('Native environment activity preserves a receipt-free detail row and exact child identity through refresh beyond the display cache budget', async () => {
@@ -274,8 +274,8 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     expect(host.querySelector('article')!.textContent).not.toContain(saved.content);
     item.execution.status = 'outcome_unknown';
     await render();
-    await until(() => operation().includes('结果未知'));
-    expectOperation('结果未知');
+    await until(() => host.querySelector('.tool-agent-operation')?.textContent === '失败');
+    expectOperation('失败');
     expect(host.querySelector('article') === article).toBe(true);
     expect(host.querySelector('.tool-activity-summary') === disclosure).toBe(true);
     expect(readerCalls).toBe(readersBefore);
@@ -294,7 +294,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
         status,
       );
       await render();
-      expectOperation('结果未知');
+      expectOperation('失败');
       expect(host.querySelector('article')).toBe(article);
       expect(host.querySelector('.tool-activity-summary')).toBe(disclosure);
       expect(readerCalls).toBe(readersBefore);
@@ -306,7 +306,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     items = [...items, later];
     await render();
     await until(() => environment.agentActivities.length === 8);
-    expectOperation('结果未知');
+    expectOperation('失败');
     expect(host.querySelector('article')).toBe(article);
     expect(host.querySelector('.tool-activity-summary')).toBe(disclosure);
     const guidanceRow = host.querySelectorAll('article')[1]!;
@@ -320,7 +320,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
       surface: 'environment',
     });
     await until(() => !!environment.child?.error);
-    expectOperation('结果未知');
+    expectOperation('失败');
     expect(host.querySelector('article')).toBe(article);
     expect(host.querySelector('.tool-activity-summary')).toBe(disclosure);
     expect(readerCalls).toBe(readersBefore);
@@ -335,4 +335,22 @@ test('Native environment activity preserves a receipt-free detail row and exact 
       else Reflect.deleteProperty(globalThis, key);
     }
   }
+});
+
+test('only a confirmed terminal child maps to failure; shell unknown and restored history remain distinct', () => {
+  const child = backgroundItem(1, true);
+  const shell = backgroundShellItem(2);
+  child.execution.status = 'outcome_unknown';
+  shell.execution.status = 'outcome_unknown';
+  expect(environmentDisplay([child, shell], 'store').rows).toMatchObject([
+    { kind: 'subagent', status: 'failed' },
+    { kind: 'shell', status: 'unknown' },
+  ]);
+  expect(child.execution.status).toBe('outcome_unknown');
+  expect(shell.execution.status).toBe('outcome_unknown');
+  expect(environmentDisplay([child], 'anotherStore').rows[0]).toMatchObject({ status: 'restored' });
+  child.execution.status = 'running';
+  expect(environmentDisplay([child], 'store').rows[0]).toMatchObject({ status: 'running' });
+  child.execution.status = 'cancelled';
+  expect(environmentDisplay([child], 'store').rows[0]).toMatchObject({ status: 'cancelled' });
 });

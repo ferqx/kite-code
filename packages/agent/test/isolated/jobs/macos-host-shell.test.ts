@@ -381,6 +381,13 @@ function terminal(events: JobEvent[]) {
   expect(shellProcessEvidenceEnded(evidence)).toBe(true);
   expect(
     decodeShellProcessEvidence(
+      { ...evidence, root: { ...evidence.root, waitpid: null } },
+      evidence.binding,
+      process.pid,
+    ),
+  ).toBeUndefined();
+  expect(
+    decodeShellProcessEvidence(
       evidence,
       { ...evidence.binding, executionId: 'foreign' },
       process.pid,
@@ -394,6 +401,37 @@ function terminal(events: JobEvent[]) {
   ).toBeUndefined();
   return value;
 }
+
+macTest(
+  'fast normal and Shell syntax exits retain exact reap and owned cleanup evidence',
+  async () => {
+    const job = createMacosHostShellJob(options());
+    for (const [command, outcome, exitCode] of [
+      ['/usr/bin/true', 'succeeded', 0],
+      ['exit 2', 'failed', 2],
+      ["printf '%s", 'failed', 2],
+      ['if true; then', 'failed', 2],
+    ] as const) {
+      const events = await run(job, command);
+      const event = terminal(events);
+      expect(event.result).toMatchObject({
+        outcome,
+        details: {
+          exitCode,
+          ownedProcesses: {
+            root: {
+              observation: { kind: 1, status: exitCode },
+              waitpid: { status: exitCode << 8, statusMatched: true },
+            },
+          },
+        },
+      });
+    }
+    expect(readdirSync(control)).toEqual([]);
+    expect(readdirSync(tempBase)).toEqual([]);
+  },
+  20_000,
+);
 
 macTest(
   'host tools fork normally; broad readonly host/Home, workspace writes and private/Unix boundaries are actual OS rules',

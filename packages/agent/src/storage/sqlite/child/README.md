@@ -20,11 +20,11 @@
 
 Session 持久 root_id/parent_id 与 Execution.root_session_id 表示归属，不另建 Run Registry 或子状态机。OwnerRef 始终指根 Session；根 OS 锁与 generation 管理整组。child acquire/recover 明确 group_root_required，不能借 child 锁绕过根。主进程 request 检查真实持有的 root owner；Worker 复核 root/child 归属及 generation。child 的模型/工具/部分正文/终态仍保存真实 child Session/Run 关系和来源，model/tool 自动关联原 carrier Job。正常父完成不等于局部取消，已经可靠创建的后台 child 可继续；carrier Job 成功前 child 活 Run、未结算 Model/Tool 与 attached Job 必须收束；已建立的独立 detached Job 保留自己的监督与 owner，不阻已完成 child Run 的 carrier 成功。
 
-`inspectChildSettlement` 是Runtime可信owner使用的有限只读快照：核当前Store、root owner／generation及准确carrier，再查询该原child Session的活动Run／未结束Model、Tool和attached Job，并在同一短读事务返回change cursor。排队Job也属于未结束效果，detached Job不阻塞；unknown交最终原附着域转换处理。事务在返回前结束，Runtime等事件后重新核实，不扫描消息／正文，也不授予扩展、Model或HTTP新能力。该快照只避免过早尝试成功提交，`finishExecution` 最终门禁、准确未知归并和取消事务均保持。[Task收敛回归](../../../../test/isolated/business/task/attached-job-settlement.test.ts)覆盖先变化后等待的游标竞态、queued与取消，实际SQL与Runtime资格分别核对。
-
-载体终态写入使用冻结的原请求。只有 Worker 已确认原请求结束、无未确认事务，且准确载体仍无终态的 SQLite busy 才允许最多重交两次同一终态写入；owner 与收尾约束仍由 Store 核验。回执丢失只接受同一载体和匹配修订、状态、内容的已持久回执，不重复调用模型、工具或进程。状态不明、结果冲突或重试耗尽时保留原事实，服务 stderr 只记一条脱敏诊断，不凭推断补终态。见[运行时与实际 SQLite 回归](../../../../test/isolated/child/terminal-write.test.ts)。
+`inspectChildSettlement` 是Runtime可信owner使用的有限只读快照：核当前Store、root owner／generation及准确carrier，再查询该原child Session的活动Run／未结束Model、Tool和attached Job，并在同一短读事务返回change cursor。排队Job也属于未结束效果，detached Job不阻塞；unknown交最终原附着域转换处理。事务在返回前结束，Runtime等事件后重新核实，不扫描消息／正文，也不授予扩展、Model或HTTP新能力。该快照只避免过早尝试成功提交，`finishExecution` 最终门禁、准确未知归并和取消事务均保持。 子 Run 完成后，[原轮最终答复](../child-operations.ts)按本次 Store、owner generation、载体、子 Run 及其上下文选择核实，只读取该轮最后一次已提交的普通模型输出，再使用已有完整性校验。可选工具证据的暂态读取失败不覆盖已核实的答复；未经授权、原答复无法核实及执行效果不明仍按原规则处理。不重新运行子任务，也不改大结果的存放流程。[Task收敛回归](../../../../test/isolated/business/task/attached-job-settlement.test.ts)覆盖先变化后等待的游标竞态、queued与取消，实际SQL与Runtime资格分别核对。
 
 生成报告后，若最终 `finishExecution` 发现附属工作刚入场，执行层保留原载体、已生成的结果与 owner，再读准确子域并等待活动结束，然后重新提交原结果。取消和附着域结果未知由新快照识别，最终写入仍核真实取消与原成功条件。等待与重新提交沿原 Job，已有业务模型和操作各自保留原执行身份。
+
+载体终态写入使用冻结的原请求。只有 Worker 已确认原请求结束、无未确认事务，且准确载体仍无终态的 SQLite busy 才允许最多重交两次同一终态写入；owner 与收尾约束仍由 Store 核验。回执丢失只接受同一载体和匹配修订、状态、内容的已持久回执，不重复调用模型、工具或进程。状态不明、结果冲突或重试耗尽时保留原事实，服务 stderr 只记一条脱敏诊断，不凭推断补终态。见[运行时与实际 SQLite 回归](../../../../test/isolated/child/terminal-write.test.ts)。
 
 最终创建、child 激活与每次派发均检查原 Store、命令撤销、根及每个 Session 祖先的 stop/delete 边界、carrier Job 活性、适用 attached 祖先取消、owner generation、封存来源/定义/输入和必要条件。detached 只切局部父执行取消边，根全停止仍覆盖旧因果后代；child 全停止只覆盖其 Session 子树，父和兄弟保持独立。取消事务跨 Session 沿真实 attached 边传播，标记 child Run 与启动命令；root stop 保存工作边界，不能靠迟到 detached 创建逃过。
 

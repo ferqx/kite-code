@@ -681,6 +681,9 @@ export function NativeChildDetail({
   };
   return (
     <section className="native-child-detail" aria-label={uiText('childDetailSubagentDetails')}>
+      {facts?.item.execution.status === 'outcome_unknown' && (
+        <p className="native-child-terminal-status">{uiText('failed')}</p>
+      )}
       {diagnostics && facts?.presentation?.unavailable && (
         <p role="alert">{uiText('childTurnsOrToolStatesUnverifiedMessages')}</p>
       )}

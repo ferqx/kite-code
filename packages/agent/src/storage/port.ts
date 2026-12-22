@@ -1034,6 +1034,10 @@ export interface Store {
     cancelRequested: boolean;
     cursor: string;
   }>;
+  /** Read the final Model identity of an exact completed child Run; this grants no execution authority. */
+  readCompletedChildReply(
+    input: OwnedWrite & { executionId: string; runId: string; subjectId: string },
+  ): Promise<{ modelExecutionId: string; hasTools: boolean }>;
   activateChildRun(
     input: OwnedWrite & {
       executionId: string;

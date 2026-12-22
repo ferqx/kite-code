@@ -36,7 +36,6 @@ const childSummaryStatuses = [
   'planned',
   'failed',
   'cancelled',
-  'outcome_unknown',
   undefined,
 ] as const;
 
@@ -84,7 +83,9 @@ export function ChildAgentStatusButton({
     >
       <TraceLine
         className="tool-activity-summary child-agent-creation-line"
-        status={child.status === 'failed' ? 'error' : undefined}
+        status={
+          child.status === 'failed' || child.status === 'outcome_unknown' ? 'error' : undefined
+        }
       >
         <TraceIcon>
           <ChildAgentIcon identity={child.identity} />
@@ -134,7 +135,8 @@ export function ChildAgentCreationLine({
   const byStatus = new Map<(typeof childSummaryStatuses)[number], Creation[]>();
   for (const child of creations) {
     const { status } = child;
-    const summaryStatus = status === 'dispatching' ? 'running' : status;
+    const summaryStatus =
+      status === 'dispatching' ? 'running' : status === 'outcome_unknown' ? 'failed' : status;
     const children = byStatus.get(summaryStatus);
     if (children) children.push(child);
     else byStatus.set(summaryStatus, [child]);
@@ -158,8 +160,7 @@ export function ChildAgentCreationLine({
     byStatus.has('running') ||
     byStatus.has('planned') ||
     byStatus.has('failed') ||
-    byStatus.has('cancelled') ||
-    byStatus.has('outcome_unknown');
+    byStatus.has('cancelled');
   const summaries = showStatuses
     ? childSummaryStatuses.flatMap((status) => {
         const children = byStatus.get(status);

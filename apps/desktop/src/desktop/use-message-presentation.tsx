@@ -539,10 +539,15 @@ export function useMessagePresentation(
     });
   };
   const openResultChild = (messageId: string, executionId: string) => {
-    const opening = transcript.messages.find(
-      (row) => row.id === messageId && row.agentResultOpening,
+    const row = transcript.messages.find((entry) => entry.id === messageId);
+    const batchMember = row?.childBatchSummary?.members.find(
+      (entry) => entry.executionId === executionId,
     );
-    const result = opening?.agentResult;
+    if (batchMember) {
+      openChildReport(batchMember.childSessionId, executionId, batchMember.name);
+      return;
+    }
+    const result = row?.agentResultOpening ? row.agentResult : undefined;
     if (!result) return;
     if (result.executionId === executionId) {
       openChildReport(result.childSessionId, executionId, result.name, {

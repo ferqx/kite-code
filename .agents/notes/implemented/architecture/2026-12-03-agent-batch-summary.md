@@ -17,7 +17,7 @@ Status: implemented
 
 ## Consequences
 
-等待中的界面依原执行记录更新，主模型在同批只余后台结果而尚未收齐的空闲阶段不发请求。失败、明确子任务取消和结果未知区分处理。仅有未知结果不取得自动续跑资格，原权限、人工输入优先、停止和恢复边界保持。当前产品及验证入口归[执行手册](../../../../docs/handbook/features/execution.md)、[桌面手册](../../../../docs/handbook/clients/desktop/README.md)和 [Store owner](../../../../packages/agent/src/storage/README.md#人类工作与完成报告事务)。
+等待中的界面依原执行记录更新，主模型在同批只余后台结果而尚未收齐的空闲阶段不发请求。失败、明确子任务取消和结果未知区分处理。仅有未知结果不取得自动续跑资格，原权限、人工输入优先、停止和恢复边界保持。同批同时出现已核实成功与结果未知时，只向父会话展示同批终态摘要，不发起另一轮模型。曾考虑把已知报告继续投递给普通父 Run，但会混淆已展示、已消费与允许继续执行，因此保留原投递状态和围栏。当前产品及验证入口归[执行手册](../../../../docs/handbook/features/execution.md)、[桌面手册](../../../../docs/handbook/clients/desktop/README.md)和 [Store owner](../../../../packages/agent/src/storage/README.md#人类工作与完成报告事务)。
 
 ## 同一机制的后续边界
 

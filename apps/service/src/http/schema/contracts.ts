@@ -1444,10 +1444,41 @@ export const schemas = {
               executionId: id,
               childSessionId: id,
               name: z.string(),
+              reason: z
+                .string()
+                .regex(/^[a-z][a-z0-9_]{0,80}$/)
+                .optional(),
               outcome: z.enum(['succeeded', 'failed', 'cancelled', 'outcome_unknown']),
             }),
           )
           .optional(),
+      })
+      .optional(),
+    childBatchSummary: z
+      .object({
+        parentRunId: id,
+        counts: z.object({
+          succeeded: z.number().int().nonnegative(),
+          failed: z.number().int().nonnegative(),
+          cancelled: z.number().int().nonnegative(),
+          outcome_unknown: z.number().int().nonnegative(),
+        }),
+        members: z
+          .array(
+            z.object({
+              executionId: id,
+              childSessionId: id,
+              name: z.string(),
+              outcome: z.enum(['succeeded', 'failed', 'cancelled', 'outcome_unknown']),
+              content: z.string().max(2048).optional(),
+              contentTruncated: z.literal(true).optional(),
+              reason: z
+                .string()
+                .regex(/^[a-z][a-z0-9_]{0,80}$/)
+                .optional(),
+            }),
+          )
+          .min(2),
       })
       .optional(),
     originMessage: z
