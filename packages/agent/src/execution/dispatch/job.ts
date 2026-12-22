@@ -6,6 +6,11 @@ import {
   bindWindowsShellDiagnostic,
 } from '../../jobs/windows-shell-diagnostics';
 import { canonicalJson } from '../../json';
+import type { FinishExecutionInput } from '../../storage/port';
+import {
+  isStorageRequestSettled,
+  isStorageTransactionUnconfirmed,
+} from '../../storage/transaction-state';
 import {
   AgentError,
   type ExecutionRecord,
@@ -431,6 +436,87 @@ export async function performJob(
   }
 }
 
+const terminalWriteRetryMs = [10, 30] as const;
+
+async function finishChildJobWrite(
+  runtime: UnifiedExecution,
+  execution: ExecutionRecord,
+  input: FinishExecutionInput,
+): Promise<void> {
+  const store = runtime.options.store;
+  for (let retries = 0; ; retries++) {
+    try {
+      await store.finishExecution(input);
+      return;
+    } catch (error) {
+      if (
+        error instanceof AgentError &&
+        error.code === 'child_execution_unsettled' &&
+        !isStorageTransactionUnconfirmed(error)
+      )
+        throw error;
+      const rollbackConfirmed =
+        isStorageRequestSettled(error) &&
+        !isStorageTransactionUnconfirmed(error) &&
+        error instanceof AgentError &&
+        /^(?:SQLITE_BUSY|SQLITE_BUSY_RECOVERY|SQLITE_BUSY_SNAPSHOT|SQLITE_BUSY_TIMEOUT)$/.test(
+          error.code,
+        );
+      const current = await store.getExecution(execution.id).catch(() => null);
+      const same =
+        current?.id === input.executionId &&
+        current.sessionId === execution.sessionId &&
+        current.originCommandId === execution.originCommandId &&
+        current.originStoreId === input.expectedStoreId &&
+        current.ownerGeneration === input.owner.generation &&
+        current.rootWorkCommandId === execution.rootWorkCommandId &&
+        current.rootWorkSeq === execution.rootWorkSeq &&
+        current.parentExecutionId === execution.parentExecutionId &&
+        current.runId === execution.runId &&
+        current.attempt === execution.attempt &&
+        current.childSessionId === execution.childSessionId &&
+        current.kind === 'job' &&
+        current.definitionId === execution.definitionId &&
+        current.definitionVersion === execution.definitionVersion;
+      if (
+        same &&
+        current.status === input.status &&
+        BigInt(current.resultRevision) === BigInt(execution.resultRevision) + 1n &&
+        canonicalJson(current.result) === canonicalJson(input.result)
+      )
+        return;
+      const delay = terminalWriteRetryMs[retries];
+      if (
+        !rollbackConfirmed ||
+        delay === undefined ||
+        !same ||
+        current.resultRevision !== execution.resultRevision ||
+        !['planned', 'dispatching', 'running'].includes(current.status)
+      ) {
+        // No request bodies or tool output, and at most one record for this attempt.
+        const code = error instanceof AgentError ? error.code : 'storage_error';
+        const id = /^[a-zA-Z0-9_-]{1,80}$/.test(execution.id) ? execution.id : 'unavailable';
+        try {
+          process.stderr.write(
+            `${JSON.stringify({
+              code: 'child_terminal_write_unconfirmed',
+              executionId: id,
+              reason: /^[a-zA-Z0-9_]{1,80}$/.test(code) ? code : 'storage_error',
+              retries,
+            })}\n`,
+          );
+        } catch {
+          // Diagnostics are best-effort and cannot replace the settlement error.
+        }
+        throw error;
+      }
+      // The storage request has ended and this carrier has no terminal result.
+      // Do not replay the adapter, re-evaluate requirements, or ignore the owner fence.
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 export async function finishJobResult(
   this: UnifiedExecution,
   scope: StandaloneScope,
@@ -456,12 +542,15 @@ export async function finishJobResult(
       }
     }
     try {
-      await this.options.store.finishExecution({
+      const input: FinishExecutionInput = {
         ...owner,
         status: result.outcome,
         result: JSON.parse(JSON.stringify(result)) as Json,
         requirements,
-      });
+      };
+      if (execution.childSessionId)
+        await finishChildJobWrite(this, execution, structuredClone(input));
+      else await this.options.store.finishExecution(input);
       return;
     } catch (error) {
       if (
@@ -469,6 +558,7 @@ export async function finishJobResult(
         result.outcome !== 'succeeded' ||
         !(error instanceof AgentError) ||
         error.code !== 'child_execution_unsettled' ||
+        isStorageTransactionUnconfirmed(error) ||
         !this.options.waitForChange
       )
         throw error;

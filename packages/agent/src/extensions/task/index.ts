@@ -150,6 +150,7 @@ export function createTaskExtension(options: TaskOptions): Extension {
     invalid_mail_cursor: ['invalid_cursor', 'restart_observation', false],
     invalid_agent_work_reference: ['invalid_work_reference', 'copy_work_ref', false],
     agent_unavailable: ['agent_unavailable', 'check_agent_id', false],
+    agent_message_relation_invalid: ['invalid_message_recipient', 'check_agent_id', false],
     input_target_changed: ['target_changed', 'observe_then_new_call', false],
     input_target_stopped: ['target_changed', 'observe_then_new_call', false],
     operation_conflict: ['operation_conflict', 'inspect_original', false],
@@ -169,6 +170,8 @@ export function createTaskExtension(options: TaskOptions): Extension {
       'The observation cursor is invalid or ahead of the current mailbox or directory. Reuse the last valid next_cursor from the same tool and observation scope. This failure does not cancel existing Agent work.',
     cursor_expired:
       'The observation cursor is no longer retained. Pass resume_after_seq as cursor when provided, or restart observation. Existing Agent work may still be running.',
+    invalid_message_recipient:
+      'No verified direct parent is available for this sender. A main agent must specify its direct child target.',
     agent_unavailable:
       'The requested Agent is unavailable in this parent scope. Use a target returned by list_agents. Do not create a replacement to recover an unknown result.',
     dispatch_failed:
@@ -316,8 +319,16 @@ export function createTaskExtension(options: TaskOptions): Extension {
       'task.message': {
         parameterNames: { agentId: 'target', content: 'message' },
         inputSchema: object(
-          { agentId: { type: 'string', pattern: '^(?:parent|a[1-9][0-9]{0,18})$' }, content },
-          ['agentId', 'content'],
+          {
+            agentId: {
+              type: 'string',
+              pattern: '^(?:parent|a[1-9][0-9]{0,18})$',
+              description:
+                'Omit to send to your direct parent. A main agent must specify a direct child by its listed target, such as a1. The explicit parent target is also accepted for child callers.',
+            },
+            content,
+          },
+          ['content'],
         ),
       },
       'task.events': {
@@ -507,12 +518,13 @@ export function createTaskExtension(options: TaskOptions): Extension {
       make(
         'task.message',
         'send_agent_message',
-        'Relay information for later to a direct child or parent. An idle recipient stays idle. Success confirms that the message was queued. When the user wants a child to do work now, use follow_up_agent with the work and the new facts. Send mail to the parent only for a real blocker, an unfinished handoff, or an explicitly requested interim update. Your final reply automatically delivers the completed work to the parent. Use that reply for the completion report.',
+        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
         {
           ...object({ agentId, target: { enum: ['parent'] }, content }, ['content']),
           oneOf: [
             { required: ['agentId'], not: { required: ['target'] } },
             { required: ['target'], not: { required: ['agentId'] } },
+            { not: { anyOf: [{ required: ['agentId'] }, { required: ['target'] }] } },
           ],
         },
         true,
@@ -520,7 +532,13 @@ export function createTaskExtension(options: TaskOptions): Extension {
           const args = value(input);
           if (!context.operations.sendStableAgentMessage)
             throw new AgentError('operation_unverifiable');
-          const selected = args.target === 'parent' ? 'parent' : text(args, 'agentId');
+          // The Store verifies the parent against the original child carrier before
+          // publishing or queueing; a root call with no target cannot resolve it.
+          const selected =
+            args.target === 'parent' ||
+            (!Object.hasOwn(args, 'agentId') && !Object.hasOwn(args, 'target'))
+              ? 'parent'
+              : text(args, 'agentId');
           const recipient = await context.operations.sendStableAgentMessage(
             await targetId(context, selected),
             text(args, 'content'),

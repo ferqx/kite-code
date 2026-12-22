@@ -109,6 +109,19 @@ const toolInputValidators = new WeakMap<
   ToolInputValidator
 >();
 
+// Key on trusted adapter code, not definition IDs, user config, or claims in a result.
+const observationOnlyExecutors = new WeakSet<ToolDefinition['execute']>();
+
+/** Bind a built-in executor that only observes existing effects and publishes no output on abort. */
+export function bindObservationOnlyExecutor<T extends ToolDefinition>(definition: T): T {
+  observationOnlyExecutors.add(definition.execute);
+  return definition;
+}
+
+export function isObservationOnlyExecutor(definition: ToolDefinition): boolean {
+  return observationOnlyExecutors.has(definition.execute);
+}
+
 type McpLabel = { configDigest: string; version: string; name: string; title?: string };
 const mcpLabels = new WeakMap<ToolDefinition | JobDefinition | ActionDefinition, McpLabel>();
 

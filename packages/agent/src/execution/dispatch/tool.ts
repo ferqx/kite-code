@@ -13,7 +13,12 @@ import { grantDigest } from '../../permission-grants';
 import { searchArgumentError } from '../../runtime/tool-discovery';
 import { type FileEditBatchSeal, fileEditBatchSeal } from '../../storage/file-edit-batch';
 import { AgentError, type ExecutionRecord, type Json, type ToolCall } from '../../storage/types';
-import { mcpLabel, type PreparedToolExecution, toolInputValidator } from '../../tool-behavior';
+import {
+  isObservationOnlyExecutor,
+  mcpLabel,
+  type PreparedToolExecution,
+  toolInputValidator,
+} from '../../tool-behavior';
 import { toolImages } from '../../tool-images';
 import { AuthorizationCheckUnavailableError } from '../authorization-check-feedback';
 import { FileEditBatchRequiresIndependentReview } from '../authorization-refresh';
@@ -772,16 +777,53 @@ export async function performTool(
             'execution_not_dispatchable',
             'interaction_cancelled',
           ].includes(error.code)));
+    let observationCancelled = false;
+    if (
+      attempted &&
+      dispatched &&
+      !resuming &&
+      !preparedTool &&
+      isObservationOnlyExecutor(definition) &&
+      scope.signal.aborted &&
+      error === scope.signal.reason &&
+      error instanceof AgentError &&
+      ['cancel_requested', 'execution_cancel_requested', 'child_cancel_requested'].includes(
+        error.code,
+      )
+    ) {
+      try {
+        if (error instanceof PendingUserCancellation) await error.persisted;
+        const current = await this.options.store.getExecution(executionId);
+        observationCancelled = Boolean(
+          current?.id === executionId &&
+            current.kind === 'tool' &&
+            current.definitionId === definition.id &&
+            current.definitionVersion === definition.version &&
+            current.sessionId === work.sessionId &&
+            current.runId === work.runId &&
+            current.originStoreId === work.originStoreId &&
+            current.originCommandId === work.originCommandId &&
+            current.ownerGeneration === scope.owner.generation &&
+            current.authorization?.dispatched === true &&
+            current.cancelRequestedAt !== null &&
+            ['dispatching', 'running'].includes(current.status),
+        );
+      } catch {
+        // No durable proof: keep the original conservative result.
+      }
+    }
     result = {
-      outcome: attempted
-        ? 'outcome_unknown'
-        : error instanceof AgentError && error.code === 'approval_denied'
-          ? 'failed'
-          : error instanceof AgentError && error.code === 'superseded_by_user_input'
-            ? 'cancelled'
-            : scope.signal.aborted
+      outcome: observationCancelled
+        ? 'cancelled'
+        : attempted
+          ? 'outcome_unknown'
+          : error instanceof AgentError && error.code === 'approval_denied'
+            ? 'failed'
+            : error instanceof AgentError && error.code === 'superseded_by_user_input'
               ? 'cancelled'
-              : 'failed',
+              : scope.signal.aborted
+                ? 'cancelled'
+                : 'failed',
       content:
         !attempted &&
         !dispatched &&

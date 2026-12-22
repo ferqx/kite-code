@@ -793,11 +793,26 @@ test('task rows for the same child open the exact report once and preserve the c
     await f.update('Ignored fallback');
     expect(focused()).toBe(viewport);
     expect(focused()).not.toBe(report(0));
-    await openTask('job-1');
-    await until(() => focused() === report(0));
-    expect(
-      f.requests.filter((request) => request.method === 'background.child.open').slice(0, 2),
-    ).toMatchObject([{ executionId: updated.carrier }, { executionId: 'job-1' }]);
+    const copy = f.host.querySelector(
+      '.session-tab-child [data-message-id="task-0"] [data-copy-state]',
+    );
+    expect(copy).toBeTruthy();
+    const openRequests = () =>
+      f.requests.filter((request) => request.method === 'background.child.open');
+    const beforeRepeats = openRequests().length;
+    for (let index = 0; index < 3; index++) {
+      await openTask('job-1');
+      expect(focused() === viewport).toBe(true);
+      expect(
+        f.host.querySelector('.session-tab-child [data-message-id="task-0"] [data-copy-state]') ===
+          copy,
+      ).toBe(true);
+    }
+    expect(openRequests()).toHaveLength(beforeRepeats);
+    expect(openRequests().slice(0, 2)).toMatchObject([
+      { executionId: updated.carrier },
+      { executionId: 'job-1' },
+    ]);
     expect(
       f.requests.filter((request) => /submit|prepare|recover|cancel/.test(request.method)),
     ).toEqual([]);

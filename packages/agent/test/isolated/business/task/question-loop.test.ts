@@ -175,7 +175,10 @@ for (const carried of [true, false])
         switch (childCalls++) {
           case 0:
             await initialGate;
-            events = call('send_agent_message', { target: 'parent', message: question });
+            expect(
+              request.tools.find(({ id }) => id === 'send_agent_message')?.inputSchema.required,
+            ).toEqual(['message']);
+            events = call('send_agent_message', { message: question });
             break;
           case 1:
             if (carried) expect(JSON.stringify(request.messages)).toContain(summary);

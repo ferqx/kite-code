@@ -20,6 +20,7 @@ import {
   validShellOutputTokens,
 } from '../shell-input';
 import { AgentError } from '../storage/types';
+import { bindObservationOnlyExecutor } from '../tool-behavior';
 import {
   createGitWorktreeTool,
   type GitWorktreeToolOptions,
@@ -604,7 +605,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           return 'outcome' in launched ? launched : result(launched);
         },
       },
-      {
+      bindObservationOnlyExecutor({
         id: 'shell.read',
         model: {
           name: 'poll_command',
@@ -685,7 +686,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           };
           return savedOutput('succeeded', details, ref, input, context);
         },
-      },
+      }),
       {
         id: 'shell.wait',
         model: {

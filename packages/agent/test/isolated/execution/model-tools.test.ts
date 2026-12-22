@@ -314,6 +314,14 @@ test('Agent tools expose exactly the current six definitions and reject retired 
       arguments: '{"dispatch_ids":["exact-dispatch"]}',
     }).arguments,
   ).toBe('{"dispatchIds":["exact-dispatch"]}');
+  const send = (args: unknown) =>
+    surface.decode({ id: 'mail', name: 'send_agent_message', arguments: JSON.stringify(args) });
+  expect(send({ message: 'Update' }).arguments).toBe('{"content":"Update"}');
+  expect(send({ target: 'parent', message: 'Update' }).arguments).toBe(
+    '{"agentId":"parent","content":"Update"}',
+  );
+  for (const target of [null, '', 'a0', 'sibling', 1])
+    expect(send({ target, message: 'Update' }).model?.error).toBe('invalid_tool_arguments');
   for (const [name, args] of [
     ['spawn_agent', { prompt: 'work', key: 'old', role: 'worker', result_disposition: 'required' }],
     ['wait_agent', { task_ids: ['old'] }],

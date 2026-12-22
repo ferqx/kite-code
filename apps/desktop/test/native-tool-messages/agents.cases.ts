@@ -1053,6 +1053,23 @@ export function registerAgentsTests() {
     }
     const execution = f.executions.get('execution-mail-one')!;
     const message = f.messages.get('mail-one')!;
+    const implicitParent = nativeToolMessageFact({
+      execution: { ...execution, toolInput: { content: 'Status update' } },
+      run,
+      message,
+      messages: f.messages.values(),
+      sessionId: 's',
+    });
+    expect(implicitParent).toMatchObject({ target: 'parent', agentMessageAccepted: true });
+    expect(desktopToolMessage(implicitParent!, message.id, content).title).toBe('发给主 Agent');
+    const withoutVerifiedBinding = nativeToolMessageFact({
+      execution: { ...execution, toolInput: { content: 'Not verified' } },
+      run: { ...run, configuration: { tools: [] } },
+      message,
+      messages: f.messages.values(),
+      sessionId: 's',
+    });
+    expect(withoutVerifiedBinding?.target).toBeUndefined();
     const changedResult = (patch: Record<string, unknown>) => ({
       ...execution,
       result: { ...successResult, ...patch },

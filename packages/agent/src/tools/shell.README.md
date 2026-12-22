@@ -28,7 +28,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 `shell_read({shell_id,cursor?,limit?})` 的 cursor 绑定原 Job 和流位置；`caught_up` 只表示读到当前水位，`terminal` 才表示原执行终态，暂时无输出不表示完成。`shell_stop({shell_id})` 由宿主按原取消 Tool 稳定派生 command 身份，结果同时保原启动 `execution_id` 和独立 `cancellation_execution_id`；请求取消不冒充进程已停止，也不重放命令。`shell_wait({shell_id,wait_ms?})` 仅观察，期限到达不取消业务。
 
-当前 [模型目录](shell.ts)提供 `wait_ms` 控制 `exec_command` 和 `poll_command` 本次等待。数字 `poll_command` 从本次模型已见回执取得 `{afterSeq, offset}`。[扩展宿主](../extensions/host.ts)先取得 Store 变更游标，再读取原 Job 状态和输出页。有未读输出或已到终态时直接返回。尚在等待时订阅原 Job 变更，到期重读原状态和输出页。事件只用于唤醒，实际结果来自原 Store。等待使用本次调用的取消信号及 Run 期限。`has_more` 标记当前水位还有未交付内容，`terminal` 标记原 Job 结算。历史字符串续读沿其原分页契约，停止请求继续由 `terminate_session` 和准确的停止证明负责。
+当前 [模型目录](shell.ts)提供 `wait_ms` 控制 `exec_command` 和 `poll_command` 本次等待。数字 `poll_command` 从本次模型已见回执取得 `{afterSeq, offset}`。[扩展宿主](../extensions/host.ts)先取得 Store 变更游标，再读取原 Job 状态和输出页。有未读输出或已到终态时直接返回。尚在等待时订阅原 Job 变更，到期重读原状态和输出页。事件只用于唤醒，实际结果来自原 Store。等待使用本次调用的取消信号及 Run 期限。`has_more` 标记当前水位还有未交付内容，`terminal` 标记原 Job 结算。历史字符串续读沿其原分页契约，停止请求继续由 `terminate_session` 和准确的停止证明负责。 内置只读续读已派发后若被原 Tool/Run 的持久取消打断，只结算该次观察为取消，不推进已交付游标，不把观察取消当作原命令已停止。同名替代定义、其他错误和可能产生未知副作用的执行不适用。
 
 首次回执若已核实成功且全部保留输出已经返回，[模型呈现](../shell-result-presentation.ts)在 JSON 回执副本中明确提示继续任务。数字续读返回空页且原观察为运行中时，提示复用已经返回的就绪信息。数字续读在呈现前核对原启动回执的会话号与 Job 引用。已派发的 Windows Job 确认失败时，模型反馈使用原引用中的实际文件和网络范围。受限工作区的扩权提示以原进程清理已确认、诊断支持以及检查已保存效果为前提。持久回执保存原输出、退出码、状态和续读位置。 [当前入口回归](../../test/isolated/tools/shell/unified-entry.test.ts) · [模型结果回归](../../test/isolated/tools/shell/model-presentation.test.ts)
 

@@ -991,18 +991,23 @@ export function useDesktopWorkspace(
     executionId: string,
     title: string,
     childAgentIdentity?: string,
-    report?: { runId?: string },
+    report?: { runId?: string; focus?: 'on-open' },
   ) => {
     const matches = (tab?: SessionChildTarget & { parent: string }) =>
       tab?.parent === childParent && tab.sessionId === sessionId && tab.executionId === executionId;
     const visible = matches(requestedChildTab.current);
     const key = JSON.stringify([childRootGeneration, childParent, sessionId, executionId]);
-    // Re-selecting the visible tab keeps its current reader and DOM.
-    if (!report && (visible || pendingChildOpen.current?.key === key)) return;
+    // A status card opens its original work once. An explicit report link can
+    // still re-anchor the reader even when the target tab is already visible.
+    if (
+      (!report || report.focus === 'on-open') &&
+      (visible || pendingChildOpen.current?.key === key)
+    )
+      return;
     if (!visible) beginChildReading.current?.(sessionId, executionId);
     const requestId = ++executionTabSequence.current;
     pendingChildOpen.current = { key, requestId };
-    const reportFocus = report && { requestId, ...report };
+    const reportFocus = report && { requestId, ...(report.runId ? { runId: report.runId } : {}) };
     setChildTabRequest({
       parent: childParent,
       requestId,

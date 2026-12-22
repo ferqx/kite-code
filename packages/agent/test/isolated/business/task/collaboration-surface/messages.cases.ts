@@ -840,6 +840,9 @@ export function registerMessagesTests() {
             break;
           case 2:
             recipientTarget = JSON.parse(last!.content).target;
+            yield* call('send_agent_message', { message: 'Do not infer a root recipient.' });
+            break;
+          case 3:
             yield* call('send_agent_message', { target: recipientTarget, message: content });
             break;
           default:
@@ -907,9 +910,23 @@ export function registerMessagesTests() {
       expect(items).toHaveLength(2);
       const [first, second] = items;
       expect(recipientTarget).toBe(`a${second!.seq}`);
-      const send = (await store.listExecutions('root')).find(
+      const sends = (await store.listExecutions('root')).filter(
         (execution) => execution.definitionId === 'task.message',
       );
+      expect(sends).toHaveLength(2);
+      expect(sends[0]?.result).toMatchObject({
+        outcome: 'failed',
+        details: {
+          error: { code: 'invalid_message_recipient', next_action: 'check_agent_id' },
+          diagnostic: { code: 'agent_message_relation_invalid' },
+        },
+      });
+      expect(
+        (await store.listAgentMessages(identity)).items.some(
+          (mail) => mail.sourceExecutionId === sends[0]?.id,
+        ),
+      ).toBe(false);
+      const send = sends[1];
       expect(send?.result).toEqual({
         outcome: 'succeeded',
         content: queued,

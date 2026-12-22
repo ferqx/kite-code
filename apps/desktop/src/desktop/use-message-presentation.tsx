@@ -529,12 +529,13 @@ export function useMessagePresentation(
     sessionId: string,
     executionId: string,
     title: string,
-    runId?: string | null,
+    { runId, focus }: { runId?: string | null; focus?: 'on-open' } = {},
   ) => {
     if (!childNavigationAvailable || !selection || selected.current !== selection.session.id)
       return;
     openChildTab(sessionId, executionId, title, JSON.stringify([selection.storeId, sessionId]), {
       ...(runId ? { runId } : {}),
+      ...(focus ? { focus } : {}),
     });
   };
   const openResultChild = (messageId: string, executionId: string) => {
@@ -544,7 +545,9 @@ export function useMessagePresentation(
     const result = opening?.agentResult;
     if (!result) return;
     if (result.executionId === executionId) {
-      openChildReport(result.childSessionId, executionId, result.name, result.childRunId);
+      openChildReport(result.childSessionId, executionId, result.name, {
+        runId: result.childRunId,
+      });
       return;
     }
     const member = result.members?.find((entry) => entry.executionId === executionId);
@@ -1249,6 +1252,7 @@ export function useMessagePresentation(
                       activity.sessionId,
                       activity.executionId,
                       activity.childAgent.name,
+                      { focus: 'on-open' },
                     ),
                 }
               : undefined,

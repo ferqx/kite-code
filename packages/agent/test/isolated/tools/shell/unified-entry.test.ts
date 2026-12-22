@@ -1323,6 +1323,77 @@ test('invalid new model arguments create no Job and preserve ordinary independen
   }
 });
 
+for (const replaceExecutor of [false, true]) {
+  test(`durable cancellation during a ${replaceExecutor ? 'lookalike' : 'native'} output poll preserves the original effect and cursor`, async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const f = await fixture(
+      [
+        calls(['exec_command', { cmd: 'held read', background: true, wait_ms: 0 }]),
+        calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
+        [finish],
+      ],
+      true,
+      false,
+      [],
+      undefined,
+      undefined,
+      replaceExecutor ? () => {} : undefined,
+    );
+    const listExecutionOutput = f.store.listExecutionOutput.bind(f.store);
+    f.store.listExecutionOutput = async (query) => {
+      if (f.model.requests.length === 2) {
+        entered.resolve();
+        await release.promise;
+      }
+      return listExecutionOutput(query);
+    };
+    try {
+      const work = f.run();
+      void work.catch(() => {});
+      await entered.promise;
+      const rows = await f.store.listExecutions('s');
+      const poll = rows.find(({ definitionId }) => definitionId === 'shell.read')!;
+      const job = rows.find(({ definitionId }) => definitionId === 'shell.command')!;
+      expect(poll.authorization?.dispatched).toBe(true);
+      expect(job.status).toBe('running');
+      await f.runtime.cancelRun({
+        expectedStoreId: f.expectedStoreId,
+        subjectId: 'owner',
+        sessionId: 's',
+        commandId: 'cancel-poll',
+        runId: poll.runId!,
+      });
+      release.resolve();
+      await work;
+      const receipt = await f.store.getExecution(poll.id);
+      const outcome = replaceExecutor ? 'outcome_unknown' : 'cancelled';
+      expect(receipt?.cancelRequestedAt).toBeNumber();
+      expect(receipt?.status).toBe(outcome);
+      expect(receipt?.result).toEqual({
+        outcome,
+        content: 'cancel_requested',
+        details: {
+          code: 'cancel_requested',
+          dispatchCommitted: true,
+          adapterAttempted: true,
+        },
+      });
+      await until(
+        () => f.store.getExecution(job.id),
+        (execution) => execution?.status === 'cancelled',
+      );
+      expect(f.started).toEqual([job.id]);
+      expect(f.cancelled).toEqual([job.id]);
+      expect(f.model.requests).toHaveLength(2);
+    } finally {
+      release.resolve();
+      f.store.listExecutionOutput = listExecutionOutput;
+      await f.close();
+    }
+  }, 15000);
+}
+
 test('background work remains attached when its active parent Run is cancelled', async () => {
   const f = await fixture(
     [

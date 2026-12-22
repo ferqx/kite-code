@@ -422,10 +422,10 @@ function execute(request: WorkerRequest): void {
         rejected = unsettled;
       }
     }
-    // Only the exact title publication coordinator consumes this lifetime evidence.
+    // Exact title publication and child terminal settlement consume this lifetime evidence.
     // Unstarted writes above retain their original request and never reach this branch.
     if (
-      method === 'publishAutomaticSessionTitle' &&
+      (method === 'publishAutomaticSessionTitle' || method === 'finishExecution') &&
       rejected !== null &&
       typeof rejected === 'object' &&
       !isStorageTransactionUnconfirmed(rejected)

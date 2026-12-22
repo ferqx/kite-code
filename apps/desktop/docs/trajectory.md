@@ -211,7 +211,9 @@ Git 工作树错误沿[Main 工具事实](../electron/tool-message-fact.ts)核�
 
 按派发受管等待时，[Native](../src/native-agent-activity.ts)读取同一确认 View 的原内置等待 Tool 与确切 carrier，按原轮次确定独立等待提示的剩余数量。发送 Agent 消息从原输入和持久投递证明取得收件人、同名锚点及队列回执。发给子 Agent 的消息由原受理回执确认，标题显示已核实的收件人和「已发送」。会话过程中的单条发信和工具组中的发信均由公共工具行独立折叠，沿用该行的阅读状态和原文读取入口。未确认的收件人及投递异常保留详情。已完成的报告从原任务行按准确 carrier 打开，自动接纳仍为续轮提供归属。 [工具回执投影](../electron/tool-message-fact.ts) · [HTML/DOM 回归](../test/isolated/native-transcript-dom.test.tsx) · [真实窗口夹具](../test/isolated/native-collaboration-bundle.test.ts) · [真实 Provider 用量对照](../../../tests/e2e/live/model/README.md#多-agent-错峰完成的用量对照)
 
-[创建组](../src/native-agent-groups.ts)和原任务行依据准确 carrier 显示状态，报告被父轮接纳前即可打开。创建、空闲续作与运行中引导均以同一子身份和准确派发定位。[子任务详情](../src/native-child-detail.tsx)在共享会话过程内按实际顺序展示初次委派、空闲续作和已被子 Run 接收的引导。Main 核实引导的原 Tool 和接收身份，详情展示原指令正文并使用常规长消息读取。父会话的引导回执留在发出的工具位置。普通 Agent 来信沿各自真实接收位置呈现。已接纳报告在 [Native 转录投影](../src/native-transcript.ts)中保留原来源、独立执行 Run 和 Store 保存的用户 Turn 归属。共享会话按保存顺序呈现每段汇总，读取、复制和子报告入口沿用原消息与 Run。下文的独立结果行、分组回执与历史跳转样本记录此前实现。
+[创建组](../src/native-agent-groups.ts)和原任务行依据准确 carrier 显示状态，报告被父轮接纳前即可打开。创建、空闲续作与运行中引导均以同一子身份和准确派发定位。任务状态卡首次打开时定位原任务；同一详情已打开时，重复点击保持原焦点、阅读位置和消息操作栏，不重新打开历史。显式报告链接仍可以重新定位报告。[子详情导航回归](../test/isolated/native-session-navigation-dom.test.tsx)
+
+[子任务详情](../src/native-child-detail.tsx)在共享会话过程内按实际顺序展示初次委派、空闲续作和已被子 Run 接收的引导。Main 核实引导的原 Tool 和接收身份，详情展示原指令正文并使用常规长消息读取。父会话的引导回执留在发出的工具位置。普通 Agent 来信沿各自真实接收位置呈现。已接纳报告在 [Native 转录投影](../src/native-transcript.ts)中保留原来源、独立执行 Run 和 Store 保存的用户 Turn 归属。共享会话按保存顺序呈现每段汇总，读取、复制和子报告入口沿用原消息与 Run。下文的独立结果行、分组回执与历史跳转样本记录此前实现。
 
 2026-12-02，macOS 隔离 Electron 候选用普通用户消息和受控 Provider 验证三份报告。第二份在主 Agent 流式回复期间结算，原回复节点、草稿和输入焦点保持，当前模型请求数不增加。三份回执、一次实际文件读取、两段阶段回复及总结均在一个可见轮次，只有末尾回复包含复制和时间栏。实测相邻回执与前段正文间距为 11.2 CSS px。轮首只保留一条计时状态，主 Agent 执行期间显示「进行中」，纯后台运行时无主 Agent 活动态，终态用时与 SQLite 中各段主 Run 执行时间一致。冷重开可展开原工具及查看子详情，模型请求增量为零。插入无关用户消息时续跑保留实际顺序并能跳回上一段同批回复。实窗记录见 `dist/acceptance/linked-agent-replies-single-turn-timing-linked-9f72152d-8cb5-42b0-b521-ef2fa3786b61` 与 `dist/acceptance/linked-agent-replies-single-turn-timing-interleaved-62c380f8-d8a7-4a4b-80bd-b7b1028ff1ab`。
 

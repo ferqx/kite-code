@@ -368,16 +368,13 @@ test('public schema is exactly six closed collaboration tools, with optional reg
   expect(followUp.description).toContain('same session');
   expect(followUp.description).toContain('Pass only target and message.');
   const message = general.tools.find((tool) => tool.id === 'send_agent_message')!;
-  expect(message.description).toContain('Relay information for later to a direct child or parent');
-  expect(message.description).toContain('An idle recipient stays idle.');
-  expect(message.description).toContain('Success confirms that the message was queued.');
-  expect(message.description).toContain('use follow_up_agent with the work and the new facts');
-  expect(message.description).toContain(
-    'Send mail to the parent only for a real blocker, an unfinished handoff, or an explicitly requested interim update.',
-  );
-  expect(message.description).toContain(
-    'Your final reply automatically delivers the completed work',
-  );
+  expect(message.inputSchema.required).toEqual(['message']);
+  expect(message.inputSchema.additionalProperties).toBe(false);
+  expect(message.description).toContain('just message to reach its direct parent');
+  expect(message.description).toContain('direct child as target');
+  expect(message.description).toContain('Queueing does not start a new turn');
+  expect(message.description).toContain('Use follow_up_agent to assign work');
+  expect(message.description).toContain('final reply delivers its completed work separately');
   expect(message.description).not.toContain('30000');
   const preset = surface(['read_only']);
   expect(

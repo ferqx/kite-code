@@ -1851,7 +1851,14 @@ export function nativeToolMessageFact({
       planWriteTarget ??
       planReadTarget ??
       nativeToolDisplayTarget(requestTarget, execution, run) ??
-      (registeredAgentMessage ? expectedTarget : undefined),
+      (registeredAgentMessage ? expectedTarget : undefined) ??
+      // An exact successful builtin receipt proves the parent default was resolved.
+      (agentMessageAccepted &&
+      originalTaskInput &&
+      Object.keys(originalTaskInput).length === 1 &&
+      typeof originalTaskInput.content === 'string'
+        ? 'parent'
+        : undefined),
     ...(expectedTarget !== undefined && requestTarget === undefined && !registeredAgentMessage
       ? { inputPending: true }
       : {}),
