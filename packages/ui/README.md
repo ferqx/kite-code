@@ -1,5 +1,9 @@
 # UI
 
+## 首发会话标题
+
+首条消息发布后，[会话页](src/desktop/session-page/use-session-page.tsx)沿用侧栏已确认选中的会话来渲染标题，避免选择完成时替换标题节点。
+
 ## 桌面引用与附件
 
 草稿中的[附件卡片](src/desktop/AttachmentFileCard.tsx)保留原有卡片尺寸、右上角12px无边框移除图标及24px点击区域、缩略图、类型图标及无障碍名称，悬停或聚焦时显示文件名。已发送消息的引用合并为一个注释计数标签，与附件同排。附件沿用输入框的卡片样式，不显示移除按钮。[PromptMarkdown](src/desktop/PromptMarkdown.tsx) 在同一个气泡中展示正文和纯文本评论，共用长消息的展开和收起控件。会话页通过 `followInputId` 在本地引用发送时退出历史阅读位置，同一命令的回执不会再次抢占滚动。

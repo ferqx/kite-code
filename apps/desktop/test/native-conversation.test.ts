@@ -1914,3 +1914,37 @@ test('created session retry sends the saved structured draft and retains its exa
     await f.close();
   }
 });
+
+test('repeated first sends after project revocation keep the draft without creating sessions', async () => {
+  const f = fixture();
+  const source = {
+    storeId: 'store',
+    workspaceId: 'new-conversation',
+    rootSessionId: 'new-conversation',
+  };
+  f.data.consumePreparation = () => {};
+  try {
+    await f.ready();
+    f.data.save(source, 0, text);
+    f.untrust();
+    const read = f.port.getWorkspaceTrust.bind(f.port);
+    f.port.getWorkspaceTrust = async (...args) => ({ ...(await read(...args)), revision: '7' });
+    for (const i of [0, 1]) {
+      const result = await f.caller.invoke({
+        ...f.request,
+        preparationRevision: 1,
+        creation: { ...f.request.creation, commandId: 'create' + i, sessionId: 'session' + i },
+        intent: { ...f.request.intent, commandId: 'input' + i },
+      });
+      expect(result).toMatchObject({
+        phase: 'failed',
+        stage: 'create',
+        code: 'workspace_access_unavailable',
+      });
+      expect(f.counts()).toMatchObject({ creates: 0, starts: 0, trusts: 0 });
+      expect(f.data.read(source).content).toBe(text);
+    }
+  } finally {
+    await f.close();
+  }
+});

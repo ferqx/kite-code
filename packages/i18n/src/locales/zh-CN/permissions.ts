@@ -15,6 +15,7 @@ export default {
   'currentMode': '权限：{label}',
   'changingMode': '权限：{label}，切换中',
   'name': '权限',
+  'projectAccessRevoked': '项目访问已被撤销，消息未发送。',
   'fullTitle': '启用完全访问？',
   'fullDescription': '执行命令、读写文件和联网时，将不再逐项询问。',
   'fileRisk': '文件可能被覆盖或删除',

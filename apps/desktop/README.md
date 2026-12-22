@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | [交互设计稿](docs/conversation.md#交互设计稿) | [会话读取](src/visualize/session.tsx)将当前选择下的版本挂在各自的回复下，[主进程](electron/caller/request.ts)核验读取前后身份 | [预览、对比、草稿隔离和导出](test/isolated/visualize-browser.test.ts)与[复制图片](test/native-window-ipc.test.ts) |
 | 启动、重连、切换会话 | [窗口装配](src/native.tsx)保持 Hook 顺序。[页面状态](src/desktop/use-desktop-state.tsx)持有实例，[会话选择](src/desktop/use-session-selection.tsx)按代次接收快照 | [切换与草稿](test/isolated/native-session-shell-dom.test.tsx) |
-| 首次发送与后续输入 | [首发](src/desktop/use-first-submission.tsx)保留原命令身份。[输入](src/desktop/use-conversation-input.tsx)核对待处理消息与交互 | [新对话](test/isolated/native-new-conversation-dom.test.tsx) |
+| 首次发送与后续输入 | [首发](src/desktop/use-first-submission.tsx)在创建前排除项目缺失和明确撤销，失败后保留原命令身份的条件见[首发与草稿](docs/input-and-startup.md)。[输入](src/desktop/use-conversation-input.tsx)核对待处理消息与交互 | [新对话](test/isolated/native-new-conversation-dom.test.tsx) |
 | 工具搜索 | [搜索回执](electron/tool-message-fact.ts)和[桌面展示](src/native-tool-facts.tsx)按原执行身份展示搜索目标。工具和服务未命中用普通文字显示，保留服务未派发记录。参数越界、重名冲突和连接失败仍显示错误。 | [工具消息](test/isolated/native-tool-messages-dom.test.tsx) |
 | 阅读历史与工具回执 | [消息投影](src/desktop/use-transcript.tsx)、[展示](src/desktop/use-message-presentation.tsx)和[会话页面](src/desktop/render-session-page.tsx)交给[共享 UI](../../packages/ui/README.md) | [消息接管](test/isolated/native-transcript-dom.test.tsx) |
 | 主进程读写 | [IPC 注册](electron/native-ipc.ts)检查发送者，[请求解码](electron/decode-native-request.ts)核字段。[调用者](electron/caller/core.ts)保留连接与所有权，[请求分派](electron/caller/request.ts)在读写前后核代次 | [主进程](test/native-caller.test.ts)、[权限](test/native-permissions.test.ts) |

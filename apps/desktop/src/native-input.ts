@@ -98,6 +98,17 @@ export function nativeInputErrorText(
 ): string {
   if (phase === 'unknown')
     return displayText('activity', 'sendUnconfirmedOriginalSubmissionWillBeChecked');
+  if (reason === 'workspace_access_unavailable')
+    return displayText('permissions', 'projectAccessRevoked');
+  if (
+    [
+      'workspace_directory_unavailable',
+      'workspace_identity_unavailable',
+      'workspace_missing',
+      'workspace_removed',
+    ].includes(reason ?? '')
+  )
+    return displayText('activity', 'sourceProjectRemovedOrFolderMissing');
   if (reason === 'projectless_workspace_unavailable')
     return displayText('activity', 'cannotPrepareWorkingFolderCheckAvailabilityAnd');
   if (reason === 'shell_asset_unavailable' || reason === 'native_asset_unavailable')

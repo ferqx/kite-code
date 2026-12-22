@@ -53,6 +53,7 @@ function verifyControls(
     `SELECT c.subject_id, s.id, s.workspace_id, s.root_id
      FROM command c
      JOIN session s ON s.id=?
+     JOIN workspace w ON w.id=s.workspace_id AND json_type(w.metadata_json,'$.removal') IS NULL
      JOIN session root ON root.id=s.root_id AND root.parent_id IS NULL AND root.workspace_id=s.workspace_id
      JOIN session owner ON owner.id=c.session_id AND owner.root_id=root.id AND owner.workspace_id=s.workspace_id
      WHERE c.id=? AND c.origin_store_id=?`,

@@ -532,6 +532,15 @@ export class NativeConversation {
           composeBrowserDraft(request.draftDocument) !== request.intent.content)
       )
         throw new ClientError('draft_content_mismatch');
+      // An explicit revocation must not leave an empty session on every retry.
+      if (path && !savedCreation) {
+        const access = await this.client.getWorkspaceTrust(request.creation.workspaceId, {
+          storeId: scope.storeId,
+        });
+        this.check(scope);
+        if (!access.trusted && access.revision !== '0')
+          throw new ClientError('workspace_access_unavailable');
+      }
       // A retry can only use the original checkout, not silently change it again.
       if (request.firstInputRetryToken && request.targetBranch && path) {
         const branch = await this.git.queryBranch(path);

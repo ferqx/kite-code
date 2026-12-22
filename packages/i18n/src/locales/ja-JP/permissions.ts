@@ -18,6 +18,7 @@ export default {
   'currentMode': '権限：{label}',
   'changingMode': '権限：{label}、切り替え中',
   'name': '権限',
+  'projectAccessRevoked': 'プロジェクトへのアクセスが取り消されたため、送信できませんでした。',
   'fullTitle': 'フルアクセスを許可しますか？',
   'fullDescription':
     'コマンドの実行、ファイルへのアクセス、インターネット接続に個別の承認が不要になります。',

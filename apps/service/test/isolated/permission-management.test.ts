@@ -240,7 +240,7 @@ test('actual SQLite mode CAS/default/duplicate survive reopening and remain exac
   }
 });
 
-test('trust seals real directory and profile Skill identity, ignores Git metadata and isolates wider scopes and rejects a replaced root', async () => {
+test('project trust follows its registered path while physical snapshots and external Skill scopes stay separate', async () => {
   const f = await fixture();
   try {
     const initial = await f.management.readTrust({ ...f.identity, workspaceId: 'w' });
@@ -312,8 +312,13 @@ test('trust seals real directory and profile Skill identity, ignores Git metadat
     renameSync(f.workspace, `${f.workspace}-original`);
     mkdirSync(f.workspace);
     const replaced = await f.management.readTrust({ ...f.identity, workspaceId: 'w' });
-    expect(replaced.status).toBe('scope_changed');
-    expect(replaced.trusted).toBe(false);
+    expect(replaced.status).toBe('trusted');
+    expect(replaced.trusted).toBe(true);
+    await f.reopen();
+    expect(await f.management.readTrust(request)).toMatchObject({
+      trusted: true,
+      revision: replaced.revision,
+    });
     expect(replaced.canonicalIdentity).not.toBe(initial.canonicalIdentity);
     const readonly = createPermissionManagement({
       runtime: f.runtime,
@@ -477,11 +482,12 @@ test('paired desktop lists registered project skills independently of session tr
     mkdirSync(f.workspace);
     install();
     const changed = await f.management.readTrust(identity);
-    expect(changed.status).toBe('scope_changed');
+    expect(changed.status).toBe('trusted');
     await check();
     expect(await f.management.readTrust(identity)).toEqual(changed);
-    await expectCode(source.list(context), 'workspace_untrusted');
+    await source.list(context);
     await set(false);
+    await expectCode(source.list(context), 'workspace_untrusted');
     expect((await list()).status).toBe(403);
   } finally {
     await service.close();
@@ -667,7 +673,7 @@ test('project addition initializes only workspace trust and respects later revoc
     mkdirSync(f.workspace);
     expect((await add('w', 'replaced', pathToFileURL(f.workspace).href)).status).toBe(201);
     expect((await f.management.readTrust({ ...f.identity, workspaceId: 'w' })).status).toBe(
-      'scope_changed',
+      'trusted',
     );
     const fresh = join(f.root, 'fresh');
     mkdirSync(fresh);
@@ -683,8 +689,89 @@ test('project addition initializes only workspace trust and respects later revoc
     expect((await f.management.readTrust({ ...f.identity, workspaceId: winner!.id })).trusted).toBe(
       true,
     );
+    const active = { ...f.identity, workspaceId: winner!.id };
+    await f.runtime.removeWorkspace({ ...active, commandId: 'remove-w' });
+    await expectCode(f.management.readTrust(active), 'workspace_missing');
+    await expectCode(
+      f.runtime.readHostControl({
+        ...f.identity,
+        kind: 'workspace.trust',
+        scope: `workspace:${winner!.id}`,
+      }),
+      'workspace_missing',
+    );
+    const readded = await add('new-id', 'readded', pathToFileURL(fresh).href);
+    expect(await readded.json()).toMatchObject({ id: 'new-id' });
+    expect(await f.management.readTrust({ ...f.identity, workspaceId: 'new-id' })).toMatchObject({
+      trusted: true,
+    });
+    expect(await f.runtime.getWorkspace(winner!.id)).toBeNull();
   } finally {
     await service.close();
     await f.close();
   }
 });
+
+test('a pending permission write still checks the observed directory before committing', async () => {
+  const f = await fixture();
+  try {
+    const input = { ...f.identity, workspaceId: 'w', workspaceOnly: true as const };
+    const before = await f.management.readTrust(input);
+    renameSync(f.workspace, f.workspace + '-moved');
+    mkdirSync(f.workspace);
+    await expectCode(
+      f.management.setTrust({
+        ...input,
+        commandId: 'stale-directory',
+        trusted: true,
+        ifRevision: before.revision,
+        canonicalIdentity: before.canonicalIdentity,
+        externalReadScopeDigest: before.externalReadScopeDigest,
+      }),
+      'workspace_scope_changed',
+    );
+    const after = await f.management.readTrust(input);
+    expect(after.trusted).toBe(false);
+    expect(after.canonicalIdentity).not.toBe(before.canonicalIdentity);
+  } finally {
+    await f.close();
+  }
+});
+
+test.skipIf(process.platform === 'win32')(
+  'project trust does not follow a redirected ancestor or a missing root',
+  async () => {
+    const f = await fixture();
+    try {
+      const { symlinkSync, unlinkSync } = await import('node:fs');
+      const parent = join(f.root, 'registered');
+      const path = join(parent, 'project');
+      mkdirSync(path, { recursive: true });
+      const input = { ...f.identity, workspaceId: 'nested', workspaceOnly: true as const };
+      await f.runtime.createWorkspace({
+        id: input.workspaceId,
+        name: 'nested',
+        expectedStoreId: input.expectedStoreId,
+        rootUri: pathToFileURL(path).href,
+      });
+      const observed = await f.management.readTrust(input);
+      await f.management.setTrust({
+        ...input,
+        commandId: 'nested-trust',
+        trusted: true,
+        ifRevision: observed.revision,
+        canonicalIdentity: observed.canonicalIdentity,
+        externalReadScopeDigest: observed.externalReadScopeDigest,
+      });
+      renameSync(parent, parent + '-previous');
+      await expectCode(f.management.readTrust(input), 'workspace_identity_unavailable');
+      symlinkSync(parent + '-previous', parent);
+      await expectCode(f.management.readTrust(input), 'workspace_identity_unavailable');
+      unlinkSync(parent);
+      mkdirSync(path, { recursive: true });
+      expect((await f.management.readTrust(input)).trusted).toBe(true);
+    } finally {
+      await f.close();
+    }
+  },
+);

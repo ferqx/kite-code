@@ -66,7 +66,7 @@
 
 ## 原会话输入区权限与停止
 
-[目录选择](../electron/caller/session.ts)在项目登记后读取当前 Store 的信任事实，仅对尚无决定的工作区保存首次授权。目录选择和首次输入准备均使用 `workspaceOnly: true`，不包含已有外部范围。已有项目沿用现有授权，首次输入准备只补齐 revision 为 0 的未授权项目。撤销或目录更换须用户明确确认，外部范围待确认不进入项目自动授权流程。
+[目录选择](../electron/caller/session.ts)在项目登记后读取当前 Store 的信任事实，仅对尚无决定的工作区保存首次授权。目录选择和首次输入准备均使用 `workspaceOnly: true`，不包含已有外部范围。已有项目沿用现有授权，首次输入准备只补齐 revision 为 0 的未授权项目。同一规范路径重建普通目录后，项目仍沿用原授权。撤销后禁止通过发送恢复授权，移除后重新添加使用新的工作区 ID。外部范围待确认不进入项目自动授权流程。
 
 除[受限的桌面应用操作](../../../docs/handbook/features/tools-and-approvals.md#桌面应用授权)外，macOS 桌面端的「自动审核」为每次图形 Shell 请求核对原命令，批准后开始原 Job。正在自动审批时，原命令工具行显示原请求填写的应用名称，审核状态来自同一会话的 Job。其他权限模式按已核实的 Job 策略在[共用审批卡](#原审批面板与授权观察)呈现应用操作。图形 Shell 的输出和终态归原 Job。 [产品范围](../../../docs/handbook/features/tools-and-approvals.md) · [Native Shell 制品回归](../test/isolated/native-shell-lifecycle-bundle.test.ts)
 
@@ -100,7 +100,7 @@
 
 2026-10-18 Windows x64／Bun 1.4.3，基于 `f734245a` 加本轮工作区改动：[Native 新对话整文件](../test/isolated/native-new-conversation-dom.test.tsx)19项／518断言通过，新增普通模式五阶段、原 unknown 查询／零重放、失败提示、Store／会话隔离及信任进度保留，并核菜单 mousedown 不再落入输入区空白聚焦。Desktop／UI typecheck 通过。Chrome 155 隔离共享 SessionPage／Composer 布局夹具复现原临时状态段使消息区下移47px；按 Native DOM 已核实的正常状态显隐修正后，1240／800／500px 三宽度的面板、阅读区、输入框几何及手动滚动位置均不变，多行草稿保持、零页面异常。该有限布局证据不代正式安装窗口、全量默认测试或其他平台；原嵌套 `@keyframes` 编译提示保留。
 
-普通 Native 不再挂载独立的项目读取范围确认弹窗。首次与已有会话的明确发送分别由 [NativeConversation](../electron/conversation.ts)和 [NativeCaller](../electron/native-caller.ts)调用 [prepareWorkspaceAccess](../src/controller.ts)，按当前 Session 绑定的项目准备 Workspace Trust，包含宿主声明的额外只读范围。准备保留原 observation、trust revision、目录身份和范围摘要 CAS，以及原权限 journal；未知只查询原申请且零业务提交，切会话／Store／项目或替换观察后不沿旧观察继续。打开会话只读历史及核实执行状态，不自动授予范围；审批模式与工具硬限制独立。诊断 PermissionPanel 的显式信任／撤销入口继续保留。
+普通 Native 不再挂载独立的项目读取范围确认弹窗。首次与已有会话的明确发送分别由 [NativeConversation](../electron/conversation.ts)和 [NativeCaller](../electron/native-caller.ts)调用 [prepareWorkspaceAccess](../src/controller.ts)，按当前 Session 绑定的项目准备 Workspace Trust，自动授权仅覆盖项目目录。准备保留原 observation、trust revision、目录身份和范围摘要 CAS，以及原权限 journal；未知只查询原申请且零业务提交，切会话／Store／项目或替换观察后不沿旧观察继续。打开会话只读历史及核实执行状态，不自动授予范围；审批模式与工具硬限制独立。诊断 PermissionPanel 的显式信任／撤销入口继续保留。
 
 同一 observation 的并发准备共享原授权和完成后的读取。已有会话发送期间，Main 只将准确原 trust command 的持久通知刷新推迟到准备结束，不让自身成功授权的通知使原输入失效；外来权限通知及导航仍立即使旧观察失效。即使通知已显示 trusted，原授权回执 unknown 时仍须查询原申请，核实不会自动发送。
 
