@@ -37,7 +37,7 @@ describe('TUI PTY System — Approval Escape', () => {
     externalFile = join(workspace.home, 'approval-escape-external.txt');
 
     // Response #1: an external write_file call that needs approval on every
-    // platform, including Linux CI hosts without a native Shell sandbox.
+    // platform, including CI hosts without a native Shell sandbox.
     // Response #2: normal response for the second user message after Escape cancel
     server.setResponses([
       {

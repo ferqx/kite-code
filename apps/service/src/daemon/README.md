@@ -16,7 +16,7 @@ POSIX [record 锁](posix-record.ts)在原 held FD 上用 `flock` 序列化完整
 
 `clearDeadDaemonEndpoint` 只用于明确离线清理：原 PID/start 必须真实 dead，完整 reservation 与 socket dev/ino 重核未漂移才删除。alive/uncertain/drift 保留，不从端口、旧 PID 数字或同名进程猜测。关闭、清理均不操作 Runtime/Store/其他 profile。
 
-macOS 固定 libproc PROC_PIDTBSDINFO=3，核 136-byte proc_bsdinfo 返回长度/PID，采用 offset120/128 的 uint64 sec/usec；来自本机 SDK 并有 clang 静态断言，禁止 ps 秒精度/timeOrigin fallback。Linux采用 boot ID 与 /proc PID start ticks；读不到身份时仅 ESRCH 能证 dead。
+macOS 固定 libproc PROC_PIDTBSDINFO=3，核 136-byte proc_bsdinfo 返回长度/PID，采用 offset120/128 的 uint64 sec/usec；来自本机 SDK 并有 clang 静态断言，禁止 ps 秒精度/timeOrigin fallback。读不到身份时仅 ESRCH 能证 dead。
 
 Windows x64 使用独立 [endpoint](windows-endpoint.ts)、[pipe](windows-pipe.ts)、[record](windows-record.ts)、[process](windows-process.ts) 和 [security](windows-security.ts) leaf。真实 TOKEN_USER SID 与 OS LocalAppData KnownFolder 决定固定私有 namespace；选择只读，absent 不建目录。默认 pipe 包含完整 SID/profile 摘要，显式地址只接受 `\\.\pipe\kite-daemon-<lowercase-name>` 的本机有限 namespace，拒远端 UNC/HTTP/超长/非canonical名字。record 位置由原完整 pipe 摘要固定，默认与相同显式 pipe 是同一记录；摘要不授予权限。
 
@@ -26,6 +26,6 @@ record 以 CREATE_NEW、current-SID protected FA 原对象建立，原普通文�
 
 创建、重开和确认删除使用同一 [Win32 路径转换](../../../../packages/agent/src/platform/windows-local-file-path.ts)，在 Win32 API 层支持超过 MAX_PATH 的规范本地记录路径。原路径继续用于记录身份与祖先校验。[记录回归](../../test/isolated/windows-daemon-record.test.ts)覆盖长路径下的打开、读取、写入竞争、原身份和删除。
 
-[实际隔离测试](../../test/isolated/daemon-endpoint.test.ts)覆盖真实 Unix listener/有限帧、原身份、两个本机进程竞争、alive/kill/cold dead 清理、私有链接/权限、absent 零写、pathname/record 替换保留、handoff/close、orphan 路径拒绝。全部只用自有临时 profile/进程，无 Model/Tool 或外部凭据。当前 macOS 证据不代替 Linux/Windows 真实资格或正式入口切换。
+[实际隔离测试](../../test/isolated/daemon-endpoint.test.ts)覆盖真实 Unix listener/有限帧、原身份、两个本机进程竞争、alive/kill/cold dead 清理、私有链接/权限、absent 零写、pathname/record 替换保留、handoff/close、orphan 路径拒绝。全部只用自有临时 profile/进程，无 Model/Tool 或外部凭据。当前 macOS 证据不代替 Windows 真实资格或正式入口切换。
 
 Windows新 [security](../../test/isolated/windows-daemon-security.test.ts)、[process](../../test/isolated/windows-daemon-process.test.ts)、[pipe](../../test/isolated/windows-daemon-pipe.test.ts)、[record](../../test/isolated/windows-daemon-record.test.ts) 与 [完整发现接线](../../test/isolated/windows-daemon-endpoint.test.ts)测试只按各自实际mock/native范围计证据。2026-10-14五份完整文件在实际Windows x64／Bun1.4.2通过，涵盖原pipe／record／进程birth与EOF退出；TOKEN_USER在原生写入前固定ArrayBuffer backing并保原存活引用，避免内嵌SID指针失效。真实Windows installed全链仍由[原资格工具](../../../../tests/fixtures/unified-agent/windows-terminal-installation.qualification.ts)调用[完整Daemon helper](../../../../tests/fixtures/unified-agent/windows-daemon-qualification.ts)，保原120秒整链和30秒命令。本轮没有候选／完整安装证据，不将叶子通过推广为console/detach、installed候选使用权、平台或阶段退出；准确范围见[本机证据](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-14windows-本机首次实际验证)。

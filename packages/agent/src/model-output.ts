@@ -1,7 +1,7 @@
 import { canonicalJson } from './json';
 import { bodyReference } from './model-body';
-import { isToolCallModel } from './model-tools';
 import { AgentError, type ArtifactReference, type Json, type ToolCall } from './storage/types';
+import { isToolCallModel } from './tool-call-model';
 
 export interface ModelOutputReference {
   readonly kind: 'model_output';

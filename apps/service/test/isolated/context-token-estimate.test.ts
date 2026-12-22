@@ -553,6 +553,55 @@ test('startup verifies actual observation and compression messages and closes th
   await close();
 });
 
+test('idle projection releases its worker, queues across retirement and rewarms without dropping estimates', async () => {
+  const instances = new Set<Worker>();
+  const post = Worker.prototype.postMessage;
+  const send = spyOn(Worker.prototype, 'postMessage').mockImplementation(function (
+    this: Worker,
+    message,
+  ) {
+    instances.add(this);
+    post.call(this, message);
+  });
+  const request = {
+    modelId: 'probe',
+    messages: [{ role: 'user' as const, content: 'resume' }],
+    tools: [],
+  };
+  const expected = computeContextProjection({ request }).projection;
+  const retiring = Promise.withResolvers<void>();
+  const terminate = Worker.prototype.terminate;
+  const retirement = spyOn(Worker.prototype, 'terminate').mockImplementation(function (
+    this: Worker,
+  ) {
+    retiring.resolve();
+    return terminate.call(this);
+  });
+  try {
+    const close = await startVerifiedContextProjection(undefined, 100);
+    try {
+      expect(instances.size).toBe(1);
+      await retiring.promise;
+      expect(await projectModelContextAsync(request)).toEqual(expected);
+      expect(instances.size).toBe(2);
+      const exited = Promise.withResolvers<void>();
+      [...instances][1]!.once('exit', () => exited.resolve());
+      await exited.promise;
+      close.warm();
+      close.warm();
+      expect(await projectModelContextAsync(request)).toEqual(expected);
+      expect(instances.size).toBe(3);
+    } finally {
+      await close();
+    }
+    close.warm();
+    expect(retirement).toHaveBeenCalledTimes(3);
+  } finally {
+    send.mockRestore();
+    retirement.mockRestore();
+  }
+}, 15000);
+
 for (const failed of ['observation', 'compression'] as const)
   test(`startup reports a broken ${failed} queue and releases the local estimator`, async () => {
     const post = Worker.prototype.postMessage;

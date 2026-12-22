@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createAssetFileHasher } from './asset-file-hash';
 
 export function desktopRuntime(module = fileURLToPath(import.meta.url)) {
   if (!module.endsWith('.js')) return;
@@ -9,25 +9,26 @@ export function desktopRuntime(module = fileURLToPath(import.meta.url)) {
   if (!lstatSync(root, { throwIfNoEntry: false })) return;
   if (!lstatSync(root).isDirectory() || relative(realpathSync.native(root), root) !== '')
     throw Error('desktop_directory_invalid');
-  const read = (path: string) => {
+  const verifiedSize = (path: string) => {
     const file = lstatSync(path);
     if (!file.isFile() || file.nlink !== 1 || file.size > 32 * 1024 * 1024)
       throw Error('desktop_asset_invalid');
-    return readFileSync(path);
+    return file.size;
   };
-  const manifest = JSON.parse(read(join(root, 'manifest.json')).toString('utf8'));
-  const hash = (path: string) => createHash('sha256').update(read(path)).digest('hex');
+  const manifestPath = join(root, 'manifest.json');
+  verifiedSize(manifestPath);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const hash = createAssetFileHasher();
   const desktop = process.platform === 'win32' ? 'agent-desktop.exe' : 'agent-desktop';
   const names = [desktop];
   if (process.platform === 'darwin') names.push('agent-desktop-macos-helper');
-  if (process.platform === 'linux') names.push('agent-desktop-linux-clipboard-owner');
   // Optional desktop assets must not take down Service.
   const matches = (name: string) => {
     try {
       const path = join(root, name);
       return (
         manifest.desktop?.[name] &&
-        manifest.desktop[name] === hash(path) &&
+        manifest.desktop[name] === hash(path, verifiedSize(path)) &&
         (process.platform === 'win32' || (lstatSync(path).mode & 0o111) !== 0)
       );
     } catch {

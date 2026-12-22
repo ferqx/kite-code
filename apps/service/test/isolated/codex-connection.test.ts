@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -146,38 +145,12 @@ async function fixture(
       : undefined;
   let shell: ShellConfigurationOptions | undefined;
   if (hostShell) {
-    if (process.platform !== 'darwin' && process.platform !== 'linux')
-      throw Error('codex_host_shell_platform_unsupported');
+    if (process.platform !== 'darwin') throw Error('codex_host_shell_platform_unsupported');
     privateDirectory(join(root, 'assets'));
     privateDirectory(profile.coordinationPath);
-    let supervisorPath: string;
-    let bubblewrapPath: string | undefined;
-    if (process.platform === 'linux') {
-      const compiler = Bun.which('cc');
-      bubblewrapPath = Bun.which('bwrap') ?? undefined;
-      if (!compiler || !bubblewrapPath) throw Error('codex_linux_shell_tools_missing');
-      supervisorPath = join(root, 'assets/linux-shell-init');
-      const compiled = spawnSync(
-        compiler,
-        [
-          '-std=c11',
-          '-O2',
-          '-Wall',
-          '-Wextra',
-          '-Werror',
-          join(import.meta.dir, '../../../../packages/agent/native/linux-shell-init.c'),
-          '-o',
-          supervisorPath,
-        ],
-        { encoding: 'utf8', timeout: 10000 },
-      );
-      expect(compiled.error).toBeUndefined();
-      expect(compiled.status, compiled.stderr).toBe(0);
-    } else {
-      if (!supervisor) throw Error('codex_shell_supervisor_missing');
-      expect(supervisor.success).toBe(true);
-      supervisorPath = supervisor.outputs[0]!.path;
-    }
+    if (!supervisor) throw Error('codex_shell_supervisor_missing');
+    expect(supervisor.success).toBe(true);
+    const supervisorPath = supervisor.outputs[0]!.path;
     shell = {
       platform: process.platform,
       configurationId: 'codex-default-host-shell-fixture',
@@ -185,7 +158,6 @@ async function fixture(
       supervisorPath,
       bunExecutable: process.execPath,
       shellExecutable: '/bin/sh',
-      ...(bubblewrapPath ? { linux: { bubblewrapPath } } : {}),
       host: {
         controlBase: profile.coordinationPath,
         protectedRoots: [],
@@ -627,7 +599,7 @@ test('Codex Auto reviews the query before dispatch and never falls back when the
   }
 }, 30000);
 
-(['darwin', 'linux'].includes(process.platform) ? test : test.skip)(
+(process.platform === 'darwin' ? test : test.skip)(
   'ordinary Codex Run starts with the actual default Host Shell without rewriting local authentication',
   async () => {
     const f = await fixture(undefined, true);
@@ -641,68 +613,6 @@ test('Codex Auto reviews the query before dispatch and never falls back when the
         expect.arrayContaining([expect.objectContaining({ name: 'exec_command' })]),
       );
       expect(readFileSync(f.authFile, 'utf8')).toBe(original);
-      expect(f.credentialWrites).toBe(0);
-    } finally {
-      await f.close();
-    }
-  },
-  20000,
-);
-
-(process.platform === 'linux' ? test : test.skip)(
-  'actual Linux default Full Codex Shell follows approved scope for a synthetic local authentication file',
-  async () => {
-    let command = '';
-    const f = await fixture(
-      (_body, index) =>
-        index === 0
-          ? {
-              id: 'codex-linux-shell',
-              calls: [
-                {
-                  id: 'shell-linux-call',
-                  name: 'exec_command',
-                  arguments: JSON.stringify({
-                    cmd: command,
-                    wait_ms: 4000,
-                  }),
-                },
-              ],
-            }
-          : { id: 'codex-linux-result', text: ['Linux Shell finished'] },
-      true,
-    );
-    try {
-      const original = readFileSync(f.authFile, 'utf8');
-      command = `if cat '${f.authFile}' 2>/dev/null; then printf read-allowed; else printf read-denied; fi; if (printf '\\n' >> '${f.authFile}') 2>/dev/null; then printf wrote; else printf write-denied; fi; printf actual > effect; printf ordinary`;
-      const result = await f.run('linux-codex-shell', (await f.models()).defaultModelId!);
-      expect(result.command.status).toBe('applied');
-      const failures = result.view.executions
-        .filter(
-          (execution) => execution.status === 'failed' || execution.status === 'outcome_unknown',
-        )
-        .map((execution) => ({
-          definitionId: execution.definitionId,
-          status: execution.status,
-          result: execution.result,
-        }));
-      expect(result.view.runs[0]!.status, JSON.stringify(failures)).toBe('completed');
-      expect(result.view.runs[0]!.reason).toBeNull();
-      const jobs = result.view.executions.filter(
-        (execution) => execution.definitionId === 'shell.command',
-      );
-      expect(jobs).toHaveLength(1);
-      expect(jobs[0]!.status).toBe('succeeded');
-      const output = await f.client.listExecutionOutput(jobs[0]!.id, { afterSeq: '0', limit: 200 });
-      expect(
-        output.items
-          .filter((row) => row.stream === 'stdout')
-          .map((row) => row.content)
-          .join(''),
-      ).toBe(`${original}read-allowedwroteordinary`);
-      expect(readFileSync(join(f.root, 'workspace/effect'), 'utf8')).toBe('actual');
-      expect(readFileSync(f.authFile, 'utf8')).toBe(`${original}\n`);
-      expect(f.records).toHaveLength(2);
       expect(f.credentialWrites).toBe(0);
     } finally {
       await f.close();

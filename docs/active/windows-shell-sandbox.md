@@ -203,7 +203,7 @@ Full 正交：Planning + Full 可直接执行但仍保留 Plan lifecycle。只�
 
 ## 当前 backend 选择
 
-配套桌面可预先创建尚未接收请求的 Windows Runner，空闲时不发出 READY。领取后仍由原 Job 发送请求、核验 READY、确认未取消并发送 GO。不得复用已收到命令的进程、权限令牌或工作区授权。备用进程不足时直接启动，收到请求后不因失败重发。
+Windows Runner 只在命令获准后按需创建。原 Job 发送请求、核验 READY、确认未取消并发送 GO。命令结束或取消后回收该 Runner，不预启动或补充空闲进程。不得复用进程、权限令牌或工作区授权，收到请求后不因失败重发。
 
 旧架构的 V6 Windows runtime 使用以下 outcome：
 

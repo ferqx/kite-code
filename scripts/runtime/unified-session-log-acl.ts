@@ -131,7 +131,7 @@ export async function runUnifiedSessionLogAcl(): Promise<{
     runtimeSha256: createHash('sha256').update(readFileSync(process.execPath)).digest('hex'),
   };
   if (
-    !['darwin', 'linux', 'win32'].includes(process.platform) ||
+    !['darwin', 'win32'].includes(process.platform) ||
     (process.platform === 'win32' && process.arch !== 'x64')
   )
     return {

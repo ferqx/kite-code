@@ -97,7 +97,7 @@ test('finite installed graph preserves multiversion, peer contexts, aliases, cyc
     const foreign = pkg(join(pool, 'foreign'), {
       name: 'foreign',
       version: '1',
-      os: [process.platform === 'win32' ? 'linux' : 'win32'],
+      os: [process.platform === 'win32' ? 'darwin' : 'win32'],
     });
     const platform = pkg(join(pool, 'platform'), {
       name: 'platform',
@@ -473,7 +473,7 @@ test('missing required, unknown workspace, external package and escaping asset a
     const foreign = pkg(join(repositoryRoot, 'node_modules/foreign'), {
       name: 'foreign',
       version: '1',
-      os: [process.platform === 'win32' ? 'linux' : 'win32'],
+      os: [process.platform === 'win32' ? 'darwin' : 'win32'],
     });
     link(workspace, 'foreign', foreign);
     expect(() => run({ foreign: '1' })).toThrow('terminal_dependency_platform_mismatch');

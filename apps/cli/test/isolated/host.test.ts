@@ -344,7 +344,7 @@ test('help, version, invalid arguments and readonly daemon status do not open a 
       [['--help'], 0],
       [['--version'], 0],
       [['run', '--feature', 'x'], 1],
-      [['server', 'status'], ['darwin', 'linux'].includes(process.platform) ? 0 : 1],
+      [['server', 'status'], process.platform === 'darwin' ? 0 : 1],
     ] as const) {
       const child = Bun.spawn([process.execPath, driver, ...argv], {
         stdin: 'ignore',

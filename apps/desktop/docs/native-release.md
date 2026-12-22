@@ -1,6 +1,6 @@
 # Native 候选、安装与独立 CLI 注册
 
-本页负责 Native 物化、归档、使用锁和安装注册。新候选包含 Electron、Main、preload、renderer、配套 Service 和运行资源。Service 与权限辅助进程复用外层 Electron 内置的 Node。macOS arm64 和 Windows x64 默认生成桌面专用候选，`--terminal` 可嵌入已验证的完整 Electron Node Terminal。Linux 使用完整 Terminal。Windows 新候选使用原生前门和 Electron Node 验证器，本机证据见 [Windows 离线安装](#windows-x64-离线安装)。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。整体 V1.3、签名与三平台发布仍未完成。
+本页负责 Native 物化、归档、使用锁和安装注册。新候选包含 Electron、Main、preload、renderer、配套 Service 和运行资源。Service 与权限辅助进程复用外层 Electron 内置的 Node。macOS arm64 和 Windows x64 默认生成桌面专用候选，`--terminal` 可嵌入已验证的完整 Electron Node Terminal。Windows 新候选使用原生前门和 Electron Node 验证器，本机证据见 [Windows 离线安装](#windows-x64-离线安装)。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。整体 V1.3、签名与三平台发布仍未完成。
 
 桌面专用和完整 Native 都只带外层的一份 Electron。内层 Terminal 清单记录 Electron 与 Node 版本，外层清单绑定实际执行文件和内层清单。窗口、配套 Service、组合包自带的 `kite` 和登记到组合包的独立 CLI 均由这一份 Electron 启动。内层目录须凭所属 Native 制品通过准入。 [构建入口](../scripts/build-native.ts) · [运行时准入](../electron/native-assets.ts) · [发布边界](../../../docs/active/release-control.md)
 
@@ -26,6 +26,8 @@ Windows 子详情随实际右侧分栏排版并复用主会话的消息视口。
 
 macOS 桌面构建通过 [Xcode 命令行工具](../scripts/build-macos-address-popup.ts)编译包含地址建议与[单窗口捕获](../native/macos/computer-preview.m)与[定向输入](../native/macos/computer-pointer.m)的原生模块，使用与 Windows 共用的固定 Node-API 头文件。开发和普通构建均携带 `macos-address-popup.node` 及头文件许可。签名构建先签原生模块，再将签名后字节的摘要写入 Main 和候选文件清单。[加载器](../electron/macos-address-popup.ts)和[窗口预览](../electron/computer-preview.ts)分别在首次加载时核对固定文件和摘要，目标机器无需编译工具。验证见[构建回归](../test/isolated/native-global-dialog-build.test.ts)及[浏览面板实窗回归](../test/isolated/native-browser.test.ts)。
 
+[桌面控制器](../src/controller.ts) 通过 [计划审批答案入口](../../../packages/ui/src/plan-review-answer.ts) 序列化决定和反馈，避免 Main 为此加载整个 UI 包。图表布局和公式渲染仍由渲染端处理。Windows 默认桌面专用候选为配套 Service 指定独立的事件与模型流 Worker 入口。参见[内存对照与验证范围](../../../.agents/notes/implemented/architecture/2026-12-21-windows-desktop-worker-memory.md)。[构建回归](../test/isolated/native-global-dialog-build.test.ts)
+
 开发和普通 macOS 构建均在[编译 Main](../scripts/build-native.ts) 时从[共享图标](../../../packages/ui/scripts/desktop-menu-icons.tsx)生成[右键菜单图像](../scripts/build-macos-menu-icons.ts)。16 和 32 像素的 PNG 随 `main.cjs` 一起交付，目标机打开菜单时只读取内嵌字节。[构建回归](../test/isolated/native-global-dialog-build.test.ts)核对两种构建中的图像内容。
 
 图片解码资产随 `image-display-codec` 打包。HEIC 所用的 libheif WASM 保存在单独的 `assets/libheif.cjs`，只从固定子进程目录按构建时摘要验证后加载。包内第三方声明记录锁定版本、来源和许可证。目标机离线解码沿用现有资源库存。 [构建入口](../scripts/build-image-display.ts) · [搬迁回归](../test/isolated/native-image-display-bundle.test.ts)
@@ -46,7 +48,7 @@ Windows Main 保初始完整内容／语义验证，再由 [Node-API owner](../n
 
 Native 冒烟检查按候选清单中的布局，用配套 Service 的真实模块解析入口验证 Keyring 可加载：桌面专用布局使用内置别名，完整 Terminal 布局使用包名。该探针不读取用户凭据，也不验证窗口、签名或升级。
 
-依赖准备、构建、仓库内的 `bun run release:*` 管理命令和测试继续使用 Bun。macOS arm64 执行 `bun run release:build --product native` 可独立构建桌面候选，用 `bun run desktop` 启动。Linux 先执行 `bun run release:build` 准备 `dist/unified-terminal`。启动核对外层 Electron 和内层 Service 的完整性与使用权。日常开发使用 `bun run build` 后 `bun run desktop:dev`，并使用独立 development profile。已安装前门、配套 Service 和离线维护使用制品的 Electron Node，目标机无需另装 Bun 或 Node。 [当前发布边界](../../../docs/active/release-control.md)
+依赖准备、构建、仓库内的 `bun run release:*` 管理命令和测试继续使用 Bun。macOS arm64 执行 `bun run release:build --product native` 可独立构建桌面候选，用 `bun run desktop` 启动。启动核对外层 Electron 和内层 Service 的完整性与使用权。日常开发使用 `bun run build` 后 `bun run desktop:dev`，并使用独立 development profile。已安装前门、配套 Service 和离线维护使用制品的 Electron Node，目标机无需另装 Bun 或 Node。 [当前发布边界](../../../docs/active/release-control.md)
 
 桌面候选将 Marketplace Registry 的独立 Node、npm 和 uv/uvx 计入 inner Terminal 原有文件库存，使用固定官方归档摘要和许可证。普通运行时记录与 npm 闭包归档沿用现有清单结构，候选树中保留普通文件。npm 的依赖目录在原连接 Job 获准后才在 Profile 里准备。Windows x64 已对官方 Node 24.23.0、npm 11.21.3、uv/uvx 0.13.12 执行生产打包辅助入口、私有闭包校验及全部版本读回。签名、完整安装制品和真实跨代码升级仍按原发布规则分别验收。[构建辅助入口](../../../scripts/release/registry-runtime.ts) · [宿主核验](../../service/src/registry-runtime-assets.ts)
 
@@ -86,7 +88,7 @@ Native 构建将 Word、Excel、PPT 原件预览脚本放入桌面应用目录�
 
 macOS arm64 的 Electron 仍固定44.3.0；[构建准备](../scripts/macos-electron-runtime.ts)只接受完整原始Framework SHA与封闭分发，在新候选的独立 `electron` 副本内应用[resize补丁](../patches/electron-44.3.0-macos-resize.patch)，重新进行 ad-hoc 签名及校验，再执行SQLite探针、Main构建和完整manifest。两处指令及签名以外的payload、源分发与副本独立性均复核；重新签名产生的CodeResources与最终Framework字节进入原清单，不跳过任何文件。开发入口也准备每次专属副本；不修改 `node_modules` 或已存在的不可变候选。 系统验签成功后，如果 Framework 布局仍不符合仓库门禁，构建只报告第一条失败检查的字段名、期望值和实测数值，不输出原始字节、摘要或进程环境；该候选仍拒绝，其他核验不变。
 
-[Main准入](../electron/macos-electron-resize.ts)在 `app.whenReady` 前核实际加载Framework路径、构建时摘要、完整已审payload和两处指令，随后启用配套 `CATransactionV2`；禁用冲突、未知原始字节、半补丁或错误加载路径均拒绝。Windows、Linux及macOS非arm64沿原链路；通用app-only测试构建没有配对证明时不启用该feature。普通启动、归档、安装及回退不临时修补制品，旧候选须重新构建才包含本次优化。该同版本定点修正不提供正式签名、公证、其他引擎字节或跨平台发行资格，当前像素与集成测试范围归[Desktop owner](browser.md#固定-renderer-布局收敛2026-11-02)。
+[Main准入](../electron/macos-electron-resize.ts)在 `app.whenReady` 前核实际加载Framework路径、构建时摘要、完整已审payload和两处指令，随后启用配套 `CATransactionV2`；禁用冲突、未知原始字节、半补丁或错误加载路径均拒绝。Windows 及 macOS非arm64沿原链路；通用app-only测试构建没有配对证明时不启用该feature。普通启动、归档、安装及回退不临时修补制品，旧候选须重新构建才包含本次优化。该同版本定点修正不提供正式签名、公证、其他引擎字节或跨平台发行资格，当前像素与集成测试范围归[Desktop owner](browser.md#固定-renderer-布局收敛2026-11-02)。
 
 ```sh
 bun run release:build --directory /absolute/output/terminal
@@ -104,6 +106,8 @@ bun run release:native uninstall --prefix /absolute/install/native
 `.tar.zst` 与 `.tar.gz` 都使用[同一归档校验和安装入口](../../cli/docs/terminal-release.md#制品闭包与身份)。内含 Terminal 按目标交付原生依赖。
 
 ### macOS DMG
+
+生产渲染端按实际使用的导出打包 Client，HTTP 客户端继续由 Main 持有。文件预览菜单只引用下拉菜单和选择器，离线轨迹页通过[轨迹组件入口](../../../packages/ui/src/desktop/trajectory.ts)加载面板。设置页、会话和子历史 Worker 使用[单独编译的响应校验器](../scripts/snapshot-validators.ts)，与 [Client 静态校验器](../../../packages/client/README.md) 共用同一份 schema 和兼容规则。构建时核对预览菜单、设置页和轨迹页 HTML 引入的所有初始脚本，包含共享代码。
 
 从源码生成 macOS 桌面包时，[Rspack 构建](../scripts/build-native-renderer.ts)与 Windows 共用七个页面入口。无论从源码构建还是指定 `--native`，打包器在复制并验证候选后、签署外层应用或生成映像前，[核对各页面](../../../scripts/release/macos-dmg/renderer-pages.ts)的入口脚本、共享脚本、样式与模块预加载引用。引用须使用相对路径并指向候选清单内的非空文件，缺失时停止打包。
 
@@ -198,7 +202,9 @@ bun run release:build --product native --desktop-only true --directory <native-d
 
 安装、更新和卸载共用[向导显示代码](../../../scripts/release/windows-setup/location-dialog.cc)。确认和进度页在标题区显示磨砂黑底圆角 Kite 图标，欢迎和完成页将同一[图标](../app-icon.ico)放大并放在左侧。安装程序和维护启动器使用相同的 Windows 图标资源。
 
-Windows 桌面候选在生成文件清单前，将窗口使用的同一份 ICO 嵌入桌面启动器和桌面 Electron 副本的主图标资源。首次安装会将带图标的启动器复制到稳定的 `bin/kite-desktop.exe`。就地更新保留首次安装的启动器，只随候选切换 Electron 子进程的图标。构建输入中的 Electron 与独立 Terminal 运行时保持各自的图标资源。[图标写入](../../../scripts/release/windows-executable-icon.ts)
+Windows 桌面候选在生成文件清单前，将窗口使用的同一份 ICO 嵌入桌面启动器和桌面 Electron 副本的主图标资源。首次安装会将带图标的启动器复制到稳定的 `bin/kite-desktop.exe`。就地更新保留首次安装的启动器，只随候选切换 Electron 子进程的图标。构建输入中的 Electron 与独立 Terminal 运行时保持各自的图标资源。[图标和文件说明写入](../../../scripts/release/windows-executable-icon.ts)
+
+Windows 任务管理器的“进程”页使用文件说明。新构建的桌面启动器、桌面 Electron 副本和随附的 Shell Runner 将文件说明和产品名统一为 `Kite`，详情页的可执行文件名与启动路径保持不变。就地更新保留旧启动器时，进程组仍可能显示旧名称。
 
 2026-12-07 在 Windows x64 构建离线安装包，将同一候选 `cdbb4d616230…` 的归档通过正式 Native 安装命令装入独立目录，再由稳定入口零参数启动。任务管理器中，新进程组从启动时的 2 个进程增至 10 个，进程组及展开后的 9 个 Electron 进程和启动器都显示 Kite 图标。用 Windows 资源 API 提取两个已安装 EXE 的主图标组，8 种尺寸均与窗口 ICO 逐字节一致。本次验证覆盖初装和进程展示。
 
@@ -338,26 +344,6 @@ macOS 的[登记完整文件](../../../tests/isolated/unified-agent/cli-registra
 
 2026-10-19当前macOS主升级场景定向1项/1435条Bun断言/156.58s通过。B输入明确独立工作，保完整352041字节，并以真实public/raw/decision/business/Run/成功Model Source替代按Run数组位置推断；正式lookupInput查回原公开ID，完整ModelInput仍由原Native reader读取。Native journal同步采用共享业务绑定校验，不再要求业务Run.origin等于原public ID；旧技术steer和scope/digest、取消、extension与冷零POST保持。原A/回退A、3次Provider、原历史/bytes/hash/inode、四暖窗口及两DB9冷窗口、备份/安装/回退/卸载/退出双lease及原420/120/60/15秒预算保持。本次定向未运行另一个legacy拒绝case，完整默认的整文件证据归[测试owner](../../../tests/README.md#子-agent-协作-v11-验证)，不由定向主场景推导跨平台或发布资格。
 
-## Linux 真代码升级与冷回退
-
-原完整跨代码文件曾用于 macOS 和 Linux。历史 Linux 组合使用首次接受准确builtin SQLite3.53.2来源的原提交 `1b796e30ab0f3638767095d86d4afd374eae662a`，由该源码自己的Terminal和Native builder生成候选。历史3140前驱在Linux的原来源拒绝保留；不修改旧源码、白名单、版本文字或数据库。相同依赖/基线、源码前后干净及成功删除原源码的守卫继续适用，取舍归[平台前驱决定](../../../.agents/notes/implemented/testing/2026-10-07-platform-real-code-predecessors.md)。所有平台都核实际Agent字节与inner/outer候选不同；Mac两个前端差异断言原样保留。该历史Linux组合实际变化为包内Agent worker，Main制品hash不同、renderer字节相同，不能据此认定renderer逻辑演进已验收。
-
-Linux使用实际Electron dist和manifest executable路径、Node `.mjs`、准确`ps` argv/父PID，仅转发`DISPLAY`/`XAUTHORITY`。[窗口driver](../test/native-cross-version-electron.fixture.ts)四次均显式开启Chromium sandbox并核实际sandbox/contextIsolation=true、nodeIntegration=false及没有no-sandbox。原420秒整例、120秒driver、15秒窗口和上述原Store/Command/Run/Model/正文/caller/零重放/双lease/数据保留断言不变。Canonical Ubuntu Base24.04.5、Docker VM原生arm64、UID501、Bun1.4.2/Electron44.3.0/Node22.21.1/Xvfb实际整文件1pass/374条Bun断言及driver断言，actual0/171.298秒，四次窗口普通退出结束于driver80.070秒。回退后的新任务实收到352041字节B全文，最终卸载保Core/Native DB/config原字节和inode。
-
-准确候选、失败、摘要和阶段回归归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。历史 release candidate 在 macOS 和 Linux 调用整个文件，Linux 在 Xvfb 中执行。上述结果只适用于当时锁输入和源码；固定 12628a616 的 Linux 兼容组合未取得实测资格。历史Linux arm64两个本地原始代码候选的有限兼容链不替代已发布predecessor/T029、G1 hosted Ubuntu x64、Windows、四Auth/Vault、新signal故障窗口或全部§35/T/E；生产安装、回退和默认宿主Shell语义没有修改。
-
-## Linux arm64 安装生命周期
-
-[原完整安装文件](../../../tests/isolated/unified-agent/native-install-lifecycle.test.ts)现对 macOS/Linux 执行，临时目录使用平台 `tmpdir()`，Electron 发行目录按实际平台定位，Node driver 使用明确 `.mjs`。Linux 只转发显示所需 `DISPLAY`/`XAUTHORITY`；`ps` 使用实际 executable argv 列，仍核准确 Main 父 PID。原 120 秒整例、45 秒 driver、10 秒窗口等待及全部业务/双锁/保数据断言保持。
-
-测试 driver 的正常退出由 Playwright `close()` 发起一次 `app.quit()` 并等待真实 Main 退出，控制用 HTTP 请求明确关闭连接；不调用 `process.exit()` 代替资源清理。2026-10-08 原安装用例在本机以 driver36.428秒自然退出、计时器未触发通过。先前完整默认曾在原45秒窗口失败，耗时包含完整安装校验；定向通过与这次夹具清理不单独证明并发默认图或每个平台通过，当前完整结果归[进度证据](../../../docs/plans/unified-agent-refactor-v1-progress.md)。
-
-[实际 driver](../../../tests/fixtures/unified-agent/native-install-electron.ts)明确 `chromiumSandbox:true`，两次窗口均核全局没有 `--no-sandbox`，且实际 BrowserWindow 的 sandbox/contextIsolation 为 true、nodeIntegration 为 false。Playwright 的 Linux 默认会关闭 Chromium sandbox，因此不能沿默认值取得资格。自有容器使用 [Playwright 官方 seccomp allowlist](https://playwright.dev/docs/docker#crawling-and-scraping)的 namespace 支持，保留 no-new-privileges、无 privileged/额外 capability；不向产品或默认 Shell 注入该容器配置。
-
-迁移前的有限实测为 Canonical Ubuntu Base 24.04.5、Docker VM 原生 aarch64、UID501、Bun1.4.2、Electron44.3.0、Node driver22.21.1、Xvfb。完整归档/解包/搬迁和删除原输出后，实际 installed `bin/kite-desktop` 经默认 Main/renderer/Service完成一次模型任务、冷读、同源码版本指针升级/回滚、正常退出与双锁强杀窗口、最终卸载保 Core/Native DB/config 原字节。[Store写锁等待修复](../../../packages/agent/src/storage/README.md#写锁的有界等待)后重新生成的同布局候选再次通过，Provider 恰1，1pass/25条Bun断言，71.851秒、driver26.455秒；准确 manifest 分别实测独立 builtin `node:sqlite`3.53.4 和 `bun:sqlite`3.53.2。首次76.692秒的原证据另保。当前 Electron Node Service 的 Linux 安装、运行及退出仍须经过对应原生验证，包括 Ubuntu x64 发布作业中的完整 Xvfb 安装文件。
-
-此前 x64 用户空间经 Rosetta 仿真的三轮实际失败分别为旧 Node/ESM driver、45秒 driver、临时55秒driver仍撞原120秒整例。失败证据保留，55秒更改已撤销，没有用仿真失败换取原预算放宽。补齐 git 前的 arm64 设置失败也保留。准确输入、原始日志和正常 owned 收尾见[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-native-安装生命周期)。release-candidate 的 Linux 步骤执行整个原文件，Required unit 在 Xvfb 内执行整个默认图；CI 守卫拒绝移除/错平台/echo/过滤或静默关闭显示入口。定义不等于 hosted 通过。
-
 ## 公共扩展的安装版正式消费者
 
 [扩展整窗口](../test/isolated/native-extensions-bundle.test.ts) 在制品hash发布前使用固定 `native-extension-reference` 测试装配，将现有mini-review及其可信能力分类加入默认Process Host；分类读取真实页面保存的模式与信任，其他定义继续原默认policy。没有mini-review默认产品入口、额外生产开关或现场改写已发布候选。标准Terminal／Native builder、搬迁和删除原输出、公开installer与 `bin/kite-desktop` 实际launcher保持。
@@ -378,10 +364,9 @@ macOS arm64 已核新版完整 Native 的归档安装、运行中版本选择、
 
 [有限卸载反例](../../../tests/isolated/unified-agent/native-install.test.ts)使用真实 inner SH 与坏 manifest 验证 busy 优先、失败后的 outer EX 可重新取得、空闲后的完整性拒绝及准确 active/内容保留；两层目录 alias 也拒绝。有限夹具只证明锁与格式合同，真实窗口沿原安装生命周期任务、45 秒 driver 期限与准确退出断言另行运行。
 
-当前 macOS arm64 有 Electron Node 制品的本地窗口、配套 Service、安装生命周期和离线维护实测。迁移前的 Linux arm64 安装与 Windows x64 向导、使用锁和 Shell 证据只适用于当时的候选。新版 Linux 与 Windows Native 生命周期、最终签名制品及完整 T001—T114/E01—E14 仍需各自的实际证据。版本 smoke 只核 executable 和引擎，报告 `mainLifecycleQualified:false`。归档 SHA 和 manifest 提供完整性校验，发布者认证由签名和适用的平台流程核验。
+当前 macOS arm64 有 Electron Node 制品的本地窗口、配套 Service、安装生命周期和离线维护实测。迁移前的 Linux arm64 安装与 Windows x64 向导、使用锁和 Shell 证据只适用于当时的候选。新版 Windows Native 生命周期、最终签名制品及完整 T001—T114/E01—E14 仍需各自的实际证据。版本 smoke 只核 executable 和引擎，报告 `mainLifecycleQualified:false`。归档 SHA 和 manifest 提供完整性校验，发布者认证由签名和适用的平台流程核验。
 
 完整闭包、双 prefix nonce CAS 和父 shell cache 的持久理由见[Native 登记决定](../../../.agents/notes/implemented/architecture/2026-10-04-native-complete-closure-and-cli-registration.md)；Node/Bun 引擎独立测量见[SQLite 选择决定](../../../.agents/notes/implemented/architecture/2026-10-04-selected-sqlite-engine-and-worker-identity.md)。Note 状态不能替代上述平台和发布证据。
-
 
 ### Google 连接的首发与内测制品
 

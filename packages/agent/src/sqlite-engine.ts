@@ -161,11 +161,9 @@ export function verifySqliteEngineAsset(selection: SqliteEngineSelection): Verif
       const expectedLibrary =
         process.platform === 'darwin'
           ? 'libsqlite3.dylib'
-          : process.platform === 'linux'
-            ? 'libsqlite3.so'
-            : process.platform === 'win32'
-              ? 'sqlite3.dll'
-              : null;
+          : process.platform === 'win32'
+            ? 'sqlite3.dll'
+            : null;
       if (manifest.library !== expectedLibrary) fail('sqlite_engine_target_mismatch');
       const library = join(root, manifest.library),
         stat = owned(library, false);

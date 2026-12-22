@@ -672,7 +672,7 @@ prepared/submitting/pending/unknown 重开后只能查询原 Command 和准确�
 
 Main 私有 UI 库使用 Electron 内置的 `node:sqlite`。在打开 Profile／UI 数据前，Main 核对引擎版本和 `sourceId` 是否与外层清单一致。Core SQLite 由 Service 和 Node SQLite Worker 校验并加载包内固定的 3.53.4 动态库，各自核对实际 `sourceId`。业务数据和恢复继续沿既有 Profile 格式及准入。 [私有 UI 库](../electron/private-data.ts) · [引擎核验](../electron/sqlite-engine.ts) · [Core SQLite](../../../packages/agent/src/sqlite-engine.README.md)
 
-归档、双 root 卸载、独立 CLI 注册和 Shell cache 由 Native 制品说明维护。此前 Linux arm64 两次有限安装验证的实际窗口均开启 Chromium 沙箱。当前平台、签名和正式发行资格按发布边界核对。 [Native 制品说明](native-release.md) · [Linux arm64 安装记录](native-release.md#linux-arm64-安装生命周期) · [发布边界](../../../docs/active/release-control.md)
+归档、双 root 卸载、独立 CLI 注册和 Shell cache 由 Native 制品说明维护。此前 Linux arm64 两次有限安装验证的实际窗口均开启 Chromium 沙箱。当前平台、签名和正式发行资格按发布边界核对。 [Native 制品说明](native-release.md) · [发布边界](../../../docs/active/release-control.md)
 
 2026-11-30 在 `882feda01` 加 Node 迁移工作树上，以 Bun 运行 macOS arm64 的[安装版 Shell 生命周期测试](../test/isolated/native-shell-lifecycle-bundle.test.ts)。真实 Electron 44.3.0 窗口从已安装候选启动，核对准确停止一个 Job 时另一个仍运行，Main 强杀后所属 Service 与进程树退出，以及 Service 强杀后保留原执行结果未确认。冷开读取同一 Store 的原记录，两次正常退出确认所属进程结束。证据限本机安装版的这些路径，平台及发行范围沿各自门禁。
 

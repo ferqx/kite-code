@@ -5,12 +5,15 @@
   "type": "module",
   "exports": {
     ".": "./src/index.tsx",
+    "./plan-review-answer": "./src/plan-review-answer.ts",
     "./browser": "./src/browser.ts",
     "./tui": "./src/tui/index.tsx",
     "./desktop": "./src/desktop/index.ts",
     "./desktop/messages": "./src/desktop/messages.ts",
     "./desktop/confirmation": "./src/desktop/confirmation.ts",
     "./desktop/session-search": "./src/desktop/SessionSearch.tsx",
+    "./desktop/dropdown-menu": "./src/desktop/components/ui/dropdown-menu.tsx",
+    "./desktop/trajectory": "./src/desktop/trajectory.ts",
     "./desktop/select": "./src/desktop/components/ui/select.tsx",
     "./desktop/image-gallery": "./src/desktop/ImageGallery.tsx",
     "./desktop/markdown": "./src/desktop/markdown-parser.ts",
@@ -21,7 +24,7 @@
     "./tui/ink": "./src/tui/ink.ts"
   },
   "scripts": {
-    "build": "bun build ./src/index.tsx ./src/browser.ts --target=browser --packages=bundle --external=react --external=react-dom --external=@kite-ai/client --outdir=dist && bun scripts/build-tui.ts --outdir=dist/tui && bun run scripts/build-desktop.ts --outdir=dist/desktop",
+    "build": "bun build ./src/index.tsx ./src/browser.ts ./src/plan-review-answer.ts --target=browser --packages=bundle --external=react --external=react-dom --external=@kite-ai/client --outdir=dist && bun scripts/build-tui.ts --outdir=dist/tui && bun run scripts/build-desktop.ts --outdir=dist/desktop",
     "typecheck": "bun check -p tsconfig.json",
     "test": "bun test ./test"
   },

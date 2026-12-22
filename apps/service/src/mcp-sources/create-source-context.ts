@@ -42,7 +42,6 @@ import {
   closedKeys,
   type Host,
   hash,
-  linuxStdioAsset,
   type McpSourceCapture,
   type McpSourceConfigurationOptions,
   object,
@@ -51,21 +50,6 @@ import {
 } from './shared';
 
 export function createSourceContext(options: McpSourceConfigurationOptions) {
-  const linuxAssets =
-    options.stdio?.linux && process.platform === 'linux'
-      ? [options.stdio.linux.initExecutable, options.stdio.linux.bubblewrapPath].map((path) =>
-          linuxStdioAsset(options.profile.profileAccessKey, path),
-        )
-      : undefined;
-  const assertLinuxAssets = () => {
-    if (!linuxAssets) return;
-    for (const original of linuxAssets) {
-      const current = linuxStdioAsset(options.profile.profileAccessKey, original.path);
-      if (mcpCanonical(current) !== mcpCanonical(original))
-        throw new McpAdapterError('mcp_stdio_asset_changed');
-    }
-  };
-
   const runtime = options.runtime;
   const profile = Object.freeze({ ...options.profile });
   const broker = createMcpCredentialBroker({
@@ -677,7 +661,6 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
     broker,
     oauthChallenges,
     rejectedAppGrants,
-    assertLinuxAssets,
     registryEnvironment,
     replacements,
     runtime,

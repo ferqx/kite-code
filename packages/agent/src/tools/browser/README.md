@@ -7,10 +7,10 @@
 - 桌面共享页使用宿主页面驱动。导航、输入、观察和释放由同一个脚本入口调用，原子操作只供内部执行。
 - 兼容 `browser.open` 仍创建受原 Operations 管理的 `browser.session` Job，返回受理身份而不是伪造启动完成。只接受 HTTP(S)，不接受凭据 URL、可执行路径、任意 CLI 参数、脚本、CDP 地址或登录状态路径。
 - 兼容 `browser.snapshot` 获取该 Session 已拥有浏览器的当前 generation／seq／元素引用；`browser.navigate`、`browser.click`、`browser.fill`、`browser.scroll` 操作准确目标，`browser.close` 请求关闭。统一入口在宿主内生成这些内部身份，不要求模型维护代次、seq 或幂等 key。
-- 原生适配在 Linux x64／arm64 使用 PID namespace，在 macOS x64／arm64 使用独占 launchd resource coalition。Linux 需要 bubblewrap 和原生 init，完整平台验证仍有待取得。macOS 复用固定 stdio guardian 资产，当前 Desktop 用同一 Electron 的 Node 模式监督独立 Browser。独立浏览器路径还需系统 Chrome／Chromium 和宿主预查；Native 共享页复用 Main 的 Electron 页面。Windows 的独立浏览器进程后端仍明确 unavailable，不降级为只杀命令行或进程组。Linux 实现与 macOS 本轮实测分别取得各自范围的证据，不相互代证。
+- 原生适配在 macOS x64／arm64 使用独占 launchd resource coalition。macOS 复用固定 stdio guardian 资产，当前 Desktop 用同一 Electron 的 Node 模式监督独立 Browser。独立浏览器路径还需系统 Chrome／Chromium 和宿主预查；Native 共享页复用 Main 的 Electron 页面。Windows 的独立浏览器进程后端仍明确 unavailable，不降级为只杀命令行或进程组。
 - 独立浏览器默认仅定位固定版本的已安装原生包、受支持系统 Chrome／Chromium 和原进程监督资产。缺失不使应用启动崩溃，也不自动下载浏览器、运行 npx 或开启外部调试端口。可信 Service 可禁用本能力；JSONC 不能供应运行时路径、策略或原始参数。
 - 0.45.1 的主包把各宿主程序拆到可选的 `@agent-browser/cli-*` 包。[资产定位](assets.ts)从主包位置解析当前目标，校验两份清单、锁定版本、可执行文件归属和非空内容。已物化的发行包直接使用包内目标文件。不会执行 npm 启动脚本或从 PATH 下载、查找替代程序。
-- Terminal 发行包复用运行时的 `agent-browser` 可执行文件选择，按目标平台、架构和 Linux libc 交付对应二进制。资源与许可见 [Terminal 制品闭包](../../../../../apps/cli/docs/terminal-release.md#制品闭包与身份)。
+- Terminal 发行包复用运行时的 `agent-browser` 可执行文件选择，按目标平台和架构 交付对应二进制。资源与许可见 [Terminal 制品闭包](../../../../../apps/cli/docs/terminal-release.md#制品闭包与身份)。
 
 内部页面和元素引用绑定当前 Store、Session、Run、页面身份、代次与观察序号。跨范围或陈旧引用在原生输入前拒绝。
 
@@ -170,11 +170,11 @@ Tool元数据区分浏览器身份与一次输入意图的key。`generation`是�
 
 版本固定的内部 foreground daemon 与私有 NDJSON 通道在此 leaf 内适配，不向 Agent 暴露。它与普通 CLI 自动后台启动不可混用，否则上游可能重启 daemon 并改变所有权。每次启动使用自有私有目录、确定版本／会话身份和完整树停止证据，不能依赖 PID 文件或原根进程退出推测 Chrome 子孙已停止。
 
-Linux PID namespace 与 macOS coalition 都是进程所有权机制，不等于网页文件系统安全沙箱；上游在部分 root／container／CI 情形会自动关闭 Chrome sandbox，原生预查拒绝这些宿主或无法核实的系统信息，不静默放宽。原生环境是固定白名单，不继承宿主认证、插件、CDP 或任意 `AGENT_BROWSER_*` 配置。每次启动独立 0700 目录，将 HOME、TMP、XDG、Profile 和下载定位到该目录；完整停止、句柄关闭和原目录身份确认后才删除，清理未知保留原 owner／目录及名额。
+macOS coalition 是进程所有权机制，不等于网页文件系统安全沙箱；上游在部分 root／container／CI 情形会自动关闭 Chrome sandbox，原生预查拒绝这些宿主或无法核实的系统信息，不静默放宽。原生环境是固定白名单，不继承宿主认证、插件、CDP 或任意 `AGENT_BROWSER_*` 配置。每次启动独立 0700 目录，将 HOME、TMP、XDG、Profile 和下载定位到该目录；完整停止、句柄关闭和原目录身份确认后才删除，清理未知保留原 owner／目录及名额。
 
-macOS 的 [owner](darwin-owner.ts)复用同包已构建的 stdio guardian，通过独立 `--browser-owner` 分支、`com.kitecode.browser.<UUID>` 注册与本次 nonce 保持 Browser 身份；没有 MCP Session、MCP Tool 或额外模型循环。Service 的直接子进程只做 broker，改变 cwd 与 launchd 启动仅发生在它内部。新 guardian 必须核独占 coalition 初始 task count=1；就绪核 broker／guardian／daemon 的准确 PID、birth、父身份及 coalition unique ID／pidversion。Darwin 的 `session_info.backgroundPid` 匹配真实 foreground daemon 的宿主 PID，Linux 仍匹配 namespace localPid。终态须原 daemon 实际 exit/reap、准确 coalition 清空、guardian 真实消失且其 exit 保持 null、原注册移除、broker exit0/reap 与双流 EOF／FD关闭；注册缺失本身不证明树停止。启动失败或清理不确定继续保留 owner、目录与名额，不以晚成功覆盖 unknown。取消期间第一个合法 ready 仍须严格验证并保存原身份，以便校验随后终态；public ready 保持拒绝，不派发业务请求。损坏／截断控制帧、终态后额外帧与伪造 guardian reap 都使结果 sticky unknown；取消超时已发布 unknown 后的迟到证据不使其恢复。独立故障回归覆盖这些边界。共享 broker 的 guardian 通道须唯一完整 terminal、有效 UTF-8、所有先前回调完成、EOF及通道关闭后才发布终态；terminal 后2秒仍缺 EOF／close 即失败并保留原资源。复用取舍见[记录](../../../../../.agents/notes/implemented/architecture/2026-10-27-darwin-browser-owned-coalition.md)。
+macOS 的 [owner](darwin-owner.ts)复用同包已构建的 stdio guardian，通过独立 `--browser-owner` 分支、`com.kitecode.browser.<UUID>` 注册与本次 nonce 保持 Browser 身份；没有 MCP Session、MCP Tool 或额外模型循环。Service 的直接子进程只做 broker，改变 cwd 与 launchd 启动仅发生在它内部。新 guardian 必须核独占 coalition 初始 task count=1；就绪核 broker／guardian／daemon 的准确 PID、birth、父身份及 coalition unique ID／pidversion。Darwin 的 `session_info.backgroundPid` 匹配真实 foreground daemon 的宿主 PID。终态须原 daemon 实际 exit/reap、准确 coalition 清空、guardian 真实消失且其 exit 保持 null、原注册移除、broker exit0/reap 与双流 EOF／FD关闭；注册缺失本身不证明树停止。启动失败或清理不确定继续保留 owner、目录与名额，不以晚成功覆盖 unknown。取消期间第一个合法 ready 仍须严格验证并保存原身份，以便校验随后终态；public ready 保持拒绝，不派发业务请求。损坏／截断控制帧、终态后额外帧与伪造 guardian reap 都使结果 sticky unknown；取消超时已发布 unknown 后的迟到证据不使其恢复。独立故障回归覆盖这些边界。共享 broker 的 guardian 通道须唯一完整 terminal、有效 UTF-8、所有先前回调完成、EOF及通道关闭后才发布终态；terminal 后2秒仍缺 EOF／close 即失败并保留原资源。复用取舍见[记录](../../../../../.agents/notes/implemented/architecture/2026-10-27-darwin-browser-owned-coalition.md)。
 
-[Darwin 目录扫描](darwin-storage.ts)使用持有父 FD 的 `fdopendir/readdir/fstatat(AT_SYMLINK_NOFOLLOW)`，仅以 `openat(O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)`进入子目录并核 dev/ino。不使用 `/dev/fd` 或绝对路径重开来模拟 Linux `/proc/self/fd`。逐项预算、32层、4096项、256MiB与500ms停止门槛保持，定期让出事件循环；关闭失败保留原句柄和动态库并使清理 sticky unknown。它是采样停止保护，不是硬配额。[真实 Darwin 回归](../../../test/isolated/browser/darwin-storage.test.ts)核 symlink、inode替换、容量及关闭未知；Linux 仍保原扫描路径。
+[Darwin 目录扫描](darwin-storage.ts)使用持有父 FD 的 `fdopendir/readdir/fstatat(AT_SYMLINK_NOFOLLOW)`，仅以 `openat(O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)`进入子目录并核 dev/ino。不使用 `/dev/fd` 或绝对路径重开来模拟 Linux `/proc/self/fd`。逐项预算、32层、4096项、256MiB与500ms停止门槛保持，定期让出事件循环；关闭失败保留原句柄和动态库并使清理 sticky unknown。它是采样停止保护，不是硬配额。[真实 Darwin 回归](../../../test/isolated/browser/darwin-storage.test.ts)核 symlink、inode替换、容量及关闭未知。
 
 [原生实现](native.ts)的当前限制如下，均不构成 OS 磁盘／内存硬配额：
 
@@ -197,7 +197,7 @@ Chrome 仅设置 32 MiB disk cache／8 MiB media cache 参数，不承诺浏览�
 
 [Controller 回归](../../../test/isolated/browser/controller.test.ts)与[真实 Runtime／SQLite 回归](../../../test/isolated/browser/runtime.test.ts)断言无副作用 Query、原 Job 生命周期、同 key 去重、外部 scope／旧 generation 拒绝、人工接管竞争、未知结果及清理保留。[原生协议回归](../../../test/isolated/browser/native.test.ts)使用替身进程监督和内存 socket，核版本／会话绑定、消息限额、沙箱拒绝、目录采样和未知清理；[资产回归](../../../test/isolated/browser/assets.test.ts)核固定依赖与包内资产。测试存在及断言范围不等于本次执行通过。
 
-[扫描故障注入](../../../test/isolated/browser/native-resources.test.ts)用独立子进程的替身句柄核 ENOENT 竞态、EACCES／打开失败、目录与文件关闭结果未知、扫描停滞后的停止与资源保留。原生协议替身另核不支持平台在创建资源前拒绝、分片 UTF-8、损坏／多余响应、派发前连接失败与派发后写入失败的区别，以及迟到就绪／成功不能复活已取消操作。加速定时器只验证决策与状态，不证明真实 OS 时限、硬配额或平台实现。Desktop 替身回归核多轮接管、换会话后迟到回调、迟到帧和丢失成功响应后仅查询原命令；不将这些测试视为实机资格。 [A→B→A 联动回归](../../../../../apps/desktop/test/isolated/agent-browser-session-runtime.test.ts)连接真实 Runtime／SQLite、NativeExtensions 与 Observer，仅替换模型、浏览器 transport 和桥接端口；A 的导航尚在派发时切到 B，不取消 A 的操作或 Job，A 在后台完成后回到同一 browserId 读取原结果，且无重复启动／派发。
+扫描故障注入（原实现已移除）用独立子进程的替身句柄核 ENOENT 竞态、EACCES／打开失败、目录与文件关闭结果未知、扫描停滞后的停止与资源保留。原生协议替身另核不支持平台在创建资源前拒绝、分片 UTF-8、损坏／多余响应、派发前连接失败与派发后写入失败的区别，以及迟到就绪／成功不能复活已取消操作。加速定时器只验证决策与状态，不证明真实 OS 时限、硬配额或平台实现。Desktop 替身回归核多轮接管、换会话后迟到回调、迟到帧和丢失成功响应后仅查询原命令；不将这些测试视为实机资格。 [A→B→A 联动回归](../../../../../apps/desktop/test/isolated/agent-browser-session-runtime.test.ts)连接真实 Runtime／SQLite、NativeExtensions 与 Observer，仅替换模型、浏览器 transport 和桥接端口；A 的导航尚在派发时切到 B，不取消 A 的操作或 Job，A 在后台完成后回到同一 browserId 读取原结果，且无重复启动／派发。
 
 [Service owner](../../../../../apps/service/README.md#受管-browser-默认装配)维护默认目录、禁用硬上限、恢复配置摘要与私有目录保护；[Native owner](../../../../../apps/desktop/docs/conversation.md#agent-浏览器观察与人工操作)维护同一 Main 观察身份、隐藏与卸载、选择备注和准确命令结果查询。
 

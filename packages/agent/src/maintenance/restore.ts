@@ -52,7 +52,7 @@ import {
 import { restoreWorkingFiles } from './working-files';
 
 function supported() {
-  if (!['darwin', 'linux', 'win32'].includes(process.platform))
+  if (!['darwin', 'win32'].includes(process.platform))
     throw new MaintenanceError('maintenance_platform_unsupported');
 }
 function digestTree(directory: string): string {

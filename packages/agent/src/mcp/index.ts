@@ -1455,7 +1455,6 @@ export {
   type McpStdioPortOptions,
   mcpRegistryLocalLauncherAsset,
   mcpStdioGuardianAsset,
-  mcpStdioLinuxAssets,
 } from './stdio-port';
 export {
   decodeMcpStdioProcessEvidence,

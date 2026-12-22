@@ -26,7 +26,7 @@ Kite Code 是 provider-neutral 系统。当前默认 Service 的手动模型来�
 
 Service 私下读取可信宿主提供的本机凭据。客户端、项目配置和公开 HTTP 接口无权指定认证路径或请求目标。只读连接只发布非秘密模型事实，按认证来源和实际账户绑定路由与保存的私有推理状态。同账户令牌轮换可延续，账户或来源变化使用新绑定。凭据损坏、过期或不可读时保留原错误。 [Service 凭据边界](../../apps/service/README.md#本机凭据与模型绑定)
 
-自定义宿主的文件保护范围由可信装配明确提供。Linux 对明确保护的文件核实专用目录身份及轮换后的边界。Windows 桌面端 paired launcher 继承主进程全部环境变量，包括已有的模型凭据。其他 paired 启动仍使用白名单。 [Shell 保护边界](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码) [Service 代理与启动](../../apps/service/README.md)
+自定义宿主的文件保护范围由可信装配明确提供。Windows 桌面端 paired launcher 继承主进程全部环境变量，包括已有的模型凭据。其他 paired 启动仍使用白名单。 [Shell 保护边界](../../packages/agent/src/jobs/README.md) [Service 代理与启动](../../apps/service/README.md)
 
 ## Model Surface V1 与唯一 Gateway
 
@@ -62,7 +62,6 @@ Builtin catalog 与 dynamic MCP overlay；App subagent adapter 只注入 callbac
 coordinator、direct model caller 与 fallback 均不存在。RM-16 最终 manifest/docs/journey/fault/soak Gate 已全部通过。
 
 Gateway 在持久 attempt acknowledgement 后、调用 Provider transport 的最后入口再次核对取消信号；取消先到时不发送 HTTP 请求。若请求已经送出，取消只保证本地执行和迟到流回调停止接纳，不能宣称服务商已停止或用量已知。Service 在同一取消事务中终结该模型调用并保留 unknown 用量；空间删除只在本地事件通道、Run、effect 与执行权清理已确认时进行，父 Run 的 unknown 仅允许由准确的已取消 child terminal receipt 和模型预算关联解释。
-
 
 已删除的模型 Provider admission 不再有生产者或调用链，但旧会话仍可读。兼容范围只有两个已知旧事实：
 `provider.admission_status` 作为 reducer 无副作用的诊断事件回放，旧 `model.invocation_prepared.admission` 作为

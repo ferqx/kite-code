@@ -1,6 +1,7 @@
-import { ClientError, decodeResponse } from './decode';
+import { ClientError } from './client-error';
 import type { ModelOutputSnapshot } from './generated/api';
 import { canonicalModelBody, digestModelBody, readVerifiedModelBody } from './model-input';
+import { decodeSnapshot } from './snapshot-response';
 import { parseCursorSequence } from './sse';
 
 /** A prefix is readable history, never a complete response or usable partial Tool arguments. */
@@ -26,7 +27,7 @@ export async function verifyModelOutputSnapshot(
   } catch {
     throw new ClientError('invalid_response');
   }
-  const snapshot = decodeResponse('ModelOutputSnapshot', copy);
+  const snapshot = decodeSnapshot('ModelOutputSnapshot', copy);
   parseCursorSequence(snapshot.rootWorkSeq);
   parseCursorSequence(snapshot.snapshotCursor);
   const encoder = new TextEncoder();

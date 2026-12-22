@@ -16,8 +16,6 @@ Windows Git Bash 的只读 Git 快速路径限单条查询。组合命令需要 
 
 技能搜索与加载使用只读能力。旧版对话安装工具及其专用任务授权分支已经移除。技能安装程序通过普通 Shell 和文件权限执行。旧授权标记不能用于新操作。
 
-
-
 `createPermissionPolicy` 先读取并校验本次 policy，再将隔离副本作为可选第二参数传给 `describeCapability`；旧单参描述器兼容。描述器据此判断当前模式，不二次读取宿主偏好，修改副本也不能改变本次模式、能力集合、信任或 controlReads。Planning 审批前只做无模式的能力分类，该元数据读取不生成领域范围候选。业务条件由 Planning owner 提供，`createBusinessPermissionPolicy` 只组合 `current` 与 `gate`；批准不产生模式 ceiling。范围候选直接合成原真实权限参与方的全部稳定策略绑定，不另构造一份随后丢弃的完整权限决定；已经 allowed 的参与方和独立 checker 仍保留。接口与回归见[策略](index.ts)、[约束](constraints.ts)、[副本隔离测试](../../test/isolated/permissions/policy.test.ts)和[业务门禁组合测试](../../test/isolated/permissions/constraints.test.ts)。
 
 MCP 资源读取和提示词获取的自动审批可携带 [原目录回执](../mcp/model-reference.ts) 中的受限元数据。仅同会话、原已派发且成功的对应目录执行、版本、修订和引用精确匹配时，传递服务器 ID、目录执行 ID、原引用及格式受限的资源 URI 或提示词名。目录数据不可信，不授予权限，实际调用仍核验完整绑定。
@@ -192,7 +190,7 @@ Windows Git Shell 的原装进程以当前 Windows 用户身份执行并逐次�
 
 Shell 工厂通过本包既有 `@kite-ai/agent/jobs/shell` 与 `/shell` 公共入口装配，保留 Job 的独立构建和资产位置。这里用包内相对导入会使 Bun splitting 将 supervisor 定位函数提升到根共享 chunk，破坏基于 `import.meta.url` 的原相对路径；真实源码树外制品测试已证此失败。保留 public entry，而非增加资产回退或放宽校验。
 
-默认普通 Shell 不再自动添加路径保护，风险材料读取也不因 Profile/config/运行资产位置额外拒绝；仍仅捕获原 Workspace 内有限直接脚本并核资产身份，现有非常危险系统命令兜底保持。自定义可信 host 显式指定的 `protectedRoots` 和 `protectedFiles` 仍限制审核材料读取，受保护脚本不向审核模型提供正文。[脚本读取回归](../../test/isolated/permissions/shell-review-paths.test.ts)同时覆盖普通文件和工作区外文件。`protectedRoots` 只接受目录；可缺失或正常轮换的私有认证名称独立经 `protectedFiles` 交给同一 Jobs 边界，既不读取秘密正文，也不改变授权或恢复语义。macOS 核父目录身份并在 Seatbelt 持续拒绝准确名称；Linux 沿原 namespace 保护专用物理认证目录，保留正常 Shell，冻结 qualification 为 `linux_owned_pid_namespace_bubblewrap_private_directories`。缺失目录仅在真正已授权 Job 派发时受控预留，宽根重叠或可重定向来源仅拒绝原 Job，不是普通 Run 的全局门禁。详情与实际环境归[Jobs owner](../jobs/README.md#linux-宿主与严格补偿源码)。
+默认普通 Shell 不再自动添加路径保护，风险材料读取也不因 Profile/config/运行资产位置额外拒绝；仍仅捕获原 Workspace 内有限直接脚本并核资产身份，现有非常危险系统命令兜底保持。自定义可信 host 显式指定的 `protectedRoots` 和 `protectedFiles` 仍限制审核材料读取，受保护脚本不向审核模型提供正文。[脚本读取回归](../../test/isolated/permissions/shell-review-paths.test.ts)同时覆盖普通文件和工作区外文件。`protectedRoots` 只接受目录；可缺失或正常轮换的私有认证名称独立经 `protectedFiles` 交给同一 Jobs 边界，既不读取秘密正文，也不改变授权或恢复语义。macOS 核父目录身份并在 Seatbelt 持续拒绝准确名称。
 
 macOS 普通 Shell 将启动目录与写入范围独立传给 Seatbelt。受限写入仍以可信会话当前的工作区或已选工作树为根，并保留原任务专属临时目录；命令的工作目录不改变这个授权根。已核准的 Full、读取范围及网络范围保持不变。
 
@@ -342,11 +340,9 @@ macOS新worker首次装配固定经过系统所有权、祖先无链接/非group
 
 Worktree create省略path时，可信Host默认根为homedir()下`.kite-code/worktrees`；默认根不改变filesystem申请或父子权限交集。原调用意图保省略状态，默认目标另行冻结；SQLite从准确原Run的root／child Shell资产配置核完整configurationIdentity、默认根、稳定目标和原步骤，继续在最终派发核原批准、完整prepared输出、取消与期限。临时路径策略见[共享helper](worktree-path-policy.ts)，Shell创建约束由模型指导表达，不新增AST兜底或任意脚本拦截承诺。
 
-
 2026-11-06，macOS／Bun1.4.4 当前工作树：以 `bun test --parallel=1 --max-concurrency=1` 完整执行权限 policy、grant-policy、auto-check、constraints、Execution/Store grants、输入事务、完成边界及 child/bindings 九份文件，114项／1582断言通过；全仓 typecheck、文档结构与影响检查通过。新版回归核新正文和新完整 revision 的 edit→write 稳定绑定、第三定义拒绝、allowed 一方不支持时仅单次、独立 checker 继续且其拒绝零效果、未声明覆盖时仍保独立人工、解释器绑定必须全方一致、准确 Session 隔离和最终 epoch 竞争。精确入口及验证边界归[grant owner](../storage/sqlite/permission-grants.README.md)；固定模型、SQLite 与本机结果不代替真实模型性能、客户端全过程或其他平台资格。
 
 默认 Service 的 Auto 普通工作区 `read_file` 免模型审核；普通外部文本先通过完整硬门禁私有读取，实际缺失直接反馈，存在正文须通过原审核与最终派发才释放。`write_file/edit_file` 和原有特殊文件范围的审核规则保持。Files 通过内部 capability 的 `autoTimeoutScope:stop` 选择已有 `stopOnTimeout` 派发合同；该值参与权限 revision，父子交集保留停止要求。需要审核的调用在批准前不释放正文或执行写入，拒绝、取消或审核超时均丢弃私有快照；统一有界重试及技术失败停止规则见下节；不改变持久化协议或工具版本。具体路径范围与原生基线检查见 [Files owner](../tools/files/README.md)。
-
 
 ### 有界审批模型重试
 

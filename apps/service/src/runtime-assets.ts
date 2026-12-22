@@ -307,7 +307,7 @@ export function parseTerminalBundleManifest(
     !closed(value.target, ['platform', 'arch']) ||
     typeof value.target.platform !== 'string' ||
     typeof value.target.arch !== 'string' ||
-    !['darwin', 'linux', 'win32'].includes(value.target.platform) ||
+    !['darwin', 'win32'].includes(value.target.platform) ||
     !['x64', 'arm64'].includes(value.target.arch) ||
     (electron
       ? !closed(value.electronRuntime, ['version', 'nodeVersion']) ||

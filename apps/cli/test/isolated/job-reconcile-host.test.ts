@@ -19,7 +19,7 @@ import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 import { createLedgerExtension } from '../fixtures/job-reconcile-ledger';
 
 const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-const nativeTest = ['darwin', 'linux'].includes(process.platform) ? test : test.skip;
+const nativeTest = process.platform === 'darwin' ? test : test.skip;
 async function until(check: () => Promise<boolean>) {
   const deadline = Date.now() + 8000;
   while (!(await check())) {

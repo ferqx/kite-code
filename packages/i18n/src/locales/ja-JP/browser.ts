@@ -123,8 +123,7 @@ export default {
   'livePageView': 'リアルタイムのページ画面',
   'couldNotDecodeTheFrameSelectionUnavailable': '画面をデコードできないため、選択できません。',
   'noViewAvailableYet': 'まだ画面がありません。',
-  'theAgentBrowserIsNotSupportedOn':
-    'この環境ではエージェントブラウザーを利用できません。必要なプロセス監視に対応しているのは現在 Linux のみです。',
+  'theAgentBrowserIsNotSupportedOn': 'この環境ではエージェントブラウザーを利用できません。',
   'theHostDisabledTheAgentBrowser': 'ホストがエージェントブラウザーを無効にしています。',
   'agentBrowserRuntimeUnavailable': 'エージェントブラウザーの実行環境を利用できません。',
   'noUsableChromeOrChromiumBrowserFound': '使用可能な Chrome または Chromium が見つかりません。',

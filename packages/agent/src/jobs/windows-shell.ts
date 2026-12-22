@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ import type {
 import { JobStartError } from '../extensions';
 import { dlopen, ptr } from '../platform/native-ffi';
 import {
+  startWindowsOwnedChild,
   type WindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
@@ -49,12 +50,16 @@ import {
   type WindowsPowerShell,
   windowsSystemDirectory,
 } from './windows-powershell';
-import { acquireWindowsRunner, runnerStamp } from './windows-runner-pool';
 import {
   enableWindowsShellDiagnosticPublisher,
   parseNativeShellPreparation,
   windowsShellDiagnostic,
 } from './windows-shell-diagnostics';
+
+export function runnerStamp(executable: string) {
+  const stat = lstatSync(executable, { bigint: true });
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.size, stat.mtimeNs].join(':');
+}
 
 const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 const protocol = 7;
@@ -173,7 +178,6 @@ export async function windowsShellAssets(
   preference: DesktopShellPreference = 'git-bash',
 ): Promise<{
   runner: string;
-  verifiedRunner: { executable: string; stamp: string; digest: string };
   shell: string;
   windows: WindowsShellBackend & { stateRoot: string };
 }> {
@@ -192,11 +196,6 @@ export async function windowsShellAssets(
   )
     throw Error('windows_shell_asset_invalid');
   const runner = join(root, 'kite-windows-runner.exe');
-  const verifiedRunner = {
-    executable: runner,
-    stamp: runnerStamp(runner),
-    digest: manifest.files['kite-windows-runner.exe'],
-  };
   for (const [file, hash] of Object.entries(manifest.files))
     if (digest(join(root, file)) !== hash) throw Error('windows_shell_asset_changed');
   const powerShellAssets = async (gitExecutable?: string) => {
@@ -212,7 +211,6 @@ export async function windowsShellAssets(
     privateDirectory(stateRoot);
     return {
       runner,
-      verifiedRunner,
       shell: powerShell.executable.canonical,
       windows: { kind: 'powershell' as const, stateRoot, powerShell, gitExecutable },
     };
@@ -228,7 +226,6 @@ export async function windowsShellAssets(
     privateDirectory(stateRoot);
     return {
       runner,
-      verifiedRunner,
       shell: bash.shell,
       windows: {
         kind: 'native-git-bash',
@@ -806,12 +803,18 @@ async function createWindowsShellJobBackend(
       };
       let owner: WindowsOwnedChild;
       try {
-        owner = acquireWindowsRunner(
-          options.supervisorPath,
-          options.stateRoot,
-          options.cwd,
-          options.expectedSupervisorDigest,
-        );
+        owner = startWindowsOwnedChild({
+          executable: options.supervisorPath,
+          argv: [],
+          cwd: options.cwd,
+          env: Object.fromEntries(
+            Object.entries({
+              ...process.env,
+              KITE_WINDOWS_RESTRICTED_TOKEN_STATE_DIR: options.stateRoot,
+            }).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+          ),
+          stdin: 'pipe',
+        });
         diagnostic?.mark('runnerSpawned');
       } catch (error) {
         if (error instanceof WindowsOwnedChildStartError) {

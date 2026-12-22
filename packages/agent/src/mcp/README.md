@@ -1,6 +1,6 @@
 # MCP leaf
 
-Native 用户设置通过 [management-transport](management-transport.ts)使用明确的 `owner:user` binding：原 Store、subject、HostMutation command／requestDigest、server、scopeId 与配置摘要，不伪造 Session／Execution。原 `createMcpStdioTransportPort` 继续只接受 Session Job binding；`createUserMcpStdioTransportPort` 是独立显式入口，共用真实 guardian 与停止证明。用户端口只允许 initialize、工具目录与必要协议控制，拒绝工具调用、资源、prompt 和 Task 执行。Linux／Darwin 的原所属进程证据保明确 owner；冷记录不重标 Session。实际用户管理归[Service owner](../../../../apps/service/README.md#http-oauth-与原认证结果)，新的分支不代证其他平台资格。
+Native 用户设置通过 [management-transport](management-transport.ts)使用明确的 `owner:user` binding：原 Store、subject、HostMutation command／requestDigest、server、scopeId 与配置摘要，不伪造 Session／Execution。原 `createMcpStdioTransportPort` 继续只接受 Session Job binding；`createUserMcpStdioTransportPort` 是独立显式入口，共用真实 guardian 与停止证明。用户端口只允许 initialize、工具目录与必要协议控制，拒绝工具调用、资源、prompt 和 Task 执行。macOS 的原所属进程证据保明确 owner；冷记录不重标 Session。实际用户管理归[Service owner](../../../../apps/service/README.md#http-oauth-与原认证结果)，新的分支不代证其他平台资格。
 
 普通工具在搜索命中后由运行时核对当前定义，下一次请求声明完整参数结构。模型按实际声明直接调用。精简回执包含准确的 `name`、来源、最多 240 个字符的描述、可选标题和 `next_step`，按需工具带 `loading: on_demand`，不重复输入结构，也不把内部的可用性标记交给模型。无匹配、来源尚未连接及结果不完整分别给出处理方式。模型协议适配见[工具发现](../../../ai/README.md#动态工具发现)。
 
@@ -168,7 +168,7 @@ root 原字节 SHA 即 indexDigest，节点不含自身 digest。Entry 的 label
 
 ## 显式 stdio guardian port
 
-公共 MCP leaf 导出 [createMcpStdioTransportPort](stdio-port.ts)、`McpStdioPortOptions`、`McpStdioPortError`、`mcpStdioGuardianAsset()` 和显式 `mcpStdioLinuxAssets()`，只读类型另含 `McpStdioWindowsEvidence`／`McpStdioLinuxEvidence`。宿主固定完整 server 配置、监管运行时和业务命令的绝对路径、cwd、env 名单与必要的 `admit(binding,{signal})`；import/factory 不读取文件或 spawn，显式资产 locator 只定位构建资产。`open` 在真实 Job 派发后核实原 Store/Session/execution/configDigest/scope，并调用可信最后准入，之后才启动本平台私有 owner。该 port 不自动发现用户凭据或继承环境；秘密、proxy、loader 和 runtime 注入 env 名称被拒绝。准入回调仍须核实实际 SQL Job identity、当前授权及宿主执行资格。
+公共 MCP leaf 导出 [createMcpStdioTransportPort](stdio-port.ts)、`McpStdioPortOptions`、`McpStdioPortError`、`mcpStdioGuardianAsset()`，只读类型另含 `McpStdioWindowsEvidence`／`McpStdioLinuxEvidence`。宿主固定完整 server 配置、监管运行时和业务命令的绝对路径、cwd、env 名单与必要的 `admit(binding,{signal})`；import/factory 不读取文件或 spawn，显式资产 locator 只定位构建资产。`open` 在真实 Job 派发后核实原 Store/Session/execution/configDigest/scope，并调用可信最后准入，之后才启动本平台私有 owner。该 port 不自动发现用户凭据或继承环境；秘密、proxy、loader 和 runtime 注入 env 名称被拒绝。准入回调仍须核实实际 SQL Job identity、当前授权及宿主执行资格。
 
 同一已打包stdio guardian资产也供[Darwin Browser owner](../tools/browser/README.md)复用原生程序监督：独立Browser启动分支、nonce与launchd label保持各自所有权，不创建或借用MCP连接／Tool权限。Browser显式启用64KiB组合输出停止门槛；普通MCP未提供该可选门槛时继续原stdout frame与stderr预算。
 
@@ -180,11 +180,11 @@ guardian 使用有界 JSON-RPC frame、控制队列、排队写和 stderr 排空
 
 证据沿原 nonce／sequence 私有控制帧交接，两层 sequence 连续核对；terminal不能替换 ready 的原 PID／birth／label。port 的同步 getter 返回复制并递归冻结的数据；[lifecycle](lifecycle.ts)在原 Job progress／terminal details 写入前重核全部绑定与 owner。没有 getter保原字段；throw／非法只记有限 `ownedProcessesUnavailable`，不改变原监督事实。未生成出生或 exit时保 null／unavailable，error／pipe EOF 不充作 reap；原生读取失败仅在 kill0 返回 ESRCH时确认 absent。codec拒额外字段、外域身份、reap后alive或非法count；配置、nonce和秘密不入收据。
 
-macOS coalition 后端已有运行证据；Windows／Linux 已接下述独立原 Job／namespace 源码，仍缺实际平台资格。本次所属后代停止不承诺阻止网络或由其他外部 owner代启动的 daemon，也不证明整个Runtime资源、CPU／内存限制或跨平台资格。[原 stdio 整文件](../../test/isolated/mcp/stdio-port.test.ts)保全部原7整例、断言和期限；原自然退出例实际核 detached grandchild 的出生／PPID1／不同PGID及外部进程树仍存活。实际结果和启动失败记录归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10正式-mcp-完整所属进程树与旧组路径退役)。持久取舍归[决定记录](../../../../.agents/notes/implemented/architecture/2026-10-10-macos-mcp-owned-coalition.md)。
+macOS coalition 后端已有运行证据；Windows 已接下述原 Job 后端，仍缺实际平台资格。本次所属后代停止不承诺阻止网络或由其他外部 owner代启动的 daemon，也不证明整个Runtime资源、CPU／内存限制或跨平台资格。[原 stdio 整文件](../../test/isolated/mcp/stdio-port.test.ts)保全部原7整例、断言和期限；原自然退出例实际核 detached grandchild 的出生／PPID1／不同PGID及外部进程树仍存活。实际结果和启动失败记录归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10正式-mcp-完整所属进程树与旧组路径退役)。持久取舍归[决定记录](../../../../.agents/notes/implemented/architecture/2026-10-10-macos-mcp-owned-coalition.md)。
 
 Agent manifest 的资产构建脚本[build-assets.ts](build-assets.ts)生成 `dist/mcp/stdio-guardian.js`、`dist/mcp/windows-stdio-guardian.js`、纯计算 `dist/mcp/schema-worker.js` 及其 SHA-256 文件。Darwin 前者仍担任 private broker或明确的launchd guardian，Windows 只选后者；`mcpStdioGuardianAsset()`只定位同包原 `.js`，缺资产失败，不回退 `.ts`。[源码树外包整例](../../../../tests/isolated/unified-agent/built-package.test.ts)沿真实 Model／SDK执行一次 Tool、原 Session取消、三角色及树证明、维护 A→B后原完整结果／输出冷读零重放。[installed默认Service恢复链](../../../../tests/isolated/unified-agent/profile-mcp-restore.test.ts)沿新Store明确连接、Session取消、Service退出及cold GET，独立libproc核出生和PPID，保原Job／输出／cursor及Model0。正式默认caller已切换到此后端；旧stdio negative-PGID停止路径已删除，Shell原组／held-root合同另行保留。以上实际 macOS 资格不外推下方 Windows 源码。
 
-启动准备失败与完整 transport 停止分别核对：原目录已经归 broker，listen／plist／bootstrap 失败须保首因并收尾，bootstrap 回复未确认不证明未登记；准确控制关闭及标签清理规则归[共享 platform owner](../platform/README.md#shell-guardian-与-macos-confinement)。本机原 stdio 七整例、共享 Shell 和独立源码树外默认 Source／SDK Tool／取消／Service退出／维护恢复消费者已按本轮完整文件验收，准确失败与证据见[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-mcp-stdio-完整连接与正常退出)。公开连接／RPC取消／原 Session stop／cold零重放合同保持，旧 negative-PGID 路径仍退役；该有限 macOS 闭合不代整体 MCP、Win／Linux、RSS 或阶段资格。
+启动准备失败与完整 transport 停止分别核对：原目录已经归 broker，listen／plist／bootstrap 失败须保首因并收尾，bootstrap 回复未确认不证明未登记；准确控制关闭及标签清理规则归[共享 platform owner](../platform/README.md#shell-guardian-与-macos-confinement)。本机原 stdio 七整例、共享 Shell 和独立源码树外默认 Source／SDK Tool／取消／Service退出／维护恢复消费者已按本轮完整文件验收，准确失败与证据见[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-mcp-stdio-完整连接与正常退出)。公开连接／RPC取消／原 Session stop／cold零重放合同保持，旧 negative-PGID 路径仍退役；该有限 macOS 闭合不代整体 MCP、Windows、RSS 或阶段资格。
 
 后续完整默认暴露原bootstrap夹具marker的准备竞争：直接写JSON时文件已可见，父级只等存在即parse可能读到未写完内容。只将真实launchd guardian的同一私有目录marker改为完整临时文件写完后rename发布；原父读取、broker／guardian出生身份、bootstrap登记、真实EOF／SIGKILL、准确后代停止与无关进程存活、标签移除、unknown和全部期限／断言保持。生产port／guardian／公开协议未变，准确新失败与原七整例／完整默认收束归[后续进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11native-完整历史校准与正文解析)，不扩展未证marker风险矩阵或外推平台资格。
 
@@ -206,27 +206,7 @@ closed v3／`windows-job-members` 保原六字段 binding、owner、guardian 原
 
 [有限 owner 控制流](../../test/isolated/jobs/windows-owned-child.test.ts)与[port／codec](../../test/isolated/mcp/windows-stdio-port.test.ts)在本机验证 private ABI mock、原 binding、startup／cancel／closeUnknown；真实 Windows 用例保原平台 skip，尚未执行。[正式封装消费者](../../../../apps/service/test/isolated/mcp-source-packaged-default.test.ts)核两个 guardian 进入完整候选、默认 Profile 来源→原 SQL Job→Tool→Session cancel→cold 原 C／E／完整 output 零 Provider／RPC，并在 Windows 分支要求 v3／原 FILETIME／空树／observationClosed。本机实际 macOS 成功只证明该邻接与封装消费，Windows Job／HANDLE／pipe、installed 版本切换／维护恢复和全部正式客户端资格仍待既定实机验证，当前不得宣布平台或阶段退出。持久取舍归[Windows Note](../../../../.agents/notes/proposed/architecture/2026-10-10-windows-mcp-job-ownership.md)。
 
-## Linux stdio 所属 namespace
-
-[Linux transport](linux-stdio-port.ts)使用独立[direct-program owner](../platform/process/linux-owned-program.ts)和固定[原生 init](../../native/linux-stdio-init.c)。可信 Bubblewrap 建立 user／PID namespace、init为PID1，原宿主文件与设备、网络保持；原 command／argv／cwd／env直接execve，MCP不消费Shellmode／`-c`／文件或网络沙箱规则。fd0为真实业务stdin，fd3为私有控制，fd4以`KITEMCP1`交接完整配置，字段／严格UTF-8／NUL／EOF／原close有界核验；配置、环境和路径不入argv或冷证据。业务只继承0／1／2，清capability后执行。
-
-Service持原wrapper、SCM credentials、init／root pidfd和namespace FD，以原birth／父链／NSpid映射核namespace→P→held root→G交接。stdout按SDK帧完整UTF-8解析，stderr、启动队列和pending write保持既有有限预算。`writeStdin(bytes,beforeWrite?)`在ready等待之后同步执行可信来源／原binding／signal复核，随后直接入队，中间零await；失效保零RPC。cancel使用独立控制，不等待业务写；取消诱发的合法EPIPE／stream-close仍使原write拒绝，由严格停止合取决定owner结果。
-
-只有原root WNOWAIT／waitpid／raw status一致、namespace ECHILD、init／root原pidfd死亡、wrapper实际exit0／close／双EOF、stdin及配置真实关闭、pending write收束和全部原FD确认关闭才`ended`。启动清理unknown交回原facade，首unknown强持owner与证据、迟到terminal不升级。closed v4／`mcp-owned-pid-namespace`核原六字段scope和这些有限事实；[纯decoder](linux-stdio-process-evidence.ts)不加载FFI／读`/proc`／重开FD／连接，旧v1／v2／v3语义保持。
-
-unknown-owner的固定stderr诊断与Shell init共用相同的准确长度／EINTR／短写错误边界；原无限等待、零完成receipt与FORTIFY／Werror保持，见[诊断与构建验证](../jobs/README.md#linux-宿主与严格补偿源码)。
-
-Linux构建脚本生成并核x64／arm64 ELF `dist/mcp/linux-stdio-init`；显式`mcpStdioLinuxAssets()`定位本包原资产及canonical Bubblewrap，没有源码或安装机编译fallback。正式[Service assembler](../../../../apps/service/src/process-service.ts)沿原Source选择它；[来源工厂](../../../../apps/service/src/mcp-source-configuration.ts)在明确资产装配、resolve／admit／最后wire边界核原完整字节／EOF／devino／mode／mtime／ctime。原资产FD关闭unknown保首错与原对象、不重试，内部Profile门禁接现有装配cleanup及beforeResourceClose，阻正常Store／Profile／candidate释放，cleanup不依赖freshness。
-
-[owner整文件](../../test/isolated/mcp/linux-owned-program.test.ts)、[SDK／cold整文件](../../test/isolated/mcp/linux-stdio-port.test.ts)和[Service新FD整文件](../../../../apps/service/test/isolated/mcp-linux-source-assets.test.ts)仅证明本机private ABI mock、完整原RPC、wire漂移零入队、取消写错误及关闭／unknown控制流。[正式封装整例](../../../../apps/service/test/isolated/mcp-source-packaged-default.test.ts)保原180s／12s、Mac／Windows断言，Linux分支要求真正构建资产、原namespace host身份、完整终态和cold原C／E／output／cursor、零Provider／RPC。Linux native owner和正式整链缺compiler／Bubblewrap或真实失败必须失败；只有非Linux条件skip。实际Linux、installed版本／维护及全部客户端资格仍待重构后验收，本机macOS邻接不代其资格；持久边界归[Linux MCP提案](../../../../.agents/notes/proposed/architecture/2026-10-10-linux-mcp-owned-pid-namespace.md)。
-
-[Service HTTP port](../../../../apps/service/src/mcp-http-port.ts)提供另一显式 trusted transport：完整 DNS 候选核验、socket 地址 pinning、原 Host/TLS servername、禁止 redirect/proxy 继承和有界取消/关闭。秘密 headers 由宿主注入，不进入 lifecycle 固定配置或目录；仍必须提供真实 Job 准入。它与 stdio port 的资格分别验证，不能由低层 adapter 的默认 fetch 推导。
-
-公共 `./mcp` leaf 同时导出纯 `decodeMcpStdioProcessEvidence`；冷消费者只解码原记录，不调用原生观察、signal 或 spawn。正式 port 在 READY 私有帧的 broker PID／parent／birth 验证后实际读取其内核状态，保存当时的 alive／reused／absent／unavailable；不再固定写 unavailable，也不由出生记录推定仍存活。原 terminal 的实际 exit／close／reap 和 guardian exit:null 合同保持。
-
-三平台[原完整 Soak 的 stdio 场景](../../../../tests/fixtures/unified-agent/soak/mcp-owned-stdio.ts)现均接默认 `mcp.json` Source、Core 准入和 connection Job：真实 SDK 依次调用 sources.list、connect 和原远端 Tool，server exit7 后原 Tool 保 outcome_unknown。连接 Job 归独立 operation.job Command、runId:null；connect／call Tool 沿原用户 Run，身份取自真实 Store Execution。原 progress／terminal 经公开 decoder 和[有限交接校验](../../../../scripts/runtime/unified-soak-mcp-handoff.ts)核同平台、binding、原 ready→terminal 身份：macOS v2 三角色／coalition，Windows v3 原 FILETIME／root wait／Job0／guardian 实际 reap 与观察关闭，Linux v4 原 namespace／init-root 身份、root wait7／raw1792、wrapper exit0／双 EOF／FD全闭。cold 公共 GET 保三个完整 Execution、两个原 Command、Run、全部 Job 输出和 View，所属 Store 补核公开 DTO 不包含的原 reference；cursor 与 Provider 次数不增长。
-
-[原场景调用者](../../../../tests/fixtures/unified-agent/soak/cases.ts)已删除非macOS直接stdio adapter诊断回退，原四项行为断言迁入同一正式Source；HTTP catalogue drift／release保持。compiled probe只定位父runner同候选的built guardian、实际运行时及Linux init，不源码回退或现场编译，缺资产或owner失败保原失败。`cleanupConfirmed`须原Source完整关闭及相邻fixture关闭均确认，原生unknown不被旧adapter关闭覆盖。报告中出现交接即核全部point；formal还拒绝缺原Job交接，旧无字段CI只保诊断范围。当前Mac有限运行证据不代Win/Linux原生及installed资格。报告只授予原 MCP connection Job 的有限证据，完整资源资格归[Runtime 边界](../../../../docs/active/runtime-resilience-qualification.md)。
+历史 Linux stdio 证据只保留解码与终态核对，不参与新连接或进程启动。
 
 ## 连接 transport 凭据 broker
 
@@ -307,7 +287,7 @@ Service 的专用只读 `mcp.server.locations` v1 Query 另提供已核实的固
 
 [私有来源 leaf](../config/mcp-sources.ts)读取选定 Profile 的 `mcp.json` 和实际 canonical Workspace 的 `.kite-code/mcp.json`；[配置 owner](../config/README.md)定义完整 ETag、项目遮蔽、可信变量、approval/auth binding metadata 与锁内 CAS。MCP Runtime 不读旧 home，不使用 ambient env，不接受 raw 配置中的自报授权。raw、归一化 transport 和安全 registry 摘要独立保存；`source.admitted` 只表示来源装配资格。
 
-[Service source factory](../../../../apps/service/src/mcp-source-configuration.ts)以晚绑定的实际 Runtime 读取 Store/Session/Workspace/Execution；仅明确注入的Linux原生资产在装配时核完整只读seal，用户来源／凭据与transport仍不在构造时读取或执行。Host 的一般 JSONC 命名选择只收窄已 admitted 来源；字段 absent 默认选 raw enabled 来源，显式空集合选择零项。静态 programmatic registration 保持原 Job；动态来源统一使用 `mcp.source.connection@1`，避免与合法 programmatic ID `source` 对应的 `mcp.connection.source` 冲突。持久 Job input 只含 safe server/config/capture digest、原 Store、key、bootstrap ID、实际父 Execution ID/input digest，不含 URL、command/env、Bearer ref 或 private source。
+[Service source factory](../../../../apps/service/src/mcp-source-configuration.ts)以晚绑定的实际 Runtime 读取 Store/Session/Workspace/Execution；用户来源／凭据与transport仍不在构造时读取或执行。Host 的一般 JSONC 命名选择只收窄已 admitted 来源；字段 absent 默认选 raw enabled 来源，显式空集合选择零项。静态 programmatic registration 保持原 Job；动态来源统一使用 `mcp.source.connection@1`，避免与合法 programmatic ID `source` 对应的 `mcp.connection.source` 冲突。持久 Job input 只含 safe server/config/capture digest、原 Store、key、bootstrap ID、实际父 Execution ID/input digest，不含 URL、command/env、Bearer ref 或 private source。
 
 自动审核下，新的 Run 为动态 STDIO 来源的同一次已批准连接建立所有者证明。父 Tool 与实际派生的打开连接 Job 具有相同的保守外部／未知效果，精确匹配原父执行、来源选择、捕获配置、启动事实及当前连接票据时，通过现有持久父审核证据完成最终授权，不重复请求模型审核。证明不可用、来源改动、不同工作或用户拒绝时继续原独立审核或停止；后续远程 Tool 的权限不继承。已封存且缺少此合同的旧 Run 保留原审核路径。
 

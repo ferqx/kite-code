@@ -86,7 +86,7 @@ async function sample(id: CaseId, options: Options): Promise<Result> {
     (!isAbsolute(options.evidenceRoot) || existsSync(options.evidenceRoot))
   )
     throw Error('attached_shell_invalid_evidence_root');
-  if (process.platform !== 'darwin' && process.platform !== 'linux')
+  if (process.platform !== 'darwin')
     return {
       id,
       status: 'inconclusive',

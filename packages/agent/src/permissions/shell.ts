@@ -5,7 +5,6 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  createLinuxHostShellJob,
   createMacosHostShellJob,
   createShellJob,
   createWindowsShellJob,
@@ -42,8 +41,7 @@ import {
   powerShellLaunchIdentities,
   type WindowsPowerShell,
 } from '../jobs/windows-powershell';
-import { runnerStamp } from '../jobs/windows-runner-pool';
-import { type WindowsShellBackend, windowsUserLocale } from '../jobs/windows-shell';
+import { runnerStamp, type WindowsShellBackend, windowsUserLocale } from '../jobs/windows-shell';
 import { windowsShellDiagnostic } from '../jobs/windows-shell-diagnostics';
 import {
   runWindowsStartupWorktreeGuardian,
@@ -121,7 +119,7 @@ import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspa
 import { workerEnvironment } from './worktree-worker-environment';
 export interface ShellConfigurationOptions {
   /** Trusted platform assembly; command input cannot choose an OS boundary. */
-  readonly platform: 'darwin' | 'linux' | 'win32';
+  readonly platform: 'darwin' | 'win32';
   readonly configurationId: string;
   readonly env: Readonly<Record<string, string>>;
   readonly supervisorPath: string;
@@ -130,10 +128,8 @@ export interface ShellConfigurationOptions {
   readonly graceMs?: number;
   readonly maxQueuedBytes?: number;
   readonly outputCollection?: ShellOutputCollection;
-  /** Linux supervisorPath is the packaged native init, plus this verified launcher. */
-  readonly linux?: { readonly bubblewrapPath: string };
   readonly windows?: WindowsShellBackend & { readonly stateRoot: string };
-  /** Default host boundary; Linux requires it, explicit macOS legacy assembly may omit it. */
+  /** Default host boundary; explicit macOS legacy assembly may omit it. */
   readonly host?: {
     readonly controlBase: string;
     /** Selected by the trusted desktop host. Custom protection roots take precedence. */
@@ -250,9 +246,7 @@ async function worktreeAssets(
         ? typeof windowsGit === 'string'
           ? [windowsGit]
           : []
-        : options.platform === 'darwin'
-          ? await macosGitCandidates()
-          : ['/usr/bin/git', '/bin/git'];
+        : await macosGitCandidates();
     let git = typeof windowsGit === 'object' ? windowsGit : undefined;
     for (const candidate of candidates) {
       try {
@@ -390,7 +384,6 @@ export function desktopStartupWorktreeHostAvailable(options?: ShellConfiguration
     !!options?.host &&
     options.platform === process.platform &&
     (options.platform === 'darwin' ||
-      (options.platform === 'linux' && !!options.linux) ||
       (options.platform === 'win32' &&
         process.arch === 'x64' &&
         !!options.windows &&
@@ -409,7 +402,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
     throw new AgentError('worktree_worker_unavailable');
   assertShellConfiguration(options);
   const windows = options.windows;
-  const [supervisor, bun, shell, bubblewrap] = windows
+  const [supervisor, bun, shell] = windows
     ? [undefined, await shellWorkerExecutableAsset(options.bunExecutable, signal)]
     : await inspectShellAssets(options, signal);
   if (!bun || (!windows && (!supervisor || !shell)))
@@ -582,18 +575,10 @@ export async function createDesktopStartupWorktreeWorker(input: {
                 }
               : undefined,
         };
-        const job =
-          options.platform === 'darwin'
-            ? createMacosHostShellJob({
-                ...jobOptions,
-                workspaceRoot: writableRoot ?? source,
-              })
-            : createLinuxHostShellJob({
-                ...jobOptions,
-                workspaceRoot: writableRoot ?? source,
-                linux: { bubblewrapPath: bubblewrap!.path, initExecutable: supervisor!.path },
-                bubblewrapPath: bubblewrap!.path,
-              });
+        const job = createMacosHostShellJob({
+          ...jobOptions,
+          workspaceRoot: writableRoot ?? source,
+        });
         let handle: JobHandle;
         try {
           handle = await job.start(
@@ -703,8 +688,7 @@ export async function createShellConfiguration(input: {
       input.signal,
       native?.launchIdentities ?? discoveredPowerShell,
     );
-    const [supervisor, bun, shell, extra] = assets;
-    const bubblewrap = options.platform === 'linux' ? extra : undefined;
+    const [supervisor, bun, shell] = assets;
     if (!supervisor || !bun || !shell) throw new AgentError('shell_asset_unavailable');
     const nativeWorker = installed?.worker;
     const nativeScope = { filesystem: 'full_access', network: 'internet' } as const;
@@ -819,10 +803,8 @@ export async function createShellConfiguration(input: {
     const readWrites = () => (host ? input.readGitWrites?.(cwd) : undefined);
     const gitWrites = readWrites();
     const queryGit =
-      host && !windows
-        ? options.platform === 'darwin'
-          ? (await macosGitCandidates())[0]
-          : '/usr/bin/git'
+      host && !windows && options.platform === 'darwin'
+        ? (await macosGitCandidates())[0]
         : undefined;
     const workspaceReadPlan = createReadPlanner(
       {
@@ -1036,9 +1018,6 @@ export async function createShellConfiguration(input: {
       },
       ...(options.graceMs !== undefined ? { graceMs: options.graceMs } : {}),
       ...(options.maxQueuedBytes !== undefined ? { maxQueuedBytes: options.maxQueuedBytes } : {}),
-      ...(bubblewrap
-        ? { linux: { bubblewrapPath: bubblewrap.path, initExecutable: supervisor.path } }
-        : {}),
     };
     type StagedBash = Awaited<ReturnType<NonNullable<typeof waitForBash>>>;
     const desktopCli = options.env.KITE_AGENT_DESKTOP ?? host?.desktopCli;
@@ -1116,30 +1095,19 @@ export async function createShellConfiguration(input: {
             staged ? undefined : native,
             staged?.runtime ?? configuredStagedRuntime,
           )
-        : options.platform === 'linux' && bubblewrap && host
-          ? createLinuxHostShellJob({
+        : host
+          ? createMacosHostShellJob({
               ...launchOptions,
               cwd: directory,
               ...host,
+              ...(omitDesktop ? { desktopCli: undefined } : {}),
               workspaceRoot: cwd,
               worktreeRoots,
-              bubblewrapPath: bubblewrap.path,
+              managedWrites: (context) => managedWrites.get(context.executionId),
               filesystemScope: hostFilesystemScope,
               executionScope,
             })
-          : host
-            ? createMacosHostShellJob({
-                ...launchOptions,
-                cwd: directory,
-                ...host,
-                ...(omitDesktop ? { desktopCli: undefined } : {}),
-                workspaceRoot: cwd,
-                worktreeRoots,
-                managedWrites: (context) => managedWrites.get(context.executionId),
-                filesystemScope: hostFilesystemScope,
-                executionScope,
-              })
-            : createShellJob({ ...launchOptions, cwd: directory });
+          : createShellJob({ ...launchOptions, cwd: directory });
     };
     const job = await makeJob();
     const previews = new DesktopPreviewJobs(input.desktopPreview);
@@ -1555,20 +1523,15 @@ export async function createShellConfiguration(input: {
               : native
                 ? 'windows_original_git_bash_current_user_job'
                 : 'windows_unelevated_git_bash_job'
-            : options.platform === 'linux'
-              ? options.host?.protectedFiles?.length
-                ? 'linux_owned_pid_namespace_bubblewrap_private_directories'
-                : 'linux_owned_pid_namespace_bubblewrap'
-              : host
-                ? 'macos_launchd_coalition_seatbelt'
-                : 'posix_group_supervision_only',
+            : host
+              ? 'macos_launchd_coalition_seatbelt'
+              : 'posix_group_supervision_only',
         configurationId: options.configurationId,
         cwd,
         assets: {
           supervisor,
           bun,
           shell,
-          ...(bubblewrap ? { bubblewrap } : {}),
           parser: [...commandPolicy.assets],
           ripgrep: searchAsset,
           ...(git ? { windowsReadGit: git } : {}),

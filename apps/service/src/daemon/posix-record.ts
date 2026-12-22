@@ -8,24 +8,17 @@ const waiting = new Int32Array(new SharedArrayBuffer(4));
 const fail = (code: string) => Object.assign(Error(code), { code });
 let implementation: ReturnType<typeof native> | undefined;
 function native() {
-  if (process.platform !== 'darwin' && process.platform !== 'linux')
-    throw fail('daemon_platform_unsupported');
+  if (process.platform !== 'darwin') throw fail('daemon_platform_unsupported');
   // This leaf is also imported by trusted Node hosts; load FFI only for an actual POSIX operation.
 
-  const library = dlopen(
-    process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6',
-    {
-      flock: { args: ['i32', 'i32'], returns: 'i32' },
-      ...(process.platform === 'darwin'
-        ? { __error: { args: [], returns: 'ptr' } as const }
-        : { __errno_location: { args: [], returns: 'ptr' } as const }),
-    },
-  );
+  const library = dlopen('/usr/lib/libSystem.B.dylib', {
+    flock: { args: ['i32', 'i32'], returns: 'i32' },
+    __error: { args: [], returns: 'ptr' },
+  });
   return {
     flock: library.symbols.flock,
     errno() {
-      const functions = library.symbols;
-      const address = '__error' in functions ? functions.__error() : functions.__errno_location();
+      const address = library.symbols.__error();
       if (address === null) throw fail('daemon_reservation_unsafe');
       return new DataView(toArrayBuffer(address, 0, 4)).getInt32(0, true);
     },
@@ -54,8 +47,7 @@ export function withPosixRecordLock<T>(
   for (;;) {
     if (performance.now() >= deadline) throw fail('daemon_bootstrap_timeout');
     if (api.flock(fd, (mode === 'shared' ? 1 : 2) | 4) === 0) break;
-    if (api.errno() !== (process.platform === 'darwin' ? 35 : 11))
-      throw fail('daemon_reservation_unsafe');
+    if (api.errno() !== 35) throw fail('daemon_reservation_unsafe');
     const remaining = deadline - performance.now();
     if (remaining <= 0) throw fail('daemon_bootstrap_timeout');
     Atomics.wait(waiting, 0, 0, Math.min(5, remaining));

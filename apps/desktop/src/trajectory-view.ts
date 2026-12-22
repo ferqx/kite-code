@@ -12,7 +12,7 @@ import {
   buildTrajectoryTree,
   filterTrajectoryTree,
   trajectoryNodeEventIds,
-} from '@kite-ai/ui/desktop';
+} from '@kite-ai/ui/desktop/trajectory';
 
 function request(source: TrajectoryReplaySource, afterCursor: string): TrajectoryReadRequest {
   const descriptor = source.snapshot;

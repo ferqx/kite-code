@@ -15,9 +15,11 @@ Shell最终文件沿[宿主输出收集](src/business/output-collection.README.m
 
 Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发构建与测试继续使用 Bun。运行时适配位于 SQLite Worker、系统进程与 I/O 端口，Agent 的执行、授权和恢复语义仍由原入口负责。当前格式的 Store 不在正常启动扫描历史外键；[存储边界](src/storage/README.md#trajectory-事实格式与一次性边界)区分普通打开、迁移、备份和恢复。 [Service](../../apps/service/README.md) · [SQLite 引擎](src/sqlite-engine.README.md) · [桌面启动恢复候选](src/storage/README.md#桌面启动恢复候选) · [原生平台端口](src/platform/README.md)
 
-配套桌面为每个活动 Run 持有一个执行共用 Loop 的 [Agent Loop Worker](src/run-loop-thread.ts)。模型请求及已恢复的原请求留在 Run 所有者，经事件交接长度续接、当前模型决策和准确工具调用身份。Tool 授权、批次准入和结算沿原绑定，已封存的回执按原身份交给恢复流程。取消会通知所属线程与在途批次，退出前等待已派发的效果结算。 [独立执行与恢复回归](test/isolated/execution/run-loop-thread.test.ts)
+Windows Electron 配套桌面使用[按 Run 调度的异步循环](src/run-loop-scheduler.ts)，由原所有者调用[共用 Loop](src/loop.ts)。等待模型或工具时不占用独立的 Loop Worker。其他配套平台沿用[专属线程](src/run-loop-thread.ts)。两条路径都保留原请求、恢复检查点、动态模型选择、长度续接和工具调用身份。Tool 授权、批次准入和结算沿原绑定，已封存的回执按原身份交给恢复流程。取消沿 Run 的信号传给在途批次，退出前等待已派发的效果结算。 [独立执行与恢复回归](test/isolated/execution/run-loop-thread.test.ts)
 
-Windows 配套桌面的 Run Worker 执行已核实引用的存档整读、在内存准入内的块发布及分段模型请求归档。ArtifactStore 持有准入预算和原 Store 作用域，线程核对物理路径、安全描述符、完整字节及摘要，整读以可转移字节返回。SQLite 写入端拿到原物理发布结果后独立核验并登记引用。线程丢失时拒绝未确认的文件工作，受影响 Run 沿既有失败与清理门禁处理。流式读取及超过内存准入而落盘的发布仍由原 ArtifactStore 路径管理。 [ArtifactStore](src/artifacts.ts) · [文件执行](src/storage/worker/run-file-effects.ts) · [存档回归](test/isolated/artifacts/stream.test.ts)
+Windows 配套桌面的文件 Worker 通过[已保存工具调用的描述符校验](src/tool-call-model.ts)读取模型输出，无需加载工具注册与 AJV 编译器。实际模型工具定义和参数校验仍由执行宿主负责。[线程构建回归](test/isolated/execution/run-loop-thread.test.ts)
+
+Windows 配套桌面的文件 Worker 执行已核实引用的存档整读、在内存准入内的块发布及分段模型请求归档。文件线程只在有物理工作时由 Run 独占，所有已投递操作收到回执后才能移交，短暂空闲超过两秒即回收。ArtifactStore 持有准入预算和原 Store 作用域，线程核对物理路径、安全描述符、完整字节及摘要，整读以可转移字节返回。SQLite 写入端拿到原物理发布结果后独立核验并登记引用。线程丢失时拒绝未确认的文件工作，受影响 Run 沿既有失败与清理门禁处理。流式读取及超过内存准入而落盘的发布仍由原 ArtifactStore 路径管理。 [ArtifactStore](src/artifacts.ts) · [文件执行](src/storage/worker/run-file-effects.ts) · [存档回归](test/isolated/artifacts/stream.test.ts)
 
 默认命名使用一个受管detached Job和[自动标题元数据事务](src/storage/README.md#session-标题写入)，独立于主Run完成和业务模型额度；标题写入不推进执行控制修订，未知、原收据和真实清理各沿准确来源收口。当前职责与验证见[入口与职责](#入口与职责)，持久取舍见[独立命名决定](../../.agents/notes/implemented/architecture/2026-11-09-detached-session-title-metadata.md)。
 

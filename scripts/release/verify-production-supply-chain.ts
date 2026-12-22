@@ -165,9 +165,6 @@ export interface ProductionSupplyChainCliInput {
 const trustedToolReceiptSchema = z.object({ path: nonEmptySchema, sha256: digestSchema }).strict();
 const nativeSignerExpectationSchema = z.discriminatedUnion('platform', [
   z
-    .object({ platform: z.literal('linux-x64'), kind: z.literal('github_actions_keyless') })
-    .strict(),
-  z
     .object({
       platform: z.literal('macos-arm64'),
       kind: z.literal('apple_developer_id'),
@@ -191,7 +188,7 @@ const nativeSignerExpectationSchema = z.discriminatedUnion('platform', [
 const productionSupplyChainInputSchema = z
   .object({
     expected: expectedIdentitySchema,
-    platform: z.enum(['linux-x64', 'macos-arm64', 'windows-x64']),
+    platform: z.enum(['macos-arm64', 'windows-x64']),
     paths: z
       .object({
         payload: nonEmptySchema,
@@ -228,13 +225,6 @@ const productionSupplyChainInputSchema = z
         code: 'custom',
         path: ['nativeSigner', 'platform'],
         message: 'native signer platform must equal the artifact platform',
-      });
-    }
-    if (value.platform === 'linux-x64' && !value.paths.platformSignatureBundle) {
-      context.addIssue({
-        code: 'custom',
-        path: ['paths', 'platformSignatureBundle'],
-        message: 'Linux keyless launcher verification requires a signature bundle',
       });
     }
     if (
@@ -353,7 +343,7 @@ export function parseProductionSupplyChainCliInput(
     );
   }
   const platform = required('--platform', 'KITE_RELEASE_PLATFORM');
-  if (!['linux-x64', 'macos-arm64', 'windows-x64'].includes(platform)) {
+  if (!['macos-arm64', 'windows-x64'].includes(platform)) {
     throw new ProductionSupplyChainVerificationError(
       'expected_identity_invalid',
       `unknown platform ${platform}`,
@@ -361,9 +351,7 @@ export function parseProductionSupplyChainCliInput(
   }
   const typedPlatform = platform as ProductionArtifactPlatform;
   let nativeSigner: ProductionNativeSignerExpectation;
-  if (typedPlatform === 'linux-x64') {
-    nativeSigner = { platform: typedPlatform, kind: 'github_actions_keyless' };
-  } else if (typedPlatform === 'macos-arm64') {
+  if (typedPlatform === 'macos-arm64') {
     const teamId = required('--macos-team-id', 'KITE_RELEASE_MACOS_TEAM_ID').toUpperCase();
     if (!/^[A-Z0-9]{10}$/.test(teamId)) {
       throw new ProductionSupplyChainVerificationError(
@@ -901,7 +889,6 @@ function assertNativePlatform(
   runtime: ProductionSupplyChainVerifierDependencies['runtime'],
 ): void {
   const expected = {
-    'linux-x64': { platform: 'linux', arch: 'x64' },
     'macos-arm64': { platform: 'darwin', arch: 'arm64' },
     'windows-x64': { platform: 'win32', arch: 'x64' },
   } as const;
@@ -1087,7 +1074,6 @@ function verifyCanonicalManifest(input: {
   try {
     const manifest = decodeReleaseManifest(readFileSync(input.path));
     const distributionIdentity = {
-      'linux-x64': 'ubuntu-24.04-x64',
       'macos-arm64': 'macos-15-arm64',
       'windows-x64': 'windows-2025-x64',
     } as const;
@@ -1173,7 +1159,6 @@ function verifySecurityReviewEvidence(input: {
     );
     const manifest = decodeReleaseManifest(readFileSync(input.manifestPath));
     const platformIdentity = {
-      'linux-x64': 'ubuntu-24.04-x64',
       'macos-arm64': 'macos-15-arm64',
       'windows-x64': 'windows-2025-x64',
     }[input.platform];

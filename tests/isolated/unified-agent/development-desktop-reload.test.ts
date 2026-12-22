@@ -583,14 +583,13 @@ test('development rebuild preserves the built Shell locator module URL including
     mkdirSync(jobs, { recursive: true });
     writeFileSync(
       join(source, 'main.ts'),
-      `import {shellSupervisorAsset,linuxShellInitAsset} from '@kite-ai/agent/jobs/shell';
-console.log(JSON.stringify([shellSupervisorAsset(),linuxShellInitAsset()]));`,
+      `import {shellSupervisorAsset} from '@kite-ai/agent/jobs/shell';
+console.log(JSON.stringify([shellSupervisorAsset()()]));`,
     );
     // These locators depend on their original built module location, like the real asset owner.
     writeFileSync(
       join(jobs, 'shell.js'),
       `export const shellSupervisorAsset=()=>import.meta.url;
-export const linuxShellInitAsset=()=>new URL('../platform/process/linux-shell-init',import.meta.url).href;
 export const bundledOfficeCliAsset=()=>new URL('../platform/process/tools/officecli',import.meta.url).href;
 export const ripgrepAsset=()=>new URL('../platform/process/tools/rg',import.meta.url).href;`,
     );
@@ -606,10 +605,7 @@ export const ripgrepAsset=()=>new URL('../platform/process/tools/rg',import.meta
         new Response(child.stderr).text(),
       ]);
       expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
-      expect(JSON.parse(stdout)).toEqual([
-        pathToFileURL(join(jobs, 'shell.js')).href,
-        pathToFileURL(join(root, 'packages/agent/dist/platform/process/linux-shell-init')).href,
-      ]);
+      expect(JSON.parse(stdout)).toEqual([pathToFileURL(join(jobs, 'shell.js')).href]);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

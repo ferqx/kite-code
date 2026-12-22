@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRuntime } from '@kite-ai/agent';
-import { mcpStdioGuardianAsset, mcpStdioLinuxAssets } from '@kite-ai/agent/mcp';
+import { mcpStdioGuardianAsset } from '@kite-ai/agent/mcp';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { CLIServiceArtifact } from '@kite-ai/cli/host';
 import { createClient } from '@kite-ai/client';
@@ -407,7 +407,6 @@ export async function runCaseMatrix(
             ? {
                 guardianPath: mcpStdioGuardianAsset(),
                 bunExecutable: artifact.executable,
-                ...(process.platform === 'linux' ? { linux: mcpStdioLinuxAssets() } : {}),
               }
             : undefined,
         );

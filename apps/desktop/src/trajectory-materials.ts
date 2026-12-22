@@ -1,7 +1,10 @@
 import { readTrajectoryEvidence, type TrajectoryEvidenceSource } from '@kite-ai/client';
 import { canonicalSerialize, parseDecimal64, type TrajectorySnapshot } from '@kite-ai/trajectory';
-import type { TrajectoryEvidenceView, TrajectoryMaterialTarget } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
+import type {
+  TrajectoryEvidenceView,
+  TrajectoryMaterialTarget,
+} from '@kite-ai/ui/desktop/trajectory';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { decodeTrajectoryEvidence } from './trajectory-evidence-view';

@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
+import { createDesktopReadHost } from '@kite-ai/agent/sqlite';
 import {
   bootstrapLimitBytes,
   isDesktopPairedStartup,
@@ -14,7 +15,11 @@ import {
   openDesktopEventHost,
   serveDesktopEvents,
 } from './desktop-event-host';
-import { type DesktopModelWorkerData, streamDesktopModel } from './desktop-model-host';
+import {
+  type DesktopModelWorkerData,
+  serveDesktopModelPool,
+  streamDesktopModel,
+} from './desktop-model-host';
 import { retainFailedProcess } from './process-failure';
 import {
   assembleProcessService,
@@ -94,6 +99,8 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
   let service: Awaited<ReturnType<typeof assembleProcessService>> | undefined;
   let parentWatch: Awaited<ReturnType<typeof startupChannel>> | undefined;
   let closeContextProjection: (() => Promise<void>) | undefined;
+  let warmProjection: (() => void) | undefined;
+  let childReaderStarted = false;
   let eventHost: Awaited<ReturnType<typeof openDesktopEventHost>> | undefined;
   const stop = new AbortController();
   const stopReason = new Error('service_stop_requested');
@@ -112,9 +119,19 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
     parentWatch = await startupChannel(stop.signal);
     const { startup, parentEnded } = parentWatch;
     stop.signal.throwIfAborted();
+    const desktopReadHost =
+      process.platform === 'win32' && !process.versions.bun && isDesktopPairedStartup(startup)
+        ? createDesktopReadHost()
+        : undefined;
     service = await assembleProcessService(startup, {
       ...options,
+      desktopReadHost,
+      warmContextProjection: () => warmProjection?.(),
       desktopWorkerEntrypoint: options.desktopWorkerEntrypoint ?? new URL(import.meta.url),
+      onChildReader() {
+        childReaderStarted = true;
+        eventHost?.warmChild();
+      },
       beforeResourceClose: async () => {
         await eventHost?.close();
         await options.beforeResourceClose?.();
@@ -136,7 +153,9 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
             token: startup.token,
             subjectId: options.subjectId ?? 'local-user',
           },
+          desktopReadHost?.attach,
         ).catch(() => undefined);
+        if (childReaderStarted) eventHost?.warmChild();
       }
       const bootstrap = `${JSON.stringify({ ...service.bootstrap, eventEndpoint: eventHost?.endpoint })}\n`;
       if (Buffer.byteLength(bootstrap) > bootstrapLimitBytes)
@@ -155,7 +174,11 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
             process.stderr.write('{"code":"context_projection_worker_failed"}\n');
           // The failed worker has unregistered. Subsequent requests use local computation.
         });
+        void ready.then((handle) => {
+          if (handle && !controller.signal.aborted) warmProjection = handle.warm;
+        });
         closeContextProjection = async () => {
+          warmProjection = undefined;
           controller.abort();
           const close = await ready;
           if (close) await close();
@@ -201,4 +224,5 @@ if (!isMainThread && parentPort && workerData?.kind === 'desktop-event-feed')
   await serveDesktopEvents(parentPort, workerData as DesktopEventWorkerData);
 else if (!isMainThread && parentPort && workerData?.kind === 'desktop-model-stream')
   await streamDesktopModel(parentPort, workerData as DesktopModelWorkerData);
+else if (parentPort && workerData?.kind === 'desktop-model-pool') serveDesktopModelPool(parentPort);
 else if (import.meta.main && isRuntimeEntrypoint(import.meta.url)) await runServiceProcess();

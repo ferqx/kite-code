@@ -17,7 +17,7 @@ export function agentLoopThreadAsset() {
   );
 }
 
-function toolDecision({ result, dispatched }: ToolExecutionResult): ToolExecutionResult {
+export function toolDecision({ result, dispatched }: ToolExecutionResult): ToolExecutionResult {
   const details = result.details;
   const code =
     details &&
@@ -34,6 +34,22 @@ function toolDecision({ result, dispatched }: ToolExecutionResult): ToolExecutio
 
 /** The Run's private thread owns its loop and admitted physical file work. */
 export function openAgentLoopThread(identity: { sessionId: string; runId: string }) {
+  return createThread(identity);
+}
+
+/** File-only workers have no Run identity and cannot start an execution loop. */
+export function openRunFileWorker() {
+  const thread = createThread();
+  return {
+    fileWork: thread.fileWork,
+    close: thread.close,
+    get healthy() {
+      return thread.healthy;
+    },
+  };
+}
+
+function createThread(identity?: { sessionId: string; runId: string }) {
   const owner = createOwnedWorker(agentLoopThreadAsset());
   const worker = owner.worker;
   let active = false;
@@ -108,7 +124,11 @@ export function openAgentLoopThread(identity: { sessionId: string; runId: string
 
   return {
     fileWork,
+    get healthy() {
+      return !closed && !fault && !fileCleanupFailure;
+    },
     async run(context: LoopContext) {
+      if (!identity) throw new AgentError('agent_loop_thread_unavailable');
       if (fault || closed || active) throw fault ?? new AgentError('agent_loop_thread_unavailable');
       context.signal.throwIfAborted();
       active = true;

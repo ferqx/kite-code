@@ -254,25 +254,7 @@ export {
 export { statusLabel } from './status';
 export { streamingMarkdownBlocks } from './streaming-markdown-blocks';
 export { ToolActivity, ToolRow } from './ToolActivity';
-export {
-  type TrajectoryEvidenceView,
-  type TrajectoryMaterialTarget,
-  TrajectoryPanel,
-  type TrajectoryPanelProps,
-} from './trajectory/TrajectoryPanel';
-export {
-  buildTrajectoryTree,
-  filterTrajectoryTree,
-  type TrajectoryTreeFilter,
-  type TrajectoryTreeNode,
-  trajectoryNodeEventIds,
-} from './trajectory/tree';
-export {
-  initialTrajectoryViewState,
-  type TrajectoryDetailTab,
-  type TrajectoryViewState,
-  trajectoryViewStateKey,
-} from './trajectory/view-state';
+export * from './trajectory';
 export {
   buildTrajectoryWorkbench,
   buildTrajectoryWorkbenchIndex,
@@ -302,7 +284,7 @@ export type {
   TurnActivity,
   WorkspaceSummary,
 } from './types';
-export { Button } from './ui';
+
 export { useDockSectionMotion } from './use-dock-section-motion';
 export { useTerminalText } from './use-terminal-text';
 export { VisualViewer, type VisualViewerState } from './visualize/viewer';

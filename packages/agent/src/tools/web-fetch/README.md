@@ -56,7 +56,7 @@ parser 在自有 Worker 中运行。Node 宿主通过 `node:worker_threads` 创�
 
 [包外完整 manifest 测试](../../../../../tests/isolated/unified-agent/built-package.test.ts)已在 macOS/Bun 1.4.2 实际执行通过（`bun test tests/isolated/unified-agent/built-package.test.ts`，1 pass、46 个 Bun expect 调用）。它在源码树外构建并解析 17 个公开入口，通过公开默认配置和本机 compatible 模型调用普通 `web_fetch`，实际使用第四个 Worker asset 完成 HTML→Readability→Markdown，读取超过 64 KiB 的完整 Artifact 并核实原 execution scope、Store、SHA、Tool 终态和下一 Model 的完整正文。测试还移走私有包 Worker，确认新调用返回 `web_parser_unavailable`，网络和准入计数不增加，恢复 asset 后完成清理；原 SQLite Worker、Shell/MCP guardian、Skills、Client 和 Service 组合仍保留。外部 npm 依赖链接自已安装模块，这不构成新机安装资格。
 
-[代理回归](../../../test/isolated/web-fetch/proxy.test.ts)在 Windows x64／Bun1.4.3 使用隔离 HTTP/HTTPS CONNECT、真实 TLS 和仅 fixture 信任的测试证书，核原 Host/SNI、错误主机和未信任证书拒绝、Fake-IP 自动恢复、显式 wire DNS、私网/混合/literal 拒绝、伪造响应、DNS HTTP 跳转拒绝、CONNECT 407无直连回退和准确取消/兄弟隔离。普通 Core 测试另核代理后的公开跳转与私网跳转在连接前拒绝。Windows 环境/已登记代理及真实 GitHub 网页探测已验证。macOS 实机证据见下文。Linux 环境分支及原生代理 socket 尚未实测。PAC/WPAD、SOCKS、代理认证、系统没有暴露的入口仍不在支持范围。
+[代理回归](../../../test/isolated/web-fetch/proxy.test.ts)在 Windows x64／Bun1.4.3 使用隔离 HTTP/HTTPS CONNECT、真实 TLS 和仅 fixture 信任的测试证书，核原 Host/SNI、错误主机和未信任证书拒绝、Fake-IP 自动恢复、显式 wire DNS、私网/混合/literal 拒绝、伪造响应、DNS HTTP 跳转拒绝、CONNECT 407无直连回退和准确取消/兄弟隔离。普通 Core 测试另核代理后的公开跳转与私网跳转在连接前拒绝。Windows 环境/已登记代理及真实 GitHub 网页探测已验证。macOS 实机证据见下文。PAC/WPAD、SOCKS、代理认证、系统没有暴露的入口仍不在支持范围。
 
 2026-11-11 Windows x64／Bun 1.4.4，源码实测：系统 HTTP 代理下 Google 首页通过自动 DNS 复核取得正文。关闭 TUN 后，普通直连读取 `example.com` 成功，Google 的异常候选在 `destination_check` 阶段被拒绝且未连接目标。启用真实 Meta TUN 后，仅 TUN 和 TUN 加系统代理均读取了这两个站点。每次成功的同源抓取只做一轮解析，robots 和正文各自留下连接前审计。
 

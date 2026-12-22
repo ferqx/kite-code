@@ -159,8 +159,9 @@ export {
   isWorkspaceShellPrefixGrant,
   readApprovalOptions,
 } from './approval-options';
+export { ClientError } from './client-error';
 export { type CallerCommandRequest, canonicalCallerCommandRequest } from './command-request';
-export { ClientError, validateRequest } from './decode';
+export { validateRequest } from './decode';
 export { ExecutionOutputPages } from './execution-output';
 export type * from './generated/api';
 export {
@@ -227,9 +228,8 @@ export {
   decodeRunResumeCommand,
   decodeSessionRecoveryCommand,
   type InteractionAttachment,
-  interactionAttachment,
   type Json,
   type ObserveOptions,
-  requiresInteractionAttachment,
 } from './client/contracts';
+export { interactionAttachment, requiresInteractionAttachment } from './interaction-attachment';
 export * from './mcp-management';

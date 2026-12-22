@@ -55,13 +55,17 @@ function fixture(format?: 'sha256') {
       encoding: 'utf8',
     }).replace(/\n$/, '');
   run(['init', '-q', ...(format ? [`--object-format=${format}`] : [])]);
+  run(['config', 'core.autocrlf', 'false']);
   run(['config', 'user.name', 'Worktree Test']);
   run(['config', 'user.email', 'worktree@example.test']);
   writeFileSync(join(source, 'tracked.txt'), 'original\n');
   writeFileSync(join(source, '.gitignore'), 'ignored*\n');
   run(['add', '.']);
   run(['commit', '-qm', 'base']);
-  const target = join(root, "目标 ' space\nworktree");
+  const target = join(
+    root,
+    process.platform === 'win32' ? "目标 ' space worktree" : "目标 ' space\nworktree",
+  );
   let token = 0;
   const request = (
     phase: WorktreeRequest['phase'],
@@ -232,7 +236,9 @@ describe('trusted worktree worker: real Git', () => {
     const create = f.request('create', undefined, prepared.plan);
     expectRejected(create);
     expect(filesystem.existsSync(path)).toBe(false);
-    expect(f.run(['worktree', 'list', '--porcelain'])).not.toContain(path);
+    expect(f.run(['worktree', 'list', '--porcelain']).replaceAll('\\', '/')).not.toContain(
+      path.replaceAll('\\', '/'),
+    );
     expectCompleted(create);
     const preparedRemoval = await executeWorktreeRequest(
       f.request('prepare_remove', f.removeInput(path)),
@@ -241,7 +247,9 @@ describe('trusted worktree worker: real Git', () => {
     const remove = f.request('remove', undefined, preparedRemoval.plan);
     expectRejected(remove);
     expect(filesystem.existsSync(path)).toBe(true);
-    expect(f.run(['worktree', 'list', '--porcelain'])).toContain(path);
+    expect(f.run(['worktree', 'list', '--porcelain']).replaceAll('\\', '/')).toContain(
+      path.replaceAll('\\', '/'),
+    );
     expectCompleted(remove);
   });
 
@@ -302,13 +310,13 @@ describe('trusted worktree worker: real Git', () => {
     }
   });
 
-  test('isolated Linux and Windows tool slots support real Git create and remove without touching a sibling', async () => {
+  test('isolated Windows tool slots support real Git create and remove without touching a sibling', async () => {
     const f = fixture();
     const defaultRoot = join(f.root, 'home', '.kite-code', 'worktrees');
     const key = 'isolated';
     const intent = { defaultRoot, sourceCwd: f.source, sessionId: 's', key };
-    const path = resolveToolWorktreeTarget(intent, 'linux');
-    expect(resolveToolWorktreeTarget(intent, 'win32')).toBe(path);
+    const path = resolveToolWorktreeTarget(intent, 'win32');
+    expect(resolveToolWorktreeTarget(intent, 'darwin')).toBe(resolveDefaultWorktreeTarget(intent));
     const slot = resolveDefaultWorktreeTarget(intent);
     expect(path).toBe(join(slot, 'checkout'));
     mkdirSync(defaultRoot, { recursive: true });
@@ -398,7 +406,9 @@ describe('trusted worktree worker: real Git', () => {
       expect(result.details.mutation).toBe('partial');
       expect(result.details.observed).toMatchObject({ pathExists: false, registered: false });
       expect(readdirSync(home)).toEqual([]);
-      expect(f.run(['worktree', 'list', '--porcelain'])).not.toContain(path);
+      expect(f.run(['worktree', 'list', '--porcelain']).replaceAll('\\', '/')).not.toContain(
+        path.replaceAll('\\', '/'),
+      );
       expect(() => readdirSync(path)).toThrow();
     } finally {
       mkdir.mockRestore();
@@ -467,8 +477,12 @@ describe('trusted worktree worker: real Git', () => {
       isMain: boolean;
     }[];
     expect(worktrees).toHaveLength(2);
-    expect(worktrees[0]).toMatchObject({ path: f.source, isCurrent: true, isMain: true });
-    expect(worktrees[1]!.path).toBe(f.target);
+    expect(worktrees[0]).toMatchObject({
+      path: f.source.replaceAll('\\', '/'),
+      isCurrent: true,
+      isMain: true,
+    });
+    expect(worktrees[1]!.path).toBe(f.target.replaceAll('\\', '/'));
     success(await f.remove());
     expect(f.run(['rev-parse', 'HEAD'])).toBe(originalHead);
   });
@@ -550,14 +564,16 @@ describe('trusted worktree worker: real Git', () => {
       expect(result.businessOutcome).toBe('failed');
       expect(result.details).toMatchObject({ code: 'worktree_dirty', mutation: 'not_started' });
       expect(readFileSync(path, 'utf8')).toBe('modified\n');
-      expect(f.run(['rev-parse', '--show-toplevel'], f.target)).toBe(f.target);
+      expect(f.run(['rev-parse', '--show-toplevel'], f.target)).toBe(
+        f.target.replaceAll('\\', '/'),
+      );
     });
 
   test('hashes with CRLF, ident and working-tree-encoding conversions without rejecting clean files', async () => {
     const f = fixture();
     writeFileSync(
       join(f.source, '.gitattributes'),
-      'tracked.txt text eol=crlf\nident.txt ident\nencoded.txt text working-tree-encoding=UTF-16LE\n',
+      'tracked.txt text eol=crlf\nident.txt ident\nencoded.txt text eol=lf working-tree-encoding=UTF-16LE\n',
     );
     writeFileSync(join(f.source, 'ident.txt'), '$Id$\n');
     writeFileSync(join(f.source, 'encoded.txt'), Buffer.from('encoded content\n', 'utf16le'));
@@ -592,7 +608,9 @@ describe('trusted worktree worker: real Git', () => {
     const f = fixture();
     success(await f.create());
     const blob = f.run(['rev-parse', 'HEAD:tracked.txt']);
-    unlinkSync(join(f.source, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+    const path = join(f.source, '.git', 'objects', blob.slice(0, 2), blob.slice(2));
+    if (process.platform === 'win32') filesystem.chmodSync(path, 0o600);
+    unlinkSync(path);
     expect(f.run(['status', '--porcelain=v2'], f.target)).toBe('');
     const result = await f.prepareRemove();
     expect(result.businessOutcome).toBe('failed');
@@ -605,6 +623,7 @@ describe('trusted worktree worker: real Git', () => {
     success(await f.create());
     const blob = f.run(['rev-parse', 'HEAD:tracked.txt']);
     const path = join(f.source, '.git', 'objects', blob.slice(0, 2), blob.slice(2));
+    if (process.platform === 'win32') filesystem.chmodSync(path, 0o600);
     unlinkSync(path);
     writeFileSync(path, deflateSync(Buffer.from('blob 9\0modified\n')));
     // Native Git exposes the damaged body under the original OID, so header-only
@@ -1289,7 +1308,7 @@ describe('trusted worktree worker: real Git', () => {
         prunable: boolean;
         pruneReason: string | null;
       }[];
-      expect(rows[1]!.path).toBe(f.target);
+      expect(rows[1]!.path).toBe(f.target.replaceAll('\\', '/'));
       expect(rows[1]!.prunable).toBe(true);
       expect(rows[1]!.pruneReason).toBeString();
     } finally {
@@ -1322,38 +1341,42 @@ describe('trusted worktree worker: real Git', () => {
     expect(prepared.businessOutcome).toBe('prepared');
     success(await executeWorktreeRequest(f.request('remove', undefined, prepared.plan!)));
   });
-  test('default HEAD belongs to the source linked checkout and explicit tags stay independent', async () => {
-    const f = fixture();
-    const base = f.run(['rev-parse', 'HEAD']);
-    f.run(['tag', 'base-tag', base]);
-    success(await f.create());
-    writeFileSync(join(f.target, 'only-linked.txt'), 'linked');
-    f.run(['add', '.'], f.target);
-    f.run(['commit', '-qm', 'linked source'], f.target);
-    const linkedHead = f.run(['rev-parse', 'HEAD'], f.target);
-    f.run(['tag', 'linked-retained', linkedHead]);
-    const sibling = join(f.root, 'from-linked');
-    const request = f.request('prepare_create', f.createInput({ path: sibling }));
-    request.sourceCwd = f.target;
-    const prepared = await executeWorktreeRequest(request);
-    expect(prepared.businessOutcome).toBe('prepared');
-    expect(prepared.plan!.baseOid).toBe(linkedHead);
-    const mutation = f.request('create', undefined, prepared.plan!);
-    mutation.sourceCwd = f.target;
-    success(await executeWorktreeRequest(mutation));
-    expect(f.run(['rev-parse', 'HEAD'], sibling)).toBe(linkedHead);
-    const removal = await executeWorktreeRequest(
-      f.request('prepare_remove', f.removeInput(sibling)),
-    );
-    expect(removal.businessOutcome).toBe('prepared');
-    success(await executeWorktreeRequest(f.request('remove', undefined, removal.plan!)));
-    success(await f.remove());
-    success(await f.create({ baseRef: 'base-tag' }));
-    expect(f.run(['rev-parse', 'HEAD'], f.target)).toBe(base);
-    success(await f.remove());
-    // Six real create/remove phases and their native Git checks can exceed Bun's
-    // macOS 5s default under the repository's concurrent default runner.
-  }, 30000);
+  test(
+    'default HEAD belongs to the source linked checkout and explicit tags stay independent',
+    async () => {
+      const f = fixture();
+      const base = f.run(['rev-parse', 'HEAD']);
+      f.run(['tag', 'base-tag', base]);
+      success(await f.create());
+      writeFileSync(join(f.target, 'only-linked.txt'), 'linked');
+      f.run(['add', '.'], f.target);
+      f.run(['commit', '-qm', 'linked source'], f.target);
+      const linkedHead = f.run(['rev-parse', 'HEAD'], f.target);
+      f.run(['tag', 'linked-retained', linkedHead]);
+      const sibling = join(f.root, 'from-linked');
+      const request = f.request('prepare_create', f.createInput({ path: sibling }));
+      request.sourceCwd = f.target;
+      const prepared = await executeWorktreeRequest(request);
+      expect(prepared.businessOutcome).toBe('prepared');
+      expect(prepared.plan!.baseOid).toBe(linkedHead);
+      const mutation = f.request('create', undefined, prepared.plan!);
+      mutation.sourceCwd = f.target;
+      success(await executeWorktreeRequest(mutation));
+      expect(f.run(['rev-parse', 'HEAD'], sibling)).toBe(linkedHead);
+      const removal = await executeWorktreeRequest(
+        f.request('prepare_remove', f.removeInput(sibling)),
+      );
+      expect(removal.businessOutcome).toBe('prepared');
+      success(await executeWorktreeRequest(f.request('remove', undefined, removal.plan!)));
+      success(await f.remove());
+      success(await f.create({ baseRef: 'base-tag' }));
+      expect(f.run(['rev-parse', 'HEAD'], f.target)).toBe(base);
+      success(await f.remove());
+      // Six real create/remove phases and their native Git checks can exceed Bun's
+      // macOS 5s default under the repository's concurrent default runner.
+    },
+    process.platform === 'win32' ? 120000 : 30000,
+  );
   test('native mount snapshot is available on this test platform', () => {
     if (process.platform !== 'win32') expect(mountTargets()).toContain('/');
   });

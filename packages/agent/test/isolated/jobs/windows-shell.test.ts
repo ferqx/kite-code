@@ -730,6 +730,65 @@ native(
 );
 
 native(
+  'parallel Windows commands release their own Runner before reporting success or failure',
+  async () => {
+    const root = temporaryDirectory('kite-runner-lifetime-');
+    try {
+      const cwd = join(root, 'workspace');
+      const controlBase = join(root, 'control');
+      const stateRoot = join(root, 'state');
+      for (const path of [cwd, controlBase, stateRoot]) privateDirectory(path);
+      const powerShell = await discoverWindowsPowerShell();
+      const job = await createWindowsShellJob({
+        kind: 'powershell',
+        powerShell,
+        cwd,
+        workspaceRoot: cwd,
+        controlBase,
+        stateRoot,
+        shellExecutable: powerShell.executable.canonical,
+        supervisorPath: resolve(
+          import.meta.dir,
+          '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
+        ),
+        env: { PATH: powerShell.systemDirectory, USERPROFILE: root },
+        executionScope: () => ({ filesystem: 'full_access', network: 'none' }),
+      });
+      const run = async (code: number) => {
+        const handle = await job.start({ command: `Start-Sleep -Milliseconds 500; exit ${code}` }, {
+          executionId: crypto.randomUUID(),
+          sessionId: 'runner-lifetime',
+          signal: AbortSignal.timeout(10000),
+        } as JobContext);
+        const pid = (handle.reference as { supervisorPid: number }).supervisorPid;
+        const runner = retainWindowsOwnedProcessObservation(pid);
+        try {
+          expect(runner.inspect()).toBe('alive');
+          let outcome: ToolResult['outcome'] | undefined;
+          for await (const event of job.observe(handle)) {
+            if (event.type === 'terminal') {
+              expect(runner.inspect()).toBe('dead');
+              outcome = event.result.outcome;
+            }
+          }
+          expect(outcome).toBe(code ? 'failed' : 'succeeded');
+          return pid;
+        } finally {
+          runner.close();
+          await job.dispose(handle);
+        }
+      };
+      const results = await Promise.allSettled([run(0), run(23)]);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+      expect(results[0]).not.toEqual(results[1]);
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  25000,
+);
+
+native(
   'Windows cancel acknowledges the original owned Job after its background descendant has stopped',
   async () => {
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-windows-shell-cancel-')));

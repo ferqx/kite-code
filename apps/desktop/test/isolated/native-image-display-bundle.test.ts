@@ -12,10 +12,8 @@ import { buildImageDisplay } from '../../scripts/build-image-display';
 import { heicSample } from '../image-file-formats.fixture';
 
 // Real Electron Root/isolated preload/IPC/Main/child, without a Service, model or user profile.
-// Linux needs its graphical test environment; the pure codec suite remains independent.
-const available = process.platform !== 'linux' || !!process.env.DISPLAY;
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-test.skipIf(!available)(
+test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin')(
   'default display assets resolve from real Electron app before and after relocation',
   async () => {
     const parent = await mkdtemp(join(tmpdir(), 'kite-image-display-bundle-'));

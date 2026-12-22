@@ -164,7 +164,7 @@ export function parseNativeBundleManifest(value: unknown): NativeBundleManifest 
     value.version !== 1 ||
     value.apiMajor !== 1 ||
     !closed(value.target, ['platform', 'arch']) ||
-    !['darwin', 'linux', 'win32'].includes(String(value.target.platform)) ||
+    !['darwin', 'win32'].includes(String(value.target.platform)) ||
     !['arm64', 'x64'].includes(String(value.target.arch)) ||
     typeof value.electronVersion !== 'string' ||
     !/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(value.electronVersion) ||

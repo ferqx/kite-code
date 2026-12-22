@@ -1,3 +1,5 @@
+export { shouldCheckpointModel } from '../model-checkpoint';
+export { createConversationObservation } from '../runtime/conversation-observation';
 export type * from './input-file-imports';
 export type * from './port';
 export { readSessionLogs } from './session-logs';

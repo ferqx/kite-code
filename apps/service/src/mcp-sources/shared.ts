@@ -1,13 +1,4 @@
 import { createHash } from 'node:crypto';
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readSync,
-  realpathSync,
-} from 'node:fs';
 import type { AgentRuntime } from '@kite-ai/agent';
 import {
   type createCredentialVault,
@@ -243,10 +234,7 @@ export interface McpSourceConfigurationOptions {
     | 'networkPolicy'
   >;
   /** Trusted packaged manifest assets supplied by the host; never source fallback. */
-  stdio?: Pick<
-    McpStdioPortOptions,
-    'guardianPath' | 'bunExecutable' | 'limits' | 'controlBase' | 'linux'
-  >;
+  stdio?: Pick<McpStdioPortOptions, 'guardianPath' | 'bunExecutable' | 'limits' | 'controlBase'>;
   oauth?: Partial<
     Pick<McpOAuthSessionOptions, 'openBrowser' | 'network' | 'callbackTimeoutMs' | 'now'>
   > & {
@@ -294,77 +282,6 @@ export const readSetSchema = {
     bindingEtag: { type: ['string', 'null'], pattern: '^[a-f0-9]{64}$' },
   },
 };
-
-/** A per-assembly Linux asset seal. Every freshness boundary rereads all bytes;
- * this is neither a stat cache nor a replacement for the candidate's use lease. */
-const unclosedStdioAssets = new Map<
-  string,
-  { readonly fd: number; readonly error: AggregateError }[]
->();
-/** Internal Service drain fence; never retries an uncertain descriptor number. */
-export function assertMcpSourceStdioAssetsClosed(profileAccessKey: string): void {
-  const pending = unclosedStdioAssets.get(profileAccessKey);
-  if (pending?.length) throw pending[0]!.error;
-}
-export function linuxStdioAsset(profileAccessKey: string, path: string) {
-  assertMcpSourceStdioAssetsClosed(profileAccessKey);
-  const canonical = realpathSync(path);
-  if (canonical !== path) throw new McpAdapterError('mcp_stdio_asset_unavailable');
-  const before = lstatSync(path, { bigint: true });
-  if (
-    !before.isFile() ||
-    before.isSymbolicLink() ||
-    before.nlink !== 1n ||
-    !(before.mode & 0o111n) ||
-    before.size < 1n ||
-    before.size > 256n * 1024n * 1024n
-  )
-    throw new McpAdapterError('mcp_stdio_asset_unavailable');
-  const stamp = (stat: typeof before) =>
-    [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  let failure: unknown;
-  let result: { path: string; identity: string; sha256: string } | undefined;
-  try {
-    if (stamp(fstatSync(fd, { bigint: true })) !== stamp(before))
-      throw new McpAdapterError('mcp_stdio_asset_changed');
-    const digest = createHash('sha256'),
-      scratch = Buffer.allocUnsafe(1024 * 1024);
-    let count = 0;
-    for (;;) {
-      const read = readSync(fd, scratch, 0, scratch.length, null);
-      if (!read) break;
-      count += read;
-      if (BigInt(count) > before.size) throw new McpAdapterError('mcp_stdio_asset_changed');
-      digest.update(scratch.subarray(0, read));
-    }
-    if (
-      BigInt(count) !== before.size ||
-      realpathSync(path) !== canonical ||
-      stamp(fstatSync(fd, { bigint: true })) !== stamp(before) ||
-      stamp(lstatSync(path, { bigint: true })) !== stamp(before)
-    )
-      throw new McpAdapterError('mcp_stdio_asset_changed');
-    result = { path: canonical, identity: stamp(before), sha256: digest.digest('hex') };
-  } catch (error) {
-    failure = error;
-  }
-  try {
-    closeSync(fd);
-  } catch (error) {
-    const unknown = new AggregateError(
-      failure ? [failure, error] : [error],
-      'mcp_stdio_asset_close_unknown',
-    );
-    const retained = Object.freeze({ fd, error: unknown });
-    const pending = unclosedStdioAssets.get(profileAccessKey) ?? [];
-    pending.push(retained);
-    unclosedStdioAssets.set(profileAccessKey, pending);
-    throw unknown;
-  }
-  if (failure) throw failure;
-  return result!;
-}
 
 export type SourceEntry = ReturnType<typeof readMcpSources>['entries'][number];
 

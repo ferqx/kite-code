@@ -93,7 +93,7 @@ async function until<T>(read: () => Promise<T> | T, condition: (value: T) => boo
   }
 }
 function lockAvailable(path: string) {
-  const libc = dlopen(process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6', {
+  const libc = dlopen('/usr/lib/libSystem.B.dylib', {
     flock: { args: ['i32', 'i32'], returns: 'i32' },
   });
   const fd = openSync(path, 'r');

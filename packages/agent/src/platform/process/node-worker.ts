@@ -10,7 +10,7 @@ export class NodeWorker extends EventTarget {
   readonly #dispatchMessage = (event: Event) => this.#message?.(event as MessageEvent);
   readonly #dispatchError = (event: Event) => this.#error?.(event as ErrorEvent);
 
-  constructor(script: string | URL, preload?: URL) {
+  constructor(script: string | URL, preload?: URL, maxYoungGenerationSizeMb?: number) {
     super();
     const path =
       typeof script !== 'string'
@@ -21,7 +21,10 @@ export class NodeWorker extends EventTarget {
     const execArgv: string[] = [];
     if (developmentWorkspaceLoader) execArgv.push('--import', developmentWorkspaceLoader);
     if (preload) execArgv.push('--import', preload.href);
-    this.#thread = new Thread(path, { execArgv });
+    this.#thread = new Thread(path, {
+      execArgv,
+      ...(maxYoungGenerationSizeMb ? { resourceLimits: { maxYoungGenerationSizeMb } } : {}),
+    });
     this.#thread.on('message', (data) => this.dispatchEvent(new MessageEvent('message', { data })));
     this.#thread.on('error', (error) =>
       this.dispatchEvent(

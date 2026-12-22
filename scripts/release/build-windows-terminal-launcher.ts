@@ -17,7 +17,7 @@ import {
   privateDirectory,
 } from '../../packages/agent/src/platform/windows-path-security';
 import { windowsElectronBootstrapFiles } from './windows-electron-bootstrap';
-import { embedWindowsExecutableIcon } from './windows-executable-icon';
+import { brandWindowsExecutable } from './windows-executable-icon';
 
 const pendingLauncherBuilds = new Set<object>();
 
@@ -397,7 +397,7 @@ export function copyWindowsSystemExecutable(
       const image = join(scratch, 'electron.exe');
       try {
         security.writePrivateArtifactFile(image, sealed);
-        embedWindowsExecutableIcon(image);
+        brandWindowsExecutable(image, 'electron');
         sealed = readFileSync(image);
       } finally {
         if (existsSync(image)) unlinkSync(image);
@@ -762,7 +762,7 @@ export async function buildWindowsTerminalLauncher(
     for (const launcher of launchers) {
       const target = join(input.outdir, launcher);
       if (launcher === 'kite-desktop.exe') {
-        embedWindowsExecutableIcon(output);
+        brandWindowsExecutable(output, 'launcher');
         const branded = readFileSync(output);
         verifyLauncher(branded);
         security.writePrivateArtifactFile(target, branded);

@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { JSONRPCMessage, Transport } from '@modelcontextprotocol/client';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/core';
-import { findExecutable, runtimeEnvironment } from '../platform/runtime';
+import { runtimeEnvironment } from '../platform/runtime';
 import { createMcpAdapter, type McpLifecycleTransportPort } from './index';
 import { assertMcpLaunchCommandIdentity } from './launch-command-identity';
 import {
@@ -49,16 +49,6 @@ export function mcpRegistryLocalLauncherAsset(): string {
   if (!existsSync(path)) throw new McpStdioPortError('mcp_stdio_asset_unavailable');
   return path;
 }
-/** Installed Linux connections execute the sealed native owner; never a source or compiler fallback. */
-export function mcpStdioLinuxAssets(): { initExecutable: string; bubblewrapPath: string } {
-  if (process.platform !== 'linux' || !import.meta.url.endsWith('.js'))
-    throw new McpStdioPortError('mcp_stdio_asset_unavailable');
-  const initExecutable = fileURLToPath(new URL('./linux-stdio-init', import.meta.url));
-  const bubblewrap = findExecutable('bwrap');
-  if (!existsSync(initExecutable) || !bubblewrap)
-    throw new McpStdioPortError('mcp_stdio_asset_unavailable');
-  return { initExecutable, bubblewrapPath: realpathSync.native(bubblewrap) };
-}
 type Binding = McpHostTransportBinding;
 type Configuration = {
   type: 'stdio';
@@ -83,7 +73,6 @@ export interface McpStdioPortOptions<B extends Binding = McpSessionTransportBind
   guardianPath: string;
   bunExecutable: string;
   /** Original host permissions and network; the PID namespace owns connection descendants. */
-  linux?: { initExecutable: string; bubblewrapPath: string };
   /** Trusted private host base; the broker creates and removes its own 0700 directory. */
   controlBase?: string;
   allowedEnvNames: readonly string[];
@@ -118,8 +107,6 @@ function createHostMcpStdioTransportPort<B extends Binding>(
   if (
     ![guardianPath, bun, options.controlBase ?? tmpdir()].every(isAbsolute) ||
     !guardianPath.endsWith('.js') ||
-    (options.linux !== undefined &&
-      ![options.linux.initExecutable, options.linux.bubblewrapPath].every(isAbsolute)) ||
     [maximum, stderrMaximum, timeout].some((n) => !Number.isSafeInteger(n) || n < 1) ||
     maximum > 1024 * 1024 ||
     stderrMaximum > 16 * 1024 * 1024 ||
@@ -189,7 +176,7 @@ function createHostMcpStdioTransportPort<B extends Binding>(
     throw new McpStdioPortError('mcp_stdio_configuration_invalid');
   return {
     async open(binding, { signal }) {
-      if (!['darwin', 'win32', 'linux'].includes(process.platform))
+      if (!['darwin', 'win32'].includes(process.platform))
         throw new McpStdioPortError('mcp_stdio_platform_unsupported');
       const server = servers.get(binding.serverId);
       if (
@@ -248,20 +235,6 @@ function createHostMcpStdioTransportPort<B extends Binding>(
       assertMcpLaunchCommandIdentity(configuration.command, configuration.commandTarget);
       if (![guardianPath, bun, configuration.command, configuration.cwd].every(existsSync))
         throw new McpStdioPortError('mcp_stdio_asset_unavailable');
-      if (process.platform === 'linux') {
-        if (
-          !options.linux ||
-          ![options.linux.initExecutable, options.linux.bubblewrapPath].every(existsSync)
-        )
-          throw new McpStdioPortError('mcp_stdio_asset_unavailable');
-        const { openLinuxStdio } = await import('./linux-stdio-port');
-        return openLinuxStdio(binding, signal, configuration, options, {
-          maximum,
-          stderrMaximum,
-          timeout,
-          grace,
-        });
-      }
       if (process.platform === 'win32') {
         // No ambient COMSPEC or .cmd fallback: the configured native executable is explicit.
         if (!/\.exe$/i.test(configuration.command))

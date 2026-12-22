@@ -9,7 +9,7 @@ import {
   initialTrajectoryViewState,
   TrajectoryPanel,
   type TrajectoryViewState,
-} from '@kite-ai/ui/desktop';
+} from '@kite-ai/ui/desktop/trajectory';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge } from './native-bridge';
 import {

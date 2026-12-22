@@ -37,7 +37,7 @@ async function removeFixture(root: string) {
   }
   await rmdir(root);
 }
-const posix = process.platform === 'darwin' || process.platform === 'linux' ? test : test.skip;
+const posix = process.platform === 'darwin' ? test : test.skip;
 const macos = process.platform === 'darwin' ? test : test.skip;
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 

@@ -1,4 +1,8 @@
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@kite-ai/ui/desktop';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@kite-ai/ui/desktop/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@kite-ai/ui/desktop/select';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';

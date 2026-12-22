@@ -21,8 +21,6 @@ import {
   type PreparedMacosShellLaunch,
 } from './confined-preparation';
 import { captureMacosHostLaunch, type MacosHostPaths } from './host-preparation';
-import type { LinuxPaths } from './linux-preparation';
-import { createLinuxShellJob } from './linux-shell';
 import type { ShellOutputCollection } from './output-collection';
 import { prepareShellOutputCollection } from './output-collection';
 
@@ -56,7 +54,6 @@ export {
 export { stageWindowsGitBash } from './windows-git-bash';
 export { windowsGitBashPreparation } from './windows-git-bash-preparation';
 export { verifyWindowsPowerShell } from './windows-powershell';
-export { startWindowsRunnerPool } from './windows-runner-pool';
 export {
   createWindowsShellJob,
   enableWindowsShellDiagnostics,
@@ -83,8 +80,6 @@ export interface ShellJobOptions {
   readonly shellExecutable?: string;
   readonly maxQueuedBytes?: number;
   readonly graceMs?: number;
-  /** Trusted Linux namespace assets, never command input or a source fallback. */
-  readonly linux?: { readonly bubblewrapPath: string; readonly initExecutable: string };
   /** Trusted macOS host only; never supplied by the command input. */
   readonly supervision?: { readonly kind: 'macos-launchd-coalition'; readonly controlBase: string };
   readonly trustedWorkerLaunch?: TrustedWorkerLaunchResolver;
@@ -136,12 +131,6 @@ export function shellSupervisorAsset(): string {
   if (!existsSync(path)) throw new Error('shell_supervisor_asset_unavailable');
   return path;
 }
-export function linuxShellInitAsset(): string {
-  if (!import.meta.url.endsWith('.js')) throw Error('linux_shell_init_asset_unavailable');
-  const path = fileURLToPath(new URL('../platform/process/linux-shell-init', import.meta.url));
-  if (!existsSync(path)) throw Error('linux_shell_init_asset_unavailable');
-  return path;
-}
 function object(value: Json): Record<string, Json> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('invalid_shell_input');
@@ -180,28 +169,6 @@ export function createMacosHostShellJob(options: ShellJobOptions & MacosHostPath
     },
     prepare,
   );
-}
-
-export function createLinuxHostShellJob(
-  options: ShellJobOptions & Omit<LinuxPaths, 'mode'>,
-): JobDefinition {
-  return createLinuxShellJob({
-    ...options,
-    initExecutable: options.linux?.initExecutable ?? linuxShellInitAsset(),
-    mode: 'host',
-  });
-}
-
-/** Fixed compensation confinement; unavailable namespace/sealing never falls back. */
-export function createLinuxConfinedShellJob(
-  options: ShellJobOptions & ConfinedPaths & { readonly bubblewrapPath: string },
-): JobDefinition {
-  return createLinuxShellJob({
-    ...options,
-    initExecutable: options.linux?.initExecutable ?? linuxShellInitAsset(),
-    mode: 'confined',
-    filesystemScope: 'workspace_write',
-  });
 }
 
 function shellJob(
@@ -350,8 +317,7 @@ function shellJob(
     async start(input: Json, context: JobContext): Promise<JobHandle> {
       const { command, supervisor, bun, shell, workdir } = (() => {
         try {
-          if (process.platform !== 'darwin' && process.platform !== 'linux')
-            throw new Error('shell_platform_unsupported');
+          if (process.platform !== 'darwin') throw new Error('shell_platform_unsupported');
           context.signal.throwIfAborted();
           const value = object(input);
           if (

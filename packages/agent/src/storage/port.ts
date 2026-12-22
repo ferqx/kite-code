@@ -415,6 +415,7 @@ export interface ConversationReadLanes {
   forSession(sessionId: string): Promise<Store>;
   readConversationWindow: Store['readConversationWindow'];
   children(): Promise<Store>;
+  readChildExecution?: Store['listBackgroundExecutions'];
   events(): Promise<Store>;
   modelHistory(sessionId: string): Promise<Store>;
   estimates(): Promise<Store>;

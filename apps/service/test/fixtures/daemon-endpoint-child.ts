@@ -14,12 +14,9 @@ if (id === 'held-record-publication' || id === 'held-record-publication-slow') {
     writeSync,
   } = await import('node:fs');
   const { dlopen } = require('bun:ffi') as typeof import('bun:ffi');
-  const native = dlopen(
-    process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6',
-    {
-      flock: { args: ['i32', 'i32'], returns: 'i32' },
-    },
-  );
+  const native = dlopen('/usr/lib/libSystem.B.dylib', {
+    flock: { args: ['i32', 'i32'], returns: 'i32' },
+  });
   const fd = openSync(`${path!}.lock`, constants.O_RDWR | constants.O_NOFOLLOW);
   try {
     if (native.symbols.flock(fd, 2) !== 0) throw Error('fixture_record_lock_failed');

@@ -6,11 +6,11 @@
 
 [配套桌面正文预览](../../apps/desktop/docs/conversation.md#实时正文与持久记录)只在同一模型执行的已观察助手行中展示公开正文。临时文本不写入历史缓存、不推进变更游标，不能作为复制、上下文、派发或恢复证明。Service 和 Main 在原配对连接内按准确来源读取，窗口选择或读取资格变化会淘汰迟到结果。依据见[按帧展示决定](../../.agents/notes/implemented/architecture/2026-12-20-desktop-reply-preview.md)。
 
-配套 Desktop 以 Run 为单位持有独立 Agent Loop Worker。模型上下文留在原 Service 所有者，Worker 通过作用域内事件推进模型、工具、检查点和取消。Windows 已授权的存档文件工作由所属 Run Worker 执行，登记仍由原 Store 核实并提交。主、子会话沿各自的只读 SQLite 队列读取，已核对的 Session 层级可直接路由后续游标。参与展示的 Agent 使用各自的 Web Worker 准备消息和 Markdown，主、子消息树由同一窗口 Renderer 提交布局和交互。子详情的已读正文、分组和锚点沿原会话身份展示。 [Service 调度](../../apps/service/README.md#配套桌面的会话执行与读取) · [Desktop 接入](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)
+配套 Desktop 的执行、检查点和取消以 Run 为边界。Windows Electron 使用[异步循环调度](../../packages/agent/src/run-loop-scheduler.ts)，保留每个 Run 的独立上下文，只有已授权的物理存档工作才借用文件 Worker。线程同一时刻只服务一个 Run，所有在途操作结清后可复用。模型上下文仍归 Service，文件登记仍由原 Store 核实并提交。其他平台保留独立 Agent Loop Worker。主、子会话沿各自的只读 SQLite 队列读取，已核对的 Session 层级可直接路由后续游标。参与展示的 Agent 使用各自的 Web Worker 准备消息和 Markdown，主、子消息树由同一窗口 Renderer 提交布局和交互。子详情的已读正文、分组和锚点沿原会话身份展示。 [Service 调度](../../apps/service/README.md#配套桌面的会话执行与读取) · [Desktop 接入](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)
 
-Run Worker 退出会取消所属的在途主机效果，由原 Service 等结算并释放许可。只读 SQLite Worker 退出后，在确认终止和原租约释放后重建同 Store 的连接。SQLite 写入失联按原回执恢复。已绑定的子详情可以通过独立已提交事件宿主冷读窗口和按原游标续读。 [读取与回收](../../packages/agent/src/storage/README.md#桌面会话读队列) · [独立读宿主](../../apps/service/src/desktop-event-host.ts)
+专属 Loop 线程失联或文件线程丢失未确认的操作时，取消受影响 Run 的在途主机效果，由原 Service 等结算并释放许可。只读 SQLite Worker 退出后，在确认终止和原租约释放后重建同 Store 的连接。SQLite 写入失联按原回执恢复。已绑定的子详情可以通过独立已提交事件宿主冷读窗口和按原游标续读。 [读取与回收](../../packages/agent/src/storage/README.md#桌面会话读队列) · [独立读宿主](../../apps/service/src/desktop-event-host.ts)
 
-展示 Worker 各自管理所属会话的有界等待、取消和空闲回收。主子模型历史准备使用独立 WAL 读队列。Service 在核实估算输入后，用共享有界计算 Worker 执行纯分词和分类，给压缩计算优先取得下一位置。事件读取消时，SQLite 已投递请求仍等待回执或线程退出。权限、Provider 和工具效果沿原宿主，写入由单一 SQLite writer 提交。 [Desktop 生命周期](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情) · [Service 生命周期](../../apps/service/README.md#配套桌面的会话执行与读取)
+展示 Worker 各自管理所属会话的有界等待、取消和空闲回收。主子模型历史准备使用独立 WAL 读队列。Windows Electron 配套 Service 的主子会话、模型历史、估算和事件宿主的子详情共享一个只读 Worker。子详情使用独立 WAL 连接和[共用消息投影](../../packages/agent/src/runtime/conversation-observation.ts)，不创建执行 Runtime。Service 子连接空闲回收时保留事件宿主的读取能力。每条连接单独排队，批量读取通过原生异步查询交错执行。单路关闭等待连接释放及端口分离，宿主失联时各路按原 Store 身份独立恢复。Service 在核实估算输入后，用共享有界计算 Worker 执行纯分词和分类，给压缩计算优先取得下一位置。Windows 配套桌面的[事件宿主](../../apps/service/src/desktop-event-host.ts)独占一条原生异步 SQLite 只读连接。取消后已投递的事件扫描仍等待原生回调和事务清理，其他 Worker 读请求仍等待回执或线程退出。权限、Provider 和工具效果沿原宿主，写入由单一 SQLite writer 提交。 [Desktop 生命周期](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情) · [Service 生命周期](../../apps/service/README.md#配套桌面的会话执行与读取)
 
 Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，完整权限／交互／活动目标准入仍由原完整 Snapshot 提供。两者不能混合成新的操作证明；Run／Execution 或相关控制变化必须撤销旧准确目标。投影按连接 generation、Store、Session、Workspace、viewSelection 和 historyEpoch 隔离，更高 cursor 可表达同 Run 的明确恢复；终态不等待辅助读取，活动动画仍需准确热 owner 资格。实现候选及当前有限验证归 [Desktop owner](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)，不新增公开协议版本或业务 writer。
 
@@ -56,7 +56,7 @@ Native 会话完成提醒的已读记录由[桌面私有 SQLite](../../apps/desk
 
 Responses 成功结束时的正文核对在 AI 适配器完成。验证过的流式缺口沿原 `text_delta` 补齐，冲突沿原不完整传输失败进入 Agent 恢复。Core 和客户端按既有消息身份保存和展示同一条回复。[AI owner](../../packages/ai/README.md#responses-协议) · [恢复手册](../handbook/features/recovery.md)
 
-Windows Electron Node 配套 Service 持有模型上下文估算线程，并在就绪回执后启动。启动自检分别核实统计和压缩计算。自检失败后注销后台计算，后续请求使用 Core 本地估算，关闭服务时可取消自检。Core 使用同一估算算法，执行 Loop 的依赖边界保持纯计算。待处理输入和 Job 结果的首次读取只生成候选，Store 在原消费位置复核 Job 水位，原消费和派发事务保持权威。 [Service 生命周期](../../apps/service/README.md#生命周期性能测量) · [Store 检查点](../../packages/agent/src/storage/sqlite/context/README.md)
+Windows Electron Node 配套 Service 持有模型上下文估算线程，并在就绪回执后启动。启动自检分别核实统计和压缩计算。估算调度保留至关停，计算线程在无工作且队列为空 60 秒后退出。新 Run 与需要重新计算的估算可提前预热，正常回收期间的工作保留至原线程退出后派发。自检失败后注销后台计算，后续请求使用 Core 本地估算，关闭服务时可取消自检。Core 使用同一估算算法，执行 Loop 的依赖边界保持纯计算。待处理输入和 Job 结果的首次读取只生成候选，Store 在原消费位置复核 Job 水位，原消费和派发事务保持权威。 [Service 生命周期](../../apps/service/README.md#生命周期性能测量) · [Store 检查点](../../packages/agent/src/storage/sqlite/context/README.md)
 
 批量 `web_fetch` 共享一个原 Tool Execution，每项使用独立请求 scope、输入下标审计和正文 Artifact。历史绑定恢复的版本边界见[默认 Web Fetch 装配](../../apps/service/README.md#默认-web-fetch-装配)。 同源范围授权经过既有 Store 核验，由 Core 只向已派发 Tool 传实际采用的范围或明确无范围授权；不作为 Job、Model 或输入身份。受范围约束的 Web 跳转在 DNS 前禁止越过精确来源，宿主的地址、准入和审计继续独立生效。
 
@@ -84,7 +84,7 @@ Native 消息历史在完整基线之后，可按 `message_changes` 能力用持
 
 主、子首窗可在固定消息水位按原 Run 的开场输入扩展连续读取范围。开场输入和连续页覆盖独立表达。父会话重新选择期间，Main 可为当前连接及当前选中根开放准确派发的子首窗和游标读取。每次申请都向 Service 核父会话与载体身份，跨代次的读取释放原作用域。原模型全文沿 Main 绑定派发、上下文选择及消息身份的有限读取接管。目录、文件、Fork 和执行权限沿各自当前观察核对。[Desktop](../../apps/desktop/docs/conversation.md#大会话首次构建)
 
-Windows 配套 Service 的普通可搬移模型流可从原派发获得精确绑定的正文提交端口。该端口沿唯一 SQLite writer 核对当前 owner、原 Run、执行和已提交前缀，关闭和取消沿原身份失效。已提交通知和已绑定的子详情增量通过只读宿主续读。Run 终态提交和派生估算分别结算。模型历史和估算各自的只读队列核实所选原始分块与归档引用，文件读取沿原完整性校验。 [配套 Service](../../apps/service/README.md#配套桌面的会话执行与读取) · [未完设计](../plans/2026-12-11-desktop-conversation-critical-path.md)
+Windows 配套 Service 的普通可搬移模型流在[网络线程池](../../apps/service/src/desktop-model-pool.ts)中按请求独立控制派发、取消和背压，多路可共享物理线程。清理超时的线程隔离至同伴结算；线程失联由各自原 owner 处理，线程池不得重发已派发请求。每路从原派发获得精确绑定的正文提交端口。该端口沿唯一 SQLite writer 核对当前 owner、原 Run、执行和已提交前缀，关闭和取消沿原身份失效。已提交通知和已绑定的子详情增量通过只读宿主续读。Run 终态提交和派生估算分别结算。模型历史和估算各自的只读队列核实所选原始分块与归档引用，文件读取沿原完整性校验。 [配套 Service](../../apps/service/README.md#配套桌面的会话执行与读取) · [未完设计](../plans/2026-12-11-desktop-conversation-critical-path.md)
 
 Web 经 Cookie 网关取得当前 View 并核实归属和读取资格后，可先展示该会话上次已核实的完整历史。随后读取有界变更，或在完整读取预计请求更少时重新建立基线。更新后的历史在核完全部分页后发布，失败或撤权按当前读取结果处理。旧网关沿用完整分页校验。TUI 保持原读取路径。完整合同和实际证据归[Store](../../packages/agent/src/storage/README.md#消息历史变更读取)、[Client](../../packages/client/README.md#消息历史增量)、[Native](../../apps/desktop/README.md)及[Web](../../apps/web/README.md)。
 

@@ -6,10 +6,10 @@ import { manualCompressionFailurePositionsSql } from './compression-display';
 import type { SqliteOperations } from './operations';
 
 /** Called inside one read transaction. SSE is only a wakeup; this durable cursor owns coverage. */
-export function readMessageChanges(
+export function* readMessageChanges(
   db: SqliteOperations,
   input: Parameters<Store['listMessageChanges']>[0],
-): Awaited<ReturnType<Store['listMessageChanges']>> {
+): import('./read-plan').ReadPlan<Awaited<ReturnType<Store['listMessageChanges']>>> {
   db.identity(input.expectedStoreId);
   const meta = db.metadata();
   for (const value of [
@@ -30,7 +30,7 @@ export function readMessageChanges(
   if (!session) throw new AgentError('session_not_found');
   const upperSeq = input.upperSeq ?? String(session.next_seq);
   if (BigInt(upperSeq) > BigInt(String(session.next_seq))) throw new AgentError('cursor_ahead');
-  const events = db.rows(
+  const events = yield* db.batch(
     `SELECT cursor,type,scope_session_id,object_id FROM change_event
      WHERE cursor>? AND cursor<=? ORDER BY cursor LIMIT 200`,
     input.afterCursor,
@@ -67,7 +67,7 @@ export function readMessageChanges(
   const decision =
     "CASE WHEN json_valid(e.decision_source_json) THEN e.decision_source_json ELSE '{}' END";
   const pageLimit = Math.max(1, Math.min(input.limit ?? 100, 200));
-  const candidates = db.rows(
+  const candidates = yield* db.batch(
     `SELECT id,seq FROM (
       SELECT m.id,m.seq FROM message m WHERE m.session_id=? AND (
         m.id IN (${direct.map(() => '?').join(',') || 'NULL'})
@@ -108,7 +108,7 @@ export function readMessageChanges(
   );
   const ids = candidates.map((row) => String(row.id));
   const messages = ids.length
-    ? readPublicMessages(db, input.sessionId, '0', upperSeq, pageLimit, ids)
+    ? yield* readPublicMessages(db, input.sessionId, '0', upperSeq, pageLimit, ids)
     : [];
   const visible = new Set(messages.map((message) => message.id));
   return {

@@ -7,7 +7,7 @@ import {
   type TrajectoryEvidenceOpen,
   type TrajectoryEvidenceReadRequest,
 } from '@kite-ai/trajectory';
-import { ClientError } from './decode';
+import { ClientError } from './client-error';
 
 export interface TrajectoryEvidenceSource {
   openTrajectoryEvidence(

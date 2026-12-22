@@ -231,7 +231,6 @@ function inventory(root: string, verifyContent = true) {
   )
     fail('install_unknown_entry');
   const hasTerminalLaunchers = terminalLaunchers.every(([file]) => bin.includes(file));
-  if (process.platform === 'linux' && !hasTerminalLaunchers) fail('install_unknown_entry');
   for (const [file, name] of launchers) {
     if (!bin.includes(file)) continue;
     regular(join(root, 'bin', file), 0o755);
@@ -271,7 +270,7 @@ function inventory(root: string, verifyContent = true) {
   return { selection, candidates, previousTerminal, hasTerminalLaunchers };
 }
 function platform() {
-  if (!['darwin', 'linux'].includes(process.platform)) fail('install_platform_unsupported');
+  if (!['darwin'].includes(process.platform)) fail('install_platform_unsupported');
 }
 export interface InstalledNativeBundle {
   root: string;

@@ -1,8 +1,9 @@
 import { BroadcastChannel } from 'node:worker_threads';
-import { AgentError, type AgentRuntime } from '@kite-ai/agent';
+import type { AgentRuntime } from '@kite-ai/agent';
 import { storeEventNotificationName } from '@kite-ai/agent/sqlite';
+import { AgentError } from '@kite-ai/agent/storage';
 import { createEventWatermark } from './event-watermark';
-import { schemas } from './http/schema';
+import { id, streamSchemas as schemas } from './http/schema/event-stream';
 
 const committed = schemas.StreamReady.omit({ highWaterCursor: true }).extend({
   events: schemas.Change.array().min(1),
@@ -69,8 +70,7 @@ export function createEventFeed(
     const sessionIds = query.getAll('sessionId');
     if (
       sessionIds &&
-      (sessionIds.length > 32 ||
-        sessionIds.some((id) => !schemas.Session.shape.id.safeParse(id).success))
+      (sessionIds.length > 32 || sessionIds.some((sessionId) => !id.safeParse(sessionId).success))
     )
       throw new EventFeedFailure('invalid_scope', 400);
     const scope = sessionIds.length ? { sessionIds } : {};

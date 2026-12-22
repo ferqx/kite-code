@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const posixTest = ['darwin', 'linux'].includes(process.platform) ? test : test.skip;
+const posixTest = process.platform === 'darwin' ? test : test.skip;
 const source = join(import.meta.dir, '../../../src');
 const helper = String.raw`
 import {spawn} from 'node:child_process';

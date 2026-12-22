@@ -40,7 +40,6 @@ type Manifest = {
   peerDependenciesMeta?: Record<string, { optional?: boolean }>;
   os?: string[];
   cpu?: string[];
-  libc?: string[];
   bin?: string | Record<string, string>;
 };
 type Node = {
@@ -89,20 +88,8 @@ function accepted(values: string[] | undefined, actual: string) {
   const positive = values.filter((v) => !v.startsWith('!'));
   return positive.length === 0 || positive.includes(actual) || positive.includes('any');
 }
-function compatible(manifest: Manifest, libc: string) {
-  if (
-    process.platform === 'linux' &&
-    manifest.libc &&
-    libc === 'unknown' &&
-    accepted(manifest.os, process.platform) &&
-    accepted(manifest.cpu, process.arch)
-  )
-    fail('libc_unavailable');
-  return (
-    accepted(manifest.os, process.platform) &&
-    accepted(manifest.cpu, process.arch) &&
-    (process.platform !== 'linux' || accepted(manifest.libc, libc))
-  );
+function compatible(manifest: Manifest) {
+  return accepted(manifest.os, process.platform) && accepted(manifest.cpu, process.arch);
 }
 function dependencies(manifest: Manifest) {
   const result = new Map<string, { optional: boolean }>();
@@ -246,19 +233,6 @@ export function copyTerminalDependencies(input: {
   const allowed = realpathSync(join(repository, 'node_modules'));
   const nodes = new Map<string, Node>();
   const workspaces = new Map<string, Node>();
-  const report = process.platform === 'linux' ? process.report?.getReport() : undefined;
-  const header =
-    report && typeof report === 'object'
-      ? 'header' in report
-        ? report.header
-        : undefined
-      : undefined;
-  const libc =
-    header && typeof header === 'object' && 'glibcVersionRuntime' in header
-      ? 'glibc'
-      : header
-        ? 'musl'
-        : 'unknown';
   for (const pkg of input.workspacePackages) {
     if (!validPackageName(pkg.name) || workspaces.has(pkg.name)) fail('workspace_invalid');
     const source = realpathSync(pkg.source),
@@ -320,7 +294,7 @@ export function copyTerminalDependencies(input: {
       if (
         manifest.name !== name ||
         manifest.version !== agentBrowserVersion ||
-        !compatible(manifest, libc)
+        !compatible(manifest)
       )
         fail('browser_native_unavailable');
       const binary = realpathSync(
@@ -352,7 +326,7 @@ export function copyTerminalDependencies(input: {
       if (!child) {
         const { manifest, bytes } = readManifest(installed);
         if (manifest.name.startsWith('@kite-ai/')) fail('workspace_unknown');
-        if (!compatible(manifest, libc)) {
+        if (!compatible(manifest)) {
           if (options.optional) continue;
           fail('platform_mismatch');
         }
@@ -368,7 +342,7 @@ export function copyTerminalDependencies(input: {
         };
         nodes.set(installed, child);
         pending.push(child);
-      } else if (!compatible(child.manifest, libc)) {
+      } else if (!compatible(child.manifest)) {
         if (options.optional) continue;
         fail('platform_mismatch');
       }

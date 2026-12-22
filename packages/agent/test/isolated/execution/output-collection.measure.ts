@@ -267,7 +267,7 @@ async function measure(enabled: boolean, bytes: number) {
         'RSS is sampled every 2ms in the Bun host process, including SQLite Worker/native memory; excludes producer subprocess.',
         'Terminal is the completion of the producer finishExecution transaction; ready is completion of the collection settle transaction.',
         'Measurements exclude runtime startup and post-measurement full Artifact stream verification.',
-        'Real Bash subprocess does not qualify managed bwrap/macOS/Windows execution.',
+        'Real Bash subprocess does not qualify managed macOS/Windows execution.',
       ],
     };
   } finally {

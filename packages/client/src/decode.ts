@@ -1,3 +1,4 @@
+import { ClientError } from './client-error';
 import type * as API from './generated/api';
 import { queryInput, requestValidators, responseValidators } from './generated/validators.js';
 
@@ -109,17 +110,7 @@ export interface Responses {
   QueryResponse: API.QueryResponse;
 }
 
-export class ClientError extends Error {
-  readonly code: string;
-  readonly status: number | undefined;
-  readonly problem: API.Problem | undefined;
-  constructor(code: string, message = code, status?: number, problem?: API.Problem) {
-    super(message);
-    this.code = code;
-    this.status = status;
-    this.problem = problem;
-  }
-}
+export { ClientError };
 
 /** Build-generated response validators retain additive fields without runtime code generation. */
 export function decodeResponse<K extends keyof Responses>(name: K, value: unknown): Responses[K] {

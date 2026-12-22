@@ -185,7 +185,7 @@ macOS arm64 实测新版 Terminal 从归档搬迁后安装、升级、回退并�
 
 完整选择器与独立 Service／Daemon 使用[同一 Terminal verifier](../../service/src/runtime-assets.ts)，普通资产完整 SHA 的大小文件分流与多块／短尾拒绝证据归[Service owner](../../service/README.md)。目录、链接、实际引擎与使用锁守卫保持；当前正式入口的分段时钟及完整默认结果归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09普通启动完整回归与制品读取)。
 
-原有本机资格为 macOS arm64、Bun 1.4.2；新增 Linux 当前安装链见下节。macOS 实际验证包括：搬迁后删除原输出、独立 HOME/PATH、两个安装入口、固定模型一次实际 Run、SQLite Worker 读回原历史、共享 daemon/TUI PTY、升级/回滚原实例固定、live 使用时拒绝卸载、停止后卸载和独立用户数据保持。测试入口：
+原有本机资格为 macOS arm64、Bun 1.4.2。macOS 实际验证包括：搬迁后删除原输出、独立 HOME/PATH、两个安装入口、固定模型一次实际 Run、SQLite Worker 读回原历史、共享 daemon/TUI PTY、升级/回滚原实例固定、live 使用时拒绝卸载、停止后卸载和独立用户数据保持。测试入口：
 
 - [真实 bundle 与生命周期](../../../tests/isolated/unified-agent/terminal-bundle.test.ts)
 - [真实代码升级与冷回退](../../../tests/isolated/unified-agent/terminal-cross-version.test.ts)
@@ -216,17 +216,7 @@ macOS arm64 实测新版 Terminal 从归档搬迁后安装、升级、回退并�
 
 原 a2b Terminal 另有独立240秒拒绝整例：当前公共 Runtime 生成真实0002和已完成原历史，经实际安装旧 CLI／旧 Store leaf 核 `store_incompatible`、诊断 `data_unavailable`、原历史拒绝，旧进程正常退出后核EX、原Core／配置bytes与inode、当前完整View／cursor不变；不恢复或复制数据库。
 
-历史跨代码测试曾沿默认 isolated 每文件进程、进程内 concurrency=1 运行，可与其他隔离文件共享槽；构建输出、旧 clone、reader、安装和数据均位于自有临时根。Linux arm64 的历史 1b796 组合沿完整文件通过336条Bun断言，实际0／60.741秒；该结果只适用于当时锁输入与源码。固定 12628a616 的 Linux 兼容组合未取得实测资格。原整例期限为 360 秒，命令期限为 30 秒。准确环境、候选、失败和执行归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。release candidate现对macOS/Linux另调用整个跨代码文件，守卫拒绝错误平台、关闭、echo或过滤命令。原生平台CI仍待执行，Windows 安装源码与待验资格归上节。已发布旧样本、断电恢复、平台签名、生产sandbox/exporter、全部平台资格及完整T/E仍未由本机Terminal组合证明。
-
-## Linux 当前引擎与安装维护链
-
-当前 Bun 1.4.2 Linux x64 实测 builtin SQLite 3.53.2，sourceId 为 `2026-06-03 19:12:13 d6e03d8c777cfa2d35e3b60d8ec3e0187f3e9f99d8e2ee9cac695fd6fcdf1a24`。[官方发布说明](https://sqlite.org/releaselog/3_53_2.html)确认该准确来源包含 WAL-reset 修复；[release identity](../../service/src/sqlite-release-assets.ts)将其加入已审查集合，未知版本、近似哈希和不符 linkage 仍拒绝，不用版本区间代替来源核验。
-
-原[完整 bundle 测试](../../../tests/isolated/unified-agent/terminal-bundle.test.ts)以平台 `tmpdir()` 创建自有根，保留原 120 秒预算和全部断言。在 Ubuntu 24.04.4 x64 用户环境实际完成构建、归档搬迁与删除原输出、installed CLI/TUI、一次固定模型任务、daemon/PTY、升级和回滚指针、live lease 拒绝卸载、正常停止及最终卸载保数据。其升级候选仍来自同源码改 productVersion，不能由此认定 Linux 真实跨代码冷回退。
-
-Linux 分支的[源码外公共 Store reader](../../../tests/fixtures/unified-agent/terminal-bundle-store.ts)由 installed candidate 的 Bun 执行，裸 imports 只解析该候选。两个真实 Worker 交替并发完成 24 次 WAL 写入，再以实际 `bin/kite maintenance backup/inspect/restore/status` 核原 Store、manifest 引擎和源数据库完整字节。恢复生成新 Store，cold readonly 核原 Workspace/Session/Message/Execution、Session owner generation 精确加一且 owner 清空、配置原字节及无残留 restore journal；维护与冷查回不增加原一次模型调用。原最终卸载保数据库和配置断言继续执行。
-
-本机有限结果为 1 pass、2545 条 Bun 断言、84.250 秒，运行于 Apple Silicon Docker Linux VM 中的 x64 仿真环境。它不替代 GitHub-hosted 原生 Ubuntu CI、Native、Windows、已发布 predecessor/T029、真实跨代码组合或完整持续负载。release candidate CI 已在 macOS 和 Linux 调用整个原测试，守卫拒绝 Mac-only、echo 和过滤到零案例；实际执行与原失败归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-当前-terminal-安装与维护链)。该 Linux 测试环境不接入默认 Shell，普通 Shell 保留宿主执行语义。
+历史跨代码测试曾沿默认 isolated 每文件进程、进程内 concurrency=1 运行，可与其他隔离文件共享槽；构建输出、旧 clone、reader、安装和数据均位于自有临时根。Linux arm64 的历史 1b796 组合沿完整文件通过336条Bun断言，实际0／60.741秒；该结果只适用于当时锁输入与源码。固定 12628a616 的 Linux 兼容组合未取得实测资格。原整例期限为 360 秒，命令期限为 30 秒。准确环境、候选、失败和执行归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。release candidate现对macOS另调用整个跨代码文件，守卫拒绝错误平台、关闭、echo或过滤命令。原生平台CI仍待执行，Windows 安装源码与待验资格归上节。已发布旧样本、断电恢复、平台签名、生产sandbox/exporter、全部平台资格及完整T/E仍未由本机Terminal组合证明。
 
 ## 发布引擎与双发行包选择
 

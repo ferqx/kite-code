@@ -57,9 +57,6 @@ type FixtureDns = NonNullable<
 >;
 
 function prepareStdio(root: string) {
-  const bubblewrap = process.platform === 'linux' ? Bun.which('bwrap') : null;
-  if (process.platform === 'linux' && !bubblewrap)
-    throw Error('linux_stdio_bubblewrap_unavailable');
   const build = Bun.spawnSync(
     [
       process.execPath,
@@ -76,14 +73,6 @@ function prepareStdio(root: string) {
       process.platform === 'win32' ? 'windows-stdio-guardian.js' : 'stdio-guardian.js',
     ),
     bunExecutable: process.execPath,
-    ...(bubblewrap
-      ? {
-          linux: {
-            initExecutable: join(assets, 'linux-stdio-init'),
-            bubblewrapPath: realpathSync.native(bubblewrap),
-          },
-        }
-      : {}),
   };
 }
 

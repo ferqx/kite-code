@@ -130,7 +130,7 @@ test('physical dependency ancestry preserves exact versions, peers, aliases, cyc
     const foreign = pkg(join(pool, 'foreign'), {
       name: 'foreign',
       version: '1',
-      os: [process.platform === 'win32' ? 'linux' : 'win32'],
+      os: [process.platform === 'win32' ? 'darwin' : 'win32'],
     });
     const platform = pkg(join(pool, 'platform'), {
       name: 'platform',

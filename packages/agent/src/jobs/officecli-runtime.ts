@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join, win32 } from 'node:path';
+import { launchIdentity } from './launch-identity';
 import { packagedToolDirectory } from './ripgrep';
 
 const releaseVersion = '1.0.161';
@@ -20,16 +20,6 @@ const releaseAssets = {
     bytes: 34911296,
     sha256: 'fc6497a9a1c36cd54d6a239d7aa102491b5b6c6e69535d414cf3a5a3a54505fc',
   },
-  'linux-x64': {
-    name: 'officecli-linux-x64',
-    bytes: 35527269,
-    sha256: 'ed551216f7a62c562d8d231c0416374566684fcc6163176f2ba4ad721c62900a',
-  },
-  'linux-arm64': {
-    name: 'officecli-linux-arm64',
-    bytes: 34917895,
-    sha256: '3ff44a8f527e4805c0db7abfea8da68b2353f8b1d83e1099d7cae27fc140f95a',
-  },
 } as const;
 
 export function officeCliReleaseAsset(platform = process.platform, arch = process.arch) {
@@ -44,6 +34,11 @@ export function officeCliReleaseAsset(platform = process.platform, arch = proces
   };
 }
 
+export function packagedOfficeCliRelease() {
+  if (process.platform === 'win32' || process.platform === 'darwin') return officeCliReleaseAsset();
+  return undefined;
+}
+
 export interface OfficeCliPackageEntry {
   version: string;
   asset: string;
@@ -55,7 +50,8 @@ export interface OfficeCliPackageEntry {
 export function bundledOfficeCliBinding(): { path: string; digest: string } | undefined {
   const directory = packagedToolDirectory();
   if (!directory) return;
-  const expected = officeCliReleaseAsset();
+  const expected = packagedOfficeCliRelease();
+  if (!expected) return;
   const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')) as {
     platform?: string;
     arch?: string;
@@ -75,7 +71,7 @@ export function bundledOfficeCliBinding(): { path: string; digest: string } | un
     // The macOS signer changes executable bytes and records the final digest.
     (process.platform !== 'darwin' &&
       (entry.sha256 !== expected.sha256 || file.size !== expected.bytes)) ||
-    createHash('sha256').update(readFileSync(executable)).digest('hex') !== entry.sha256
+    launchIdentity(executable, true).digest! !== entry.sha256
   )
     throw Error('officecli_asset_changed');
   return { path: realpathSync.native(executable), digest: entry.sha256 };

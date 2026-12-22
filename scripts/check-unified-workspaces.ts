@@ -60,8 +60,6 @@ const stdioSuites = [
   'apps/service/test/isolated/lifecycle.test.ts',
   'apps/cli/test/stdio-grants.test.ts',
   'apps/cli/test/stdio-interactions.test.ts',
-  'packages/agent/test/isolated/mcp/linux-stdio-port.test.ts',
-  'packages/agent/test/isolated/mcp/linux-owned-program.test.ts',
   'packages/agent/test/isolated/mcp/windows-stdio-port.test.ts',
   'apps/service/test/isolated/mcp-source-packaged-default.test.ts',
 ] as const;
@@ -362,43 +360,18 @@ export function checkUnifiedFormalConsumers(root: string): {
               ) ||
               job.if !== undefined ||
               job['runs-on'] !== `\${{ matrix.os }}` ||
-              !['macos-15', 'ubuntu-24.04', 'windows-2025'].every(
+              !['macos-15', 'windows-2025'].every(
                 (os) => Array.isArray(matrix?.os) && matrix.os.includes(os),
               )
             )
               add('formal-ci-shared-caller-tests-missing', location, jobName);
           }
-          if (
-            [
-              'release-candidate.yml',
-              'runtime-stdio-smoke.yml',
-              'platform-capability-probe.yml',
-              'runtime-transport-qualification.yml',
-            ].includes(name) ||
-            (name === 'required.yml' && jobName === 'unit-shard')
-          ) {
-            const display = name === 'release-candidate.yml' || name === 'required.yml';
-            const prepare = steps.findIndex(
-              (step) =>
-                step.if === (name === 'required.yml' ? undefined : "runner.os == 'Linux'") &&
-                step.run ===
-                  `sudo apt-get update && sudo apt-get install --no-install-recommends -y build-essential bubblewrap${display ? ' xvfb' : ''}` &&
-                (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
-            );
-            const consumer = steps.findIndex(
-              (step) =>
-                typeof step.run === 'string' &&
-                /\bbun (?:test|run (?:test(?::|\b)|release:build))/.test(step.run),
-            );
-            if (prepare < 0 || consumer <= prepare)
-              add('formal-ci-linux-native-dependencies-missing', location, jobName);
-          }
           if (name === 'mcp-conformance.yml') {
-            const linux = jobName === 'mcp-conformance';
-            const suites = linux
+            const contracts = jobName === 'mcp-conformance';
+            const suites = contracts
               ? mcpContractSuites
               : ['apps/service/test/isolated/mcp-resources-prompts.test.ts'];
-            const junit = `dist/unified-evidence/${linux ? 'mcp-contracts' : 'mcp-macos-stdio'}.xml`;
+            const junit = `dist/unified-evidence/${contracts ? 'mcp-contracts' : 'mcp-macos-stdio'}.xml`;
             const json = 'dist/unified-evidence/mcp-conformance.json';
             const run = (command: string) =>
               steps.findIndex(
@@ -415,7 +388,7 @@ export function checkUnifiedFormalConsumers(root: string): {
               (step) =>
                 step.shell === 'bash' &&
                 step.if ===
-                  (linux ? "!cancelled() && steps.evidence.outcome == 'success'" : undefined) &&
+                  (contracts ? "!cancelled() && steps.evidence.outcome == 'success'" : undefined) &&
                 step.run?.trim() ===
                   [
                     'read -r -a files <<< "$MCP_TEST_FILES"',
@@ -435,7 +408,7 @@ export function checkUnifiedFormalConsumers(root: string): {
             const env = job.env as Record<string, unknown> | undefined;
             if (
               job.if !== undefined ||
-              job['runs-on'] !== (linux ? 'ubuntu-24.04' : 'macos-15') ||
+              job['runs-on'] !== 'macos-15' ||
               env?.MCP_TEST_FILES !== suites.join(' ') ||
               env.MCP_JUNIT !== junit ||
               !suites.every((path) => existsSync(resolve(root, path))) ||
@@ -451,12 +424,10 @@ export function checkUnifiedFormalConsumers(root: string): {
                 location,
                 `${jobName}: owner suites and JUnit`,
               );
-            if (linux) {
+            if (contracts) {
               const script = 'scripts/runtime/unified-mcp-smoke.ts';
               const scripts = packageAt('').scripts as Record<string, unknown>;
-              const prepare = run(
-                'sudo apt-get update && sudo apt-get install --no-install-recommends -y build-essential bubblewrap openssl',
-              );
+              const prepare = run('xcrun --find clang && openssl version');
               const smoke = run(
                 `bun run test:mcp:conformance "--output=\${{ github.workspace }}/${json}"`,
               );
@@ -570,7 +541,7 @@ export function checkUnifiedFormalConsumers(root: string): {
             !steps.some(
               (step) =>
                 step.if === undefined &&
-                step.run === 'xvfb-run -a bun run test' &&
+                step.run === 'bun run test' &&
                 step.env?.KITE_TEST_SCOPE === 'required-agent' &&
                 step.env?.KITE_UNIT_SHARD === `\${{ matrix.shard }}/8`,
             )
@@ -641,24 +612,13 @@ export function checkUnifiedFormalConsumers(root: string): {
             name === 'release-candidate.yml' &&
             !steps.some(
               (step) =>
-                step.if === "runner.os == 'macOS' || runner.os == 'Linux'" &&
+                step.if === "runner.os == 'macOS'" &&
                 typeof step.run === 'string' &&
                 step.run.trim().replace(/\s+/g, ' ') ===
                   'bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/terminal-bundle.test.ts',
             )
           )
             add('formal-ci-terminal-lifecycle-missing', location, jobName);
-          if (
-            name === 'release-candidate.yml' &&
-            !steps.some(
-              (step) =>
-                step.if === "runner.os == 'Linux'" &&
-                typeof step.run === 'string' &&
-                step.run.trim().replace(/\s+/g, ' ') ===
-                  'xvfb-run -a bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/native-install-lifecycle.test.ts',
-            )
-          )
-            add('formal-ci-linux-native-lifecycle-missing', location, jobName);
           if (name === 'release-candidate.yml') {
             const prepare = steps.findIndex(
               (step) =>
@@ -939,9 +899,9 @@ export function checkUnifiedFormalConsumers(root: string): {
             'runtime-transport-qualification.yml',
             'runtime-stdio-smoke.yml',
           ].includes(name) &&
-          !['macos', 'ubuntu', 'windows'].every((platform) => platforms.has(platform))
+          !['macos', 'windows'].every((platform) => platforms.has(platform))
         )
-          add('formal-ci-platform-matrix', location, 'requires actual three OS matrix');
+          add('formal-ci-platform-matrix', location, 'requires macOS and Windows matrix');
       } catch (error) {
         add('formal-ci-invalid', location, String(error));
       }

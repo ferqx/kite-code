@@ -22,13 +22,6 @@ for (const caseId of [
           process.platform === 'win32' ? 'windows-stdio-guardian.js' : 'stdio-guardian.js',
         ),
         bunExecutable: process.execPath,
-        ...(caseId === 'mcp_churn' && process.platform === 'linux'
-          ? {
-              linux: (
-                await import(join(import.meta.dir, '../../../packages/agent/dist/mcp/index.js'))
-              ).mcpStdioLinuxAssets(),
-            }
-          : {}),
       });
       if (evidence.status !== 'passed') console.error(JSON.stringify(evidence));
       expect(evidence.unavailable).toEqual([]);

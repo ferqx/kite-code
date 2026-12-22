@@ -451,6 +451,9 @@ export async function buildTerminalBundle(
           ? macosDesktopRuntimeEntries
           : windowsDesktopRuntimeEntries
       : terminalBundleEntries(process.platform, !!electronRuntime);
+    // A paired Windows Service otherwise boots the entire Service graph in each Worker.
+    const separateWorkers =
+      desktop && process.platform === 'win32' && !!electronRuntime && !input.processHostFixture;
     const excludedServiceSource = new Set([
       './src/daemon.ts',
       './src/daemon-main.ts',
@@ -521,6 +524,8 @@ export async function buildTerminalBundle(
               : word.replace(/^--outdir=(?:\.\/)?dist(?=\/|$)/, `--outdir=${item.destination}`),
           );
         if (desktopModules && args[0] === 'build') {
+          if (separateWorkers && desktopService && args.includes('./src/main.ts'))
+            args.push('./src/desktop-event-worker.ts', './src/desktop-model-worker.ts');
           await buildDesktopWorkspace(item.source, args.slice(1), desktopModules);
         } else {
           if (desktop && item.name === '@kite-ai/agent' && desktopWorkers.has(args[0]!))
@@ -676,6 +681,10 @@ export async function buildTerminalBundle(
         if (!built.success)
           throw new AggregateError(built.logs, 'terminal_process_fixture_build_failed');
       }
+      const workerOptions =
+        separateWorkers && entry === 'main'
+          ? "{desktopEventWorkerEntrypoint:new URL('./desktop-event-worker.js',import.meta.url),desktopWorkerEntrypoint:new URL('./desktop-model-worker.js',import.meta.url)}"
+          : '';
       const artifactAccess = '@kite-ai/agent/artifact-access';
       writeFileSync(
         join(folder, `${entry}.js`),
@@ -683,7 +692,7 @@ export async function buildTerminalBundle(
 import {acquireArtifactAccess} from '${desktop ? desktopModuleSpecifier(artifactAccess) : artifactAccess}';
 import {${run}} from './${fixture ? fixtureEntry : `${entry}-implementation`}.js';
 export {${run}};
-if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta.dirname,'../../..'),mode:'shared'});try{await ${run}();}finally{lease.release();}}
+if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta.dirname,'../../..'),mode:'shared'});try{await ${run}(${workerOptions});}finally{lease.release();}}
 `,
       );
     }
@@ -885,7 +894,13 @@ const {version,sourceId}=initializeDefaultSqliteEngine();process.stdout.write(JS
         [
           '--input-type=module',
           '-e',
-          "import { startVerifiedContextProjection } from './main-implementation.js'; const close = await startVerifiedContextProjection(); await close(); console.log('context_worker_verified');",
+          [
+            "import { startVerifiedContextProjection } from './main-implementation.js';",
+            ...(separateWorkers
+              ? ["import './desktop-event-worker.js';", "import './desktop-model-worker.js';"]
+              : []),
+            "const close = await startVerifiedContextProjection(); await close(); console.log('context_worker_verified');",
+          ].join('\n'),
         ],
         dirname(join(root, entries.service)),
       ).catch((cause) => {
@@ -1025,7 +1040,7 @@ export function installTerminalBundle(input: {
   prefix: string;
 }): InstalledTerminalBundle {
   if (process.platform === 'win32') return installWindowsTerminalBundle(input);
-  if (!['darwin', 'linux'].includes(process.platform)) error('install_platform_unsupported');
+  if (!['darwin'].includes(process.platform)) error('install_platform_unsupported');
   const bundle = verifyTerminalBundle(input.bundleRoot),
     requested = resolve(input.prefix);
   requireElectronRuntime(bundle.manifest);

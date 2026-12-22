@@ -19,7 +19,7 @@ import {
   LockBusyError,
 } from '../../../src/platform/locks';
 
-const posix = process.platform === 'darwin' || process.platform === 'linux';
+const posix = process.platform === 'darwin';
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-lock-observation-')));
   return { root, path: join(root, 'owner.lock') };

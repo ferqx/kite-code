@@ -25,7 +25,7 @@ import {
   acquireInheritedArtifactAccess,
 } from '../../../src/artifact-access';
 
-const posix = process.platform === 'darwin' || process.platform === 'linux';
+const posix = process.platform === 'darwin';
 const helper = fileURLToPath(new URL('./helper.ts', import.meta.url));
 const holder = fileURLToPath(new URL('./node-holder.cjs', import.meta.url));
 function fixture() {

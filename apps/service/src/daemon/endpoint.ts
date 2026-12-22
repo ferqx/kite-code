@@ -45,8 +45,7 @@ export function selectDaemonEndpoint(input: {
   const platform = input.platform ?? process.platform,
     uid = input.uid ?? process.getuid?.();
   if (platform === 'win32') return selectWindowsEndpoint(input);
-  if (platform !== 'darwin' && platform !== 'linux')
-    throw daemonError('daemon_platform_unsupported');
+  if (platform !== 'darwin') throw daemonError('daemon_platform_unsupported');
   if (
     uid === undefined ||
     !Number.isSafeInteger(uid) ||
@@ -70,7 +69,7 @@ export function selectDaemonEndpoint(input: {
       profileAccessKey: input.profileAccessKey,
     });
   }
-  const parent = platform === 'darwin' ? '/private/tmp' : '/tmp',
+  const parent = '/private/tmp',
     base = join(parent, `kite-daemon-${uid}`),
     version = join(base, 'v1'),
     root = join(version, input.profileAccessKey.slice(0, 32));
@@ -108,7 +107,7 @@ function prepare(endpoint: DaemonEndpoint) {
 }
 let posix: ReturnType<typeof openPosix> | undefined;
 function openPosix() {
-  return dlopen(process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6', {
+  return dlopen('/usr/lib/libSystem.B.dylib', {
     socket: { args: ['i32', 'i32', 'i32'], returns: 'i32' },
     bind: { args: ['i32', 'ptr', 'i32'], returns: 'i32' },
     listen: { args: ['i32', 'i32'], returns: 'i32' },
@@ -121,11 +120,10 @@ function bindFd(path: string) {
   if (fd < 0) throw daemonError('daemon_bind_failed');
   try {
     const name = new TextEncoder().encode(path),
-      bytes = new Uint8Array(process.platform === 'darwin' ? 106 : 110);
-    if (process.platform === 'darwin') {
-      bytes[0] = 2 + name.length + 1;
-      bytes[1] = 1;
-    } else new DataView(bytes.buffer).setUint16(0, 1, true);
+      bytes = new Uint8Array(106);
+    bytes[0] = 2 + name.length + 1;
+    bytes[1] = 1;
+
     bytes.set(name, 2);
     if (posix.symbols.bind(fd, ptr(bytes), 2 + name.length + 1) !== 0)
       throw daemonError('daemon_bind_failed');
@@ -157,8 +155,7 @@ async function reserveEndpoint(
   endpoint: DaemonEndpoint,
   identity: { profile: DaemonProfile; instanceId: string; buildId: string; workspace: string },
 ) {
-  if (process.platform !== 'darwin' && process.platform !== 'linux')
-    throw daemonError('daemon_platform_unsupported');
+  if (process.platform !== 'darwin') throw daemonError('daemon_platform_unsupported');
   const selected = selectProfile({
     dataRoot: identity.profile.dataRoot,
     profile: identity.profile.name,

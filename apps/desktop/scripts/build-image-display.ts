@@ -33,9 +33,9 @@ export async function buildImageDisplay(outdir: string) {
     .digest('hex');
   const sharp = dependency(require.resolve('sharp'));
   const fromSharp = createRequire(sharp);
-  const libc =
-    process.platform === 'linux' && fromSharp('detect-libc').isNonGlibcLinuxSync() ? 'musl' : '';
-  const platform = `${process.platform}${libc}-${process.arch}`;
+  if (process.platform !== 'win32' && process.platform !== 'darwin')
+    throw Error('image_display_platform_unsupported');
+  const platform = `${process.platform}-${process.arch}`;
   const sharpPlatform = `sharp-${platform}`;
   const manifest = dependency(fromSharp.resolve(`@img/${sharpPlatform}/package`));
   const version = (JSON.parse(await readFile(manifest, 'utf8')) as { version: string }).version;

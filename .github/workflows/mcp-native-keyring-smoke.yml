@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, windows-latest]
     env:
       KITE_RUN_UNIFIED_KEYRING_SMOKE: '1'
     steps:
@@ -66,18 +66,4 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - if: runner.os != 'Linux'
-        run: bun test tests/isolated/unified-agent/native-credential-platform.test.ts
-      - if: runner.os == 'Linux'
-        name: Start isolated Secret Service and run actual native smoke
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes dbus-x11 gnome-keyring
-          dbus-run-session -- bash -euo pipefail -c '
-            export XDG_RUNTIME_DIR="${RUNNER_TEMP}/keyring-runtime"
-            mkdir -p "$XDG_RUNTIME_DIR"
-            chmod 700 "$XDG_RUNTIME_DIR"
-            eval "$(printf %s ci-keyring | gnome-keyring-daemon --unlock --components=secrets)"
-            bun test tests/isolated/unified-agent/native-credential-platform.test.ts
-          '
+      - run: bun test tests/isolated/unified-agent/native-credential-platform.test.ts

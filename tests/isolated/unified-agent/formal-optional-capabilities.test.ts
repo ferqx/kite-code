@@ -20,7 +20,7 @@ function runId(receipt: unknown) {
     ? receipt.runId
     : null;
 }
-test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+test.skipIf(!['darwin'].includes(process.platform))(
   'relocated formal candidate loads native keyring without vault operations; default macOS Shell and ordinary Files/chat use the actual host',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-formal-optional-')),

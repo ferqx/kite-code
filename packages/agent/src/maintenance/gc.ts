@@ -225,7 +225,7 @@ async function collectArtifacts(
 async function collectProfileGarbageOwned(
   input: CollectProfileGarbageInput,
 ): Promise<ProfileGarbageCollection> {
-  if (!['darwin', 'linux', 'win32'].includes(process.platform))
+  if (!['darwin', 'win32'].includes(process.platform))
     throw new MaintenanceError('maintenance_platform_unsupported');
   const gracePeriodMs = input.gracePeriodMs ?? 7 * 86400000;
   if (

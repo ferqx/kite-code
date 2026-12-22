@@ -157,7 +157,7 @@ test('eight default shards preserve every original file and isolation class exac
   expect(() => defaultShardFiles([], '0/8')).toThrow();
 });
 
-test('required Agent Linux shards partition runtime and shared coverage while leaving client-only suites local', () => {
+test('required Agent macOS shards partition runtime and shared coverage while leaving client-only suites local', () => {
   const local = unifiedTestInventory(root);
   const required = unifiedTestInventory(root, 'required-agent');
   const selected = new Set(required);

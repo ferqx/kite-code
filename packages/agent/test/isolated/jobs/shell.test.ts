@@ -57,7 +57,7 @@ function quote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-const posix = process.platform === 'darwin' || process.platform === 'linux';
+const posix = process.platform === 'darwin';
 const posixTest = posix ? test : test.skip;
 posixTest('shell job normal terminal confirms group and uses selected cwd/env', async () => {
   const f = await fixture();

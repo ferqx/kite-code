@@ -22,7 +22,7 @@ import { matchPredecessorStdioInput } from './predecessor-stdio-input';
 import { refinePredecessorWorkspaceDeclarations } from './predecessor-workspace-declarations';
 
 // Original committed PC UI with current locked inputs and DB7. Earlier comparisons
-// used 3140 (macOS) / 1b796 (Linux); their locks predate the PC presentation migration.
+// used older candidates whose locks predate the PC presentation migration.
 // Keep all original-source, dependency, engine and actual-code-change guards below.
 export const COMPATIBLE_TERMINAL_PREDECESSOR_COMMIT = COMPATIBLE_PREDECESSOR_COMMIT;
 // Real code before the current public Model-output projection fix; all six SQL migrations are identical.

@@ -115,7 +115,7 @@ function fixture() {
 }
 
 test('other platforms skip Electron ACL inspection and process execution', () => {
-  for (const platform of ['linux', 'darwin'] as const)
+  for (const platform of ['darwin'] as const)
     expect(
       ensureWindowsElectronPermissions({
         executable: '/absent',

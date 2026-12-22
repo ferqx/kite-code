@@ -20,7 +20,6 @@ import { check, until } from './common';
 export interface McpSoakStdioAssets {
   guardianPath: string;
   bunExecutable: string;
-  linux?: { initExecutable: string; bubblewrapPath: string };
 }
 async function output(client: AgentClient, executionId: string) {
   const pages = new ExecutionOutputPages(executionId);
@@ -46,18 +45,8 @@ const object = (value: unknown): Record<string, unknown> =>
 export async function runOwnedMcpStdio(root: string, e: CaseEvidence, assets: McpSoakStdioAssets) {
   if (![assets.guardianPath, assets.bunExecutable].every(isAbsolute))
     throw Error('mcp_stdio_owned_assets_invalid');
-  const expectedVersion =
-    process.platform === 'darwin'
-      ? 2
-      : process.platform === 'win32'
-        ? 3
-        : process.platform === 'linux'
-          ? 4
-          : 0;
-  if (!expectedVersion || (expectedVersion === 4 && !assets.linux))
-    throw Error('mcp_stdio_owned_assets_missing');
-  if (assets.linux && !Object.values(assets.linux).every(isAbsolute))
-    throw Error('mcp_stdio_owned_assets_invalid');
+  const expectedVersion = process.platform === 'darwin' ? 2 : process.platform === 'win32' ? 3 : 0;
+  if (!expectedVersion) throw Error('mcp_stdio_owned_assets_missing');
   const directory = join(root, 'stdio');
   privateDirectory(directory);
   const marker = join(directory, 'wire');

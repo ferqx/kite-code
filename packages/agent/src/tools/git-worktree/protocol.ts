@@ -66,14 +66,14 @@ export function resolveDefaultWorktreeTarget(input: {
   const { defaultRoot, ...identity } = input;
   return resolve(defaultRoot, `worktree-${digest(identity)}`);
 }
-// Linux bind mounts and Windows capabilities require an existing writable
+// Windows capabilities require an existing writable
 // directory. Give the fixed worker its own container, never the shared namespace.
 export function resolveToolWorktreeTarget(
   input: Parameters<typeof resolveDefaultWorktreeTarget>[0],
   platform: NodeJS.Platform = process.platform,
 ) {
   const slot = resolveDefaultWorktreeTarget(input);
-  return platform === 'linux' || platform === 'win32' ? resolve(slot, 'checkout') : slot;
+  return platform === 'win32' ? resolve(slot, 'checkout') : slot;
 }
 export function worktreeContainerRoot(target: string) {
   const slot = dirname(target);

@@ -1,5 +1,6 @@
-import { ClientError, decodeResponse } from './decode';
+import { ClientError } from './client-error';
 import type { ModelInputPage, ModelInputSnapshot } from './generated/api';
+import { decodeSnapshot } from './snapshot-response';
 import { parseCursorSequence } from './sse';
 
 export function canonicalModelBody(value: unknown): string {
@@ -103,7 +104,7 @@ export async function verifyModelInputSnapshot(
   } catch {
     throw new ClientError('invalid_response');
   }
-  const snapshot = decodeResponse('ModelInputSnapshot', copy);
+  const snapshot = decodeSnapshot('ModelInputSnapshot', copy);
   parseCursorSequence(snapshot.rootWorkSeq);
   parseCursorSequence(snapshot.snapshotCursor);
   const original = new TextEncoder().encode(canonicalModelBody(snapshot.request));

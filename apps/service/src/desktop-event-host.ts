@@ -1,19 +1,21 @@
 import { type MessagePort, Worker } from 'node:worker_threads';
-import { AgentError, createRuntime } from '@kite-ai/agent';
-import { type ArtifactStore, createArtifactStore } from '@kite-ai/agent/artifacts';
+import type { ArtifactStore } from '@kite-ai/agent/artifacts';
 import { developmentWorkspaceLoader } from '@kite-ai/agent/platform-runtime';
-import { createSqliteReadLane } from '@kite-ai/agent/sqlite';
+import {
+  createSqliteEventLane,
+  createSqliteReadLane,
+  type ReaderAttachment,
+  remoteReader,
+} from '@kite-ai/agent/sqlite';
+import { AgentError } from '@kite-ai/agent/storage';
 import type { PrivateStartup } from './bootstrap';
-import { conversationWindowResponse } from './conversation-window';
 import { createEventFeed, EventFeedFailure } from './event-feed';
 import { type FetchListener, listenFetch } from './fetch-listener';
 import { HttpFailure } from './http/request-validation';
-import { apiSchemas, SessionViewSchema } from './http/schema';
-import { deferredHistoryText } from './message-preview';
-import { executionResponse, messageResponses } from './message-response';
 
 export type DesktopEventWorkerData = {
   kind: 'desktop-event-feed';
+  sharedReads?: true;
   profile: PrivateStartup['profile'];
   storeId: string;
   subjectId: string;
@@ -21,9 +23,13 @@ export type DesktopEventWorkerData = {
 };
 
 /** The private bootstrap comes from the admitted paired Service, after SQLite initialization. */
-export async function openDesktopEventHost(entry: URL, input: DesktopEventWorkerData) {
+export async function openDesktopEventHost(
+  entry: URL,
+  input: DesktopEventWorkerData,
+  attach?: (ports: ReaderAttachment) => void,
+) {
   const worker = new Worker(entry, {
-    workerData: input,
+    workerData: attach ? { ...input, sharedReads: true } : input,
     execArgv: developmentWorkspaceLoader ? ['--import', developmentWorkspaceLoader] : [],
   });
   const boot = Promise.withResolvers<string>();
@@ -42,11 +48,15 @@ export async function openDesktopEventHost(entry: URL, input: DesktopEventWorker
     unconfirmed();
   });
   worker.on('error', () => boot.reject(new AgentError('events_unavailable')));
-  worker.on('message', (frame: { endpoint?: unknown; closed?: true } | null) => {
-    if (frame?.closed) released = true;
-    else if (typeof frame?.endpoint === 'string') boot.resolve(frame.endpoint);
-    else boot.reject(new AgentError('events_unavailable'));
-  });
+  worker.on(
+    'message',
+    (frame: { endpoint?: unknown; closed?: true; attach?: ReaderAttachment } | null) => {
+      if (frame?.attach && attach) return attach(frame.attach);
+      if (frame?.closed) released = true;
+      else if (typeof frame?.endpoint === 'string') boot.resolve(frame.endpoint);
+      else boot.reject(new AgentError('events_unavailable'));
+    },
+  );
   const timeout = setTimeout(() => boot.reject(new AgentError('events_unavailable')), 2500);
   try {
     const endpoint = await boot.promise;
@@ -54,6 +64,14 @@ export async function openDesktopEventHost(entry: URL, input: DesktopEventWorker
     let closing: Promise<void> | undefined;
     return {
       endpoint,
+      warmChild() {
+        if (closing) return;
+        try {
+          worker.postMessage('warm-child');
+        } catch {
+          // The direct child read owns failure handling if this host has already exited.
+        }
+      },
       close() {
         closing ??= (async () => {
           const expired = Promise.withResolvers<void>();
@@ -82,12 +100,30 @@ export async function openDesktopEventHost(entry: URL, input: DesktopEventWorker
 }
 
 export async function serveDesktopEvents(port: MessagePort, input: DesktopEventWorkerData) {
-  const eventLane = createSqliteReadLane(input.profile, input.storeId);
-  const childLane = createSqliteReadLane(input.profile, input.storeId);
+  const eventLane = createSqliteEventLane(input.profile, input.storeId);
+  const childLane = createSqliteReadLane(input.profile, input.storeId, undefined, {
+    native: true,
+    host: input.sharedReads
+      ? remoteReader((attach) => port.postMessage({ attach }, [attach.reader, attach.lifetime]))
+      : undefined,
+  });
   const store = eventLane.store;
   const childStore = childLane.store;
   let listener: FetchListener | undefined;
-  let runtime: ReturnType<typeof createRuntime> | undefined;
+  let readerView:
+    | ReturnType<typeof import('@kite-ai/agent/storage').createConversationObservation>
+    | undefined;
+  let childModule: Promise<typeof import('./desktop-child-observation')> | undefined;
+  function loadChild() {
+    if (!childModule) {
+      void childLane.warm().catch(() => {});
+      childModule = import('./desktop-child-observation').catch((error) => {
+        childModule = undefined;
+        throw error;
+      });
+    }
+    return childModule;
+  }
   let artifacts: ArtifactStore | undefined;
   const shutdown = new AbortController();
   const feed = createEventFeed(
@@ -97,30 +133,21 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
     },
     () => false,
   );
-  function observation() {
-    if (runtime) return runtime;
-    artifacts = createArtifactStore({ profile: input.profile, store: childStore });
-    runtime = createRuntime({
-      store: childStore,
-      artifacts,
-      modelId: 'read-only',
-      model: {
-        stream() {
-          throw new AgentError('read_only');
-        },
-      },
-      permissions: {
-        async authorize() {
-          return { allowed: false, revision: 'read-only' };
-        },
+  function observation({ createConversationObservation }: Awaited<ReturnType<typeof loadChild>>) {
+    readerView ??= createConversationObservation(childStore, {
+      async read(request) {
+        const { createArtifactStore } = await import('@kite-ai/agent/artifacts');
+        shutdown.signal.throwIfAborted();
+        artifacts ??= createArtifactStore({ profile: input.profile, store: childStore });
+        return artifacts.read(request);
       },
     });
-    return runtime;
+    return readerView;
   }
   async function release() {
     shutdown.abort(new EventFeedFailure('service_draining', 503));
     const http = await Promise.allSettled([feed.close(), listener?.stop(true)]);
-    const owner = await Promise.allSettled([runtime?.close() ?? artifacts?.close()]);
+    const owner = await Promise.allSettled([artifacts?.close()]);
     const readers = await Promise.allSettled([store.close(), childStore.close()]);
     const failures = [...http, ...owner, ...readers].flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
@@ -153,9 +180,21 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
           if (!match) return problem('not_found', 404);
           const id = decodeURIComponent(match[1]!);
           const signal = AbortSignal.any([request.signal, shutdown.signal]);
+          signal.throwIfAborted();
+          const child = await loadChild();
+          signal.throwIfAborted();
+          const {
+            conversationWindowResponse,
+            MessageChangesQuerySchema,
+            MessageChangesPageSchema,
+            SessionViewSchema,
+            deferredHistoryText,
+            executionResponse,
+            messageResponses,
+          } = child;
           if (match[2] === 'conversation-window')
             return await conversationWindowResponse(
-              observation(),
+              observation(child),
               input.subjectId,
               id,
               request,
@@ -183,7 +222,7 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
           }
           if ([...url.searchParams.keys()].some((key) => url.searchParams.getAll(key).length !== 1))
             return problem('invalid_request', 400);
-          const checked = apiSchemas.MessageChangesQuery.safeParse(
+          const checked = MessageChangesQuerySchema.safeParse(
             Object.fromEntries(
               [...url.searchParams].map(([key, value]) => [
                 key,
@@ -193,7 +232,7 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
           );
           if (!checked.success) return problem('invalid_request', 400);
           const { storeId, previews, ...pagination } = checked.data;
-          const reader = observation();
+          const reader = observation(child);
           const page = await reader.listMessageChanges(
             {
               expectedStoreId: storeId,
@@ -206,7 +245,7 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
           const messages = await messageResponses(reader, page.messages, storeId, input.subjectId);
           signal.throwIfAborted();
           return Response.json(
-            apiSchemas.MessageChangesPage.parse({
+            MessageChangesPageSchema.parse({
               ...page,
               messages: messages.map((message) =>
                 previews ? deferredHistoryText(message) : message,
@@ -237,6 +276,8 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
     const closing = Promise.withResolvers<void>();
     port.on('message', (message: unknown) => {
       if (message === 'close') closing.resolve();
+      else if (message === 'warm-child' && !shutdown.signal.aborted)
+        void loadChild().catch(() => {});
     });
     port.on('close', () => closing.resolve());
     // Advertise the authenticated listener before doing per-reader profile I/O.
@@ -244,7 +285,6 @@ export async function serveDesktopEvents(port: MessagePort, input: DesktopEventW
     port.postMessage({ endpoint: `http://${address}` });
     setImmediate(() => {
       void eventLane.warm().catch(() => {});
-      void childLane.warm().catch(() => {});
     });
     await closing.promise;
   } finally {

@@ -158,7 +158,7 @@ test('registered frontdoor preserves bounded business codes without exposing err
     expect(stderr).toBe(`${expected}\n`);
   }
 });
-test('reviewed Linux builtin source is exact; version ranges, near hashes and extra metadata cannot approve an engine', () => {
+test('reviewed builtin source is exact; version ranges, near hashes and extra metadata cannot approve an engine', () => {
   const identity = {
     driver: 'bun:sqlite',
     linkage: 'builtin',

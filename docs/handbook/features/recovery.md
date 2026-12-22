@@ -176,7 +176,7 @@ CLI/TUI 的私有 journal 与 Native 的私有数据库各有明确本地容量�
 
 Native 原申请面板提供原 ID 查询和原完整请求分页读取；状态只显示有限 metadata，完整正文按原 read ID、连续游标、EOF、UTF8 字节数与 SHA 核实。main 保有 profile、token 和存储边界，renderer 不获得它们，也不获得私有执行 authority。普通 IPC 页预算保留，完整 caller 提交具有单独的有限预算；超过预算明确失败，不假装已保存全文。`applied` 只表示原申请回执落定，`cancel_requested` 只表示取消请求受理，实际 Run/Job 终态仍须继续观察。
 
-普通 CLI 操作与真实等待见[命令参考](../cli/commands.md#通用开发入口的持久普通申请)。正式 CLI、Terminal 与 Native 已消费这些公共入口；[Native owner](../../../apps/desktop/README.md)保留输入/恢复/profile/模型设置/压缩邻接和五种真实 Electron 窗口的独立证据。窗口涵盖真实 main/preload/renderer、物理 POST/首 GET 丢回应、main/所属 Service SIGKILL、原 Command 一条、完整正文与后来草稿保留，冷 GET 前后 Core 原 Run/Execution ID 集合不增加。超过 1MiB 的合法 Workflow envelope 在该窗口中因未配置 skill 被实际拒绝，只证明申请完整与查回链，不证明 Workflow 执行成功。TUI 强杀/PTY、正式安装和版本/维护恢复各自保留证据；完整业务崩溃、Linux/Windows Electron和整个 §35 仍未闭合。
+普通 CLI 操作与真实等待见[命令参考](../cli/commands.md#通用开发入口的持久普通申请)。正式 CLI、Terminal 与 Native 已消费这些公共入口；[Native owner](../../../apps/desktop/README.md)保留输入/恢复/profile/模型设置/压缩邻接和五种真实 Electron 窗口的独立证据。窗口涵盖真实 main/preload/renderer、物理 POST/首 GET 丢回应、main/所属 Service SIGKILL、原 Command 一条、完整正文与后来草稿保留，冷 GET 前后 Core 原 Run/Execution ID 集合不增加。超过 1MiB 的合法 Workflow envelope 在该窗口中因未配置 skill 被实际拒绝，只证明申请完整与查回链，不证明 Workflow 执行成功。TUI 强杀/PTY、正式安装和版本/维护恢复各自保留证据；完整业务崩溃、Windows Electron和整个 §35 仍未闭合。
 
 ## Native 原答案的冷查回
 

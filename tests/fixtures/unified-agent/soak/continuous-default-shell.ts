@@ -5,9 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import {
-  decodeLinuxShellProcessEvidence,
   decodeMacosShellProcessEvidence as decodeShellProcessEvidence,
-  type LinuxShellProcessEvidence,
   type MacosShellProcessEvidence as ShellProcessEvidence,
   shellProcessEvidenceEnded,
 } from '@kite-ai/agent/jobs/shell';
@@ -23,7 +21,6 @@ import {
   CONTINUOUS_OPERATION_MS,
   CONTINUOUS_SHELL_SOURCE,
   type ContinuousEvidence,
-  type ContinuousLinuxShellEvidence,
   type ContinuousShellEvidence,
 } from '../../../../scripts/runtime/unified-soak-continuous';
 import {
@@ -51,8 +48,7 @@ interface Operation {
   admissionMs?: number;
   durationMs?: number;
   childId?: string;
-  shell?: ContinuousShellEvidence['jobs'][number] | ContinuousLinuxShellEvidence['jobs'][number];
-  reference?: unknown;
+  shell?: ContinuousShellEvidence['jobs'][number];
   output?: unknown;
   result?: unknown;
 }
@@ -193,7 +189,7 @@ export async function selectContinuousParentTool(
 
 /** Two source-free default Services. No configure hook, custom Tool, Job or permission adapter. */
 export async function openDefaultShellContinuousFixture(root: string, candidateRoot: string) {
-  if (!['darwin', 'linux'].includes(process.platform))
+  if (!['darwin'].includes(process.platform))
     throw Error('continuous_qualified_background_shell_required');
   const cleanup: (() => Promise<unknown>)[] = [];
   let closing: Promise<void> | undefined;
@@ -490,19 +486,6 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
     const clients = services.map((service) => service.client);
     const storeId = services[0]!.bootstrap.storeId!;
     if (services[1]!.bootstrap.storeId !== storeId) throw Error('continuous_peer_store_mismatch');
-    let originalReader: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
-    if (process.platform === 'linux') {
-      initializeSqliteEngine({
-        root: join(candidate.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: candidate.manifest.sqlite.manifestSha256,
-      });
-      originalReader = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
-      });
-      cleanup.push(() => originalReader!.close());
-    }
     await clients[0]!.createWorkspace({
       expectedStoreId: storeId,
       id: 'w',
@@ -728,7 +711,7 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
                     job.result as {
                       details?: {
                         coalitionId?: string;
-                        ownedProcesses?: ShellProcessEvidence | LinuxShellProcessEvidence;
+                        ownedProcesses?: ShellProcessEvidence;
                       };
                     } | null
                   )?.details;
@@ -746,45 +729,7 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
                     processTreeStopped: true as const,
                     stdoutSha256: hash(stdout),
                   };
-                  if (process.platform === 'linux') {
-                    const terminal =
-                      proof &&
-                      decodeLinuxShellProcessEvidence(proof, {
-                        sessionId,
-                        executionId: job.id,
-                        nonce: proof.binding?.nonce,
-                      });
-                    const original = await originalReader!.getExecution(job.id);
-                    const reference = original?.reference as {
-                      ownedProcesses?: unknown;
-                      nonce?: string;
-                    } | null;
-                    const startup =
-                      terminal &&
-                      decodeLinuxShellProcessEvidence(
-                        reference?.ownedProcesses,
-                        terminal.binding,
-                        terminal.owner.ownerPid,
-                      );
-                    if (
-                      !terminal ||
-                      !shellProcessEvidenceEnded(terminal) ||
-                      !startup ||
-                      startup.owner.phase !== 'ready' ||
-                      !services.some((service) => service.pid === terminal.owner.ownerPid) ||
-                      reference?.nonce !== terminal.binding.nonce ||
-                      original?.originStoreId !== storeId ||
-                      original.sessionId !== sessionId ||
-                      JSON.stringify(original.result) !== JSON.stringify(job.result)
-                    )
-                      throw Error('continuous_original_shell_process_handoff_failed');
-                    operation.reference = structuredClone(original.reference);
-                    operation.shell = {
-                      ...common,
-                      ownedProcesses: terminal,
-                      startupProcesses: startup,
-                    };
-                  } else {
+                  {
                     const originalProcesses =
                       proof &&
                       decodeShellProcessEvidence(proof, {
@@ -854,7 +799,7 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
           coldRead,
           noReplay: coldRead,
           serviceResources: {
-            version: process.platform === 'linux' ? (2 as const) : (1 as const),
+            version: 1 as const,
             coverage: 'paired-services-only' as const,
             storeId,
             candidateDigest: candidate.digest,
@@ -863,28 +808,17 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
             cold: resourceCold,
           },
         };
-        const shell =
-          process.platform === 'linux'
-            ? {
-                ...shellCommon,
-                backend: 'linux-pid-namespace' as const,
-                jobs: jobs.map((job) => {
-                  if (!('startupProcesses' in job))
-                    throw Error('continuous_original_shell_process_handoff_failed');
-                  return job;
-                }),
-              }
-            : {
-                ...shellCommon,
-                backend: 'macos-launchd-coalition' as const,
-                jobs: jobs.map((job) => {
-                  if (!('coalitionId' in job))
-                    throw Error('continuous_original_shell_process_handoff_failed');
-                  return job;
-                }),
-              };
+        const shell = {
+          ...shellCommon,
+          backend: 'macos-launchd-coalition' as const,
+          jobs: jobs.map((job) => {
+            if (!('coalitionId' in job))
+              throw Error('continuous_original_shell_process_handoff_failed');
+            return job;
+          }),
+        };
         return {
-          version: process.platform === 'linux' ? 3 : 2,
+          version: 2,
           mode: 'formal',
           status: 'passed',
           storeId,
@@ -932,32 +866,7 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
               afterSeq: '0',
               limit: 200,
             });
-            if (operation.shell && 'startupProcesses' in operation.shell) {
-              const terminal = operation.shell.ownedProcesses;
-              const reference = job?.reference as {
-                ownedProcesses?: unknown;
-                nonce?: string;
-              } | null;
-              const ready = decodeLinuxShellProcessEvidence(
-                reference?.ownedProcesses,
-                terminal.binding,
-                terminal.owner.ownerPid,
-              );
-              if (
-                job?.status !== 'succeeded' ||
-                JSON.stringify(job.result) !== JSON.stringify(operation.result) ||
-                JSON.stringify(job.reference) !== JSON.stringify(operation.reference) ||
-                !ready ||
-                JSON.stringify(ready) !== JSON.stringify(operation.shell.startupProcesses) ||
-                reference?.nonce !== terminal.binding.nonce ||
-                job.originStoreId !== storeId ||
-                job.sessionId !== operation.sessionId ||
-                !JSON.stringify(job.result).includes('"processTreeStopped":true') ||
-                JSON.stringify(output) !== JSON.stringify(operation.output) ||
-                (await reader.getCommand(operation.commandId))?.status !== 'applied'
-              )
-                throw Error('continuous_cold_original_facts_changed');
-            } else {
+            {
               const terminal = operation.shell!.ownedProcesses!;
               if (terminal.coverage !== 'shell-owned-coalition')
                 throw Error('continuous_cold_original_facts_changed');

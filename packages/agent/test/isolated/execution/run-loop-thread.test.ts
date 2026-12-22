@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
+import { join } from 'node:path';
 import type { ModelResponse } from '../../../src/execution';
 import { type LoopContext, outputLengthContinuation } from '../../../src/loop';
+import { createAgentLoopScheduler } from '../../../src/run-loop-scheduler';
 import { openAgentLoopThread } from '../../../src/run-loop-thread';
 import { waitForFileCall } from '../../../src/runtime/file-call-order';
 import { AgentError } from '../../../src/storage/types';
@@ -105,8 +107,13 @@ test('a lost Run Worker aborts its model effect and waits for effect settlement'
   }
 });
 
-test('restored tool receipt and cancellation reach the original Run owner once', async () => {
-  const worker = openAgentLoopThread({ sessionId: 'child', runId: 'child-run' });
+test.each([
+  'dedicated',
+  'scheduled',
+])('%s: restored tool receipt and cancellation reach the original Run owner once', async (mode) => {
+  const scheduler = mode === 'scheduled' ? createAgentLoopScheduler() : undefined;
+  const worker =
+    scheduler?.open() ?? openAgentLoopThread({ sessionId: 'child', runId: 'child-run' });
   const controller = new AbortController();
   const stop = new AgentError('cancel_requested');
   const calls = [{ id: 'recovered-call', name: 'fixture.tool', arguments: '{}' }];
@@ -148,11 +155,16 @@ test('restored tool receipt and cancellation reach the original Run owner once',
     expect(effects).toEqual(['begin', 'restore', 'settled', 'finish']);
   } finally {
     await worker.close();
+    await scheduler?.close();
   }
 });
 
-test('a resumed Model and its length continuation use the original host request and current context', async () => {
-  const worker = openAgentLoopThread({ sessionId: 'session', runId: 'run' });
+test.each([
+  'dedicated',
+  'scheduled',
+])('%s: a resumed Model and its length continuation use the original host request and current context', async (mode) => {
+  const scheduler = mode === 'scheduled' ? createAgentLoopScheduler() : undefined;
+  const worker = scheduler?.open() ?? openAgentLoopThread({ sessionId: 'session', runId: 'run' });
   const messages = [{ role: 'user' as const, content: 'Current verified history' }];
   const saved = {
     modelId: 'saved-model',
@@ -192,6 +204,7 @@ test('a resumed Model and its length continuation use the original host request 
     expect(loop.checkpoint).toBeUndefined();
   } finally {
     await worker.close();
+    await scheduler?.close();
   }
 });
 
@@ -255,5 +268,119 @@ test('a lost Worker retires a queued same-path call without abandoning the activ
     settled.resolve();
     await result;
     await owner.close();
+  }
+});
+
+test('the packaged Run worker reads model descriptors without loading schema compilers', async () => {
+  const built = await Bun.build({
+    entrypoints: [join(import.meta.dir, '../../../src/storage/worker/agent-loop.ts')],
+    target: 'node',
+    packages: 'bundle',
+    external: ['bun:ffi', 'bun:sqlite', 'koffi'],
+    define: { __KITE_DESKTOP_ASSETS__: 'true' },
+    metafile: true,
+  });
+  expect(built.success).toBe(true);
+  const inputs = Object.keys(built.metafile!.inputs).map((path) => path.replaceAll('\\', '/'));
+  expect(inputs.some((path) => path.endsWith('/tool-call-model.ts'))).toBe(true);
+  expect(
+    inputs.some((path) => path.includes('/node_modules/ajv/') || path.endsWith('/model-schema.ts')),
+  ).toBe(false);
+});
+
+test('scheduled loops overlap model waits without starting per-Run workers or sharing cancellation', async () => {
+  const scheduler = createAgentLoopScheduler();
+  const owners = Array.from({ length: 7 }, () => scheduler.open());
+  const controllers = owners.map(() => new AbortController());
+  const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  let ready = 0;
+  const posted: string[] = [];
+  const original = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (message, options) {
+    if (message?.kind === 'run' || message?.kind === 'file-effect') posted.push(message.kind);
+    return original.call(this, message, Array.isArray(options) ? { transfer: options } : options);
+  };
+  const requests = owners.map((owner, index) =>
+    owner.run(
+      context({
+        signal: controllers[index]!.signal,
+        async executeModel(_request, _step, signal) {
+          if (++ready === owners.length) entered.resolve();
+          await gate.promise;
+          signal.throwIfAborted();
+          return response;
+        },
+      }),
+    ),
+  );
+  try {
+    await entered.promise;
+    const stop = new AgentError('cancel_requested');
+    controllers[3]!.abort(stop);
+    gate.resolve();
+    const results = await Promise.allSettled(requests);
+    expect(results[3]).toEqual({ status: 'rejected', reason: stop });
+    expect(results.filter((item) => item.status === 'fulfilled')).toHaveLength(6);
+    await owners[0]!.run(context());
+    expect(posted).toEqual([]);
+  } finally {
+    gate.resolve();
+    Worker.prototype.postMessage = original;
+    await Promise.allSettled(requests);
+    await Promise.all(owners.map((owner) => owner.close()));
+    await scheduler.close();
+  }
+  expect(() => scheduler.open()).toThrow('agent_loop_thread_unavailable');
+});
+
+test('a lost file worker fences only its owner and never replays an unconfirmed effect', async () => {
+  const scheduler = createAgentLoopScheduler();
+  const owner = scheduler.open();
+  const peer = scheduler.open();
+  const entered = Promise.withResolvers<void>();
+  const original = Worker.prototype.postMessage;
+  let attempts = 0;
+  Worker.prototype.postMessage = function (message, options) {
+    if (message?.kind === 'file-effect') {
+      attempts++;
+      this.terminate();
+      return;
+    }
+    return original.call(this, message, Array.isArray(options) ? { transfer: options } : options);
+  };
+  const run = owner
+    .run(
+      context({
+        async executeModel(_request, _step, signal) {
+          entered.resolve();
+          await new Promise<void>((resolve) =>
+            signal.addEventListener('abort', () => resolve(), { once: true }),
+          );
+          signal.throwIfAborted();
+          return response;
+        },
+      }),
+    )
+    .catch((error) => error);
+  try {
+    await entered.promise;
+    const file = owner.fileWork({
+      kind: 'read-artifact',
+      profilePath: 'unused',
+      hash: '0'.repeat(64),
+      size: '1',
+    });
+    await expect(file).rejects.toThrow('run_file_effect_unconfirmed');
+    expect(await run).toMatchObject({ code: 'agent_loop_thread_failed' });
+    await peer.run(context());
+    await expect(owner.close()).rejects.toThrow('run_file_effect_unconfirmed');
+    expect(attempts).toBe(1);
+    await peer.run(context());
+    await peer.close();
+  } finally {
+    Worker.prototype.postMessage = original;
+    await Promise.allSettled([owner.close(), peer.close()]);
+    await expect(scheduler.close()).rejects.toThrow('run_file_effect_unconfirmed');
   }
 });

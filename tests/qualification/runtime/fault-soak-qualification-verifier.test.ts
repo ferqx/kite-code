@@ -58,7 +58,7 @@ function lifecycleMetric(attempt: RuntimeFaultSoakAttempt): {
           process: {
             pid: 1000 + attempt.iteration * 10 + groupIndex,
             startNonce: `${attempt.caseId}-nonce-${groupIndex}`,
-            osProcessStartIdentity: `linux:boot:${attempt.iteration}:${groupIndex}`,
+            osProcessStartIdentity: `darwin:boot:${attempt.iteration}:${groupIndex}`,
             lifecycleId,
             lifecycleGroupNonce: `group-${attempt.iteration}-${groupIndex}`,
           },
@@ -83,7 +83,7 @@ function budgetReceipt(
       pid: 1000 + attempt.iteration * 10 + 1,
       sequence,
       processStartNonce: `${attempt.caseId}-nonce-1`,
-      osProcessStartIdentity: `linux:boot:${attempt.iteration}:1`,
+      osProcessStartIdentity: `darwin:boot:${attempt.iteration}:1`,
       lifecycleGroupNonce: `group-${attempt.iteration}-1`,
     },
     reconciled: {
@@ -147,7 +147,7 @@ function validReport() {
     perCaseTimeoutMs: 180_000,
     startedAt: '2026-08-01T00:00:00.000Z',
     finishedAt: '2026-08-01T00:00:01.000Z',
-    environment: { platform: 'linux', arch: 'x64', bunVersion: '1.4.4' },
+    environment: { platform: 'darwin', arch: 'arm64', bunVersion: '1.4.4' },
     source,
     attempts,
   });
@@ -240,8 +240,8 @@ describe('runtime fault soak qualification verifier', () => {
       throw new Error('Expected retained active-resource lifecycle evidence');
     }
     const process = metric.value.series[0]!.process;
-    process.startNonce = `${process.startNonce}:linux`;
-    process.osProcessStartIdentity = process.osProcessStartIdentity.replace(/^linux:/, '');
+    process.startNonce = `${process.startNonce}:darwin`;
+    process.osProcessStartIdentity = process.osProcessStartIdentity.replace(/^darwin:/, '');
     const { reportDigest: _reportDigest, ...withoutDigest } = tampered;
     tampered.reportDigest = computeRuntimeFaultSoakReportDigest(withoutDigest);
 

@@ -167,9 +167,6 @@ async function launch(index: number) {
       PATH: '/usr/bin:/bin',
       LANG: 'C.UTF-8',
       ...loopbackModelEnvironment(new URL(control!)),
-      ...(process.platform === 'linux'
-        ? { DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '' }
-        : {}),
     },
     timeout: 15000,
     chromiumSandbox: true,
@@ -572,9 +569,6 @@ try {
         PATH: '/usr/bin:/bin',
         LANG: 'C.UTF-8',
         ...loopbackModelEnvironment(new URL(control!)),
-        ...(process.platform === 'linux'
-          ? { DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '' }
-          : {}),
       },
       timeout: 15000,
       chromiumSandbox: true,

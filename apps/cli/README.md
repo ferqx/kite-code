@@ -6,7 +6,6 @@
 
 [CLI](host/file-recovery.ts) 的 `files images` 与 [TUI](host/tui.tsx) 的 `/export image` 共用[原图读取与保存](host/image-export.ts)。用 `generatedImagesOnly` 读取原图专用列表，在同一 Store 和会话内按相同 revision 分页，核对交付标识、唯一文件名和原执行级 PNG 引用。通过 Client 校验原字节后独占创建 Profile 内新文件，失败清理未完成的副本。无目标路径参数，列表、导出和重试不派发生图。[参数回归](test/file-recovery-arguments.test.ts) · [导出回归](test/isolated/image-export.test.ts)
 
-
 开发 CLI/TUI 在构建后由 `cli:dev`／`tui:dev` 使用已安装 Electron 的 Node.js，私有配套服务和开发 daemon 继承同一可信可执行文件。根正式入口的安装候选和验证边界见 [Terminal owner](docs/terminal-release.md)。
 
 ## 普通CLI生命周期验证
@@ -81,11 +80,9 @@ TUI 的下一请求估算沿现有 Host 查询。冷重开时，Service 对同�
 
 [test/context.test.ts](test/context.test.ts) 的自有结束标记由 fixture 直接读取，原 4 秒完成观察与 15 秒整例预算保持；失败诊断保最后实际 Job 状态与标记存在性，不猜完成。[该场景](test/context.test.ts)通过公开 paired launcher 启动实际 Service 子进程与 SQLite Worker：Job 完成后 Rewind suppressed，Desktop 显式 include 与 CLI 重复 include 只保存同一 source，原外置 ledger 一次，固定模型保持两次请求；另行 startRun 才以准确 source ID/原 execution 在第三次请求读到结果。未调用收费模型，未建立完整 TUI/PTy 或 Context 压缩资格。
 
-
 plan_review 使用同一显式回答回调：收到原 Interaction 后，approve/deny/revise 都是纯业务决定，仅携带 kind/decision 与可选 feedback，不选择或修改权限模式。新请求不提供 allowedModes，带旧 mode 的答案、旧请求格式或过长反馈明确保留等待状态，且不发起回答写入。三种权限模式都必须由用户明确答复。输出明确 `review information saved / tool permissions unchanged`；原审批、required evaluator 与实际派发资格不由计划答复替代。迟到答复可能按协议保存 answer_saved/cancelled:true 历史，Core 不接受该 decision，也不复活执行。
 
 [test/plan-review.test.ts](test/plan-review.test.ts) 以实际 SQLite Worker/Core、loopback HTTP 与固定模型验证 approve/deny/revise 绑定同一原 Tool execution/attempt，业务答案不修改当前权限，下一 Tool 仍受原独立权限检查；duplicate Desktop 回答一次，取消后的迟到历史答复无新模型或额外 ledger 效果。此证据不建立正式 Electron/TUI/PTy 或全计划业务完成资格。
-
 
 当原人工卡含公开完整附件时，`answerInteraction` handler 仅在 SDK 对原 scope 全量读取、完整 SHA-256 和严格 UTF-8 校验成功后调用，context 提供 `completeAttachment:{identity,text,reference}`。没有 handler 或读取失败时返回已知 waiting_interaction，零回答 mutation/工具效果；无强制 stdin、无正文永久缓存。附件读取/网络脱离不停止 Run，显式用户取消仍精确取消原 Command。普通无附件卡保留原 callback 行为。
 
@@ -141,13 +138,11 @@ Ctrl+C 的整轮取消优先原活动 Run，而不是最近 pending steer/follow
 
 本切片在 macOS 的真实 POSIX PTY 验证为 5 项／56 个断言：纯参数与无终端前置拒绝；三条实际 `scripts/development/unified-tui.ts` 路径使用 built Service、临时 SQLite/profile、仅本机固定 compatible SDK。正常路径核实 9 MiB 文件的完整末尾进入下一实际 Model 请求、显式读取 360025 字节完整输出尾、同 Workspace 新 Session/已有 Session 选择；取消路径双次 Ctrl+C 不批准、不产生原文件效果；EOF 路径在明确退出前仍 `waiting_interaction`、零 accepted，SIGTERM 后由所属 Service drain。三个路径均核实原 Service PID 消失、同 profile 可重新准入且没有额外 Model 请求。PTY 主端关闭带来的 SIGHUP/输出 EIO 只结束观察，不冒充用户退出；SIGTERM listener 保留到异步清理完成，避免 Ink 信号转发提前结束 drain。此证据不覆盖 Linux/Windows、复杂输入/粘贴合并、多平台屏幕滚动或源码树外完整发行资格。
 
-
 开发 CLI 管理入口由纯参数层先核对生成的 closed DTO，再按是否明确提供 `--server <本地socket>` 选择既有共享 Service 或配套 Service：`session rename|delete|fork <sessionId> --input '<request-json>'`，以及 `context read|rewind|include|compact|reset <sessionId> --input '<request-json>'`；include 还须 `--execution <原ID>`。`--data-root`/互斥旧高级 profile 参数仍只选择宿主根，不提供权限。JSON 必须明确原 Store、command、revision/selection，宿主不猜当前 ID；未知字段或不完整输入在资产/profile I/O 前拒绝。读取仍走已准入公共 HTTP，不直接读取 SQL。
 
 [src/session-management.ts](src/session-management.ts) 保存最多 128 个完整原意图，不丢弃未知；重复只读原 Command，不第二次 POST、不换 Store/选择。rename/delete 核对原控制版本；delete 的 `delete_requested`、退出码 2 明确停止尚未确认，文件不回滚。Fork 核对新 Session、原来源/选择及准确 namespaceReport；omittedExtensionState 如实表示是否有省略。空来源的报告为空、标记为 false，未登记规则的实际记录默认 omit；复制或重建不将旧正文引用改绑新作用域。compress/reset 的 Command applied 只是创建维护 Run，只有准确原 Run completed 才报告完成；失败/未知保留原身份；读取或提交前 Ctrl+C 只结束本地等待，已核实原管理事实后才精确请求取消原 command，冲突或无法核实的意图不猜测取消。配套宿主结束按其所属生命周期清理，共享宿主结束只断开网络。`getCompleteContext` 固定选择/上界，独立推进消息与 resultSources 游标，已结束流不本地追加，不按总数裁剪；接口没有禁用已结束流字段，后页保持其最终游标。
 
 共享管理不解析配套资产，也不启动替代实例；开发 selector 和 `runCLIProcess` 同样延迟资产解析。连接固定原 profile/instance/build/Store，目标必须为 daemon 原 Workspace 的 root Session，以完整 Workspace 目录的 canonical root URI 核对，不接受另一工作区或 child Session。Fork 回执另核原来源 Session/selection 与实际新 Session；取消不能因复用冲突的命令 ID 而作用于其他既有操作。SIGTERM 中断所属读取和取消请求后只 dispose 本 Client，daemon 与其他客户端工作保持。测试见 [shared-management.test.ts](test/isolated/shared-management.test.ts)，包含实际 argv、零资产 resolver、物理丢回执仅一次 POST、准确取消与跨 Workspace 冲突反例。
-
 
 开发 TUI 明确路由 `/new`、`/resume`、`/context`、`/rewind`、`/compact [focus]`、`/compact reset`、`/status`、`/exit`（`/quit`/`/q`），以及开发管理词汇 `/session rename <title>`、`/session delete confirm`、`/session fork <title>`。陌生或本阶段不支持的旧 slash 保留草稿并局部报 unavailable，不发送 Model。`/new` 可复用无用户消息的空 Session；当前 Session 删除受理后创建新空 Session，但不假称旧 work 已停止。Context 面板只展示当前选择，绝不是原 Model 输入 Inspector；`/rewind` 另走下文 Files 三范围目录，实际 Fork/Code 提交保留静止门禁与准确边界，Include 保存准确结果 revision 与实际 active Run（如存在），queued 不显示已纳入。维护 Run 期间普通文本使用原 Run/context selection 的 follow-up，而不是 steer 压缩执行。切换、EOF 不批准、不取消别的工作；关闭 Context 面板只 abort 所属读取。
 
@@ -159,9 +154,7 @@ Ctrl+C 的整轮取消优先原活动 Run，而不是最近 pending steer/follow
 
 [管理完整文件](test/isolated/tui-management-host.test.ts)现以[共享Bun驱动](test/fixtures/tui-management-driver.ts)替代Python／POSIX驱动，实际执行原 `scripts/development/unified-tui.ts`，参数／默认built Service／完整Model输入不改。[被动preload](test/fixtures/tui-management-observation.ts)仅观察准确Service真实Bun.spawn／PID／kernel birth／实际exit，所有调用参数和stdio原样转发。普通完整任务、rename、Context、held手动压缩focus与原全文、维护期间准确follow-up、明确查回、reset失败保旧点、只读rewind前后相同、未知slash草稿、Fork原身份／selection／namespace／extensions、delete受理／stop未确认及Ctrl+Q／冷同前门 `/exit` 均保持。19个原Bun expect及两个原Python正常退出检查保留；40秒整例／10秒观察／500ms pump／6秒观察＋3秒exit/EOF join不变，两所属Service实际code0与同birth dead另核。缺Service观察仍独立清理持有TUI，原错误与cleanup errors不覆盖、unknown保根和身份。macOS最终1pass／19expects／11.70秒，平台接线不代Win/Linux原生或安装版资格；证据归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-12tui-完整管理模型设置与主机状态的三端测试)。
 
-
 本管理切片的最终资格分组记录：CLI 参数/完整 Context 分页与 Ink/port 组合 21 项／398 个断言；实际公共 HTTP 与真实 argv 管理 2 项／146 个断言；原 active include/Context 意图回归 4 项／56 个断言；原开发宿主 5 项／56 个断言与 UI 实际 PTY 3 项／19 个断言保持。新增管理 PTY 1 项／11 个断言独立验证完整 focus/原正文到压缩请求、维护期间 follow-up、后续请求来源、原命令 GET 和有限 slash，结果以该实际测试日志为准，不累加成平台完整资格。
-
 
 开发 TUI 的 `/permissions` 与运行／审批／问卷中的 Ctrl+P 接公共 Native permission_controls：独立读取当前模式/default、实际 Workspace 信任范围与完整 fixed-upper same_command 目录，不等待 Model 结束。上下选择模式、D 选择未来默认、T/U 信任/撤销、C 清除准确所选 Session；每次先核对原观察再显式 Enter 确认。R 只刷新、K 只核实原未知 mutation；child 模式只读继承，clear 不隐式跨 Session。实际 Store/revision/command/hash 冻结，重复、丢响应和 scope 切换均不第二次写入，128 个未知不淘汰。控制 applied 仅证明事务保存，不证明执行成功。
 
@@ -172,7 +165,6 @@ Ctrl+C 的整轮取消优先原活动 Run，而不是最近 pending steer/follow
 SSE ready、权限控制事件和首次／跨会话选择会重新读取当前权限，不要求打开面板；合法根模式事件更新 child 继承显示，明确用户 default 及实际 Workspace trust 变化按相应范围刷新。读取和在途保存身份分离，旧回包不覆盖新 scope 或吞掉原保存回执。
 
 SSE reset 仅重开一条观察：先读取原 Store 全局 snapshotCursor 基线，再完整读取目录及所选事实，使用 Client startAfter 作为读取起点；快照不推进 lastAppliedCursor。实际回调成功前 EOF 仍沿该起点，成功事件/checkpoint 才 ACK；Store 改变保失联，不重绑旧意图。[tui-observation.test.ts](test/tui-observation.test.ts) 核对顺序、无 ACK、wrong Store、失败与 abort。正式 CLI/TUI 现消费同一 host，前门选择和登记见[正式前门](#正式前门与-native-登记)；上述观察与 PTY 证据限本机 macOS 固定 SDK，不代表 Linux、Windows 或完整终端设置体验。
-
 
 开发 TUI `/export` 不带参数，导出当时已加载对话的 Markdown，而不是 raw Session backup。UI 只提供原 Store/Session/generation 与已加载文本；[宿主 exporter](host/tui-export.ts) 使用已选 profile 的用户配置目录（当前实际 `profilePath/config.jsonc` 所在目录），生成 `session-<时间>-<随机ID>.md`，以 exclusive 0600 写入，完整写入并关闭后才报告路径。renderer 和 Model 不能提供写路径。运行中冻结原文本，Tool 卡、审批、完整诊断不保证包含；未加载全文只保真实 preview 并明确说明，导出不发额外 body GET，不启动/重放任务。切换会话的迟到结果不报告到新会话；取消/失败移除本次不完整文件，显示 Export failed。
 
@@ -216,7 +208,7 @@ SSE reset 仅重开一条观察：先读取原 Store 全局 snapshotCursor 基�
 
 [源码外安装恢复](../../tests/isolated/unified-agent/profile-mcp-restore.test.ts)已实际执行正式 builder→install→删除原 candidate→CLI create/inspect/restore→默认 Service A/B/B-cold。公开 Client 保原决定和 C/E、重新回答当前两份 Question并显式启动/停止 stdio；冷读取 GET-only／cursor保持、Provider0、项目原文和旧目录保留、准确 owned退出与卸载保 Profile。credential transport 未派发，不作为 OS Vault／OAuth 或三平台资格。
 
-Linux 迁移前的固定 Bun 候选曾用实际安装版 CLI 验证离线维护和公共 Store 冷读取，涵盖旧历史、配置、生成新 Store 和零模型调用。原结果及仿真环境范围见 [Terminal owner](docs/terminal-release.md#linux-当前引擎与安装维护链)。当前 Electron Node 候选的 Linux 原机资格仍待验证。
+Linux 迁移前的固定 Bun 候选曾用实际安装版 CLI 验证离线维护和公共 Store 冷读取，涵盖旧历史、配置、生成新 Store 和零模型调用。原结果及仿真环境范围见 [Terminal owner](docs/terminal-release.md)。当前 Electron Node 候选的 Linux 原机资格仍待验证。
 
 Workflow 的独立开关文件 `skill-workflow.jsonc` 作为 `skillWorkflowConfiguration` 原字节资产采集。JSON coverage 明确列出该项，保留注释、未知字段及损坏 JSONC，不解析或启用特性；缺失保持 absent，恢复保原字节。它不改变 `profileComplete:false` 或凭据排除范围。
 
@@ -262,7 +254,6 @@ daemon 制品选择固定 `apps/service/dist/daemon-main.js` 与 `apps/web/dist/
 
 [development-cli.test.ts](../../tests/isolated/unified-agent/development-cli.test.ts)保留实际配对构建、完整原任务输出与一次本地模型请求，并补纯只读零资产选择、惰性启动失败、真实原实例兼容复用零目标构建、entry/manifest 字节变更及链接拒绝。此开发入口适配不代表正式发行 CLI/daemon 切换或三平台资格。
 
-
 [host/daemon.ts](host/daemon.ts)通过私有 socket／Windows pipe 核原 reservation/PID 启动身份，随后只用公共 Lifecycle Client 查询与关闭。start兼容复用不替换build；restart先核目标资产并运行目标只读Store预检，再一次if_idle或明确cancel。未确认原PID退出不启动替代，不以超时强杀；start不自动删除dead/未知endpoint。workspace省略沿用原实例，显式不一致拒绝。status输出分开记录running/target build；未选择目标构建时target为null，不能编造当前安装版本。
 
 Windows installed `kite.exe server start/status/web/stop/restart` 和显式共享 `--server` 已接同一正式调用者源码。父launcher先完整candidate SH／原文件pin、固定Bun参数，实际Daemon在endpoint／Store前取得自己的使用权；stop沿原process HANDLE确认准确birth退出，原实例未知时保记录与使用权。裸开发Daemon缺少runtimeProtection会明确拒绝，完整安装qualification要求B运行／A回退仍复用原B、共享普通Model、busy／明确cancel、新A原完整结果冷读和正常退出／双EX；真实Windows原生执行尚未验收。严格pipe词汇、安全与本机mock限度见[Daemon owner](../service/src/daemon/README.md)，正式安装链归[Terminal release](docs/terminal-release.md)。
@@ -270,7 +261,6 @@ Windows installed `kite.exe server start/status/web/stop/restart` 和显式共�
 一次原shutdown之后，启动身份暂不可读仍按既有15秒检查窗口只读观察原PID/start；后来的真实dead证明才允许成功，持续uncertain到检查点仍 `daemon_identity_uncertain`，drain_failed仍保资源。HTTP观察最多单次一秒，末次等待和调度可越过检查点，不承诺硬15秒退出；不新增POST、信号、清理或替代启动。最初发现与dead endpoint清理继续使用原严格身份规则。[真实原Job核实](test/isolated/job-reconcile-host.test.ts)保paired/shared、同原请求及一次外部效果；受控一次观察故障后成功，持续故障后失败，两次明确关闭分别POST=1，fixture清理另核真实kernel原身份退出。当前1例43断言、19.12s；原含daemon-host的10文件默认shard另33例297断言通过，具体冻结输入与自然/受控红见[进度](../../docs/plans/unified-agent-refactor-v1-progress.md)。观察故障注入不等于真实kernel窄窗或安装/其他平台资格。
 
 [test/daemon-host.test.ts](test/daemon-host.test.ts)实际构建公开四包manifest并启动所属子进程：默认与显式endpoint缺席零路径创建、lazy resolver零无关调用、准确原实例复用、web只观测、坏目标保留旧服务、实际busy与cancel重启、原Workspace保留及冷启动零Model。该macOS资格未覆盖未知handoff与所有故障窗口，也不完成正式release入口迁移。生命周期编排与共享业务连接分别验证，不能以此证明正式调用者已切换。
-
 
 ## 开发 CLI/TUI 共享连接
 
@@ -280,12 +270,9 @@ Windows installed `kite.exe server start/status/web/stop/restart` 和显式共�
 
 共享 `--skill` 要求原 Service 发布 `run_skill_selection`，选择随本次原 Command 保存，不修改 daemon 全局配置。未传该选项时省略选择字段，保持配置目录；每次 `run/resume` 独立选择。原 ID 的查询和未知回执处理保留同一选择，不重新 POST。正式候选也复用该共享路径；macOS 本机验证不扩展为三平台资格。
 
-
 共享验证分别位于[连接准入](test/isolated/shared-service.test.ts)、[实际 CLI 子进程](test/isolated/shared-cli.test.ts)与[实际 TUI PTY](test/isolated/tui-shared-host.test.ts)。连接测试包括原实例/能力/工作区拒绝、多个客户端断开后 held Run 继续、安全诊断无假 Store，以及没有 Service/node_modules 的包外宿主导入。CLI 组合验证已有 paired 完整输出、开发 selector、无 Service 资产的离线维护；共享 SIGTERM 同时覆盖模型等待和保持 stdin 开放的真实人工提问，后者先 dispose 本地 answer reader，保留原 pending Interaction。测试均使用自有临时 profile、固定模型与所属进程；精确结果归[实施进度](../../docs/plans/unified-agent-refactor-v1-progress.md)。
 
-
 TUI 观察不可用独立于快照读取失败：SSE 出错而 HTTP 仍健康时，刷新或切换不能清掉持续观察失联。宿主只由公共 Client 已校验的原 Store `onReady` 恢复观察状态；reset 先取得原读取基线和完整事实，不能因为失联标志阻止这次必要只读恢复。snapshot 成功不推进事件 ACK，也不使停止的 observer 看起来正常。
-
 
 ## 开发 TUI 模型设置
 
@@ -299,13 +286,11 @@ TUI 的直接引导和明确恢复从当前用户模型设置读取一次已选�
 
 该[完整模型文件](test/isolated/tui-models-host.test.ts)的paired／shared两个40秒整链及原有限CAS review现消费[共享驱动](test/fixtures/tui-models-driver.ts)。原held Run仍model one；default改two的首次POST已收到response后抛原owned_lost_reply，明确查询前重复保存阻挡；effort high不影响原Run，原完成one／下一真实Run two/high、POST2／原GET1／HostMutation2保持。这是原回应后异常注入，不冒称物理socket毁损。18个原Bun expect及六项原Python检查等义保留，10秒观察／150ms key／5秒provider／6＋3秒退出不改；真实runTUIHost及默认开发Service／SQLite、开发raw daemon装配保持，Windows使用SID pipe和原Profile／instance的公共Lifecycle。paired实际TUI／同birth Service正常0，shared TUI detach保daemon live后其所属普通退出另核；unknown保错误和根。macOS完整3pass／23expects／10.44秒；新增退出观察误用pid-only onLaunched的真实红已保留并改透明真实spawn观察，准确范围归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-12tui-完整管理模型设置与主机状态的三端测试)。
 
-
 2026-10-19该模型整文件3项73断言12.15秒通过；后续独立探针明确New task，并沿public/raw/business/Run核实际one与two/high封存配置和成功Model原Source，原2POST/1GET/丢回执CAS/paired与shared退出及全部预算保持。[权限PTY整文件](test/isolated/tui-permissions-host.test.ts)另1项40断言15.57秒，第二、第三轮明确独立工作，核3/3/1业务Model、准确第三业务Command取消；原7业务+3审核、两效果两答案、grant2→clear0及40秒整例保持。两个证明Runtime只以deny-all读取原Model输入，前后cursor不变，不参与实际Service授权。
 
 开发 `job reconcile <root-session> --input <ReconcileJobRequest JSON> [--server <local socket>]` 使用原 profile/Workspace 的配对或共享 Service。input 固定 `kind:"job.reconcile"`、expectedStoreId、commandId、executionId、expectedResultRevision，不能提交 adapter、关联或结果。`src/job-reconcile.ts` 在输出中保存准确原意图，丢回应只 GET 原 Command，同一 Client/commandId 不重复 POST；闭合回执必须匹配原 Store/Session/Execution/revision。verified退出0，已知拒绝1，unresolved/accepted/坏回执/未知2。0只证明核实，不表示原 Run 已恢复或工具重新执行。
 
 Ctrl+C 中止该客户端的查询等待并返回130；共享模式仅detach，不取消原 Job 或其他工作。配套模式仍由所属进程关闭机制排空。`lookupJobReconcile` 可显式再查原申请；没有自动重发或后台轮询核实。CLI resume继续新任务、maintenance reconcile核实离线恢复journal，两者语义不变。[协议和参数](test/job-reconcile.test.ts)与[实际编译argv配对/共享宿主](test/isolated/job-reconcile-host.test.ts)分别验证丢回执/坏身份及冷外部ledger只查询一次、零重复效果与所属进程清理。
-
 
 ## 开发 CLI/TUI 宿主状态
 
@@ -430,7 +415,6 @@ kite caller lookup <sessionId> --input '<directory 中的完整原 intent JSON>'
 普通 `run/resume` 继续原实际分支：resume 选择 Session 后发起新 Work，并非冷恢复；普通路径构造 `run.start`，显式 Workflow 激活遇到实际 active Run 才构造冻结原 Run/context 的 follow-up。本片不改变活动处理。完整 Workflow/Plan `extensionInputs` 随原请求保存。Ctrl+C 取消是新的持久 `command.cancel` 申请，目标固定原 Work Command；paired 后续观察仍通过原 caller port，不跳过摘要/subject 检查。`runNonInteractive` 的 run/work 需要宿主提供 durable caller port；裸 Client 不具有本地持久申请权限，其他旧查询/管理语义保持。
 
 实际资格见 [普通argv](test/isolated/cli-caller-host.test.ts)、[三种原caller强杀](test/isolated/cli-caller-kinds.test.ts)、[library与准确Job Stop](test/isolated/cli-caller-library.test.ts)、[有限参数](test/caller-arguments.test.ts)。argv使用compiled默认Service、固定本机compatible provider和owned profile，保paired／shared宿主强杀、prepared实际POST0、POST／首GET物理丢回执、完整UTF-8／CRLF Workflow申请及scope／body／subject漂移零POST。该Workflow例仍只证明原interrupted Run的queued／accepted申请与查回，不称完整业务终态。独立actual main argv正例经一次原Tool审批／真实文件效果、Provider3，核原Command的实际Run completed后才关闭Service。library三个原整例现随Job夹具消费封闭默认paired Service／真实平台Shell及公开trust／Full，原完整申请、唯一取消、原父Run完成与sibling不取消、128槽／坏文件／硬链本地拒绝零POST／原字节保持均保；原38个Bun expect保持，Windows另用真实caller-only native终止而非伪造SIGKILL。因共享装配改变完整整文件已复验，macOS3pass／38expects；准确范围与未闭合平台归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-12普通申请和独立-job-停止恢复的完整三端测试)。此资格不替代Native、Win/Linux实际运行、正式全部旧入口或§35能力退出。
-
 
 [正式argv完整文件](test/isolated/cli-caller-host.test.ts)的paired／shared两个原Workflow例现于原30秒预算内执行真实Terminal build＋verify，消费实际runtime／daemon／Web／runtimeProtection，手工拼装daemon manifest已退役。Windows沿正式SID pipe；完整原请求、prepared POST0、真实POST和首GET丢回应、所有身份／正文反例及原查询保持。测试宿主已开开发SQLite，故候选WAL只由新候选Bun进程在首DB前选择准确已核engine／manifest并持SH执行原readonly SQL；不删WAL或改数据库设置。actual main正例仍调用runCLIProcess，经原Tool审批、唯一文件效果、Provider3和准确原Run completed后正常退出。[三类普通CLI恢复](test/isolated/cli-caller-kinds.test.ts)仍沿正式createCLICallerPort，不冒称argv或键盘：同原Service强制退出、冷同ID两GET／零POST和唯一Command保持，Windows实际原生dispatch／异常exit／ESRCH另核。标准file URL／junction及原生所属收尾替代POSIX假设，不扩故障矩阵或原预算；argv失败收尾保原出生身份至真实dead，未知不删所属资产。详细运行证据、首次SQLite真实红和平台范围归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-12正式-cli-argv-和三类原请求恢复的三端测试)。
 
@@ -558,7 +542,6 @@ saved 必须同时核准确原 Command/subject/requestDigest、原 E 的 definit
 
 [源码外 80×24 PTY](test/isolated/tui-mcp-source-mutation-pty.test.ts)沿真实 public terminal builder、Git、完整 candidate 和首 DB 前 selected SQLite 3.51.3，逐键 Add、Remove、Review/Confirm 与独立普通审批。移除 project 前明确显示 user fallback；新 project 保存仍 pending 独立来源批准。Source 与 physical Workspace 移除后的原选择零 GET、明确 Check 两原 GET、POST 0；公开 v12 create/inspect/restore 至新 Store 后保原 journal bytes/IDs，明确查回零原 HTTP。准确冻结、原失败、最新复验、正常退出和当前完整默认由[总体进度](../../docs/plans/unified-agent-refactor-v1-progress.md)记录。source-entry saved只证明声明发布，当前可选credentialCleanup单独表示owned本地清理；真实OS浏览器、OAuth PTY、持续Soak与三平台仍按各实际证据核验。
 
-
 ## TUI MCP HTTP 认证与原申请
 
 [Auth host](host/tui-mcp-auth.ts)以当前完整Source snapshot/read-set核四个固定普通Action，prepare/submit复用同一[caller port](host/caller-port.ts)和ui/caller-intents.json，没有新Auth journal。首次POST仍需当前durable prepare；cold/duplicate只原GET，Store/subject在HTTP前实核。canonical Caller只闭合这四种Auth，不成为任意invoke转发；原五类请求类型继续供旧Desktop语法。
@@ -576,7 +559,6 @@ Tools、Source修改／批准、强制重连、Auth、配置与冷配置七个�
 同Profile/Store/subject/Session冷重开前实际移除Source与physical Workspace；选择准确第二原ID零原结果GET，明确Check后该次实际仅原Command与mcp.auth.result两GET、POST零，AS与Vault操作数保持。最新完整Ink帧的可见目标用于导航，保原10s步骤、12s control及180s测试预算。暖/冷TUI和seed/warm/cold Service均有正常退出与所属清理确认。该本机资格使用临时Vault和fetch callback opener，系统浏览器、原生OAuth Vault组合、异常cleanup、cursor不变、A→B及Linux/Windows仍须各自实际证据。
 
 此[Auth完整文件](test/isolated/tui-mcp-auth-pty.test.ts)现沿[共享Bun驱动](test/fixtures/tui-mcp-auth-driver.ts)运行，唯一Python driver已退役，实际Service helper字节未改。60个原Bun expect、五个Auth Action的Review／Confirm与独立SDK Ask、两次DCR／PKCE／callback、token／refresh／revoke、零MCP RPC／Model及暖冷原查回保持；macOS最终1pass／101expects／18.25秒。最终源码复核补齐原retain语义：只有已核当前完整同Command／Store／Session明细才可用于无变化Enter的同ID等待，fresh画面立即覆盖；此次六次选择都等真实新画面，不称retained no-op分支资格。两次Ctrl+Q／EOF／exit0、三个Service正常收尾与ownedroot删除已确认；原10／12／6＋3／9秒driver清理／180秒整例保持。Windows用junction／USERPROFILE和私有IPC，异常真实树清理记normal=false；系统Vault／浏览器及Win/Linux原生资格不由本窗口推导。三个本轮移植的Python select／read-burst／1MiB raw窗改为共享异步PTY parser，trace512条、frame32768个UTF-16单元与终端screen仍有界，但运输资源实现不是逐字节等价，不据此放宽原RSS／完整观测门禁。
-
 
 [普通 Ink 真实入口](test/isolated/tui-ink-host.test.ts)使用正式 `runTUIProcess`、默认 Service／Client、临时 Profile 和本机 compatible SSE，保持普通界面。macOS arm64／Bun 1.4.4 的 80×24 PTY 分别暂停首个 POST、模型思考、正文和迟到的实时读取，逐帧核对用户回显、思考与完整回复接管、新草稿保留，以及整个过程的状态、警告和原生历史。冷重开核对原用户消息、回复和草稿；`/new` 在创建回执未到时保留新输入并禁止旧会话提交。[宿主](host/tui.tsx)先选定新会话，再异步刷新目录。真实 Service 保留唯一业务模型请求、SQLite 完整原文、独立名称发布和两次正常退出。该窗口的逐帧证据覆盖本机普通 TUI。
 

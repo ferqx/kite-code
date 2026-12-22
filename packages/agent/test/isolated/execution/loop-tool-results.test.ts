@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
-import { createRuntime, openAgentLoopThread } from '../../../src';
+import { createAgentLoopScheduler, createRuntime, openAgentLoopThread } from '../../../src';
 import type { ToolDefinition, ToolResult } from '../../../src/extensions';
 import { openSqliteStore } from '../../../src/sqlite';
 
@@ -14,7 +14,11 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   reason: 'stop',
   usage: { inputTokens: 1, outputTokens: 1 },
 };
-async function fixture(execute: ToolDefinition['execute'], sibling = false, threaded = false) {
+async function fixture(
+  execute: ToolDefinition['execute'],
+  sibling = false,
+  threaded: boolean | 'scheduled' = false,
+) {
   const root = mkdtempSync(join(tmpdir(), 'kite-loop-results-'));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
   let siblingEffects = 0;
@@ -28,9 +32,10 @@ async function fixture(execute: ToolDefinition['execute'], sibling = false, thre
     ],
     [{ type: 'text_delta', text: 'The original tool result is available.' }, finish],
   ]);
+  const scheduler = threaded === 'scheduled' ? createAgentLoopScheduler() : undefined;
   const runtime = createRuntime({
     store,
-    ...(threaded ? { openRunLoop: openAgentLoopThread } : {}),
+    ...(threaded ? { openRunLoop: scheduler?.open ?? openAgentLoopThread } : {}),
     model,
     processConcurrency: 1,
     permissions: { authorize: async () => ({ allowed: true, revision: 'owned' }) },
@@ -98,6 +103,7 @@ async function fixture(execute: ToolDefinition['execute'], sibling = false, thre
     },
     async close() {
       await runtime.close();
+      await scheduler?.close();
       rmSync(root, { recursive: true, force: true });
     },
   };
@@ -324,6 +330,7 @@ test('a Tool terminal persistence failure cannot be replaced with an invented re
 test.each([
   ['in-process Loop', false] as const,
   ['Run Worker', true] as const,
+  ['scheduled Loop', 'scheduled'] as const,
 ])('unknown result stops queued successor effects in the %s', async (_mode, threaded) => {
   const f = await fixture(
     async () => ({

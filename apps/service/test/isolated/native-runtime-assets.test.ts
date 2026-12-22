@@ -291,7 +291,7 @@ test('Registry paths use the original inner inventory and prepare a checked priv
       root,
       manifestSha256: sha(bytes),
     });
-    const target = { platform: 'linux', arch: 'x64' };
+    const target = { platform: 'darwin', arch: 'x64' };
     const paths = registryToolPaths(target.platform);
     const file = (path: string, mode: 384 | 420 | 493 = 420) => {
       const bytes = Buffer.from(mode === 384 ? '' : path);

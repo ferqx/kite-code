@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { ModelRequest } from '@kite-ai/ai';
 import { createArtifactStore } from '../../../src/artifacts';
 import { childAgentNamingSourceId } from '../../../src/model-context';
+import { createAgentLoopScheduler } from '../../../src/run-loop-scheduler';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { ExecutionRecord, InteractionRecord, SessionView } from '../../../src/storage/types';
@@ -37,8 +38,10 @@ function spawnFixture(directory: string, lean: boolean) {
 }
 for (const drift of ['none', 'description', 'schema', 'snapshot'] as const)
   test.each(
-    drift === 'none' ? [false, true] : [false],
-  )(`real cold current child recovery ${drift === 'none' ? 'preserves its planned effect and original Model' : `rejects unrelated ${drift} drift`} (lean %p)`, async (lean) => {
+    drift === 'none' ? [false, true, 'scheduled' as const] : [false],
+  )(`real cold current child recovery ${drift === 'none' ? 'preserves its planned effect and original Model' : `rejects unrelated ${drift} drift`} (lean / scheduled %p)`, async (mode) => {
+    const lean = mode !== false;
+    const scheduler = mode === 'scheduled' ? createAgentLoopScheduler() : undefined;
     const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-child-message-resume-')));
     let process_: ReturnType<typeof spawnFixture> | undefined;
     let stdout: Promise<string> | undefined, stderr: Promise<string> | undefined;
@@ -101,6 +104,7 @@ for (const drift of ['none', 'description', 'schema', 'snapshot'] as const)
       expect(await store.getExecution(originalModel.id)).toEqual(originalModel);
       runtime = createRuntime({
         store,
+        openRunLoop: scheduler?.open,
         artifacts: createArtifactStore({ profile, store }),
         ...childMessageResumeOptions(directory, false, drift),
       });
@@ -198,6 +202,7 @@ for (const drift of ['none', 'description', 'schema', 'snapshot'] as const)
       await stdout;
       await stderr;
       await runtime?.close();
+      await scheduler?.close();
       await store?.close();
       rmSync(directory, { recursive: true, force: true });
     }

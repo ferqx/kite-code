@@ -21,9 +21,47 @@ test('desktop workers bundle their own workload without the Service entry', asyn
     if (entrypoint === 'desktop-model-worker') {
       expect(code).not.toMatch(/from ["']@kite-ai\/agent["']/);
       expect(code).not.toContain('@kite-ai/agent/config');
+      expect(code).not.toContain('@kite-ai/agent/sqlite');
+      expect(code).not.toContain('openModelPartialLane');
     }
     expect(code).not.toContain(unrelatedWorkload);
     expect(code).not.toContain('service_process_failed');
+  }
+});
+
+test('the event stream does not load child conversation schemas until requested', async () => {
+  const bundle = await Bun.build({
+    entrypoints: [join(import.meta.dir, '../../src/desktop-event-worker.ts')],
+    target: 'node',
+    splitting: true,
+    metafile: true,
+    external: ['@kite-ai/*', 'undici', 'ws', 'koffi', 'jsonc-parser'],
+  });
+  expect(bundle.success).toBe(true);
+  const outputs = bundle.metafile!.outputs;
+  const visited = new Set<string>();
+  const visit = (path: string) => {
+    if (visited.has(path)) return;
+    visited.add(path);
+    for (const dependency of outputs[path]!.imports)
+      if (Object.hasOwn(outputs, dependency.path) && dependency.kind !== 'dynamic-import')
+        visit(dependency.path);
+  };
+  visit('./desktop-event-worker.js');
+  const sources = (paths: Iterable<string>) =>
+    [...paths].flatMap((path) =>
+      Object.keys(outputs[path]!.inputs).map((name) => name.replaceAll('\\', '/')),
+    );
+  expect(sources(visited).some((name) => name.endsWith('/http/schema/event-stream.ts'))).toBe(true);
+  const all = sources(Object.keys(outputs));
+  expect(all.some((name) => name.endsWith('/http/schema/contracts.ts'))).toBe(false);
+  expect(all.some((name) => name.endsWith('/http/schema/index.ts'))).toBe(false);
+  expect(all.some((name) => name.endsWith('/http/schema/conversation.ts'))).toBe(true);
+  for (const output of Object.values(outputs))
+    expect(output.imports.some((item) => item.path === '@kite-ai/agent')).toBe(false);
+  for (const suffix of ['/http/schema/conversation-records.ts', '/conversation-window.ts']) {
+    expect(sources(visited).some((name) => name.endsWith(suffix))).toBe(false);
+    expect(sources(Object.keys(outputs)).some((name) => name.endsWith(suffix))).toBe(true);
   }
 });
 
@@ -57,5 +95,29 @@ test('a model worker admits an isolated request and exits when cancelled before 
   } finally {
     port1.close();
     await worker.terminate();
+  }
+});
+
+test('stream byte limits match the whole prefix across split Unicode characters', async () => {
+  const { appendedUtf8Bytes } = await import('../../src/desktop-model-stream');
+  let text = '',
+    bytes = 0;
+  for (const delta of [
+    'a'.repeat(65532),
+    '\ud83d',
+    '',
+    '\udc26',
+    '中',
+    '\ud800',
+    'a',
+    '\udc00',
+    '\ud800\udc00',
+    '\ud83d',
+    '\ud83d',
+    '\udc26',
+  ]) {
+    bytes += appendedUtf8Bytes(text, delta);
+    text += delta;
+    expect(bytes).toBe(Buffer.byteLength(text));
   }
 });

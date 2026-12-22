@@ -23,7 +23,7 @@ import {
   type SetWorkspaceTrustRequest,
   type WorkspaceTrustState,
 } from '@kite-ai/client';
-import { serializePlanReviewAnswer } from '@kite-ai/ui';
+import { serializePlanReviewAnswer } from '@kite-ai/ui/plan-review-answer';
 import { isOrdinaryNativeApproval, nativeApprovalPriority } from './native-approval-priority';
 import { canAnswerWithoutWorkspace, isNativeAskUserQuestion } from './native-input';
 import { currentOperationStatuses } from './operation-status';

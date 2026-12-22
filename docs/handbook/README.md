@@ -26,7 +26,9 @@ Kite Code 帮助你在工作区内理解代码、执行任务、检查结果并�
 
 不同入口能力不同，见[能力对照](capabilities.md)。未来客户端不会因为共享产品名称就自动拥有 TUI 的操作或 Web 的限制。
 
-当前桌面候选使用 Electron 内置的 Node.js 启动配套服务。已验证的 macOS 安装和生命周期范围，以及 Windows、Linux 与签名的资格状态见[桌面发行文档](../../apps/desktop/docs/native-release.md)。
+Kite 仅支持 Windows 和 macOS。各平台的具体功能和发行资格见对应客户端文档。
+
+当前桌面候选使用 Electron 内置的 Node.js 启动配套服务。已验证的 macOS 安装和生命周期范围，以及 Windows 与签名的资格状态见[桌面发行文档](../../apps/desktop/docs/native-release.md)。
 
 ## 客户端状态反馈
 

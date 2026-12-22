@@ -23,7 +23,7 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
   if (mode === 'formal') errors.push('default_effectful_platform_not_qualified');
   if (
     value.version !== 1 ||
-    !['darwin', 'linux', 'win32'].includes(String(value.platform)) ||
+    !['darwin', 'win32'].includes(String(value.platform)) ||
     !['arm64', 'x64'].includes(String(value.arch)) ||
     !hash(value.sourceScriptSha256) ||
     !hash(value.helperSourceSha256) ||

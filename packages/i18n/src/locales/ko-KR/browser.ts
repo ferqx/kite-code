@@ -121,8 +121,7 @@ export default {
   'livePageView': '실시간 웹페이지 화면',
   'couldNotDecodeTheFrameSelectionUnavailable': '화면 디코딩에 실패하여 선택할 수 없습니다.',
   'noViewAvailableYet': '아직 사용할 수 있는 화면이 없습니다.',
-  'theAgentBrowserIsNotSupportedOn':
-    '이 플랫폼에서는 에이전트 브라우저를 지원하지 않습니다. 현재 Linux만 필요한 프로세스 감독 기능을 제공합니다.',
+  'theAgentBrowserIsNotSupportedOn': '이 플랫폼에서는 에이전트 브라우저를 지원하지 않습니다.',
   'theHostDisabledTheAgentBrowser': '호스트에서 에이전트 브라우저를 비활성화했습니다.',
   'agentBrowserRuntimeUnavailable': '에이전트 브라우저 런타임을 사용할 수 없습니다.',
   'noUsableChromeOrChromiumBrowserFound':

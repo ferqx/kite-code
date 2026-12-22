@@ -1,5 +1,6 @@
-import { ClientError, decodeResponse } from './decode';
+import { ClientError } from './client-error';
 import type { ExecutionOutputPage } from './generated/api';
+import { decodeSnapshot } from './snapshot-response';
 import { parseCursorSequence } from './sse';
 
 /** Public saved-output coverage. This class performs no I/O and never invents lost bytes. */
@@ -41,7 +42,7 @@ export class ExecutionOutputPages {
     } catch {
       throw new ClientError('invalid_response');
     }
-    const page = decodeResponse('ExecutionOutputPage', copy),
+    const page = decodeSnapshot('ExecutionOutputPage', copy),
       highWater = parseCursorSequence(page.highWaterSeq),
       upper = this.upper ?? page.highWaterSeq,
       endOfRead = parseCursorSequence(upper),

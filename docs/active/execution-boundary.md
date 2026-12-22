@@ -19,11 +19,11 @@ projection、release-controlled execution policy 或对应 feature flag 时。
 
 [内置桌面应用操作](authorization.md#内置桌面应用操作)在原 GUI Job 中由固定程序直接执行，按应用核对派发证据和程序身份。其他桌面图形 Shell 在原 Job 获得对应模式的直接批准后，以当前 macOS 用户身份启动于该用户的 Aqua launchd 域，使用宿主桌面、文件与网络权限。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
-Linux 默认 Service 与调用 Shell 的 Task 接入[原 PID namespace 后端](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)。最终权限仍绑定原 Workspace；只读资产、dataRoot／coordination 遮蔽、进程树所有权和关闭未知继续按原合同执行。Skill Workflow 执行、verifier 与声明补偿调用链已退役，旧低层隔离工厂不构成新的模型工具入口。
+默认 Service 仅装配 Windows 和 macOS 的 Shell 后端。
 
 原 Profile Skill verifier 的准确来源投影及历史 native 验证保留为旧机制证据；当前普通 Skill 只有知识读取，不执行验证或补偿代码。普通 Shell 没有该来源例外，显式 POSIX 与固定 confined 工厂分别保各自合同。
 
-Windows 的普通 Shell Job 支持受限 Git Bash、Windows PowerShell 5.1 和已核实的本机 PowerShell 7。权限及令牌范围见 [Windows active](windows-shell-sandbox.md)。Linux 实机与 installed 资格沿原证据范围。各平台运行、资源指标及正式发行资格分别核验。
+Windows 的普通 Shell Job 支持受限 Git Bash、Windows PowerShell 5.1 和已核实的本机 PowerShell 7。权限及令牌范围见 [Windows active](windows-shell-sandbox.md)。各平台运行、资源指标及正式发行资格分别核验。
 
 [执行边界作业](../../.github/workflows/execution-boundary-conformance.yml)在各支持主机执行负例并归档日志；[平台作业](../../.github/workflows/platform-capability-probe.yml)对源码树外运行的候选归档诊断，手动触发额外执行 formal 核验。发布候选在每次运行中保留完整 formal 门禁。当前宿主开放范围由上述实现和运行证据界定；下文保历史投影、威胁模型及仍适用的安全约束，未知/未完成范围继续拒绝。
 
@@ -76,11 +76,7 @@ production root 在创建 Runtime、Shell、writer、Skill child 或 local stdio
   精确 qualification；
 - native probe 与 runtime resolver 共用 `readExecutionEnvironmentIdentity()`，并要求同一
   qualification 同时绑定 TUI 与 foreground CLI 入口证据；
-- backend 按 filesystem、network、process-tree、child inheritance 逐维报告 `enforced`；Linux
-  候选还单独报告 syscall-filter strength。该字段进入 sealed
-  `ExecutionBackendCapabilities` 与 registry canonical digest；缺少 native negative
-  conformance 或不是 `enforced` 时 admission 以 `backend_syscall_filter_unsupported` fail
-  closed。Seatbelt 使用独立 policy 机制，该字段可为 `unsupported`。旧 raw
+- backend 按 filesystem、network、process-tree、child inheritance 逐维报告 `enforced`。旧 raw
   `PlatformCapabilityEvidence` 缺少新增可选字段时规范化为 `unsupported`，不得抛错或推断为已执行；
 - production boundary 要求 sandbox 配置和 CLI/App runtime restriction 均未关闭，且当前不接受
   `full_access`；成功返回的 `ProductionAgentConfig` 把 sandbox 固定为 enabled，并携带
@@ -167,7 +163,7 @@ Builtin scope discovery 只解析 Git 实际需要读取的 canonical `gitDir/co
 Trust 不调用该解析。Service 在 sandbox preparation 中单独核验历史明确授权的 exact roots 摘要；没有授权、
 解析失败或 identity drift 时提供零外部 root，但普通 Runtime transport 与模型会话仍可运行。
 封存生产路径中，未获 metadata grant 的 linked worktree 不自动扩权；隐式 Git 读取返回沙箱错误，显式外部 Git 路径按已有 Shell scope expansion 审批。
-该路径的已授权 roots 在 Seatbelt 只增加 `file-read`，Linux bubblewrap 只增加 exact `--ro-bind`，不授权 primary
+该路径的已授权 roots 在 Seatbelt 只增加 `file-read`，不授权 primary
 working tree 或外部 metadata 写入。开发期 Native Shell 的只读视图另按下文 broad read scope 投影；Workspace trust 仍不能推导 Full 或批准命令。
 每次 invocation 使用独立的 `0700` runtime directory；executor 在返回前先请求终止已跟踪的
 process group，未确认退出时结果 fail closed 并保留 runtime，确认后再以不跟随 symlink 的物理
@@ -175,7 +171,7 @@ process group，未确认退出时结果 fail closed 并保留 runtime，确认�
 invocation 还会用不递归的 `rmdir` 回收空的共享 runtime 容器；并发 invocation 使容器非空时该步骤
 安全跳过。并发调用不能共享 invocation 目录，writable temp 也不进入 executable-map
 allow root。`workspace_write` 只允许 Workspace 与该 runtime root 写入；`read_only` 不允许 Workspace 写入。
-Service composition 对无 release-pinned `ExecutionBoundary` 的开发期 Native Shell 选择 `broad` read scope：Seatbelt 放开文件读取但不放开可执行映射，批准 IP 网络也不开放 Unix socket；bubblewrap 只读挂载主机根目录、再覆盖允许写入的 Workspace/runtime 与隔离 `/tmp`，并遮蔽 Host-control 根。Linux broad read 必须有 AF_UNIX syscall filter；缺失时在命令启动前拒绝。带 release-pinned boundary 的封存生产路径选 `restricted`，只读取 Workspace、runtime、显式系统／已授权外部 roots；默认范围外的读写和 symlink escape 继续拒绝。Windows development restricted-token 的普通用户读取能力维持现状。两种 read scope 都不扩大非 Full 写入、网络、进程或宿主 ACL／TCC。
+Service composition 对无 release-pinned `ExecutionBoundary` 的开发期 Native Shell 选择 `broad` read scope：Seatbelt 放开文件读取但不放开可执行映射，批准 IP 网络也不开放 Unix socket；bubblewrap 只读挂载主机根目录、再覆盖允许写入的 Workspace/runtime 与隔离 `/tmp`，并遮蔽 Host-control 根。带 release-pinned boundary 的封存生产路径选 `restricted`，只读取 Workspace、runtime、显式系统／已授权外部 roots；默认范围外的读写和 symlink escape 继续拒绝。Windows development restricted-token 的普通用户读取能力维持现状。两种 read scope 都不扩大非 Full 写入、网络、进程或宿主 ACL／TCC。
 若 Policy 对 exact invocation 依据完整 effects/scope facts 密封
 `filesystem=full_access` scope，则可访问 Workspace 外敏感 identity，native profile 不再
 按名称二次拒绝；网络、进程、资源和真实宿主 ACL/TCC 边界保持不变。
@@ -198,7 +194,7 @@ Seatbelt 的 `#"..."` regex literal 直接消费正则反斜杠；profile genera
 lexical Workspace identity 与 `read`/`write`/`execute` operation；最近存在祖先先经 realpath，尚未创建的
 后缀再拼回。文件 read evaluator 对有效路径 allow，Policy 对敏感 external direct read 或任何 external recursive
 search 要求模式感知授权：Full 直接授权、Auto 三态审查、其他模式 exact approval；Workspace 内 write/execute 对全部名称 allow。该 trusted-Workspace
-规则在 Windows、macOS 与 Linux 相同，不能因为名称看似 `.git`、`.env` 或其他受保护 execute identity 而拒绝
+规则在 Windows 和 macOS 相同，不能因为名称看似 `.git`、`.env` 或其他受保护 execute identity 而拒绝
 已授权的文件工具 mutation。Workspace 外 write 在 Full 直接授权、Auto 三态审查、Accept Edits 请求 exact
 approval，并在获批后形成 `approved_external`。
 execute/process 投影只把 Workspace 外路径作为非 Workspace identity；Workspace 内 additional deny、
@@ -280,7 +276,7 @@ cancellation；`cwd` 必须等于冻结的 canonical Workspace。backend discove
 
 POSIX allocation 把 host-only `controlRoot`（socket、lock、identity）与 sandbox-writable `dataRoot`（TMP/cache）
 放入两个独立 private base；profile/bind 只能包含 data root。即使 full-access 已授权用户文件系统，macOS
-Seatbelt 也显式拒绝整个 control base，Linux mount namespace 则以只读空 tmpfs 覆盖整个 control base，使当前及
+Seatbelt 也显式拒绝整个 control base，使当前及
 并发 invocation 的 Host-control identity 都不可见。目录创建、权限与递归
 删除通过 no-follow/pinned descriptor 交叉验证，确认完整后代退出后先删 data、再删 control 和 allocation；首个
 合法 control connection 被接收后立即停止 listen。cleanup 失败保持同一 disposal/abandonment intent 为 pending，

@@ -47,10 +47,6 @@ function ownedServicePid(app: ElectronApplication, index: number): number {
   assert.equal(children.length, 1);
   return children[0]!;
 }
-const displayEnvironment: Record<string, string> =
-  process.platform === 'linux'
-    ? { DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '' }
-    : {};
 const security = async (current: ElectronApplication) => {
   const actual = await current.evaluate(({ app, BaseWindow }) => ({
     sandboxDisabled: app.commandLine.hasSwitch('no-sandbox'),
@@ -126,7 +122,6 @@ try {
     args: [`--user-data-dir=${join(home, 'electron-data')}`],
     cwd: home,
     env: {
-      ...displayEnvironment,
       HOME: home,
       PATH: '/usr/bin:/bin',
       LANG: 'C.UTF-8',
@@ -179,7 +174,7 @@ try {
     executablePath: launcher,
     args: [`--user-data-dir=${join(home, 'electron-data')}`],
     cwd: home,
-    env: { ...displayEnvironment, HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+    env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
     timeout: 10000,
     chromiumSandbox: true,
   });

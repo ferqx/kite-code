@@ -9,13 +9,13 @@ import {
   trajectorySnapshotSchema,
   verifyTrajectoryPage,
 } from '@kite-ai/trajectory';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   Button,
   initialTrajectoryViewState,
   TrajectoryPanel,
   type TrajectoryViewState,
-} from '@kite-ai/ui/desktop';
-import { useTranslation } from '@kite-ai/ui/desktop/messages';
+} from '@kite-ai/ui/desktop/trajectory';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeTrajectoryFileBridge } from './native-trajectory-file-bridge';
 import { useTrajectoryMaterials } from './trajectory-materials';

@@ -12,10 +12,6 @@
       "digest": "sha256:048aeac4d4041926cc23961410ab7b1c9008cbe721cdc13c7820ff24dc3f06d9"
     },
     {
-      "name": "platform-capability-ubuntu-24.04",
-      "digest": "sha256:0f6e329339621a32ae2b71c6288da7066099e64ec3e76b9128fd50e0e79dfc2a"
-    },
-    {
       "name": "platform-capability-windows-2025",
       "digest": "sha256:7102fbfabc04cdbf74d53c99b67ef3cc4c8975b7d81f379bc750f2568bd04a99"
     }
@@ -29,13 +25,6 @@
       "candidateBackend": "seatbelt",
       "currentOutcome": "excluded",
       "reason": "current profile permits workspace-external and protected-path reads/writes; native Git metadata read/write denial and read-only broker composition evidence are incomplete; no hard process-tree limit or TUI/CLI composition evidence"
-    },
-    {
-      "runner": "ubuntu-24.04",
-      "expectedArch": "x64",
-      "candidateBackend": "bubblewrap",
-      "currentOutcome": "excluded",
-      "reason": "native evidence does not prove workspace-external/protected-path deny, native Git metadata read/write denial, a hard process-tree limit, complete inheritance, or read-only broker TUI/CLI composition"
     },
     {
       "runner": "windows-2025",

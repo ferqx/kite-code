@@ -6,7 +6,6 @@ import { canonicalJsonBytes, parseCanonicalJson, sha256Digest } from './canonica
 
 export const RELEASE_PLATFORM_IDENTITIES_ = [
   'macos-15-seatbelt',
-  'ubuntu-24.04-bubblewrap',
   'windows-server-2025-none',
 ] as const;
 

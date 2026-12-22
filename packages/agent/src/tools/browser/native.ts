@@ -1,29 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
-  closeSync,
   constants,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
-  readSync,
   realpathSync,
   rmSync,
-  type Stats,
   statSync,
 } from 'node:fs';
-import { lstat, open, opendir, readFile, unlink } from 'node:fs/promises';
+import { open, readFile, unlink } from 'node:fs/promises';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { JobContext, Json } from '../../extensions';
-import {
-  type LinuxOwnedProgram,
-  type LinuxOwnedProgramEvidence,
-  LinuxOwnedProgramStartError,
-  startLinuxOwnedProgram,
-} from '../../platform/process/linux-owned-program';
 import { runtimeEnvironment } from '../../platform/runtime';
 import { agentBrowserVersion } from './assets';
 import {
@@ -44,7 +34,6 @@ export { agentBrowserVersion };
 export interface NativeBrowserTransportOptions {
   executable: string;
   browserPath: string;
-  linux?: { bubblewrapPath: string; initExecutable: string };
   darwin?: { guardianPath: string; bunExecutable: string };
   runtimeDirectory?: string;
   startupTimeoutMs?: number;
@@ -67,7 +56,7 @@ type BrowserInputCompletion = Promise<void> | Promise<{ dialogOpened: true } | u
 
 export interface NativeBrowserTransport {
   /** Trusted host diagnostics only; never part of the browser view or Tool result. */
-  readProcessEvidence?(): LinuxOwnedProgramEvidence | DarwinBrowserEvidence;
+  readProcessEvidence?(): DarwinBrowserEvidence;
   readonly sharedPage?: true;
   /** Exact identity from the paired Main acquire response; no page/Tool projection. */
   sharedPageIdentity?(): Readonly<BrowserSharedPageIdentity> | null;
@@ -128,9 +117,6 @@ const retained = new Set<object>();
 const unconfirmedOwners = new Set<string>();
 // Sampled per-owner resource guards; current Run cancellation and confirmed
 // cleanup own the lifetime, not a fixed process count or wall-clock deadline.
-const STORAGE_BYTES = 256 * 1024 * 1024;
-const STORAGE_ENTRIES = 4096;
-const STORAGE_DEPTH = 32;
 const STORAGE_SCAN_MS = 500;
 const STORAGE_INTERVAL_MS = 1000;
 const object = (value: unknown): value is Record<string, Json> =>
@@ -149,35 +135,11 @@ function requireSandboxEligibleHost(): void {
     }
     throw failure('browser_native_sandbox_unavailable');
   }
-  if (process.platform === 'darwin') return;
-  // Inside the owned PID namespace /proc/1 is our init, with our cgroup. Inspect
-  // both the current and host init cgroups conservatively, without unbounded reads.
-  for (const path of ['/proc/self/cgroup', '/proc/1/cgroup']) {
-    let fd: number | undefined;
-    try {
-      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-      const bytes = Buffer.alloc(65537);
-      let count = 0;
-      while (count < bytes.length) {
-        const read = readSync(fd, bytes, count, bytes.length - count, null);
-        if (!read) break;
-        count += read;
-      }
-      if (!count || count === bytes.length) throw failure('browser_native_sandbox_unknown');
-      if (/docker|kubepods|lxc/.test(bytes.subarray(0, count).toString('utf8')))
-        throw failure('browser_native_sandbox_unavailable');
-    } catch (cause) {
-      if (cause instanceof BrowserTransportError) throw cause;
-      throw failure('browser_native_sandbox_unknown');
-    } finally {
-      if (fd !== undefined) closeSync(fd);
-    }
-  }
 }
 /** Passive host preflight only; undefined is not evidence of successful native qualification. */
 export function nativeBrowserUnavailableReason(): string | undefined {
   if (
-    !['linux', 'darwin'].includes(process.platform) ||
+    process.platform !== 'darwin' ||
     !['x64', 'arm64'].includes(process.arch) ||
     !(process.versions.bun || process.versions.electron)
   )
@@ -223,40 +185,20 @@ function runtimeBase(path: string | undefined): string {
     throw failure('browser_native_invalid_directory');
   return path;
 }
-function ended(e: LinuxOwnedProgramEvidence | DarwinBrowserEvidence, nonce: string): boolean {
-  if (!('coverage' in e))
-    return (
-      e.ownerPid === process.pid &&
-      e.nonce === nonce &&
-      e.phase === 'terminal' &&
-      e.treeStopped &&
-      e.fdClosed &&
-      e.registration?.removed === true &&
-      e.coalition?.taskCount === 1 &&
-      e.root?.exit?.reaped === true &&
-      e.guardian?.kernelState === 'absent' &&
-      e.guardian.exit === null &&
-      e.broker?.exit?.code === 0 &&
-      e.broker.exit.reaped === true
-    );
-  return !!(
+function ended(e: DarwinBrowserEvidence, nonce: string): boolean {
+  return (
     e.ownerPid === process.pid &&
-    e.admission.nonce === nonce &&
-    e.coverage === 'linux-pid-namespace' &&
+    e.nonce === nonce &&
     e.phase === 'terminal' &&
+    e.treeStopped &&
     e.fdClosed &&
-    !e.closeUnknown &&
-    e.wrapper.exit?.reaped &&
-    e.wrapper.exit.code === 0 &&
-    e.wrapper.exit.signal === null &&
-    e.wrapper.closed &&
-    e.wrapper.stdoutEof &&
-    e.wrapper.stderrEof &&
-    e.namespace?.treeStopped &&
-    e.namespace.init.dead &&
-    e.namespace.root?.dead &&
-    e.namespace.root.waitReceipt?.waitConfirmed &&
-    e.namespace.root.waitReceipt.reaped
+    e.registration?.removed === true &&
+    e.coalition?.taskCount === 1 &&
+    e.root?.exit?.reaped === true &&
+    e.guardian?.kernelState === 'absent' &&
+    e.guardian.exit === null &&
+    e.broker?.exit?.code === 0 &&
+    e.broker.exit.reaped === true
   );
 }
 function jpegSize(bytes: Buffer): { width: number; height: number } {
@@ -348,19 +290,16 @@ export function createNativeBrowserTransport(
   const grace = limit(options.graceMs, 1000, 5000);
   const executable = executablePath(options.executable),
     browser = options.attachment ? '' : executablePath(options.browserPath);
-  const linux = process.platform === 'linux' ? options.linux : undefined;
   const darwin = process.platform === 'darwin' ? options.darwin : undefined;
-  if ((process.platform === 'linux' && !linux) || (process.platform === 'darwin' && !darwin))
-    throw failure('browser_native_asset_unavailable');
-  const bubblewrapPath = linux ? executablePath(linux.bubblewrapPath) : '';
-  const initExecutable = linux ? executablePath(linux.initExecutable) : '';
-  const guardianPath = darwin ? realpathSync(darwin.guardianPath) : '';
+  if (!darwin) throw failure('browser_native_asset_unavailable');
+  const guardianPath = realpathSync(darwin.guardianPath);
   if (
-    darwin &&
-    (!isAbsolute(guardianPath) || !guardianPath.endsWith('.js') || !statSync(guardianPath).isFile())
+    !isAbsolute(guardianPath) ||
+    !guardianPath.endsWith('.js') ||
+    !statSync(guardianPath).isFile()
   )
     throw failure('browser_native_invalid_asset');
-  const bunExecutable = darwin ? executablePath(darwin.bunExecutable) : '';
+  const bunExecutable = executablePath(darwin.bunExecutable);
   const base = runtimeBase(options.runtimeDirectory);
   const directory = mkdtempSync(join(base, 'kite-ab-'));
   chmodSync(directory, 0o700);
@@ -368,7 +307,7 @@ export function createNativeBrowserTransport(
   const session = `s${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   const socketPath = join(directory, `${session}.sock`);
   const nonce = randomUUID();
-  let owner: LinuxOwnedProgram | DarwinBrowserOwner;
+  let owner: DarwinBrowserOwner;
   try {
     if (Buffer.byteLength(socketPath) > 103) throw failure('browser_native_socket_path_limit');
     for (const child of ['home', 'tmp', 'downloads', 'profile', 'cache', 'config', 'data'])
@@ -409,7 +348,7 @@ export function createNativeBrowserTransport(
       )
         throw failure('browser_attachment_invalid');
       const providerSource = `const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));if(input.protocol!=='agent-browser.plugin.v1'||input.type!=='browser.launch'||input.capability!=='browser.provider'||input.request.provider!=='kite-native-page'||!process.env.KITE_PAGE_CDP_URL)process.exit(2);process.stdout.write(JSON.stringify({protocol:'agent-browser.plugin.v1',success:true,browser:{cdpUrl:process.env.KITE_PAGE_CDP_URL,directPage:true}}));`;
-      const providerExecutable = darwin ? bunExecutable : process.execPath;
+      const providerExecutable = bunExecutable;
       Object.assign(env, runtimeEnvironment(providerExecutable, {}));
       env.AGENT_BROWSER_PROVIDER = 'kite-native-page';
       env.AGENT_BROWSER_PLUGINS = JSON.stringify([
@@ -422,33 +361,19 @@ export function createNativeBrowserTransport(
       ]);
       env.KITE_PAGE_CDP_URL = endpoint.href;
     }
-    owner = darwin
-      ? startDarwinBrowserOwner({
-          guardianPath,
-          bunExecutable,
-          executable,
-          cwd: directory,
-          env,
-          nonce,
-          graceMs: grace,
-          startupTimeoutMs: startupTimeout,
-        })
-      : startLinuxOwnedProgram({
-          executable,
-          argv: [],
-          cwd: directory,
-          bubblewrapPath,
-          initExecutable,
-          nonce,
-          graceMs: grace,
-          env,
-        });
+    owner = startDarwinBrowserOwner({
+      guardianPath,
+      bunExecutable,
+      executable,
+      cwd: directory,
+      env,
+      nonce,
+      graceMs: grace,
+      startupTimeoutMs: startupTimeout,
+    });
   } catch (cause) {
-    if (cause instanceof LinuxOwnedProgramStartError) owner = cause.cleanup;
-    else {
-      rmSync(directory, { recursive: true, force: true });
-      throw cause;
-    }
+    rmSync(directory, { recursive: true, force: true });
+    throw cause;
   }
   let closing = false,
     busy = false,
@@ -558,78 +483,17 @@ export function createNativeBrowserTransport(
   // denied by the released daemon, and growth can overshoot between samples or
   // while stopping. Never follow Chrome-created symlinks outside the owned root.
   async function inspectStorage(): Promise<void> {
-    if (darwin) {
-      const { scanDarwinBrowserDirectory } = await import('./darwin-storage');
-      await scanDarwinBrowserDirectory({
-        directory,
-        identity,
-        closing: () => closing,
-        closeUnknown(resource) {
-          localCleanupUnknown = true;
-          retained.add({ resource, owner, directory });
-          void close();
-        },
-      });
-      return;
-    }
-    const started = performance.now();
-    let entries = 0,
-      bytes = 0;
-    async function visit(path: string, depth: number): Promise<void> {
-      if (closing) return;
-      if (depth > STORAGE_DEPTH || performance.now() - started > STORAGE_SCAN_MS)
-        throw failure('browser_native_storage_scan_limit');
-      const file = await open(
-        path,
-        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-      );
-      try {
-        const stat = await file.stat();
-        if (depth === 0 && (stat.dev !== identity.dev || stat.ino !== identity.ino))
-          throw failure('browser_native_directory_changed');
-        const anchored = `/proc/self/fd/${file.fd}`;
-        const directoryHandle = await opendir(anchored, { bufferSize: 32 });
-        try {
-          for (;;) {
-            if (closing) return;
-            if (performance.now() - started > STORAGE_SCAN_MS)
-              throw failure('browser_native_storage_scan_limit');
-            const entry = await directoryHandle.read();
-            if (!entry) break;
-            if (++entries > STORAGE_ENTRIES) throw failure('browser_native_storage_entry_limit');
-            const child = join(anchored, entry.name);
-            let stat: Stats;
-            try {
-              stat = await lstat(child);
-            } catch (cause) {
-              if ((cause as NodeJS.ErrnoException).code === 'ENOENT') continue;
-              throw cause;
-            }
-            bytes += Math.max(stat.size, stat.blocks * 512);
-            if (!Number.isSafeInteger(bytes) || bytes > STORAGE_BYTES)
-              throw failure('browser_native_storage_byte_limit');
-            if (stat.isDirectory()) await visit(child, depth + 1);
-          }
-        } finally {
-          try {
-            await directoryHandle.close();
-          } catch {
-            localCleanupUnknown = true;
-            retained.add({ directoryHandle, owner, directory });
-            void close();
-          }
-        }
-      } finally {
-        try {
-          await file.close();
-        } catch {
-          localCleanupUnknown = true;
-          retained.add({ file, owner, directory });
-          void close();
-        }
-      }
-    }
-    await visit(directory, 0);
+    const { scanDarwinBrowserDirectory } = await import('./darwin-storage');
+    await scanDarwinBrowserDirectory({
+      directory,
+      identity,
+      closing: () => closing,
+      closeUnknown(resource) {
+        localCleanupUnknown = true;
+        retained.add({ resource, owner, directory });
+        void close();
+      },
+    });
   }
   function scheduleStorageScan() {
     if (closing) return;
@@ -760,30 +624,17 @@ export function createNativeBrowserTransport(
   const startup = (async () => {
     await owner.ready;
     const evidence = owner.readProcessEvidence();
-    const root = 'coverage' in evidence ? evidence.namespace?.root : evidence.root;
+    const root = evidence.root;
     const ownerValid =
-      'coverage' in evidence
-        ? evidence.ownerPid === process.pid &&
-          evidence.admission.nonce === nonce &&
-          evidence.phase === 'ready' &&
-          root &&
-          !evidence.namespace?.root?.dead &&
-          !evidence.namespace?.init.dead &&
-          !evidence.namespace?.treeStopped &&
-          !evidence.closeUnknown &&
-          !evidence.fdClosed &&
-          !evidence.wrapper.closed &&
-          !evidence.wrapper.exit
-        : evidence.ownerPid === process.pid &&
-          evidence.nonce === nonce &&
-          evidence.phase === 'ready' &&
-          root &&
-          !evidence.treeStopped &&
-          !evidence.fdClosed &&
-          !evidence.root?.exit;
+      evidence.ownerPid === process.pid &&
+      evidence.nonce === nonce &&
+      evidence.phase === 'ready' &&
+      root &&
+      !evidence.treeStopped &&
+      !evidence.fdClosed &&
+      !evidence.root?.exit;
     if (!ownerValid) throw failure('browser_native_owner_invalid');
-    const daemonPid =
-      'coverage' in evidence ? evidence.namespace!.root!.localPid : evidence.root!.pid;
+    const daemonPid = evidence.root!.pid;
     const until = performance.now() + startupTimeout;
     for (;;) {
       if (closing) throw failure('browser_native_closed');

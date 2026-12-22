@@ -7,6 +7,7 @@ import type { ModelAdapter, ModelEvent, ModelRequest } from '@kite-ai/ai';
 import { createArtifactStore } from '../../../../src/artifacts';
 import type { ToolDefinition } from '../../../../src/extensions';
 import { createTaskExtension } from '../../../../src/extensions/task';
+import { createAgentLoopScheduler } from '../../../../src/run-loop-scheduler';
 import { createRuntime } from '../../../../src/runtime';
 import { openSqliteStore } from '../../../../src/sqlite';
 import { AgentError, type OperationRef } from '../../../../src/storage/types';
@@ -35,7 +36,12 @@ async function eventually<T>(read: () => Promise<T | undefined>) {
     await Bun.sleep(10);
   }
 }
-async function fixture(parent: ModelAdapter, child: ModelAdapter, tools: ToolDefinition[] = []) {
+async function fixture(
+  parent: ModelAdapter,
+  child: ModelAdapter,
+  tools: ToolDefinition[] = [],
+  scheduled = false,
+) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-immediate-agent-dispatch-')));
   const profile = { dataRoot: join(root, 'store'), profile: 'fixture' };
   const store = await openSqliteStore(profile);
@@ -44,8 +50,10 @@ async function fixture(parent: ModelAdapter, child: ModelAdapter, tools: ToolDef
     sessionId: 'root',
     subjectId: 'owner',
   };
+  const scheduler = scheduled ? createAgentLoopScheduler() : undefined;
   const runtime = createRuntime({
     store,
+    openRunLoop: scheduler?.open,
     artifacts: createArtifactStore({ profile, store }),
     model: parent,
     modelId: 'parent',
@@ -95,6 +103,7 @@ async function fixture(parent: ModelAdapter, child: ModelAdapter, tools: ToolDef
       }),
     async close() {
       await runtime.close();
+      await scheduler?.close();
       await store.close();
       rmSync(root, { recursive: true, force: true });
     },
@@ -266,7 +275,10 @@ test('a durably applied spawn still reports uncertainty when its receipt and exa
   }
 });
 
-test('a fourth child actually starts and a dispatch to that busy child steers its original Run after the current tool', async () => {
+test.each([
+  false,
+  true,
+])('a fourth child actually starts and a dispatch to that busy child steers its original Run after the current tool (scheduled %p)', async (scheduled) => {
   const assignments = ['Reconcile invoices', 'Review refunds', 'Check tax', 'Review commitments'];
   const guidance = 'Apply the revised cutoff to commitments before submitting your findings.';
   const childToolsStarted = new Set<string>();
@@ -314,20 +326,29 @@ test('a fourth child actually starts and a dispatch to that busy child steers it
       yield finish;
     },
   };
-  const f = await fixture(parent, child, [
-    {
-      id: 'fixture.hold',
-      version: '1',
-      description: 'Read the original records for the selected review',
-      inputSchema: { type: 'object', properties: { task: { type: 'string' } }, required: ['task'] },
-      async execute(input) {
-        const { task } = input as { task: string };
-        childToolsStarted.add(task);
-        await gates.get(task)!.promise;
-        return { outcome: 'succeeded', content: `Read records for ${task}` };
+  const f = await fixture(
+    parent,
+    child,
+    [
+      {
+        id: 'fixture.hold',
+        version: '1',
+        description: 'Read the original records for the selected review',
+        inputSchema: {
+          type: 'object',
+          properties: { task: { type: 'string' } },
+          required: ['task'],
+        },
+        async execute(input) {
+          const { task } = input as { task: string };
+          childToolsStarted.add(task);
+          await gates.get(task)!.promise;
+          return { outcome: 'succeeded', content: `Read records for ${task}` };
+        },
       },
-    },
-  ]);
+    ],
+    scheduled,
+  );
   try {
     await f.submit();
     const observed = await eventually(async () => {

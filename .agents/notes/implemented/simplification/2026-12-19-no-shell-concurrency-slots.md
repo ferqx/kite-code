@@ -16,11 +16,15 @@ Status: implemented
 
 不跨 Tool 和 Job 共享授权，因为后者才确定实际进程和沙箱范围。也不跨调用缓存授权，否则信任变化可能沿用旧结论。该取舍缩短了正常读取路径，但不承诺审核与系统进程启动耗时。验证见[准入回归](../../../../packages/agent/test/isolated/execution/tool-dispatch-admission.test.ts)。
 
-### 2026-12-20 一次性 Runner 池
+### 2026-12-20 一次性 Runner 池（已于 2026-12-21 停用）
 
 配套 Windows 桌面在后台启动尚未接收请求的 Runner。仅在原 Job 获准后才交接给单条命令。空闲数量随处理器、内存和近期请求变化，缺少备用进程时直接启动。关闭只处理仍在池内的进程。这样可以提前支付 Windows 创建进程的成本，代价是少量常驻内存和后台补充工作。
 
-不复用执行过命令的 Shell 或 Runner，以免继承工作目录、环境和安全上下文。也不让新命令等待空位，否则备用数量会成为新的并发限制。见[运行规则](../../../../packages/agent/src/jobs/README.md)和[回归测试](../../../../packages/agent/test/isolated/jobs/windows-runner-pool.test.ts)。
+不复用执行过命令的 Shell 或 Runner，以免继承工作目录、环境和安全上下文。也不让新命令等待空位，否则备用数量会成为新的并发限制。本节的预启动策略已由下述决定替代。
+
+### 2026-12-21 Windows Runner 按需启动
+
+为避免空闲时常驻多个进程及后台补充工作，配套桌面和其他 Windows 调用方统一在每条命令获准后创建独立 Runner，执行结束后回收。接受每次创建进程的启动开销，保留命令间隔离和无固定并发槽的设计。见[运行规则](../../../../packages/agent/src/jobs/README.md)和[回归测试](../../../../packages/agent/test/isolated/jobs/windows-shell.test.ts)。
 
 ## Alternatives considered
 

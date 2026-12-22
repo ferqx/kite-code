@@ -6,6 +6,7 @@ for (const ended of [false, true])
   test(`rollback failure preserves both errors and ${ended ? 'confirmed rollback remains usable' : 'unconfirmed transaction isolates reads and writes'}`, () => {
     const native = new Database(':memory:');
     native.run('CREATE TABLE effect(id TEXT PRIMARY KEY)');
+    native.run('CREATE TABLE extension_record(extension_id TEXT, content_type TEXT)');
     const business = new Error('original business failure');
     const rollback = new Error('actual rollback failure');
     let armed = true;
@@ -68,7 +69,8 @@ for (const mode of [
     const { join } = await import('node:path');
     const { openSqliteStore } = await import('../../../src/sqlite');
     const { acquireProfileAccess } = await import('../../../src/platform/profile');
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-transaction-isolation-')));
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-transaction-isolation-')));
+    const root = join(directory, 'data');
     const NativeWorker = globalThis.Worker;
     const received: {
       id: number;
@@ -206,13 +208,14 @@ for (const mode of [
       await store?.close();
       await observer?.close();
       peer?.close(true);
-      rmSync(root, { recursive: true, force: true });
+      rmSync(directory, { recursive: true, force: true });
     }
   }, 10000);
 
 test('a real COMMIT followed by a thrown acknowledgment error is never replayed', () => {
   const native = new Database(':memory:');
   native.run('CREATE TABLE effect(id TEXT PRIMARY KEY)');
+  native.run('CREATE TABLE extension_record(extension_id TEXT, content_type TEXT)');
   const commit = new Error('fixture_commit_ack_lost');
   let armed = true;
   let callbacks = 0;
@@ -265,7 +268,10 @@ test('Runtime closes an actually poisoned owner transaction only after normal wo
   const { createFixedModel } = await import('@kite-ai/ai');
   const { createRuntime } = await import('../../../src/runtime');
   const { openSqliteStore } = await import('../../../src/sqlite');
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-runtime-transaction-isolation-')));
+  const directory = realpathSync(
+    mkdtempSync(join(tmpdir(), 'kite-runtime-transaction-isolation-')),
+  );
+  const root = join(directory, 'data');
   const NativeWorker = globalThis.Worker;
   const received: {
     fixture?: { closes: number; rollbacks: number; transactionBeforeClose: boolean };
@@ -385,6 +391,6 @@ test('Runtime closes an actually poisoned owner transaction only after normal wo
     await store.close();
     await observer.close();
     peer.close(true);
-    rmSync(root, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true });
   }
 }, 10000);

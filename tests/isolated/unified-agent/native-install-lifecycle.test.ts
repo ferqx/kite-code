@@ -40,7 +40,7 @@ import { privateDirectory } from '../../fixtures/test-filesystem';
 import { hash } from '../../fixtures/unified-agent/native-artifact-fixture';
 
 const repositoryRoot = resolve(import.meta.dir, '../../..');
-test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+test.skipIf(!['darwin'].includes(process.platform))(
   'actual full Native archive/install relocates, samebaseline synthetic version upgrades/rolls back, Main/owned Service prohibit uninstall and data remains',
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-install-live-'))),
@@ -371,9 +371,6 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
             ...userConfiguration.homeEnvironment,
             PATH: '/usr/bin:/bin',
             LANG: 'C.UTF-8',
-            ...(process.platform === 'linux'
-              ? { DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '' }
-              : {}),
           },
           stdin: 'ignore',
           stdout: 'pipe',

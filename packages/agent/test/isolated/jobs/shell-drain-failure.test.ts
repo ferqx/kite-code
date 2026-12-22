@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import type { JobEvent, JobHandle } from '@kite-ai/agent/extensions';
 import { createShellJob } from '../../../src/jobs/shell';
 
-const posixTest = ['darwin', 'linux'].includes(process.platform) ? test : test.skip;
+const posixTest = process.platform === 'darwin' ? test : test.skip;
 
 posixTest.each(['stdout', 'stderr'] as const)(
   'private Shell %s drain failure reports failed and confirms original group cleanup',

@@ -335,6 +335,7 @@ export async function projectContextEstimate(
   fork: ForkContextSource | null = null,
   seed?: PendingTurnContext,
 ): Promise<TurnContextProjection> {
+  if (!input.signal?.aborted) this.options.warmContextProjection?.();
   const { includeBreakdown, settling, ...modelInput } = input;
   const originSessionId = fork?.originSessionId ?? input.sessionId;
   const originStoreId = fork?.originStoreId ?? input.expectedStoreId;

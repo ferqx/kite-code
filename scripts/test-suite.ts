@@ -26,7 +26,7 @@ export interface TestPartition {
 }
 
 export function testParallelism(): number {
-  const platformLimit = process.platform === 'linux' ? 2 : 4;
+  const platformLimit = 4;
   return Math.max(1, Math.min(platformLimit, availableParallelism()));
 }
 
