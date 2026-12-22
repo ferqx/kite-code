@@ -6,8 +6,6 @@ import { delimiter, join } from 'node:path';
 const checksums: Record<string, string> = {
   'aarch64-apple-darwin': '63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f',
   'x86_64-apple-darwin': 'bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429',
-  'aarch64-unknown-linux-gnu': '9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282',
-  'x86_64-unknown-linux-gnu': 'b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55',
   'x86_64-pc-windows-msvc': '38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db',
 };
 

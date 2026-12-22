@@ -111,8 +111,6 @@ test('the root input permits only the exact reviewed stdio and Desktop developme
   );
   expect(matchTerminalPredecessorInput('bun.lock', previous, current)).toBeUndefined();
   for (const changed of [
-    text.replace(' packages/agent/test/isolated/mcp/linux-stdio-port.test.ts', ''),
-    text.replace(' packages/agent/test/isolated/mcp/linux-owned-program.test.ts', ''),
     text.replace(' packages/agent/test/isolated/mcp/windows-stdio-port.test.ts', ''),
     text.replace(' && bun test --parallel=1 --max-concurrency=1', ''),
     text.replace(

@@ -25,7 +25,7 @@ const repository = resolve(import.meta.dir, '../../../..');
 let root: string;
 let artifact: string;
 let fixtureEntry: string;
-const nativeTest = ['darwin', 'linux'].includes(process.platform) ? test : test.skip;
+const nativeTest = process.platform === 'darwin' ? test : test.skip;
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 async function deadline<T>(work: Promise<T>, ms = 10000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;

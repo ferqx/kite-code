@@ -18,9 +18,9 @@ import { readConversationOrigins } from '../fork-operations';
 import { interactionRecord } from '../interaction-operations';
 import { mcpLabelSql, projectMcpDisplay } from '../mcp-display';
 import { readMessageChanges } from '../message-changes';
-import { outputChangeRunId } from '../output-file-index';
+import { type ReadPlan, runReadPlan } from '../read-plan';
 import { intentBytesSql } from '../request-bodies';
-import { getSessionLogs, notificationPayload } from '../session-logs';
+import { getSessionLogs } from '../session-logs';
 import { openTrajectory, readTrajectoryBinding, readTrajectoryEvents } from '../trajectory-reader';
 import {
   agentSpawnBatches,
@@ -32,8 +32,12 @@ import {
   parse,
 } from './contracts';
 import type { SqliteOperations } from './core';
+import { eventCursor, eventFromRow, eventQuery } from './event-page';
 
 export function callObservations(this: SqliteOperations, method: string, args: unknown[]): unknown {
+  return runReadPlan(observe.call(this, method, args));
+}
+function* observe(this: SqliteOperations, method: string, args: unknown[]): ReadPlan<unknown> {
   const input = args[0] as Input;
   switch (method) {
     case 'readConversationWindow': {
@@ -70,7 +74,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           throw new AgentError('conversation_window_changed');
         const upperSeq =
           read.beforeSeq === undefined ? highWaterSeq : String(BigInt(read.beforeSeq) - 1n);
-        const { messages, hasEarlier, openingInputs } = readPublicMessageWindow(
+        const { messages, hasEarlier, openingInputs } = yield* readPublicMessageWindow(
           this,
           selected.id,
           upperSeq,
@@ -89,7 +93,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           ),
         ];
         const toolRows = toolIds.length
-          ? this.rows(
+          ? yield* this.batch(
               `WITH candidates AS (
                SELECT execution.*, CASE WHEN COALESCE(length(CAST(result_json AS BLOB)), 0)
                 + COALESCE(${intentBytesSql('intent_json')}, 0)
@@ -132,7 +136,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           ]),
         ];
         const models = modelIds.length
-          ? this.rows(
+          ? (yield* this.batch(
               `SELECT id, session_id, run_id, origin_store_id, root_work_command_id,
                   root_work_seq, parent_execution_id, child_session_id, cancel_with_parent,
                   call_id, kind, adapter_id, definition_version, state, cancel_requested_at,
@@ -142,20 +146,20 @@ export function callObservations(this: SqliteOperations, method: string, args: u
               read.expectedStoreId,
               selected.id,
               ...modelIds,
-            ).flatMap((row) => {
+            )).flatMap((row) => {
               const batches = agentSpawnBatches(row.agent_spawn_calls);
               return batches ? [this.executionState(row, { agentSpawnBatches: batches })] : [];
             })
           : [];
         const humanInputSources = [...new Set(assistantSources)];
         const humanInputModels = humanInputSources.length
-          ? this.rows(
+          ? (yield* this.batch(
               `SELECT * FROM execution WHERE session_id=?
                   AND id IN (${humanInputSources.map(() => '?').join(',')})
                   AND json_type(decision_source_json, '$.humanInputInterpretation') IS NOT NULL`,
               selected.id,
               ...humanInputSources,
-            ).map((row) => this.execution(row))
+            )).map((row) => this.execution(row))
           : [];
         const runIds = [
           ...new Set(
@@ -165,18 +169,18 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           ),
         ];
         const runs = runIds.length
-          ? this.rows(
+          ? (yield* this.batch(
               `SELECT run.*, ${compressionResetRunSql} AS compression_reset
              FROM run WHERE id IN (${runIds.map(() => '?').join(',')}) ORDER BY rowid`,
               ...runIds,
-            ).map((row) => this.runRecord(row))
+            )).map((row) => this.runRecord(row))
           : [];
         projectMcpDisplay([...tools, ...deferredTools], runs, boundLabels);
         const reviewIds = toolRows
           .filter((row) => row.adapter_id === 'planning.review' && row.definition_version === '1')
           .map((row) => row.id!);
         const reviews = reviewIds.length
-          ? this.rows(
+          ? (yield* this.batch(
               `SELECT i.* FROM interaction i JOIN execution e ON e.id=i.execution_id
               WHERE i.execution_id IN (${reviewIds.map(() => '?').join(',')})
               AND i.session_id=? AND i.session_id=e.session_id AND i.origin_store_id=e.origin_store_id
@@ -185,7 +189,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
               AND i.state IN ('answered','cancelled') ORDER BY i.id`,
               ...reviewIds,
               selected.id,
-            ).map(interactionRecord)
+            )).map(interactionRecord)
           : [];
         const { storeId, lastChangeCursor: snapshotCursor } = this.metadata();
         const origins =
@@ -229,7 +233,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
     case 'listMessageChanges': {
       this.db.run('BEGIN');
       try {
-        const page = readMessageChanges(
+        const page = yield* readMessageChanges(
           this,
           args[0] as Parameters<Store['listMessageChanges']>[0],
         );
@@ -243,7 +247,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
       const options = args[1] as Parameters<Store['listMessages']>[1];
       this.db.run('BEGIN');
       try {
-        const messages = readPublicMessages(
+        const messages = yield* readPublicMessages(
           this,
           String(args[0]),
           options?.afterSeq ?? '0',
@@ -259,7 +263,12 @@ export function callObservations(this: SqliteOperations, method: string, args: u
       }
     }
     case 'listSessionHistoryEntries':
-      return readPublicMessageEntries(this, String(args[0]), String(args[2]), String(args[1]));
+      return yield* readPublicMessageEntries(
+        this,
+        String(args[0]),
+        String(args[2]),
+        String(args[1]),
+      );
     case 'getSessionState':
     case 'getView': {
       this.db.run('BEGIN');
@@ -295,7 +304,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           ...(compressionContextUsage ? { compressionContextUsage } : {}),
           // Keep the original protocol anchor as well as current work after a long
           // conversation. Union identities once in the same reading transaction.
-          runs: this.rows(
+          runs: (yield* this.batch(
             `SELECT * FROM (
               SELECT run.rowid AS allocation_order, ${
                 lightweight
@@ -344,7 +353,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
             id,
             id,
             id,
-          ).map((row) => {
+          )).map((row) => {
             if (!lightweight) return this.runRecord(row);
             const run = this.runState(row);
             const configuration =
@@ -352,7 +361,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
             if (configuration) displayRuns.push({ ...run, configuration });
             return { ...run, configuration: this.runModelConfiguration(configuration) };
           }),
-          executions: this.rows(
+          executions: (yield* this.batch(
             `SELECT ${
               lightweight
                 ? `
@@ -413,7 +422,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
             ...(lightweight ? [meta.storeId] : []),
             id,
             id,
-          )
+          ))
             .map((row) => {
               if (typeof row.mcp_label === 'string') boundLabels.set(String(row.id), row.mcp_label);
               if (!lightweight) return this.execution(row);
@@ -451,7 +460,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
             ? readCompressionStateMessages(this, id, String(session.next_seq))
             : (args[1] as { includeMessages?: false } | undefined)?.includeMessages === false
               ? []
-              : readPublicMessages(this, id, '0', '9223372036854775807', 200),
+              : yield* readPublicMessages(this, id, '0', '9223372036854775807', 200),
           snapshotCursor: meta.lastChangeCursor,
           storeId: meta.storeId,
         };
@@ -613,11 +622,8 @@ export function callObservations(this: SqliteOperations, method: string, args: u
       this.db.run('BEGIN');
       try {
         const meta = this.metadata();
-        const after = String(input.after);
-        if (!/^(0|[1-9][0-9]*)$/.test(after) || BigInt(after) > 9223372036854775807n)
-          throw new AgentError('invalid_cursor');
-        if (BigInt(after) > BigInt(meta.lastChangeCursor)) throw new AgentError('cursor_ahead');
-        if (BigInt(after) < BigInt(meta.replayFloor)) throw new AgentError('cursor_expired');
+        const request = input as Parameters<Store['getChanges']>[0];
+        const after = eventCursor(meta, request);
         if (method === 'readControlEvents') {
           const events = this.rows(
             'SELECT type FROM change_event WHERE cursor>? ORDER BY cursor LIMIT ?',
@@ -627,34 +633,8 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           this.db.run('COMMIT');
           return { metadata: meta, events };
         }
-        const scopes = input.sessionIds as string[] | undefined;
-        const filter = scopes
-          ? ` AND scope_session_id IN (${scopes.map(() => '?').join(',') || 'NULL'})`
-          : '';
-        const events = this.rows(
-          `SELECT cursor,scope_session_id,object_id,revision,type,payload_json FROM ${this.recordedEvents} WHERE cursor>?${filter} ORDER BY cursor LIMIT ?`,
-          after,
-          ...(scopes ?? []),
-          limit(input.limit),
-        ).map((row) => {
-          const sessionId = row.scope_session_id === null ? null : String(row.scope_session_id);
-          const objectId = String(row.object_id);
-          const type = String(row.type);
-          const saved = parse(row.payload_json);
-          let payload = notificationPayload(sessionId, type, saved);
-          if (payload === null && sessionId && type === 'extension.record_updated') {
-            const outputRunId = outputChangeRunId(this, sessionId, objectId);
-            if (outputRunId) payload = { outputRunId };
-          }
-          return {
-            cursor: String(row.cursor),
-            sessionId,
-            objectId,
-            revision: String(row.revision),
-            type,
-            payload,
-          };
-        });
+        const [sql, ...params] = eventQuery(this.recordedEvents, after, request);
+        const events = this.rows(sql, ...params).map((row) => eventFromRow(this, row));
         this.db.run('COMMIT');
         return { metadata: meta, events };
       } catch (error) {

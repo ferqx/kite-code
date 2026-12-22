@@ -17,6 +17,7 @@ import {
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -28,10 +29,16 @@ import {
 import type { NativeBridge } from './native-bridge';
 import { GeneratedImagePreviewSettled } from './native-generated-image';
 import { nativeImageDisplaySourceByteLimit } from './native-image-display-bridge';
-import type { NativeImageOriginalScope, NativeImagePreviews } from './native-image-previews';
+import {
+  type NativeImageOriginalScope,
+  type NativeImagePreviews,
+  submissionThumbnailKey,
+} from './native-image-previews';
 import type { NativeLocalAttachmentTarget, NativeUploadTarget } from './native-output-files';
 
 type Props = {
+  submissionId?: string;
+  references?: ReactNode;
   bridge: NativeBridge;
   generation: number;
   viewSelection: number;
@@ -48,7 +55,7 @@ type Props = {
 };
 type ImageDescriptor = {
   name: string;
-  reference: { hash?: string; mediaType: string; size: string };
+  reference: { id?: string; hash?: string; mediaType: string; size: string };
 };
 // These exact bridge codes prove that the admitted identity/authority was retired.
 // Busy, transport and generic read failures remain retryable, not inferred revocations.
@@ -251,6 +258,34 @@ function queueImage(
   });
 }
 
+// This is a non-interactive continuation of the local draft preview. The saved
+// image reader must still verify the exact original before enabling the gallery.
+function SubmittedThumbnail({
+  previews,
+  thumbnailKey,
+  children,
+}: {
+  previews?: NativeImagePreviews;
+  thumbnailKey?: string;
+  children: ReactNode;
+}) {
+  const [thumbnail, setThumbnail] =
+    useState<ReturnType<NativeImagePreviews['getDisplayPreview']>>();
+  const t = useTranslation('activity');
+  useLayoutEffect(() => {
+    const entry = thumbnailKey ? previews?.getDisplayPreview(thumbnailKey, 0) : undefined;
+    setThumbnail(entry);
+    return entry?.release;
+  }, [previews, thumbnailKey]);
+  if (!thumbnail) return children;
+  return (
+    <>
+      <img src={thumbnail.url} alt="" />
+      {thumbnail.firstFrame && <span className="image-preview-frame-label">{t('firstFrame')}</span>}
+    </>
+  );
+}
+
 function NativeUserImage({
   image,
   index,
@@ -271,6 +306,19 @@ function NativeUserImage({
     [nearby, setNearby] = useState<boolean>(),
     [visible, setVisible] = useState(typeof document === 'undefined' || !document.hidden);
   const card = useRef<HTMLDivElement>(null);
+  const thumbnailKey =
+    props.submissionId && image.reference.hash
+      ? submissionThumbnailKey(
+          props.message.sessionId,
+          props.submissionId,
+          image.reference.hash,
+          image.reference.mediaType,
+          Number(image.reference.size),
+        )
+      : undefined;
+  useLayoutEffect(() => {
+    if (thumbnailKey && (url || error)) props.previews.forgetDisplayPreviews(thumbnailKey);
+  }, [thumbnailKey, url, error, props.previews]);
   useGeneratedImageThumbnail(props.message.id, url, !!error);
   useLayoutEffect(() => {
     if (error) previewSettled?.(false);
@@ -396,7 +444,9 @@ function NativeUserImage({
           owner.hidden
         )
           return;
-        showPreview(props.previews.rememberDisplayPreview(scope, index, preview, owner));
+        showPreview(
+          props.previews.rememberDisplayPreview(scope, index, preview, owner, thumbnailKey),
+        );
       } catch {
         if (!abort.signal.aborted) setError(uiText('imagePreviewFailedTryAgain'));
       } finally {
@@ -406,7 +456,7 @@ function NativeUserImage({
         }
       }
     },
-    [uiText, showPreview],
+    [uiText, showPreview, thumbnailKey],
   );
   useLayoutEffect(() => {
     // Clipping during the tool disclosure's exit animation is not a scroll-away.
@@ -443,7 +493,12 @@ function NativeUserImage({
     stopRead,
   ]);
   return (
-    <Attachment ref={card} orientation="vertical" className="composer-attachment native-user-image">
+    <Attachment
+      title={image.name}
+      ref={card}
+      orientation="vertical"
+      className="composer-attachment native-user-image"
+    >
       <AttachmentMedia
         variant="image"
         className="composer-attachment-preview"
@@ -488,9 +543,14 @@ function NativeUserImage({
           >
             {uiText('previewFailedRetry')}
           </Button>
-        ) : loading ? (
-          <Spinner aria-label={uiText('loadImage')} />
-        ) : null}
+        ) : (
+          <SubmittedThumbnail
+            previews={props.previews}
+            thumbnailKey={nearby !== false ? thumbnailKey : undefined}
+          >
+            {loading ? <Spinner aria-label={uiText('loadImage')} /> : null}
+          </SubmittedThumbnail>
+        )}
       </AttachmentMedia>
       <AttachmentTitle className="composer-attachment-name" title={image.name}>
         {image.name}
@@ -502,8 +562,22 @@ export function NativeUserImages(props: Props) {
   const uiText = useTranslation('activity');
 
   const images = props.images ?? props.message.images;
+  // Keep original descriptor indices for IPC reads, including after hidden PDF crops.
+  const visibleImages = images
+    ?.map((image, index) => ({ image, index }))
+    .filter(
+      ({ image }) => !props.references || !image.reference.id?.startsWith('input-image-local-pdf-'),
+    );
+  const referenceFileIds = (props.message as Message & { referenceFileIds?: readonly string[] })
+    .referenceFileIds;
+  const visibleFiles = props.message.files
+    ?.map((file, index) => ({ file, index }))
+    .filter(
+      ({ file }) =>
+        !props.references || !file.reference || !referenceFileIds?.includes(file.reference.id),
+    );
   const group = useContext(GeneratedImageGalleryContext);
-  const generatedGroup = images?.length === 1 ? group : undefined;
+  const generatedGroup = visibleImages?.length === 1 ? group : undefined;
   const registerOriginal = generatedGroup?.register;
   const revokeOriginal = generatedGroup?.revoke;
   const readActive = useConversationReadActive();
@@ -518,6 +592,7 @@ export function NativeUserImages(props: Props) {
     props.message.sessionId,
     props.message.id,
     images,
+    !!props.references,
   ]);
   const original = useRef<{ key: string; scope: NativeImageOriginalScope } | undefined>(undefined);
   const originalScope = useCallback(
@@ -566,7 +641,7 @@ export function NativeUserImages(props: Props) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: Repainting a message must not restart the active original.
   const galleryImages = useMemo<readonly ImageGalleryItem[]>(
     () =>
-      images?.map((image, index) => ({
+      visibleImages?.map(({ image, index }) => ({
         id: String(index),
         name: image.name,
         source: {
@@ -601,14 +676,18 @@ export function NativeUserImages(props: Props) {
   return (
     <>
       <MessageAttachments
-        count={(props.message.files?.length ?? 0) + (images?.length ?? 0)}
+        count={
+          (props.references ? 1 : 0) + (visibleFiles?.length ?? 0) + (visibleImages?.length ?? 0)
+        }
         className="native-user-images"
       >
-        {props.message.files?.map((file, index) => {
+        {props.references}
+        {visibleFiles?.map(({ file, index }) => {
           const reference = file.reference;
           const openFile = props.message.status === 'complete' ? props.openFile : undefined;
           return (
             <AttachmentFileCard
+              compact={props.message.role === 'user'}
               name={file.name}
               key={`${index}/${file.uri}`}
               preview={
@@ -640,7 +719,7 @@ export function NativeUserImages(props: Props) {
             />
           );
         })}
-        {images?.map((image, index) => (
+        {visibleImages?.map(({ image, index }) => (
           <NativeUserImage
             {...props}
             originalScope={originalScope}
@@ -675,28 +754,36 @@ export function NativeUserImages(props: Props) {
   );
 }
 
-/** Freeze names only; draft blob URLs remain owned and released by the input draft lifecycle. */
+/** Only names and display cache keys are carried across the draft handoff. */
 export type NativePendingAttachmentNames = {
   files?: readonly { name: string }[];
-  images?: readonly { name: string }[];
+  images?: readonly { name: string; thumbnailKey?: string }[];
 };
 
 export function NativePendingAttachments({
+  previews,
+  references,
   files,
   images,
   failed,
-}: NativePendingAttachmentNames & { failed?: boolean }) {
+}: NativePendingAttachmentNames & {
+  previews?: NativeImagePreviews;
+  references?: ReactNode;
+  failed?: boolean;
+}) {
   const uiText = useTranslation('activity');
 
   return (
-    <MessageAttachments count={(files?.length ?? 0) + (images?.length ?? 0)}>
+    <MessageAttachments count={(references ? 1 : 0) + (files?.length ?? 0) + (images?.length ?? 0)}>
+      {references}
       {files?.map((file, index) => (
-        <AttachmentFileCard name={file.name} key={`file:${index}`} />
+        <AttachmentFileCard compact name={file.name} key={`file:${index}`} />
       ))}
       {images?.map((image, index) => (
         <Attachment
           orientation="vertical"
           className="composer-attachment native-user-image"
+          title={image.name}
           key={`image:${index}`}
         >
           <AttachmentMedia
@@ -706,7 +793,13 @@ export function NativePendingAttachments({
             aria-label={failed ? uiText('imageNotSaved') : uiText('previewAwaitingMessageSave')}
             aria-busy={!failed || undefined}
           >
-            {failed ? uiText('imageNotSaved') : <Spinner aria-hidden="true" />}
+            {failed ? (
+              uiText('imageNotSaved')
+            ) : (
+              <SubmittedThumbnail previews={previews} thumbnailKey={image.thumbnailKey}>
+                <Spinner aria-hidden="true" />
+              </SubmittedThumbnail>
+            )}
           </AttachmentMedia>
           <AttachmentTitle className="composer-attachment-name" title={image.name}>
             {image.name}

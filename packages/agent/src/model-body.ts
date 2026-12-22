@@ -1,8 +1,8 @@
 import type { ModelRequest } from '@kite-ai/ai';
 import { isModelImage } from '@kite-ai/ai';
-import { isToolCallModel } from './model-tools';
 import type { ArtifactReference, Json } from './storage/types';
 import { AgentError } from './storage/types';
+import { isToolCallModel } from './tool-call-model';
 
 /** An immutable transport representation, never a substitute for the Provider body. */
 export interface ModelBodyReference {

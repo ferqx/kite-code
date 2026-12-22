@@ -232,7 +232,7 @@ function nativeValid(n: NativeProcessObservation, pid: number) {
     n.pid !== pid ||
     !Number.isSafeInteger(n.pid) ||
     n.pid <= 0 ||
-    !['darwin-libproc', 'linux-procfs', 'unavailable'].includes(n.collector) ||
+    !['darwin-libproc', 'unavailable'].includes(n.collector) ||
     !Array.isArray(n.unavailable) ||
     !n.unavailable.every((entry) => typeof entry === 'string')
   )
@@ -251,15 +251,13 @@ function nativeValid(n: NativeProcessObservation, pid: number) {
     Number.isSafeInteger(n.fileDescriptors) &&
     n.fileDescriptors! >= 0 &&
     closed(n.startIdentity, ['kind', 'value']) &&
-    ['darwin-start-time', 'linux-boot-start-ticks'].includes(n.startIdentity!.kind) &&
+    ['darwin-start-time'].includes(n.startIdentity!.kind) &&
     typeof n.startIdentity!.value === 'string' &&
     n.startIdentity!.value.length > 0 &&
     n.startIdentity!.value.length <= 256 &&
-    (n.collector === 'darwin-libproc'
-      ? n.startIdentity!.kind === 'darwin-start-time' &&
-        /^[1-9][0-9]*:[0-9]{1,6}$/.test(n.startIdentity!.value)
-      : n.startIdentity!.kind === 'linux-boot-start-ticks' &&
-        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:[1-9][0-9]*$/.test(n.startIdentity!.value))
+    n.collector === 'darwin-libproc' &&
+    n.startIdentity!.kind === 'darwin-start-time' &&
+    /^[1-9][0-9]*:[0-9]{1,6}$/.test(n.startIdentity!.value)
   );
 }
 function verifyReport(
@@ -793,8 +791,8 @@ function verifyReport(
     if (value.profile !== 'qualification' || !sourceValid(value.source))
       errors.push('formal_source_invalid');
     if (
-      value.environment.platform !== 'linux' ||
-      value.environment.arch !== 'x64' ||
+      value.environment.platform !== 'darwin' ||
+      value.environment.arch !== 'arm64' ||
       value.environment.bunVersion !== '1.4.4'
     )
       errors.push('formal_environment_invalid');

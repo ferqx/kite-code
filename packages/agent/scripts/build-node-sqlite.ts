@@ -22,7 +22,6 @@ const identity = {
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const libraries = {
   darwin: 'libsqlite3.dylib',
-  linux: 'libsqlite3.so',
   win32: 'sqlite3.dll',
 } as const;
 

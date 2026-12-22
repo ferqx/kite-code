@@ -53,11 +53,7 @@ test('smoke argument refusal occurs before filesystem creation or network admiss
 });
 test('actual native private SQLite session log and cold observer preserve original identities', async () => {
   const evidence = await runUnifiedSessionLogAcl();
-  if (
-    process.platform === 'darwin' ||
-    process.platform === 'linux' ||
-    (process.platform === 'win32' && process.arch === 'x64')
-  ) {
+  if (process.platform === 'darwin' || (process.platform === 'win32' && process.arch === 'x64')) {
     expect(evidence.status).toBe('passed');
     expect(evidence.qualified).toBe(true);
     if (evidence.status !== 'passed' || !evidence.sqlite || !evidence.objectIds || !evidence.checks)
@@ -154,11 +150,7 @@ test('source-free runtime smokes use the candidate Bun and actual public SQLite 
         process.platform === 'win32' && process.arch !== 'x64' ? 1 : 0,
       ),
     );
-    if (
-      process.platform === 'darwin' ||
-      process.platform === 'linux' ||
-      (process.platform === 'win32' && process.arch === 'x64')
-    ) {
+    if (process.platform === 'darwin' || (process.platform === 'win32' && process.arch === 'x64')) {
       expect(acl.status).toBe('passed');
       expect(acl.qualified).toBe(true);
       expect(acl.objectIds).toContain('original-work');
@@ -262,7 +254,6 @@ test.skipIf(process.platform === 'win32')(
       };
       expect(check(original, 'darwin')).toBe(0);
       const skipped = original.replace('assertions="1"/>', 'assertions="0"><skipped/></testcase>');
-      expect(check(skipped, 'linux')).toBe(0);
       expect(check(skipped, 'darwin')).not.toBe(0);
       for (const xml of [
         '',
@@ -274,7 +265,7 @@ test.skipIf(process.platform === 'win32')(
         original.replace('assertions="4"/>', 'assertions="0"><skipped/></testcase>'),
         original.replace('assertions="4"/>', 'assertions="0"><failure/></testcase>'),
       ])
-        expect(check(xml, 'linux')).not.toBe(0);
+        expect(check(xml, 'darwin')).not.toBe(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

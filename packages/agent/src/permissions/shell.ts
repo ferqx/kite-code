@@ -5,7 +5,6 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  createLinuxHostShellJob,
   createMacosHostShellJob,
   createShellJob,
   createWindowsShellJob,
@@ -42,8 +41,7 @@ import {
   powerShellLaunchIdentities,
   type WindowsPowerShell,
 } from '../jobs/windows-powershell';
-import { runnerStamp } from '../jobs/windows-runner-pool';
-import { type WindowsShellBackend, windowsUserLocale } from '../jobs/windows-shell';
+import { runnerStamp, type WindowsShellBackend, windowsUserLocale } from '../jobs/windows-shell';
 import { windowsShellDiagnostic } from '../jobs/windows-shell-diagnostics';
 import {
   runWindowsStartupWorktreeGuardian,
@@ -121,7 +119,7 @@ import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspa
 import { workerEnvironment } from './worktree-worker-environment';
 export interface ShellConfigurationOptions {
   /** Trusted platform assembly; command input cannot choose an OS boundary. */
-  readonly platform: 'darwin' | 'linux' | 'win32';
+  readonly platform: 'darwin' | 'win32';
   readonly configurationId: string;
   readonly env: Readonly<Record<string, string>>;
   readonly supervisorPath: string;
@@ -129,11 +127,10 @@ export interface ShellConfigurationOptions {
   readonly shellExecutable: string;
   readonly graceMs?: number;
   readonly maxQueuedBytes?: number;
+  readonly scratch?: import('../jobs/shell-scratch').ShellScratch;
   readonly outputCollection?: ShellOutputCollection;
-  /** Linux supervisorPath is the packaged native init, plus this verified launcher. */
-  readonly linux?: { readonly bubblewrapPath: string };
   readonly windows?: WindowsShellBackend & { readonly stateRoot: string };
-  /** Default host boundary; Linux requires it, explicit macOS legacy assembly may omit it. */
+  /** Default host boundary; explicit macOS legacy assembly may omit it. */
   readonly host?: {
     readonly controlBase: string;
     /** Selected by the trusted desktop host. Custom protection roots take precedence. */
@@ -250,9 +247,7 @@ async function worktreeAssets(
         ? typeof windowsGit === 'string'
           ? [windowsGit]
           : []
-        : options.platform === 'darwin'
-          ? await macosGitCandidates()
-          : ['/usr/bin/git', '/bin/git'];
+        : await macosGitCandidates();
     let git = typeof windowsGit === 'object' ? windowsGit : undefined;
     for (const candidate of candidates) {
       try {
@@ -390,7 +385,6 @@ export function desktopStartupWorktreeHostAvailable(options?: ShellConfiguration
     !!options?.host &&
     options.platform === process.platform &&
     (options.platform === 'darwin' ||
-      (options.platform === 'linux' && !!options.linux) ||
       (options.platform === 'win32' &&
         process.arch === 'x64' &&
         !!options.windows &&
@@ -409,7 +403,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
     throw new AgentError('worktree_worker_unavailable');
   assertShellConfiguration(options);
   const windows = options.windows;
-  const [supervisor, bun, shell, bubblewrap] = windows
+  const [supervisor, bun, shell] = windows
     ? [undefined, await shellWorkerExecutableAsset(options.bunExecutable, signal)]
     : await inspectShellAssets(options, signal);
   if (!bun || (!windows && (!supervisor || !shell)))
@@ -582,18 +576,10 @@ export async function createDesktopStartupWorktreeWorker(input: {
                 }
               : undefined,
         };
-        const job =
-          options.platform === 'darwin'
-            ? createMacosHostShellJob({
-                ...jobOptions,
-                workspaceRoot: writableRoot ?? source,
-              })
-            : createLinuxHostShellJob({
-                ...jobOptions,
-                workspaceRoot: writableRoot ?? source,
-                linux: { bubblewrapPath: bubblewrap!.path, initExecutable: supervisor!.path },
-                bubblewrapPath: bubblewrap!.path,
-              });
+        const job = createMacosHostShellJob({
+          ...jobOptions,
+          workspaceRoot: writableRoot ?? source,
+        });
         let handle: JobHandle;
         try {
           handle = await job.start(
@@ -672,7 +658,7 @@ export async function createShellConfiguration(input: {
         undefined as { action: string; phase?: string } | undefined,
     };
   if (!input.options) throw new AgentError('shell_unavailable');
-  const { outputCollection, ...serializableOptions } = input.options;
+  const { outputCollection, scratch, ...serializableOptions } = input.options;
   const options = structuredClone(serializableOptions);
   const powerShell =
     options.windows?.kind === 'powershell' ? options.windows.powerShell : undefined;
@@ -703,8 +689,7 @@ export async function createShellConfiguration(input: {
       input.signal,
       native?.launchIdentities ?? discoveredPowerShell,
     );
-    const [supervisor, bun, shell, extra] = assets;
-    const bubblewrap = options.platform === 'linux' ? extra : undefined;
+    const [supervisor, bun, shell] = assets;
     if (!supervisor || !bun || !shell) throw new AgentError('shell_asset_unavailable');
     const nativeWorker = installed?.worker;
     const nativeScope = { filesystem: 'full_access', network: 'internet' } as const;
@@ -819,10 +804,8 @@ export async function createShellConfiguration(input: {
     const readWrites = () => (host ? input.readGitWrites?.(cwd) : undefined);
     const gitWrites = readWrites();
     const queryGit =
-      host && !windows
-        ? options.platform === 'darwin'
-          ? (await macosGitCandidates())[0]
-          : '/usr/bin/git'
+      host && !windows && options.platform === 'darwin'
+        ? (await macosGitCandidates())[0]
         : undefined;
     const workspaceReadPlan = createReadPlanner(
       {
@@ -853,13 +836,21 @@ export async function createShellConfiguration(input: {
         asset: bundledOfficeCliBinding,
       });
     };
-    const executionDirectory = shellReviewDirectory(
+    const resolveDirectory = shellReviewDirectory(
       cwd,
       gitWrites,
       !!powerShell,
       host ? input.reviewProjectRoot : undefined,
       riskOptions.protectedPaths,
     );
+    const executionDirectory = async (workdir: string | undefined, session: string) => {
+      if (workdir !== '$KITE_SCRATCH_DIR') return resolveDirectory(workdir);
+      if (!scratch || !host) throw new AgentError('shell_workdir_unavailable');
+      const parent = await realpath(
+        windows ? host.controlBase : (host.temporaryRoot ?? host.controlBase),
+      );
+      return resolveDirectory(scratch.directory(session, cwd, parent).root.canonical);
+    };
     function worktreeCommandDigest(request: AuthorizationRequest) {
       if (!worktree?.profile) return undefined;
       return createHash('sha256')
@@ -972,7 +963,7 @@ export async function createShellConfiguration(input: {
       if (!value) return undefined;
       let directory: Awaited<ReturnType<typeof executionDirectory>>;
       try {
-        directory = await executionDirectory(value.workdir);
+        directory = await executionDirectory(value.workdir, request.sessionId);
       } catch {
         request.signal.throwIfAborted();
         return undefined;
@@ -1020,6 +1011,7 @@ export async function createShellConfiguration(input: {
       cwd,
       env: options.env,
       outputCollection,
+      scratch,
       supervisorPath: supervisor.path,
       bunExecutable: bun.path,
       shellExecutable: shell.path,
@@ -1036,9 +1028,6 @@ export async function createShellConfiguration(input: {
       },
       ...(options.graceMs !== undefined ? { graceMs: options.graceMs } : {}),
       ...(options.maxQueuedBytes !== undefined ? { maxQueuedBytes: options.maxQueuedBytes } : {}),
-      ...(bubblewrap
-        ? { linux: { bubblewrapPath: bubblewrap.path, initExecutable: supervisor.path } }
-        : {}),
     };
     type StagedBash = Awaited<ReturnType<NonNullable<typeof waitForBash>>>;
     const desktopCli = options.env.KITE_AGENT_DESKTOP ?? host?.desktopCli;
@@ -1058,6 +1047,7 @@ export async function createShellConfiguration(input: {
       slotProof?: string,
     ) => {
       const env = { ...options.env };
+      if (scratch) env.KITE_WORKSPACE_DIR = cwd;
       if (windows && env.KITE_DOCUMENTS_NODE === options.bunExecutable)
         env.KITE_DOCUMENTS_NODE_SHA256 = bun.digest;
       if (windows || omitDesktop)
@@ -1116,30 +1106,19 @@ export async function createShellConfiguration(input: {
             staged ? undefined : native,
             staged?.runtime ?? configuredStagedRuntime,
           )
-        : options.platform === 'linux' && bubblewrap && host
-          ? createLinuxHostShellJob({
+        : host
+          ? createMacosHostShellJob({
               ...launchOptions,
               cwd: directory,
               ...host,
+              ...(omitDesktop ? { desktopCli: undefined } : {}),
               workspaceRoot: cwd,
               worktreeRoots,
-              bubblewrapPath: bubblewrap.path,
+              managedWrites: (context) => managedWrites.get(context.executionId),
               filesystemScope: hostFilesystemScope,
               executionScope,
             })
-          : host
-            ? createMacosHostShellJob({
-                ...launchOptions,
-                cwd: directory,
-                ...host,
-                ...(omitDesktop ? { desktopCli: undefined } : {}),
-                workspaceRoot: cwd,
-                worktreeRoots,
-                managedWrites: (context) => managedWrites.get(context.executionId),
-                filesystemScope: hostFilesystemScope,
-                executionScope,
-              })
-            : createShellJob({ ...launchOptions, cwd: directory });
+          : createShellJob({ ...launchOptions, cwd: directory });
     };
     const job = await makeJob();
     const previews = new DesktopPreviewJobs(input.desktopPreview);
@@ -1327,7 +1306,7 @@ export async function createShellConfiguration(input: {
             if (parsed.gui && !macosGui) throw new AgentError('macos_gui_shell_unavailable');
             const diagnostic = windowsShellDiagnostic(context);
             diagnostic?.mark('adapterEnter');
-            const directory = await executionDirectory(parsed.workdir);
+            const directory = await executionDirectory(parsed.workdir, context.sessionId);
             const classified = await commandPolicy.classify(
               command,
               context.signal,
@@ -1375,7 +1354,7 @@ export async function createShellConfiguration(input: {
             // Compare with the final Store-accepted authorization, not a later policy read.
             // This detects observed directory changes; it does not pin an OS directory handle.
             if (host || context.dispatchAuthorization) {
-              const currentDirectory = await executionDirectory(parsed.workdir);
+              const currentDirectory = await executionDirectory(parsed.workdir, context.sessionId);
               if (
                 !isDeepStrictEqual(currentDirectory, directory) ||
                 !isDeepStrictEqual(readWrites(), gitWrites)
@@ -1555,20 +1534,15 @@ export async function createShellConfiguration(input: {
               : native
                 ? 'windows_original_git_bash_current_user_job'
                 : 'windows_unelevated_git_bash_job'
-            : options.platform === 'linux'
-              ? options.host?.protectedFiles?.length
-                ? 'linux_owned_pid_namespace_bubblewrap_private_directories'
-                : 'linux_owned_pid_namespace_bubblewrap'
-              : host
-                ? 'macos_launchd_coalition_seatbelt'
-                : 'posix_group_supervision_only',
+            : host
+              ? 'macos_launchd_coalition_seatbelt'
+              : 'posix_group_supervision_only',
         configurationId: options.configurationId,
         cwd,
         assets: {
           supervisor,
           bun,
           shell,
-          ...(bubblewrap ? { bubblewrap } : {}),
           parser: [...commandPolicy.assets],
           ripgrep: searchAsset,
           ...(git ? { windowsReadGit: git } : {}),
@@ -1606,7 +1580,7 @@ export async function createShellConfiguration(input: {
         if (worktree?.profile && parseWorkerCommand(value.command, worktree.configuration))
           return null;
         if (kind === 'job') riskSnapshots.delete(request.executionId);
-        const directory = await executionDirectory(value.workdir);
+        const directory = await executionDirectory(value.workdir, request.sessionId);
         const desktop =
           kind === 'job' && value.gui && !value.workdir
             ? desktopTarget(value.command, value.guiApplicationName, host?.desktopCli)
@@ -1653,7 +1627,7 @@ export async function createShellConfiguration(input: {
         request.signal.throwIfAborted();
         const current = await verifyShellReviewDirectory(
           directory,
-          () => executionDirectory(value.workdir),
+          () => executionDirectory(value.workdir, request.sessionId),
           host && !value.gui && reviewScope.filesystem === 'workspace_write' ? cwd : undefined,
           readWrites,
           !value.gui,
@@ -1817,7 +1791,7 @@ export async function createShellConfiguration(input: {
           };
         let directory: Awaited<ReturnType<typeof executionDirectory>>;
         try {
-          directory = await executionDirectory(value.workdir);
+          directory = await executionDirectory(value.workdir, request.sessionId);
         } catch {
           request.signal.throwIfAborted();
           return { hardAllowed: false, denialReason: 'shell_workdir_unavailable' };
@@ -1939,7 +1913,7 @@ export async function createShellConfiguration(input: {
       async commandPrefix(request: AuthorizationRequest) {
         const value = commandRequest(request, !!host);
         if (!value || value.gui || value.command.length > 8192) return;
-        const directory = await executionDirectory(value.workdir);
+        const directory = await executionDirectory(value.workdir, request.sessionId);
         const classified = await commandPolicy.classify(
           value.command,
           request.signal,

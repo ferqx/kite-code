@@ -105,6 +105,7 @@ export function selectCompressionCoverage(
   runId: string,
   recentHistoryTokens: number,
   retainFrom?: bigint,
+  measure = inputTokens,
 ): { coveredThroughSeq: string; inputHighWaterSeq: string } | null {
   const { inputHighWaterSeq, positions } = snapshot;
   if (inputHighWaterSeq === undefined || positions?.length !== history.length) return null;
@@ -143,7 +144,7 @@ export function selectCompressionCoverage(
   for (let index = groups.length - 1; index > 0; index--) {
     const group = groups[index]!;
     if (group.first >= boundary) continue;
-    const cost = inputTokens(history.slice(group.from, group.to));
+    const cost = measure(history.slice(group.from, group.to));
     if (cost > remaining) break;
     remaining -= cost;
     boundary = group.first;

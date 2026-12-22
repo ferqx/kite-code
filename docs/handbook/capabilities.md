@@ -26,4 +26,4 @@ Native 普通启动和 `desktop:dev` 隐藏“会话工具”辅助侧栏及“�
 
 操作入口：[TUI](clients/tui/README.md)、[Web](clients/web/README.md)、[CLI](cli/README.md)、[Native](clients/desktop/README.md)。服务生命周期见[Server](server/README.md)，完整 Terminal/Native 候选和安装登记见[发布边界](../active/release-control.md)。
 
-当前 macOS 的新 TUI 28 文件 runner、源码外 Terminal/Native 及各公共链路有具名证据；Native 尚未取得完整平台及 publisher 发行资格。Linux/Windows、默认完整 Shell、混合长跑等未完成项保持明确，历史客户端或旧 40 场景结果不代替当前资格。
+当前 macOS 的新 TUI 28 文件 runner、源码外 Terminal/Native 及各公共链路有具名证据；Native 尚未取得完整平台及 publisher 发行资格。Windows、默认完整 Shell、混合长跑等未完成项保持明确，历史客户端或旧 40 场景结果不代替当前资格。

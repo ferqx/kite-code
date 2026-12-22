@@ -75,9 +75,7 @@ export function jobDiagnostic(db: SqliteOperations, row: Row): Diagnostic | unde
   const details = record(decode(row.result_json).details);
   const common: Diagnostic = {
     platform:
-      process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux'
-        ? process.platform
-        : 'other',
+      process.platform === 'darwin' || process.platform === 'win32' ? process.platform : 'other',
     arch: process.arch === 'arm64' || process.arch === 'x64' ? process.arch : 'other',
     kernelMajor: trajectoryDiagnosticSchema.shape.kernelMajor.safeParse(kernelMajor).data,
     adapter: desktop ? 'desktop' : 'shell',

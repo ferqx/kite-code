@@ -1,5 +1,6 @@
 import { isAbsolute, relative } from 'node:path';
 import { removeRuntimeTempAsync } from '../jobs/launch-identity';
+import { recoverShellScratch } from '../jobs/scratch-recovery';
 import type { OutputCollection } from '../output-files';
 import type { Database } from '../storage/sqlite/driver';
 /** Profile EX lock excludes active collectors; persisted uncertain producers still retain staging. */
@@ -9,6 +10,29 @@ export async function collectOutputStaging(
   now: number,
   signal?: AbortSignal,
 ) {
+  await recoverShellScratch(
+    coordinationPath,
+    async (id) => {
+      const row = db
+        .query<
+          {
+            rootWorkCommandId: string;
+            sessionId: string;
+            originStoreId: string;
+            definitionId: string;
+            status: string;
+            result: string;
+          },
+          [string]
+        >(
+          `SELECT root_work_command_id as rootWorkCommandId,session_id as sessionId,origin_store_id as originStoreId,adapter_id as definitionId,state as status,result_json as result FROM execution WHERE id=? AND kind='job'`,
+        )
+        .get(id);
+      return row ? { ...row, result: JSON.parse(row.result) } : null;
+    },
+    now,
+    signal,
+  );
   for (const row of db
     .query<{ json: string }, []>(
       "SELECT json FROM extension_record WHERE extension_id='builtin.files' AND content_type='builtin.files.collection' AND fork_provenance_json IS NULL",

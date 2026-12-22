@@ -92,17 +92,15 @@ export function buildGithubArtifactAttestationVerificationCommand(input: {
   ];
 }
 
-export type ProductionArtifactPlatform = 'linux-x64' | 'macos-arm64' | 'windows-x64';
+export type ProductionArtifactPlatform = 'macos-arm64' | 'windows-x64';
 export const PRODUCTION_NATIVE_LAUNCHER_ARCHIVE_PATH_: Readonly<
   Record<ProductionArtifactPlatform, string>
 > = Object.freeze({
-  'linux-x64': 'kite/bin/kite',
   'macos-arm64': 'Kite.app/Contents/MacOS/kite',
   'windows-x64': 'kite/bin/kite.exe',
 });
 
 export type ProductionNativeSignerExpectation =
-  | { platform: 'linux-x64'; kind: 'github_actions_keyless' }
   | {
       platform: 'macos-arm64';
       kind: 'apple_developer_id';
@@ -134,19 +132,6 @@ export function buildPlatformSignatureVerificationCommands(input: {
 }): string[][] {
   if (input.signer.platform !== input.platform) {
     throw new Error('Native signer expectation does not match the artifact platform.');
-  }
-  if (input.platform === 'linux-x64') {
-    if (!input.cosignPath || !input.platformSignatureBundlePath) {
-      throw new Error('Linux platform signing requires cosign and a keyless signature bundle.');
-    }
-    return [
-      buildCosignKeylessBlobVerificationCommand({
-        cosignPath: input.cosignPath,
-        subjectPath: input.subjectPath,
-        bundlePath: input.platformSignatureBundlePath,
-        expected: input.expected,
-      }),
-    ];
   }
   if (!input.platformVerifierPath) {
     throw new Error(`Platform signature verifier is missing for ${input.platform}.`);

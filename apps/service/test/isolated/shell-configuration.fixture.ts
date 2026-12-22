@@ -62,6 +62,7 @@ function endpoint(
   reviewDelayMs = 0,
   childCount = 1,
   computer = false,
+  sequence?: string[],
 ) {
   let actualCommand = command;
   const childTask = childPreset
@@ -142,11 +143,22 @@ function endpoint(
                 { name: 'poll_command', input: { session_id: sessionId, wait_ms: 4000 } },
               ];
       const call =
-        reviewPayload ||
-        (background && results.length > 0) ||
-        (!(child && !isChild) && results.length > 0 && sessionId === undefined)
-          ? undefined
-          : calls[results.length];
+        sequence && !reviewPayload
+          ? sequence[results.length]
+            ? {
+                name: 'exec_command',
+                input: {
+                  cmd: sequence[results.length],
+                  wait_ms: 4000,
+                  ...(workdir && { workdir }),
+                },
+              }
+            : undefined
+          : reviewPayload ||
+              (background && results.length > 0) ||
+              (!(child && !isChild) && results.length > 0 && sessionId === undefined)
+            ? undefined
+            : calls[results.length];
       if (call?.name === 'terminate_session') await beforeStop?.(sessionId!);
       const chunk = (delta: unknown, reason: string | null) =>
         `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
@@ -223,6 +235,7 @@ export async function fixture(
     badAsset?: boolean;
     stop?: boolean;
     command?: string;
+    commands?: string[];
     computer?: boolean;
     background?: boolean;
     persistentPermissions?: boolean;
@@ -269,6 +282,7 @@ export async function fixture(
       options.reviewDelayMs,
       options.childCount,
       options.computer,
+      options.commands,
     ),
     b = endpoint('printf next >> effect');
   const configuration = {
@@ -287,17 +301,19 @@ export async function fixture(
       definitionVersion: '1',
     })),
   };
-  const document = options.desktopCli
-    ? localModelConfiguration(a.baseURL, {
-        id: 'model',
-        tools: [
-          ...(options.computer ? ['computer.execute'] : []),
-          'shell.execute',
-          'shell.read',
-          'shell.stop',
-        ],
-      })
-    : configuration;
+  const document =
+    options.desktopCli || options.persistentPermissions
+      ? localModelConfiguration(a.baseURL, {
+          id: 'model',
+          tools: [
+            ...(options.computer ? ['computer.execute'] : []),
+            ...(options.child ? ['task.spawn'] : []),
+            'shell.execute',
+            'shell.read',
+            'shell.stop',
+          ],
+        })
+      : configuration;
   writeFileSync(configPath, JSON.stringify(document));
   const codexHome = join(root, 'codex-home');
   const sourceHome =

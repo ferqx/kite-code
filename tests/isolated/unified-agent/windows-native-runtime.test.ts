@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -65,12 +65,30 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       };
       seal('');
       pin.verify();
-      const binary = join(runtime, 'electron.exe');
+      const binary = join(runtime, 'branded.exe');
+      copyWindowsSystemExecutable(join(input, 'electron.exe'), binary, 'electron', true);
+      const metadata = execFileSync(
+        join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '(Get-Item -LiteralPath $env:KITE_IMAGE).VersionInfo | Select-Object FileDescription,ProductName,FileVersion | ConvertTo-Json',
+        ],
+        { env: { ...process.env, KITE_IMAGE: binary }, encoding: 'utf8', windowsHide: true },
+      );
+      expect(JSON.parse(metadata)).toEqual({
+        FileDescription: 'Kite',
+        ProductName: 'Kite',
+        FileVersion: readFileSync(join(input, 'version'), 'utf8').trim(),
+      });
       const bytes = readFileSync(binary),
         optional = bytes.readUInt32LE(60) + 24;
       expect(bytes.readUInt32LE(optional + 216)).toBe(0);
       expect(bytes.readUInt32LE(optional + 220)).toBe(0);
-      expect(bytes.length).toBe(readFileSync(join(input, 'electron.exe')).length);
+      expect(lstatSync(join(runtime, 'electron.exe')).size).toBe(
+        readFileSync(join(input, 'electron.exe')).length,
+      );
       for (const name of [
         'ffmpeg.dll',
         'dbghelp.dll',

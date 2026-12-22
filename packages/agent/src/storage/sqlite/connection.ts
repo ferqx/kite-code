@@ -133,13 +133,14 @@ export function openDatabase(
   access: ProfileAccess,
   readOnly: boolean,
   engine?: SqliteEngineSelection | null,
+  baseline?: URL,
 ): Database {
   if (engine === undefined) initializeDefaultSqliteEngine();
   validateFiles(access, 'before-open');
-  validateProfileFormat(access);
+  validateProfileFormat(access, baseline);
   if (readOnly && !existsSync(access.databasePath))
     throw new StoreOpenError('store_not_found', 'Profile has no Store.');
-  if (existsSync(access.databasePath)) preflight(access.databasePath);
+  if (existsSync(access.databasePath)) preflight(access.databasePath, baseline);
   if (!readOnly) {
     observeOwnerCheck('create', 'profile-directory', () => privateDirectory(access.profilePath));
     if (!existsSync(access.databasePath)) {
@@ -340,7 +341,8 @@ export function initializeStoreSchema(database: Database): void {
           id === '0017-request-bodies' ||
           id === '0018-event-history' ||
           id === '0019-indexed-facts' ||
-          id === '0020-event-lookup-indexes',
+          id === '0020-event-lookup-indexes' ||
+          id === '0021-context-calibration',
       );
       const violation = supportsStartupForeignKeyCheck
         ? hasStartupForeignKeyViolations(database)

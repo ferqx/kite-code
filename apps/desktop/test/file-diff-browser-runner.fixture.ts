@@ -75,11 +75,7 @@ const server = Bun.serve({
 const browser = await chromium
   .launch({
     headless: true,
-    ...(existsSync(chromium.executablePath())
-      ? {}
-      : process.platform === 'linux' && existsSync('/usr/bin/chromium')
-        ? { executablePath: '/usr/bin/chromium' }
-        : { channel: 'chrome' }),
+    ...(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' }),
     chromiumSandbox: true,
   })
   .catch((error: unknown) => {

@@ -1,6 +1,5 @@
 import type { QueuedMessagesProps } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
-
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeInputQueueObservation, NativeInputQueueSubmission } from './input-queue-bridge';
 import type {
@@ -10,8 +9,23 @@ import type {
   NativeSelection,
 } from './native-bridge';
 import { desktopUserText } from './native-presentation';
+import { readReferenceHistory, referenceComments } from './reference-history';
 
+function queuePreview(item: NativeInputQueueObservation['entries'][number]) {
+  const h = readReferenceHistory(item.text, item.referenceSpan);
+  if (!h) return desktopUserText(item.text);
+  return [
+    displayText('activity', h.items.length === 1 ? 'referenceCountOne' : 'referenceCount', [
+      h.items.length,
+    ]),
+    h.body,
+    referenceComments(h.items),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 type GuidanceDelivery = {
+  referenceSpan?: readonly [number, number];
   id: string;
   commandId?: string;
   text: string;
@@ -51,7 +65,7 @@ export function useNativeInputQueue({
   steeringAvailable?: boolean;
   modelSelection?: NativeRecommendedModel;
   onDeleteResult?: (message: string) => void;
-  onEditText: (text: string) => boolean;
+  onEditText: (text: string, references?: NativeInputQueueSubmission['references']) => boolean;
   afterMessageId?: string;
   callerSubmissions?: readonly NativeCallerMetadata[];
   savedInputs?: ReadonlySet<string>;
@@ -269,7 +283,7 @@ export function useNativeInputQueue({
     ) {
       const key = JSON.stringify([storeId, sessionId, submission.commandId]);
       if (!delivered.current.has(key)) {
-        if (!latest.current.onEditText(submission.text)) return;
+        if (!latest.current.onEditText(submission.text, submission.references)) return;
         delivered.current.add(key);
       }
       await bridge.request({
@@ -344,7 +358,7 @@ export function useNativeInputQueue({
     ? {
         items: visibleEntries.map((item) => ({
           ...item,
-          text: desktopUserText(item.text),
+          text: queuePreview(item),
           steerable: item.steerable && steeringAvailable && !deferredIds.includes(item.id),
           steerDeferred: deferredIds.includes(item.id),
         })),
@@ -366,6 +380,7 @@ export function useNativeInputQueue({
           const preview: GuidanceDelivery = {
             id: item.id,
             text: item.text,
+            referenceSpan: item.referenceSpan,
             hasAttachments: item.hasAttachments,
             targetRunId: item.afterRunId,
             afterMessageId,

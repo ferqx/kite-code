@@ -525,7 +525,7 @@ test('Word missing unsettled unavailable and malformed pagination markers never 
   }
 });
 
-test('Word page mapping rejects unknown, duplicate, oversized and mutated blocks while preserving text selection', () => {
+test('Word page mapping accepts long text and rejects unknown, duplicate and mutated blocks while preserving text selection', () => {
   for (const change of [
     'unknown',
     'duplicate',
@@ -559,7 +559,11 @@ test('Word page mapping rejects unknown, duplicate, oversized and mutated blocks
     }
     f.fire('contextmenu', target, { button: 2 });
     f.fire('click', doc.querySelector('[role=menuitem]')!);
-    assert.equal(f.read().floatingRequest, undefined, change);
+    if (change === 'large') {
+      const frozen = f.read().floatingSelection;
+      assert.ok(frozen?.kind === 'word' && 'blocks' in frozen);
+      assert.equal(frozen.blocks[0]?.text, 'x'.repeat(16001));
+    } else assert.equal(f.read().floatingRequest, undefined, change);
     f.close();
   }
 });

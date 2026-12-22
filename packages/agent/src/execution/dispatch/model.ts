@@ -11,6 +11,8 @@ import {
 } from '@kite-ai/ai';
 import {
   contextBudgetBinding,
+  contextCalibration,
+  contextDecision,
   FinalContextBudgetRefusal,
   projectModelContextAsync,
   runtimeModelInputLimit,
@@ -342,6 +344,9 @@ export async function performModel(
         model,
       );
     const preparedWire = await prepareWire(!!native);
+    let calibrationSample:
+      | import('../../context-calibration/estimate').CalibrationSample
+      | undefined;
     const inputLimit = runtimeModelInputLimit(
       scope.run.configuration,
       request.modelId,
@@ -366,7 +371,18 @@ export async function performModel(
               preparedBudget?.baseline,
               scope.signal,
               preparedBudget?.measuredOutputs ?? scope.contextMeasuredOutputs,
+              scope.contextCalibration ??
+                (preparedBudget && contextDecision(preparedBudget.projection)?.calibration) ??
+                (await contextCalibration(this.options.store, scope.run, preparedWire.modelId)),
             );
+      if (
+        !observation &&
+        !scope.compressionId &&
+        !scope.imageAvailabilityProjection &&
+        !scope.humanInputInterpretation &&
+        !windowScope
+      )
+        calibrationSample = contextDecision(estimate)?.sample;
       if (estimate.totalInputTokens > inputLimit) {
         localBudgetRefused = true;
         if (preparedBudget)
@@ -653,6 +669,7 @@ export async function performModel(
       owner: scope.owner,
       executionId,
       status: 'succeeded',
+      ...(calibrationSample && boundRequest === preparedWire ? { calibrationSample } : {}),
       result: {
         content: output ? preview() : content,
         reasoning: output ? '' : reasoning,

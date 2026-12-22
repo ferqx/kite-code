@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { dlopen, ptr } from '@kite-ai/agent/native-ffi';
 import {
   inspectWindowsProcess,
@@ -26,18 +25,6 @@ export function readProcessStartIdentity(pid: number): string | undefined {
         microseconds = view.getBigUint64(128, true);
       if (view.getUint32(12, true) !== pid || seconds === 0n || microseconds >= 1000000n) return;
       return `darwin:proc_bsdinfo:${seconds}:${microseconds}`;
-    }
-    if (process.platform === 'linux') {
-      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-      const end = stat.lastIndexOf(')');
-      if (end < 0) return;
-      const start = stat
-        .slice(end + 2)
-        .trim()
-        .split(/\s+/)[19];
-      const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-      if (!start || !/^\d+$/.test(start) || !/^[a-f0-9-]{36}$/.test(boot)) return;
-      return `linux:${boot}:${start}`;
     }
   } catch {
     return;

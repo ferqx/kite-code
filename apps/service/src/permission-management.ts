@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
 import type { PermissionMode } from '@kite-ai/agent/permissions';
@@ -165,6 +166,11 @@ export function createPermissionManagement(options: {
     if (!workspace) throw new AgentError('workspace_missing');
     try {
       const { root, identity } = await inspectExecutionRoot(workspace.rootUri);
+      // The active workspace ID permanently names one registered path. Do not
+      // let an ancestor symlink redirect that registration to another project.
+      if (resolve(fileURLToPath(workspace.rootUri)) !== root)
+        throw new AgentError('workspace_identity_unavailable');
+      // This snapshot guards a pending write and live tool dispatch only.
       const canonicalIdentity = sha(canonical({ path: root, ...identity }));
       const readScopes = [
         { kind: 'workspace', description: '当前工作区内的文件、项目指令与 Skill 资料' },
@@ -340,10 +346,7 @@ export function createPermissionManagement(options: {
     async readDesktopSkillScope(input) {
       const { actual, control, saved } = await workspaceControl(input);
       // Registration permits metadata discovery without granting execution rights.
-      if (
-        (options.writable === false && saved?.canonicalIdentity !== actual.canonicalIdentity) ||
-        (saved && saved.trusted !== true)
-      )
+      if ((options.writable === false && !saved) || (saved && saved.trusted !== true))
         throw new AgentError('workspace_untrusted');
       return {
         revision: control.revision,
@@ -353,12 +356,13 @@ export function createPermissionManagement(options: {
     },
     async readTrust(input) {
       const { actual, control, saved } = await workspaceControl(input);
-      const changed = saved !== null && saved.canonicalIdentity !== actual.canonicalIdentity;
-      const trusted = !changed && saved?.trusted === true;
+      // A saved grant belongs to the Store, subject and active project. A new
+      // mount or a new ordinary directory at the same path keeps that grant.
+      const trusted = saved?.trusted === true;
       return {
         storeId: input.expectedStoreId,
         workspaceId: input.workspaceId,
-        status: changed ? 'scope_changed' : trusted ? 'trusted' : 'untrusted',
+        status: trusted ? 'trusted' : 'untrusted',
         trusted,
         revision: control.revision,
         canonicalIdentity: actual.canonicalIdentity,

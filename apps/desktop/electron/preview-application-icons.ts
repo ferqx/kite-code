@@ -36,8 +36,6 @@ async function vscodeIcon() {
       const icon = await desktopApplicationIcon(join(directory, bundle)).catch(() => undefined);
       if (icon) return icon;
     }
-  } else if (process.platform === 'linux') {
-    if (basename(path) === 'code.desktop') return iconData(registered?.icon);
   }
   return undefined;
 }

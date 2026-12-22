@@ -38,6 +38,7 @@ import { FullPermissionConfirmationDialog } from './FullPermissionConfirmationDi
 import { ImageGallery, type ImagePreviewSource } from './ImageGallery';
 import { displayText, useLanguage, useTranslation } from './i18n';
 import { ModelEffortSelector, type ModelOption, type ThinkingEffort } from './ModelEffortSelector';
+import { exceedsMessageTokens, MessageLimitDialog, type MessageLimitReason } from './message-limit';
 import { PermissionSelector } from './PermissionSelector';
 import { PromptEditor, type PromptEditorHandle, PromptReferenceIcon } from './PromptEditor';
 import { inlineCapabilityText } from './prompt-capability-mentions';
@@ -74,6 +75,18 @@ const skillSourceLabels = {
   },
 };
 const referenceCacheLimit = 64;
+
+// Match the client input contract. Only encode large drafts on the typing path.
+const promptTextBytes = 1024 * 1024;
+function exceedsPromptBudget(text: string, comments: readonly string[] = []) {
+  const units = comments.reduce((total, comment) => total + comment.length, text.length);
+  if (units * 3 <= promptTextBytes) return false;
+  if (units > promptTextBytes) return true;
+  const encoder = new TextEncoder();
+  let bytes = encoder.encode(text).byteLength;
+  for (const comment of comments) bytes += encoder.encode(comment).byteLength;
+  return bytes > promptTextBytes;
+}
 
 export interface ComposerProps {
   onError?: (message: string) => void;
@@ -128,6 +141,12 @@ export interface ComposerProps {
   onRemoveImage?: (id: string) => void;
   imageError?: string;
   context?: ReactNode;
+  referenceChips?: ReactNode;
+  /** One entry per reference, including empty comments. Excerpts belong to the source. */
+  referenceComments?: readonly string[];
+  messageForEstimate?: (text: string) => string;
+  attachmentOrder?: (id: string) => number;
+  referenceFileIds?: ReadonlySet<string>;
   /** Explicit prepared context is input even when the text editor is empty. */
   contextHasInput?: boolean;
   planActive?: boolean;
@@ -501,7 +520,9 @@ export function Composer(incoming: ComposerProps) {
   const inlineFiles = referenceFiles.filter(
     (file) => !file.error && matchedLabels.has(inlineFileText(file.name)),
   );
-  const otherFiles = (props.files ?? []).filter((file) => !inlineFiles.includes(file));
+  const otherFiles = (props.files ?? []).filter(
+    (file) => !inlineFiles.includes(file) && !props.referenceFileIds?.has(file.id),
+  );
   const latestReferences = () => splitPromptReferences(current.current.draft).references;
   const updatePromptText = (text: string) => {
     const latest = current.current;
@@ -818,10 +839,15 @@ export function Composer(incoming: ComposerProps) {
       ? Math.round(((props.cacheMetrics?.cacheHitTokens ?? 0) / cacheTokenTotal) * 100)
       : undefined;
   const contextUsageLoading = props.contextUsageLoading ?? props.metricsLoading;
-  const context = describeContextUsage(props.contextUsage, contextUsageLoading);
+  const context = useMemo(
+    () => describeContextUsage(props.contextUsage, contextUsageLoading, locale),
+    [props.contextUsage, contextUsageLoading, locale],
+  );
   const cacheMetricsLoading = props.cacheMetricsLoading ?? props.metricsLoading;
   const canInspectUsage =
     !contextUsageLoading || context.capacity !== undefined || cacheHitPercentage !== undefined;
+  const [limit, setLimit] = useState<MessageLimitReason>();
+  const estimating = useRef(false);
   const inputReady =
     !props.promptHidden &&
     !props.disabled &&
@@ -836,7 +862,42 @@ export function Composer(incoming: ComposerProps) {
   const canSend = !!props.onSend && !props.sendDisabled && inputReady;
   const sendLabel =
     compact && props.draft.trim().toLowerCase() === '/compact' ? copy('compact') : props.sendLabel;
-  const submitPrompt = (text: string, send: (() => void) | undefined) => {
+  const submitPrompt = async (text: string, send: (() => void) | undefined) => {
+    if (estimating.current || limit) return;
+    if (exceedsPromptBudget(text, props.referenceComments))
+      return setLimit('promptAndCommentsTooLong');
+    const message = props.messageForEstimate?.(props.draft) ?? props.draft;
+    const check = exceedsMessageTokens(message);
+    if (check) {
+      const scope = form.current;
+      estimating.current = true;
+      try {
+        const exceeded = await check;
+        const latest = current.current;
+        if (
+          !scope ||
+          form.current !== scope ||
+          latest.disabled ||
+          latest.readOnly ||
+          latest.promptHidden ||
+          latest.scopeKey !== props.scopeKey ||
+          latest.draft !== props.draft ||
+          latest.sendDisabled ||
+          latest.sending ||
+          latest.readGate?.send ||
+          (latest.messageForEstimate?.(latest.draft) ?? latest.draft) !== message
+        )
+          return;
+        if (exceeded) return setLimit('messageEnvelopeTooLong');
+        if (send === props.onSend) send = latest.onSend;
+      } catch {
+        if (scope && form.current === scope && current.current.scopeKey === props.scopeKey)
+          setLimit('messageEstimateFailed');
+        return;
+      } finally {
+        estimating.current = false;
+      }
+    }
     const plan = props.onPlanChange && /^\s*\/plan(?:\s+|$)/i.exec(text);
     if (plan) {
       if (!canChangePlan) return;
@@ -1046,11 +1107,18 @@ export function Composer(incoming: ComposerProps) {
             }}
           />
         )}
-        {(!!props.images?.length || !!otherFiles.length) && (
-          <section className="composer-attachments" aria-label={uiText('pendingAttachments')}>
+        {(!!props.images?.length || !!otherFiles.length || !!props.referenceChips) && (
+          <section
+            {...(props.images?.length || otherFiles.length || props.referenceComments?.length
+              ? { className: 'composer-attachments', 'aria-label': uiText('pendingAttachments') }
+              : { hidden: true })}
+          >
+            {props.referenceChips}
             {otherFiles.map((file) => (
               <AttachmentCard
+                compact
                 name={file.name}
+                order={props.attachmentOrder?.(file.id)}
                 key={`file:${file.id}`}
                 remove={
                   props.onRemoveFile
@@ -1071,7 +1139,9 @@ export function Composer(incoming: ComposerProps) {
             ))}
             {props.images?.map((image) => (
               <AttachmentCard
+                compact
                 name={image.name}
+                order={props.attachmentOrder?.(image.id)}
                 key={`image:${image.id}`}
                 preview={{
                   label: uiText('previewImage', [
@@ -1297,9 +1367,7 @@ export function Composer(incoming: ComposerProps) {
                                     ? 'lastActualContextUnavailable'
                                     : context.previousEstimate
                                       ? 'previousEstimatedContext'
-                                      : props.contextUsage?.reportedBaseline
-                                        ? 'reportedContext'
-                                        : 'estimatedContext',
+                                      : 'estimatedContext',
                                   [context.exactTokens, cacheDescription],
                                 ),
                                 context.lastActualDescription,
@@ -1452,6 +1520,13 @@ export function Composer(incoming: ComposerProps) {
         </div>
       </form>
       {fullPermissionDialog}
+      {limit && (
+        <MessageLimitDialog
+          reason={limit}
+          close={() => setLimit(undefined)}
+          focus={() => editor.current?.focus()}
+        />
+      )}
       {props.submitStatus && (
         <span className="sr-only" aria-live="polite">
           {props.submitStatus}

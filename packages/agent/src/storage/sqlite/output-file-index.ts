@@ -15,7 +15,7 @@ const producerFields =
   'id,kind,run_id,parent_execution_id,session_id,root_work_command_id,root_work_seq,origin_store_id';
 
 export function outputProducerRun(
-  db: SqliteOperations,
+  db: Pick<SqliteOperations, 'row'>,
   producer: NonNullable<ReturnType<SqliteOperations['row']>>,
 ) {
   let ancestor = producer;
@@ -54,7 +54,11 @@ export function outputProducerRun(
 }
 
 /** Recover the immutable producer's Run for old and new collection/delivery events. */
-export function outputChangeRunId(db: SqliteOperations, sessionId: string, objectId: string) {
+export function outputChangeRunId(
+  db: Pick<SqliteOperations, 'row'>,
+  sessionId: string,
+  objectId: string,
+) {
   const key =
     /^builtin\.files\/(?:collection\/([0-9]{20})\/([A-Za-z0-9_.:-]+)|delivery\/([0-9]{20})\/([A-Za-z0-9_.:-]+)\/[A-Za-z0-9_.:-]+)$/.exec(
       objectId,

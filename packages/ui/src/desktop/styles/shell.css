@@ -1036,7 +1036,6 @@ body {
     position: relative;
   }
   .reading-column {
-    --message-copy-inline-inset: calc((var(--icon-button-size-sm) - var(--ui-icon-size)) / 2);
     /* Allow the icon button and its keyboard focus ring to extend past the text edge. */
     --conversation-clip-margin: 12px;
     min-width: 0;
@@ -1206,6 +1205,8 @@ body {
     white-space: nowrap;
   }
   .message-meta {
+    --message-action-icon-size: 13px;
+    --message-action-padding: round(down, var(--message-action-icon-size) / 2, 1px);
     position: absolute;
     top: 100%;
     left: 0;
@@ -1222,7 +1223,10 @@ body {
     opacity: 0;
     transition: opacity 120ms;
   }
-  .message-copy {
+  .message-meta > .message-copy {
+    --ui-icon-size: var(--message-action-icon-size);
+    --icon-button-size-sm: calc(var(--ui-icon-size) + 2 * var(--message-action-padding));
+    padding: var(--message-action-padding);
     border-color: transparent;
     background: transparent;
     color: var(--muted-foreground);
@@ -1260,7 +1264,7 @@ body {
     gap: 6px;
   }
   .message.assistant > .message-meta > .message-copy:first-child {
-    margin-inline-start: calc(-1 * var(--message-copy-inline-inset));
+    margin-inline-start: calc(-1 * var(--message-action-padding));
   }
   /* Balance the visible gaps between the icons and timestamp in each reading direction. */
   .message.assistant > .message-meta > .message-copy + [data-message-fork] {

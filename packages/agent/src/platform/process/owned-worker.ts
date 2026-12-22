@@ -43,11 +43,15 @@ export function ownedWorkerAssets() {
 }
 
 /** One original Worker and its own thread right; no global registry or execution authority. */
-export function createOwnedWorker(script: string | URL) {
+export function createOwnedWorker(script: string | URL, maxYoungGenerationSizeMb?: number) {
   const native = process.platform === 'darwin';
   const worker = process.versions.bun
     ? new Worker(script, native ? { preload: [ownedWorkerPreloadAsset().href] } : undefined)
-    : new NodeWorker(script, native ? ownedWorkerPreloadAsset() : undefined);
+    : new NodeWorker(
+        script,
+        native ? ownedWorkerPreloadAsset() : undefined,
+        maxYoungGenerationSizeMb,
+      );
   let termination: Promise<void> | undefined;
   let originalThread: unknown;
   let resolveOrigin!: (lease: ReturnType<typeof retainWorkerThread>) => void;

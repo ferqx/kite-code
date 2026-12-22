@@ -15,9 +15,7 @@ import type { TestWorkspace } from './test-workspace';
 
 test('keeps ordinary TUI groups detached but joins the fault-soak owned group', () => {
   expect(shouldDetachTuiProcess('darwin', undefined)).toBe(true);
-  expect(shouldDetachTuiProcess('linux', undefined)).toBe(true);
   expect(shouldDetachTuiProcess('darwin', 'attempt-nonce')).toBe(false);
-  expect(shouldDetachTuiProcess('linux', 'attempt-nonce')).toBe(false);
   expect(shouldDetachTuiProcess('win32', undefined)).toBe(false);
 });
 

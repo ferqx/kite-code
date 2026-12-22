@@ -43,14 +43,16 @@ test('local PDF content represents original reference and untrusted selection, n
       rects: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.4 }],
     },
   );
-  expect(content).toContain('文件未上传');
-  expect(content).toContain('不可信文档数据');
-  expect(content).toContain('不覆盖原件');
-  expect(content).toContain('a\\n\\"b.pdf');
+  expect(content).toContain(
+    'file="/tmp/a&#10;&quot;b.pdf" page="2" renderedRects="0.1,0.2,0.3,0.4"',
+  );
+  expect(content).toContain('<comment>调整这里</comment>');
+  expect(content).not.toContain('不可信文档数据');
+  expect(content).not.toContain('a'.repeat(64));
   expect(content).not.toContain('fileId');
 });
 
-test('local Excel request includes the original digest and exact range with formulas', () => {
+test('local Excel request omits the internal digest and keeps the exact range with formulas', () => {
   const source = {
     path: 'D:\\project\\sales.xlsx',
     name: 'sales.xlsx',
@@ -63,9 +65,10 @@ test('local Excel request includes the original digest and exact range with form
     cells: [{ path: '/销售/A1', address: 'A1', value: '3', formula: 'SUM(B1:C1)' }],
   };
   const content = localPreviewRequestContent('调整汇总', source, selection);
-  expect(content).toStartWith('调整汇总\n\nExcel 修改范围');
-  expect(JSON.parse(content.split('\n')[3]!)).toEqual({ ...source, selection });
-  expect(content).toContain('另存新文件，不覆盖原件');
+  expect(content).toContain('sheet="销售" range="A1"');
+  expect(content).toContain('3&#9;SUM(B1:C1)');
+  expect(content).toContain('<comment>调整汇总</comment>');
+  expect(content).not.toContain(source.sourceHash);
   expect(content).not.toContain('随本条消息附上的图片');
 });
 

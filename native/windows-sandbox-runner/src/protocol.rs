@@ -33,6 +33,8 @@ pub struct WorktreeRoot {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DirectWorkspaceConfig {
     pub runtime_capability_sid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_root: Option<WorktreeRoot>,
     /// Host-verified Git worker roots or the selected linked checkout’s Git metadata.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worktree_roots: Vec<WorktreeRoot>,

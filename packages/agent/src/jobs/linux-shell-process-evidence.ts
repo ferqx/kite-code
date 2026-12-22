@@ -1,4 +1,44 @@
-import type { LinuxOwnedShellEvidence } from '../platform/process/linux-owned-shell';
+// Retained solely to decode persisted process evidence.
+export type LinuxShellMode = 'workspace' | 'full' | 'confined';
+export interface LinuxOwnedShellEvidence {
+  version: 1;
+  coverage: 'linux-pid-namespace';
+  ownerPid: number;
+  admission: { nonce: string; mode: LinuxShellMode };
+  wrapper: {
+    pid: number;
+    birth: string;
+    parentPid: number;
+    exit: { code: number | null; signal: string | null; reaped: true } | null;
+    closed: boolean;
+    stdoutEof: boolean;
+    stderrEof: boolean;
+  };
+  namespace: null | {
+    dev: string;
+    ino: string;
+    init: { pid: number; birth: string; parentPid: number; localPid: 1; dead: boolean };
+    root: null | {
+      pid: number;
+      birth: string;
+      parentPid: number;
+      localPid: number;
+      dead: boolean;
+      waitReceipt: null | {
+        localPid: number;
+        code: number | null;
+        signal: number | null;
+        rawStatus: number;
+        waitConfirmed: true;
+        reaped: true;
+      };
+    };
+    treeStopped: boolean;
+  };
+  phase: 'starting' | 'ready' | 'terminal' | 'unknown';
+  fdClosed: boolean;
+  closeUnknown: boolean;
+}
 
 export interface LinuxShellProcessEvidence {
   version: 2;

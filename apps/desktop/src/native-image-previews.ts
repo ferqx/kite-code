@@ -26,6 +26,7 @@ type DisplayPreview = {
   cost: number;
   users: number;
   cached: boolean;
+  dispose: () => void;
 };
 export type ImagePreviewWorker = Pick<
   Worker,
@@ -44,6 +45,17 @@ const MAX_PENDING_BYTES = 32 * 1024 * 1024;
 const MAX_ORIGINAL_ENTRIES = 32;
 const MAX_ORIGINAL_BYTES = 64 * 1024 * 1024;
 const originalMediaTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+// An outgoing thumbnail belongs to one local submission. It never authorizes an original read.
+export function submissionThumbnailKey(
+  sessionId: string,
+  commandId: string,
+  hash: string,
+  mediaType: string,
+  size: number,
+) {
+  return JSON.stringify(['outgoing', sessionId, commandId, hash, mediaType, size]);
+}
 
 /** Window/connection image resources. Cache hits never admit a new original read. */
 export class NativeImagePreviews {
@@ -152,16 +164,60 @@ export class NativeImagePreviews {
     return this.retainDisplayPreview(entry);
   }
 
-  rememberDisplayPreview(scope: string, index: number, preview: ImagePreview, owner: Document) {
-    const current = this.getDisplayPreview(scope, index);
-    if (current) return current;
+  // Hold the same decoded URL through draft, local delivery, and verified history.
+  // Each cache owner has its own lease; none of these represent access to an original.
+  draftThumbnail(preview: ImagePreview) {
+    const url = URL.createObjectURL(preview.blob);
     const entry: DisplayPreview = {
-      scope,
-      url: URL.createObjectURL(preview.blob),
+      scope: '',
+      url,
       firstFrame: preview.frame === 'first',
       cost: preview.cost,
       users: 0,
+      cached: false,
+      dispose: () => URL.revokeObjectURL(url),
+    };
+    return {
+      ...this.retainDisplayPreview(entry),
+      publish: (key: string, owner: Document) => {
+        if (!entry.users) return;
+        this.cacheDisplayPreview(key, 0, this.retainDisplayPreview(entry), owner).release();
+      },
+    };
+  }
+
+  rememberDisplayPreview(
+    scope: string,
+    index: number,
+    preview: ImagePreview,
+    owner: Document,
+    submittedKey?: string,
+  ) {
+    const current = this.getDisplayPreview(scope, index);
+    if (current) return current;
+    const submitted = submittedKey && this.getDisplayPreview(submittedKey, 0);
+    return this.cacheDisplayPreview(scope, index, submitted || this.draftThumbnail(preview), owner);
+  }
+
+  private cacheDisplayPreview(
+    scope: string,
+    index: number,
+    source: ReturnType<NativeImagePreviews['retainDisplayPreview']>,
+    owner: Document,
+  ) {
+    const current = this.getDisplayPreview(scope, index);
+    if (current) {
+      source.release();
+      return current;
+    }
+    const entry: DisplayPreview = {
+      scope,
+      url: source.url,
+      firstFrame: source.firstFrame,
+      cost: source.cost,
+      users: 0,
       cached: true,
+      dispose: source.release,
     };
     this.displayPreviews.set(JSON.stringify([scope, index]), entry);
     this.displayCost += entry.cost;
@@ -189,7 +245,7 @@ export class NativeImagePreviews {
       firstFrame: entry.firstFrame,
       cost: entry.cost,
       release: () => {
-        if (--entry.users === 0 && !entry.cached) URL.revokeObjectURL(entry.url);
+        if (--entry.users === 0 && !entry.cached) entry.dispose();
       },
     };
   }
@@ -198,7 +254,7 @@ export class NativeImagePreviews {
     this.displayPreviews.delete(key);
     this.displayCost -= entry.cost;
     entry.cached = false;
-    if (!entry.users) URL.revokeObjectURL(entry.url);
+    if (!entry.users) entry.dispose();
   }
 
   private clearDisplayPreviews() {

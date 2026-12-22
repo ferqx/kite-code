@@ -8,7 +8,7 @@ import { isWorkspaceDisplayName } from '../../src/native-workspace-name-policy';
 import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import type { NativeCaller } from './core';
 import { readSidebarSearchDirectory } from './directory';
-import { invokeMessages } from './messages';
+import { invokeMessages, withReferenceSpans } from './messages';
 import { projectSkill } from './project-skill';
 import { listProjectSkills } from './project-skills';
 import type { RequestContext } from './request';
@@ -408,7 +408,12 @@ export async function invokeSettings(
         if (nativeHasUnsettledWork(observedView.runs, observedView.executions))
           throw new ClientError('context_execution_unsettled');
       };
-      result = await this.messageEdit.send(request, message, view, verify);
+      result = await this.messageEdit.send(
+        request,
+        withReferenceSpans(this, [message])[0]!,
+        view,
+        verify,
+      );
       if (result.phase === 'applied') this.refreshAcceptedEdit(request.sessionId);
       break;
     }

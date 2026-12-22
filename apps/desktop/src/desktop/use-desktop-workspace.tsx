@@ -2,6 +2,7 @@ import type { Interaction } from '@kite-ai/client';
 import { PlanExecutionProgress, type SessionChildTarget } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { agentBrowserPresentationKeys } from '../agent-browser-presentation';
 import {
   isNativeReceiptManagedInteraction,
@@ -309,7 +310,10 @@ export function useDesktopWorkspace(
       )
         throw Error('native_initialization_unavailable');
       generation.current = value.generation;
-      apply(value);
+      // Install this generation's draft owners before a fast restored read can
+      // put its references into the previous render's disposable owner.
+      if (value.selection) flushSync(() => apply(value));
+      else apply(value);
       let previousWorktree: ReturnType<typeof findWorktreePreparation>;
       let resumeWorktreePreparation = false;
       let rememberedNewWorkspace: string | undefined;
@@ -1037,7 +1041,150 @@ export function useDesktopWorkspace(
   const [usagePresentation, setUsagePresentation] = useState<string>();
   const deferOpeningMetadata =
     !!usagePresentationScope && usagePresentationScope !== usagePresentation;
+  async function addReference(
+    source: import('../content-references').ReferenceSource,
+    comment: string,
+  ) {
+    if (!selection || selected.current !== selection.session.id)
+      throw Error('native_selection_changed');
+    const key = imageScope(selection.storeId, selection.session.id);
+    if (draftOwner.current !== key || selection.session.parentSessionId)
+      throw Error('native_selection_changed');
+    const previous = browserNotes.references(key);
+    const match = previous.find((r) => JSON.stringify(r.source) === JSON.stringify(source));
+    const next = match
+      ? previous.map((r) => (r === match ? { ...r, comment } : r))
+      : [
+          ...previous,
+          {
+            id: crypto.randomUUID(),
+            source,
+            comment,
+            after: [...imageDrafts.files(key), ...imageDrafts.get(key)].map((f) => f.id),
+          },
+        ];
+    browserNotes.replaceReferences(key, next);
+    void getFirstSubmissionFlow()
+      .saveBrowserDraft(key, selection.session.id, {
+        content: draftCache.current.get(key)?.content ?? draft,
+        references: next,
+        browserAnnotations: browserNotes.document(key),
+        annotationImageOffset: imageDrafts.get(key).length,
+        outputFiles: imageDrafts.files(key).flatMap((f) => (f.output ? [f.output] : [])),
+      })
+      .catch(() => {});
+  }
+  async function addOutput(
+    file: import('@kite-ai/client').OutputFileSummary,
+    context?: import('../output-files-bridge').OfficeEditContext,
+    comment?: string,
+  ) {
+    if (!bridge || !selection) throw Error('output_scope_unavailable');
+    const destination = selection.session.id;
+    const storeId = selection.storeId;
+    const current = state!.generation;
+    const nonce = viewIntent.current;
+    const page = pageIntent.current;
+    const key = imageScope(storeId, destination);
+    const existing =
+      comment !== undefined && context?.selection
+        ? imageDrafts
+            .files(key)
+            .find(
+              (f) =>
+                f.output?.context?.sourceHash === context.sourceHash &&
+                JSON.stringify(f.output.target.locator) === JSON.stringify(file.locator) &&
+                f.output.target.sessionId === file.sessionId &&
+                f.output.target.fileId === file.fileId &&
+                browserNotes
+                  .references(key)
+                  .some((r) => r.source.kind === 'output' && r.source.fileId === f.id),
+            )
+        : undefined;
+    if (existing && comment !== undefined && context?.selection)
+      return addReference(
+        { kind: 'output', fileId: existing.id, selection: context.selection },
+        comment,
+      );
+    const id = crypto.randomUUID();
+    await bridge.request({
+      method: 'input.files.fromOutput',
+      generation: state!.generation,
+      id,
+      context,
+      target: {
+        storeId: file.storeId,
+        sessionId: file.sessionId,
+        fileId: file.fileId,
+        locator: file.locator,
+      },
+    });
+    if (
+      current !== generation.current ||
+      nonce !== viewIntent.current ||
+      selected.current !== destination
+    ) {
+      await bridge
+        .request({ method: 'input.files.release', generation: current, id })
+        .catch(() => {});
+      throw Error('output_scope_unavailable');
+    }
+    imageDrafts.addFiles(imageScope(storeId, destination), [
+      {
+        id,
+        name: outputDraftLabel({
+          name: file.name,
+          ownerRunId: file.ownerRunId,
+          context,
+        }),
+        uri: outputDraftUri({ id, target: file, context }),
+        prepared: true,
+        output: {
+          id,
+          name: file.name,
+          ...(context ? { context } : {}),
+          ownerRunId: file.ownerRunId,
+          target: {
+            storeId: file.storeId,
+            sessionId: file.sessionId,
+            fileId: file.fileId,
+            locator: file.locator,
+          },
+        },
+      },
+    ]);
+    if (comment !== undefined && context?.selection) {
+      try {
+        await addReference({ kind: 'output', fileId: id, selection: context.selection }, comment);
+      } catch (error) {
+        imageDrafts.removeIds([id]);
+        throw error;
+      }
+      return;
+    }
+    void getFirstSubmissionFlow()
+      .saveBrowserDraft(key, destination, {
+        content: draftCache.current.get(key)?.content ?? draft,
+        ...browserNotes.referenceFields(key),
+        browserAnnotations: browserNotes.document(key),
+        annotationImageOffset: imageDrafts.get(key).length,
+        outputFiles: imageDrafts
+          .files(key)
+          .flatMap((entry) => (entry.output ? [entry.output] : [])),
+      })
+      .catch(() => {});
+    if (showingLibrary && page === pageIntent.current && nonce === viewIntent.current)
+      getNavigationActions().enterConversation(destination);
+  }
+  const referenceKey = selection ? imageScope(selection.storeId, selection.session.id) : undefined;
   const outputFiles = useNativeOutputFiles({
+    onEditReference: (id, anchor) => {
+      if (referenceKey) browserNotes.editReference(referenceKey, id, anchor);
+    },
+    quotes: referenceKey ? browserNotes.visibleReferences(referenceKey) : [],
+    quoteFiles: referenceKey
+      ? imageDrafts.files(referenceKey).flatMap((f) => (f.output ? [f.output] : []))
+      : [],
     bridge,
     generation: state?.generation ?? generation.current,
     storeId: selection?.storeId,
@@ -1082,7 +1229,37 @@ export function useDesktopWorkspace(
       setPending(true);
       setSending(true);
       try {
+        if (request.draft) {
+          try {
+            const { draft: entry } = request;
+            if (!file.source || !entry.context.selection) throw Error('local_preview_changed');
+            const { lease: _, ...origin } = file.source;
+            await addReference(
+              {
+                kind: 'local',
+                origin,
+                name: file.name,
+                sourceHash: entry.context.sourceHash,
+                selection: entry.context.selection,
+                ...(entry.path ? { path: entry.path } : {}),
+              },
+              entry.prompt,
+            );
+            return { status: 'accepted' as const };
+          } catch {
+            return {
+              status: 'failed' as const,
+              message: displayText('activity', 'referenceInvalid'),
+            };
+          }
+        }
+        if (waitingForAskUserRef.current || waitingForPlanReviewRef.current)
+          return {
+            status: 'failed' as const,
+            message: displayText('activity', 'chatNotReadyTryAgainLater'),
+          };
         return await submitLocalOfficeRequest({
+          plan: planMode,
           bridge,
           generation: current,
           selection,
@@ -1102,7 +1279,7 @@ export function useDesktopWorkspace(
         await refresh().catch(() => {});
       }
     },
-    onRequestEdit: async (file, context, prompt) => {
+    onRequestEdit: async (file, context, prompt, toDraft) => {
       if (
         !bridge ||
         !selection ||
@@ -1123,6 +1300,22 @@ export function useDesktopWorkspace(
       setPending(true);
       setSending(true);
       try {
+        if (toDraft) {
+          try {
+            await addOutput(file, context, prompt);
+            return { status: 'accepted' as const };
+          } catch {
+            return {
+              status: 'failed' as const,
+              message: displayText('activity', 'referenceInvalid'),
+            };
+          }
+        }
+        if (waitingForAskUserRef.current || waitingForPlanReviewRef.current)
+          return {
+            status: 'failed' as const,
+            message: displayText('activity', 'chatNotReadyTryAgainLater'),
+          };
         const facts = showingLibrary
           ? await modelSnapshots.current.prepare(
               bridge,
@@ -1143,6 +1336,7 @@ export function useDesktopWorkspace(
             ? resolvedChoice.choice
             : undefined;
         return await submitOfficeRequest({
+          plan: planMode,
           bridge,
           generation: current,
           selection,
@@ -1164,72 +1358,7 @@ export function useDesktopWorkspace(
         await refresh().catch(() => {});
       }
     },
-    onEdit: async (file, context) => {
-      if (!bridge || !selection) throw Error('output_scope_unavailable');
-      const destination = selection.session.id;
-      const storeId = selection.storeId;
-      const current = state!.generation;
-      const nonce = viewIntent.current;
-      const page = pageIntent.current;
-      const id = crypto.randomUUID();
-      await bridge.request({
-        method: 'input.files.fromOutput',
-        generation: state!.generation,
-        id,
-        context,
-        target: {
-          storeId: file.storeId,
-          sessionId: file.sessionId,
-          fileId: file.fileId,
-          locator: file.locator,
-        },
-      });
-      if (
-        current !== generation.current ||
-        nonce !== viewIntent.current ||
-        selected.current !== destination
-      ) {
-        await bridge
-          .request({ method: 'input.files.release', generation: current, id })
-          .catch(() => {});
-        throw Error('output_scope_unavailable');
-      }
-      imageDrafts.addFiles(imageScope(storeId, destination), [
-        {
-          id,
-          name: outputDraftLabel({
-            name: file.name,
-            ownerRunId: file.ownerRunId,
-            context,
-          }),
-          uri: outputDraftUri({ id, target: file, context }),
-          prepared: true,
-          output: {
-            id,
-            name: file.name,
-            ...(context ? { context } : {}),
-            ownerRunId: file.ownerRunId,
-            target: {
-              storeId: file.storeId,
-              sessionId: file.sessionId,
-              fileId: file.fileId,
-              locator: file.locator,
-            },
-          },
-        },
-      ]);
-      const key = imageScope(storeId, destination);
-      await getFirstSubmissionFlow().saveBrowserDraft(key, destination, {
-        content: draftCache.current.get(key)?.content ?? draft,
-        browserAnnotations: browserNotes.document(key),
-        annotationImageOffset: imageDrafts.get(key).length,
-        outputFiles: imageDrafts
-          .files(key)
-          .flatMap((entry) => (entry.output ? [entry.output] : [])),
-      });
-      if (showingLibrary && page === pageIntent.current && nonce === viewIntent.current)
-        getNavigationActions().enterConversation(destination);
-    },
+    onEdit: addOutput,
   });
   const planSelection =
     !preparing &&
@@ -1571,7 +1700,7 @@ export function useDesktopWorkspace(
       !directory?.unavailable &&
       selected.current === selection?.session.id &&
       !selectionRead.current?.holdPresentation,
-    onEditText: (text) => {
+    onEditText: (text, references) => {
       if (
         !selection ||
         selected.current !== selection.session.id ||
@@ -1579,6 +1708,9 @@ export function useDesktopWorkspace(
         draftCache.current.get(imageScope(selection.storeId, selection.session.id))?.content
       )
         return false;
+      const key = imageScope(selection.storeId, selection.session.id);
+      if (browserNotes.blocked(key) || browserNotes.references(key).length) return false;
+      if (references?.length) browserNotes.replaceReferences(key, references);
       getNavigationActions().changeDraft(text);
       setQueueFocusKey((value) => value + 1);
       return true;

@@ -10,34 +10,12 @@ const unavailable = () =>
 
 /** The native dependency and the release copier select the same host executable. */
 function browserTarget() {
-  let platform: string = process.platform;
+  const platform: string = process.platform;
   let architecture: string = process.arch;
-  if (platform === 'linux') {
-    const report = process.report?.getReport();
-    const header =
-      typeof report === 'object' && report && 'header' in report ? report.header : undefined;
-    if (
-      !header ||
-      typeof header !== 'object' ||
-      !('glibcVersionRuntime' in header) ||
-      !header.glibcVersionRuntime
-    )
-      platform = 'linux-musl';
-  }
   if (platform === 'win32' && architecture === 'arm64') architecture = 'x64';
-  if (
-    !['linux', 'linux-musl', 'darwin', 'win32'].includes(platform) ||
-    !['x64', 'arm64'].includes(architecture)
-  )
+  if (!['darwin', 'win32'].includes(platform) || !['x64', 'arm64'].includes(architecture))
     return undefined;
-  const suffix =
-    platform === 'linux-musl'
-      ? `linux-${architecture}-musl`
-      : platform === 'linux'
-        ? `linux-${architecture}-gnu`
-        : platform === 'win32'
-          ? 'win32-x64-msvc'
-          : `darwin-${architecture}`;
+  const suffix = platform === 'win32' ? 'win32-x64-msvc' : `darwin-${architecture}`;
   return {
     packageName: `@agent-browser/cli-${suffix}`,
     executableName: `agent-browser-${platform}-${architecture}${platform === 'win32' ? '.exe' : ''}`,

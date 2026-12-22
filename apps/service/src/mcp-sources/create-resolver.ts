@@ -51,7 +51,6 @@ export function createResolver(
     oauthTarget,
     broker,
     oauthChallenges,
-    assertLinuxAssets,
     registryEnvironment,
     replacements,
   } = sourceContext;
@@ -407,7 +406,6 @@ export function createResolver(
       });
     } else {
       if (!options.stdio) throw new McpAdapterError('mcp_stdio_asset_unavailable');
-      assertLinuxAssets();
       const stdioEnvironment = mcpStdioEnvironment(entry.transport!, options.environment);
       const managed = entry.managedPlugin;
       const application =
@@ -475,14 +473,8 @@ export function createResolver(
             },
           ],
           allowedEnvNames: Object.keys(transport.env),
-          async admit(binding, options) {
-            await admit(binding, options);
-            assertLinuxAssets();
-          },
-          assertFresh: (_binding, { signal }) => {
-            fresh({ signal });
-            assertLinuxAssets();
-          },
+          admit,
+          assertFresh: (_binding, { signal }) => fresh({ signal }),
         });
       if (application) {
         const registryRuntime = options.registryRuntime;
@@ -501,9 +493,7 @@ export function createResolver(
                 if (!evidence) return;
                 let exit: number | null | undefined;
                 if (evidence.coverage === 'windows-job-members') exit = evidence.server?.exitCode;
-                else if (evidence.coverage === 'mcp-owned-pid-namespace')
-                  exit = evidence.process.namespace?.root?.waitReceipt?.code;
-                else exit = evidence.server?.exit?.code;
+                else if ('server' in evidence) exit = evidence.server?.exit?.code;
                 const failure = Object.values(registryLocalStartupFailure).find(
                   (candidate) => candidate.exit === exit,
                 );

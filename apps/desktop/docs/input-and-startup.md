@@ -2,6 +2,20 @@
 
 [Desktop 开发入口](../README.md) · [历史验证记录](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/apps/desktop/README.md#L470-L1202)
 
+## 引用草稿与提交
+
+[引用交互](../src/reference-chips.tsx)在保存后恢复主输入焦点，按[所在面板边界](../src/reference-layout.ts)定位评论框和正文旁的编号。选段末行留有空位时，编号与选区末端相隔 5px。同行还有正文、末行不可见或编号重叠时，使用正文栏侧边的空位。主输入发出引用时仅用当前会话对应的本地命令 ID 触发一次跟随，重开历史不触发。[Electron 回归](../test/isolated/native-reference-send.test.ts)覆盖焦点、窄窗回点、滚动隐藏、冷启动和发送跟随。
+
+[内容引用](../src/content-references.ts)按有序列表保存独立 ID、来源、范围、快照、评论和加入时已有的附件 ID。[草稿所有者](../src/browser-annotation-drafts.ts)沿用当前会话的保存、修订与回执边界。引用与网页注释分开保存，后者继续使用原截图和配额。评论选填，空白时省略评论元素。引用不另设条数、摘录长度或评论长度上限。正文和全部评论合计使用提示词框的 1 MiB UTF-8 额度，原文与定位信息参与[完整消息估算](../../../packages/ui/src/desktop/message-limit.tsx)，预计超过 100,000 token 时阻止本次提交。受理仅清理已提交版本，拒绝保留原输入，未知绑定禁止重放。旧客户端未提供引用字段时不得覆盖带引用的草稿。
+
+[主发送](../src/desktop/use-conversation-input.tsx)和[Main 核验](../electron/caller/submission.ts)从同一结构组装用户正文与引用。来源、范围和摘录按白名单编码，评论只出现一次。旧选区的正文仍为正文。只有明确直发时才把该处输入作为评论。内部摘要与资源映射保留在草稿证明和文件核验中。已创建会话的首发重试保留原创建与权限核验，沿用同一份结构化草稿和引用资源准备逻辑。PDF 区域图先于普通图片，网页截图排在最后。空正文有引用时可以发送，特殊斜杠命令不吞掉引用。
+
+旧开发主进程在解码时拒绝当前版本已验证的引用时，若全部引用为消息摘录，且无输出文件或网页注释，使用同一修订把完整用户输入和摘录保存为发送文本。此兼容路径保留原文，重开后没有结构化标签。不重试提交，不对文件来源降级。
+
+恢复会话时先建立本次连接的草稿所有者，侧栏目录随后到达时沿用同一 Store 的所有者。自动保存回执不明时，[后续自动保存](../src/desktop/use-first-submission.tsx)先读回同一草稿，只在原修订未变时重试写入，或在下一修订与原尝试的[完整内容](../src/note-draft-revision.ts)一致时复用。已受理清空仍需原有消费证明。普通消息携带点击时的完整草稿，Main 核对实际文本、图片顺序及文件来源。只有匹配已保存内容时才关联消费证明。保存冲突或延迟不影响显式发送，命令回执未确认时仍禁止重放。独立工作树启动保留原有持久交接记录。[保存失败与回执回归](../test/isolated/native-read-ownership-dom/observation.cases.tsx)和 [macOS Electron 实窗](../test/isolated/native-reference-send.test.ts)覆盖空评论引用、切换和冷启动。
+
+[混合引用](../test/isolated/content-references.test.ts)、[真实运行时与受控 SDK 传输](../test/isolated/browser-annotation-input.test.ts)覆盖正文隔离、能力选择、图片顺序、拒绝和未知回执。剩余验收见[实施计划](../../../docs/plans/2026-12-22-desktop-references.md)。
+
 ## Windows 托盘与窗口图标
 
 [Windows 单实例接线](../electron/windows-desktop-instance.ts)在正式候选已完成原使用权核验后、创建窗口、托盘、Profile 与 Service 之前取得 Electron 单实例锁。锁按应用数据目录与可执行文件名区分，随进程退出释放。重复启动端以 `0` 退出，已有实例只处理窗口激活。Main 等原 Root 就绪后合并冷启动期间的多次激活，已就绪时沿托盘恢复、显示、聚焦路径唤起原窗口。退出收尾期间保持锁。显式开发入口把握手前的正常退出作为已结束的启动处理。[Electron 单实例 API](https://www.electronjs.org/docs/latest/api/app#apprequestsingleinstancelockadditionaldata) · [单实例取舍](../../../.agents/notes/implemented/feature/2026-11-25-windows-desktop-single-instance.md)
@@ -42,6 +56,8 @@ Office、Microsoft 365 和 PDF 的文件图标由 UI 的[文件格式映射](../
 
 [输入附件 hook](../src/native-input-images.ts)在准备完成、移除及接纳发送回执后维护会话草稿；[闭合 IPC](../src/input-images-bridge.ts)只传受限附件描述与 Main 已准备的 ID，原图预览按有界块读取，blob URL 不落盘。[Main 附件存储](../electron/pending-attachments.ts)沿[私有 UI SQLite](../electron/private-data.ts)保存原字节块及本机引用描述，继承固定 profile、生命周期租约、私有目录／文件、拒绝符号／硬链接、FULL 同步及事务边界。既有本机路径引用不复制内容、不借恢复读取任意路径；实际读取仍走原 Agent 权限。
 
+[普通项目首发](../electron/conversation.ts)在分支切换与创建会话前检查目录是否可用及有无明确撤销。失败保留准备草稿，不创建会话。授权随项目登记生效，不显示二次确认。并发变化仍由原权限复核与续发凭证保护。
+
 草稿严格绑定 Store／Workspace／根 Session；新对话使用工作区独立的准备范围。后台保存重新核当前会话身份、未删除及根会话，不因界面切走而改投。保存采用修订 CAS，已删除会话的独立墓碑拒绝首次保存的迟到写；未知写仅在读回内容与本窗口已知版本一致时恢复，不覆盖其他窗口的新内容。恢复不发业务 POST。Main 将发送的准确条目版本与原 command 绑定，在同一私有事务处理 accepted／applied 回执时核销，仅移除相同 ID、内容 hash／URI 及描述的原条目，保留后加附件或同 ID 的新内容。冷查回使用原 command，不重新上传或提交来清草稿。普通首发选了另一分支时，[Main](../electron/conversation.ts)先核对模型和待发草稿，再复核当前 Git 的分支、HEAD 和安全条件；预检失败不改变检出，也不创建会话。首条输入未应用时仍以准备范围为准。若 Main 已确认创建完成、首条输入尚未记账并返回可续发凭据，在原项目／分支的准备页，未能细分的失败会提示「会话已创建，但首条消息未发送」，用户可在原输入框重试。没有该证明或结果未知时不提供这项保证；不会自动重发。普通新对话（含无项目入口）由准备页显示首发进度；侧栏仅显示由 Service 目录确认发布的会话，不写入临时占位或选中虚拟行。直接回执、原发送的冷查回或异步输入记录确认首发失败时，按原请求身份恢复原草稿并保留后续编辑；已发布的会话不因输入失败从侧栏消失。结果未知不视为最终拒绝。普通首发结果未知时，原工作区的准备页只查询原命令，不重发，也不阻止打开已保存的会话。切换到另一个工作区可发新的首条消息；仍属于旧提交的同一份草稿不能误发。后台查回仅按原身份结算，不接管另一个会话或覆盖其草稿。 切到另一工作区后，若查回确认首条输入从未派发并取得 Main 的续发凭证，凭证只留给原准备页和原项目。回到同一准备页的原项目、保留相同分支并主动发送时，复用原创建与首条输入身份；可先修改草稿。明确打开新的准备页不会沿用这份凭证。普通项目首发已创建会话、仍未进入输入提交阶段时，Main 可为原创建和首条输入提供一次续发凭证；用户从同一份准备草稿主动发送才使用，Main 复核原创建、所选分支以及未入日志的事实。仅核对未知回执不会发消息；无法安全续发时不替用户创建新会话。旧制品已显示的会话仍沿原范围迁移规则核对。迁移期间新添加／移除的附件仍按后继修订处理。
 
 每草稿最多10张图片、每图16MiB、图片合计64MiB；普通文件副本每个及每草稿合计256MiB。私有库全部未发送字节合计320MiB、描述合计16MiB，最多4096份范围、65536个删除墓碑及256份待保留发送绑定；容量满明确拒绝新保存，不淘汰未知请求或旧草稿。移除、精确发送核销及会话删除清理相应字节块，调用者 journal 清理同步清理其绑定。已记录非空原件的字节块全部缺失时，SQLite 读取为该项标记 `attachment_bytes_missing`，Composer 卡片保留原名称并显示「文件 404」。字节不完整或 hash 校验失败仍显示失效提示。失效附件阻止发送，移除后草稿可继续使用。临时窗口预算不足保持持久字节完好并提示。
@@ -71,7 +87,7 @@ accepted 后若原 Command 最终被权威拒绝，且完整冻结历史与 Run 
 2026-11-07补修输入区闪烁，仍基于`556398400`加当前工作树、Windows x64／Bun1.4.4／Chrome156.0.8078.80：发送等待原本使原生textarea disabled、透明度降到0.55并丢焦，首发历史接管又因启用`synchronizePresentation`重建准备身份而隐藏footer一帧。Composer现只阻止重复提交，loading期间输入保持可编辑；SessionPage记住未启用屏障时已显示的准确scope，保存记录接管不重新隐藏，同scope资格不跨会话沿用。首发等待中的新编辑即时绑定原创建意图的目标Session，受理只消费原草稿；可见Session接管后才清理准备页副本，回执丢失也不覆盖新编辑或显式清空。[输入回归](../../../packages/ui/test/isolated/prompt-editor.test.tsx)、[页面回归](../../../packages/ui/test/isolated/desktop-session-page-render.test.tsx)及[Native新对话回归](../test/isolated/native-new-conversation-dom.test.tsx)按准确`./`路径逐文件`bun test --parallel=1 --max-concurrency=1`，共143项／2614断言通过，保留不同scope加载、页壳重用、未知恢复及附件断言；其余未变Markdown、复制、滚动和transcript结论沿前述证据。生产浏览器夹具补核深浅×1280／800px的新旧会话loading中编辑、重复Enter／form零重发、受理后新草稿保留、随后连续发送，以及逐帧原生节点、透明度、焦点、边框和光圈稳定；原四组Markdown、折叠、历史和冷重开同跑。UI／Desktop类型、UI Desktop构建、格式、边界、测试归属及文档检查通过；仍仅为浏览器生产renderer与隔离桥，不扩展Electron安装、真实Service／Provider或其他平台资格。本机原始证据已缺失。
 [transcript](../src/native-transcript.ts)以已保存用户消息的`humanInput.publicCommandId`或`originCommandId`提供稳定`presentationKey`；旧记录仅有sourceIds时，[Native](../src/native.tsx)只在当前Store／Session的原Run确认该来源后使用其原commandId。继承记录不能借用当前投递身份；相同正文不会用于关联，独立两次输入保留两条。稳定标识只负责展示，不替代物理消息ID、业务回执或操作权限。[首条消息回归](../test/isolated/native-new-conversation-dom.test.tsx)核Markdown与附件在延迟选择／历史交接过程中的原节点；[transcript回归](../test/isolated/native-transcript-dom.test.tsx)核当前输入、已保存消息、选区、两条同文与冷挂载。
 
-已有会话通过本地保存后，在同一次 Renderer 更新中插入发送占位并隐藏该次提交的正文，原会话草稿仍由受理回执按原快照核销。失败或结果未知时恢复原文，期间编辑过的草稿按快照身份保留。[发送浏览器夹具](../test/prompt-send-browser-runner.fixture.ts)的 `--sending-only` 在 Windows／Chrome 158 的深浅主题和 1280／800px 窗口核对了首帧清空、输入焦点、历史先于回执、失败恢复、发送期间继续编辑及冷重开。结果覆盖生产 Renderer 和隔离测试桥。
+已有会话按发送时的输入快照，在同一次 Renderer 更新中插入发送占位并隐藏该次提交的正文、引用标记和附件。主进程先发布的待确认日志不能把仍在等待本次提交回执的界面切到未知状态，原会话草稿仍由受理回执按原快照核销。失败或结果未知时恢复原文，期间编辑过的草稿按快照身份保留。[发送浏览器夹具](../test/prompt-send-browser-runner.fixture.ts)的 `--sending-only` 在 Windows／Chrome 158 的深浅主题和 1280／800px 窗口核对了首帧清空、输入焦点、历史先于回执、失败恢复、发送期间继续编辑及冷重开。结果覆盖生产 Renderer 和隔离测试桥。
 
 首条输入的回复进度由 [Native](../src/native.tsx) 按原 Store、会话及提交身份投影。提交当帧显示本地准备，原 Run 接管前保留该状态。确认本轮主模型已经派发时切换为思考，等首段正文接管。已核实的 Run 和本地状态用原提交身份共享一个会话展示节点，确认执行后不会因之后的读取交接重新显示准备。模型重连、终态及提交失败继续用所属的真实事实。[会话控制器](../src/controller.ts) 直接消费会话协调返回且已核实的新 View，成功路径省去一次相同的 GET。[首条消息回归](../test/isolated/native-new-conversation-dom.test.tsx) 分别暂停受理、选中、Run 和模型派发，并核对首个流式正文与终态。
 
@@ -97,7 +113,7 @@ Windows 的系统浏览器外链、默认应用及工作区目录共用[桌面�
 
 2026-11-02，Windows x64／Bun1.4.3／Electron44.3.0，`840f71b31`加本次链接修复：`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-main-scheduling-lifecycle.test.ts`为33项／388断言通过；`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-browser.test.ts`为1项及实际窗口断言通过，Desktop typecheck、定向Biome、边界、测试归属及文档检查通过。隔离夹具另启用真实系统打开，在可见回复上实际点击 Excalidraw，Main准确交出原GitHub地址，系统Chrome出现对应项目标题；全过程记录原聊天仅一条回复、相同页面地址和滚动位置，无脚本错误。Computer Use随后因无法可靠识别浏览器当前URL而停止，浏览器页面截图未完成核验；自动回归中的系统打开端口为替身，真实点击仅覆盖本机隔离组件窗口，不代表完整安装包或其他平台资格。生产renderer诊断常量保持关闭，未调用模型。本机原始证据已缺失。
 
-用户消息的图片和普通文件通过 `SessionPage.renderMessageAttachments` 从正文气泡中分离，由 [NativeUserImages](../src/native-user-images.tsx) 接入[共享 Attachment 列表](../../../packages/ui/src/desktop/MessageAttachments.tsx)，沿原文件后图片的顺序显示，超宽时横向滚动；正文、时间和复制归原消息。首次发送及已有会话发送冻结附件名称作为占位，接管前不再将图片数量写进正文，也不借用已被草稿释放的 blob URL；历史确认后由原图片 reader／缩略图缓存显示预览。原输入身份、图片暂存、文件引用、读取与失败重试不变。空正文且没有需显示的真实格式／读取状态时不创建正文内容。产品尺寸和操作归[桌面手册](../../../docs/handbook/clients/desktop/README.md#提示词与附件)。
+用户消息的图片和普通文件通过 `SessionPage.renderMessageAttachments` 从正文气泡中分离，由 [NativeUserImages](../src/native-user-images.tsx) 接入[共享 Attachment 列表](../../../packages/ui/src/desktop/MessageAttachments.tsx)，沿原文件后图片的顺序显示，超宽时横向滚动；正文、时间和复制归原消息。首次发送及已有会话发送冻结附件名称，有缩略图时由[窗口显示缓存](../src/native-image-previews.ts)为发送卡片单独持有显示 URL。缓存按会话、命令、图片摘要、媒体类型和字节数匹配，草稿释放不会使已挂载的缩略图失效。历史读取和原件核验完成前，发送缩略图只用于展示，不提供原图访问。核验完成后转入历史缓存，淘汰或缺失时使用原读取流程。原输入身份、图片暂存、文件引用、读取与失败重试不变。空正文且没有需显示的真实格式／读取状态时不创建正文内容。产品尺寸和操作归[桌面手册](../../../docs/handbook/clients/desktop/README.md#提示词与附件)。
 
 待发送图片及 [NativeUserImages](../src/native-user-images.tsx) 的用户／工具图片组接入同一个[共享图片预览](../../../packages/ui/src/desktop/ImageGallery.tsx)。草稿原图沿已选择 File 的原生命周期提供，移除即拒绝后续读取；历史原图沿原 `input.image` 或子 Agent 图片 reader，在每段读取和 SHA-256 校验前后核对准确 scope、可读性及取消，只读取当前选择的一张，继续共用逐桥串行队列，不从512px缓存恢复原图。投递占位仍只有名称，不借用草稿 URL。[图片资源 owner](../src/native-image-previews.ts)统一管理缩略派生和原始 Blob，但二者预算独立：派生缓存保留128项／32MiB，待转换输入最多8项，通常合计32MiB但允许一张超过该缓存预算的已准入原图独占处理；原图桶最多32项／64MiB，单张超过64MiB时跳过原图缓存而不拒绝显示，按准确scope激活周期token、消息／索引／完整引用和已核metadata分隔。每次点击放大历史或工具图片仍由 Main open 重新准入并核 hash／类型／大小，命中只省去Root分块、再次SHA和新Blob；Main原Artifact读取与权限复核不被缓存替代。已验证的缩略图原源可供同scope原图命中，512px结果不充当原图；草稿仅复用既有File的稳定Blob，不另存一组副本。scope、读取资格、隐藏和卸载退休token，迟到结果不可回填；明确Main拒绝，包括close ACK中的拒绝，不能发布缓存Blob。放大展示关闭时退休原生展示会话，原图读取继续受原离屏及取消规则约束。
 
@@ -179,7 +195,7 @@ Agent输出图片与消息本地图片链接在[右侧预览](../electron/output
 
 ## 真实输入消息的唯一展示
 
-[普通用户消息编辑重发](../../../docs/handbook/clients/desktop/README.md#提示词与附件)由[行内编辑器](../src/native-message-editor.tsx)修改原消息正文，附件保持原消息的完整集合。Main 固定 Store、Session、目标消息、历史修订和点击时的模型选择，使用现有持久输入日志提交同一 Session 的 `run.start`。Store 先受理请求，随后在创建 Run 时将目标前的上下文选择和替代消息提交到同一事务。确认替代消息已保存后，当前聊天历史切到新选择。Main 用原持久命令确认结果，并继续处理权限、删除和目录事件。各会话的编辑稿和等待状态独立。编辑只发送原附件的标识，不下载重传其字节；Service 从原已保存消息核验并关联原件，受管文件由 Service 按新命令准备独立工作副本。审计记录及工作区保留。主动取消等待可中断尚未提交的准备；界面等候超时不发送取消，结果待确认时只查询原请求。迟到结果不能抢占后来选择的会话。
+[普通用户消息编辑重发](../../../docs/handbook/clients/desktop/README.md#提示词与附件)由[行内编辑器](../src/native-message-editor.tsx)修改原消息正文，附件保持原消息的完整集合。[编辑资格](../src/message-edit.ts)在界面和 Main 共用，空白正文和仅有已核实引用块的消息不提供编辑，延迟读取的长正文保留原有读取流程。Main 固定 Store、Session、目标消息、历史修订和点击时的模型选择，使用现有持久输入日志提交同一 Session 的 `run.start`。Store 先受理请求，随后在创建 Run 时将目标前的上下文选择和替代消息提交到同一事务。确认替代消息已保存后，当前聊天历史切到新选择。Main 用原持久命令确认结果，并继续处理权限、删除和目录事件。各会话的编辑稿和等待状态独立。编辑只发送原附件的标识，不下载重传其字节；Service 从原已保存消息核验并关联原件，受管文件由 Service 按新命令准备独立工作副本。审计记录及工作区保留。主动取消等待可中断尚未提交的准备；界面等候超时不发送取消，结果待确认时只查询原请求。迟到结果不能抢占后来选择的会话。
 
 替代消息和新会话切点可分别到达。桌面以原重发命令关联已保存的输入，在两者均可见前保持已确认的消息切点。重发气泡沿用该命令的展示身份，避免旧轮次计时重新插入并改变阅读位置。[浏览器交互回归](../test/isolated/conversation-interactions-browser.test.ts)
 

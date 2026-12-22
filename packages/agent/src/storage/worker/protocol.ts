@@ -23,6 +23,7 @@ export type WorkerRequest = { wireBytes?: number; cancelled?: Int32Array } & (
         {
           access: Omit<ProfileAccess, 'lock'>;
           readOnly: boolean;
+          checkChildren?: true;
           engine: SqliteEngineSelection | null;
           compactApprovalInputHistory?: true;
           compactDesktopHistory?: true;
@@ -174,6 +175,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'readHistoricallyConfirmedImageMembers',
   'readImageWindowFacts',
   'getSessionTokenUsage',
+  'readContextCalibration',
   'getTurnContextModel',
   'listPendingTurnContexts',
   'readPendingTurnContext',

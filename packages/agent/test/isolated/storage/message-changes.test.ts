@@ -132,6 +132,122 @@ test('a verified window routes subsequent cursor reads without waiting for the w
   }
 });
 
+test('child readers start on demand, share one admission and never reopen after shutdown', async () => {
+  const f = await fixture();
+  let started = 0;
+  const readers = createSqliteConversationReaders(f.store, f.profile, () => {
+    started++;
+  });
+  try {
+    const main = await readers.forSession('s');
+    expect((await main.getMetadata()).storeId).toBe(f.expectedStoreId);
+    expect(started).toBe(0);
+    const [first, second] = await Promise.all([readers.children(), readers.children()]);
+    expect(first).toBe(second);
+    expect(first).not.toBe(main);
+    expect((await first.getMetadata()).storeId).toBe(f.expectedStoreId);
+    expect(started).toBe(1);
+    await readers.close();
+    await expect(readers.children()).rejects.toThrow('store_closed');
+    expect(started).toBe(1);
+  } finally {
+    await readers.close();
+    await f.close();
+  }
+});
+
+test('the private opening hint prewarms a live child but skips deleted children', async () => {
+  const f = await fixture();
+  try {
+    f.db.run(
+      "INSERT INTO session (id,workspace_id,parent_id,root_id,title,context_selection_id) VALUES ('c','w','s','s','child','selection')",
+    );
+    for (const deleted of [false, true]) {
+      if (deleted) f.db.run("UPDATE session SET delete_requested=1 WHERE id='c'");
+      let started = 0;
+      const readers = createSqliteConversationReaders(f.store, f.profile, () => {
+        started++;
+      });
+      try {
+        const main = await readers.forSession('s');
+        const metadata = await main.getMetadata();
+        expect(metadata).not.toHaveProperty('hasChildren');
+        expect(started).toBe(deleted ? 0 : 1);
+      } finally {
+        await readers.close();
+      }
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('history and estimates borrow only idle readers and recheck identity after idle exit', async () => {
+  const f = await fixture();
+  const session = (await f.store.getSession('s'))!;
+  const readers = createSqliteConversationReaders(
+    {
+      async getSession(id) {
+        return id === 's' ? session : { ...session, id, parentSessionId: 's' };
+      },
+    },
+    f.profile,
+    () => {},
+    100,
+  );
+  const original = Worker.prototype.postMessage;
+  const history: Worker[] = [];
+  const closed = new Set<Worker>();
+  const parked = Promise.withResolvers<void>();
+  let release: (() => void) | undefined;
+  try {
+    const main = await readers.modelHistory('s');
+    const child = await readers.modelHistory('child');
+    const estimates = await readers.estimates();
+    Worker.prototype.postMessage = function (message, options) {
+      const forward = () =>
+        original.call(this, message, Array.isArray(options) ? { transfer: options } : options);
+      if (message?.method === 'getMetadata') history.push(this);
+      if (message?.method === 'close') closed.add(this);
+      if (message?.method === 'getChanges' && !release) {
+        release = forward;
+        parked.resolve();
+        return;
+      }
+      forward();
+    };
+    await main.getMetadata();
+    await estimates.getMetadata();
+    await child.getMetadata();
+    expect(new Set(history).size).toBe(1);
+    const cancel = new AbortController();
+    const pending = child.getChanges({ after: '0', limit: 1 }, cancel.signal);
+    await parked.promise;
+    cancel.abort(new Error('aborted'));
+    await expect(pending).rejects.toThrow('aborted');
+    await main.getMetadata();
+    expect(history[3]).not.toBe(history[0]);
+    await Bun.sleep(250);
+    expect(closed.has(history[0]!)).toBe(false);
+    expect(closed.has(history[3]!)).toBe(true);
+    release!();
+    const deadline = Date.now() + 3000;
+    while (!closed.has(history[0]!)) {
+      expect(Date.now()).toBeLessThan(deadline);
+      await Bun.sleep(20);
+    }
+    expect((await child.getMetadata()).storeId).toBe(f.expectedStoreId);
+    expect(history.at(-1)).not.toBe(history[0]);
+    await readers.close();
+    await expect(main.getMetadata()).rejects.toThrow('store_closed');
+  } finally {
+    if (!closed.has(history[0]!)) release?.();
+    Worker.prototype.postMessage = original;
+    await readers.close();
+    await f.close();
+  }
+}, 15000);
+
 test('main and child model history own separate WAL readers and close both', async () => {
   const f = await fixture();
   const session = (await f.store.getSession('s'))!;

@@ -66,7 +66,7 @@ function policy(
               gate: 'G5' as const,
               maxAgeSeconds: 3600,
               requiredRouteIdentity: 'route:deepseek-v4-flash',
-              requiredPlatformIdentity: 'ubuntu-24.04-x64',
+              requiredPlatformIdentity: 'macos-15-arm64',
             },
           ]
         : []),
@@ -207,7 +207,7 @@ function githubResult(
       ref: 'refs/tags/v1.0.0',
       trustedVerifierCommit: COMMIT,
       routeIdentity: 'route:deepseek-v4-flash',
-      platformIdentity: 'ubuntu-24.04-x64',
+      platformIdentity: 'macos-15-arm64',
       rollbackReportDigest: digest('rollback-report'),
       compatibilityReportDigest: digest('compatibility-report'),
       scope: [
@@ -492,7 +492,7 @@ describe('deterministic release Gate evaluator', () => {
             gate: 'G5',
             maxAgeSeconds: 3600,
             requiredRouteIdentity: 'route:deepseek-v4-flash',
-            requiredPlatformIdentity: 'ubuntu-24.04-x64',
+            requiredPlatformIdentity: 'macos-15-arm64',
           },
           {
             requirementId: 'security-b',
@@ -501,7 +501,7 @@ describe('deterministic release Gate evaluator', () => {
             gate: 'G5',
             maxAgeSeconds: 3600,
             requiredRouteIdentity: 'route:deepseek-v4-flash',
-            requiredPlatformIdentity: 'ubuntu-24.04-x64',
+            requiredPlatformIdentity: 'macos-15-arm64',
           },
         ],
       }),

@@ -491,6 +491,8 @@ export interface RuntimeOptions {
   conversationReads?: import('../storage/port').ConversationReadLanes;
   /** Paired desktop can recover optional projections after committing Run outcomes. */
   deferTurnContext?: boolean;
+  /** Overlap an idle estimator's cold start with a verified projection's storage reads. */
+  warmContextProjection?(): void;
   openReplyPreview?: import('../execution').ExecutionOptions['openReplyPreview'];
   openModelStream?: import('../execution').ExecutionOptions['openModelStream'];
   openRunLoop?(identity: { sessionId: string; runId: string }): {

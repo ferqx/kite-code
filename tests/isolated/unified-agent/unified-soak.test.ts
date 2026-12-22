@@ -345,7 +345,7 @@ test.skipIf(process.platform === 'win32')(
       expect(verifyUnifiedSoakReport(report, report.source, true)).toContain(
         requiredDesktopScope ? 'case_matrix_missing' : 'formal_duration_invalid',
       );
-      if (['darwin', 'linux'].includes(process.platform)) {
+      if (['darwin'].includes(process.platform)) {
         const mcp = report.attempts[0]!.cases!.find((item) => item.caseId === 'mcp_churn')!;
         expect(
           mcp.points!.every(
@@ -621,7 +621,7 @@ test('v2 matrix has fixed nested seven cases; legacy diagnostic never upgrades t
 });
 
 /** Synthetic port snapshots exercise cold checking, never native execution or qualification. */
-function nativeMcpHandoff(version: 2 | 3 | 4, ownerPid: number) {
+function nativeMcpHandoff(version: 2 | 3, ownerPid: number) {
   const binding = {
     originalStoreId: 'store',
     sessionId: 'session',
@@ -671,7 +671,7 @@ function nativeMcpHandoff(version: 2 | 3 | 4, ownerPid: number) {
       processTreeStopped: true,
       registrationRemoved: true,
     });
-  } else if (version === 3) {
+  } else {
     ready = {
       version: 3,
       coverage: 'windows-job-members',
@@ -699,73 +699,6 @@ function nativeMcpHandoff(version: 2 | 3 | 4, ownerPid: number) {
     Object.assign(terminal.server!, { exitCode: 7, waitConfirmed: true });
     terminal.job = { activeProcesses: 0, treeStopped: true };
     terminal.closed = true;
-  } else {
-    ready = {
-      version: 4,
-      coverage: 'mcp-owned-pid-namespace',
-      binding,
-      ownerPid,
-      process: {
-        version: 1,
-        coverage: 'linux-pid-namespace',
-        ownerPid,
-        admission: { nonce: 'original-stdio-nonce', purpose: 'stdio' },
-        wrapper: {
-          pid: ownerPid + 1,
-          parentPid: ownerPid,
-          birth: '100',
-          exit: null,
-          closed: false,
-          stdoutEof: false,
-          stderrEof: false,
-        },
-        namespace: {
-          dev: '0',
-          ino: '400',
-          init: {
-            pid: ownerPid + 2,
-            parentPid: ownerPid + 1,
-            birth: '101',
-            localPid: 1,
-            dead: false,
-          },
-          root: {
-            pid: ownerPid + 3,
-            parentPid: ownerPid + 2,
-            birth: '102',
-            localPid: 2,
-            dead: false,
-            waitReceipt: null,
-          },
-          treeStopped: false,
-        },
-        phase: 'ready',
-        fdClosed: false,
-        closeUnknown: false,
-      },
-    };
-    terminal = structuredClone(ready);
-    terminal.process.phase = 'terminal';
-    terminal.process.fdClosed = true;
-    Object.assign(terminal.process.wrapper, {
-      exit: { code: 0, signal: null, reaped: true },
-      closed: true,
-      stdoutEof: true,
-      stderrEof: true,
-    });
-    terminal.process.namespace!.treeStopped = true;
-    terminal.process.namespace!.init.dead = true;
-    Object.assign(terminal.process.namespace!.root!, {
-      dead: true,
-      waitReceipt: {
-        localPid: 2,
-        code: 7,
-        signal: null,
-        rawStatus: 1792,
-        waitConfirmed: true,
-        reaped: true,
-      },
-    });
   }
   const handoff: McpStdioJobHandoff = {
     version: 1,
@@ -807,10 +740,7 @@ function nativeMcpHandoff(version: 2 | 3 | 4, ownerPid: number) {
   return { handoff, identities };
 }
 
-for (const [platform, version] of [
-  ['win32', 3],
-  ['linux', 4],
-] as const)
+for (const [platform, version] of [['win32', 3]] as const)
   test(`formal MCP handoff preserves ${platform} original owner and cold result`, () => {
     const { handoff, identities } = nativeMcpHandoff(version, 13);
     const expected = { ownerPid: 13, identities, platform };
@@ -829,16 +759,6 @@ for (const [platform, version] of [
       substituted.terminal.server!.creationTime = '999';
       unclosed.terminal.guardian!.observationClosed = false;
       wrongExit.terminal.server!.exitCode = 0;
-    } else if (
-      substituted.terminal.version === 4 &&
-      unclosed.terminal.version === 4 &&
-      wrongExit.terminal.version === 4
-    ) {
-      substituted.terminal.process.namespace!.ino = '999';
-      unclosed.terminal.process.phase = 'unknown';
-      unclosed.terminal.process.fdClosed = false;
-      wrongExit.terminal.process.namespace!.root!.waitReceipt!.code = 0;
-      wrongExit.terminal.process.namespace!.root!.waitReceipt!.rawStatus = 0;
     } else throw Error('synthetic_mcp_version_invalid');
     for (const invalid of [substituted, unclosed, wrongExit])
       expect(verifyMcpStdioJobHandoff(invalid, expected)).toContain('mcp_stdio_handoff_invalid');

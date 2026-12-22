@@ -1,10 +1,11 @@
-import { ClientError, decodeResponse } from './decode';
+import { ClientError } from './client-error';
 import type {
   SkillCataloguePage,
   UserSkillCataloguePage,
   UserSkillDocument,
   UserSkillDocumentQuery,
 } from './generated/api';
+import { decodeSnapshot } from './snapshot-response';
 
 export function verifyUserSkillDocument(
   value: unknown,
@@ -16,7 +17,7 @@ export function verifyUserSkillDocument(
   } catch {
     throw new ClientError('invalid_response');
   }
-  const document = decodeResponse('UserSkillDocument', copy);
+  const document = decodeSnapshot('UserSkillDocument', copy);
   if (
     Object.entries(identity).some(
       ([key, value]) => document[key as keyof UserSkillDocument] !== value,
@@ -47,7 +48,7 @@ export function verifySkillCataloguePage(
   } catch {
     throw new ClientError('invalid_response');
   }
-  const page = decodeResponse('SkillCataloguePage', copy);
+  const page = decodeSnapshot('SkillCataloguePage', copy);
   if (
     (options.storeId !== undefined && page.storeId !== options.storeId) ||
     (options.workspaceId !== undefined && page.workspaceId !== options.workspaceId)
@@ -73,7 +74,7 @@ export function verifyUserSkillCataloguePage(
   } catch {
     throw new ClientError('invalid_response');
   }
-  const page = decodeResponse('UserSkillCataloguePage', copy);
+  const page = decodeSnapshot('UserSkillCataloguePage', copy);
   if (options.storeId !== undefined && page.storeId !== options.storeId)
     throw new ClientError('skill_catalogue_identity_mismatch');
   verifyMetadata(page, options);

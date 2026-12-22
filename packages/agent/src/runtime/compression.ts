@@ -7,14 +7,17 @@ import {
   shortenSummaryHistory,
 } from '../compression-window';
 import type {
+  CompressionInput,
   ContextCompressor,
   ContextSource,
   ContextSourceSelection,
   SourceRequest,
 } from '../context';
 import {
-  estimateModelContext,
+  contextCalibration,
+  contextDecision,
   type FinalContextBudgetRefusal,
+  localContextTokens,
   projectModelContextAsync,
   runtimeModelInputLimit,
   verifiedFinalContextRefusal,
@@ -36,7 +39,7 @@ import {
   verifyImageSources,
 } from '../model-body/image-delivery';
 import { assembleModelContext, modelHistory } from '../model-context';
-import { createModelToolSurface } from '../model-tools';
+import { modelToolMessages } from '../model-tools';
 import {
   AgentError,
   type CommandRecord,
@@ -54,11 +57,52 @@ import {
   type SealedModelSources,
 } from './contracts';
 import type { AgentRuntime } from './core';
+import { decisionBudgetRequest, type decisionNotices } from './decision-input';
 import { coveredWorktreeActivity } from './worktree-history';
+
+export async function validateResetWindow(
+  runtime: AgentRuntime,
+  compressor: ContextCompressor | undefined,
+  scope: Parameters<typeof decisionBudgetRequest>[1],
+  input: Pick<
+    CompressionInput,
+    'command' | 'run' | 'session' | 'messages' | 'sources' | 'signal'
+  > & { modelId: string; tools: import('@kite-ai/ai').ModelTool[] },
+) {
+  if (!compressor?.validateExpanded) throw new AgentError('compression_reset_unsafe');
+  const { command, run, session, modelId, messages, tools, sources, signal } = input;
+  const preview = decisionBudgetRequest(
+    { requestId: 'reset-preview', modelId, messages, tools },
+    scope,
+  );
+  const { state } = await contextCalibration(runtime.options.store, run, modelId);
+  const accepted = await compressor.validateExpanded({
+    calibration: freeze({ state }),
+    command: freeze(structuredClone(command)),
+    run: freeze(structuredClone(run)),
+    session: freeze(structuredClone(session)),
+    messages: freeze(structuredClone(preview.messages)),
+    measuredOutputs: await readMeasuredContinuationOutputs(
+      runtime,
+      run,
+      modelId,
+      preview.messages,
+      signal,
+    ),
+    modelId,
+    tools: freeze(structuredClone(preview.tools)),
+    sources: freeze(structuredClone(sources)),
+    trigger: 'manual',
+    focus: null,
+    signal,
+  });
+  if (accepted !== true) throw new AgentError('compression_reset_unsafe');
+}
 
 export function createCompression(
   this: AgentRuntime,
   liveRun: {
+    notices: ReturnType<typeof decisionNotices>;
     command: CommandRecord;
     owner: OwnerRef;
     run: RunRecord;
@@ -184,18 +228,27 @@ export function createCompression(
       command.kind === 'context.compress'
         ? ((command.request as { focus?: string }).focus ?? null)
         : null;
-    const surface = createModelToolSurface(
+    let presented = decisionBudgetRequest(
       {
         modelId: liveRun.modelId,
         requestId: 'context-estimate',
         messages: projected,
         tools: liveRun.modelTools(),
       },
-      scope.bindings.tools,
+      scope,
     );
-    let presented = surface.request;
-    if (scope.sessionPrefix)
-      presented.tools = [...scope.sessionPrefix.budgetTools(surface, scope.bindings)];
+    const preview =
+      trigger === 'automatic'
+        ? {
+            ...presented,
+            messages: liveRun.notices.append(
+              presented.messages,
+              liveRun.run,
+              liveRun.modelId,
+              imageSources.length > 0,
+            ),
+          }
+        : presented;
     const tokenBaseline = await this.readTokenBaseline(
       liveRun.run,
       liveRun.modelId,
@@ -206,7 +259,7 @@ export function createCompression(
     const refused = verifiedFinalContextRefusal(
       refusal,
       liveRun.run,
-      presented,
+      preview,
       runtimeModelInputLimit(
         liveRun.run.configuration,
         liveRun.modelId,
@@ -229,9 +282,20 @@ export function createCompression(
         presented.messages,
         signal,
       ));
+    const calibration =
+      (refused && contextDecision(refused.projection)?.calibration) ??
+      (await contextCalibration(this.options.store, liveRun.run, liveRun.modelId));
+    const local = (request: Parameters<typeof localContextTokens>[0]) =>
+      localContextTokens(request, calibration, measuredOutputs);
     const inputProjection =
       refused?.projection ??
-      (await projectModelContextAsync(presented, tokenBaseline, signal, measuredOutputs));
+      (await projectModelContextAsync(
+        preview,
+        tokenBaseline,
+        signal,
+        measuredOutputs,
+        calibration,
+      ));
     const conversation = scope.sessionPrefix
       ? liveRun.selectedHistory
       : modelHistory(liveRun.captured, projected);
@@ -274,6 +338,8 @@ export function createCompression(
             liveRun.run.id,
             recentTokens,
             retainImagesFrom,
+            (messages) =>
+              local({ messages: modelToolMessages(messages), tools: [], modelId: liveRun.modelId }),
           )
         : undefined;
       const boundary = window ? BigInt(window.coveredThroughSeq) : undefined;
@@ -322,10 +388,12 @@ export function createCompression(
         replacementScope: sourcesChange ? replacementScope : undefined,
         replacementSources,
         replacementMessages: replacementSources
-          ? assembleModelContext(
-              replacementSources,
-              [...liveRun.selectedHistory.filter(keep), ...skillReceipts],
-              liveRun.historySnapshot.skillProjection,
+          ? modelToolMessages(
+              assembleModelContext(
+                replacementSources,
+                [...liveRun.selectedHistory.filter(keep), ...skillReceipts],
+                liveRun.historySnapshot.skillProjection,
+              ),
             )
           : undefined,
       };
@@ -350,16 +418,11 @@ export function createCompression(
       plannedWindow.replacementMessages &&
       recentTokens > 0 &&
       Number.isFinite(replacementLimit) &&
-      estimateModelContext(
-        {
-          messages: plannedWindow.replacementMessages,
-          tools: presented.tools,
-        },
-        undefined,
-        undefined,
-        undefined,
-        measuredOutputs,
-      ).estimate.totalInputTokens +
+      local({
+        modelId: liveRun.modelId,
+        messages: plannedWindow.replacementMessages,
+        tools: presented.tools,
+      }) +
         (liveRun.windowBudget?.summaryReserveTokens ?? 1024) >=
         replacementLimit
     )
@@ -386,6 +449,9 @@ export function createCompression(
       modelId: liveRun.modelId,
       tools: freeze(structuredClone(presented.tools)),
       tokenBaseline: freeze(presentedBaseline),
+      tokenProjection: freeze(inputProjection),
+      calibration: freeze({ state: calibration.state }),
+      automaticSafetyTokens: contextDecision(inputProjection)?.buffer,
       measuredOutputs,
       sources: freeze(structuredClone(liveRun.captured)),
       trigger,
@@ -501,13 +567,7 @@ export function createCompression(
       if (
         overflow ||
         (Number.isFinite(summaryLimit) &&
-          estimateModelContext(
-            { messages: summaryMessages, tools: [] },
-            undefined,
-            undefined,
-            undefined,
-            measuredOutputs,
-          ).estimate.totalInputTokens > summaryLimit)
+          local({ modelId: liveRun.modelId, messages: summaryMessages, tools: [] }) > summaryLimit)
       ) {
         summaryMessages = assembleModelContext(
           summarySources,
@@ -515,13 +575,7 @@ export function createCompression(
           liveRun.historySnapshot.skillProjection,
         );
         if (
-          estimateModelContext(
-            { messages: summaryMessages, tools: [] },
-            undefined,
-            undefined,
-            undefined,
-            measuredOutputs,
-          ).estimate.totalInputTokens > summaryLimit
+          local({ modelId: liveRun.modelId, messages: summaryMessages, tools: [] }) > summaryLimit
         ) {
           if (
             !overflow &&
@@ -584,6 +638,7 @@ export function createCompression(
               compressionId: pending.id,
               contextInputLimit: effectiveInputLimit,
               contextMeasuredOutputs: measuredOutputs,
+              contextCalibration: calibration,
               workspaceActivityId: liveRun.historySnapshot.workspaceActivity?.id,
               worktreeActivityRefs: coveredWorktreeActivity(
                 liveRun.historySnapshot.coveredTaskWorktreeActivity,
@@ -629,16 +684,11 @@ export function createCompression(
                 retainedMessages,
                 liveRun.historySnapshot.skillProjection,
               );
-            const expanded = estimateModelContext(
-              {
-                messages: [...base, { role: 'user', content: validationInput.renderedSummary }],
-                tools: presented.tools,
-              },
-              undefined,
-              undefined,
-              undefined,
-              measuredOutputs,
-            ).estimate.totalInputTokens;
+            const expanded = local({
+              modelId: liveRun.modelId,
+              messages: [...base, { role: 'user', content: validationInput.renderedSummary }],
+              tools: presented.tools,
+            });
             if (expanded > effectiveInputLimit)
               throw new AgentError('compression_insufficient_space');
           }

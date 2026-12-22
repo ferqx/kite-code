@@ -139,7 +139,12 @@ function controlScope(
   }
   if (input.kind !== 'workspace.trust' || !input.scope.startsWith('workspace:'))
     throw new AgentError('invalid_host_control');
-  if (!db.row('SELECT id FROM workspace WHERE id=?', input.scope.slice('workspace:'.length)))
+  if (
+    !db.row(
+      "SELECT id FROM workspace WHERE id=? AND json_type(metadata_json,'$.removal') IS NULL",
+      input.scope.slice('workspace:'.length),
+    )
+  )
     throw new AgentError('workspace_missing');
   return input.scope;
 }
@@ -172,6 +177,7 @@ export function assertWorkspaceTrustRevision(
     revision: string | null;
   },
 ): void {
+  controlScope(db, { ...input, kind: 'workspace.trust', scope: `workspace:${input.workspaceId}` });
   const current = latestControl(db, {
     ...input,
     kind: 'workspace.trust',
@@ -254,6 +260,7 @@ function checkControlRevision(
   input: Parameters<Store['beginHostMutation']>[0],
 ): void {
   if (!controlKinds.has(input.kind)) return;
+  if (input.kind === 'workspace.trust') controlScope(db, { ...input, kind: 'workspace.trust' });
   const value = input.safeRequest as Record<string, Json>;
   if (
     controlRevision(db, { ...input, kind: input.kind as 'permission.mode' | 'workspace.trust' }) !==

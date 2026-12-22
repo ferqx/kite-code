@@ -102,19 +102,15 @@ export function createDefaultHostStatusSource(options: {
             supervision:
               shell.platform === 'win32'
                 ? 'windows_job'
-                : shell.platform === 'linux'
-                  ? 'linux_pid_namespace'
-                  : shell.host
-                    ? 'macos_coalition'
-                    : 'posix_group',
+                : shell.host
+                  ? 'macos_coalition'
+                  : 'posix_group',
             qualification:
               shell.platform === 'win32'
                 ? 'windows_unelevated'
-                : shell.platform === 'linux'
-                  ? 'linux_host_boundary_unqualified'
-                  : shell.host
-                    ? 'darwin_host_boundary'
-                    : 'darwin_supervision_only',
+                : shell.host
+                  ? 'darwin_host_boundary'
+                  : 'darwin_supervision_only',
             reason: null,
           };
           if (shell.host && shell.platform === 'win32')
@@ -125,12 +121,8 @@ export function createDefaultHostStatusSource(options: {
             };
           else if (shell.host)
             facts.execution.sandbox = {
-              ...(shell.platform === 'linux'
-                ? {
-                    backend: 'linux_bubblewrap' as const,
-                    qualification: 'host_scope_unqualified' as const,
-                  }
-                : { backend: 'macos_seatbelt' as const, qualification: 'host_scope' as const }),
+              backend: 'macos_seatbelt',
+              qualification: 'host_scope',
               available: true,
             };
         } catch (error) {

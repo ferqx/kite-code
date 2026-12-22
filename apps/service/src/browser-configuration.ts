@@ -30,7 +30,6 @@ import type {
   ToolDefinition,
   ToolResult,
 } from '@kite-ai/agent/extensions';
-import { linuxShellInitAsset } from '@kite-ai/agent/jobs/shell';
 import { mcpStdioGuardianAsset } from '@kite-ai/agent/mcp';
 import { builtinCapability, type CapabilityDescription } from '@kite-ai/agent/permissions';
 import { createPageDriver } from './browser-script/page-driver';
@@ -63,19 +62,9 @@ function executable(path: string, execute = true): string | null {
 function installedBrowser(): string | null {
   // Fixed vendor locations only: no PATH, environment browser flags, user profile or download.
   const candidates =
-    process.platform === 'linux'
-      ? [
-          '/opt/google/chrome/chrome',
-          '/usr/lib/chromium/chromium',
-          '/usr/lib64/chromium-browser/chromium-browser',
-          '/usr/bin/google-chrome-stable',
-          '/usr/bin/google-chrome',
-          '/usr/bin/chromium',
-          '/usr/bin/chromium-browser',
-        ]
-      : process.platform === 'darwin'
-        ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
-        : [];
+    process.platform === 'darwin'
+      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+      : [];
   return candidates.map((path) => executable(path)).find((path) => path !== null) ?? null;
 }
 
@@ -116,15 +105,11 @@ export function createBrowserConfiguration(options: {
     }
   } else if (options.configuration) {
     const configured = structuredClone(options.configuration);
-    const platformAssets = process.platform === 'darwin' ? configured.darwin : configured.linux;
+    const platformAssets = configured.darwin;
     const paths = [
       configured.executable,
       configured.browserPath,
-      ...(process.platform === 'darwin' && configured.darwin
-        ? [configured.darwin.guardianPath, configured.darwin.bunExecutable]
-        : configured.linux
-          ? [configured.linux.bubblewrapPath, configured.linux.initExecutable]
-          : []),
+      ...(platformAssets ? [platformAssets.guardianPath, platformAssets.bunExecutable] : []),
     ];
     const resolved = paths.map((path, index) =>
       executable(path, !(process.platform === 'darwin' && index === 2)),
@@ -137,9 +122,7 @@ export function createBrowserConfiguration(options: {
         ...configured,
         executable: resolved[0]!,
         browserPath: resolved[1]!,
-        ...(process.platform === 'darwin'
-          ? { darwin: { guardianPath: resolved[2]!, bunExecutable: resolved[3]! } }
-          : { linux: { bubblewrapPath: resolved[2]!, initExecutable: resolved[3]! } }),
+        darwin: { guardianPath: resolved[2]!, bunExecutable: resolved[3]! },
         runtimeDirectory: configured.runtimeDirectory ?? options.privateDirectory,
       };
   } else if (process.platform === 'darwin') {
@@ -163,45 +146,8 @@ export function createBrowserConfiguration(options: {
     } catch {
       unavailableReason = 'browser_runtime_unavailable';
     }
-  } else if (process.platform !== 'linux')
+  } else
     unavailableReason = nativeBrowserUnavailableReason() ?? 'browser_native_platform_unavailable';
-  else {
-    try {
-      const native = executable(agentBrowserExecutableAsset());
-      runtimeAssets = agentBrowserRuntimeAssets();
-      const browserPath = options.desktopBrowser ? native : installedBrowser();
-      if (!native || !browserPath) unavailableReason = 'browser_executable_unavailable';
-      else {
-        const bubblewrapPath = ['/usr/bin/bwrap', '/bin/bwrap']
-          .map((path) => executable(path))
-          .find((path) => path !== null);
-        if (!bubblewrapPath) unavailableReason = 'browser_process_boundary_unavailable';
-        else {
-          let initExecutable: string | undefined;
-          try {
-            initExecutable = linuxShellInitAsset();
-          } catch {
-            unavailableReason = 'browser_process_boundary_unavailable';
-          }
-          if (initExecutable)
-            transport = {
-              executable: native,
-              browserPath,
-              linux: { bubblewrapPath, initExecutable },
-              runtimeDirectory: options.privateDirectory,
-            };
-          runtimeAssets = [
-            ...runtimeAssets,
-            browserPath,
-            bubblewrapPath,
-            ...(initExecutable ? [initExecutable] : []),
-          ];
-        }
-      }
-    } catch {
-      unavailableReason = 'browser_runtime_unavailable';
-    }
-  }
   const privateDirectory = transport?.runtimeDirectory ?? options.privateDirectory;
   if (!isAbsolute(privateDirectory) || privateDirectory.includes('\0')) {
     unavailableReason = 'browser_private_directory_unavailable';

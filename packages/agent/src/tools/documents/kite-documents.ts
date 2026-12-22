@@ -1,8 +1,37 @@
 import { createReadStream } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { SaxesParser } from 'saxes';
-import { stageDocument } from './document-export';
+import {
+  documentTemporaryRoot,
+  exportDocument,
+  publishDocument,
+  stageDocument,
+} from './document-export';
 import { createPdfDocument, inspectPdfFields } from './pdf-command';
 import { readPdfForShell } from './pdf-shell';
+
+async function sessionDocument(command: string, input: string, signal: AbortSignal) {
+  const root = documentTemporaryRoot();
+  if (!process.env.KITE_OUTPUT_DIR || !process.env.KITE_SCRATCH_DIR)
+    throw Error('session_document_unavailable');
+  const info = JSON.parse(await readFile(join(root, 'session-document.json'), 'utf8'));
+  if (command === 'history' && Array.isArray(info.items)) return info;
+  if (
+    command !== 'checkout' ||
+    input !== info.fileId ||
+    !/^[a-f0-9]{64}$/.test(input) ||
+    !/^version-[a-f0-9]{64}\.[a-z0-9]{1,12}$/i.test(info.draft)
+  )
+    throw Error('session_document_invalid');
+  const digest = await exportDocument(
+    join(root, 'session-document.bin'),
+    join(process.env.KITE_SCRATCH_DIR, info.draft),
+    signal,
+  );
+  if (digest !== info.sha256) throw Error('session_document_mismatch');
+  return info;
+}
 
 function checkPlainXlsxFormula(input: unknown) {
   const fail = () => {
@@ -72,9 +101,17 @@ try {
   const command = process.argv[2];
   const pdfRead = command === 'pdf-text' || command === 'pdf-render';
   if (
-    !['pdf', 'pdf-fields', 'pdf-text', 'pdf-render', 'stage', 'xlsx-formula-guard'].includes(
-      command ?? '',
-    )
+    ![
+      'pdf',
+      'pdf-fields',
+      'pdf-text',
+      'pdf-render',
+      'stage',
+      'publish',
+      'history',
+      'checkout',
+      'xlsx-formula-guard',
+    ].includes(command ?? '')
   )
     throw Error('documents_command_invalid');
   for (let i = 3; i < process.argv.length; i += 2) {
@@ -86,6 +123,7 @@ try {
         '--out',
         ...(pdfRead ? ['--pages'] : []),
         ...(command === 'stage' ? ['--source-identity'] : []),
+        ...(command === 'checkout' ? ['--mode'] : []),
       ].includes(key) ||
       value === undefined ||
       options.has(key)
@@ -96,8 +134,12 @@ try {
   const input = options.get('--input'),
     out = options.get('--out');
   if (
+    (options.has('--mode') &&
+      !['latest', 'archived', 'specific'].includes(options.get('--mode')!)) ||
     !input ||
-    (command === 'pdf' || command === 'pdf-render' ? !out : !pdfRead && out !== undefined)
+    (command === 'publish' || command === 'pdf' || command === 'pdf-render'
+      ? !out
+      : !pdfRead && out !== undefined)
   )
     throw Error('documents_arguments_invalid');
   let spec: unknown;
@@ -119,21 +161,25 @@ try {
   process.once('SIGINT', stop);
   try {
     const result =
-      command === 'stage'
-        ? await stageDocument(input, controller.signal, options.get('--source-identity'))
-        : pdfRead
-          ? await readPdfForShell({
-              input,
-              mode: command === 'pdf-render' ? 'image' : 'text',
-              pages: options.get('--pages'),
-              out,
-              signal: controller.signal,
-            })
-          : command === 'pdf'
-            ? await createPdfDocument({ spec, out: out!, signal: controller.signal })
-            : command === 'pdf-fields'
-              ? await inspectPdfFields(input, controller.signal)
-              : checkPlainXlsxFormula(spec);
+      command === 'history' || command === 'checkout'
+        ? await sessionDocument(command, input, controller.signal)
+        : command === 'publish'
+          ? await publishDocument(input, out!, controller.signal)
+          : command === 'stage'
+            ? await stageDocument(input, controller.signal, options.get('--source-identity'))
+            : pdfRead
+              ? await readPdfForShell({
+                  input,
+                  mode: command === 'pdf-render' ? 'image' : 'text',
+                  pages: options.get('--pages'),
+                  out,
+                  signal: controller.signal,
+                })
+              : command === 'pdf'
+                ? await createPdfDocument({ spec, out: out!, signal: controller.signal })
+                : command === 'pdf-fields'
+                  ? await inspectPdfFields(input, controller.signal)
+                  : checkPlainXlsxFormula(spec);
     console.log(JSON.stringify(result));
   } finally {
     process.removeListener('SIGTERM', stop);

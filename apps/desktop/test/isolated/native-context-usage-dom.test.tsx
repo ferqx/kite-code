@@ -95,18 +95,21 @@ function Harness({
     historyEpoch,
     messages,
     historyComplete: complete,
-    modelId,
-    modelContextWindow,
-    modelRevision,
-    modelBindingDigest,
   });
   return (
-    <div className="kite-client">
+    <div
+      className="kite-client"
+      data-model={modelId}
+      data-window={modelContextWindow}
+      data-revision={modelRevision}
+      data-binding={modelBindingDigest}
+    >
       {showSummary && (
         <SessionSummaryOverview context={facts.metrics} contextPending={facts.pending} />
       )}
       <Composer
         draft=""
+        model={modelId ? { provider: 'test', name: modelId } : undefined}
         onChange={() => {}}
         active={false}
         stopping={false}
@@ -257,7 +260,7 @@ test('the ring uses the publication value from the latest scoped observation unt
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 500 tokens');
     // A changed window cannot reprice an old projection without a new Core proof.
     await render(observation, [message()], 250);
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 250 tokens');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 500 tokens');
     await render(observation);
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 500 tokens');
     expect(requests).toHaveLength(1);
@@ -510,7 +513,7 @@ test('a verified recent reply populates context before a long history finishes w
     expect(meter()?.getAttribute('aria-valuetext')).toBe('约 14.6%');
     expect(f.host.querySelector('.summary-context-total strong')?.textContent).toBe('约 14.6%');
     expect(f.host.querySelector('.summary-context-total span')?.textContent).toBe(
-      '估算 38.8K / 总量 265.6K tokens',
+      '38.8K / 265.6K tokens',
     );
     expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
       '上下文占用约 14.6%',
@@ -664,7 +667,7 @@ test('context reads and retained ratios remain bound to their Session, model, ep
     await render('b', 3);
     expect(
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
-    ).toContain('上下文实测基线 + 增量估算 50 / 250 tokens');
+    ).toContain('上下文估算 50 / 250 tokens');
     await render('s', 4, false);
     expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
       '上下文占用约 68%',
@@ -680,16 +683,16 @@ test('context reads and retained ratios remain bound to their Session, model, ep
     await render('b', 5, false, 'different-route', 0, [message('b')], 500);
     expect(
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
-    ).toContain('上下文估算 未知 / 500');
+    ).toContain('上下文估算 50 / 250');
     await render('b', 5, false, 'route', 0, [message('b')], 250);
     expect(
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
-    ).toContain('上下文实测基线 + 增量估算 50 / 250');
+    ).toContain('上下文估算 50 / 250');
     await render('b', 5, false, 'different-route');
     const ring = f.host.querySelector('.composer-context-usage')!;
-    expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 未知 tokens');
-    expect(ring.querySelector('[stroke-dasharray]')).toBeNull();
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 20%');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 50 / 250 tokens');
+    expect(ring.querySelector('[stroke-dasharray]')).not.toBeNull();
     await render('b', 5, false, undefined, 1);
     expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
     expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
@@ -956,7 +959,7 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     expect(ring.getAttribute('aria-label')).toBe('上下文占用约 84%');
     expect(skillTokens()?.textContent).toBe('200');
     await render([first, next, tool(9)], selected(), 1);
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 未知 tokens');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 420 / 500 tokens');
   } finally {
     await f.close();
   }
@@ -1038,7 +1041,7 @@ test('a dispatched Model supplies the same summary and ring before history or it
       await Bun.sleep(650);
     });
     expect(ring()?.getAttribute('aria-label')).toBe('上下文占用约 68%');
-    expect(f.host.textContent).toContain('估算 340 / 总量 500 tokens');
+    expect(f.host.textContent).toContain('340 / 500 tokens');
     await render({ ...observation, executions: [{ ...execution, status: 'succeeded' }] });
     expect(requests).toHaveLength(2);
   } finally {
@@ -1110,14 +1113,16 @@ test('leaving a failed context scope cancels its scheduled retry without replaci
   }
 });
 
-test('a same-ID model rebind waits for a projection on the current binding', async () => {
+test('changing the next model or binding keeps both displays without reading until a new receipt', async () => {
   const f = fixture();
   const oldBinding = 'a'.repeat(64);
   const newBinding = 'b'.repeat(64);
+  let reads = 0;
   const nextReply = { ...message(), id: 'next-reply', seq: '2', sourceIds: ['next-model'] };
   const bridge = {
     request: async (request: NativeRequest) => {
       if (request.method !== 'toolMessages.contextUsage') return null;
+      reads++;
       const newReply = request.messageIds[0] === nextReply.id;
       const reply = page(request, 's', newReply ? 410 : 340, newReply ? 1000 : 500);
       return {
@@ -1144,12 +1149,14 @@ test('a same-ID model rebind waits for a projection on the current binding', asy
     modelRevision: number,
     modelContextWindow: number,
     messages = [message()],
+    modelId = 'route',
   ) =>
     act(async () =>
       f.root.render(
         <Harness
           bridge={bridge}
-          modelId="route"
+          modelId={modelId}
+          showSummary
           modelBindingDigest={modelBindingDigest}
           modelRevision={modelRevision}
           modelContextWindow={modelContextWindow}
@@ -1162,16 +1169,38 @@ test('a same-ID model rebind waits for a projection on the current binding', asy
   try {
     await render(oldBinding, 0, 500);
     expect(estimate()).toContain('340 / 500');
+    const summary = f.host.querySelector('.session-summary-overview')!;
+    const ring = f.host.querySelector('.composer-context-usage')!;
+    const observer = new f.dom.window.MutationObserver((records) => mutations.push(...records));
+    const mutations: MutationRecord[] = [];
+    for (const element of [summary, ring])
+      observer.observe(element, {
+        attributes: true,
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    await render(newBinding, 1, 1000, [message()], 'other');
+    expect(f.host.textContent).toContain('other');
+    expect(estimate()).toContain('340 / 500');
     await render(newBinding, 1, 1000);
-    expect(estimate()).toContain('未知 / 1000');
+    expect(estimate()).toContain('340 / 500');
+    expect(reads).toBe(1);
+    mutations.push(...observer.takeRecords());
+    observer.disconnect();
+    expect(mutations).toHaveLength(0);
     await render(newBinding, 1, 1000, [message(), nextReply]);
     expect(estimate()).toContain('410 / 1000');
+    expect(reads).toBe(2);
   } finally {
     await f.close();
   }
 });
 
-test('reported context total labels independent unscaled category estimates; model rebind cannot reprice them', async () => {
+test.each([
+  true,
+  false,
+])('reported context labels only independent legacy estimates and stays stable on rebind (calibrated=%s)', async (calibrated) => {
   const f = fixture();
   const binding = 'a'.repeat(64);
   const breakdown = {
@@ -1179,7 +1208,7 @@ test('reported context total labels independent unscaled category estimates; mod
     systemTools: 6744,
     systemPrompt: 2786,
     skills: 686,
-    messages: 39675,
+    messages: calibrated ? 17393 : 39675,
     projectFiles: 0,
     other: 0,
   };
@@ -1218,25 +1247,27 @@ test('reported context total labels independent unscaled category estimates; mod
     await render(binding, 0);
     expect(meter()).toBe('27892');
     expect(summary().querySelector('.summary-context-total')?.textContent).toContain(
-      '实测基线 + 增量估算',
+      '27.2K / 256K tokens',
     );
-    expect(basis()?.textContent).toContain('分项为独立本地估算');
+    if (calibrated) expect(basis()).toBeNull();
+    else expect(basis()?.textContent).toContain('分项为独立本地估算');
     expect(summary().querySelector('[data-kind="messages"] dd')?.getAttribute('title')).toBe(
-      '39675 tokens',
+      calibrated ? '17393 tokens' : '39675 tokens',
     );
     expect(summary().querySelector('[data-kind="systemTools"] dd')?.getAttribute('title')).toBe(
       '6744 tokens',
     );
     expect(
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
-    ).toContain('实测基线 + 增量估算 27892 / 262144');
+    ).toContain('上下文估算 27892 / 262144');
     await render('b'.repeat(64), 1);
-    expect(meter()).toBeUndefined();
-    expect(basis()).toBeNull();
+    expect(meter()).toBe('27892');
     expect(summary().querySelector('.summary-context-total')?.textContent).not.toContain(
       '实测基线',
     );
-    expect(summary().querySelector('[data-kind="messages"] dd')?.getAttribute('title')).toBe(null);
+    expect(summary().querySelector('[data-kind="messages"] dd')?.getAttribute('title')).toBe(
+      calibrated ? '17393 tokens' : '39675 tokens',
+    );
   } finally {
     await f.close();
   }

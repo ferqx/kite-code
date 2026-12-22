@@ -8,11 +8,11 @@ Profile 或已批准 Workspace 的本地 MCP 声明需要通过正式 Service、
 
 ## Proposal
 
-当前已接源码的[同一 port](../../../../packages/agent/src/mcp/stdio-port.ts)保持原来源、六字段 binding、SQL Job、独立许可及 SDK 协议，选择[独立 direct-program owner](../../../../packages/agent/src/platform/process/linux-owned-program.ts)。可信 Bubblewrap 建立 user／PID namespace，挂载原宿主文件和设备、原网络；固定[C init](../../../../packages/agent/native/linux-stdio-init.c)为 PID 1。私有 SCM credentials、init／root pidfd、namespace FD、原 birth／父链和 NSpid 映射先取得 namespace → P → held root → G 交接，才直接 execve 原 command／args／cwd／env。没有 Shell `-c` 或额外 Shell mount／network／seccomp 范围。
+当前已接源码的[同一 port](../../../../packages/agent/src/mcp/stdio-port.ts)保持原来源、六字段 binding、SQL Job、独立许可及 SDK 协议，选择独立 direct-program owner（原实现已移除）。可信 Bubblewrap 建立 user／PID namespace，挂载原宿主文件和设备、原网络；固定C init（原实现已移除）为 PID 1。私有 SCM credentials、init／root pidfd、namespace FD、原 birth／父链和 NSpid 映射先取得 namespace → P → held root → G 交接，才直接 execve 原 command／args／cwd／env。没有 Shell `-c` 或额外 Shell mount／network／seccomp 范围。
 
 业务 stdin 为 fd0；fd3 只承载私有控制，fd4 以有界 `KITEMCP1` 长度编码交接原配置。参数、环境与路径不进进程 argv 或冷证据。配置读取须完整 EOF、严格 UTF-8／NUL／字段和总字节检查及原 fd4 关闭；业务只继承 0／1／2，清全部 capabilities 后执行。构建生成准确架构 ELF，安装机器只使用封存资产，缺 compiler／后端或原生失败须失败封闭，没有 `.ts`、编译器或普通 group fallback。
 
-[Linux transport](../../../../packages/agent/src/mcp/linux-stdio-port.ts)完整消费原 SDK JSON-RPC、UTF-8 和工具结果，保既有 frame／stderr／队列／启动与 grace＋4000ms 停止预算。可信 `beforeWrite` 在 ready await 后同步核原 binding、来源与 signal，并立即入队原 stdin；等待中漂移保零 RPC。取消控制不等业务写回调。cancel 后合法 EPIPE／stream-close 仍使原写拒绝及释放计数，由原完整停止合取裁决监督，其他 native／关闭未知不放宽。
+Linux transport（原实现已移除）完整消费原 SDK JSON-RPC、UTF-8 和工具结果，保既有 frame／stderr／队列／启动与 grace＋4000ms 停止预算。可信 `beforeWrite` 在 ready await 后同步核原 binding、来源与 signal，并立即入队原 stdin；等待中漂移保零 RPC。取消控制不等业务写回调。cancel 后合法 EPIPE／stream-close 仍使原写拒绝及释放计数，由原完整停止合取裁决监督，其他 native／关闭未知不放宽。
 
 结束同时要求原 root WNOWAIT／waitpid／raw status 相符、namespace 内 ECHILD、原 init／root pidfd 死亡、wrapper 实际 exit0／close、stdout／stderr EOF、stdin／配置实际关闭、在途写收束及全部原 FD 严格关闭。首次 unknown 强持原 owner 与证据，不被迟到终态升级；创建清理 unknown 交回原 facade，使 Runtime 保原 lease。closed v4 只保存 `mcp-owned-pid-namespace` 的六身份和有限原证明；[纯 decoder](../../../../packages/agent/src/mcp/linux-stdio-process-evidence.ts)不读取 `/proc`、加载 FFI、重开 FD 或重连，旧 v1／v2／v3 合同保持。
 

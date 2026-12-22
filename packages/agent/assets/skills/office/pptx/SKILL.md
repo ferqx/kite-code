@@ -9,17 +9,21 @@ description: "Create, inspect, or revise editable PowerPoint presentations (.ppt
 
 ## Kite runtime
 
+To continue editing an earlier delivery from this session, use the document helper in a standalone Shell command: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" history --input latest` (PowerShell prefix: `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER`). Page with next if needed. Select the matching fileId by name and time. Ask if ambiguous. Use the same prefix with `checkout --input <fileId>` for ordinary edits. It prefers the latest saved workspace file, including local edits, and falls back to the archive only if missing. Honor an explicitly supplied current file or new upload first. Only for explicit restoration or a specific archived version, use `checkout --input <fileId> --mode archived`. Work on the returned scratch draft, preserve local changes and publish under a new name. For exact restoration publish the unchanged draft. On document_version_conflict or an unverified source, stop and explain that nothing was published. The latest local contents are unknown. Omit stale draft values and ask whether to retry from the latest saved file. Never bypass it by copying, staging or switching to the archive.
+
+For every generation, editing, validation and preview command set the `exec_command` **workdir** field to the literal `$KITE_SCRATCH_DIR` (also on PowerShell). This keeps relative files and shell here-documents in task scratch. Use `$KITE_WORKSPACE_DIR` (PowerShell `$env:KITE_WORKSPACE_DIR`) for original workspace paths and final destinations. Omit workdir for the separate delivery command.
+
 Kite provides the bundled `officecli` on the Shell PATH. Start with the document operation. Use the actual Shell dialect and version shown in the Shell tool description.
 
-- **Use a workspace copy for edits.** Inspect the supplied file and honor the requested selection and template. Create a separate named copy in the workspace for changes. Keep intermediate documents and operation files there. Each Shell call starts with fresh process state, so define variables again and reopen the saved copy by path.
-- **Use standalone commands by default.** Set `$env:OFFICECLI_NO_AUTO_RESIDENT = '1'` in PowerShell or `export OFFICECLI_NO_AUTO_RESIDENT=1` in Git Shell and other POSIX shells in each call that edits the file. Group related edits in the default atomic mode with `officecli batch "$FILE" --input "$OPS" --json` and a UTF-8 JSON operation file. This avoids native argument quoting issues with multiline text, non-ASCII text and formulas. If a task explicitly requires a resident session, open, edit, save and close it in the same Shell call. Check the exit status and batch result before proceeding.
-- **Deliver the verified file.** Keep the saved final file in the workspace or at the user's requested location. Run `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER stage --input $FILE` in PowerShell or `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input "$FILE"` in Git Shell and POSIX shells. The successful call queues the file card and returns `absolutePath` and `markdownTarget` for the saved file. Write `[filename](<markdownTarget>)` using the returned Markdown path verbatim. If the helper is unavailable, follow the Shell delivery instructions. Keep previews, operation files and drafts in the workspace.
+- **Work in scratch.** Inspect the supplied file and honor the requested selection and template. Create or copy the editable document under `$KITE_SCRATCH_DIR` (PowerShell `$env:KITE_SCRATCH_DIR`). Preserve the original. Use distinct names for concurrent drafts. Keep scripts, previews, retries and any operation files there. Each Shell call starts fresh. Resolve the variable again and confirm the draft exists before resuming. If unavailable, keep all intermediate work in a single call using its private temporary directory. Never fall back to the workspace for drafts.
+- **Use standalone commands by default.** Set `$env:OFFICECLI_NO_AUTO_RESIDENT = '1'` in PowerShell or `export OFFICECLI_NO_AUTO_RESIDENT=1` in Git Shell and other POSIX shells in each call that edits the file. Group related edits in the default atomic mode with `officecli batch "$FILE" --json` using UTF-8 JSON on stdin. For large or replayable batches use `--input` with a unique file in scratch. This avoids native argument quoting issues with multiline text, non-ASCII text and formulas. If a task explicitly requires a resident session, open, edit, save and close it in the same Shell call. Check the exit status and batch result before proceeding.
+- **Publish once.** After validation, run a separate Shell call without workdir. Use the actual top-level scratch filename and final workspace filename (bare names, no directories). POSIX: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'launch-plan.pptx' --out 'launch-plan.pptx'`. PowerShell: `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER publish --input 'launch-plan.pptx' --out 'launch-plan.pptx'`. This saves and delivers the same verified bytes. Do not copy first or stage again. Existing targets are preserved. On failure check the final path before retrying. For an already saved file or an explicitly authorized different destination, use `stage --input` on the durable file only. Report the returned `absolutePath` using `[filename](<markdownTarget>)` verbatim.
 - **Check what is available.** Use `officecli help` for uncertain flags and check exit status or JSON instead of matching localized messages. Match the requested document language and formats. Use the available preview or viewer when visual verification is needed. Report the checks you actually ran.
-- **Verify recovery before retrying.** If a call times out or encounters a file lock, inspect the original Shell result. Resume from the last confirmed workspace file once the process tree has stopped and the file is available.
+- **Verify recovery before retrying.** If a call times out or encounters a file lock, inspect the original Shell result. Resume from the last confirmed scratch file once the process tree has stopped and the file is available.
 
-  If a batch returns `io_error` during save or file replacement, reopen the saved deck to check which edits landed. To replay the entire batch, start from a fresh workspace copy of the last verified pre-batch deck. If that version was blank, create a fresh blank file.
+  If a batch returns `io_error` during save or file replacement, reopen the saved deck to check which edits landed. To replay the entire batch, start from a fresh scratch copy of the last verified pre-batch deck. If that version was blank, create a fresh blank file.
 
-  If recovery calls for `--best-effort`, run `officecli batch "$FILE" --input "$OPS" --best-effort --json` on that fresh copy. Successful items can be written even if the batch fails. Check each JSON result and verify the saved deck's schema, slide count, order and content before delivery.
+  If recovery calls for `--best-effort`, set `$OPS` to the saved operation file in scratch and run `officecli batch "$FILE" --input "$OPS" --best-effort --json` on that fresh copy. Successful items can be written even if the batch fails. Check each JSON result and verify the saved deck's schema, slide count, order and content before delivery.
 
 ## ⚠️ Help-First Rule
 
@@ -36,7 +40,7 @@ Help reflects the installed CLI version. When skill and help disagree, **help is
 
 ## Shell & Execution Discipline
 
-Quote OfficeCLI element paths such as `"/slide[1]/shape[2]"` and protect literal currency with single quotes in plain arguments. In the Bash recipes below, translate any continuations or heredocs for the active Shell. Prefer a UTF-8 operation file with `batch --input` when text includes currency, quotation marks or line breaks. Use `view text` to confirm the saved characters and `get` after adding a structural element that later commands depend on.
+Quote OfficeCLI element paths such as `"/slide[1]/shape[2]"` and protect literal currency with single quotes in plain arguments. In the Bash recipes below, translate any continuations or heredocs for the active Shell. Prefer literal UTF-8 JSON on batch stdin when text includes currency, quotation marks or line breaks. Use `view text` to confirm the saved characters and `get` after adding a structural element that later commands depend on.
 
 ## Requirements for Outputs
 
@@ -199,7 +203,7 @@ Copy-level tells live in "Copy reads human".
 
 ## Common Workflow
 
-1. Create a new workspace deck with `officecli create "$FILE"` or copy the supplied file for editing.
+1. Create a new scratch deck with `officecli create "$FILE"` or copy the supplied file for editing.
 2. Inspect an existing deck with `officecli view "$FILE" outline` and identify the slides or selected shapes to revise.
 3. **Title sequence first (plan, don't build yet).** Before creating any slide or shape, write out the full ordered list of slide titles. If someone reading ONLY the titles can't follow the argument, fix the arc now — cheaper in a list than after 14 slides. Pick ONE title grammar — all topic noun-phrases or all action statements, never a mix — and hold it throughout (see "Copy reads human").
 4. Add slides in the requested order. Verify the count, titles and sequence in the saved file.
@@ -210,37 +214,39 @@ Copy-level tells live in "Copy reads human".
 
 ## Quick Start
 
-Save this UTF-8 operation array as `pptx-ops.json` in the workspace. Adapt the slide content and append related operations as needed.
-
-```json
-[
-  {"command":"add","parent":"/","type":"slide","props":{"layout":"blank","background":"1E2761"}},
-  {"command":"add","parent":"/slide[1]","type":"shape","props":{"text":"新品上市计划","x":"2cm","y":"6cm","width":"28cm","height":"3cm","size":"44","bold":"true","color":"FFFFFF","align":"center"}}
-]
-```
-
-In PowerShell, check the exit code after each OfficeCLI command.
+Adapt the following content to the task. These examples create a fresh scratch document. Use a new name if a draft already exists.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $env:OFFICECLI_NO_AUTO_RESIDENT = '1'
-$FILE = 'launch-plan.pptx'
+$FILE = Join-Path $env:KITE_SCRATCH_DIR 'launch-plan.pptx'
 officecli create $FILE
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-officecli batch $FILE --input pptx-ops.json --json
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@'
+[
+  {"command":"add","parent":"/","type":"slide","props":{"layout":"blank","background":"1E2761"}},
+  {"command":"add","parent":"/slide[1]","type":"shape","props":{"text":"新品上市计划","x":"2cm","y":"6cm","width":"28cm","height":"3cm","size":"44","bold":"true","color":"FFFFFF","align":"center"}}
+]
+'@ | officecli batch $FILE --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 officecli validate $FILE --json
 exit $LASTEXITCODE
 ```
 
-In Git Shell or another POSIX shell, chain the successful steps.
+In Git Shell or another POSIX shell:
 
 ```bash
 export OFFICECLI_NO_AUTO_RESIDENT=1
-FILE="launch-plan.pptx"
-officecli create "$FILE" &&
-  officecli batch "$FILE" --input pptx-ops.json --json &&
-  officecli validate "$FILE" --json
+FILE="${KITE_SCRATCH_DIR:?}/launch-plan.pptx"
+officecli create "$FILE" || exit $?
+officecli batch "$FILE" --json <<'JSON' || exit $?
+[
+  {"command":"add","parent":"/","type":"slide","props":{"layout":"blank","background":"1E2761"}},
+  {"command":"add","parent":"/slide[1]","type":"shape","props":{"text":"新品上市计划","x":"2cm","y":"6cm","width":"28cm","height":"3cm","size":"44","bold":"true","color":"FFFFFF","align":"center"}}
+]
+JSON
+officecli validate "$FILE" --json
 ```
 
 Confirm the batch results and reopen the saved deck with `officecli view "$FILE" outline` before delivery.
@@ -279,7 +285,7 @@ officecli query "$FILE" 'shape[width>=10cm]'             # numeric
 **Visual preview (LEAD).**
 
 ```bash
-officecli view "$FILE" html                # prints an HTML preview path; Read it for per-slide visual audit (best structural ground truth)
+officecli view "$FILE" html                # prints HTML to stdout for structural review
 officecli view "$FILE" svg --start 3 --end 3   # single slide SVG (charts + gradients do NOT render in SVG)
 ```
 
@@ -522,7 +528,7 @@ Then 4 connectors (`Decide→YesBox`, `Decide→NoBox`, `YesBox→Done`, `NoBox�
 
 ### Visual review when a viewer is available
 
-Review each affected slide in an available preview or presentation viewer. If OfficeCLI's screenshot renderer is available, use the slide count from the outline and keep any preview images in the workspace. If the renderer is unavailable, use `officecli view "$FILE" html` to inspect the structure and report the layout details that still need visual review.
+Review each affected slide in an available preview or presentation viewer. If OfficeCLI's screenshot renderer is available, use the slide count from the outline and keep any preview images in scratch. If the renderer is unavailable, use `officecli view "$FILE" html` to inspect the structure and report the layout details that still need visual review.
 
 **Per-slide checklist**
 
@@ -539,7 +545,7 @@ Review each affected slide in an available preview or presentation viewer. If Of
 - **column / repeat-element misalignment** — KPI cards / icons off baseline or inconsistent width
 - **order sanity** — sequence matches narrative (cover → agenda → dividers-before-sections → closing)
 
-Fix problems in the workspace copy and reopen the saved file for verification. Publish the checked editable deck through Kite and describe any remaining rendering limits.
+Fix problems in the scratch copy and reopen the saved file for verification. Publish the checked editable deck through Kite and describe any remaining rendering limits.
 
 ## Common Pitfalls
 

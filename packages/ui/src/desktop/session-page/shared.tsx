@@ -354,6 +354,8 @@ export interface SessionPageProps {
   deferredTools?: React.ComponentProps<typeof Conversation>['deferredTools'];
   pendingTraceToolTurns?: React.ComponentProps<typeof Conversation>['pendingTraceToolTurns'];
   openingInputIds?: ReadonlySet<string>;
+  /** A newly dispatched local input explicitly resumes following the tail. */
+  followInputId?: string;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
   /** Host-confirmed current Turn; omitted when the message source has no Turn identity. */
   turnActivity?: TurnActivity;

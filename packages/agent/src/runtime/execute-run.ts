@@ -46,7 +46,7 @@ import {
   type PendingRunIntake,
   type RunRecord,
 } from '../storage/types';
-import { createCompression } from './compression';
+import { createCompression, validateResetWindow } from './compression';
 import {
   ConfigurationPreparationCleanupError,
   type FileBatch,
@@ -60,6 +60,7 @@ import {
   type SealedModelSources,
 } from './contracts';
 import type { AgentRuntime } from './core';
+import { decisionNotices } from './decision-input';
 import { environmentId, environmentSource, taskWorktreeResolver } from './environment-context';
 import { createLoopContext } from './loop-context';
 import { settleCancelledHandoff } from './recovery';
@@ -890,7 +891,14 @@ export async function executeRunWithThread(
     let historySnapshot: RunHistorySnapshot = { mcpVisualReceipt: {} };
     let selectedHistory: readonly ModelMessage[] = [];
     let windowBudget = selectedCompressor?.windowBudget;
+    const notices = decisionNotices(session.parentSessionId !== null, () =>
+      childNaming && this.options.readMaxConcurrentSubagents
+        ? this.childCapacityMessage(run)
+        : undefined,
+    );
+    const localImages = new Map<string, LocalImageSource>();
     const compress = createCompression.call(this, {
+      notices,
       command,
       owner,
       get run() {
@@ -942,20 +950,11 @@ export async function executeRunWithThread(
       get windowBudget() {
         return windowBudget;
       },
-      get localImages() {
-        return localImages;
-      },
-      get windowQuery() {
-        return windowQuery;
-      },
-      get checkFreshness() {
-        return checkFreshness;
-      },
-      get modelTools() {
-        return modelTools;
-      },
+      localImages,
+      windowQuery: () => windowQuery(),
+      checkFreshness: () => checkFreshness(),
+      modelTools: () => modelTools(),
     });
-    const localImages = new Map<string, LocalImageSource>();
     const decodedOutputs = this.options.conversationReads
       ? new ModelHistoryCache<DecodedModelOutput>()
       : undefined;
@@ -1196,6 +1195,7 @@ export async function executeRunWithThread(
       );
     };
     const loopContext = createLoopContext.call(this, {
+      notices,
       command,
       get run() {
         return run;
@@ -1209,7 +1209,6 @@ export async function executeRunWithThread(
         return modelId;
       },
       orderedToolAdmission,
-      session,
       get inputVersion() {
         return inputVersion;
       },
@@ -1488,22 +1487,16 @@ export async function executeRunWithThread(
             ).messages,
           ];
         }
-        if (
-          !selectedCompressor?.validateExpanded ||
-          (await selectedCompressor.validateExpanded({
-            command: freeze(structuredClone(command)),
-            run: freeze(structuredClone(run)),
-            session: freeze(structuredClone(session)),
-            messages: freeze(structuredClone(assembleModelContext(captured, expanded))),
-            modelId,
-            tools: freeze(structuredClone(scope.sessionPrefix?.tools ?? modelTools())),
-            sources: freeze(structuredClone(captured)),
-            trigger: 'manual',
-            focus: null,
-            signal: controller.signal,
-          })) !== true
-        )
-          throw new AgentError('compression_reset_unsafe');
+        await validateResetWindow(this, selectedCompressor, scope, {
+          command,
+          run,
+          session,
+          modelId,
+          messages: assembleModelContext(captured, expanded),
+          tools: modelTools(),
+          sources: captured,
+          signal: controller.signal,
+        });
         await checkFreshness();
         if (resetImages.size)
           await verifyImageSources(

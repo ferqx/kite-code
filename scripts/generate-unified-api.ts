@@ -1,11 +1,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import Ajv2020 from 'ajv/dist/2020';
 import standalone from 'ajv/dist/standalone';
 import ts from 'typescript';
 import { z } from 'zod';
 import { apiRoutes, apiSchemas } from '../apps/service/src/http/schema';
 import { traceExtensionRoutes } from '../apps/service/src/trace-extensions/schemas';
+import { createValidatorCompiler, responseSchema } from './response-validators';
 
 interface Schema {
   $ref?: string;
@@ -267,51 +267,13 @@ const requestNames = [
   'SessionHistoryEntriesQuery',
   'SessionExecutionRootQuery',
 ];
-function allowFutureFields(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(allowFutureFields);
-  if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      key,
-      key === 'additionalProperties' && item === false ? true : allowFutureFields(item),
-    ]),
-  );
-}
-const validatorCompiler = new Ajv2020({
-  strict: false,
-  strictNumbers: true,
-  allErrors: false,
-  removeAdditional: false,
-  code: { source: true, esm: true },
-});
-validatorCompiler.addFormat('uuid', z.regexes.uuid());
+const validatorCompiler = createValidatorCompiler();
 const validatorRefs: Record<string, string> = {};
-const strictResponses = new Set([
-  'WorkspaceRemoval',
-  'HostStatus',
-  'PluginReadiness',
-  'SkillCataloguePage',
-  'UserSkillCataloguePage',
-  'UserSkillDocument',
-  'WebSearchEvidence',
-  'WebSearchSettingsView',
-  'UserMcpSettingsView',
-  'UserMcpOperationResult',
-  'UserMcpToolsPage',
-  'SessionLogPage',
-  'BackgroundExecutionPage',
-  'FileCheckpointPage',
-  'FileCheckpointDetail',
-  'FileRestoreStatus',
-  'FileCheckpointRecoveryBoundary',
-]);
 function registerValidators(prefix: 'response' | 'request', names: readonly string[]) {
   for (const name of names) {
     const key = `${prefix}_${name}`;
     validatorCompiler.addSchema(
-      (prefix === 'response' && !name.startsWith('Trace') && !strictResponses.has(name)
-        ? allowFutureFields(schemas[name])
-        : schemas[name]) as object,
+      prefix === 'response' ? responseSchema(name, schemas[name]!) : schemas[name]!,
       key,
     );
     validatorRefs[key] = key;

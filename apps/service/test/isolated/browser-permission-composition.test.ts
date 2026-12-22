@@ -137,7 +137,6 @@ async function scenario(kind: string) {
       executable,
       browserPath: executable,
       darwin: { guardianPath: executable, bunExecutable: executable },
-      linux: { bubblewrapPath: executable, initExecutable: executable },
       runtimeDirectory: join(root, 'browser-private'),
     },
   });

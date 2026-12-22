@@ -43,6 +43,10 @@ test('native builds retain fixed renderer entries while development uses only Vi
       const output = join(temporary, development ? 'development' : 'ordinary');
       await buildNativeDesktop(assets, output, { development });
       const main = readFileSync(join(output, 'main.cjs'), 'utf8');
+      // Answer serialization belongs in Main, diagram layout belongs in the renderer.
+      expect(main).toContain('serializePlanReviewAnswer');
+      expect(main).not.toContain('mermaid.core');
+      expect(main).not.toContain('elk.bundled');
       // The UMD factory leaves relative requires that cannot resolve beside main.cjs.
       expect(main.includes('jsonc-parser/lib/umd')).toBeFalse();
       const addressAddon = join(output, 'macos-address-popup.node');
@@ -115,6 +119,14 @@ test('native builds retain fixed renderer entries while development uses only Vi
         const document = readFileSync(join(output, `${page}.html`), 'utf8');
         const scripts = [...document.matchAll(/src="([^"]+\.js)"/g)].map((match) => match[1]!);
         expect(scripts).toContain(page === 'index' ? './renderer.js' : `./${page}-renderer.js`);
+        // Rspack can move dependencies into shared chunks. Count all initial scripts.
+        if (page === 'preview-menu' || page === 'settings' || page === 'trajectory') {
+          const bytes = scripts.reduce(
+            (sum, file) => sum + readFileSync(join(output, file)).length,
+            0,
+          );
+          expect(bytes).toBeLessThan(page === 'preview-menu' ? 500_000 : 4_000_000);
+        }
         for (const file of [
           ...scripts,
           ...Array.from(document.matchAll(/href="([^"]+\.css)"/g), (match) => match[1]!),

@@ -403,6 +403,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
     'planMessageId',
   ],
   submit: [
+    'draftDocument',
     'sessionId',
     'intent',
     'draft',
@@ -427,6 +428,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   lookupInteraction: ['commandId'],
   'draft.read': ['sessionId', 'workspaceId'],
   'draft.write': [
+    'references',
     'sessionId',
     'workspaceId',
     'revision',

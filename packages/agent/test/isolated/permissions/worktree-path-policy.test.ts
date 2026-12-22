@@ -11,14 +11,14 @@ import {
 
 test('captures POSIX host temporary roots without treating similar prefixes as temporary', async () => {
   const roots = await captureTemporaryWorktreeRoots({
-    platform: 'linux',
+    platform: 'darwin',
     temporaryDirectory: '/runtime/jobs',
     environment: { TMPDIR: '/custom/temp', TMP: 'relative', TEMP: '/other/temp' },
   });
   for (const path of ['/tmp', '/tmp/job', '/var/tmp/tree', '/runtime/jobs/tree', '/custom/temp/a'])
-    expect(isTemporaryWorktreePath(path, roots, 'linux'), path).toBe(true);
+    expect(isTemporaryWorktreePath(path, roots, 'darwin'), path).toBe(true);
   for (const path of ['/tmp-project', '/var/tmp-project/tree', '/home/user/project/.worktrees/id'])
-    expect(isTemporaryWorktreePath(path, roots, 'linux'), path).toBe(false);
+    expect(isTemporaryWorktreePath(path, roots, 'darwin'), path).toBe(false);
   expect(roots).not.toContain('relative');
   expect(Object.isFrozen(roots)).toBe(true);
 });
@@ -71,10 +71,10 @@ test('compares UNC roots without confusing neighbouring shares', () => {
 });
 
 test('normalizes lexical dot segments and rejects non-native or NUL paths', () => {
-  expect(isTemporaryWorktreePath('/tmp/../home/tree', ['/tmp'], 'linux')).toBe(false);
-  expect(isTemporaryWorktreePath('/home/../tmp/tree', ['/tmp'], 'linux')).toBe(true);
-  expect(() => isTemporaryWorktreePath('relative/tree', ['/tmp'], 'linux')).toThrow();
-  expect(() => isTemporaryWorktreePath('/tmp/tree\0suffix', ['/tmp'], 'linux')).toThrow();
+  expect(isTemporaryWorktreePath('/tmp/../home/tree', ['/tmp'], 'darwin')).toBe(false);
+  expect(isTemporaryWorktreePath('/home/../tmp/tree', ['/tmp'], 'darwin')).toBe(true);
+  expect(() => isTemporaryWorktreePath('relative/tree', ['/tmp'], 'darwin')).toThrow();
+  expect(() => isTemporaryWorktreePath('/tmp/tree\0suffix', ['/tmp'], 'darwin')).toThrow();
   expect(() => isTemporaryWorktreePath('C:relative', ['C:/Temp'], 'win32')).toThrow();
 });
 

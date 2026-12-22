@@ -24,8 +24,6 @@ jobs:
         include:
           - os: macos-15
             target: macos-arm64
-          - os: ubuntu-24.04
-            target: linux-x64
           - os: windows-2025
             target: windows-x64
     runs-on: ${{ matrix.os }}
@@ -41,9 +39,6 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - if: runner.os == 'Linux'
-        name: Prepare Linux native qualification dependencies
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y build-essential bubblewrap xvfb
       - if: runner.os == 'Windows'
         name: Prepare installed Windows x64 Native compiler
         run: bun run scripts/release/prepare-windows-native-ci.ts
@@ -79,7 +74,7 @@ jobs:
       - name: Actual Terminal lifecycle and Web smoke
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/terminal-smoke.log "{0}"
         run: bun run release:smoke --directory dist/unified-terminal
-      - if: runner.os == 'macOS' || runner.os == 'Linux'
+      - if: runner.os == 'macOS'
         name: Actual installed Terminal CLI, TUI, upgrade, rollback and data retention
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/terminal-installed.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/terminal-bundle.test.ts
@@ -117,10 +112,6 @@ jobs:
           bun test --parallel=1 --max-concurrency=1
           tests/isolated/unified-agent/native-install-lifecycle.test.ts
           tests/isolated/unified-agent/cli-registration-lifecycle.test.ts
-      - if: runner.os == 'Linux'
-        name: Actual source-free Linux Native Main, upgrade, rollback, cold history and leases
-        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/linux-native-installed.log "{0}"
-        run: xvfb-run -a bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/native-install-lifecycle.test.ts
       - if: runner.os == 'macOS' || runner.os == 'Windows'
         name: Build the default desktop Native candidate
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/native-desktop-build.log "{0}"

@@ -25,7 +25,7 @@ interface ResourceSample {
 
 function fileDescriptorCount(): number | undefined {
   if (process.platform === 'win32') return undefined;
-  const directory = process.platform === 'linux' ? '/proc/self/fd' : '/dev/fd';
+  const directory = '/dev/fd';
   try {
     return readdirSync(directory).length;
   } catch {

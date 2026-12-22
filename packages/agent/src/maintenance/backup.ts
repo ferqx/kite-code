@@ -58,7 +58,7 @@ import {
 import { captureWorkingFiles, verifyWorkingFiles } from './working-files';
 
 function platform(): void {
-  if (!['darwin', 'linux', 'win32'].includes(process.platform))
+  if (!['darwin', 'win32'].includes(process.platform))
     throw new MaintenanceError('maintenance_platform_unsupported');
 }
 function sourceFiles(databasePath: string, signal?: AbortSignal) {

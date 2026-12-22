@@ -20,7 +20,7 @@ import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 
 const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 let root: string, service: string, daemonEntry: string, driver: string;
-const supportsDaemonFixture = ['darwin', 'linux'].includes(process.platform);
+const supportsDaemonFixture = process.platform === 'darwin';
 const nativeTest = supportsDaemonFixture ? test : test.skip;
 beforeAll(async () => {
   if (!supportsDaemonFixture) return;

@@ -1243,7 +1243,6 @@ export async function modelMessages(
         const { execution: starter, messageId } = start;
         const current = result.get(sourceId);
         const projected =
-          !observation &&
           current &&
           (await presentBackgroundShellCompletion({
             store: this.options.store,

@@ -49,7 +49,7 @@ let binding: Binding | undefined;
 function load(): Binding {
   if (binding) return binding;
   if (
-    !['darwin', 'linux', 'win32'].includes(process.platform) ||
+    !['darwin', 'win32'].includes(process.platform) ||
     !['x64', 'arm64'].includes(process.arch) ||
     (process.platform === 'win32' && process.arch !== 'x64')
   )

@@ -18,7 +18,7 @@ import {
 } from '../../src/daemon';
 
 const repository = resolve(import.meta.dir, '../../../..');
-const nativePlatform = ['darwin', 'linux'].includes(process.platform);
+const nativePlatform = process.platform === 'darwin';
 const nativeTest = nativePlatform ? test : test.skip;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 let root: string, artifact: string, entry: string;

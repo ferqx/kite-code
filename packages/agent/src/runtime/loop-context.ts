@@ -17,9 +17,10 @@ import type {
 } from '../context';
 import {
   contextBudgetBinding,
-  estimateModelContext,
+  contextCalibration,
   FinalContextBudgetRefusal,
   frozenModelInputLimit,
+  localContextTokens,
   type PreparedContextBudget,
   projectModelContextAsync,
   runtimeModelInputLimit,
@@ -46,7 +47,6 @@ import {
 } from '../model-body/image-delivery';
 import { refreshAgentInterruptResults } from '../model-result-presentation';
 import { createModelToolSurface } from '../model-tools';
-import { childDeadlineMessage } from '../run-budget-context';
 import {
   AgentError,
   type CommandRecord,
@@ -54,9 +54,7 @@ import {
   type Json,
   type OwnerRef,
   type RunRecord,
-  type SessionRecord,
 } from '../storage/types';
-import { appendChildCapacityNotice } from './capabilities';
 import { readMeasuredContinuationOutputs } from './context-estimates';
 import {
   type FileBatch,
@@ -67,6 +65,7 @@ import {
   rejectedContextOverflow,
 } from './contracts';
 import type { AgentRuntime } from './core';
+import { decisionBudgetRequest, type decisionNotices } from './decision-input';
 import { fileCallOrder, waitForFileCall } from './file-call-order';
 import { rememberMcpVisualReceipt } from './mcp-visual-receipt';
 
@@ -80,7 +79,6 @@ export function createLoopContext(
     model: ModelAdapter;
     modelId: string;
     orderedToolAdmission: boolean;
-    session: SessionRecord;
     inputVersion: number;
     capturedInputVersion: number;
     toolBatchActive: boolean;
@@ -107,6 +105,7 @@ export function createLoopContext(
     capturedRequests: Map<string, SourceRequest>;
     sourceSelection: ContextSourceSelection | undefined;
     childNaming: ContextSource | null;
+    notices: ReturnType<typeof decisionNotices>;
     restoredPlanProgressId: string;
     capture: (
       requests?: Iterable<SourceRequest>,
@@ -153,13 +152,11 @@ export function createLoopContext(
     isSkillRead: (definition: ToolDefinition | undefined, modelExecutionId: string) => boolean;
   },
 ) {
-  let acceptedCapacityScope: string | undefined;
   const {
     command,
     controller,
     resumed,
     orderedToolAdmission,
-    session,
     scope,
     readCapabilities,
     checkCapabilities,
@@ -506,6 +503,7 @@ export function createLoopContext(
         let wireWindow: ImageWindowScope | undefined;
         let selectedForRequest: LocalImageSource[] = [];
         let actual = current;
+        let calibration: Awaited<ReturnType<typeof contextCalibration>> | undefined;
         const query = localImages.size ? await windowQuery() : undefined;
         if (query && liveRun.recoveredContextRefreshOf)
           throw new AgentError('run_continuation_invalid');
@@ -734,44 +732,29 @@ export function createLoopContext(
                   scope.sessionPrefix?.appendInterruptUpdates(actual.messages, refreshed) ??
                   refreshed,
               };
-            if (liveRun.childNaming && this.options.readMaxConcurrentSubagents) {
-              actual = {
-                ...actual,
-                messages: appendChildCapacityNotice(
-                  actual.messages,
-                  this.childCapacityMessage(liveRun.run),
-                  acceptedCapacityScope !==
-                    JSON.stringify([
-                      liveRun.run.id,
-                      liveRun.run.contextSelectionId,
-                      liveRun.modelId,
-                    ]),
-                ),
-              };
-            } else if (session.parentSessionId !== null && !wireWindow) {
-              const deadline = childDeadlineMessage(
-                liveRun.run.id,
-                liveRun.run.deadlineAt,
-                Date.now(),
-              );
-              if (deadline) actual = { ...actual, messages: [...actual.messages, deadline] };
-            }
+            const withNotices = liveRun.notices.append(
+              actual.messages,
+              liveRun.run,
+              liveRun.modelId,
+              !!wireWindow,
+            );
+            if (withNotices !== actual.messages) actual = { ...actual, messages: withNotices };
           }
           const usableInput = runtimeModelInputLimit(
             liveRun.run.configuration,
             liveRun.modelId,
             liveRun.windowBudget?.usableInputTokens,
           );
+          calibration =
+            overflowRecovery || usableInput !== undefined
+              ? await contextCalibration(this.options.store, liveRun.run, actual.modelId)
+              : undefined;
           let preparedContextBudget: PreparedContextBudget | undefined;
           if (overflowRecovery || usableInput !== undefined) {
-            const surface = createModelToolSurface(actual, scope.bindings.tools);
-            const sizedRequest = surface.request;
-            if (scope.sessionPrefix)
-              sizedRequest.tools = [...scope.sessionPrefix.budgetTools(surface, scope.bindings)];
+            const sizedRequest = decisionBudgetRequest(actual, scope);
             if (
               overflowRecovery &&
-              estimateModelContext(sizedRequest).estimate.totalInputTokens >=
-                overflowRecovery.inputTokens
+              localContextTokens(sizedRequest, calibration) >= overflowRecovery.inputTokens
             )
               throw new AgentError('model_context_overflow');
             if (usableInput !== undefined) {
@@ -797,6 +780,7 @@ export function createLoopContext(
                 baseline,
                 signal,
                 measuredOutputs,
+                calibration,
               );
               preparedContextBudget = freeze({
                 binding: contextBudgetBinding(liveRun.run, prepared.modelId, usableInput),
@@ -837,11 +821,7 @@ export function createLoopContext(
               : undefined,
           );
           if (liveRun.childNaming && this.options.readMaxConcurrentSubagents)
-            acceptedCapacityScope = JSON.stringify([
-              liveRun.run.id,
-              liveRun.run.contextSelectionId,
-              liveRun.modelId,
-            ]);
+            liveRun.notices.accept(liveRun.run, liveRun.modelId);
           rememberMcpVisualReceipt(
             liveRun.historySnapshot.mcpVisualReceipt,
             liveRun.run,
@@ -907,10 +887,13 @@ export function createLoopContext(
               throw new AgentError('model_context_overflow');
             overflowRecovery = {
               executionId: actual.requestId,
-              inputTokens: estimateModelContext({
-                ...createModelToolSurface(actual, scope.bindings.tools).request,
-                ...(scope.sessionPrefix?.tools ? { tools: scope.sessionPrefix.tools } : {}),
-              }).estimate.totalInputTokens,
+              inputTokens: localContextTokens(
+                {
+                  ...createModelToolSurface(actual, scope.bindings.tools).request,
+                  ...(scope.sessionPrefix?.tools ? { tools: scope.sessionPrefix.tools } : {}),
+                },
+                calibration,
+              ),
             };
             current = {
               ...current,

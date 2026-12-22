@@ -25,7 +25,7 @@ export default {
   'files': '檔案',
   'none': '無',
   'attachmentDraftSaveUnconfirmedReopenChatAnd':
-    '附件草稿尚未確認儲存，請重新開啟對話核對後再傳送。',
+    '附件草稿尚未確認儲存。關閉視窗可能遺失未傳送的附件。',
   'file404': '檔案 404',
   'attachmentExpiredRemoveAndAddAgain': '附件已失效，請移除後重新添加。',
   'windowAttachmentLimitReachedRemoveAttachmentsIn':
@@ -70,7 +70,7 @@ export default {
   'anotherFirstMessageIsUnconfirmedNotSent':
     '另一條新對話的首條訊息尚未確認。這條訊息未傳送，草稿已保留。',
   'draftSaveUnconfirmedNotSentKeepContent':
-    '草稿尚未確認儲存，訊息沒有傳送。請保留目前內容，重新開啟對話核對後重試。',
+    '草稿尚未確認儲存，訊息沒有傳送。請保留目前視窗，核對內容後重試。',
   'sessionCreatedFirstInputNotSentRetryHere':
     '對話已建立，但第一則訊息未送出。在此重試會繼續使用原對話。',
   'sendFailedSavedCredentialUnavailable':
@@ -285,7 +285,6 @@ export default {
   'nextContextEstimateUsage': '下次請求上下文估算',
   'lastActualContextUnavailable': '上次實際輸入 {0}；下次估算未知；{1}',
   'estimatedContext': '上下文估算 {0}；{1}',
-  'reportedContext': '上下文實測基準 + 增量估算 {0}；{1}',
   'cacheHitRate': '快取命中率',
   'noData': '暫無資料',
   'totalHitsInputTokens': '累計命中 {0} / 輸入 {1} tokens',

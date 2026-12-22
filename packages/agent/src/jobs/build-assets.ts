@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { buildShellSupervisor } from './build-shell-supervisor';
 import { buildWindowsStartupWorktreeGuardian } from './build-windows-startup-worktree-guardian';
@@ -31,56 +31,18 @@ if (process.platform === 'win32') {
     ],
     ['ktipc.dll', resolve(root, 'native/windows-msys-compat/target/release/ktipc.dll')],
   ] as const) {
-    copyFileSync(source, resolve(output, name));
-    files[name] = createHash('sha256').update(readFileSync(source)).digest('hex');
+    const target = resolve(output, name);
+    copyFileSync(source, target);
+    if (name === 'kite-windows-runner.exe') {
+      const { brandWindowsExecutable } = await import(
+        '../../../../scripts/release/windows-executable-icon'
+      );
+      brandWindowsExecutable(target, 'runner');
+    }
+    files[name] = createHash('sha256').update(readFileSync(target)).digest('hex');
   }
   writeFileSync(
     resolve(output, 'manifest.json'),
     `${JSON.stringify({ protocol: 7, runtime: 'windows-restricted-token', files }, null, 2)}\n`,
   );
-}
-
-// This is a build-time dependency. Installed Jobs use this exact sealed ELF,
-// never a compiler or a source fallback on the user's machine.
-if (process.platform === 'linux') {
-  if (!['x64', 'arm64'].includes(process.arch)) throw Error('linux_shell_arch_unsupported');
-  const compiler = Bun.which(process.env.CC ?? 'cc');
-  if (!compiler) throw Error('linux_shell_compiler_unavailable');
-  const output = resolve(destination, 'linux-shell-init');
-  const compiled = Bun.spawnSync(
-    [
-      compiler,
-      '-std=c11',
-      '-O2',
-      '-Wall',
-      '-Wextra',
-      '-Werror',
-      '-fstack-protector-strong',
-      '-D_FORTIFY_SOURCE=2',
-      '-fPIE',
-      '-pie',
-      '-Wl,-z,relro,-z,now',
-      resolve(import.meta.dir, '../../native/linux-shell-init.c'),
-      '-o',
-      output,
-    ],
-    { stdout: 'inherit', stderr: 'inherit' },
-  );
-  try {
-    if (compiled.exitCode !== 0) throw Error('linux_shell_init_build_failed');
-    const bytes = readFileSync(output);
-    if (
-      bytes.length < 64 ||
-      !bytes.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) ||
-      bytes[4] !== 2 ||
-      bytes[5] !== 1 ||
-      ![2, 3].includes(bytes.readUInt16LE(16)) ||
-      bytes.readUInt16LE(18) !== (process.arch === 'x64' ? 62 : 183)
-    )
-      throw Error('linux_shell_init_invalid_elf');
-    chmodSync(output, 0o755);
-  } catch (error) {
-    rmSync(output, { force: true });
-    throw error;
-  }
 }

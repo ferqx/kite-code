@@ -25,7 +25,7 @@ export default {
   'files': '文件',
   'none': '无',
   'attachmentDraftSaveUnconfirmedReopenChatAnd':
-    '附件草稿尚未确认保存，请重新打开会话核对后再发送。',
+    '附件草稿尚未确认保存。关闭窗口可能丢失未发送的附件。',
   'file404': '文件 404',
   'attachmentExpiredRemoveAndAddAgain': '附件已失效，请移除后重新添加。',
   'windowAttachmentLimitReachedRemoveAttachmentsIn':
@@ -69,7 +69,7 @@ export default {
   'anotherFirstMessageIsUnconfirmedNotSent':
     '另一条新对话的首条消息尚未确认。这条消息未发送，草稿已保留。',
   'draftSaveUnconfirmedNotSentKeepContent':
-    '草稿尚未确认保存，消息没有发送。请保留当前内容，重新打开会话核对后重试。',
+    '草稿尚未确认保存，消息没有发送。请保留当前窗口，核对内容后重试。',
   'sessionCreatedFirstInputNotSentRetryHere':
     '会话已创建，但首条消息未发送。在此重试会继续使用原会话。',
   'sendFailedSavedCredentialUnavailable':
@@ -284,7 +284,6 @@ export default {
   'nextContextEstimateUsage': '下次请求上下文估算',
   'lastActualContextUnavailable': '上次实际输入 {0}；下次估算未知；{1}',
   'estimatedContext': '上下文估算 {0}；{1}',
-  'reportedContext': '上下文实测基线 + 增量估算 {0}；{1}',
   'cacheHitRate': '缓存命中率',
   'noData': '暂无数据',
   'totalHitsInputTokens': '累计命中 {0} / 输入 {1} tokens',

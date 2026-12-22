@@ -1,7 +1,11 @@
 import type { AgentRuntime } from '@kite-ai/agent';
 import type { z } from 'zod';
 import { HttpFailure, sessionExportQuery } from './http/request-validation';
-import { apiSchemas, schemas } from './http/schema';
+import {
+  ConversationWindowQuerySchema,
+  ConversationWindowSchema,
+} from './http/schema/conversation';
+import { schemas } from './http/schema/conversation-records';
 import { deferredHistoryText } from './message-preview';
 import { executionResponse, messageResponse } from './message-response';
 
@@ -23,7 +27,7 @@ export async function conversationWindowResponse(
     storeId,
     limit = 48,
     ...query
-  } = sessionExportQuery(queries, apiSchemas.ConversationWindowQuery);
+  } = sessionExportQuery(queries, ConversationWindowQuerySchema);
   if (
     (query.beforeSeq !== undefined &&
       (query.anchor !== undefined ||
@@ -76,7 +80,7 @@ export async function conversationWindowResponse(
     runs: [] as z.infer<typeof schemas.Run>[],
     models: [] as z.infer<typeof schemas.Execution>[],
     reviews: [] as z.infer<typeof schemas.Interaction>[],
-    tools: [] as z.infer<typeof apiSchemas.ConversationWindow>['tools'],
+    tools: [] as z.infer<typeof ConversationWindowSchema>['tools'],
   };
   const includedRuns = new Set<string>();
   const runKey = (message: (typeof page.messages)[number]) => {
@@ -191,7 +195,7 @@ export async function conversationWindowResponse(
   const outputs =
     snapshot.outputs === undefined
       ? undefined
-      : apiSchemas.ConversationWindow.shape.outputs.safeParse(
+      : ConversationWindowSchema.shape.outputs.safeParse(
           snapshot.outputs.filter((source) => includedRuns.has(source.turnRunId)),
         ).data;
   const outputBytes = outputs ? Buffer.byteLength(JSON.stringify(outputs)) : 0;

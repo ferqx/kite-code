@@ -53,7 +53,10 @@ const windowsCases = [
 ] as const;
 const cases: readonly (readonly [string, 'host' | 'actions' | 'sources' | 'associations'])[] =
   process.platform === 'darwin'
-    ? [['preview Open menu changes associated apps when switching file types', 'associations']]
+    ? [
+        ['preview Open menu changes associated apps when switching file types', 'associations'],
+        ['Excel reply and upload previews submit their exact selection', 'sources'],
+      ]
     : windowsCases;
 test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(cases)(
   '%s',
@@ -140,6 +143,8 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
         define: { 'process.env.NODE_ENV': '"production"' },
         build: {
           target: 'es2022',
+          // The isolated Office host does not load the Markdown diagram renderer.
+          rollupOptions: { external: ['mermaid'] },
           outDir: root,
           emptyOutDir: false,
           lib: {

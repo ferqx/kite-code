@@ -34,6 +34,7 @@ export type { ModelBodyReference } from './model-body';
 export { modelHistory } from './model-context';
 export type { ModelInputMetadata, ModelRequestMetadata } from './model-snapshot';
 export * from './output-files';
+export { createAgentLoopScheduler } from './run-loop-scheduler';
 export { agentLoopThreadAsset, openAgentLoopThread } from './run-loop-thread';
 export {
   type AfterTurnPolicy,

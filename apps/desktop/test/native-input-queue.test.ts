@@ -7,9 +7,15 @@ import {
   type ReorderPendingInputsRequest,
   type WithdrawPendingInputRequest,
 } from '@kite-ai/client';
-import { callerDigest } from '../electron/caller-journal';
+import {
+  callerDigest,
+  callerMetadata,
+  NativeCallerJournal,
+  nativeDraftProof,
+} from '../electron/caller-journal';
 import { NativeInputQueue } from '../electron/native-input-queue';
 import { decodeNativeRequest } from '../electron/native-ipc';
+import { composeBrowserDraft, referenceSpan } from '../src/browser-annotation-content';
 import { memoryPrivateData } from './private-data.fixture';
 
 const revision = 'a'.repeat(64);
@@ -645,4 +651,70 @@ test('changed paging revision, stale history, late reads, root identity and unav
   h.setScope({ storeId: 'other' });
   await expect(foreign.read(read)).rejects.toThrow('input_queue_observation_unavailable');
   expect(h.queries).toEqual([]);
+});
+
+test.each([
+  '',
+  '提示词',
+])('withdraw keeps structured references separate from prompt %s', async (content) => {
+  const f = fixture();
+  const references = [
+    {
+      id: 'ref',
+      comment: '评论',
+      source: {
+        kind: 'message' as const,
+        messageId: 'prior',
+        quote: '原文',
+        start: 0,
+        end: 2,
+        before: '',
+        after: '',
+      },
+    },
+  ];
+  const document = { content, references };
+  const projected = composeBrowserDraft(document);
+  const item = pending('first');
+  item.kind = 'input.follow_up';
+  item.request = {
+    kind: 'input.follow_up',
+    content: projected,
+    afterRunId: null,
+    contextSelectionId: 'context',
+  };
+  f.setCommands([item]);
+  const draft = f.data.save(
+    { storeId: 'store', workspaceId: 'workspace', rootSessionId: 'session' },
+    0,
+    content,
+    [],
+    0,
+    [],
+    references,
+  );
+  f.client.getView = f.client.getSessionState as unknown as AgentClient['getView'];
+  const prepared = await new NativeCallerJournal(f.client, f.data).prepare(
+    'session',
+    { ...item.request, commandId: 'first', expectedStoreId: 'store' },
+    nativeDraftProof(draft),
+    undefined,
+    undefined,
+    referenceSpan(document),
+  );
+  expect(callerMetadata(prepared)).not.toHaveProperty('queuedReferences');
+  const owner = f.create();
+  const observed = await owner.read(read);
+  expect(observed.entries[0]).toMatchObject({
+    editable: true,
+    referenceSpan: referenceSpan(document),
+  });
+  const result = await owner.mutate({
+    method: 'input.queue.withdraw',
+    generation: 1,
+    observationId: observed.observationId,
+    targetCommandId: 'first',
+    purpose: 'edit',
+  });
+  expect(result).toMatchObject({ phase: 'applied', text: content, references });
 });

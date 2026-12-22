@@ -166,6 +166,20 @@ function FormRows({
   return (
     <section className="provider-form-section mcp-form-rows" aria-label={label}>
       <h4>{label}</h4>
+      <Button
+        ref={add}
+        type="button"
+        className="provider-button mcp-form-add"
+        disabled={disabled || rows.length >= 64}
+        onClick={() =>
+          onChange([
+            ...rows,
+            { id: Math.max(0, ...rows.map((row) => row.id)) + 1, key: '', value: '' },
+          ])
+        }
+      >
+        ＋ {addLabel}
+      </Button>
       {rows.map((row, index) => (
         <div className={`mcp-form-row${pair ? ' is-pair' : ''}`} key={row.id}>
           {pair && (
@@ -210,20 +224,6 @@ function FormRows({
           </Button>
         </div>
       ))}
-      <Button
-        ref={add}
-        type="button"
-        className="provider-button mcp-form-add"
-        disabled={disabled || rows.length >= 64}
-        onClick={() =>
-          onChange([
-            ...rows,
-            { id: Math.max(0, ...rows.map((row) => row.id)) + 1, key: '', value: '' },
-          ])
-        }
-      >
-        ＋ {addLabel}
-      </Button>
       {help && <p className="provider-field-help">{help}</p>}
     </section>
   );
@@ -350,48 +350,52 @@ export function NativeMcpAddFields({
         </>
       ) : (
         <>
-          <label className="provider-field" htmlFor={`${fieldId}-auth`}>
-            {settingsCopy('mcpAuthMode')}
-            <NativeSettingsSelect
-              id={`${fieldId}-auth`}
-              aria-label={settingsCopy('mcpAuthMode')}
-              disabled={disabled}
-              value={mode}
-              onValueChange={(value) =>
-                onChange({
-                  ...draft,
-                  mode: value as McpAuthMode,
-                  bearerTokenEnv: '',
-                  headersFromEnv:
-                    value === 'apiKey' ? [{ id: 0, key: 'X-API-Key', value: '' }] : [],
-                })
-              }
-              options={[
-                { value: 'auto', label: settingsCopy('mcpAutomatic') },
-                { value: 'none', label: settingsCopy('mcpNoAuth') },
-                { value: 'oauth', label: 'OAuth' },
-                { value: 'bearer', label: 'Bearer' },
-                { value: 'apiKey', label: 'API Key' },
-                { value: 'custom', label: settingsCopy('mcpCustomHeaders') },
-              ]}
-            />
-          </label>
-          {(mode === 'auto' || mode === 'bearer') && (
-            <section className="provider-form-section">
-              <label className="provider-field" htmlFor={`${fieldId}-bearer`}>
-                {settingsCopy('bearerTokenVariable')}
-                <Input
-                  id={`${fieldId}-bearer`}
-                  aria-label={settingsCopy('bearerTokenVariable')}
-                  placeholder={settingsCopy('mcpbearertokenOptional')}
+          <section className="provider-form-section">
+            <div className="provider-form-grid mcp-auth-fields">
+              <label className="provider-field" htmlFor={`${fieldId}-auth`}>
+                {settingsCopy('mcpAuthMode')}
+                <NativeSettingsSelect
+                  id={`${fieldId}-auth`}
+                  aria-label={settingsCopy('mcpAuthMode')}
                   disabled={disabled}
-                  value={draft.bearerTokenEnv}
-                  onChange={(event) => update('bearerTokenEnv', event.target.value)}
+                  value={mode}
+                  onValueChange={(value) =>
+                    onChange({
+                      ...draft,
+                      mode: value as McpAuthMode,
+                      bearerTokenEnv: '',
+                      headersFromEnv:
+                        value === 'apiKey' ? [{ id: 0, key: 'X-API-Key', value: '' }] : [],
+                    })
+                  }
+                  options={[
+                    { value: 'auto', label: settingsCopy('mcpAutomatic') },
+                    { value: 'none', label: settingsCopy('mcpNoAuth') },
+                    { value: 'oauth', label: 'OAuth' },
+                    { value: 'bearer', label: 'Bearer' },
+                    { value: 'apiKey', label: 'API Key' },
+                    { value: 'custom', label: settingsCopy('mcpCustomHeaders') },
+                  ]}
                 />
               </label>
+              {(mode === 'auto' || mode === 'bearer') && (
+                <label className="provider-field" htmlFor={`${fieldId}-bearer`}>
+                  {settingsCopy('bearerTokenVariable')}
+                  <Input
+                    id={`${fieldId}-bearer`}
+                    aria-label={settingsCopy('bearerTokenVariable')}
+                    placeholder={settingsCopy('mcpbearertokenOptional')}
+                    disabled={disabled}
+                    value={draft.bearerTokenEnv}
+                    onChange={(event) => update('bearerTokenEnv', event.target.value)}
+                  />
+                </label>
+              )}
+            </div>
+            {(mode === 'auto' || mode === 'bearer') && (
               <p className="provider-field-help">{settingsCopy('enterTokenVariableNameReadOn')}</p>
-            </section>
-          )}
+            )}
+          </section>
           <FormRows
             kind="headers"
             rows={draft.headers}

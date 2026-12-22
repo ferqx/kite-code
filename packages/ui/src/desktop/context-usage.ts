@@ -20,17 +20,21 @@ export type ContextUsage = Readonly<
   }
 >;
 
-const percentFormat = () =>
-  new Intl.NumberFormat(currentLanguage(), {
+const percentFormat = (locale = currentLanguage()) =>
+  new Intl.NumberFormat(locale, {
     maximumFractionDigits: 1,
     style: 'percent',
   });
 
-export function formatContextPercentage(fraction: number): string {
-  return percentFormat().format(fraction);
+export function formatContextPercentage(fraction: number, locale = currentLanguage()): string {
+  return percentFormat(locale).format(fraction);
 }
 
-export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
+export function describeContextUsage(
+  usage?: ContextUsage,
+  loading?: boolean,
+  locale = currentLanguage(),
+) {
   const forecastUnavailable = usage?.forecastUnavailable === true;
   const input = forecastUnavailable ? usage?.lastActualInput?.inputTokens : usage?.totalInputTokens;
   const modelWindow = usage?.contextWindowTokens;
@@ -41,7 +45,7 @@ export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
       : undefined;
   const percentage =
     used !== undefined && capacity !== undefined
-      ? displayText('activity', 'about', [formatContextPercentage(used / capacity)])
+      ? displayText('activity', 'about', [formatContextPercentage(used / capacity, locale)])
       : undefined;
   const meterValue =
     used !== undefined && capacity !== undefined ? Math.min(used, capacity) : undefined;
@@ -83,9 +87,7 @@ export function describeContextUsage(usage?: ContextUsage, loading?: boolean) {
         ? 'lastActualTotalTokens'
         : previousEstimate
           ? 'previousEstimatedTotalTokens'
-          : usage?.reportedBaseline
-            ? 'reportedTotalTokens'
-            : 'estimatedTotalTokens',
+          : 'contextTokenCounts',
       [usedLabel, capacityLabel],
     ),
     exactTokens: `${used ?? displayText('activity', 'unknown')} / ${capacity ?? displayText('activity', 'unknown')} tokens`,

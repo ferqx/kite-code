@@ -9,10 +9,9 @@ network boundary、TUI/CLI composition root、Skill/local stdio MCP child 或平
 
 三平台 PR 的执行边界反例、平台诊断及源 head 发布候选分别有独立检查；手动平台验证和每次发布候选检查执行 formal verifier。搬迁时按候选清单重建必需的空资产目录（含 Git hooks），复制后重新核对整个闭包。产物位置及当前未获资格的原因见[Agent CI 矩阵](../../tests/agent-ci-coverage.md)。
 
-新建候选的 Shell、浏览器和其他辅助进程由 Electron Node 配套 Service 管理。Bun 继续用于依赖准备、构建和测试。macOS arm64 已实际核对受管 Shell 和浏览器的调用与退出。Windows x64 本机已核 Terminal 内 Node、Runner V7 和原 Job 的工作区写入、外部写入拒绝与清理。Linux 的 Node 制品仍待原生验证。本页的 Bun 进程证据对应当时的制品和实现。 [Windows Shell](windows-shell-sandbox.md) · [当前发布范围](release-control.md)
+新建候选的 Shell、浏览器和其他辅助进程由 Electron Node 配套 Service 管理。Bun 继续用于依赖准备、构建和测试。macOS arm64 已实际核对受管 Shell 和浏览器的调用与退出。Windows x64 本机已核 Terminal 内 Node、Runner V7 和原 Job 的工作区写入、外部写入拒绝与清理。本页的 Bun 进程证据对应当时的制品和实现。 [Windows Shell](windows-shell-sandbox.md) · [当前发布范围](release-control.md)
 
 2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
-
 
 2026-11-02：Skill Workflow 的执行实现、工具及客户端激活入口已退役，旧 flags 和核验／补偿资格不再代表可启用的运行能力。保留的历史证据不提升其他平台或正式发布资格；普通 Skill 知识、MCP、Shell、取消／未知效果及现行安全门禁继续按各自 owner 核验。当前范围见[执行边界](unified-agent-boundary.md#skill-workflow-的执行边界)。
 
@@ -20,13 +19,11 @@ network boundary、TUI/CLI composition root、Skill/local stdio MCP child 或平
 
 CLI/TUI/Service 与平台/execution/release workflow 已选择新完整 Terminal/Native 闭包。macOS 默认 Shell 现选择宿主 Seatbelt/launchd resource coalition，允许 fork 并核完整 setsid/orphan 后代；Files 保准确 runtimeAssets 与原权限/read-set。非 Full/Full、私有根/祖先、网络及停止的实际范围归 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)及[执行边界](execution-boundary.md)。显式 POSIX 和固定 confined 保各自合同，不能互借资格。
 
-Linux 默认 Shell 已接 Bubblewrap、固定 C init 和原 PID namespace。构建在 Linux 生成并核对准确架构的 ELF，装配时封存候选的 Electron、Shell、Bubblewrap 和 init，派发前复核原字节与实际定义 scope。缺少资产或后端时拒绝派发。Profile Skill 的准确原目录只读投影已接 macOS／Linux 源码，macOS 正式 verifier 已迁入完整 coalition。来源读取例外、祖先与 native exec-map 保护由 Jobs owner 维护。 [Profile Skill 来源](../../packages/agent/src/jobs/README.md#profile-skill-的准确只读来源) · [Linux 宿主](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)
-
-Linux 实现、限定原生证据与剩余资格归[Jobs owner](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)。2026-11-11 的 x64 非root／Bubblewrap0.12.0 整文件通过覆盖本次 mount namespace owner 修复及其列明文件、网络、全树、PTY边界；[原生 Shell 验收](../../packages/agent/test/isolated/jobs/linux-native-shell.test.ts)通过不代表其他架构、root、安装产品完整链或 production qualification。init 只在 P 接纳后复制既有 mount view到当前user namespace所有的新mount namespace，再保原seal和清cap，失败仍unknown且不启动业务；不移除 `--dev`、不忽略EPERM、不扩大Full权限。[正式 Workflow 历史整例](https://github.com/ferqx/kite-code/blob/840f71b315e5b2a48f370449ddb3dd5048dfdee8/apps/service/test/isolated/skill-workflow-profile-host.test.ts)不成为已退役入口的新资格。Linux缺compiler／Bubblewrap或真实失败必须失败，不能availability skip；formal门禁、空production support set和RSS／完整观测门禁保持。
+当前仅支持 Windows 和 macOS。Linux 的 Shell、MCP stdio、独立浏览器、原生构建及安装目标已移除。旧记录仅保留解码和终态判断，不能用于启动新进程。
 
 Windows Job 使用无账户受限令牌与原生 Job。桌面 Service 自动优先完整 Git Bash，明确未发现时选择系统 Windows PowerShell 5.1。核验可用的本机 PowerShell 7 可在桌面设置中选择。安装及发布验证的实际范围见 [Windows active](windows-shell-sandbox.md)。上述 Workflow verifier／补偿保留历史证据。
 
-新[平台 probe](../../scripts/release/unified-platform-probe.ts)实际运行 Source 外的完整 candidate，核 Files、准确 SQLite、实际 PID、两个独立 SH、原 Run 及 cleanup；macOS 另核真实默认 Shell 的原 execution/output hash、全树停止和 cold 同结果/零重放。diagnostic 通过只证明列明范围；资源与跨平台仍缺资格，formal verifier 继续拒 `default_effectful_platform_not_qualified`，productionQualified/effectfulQualified 保持 false。新三 OS workflow 保 actual producer、原 head/clean-source、固定 Bun/actions 与失败上传；用户已确认 Win/Linux 验证留到重构完成后的 GitHub Actions，本机不再等待或安装这两个环境，也未 dispatch workflow。未在对应 OS 执行不取得其资格。
+新[平台 probe](../../scripts/release/unified-platform-probe.ts)实际运行 Source 外的完整 candidate，核 Files、准确 SQLite、实际 PID、两个独立 SH、原 Run 及 cleanup；macOS 另核真实默认 Shell 的原 execution/output hash、全树停止和 cold 同结果/零重放。diagnostic 通过只证明列明范围；资源与跨平台仍缺资格，formal verifier 继续拒 `default_effectful_platform_not_qualified`，productionQualified/effectfulQualified 保持 false。新三 OS workflow 保 actual producer、原 head/clean-source、固定 Bun/actions 与失败上传；用户已确认 Windows 验证留到重构完成后的 GitHub Actions，本机不再等待或安装这两个环境，也未 dispatch workflow。未在对应 OS 执行不取得其资格。
 
 Windows private Profile/Store/config native实现与普通Workspace scope的边界见[路径owner](../../packages/agent/src/platform/windows-path-security.README.md)；本机POSIX邻接不证明Windows。Windows ArtifactStore 已接入原生 x64 HANDLE 流读写、私有 temporary、protected FR 发布与完整 hash 校验，实际原生执行仍待资格，见[Artifact owner](../../packages/agent/src/artifacts/README.md)。Windows candidate public scope 的 root/parent 多ACE政策与祖先原HANDLE已实现，3个原生场景仍未本机执行。
 
@@ -34,13 +31,11 @@ Windows managed Native 的原生 C 前门以首装候选的 Electron Node 启动
 
 Windows stdio MCP 同一正式 Source／connection Job／Tool caller 已接[独立原 Job 后端](../../packages/agent/src/mcp/README.md#windows-stdio-所属-job)源码和 closed v3。绝对 native executable、创建前 Job 归属、原 HANDLE／FILETIME／空树和实际关闭是其准确合同；它不提供 Shell 文件／网络隔离、不覆盖外部系统 broker 代启动，也不计为全部 Runtime 后代观测。本机 ABI mock、macOS 封装消费者及静态构建不代 Windows native资格；Shell 后端与本机原生验证单独归 [Windows active](windows-shell-sandbox.md)，原 RSS／完整观测门禁继续保留。
 
-Linux stdio MCP 的同一正式 Source／connection Job／SDK Tool 已接[独立原 namespace 后端](../../packages/agent/src/mcp/README.md#linux-stdio-所属-namespace)与 closed v4 源码，直接执行原程序，保原 host 文件／设备／网络及完整 stdout／stdin。构建生成封存 ELF，正式资产最后 wire 复核及 unknown Profile 关闭门禁已有接线；原树 wait／ECHILD、pidfd 死亡、wrapper 实际关闭与全部 FD 证明仍须对应 Linux 原生验收。本机控制流、macOS 封装邻接与冷纯解码不计平台支持、全部 Runtime 观测或阶段退出；RSS／观测及原 formal 拒绝继续保留。
-
 [transport workflow](../../.github/workflows/runtime-transport-qualification.yml)已接入这五项强制后端案例，并与 release 共用[预装 MSVC/SDK 准备](../../scripts/release/prepare-windows-native-ci.ts)；准确 source head、固定 x64 编译器、环境字节及准备早于消费由[CI反例](../../tests/integration/scripts/unified-ci.test.ts)和[纯准备合同](../../tests/isolated/unified-agent/windows-native-ci.test.ts)核验。缺后端、编译器或 ABI 在 Windows 上失败，只有非 Windows 平台条件才跳过其原生案例。这是接线与本机负例证据，仍不宣称实际 Windows syscall、Native 启动或三平台资格。
 
-正式 Shell 共用三策略与独立 filesystem/network 请求语义。macOS 的 Seatbelt 已实际验证，Linux 源码接到 Bubblewrap 与 C socket/socketpair filter。Windows x64 Service 使用 Runner V7，Git Bash、Windows PowerShell 5.1 与已核实的本机 PowerShell 7 使用对应语法解析器。平台 workflow 包含原/native Shell、共享审批/解析和真实 `web_fetch` 准入测试。执行、审批及生命周期验证范围见 [Windows active](windows-shell-sandbox.md)。各平台安装、RSS、完整观测和正式阶段门禁分别核验。
+正式 Shell 共用三策略与独立 filesystem/network 请求语义。macOS 的 Seatbelt 已实际验证。Windows x64 Service 使用 Runner V7，Git Bash、Windows PowerShell 5.1 与已核实的本机 PowerShell 7 使用对应语法解析器。平台 workflow 包含原/native Shell、共享审批/解析和真实 `web_fetch` 准入测试。执行、审批及生命周期验证范围见 [Windows active](windows-shell-sandbox.md)。各平台安装、RSS、完整观测和正式阶段门禁分别核验。
 
-TUI 的 Workspace 文件候选现分派到私有 POSIX FD／Windows HANDLE 只读端口；公共 scope、完整分页、实际 `.gitignore`、取消和不读候选正文保持。它不使用 Shell 执行权限，也不导出 Agent 的私有 Files I/O。[CLI owner](../../apps/cli/README.md#开发-tui-workspace-文件候选)记录实际平台范围；完整候选、目录记录和平台原生测试在 transport 中分别运行，早于 Shell 权限例。源码与本机 POSIX 结果不改变 Windows/Linux 原生、RSS、完整观测或正式阶段门禁。
+TUI 的 Workspace 文件候选现分派到私有 POSIX FD／Windows HANDLE 只读端口；公共 scope、完整分页、实际 `.gitignore`、取消和不读候选正文保持。它不使用 Shell 执行权限，也不导出 Agent 的私有 Files I/O。[CLI owner](../../apps/cli/README.md#开发-tui-workspace-文件候选)记录实际平台范围；完整候选、目录记录和平台原生测试在 transport 中分别运行，早于 Shell 权限例。源码与本机 POSIX 结果不改变 Windows 原生、RSS、完整观测或正式阶段门禁。
 
 ## 历史实现与仍适用的安全约束
 
@@ -68,7 +63,7 @@ Accept/Auto 进入 user/reviewer queue。Plan + Full 直接执行 Full scope 但
 `sandbox_denied`，不换更宽 backend replay；只有 typed `backend_unavailable + pre_dispatch + cleanupConfirmed` 才允许一次 host
 availability。
 
-这组 filesystem scope 表示写入上限。无 release-pinned `ExecutionBoundary` 的开发期 Native Shell 使用广泛只读文件视图；带 sealed boundary 的生产路径仍使用精确读取 roots。macOS Seatbelt 对 broad read 保留可执行映射和 Host-control 限制，批准 IP 网络也不开放 Unix socket；Linux bubblewrap 先只读挂载 `/`，再覆盖可写 Workspace/runtime、隔离 `/tmp` 和 Host-control 遮蔽，并要求拦截 AF_UNIX 的 seccomp helper。缺少 helper 时在启动用户命令前拒绝 broad Native Shell。Windows direct restricted-token 维持现有读取能力。这一开发策略不构成 production qualification 证据。
+这组 filesystem scope 表示写入上限。无 release-pinned `ExecutionBoundary` 的开发期 Native Shell 使用广泛只读文件视图；带 sealed boundary 的生产路径仍使用精确读取 roots。macOS Seatbelt 对 broad read 保留可执行映射和 Host-control 限制，批准 IP 网络也不开放 Unix socket。Windows direct restricted-token 维持现有读取能力。这一开发策略不构成 production qualification 证据。
 
 ## 当前支持集合
 
@@ -76,7 +71,7 @@ availability。
 关闭。[Agent Note 0068](../../.agents/notes/implemented/process/2026-08-04-single-maintainer-open-source-first-release.md) 明确该空集合只阻止对应 Shell、writer、MCP write、effectful Skill 等能力，不再阻止
 生成和安装普通开源 TUI/CLI 候选包。候选包与 effectful capability 支持声明是两个独立结论：
 
-Windows、Linux 与 macOS 的普通候选资格覆盖安装、启动、进程和相应入口的 PTY，并按相应平台核验路径、ACL 和 keyring。Shell、writer、Skill child 或 local stdio MCP 各自依据原生隔离证据取得执行资格。当前工作流及 Bun 构建基线见发布边界。下文旧 App Server 与 Bun standalone 的运行记录对应迁移前的候选。Docker、WSL2 和架构模拟只作开发预检。 [平台与完成约束](release-control.md#平台与完成约束)
+Windows 与 macOS 的普通候选资格覆盖安装、启动、进程和相应入口的 PTY，并按相应平台核验路径、ACL 和 keyring。Shell、writer、Skill child 或 local stdio MCP 各自依据原生隔离证据取得执行资格。当前工作流及 Bun 构建基线见发布边界。下文旧 App Server 与 Bun standalone 的运行记录对应迁移前的候选。Docker、WSL2 和架构模拟只作开发预检。 [平台与完成约束](release-control.md#平台与完成约束)
 
 Local Runtime Service不扩大该production effectful支持集合。shipped terminal consumer仍只有本地TUI与用户在场的
 foreground CLI；二者默认通过parent-owned stdio App Server进入`apps/kite-service`的Host/Store/Builtin composition，显式`--server`可改连
@@ -136,7 +131,7 @@ scope。它不是 startup downgrade、host Shell 或 native failure replay；三
 且进程、网络与资源 sandbox 继续有效。此能力不能写入 capability probe 的静态 enforced 项，也不能
 改变下表或 D-04 production support verdict。
 
-[Agent Note 0077](../../.agents/notes/implemented/simplification/2026-08-08-unified-sandbox-startup-downgrade.md)、[Agent Note 0080](../../.agents/notes/implemented/simplification/2026-08-08-sandbox-environment-only-host-fallback.md) 与 [Agent Note 0081](../../.agents/notes/implemented/simplification/2026-08-08-windows-unelevated-direct-workspace-backend.md) 使 TUI 和 foreground CLI 在 Windows、macOS、Linux 使用同一
+[Agent Note 0077](../../.agents/notes/implemented/simplification/2026-08-08-unified-sandbox-startup-downgrade.md)、[Agent Note 0080](../../.agents/notes/implemented/simplification/2026-08-08-sandbox-environment-only-host-fallback.md) 与 [Agent Note 0081](../../.agents/notes/implemented/simplification/2026-08-08-windows-unelevated-direct-workspace-backend.md) 使 TUI 和 foreground CLI 在 Windows、macOS 使用同一
 startup state machine。允许 host fallback 的开发入口只在用户脚本前确认 selected sandbox environment
 或 essential structural startup capability unavailable 时缓存 host Bash/cmd/PowerShell/POSIX，effective
 backend=none 且受限 capability 不可用；Full mode 仍由 interactionMode 表达，实际 boundary 不可用时执行 fail closed。若 static candidate 只有在 durable preparation intent 后才暴露不可用，App 还可

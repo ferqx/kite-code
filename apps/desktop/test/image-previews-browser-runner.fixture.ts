@@ -87,6 +87,14 @@ try {
             };
             return {
               users: document.querySelectorAll('.message.user').length,
+              removeCount: rail.querySelectorAll('.composer-attachment-remove').length,
+              names: [...rail.querySelectorAll<HTMLElement>('.composer-attachment-name')].map(
+                (el) => ({
+                  image: !!el.closest('.native-user-image'),
+                  hidden: getComputedStyle(el).clipPath !== 'none',
+                  size: getComputedStyle(el).fontSize,
+                }),
+              ),
               attachmentInsideBody: !!body.querySelector('.message-attachments'),
               user: rect(user),
               body: rect(body),
@@ -107,10 +115,14 @@ try {
             };
           });
           assert.equal(measurements.users, 1);
+          assert.equal(measurements.removeCount, 0);
+          assert.ok(
+            measurements.names.every((item) => item.image === item.hidden && item.size === '12px'),
+          );
           assert.equal(measurements.timeCount, 1);
           assert.equal(measurements.attachmentInsideBody, false);
           assert.equal(measurements.pageOverflow, false);
-          assert.ok(measurements.cards.every((card) => Math.abs(card.width - 148) < 1));
+          assert.ok(measurements.cards.every((card) => card.width === 100 && card.height === 80));
           assert.ok(
             measurements.cards.every((card) => Math.abs(card.y - measurements.cards[0]!.y) < 1),
           );
@@ -180,7 +192,7 @@ try {
             expectedIcons,
           );
           assert.ok(
-            officeSaved.documentIcons.every(({ width, height }) => width === 42 && height === 42),
+            officeSaved.documentIcons.every(({ width, height }) => width === 34 && height === 34),
           );
           for (const file of ['库存.accdb', '项目排期.mpp', '申请表.xsn', '团队站点.sppkg']) {
             await page.getByText(file, { exact: true }).scrollIntoViewIfNeeded();
@@ -242,7 +254,7 @@ try {
         );
         await page.evaluate(() =>
           window.imagePreviewFixture.layout({
-            files: 1,
+            files: 4,
             images: 5,
             text: '这些文件和图片一起作为参考。',
             phase: 'saved',

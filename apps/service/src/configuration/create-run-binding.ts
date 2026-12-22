@@ -24,6 +24,7 @@ import {
   imageGenerationExtensionId,
   imageGenerationToolId,
 } from '@kite-ai/agent/files';
+import { ShellScratch } from '@kite-ai/agent/jobs/shell';
 import {
   createMcpResourceModelSource,
   mcpReadToolIds,
@@ -99,7 +100,9 @@ import {
   shellSnapshotForHistory,
 } from '../worktree-host';
 import type { createBindings } from './create-bindings';
+import { type DocumentScope, documentOrigin, writeDocumentBases } from './document-origin';
 import { resolveSettings } from './resolve-settings';
+import { prepareSessionDocument } from './session-documents';
 import {
   assertSelectedToolVersions,
   commandSkills,
@@ -888,6 +891,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ? createDesktopBrowserClient(options.desktopBrowser)
           : undefined;
       const previewId = crypto.randomUUID();
+      const scratch = new ShellScratch({
+        coordinationPath: options.profile.coordinationPath,
+        store: command.originStoreId,
+        task: command.rootWorkCommandId,
+        readJob: async (id) => (await processBindings.policyRuntime?.getExecution(id)) ?? null,
+      });
+      const documentBases = new Map<string, DocumentScope['bases']>();
       const makeShell = (workspaceRoot: string) =>
         createShellConfiguration({
           computerExecutor: browser.computerExecutor,
@@ -927,14 +937,47 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                       join(options.profile.coordinationPath, 'shell-staging'),
                     ),
                   },
+                  scratch,
                   outputCollection: {
-                    prepare(context, identity) {
+                    async prepare(context, identity, script) {
                       if (!processBindings.policyRuntime)
                         throw new AgentError('execution_scope_unavailable');
-                      return processBindings.policyRuntime.prepareOutputCollection(
-                        context,
-                        identity,
-                      );
+                      let origin: Awaited<ReturnType<typeof documentOrigin>>;
+                      if (script) {
+                        const key = JSON.stringify([context.sessionId, workspaceRoot]);
+                        let bases = documentBases.get(key);
+                        if (!bases) {
+                          bases = new Map();
+                          documentBases.set(key, bases);
+                        }
+                        const scope: DocumentScope = {
+                          expectedStoreId: command.originStoreId,
+                          subjectId: command.subjectId,
+                          workspace: workspaceRoot,
+                          protectedPaths: [
+                            ...(runShellOptions.host?.protectedRoots ?? []),
+                            ...(runShellOptions.host?.protectedFiles ?? []),
+                            options.profile.profilePath,
+                            options.profile.coordinationPath,
+                          ],
+                          bases,
+                        };
+                        await prepareSessionDocument(
+                          processBindings.policyRuntime,
+                          context,
+                          scope,
+                          identity.canonical,
+                          script,
+                        );
+                        await writeDocumentBases(scope, identity.canonical);
+                        origin = await documentOrigin(script, workspaceRoot);
+                      }
+                      const allocation =
+                        await processBindings.policyRuntime.prepareOutputCollection(
+                          context,
+                          identity,
+                        );
+                      return origin ? { ...allocation, documentOrigin: origin } : allocation;
                     },
                   },
                 }
@@ -1149,6 +1192,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               if (skillFileReaders.get(runId)?.read === read) skillFileReaders.delete(runId);
             await Promise.all([...epochAssemblies].map((entry) => entry.dispose()));
           }),
+          scratch.dispose(),
           Promise.resolve().then(() => webBinding?.dispose()),
           Promise.resolve().then(() => browser.disposeCommand(session.id, command.id)),
           Promise.resolve().then(() => modelTransport?.close()),

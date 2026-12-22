@@ -34,7 +34,7 @@ async function fixture() {
   writeFileSync(supervisor, '// metadata only; never launched');
   const stub = process.platform === 'win32' ? launchIdentity(supervisor, true) : undefined;
   const options: ShellConfigurationOptions = {
-    platform: stub ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin',
+    platform: stub ? 'win32' : 'darwin',
     ...(stub
       ? {
           windows: {
@@ -49,10 +49,9 @@ async function fixture() {
           },
         }
       : {}),
-    ...(process.platform === 'linux' ? { linux: { bubblewrapPath: '/usr/bin/bwrap' } } : {}),
     configurationId: 'flat-input-policy',
     env: { PATH: '/usr/bin:/bin', FIXED: 'original' },
-    supervisorPath: process.platform === 'linux' ? '/bin/true' : supervisor,
+    supervisorPath: supervisor,
     bunExecutable: process.execPath,
     shellExecutable: stub?.canonical ?? '/bin/sh',
     host: {
@@ -224,7 +223,7 @@ test.skipIf(process.platform !== 'darwin')(
   },
 );
 
-test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+test.skipIf(!(process.platform === 'darwin'))(
   'Shell command digest binds workdir, scope and execution semantics while excluding display and operation keys',
   async () => {
     const f = await fixture();
@@ -367,7 +366,7 @@ test.skipIf(process.platform !== 'darwin')(
 );
 
 // Metadata-only fixture: no native Job or command is launched.
-test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+test.skipIf(!(process.platform === 'darwin'))(
   'Shell session grant scope changes when the same workdir resolves to a new directory',
   async () => {
     const f = await fixture();
@@ -447,7 +446,7 @@ async function acceptedShellJob(
 
 // Pause between final policy acceptance and the configured Job's real start method.
 // No process starts: the changed directory must be rejected before native launch.
-test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+test.skipIf(!(process.platform === 'darwin'))(
   'Shell Job rejects workdir changes after the accepted dispatch snapshot',
   async () => {
     const f = await fixture();
@@ -508,7 +507,7 @@ test('host output allocation callback stays outside cloned configuration and ser
   }
 });
 
-test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+test.skipIf(!(process.platform === 'darwin'))(
   'desktop helper access follows the current control without disabling normal shell commands',
   async () => {
     const f = await fixture();

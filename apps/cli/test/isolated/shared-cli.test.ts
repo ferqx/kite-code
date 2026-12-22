@@ -23,7 +23,7 @@ import type { RunCLIArguments } from '../../src/arguments';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 
 let root: string, entry: string, driver: string;
-const supportsDaemonFixture = ['darwin', 'linux'].includes(process.platform);
+const supportsDaemonFixture = process.platform === 'darwin';
 const nativeTest = supportsDaemonFixture ? test : test.skip;
 const hash = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex');
 beforeAll(async () => {

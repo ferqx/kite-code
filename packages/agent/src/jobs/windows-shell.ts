@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ import type {
 import { JobStartError } from '../extensions';
 import { dlopen, ptr } from '../platform/native-ffi';
 import {
+  startWindowsOwnedChild,
   type WindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
@@ -49,12 +50,16 @@ import {
   type WindowsPowerShell,
   windowsSystemDirectory,
 } from './windows-powershell';
-import { acquireWindowsRunner, runnerStamp } from './windows-runner-pool';
 import {
   enableWindowsShellDiagnosticPublisher,
   parseNativeShellPreparation,
   windowsShellDiagnostic,
 } from './windows-shell-diagnostics';
+
+export function runnerStamp(executable: string) {
+  const stat = lstatSync(executable, { bigint: true });
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.size, stat.mtimeNs].join(':');
+}
 
 const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 const protocol = 7;
@@ -173,7 +178,6 @@ export async function windowsShellAssets(
   preference: DesktopShellPreference = 'git-bash',
 ): Promise<{
   runner: string;
-  verifiedRunner: { executable: string; stamp: string; digest: string };
   shell: string;
   windows: WindowsShellBackend & { stateRoot: string };
 }> {
@@ -192,11 +196,6 @@ export async function windowsShellAssets(
   )
     throw Error('windows_shell_asset_invalid');
   const runner = join(root, 'kite-windows-runner.exe');
-  const verifiedRunner = {
-    executable: runner,
-    stamp: runnerStamp(runner),
-    digest: manifest.files['kite-windows-runner.exe'],
-  };
   for (const [file, hash] of Object.entries(manifest.files))
     if (digest(join(root, file)) !== hash) throw Error('windows_shell_asset_changed');
   const powerShellAssets = async (gitExecutable?: string) => {
@@ -212,7 +211,6 @@ export async function windowsShellAssets(
     privateDirectory(stateRoot);
     return {
       runner,
-      verifiedRunner,
       shell: powerShell.executable.canonical,
       windows: { kind: 'powershell' as const, stateRoot, powerShell, gitExecutable },
     };
@@ -228,7 +226,6 @@ export async function windowsShellAssets(
     privateDirectory(stateRoot);
     return {
       runner,
-      verifiedRunner,
       shell: bash.shell,
       windows: {
         kind: 'native-git-bash',
@@ -363,6 +360,7 @@ export type WindowsShellOptions = WindowsShellBackend & {
     command: string,
     context: JobContext,
   ) => (TrustedWorkerLaunch & { readonly powerShellCommand?: string }) | undefined;
+  scratch?: import('./shell-scratch').ShellScratch;
   outputCollection?: ShellOutputCollection;
 };
 /** Live native Job/HANDLE owner; durable references never reconstruct a process from a PID. */
@@ -659,21 +657,43 @@ async function createWindowsShellJobBackend(
         }
       })();
       const invocation = `kitecode.${randomBytes(16).toString('hex')}`;
+      const scratch =
+        scope.filesystem !== 'read_only' && !trusted
+          ? options.scratch?.directory(
+              context.sessionId,
+              workspaceRoot,
+              realpathSync.native(options.controlBase),
+            )
+          : undefined;
       const temp = realpathSync.native(mkdtempSync(join(options.controlBase, 'shell-')));
       const tempIdentity = launchIdentity(temp);
       const collection =
         options.outputCollection && !readOnly?.continuation
-          ? await prepareShellOutputCollection(options.outputCollection, context, {
-              runtimeTemp: tempIdentity,
-              cleanup: () => removeRuntimeTempAsync(tempIdentity),
-            })
+          ? await prepareShellOutputCollection(
+              options.outputCollection,
+              context,
+              {
+                scratch,
+                runtimeTemp: tempIdentity,
+                cleanup: () => removeRuntimeTempAsync(tempIdentity),
+              },
+              scratch ? command : undefined,
+            )
           : undefined;
       const cleanup = collection ? async () => {} : () => removeRuntimeTempAsync(tempIdentity);
       const env = { ...(trusted?.env ?? options.env), ...collection?.env };
       const inheritedPath = Object.hasOwn(env, 'PATH')
         ? env.PATH
         : Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1];
-      const replaced = new Set(['PATH', 'TEMP', 'TMP', 'TMPDIR', 'BASH_ENV', 'ENV']);
+      const replaced = new Set([
+        'PATH',
+        'TEMP',
+        'TMP',
+        'TMPDIR',
+        'BASH_ENV',
+        'ENV',
+        'KITE_SCRATCH_DIR',
+      ]);
       if (powerShell)
         for (const key of [
           'SYSTEMROOT',
@@ -688,6 +708,7 @@ async function createWindowsShellJobBackend(
           replaced.add(key);
       for (const name of Object.keys(env)) if (replaced.has(name.toUpperCase())) delete env[name];
       Object.assign(env, {
+        ...(scratch ? { KITE_SCRATCH_DIR: scratch.root.canonical } : {}),
         TEMP: temp,
         TMP: temp,
         HOME: env.HOME ?? env.USERPROFILE ?? temp,
@@ -777,6 +798,15 @@ async function createWindowsShellJobBackend(
         version: protocol,
         directWorkspace: {
           runtimeCapabilitySid: capabilitySid(),
+          ...(scratch
+            ? {
+                scratchRoot: {
+                  path: scratch.root.canonical,
+                  dev: scratch.root.device,
+                  ino: scratch.root.inode,
+                },
+              }
+            : {}),
           ...(scope.filesystem === 'workspace_write' && options.worktreeRoots?.length
             ? { worktreeRoots: options.worktreeRoots }
             : {}),
@@ -804,19 +834,27 @@ async function createWindowsShellJobBackend(
         timeoutMs: null,
         networkMode: scope.network === 'none' ? 'off' : 'allow_all',
       };
+      const releaseScratch = scratch?.acquire(context.executionId);
       let owner: WindowsOwnedChild;
       try {
-        owner = acquireWindowsRunner(
-          options.supervisorPath,
-          options.stateRoot,
-          options.cwd,
-          options.expectedSupervisorDigest,
-        );
+        owner = startWindowsOwnedChild({
+          executable: options.supervisorPath,
+          argv: [],
+          cwd: options.cwd,
+          env: Object.fromEntries(
+            Object.entries({
+              ...process.env,
+              KITE_WINDOWS_RESTRICTED_TOKEN_STATE_DIR: options.stateRoot,
+            }).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+          ),
+          stdin: 'pipe',
+        });
         diagnostic?.mark('runnerSpawned');
       } catch (error) {
         if (error instanceof WindowsOwnedChildStartError) {
           await error.cleanup;
         }
+        releaseScratch?.();
         await cleanup();
         throw error;
       }
@@ -1019,6 +1057,7 @@ async function createWindowsShellJobBackend(
             evidence = owner.readEvidence();
             if (!evidence.closed || evidence.closeUnknown)
               throw Error('windows_shell_close_unconfirmed');
+            releaseScratch?.();
             await cleanup();
           } catch {
             confirmed = false;
@@ -1137,6 +1176,7 @@ async function createWindowsShellJobBackend(
       }
       const handle: JobHandle = {
         reference: {
+          ...(collection?.documentOrigin ? { documentOrigin: collection.documentOrigin } : {}),
           nonce: invocation,
           executionId: context.executionId,
           supervisorPid: owner.pid,

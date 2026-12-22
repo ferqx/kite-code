@@ -15,6 +15,7 @@ export default {
   'currentMode': '權限：{label}',
   'changingMode': '權限：{label}，切換中',
   'name': '權限',
+  'projectAccessRevoked': '專案存取權已撤銷，訊息未傳送。',
   'fullTitle': '啟用完整存取？',
   'fullDescription': '執行命令、存取檔案與連線至網際網路將不再逐項要求核准。',
   'fileRisk': '檔案可能被覆寫或刪除',

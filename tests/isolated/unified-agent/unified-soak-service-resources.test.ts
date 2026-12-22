@@ -12,11 +12,11 @@ function packet(version: 1 | 2): PairedServiceResources {
   const ownerPid = 50;
   const services = [60, 61].map((pid, index) => {
     const spawn: NativeProcessObservation = {
-      collector: version === 1 ? 'darwin-libproc' : 'linux-procfs',
+      collector: 'darwin-libproc',
       pid,
       parentPid: ownerPid,
       startIdentity: {
-        kind: version === 1 ? 'darwin-start-time' : 'linux-boot-start-ticks',
+        kind: 'darwin-start-time',
         value: version === 1 ? `${pid}:123` : `12345678-1234-1234-1234-123456789abc:${pid}`,
       },
       fileDescriptors: 4,
@@ -72,22 +72,18 @@ const expected = {
   coldRead: true,
 };
 
-test('paired boundary versions preserve Mac v1 and independently require Linux v2 original identities and complete exits', () => {
+test('paired boundary requires Mac v1 original identities and complete exits', () => {
   expect(verifyPairedServiceResources(packet(1), expected)).toEqual([]);
-  expect(verifyPairedServiceResources(packet(2), { ...expected, platform: 'linux' })).toEqual([]);
   expect(verifyPairedServiceResources(packet(2), expected)).toContain(
-    'continuous_service_resources_unqualified',
-  );
-  expect(verifyPairedServiceResources(packet(1), { ...expected, platform: 'linux' })).toContain(
     'continuous_service_resources_unqualified',
   );
   expect(verifyPairedServiceResources(packet(2), { ...expected, platform: 'win32' })).toContain(
     'continuous_service_resources_unqualified',
   );
   const reject = (change: (value: PairedServiceResources) => void) => {
-    const value = packet(2);
+    const value = packet(1);
     change(value);
-    expect(verifyPairedServiceResources(value, { ...expected, platform: 'linux' })).toContain(
+    expect(verifyPairedServiceResources(value, expected)).toContain(
       'continuous_service_resources_unqualified',
     );
   };

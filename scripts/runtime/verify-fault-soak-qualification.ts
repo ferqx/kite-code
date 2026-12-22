@@ -83,8 +83,8 @@ export function verifyRuntimeFaultSoakQualification(
   );
 
   const environment = record(report.environment);
-  addMismatch(errors, 'environment.platform', environment?.platform, 'linux');
-  addMismatch(errors, 'environment.arch', environment?.arch, 'x64');
+  addMismatch(errors, 'environment.platform', environment?.platform, 'darwin');
+  addMismatch(errors, 'environment.arch', environment?.arch, 'arm64');
   addMismatch(
     errors,
     'environment.bunVersion',

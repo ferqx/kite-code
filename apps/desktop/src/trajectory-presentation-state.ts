@@ -1,5 +1,5 @@
 import { canonicalSerialize } from '@kite-ai/trajectory';
-import { type TrajectoryViewState, trajectoryViewStateKey } from '@kite-ai/ui/desktop';
+import { type TrajectoryViewState, trajectoryViewStateKey } from '@kite-ai/ui/desktop/trajectory';
 
 /** Panel callbacks may outlive their render. Only their changed presentation fields can commit. */
 export function mergeTrajectoryPresentation(

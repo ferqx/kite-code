@@ -578,9 +578,7 @@ export class NativeWorkspaceChanges {
         degraded();
       }
     };
-    // Linux recursive fs.watch walks every directory, including huge ignored dependency trees.
-    // Keep its resource cost bounded; a visible lease alone owns the fallback refresh timer.
-    const recursive = this.watchOptions.recursive ?? process.platform !== 'linux';
+    const recursive = this.watchOptions.recursive ?? true;
     add(root, recursive, true);
     if (!recursive) degraded();
     for (const metadata of new Set([gitDir, common])) add(metadata, false);

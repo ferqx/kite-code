@@ -31,4 +31,4 @@ Linux 将可信私有文件的专用物理父目录交给既有 namespace 目录
 
 Linux 的秘密隔离范围是专用认证目录，而非单一叶名称；目录内其他私人内容也不暴露给普通 Shell。无效重叠或可重定向布局需要独立物理认证目录，不能借批准放宽。缺失目录的基础预留是 Shell 派发阶段的有限写入，不是只读认证发现的写入，也不是业务命令的重放。
 
-[布局回归](../../../../packages/agent/test/isolated/jobs/linux-preparation.test.ts)、[目录准备](../../../../packages/agent/test/isolated/jobs/linux-private-directory.test.ts)、[实际 namespace](../../../../packages/agent/test/isolated/jobs/linux-native-shell.test.ts)和[默认 Service 与本机连接](../../../../apps/service/test/isolated/codex-connection.test.ts)分别核对静态布局、父 FD／取消／无效来源、长任务认证轮换及完整工具链。实际环境和验证范围归[Jobs owner](../../../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)，不是安装包或所有 Linux 内核的资格。
+布局回归（原实现已移除）、目录准备（原实现已移除）、实际 namespace（原实现已移除）和[默认 Service 与本机连接](../../../../apps/service/test/isolated/codex-connection.test.ts)分别核对静态布局、父 FD／取消／无效来源、长任务认证轮换及完整工具链。实际环境和验证范围归[Jobs owner](../../../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)，不是安装包或所有 Linux 内核的资格。

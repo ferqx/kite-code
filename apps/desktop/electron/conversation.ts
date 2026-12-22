@@ -3,7 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type AgentClient, ClientError, type Workspace } from '@kite-ai/client';
-import { composeBrowserDraft } from '../src/browser-annotation-content';
+import { composeBrowserDraft, referenceSpan } from '../src/browser-annotation-content';
 import { createDesktopController, type DesktopController } from '../src/controller';
 import { type DesktopInput, inputMetadata } from '../src/input';
 import type {
@@ -16,7 +16,7 @@ import type {
 import { chatEffortChoices } from '../src/native-model-preference-bridge';
 import { isProjectlessWorkspace, preparationWorkspaceId } from '../src/native-projectless';
 import { promptTextForSend } from '../src/prompt-text';
-import { callerDigest, type NativeCallerJournal, nativeDraftProof } from './caller-journal';
+import { callerDigest, type NativeCallerJournal } from './caller-journal';
 import { NativeConversationWorktrees, type StartupWorktreePort } from './conversation-worktree';
 import type { NativeGitThread } from './git-thread';
 import { nativeText } from './native-copy';
@@ -78,6 +78,10 @@ export class NativeConversation {
     sessionId: string,
     ids: readonly string[],
   ) => Promise<import('@kite-ai/client').InputFileReference[]>;
+  private readonly publishReferences?: (
+    request: Send,
+    draft: NonNullable<Send['draftDocument']>,
+  ) => ReturnType<typeof import('./caller/reference-inputs').publishReferenceInputs>;
   constructor(
     client: AgentClient,
     current: () => Scope | undefined,
@@ -104,7 +108,9 @@ export class NativeConversation {
     sharedWorktrees?: NativeConversationWorktrees,
     worktreesChanged?: () => void,
     prepareProjectlessWorkspace?: (request: Send) => Promise<void>,
+    publishReferences?: NativeConversation['publishReferences'],
   ) {
+    this.publishReferences = publishReferences;
     this.prepareProjectlessWorkspace = prepareProjectlessWorkspace;
     this.publishWorktreeAttachments = publishWorktreeAttachments;
     this.publishFiles =
@@ -520,19 +526,21 @@ export class NativeConversation {
         workspaceId: request.creation.workspaceId,
         rootSessionId: request.creation.sessionId,
       };
-      const original = this.data().read(draftScope);
       if (
         request.draftDocument &&
         (request.draftLineEndings !== undefined ||
           composeBrowserDraft(request.draftDocument) !== request.intent.content)
       )
         throw new ClientError('draft_content_mismatch');
-      if (
-        request.draftDocument &&
-        (original.content !== request.draftDocument.content ||
-          composeBrowserDraft(original) !== request.intent.content)
-      )
-        throw new ClientError('draft_content_mismatch');
+      // An explicit revocation must not leave an empty session on every retry.
+      if (path && !savedCreation) {
+        const access = await this.client.getWorkspaceTrust(request.creation.workspaceId, {
+          storeId: scope.storeId,
+        });
+        this.check(scope);
+        if (!access.trusted && access.revision !== '0')
+          throw new ClientError('workspace_access_unavailable');
+      }
       // A retry can only use the original checkout, not silently change it again.
       if (request.firstInputRetryToken && request.targetBranch && path) {
         const branch = await this.git.queryBranch(path);
@@ -563,13 +571,32 @@ export class NativeConversation {
           this.check(scope);
         }
       }
-      const draft = request.draftDocument
-        ? original
-        : this.data().save(
-            draftScope,
-            original.revision,
-            request.intent.content + (request.draftLineEndings ?? ''),
-          );
+      const content = request.intent.content + (request.draftLineEndings ?? '');
+      let committed: NativeDraft | undefined;
+      if (!request.draftDocument) {
+        try {
+          const original = this.data().read(draftScope);
+          // A retry must not replace another window's newer draft.
+          if (
+            !savedCreation ||
+            (!original.content &&
+              !original.references?.length &&
+              !original.browserAnnotations?.length &&
+              !original.outputFiles?.length)
+          )
+            committed = this.data().save(draftScope, original.revision, content);
+          else if (
+            original.content === content &&
+            !original.references?.length &&
+            !original.browserAnnotations?.length &&
+            !original.outputFiles?.length
+          )
+            committed = original;
+        } catch {
+          // Creation and delivery have their own journal. A cache miss grants no clear.
+        }
+      }
+      const draft = request.draftDocument ?? committed ?? { content };
       let first = false;
       const creation =
         savedCreation ??
@@ -586,7 +613,7 @@ export class NativeConversation {
         return structuredClone(entry.result);
       }
       this.check(scope);
-      if (creation.input.firstInputCommandId) entry.preparationDraft = draft;
+      if (creation.input.firstInputCommandId) entry.preparationDraft = committed;
       entry.result = { ...entry.result, stage: 'permission' };
       this.notify();
       const lightweightFirstSend =
@@ -650,15 +677,22 @@ export class NativeConversation {
       });
       this.check(scope);
       entry.result = { ...entry.result, stage: 'input' };
+      if (draft.references?.length && !this.publishReferences)
+        throw new ClientError('caller_draft_unavailable');
+      const extra = draft.references?.length
+        ? await this.publishReferences!(request, draft)
+        : undefined;
+      this.check(scope);
       const images = request.imageIds?.length
         ? await this.publishImages(creation.input.sessionId, request.imageIds)
         : undefined;
       if (draft.outputFiles?.some((file) => !request.fileIds?.includes(file.id)))
         throw new ClientError('output_draft_mismatch');
-      const files = request.fileIds?.length
+      let files = request.fileIds?.length
         ? await this.publishFiles(creation.input.sessionId, request.fileIds)
         : undefined;
       this.check(scope);
+      if (extra?.files.length) files = [...(files ?? []), ...extra.files];
       if (files?.length) {
         await this.client.prepareWorkingInputs({
           expectedStoreId: scope.storeId,
@@ -670,15 +704,19 @@ export class NativeConversation {
       }
       const intent = {
         ...request.intent,
-        ...(images?.length ? { images } : {}),
+        ...(images?.length || extra?.images.length
+          ? { images: [...(extra?.images ?? []), ...(images ?? [])] }
+          : {}),
         ...(files?.length ? { files: [...(request.intent.files ?? []), ...files] } : {}),
       };
       const prepared = await this.journal().prepare(
         creation.input.sessionId,
         intent,
-        nativeDraftProof(draft),
+        undefined,
         undefined,
         lightweightFirstSend ? view : undefined,
+        referenceSpan(draft),
+        draft,
       );
       preparedCommand = request.intent.commandId;
       bindAttachments?.(request.intent.commandId);

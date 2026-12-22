@@ -1009,6 +1009,8 @@ test('inline attachment feedback without a host is retired on scope change or hi
   Object.defineProperty(image, 'size', { value: 16 * 1024 * 1024 + 1 });
   await render(<Composer {...props} />);
   await chooseAttachment('添加文件');
+  // Let the menu restore keyboard focus before simulating the native picker returning.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   await selectFiles([image]);
   expect(document.querySelector('.composer-input-error')).not.toBeNull();
   const priorFocus = document.activeElement;
@@ -1515,4 +1517,59 @@ test('manual files and image thumbnails share one draft attachment card and remo
   }
   expect(removed).toEqual(['document', 'photo']);
   expect(messages).toEqual([]);
+});
+
+test('composer shares one UTF-8 text budget across prompt and all saved reference comments', async () => {
+  let sends = 0;
+  const show = (draft: string, comments: string[], oversized = false) =>
+    render(
+      <Composer
+        draft={draft}
+        messageForEstimate={(text) => (oversized ? '文'.repeat(100001) : text)}
+        referenceComments={comments}
+        contextHasInput={!!comments.length}
+        active={false}
+        stopping={false}
+        disabled={false}
+        onChange={() => {}}
+        onSend={() => sends++}
+      />,
+    );
+  const send = () =>
+    document.querySelector<HTMLButtonElement>('form.composer button[type=submit]')!;
+  const long = 'a'.repeat(1048576 - 7);
+  await show('文', [long, '🙂']);
+  expect(send().disabled).toBe(false);
+  await show('文!', [long, '🙂']);
+  const dismiss = async (label: string) => {
+    await act(async () => send().click());
+    for (let i = 0; i < 100 && !document.querySelector('[role=alertdialog]'); i++)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    const dialog = document.querySelector('[role=alertdialog]')!;
+    expect(dialog.textContent).toContain(label);
+    await act(async () => dialog.querySelector('button')!.click());
+  };
+  await dismiss('1 MiB');
+  expect(sends).toBe(0);
+  await show('文!', [long, '']);
+  expect(send().disabled).toBe(false);
+  expect(document.querySelector('.composer-input-error')).toBeNull();
+  await show('', [long, '🙂🙂']);
+  await dismiss('1 MiB');
+  await show('保留正文', ['保留评论'], true);
+  await dismiss('100,000');
+  expect(sends).toBe(0);
+  await show('', [long]);
+  await act(async () => send().click());
+  expect(sends).toBe(1);
+});
+
+test('100k estimate includes the full projection and counts literal special tokens as text', async () => {
+  const { exceedsMessageTokens } = await import('../../src/desktop/message-limit');
+  expect(await exceedsMessageTokens('文'.repeat(100000))).toBe(false);
+  expect(await exceedsMessageTokens('文'.repeat(100001))).toBe(true);
+  expect(await exceedsMessageTokens(`<|endoftext|>${' '.repeat(110000)}`)).toBe(false);
+  expect(await exceedsMessageTokens('a'.repeat(540000))).toBe(false);
 });

@@ -575,6 +575,7 @@ console.log(JSON.stringify({storeId:meta.storeId,pending:pending.status,backupSt
           '0018-event-history.sql',
           '0019-indexed-facts.sql',
           '0020-event-lookup-indexes.sql',
+          '0021-context-calibration.sql',
         ],
       });
     } finally {

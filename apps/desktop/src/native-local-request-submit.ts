@@ -13,6 +13,7 @@ export async function submitLocalOfficeRequest(options: {
   request: LocalOfficeRequest;
   isCurrent: () => boolean;
   modelReady: boolean;
+  plan?: boolean;
   modelChoice?: NativeModelChoice;
 }): Promise<OfficeRequestOutcome> {
   let dispatched = false;
@@ -22,7 +23,7 @@ export async function submitLocalOfficeRequest(options: {
       options.selection,
       crypto.randomUUID(),
       displayText('activity', 'fileChangeRequest'),
-      false,
+      options.plan,
       options.modelChoice,
     );
     if (intent.kind !== 'input.steer' && !options.modelReady)

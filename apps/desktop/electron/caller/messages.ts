@@ -10,8 +10,34 @@ import {
 import { nativePlanWriteFile } from '../tool-message-fact';
 import { commandsWithoutWorkspace } from './contracts';
 import type { NativeCaller } from './core';
+import { previewUploadId } from './reference-inputs';
 import type { RequestContext } from './request';
 import { invokeSubmission } from './submission';
+
+export function withReferenceSpans(caller: NativeCaller, rows: readonly Message[]) {
+  const server = caller.client.serverInfo;
+  const { storeId, subjectId } = server ?? {};
+  if (!storeId || !subjectId) return [...rows];
+  return rows.map((message) => {
+    if (message.role !== 'user' || !message.content.includes('<reference ')) return message;
+    const command = message.humanInput?.publicCommandId ?? message.originCommandId;
+    const session = message.originMessage?.sessionId ?? message.sessionId;
+    const span =
+      command &&
+      caller.privateData?.referenceSpan?.(storeId, subjectId, session, command, message.content);
+    if (!span || !command) return message;
+    const referenceFileIds = message.files?.flatMap(({ name, reference }) =>
+      reference && reference.id === `input-file-${previewUploadId(command, reference.hash, name)}`
+        ? [reference.id]
+        : [],
+    );
+    return {
+      ...message,
+      referenceSpan: span,
+      ...(referenceFileIds?.length ? { referenceFileIds } : {}),
+    };
+  });
+}
 
 export async function invokeMessages(
   this: NativeCaller,
@@ -279,7 +305,7 @@ export async function invokeMessages(
           reading.window = undefined;
         }
         result = {
-          messages: window.messages,
+          messages: withReferenceSpans(this, window.messages),
           highWaterSeq: upperSeq,
           nextAfterSeq: null,
           window: {
@@ -360,7 +386,7 @@ export async function invokeMessages(
             restored.advanced ? [...restored.rows.values()] : undefined,
           );
           this.startModelRetryHistoryAfterPage(snapshot.view);
-          result = restored.page;
+          result = { ...restored.page, messages: withReferenceSpans(this, restored.page.messages) };
           break;
         }
       }
@@ -462,7 +488,7 @@ export async function invokeMessages(
         )
           throw new ClientError('native_selection_changed');
         const page = {
-          messages,
+          messages: withReferenceSpans(this, messages),
           highWaterSeq: changesPage?.highWaterSeq ?? upperSeq,
           nextAfterSeq: changesPage
             ? changesPage.nextAfterSeq

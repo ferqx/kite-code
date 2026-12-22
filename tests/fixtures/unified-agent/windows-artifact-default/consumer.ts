@@ -177,8 +177,7 @@ try {
   assert.equal(model.status, 'succeeded');
   assert.equal(model.runId, run.id);
   assert.equal(requests.length, 1);
-  const shellAvailable =
-    process.platform === 'darwin' || (process.platform === 'linux' && Bun.which('bwrap') !== null);
+  const shellAvailable = process.platform === 'darwin';
   const toolNames: [string, string][] = [
     ['ask_user', 'ask_user'],
     ['files.edit', 'edit_file'],

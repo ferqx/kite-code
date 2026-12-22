@@ -186,7 +186,15 @@ export function memoryPrivateData(): PrivateData {
       return structuredClone(value);
     },
     read,
-    save(scope, revision, content, browserAnnotations, annotationImageOffset, outputFiles) {
+    save(
+      scope,
+      revision,
+      content,
+      browserAnnotations,
+      annotationImageOffset,
+      outputFiles,
+      references,
+    ) {
       const previous = read(scope);
       if (revision !== previous.revision) throw Error('draft_revision_conflict');
       const value = {
@@ -196,6 +204,7 @@ export function memoryPrivateData(): PrivateData {
         ...(browserAnnotations ? { browserAnnotations: structuredClone(browserAnnotations) } : {}),
         ...(annotationImageOffset !== undefined ? { annotationImageOffset } : {}),
         ...(outputFiles ? { outputFiles: structuredClone(outputFiles) } : {}),
+        ...(references ? { references: structuredClone(references) } : {}),
       };
       drafts.set(JSON.stringify(scope), value);
       return value;

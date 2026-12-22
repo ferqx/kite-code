@@ -56,23 +56,6 @@ const distributions = {
       'ed4e96c5b2c69dc1d3f0866ad5e3b659eeb6bd3e0f2dcf60b7c7d8fa39e77e72',
     ],
   },
-  'linux-arm64': {
-    node: [
-      'linux-arm64.tar.gz',
-      'bf65da170e4379961830989f2ae8e56cc537797ff836568da955ea66a267a7fd',
-    ],
-    uv: [
-      'aarch64-unknown-linux-gnu.tar.gz',
-      '33566e9a9736a658745e843cae59e9d749c46b370ec1a96394a1bbae4cfc64bc',
-    ],
-  },
-  'linux-x64': {
-    node: ['linux-x64.tar.gz', '87245483164e626bcc267117435d5642609c53df37a26cc51d9545cc9956b49a'],
-    uv: [
-      'x86_64-unknown-linux-gnu.tar.gz',
-      '0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee',
-    ],
-  },
 } as const;
 
 type Archive = { name: string; url: string; sha256: string };

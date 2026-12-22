@@ -4,10 +4,22 @@ import { displayText } from '@kite-ai/ui/desktop/messages';
 import type { NativeReasoningEffort } from './native-bridge';
 import { nativeExecutionUnsettled } from './native-execution-observation';
 
+export function messageSpan(message: object | undefined) {
+  return (message as { referenceSpan?: readonly [number, number] } | undefined)?.referenceSpan;
+}
+
+function hasEditableBody(message: Message) {
+  if (message.deferredText) return true;
+  const span = messageSpan(message);
+  if (!span) return !!message.content.trim();
+  return !!(message.content.slice(0, span[0]).trim() || message.content.slice(span[1]).trim());
+}
+
 export function editableUserMessage(message: Message | undefined): message is Message {
   return !!(
     message?.role === 'user' &&
     message.status === 'complete' &&
+    hasEditableBody(message) &&
     !message.agentMessage &&
     !message.agentResult &&
     !message.contentFormat &&

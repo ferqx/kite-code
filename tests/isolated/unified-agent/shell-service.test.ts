@@ -8,7 +8,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Execution } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
 
-const posixTest = ['darwin', 'linux'].includes(process.platform) ? test : test.skip;
+const posixTest = ['darwin'].includes(process.platform) ? test : test.skip;
 const entrypoint = join(import.meta.dir, '../../fixtures/shell-service/entry.ts');
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 function alive(pid: number) {

@@ -388,7 +388,7 @@ test('changed or escaping node_modules link and incompatible platform are reject
       JSON.stringify({
         ...f.manifest,
         target: {
-          platform: process.platform === 'darwin' ? 'linux' : 'darwin',
+          platform: process.platform === 'darwin' ? 'win32' : 'darwin',
           arch: process.arch,
         },
       }),

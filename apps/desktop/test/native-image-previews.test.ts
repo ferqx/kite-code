@@ -149,6 +149,28 @@ test('scope clearing rejects queued consumers, retires the worker, and failures 
     f.previews.clear();
   }
 });
+test('outgoing thumbnails survive draft release and hand off only to their own message', async () => {
+  const { previews } = fixture();
+  const owner = new EventTarget() as Document;
+  const thumbnail = { blob: new Blob(['pixels']), width: 1, height: 1, cost: 10 };
+  const draft = previews.draftThumbnail(thumbnail);
+  draft.publish('submission', owner);
+  draft.release();
+  const pending = previews.getDisplayPreview('submission', 0)!;
+  expect(pending.url).toBe(draft.url);
+  const other = previews.rememberDisplayPreview('other', 0, thumbnail, owner, 'different');
+  expect(other.url).not.toBe(draft.url);
+  other.release();
+  const saved = previews.rememberDisplayPreview('saved', 0, thumbnail, owner, 'submission');
+  previews.forgetDisplayPreviews('submission');
+  pending.release();
+  expect(saved.url).toBe(draft.url);
+  expect(await (await fetch(saved.url)).text()).toBe('pixels');
+  saved.release();
+  previews.clear();
+  await expect(fetch(draft.url)).rejects.toThrow();
+});
+
 test('display URLs use the exact scope and bounded LRU, and eviction does not blank a mounted card', async () => {
   const { previews } = fixture();
   const owner = new EventTarget() as Document;

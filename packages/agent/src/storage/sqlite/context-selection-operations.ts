@@ -21,6 +21,7 @@ import { readHumanInputPage } from './human-input-display';
 import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
 import { readPendingInputQueue } from './pending-input-queue';
+import { type ReadPlan, runReadPlan } from './read-plan';
 import { retireReconciliationForRewind } from './session-reconciliation';
 import { assertTurnContextReplay } from './turn-context-estimates';
 
@@ -850,248 +851,7 @@ export function callContextSelection(
     })();
   }
   if (['getSelectedContext', 'getExpandedContext', 'getModelContext'].includes(method)) {
-    const input = args[0] as Parameters<Store['getModelContext']>[0];
-    db.db.run('BEGIN');
-    try {
-      db.identity(input.expectedStoreId);
-      const current = session(db, input.sessionId);
-      const replay = method === 'getModelContext' ? input.replayTurnContext : undefined;
-      if (replay) {
-        if (
-          input.expectedStoreId !== replay.expectedStoreId ||
-          input.sessionId !== replay.sessionId ||
-          input.contextSelectionId !== replay.contextSelectionId ||
-          input.upperSeq !== replay.highWaterSeq
-        )
-          throw new AgentError('context_estimate_unavailable');
-        assertTurnContextReplay(db, replay);
-      }
-      if (
-        !replay &&
-        input.contextSelectionId !== undefined &&
-        input.contextSelectionId !== current.context_selection_id
-      )
-        throw new AgentError('context_selection_changed');
-      const selection = selected(
-        db,
-        replay ? { ...current, context_selection_id: replay.contextSelectionId } : current,
-      );
-      const after = input.afterSeq ?? '0';
-      const upper = input.upperSeq ?? String(current.next_seq);
-      decimal(upper);
-      decimal(after);
-      if (BigInt(upper) > BigInt(current.next_seq!) || BigInt(after) > BigInt(upper))
-        throw new AgentError('cursor_ahead');
-      if (BigInt(after) > BigInt(current.next_seq!)) throw new AgentError('cursor_ahead');
-      const messageLimit = input.messageLimit ?? 50,
-        sourceLimit = input.sourceLimit ?? 50,
-        byteLimit = input.byteLimit ?? 1024 * 1024;
-      if (
-        !Number.isSafeInteger(messageLimit) ||
-        messageLimit < 1 ||
-        messageLimit > 200 ||
-        !Number.isSafeInteger(sourceLimit) ||
-        sourceLimit < 1 ||
-        sourceLimit > 100 ||
-        !Number.isSafeInteger(byteLimit) ||
-        byteLimit < 1024 ||
-        byteLimit > 8 * 1024 * 1024 ||
-        (input.afterSourceId?.length ?? 0) > 128
-      )
-        throw new AgentError('invalid_context_cursor');
-      let compression =
-        method === 'getExpandedContext'
-          ? undefined
-          : activeCompression(db, input.sessionId, selection.id, upper);
-      if (
-        method === 'getSelectedContext' &&
-        !compression &&
-        BigInt(upper) < BigInt(selection.boundarySeq)
-      ) {
-        const point = compressionAtHistoryCut(
-          db,
-          current,
-          selection,
-          subject(db, input.sessionId),
-          BigInt(upper),
-        );
-        if (point)
-          compression = projectCompressionAtSelection(point, input.sessionId, selection.id);
-      }
-      const mf = filter(selection, 'seq'),
-        sf = filter(selection, 'seq');
-      if (method === 'getExpandedContext') {
-        const unsupported = db.row(
-          `SELECT message.fork_source_message_id FROM message WHERE message.session_id=? AND message.seq>? AND message.seq<=? AND message.status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND message.seq>${compression ? BigInt(compression.coveredThroughSeq) : 0n} AND (NOT EXISTS(SELECT 1 FROM message_part part WHERE part.message_id=message.id AND part.ordinal=0) OR EXISTS(SELECT 1 FROM message_part part WHERE part.message_id=message.id AND (part.kind<>'text' OR part.content_version<>1 OR part.ordinal<>0))) LIMIT 1`,
-          input.sessionId,
-          after,
-          upper,
-          ...mf.args,
-        );
-        if (unsupported)
-          throw new AgentError(
-            unsupported.fork_source_message_id
-              ? 'fork_content_unsupported'
-              : 'context_content_unsupported',
-          );
-      }
-      const covered = compression ? BigInt(compression.coveredThroughSeq) : 0n;
-      const modelContext = method === 'getModelContext';
-      const identifyInputs = modelContext || method === 'getExpandedContext';
-      const retainedRuns =
-        modelContext &&
-        (input.boundRetainedInputs || compression?.inputHighWaterSeq !== undefined) &&
-        input.retainedInputRunIds !== undefined
-          ? new Set(input.retainedInputRunIds)
-          : undefined;
-      const restrictedCoverage = retainedRuns && compression?.inputHighWaterSeq !== undefined;
-      const coveredInputs = restrictedCoverage
-        ? `role='user' AND (
-            run_id IN (SELECT value FROM json_each(?)) OR EXISTS (
-              SELECT 1 FROM run r WHERE r.id=message.run_id AND r.session_id=message.session_id
-                AND r.origin_store_id=? AND r.is_active=0
-                AND r.status IN ('interrupted','cancelled','failed')
-            )
-          )`
-        : "role='user'";
-      const modelContentCheck = modelContext
-        ? `, (NOT EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=message.id AND p.ordinal=0)
-            OR EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=message.id AND (p.kind<>'text' OR p.content_version<>1 OR p.ordinal<>0))) AS unsupported_content`
-        : '';
-      const messageRows = db.rows(
-        `SELECT message.*${modelContentCheck} FROM message WHERE session_id=? AND seq>? AND seq<=? AND status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND ${modelContext ? `(seq>${covered} OR (${coveredInputs}))` : `seq>${covered}`} ORDER BY seq LIMIT ?`,
-        input.sessionId,
-        after,
-        upper,
-        ...mf.args,
-        ...(restrictedCoverage ? [JSON.stringify([...retainedRuns]), input.expectedStoreId] : []),
-        messageLimit + 1,
-      );
-      const sourceRows = db.rows(
-        `SELECT * FROM context_snapshot WHERE session_id=? AND kind='result_ref' AND COALESCE(json_extract(request_json,'$.pendingInput'),0)=0 AND id>? AND seq<=? AND ${sf.sql} AND seq>${compression ? BigInt(compression.coveredThroughSeq) : 0n} ORDER BY id LIMIT ?`,
-        input.sessionId,
-        input.afterSourceId ?? '',
-        upper,
-        ...sf.args,
-        sourceLimit + 1,
-      );
-      const messages: ReturnType<SqliteOperations['message']>[] = [];
-      const verifiedInputMessageIds: string[] = [];
-      const retainedInputMessageIds: string[] = [];
-      const resultSources: ResultContextSource[] = [];
-      const inputSubject = identifyInputs ? subject(db, input.sessionId) : undefined;
-      const pageRows = messageRows.slice(0, messageLimit);
-      const inputPage =
-        identifyInputs && current.parent_id === null
-          ? readHumanInputPage(db, input.sessionId, pageRows)
-          : undefined;
-      let scannedMessageSeq = after;
-      let scannedMessages = 0;
-      let bytes = compression ? Buffer.byteLength(JSON.stringify(compression)) : 0;
-      if (bytes > byteLimit) throw new AgentError('context_item_too_large');
-      for (const row of pageRows) {
-        const originalInput = identifyInputs
-          ? originalCompressionInput(db, row, inputSubject!, inputPage)
-          : null;
-        const duplicate =
-          originalInput?.duplicateOfMessageId &&
-          db.row(
-            `SELECT id FROM message WHERE id=? AND session_id=? AND seq<=? AND ${mf.sql}`,
-            originalInput.duplicateOfMessageId,
-            input.sessionId,
-            upper,
-            ...mf.args,
-          );
-        if (modelContext && ((BigInt(row.seq!) <= covered && !originalInput) || duplicate)) {
-          scannedMessageSeq = String(row.seq);
-          scannedMessages++;
-          continue;
-        }
-        if (row.unsupported_content === 1n)
-          throw new AgentError(
-            row.fork_source_message_id ? 'fork_content_unsupported' : 'context_content_unsupported',
-          );
-        const value = db.message(row, inputPage),
-          size = Buffer.byteLength(JSON.stringify(value));
-        if (size > byteLimit) throw new AgentError('context_item_too_large');
-        if (bytes + size > byteLimit) {
-          if (modelContext && messages.length === 0) throw new AgentError('context_item_too_large');
-          break;
-        }
-        messages.push(value);
-        if (originalInput) {
-          if (modelContext) verifiedInputMessageIds.push(value.id);
-          if (!retainedRuns || retainedRuns.has(String(row.run_id)))
-            retainedInputMessageIds.push(value.id);
-        }
-        scannedMessageSeq = String(row.seq);
-        scannedMessages++;
-        bytes += size;
-      }
-      for (const row of sourceRows.slice(0, sourceLimit)) {
-        const value = source(db, row);
-        if (value.inclusion === 'automatic' && explicitInSelection(db, row, selection, upper))
-          value.inclusion = 'explicit';
-        const size = Buffer.byteLength(JSON.stringify(value));
-        if (size > byteLimit) throw new AgentError('context_item_too_large');
-        if (bytes + size > byteLimit) break;
-        resultSources.push(value);
-        bytes += size;
-      }
-      const value = {
-        selection,
-        ...(compression ? { compression } : {}),
-        highWaterSeq: upper,
-        messages,
-        ...(modelContext ? { verifiedInputMessageIds } : {}),
-        ...(identifyInputs ? { retainedInputMessageIds } : {}),
-        resultSources,
-        nextAfterSeq: modelContext
-          ? messageRows.length > scannedMessages
-            ? scannedMessageSeq
-            : null
-          : messageRows.length > messages.length
-            ? (messages.at(-1)?.seq ?? after)
-            : null,
-        nextAfterSourceId:
-          sourceRows.length > resultSources.length
-            ? (resultSources.at(-1)?.id ?? input.afterSourceId ?? '')
-            : null,
-        snapshotCursor: db.metadata().lastChangeCursor,
-      };
-      const executionFacts = [];
-      if (
-        modelContext &&
-        (input as Parameters<Store['getModelContext']>[0]).includeExecutionFacts
-      ) {
-        const ids = [
-          ...new Set(
-            messages.flatMap((message) =>
-              message.runId && (message.role === 'tool' || message.modelOutput)
-                ? (message.sourceIds ?? [])
-                : [],
-            ),
-          ),
-        ].slice(0, 400);
-        if (ids.length) {
-          let factBytes = 0;
-          for (const row of db.rows(
-            `SELECT * FROM execution WHERE session_id=? AND id IN (${ids.map(() => '?').join(',')})`,
-            input.sessionId,
-            ...ids,
-          )) {
-            const fact = db.execution(row);
-            factBytes += Buffer.byteLength(JSON.stringify(fact));
-            if (factBytes > 2 * 1024 * 1024) break;
-            executionFacts.push(fact);
-          }
-        }
-      }
-      db.db.run('COMMIT');
-      return executionFacts.length ? { ...value, executionFacts } : value;
-    } catch (error) {
-      return db.rollback(error);
-    }
+    return runReadPlan(readContext(db, method, args));
   }
   const mutate = () => {
     const input = args[0] as Parameters<Store['selectContext']>[0] & {
@@ -1413,4 +1173,245 @@ export function callContextSelection(
     };
   };
   return inTransaction ? mutate() : db.tx(mutate);
+}
+
+function* readContext(db: SqliteOperations, method: string, args: unknown[]): ReadPlan<unknown> {
+  const input = args[0] as Parameters<Store['getModelContext']>[0];
+  db.db.run('BEGIN');
+  try {
+    db.identity(input.expectedStoreId);
+    const current = session(db, input.sessionId);
+    const replay = method === 'getModelContext' ? input.replayTurnContext : undefined;
+    if (replay) {
+      if (
+        input.expectedStoreId !== replay.expectedStoreId ||
+        input.sessionId !== replay.sessionId ||
+        input.contextSelectionId !== replay.contextSelectionId ||
+        input.upperSeq !== replay.highWaterSeq
+      )
+        throw new AgentError('context_estimate_unavailable');
+      assertTurnContextReplay(db, replay);
+    }
+    if (
+      !replay &&
+      input.contextSelectionId !== undefined &&
+      input.contextSelectionId !== current.context_selection_id
+    )
+      throw new AgentError('context_selection_changed');
+    const selection = selected(
+      db,
+      replay ? { ...current, context_selection_id: replay.contextSelectionId } : current,
+    );
+    const after = input.afterSeq ?? '0';
+    const upper = input.upperSeq ?? String(current.next_seq);
+    decimal(upper);
+    decimal(after);
+    if (BigInt(upper) > BigInt(current.next_seq!) || BigInt(after) > BigInt(upper))
+      throw new AgentError('cursor_ahead');
+    if (BigInt(after) > BigInt(current.next_seq!)) throw new AgentError('cursor_ahead');
+    const messageLimit = input.messageLimit ?? 50,
+      sourceLimit = input.sourceLimit ?? 50,
+      byteLimit = input.byteLimit ?? 1024 * 1024;
+    if (
+      !Number.isSafeInteger(messageLimit) ||
+      messageLimit < 1 ||
+      messageLimit > 200 ||
+      !Number.isSafeInteger(sourceLimit) ||
+      sourceLimit < 1 ||
+      sourceLimit > 100 ||
+      !Number.isSafeInteger(byteLimit) ||
+      byteLimit < 1024 ||
+      byteLimit > 8 * 1024 * 1024 ||
+      (input.afterSourceId?.length ?? 0) > 128
+    )
+      throw new AgentError('invalid_context_cursor');
+    let compression =
+      method === 'getExpandedContext'
+        ? undefined
+        : activeCompression(db, input.sessionId, selection.id, upper);
+    if (
+      method === 'getSelectedContext' &&
+      !compression &&
+      BigInt(upper) < BigInt(selection.boundarySeq)
+    ) {
+      const point = compressionAtHistoryCut(
+        db,
+        current,
+        selection,
+        subject(db, input.sessionId),
+        BigInt(upper),
+      );
+      if (point) compression = projectCompressionAtSelection(point, input.sessionId, selection.id);
+    }
+    const mf = filter(selection, 'seq'),
+      sf = filter(selection, 'seq');
+    if (method === 'getExpandedContext') {
+      const unsupported = db.row(
+        `SELECT message.fork_source_message_id FROM message WHERE message.session_id=? AND message.seq>? AND message.seq<=? AND message.status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND message.seq>${compression ? BigInt(compression.coveredThroughSeq) : 0n} AND (NOT EXISTS(SELECT 1 FROM message_part part WHERE part.message_id=message.id AND part.ordinal=0) OR EXISTS(SELECT 1 FROM message_part part WHERE part.message_id=message.id AND (part.kind<>'text' OR part.content_version<>1 OR part.ordinal<>0))) LIMIT 1`,
+        input.sessionId,
+        after,
+        upper,
+        ...mf.args,
+      );
+      if (unsupported)
+        throw new AgentError(
+          unsupported.fork_source_message_id
+            ? 'fork_content_unsupported'
+            : 'context_content_unsupported',
+        );
+    }
+    const covered = compression ? BigInt(compression.coveredThroughSeq) : 0n;
+    const modelContext = method === 'getModelContext';
+    const identifyInputs = modelContext || method === 'getExpandedContext';
+    const retainedRuns =
+      modelContext &&
+      (input.boundRetainedInputs || compression?.inputHighWaterSeq !== undefined) &&
+      input.retainedInputRunIds !== undefined
+        ? new Set(input.retainedInputRunIds)
+        : undefined;
+    const restrictedCoverage = retainedRuns && compression?.inputHighWaterSeq !== undefined;
+    const coveredInputs = restrictedCoverage
+      ? `role='user' AND (
+            run_id IN (SELECT value FROM json_each(?)) OR EXISTS (
+              SELECT 1 FROM run r WHERE r.id=message.run_id AND r.session_id=message.session_id
+                AND r.origin_store_id=? AND r.is_active=0
+                AND r.status IN ('interrupted','cancelled','failed')
+            )
+          )`
+      : "role='user'";
+    const modelContentCheck = modelContext
+      ? `, (NOT EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=message.id AND p.ordinal=0)
+            OR EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=message.id AND (p.kind<>'text' OR p.content_version<>1 OR p.ordinal<>0))) AS unsupported_content`
+      : '';
+    const messageRows = yield* db.batch(
+      `SELECT message.*${modelContentCheck} FROM message WHERE session_id=? AND seq>? AND seq<=? AND status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND ${modelContext ? `(seq>${covered} OR (${coveredInputs}))` : `seq>${covered}`} ORDER BY seq LIMIT ?`,
+      input.sessionId,
+      after,
+      upper,
+      ...mf.args,
+      ...(restrictedCoverage ? [JSON.stringify([...retainedRuns]), input.expectedStoreId] : []),
+      messageLimit + 1,
+    );
+    const sourceRows = yield* db.batch(
+      `SELECT * FROM context_snapshot WHERE session_id=? AND kind='result_ref' AND COALESCE(json_extract(request_json,'$.pendingInput'),0)=0 AND id>? AND seq<=? AND ${sf.sql} AND seq>${compression ? BigInt(compression.coveredThroughSeq) : 0n} ORDER BY id LIMIT ?`,
+      input.sessionId,
+      input.afterSourceId ?? '',
+      upper,
+      ...sf.args,
+      sourceLimit + 1,
+    );
+    const messages: ReturnType<SqliteOperations['message']>[] = [];
+    const verifiedInputMessageIds: string[] = [];
+    const retainedInputMessageIds: string[] = [];
+    const resultSources: ResultContextSource[] = [];
+    const inputSubject = identifyInputs ? subject(db, input.sessionId) : undefined;
+    const pageRows = messageRows.slice(0, messageLimit);
+    const inputPage =
+      identifyInputs && current.parent_id === null
+        ? readHumanInputPage(db, input.sessionId, pageRows)
+        : undefined;
+    let scannedMessageSeq = after;
+    let scannedMessages = 0;
+    let bytes = compression ? Buffer.byteLength(JSON.stringify(compression)) : 0;
+    if (bytes > byteLimit) throw new AgentError('context_item_too_large');
+    for (const row of pageRows) {
+      const originalInput = identifyInputs
+        ? originalCompressionInput(db, row, inputSubject!, inputPage)
+        : null;
+      const duplicate =
+        originalInput?.duplicateOfMessageId &&
+        db.row(
+          `SELECT id FROM message WHERE id=? AND session_id=? AND seq<=? AND ${mf.sql}`,
+          originalInput.duplicateOfMessageId,
+          input.sessionId,
+          upper,
+          ...mf.args,
+        );
+      if (modelContext && ((BigInt(row.seq!) <= covered && !originalInput) || duplicate)) {
+        scannedMessageSeq = String(row.seq);
+        scannedMessages++;
+        continue;
+      }
+      if (row.unsupported_content === 1n)
+        throw new AgentError(
+          row.fork_source_message_id ? 'fork_content_unsupported' : 'context_content_unsupported',
+        );
+      const value = db.message(row, inputPage),
+        size = Buffer.byteLength(JSON.stringify(value));
+      if (size > byteLimit) throw new AgentError('context_item_too_large');
+      if (bytes + size > byteLimit) {
+        if (modelContext && messages.length === 0) throw new AgentError('context_item_too_large');
+        break;
+      }
+      messages.push(value);
+      if (originalInput) {
+        if (modelContext) verifiedInputMessageIds.push(value.id);
+        if (!retainedRuns || retainedRuns.has(String(row.run_id)))
+          retainedInputMessageIds.push(value.id);
+      }
+      scannedMessageSeq = String(row.seq);
+      scannedMessages++;
+      bytes += size;
+    }
+    for (const row of sourceRows.slice(0, sourceLimit)) {
+      const value = source(db, row);
+      if (value.inclusion === 'automatic' && explicitInSelection(db, row, selection, upper))
+        value.inclusion = 'explicit';
+      const size = Buffer.byteLength(JSON.stringify(value));
+      if (size > byteLimit) throw new AgentError('context_item_too_large');
+      if (bytes + size > byteLimit) break;
+      resultSources.push(value);
+      bytes += size;
+    }
+    const value = {
+      selection,
+      ...(compression ? { compression } : {}),
+      highWaterSeq: upper,
+      messages,
+      ...(modelContext ? { verifiedInputMessageIds } : {}),
+      ...(identifyInputs ? { retainedInputMessageIds } : {}),
+      resultSources,
+      nextAfterSeq: modelContext
+        ? messageRows.length > scannedMessages
+          ? scannedMessageSeq
+          : null
+        : messageRows.length > messages.length
+          ? (messages.at(-1)?.seq ?? after)
+          : null,
+      nextAfterSourceId:
+        sourceRows.length > resultSources.length
+          ? (resultSources.at(-1)?.id ?? input.afterSourceId ?? '')
+          : null,
+      snapshotCursor: db.metadata().lastChangeCursor,
+    };
+    const executionFacts = [];
+    if (modelContext && (input as Parameters<Store['getModelContext']>[0]).includeExecutionFacts) {
+      const ids = [
+        ...new Set(
+          messages.flatMap((message) =>
+            message.runId && (message.role === 'tool' || message.modelOutput)
+              ? (message.sourceIds ?? [])
+              : [],
+          ),
+        ),
+      ].slice(0, 400);
+      if (ids.length) {
+        let factBytes = 0;
+        for (const row of yield* db.batch(
+          `SELECT * FROM execution WHERE session_id=? AND id IN (${ids.map(() => '?').join(',')})`,
+          input.sessionId,
+          ...ids,
+        )) {
+          const fact = db.execution(row);
+          factBytes += Buffer.byteLength(JSON.stringify(fact));
+          if (factBytes > 2 * 1024 * 1024) break;
+          executionFacts.push(fact);
+        }
+      }
+    }
+    db.db.run('COMMIT');
+    return executionFacts.length ? { ...value, executionFacts } : value;
+  } catch (error) {
+    return db.rollback(error);
+  }
 }

@@ -1,4 +1,4 @@
-import { DropdownMenuItem, DropdownMenuSeparator } from '@kite-ai/ui/desktop';
+import { DropdownMenuItem, DropdownMenuSeparator } from '@kite-ai/ui/desktop/dropdown-menu';
 import { Fragment } from 'react';
 import type { BuiltInFilePreviewAction } from './file-preview-actions';
 import type { PreviewApplicationIcons, PreviewMenuOption } from './native-preview-menu-bridge';

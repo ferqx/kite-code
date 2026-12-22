@@ -29,7 +29,7 @@ import { buildOwnedDaemon } from './fixtures/daemon-host-build';
 
 let root: string;
 let entrypoint: string;
-const supportsPosixDaemonFixture = ['darwin', 'linux'].includes(process.platform);
+const supportsPosixDaemonFixture = process.platform === 'darwin';
 const nativeTest = supportsPosixDaemonFixture ? test : test.skip;
 const hash = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex');
 beforeAll(async () => {

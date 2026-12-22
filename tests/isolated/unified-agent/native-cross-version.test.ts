@@ -97,9 +97,6 @@ async function execute(
       PATH: '/usr/bin:/bin',
       LANG: 'C.UTF-8',
       ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-      ...(process.platform === 'linux'
-        ? { DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '' }
-        : {}),
     },
     stdin: 'ignore',
     stdout: 'pipe',
@@ -126,7 +123,7 @@ async function execute(
   }
 }
 
-test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+test.skipIf(!['darwin'].includes(process.platform))(
   'real Native code upgrade and cold rollback retain original complete data and continue through the installed window',
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-versions-'))),
@@ -225,8 +222,6 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
         prior: hash(readFileSync(join(oldNative.root, path))),
         current: hash(readFileSync(join(current.root, path))),
       }));
-      // Preserve both original macOS frontend-code assertions. The first admitted Linux
-      // predecessor is newer: its real change is in the paired Agent, not a fabricated UI.
       if (process.platform === 'darwin')
         for (const entry of entrypointHashes) expect(entry.current).not.toBe(entry.prior);
       const candidates: ReturnType<typeof verifyNativeRuntimeBundle>[] = [];
@@ -612,9 +607,6 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
             HOME: home,
             PATH: '/usr/bin:/bin',
             LANG: 'C.UTF-8',
-            ...(process.platform === 'linux'
-              ? { DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '' }
-              : {}),
           },
           stdin: 'ignore',
           stdout: 'pipe',
@@ -791,7 +783,7 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
   420000,
 );
 
-test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+test.skipIf(!['darwin'].includes(process.platform))(
   'legacy installed Native rejects current Core schema and DB9 private originals without changing either owned Profile',
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-legacy-rejection-')));

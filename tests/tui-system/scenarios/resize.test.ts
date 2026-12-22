@@ -7,7 +7,7 @@
  * - On Windows (win32), ConPTY does NOT forward resize signals (SIGWINCH)
  *   to the child process. `terminal.resize()` is callable but the child's
  *   `process.stdout.columns`/`rows` do not change.
- * - On Linux/macOS, resize triggers SIGWINCH and Ink re-renders.
+ * - On macOS, resize triggers SIGWINCH and Ink re-renders.
  *
  * These tests focus on "TUI survives resize" rather than "TUI re-renders
  * at new dimensions" — they pass on all platforms.

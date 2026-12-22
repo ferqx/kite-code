@@ -149,7 +149,6 @@ export async function inspectShellAssets(
     [options.bunExecutable, true],
     [options.shellExecutable, true],
   ];
-  if (options.linux) paths.push([options.linux.bubblewrapPath, true]);
   if (powerShell) {
     if (options.shellExecutable !== powerShell.executable.canonical)
       throw new AgentError('windows_powershell_asset_invalid');
@@ -193,11 +192,10 @@ export async function inspectShellAssets(
 export function assertShellConfiguration(options: ShellConfigurationOptions) {
   if (
     process.platform !== options.platform ||
-    !['darwin', 'linux', 'win32'].includes(options.platform) ||
-    (options.platform === 'linux' && (!options.host || !options.linux)) ||
-    (options.platform === 'darwin' && (options.linux || options.windows)) ||
+    !['darwin', 'win32'].includes(options.platform) ||
+    (options.platform === 'darwin' && options.windows) ||
     (options.platform === 'win32' &&
-      (!options.host || !options.windows || options.linux || process.arch !== 'x64')) ||
+      (!options.host || !options.windows || process.arch !== 'x64')) ||
     (options.platform !== 'win32' && options.windows)
   )
     throw new AgentError('shell_platform_unqualified');

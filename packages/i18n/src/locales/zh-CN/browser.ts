@@ -110,8 +110,7 @@ export default {
   'livePageView': '网页实时画面',
   'couldNotDecodeTheFrameSelectionUnavailable': '画面解码失败，无法选取。',
   'noViewAvailableYet': '尚无可用画面。',
-  'theAgentBrowserIsNotSupportedOn':
-    '当前平台尚未支持 Agent 浏览器；目前只有 Linux 具备所需的进程监督实现。',
+  'theAgentBrowserIsNotSupportedOn': '当前平台不支持 Agent 浏览器。',
   'theHostDisabledTheAgentBrowser': '主机已停用 Agent 浏览器。',
   'agentBrowserRuntimeUnavailable': 'Agent 浏览器运行组件不可用。',
   'noUsableChromeOrChromiumBrowserFound': '未找到可用的 Chrome 或 Chromium 浏览器。',

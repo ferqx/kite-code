@@ -19,6 +19,7 @@ import type {
   ToolContext,
 } from '../../../../src/extensions';
 import { createModelToolSurface } from '../../../../src/model-tools';
+import type { AgentRuntime } from '../../../../src/runtime/core';
 import { openSqliteStore } from '../../../../src/sqlite';
 import type { ToolCall } from '../../../../src/storage/types';
 import { createShellExtension } from '../../../../src/tools/shell';
@@ -1580,6 +1581,22 @@ test('a background Shell previews only on the next owning request without consum
     await submit('s', 'continue-owning');
     const notes = completion(f.model.requests[5]!);
     expect(notes).toHaveLength(1);
+    const observed = await (f.runtime as AgentRuntime).modelMessages(
+      's',
+      f.expectedStoreId,
+      undefined,
+      'owner',
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { recordedTools: new Map() },
+    );
+    expect(
+      observed.filter((message) => message.sourceIds?.[0] === notes[0]!.sourceIds?.[0]),
+    ).toEqual(notes);
     const { content } = notes[0]!;
     const result = JSON.parse(content.slice(content.indexOf('{'))) as Record<string, unknown>;
     expect(result).toMatchObject({

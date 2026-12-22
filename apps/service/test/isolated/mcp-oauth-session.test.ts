@@ -19,9 +19,7 @@ test('explicit OAuth uses only the OS external URL handler and reports launch fa
   const argv =
     process.platform === 'darwin'
       ? ['/usr/bin/open', url.href]
-      : process.platform === 'win32'
-        ? ['rundll32.exe', 'url.dll,FileProtocolHandler', url.href]
-        : ['xdg-open', url.href];
+      : ['rundll32.exe', 'url.dll,FileProtocolHandler', url.href];
   const launches: string[][] = [];
   for (const exit of [0, 1]) {
     const launch = createMcpOAuthBrowser((args, options) => {

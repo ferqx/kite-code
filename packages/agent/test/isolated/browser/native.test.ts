@@ -2,12 +2,14 @@ import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-test('native browser transport binds its daemon, bounds NDJSON and retains namespace cancellation uncertainty', () => {
-  const native = fileURLToPath(new URL('../../../src/tools/browser/native.ts', import.meta.url));
-  const owned = fileURLToPath(
-    new URL('../../../src/platform/process/linux-owned-program.ts', import.meta.url),
-  );
-  const source = `
+test.skipIf(process.platform !== 'darwin')(
+  'native browser transport binds its daemon, bounds NDJSON and retains owner cancellation uncertainty',
+  () => {
+    const native = fileURLToPath(new URL('../../../src/tools/browser/native.ts', import.meta.url));
+    const owned = fileURLToPath(
+      new URL('../../../src/tools/browser/darwin-owner.ts', import.meta.url),
+    );
+    const source = `
 import realAssert from 'node:assert/strict';
 let assertions=0;
 const assert=new Proxy(realAssert,{get(target,key){const value=target[key];return typeof value==='function'?(...args)=>{assertions++;return value(...args);}:value;}});
@@ -18,36 +20,9 @@ import * as actualFS from 'node:fs';
 import * as actualPromises from 'node:fs/promises';
 import * as actualNet from 'node:net';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync, existsSync, statSync, symlinkSync, rmSync, truncateSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const hostPlatform = process.platform;
-const temporary = hostPlatform === 'darwin' ? '/private/tmp' : tmpdir();
-Object.defineProperty(process, 'platform', { value: 'linux' });
 Object.defineProperty(process, 'arch', { value: 'x64' });
-const base = realpathSync(mkdtempSync(join(temporary, 'ab-test-')));
-// This is a Linux transport fixture. On Darwin emulate its proc-fd paths over
-// real fixture directories; this does not qualify native Linux or Darwin I/O.
-if (hostPlatform === 'darwin') {
-  const openDirectory = actualPromises.open;
-  const readDirectory = actualPromises.opendir;
-  const inspectEntry = actualPromises.lstat;
-  const directories = new Map();
-  const anchored = path => {
-    const match = /^\\/proc\\/self\\/fd\\/(\\d+)(\\/.*)?$/.exec(path);
-    return match && directories.has(Number(match[1]))
-      ? directories.get(Number(match[1])) + (match[2] ?? '') : path;
-  };
-  mock.module('node:fs/promises', () => ({ ...actualPromises,
-    async open(path, ...args) {
-      const resolved = anchored(path);
-      const handle = await openDirectory(resolved, ...args);
-      directories.set(handle.fd, resolved);
-      return handle;
-    },
-    opendir: (path, ...args) => readDirectory(anchored(path), ...args),
-    lstat: (path, ...args) => inspectEntry(anchored(path), ...args),
-  }));
-}
+const base = realpathSync(mkdtempSync(join('/private/tmp', 'ab-test-')));
 process.env.AGENT_BROWSER_CDP = 'http://untrusted/';
 process.env.AGENT_BROWSER_PLUGINS = 'untrusted';
 process.env.AWS_SECRET_ACCESS_KEY = 'must not inherit';
@@ -57,11 +32,8 @@ const realTimeout=globalThis.setTimeout;
 globalThis.setTimeout=(callback,ms,...args)=>realTimeout(callback,ms===600000&&scenario.expire?20:ms===1000&&scenario.monitor?5:ms,...args);
 Object.defineProperty(process,'geteuid',{value:()=>sandboxMode==='root'?0:1000});
 delete process.env.CI;
-class FixtureStartError extends Error { constructor(cleanup) { super('startup_unknown'); this.cleanup=cleanup; } }
 const endpoints = new Map();
 const originalLstat = actualFS.lstatSync;
-const originalOpen = actualFS.openSync, originalRead=actualFS.readSync, originalClose=actualFS.closeSync;
-let cgroupPosition=0;
 require('node:net');
 mock.module('node:fs', () => ({ ...actualFS, lstatSync(path, ...args) {
   if(path==='/.dockerenv'||path==='/run/.containerenv'){
@@ -70,14 +42,7 @@ mock.module('node:fs', () => ({ ...actualFS, lstatSync(path, ...args) {
   }
   if (endpoints.has(path)) return { isSocket:()=>true, uid:process.getuid() };
   return originalLstat(path, ...args);
-},openSync(path,...args){
-  if(path==='/proc/self/cgroup'||path==='/proc/1/cgroup'){cgroupPosition=0;return -10;}
-  return originalOpen(path,...args);
-},readSync(fd,buffer,offset,length,position){
-  if(fd===-10){const data=Buffer.from(sandboxMode==='cgroup'?'0::/docker/fixture':sandboxMode==='longCgroup'?'x'.repeat(65538):'0::/user.slice');
-    const count=data.copy(buffer,offset,cgroupPosition,cgroupPosition+length);cgroupPosition+=count;return count;}
-  return originalRead(fd,buffer,offset,length,position);
-},closeSync(fd){if(fd!==-10)return originalClose(fd);}}));
+}}));
 mock.module('node:net', () => ({ ...actualNet, createConnection(path) {
   connections++;
   const socket = new EventEmitter();
@@ -96,10 +61,8 @@ mock.module('node:net', () => ({ ...actualNet, createConnection(path) {
   return socket;
 }}));
 mock.module(${JSON.stringify(owned)}, () => ({
-  LinuxOwnedProgramStartError: FixtureStartError,
-  startLinuxOwnedProgram(options) {
+  startDarwinBrowserOwner(options) {
     starts++;
-    assert.deepEqual(options.argv, []);
     assert.equal(options.env.AGENT_BROWSER_DAEMON, '1');
     assert.equal(options.env.AGENT_BROWSER_CDP, undefined);
     if(scenario.attachment){
@@ -112,11 +75,7 @@ mock.module(${JSON.stringify(owned)}, () => ({
     assert.equal(statSync(options.cwd).mode & 511, 448);
     const session = options.env.AGENT_BROWSER_SESSION;
     const evidence = {
-      version:1,coverage:'linux-pid-namespace',ownerPid:process.pid,
-      admission:{nonce:options.nonce,purpose:'stdio'},
-      wrapper:{pid:100,birth:'1',parentPid:process.pid,exit:null,closed:false,stdoutEof:false,stderrEof:false},
-      namespace:{dev:'1',ino:'2',init:{pid:101,birth:'2',parentPid:100,localPid:1,dead:false},
-        root:{pid:102,birth:'3',parentPid:101,localPid:2,dead:false,waitReceipt:null},treeStopped:false},
+      ownerPid:process.pid,nonce:options.nonce,root:{pid:2,exit:null},treeStopped:false,
       phase:'ready',fdClosed:false,closeUnknown:false,
     };
     let complete;
@@ -191,18 +150,13 @@ mock.module(${JSON.stringify(owned)}, () => ({
         endpoints.delete(endpoint);
         setTimeout(()=>{
           evidence.phase='terminal';evidence.fdClosed=true;
-          evidence.wrapper.exit={code:0,signal:null,reaped:true};
-          evidence.wrapper.closed=true;evidence.wrapper.stdoutEof=true;evidence.wrapper.stderrEof=true;
-          evidence.namespace.init.dead=true;evidence.namespace.root.dead=true;
-          evidence.namespace.treeStopped=!mode.unknown&&!mode.startUnknown;
-          evidence.namespace.root.waitReceipt={localPid:2,code:0,signal:null,rawStatus:0,waitConfirmed:true,reaped:true};
+          Object.assign(evidence,{treeStopped:!mode.unknown&&!mode.startUnknown,root:{pid:2,exit:{reaped:true}},guardian:{kernelState:'absent',exit:null},broker:{exit:{code:0,reaped:true}},coalition:{taskCount:1},registration:{removed:true}});
           owner.stdout.end();owner.stderr.end();complete({confirmed:true,code:0,signal:null,reason:'cancel'});
         },mode.delay??5);
         return completion;
       },
     };
     current={owner,requests,resolveReady,directory:options.cwd,get cancels(){return cancels;}};
-    if(mode.startUnknown)throw new FixtureStartError(owner);
     return owner;
   },
 }));
@@ -223,9 +177,10 @@ for(const platform of ['win32']){
   Object.defineProperty(process,'platform',{value:platform});
   assert.equal(nativeBrowserUnavailableReason(),'browser_native_platform_unavailable');
 }
-Object.defineProperty(process,'platform',{value:'linux'});
+Object.defineProperty(process,'platform',{value:'darwin'});
 assert.equal(starts,0,'passive probe must not spawn');
-const options={executable:process.execPath,browserPath:process.execPath,linux:{bubblewrapPath:process.execPath,initExecutable:process.execPath},runtimeDirectory:base,startupTimeoutMs:500,requestTimeoutMs:100,maximumResponseBytes:2048};
+writeFileSync(join(base,'guardian.js'),'');
+const options={executable:process.execPath,browserPath:process.execPath,darwin:{guardianPath:join(base,'guardian.js'),bunExecutable:process.execPath},runtimeDirectory:base,startupTimeoutMs:500,requestTimeoutMs:100,maximumResponseBytes:2048};
 const context=()=>({sessionId:'session',executionId:'execution',signal:new AbortController().signal});
 const signal=()=>new AbortController().signal;
 async function start(mode={}){scenario=mode;const transport=createNativeBrowserTransport(options,context());await transport.ready;return transport;}
@@ -247,15 +202,14 @@ for(const platform of ['win32']){
 }
 Object.defineProperty(process,'platform',{value:'darwin'});
 assert.equal(nativeBrowserUnavailableReason(),undefined,'Darwin has a distinct supervised owner');
-assert.throws(()=>createNativeBrowserTransport(options,context()),/browser_native_asset_unavailable/,'Darwin never falls back to Linux assets');
-Object.defineProperty(process,'platform',{value:'linux'});
+assert.throws(()=>createNativeBrowserTransport({...options,darwin:undefined},context()),/browser_native_asset_unavailable/,'Darwin requires its own guardian');
 Object.defineProperty(process,'arch',{value:'ia32'});
 assert.throws(()=>createNativeBrowserTransport(options,context()),/browser_native_platform_unavailable/);
 Object.defineProperty(process,'arch',{value:'x64'});
 assert.equal(starts,0,'unsupported platforms never enter the native owner factory');
 assert.equal(connections,0,'unsupported platforms never connect');
-assert.deepEqual(readdirSync(base),[],'unsupported platforms never create private state');
-for(const mode of ['root','marker','cgroup','unknown','longCgroup']){
+assert.deepEqual(readdirSync(base),['guardian.js'],'unsupported platforms never create private state');
+for(const mode of ['root','marker','unknown']){
   sandboxMode=mode;assert.match(nativeBrowserUnavailableReason(),/sandbox_(unavailable|unknown)/);
   assert.throws(()=>createNativeBrowserTransport(options,context()),/sandbox_(unavailable|unknown)/);
 }
@@ -438,19 +392,21 @@ assert.throws(()=>createNativeBrowserTransport(options,context()),/cleanup_unkno
 rmSync(base,{recursive:true,force:true});
 console.log('browser-native-fixture-ok assertions='+assertions+' fake-daemon-starts='+starts);
 `;
-  const result = spawnSync(process.execPath, ['--eval', source], {
-    encoding: 'utf8',
-    timeout: 15000,
-    maxBuffer: 1024 * 1024,
-  });
-  console.info(result.stdout.trim());
-  expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-  expect(result.stdout).toContain('browser-native-fixture-ok');
-  const pngClose = spawnSync(process.execPath, ['--eval', source], {
-    encoding: 'utf8',
-    timeout: 15000,
-    env: { ...process.env, KITE_FIXTURE_PNG_CLOSE_FAIL: '1' },
-  });
-  expect(pngClose.status, `${pngClose.stdout}\n${pngClose.stderr}`).toBe(0);
-  expect(pngClose.stdout).toContain('browser-png-close-unknown-ok');
-}, 20000);
+    const result = spawnSync(process.execPath, ['--eval', source], {
+      encoding: 'utf8',
+      timeout: 15000,
+      maxBuffer: 1024 * 1024,
+    });
+    console.info(result.stdout.trim());
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(result.stdout).toContain('browser-native-fixture-ok');
+    const pngClose = spawnSync(process.execPath, ['--eval', source], {
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { ...process.env, KITE_FIXTURE_PNG_CLOSE_FAIL: '1' },
+    });
+    expect(pngClose.status, `${pngClose.stdout}\n${pngClose.stderr}`).toBe(0);
+    expect(pngClose.stdout).toContain('browser-png-close-unknown-ok');
+  },
+  20000,
+);

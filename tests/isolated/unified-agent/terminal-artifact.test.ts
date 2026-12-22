@@ -196,11 +196,11 @@ test('closed schema rejects unknown fields, path aliases, duplicate identity and
       process.platform === 'win32'
         ? {
             ...f.manifest,
-            target: { platform: 'linux', arch: 'x64' },
-            entries: terminalBundleEntries('linux'),
+            target: { platform: 'darwin', arch: 'x64' },
+            entries: terminalBundleEntries('darwin'),
             files: f.manifest.files.map((file) =>
               file.path === f.manifest.entries.runtime
-                ? { ...file, path: terminalBundleEntries('linux').runtime }
+                ? { ...file, path: terminalBundleEntries('darwin').runtime }
                 : file,
             ),
           }

@@ -10,7 +10,7 @@
 
 ## 本轮发行范围
 
-本轮暂不发行 TUI。桌面分发使用桌面专用制品，macOS arm64 对应 `KiteDesktop-arm64.dmg`，Windows x64 对应 `KiteDesktopSetup.exe`。含 TUI 的独立 Terminal 和组合 Native 继续用于开发及 CI 工程验证，包含当前仍使用组合布局的 Linux Native。 [桌面安装包](../../apps/desktop/docs/native-release.md#构建与安装)
+本轮暂不发行 TUI。桌面分发使用桌面专用制品，macOS arm64 对应 `KiteDesktop-arm64.dmg`，Windows x64 对应 `KiteDesktopSetup.exe`。含 TUI 的独立 Terminal 和组合 Native 继续用于开发及 CI 工程验证。 [桌面安装包](../../apps/desktop/docs/native-release.md#构建与安装)
 
 本轮桌面验收覆盖安装、启动、配套 Service、更新、退出与用户数据保护。TUI 交互及 PTY 结果继续记录在工程验证中。正式分发仍需取得所发安装包的原机验证和适用的签名资格。
 
@@ -34,7 +34,7 @@ Required quality 与运行时／正式资格 workflow 当前均固定 Bun1.4.4�
 
 quality 安装禁用 lifecycle scripts，并显式构建 Web 以准备公开资产导出；不运行 Files Rust 构建或全 workspace build，原全部质量检查及顺序保持在该准备之后。只缓存按平台、Bun和完整依赖输入隔离的下载目录，hit不跳过安装或门禁，不复用 workspace／原生构建产物。运行时／发布作业仍用原安装方式，Files 的固定编译、ABI／来源／binary hash 与许可证要求保持。冷安装步骤与守卫单次缓存边界归[本地开发](../development/local-development.md)，实际冷安装和负例证据归[测试体系](../../tests/README.md#质量作业冷安装与边界缓存)。
 
-此前 Windows CI 固定 Bun1.4.3、Linux/macOS及formal基线保留1.4.2，Windows采用上游对 `--tsconfig-override` directory-mismatch 的修复。该旧Windows隔离输入的官方 ZIP SHA 为 `0bf84e808552beea67bf1202a287a35c6c825d837b287b3f8e9dd513dba35d3d`；本轮同一ZIP已复核，1.4.3与1.4.4内嵌SQLite均实测为原已审查的3.53.4及同一sourceId，未扩展来源白名单。当前CI已按上述对照选择1.4.4；固定配置、零意外stderr、PE/System32/no-delay和SQLite精确来源门禁保持。旧构建/测试事实与固定1.4.2的实验resource-census补丁仍只代表其原历史范围，不授新基线的资源或跨平台资格。
+此前 Windows CI 固定 Bun1.4.3、macOS及formal基线保留1.4.2，Windows采用上游对 `--tsconfig-override` directory-mismatch 的修复。该旧Windows隔离输入的官方 ZIP SHA 为 `0bf84e808552beea67bf1202a287a35c6c825d837b287b3f8e9dd513dba35d3d`；本轮同一ZIP已复核，1.4.3与1.4.4内嵌SQLite均实测为原已审查的3.53.4及同一sourceId，未扩展来源白名单。当前CI已按上述对照选择1.4.4；固定配置、零意外stderr、PE/System32/no-delay和SQLite精确来源门禁保持。旧构建/测试事实与固定1.4.2的实验resource-census补丁仍只代表其原历史范围，不授新基线的资源或跨平台资格。
 
 Windows 的原 HANDLE 内容读取、同进程完整 pin 复用、安全描述符查询和私有批量复制减少重复开销；每次完整内容验证保全库存/全 SHA；Bun 借用继续用原句柄复验全部内容，Main 的独立准入后则以持续强 pin、重新枚举、原 identity/ACL 与双 SH 代替同进程重复哈希，子 Service 仍独立完整准入。分享模式、每文件 Flush、严格关闭与原超时保持。普通 JS 依赖按各 workspace 明确声明内联，生成物拒绝残余 bare import，保原 manifest 字节、声明与许可全文；React/React DOM、动态资源、原生资产和 optional/peer 仍按真实图处理。理由与已拒绝的降门限/过滤警告/cwd pivot 方案归[闭包成本决定](../../.agents/notes/implemented/bug-fix/2026-10-17-windows-bundle-admission-cost.md)。完整安装 caller 使用当前用户模型配置，并单独保旧 Profile 原字节作维护证据；新的 B manifest 目录在复制前私有创建，不修既有 ACL。当前真实资格与未通过门禁只由对应 Terminal/Native owner 的实测记录认定。
 
@@ -56,7 +56,7 @@ Windows原对象pin现以实际读取/遍历权限建立共享保护，区域锁
 
 2026-11-18 目录收敛后重建本机 Windows x64 Native 候选与归档。包内 OfficeCLI 技能目录与 inventory 均只含三种基础格式。独立 PDF 资源、OfficeCLI 1.0.161 可执行文件及许可通过完整性核验，归档 SHA-256 与构建记录一致。
 
-2026-11-18 技能目录收敛前，本机 Windows x64 Native 候选与归档通过核验，内含官方 OfficeCLI 1.0.161 Windows x64 程序和 11 个已调整的技能。真实 OpenAI `gpt-6.1-terra`／medium／Full 在同源码的隔离 Kite 开发客户端用 PowerShell 7.6.9 与 Git Shell 各跑一次五页 PPT。两轮都直接调用随包程序，无安装和版本探测。包括子任务在内的 14 条 Shell 命令全部成功并确认清理，工具审批、驻留残留与持续占用均为零。两份成品经 PowerPoint 逐页打开并通过 Kite 冷预览。PowerShell 首次预览检查曾超时，后续冷检的空格匹配误判在复测脚本中纠正。macOS 与 Linux 的资产映射已核对上游发布元数据，平台实包验收仍按各自发行入口。
+2026-11-18 技能目录收敛前，本机 Windows x64 Native 候选与归档通过核验，内含官方 OfficeCLI 1.0.161 Windows x64 程序和 11 个已调整的技能。真实 OpenAI `gpt-6.1-terra`／medium／Full 在同源码的隔离 Kite 开发客户端用 PowerShell 7.6.9 与 Git Shell 各跑一次五页 PPT。两轮都直接调用随包程序，无安装和版本探测。包括子任务在内的 14 条 Shell 命令全部成功并确认清理，工具审批、驻留残留与持续占用均为零。两份成品经 PowerPoint 逐页打开并通过 Kite 冷预览。PowerShell 首次预览检查曾超时，后续冷检的空格匹配误判在复测脚本中纠正。macOS 的资产映射已核对上游发布元数据，平台实包验收仍按各自发行入口。
 
 2026-10-16 本机 Windows 的 companion／完整 Agent 包搬迁已实际通过，准确命令与范围归 [Files owner](../../packages/agent/src/tools/files/README.md#node-api-文件后端)。2026-10-17，Bun1.4.2 的受限 RVA delay imports 在新 console 副本中提前物化为普通 imports，私有 Bun 子进程编译 verifier，C 中间输出与源目录 pin 分离；最终仍强制无 delay directory、System32 导入与原 ACL／完整 manifest。实际 Windows Terminal 整包39,306文件已构建并全量核验，候选自带 Bun／CLI／Files 已执行；准确身份、命令、验证及旧 POSIX 夹具限制归 [Terminal owner](../../apps/cli/docs/terminal-release.md#windows-managed-terminal-当前实现)。不据此授完整 installed、Native、其他平台或发布资格。
 
@@ -80,7 +80,7 @@ Native非development renderer的React／JSX模式由[builder](../../apps/desktop
 
 桌面专用安装包的 Service 由 Bun 构建为 Node 目标，经候选内自己的模块映射启动。生产候选使用固定的本地 renderer，开发控制连接只在开发构建中启用。Windows 旧版已验证仓库外安装，新版仍需通过同一原机验证。 [Native 发行 owner](../../apps/desktop/docs/native-release.md#构建与安装)
 
-`release:build` / `verify` / `smoke` / `install` 使用[新工具](../../scripts/release/unified.ts)。默认 product 为 terminal，Native 明确 `--product native`。两种制品分别有完整 manifest 和文件哈希。macOS arm64 和 Windows x64 的 Native 默认构建桌面专用运行时，`--terminal` 选择完整组合候选，Linux 沿用完整 Terminal。桌面专用 Service 复用窗口的 Electron，CLI/TUI 由独立 Terminal 交付。回退目标也须通过 Electron Node 准入，具体边界归 [Native 发行 owner](../../apps/desktop/docs/native-release.md#构建与安装)。archive SHA 绑定压缩字节，candidate ID 绑定 manifest；未签名 checksum 不证明发布者身份、provenance、公证或 attestation。 可信Native MCP测试候选仅由builder固定`native-mcp-loopback`选项在构建前写入专用ProcessHost和可选公开证书，所有字节纳入同一inventory/digest；普通生产main/daemon未选择该选项。其loopback/TLS测试网络必须声明productionDefaultNetwork=false，不能将默认browser/backend/permissions装配或局部窗口通过冒称完整生产/平台资格。
+`release:build` / `verify` / `smoke` / `install` 使用[新工具](../../scripts/release/unified.ts)。默认 product 为 terminal，Native 明确 `--product native`。两种制品分别有完整 manifest 和文件哈希。macOS arm64 和 Windows x64 的 Native 默认构建桌面专用运行时，`--terminal` 选择完整组合候选。桌面专用 Service 复用窗口的 Electron，CLI/TUI 由独立 Terminal 交付。回退目标也须通过 Electron Node 准入，具体边界归 [Native 发行 owner](../../apps/desktop/docs/native-release.md#构建与安装)。archive SHA 绑定压缩字节，candidate ID 绑定 manifest；未签名 checksum 不证明发布者身份、provenance、公证或 attestation。 可信Native MCP测试候选仅由builder固定`native-mcp-loopback`选项在构建前写入专用ProcessHost和可选公开证书，所有字节纳入同一inventory/digest；普通生产main/daemon未选择该选项。其loopback/TLS测试网络必须声明productionDefaultNetwork=false，不能将默认browser/backend/permissions装配或局部窗口通过冒称完整生产/平台资格。
 
 `bun run release:windows-setup` 串联同一 Windows 桌面专用构建、归档校验和离线安装器生成。Windows 桌面构建还会用随包 Node 加载已打包的 Service，实测上下文统计和压缩计算。Worker 无法加载、无结果或两条路径结果不一致时构建失败。普通安装位置的 Bun 与 Electron 按源码构建依赖准备为单次私有副本，候选权限及完整性校验应用于私有构建输入与后续产物。Windows 的 Terminal 构建命令也为默认 Electron 准备私有副本。参数和产物见 [Native 发行 owner](../../apps/desktop/docs/native-release.md#构建与安装)和 [Terminal 发行 owner](../../apps/cli/docs/terminal-release.md)。
 
@@ -94,37 +94,37 @@ Terminal 中的独立 Web 使用与开发入口相同的[生产构建](../../app
 
 候选 workflow 显式 checkout PR head repository/head SHA，只读权限、关闭持久凭据，verify 传 `--source-commit <实际head> --clean-source true`。第三方 actions 固定40位 commit，Bun 固定1.4.4。工作树 dirty、源提交不符或实际文件/链接/目录/引擎变化拒绝，不把 merge ref、版本文字或旧三平台记录作为当前候选身份。当前 fault-soak 与完整 blocked collection 同样要求1.4.4，原迭代、期限、source／receipt／资源拒绝门禁不变；历史1.4.2记录保留其原环境，不能替代新基线证据。
 
-release candidate 在 macOS 与 Linux 运行原[完整 installed Terminal 测试](../../tests/isolated/unified-agent/terminal-bundle.test.ts)，包含实际 CLI/TUI、升级/回滚、lease 与卸载保数据；Linux 分支继续核 selected 引擎、双 Worker WAL 和实际安装 maintenance。正式消费者守卫要求双方平台及准确完整命令，拒绝 Mac-only、echo 与过滤到零案例。workflow 接入不表示该原生平台已执行通过。
+release candidate 在 macOS 运行原[完整 installed Terminal 测试](../../tests/isolated/unified-agent/terminal-bundle.test.ts)，包含实际 CLI/TUI、升级/回滚、lease 与卸载保数据。workflow 接入不表示该原生平台已执行通过。
 
 release candidate 在 Terminal 和完整 Native 均完成 build／verify／smoke 后，于三平台执行完整的 [Terminal](../../tests/isolated/unified-agent/terminal-install.test.ts)与 [Native](../../tests/isolated/unified-agent/native-install.test.ts) 安装准入测试。用例核对旧 Bun 候选拒绝及 active 不变，原 Electron Node 制品的真实安装、升级、回退、关闭与保数据卸载继续由各平台完整消费者验证。固定 Bun 前驱调用已退出当前发布和默认测试。CI 守卫核对准入步骤完整命令与顺序，拒绝条件跳过、过滤或忽略失败。
 
-## Win/Linux 后续 Actions 接线
+## Windows 后续 Actions 接线
 
-下表记录当前已接的完整消费者及其验收范围。按用户2026-10-13最新安排，Win/Linux 本阶段只验收 Actions 配置完整并注明未实测，无需本轮实际运行；不以原系统结果作为当前实施收尾前置。本轮不触发 Actions，也不将接线标为平台通过。正式安装／版本／维护链消费同一 release job 的准确 Terminal／Native 候选，MCP 使用独立 stdio job，避免前一安装步骤失败使该独立能力根本未执行。两者均绑定原 PR head repository／SHA、完整历史和关闭持久凭据。
+构建、运行和资格检查仅面向 Windows 与 macOS。下表列出 Windows 消费者及验收范围，移除其他平台不代表两端已取得发行资格。
 
 同一 transport 三端矩阵在八 workspace build 后独立执行原 Run 恢复、Job report 恢复、Job reconcile 与 `recovery-preparation-ownership` 四份完整文件，补齐 Windows 无根完整default job时遗漏的正式恢复消费者；原15分钟job、完整文件／断言／预算和所有原guard保持，没有新增矩阵或平台条件。实际执行状态为未运行，后续失败不得排除用例或改为容错。
 
-| 用户入口与完整能力 | Windows 消费者 | Linux 消费者 | 原验收条件 |
-| --- | --- | --- | --- |
-| installed CLI/TUI／Desktop 正式安装 | [Terminal](../../tests/fixtures/unified-agent/windows-terminal-installation.qualification.ts)、[Native](../../tests/fixtures/unified-agent/windows-native-installation.qualification.ts)、[TUI](../../tests/fixtures/unified-agent/windows-installed-tui.qualification.ts) | [Terminal](../../tests/isolated/unified-agent/terminal-bundle.test.ts)、[Native](../../tests/isolated/unified-agent/native-install-lifecycle.test.ts)／Xvfb | 原归档／源码外稳定前门、真实任务／完整结果、冷读及准确进程／双使用锁退出 |
-| installed 前门升级／冷回退 | 上述正式安装消费者 | 上述正式安装消费者 | 已核验的 Electron Node 候选切换、原 Store 与完整历史、后续工作和冷读零重放 |
-| 默认 MCP Source／公共 Client 连接与工具调用 | `test:runtime:stdio` 原 Windows Job 整例及 [sealed 默认 Source](../../apps/service/test/isolated/mcp-source-packaged-default.test.ts) | 同 alias 的原 Linux namespace／SDK 整例及同 sealed 文件 | 完整工具结果、准确停止／取消、原树／宿主关闭、正常 Service 退出与冷原对象零重放；缺后端直接失败 |
-| installed `maintenance` 备份／核验／恢复／状态 | 原 Terminal caller 和原 Native caller 的独立维护链 | 原 Terminal bundle 的完整安装维护分支 | backup／inspect／restore 新 Store／status、旧来源拒绝、原数据保全及恢复后读取；Native 平台专有整例仍保原适用范围 |
-| installed `uninstall` 保数据退出 | 上述原 Terminal／Native／TUI消费者 的最终卸载 | 上述原 Terminal／Native 完整文件的最终卸载 | busy 拒绝、全部原 owner 退出／候选 EX后唯一卸载，外部 Core／Native DB与配置按原断言保全 |
+| 用户入口与完整能力 | Windows 消费者 | 原验收条件 |
+| --- | --- | --- |
+| installed CLI/TUI／Desktop 正式安装 | [Terminal](../../tests/fixtures/unified-agent/windows-terminal-installation.qualification.ts)、[Native](../../tests/fixtures/unified-agent/windows-native-installation.qualification.ts)、[TUI](../../tests/fixtures/unified-agent/windows-installed-tui.qualification.ts) | 原归档／源码外稳定前门、真实任务／完整结果、冷读及准确进程／双使用锁退出 |
+| installed 前门升级／冷回退 | 上述正式安装消费者 | 已核验的 Electron Node 候选切换、原 Store 与完整历史、后续工作和冷读零重放 |
+| 默认 MCP Source／公共 Client 连接与工具调用 | `test:runtime:stdio` 原 Windows Job 整例及 [sealed 默认 Source](../../apps/service/test/isolated/mcp-source-packaged-default.test.ts) | 完整工具结果、准确停止／取消、原树／宿主关闭、正常 Service 退出与冷原对象零重放；缺后端直接失败 |
+| installed `maintenance` 备份／核验／恢复／状态 | 原 Terminal caller 和原 Native caller 的独立维护链 | backup／inspect／restore 新 Store／status、旧来源拒绝、原数据保全及恢复后读取；Native 平台专有整例仍保原适用范围 |
+| installed `uninstall` 保数据退出 | 上述原 Terminal／Native／TUI消费者 的最终卸载 | busy 拒绝、全部原 owner 退出／候选 EX后唯一卸载，外部 Core／Native DB与配置按原断言保全 |
 
-release／Required 的 Linux 消费者显式准备 `build-essential bubblewrap xvfb`；独立 stdio、platform probe 和 transport 准备 `build-essential bubblewrap`。Windows 的 release／stdio／platform probe 保原[MSVC 准备入口](../../scripts/release/prepare-windows-native-ci.ts)，缺项直接失败。它们不关闭 Chromium／namespace sandbox，不将 macOS-only 窗口或恢复中断 fixture 宣作 Win/Linux 已运行。
+CI 不再安装 Bubblewrap、Xvfb 或编译 Linux init。Windows 和 macOS 的原生检查仍须分别运行。
 
-transport 的共享 TUI 命令保持三平台完整文件，追加 composer／Workflow 问题／Planning，不过滤 Windows。Workflow 夹具与原 CLI 消费者已选择正式 built 默认 Service；Linux 准备与构建顺序由原 CI guard 核验。Windows 缺合格 script verifier 的门禁继续失败，不用替身、平台 skip 或局部绿色推导阶段退出；测试方法归[CLI owner](../../apps/cli/README.md#开发-tui-输入编辑)。
+transport 的共享 TUI 命令保持Windows 与 macOS 完整文件，追加 composer／Workflow 问题／Planning，不过滤 Windows。Workflow 夹具与原 CLI 消费者已选择正式 built 默认 Service。Windows 缺合格 script verifier 的门禁继续失败，不用替身、平台 skip 或局部绿色推导阶段退出；测试方法归[CLI owner](../../apps/cli/README.md#开发-tui-输入编辑)。
 
 transport 另接Tools查看、Source修改／批准、强制重连、Auth、配置与冷配置七个完整MCP独立Bun进程，以及paired／shared Skills目录、正式Terminal导出／正文、默认三题问答、完整权限授权和Workspace文件候选。Windows MSVC准备及当前八workspace构建先于消费，这些完整调用者先于原transport／shared测试；不依赖Shell的导出／问答先于权限，原测试未移除。首DB前选择已审查候选engine的Source／重连／导出不能与已开库测试共进程；Mac原固定版本与nonMac准确builtin审查身份各保合同，manifest绑定保持。CI guard拒逐一漏文件／过滤／平台条件及合并进程。正式导出保包内Bun／TUI／Service及OS真实子进程来源，POSIX准确0600／Windows同文件原生隐私校验，不修ACL或换开发宿主；权限例保正式默认Shell与真实Reviewer。Windows Shell和POSIX文件候选后端缺项仍失败，独立能力不以缺后端为替身或资格。本机正常通过不替代fault cleanup、系统Vault／浏览器或原生平台资格；准确方法、原期限和运输资源差异归[CLI owner](../../apps/cli/README.md#tui-原生滚动与清屏)。Skills共享Windows保原SID pipe及绑定原Profile／instance的Lifecycle退出，POSIX仍保真实SIGTERM；原完整页／零效果／时限不改。RSS／完整观测与阶段完整回归仍保门禁。
 
-transport追加普通Work中断冷查询、独立Job停止冷恢复及完整CLI library三个独立完整文件。Work在权限前取得独立资格，Job／library以封闭默认paired Service及公开trust／Full消费正式Shell，不重建Mac专用工厂；Windows缺后端以实际shell_unavailable失败。POSIX SIGKILL断言保持，Windows同丢回应屏障后caller-only原生dispatcher0、异常退出和PID gone由持有caller的父／driver核实，另持Service／同胞不得终止。它们保原申请、物理socket loss、冷原GET／零POST／另一Job无取消及30秒整例，正常本机不能代全Runtime后代清理或Win/Linux资格；当前范围归[CLI owner](../../apps/cli/README.md#tui-普通-caller-的持久原意图)。原CI guard与原transport／shared命令仍独立执行，无阶段门禁放宽。
+transport追加普通Work中断冷查询、独立Job停止冷恢复及完整CLI library三个独立完整文件。Work在权限前取得独立资格，Job／library以封闭默认paired Service及公开trust／Full消费正式Shell，不重建Mac专用工厂；Windows缺后端以实际shell_unavailable失败。POSIX SIGKILL断言保持，Windows同丢回应屏障后caller-only原生dispatcher0、异常退出和PID gone由持有caller的父／driver核实，另持Service／同胞不得终止。它们保原申请、物理socket loss、冷原GET／零POST／另一Job无取消及30秒整例，正常本机不能代全Runtime后代清理或Windows资格；当前范围归[CLI owner](../../apps/cli/README.md#tui-普通-caller-的持久原意图)。原CI guard与原transport／shared命令仍独立执行，无阶段门禁放宽。
 
-transport另增正式paired／shared CLI argv、普通CLI与TUI有限caller port三类原请求恢复三个独立整文件，均不依赖Shell、在权限例之前。argv选择真实构建／核验Terminal的runtimeProtection／daemon／Web，原SQLite只读查询由准确候选engine独立进程执行；手工manifest已退役。原请求、prepared零POST／实际POST毁回应、冷首GET毁回应和同ID只查／零重发、完整Tool审批与原Run完成正例均保持。原30秒／全部断言不改，实际进程强制结束与正常关闭分开记录；Windows使用实际所属进程原生退出证据，不伪造SIGKILL，未知所属退出不删除身份或资产。各完整caller保持独立Bun命令和原CI guard，实际方法与失败归[CLI owner](../../apps/cli/README.md#普通-cli-caller-的持久原申请)；本机绿色及三端接线均不代Windows/Linux原生或阶段退出。
+transport另增正式paired／shared CLI argv、普通CLI与TUI有限caller port三类原请求恢复三个独立整文件，均不依赖Shell、在权限例之前。argv选择真实构建／核验Terminal的runtimeProtection／daemon／Web，原SQLite只读查询由准确候选engine独立进程执行；手工manifest已退役。原请求、prepared零POST／实际POST毁回应、冷首GET毁回应和同ID只查／零重发、完整Tool审批与原Run完成正例均保持。原30秒／全部断言不改，实际进程强制结束与正常关闭分开记录；Windows使用实际所属进程原生退出证据，不伪造SIGKILL，未知所属退出不删除身份或资产。各完整caller保持独立Bun命令和原CI guard，实际方法与失败归[CLI owner](../../apps/cli/README.md#普通-cli-caller-的持久原申请)；本机绿色及两端接线均不代Windows原生或阶段退出。
 
-transport续接完整TUI Session／Fork／Context维护、paired／shared模型／effort和三类主机状态三个独立整文件，当前八workspace build／Windows MSVC之后、原transport／shared14之前；这些无Shell依赖链均在权限例前。原开发前门或runTUIHost和开发默认Service／raw daemon装配如实保持，状态的owned-status／Shell unavailable不可被候选默认事实替代，不把开发诊断资格包装成installed protection。三套Python驱动退役，原42个Bun静态断言、20项Python检查及40秒／步骤／6＋3秒期限保持；实际Service出生身份／正常退出、shared detach存活和原Daemon异常退出分开，unknown保身份／错误／根。CI guard逐一拒漏命令／过滤／平台条件及合并进程；准确方法与本机红绿归[CLI owner](../../apps/cli/README.md#开发-tui-模型设置)。Win/Linux实际结果、原生后端、RSS／完整观测和阶段回归门禁继续保持，本轮不dispatch。
+transport续接完整TUI Session／Fork／Context维护、paired／shared模型／effort和三类主机状态三个独立整文件，当前八workspace build／Windows MSVC之后、原transport／shared14之前；这些无Shell依赖链均在权限例前。原开发前门或runTUIHost和开发默认Service／raw daemon装配如实保持，状态的owned-status／Shell unavailable不可被候选默认事实替代，不把开发诊断资格包装成installed protection。三套Python驱动退役，原42个Bun静态断言、20项Python检查及40秒／步骤／6＋3秒期限保持；实际Service出生身份／正常退出、shared detach存活和原Daemon异常退出分开，unknown保身份／错误／根。CI guard逐一拒漏命令／过滤／平台条件及合并进程；准确方法与本机红绿归[CLI owner](../../apps/cli/README.md#开发-tui-模型设置)。Windows实际结果、原生后端、RSS／完整观测和阶段回归门禁继续保持，本轮不dispatch。
 
-transport另接[完整原生滚动](../../apps/cli/test/isolated/tui-scrollback-pty.test.ts)，现22个完整独立caller进程；该无Shell依赖文件在权限前，同样不加平台条件。Python／POSIX transport与Windows skip退役为共享Bun PTY／ConPTY，真实resize、原始hex／31检查点／完整问答编辑和原断言／20秒预算保持。原TSX有限UI port不改，此文件不授Service／Provider或installed资格；实际所属正常退出与强退分开，方法及原生未验范围归[CLI owner](../../apps/cli/README.md#tui-原生滚动与清屏)。原Win/Linux后端、RSS、完整观测及阶段全回归门禁保持，接线不代执行。
+transport另接[完整原生滚动](../../apps/cli/test/isolated/tui-scrollback-pty.test.ts)，现22个完整独立caller进程；该无Shell依赖文件在权限前，同样不加平台条件。Python／POSIX transport与Windows skip退役为共享Bun PTY／ConPTY，真实resize、原始hex／31检查点／完整问答编辑和原断言／20秒预算保持。原TSX有限UI port不改，此文件不授Service／Provider或installed资格；实际所属正常退出与强退分开，方法及原生未验范围归[CLI owner](../../apps/cli/README.md#tui-原生滚动与清屏)。原Windows后端、RSS、完整观测及阶段全回归门禁保持，接线不代执行。
 
 [日志 shell](../../scripts/ci/logged-shell.ts)保原 run 正文和 native shell 退出语义，release 验证及独立 stdio 的 shell／MCP 日志步骤各有准确 `dist/unified-evidence/*.log`。stdout／stderr 原字节同时透传控制台；日志写入、外部命令、信号或关闭失败保持非零。日志采用排他创建，artifact 用 `always()`／`if-no-files-found:error` 保存；不上传临时 Profile 内容。stdio 的 sealed 文件在自己的 fresh Bun 测试进程选择候选引擎，避免与 source 测试的进程全局 SQLite 冲突；全10文件与原断言／期限保持，详情归[测试入口](../../tests/README.md)。
 
@@ -148,7 +148,7 @@ Windows Native 构建与 transport 原生后端测试在消费编译器前调用
 
 ## 安装、登记与使用权
 
-Windows 同 job 另必须执行 [installed TUI 完整调用者](../../tests/fixtures/unified-agent/windows-installed-tui.qualification.ts)，准确传入两个已 build／verify／smoke 的 Terminal／Native 路径。独立前门及登记 Native 选择各沿真实 ConPTY／所选候选 TUI／Service 完成提交、完整阅读／思考、导出、精确取消、草稿、正常退出与冷读零重放；guard 保两种选择的完整顺序及禁止忽略失败。原九份 TUI 私有文件已迁入 current-SID 原生记录端口，验证期和发布期 Close 未确认保原 Profile／数据锁，格式／codec／容量不变。源码、本机 POSIX／mock 与 CI 守卫不代原生资格；Windows/Linux 实际验证按用户最新安排后置，Windows 由用户后续独立验证；现有 Actions 接线保留，无本轮 dispatch。完整合同归 [Terminal owner](../../apps/cli/docs/terminal-release.md#windows-installed-tui-正式调用者)，RSS／观测、Shell 原合同和阶段门禁保持。
+Windows 同 job 另必须执行 [installed TUI 完整调用者](../../tests/fixtures/unified-agent/windows-installed-tui.qualification.ts)，准确传入两个已 build／verify／smoke 的 Terminal／Native 路径。独立前门及登记 Native 选择各沿真实 ConPTY／所选候选 TUI／Service 完成提交、完整阅读／思考、导出、精确取消、草稿、正常退出与冷读零重放；guard 保两种选择的完整顺序及禁止忽略失败。原九份 TUI 私有文件已迁入 current-SID 原生记录端口，验证期和发布期 Close 未确认保原 Profile／数据锁，格式／codec／容量不变。源码、本机 POSIX／mock 与 CI 守卫不代原生资格；Windows 实际验证按用户最新安排后置，Windows 由对应平台独立验证；现有 Actions 接线保留，无本轮 dispatch。完整合同归 [Terminal owner](../../apps/cli/docs/terminal-release.md#windows-installed-tui-正式调用者)，RSS／观测、Shell 原合同和阶段门禁保持。
 
 Windows managed Terminal 新实现先以 [MSVC 准备](../../scripts/release/prepare-windows-native-ci.ts) 构建原生前门及独立 verifier，再按编译时摘要核对首装候选的整个 Electron 目录和验证脚本。release candidate 把准备放在 Terminal build 前，并接显式 [Windows qualification](../../tests/fixtures/unified-agent/windows-terminal-installation.qualification.ts) 的准确绝对候选参数；[守卫](../../scripts/check-unified-workspaces.ts)核顺序、Windows predicate、完整消费与禁止静默失败。该工具覆盖安装/实际 paired Run/指针切换/冷读/保数据卸载，另要求同一正式 `kite.exe` 在真实 Run 时维护 busy、退出后的 backup/inspect/status/restore/status/GC 和新 Store 完整原历史冷读零重放。GC只核引用/近期保留与旧 Store 拒绝，过宽限原对象删除另归维护 owner 的原生用例；标签 B 与 TUI help 不替代跨代码或 PTY。现有 common whole、Native 和 always formal verifier 保持，Windows 原 POSIX fixture 合同及 Native 未资格仍可能实际失败，不排除或削弱它们。原生执行按用户最新安排后置，Windows 由用户后续独立验证；现有 Actions 接线保留，未 dispatch；完整源码与待验范围归 [Terminal owner](../../apps/cli/docs/terminal-release.md#windows-managed-terminal-当前实现)。
 
@@ -190,7 +190,7 @@ Electron Node Terminal 和 Native 的配套 Service 在 Core 和 SQLite Worker �
 
 WAL qualification 以官方已知修复/确证 backport、实际 sourceId 与多连接 WAL/备份恢复为依据，不以“最新”或永久 minimum 放行。当前已审查来源为 [SQLite3.51.3](https://www.sqlite.org/releaselog/3_51_3.html)、[SQLite3.53.2](https://sqlite.org/releaselog/3_53_2.html)与[SQLite3.53.4](https://www.sqlite.org/releaselog/3_53_4.html)；精确集合由[release identity](../../apps/service/src/sqlite-release-assets.ts)负责。新制品按固定来源构建并核对 SQLite 3.53.4 动态库，原 Bun 引擎只适用于历史制品核验；任一实际引擎不符合集合即拒绝资格。
 
-默认 macOS Shell 已接入宿主 Seatbelt/launchd coalition，真实默认 candidate 保存原 Job 输出/全树停止并可 cold 读取零重放。它不授予跨平台生产 sandbox 或完整资源/release 资格；Files runtimeAssets 保护、原权限/read-set 与不盲重放仍强制。Win/Linux 原生验证按用户最新安排后置，Windows 由用户后续独立验证；现有 Actions 接线保留，当前不从 macOS 扩大支持集合。通用 OS keyring smoke 保 CI 双 gate/实际随机 namespace；Native 本机资格只使用本任务临时 Profile 的准确独立 account，保存后准确 revoke/remove，再由 fresh backend 核 absence。MCP 外联网只在明确 live gate 开启时执行；自有 loopback 范围归 [Native owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)。
+默认 macOS Shell 已接入宿主 Seatbelt/launchd coalition，真实默认 candidate 保存原 Job 输出/全树停止并可 cold 读取零重放。它不授予跨平台生产 sandbox 或完整资源/release 资格；Files runtimeAssets 保护、原权限/read-set 与不盲重放仍强制。Windows 原生验证按用户最新安排后置，Windows 由用户后续独立验证；现有 Actions 接线保留，当前不从 macOS 扩大支持集合。通用 OS keyring smoke 保 CI 双 gate/实际随机 namespace；Native 本机资格只使用本任务临时 Profile 的准确独立 account，保存后准确 revoke/remove，再由 fresh backend 核 absence。MCP 外联网只在明确 live gate 开启时执行；自有 loopback 范围归 [Native owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)。
 
 历史 Windows release job 接入过[完整真实代码调用者](../../tests/fixtures/unified-agent/windows-cross-version.qualification.ts)，复用该job准确Terminal／Native和固定4a4c兼容前驱的两份原builder；11项锁输入沿同一原字节／精确 raw 配对守卫，两份 Core 迁移仍核准确原字节与固定 checksum，实际Agent字节／candidate与clean来源独立核，不以版本标签推导兼容。原同代码、Native维护和TUI caller均保留，新步骤位于其后；整个release job现为60分钟／always formal与完整准入保持，所有原fixture期限保持，统一1140000ms绝对期限包括物化、Terminal三任务／冷读、Native四基础窗口／三任务和installed新Store恢复后第五窗口／单次卸载。前驱已支持DB9，不计DB9拒旧／已发布样本／T029；本机源码和读取证据不授Windows或Linux原生资格。实际入口、预算和来源归[Terminal owner](../../apps/cli/docs/terminal-release.md#windows-真实代码升级与冷回退调用者)，平台验收按用户最新安排后置，Windows 由用户后续独立验证；该固定 Bun 前驱步骤已退出当前发布。
 
@@ -200,7 +200,7 @@ WAL qualification 以官方已知修复/确证 backport、实际 sourceId 与多
 
 G0 需要当前产品正确性、安全、安装、取消和恢复的实际证据。G1 仍要求 GitHub-hosted macOS、Ubuntu、Windows 原生构建、安装和进程验证。PTY 适用于含 TUI 的工程候选。正式桌面分发另核最终安装包的适用签名资格及原机安装、更新和退出。 [本轮发行范围](#本轮发行范围) · [发布候选工作流](../../.github/workflows/release-candidate.yml)
 
-本轮 macOS arm64 已核 Electron Node Terminal 的归档搬迁、安装、受管 Shell 和 daemon/Web，以及两种 Native 布局、本地窗口、实际配套 Service 退出、冷读和离线维护。Linux Native 继续采用完整 Terminal，发布工作流在 Ubuntu 上以 Xvfb 执行原生安装回归。此前 Ubuntu x64 仿真维护和 Linux arm64/Xvfb 安装对应迁移前候选，新运行时仍待 Linux 原生验证。 [历史 Terminal 维护范围](../../apps/cli/docs/terminal-release.md#linux-当前引擎与安装维护链) · [Native 安装证据](../../apps/desktop/docs/native-release.md#验证与限制)
+本轮 macOS arm64 已核 Electron Node Terminal 的归档搬迁、安装、受管 Shell 和 daemon/Web，以及两种 Native 布局、本地窗口、实际配套 Service 退出、冷读和离线维护。[Native 安装证据](../../apps/desktop/docs/native-release.md#验证与限制)
 
 2026-11-30，Windows x64 本机复验了 Electron Node Terminal 与桌面离线包。范围覆盖两种 Shell 的原生受限运行、Terminal 安装与 daemon/Web 生命周期，以及桌面验证安装器的独立登记、实窗首启、流式回复、冷读、正常退出和保数据卸载。修复长路径记录并取消 daemon 启动上限后，Terminal smoke 验证启动、同一实例的状态与 Web、停止及缺席确认。完整向导、正式发行账户、安装版 TUI 与跨代码版本流程另有门禁。安装器保留标准 PATH。历史 Bun x64 后端结果对应其各自候选。 [Terminal 证据](../../apps/cli/docs/terminal-release.md#构建与操作) · [桌面证据](../../apps/desktop/docs/native-release.md#windows-x64-离线安装) · [Windows Shell](windows-shell-sandbox.md)
 
@@ -212,4 +212,4 @@ G0 需要当前产品正确性、安全、安装、取消和恢复的实际证�
 
 ## Git Worktree 运行资产
 
-Terminal 和 Native 携带 Git Worktree 独立 worker、原配置、空 hooks 目录和 SHA-256 清单，使用候选的 Electron Node 运行 worker。仍使用原工具、Job、Runtime 和 manifest 版本。空目录由已封存的三文件集合派生，在解包和 Windows Native 私有复制后重建，完整核对目录、文件及祖先。本轮 macOS 已核实际 Job，Linux 与 Windows 的 Node worker 和完整发行资格仍需各自实机证据。 [Terminal owner](../../apps/cli/docs/terminal-release.md) · [Native owner](../../apps/desktop/docs/native-release.md#windows-managed-native-当前实现) · [Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)
+Terminal 和 Native 携带 Git Worktree 独立 worker、原配置、空 hooks 目录和 SHA-256 清单，使用候选的 Electron Node 运行 worker。仍使用原工具、Job、Runtime 和 manifest 版本。空目录由已封存的三文件集合派生，在解包和 Windows Native 私有复制后重建，完整核对目录、文件及祖先。本轮 macOS 已核实际 Job，Windows 的 Node worker 和完整发行资格仍需各自实机证据。 [Terminal owner](../../apps/cli/docs/terminal-release.md) · [Native owner](../../apps/desktop/docs/native-release.md#windows-managed-native-当前实现) · [Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)

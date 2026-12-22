@@ -852,7 +852,7 @@ test('PDF readers share the pending layer and recheck the installed page after n
   }
   expect(transfers).toEqual([1, 1, 2, 1]);
 });
-test('PDF selection rejects arbitrary identity, coordinates, excess rectangles and unknown fields', () => {
+test('PDF accepts large text selections and rejects invalid identities, coordinates and unknown fields', () => {
   const page: import('../../src/output-files-bridge').PdfSelection = {
     kind: 'pdf',
     page: 1,
@@ -861,16 +861,22 @@ test('PDF selection rejects arbitrary identity, coordinates, excess rectangles a
     rects: [],
   };
   expect(readOfficeDescription({ selection: page }, 'pdf', hash).selection).toEqual(page);
+  const large = {
+    ...page,
+    scope: 'text' as const,
+    text: '文'.repeat(150000),
+    start: { item: 0, offset: 0 },
+    end: { item: 256, offset: 10 },
+    rects: Array.from({ length: 257 }, () => ({ x: 0, y: 0, width: 0.1, height: 0.1 })),
+  };
+  expect(
+    readOfficeDescription({ selection: large, floatingSelection: large }, 'pdf', hash).selection,
+  ).toEqual(large);
   for (const s of [
     { ...page, page: 0 },
     { ...page, pageBasis: 'html-preview' },
     { ...page, target },
     { ...page, scope: 'region', rects: [{ x: 0.9, y: 0, width: 0.2, height: 0.2 }] },
-    {
-      ...page,
-      scope: 'region',
-      rects: Array.from({ length: 257 }, () => ({ x: 0, y: 0, width: 0.1, height: 0.1 })),
-    },
     { ...page, scope: 'text', text: 'fake' },
   ])
     expect(() => readOfficeDescription({ selection: s }, 'pdf', hash)).toThrow();

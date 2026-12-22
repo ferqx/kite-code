@@ -11,7 +11,7 @@ export function matchPredecessorStdioInput(
   const oldCommand =
     'bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/mcp/stdio-port.test.ts apps/service/test/isolated/paired.test.ts apps/service/test/isolated/startup-frame.test.ts apps/service/test/isolated/lifecycle.test.ts apps/cli/test/stdio-grants.test.ts apps/cli/test/stdio-interactions.test.ts';
   const addedCommand =
-    ' packages/agent/test/isolated/mcp/linux-stdio-port.test.ts packages/agent/test/isolated/mcp/linux-owned-program.test.ts packages/agent/test/isolated/mcp/windows-stdio-port.test.ts && bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/mcp-source-packaged-default.test.ts';
+    ' packages/agent/test/isolated/mcp/windows-stdio-port.test.ts && bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/mcp-source-packaged-default.test.ts';
   const anchor = `    "test:runtime:stdio": "${oldCommand}",\n`,
     text = original.toString('utf8');
   if (text.split(anchor).length !== 2) return undefined;

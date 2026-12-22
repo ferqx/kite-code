@@ -6,6 +6,7 @@ import {
   GitBranchIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { memo } from 'react';
 import { NativeButton } from './components/ui/button';
 import { type ContextUsage, describeContextUsage, formatContextPercentage } from './context-usage';
 import { displayText, useTranslation } from './i18n';
@@ -159,6 +160,101 @@ function SummaryChangeRow({
   );
 }
 
+const ContextSummary = memo(function ContextSummary({
+  context,
+  contextPending,
+}: {
+  context?: ContextUsage;
+  contextPending?: boolean;
+}) {
+  const uiText = useTranslation('activity');
+  const usage = describeContextUsage(context);
+  const { capacity, meterValue } = usage;
+  const breakdown = context?.breakdown;
+  // Older saved estimates may have independently counted category totals.
+  const independent =
+    breakdown &&
+    breakdown.mcpTools +
+      breakdown.systemTools +
+      breakdown.systemPrompt +
+      breakdown.projectFiles +
+      breakdown.skills +
+      breakdown.messages !==
+      context?.totalInputTokens;
+  return (
+    <section className="summary-overview-section" aria-busy={contextPending || undefined}>
+      <h3>
+        {uiText(
+          context?.forecastUnavailable
+            ? 'lastActualContextUsage'
+            : usage.lastActualDescription
+              ? 'nextContextEstimateUsage'
+              : 'context',
+        )}
+      </h3>
+      <div className="summary-context-total">
+        <strong>{usage.label}</strong>
+        <span className="summary-secondary" title={usage.exactTokens}>
+          {usage.details}
+        </span>
+      </div>
+      <div className="summary-context-meter">
+        {meterValue !== undefined && (
+          <meter
+            aria-label={uiText('contextUsage')}
+            aria-valuetext={
+              usage.forecastUnavailable || usage.previousEstimate ? usage.label : usage.percentage
+            }
+            min={0}
+            max={capacity}
+            value={meterValue}
+          />
+        )}
+      </div>
+      {usage.lastActualDescription && (
+        <div className="summary-secondary">{usage.lastActualDescription}</div>
+      )}
+      {context?.reportedBaseline && independent && (
+        <div className="summary-secondary" data-context-breakdown-basis="local-estimate">
+          {uiText('contextBreakdownLocalEstimate')}
+        </div>
+      )}
+      <dl className="summary-context-tokens">
+        {tokenGroups().map(([key, label]) => {
+          const tokens =
+            breakdown &&
+            (key === 'systemPrompt'
+              ? breakdown.systemPrompt + breakdown.projectFiles
+              : breakdown[key]);
+          const percentage =
+            tokens === undefined || capacity === undefined
+              ? undefined
+              : formatContextPercentage(tokens / capacity);
+          return (
+            <div key={key} data-kind={key}>
+              <dt>
+                {key === 'mcpTools' && breakdown?.mcpToolCount ? (
+                  <ContextItems
+                    label={label}
+                    count={breakdown.mcpToolCount}
+                    names={breakdown.mcpToolNames}
+                  />
+                ) : (
+                  <span title={label}>{label}</span>
+                )}
+              </dt>
+              <dd title={tokens === undefined ? undefined : `${tokens} tokens`}>
+                {tokens === undefined ? '—' : formatTokenQuantity(tokens)}
+              </dd>
+              <dd title={percentage}>{percentage ?? '—'}</dd>
+            </div>
+          );
+        })}
+      </dl>
+    </section>
+  );
+});
+
 /** Session facts supplied by the same authorized readers as the composer and Git tab. */
 export function SessionSummaryOverview({
   environment,
@@ -183,9 +279,6 @@ export function SessionSummaryOverview({
 }) {
   const uiText = useTranslation('activity');
 
-  const usage = describeContextUsage(context);
-  const { capacity, meterValue } = usage;
-  const breakdown = context?.breakdown;
   const projectLabel = environment?.project && (
     <span
       className="summary-folder-label"
@@ -243,76 +336,7 @@ export function SessionSummaryOverview({
           </ul>
         </section>
       )}
-      <section className="summary-overview-section" aria-busy={contextPending || undefined}>
-        <h3>
-          {uiText(
-            context?.forecastUnavailable
-              ? 'lastActualContextUsage'
-              : usage.lastActualDescription
-                ? 'nextContextEstimateUsage'
-                : 'context',
-          )}
-        </h3>
-        <div className="summary-context-total">
-          <strong>{usage.label}</strong>
-          <span className="summary-secondary" title={usage.exactTokens}>
-            {usage.details}
-          </span>
-        </div>
-        <div className="summary-context-meter">
-          {meterValue !== undefined && (
-            <meter
-              aria-label={uiText('contextUsage')}
-              aria-valuetext={
-                usage.forecastUnavailable || usage.previousEstimate ? usage.label : usage.percentage
-              }
-              min={0}
-              max={capacity}
-              value={meterValue}
-            />
-          )}
-        </div>
-        {usage.lastActualDescription && (
-          <div className="summary-secondary">{usage.lastActualDescription}</div>
-        )}
-        {context?.reportedBaseline && breakdown && (
-          <div className="summary-secondary" data-context-breakdown-basis="local-estimate">
-            {uiText('contextBreakdownLocalEstimate')}
-          </div>
-        )}
-        <dl className="summary-context-tokens">
-          {tokenGroups().map(([key, label]) => {
-            const tokens =
-              breakdown &&
-              (key === 'systemPrompt'
-                ? breakdown.systemPrompt + breakdown.projectFiles
-                : breakdown[key]);
-            const percentage =
-              tokens === undefined || capacity === undefined
-                ? undefined
-                : formatContextPercentage(tokens / capacity);
-            return (
-              <div key={key} data-kind={key}>
-                <dt>
-                  {key === 'mcpTools' && breakdown?.mcpToolCount ? (
-                    <ContextItems
-                      label={label}
-                      count={breakdown.mcpToolCount}
-                      names={breakdown.mcpToolNames}
-                    />
-                  ) : (
-                    <span title={label}>{label}</span>
-                  )}
-                </dt>
-                <dd title={tokens === undefined ? undefined : `${tokens} tokens`}>
-                  {tokens === undefined ? '—' : formatTokenQuantity(tokens)}
-                </dd>
-                <dd title={percentage}>{percentage ?? '—'}</dd>
-              </div>
-            );
-          })}
-        </dl>
-      </section>
+      <ContextSummary context={context} contextPending={contextPending} />
       {(changeRows?.length || changes?.repository) && (
         <section className="summary-overview-section" aria-busy={changesPending || undefined}>
           <h3>{uiText('changes')}</h3>

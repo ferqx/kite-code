@@ -17,8 +17,6 @@ export async function buildNativeFiles(outdir: string) {
   const target = (
     {
       'win32-x64': 'x86_64-pc-windows-msvc',
-      'linux-x64': 'x86_64-unknown-linux-gnu',
-      'linux-arm64': 'aarch64-unknown-linux-gnu',
       'darwin-x64': 'x86_64-apple-darwin',
       'darwin-arm64': 'aarch64-apple-darwin',
     } as Record<string, string>
@@ -80,11 +78,7 @@ export async function buildNativeFiles(outdir: string) {
     'target',
     target,
     'release',
-    process.platform === 'win32'
-      ? 'kite_files_native.dll'
-      : process.platform === 'darwin'
-        ? 'libkite_files_native.dylib'
-        : 'libkite_files_native.so',
+    process.platform === 'win32' ? 'kite_files_native.dll' : 'libkite_files_native.dylib',
   );
   const destination = resolve(outdir, 'native/files');
   mkdirSync(destination, { recursive: true });

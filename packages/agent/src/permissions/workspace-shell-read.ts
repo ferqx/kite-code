@@ -234,7 +234,7 @@ const programs = new Set([
 // no stdin, checksum manifests or algorithm beyond SHA-256.
 function archiveOrChecksumRead(ctx: ReadContext, name: string, args: string[]) {
   if (process.platform === 'win32' && !/(?:^|[\\/])bash\.exe$/iu.test(ctx.shell)) return;
-  if (!['darwin', 'linux', 'win32'].includes(process.platform)) return;
+  if (!['darwin', 'win32'].includes(process.platform)) return;
   let paths: string[];
   if (name === 'shasum') {
     if (args[0] !== '-a' || args[1] !== '256') return;

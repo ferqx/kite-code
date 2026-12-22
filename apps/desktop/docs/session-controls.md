@@ -46,7 +46,7 @@
 
 同一准确 scope 的普通 View／历史校准保留已观察队列的 DOM 和全文悬浮层，只暂停编辑、删除和调序；重新核实时不靠卸载组件重置展示。真实观察失败仍显示错误并禁写；切换 Store、会话或读取代次不复用旧队列。
 
-[队列](../../../packages/ui/src/desktop/QueuedMessages.tsx)显示在输入框上方，支持拖动和 Alt+↑／↓ 调序。编辑时 Main 撤回选中的待处理输入，核对原命令、目标、主体、摘要和当前会话，并确认收到 `applied` 与 `input_withdrawn` 后才将原文交给草稿。用户自行重新发送。删除保留当前草稿。输入已被消费时刷新队列，活动轮次继续执行。
+[队列](../../../packages/ui/src/desktop/QueuedMessages.tsx)显示在输入框上方，支持拖动和 Alt+↑／↓ 调序。编辑时 Main 撤回选中的待处理输入，核对原命令、目标、主体、摘要和当前会话，并确认收到 `applied` 与 `input_withdrawn` 后才将原文交给草稿。可编辑的无附件引用随原提交保存在本机。Main 核对会话、主体、命令和原文后提供展示范围，撤回成功后才返回分开的正文与结构化引用。无法完整恢复引用的条目不开放编辑。用户自行重新发送。删除保留当前草稿。输入已被消费时刷新队列，活动轮次继续执行。
 
 [queue journal](../electron/native-input-queue-journal.ts)沿 [private-data](../electron/private-data.ts)懒迁移 DB11 `input_queue_intents`，保存 Main 分配的原操作 ID、闭合 request、scope、subject、digest 与编辑原文。首次 POST 前持久提交；未知／冷记录只 GET 原 ID，不重发。read 恢复未决元数据和已 applied 未交付编辑，但不自动回填；显式 lookup 核实后返回原文，renderer 成功填入普通输入框后以 `input.queue.ack` 标记交付，之后不再提示或返回旧文。草稿沿原普通编辑／显式保存合同，不将交付 ack 当作草稿已落盘。128行／16MiB局部容量不裁未决或未交付编辑，已交付终态记录有界剪裁。切会话、Store、代次或关闭撤销原读取，晚到结果只记账，不向替换视图回填。
 
@@ -66,7 +66,7 @@
 
 ## 原会话输入区权限与停止
 
-[目录选择](../electron/caller/session.ts)在项目登记后读取当前 Store 的信任事实，仅对尚无决定的工作区保存首次授权。目录选择和首次输入准备均使用 `workspaceOnly: true`，不包含已有外部范围。已有项目沿用现有授权，首次输入准备只补齐 revision 为 0 的未授权项目。撤销或目录更换须用户明确确认，外部范围待确认不进入项目自动授权流程。
+[目录选择](../electron/caller/session.ts)在项目登记后读取当前 Store 的信任事实，仅对尚无决定的工作区保存首次授权。目录选择和首次输入准备均使用 `workspaceOnly: true`，不包含已有外部范围。已有项目沿用现有授权，首次输入准备只补齐 revision 为 0 的未授权项目。同一规范路径重建普通目录后，项目仍沿用原授权。撤销后禁止通过发送恢复授权，移除后重新添加使用新的工作区 ID。外部范围待确认不进入项目自动授权流程。
 
 除[受限的桌面应用操作](../../../docs/handbook/features/tools-and-approvals.md#桌面应用授权)外，macOS 桌面端的「自动审核」为每次图形 Shell 请求核对原命令，批准后开始原 Job。正在自动审批时，原命令工具行显示原请求填写的应用名称，审核状态来自同一会话的 Job。其他权限模式按已核实的 Job 策略在[共用审批卡](#原审批面板与授权观察)呈现应用操作。图形 Shell 的输出和终态归原 Job。 [产品范围](../../../docs/handbook/features/tools-and-approvals.md) · [Native Shell 制品回归](../test/isolated/native-shell-lifecycle-bundle.test.ts)
 
@@ -100,7 +100,7 @@
 
 2026-10-18 Windows x64／Bun 1.4.3，基于 `f734245a` 加本轮工作区改动：[Native 新对话整文件](../test/isolated/native-new-conversation-dom.test.tsx)19项／518断言通过，新增普通模式五阶段、原 unknown 查询／零重放、失败提示、Store／会话隔离及信任进度保留，并核菜单 mousedown 不再落入输入区空白聚焦。Desktop／UI typecheck 通过。Chrome 155 隔离共享 SessionPage／Composer 布局夹具复现原临时状态段使消息区下移47px；按 Native DOM 已核实的正常状态显隐修正后，1240／800／500px 三宽度的面板、阅读区、输入框几何及手动滚动位置均不变，多行草稿保持、零页面异常。该有限布局证据不代正式安装窗口、全量默认测试或其他平台；原嵌套 `@keyframes` 编译提示保留。
 
-普通 Native 不再挂载独立的项目读取范围确认弹窗。首次与已有会话的明确发送分别由 [NativeConversation](../electron/conversation.ts)和 [NativeCaller](../electron/native-caller.ts)调用 [prepareWorkspaceAccess](../src/controller.ts)，按当前 Session 绑定的项目准备 Workspace Trust，包含宿主声明的额外只读范围。准备保留原 observation、trust revision、目录身份和范围摘要 CAS，以及原权限 journal；未知只查询原申请且零业务提交，切会话／Store／项目或替换观察后不沿旧观察继续。打开会话只读历史及核实执行状态，不自动授予范围；审批模式与工具硬限制独立。诊断 PermissionPanel 的显式信任／撤销入口继续保留。
+普通 Native 不再挂载独立的项目读取范围确认弹窗。首次与已有会话的明确发送分别由 [NativeConversation](../electron/conversation.ts)和 [NativeCaller](../electron/native-caller.ts)调用 [prepareWorkspaceAccess](../src/controller.ts)，按当前 Session 绑定的项目准备 Workspace Trust，自动授权仅覆盖项目目录。准备保留原 observation、trust revision、目录身份和范围摘要 CAS，以及原权限 journal；未知只查询原申请且零业务提交，切会话／Store／项目或替换观察后不沿旧观察继续。打开会话只读历史及核实执行状态，不自动授予范围；审批模式与工具硬限制独立。诊断 PermissionPanel 的显式信任／撤销入口继续保留。
 
 同一 observation 的并发准备共享原授权和完成后的读取。已有会话发送期间，Main 只将准确原 trust command 的持久通知刷新推迟到准备结束，不让自身成功授权的通知使原输入失效；外来权限通知及导航仍立即使旧观察失效。即使通知已显示 trusted，原授权回执 unknown 时仍须查询原申请，核实不会自动发送。
 
@@ -126,13 +126,13 @@
 
 [Main reader](../electron/tool-messages.ts)的 `toolMessages.contextUsage` 可读取已观察的完整助手消息或当前活动 Run 中已派发的顶层 Model。活动请求须与 Main 的准确执行观察匹配。历史路径另核对成功 Model 的正文和来源。两条路径都调用现有 `getContextEstimate`，沿用原读取租约和轻量 Session 状态复核，只交付当前上下文的模型、来源、数字和分项。估算与模型窗口分别显示。当前读取只得到容量而没有新估算时，可保留同 Store、Session、上下文选择及兼容模型的上一份数字，标明「上次估算」；跨模型配置变更、重置或失去读取资格则撤下。重新进入会话仍沿用已保存估算与原读取路径，不增加重新计算或模型调用。原 Run 配置有唯一可核实的模型，且该模型未声明窗口时，采用与模型目录一致的 256K 默认呈现值。默认值不参与 Provider admission。
 
-压缩发布后且当前选定上下文没有新增内容时，圆环和摘要直接消费同一会话快照中的压缩后统计。实时压缩行等待同一 View 的发布确认，避免先显示新记录再切换圆环。新内容进入上下文后，圆环和摘要在估算刷新期间保留已核实的压缩值。已确认的压缩重置使旧压缩值和同一助手消息的等待状态失效，允许重新查询展开后的窗口。当前模型配置与原请求配置的标识一致时，Renderer 采用实测基线。切换模型、同 ID 改接配置或缺少匹配证据时，使用本地分项和当前模型窗口。配置标识只用于同一配置的相等校验。API 的完整历史预测、实测基线和来源限制归 [Core owner](../../../packages/agent/src/context-estimate.README.md)。
+压缩发布后且当前选定上下文没有新增内容时，圆环和摘要直接消费同一会话快照中的压缩后统计。实时压缩行等待同一 View 的发布确认，避免先显示新记录再切换圆环。新内容进入上下文后，圆环和摘要在估算刷新期间保留已核实的压缩值。已确认的压缩重置使旧压缩值和同一助手消息的等待状态失效，允许重新查询展开后的窗口。Renderer 只按会话中已观测到的请求展示统计。下一轮的模型选择、窗口及配置版本不进入统计读取与显示缓存键，切换时不发起读取或重算。分项合计与基线预测一致时不再显示旧的独立估算说明。配置标识只用于同一配置的相等校验。API 的完整历史预测、实测基线和来源限制归 [Core owner](../../../packages/agent/src/context-estimate.README.md)。
 
 普通回合结算后，相同上下文的 Main 查询从 Service 获得保存的数值及当前观察游标。重开不需要重建原模型输入和所选历史。旧回合、进行中的回合或新上下文仍可实时估算。对于最新助手消息只有有界预览的旧长会话，Main 用同一原成功 Model 回执中已取得的正文核对预览记录的字节数和摘要。核实后可在完整正文加载前显示估算，摘要异常时保留未知。原选区、水位和读取租约仍逐次核对。 [Main 数值回归](../test/native-tool-messages.test.ts) · [回合统计与失效](../../../packages/agent/src/context-estimate.README.md#回合结算)
 
-macOS 实际窗口回归检查压缩前后的原消息、退出后重开的上下文、活动压缩进度、模型切换和选择隔离。原版本与本次改动均复现旧测试在模型切换时期待沿用实测基线。测试现核对 Main 返回的同一份本地分项合计、新模型窗口和圆环在切换过程中持续显示有效数值。 [实际 Electron 场景](../test/isolated/native-compression-electron.test.ts)
+macOS 实际窗口回归检查压缩前后的原消息、退出后重开的上下文、活动压缩进度、模型切换和选择隔离。切换期间圆环读数不变，使用新模型完成压缩后才显示新窗口。 [实际 Electron 场景](../test/isolated/native-compression-electron.test.ts)
 
-Renderer按generation、Store和history epoch清空有界显示缓存，按会话、工作区、context selection保存最多12项，并逐次核对原消息和已选模型；同一授权和模型配置保留已核验窗口容量。已保存消息高水位推进时，预测读取保持一个在途，只追读最新目标。当前比例取对应目标的估算，容量及累计缓存可独立显示。选择、模型配置或原可读范围变化时撤销相应数据。Main 确认缺少原请求证据后，同一原助手回执的额外工具或流式消息不会重复触发估算。短暂校准保留原读取，并等同一选择重新就绪再追读。临时失败的重试间隔从 500ms 到 30s，最多重试七次。普通无关重绘和缓存率变化不触发新读取。迟到响应与失败不发布旧范围，切换、重载和退出取消所属读取。[数值IPC与来源回归](../test/native-tool-messages.test.ts)和[占用DOM回归](../test/isolated/native-context-usage-dom.test.tsx)分别核只读范围、分母独立、异常计数、迟到取消及显示隔离。
+Renderer按generation、Store和history epoch清空有界显示缓存，按会话、工作区、context selection保存最多12项，并逐次核对原消息和实际执行的模型，保留原统计对应的窗口容量。已保存消息高水位推进时，预测读取保持一个在途，只追读最新目标。当前比例取对应目标的估算，容量及累计缓存可独立显示。会话选择或原可读范围变化时撤销相应数据。Main 确认缺少原请求证据后，同一原助手回执的额外工具或流式消息不会重复触发估算。短暂校准保留原读取，并等同一选择重新就绪再追读。临时失败的重试间隔从 500ms 到 30s，最多重试七次。普通无关重绘和缓存率变化不触发新读取。迟到响应与失败不发布旧范围，切换、重载和退出取消所属读取。[数值IPC与来源回归](../test/native-tool-messages.test.ts)和[占用DOM回归](../test/isolated/native-context-usage-dom.test.tsx)分别核只读范围、分母独立、异常计数、迟到取消及显示隔离。
 
 2026-10-20，Windows x64／Bun1.4.3，`5dba8a6b`工作树加本次接线：`bun test --parallel=1 --max-concurrency=1`运行上述数值IPC、占用DOM、原累计缓存DOM与共享页面四个整文件，34项／317断言通过；UI／Desktop类型、15个相关源码／测试的Biome、文档、边界与测试归属检查通过。Chrome155沿实际Composer与Native编译样式核深浅主题各1240／360px四组，覆盖悬停、键盘、Escape、真实零、未知容量及显示独立；另以实际NativeDesktop和明确隔离Main替身核会话切换，缓存70%／30%时圆环分别为68%／20%。未运行本轮安装版IPC窗口或其他平台；前轮已确认的环境停止控件壳层测试既有失败仍不作为本次通过证据。Main数值端口新增后，开发热更新页面不足以加载它，须完全退出并重新启动客户端。
 

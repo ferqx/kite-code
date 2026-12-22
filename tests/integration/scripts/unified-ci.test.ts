@@ -25,7 +25,7 @@ function fixture(command = 'bun run extra') {
   put(
     root,
     '.github/workflows/probe.yml',
-    `name: probe\non: workflow_dispatch\njobs:\n  probe:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@${'a'.repeat(40)}\n      - run: ${command}\n`,
+    `name: probe\non: workflow_dispatch\njobs:\n  probe:\n    runs-on: macos-15\n    steps:\n      - uses: actions/checkout@${'a'.repeat(40)}\n      - run: ${command}\n`,
   );
   return root;
 }
@@ -221,8 +221,7 @@ test('YAML duplicate or unknown primary keys, mutable actions and quiet qualific
   for (const mutation of [
     (s: string) => s.replace('a'.repeat(40), 'main'),
     (s: string) => s.replace('run: bun run extra', 'run: bun run extra || true'),
-    (s: string) =>
-      s.replace('runs-on: ubuntu-latest', 'continue-on-error: true\n    runs-on: ubuntu-latest'),
+    (s: string) => s.replace('runs-on: macos-15', 'continue-on-error: true\n    runs-on: macos-15'),
   ]) {
     const root = fixture(),
       file = join(root, '.github/workflows/probe.yml');
@@ -237,7 +236,7 @@ test('release source binding and three-platform matrix cannot silently shrink', 
   );
   for (const mutate of [
     (s: string) => s.replace(`ref: \${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}`, 'ref: main'),
-    (s: string) => s.replace('windows-2025', 'ubuntu-24.04'),
+    (s: string) => s.replace('windows-2025', 'unsupported-os'),
   ]) {
     const root = fixture();
     put(root, '.github/workflows/release-candidate.yml', mutate(source));
@@ -409,9 +408,7 @@ test('shared TUI caller tests run whole on every OS after the current build', ()
       ),
     (s: string) =>
       s.replace('conformance:\n', 'conformance:\n    if: "runner.os != \'Windows\'"\n'),
-    ...['macos-15', 'ubuntu-24.04', 'windows-2025'].map(
-      (os) => (s: string) => s.replace(os, 'unsupported-runner'),
-    ),
+    ...['macos-15', 'windows-2025'].map((os) => (s: string) => s.replace(os, 'unsupported-runner')),
   ]) {
     const root = fixture();
     put(root, 'scripts/release/prepare-windows-native-ci.ts', 'export {};');
@@ -501,14 +498,13 @@ test('Windows Native environment precedes both consumers and transport results s
   }
 });
 
-test('release candidate must execute the complete installed Terminal lifecycle on both POSIX platforms', () => {
+test('release candidate must execute the complete installed Terminal lifecycle on macOS', () => {
   const source = readFileSync(
     resolve(import.meta.dir, '../../../.github/workflows/release-candidate.yml'),
     'utf8',
   );
   for (const mutate of [
-    (s: string) =>
-      s.replace("runner.os == 'macOS' || runner.os == 'Linux'", "runner.os == 'macOS'"),
+    (s: string) => s.replace("runner.os == 'macOS'", "runner.os == 'Windows'"),
     (s: string) =>
       s.replace(
         'run: bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/terminal-bundle.test.ts',
@@ -525,34 +521,6 @@ test('release candidate must execute the complete installed Terminal lifecycle o
     expect(
       checkUnifiedFormalConsumers(root).violations.some(
         (v) => v.code === 'formal-ci-terminal-lifecycle-missing',
-      ),
-    ).toBe(true);
-  }
-});
-
-test('Linux release must execute the whole installed Native lifecycle in an actual display', () => {
-  const source = readFileSync(
-    resolve(import.meta.dir, '../../../.github/workflows/release-candidate.yml'),
-    'utf8',
-  );
-  const command =
-    'run: xvfb-run -a bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/native-install-lifecycle.test.ts';
-  for (const mutate of [
-    (s: string) =>
-      s.replace(
-        "- if: runner.os == 'Linux'\n        name: Actual source-free Linux Native Main",
-        "- if: runner.os == 'macOS'\n        name: Actual source-free Linux Native Main",
-      ),
-    (s: string) => s.replace(command, 'run: echo native-install-lifecycle.test.ts'),
-    (s: string) =>
-      s.replace(command, command.replace('bun test', 'bun test --test-name-pattern=never-match')),
-    (s: string) => s.replace(command, command.replace('xvfb-run -a ', '')),
-  ]) {
-    const root = fixture();
-    put(root, '.github/workflows/release-candidate.yml', mutate(source));
-    expect(
-      checkUnifiedFormalConsumers(root).violations.some(
-        (v) => v.code === 'formal-ci-linux-native-lifecycle-missing',
       ),
     ).toBe(true);
   }
@@ -601,15 +569,14 @@ test('release runs complete Electron-only admission tests on every target after 
   ])
     expect(check(workflow)).not.toEqual([]);
 });
-test('Required Linux units run every selected agent shard with its actual display', () => {
+test('Required macOS units run every selected agent shard with its actual display', () => {
   const source = readFileSync(
     resolve(import.meta.dir, '../../../.github/workflows/required.yml'),
     'utf8',
   );
   for (const [before, after] of [
-    ['run: xvfb-run -a bun run test', 'run: bun run test'],
-    ['run: xvfb-run -a bun run test', 'run: echo xvfb-run -a bun run test'],
-    ['run: xvfb-run -a bun run test', 'if: false\n        run: xvfb-run -a bun run test'],
+    ['run: bun run test', 'run: echo bun run test'],
+    ['run: bun run test', 'if: false\n        run: bun run test'],
     ['KITE_TEST_SCOPE: required-agent', 'KITE_TEST_SCOPE: default'],
     [`KITE_UNIT_SHARD: \${{ matrix.shard }}/8`, 'KITE_UNIT_SHARD: 0/8'],
   ] as const) {
@@ -638,7 +605,7 @@ test('Required rejects TUI system aliases even through another package script', 
     });
     put(root, '.github/workflows/required.yml', {
       on: 'pull_request',
-      jobs: { regression: { 'runs-on': 'ubuntu-latest', steps: [{ run: 'bun run alias' }] } },
+      jobs: { regression: { 'runs-on': 'macos-15', steps: [{ run: 'bun run alias' }] } },
     });
     expect(
       checkUnifiedFormalConsumers(root).violations.some((v) => v.code === 'required-ci-tui-suite'),
@@ -661,8 +628,8 @@ test('desktop acceptance requires native Windows and macOS renderer and platform
   ).toBe(false);
   for (const [before, after] of [
     ['"desktop-client":', '"other":'],
-    ['windows-2025', 'ubuntu-24.04'],
-    ['macos-15', 'ubuntu-24.04'],
+    ['windows-2025', 'unsupported-os'],
+    ['"windows-2025","macos-15"', '"windows-2025","unsupported"'],
     ['bun apps/desktop/test/file-ui-electron-runner.fixture.ts', 'echo renderer'],
     ['native-browser.test.ts', 'unrelated.test.ts'],
     ['native-model-preference-electron.test.ts', 'unrelated.test.ts'],
@@ -792,7 +759,8 @@ test('Windows release must prepare the compiler before building and execute the 
   ).toEqual([]);
   for (const mutate of [
     (s: string) => s.replace(step, step.replace("runner.os == 'Windows'", 'false')),
-    (s: string) => s.replace(step, step.replace("runner.os == 'Windows'", "runner.os == 'Linux'")),
+    (s: string) =>
+      s.replace(step, step.replace("runner.os == 'Windows'", "runner.os == 'unsupported'")),
     (s: string) => s.replace(`run: ${command}`, `run: echo ${command}`),
     (s: string) => s.replace(`run: ${command}`, `run: ${command} --test-name-pattern=never-match`),
     (s: string) =>
@@ -807,7 +775,7 @@ test('Windows release must prepare the compiler before building and execute the 
       ),
     (s: string) => s.replace(step, `${step}\n        continue-on-error: true`),
     (s: string) =>
-      s.replace(prepare, prepare.replace("runner.os == 'Windows'", "runner.os == 'Linux'")),
+      s.replace(prepare, prepare.replace("runner.os == 'Windows'", "runner.os == 'unsupported'")),
     (s: string) =>
       s.replace(prepare, '').replace(`run: ${build}`, `run: ${build}\n      ${prepare}`),
     (s: string) => s.replace(`run: ${build}`, 'run: echo build-terminal'),
@@ -856,7 +824,7 @@ test('Windows Native release executes its complete installed caller after uncond
   for (const mutate of [
     (s: string) => s.replace(block, ''),
     (s: string) =>
-      s.replace(block, block.replace("runner.os == 'Windows'", "runner.os == 'Linux'")),
+      s.replace(block, block.replace("runner.os == 'Windows'", "runner.os == 'unsupported'")),
     (s: string) => s.replace(block, block.replace("runner.os == 'Windows'", 'false')),
     (s: string) => s.replace(`run: ${command}`, `run: echo ${command}`),
     (s: string) => s.replace(`run: ${command}`, `run: ${command} --test-name-pattern=never-match`),
@@ -866,7 +834,7 @@ test('Windows Native release executes its complete installed caller after uncond
         `run: ${command}`,
         `run: ${command.replace('dist/unified-native', 'dist/unified-terminal')}`,
       ),
-    (s: string) => s.replace(`runs-on: \${{ matrix.os }}`, 'runs-on: ubuntu-latest'),
+    (s: string) => s.replace(`runs-on: \${{ matrix.os }}`, 'runs-on: macos-15'),
     ...anchors.map(
       (anchor) => (s: string) => s.replace(block, '').replace(anchor, `${block}\n${anchor}`),
     ),
@@ -912,11 +880,11 @@ test('Windows installed TUI requires both admitted candidates and the preceding 
     (s: string) => s.replace(block, ''),
     (s: string) => s.replace(block, block.replace("runner.os == 'Windows'", 'false')),
     (s: string) =>
-      s.replace(block, block.replace("runner.os == 'Windows'", "runner.os == 'Linux'")),
+      s.replace(block, block.replace("runner.os == 'Windows'", "runner.os == 'unsupported'")),
     (s: string) => s.replace(`run: ${command}`, `run: echo ${command}`),
     (s: string) => s.replace(`run: ${command}`, `run: ${command} --test-name-pattern=never-match`),
     (s: string) => s.replace(block, `${block}\n        continue-on-error: true`),
-    (s: string) => s.replace(`runs-on: \${{ matrix.os }}`, 'runs-on: ubuntu-latest'),
+    (s: string) => s.replace(`runs-on: \${{ matrix.os }}`, 'runs-on: macos-15'),
     ...['terminal', 'native'].map(
       (candidate) => (s: string) =>
         s.replace(
@@ -1015,7 +983,7 @@ test('MCP protocol and authentication run on relevant PRs with independent manda
     [`run: ${build}`, `continue-on-error: true\n        run: ${build}`],
     [`run: ${build}`, `working-directory: packages/agent\n        run: ${build}`],
     ['bun run test:mcp:conformance', 'echo smoke'],
-    ['build-essential bubblewrap openssl', 'build-essential openssl'],
+    ['xcrun --find clang && openssl version', 'openssl version'],
     ['mcp-source-configuration.test.ts', 'other.test.ts'],
     ['mcp-source-oauth-integration.test.ts', 'other.test.ts'],
     ['mcp-oauth-network.test.ts', 'other.test.ts'],
@@ -1024,7 +992,7 @@ test('MCP protocol and authentication run on relevant PRs with independent manda
     ["!cancelled() && steps.evidence.outcome == 'success'", 'success()'],
     ['path: dist/unified-evidence/mcp-conformance.json', 'path: dist/unified-evidence/'],
     ['path: dist/unified-evidence/mcp-contracts.xml', 'path: dist/unified-evidence/'],
-    ['runs-on: macos-15', 'runs-on: ubuntu-24.04'],
+    ['runs-on: macos-15', 'runs-on: unsupported-os'],
     ['path: dist/unified-evidence/mcp-macos-stdio.xml', 'path: dist/unified-evidence/'],
     ['python3 scripts/ci/verify-mcp-junit.py', 'echo skipped-verifier'],
     ['if-no-files-found: error', 'if-no-files-found: warn'],
@@ -1038,8 +1006,6 @@ test('native stdio retains every complete MCP suite and the original unfiltered 
   const { root, command } = nativeStdioFixture();
   expect(checkUnifiedFormalConsumers(root).violations).toEqual([]);
   for (const path of [
-    'packages/agent/test/isolated/mcp/linux-stdio-port.test.ts',
-    'packages/agent/test/isolated/mcp/linux-owned-program.test.ts',
     'packages/agent/test/isolated/mcp/windows-stdio-port.test.ts',
     'apps/service/test/isolated/mcp-source-packaged-default.test.ts',
   ]) {
@@ -1089,8 +1055,8 @@ test('native stdio binds original PR source and actual three runners without sup
     ],
     ['fetch-depth: 0', 'fetch-depth: 1', 'formal-ci-source-unpinned'],
     ['persist-credentials: false', 'persist-credentials: true', 'formal-ci-source-unpinned'],
-    ['windows-2025', 'ubuntu-24.04', 'formal-ci-platform-matrix'],
-    [`runs-on: \${{ matrix.os }}`, 'runs-on: ubuntu-latest', 'formal-ci-mcp-stdio-missing'],
+    ['windows-2025', 'unsupported-os', 'formal-ci-platform-matrix'],
+    [`runs-on: \${{ matrix.os }}`, 'runs-on: macos-15', 'formal-ci-mcp-stdio-missing'],
     [
       'run: bun run test:runtime:stdio',
       'run: echo bun run test:runtime:stdio',
@@ -1130,9 +1096,6 @@ for (const [file, job, consumer, condition] of [
     expect(build).toBeGreaterThan(install);
     if (job === 'native-probe') {
       expect(build).toBeGreaterThan(
-        runs.findIndex((run) => run.includes('build-essential bubblewrap')),
-      );
-      expect(build).toBeGreaterThan(
         runs.indexOf('bun run scripts/release/prepare-windows-native-ci.ts'),
       );
     }
@@ -1143,36 +1106,8 @@ for (const [file, job, consumer, condition] of [
   });
 }
 
-test('current native CI consumers prepare Linux isolation and display plus the Windows compiler before execution', () => {
+test('current native CI consumers prepare the Windows compiler before execution', () => {
   const actual = resolve(import.meta.dir, '../../..');
-  for (const name of [
-    'release-candidate.yml',
-    'runtime-stdio-smoke.yml',
-    'platform-capability-probe.yml',
-    'runtime-transport-qualification.yml',
-    'required.yml',
-  ]) {
-    const source = readFileSync(join(actual, '.github/workflows', name), 'utf8');
-    const check = (value: string) => {
-      const { root } = nativeStdioFixture();
-      put(root, `.github/workflows/${name}`, value);
-      return checkUnifiedFormalConsumers(root).violations.filter(
-        (v) =>
-          v.path === `.github/workflows/${name}` &&
-          v.code === 'formal-ci-linux-native-dependencies-missing',
-      );
-    };
-    expect(check(source)).toEqual([]);
-    expect(
-      check(source.replace('build-essential bubblewrap', 'build-essential')).length,
-    ).toBeGreaterThan(0);
-    if (name === 'release-candidate.yml' || name === 'required.yml')
-      expect(check(source.replace('bubblewrap xvfb', 'bubblewrap')).length).toBeGreaterThan(0);
-    if (name !== 'required.yml')
-      expect(
-        check(source.replace("if: runner.os == 'Linux'", "if: runner.os == 'Windows'")).length,
-      ).toBeGreaterThan(0);
-  }
   for (const name of ['runtime-stdio-smoke.yml', 'platform-capability-probe.yml']) {
     const source = readFileSync(join(actual, '.github/workflows', name), 'utf8');
     const { root } = nativeStdioFixture();
@@ -1291,7 +1226,7 @@ test('Required unit shards build the Web Fetch parser asset before running tests
     (step) =>
       step.run === 'bun packages/agent/src/tools/web-fetch/build-assets.ts packages/agent/dist',
   );
-  const unit = steps.findIndex((step) => step.run === 'xvfb-run -a bun run test');
+  const unit = steps.findIndex((step) => step.run === 'bun run test');
   expect(install).toBeGreaterThanOrEqual(0);
   expect(build).toBeGreaterThan(install);
   expect(unit).toBeGreaterThan(build);
@@ -1308,19 +1243,15 @@ test('unit aggregation retains every mandatory shard and rejects failed, skipped
   expect(shards.strategy['fail-fast']).toBe(false);
   const commands = shards.steps.map((step: { run?: string }) => step.run);
   const install = commands.indexOf('bun install --frozen-lockfile');
-  const compiler = commands.indexOf(
-    'sudo apt-get update && sudo apt-get install --no-install-recommends -y build-essential bubblewrap xvfb',
-  );
   const build = commands.indexOf('bun packages/agent/src/mcp/build-assets.ts packages/agent/dist');
   expect(install).toBeGreaterThanOrEqual(0);
-  expect(compiler).toBeGreaterThan(install);
-  expect(build).toBeGreaterThan(compiler);
-  expect(build).toBeLessThan(commands.indexOf('xvfb-run -a bun run test'));
+  expect(build).toBeGreaterThan(install);
+  expect(build).toBeLessThan(commands.indexOf('bun run test'));
   expect(shards.steps[build].if).toBeUndefined();
   expect(shards.steps[build]['working-directory']).toBeUndefined();
   expect(shards.steps[build]['continue-on-error'] ?? false).toBe(false);
   expect(
-    shards.steps.find((step: { run?: string }) => step.run === 'xvfb-run -a bun run test').env,
+    shards.steps.find((step: { run?: string }) => step.run === 'bun run test').env,
   ).toMatchObject({
     KITE_UNIT_SHARD: `\${{ matrix.shard }}/8`,
     KITE_TEST_SCOPE: 'required-agent',
@@ -1354,7 +1285,7 @@ test('fault and bounded soak keep independent exits and mandatory evidence', () 
     env?: Record<string, string>;
   }[];
   const ready = steps.findIndex(
-    (step) => step.id === 'native-deps' && step.run?.includes('bubblewrap'),
+    (step) => step.id === 'native-deps' && step.run?.includes('xcrun --find clang'),
   );
   const fault = steps.findIndex((step) => step.run === 'bun run test:runtime:fault');
   const diagnostic = steps.findIndex((step) =>

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { desktopMarkdownDecoderAlias } from './markdown-worker-resolution';
+import { buildSnapshotValidators } from './snapshot-validators';
 
 export const nativeRendererPages = [
   'index',
@@ -16,7 +17,9 @@ export async function buildNativeRenderer(root: string, outdir: string, testDiag
   const { rspack } = await import('@rspack/core');
   const { default: tailwind } = await import('@tailwindcss/postcss');
   const entry: Record<string, string> = {};
+  const validatorPath = join(root, 'snapshot-validators.js');
   const plugins = [
+    new rspack.experiments.VirtualModulesPlugin({ [validatorPath]: buildSnapshotValidators(root) }),
     new rspack.DefinePlugin({ __KITE_DESKTOP_TEST_DIAGNOSTICS__: JSON.stringify(testDiagnostics) }),
   ] as import('@rspack/core').RspackPluginInstance[];
   for (const page of nativeRendererPages) {
@@ -55,7 +58,17 @@ export async function buildNativeRenderer(root: string, outdir: string, testDiag
         optimization: { splitChunks: { chunks: 'all' } },
         performance: false,
         module: {
+          parser: { javascript: { importExportsPresence: 'error' } },
           rules: [
+            // The Client entry only re-exports bindings and defines the HTTP client factory.
+            // Keep unused transports and the complete API table out of isolated views.
+            { test: /packages[\\/]client[\\/]src[\\/]index\.ts$/, sideEffects: false },
+            {
+              test: /packages[\\/]client[\\/]src[\\/]snapshot-response\.ts$/,
+              resolve: { alias: { './snapshot-validators$': validatorPath } },
+            },
+            // AJV standalone emits ESM exports and CommonJS Unicode helpers.
+            { test: /snapshot-validators\.js$/, type: 'javascript/auto' },
             {
               test: /\.tsx?$/,
               use: {

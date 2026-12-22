@@ -58,7 +58,10 @@ test('inline request imports only the original selected file and actually submit
   if (!sent.officeDocument?.outputFiles?.[0]) throw Error('missing Office document');
   expect(sent.fileIds).toEqual([prepared.id]);
   expect(sent.officeDocument.outputFiles[0].context).toEqual(options.context);
-  expect(sent.intent.content).toContain('Change this title');
+  expect(sent.intent.content).toContain('<comment>Change this title</comment>');
+  expect(sent.intent.content).not.toContain(options.context.sourceHash);
+  expect(sent.intent.content).not.toContain('修改范围');
+  expect(sent.intent.content.match(/Change this title/g)).toHaveLength(1);
   expect(sent.intent.kind).toBe('run.start');
   expect(sent.intent).not.toHaveProperty('selectedSkills');
   expect(sent.draft).toBeUndefined();
@@ -146,4 +149,15 @@ test('a denied child source cannot submit or turn its target into a parent outpu
     'input.files.release',
   ]);
   expect(requests[0]).toMatchObject({ target: { sessionId: 'unrelated' } });
+});
+
+test('Office sends selected content without a comment and preserves long comments', async () => {
+  for (const prompt of ['', '修改'.repeat(10000)]) {
+    const { requests, options } = fixture();
+    expect(await submitOfficeRequest({ ...options, prompt })).toEqual({ status: 'accepted' });
+    const send = requests.find((r) => r.method === 'submit')!;
+    expect(send.intent.content).toContain('<quote>Original</quote>');
+    if (prompt) expect(send.intent.content).toContain(`<comment>${prompt}</comment>`);
+    else expect(send.intent.content).not.toContain('<comment>');
+  }
 });

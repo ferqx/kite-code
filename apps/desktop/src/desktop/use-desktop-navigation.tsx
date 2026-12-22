@@ -458,6 +458,7 @@ export function useDesktopNavigation(
       } else {
         draftCache.current.delete(key);
         noteDraftStates.current.delete(key);
+        browserNotesRef.current.forgetReferences(key);
         preparationBaselines.current.delete(key);
         composerSnapshots.current.delete(key);
       }

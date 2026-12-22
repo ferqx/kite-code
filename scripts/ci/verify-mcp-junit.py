@@ -28,8 +28,6 @@ def verify(path, files, platform):
             native = owner == RESOURCES and case.get("name") == MACOS_CASE
             native_cases += int(native)
             if case.find("skipped") is not None:
-                if platform == "linux" and native:
-                    continue
                 raise ValueError(f"unexpected skip in {owner}: {case.get('name')}")
             assertions = int(case.get("assertions", "0"))
             if native and assertions < 1:

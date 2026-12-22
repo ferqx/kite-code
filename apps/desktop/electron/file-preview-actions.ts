@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, rename, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { BuiltInFilePreviewAction } from '../src/file-preview-actions';
-import { launchDesktopProcess, openEditor } from './editor';
+import { openEditor } from './editor';
 import type { LocalFilePreview } from './local-file-preview';
 import type { NativeProcessOwner } from './native-processes';
 import { canOpenOutputInApp, createOutputCopyPath } from './output-files';
@@ -36,7 +36,7 @@ export async function openPreviewFile(
   }
   const directory = dirname(path);
   try {
-    if (action === 'vscode' && process.platform !== 'linux') {
+    if (action === 'vscode' && (process.platform === 'win32' || process.platform === 'darwin')) {
       const vscodeExecutable =
         process.platform === 'win32' ? await host.vscodeExecutable() : undefined;
       check();
@@ -83,16 +83,6 @@ export async function openPreviewFile(
         },
       );
       if ((await command.result) !== 0) throw Error('preview_application_unavailable');
-    } else if (action !== 'wsl' && process.platform === 'linux') {
-      const executable = {
-        vscode: 'code',
-        terminal: 'x-terminal-emulator',
-      }[action];
-      await launchDesktopProcess(
-        join('/usr/bin', executable),
-        action === 'terminal' ? [] : ['--', path],
-        action === 'terminal' ? directory : '/usr/bin',
-      );
     } else throw Error('preview_application_unavailable');
   } catch {
     check();

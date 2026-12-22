@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ContextOverflowRecovery } from '../compression-window';
 import { assertContextSource, type ContextSource, type SourceRequest } from '../context';
-import { estimateModelContext } from '../context-estimate';
+import { contextCalibration, localContextTokens } from '../context-estimate';
 import type { ScopedBindings } from '../execution';
 import type { Permissions } from '../extensions';
 import { canonicalJson, semanticDigest } from '../json';
@@ -731,7 +731,10 @@ export async function prepareRunCheckpoint(
       stage: 'compress',
       recovery: {
         executionId: last.id,
-        inputTokens: estimateModelContext(rejected.request).estimate.totalInputTokens,
+        inputTokens: localContextTokens(
+          rejected.request,
+          await contextCalibration(this.options.store, state.run, rejected.request.modelId),
+        ),
       },
     };
   }

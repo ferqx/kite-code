@@ -30,7 +30,7 @@ describe('platform artifact supply-chain smoke', () => {
       version: 1,
       status: 'blocked',
       reason: 'production_support_set_empty',
-      platform: 'ubuntu-24.04-bubblewrap',
+      platform: 'macos-15-seatbelt',
       nonDistributable: true,
       productionArtifact: false,
       checks: {
@@ -101,7 +101,7 @@ function fixture() {
   roots.push(directory);
   const artifact = writeSyntheticArtifactFixture(directory);
   const identity = createSyntheticPlatformLauncherIdentity({
-    platform: 'ubuntu-24.04-bubblewrap',
+    platform: 'macos-15-seatbelt',
     launcherBytes,
     canonicalManifestDigest: artifact.signature.manifestSha256,
   });

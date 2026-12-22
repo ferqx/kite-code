@@ -13,6 +13,8 @@ const completed = (output?: unknown[]) =>
       usage: {
         input_tokens: 17,
         output_tokens: 9,
+        total_tokens: 29,
+        vendor_extra: { image_tokens: 2 },
         input_tokens_details: { cached_tokens: 3 },
         output_tokens_details: { reasoning_tokens: 4 },
       },
@@ -200,6 +202,26 @@ for (const source of [
       f.close();
     }
   });
+
+test('Responses terminal counts supersede early partial usage and retain verified cache writes', async () => {
+  const message = completedText('msg_first', 0, [], 'The complete answer.');
+  const early = event('response.in_progress', {
+    response: { usage: { output_tokens: 0, input_tokens_details: { cache_write_tokens: 2 } } },
+  });
+  const f = endpoint(() => sse(created() + early + completed([message.item])));
+  try {
+    const events = await collect(f.adapter);
+    const finish = events.at(-1);
+    expect(finish).toMatchObject({
+      type: 'finish',
+      usage: { inputTokens: 17, outputTokens: 9, cacheWriteInputTokens: 2 },
+    });
+    if (finish?.type !== 'finish') throw new Error('finish missing');
+    expect(finish.usage.raw?.input_tokens_details).toEqual({ cached_tokens: 3 });
+  } finally {
+    f.close();
+  }
+});
 
 test('Responses recovers the first visible text from the terminal response alone', async () => {
   const message = completedText('msg_first', 0, [], 'The complete answer.');
@@ -399,7 +421,14 @@ test('Responses HTTP preserves streaming, tool call IDs, encrypted reasoning and
     expect(finish).toMatchObject({
       type: 'finish',
       reason: 'tool_calls',
-      usage: { inputTokens: 17, outputTokens: 9, cachedInputTokens: 3, reasoningTokens: 4 },
+      usage: {
+        inputTokens: 17,
+        outputTokens: 9,
+        cachedInputTokens: 3,
+        reasoningTokens: 4,
+        totalTokens: 29,
+        raw: { vendor_extra: { image_tokens: 2 } },
+      },
     });
     if (finish.type !== 'finish') throw new Error('finish missing');
     expect(JSON.stringify(finish.continuation)).toContain('encrypted-complete');

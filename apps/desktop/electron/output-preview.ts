@@ -63,7 +63,6 @@ import { isolatedOfficeDocumentCss } from './isolated-preview-chrome';
 import { localPdfRegionPixels } from './local-preview-submit';
 import { createMp4PreviewSource, mp4PreviewDocument, mp4PreviewResponse } from './mp4-preview';
 import { nativeContentBounds, watchNativeContentWindow } from './native-content-layout';
-import { nativeText } from './native-copy';
 import { waitForNativeFrame } from './native-frame-readiness';
 import { nativeLocale } from './native-language-host';
 import { addNativeWindowView, focusNativeWindowContent } from './native-overlay-layer';
@@ -84,6 +83,7 @@ import {
 } from './office-preview-interaction';
 import { type OfficePreviewKind, readOfficeDescription } from './office-preview-trust';
 import { officePreviewZoomInstallScript } from './office-preview-zoom';
+import { officeReferenceScript } from './office-reference-marks';
 import { NativeOfficeRequestView } from './office-request-view';
 import { createPagedTextPreview, delimitedPreviewType } from './paged-text-preview';
 import { createPdfPageCache } from './pdf-page-cache';
@@ -1355,7 +1355,7 @@ export class NativeOutputPreview {
         active.latestRequestId = request.id;
         active.layout?.sync();
         const selection = request.context.selection!;
-        const label = `${nativeText('requestChanges')} · ${officeSelectionLabel(selection)}`;
+        const label = officeSelectionLabel(selection);
         try {
           if (active.frame)
             await this.runPreview(active, 'globalThis.kiteOfficeInputBlocked = true');
@@ -1395,9 +1395,7 @@ export class NativeOutputPreview {
         if (
           !Number.isSafeInteger(pending.serial) ||
           pending.serial < 1 ||
-          typeof pending.prompt !== 'string' ||
-          !pending.prompt.trim() ||
-          pending.prompt.length > 16000
+          typeof pending.prompt !== 'string'
         )
           throw Error('preview_request_invalid');
         // The page may have reflowed or lost its frozen sheet/page while input was awaited.
@@ -1423,6 +1421,7 @@ export class NativeOutputPreview {
             inlineRequest = {
               requestId: request.requestId,
               prompt: request.prompt!,
+              ...(pending.draft === true ? { draft: true } : {}),
               context: structuredClone(request.context),
             };
         }
@@ -1431,8 +1430,31 @@ export class NativeOutputPreview {
     if (this.active !== active || active.abort.signal.aborted) throw Error('preview_replaced');
     // Controller lifetime acknowledgement is Main-only, not a new renderer protocol field.
     delete result.requestInvalidated;
+    const mark = (
+      evidence as {
+        mark?: { number?: unknown; x?: unknown; y?: unknown; tracking?: unknown; hidden?: unknown };
+      }
+    )?.mark;
     return {
       ...result,
+      ...(consumeRequest &&
+      !active.request &&
+      typeof mark?.number === 'number' &&
+      Number.isSafeInteger(mark.number) &&
+      mark.number > 0 &&
+      typeof mark.x === 'number' &&
+      Number.isFinite(mark.x) &&
+      typeof mark.y === 'number' &&
+      Number.isFinite(mark.y)
+        ? {
+            mark: mark.number,
+            markPoint: {
+              x: mark.x,
+              y: mark.y,
+              ...(mark.tracking === true ? { tracking: true, hidden: mark.hidden === true } : {}),
+            },
+          }
+        : {}),
       ...(inlineRequest ? { inlineRequest } : {}),
       requestOpen: !!active.request,
       previewId: active.id,
@@ -1526,6 +1548,17 @@ export class NativeOutputPreview {
       };
     }
     if (active.hostedImage !== undefined) throw Error('preview_control_invalid');
+    if (command.kind === 'reference-marks') {
+      if (
+        active.request ||
+        command.sourceHash !== active.sourceHash ||
+        (!active.target && !active.localEditRequests) ||
+        command.items.some((item) => item.selection.kind !== active.officeKind)
+      )
+        throw Error('preview_control_invalid');
+      await this.runPreview(active, officeReferenceScript(command));
+      return;
+    }
     const code = officeInteractionControlScript(command);
     if (
       !active.target &&

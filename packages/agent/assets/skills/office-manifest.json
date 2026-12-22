@@ -26,8 +26,8 @@
       "files": [
         {
           "path": "SKILL.md",
-          "bytes": 41289,
-          "sha256": "8353b5c7f1ea10749475567e067fdefd8f5a4e8e6689d4354b5524bb182c3ad5"
+          "bytes": 43551,
+          "sha256": "b5c8c78586f5e2e0db450599b1ce6485360e101af184ac798f24b2f8fbab3f9d"
         }
       ]
     },
@@ -53,8 +53,8 @@
         },
         {
           "path": "SKILL.md",
-          "bytes": 10890,
-          "sha256": "81538749329dee1a6869333c8a688898b99f616bc075ed66d551ca1b9281e62d"
+          "bytes": 13280,
+          "sha256": "8438f305cb900197ef5169b60eeb446a9106aabb8e1017cbd367d5d52fde8db1"
         },
         {
           "path": "scripts/check_bounding_boxes.py",
@@ -105,8 +105,8 @@
       "files": [
         {
           "path": "SKILL.md",
-          "bytes": 42337,
-          "sha256": "17c391a2c96cb347e859f3afb0fe84551bf5540a05a3d88a1ccb8548f039b502"
+          "bytes": 44628,
+          "sha256": "35f673455435ea9e56b5ba8f8ecb5615c4e86246e6636f500cea2c77065ac056"
         }
       ]
     },
@@ -117,8 +117,8 @@
       "files": [
         {
           "path": "SKILL.md",
-          "bytes": 35511,
-          "sha256": "adda4ef05bc5e1aaa37459f17bc7085a0fd58dd9b39ea000adbdbf1bf9c461ab"
+          "bytes": 38420,
+          "sha256": "3a6b77119f43679d8b0e3f9074eda1e36d75a31323e6bc0143a1b13390496c84"
         },
         {
           "path": "verify-sum.ts",

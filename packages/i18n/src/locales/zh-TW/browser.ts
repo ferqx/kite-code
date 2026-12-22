@@ -110,7 +110,7 @@ export default {
   'livePageView': '網頁實時畫面',
   'couldNotDecodeTheFrameSelectionUnavailable': '畫面解碼失敗，無法選取。',
   'noViewAvailableYet': '尚無可用畫面。',
-  'theAgentBrowserIsNotSupportedOn': '目前僅 Linux 支援 Agent 瀏覽器所需的行程監控功能。',
+  'theAgentBrowserIsNotSupportedOn': '目前的平台不支援 Agent 瀏覽器。',
   'theHostDisabledTheAgentBrowser': '主機已停用 Agent 瀏覽器。',
   'agentBrowserRuntimeUnavailable': 'Agent 瀏覽器執行組件不可用。',
   'noUsableChromeOrChromiumBrowserFound': '未找到可用的 Chrome 或 Chromium 瀏覽器。',

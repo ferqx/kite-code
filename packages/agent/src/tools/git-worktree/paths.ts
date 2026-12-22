@@ -7,7 +7,6 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
   readSync,
   realpathSync,
   rmdirSync,
@@ -78,7 +77,7 @@ export async function removalScope(
   if (containsPath(workspace, plan.commonDir) && containsPath(plan.sourceCwd, plan.targetPath))
     return 'workspace';
   if (!host?.createOwner || !host.ownsCheckout) return 'denied';
-  if (platform !== 'darwin' && !['linux', 'win32'].includes(platform)) return 'denied';
+  if (platform !== 'darwin' && platform !== 'win32') return 'denied';
   const { target } = plan.evidence as unknown as { target: { identity: PathIdentity } };
   return (await host.ownsCheckout(sessionId, plan.targetPath, target.identity, true))
     ? 'managed'
@@ -220,40 +219,6 @@ export function readOrdinaryFile(path: string, maxBytes: number): Buffer {
 
 function mountSnapshot(): { targets: string[]; digest: string } {
   try {
-    if (process.platform === 'linux') {
-      const data = readFileSync('/proc/self/mountinfo');
-      if (data.length > 16 * 1024 * 1024)
-        fail(
-          'unsupported_mount_inspection',
-          'The platform mount table exceeds the inspection limit.',
-        );
-      const text = utf8(data);
-      if (!text.endsWith('\n'))
-        fail('unsupported_mount_inspection', 'The platform mount table is incomplete.');
-      const targets = text
-        .slice(0, -1)
-        .split('\n')
-        .map((line) => {
-          const split = line.indexOf(' - '),
-            fields = line.slice(0, split).split(' ');
-          if (
-            split < 0 ||
-            fields.length < 6 ||
-            !/^\d+$/.test(fields[0]!) ||
-            !/^\d+$/.test(fields[1]!)
-          )
-            fail('unsupported_mount_inspection', 'The platform mount table is malformed.');
-          if (!/^(?:[^\\]|\\(?:040|011|012|134))+$/.test(fields[4]!))
-            fail('unsupported_mount_inspection', 'The mount path escape sequence is malformed.');
-          const path = fields[4]!.replace(/\\(040|011|012|134)/g, (_, octal: string) =>
-            String.fromCharCode(Number.parseInt(octal, 8)),
-          );
-          validPath(path);
-          return resolve(path);
-        })
-        .sort();
-      return { targets, digest: sha256(data) };
-    }
     if (process.platform === 'darwin') {
       // Darwin statfs64: 2168 bytes, f_mntonname[1024] at offset 88.
 
@@ -421,16 +386,6 @@ export function renameWorktreeDirectoryExclusive(
     });
     try {
       if (api.symbols.renamex_np(ptr(from), ptr(to), 4) !== 0)
-        throw Error('worktree_directory_publication_failed');
-    } finally {
-      api.close();
-    }
-  } else if (process.platform === 'linux') {
-    const api = dlopen('libc.so.6', {
-      renameat2: { args: ['i32', 'ptr', 'i32', 'ptr', 'u32'], returns: 'i32' },
-    });
-    try {
-      if (api.symbols.renameat2(-100, ptr(from), -100, ptr(to), 1) !== 0)
         throw Error('worktree_directory_publication_failed');
     } finally {
       api.close();

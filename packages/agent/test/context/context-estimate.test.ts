@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { countTokens } from 'gpt-tokenizer/encoding/cl100k_base';
 import { skillCatalogueSourceIds } from '../../src/context';
 import {
+  countTokenChunk as countTokens,
   createContextObservationCounter,
   estimateContextBreakdown,
   estimateModelContext,
@@ -213,8 +213,12 @@ test('giant uninterrupted Unicode input counts its complete original body and ta
     messages: [{ role: 'tool', content: `${'中'.repeat(repeated)}${tail}` }],
     tools: [],
   });
-  expect(result.estimate.transcriptTokens).toBe(repeated + countTokens(tail));
-  expect(result.estimate.totalInputTokens).toBe(repeated + countTokens(tail) + 4);
+  expect(result.estimate.transcriptTokens).toBe(
+    (repeated / 1024) * Math.round(1024 * 0.71) + countTokens(tail),
+  );
+  expect(result.estimate.totalInputTokens).toBe(
+    (repeated / 1024) * Math.round(1024 * 0.71) + countTokens(tail) + 4,
+  );
 });
 
 test('long display chunks preserve original Unicode scalar boundaries', () => {

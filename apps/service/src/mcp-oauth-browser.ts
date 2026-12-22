@@ -63,12 +63,12 @@ export function createMcpOAuthBrowser(spawn: McpOAuthLauncherSpawner = spawnOAut
     if (url.protocol !== 'https:' || url.username || url.password || url.hash)
       throw new McpOAuthSessionError('mcp_oauth_authorization_url_invalid');
     signal.throwIfAborted();
+    if (process.platform !== 'darwin' && process.platform !== 'win32')
+      throw new McpOAuthSessionError('mcp_oauth_browser_unavailable');
     const argv =
       process.platform === 'darwin'
         ? ['/usr/bin/open', url.href]
-        : process.platform === 'win32'
-          ? ['rundll32.exe', 'url.dll,FileProtocolHandler', url.href]
-          : ['xdg-open', url.href];
+        : ['rundll32.exe', 'url.dll,FileProtocolHandler', url.href];
     let child: McpOAuthLauncherChild;
     try {
       child = spawn(argv, { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });

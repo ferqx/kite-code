@@ -26,7 +26,7 @@ export default {
   'files': '파일',
   'none': '없음',
   'attachmentDraftSaveUnconfirmedReopenChatAnd':
-    '첨부 초안 저장 미확인. 채팅을 다시 열어 확인 후 보내세요.',
+    '첨부 파일 저장을 확인하지 못했습니다. 창을 닫으면 전송하지 않은 첨부 파일이 사라질 수 있습니다.',
   'file404': '파일 404',
   'attachmentExpiredRemoveAndAddAgain': '첨부 만료. 제거 후 다시 추가하세요.',
   'windowAttachmentLimitReachedRemoveAttachmentsIn':
@@ -66,7 +66,7 @@ export default {
     '메시지를 보내지 않았습니다. 이 대화에서는 안전하게 재시도할 수 없습니다. 다시 시작하려면 새 대화를 여세요.',
   'anotherFirstMessageIsUnconfirmedNotSent': '다른 첫 메시지 미확인. 미전송, 초안 유지.',
   'draftSaveUnconfirmedNotSentKeepContent':
-    '저장 미확인으로 미전송. 내용을 유지하고 채팅을 다시 열어 확인 후 다시 시도하세요.',
+    '초안 저장이 확인되지 않아 전송하지 않았습니다. 이 창을 열어 두고 내용을 확인한 후 다시 시도하세요.',
   'sessionCreatedFirstInputNotSentRetryHere':
     '대화는 생성되었지만 첫 메시지는 전송되지 않았습니다. 여기서 다시 시도하면 같은 대화를 사용합니다.',
   'sendFailedSavedCredentialUnavailable':
@@ -294,7 +294,6 @@ export default {
   'nextContextEstimateUsage': '다음 요청 컨텍스트 추정',
   'lastActualContextUnavailable': '이전 실제 입력 {0}; 다음 추정 없음; {1}',
   'estimatedContext': '예상 컨텍스트 {0}, {1}',
-  'reportedContext': '컨텍스트 실측 기준 + 추가 추정 {0}, {1}',
   'cacheHitRate': '캐시 적중률',
   'noData': '데이터 없음',
   'totalHitsInputTokens': '누적 적중 {0} / 입력 {1} 토큰',

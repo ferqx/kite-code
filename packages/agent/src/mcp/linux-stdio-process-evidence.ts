@@ -1,6 +1,46 @@
-import type { LinuxOwnedProgramEvidence } from '../platform/process/linux-owned-program';
 import { sameMcpTransportEvidenceBinding } from './management-transport';
 import type { McpStdioGuardianServerEvidence } from './stdio-process-evidence';
+
+// Retained solely to decode persisted process evidence.
+export interface LinuxOwnedProgramEvidence {
+  version: 1;
+  coverage: 'linux-pid-namespace';
+  ownerPid: number;
+  admission: { nonce: string; purpose: 'stdio' };
+  wrapper: {
+    pid: number;
+    birth: string;
+    parentPid: number;
+    exit: { code: number | null; signal: string | null; reaped: true } | null;
+    closed: boolean;
+    stdoutEof: boolean;
+    stderrEof: boolean;
+  };
+  namespace: null | {
+    dev: string;
+    ino: string;
+    init: { pid: number; birth: string; parentPid: number; localPid: 1; dead: boolean };
+    root: null | {
+      pid: number;
+      birth: string;
+      parentPid: number;
+      localPid: number;
+      dead: boolean;
+      waitReceipt: null | {
+        localPid: number;
+        code: number | null;
+        signal: number | null;
+        rawStatus: number;
+        waitConfirmed: true;
+        reaped: true;
+      };
+    };
+    treeStopped: boolean;
+  };
+  phase: 'starting' | 'ready' | 'terminal' | 'unknown';
+  fdClosed: boolean;
+  closeUnknown: boolean;
+}
 
 export interface McpStdioLinuxEvidence {
   version: 4;

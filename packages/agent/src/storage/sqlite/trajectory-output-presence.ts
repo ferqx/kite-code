@@ -1,5 +1,5 @@
 import type { TrajectoryEvidenceRef, TrajectoryOutputPresence } from '@kite-ai/trajectory';
-import { isToolCallModel } from '../../model-tools';
+import { isToolCallModel } from '../../tool-call-model';
 import type { Json } from '../types';
 import { verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';

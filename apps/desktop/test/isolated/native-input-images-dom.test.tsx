@@ -8,6 +8,7 @@ import { prepareDesktopDom, promptValue, setPromptText } from '../native-page-do
 
 test('Native attachments preserve original scopes and distinguish an outdated Main from ordinary picker failures', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const old = {
     window: globalThis.window,
     document: globalThis.document,

@@ -23,6 +23,7 @@ import {
 import type { JobContext, ToolResult } from '../../../src/extensions';
 import { JobStartError } from '../../../src/extensions';
 import { withBundledRipgrep } from '../../../src/jobs/ripgrep';
+import { ShellScratch } from '../../../src/jobs/shell-scratch';
 import { msysCompatibilityImage } from '../../../src/jobs/windows-git-bash';
 import { discoverWindowsPowerShell } from '../../../src/jobs/windows-powershell';
 import { createWindowsShellJob } from '../../../src/jobs/windows-shell';
@@ -143,9 +144,11 @@ native(
         filesystem: 'read_only' | 'workspace_write' | 'full_access',
         cwd = workspace,
         pinRipgrep?: 'command' | 'script',
+        scratch?: ShellScratch,
       ) => {
         const job = await createWindowsShellJob({
           kind: 'powershell',
+          scratch,
           powerShell,
           cwd,
           workspaceRoot: workspace,
@@ -176,9 +179,32 @@ native(
         }
         await job.dispose(handle);
         expect(result?.details).toMatchObject({ cleanupConfirmed: true, processTreeStopped: true });
-        expect(readdirSync(controlBase)).toEqual([]);
+        if (!scratch) expect(readdirSync(controlBase)).toEqual([]);
         return { result, output, stderr };
       };
+      const scratch = new ShellScratch();
+      try {
+        const write = await run(
+          "Set-Content (Join-Path $env:KITE_SCRATCH_DIR 'draft') 'saved'",
+          'workspace_write',
+          workspace,
+          undefined,
+          scratch,
+        );
+        expect(write.result?.outcome).toBe('succeeded');
+        const read = await run(
+          "Get-Content (Join-Path $env:KITE_SCRATCH_DIR 'draft')",
+          'workspace_write',
+          workspace,
+          undefined,
+          scratch,
+        );
+        expect(read.output.trim()).toBe('saved');
+        expect(readdirSync(controlBase)).toHaveLength(1);
+      } finally {
+        await scratch.dispose();
+      }
+      expect(readdirSync(controlBase)).toEqual([]);
       const wrote = await run(
         "Set-Content -LiteralPath '中文.txt' -Value '你好' -Encoding utf8; rg.exe --no-config '你好' '中文.txt'",
         'workspace_write',
@@ -727,6 +753,65 @@ native(
     }
   },
   20000,
+);
+
+native(
+  'parallel Windows commands release their own Runner before reporting success or failure',
+  async () => {
+    const root = temporaryDirectory('kite-runner-lifetime-');
+    try {
+      const cwd = join(root, 'workspace');
+      const controlBase = join(root, 'control');
+      const stateRoot = join(root, 'state');
+      for (const path of [cwd, controlBase, stateRoot]) privateDirectory(path);
+      const powerShell = await discoverWindowsPowerShell();
+      const job = await createWindowsShellJob({
+        kind: 'powershell',
+        powerShell,
+        cwd,
+        workspaceRoot: cwd,
+        controlBase,
+        stateRoot,
+        shellExecutable: powerShell.executable.canonical,
+        supervisorPath: resolve(
+          import.meta.dir,
+          '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
+        ),
+        env: { PATH: powerShell.systemDirectory, USERPROFILE: root },
+        executionScope: () => ({ filesystem: 'full_access', network: 'none' }),
+      });
+      const run = async (code: number) => {
+        const handle = await job.start({ command: `Start-Sleep -Milliseconds 500; exit ${code}` }, {
+          executionId: crypto.randomUUID(),
+          sessionId: 'runner-lifetime',
+          signal: AbortSignal.timeout(10000),
+        } as JobContext);
+        const pid = (handle.reference as { supervisorPid: number }).supervisorPid;
+        const runner = retainWindowsOwnedProcessObservation(pid);
+        try {
+          expect(runner.inspect()).toBe('alive');
+          let outcome: ToolResult['outcome'] | undefined;
+          for await (const event of job.observe(handle)) {
+            if (event.type === 'terminal') {
+              expect(runner.inspect()).toBe('dead');
+              outcome = event.result.outcome;
+            }
+          }
+          expect(outcome).toBe(code ? 'failed' : 'succeeded');
+          return pid;
+        } finally {
+          runner.close();
+          await job.dispose(handle);
+        }
+      };
+      const results = await Promise.allSettled([run(0), run(23)]);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+      expect(results[0]).not.toEqual(results[1]);
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  25000,
 );
 
 native(

@@ -547,6 +547,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       deferredTools={props.deferredTools}
       pendingTraceToolTurns={props.pendingTraceToolTurns}
       openingInputIds={props.openingInputIds}
+      followInputId={props.followInputId}
       renderReasoning={props.renderReasoning}
       turnActivity={props.turnActivity}
       preserveReadingAnchor={keepAlive}
@@ -643,19 +644,22 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       )}
     </>
   );
+  // The directory may publish the first turn before its selection finishes.
+  const titleSessionId =
+    props.sidebarSelected ?? (preparingConversation ? undefined : props.selected);
   const titleWorkspace = useMemo(
     () =>
-      conversationPage && !preparingConversation && props.selected
+      conversationPage && titleSessionId
         ? props.workspaces.find(
             (workspace) =>
               workspace.state === 'loaded' &&
-              workspace.sessions.some((session) => session.sessionId === props.selected),
+              workspace.sessions.some((session) => session.sessionId === titleSessionId),
           )
         : undefined,
-    [conversationPage, preparingConversation, props.selected, props.workspaces],
+    [conversationPage, titleSessionId, props.workspaces],
   );
   const titleSession = titleWorkspace?.sessions.find(
-    (session) => session.sessionId === props.selected,
+    (session) => session.sessionId === titleSessionId,
   );
   const titleLabel =
     headerSessionLabel === props.sessionLabel ? (

@@ -177,6 +177,58 @@ export function readPendingTurnContext(
   return pendingTurnContext(row);
 }
 
+// Only a terminal forecast can be saved. A live last-known receipt may belong
+// to an earlier attempt. Never promote it to this execution's measured input.
+function validTurnCounts(db: SqliteOperations, value: TurnContextProjection, reading = false) {
+  const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  const {
+    measuredInputTokens: measured,
+    estimatedInputTokens: added,
+    totalInputTokens: total,
+  } = value;
+  if (
+    value.lastActualInput ||
+    value.forecastUnavailable ||
+    !count(measured) ||
+    !count(added) ||
+    !count(total) ||
+    measured + added !== total
+  )
+    return false;
+  const parts = value.breakdown;
+  // Prior to revision 3 the category weights were independent local estimates.
+  if (parts) {
+    const values = [
+      parts.mcpTools,
+      parts.systemTools,
+      parts.systemPrompt,
+      parts.projectFiles,
+      parts.skills,
+      parts.messages,
+      parts.other,
+    ];
+    if (
+      !values.every(count) ||
+      ((!reading || (value.accountingVersion ?? 0) >= 3) &&
+        values.reduce((sum, n) => sum + n, 0) !== total)
+    )
+      return false;
+  }
+  if (value.source === 'local_estimate')
+    return measured === 0 && value.baselineExecutionId === undefined;
+  if (
+    value.source !== 'reported_baseline' ||
+    value.baselineExecutionId !== value.modelInputExecutionId
+  )
+    return false;
+  const receipt = db.row(
+    `SELECT json_extract(result_json,'$.usage.inputTokens') AS tokens FROM execution
+     WHERE id=? AND json_type(result_json,'$.usage.inputTokens') IN ('integer','real')`,
+    value.modelInputExecutionId,
+  );
+  return receipt?.tokens != null && Number(receipt.tokens) === measured;
+}
+
 export function settlePendingTurnContext(
   db: SqliteOperations,
   input: Parameters<Store['settlePendingTurnContext']>[0],
@@ -194,6 +246,7 @@ export function settlePendingTurnContext(
   )
     return;
   if (projection && canReplayTurnContext(db, seed)) {
+    if (!validTurnCounts(db, projection)) throw new AgentError('context_estimate_changed');
     const model = db.row(
       'SELECT adapter_id,completed_cursor FROM execution WHERE id=?',
       seed.executionId,
@@ -347,7 +400,8 @@ export function saveTurnContext(
     BigInt(model.completed_cursor!) > BigInt(projection.snapshotCursor) ||
     BigInt(projection.snapshotCursor) > BigInt(cursor) ||
     executionId !== turnContextModel(db, { expectedStoreId, runId }) ||
-    contextChanged(db, sessionId, projection.snapshotCursor)
+    contextChanged(db, sessionId, projection.snapshotCursor) ||
+    !validTurnCounts(db, projection)
   )
     return;
   const estimate: TurnContextEstimate = {
@@ -456,7 +510,8 @@ function readTurnContextInTransaction(
       estimate.sessionId !== execution.session_id ||
       estimate.runId !== stored.run_id ||
       estimate.modelInputExecutionId !== input.executionId ||
-      estimate.modelId !== execution.adapter_id
+      estimate.modelId !== execution.adapter_id ||
+      !validTurnCounts(db, estimate, true)
     )
       throw new AgentError('context_estimate_unavailable');
     const snapshotCursor = db.metadata().lastChangeCursor;
@@ -490,7 +545,8 @@ function readTurnContextInTransaction(
     estimate.runId !== bound.runId ||
     estimate.modelInputExecutionId !== bound.executionId ||
     estimate.modelId !== bound.modelId ||
-    !['succeeded', 'failed', 'cancelled'].includes(bound.status)
+    !['succeeded', 'failed', 'cancelled'].includes(bound.status) ||
+    !validTurnCounts(db, estimate, true)
   )
     throw new AgentError('context_estimate_unavailable');
   if (input.atTurnEnd) return estimate;

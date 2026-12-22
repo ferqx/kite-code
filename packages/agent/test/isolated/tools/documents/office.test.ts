@@ -45,6 +45,10 @@ test.each(officeSkills)('packaged %s skill loads its pinned document', async (ke
     expect(loaded.body).toContain('OFFICECLI_NO_AUTO_RESIDENT');
     expect(loaded.body).toContain('stage --input');
     expect(loaded.body).toContain('absolutePath');
+    expect(loaded.body).toContain('KITE_SCRATCH_DIR');
+    expect(loaded.body).toContain('officecli batch "$FILE" --json <<');
+    expect(loaded.body).toContain('| officecli batch $FILE --json');
+    expect(loaded.body).not.toMatch(/-ops\.json|workspace copy|in the workspace for changes/u);
     expect(loaded.body).not.toMatch(/d\.officecli\.ai\/install|officecli\s+--version/u);
   }
   if (key === 'xlsx') {
@@ -173,14 +177,21 @@ test('staging reports the saved absolute path and Markdown target before collect
     await mkdir(workspace);
     await mkdir(staging, { recursive: true });
     const name = '新品 #1 终稿 %23 &amp;.pptx';
+    const scratch = join(root, 'scratch');
+    await mkdir(scratch);
+    const draft = join(scratch, name);
+    await writeFile(draft, 'draft');
     const saved = join(workspace, name);
     await writeFile(saved, 'verified draft');
     const helper = join(import.meta.dir, '../../../../src/tools/documents/kite-documents.ts');
     const stage = (input: string) =>
       Bun.spawnSync([process.execPath, '--no-install', helper, 'stage', '--input', input], {
         cwd: workspace,
-        env: { ...process.env, KITE_OUTPUT_DIR: staging },
+        env: { ...process.env, KITE_OUTPUT_DIR: staging, KITE_SCRATCH_DIR: scratch },
       });
+    const refused = stage(draft);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr.toString()).toContain('document_requires_saved_source');
     const receipt = stage(name);
     expect(receipt.stderr.toString()).toBe('');
     expect(receipt.exitCode).toBe(0);
@@ -413,3 +424,129 @@ fi
     }
   },
 );
+
+test('publish saves and queues independent bytes exclusively and rejects unsafe inputs', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'office-publish-')));
+  const workspace = join(root, 'workspace'),
+    scratch = join(root, 'scratch'),
+    out = join(root, 'job', 'out');
+  const publish = (input: string, name: string) =>
+    Bun.spawnSync(
+      [process.execPath, '--no-install', verifier, 'publish', '--input', input, '--out', name],
+      {
+        cwd: workspace,
+        env: {
+          ...process.env,
+          KITE_SCRATCH_DIR: scratch,
+          KITE_WORKSPACE_DIR: workspace,
+          KITE_OUTPUT_DIR: out,
+        },
+      },
+    );
+  try {
+    for (const path of [workspace, scratch, out]) await mkdir(path, { recursive: true });
+    const name = '季度 #1.docx';
+    await writeFile(join(scratch, 'draft.docx'), 'confirmed');
+    const result = publish('draft.docx', name);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(JSON.parse(result.stdout.toString())).toMatchObject({
+      absolutePath: join(workspace, name),
+      success: true,
+      sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    await writeFile(join(workspace, name), 'edited');
+    expect(await readFile(join(out, name), 'utf8')).toBe('confirmed');
+    await rm(join(out, name));
+    for (const [source, target] of [
+      ['draft.docx', name],
+      [`../workspace/${name}`, 'new.docx'],
+      ['draft.docx', '../bad'],
+      ['draft.docx', '.hidden'],
+    ] as const)
+      expect(publish(source, target).exitCode).toBe(1);
+    expect(await readFile(join(workspace, name), 'utf8')).toBe('edited');
+    const { readdir, link } = await import('node:fs/promises');
+    await link(join(workspace, name), join(scratch, 'link.docx'));
+    expect(publish('link.docx', 'new.docx').exitCode).toBe(1);
+    expect(await readdir(out)).toEqual([]);
+    expect(await readdir(workspace)).toEqual([name]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('publish and stage recheck checked-out content just before committing a renamed draft', async () => {
+  const { createHash } = await import('node:crypto');
+  const { lstat, readdir, rename, symlink } = await import('node:fs/promises');
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'office-conflict-')));
+  const workspace = join(root, 'work'),
+    scratch = join(root, 'scratch'),
+    out = join(root, 'job', 'out');
+  const source = join(workspace, 'base.xlsx'),
+    draft = join(scratch, 'verified.xlsx');
+  const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+  const run = (name: string, stage = false) =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        '--no-install',
+        verifier,
+        ...(stage
+          ? ['stage', '--input', 'base.xlsx']
+          : ['publish', '--input', 'verified.xlsx', '--out', name]),
+      ],
+      {
+        cwd: workspace,
+        env: {
+          ...process.env,
+          KITE_OUTPUT_DIR: out,
+          KITE_WORKSPACE_DIR: workspace,
+          KITE_SCRATCH_DIR: scratch,
+        },
+      },
+    );
+  try {
+    for (const path of [workspace, scratch, out]) await mkdir(path, { recursive: true });
+    const info = await lstat(workspace, { bigint: true });
+    const base = {
+      root: sha(JSON.stringify([workspace, String(info.dev), String(info.ino)])),
+      path: 'base.xlsx',
+      hash: sha('same'),
+    };
+    const save = (hash: string | null) =>
+      writeFile(join(root, 'job', 'document-bases.json'), JSON.stringify([{ ...base, hash }]));
+    await save(base.hash);
+    await writeFile(draft, 'revision');
+    await writeFile(source, 'edit');
+    for (const stage of [true, false]) {
+      const result = run('new.xlsx', stage);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString() + result.stdout.toString()).toContain(
+        'document_version_conflict',
+      );
+    }
+    expect(await readFile(source, 'utf8')).toBe('edit');
+    await rm(source);
+    expect(run('new.xlsx').exitCode).toBe(1);
+    await save(null);
+    expect(run('base.xlsx').exitCode).toBe(1);
+    await writeFile(source, 'same');
+    expect(run('new.xlsx').exitCode).toBe(1);
+    await save(base.hash);
+    if (process.platform !== 'win32') {
+      await rm(source);
+      await symlink(draft, source);
+      expect(run('new.xlsx').exitCode).toBe(1);
+    }
+    expect(await readdir(out)).toEqual([]);
+    expect(await readdir(workspace)).toEqual(['base.xlsx']);
+    await writeFile(join(workspace, 'replacement'), 'same');
+    await rename(join(workspace, 'replacement'), source);
+    const ok = run('new.xlsx');
+    expect(ok.exitCode, ok.stderr.toString()).toBe(0);
+    expect(await readFile(join(out, 'new.xlsx'), 'utf8')).toBe('revision');
+    expect(await readFile(source, 'utf8')).toBe('same');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

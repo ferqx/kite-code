@@ -40,6 +40,7 @@ import {
 import { childReportCarrier } from '../job-report-operations';
 import { outputCollectionWorkSequence } from '../output-collection';
 import { OutputFileIndex } from '../output-file-index';
+import type { ReadPlan } from '../read-plan';
 import { closeReconciledHistory } from '../reconciliation-admission';
 import { RecoveryAudit } from '../recovery-audit';
 import { matchesStoppedModelProof, stoppedModelHistory } from '../recovery-history';
@@ -53,6 +54,7 @@ import { sessionHistoryCollectedAt, workspaceRemoval } from '../workspace-remova
 import { UnstartedSqliteWrite } from '../write-lock';
 import { hash, parse, type Row } from './contracts';
 import * as dispatchOps from './dispatch';
+import { metadataFromRow, metadataSql } from './event-page';
 
 // Count actual and potentially sent model attempts. Only a terminal, proven
 // local non-dispatch with an absent usage receipt is outside provider accounting.
@@ -68,6 +70,55 @@ const providerUsageRows = `session_id=? AND origin_store_id=? AND kind='model'
     ELSE 1 END`;
 
 export class SqliteOperations {
+  cancelled?: () => boolean | undefined;
+  *batch(...args: Parameters<SqliteOperations['rows']>): ReadPlan<Row[]> {
+    if (!this.cancelled) return this.rows(...args);
+    return yield this.nativeRows(args, this.cancelled);
+  }
+  *scan(
+    visit: (row: Row) => boolean,
+    ...args: Parameters<SqliteOperations['rows']>
+  ): ReadPlan<void> {
+    if (this.cancelled) {
+      yield this.nativeRows(args, this.cancelled, visit);
+      return;
+    }
+    const [sql, ...bindings] = args;
+    const query = this.db.prepare<Row, typeof bindings>(sql);
+    (query as typeof query & { safeIntegers(value: boolean): typeof query }).safeIntegers(true);
+    try {
+      for (const row of query.iterate(...bindings)) if (!visit(row)) break;
+    } finally {
+      query.finalize();
+    }
+  }
+  private async nativeRows(
+    [sql, ...args]: Parameters<SqliteOperations['rows']>,
+    cancelled: () => boolean | undefined,
+    visit?: (row: Row) => boolean,
+  ) {
+    const statement = this.db.prepare(sql) as unknown as ReturnType<
+      import('../node-database').NativeSqliteDatabase['prepare']
+    >;
+    const start = performance.now();
+    const rows: Row[] = [];
+    try {
+      await statement.safeIntegers().readAsync(
+        args,
+        () => {
+          if (cancelled()) throw new AgentError('storage_read_cancelled');
+        },
+        (row) => {
+          if (visit) return visit(row as Row);
+          rows.push(row as Row);
+          return true;
+        },
+      );
+    } finally {
+      this.sqlDurationMs += performance.now() - start;
+    }
+    return this.restoreRows(rows);
+  }
   requestId: number | undefined;
   readonly db: Database;
   readonly readonly: boolean;
@@ -275,7 +326,9 @@ export class SqliteOperations {
   rows(sql: string, ...args: (string | number | bigint | null)[]): Row[] {
     const query = this.db.prepare<Row, (string | number | bigint | null)[]>(sql);
     (query as typeof query & { safeIntegers(value: boolean): typeof query }).safeIntegers(true);
-    const rows = query.all(...args);
+    return this.restoreRows(query.all(...args));
+  }
+  private restoreRows(rows: Row[]) {
     for (const row of rows) {
       restoreRequests(this.db, row);
       restoreChildFields(this.db, row);
@@ -643,17 +696,7 @@ export class SqliteOperations {
     return full;
   }
   metadata() {
-    const row = this.row(
-      'SELECT store_id,format_major,replay_floor,last_change_cursor,sqlite_version() AS version,sqlite_source_id() AS source FROM storage_meta WHERE singleton=1',
-    );
-    if (!row) throw new AgentError('metadata_conflict');
-    return {
-      storeId: String(row.store_id),
-      formatMajor: Number(row.format_major),
-      replayFloor: String(row.replay_floor),
-      lastChangeCursor: String(row.last_change_cursor),
-      engine: { version: String(row.version), sourceId: String(row.source) },
-    };
+    return metadataFromRow(this.row(metadataSql));
   }
   session(row: Row): SessionRecord {
     const authority =

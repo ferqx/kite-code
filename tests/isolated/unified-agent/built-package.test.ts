@@ -171,7 +171,7 @@ async function buildManifest(manifest: Manifest, source: string, destination: st
   return exports;
 }
 
-const nativeTest = ['darwin', 'linux'].includes(process.platform) ? test : test.skip;
+const nativeTest = ['darwin'].includes(process.platform) ? test : test.skip;
 nativeTest(
   'complete manifest build runs SQLite Worker, Shell and MCP guardians, Web parser, Skills and paired Service outside source without fallback',
   async () => {

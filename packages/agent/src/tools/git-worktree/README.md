@@ -14,9 +14,9 @@ create 可省略 path，可信默认根为 `~/.kite-code/worktrees/`，最终目
 
 省略 path 的原记录保留原输入，并在首次 executable CAS 冻结 resolvedTarget；prepare 请求使用同一值，不能回填改写原授权意图。Store 从原封存 Run 的可信 Shell 配置（含 child configuration 包装）验证根和稳定派生路径。同一内部意图先查原记录／ref，默认设置变化不能重选路径或重发；公开 observe 只定位该原意图。
 
-切换时在同仓库及目录身份核验后查询当前 Store 同项目创建凭据，退出直接回到原根。仅凭同仓库登记不能跳过普通审批。创建结果包含检出目录身份，旧记录不按名称推断权限。macOS 在 workspace_write 下删除有同项目受管创建凭据的工作树时，宿主绑定原 remove、目标、准备计划和来源仓库，授权范围限固定 worker 的该目标和公共 Git 元数据。Linux 与 Windows 的受管目标使用独立的 checkout 子目录。固定 Worker 只补充该独立父目录及必要的 Git 公共目录，普通 Shell 不得到这些权限。其他外部目标沿用原范围检查。工具与 Job 两处复用同一删除范围解析，分别读取当前证据，不缓存前一次允许结果。
+切换时在同仓库及目录身份核验后查询当前 Store 同项目创建凭据，退出直接回到原根。仅凭同仓库登记不能跳过普通审批。创建结果包含检出目录身份，旧记录不按名称推断权限。macOS 在 workspace_write 下删除有同项目受管创建凭据的工作树时，宿主绑定原 remove、目标、准备计划和来源仓库，授权范围限固定 worker 的该目标和公共 Git 元数据。Windows 的受管目标使用独立的 checkout 子目录。固定 Worker 只补充该独立父目录及必要的 Git 公共目录，普通 Shell 不得到这些权限。其他外部目标沿用原范围检查。工具与 Job 两处复用同一删除范围解析，分别读取当前证据，不缓存前一次允许结果。
 
-默认父目录缺失时，prepare 只读保存最近存在祖先、代际和缺失链。Linux 和 Windows 在创建 Job 已获准后、启动隔离进程前分配独立目录，并通过原操作令牌和目录身份核验交接。其他情况下，原获批 mutation Job 在公共锁内逐级非递归 mkdir，首个 mkdir 后即为 partial。失败保留已有目录，原 owner／ref 恢复边界不变。Service 在显式外部路径超出 workspace_write 时直接返回 worktree_permission_denied。针对同一 Run、执行根、起点和目标分支，若已交付的创建回执证明临时路径或写入范围被拒绝且未开始变更，再次命中这种限制时返回 worktree_create_blocked，零 Job。能使用的默认目录不受影响。显式路径仍要求直接父目录已存在；未放宽原仓库 overlap 或删除保护。
+默认父目录缺失时，prepare 只读保存最近存在祖先、代际和缺失链。Windows 在创建 Job 已获准后、启动隔离进程前分配独立目录，并通过原操作令牌和目录身份核验交接。其他情况下，原获批 mutation Job 在公共锁内逐级非递归 mkdir，首个 mkdir 后即为 partial。失败保留已有目录，原 owner／ref 恢复边界不变。Service 在显式外部路径超出 workspace_write 时直接返回 worktree_permission_denied。针对同一 Run、执行根、起点和目标分支，若已交付的创建回执证明临时路径或写入范围被拒绝且未开始变更，再次命中这种限制时返回 worktree_create_blocked，零 Job。能使用的默认目录不受影响。显式路径仍要求直接父目录已存在；未放宽原仓库 overlap 或删除保护。
 
 ## 业务授权与创建通知
 
@@ -72,7 +72,7 @@ status 为空不单独证明 tracked 内容安全。每个普通 stage-0 文件�
 
 提交保护严格读取 files 后端的完整 HEAD reflog，每条 old/new 非零 OID 与当前 HEAD 都必须存在且为 commit；保护 tips 只来自共享本地 heads 和能剥离为 commit 的 tags。符号引用链必须有界、无环、全程处于共享 heads/tags 并最终抵达直接引用；依赖待删管理目录、任何 worktree HEAD 或其他私有引用的链不算独立保护。普通 packed refs 继续支持，其实际公共存储必须可核实且没有文件系统链接／reparse 重定向，不能通过删除 admin 同时删除所谓保留引用。关闭 replace 后使用显式正负 OID 集合证明可达，不以目标 HEAD、其他 detached HEAD、remote refs 或 reflog 自身充当保护引用。缺失、损坏和不可验证历史拒删。
 
-[路径检查](paths.ts)在 POSIX 不跟随链接，Windows 复用原生 reparse 检查。Linux 使用完整 mountinfo，macOS 使用原生 getfsstat64 挂载表；检查目标及内部挂载边界。树扫描保存每个已遍历目录的代际、完整直接条目名称摘要及 mount digest；prepare 结束及真正 remove 前，与 tracked 文件证据一起同步复核这份闭合证据，防止提交检查期间新增 nested ignored 内容、空目录或挂载边界被漏过。读取错误、超限或变化不降级。Windows 按既有[工作树清理规则](../../../../../docs/development/worktree-safety.md)处理，不能靠 Node symlink 判断或 Git 默认 clean 放行。
+[路径检查](paths.ts)在 POSIX 不跟随链接，Windows 复用原生 reparse 检查。macOS 使用原生 getfsstat64 挂载表；检查目标及内部挂载边界。树扫描保存每个已遍历目录的代际、完整直接条目名称摘要及 mount digest；prepare 结束及真正 remove 前，与 tracked 文件证据一起同步复核这份闭合证据，防止提交检查期间新增 nested ignored 内容、空目录或挂载边界被漏过。读取错误、超限或变化不降级。Windows 按既有[工作树清理规则](../../../../../docs/development/worktree-safety.md)处理，不能靠 Node symlink 判断或 Git 默认 clean 放行。
 
 prepare 结束后、首次 remove ensure 之前，工具要求 `readRunExecutionSafety` 精确排除当前 Tool 且无未确认执行，以及 Service 提供的同 Store 针对当前目标的占用结果。目标等于或包含任何登记根、当前会话执行根、未终态执行的封存历史根或正在提交的使用目标即拒绝。项目登记和使用准备只与当前 Store 下会删除该路径的操作互斥，包含桌面首发的清理阶段，准备在先时目标预留也计入删除占用；这不迁移根或替代原 Git 锁。缺少可信 Host 回调的 SDK 装配没有删除能力。
 
@@ -84,10 +84,10 @@ prepare 结束后、首次 remove ensure 之前，工具要求 `readRunExecution
 
 Windows 的 Git 子调用由[文件句柄捕获](windows-process.ts)替代 stdio pipe：本机 Bun1.4.4 的 pipe 创建在原 `workspace_write` 受限 token 下会因 `uv_spawn EPERM` 失败，相同原宿主继承普通 FD 可成功。本实现只在所属 Job 私有 TEMP 中独占创建文件，64KiB增量读取，保原 stdout 16MiB／stderr 256KiB、精确 hash 长度和最终 EOF／代际核验；借用 inputFd 不关闭，定点清理无法核实则保留失败。权限、环境允许集合、Git 安全配置、进程取消和工具／协议版本均未放宽，原因与备选见[取舍](../../../../../.agents/notes/implemented/bug-fix/2026-11-06-windows-worktree-git-stdio.md)。
 
-[构建](build-assets.ts)发布独立 `worker.js`、无 preload 的 `empty-bunfig.toml`、空 `empty-hooks/` 及 SHA256 manifest。宿主固定所选运行时、Git、worker、cwd、配置身份和环境允许集合，派发前再次核对规范化的单一命令。当前 Electron Node 使用 `--no-global-search-paths` 和受控启动环境，macOS 仅允许读取同一 Electron 的实际 Frameworks。 [可信命令格式](protocol.ts)macOS在首次装配只读核验root所有且祖先不可被group/world写入的系统native Git，不把`/usr/bin/git`的Apple调度桩当作实际实现身份；不依赖其沙箱外xcrun缓存写入。原 Bun 1.4.4 分支实测使用 `--no-env-file --config=<absolute>`，分开的 config 参数会空执行，不能仅靠退出码断言成功。macOS 外层 supervisor 和 launchd 再启动、Linux 首次解释器以及 Windows 原生入口均应用该 profile；项目 .env/bunfig 和环境 preload 不得先执行。
+[构建](build-assets.ts)发布独立 `worker.js`、无 preload 的 `empty-bunfig.toml`、空 `empty-hooks/` 及 SHA256 manifest。宿主固定所选运行时、Git、worker、cwd、配置身份和环境允许集合，派发前再次核对规范化的单一命令。当前 Electron Node 使用 `--no-global-search-paths` 和受控启动环境，macOS 仅允许读取同一 Electron 的实际 Frameworks。 [可信命令格式](protocol.ts)macOS在首次装配只读核验root所有且祖先不可被group/world写入的系统native Git，不把`/usr/bin/git`的Apple调度桩当作实际实现身份；不依赖其沙箱外xcrun缓存写入。原 Bun 1.4.4 分支实测使用 `--no-env-file --config=<absolute>`，分开的 config 参数会空执行，不能仅靠退出码断言成功。macOS 外层 supervisor 和 launchd 再启动以及 Windows 原生入口均应用该 profile；项目 .env/bunfig 和环境 preload 不得先执行。
 
 桌面新对话的 [Shell 适配器](../../permissions/shell.ts) 在启动前要求清单声明 `desktopStartupGate`，并核对清单和 worker 的哈希。普通 `git_worktree` 允许使用旧清单。启动适配器给创建、移除进程传入专用启动参数，worker 打开对应的归属回执后才执行 Git 变更。Windows guardian 还会核对启动参数、操作 token 和回执目录。
 
-正式 Service 的合格 Shell host 支持原 Git action 与明确执行根使用／退出；自定义 POSIX zsh 等可加载启动文件的 Shell 不取得 worktree 能力。没有 scope-aware host 的 legacy POSIX 装配只支持 list，不能借它执行变更。资产或 Git 缺失局部不可用，不阻断普通 Session 启动。Linux/Windows 原生运行和安装资格分别取得，不能由源码检查或 macOS测试代证。
+正式 Service 的合格 Shell host 支持原 Git action 与明确执行根使用／退出；自定义 POSIX zsh 等可加载启动文件的 Shell 不取得 worktree 能力。没有 scope-aware host 的 legacy POSIX 装配只支持 list，不能借它执行变更。资产或 Git 缺失局部不可用，不阻断普通 Session 启动。Windows 原生运行和安装资格分别取得，不能由源码检查或 macOS测试代证。
 
 自动化入口：[测试目录](../../../test/isolated/tools/git-worktree/README.md)、[Service 全链路](../../../../../apps/service/test/isolated/git-worktree-configuration.test.ts)、[发行与搬迁](../../../../../tests/isolated/unified-agent/terminal-bundle.test.ts)、[真实模型与子 Agent](../../../../../tests/e2e/live/model/README.md#git-工作树与直接子-agent)。当前执行证据由 Shell/权限/Service owner 和 Terminal owner 维护。持久取舍见[设计决定](../../../../../.agents/notes/implemented/feature/2026-11-06-git-worktree-tool.md)。

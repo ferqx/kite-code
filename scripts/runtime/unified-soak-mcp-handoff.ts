@@ -79,58 +79,6 @@ function ownedExitValid(
       terminal.job.activeProcesses === 0
     );
   }
-  if (ready.version === 4 && terminal.version === 4) {
-    const first = ready.process,
-      last = terminal.process,
-      firstNamespace = first.namespace,
-      lastNamespace = last.namespace,
-      firstRoot = firstNamespace?.root,
-      lastRoot = lastNamespace?.root;
-    return !!(
-      firstNamespace &&
-      lastNamespace &&
-      firstRoot &&
-      lastRoot &&
-      first.phase === 'ready' &&
-      !first.fdClosed &&
-      !first.closeUnknown &&
-      first.wrapper.exit === null &&
-      !first.wrapper.closed &&
-      !first.wrapper.stdoutEof &&
-      !first.wrapper.stderrEof &&
-      !firstNamespace.treeStopped &&
-      !firstNamespace.init.dead &&
-      !firstRoot.dead &&
-      firstRoot.waitReceipt === null &&
-      first.admission.nonce === last.admission.nonce &&
-      (['pid', 'parentPid', 'birth'] as const).every(
-        (key) => first.wrapper[key] === last.wrapper[key],
-      ) &&
-      firstNamespace.dev === lastNamespace.dev &&
-      firstNamespace.ino === lastNamespace.ino &&
-      (['pid', 'parentPid', 'birth', 'localPid'] as const).every(
-        (key) =>
-          firstNamespace.init[key] === lastNamespace.init[key] && firstRoot[key] === lastRoot[key],
-      ) &&
-      last.phase === 'terminal' &&
-      last.fdClosed &&
-      !last.closeUnknown &&
-      last.wrapper.exit?.reaped &&
-      last.wrapper.exit.code === 0 &&
-      last.wrapper.exit.signal === null &&
-      last.wrapper.closed &&
-      last.wrapper.stdoutEof &&
-      last.wrapper.stderrEof &&
-      lastNamespace.treeStopped &&
-      lastNamespace.init.dead &&
-      lastRoot.dead &&
-      lastRoot.waitReceipt?.waitConfirmed &&
-      lastRoot.waitReceipt.reaped &&
-      lastRoot.waitReceipt.code === 7 &&
-      lastRoot.waitReceipt.signal === null &&
-      lastRoot.waitReceipt.rawStatus === 7 * 256
-    );
-  }
   if (ready.version !== 2 || terminal.version !== 2) return false;
   for (const role of ['broker', 'guardian', 'server'] as const) {
     const before = ready[role],
@@ -238,7 +186,7 @@ export function verifyMcpStdioJobHandoff(
       return ['mcp_stdio_handoff_invalid'];
     const ready = decodeMcpStdioProcessEvidence(value.ready, value.binding, value.ownerPid);
     const terminal = decodeMcpStdioProcessEvidence(value.terminal, value.binding, value.ownerPid);
-    const platformVersion = { darwin: 2, win32: 3, linux: 4 };
+    const platformVersion = { darwin: 2, win32: 3 };
     if (
       !ready ||
       !terminal ||

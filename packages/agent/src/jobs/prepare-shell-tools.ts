@@ -45,6 +45,8 @@ async function ensureAsset(
   }
 }
 
+const supportsShellTools = process.platform === 'win32' || process.platform === 'darwin';
+
 async function prepareRipgrep(asset = ripgrepReleaseAsset()): Promise<string> {
   const path = ripgrepCachePath(asset);
   mkdirSync(dirname(path), { recursive: true });
@@ -78,6 +80,7 @@ async function prepareRipgrep(asset = ripgrepReleaseAsset()): Promise<string> {
 }
 
 export async function prepareShellTools(directory: string): Promise<void> {
+  if (!supportsShellTools) throw Error('shell_tools_platform_unsupported');
   const release = ripgrepReleaseAsset();
   const sourceRg = await prepareRipgrep(release);
   const rg = {
@@ -86,6 +89,7 @@ export async function prepareShellTools(directory: string): Promise<void> {
     upstreamSha256: release.archiveSha256,
     sha256: release.sha256,
   };
+  mkdirSync(directory, { recursive: true });
   const office = officeCliReleaseAsset();
   const officecli: OfficeCliPackageEntry = {
     version: office.version,
@@ -93,8 +97,6 @@ export async function prepareShellTools(directory: string): Promise<void> {
     upstreamSha256: office.sha256,
     sha256: office.sha256,
   };
-
-  mkdirSync(directory, { recursive: true });
   await ensureAsset(
     join(directory, office.executable),
     office,
@@ -140,7 +142,7 @@ if (import.meta.main) {
         throw Error('shell_tools_output_is_not_a_directory');
     }
     await prepareShellTools(tools);
-  } else {
+  } else if (supportsShellTools) {
     await prepareRipgrep();
   }
 }

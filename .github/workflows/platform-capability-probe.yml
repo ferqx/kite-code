@@ -49,8 +49,6 @@ jobs:
         include:
           - os: macos-15
             runner_class: macos-15-arm64-github-hosted
-          - os: ubuntu-24.04
-            runner_class: ubuntu-24.04-x64-github-hosted
           - os: windows-2025
             runner_class: windows-2025-x64-github-hosted
     runs-on: ${{ matrix.os }}
@@ -60,9 +58,6 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - if: runner.os == 'Linux'
-        name: Prepare Linux native MCP dependencies
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y build-essential bubblewrap
       - if: runner.os == 'Windows'
         name: Prepare installed Windows x64 Native compiler
         run: bun run scripts/release/prepare-windows-native-ci.ts
@@ -89,13 +84,9 @@ jobs:
           bun test --parallel=1 --max-concurrency=1
           packages/agent/test/isolated/jobs/confined-shell.test.ts
           packages/agent/test/isolated/jobs/macos-host-shell.test.ts
-          packages/agent/test/isolated/jobs/linux-preparation.test.ts
-          packages/agent/test/isolated/jobs/linux-owned-shell.test.ts
-          packages/agent/test/isolated/jobs/linux-native-shell.test.ts
           packages/agent/test/isolated/files/files.test.ts
           packages/agent/test/isolated/execution/owner-handoff.test.ts
           apps/service/test/isolated/shell-configuration.test.ts
-          apps/service/test/isolated/linux-shell-configuration.test.ts
           packages/agent/test/isolated/permissions/policy.test.ts
           apps/service/test/isolated/permission-schema.test.ts
           packages/agent/test/isolated/storage/host-controls.test.ts

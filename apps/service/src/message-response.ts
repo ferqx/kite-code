@@ -1,5 +1,6 @@
-import { AgentError, type AgentRuntime } from '@kite-ai/agent';
+import type { AgentRuntime } from '@kite-ai/agent';
 import type { ExecutionRecord, MessageRecord, SessionStateExecution } from '@kite-ai/agent/storage';
+import { AgentError } from '@kite-ai/agent/storage';
 
 /** The output head is private. Public history exposes only the original Execution and preview facts. */
 export function messageResponse(
@@ -57,7 +58,7 @@ export function messageResponse(
 
 /** Only sealed SQL provenance can identify an original message across an explicit Fork. */
 export async function messageResponses(
-  runtime: AgentRuntime,
+  runtime: Pick<AgentRuntime, 'getMessageOrigin'>,
   messages: readonly MessageRecord[],
   storeId: string,
   subjectId: string,

@@ -258,6 +258,63 @@ class NativeStatement {
     }
   }
 
+  // The owner serializes connection access until the last native callback has returned.
+  async getAsync(args: Parameters, signal?: AbortSignal) {
+    let row: Record<string, Cell> | null = null;
+    await this.readAsync(
+      args,
+      () => signal?.throwIfAborted(),
+      (value) => {
+        row = value;
+        return false;
+      },
+    );
+    return row as Record<string, Cell> | null;
+  }
+
+  async readAsync(
+    args: Parameters,
+    checkpoint: () => void,
+    visit: (row: Record<string, Cell>) => boolean,
+  ) {
+    const stmt = this.#statement;
+    if (stmt === null) throw Error('sqlite_statement_closed');
+    if (this.#active) throw Error('sqlite_statement_in_use');
+    this.#active = true;
+    const engine = this.#owner.engine;
+    try {
+      this.#bind(stmt, args);
+      let names: string[] | undefined;
+      for (let index = 0; ; index++) {
+        checkpoint();
+        // Start every scan on a native thread. Drain a bounded burst on this
+        // dedicated read host, then yield again so other WAL lanes can progress.
+        const result: number =
+          index % 32 !== 0
+            ? engine.step(stmt)
+            : await new Promise<number>((resolve, reject) => {
+                engine.step.async(stmt, (error: unknown, code: number) =>
+                  error ? reject(error) : resolve(code),
+                );
+              });
+        checkpoint();
+        if (result === DONE) return;
+        if (result !== ROW) this.#owner.check(result);
+        names ??= Array.from(
+          { length: engine.columnCount(stmt) },
+          (_, i) => engine.columnName(stmt, i) as string,
+        );
+        const row: Record<string, Cell> = {};
+        for (let i = 0; i < names.length; i++) row[names[i]!] = this.#cell(stmt, i);
+        if (!visit(row)) return;
+      }
+    } finally {
+      engine.reset(stmt);
+      engine.clear(stmt);
+      this.#active = false;
+    }
+  }
+
   all(...args: Parameters) {
     return Array.from(this.iterate(...args));
   }

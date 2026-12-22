@@ -28,13 +28,10 @@ import {
   createWindowsSandboxRuntimeDirForPreparation,
   DEFAULT_RESOURCE_LIMITS,
   detectSandboxBackend,
-  findApplySeccomp,
-  generateBwrapArgs,
   generateSandboxProfile,
   isSandboxAvailable,
   projectApprovedProxyEnvironment,
   resolveSandboxExitCode,
-  resolveSeccompPath,
 } from '@kite-ai/builtin-runtime/sandbox';
 import { buildPosixSupervisorEnvironment } from '@kite-ai/runtime-host';
 import { createSandboxExecutor } from '../../../../tests/helpers/sandbox-executor';
@@ -218,39 +215,6 @@ describe('sandbox profile generation', () => {
   });
 });
 
-describe('approved filesystem execution lane', () => {
-  test('keeps bubblewrap namespaces while projecting the approved filesystem', () => {
-    const workspace = mkdtempSync(join(tmpdir(), 'approved-bwrap-filesystem-'));
-    const controlBase = mkdtempSync(join(tmpdir(), 'approved-bwrap-control-'));
-    try {
-      writeFileSync(join(workspace, '.env'), 'workspace-owned');
-      const args = generateBwrapArgs(workspace, {
-        filesystemScope: 'full_access',
-        sandboxControlBase: controlBase,
-      });
-      expect(args).toContain('--unshare-pid');
-      expect(args).toContain('--unshare-net');
-      expect(args).toEqual(expect.arrayContaining(['--bind', '/', '/']));
-      expect(args).not.toEqual(expect.arrayContaining(['--tmpfs', '/tmp']));
-      const canonicalControlBase = realpathSync.native(controlBase);
-      expect(args).toEqual(
-        expect.arrayContaining([
-          '--tmpfs',
-          canonicalControlBase,
-          '--remount-ro',
-          canonicalControlBase,
-        ]),
-      );
-      expect(args).not.toEqual(
-        expect.arrayContaining(['--ro-bind', '/dev/null', join(workspace, '.env')]),
-      );
-    } finally {
-      rmSync(workspace, { recursive: true, force: true });
-      rmSync(controlBase, { recursive: true, force: true });
-    }
-  });
-});
-
 // 验证 shell wrapper 工具函数 / Validate shell wrapper utility functions
 describe('shell wrapper utilities', () => {
   test('ulimit preamble includes working resource limits', () => {
@@ -349,45 +313,45 @@ describe('shell wrapper utilities', () => {
     }
   });
 
-  test.skipIf(
-    process.platform === 'win32' ||
-      (process.platform === 'linux' && detectSandboxBackend() !== 'bubblewrap'),
-  )('runtime cleanup recovers nested hostile modes without following symlinks', () => {
-    const ws = mkdtempSync(join(tmpdir(), 'sandbox-runtime-cleanup-test-'));
-    const external = mkdtempSync(join(tmpdir(), 'sandbox-runtime-external-test-'));
-    const runtimeDir = createTestRuntimeDir(ws, 'hostile-modes');
-    const nested = join(runtimeDir, 'nested');
-    const deeper = join(nested, 'deeper');
-    const flagged = join(deeper, 'flagged');
-    mkdirSync(deeper, { recursive: true });
-    writeFileSync(flagged, 'flagged');
-    chmodSync(external, 0o755);
-    symlinkSync(external, join(deeper, 'external-link'), directoryLinkType());
-    if (process.platform === 'darwin') {
-      expect(Bun.spawnSync(['/usr/bin/chflags', 'uchg,uappnd', flagged]).exitCode).toBe(0);
-    }
-    chmodSync(deeper, 0o000);
-    expect(statSync(deeper).mode & 0o777).toBe(0o000);
-    if (process.platform === 'darwin') {
-      expect(Bun.spawnSync(['/usr/bin/chflags', 'uchg,uappnd', deeper]).exitCode).toBe(0);
-    }
-    chmodSync(nested, 0o000);
-    expect(statSync(nested).mode & 0o777).toBe(0o000);
-    if (process.platform === 'darwin') {
-      expect(Bun.spawnSync(['/usr/bin/chflags', 'uchg,uappnd', nested]).exitCode).toBe(0);
-    }
-    chmodSync(runtimeDir, 0o000);
-    try {
-      expect(cleanupTestRuntimeDir(runtimeDir)).toBe(true);
-      expect(existsSync(runtimeDir)).toBe(false);
-      expect(existsSync(external)).toBe(true);
-      expect(statSync(external).mode & 0o777).toBe(0o755);
-    } finally {
-      cleanupTestRuntimeDir(runtimeDir);
-      rmSync(external, { recursive: true, force: true });
-      rmSync(ws, { recursive: true, force: true });
-    }
-  });
+  test.skipIf(process.platform === 'win32')(
+    'runtime cleanup recovers nested hostile modes without following symlinks',
+    () => {
+      const ws = mkdtempSync(join(tmpdir(), 'sandbox-runtime-cleanup-test-'));
+      const external = mkdtempSync(join(tmpdir(), 'sandbox-runtime-external-test-'));
+      const runtimeDir = createTestRuntimeDir(ws, 'hostile-modes');
+      const nested = join(runtimeDir, 'nested');
+      const deeper = join(nested, 'deeper');
+      const flagged = join(deeper, 'flagged');
+      mkdirSync(deeper, { recursive: true });
+      writeFileSync(flagged, 'flagged');
+      chmodSync(external, 0o755);
+      symlinkSync(external, join(deeper, 'external-link'), directoryLinkType());
+      if (process.platform === 'darwin') {
+        expect(Bun.spawnSync(['/usr/bin/chflags', 'uchg,uappnd', flagged]).exitCode).toBe(0);
+      }
+      chmodSync(deeper, 0o000);
+      expect(statSync(deeper).mode & 0o777).toBe(0o000);
+      if (process.platform === 'darwin') {
+        expect(Bun.spawnSync(['/usr/bin/chflags', 'uchg,uappnd', deeper]).exitCode).toBe(0);
+      }
+      chmodSync(nested, 0o000);
+      expect(statSync(nested).mode & 0o777).toBe(0o000);
+      if (process.platform === 'darwin') {
+        expect(Bun.spawnSync(['/usr/bin/chflags', 'uchg,uappnd', nested]).exitCode).toBe(0);
+      }
+      chmodSync(runtimeDir, 0o000);
+      try {
+        expect(cleanupTestRuntimeDir(runtimeDir)).toBe(true);
+        expect(existsSync(runtimeDir)).toBe(false);
+        expect(existsSync(external)).toBe(true);
+        expect(statSync(external).mode & 0o777).toBe(0o755);
+      } finally {
+        cleanupTestRuntimeDir(runtimeDir);
+        rmSync(external, { recursive: true, force: true });
+        rmSync(ws, { recursive: true, force: true });
+      }
+    },
+  );
 
   test('runtime cleanup unlinks a dangling root symlink without touching its former target', () => {
     const ws = mkdtempSync(join(tmpdir(), 'sandbox-runtime-link-cleanup-test-'));
@@ -650,15 +614,13 @@ describe('dangerous path detection', () => {
 describe('sandbox platform detection', () => {
   test('detectSandboxBackend returns a valid backend type', () => {
     const backend = detectSandboxBackend();
-    expect(['seatbelt', 'bubblewrap', 'windows_restricted_token', 'none']).toContain(backend);
+    expect(['seatbelt', 'windows_restricted_token', 'none']).toContain(backend);
   });
 
   test('detectSandboxBackend matches platform', () => {
     const backend = detectSandboxBackend();
     if (process.platform === 'darwin') {
       expect(backend).toBe('seatbelt');
-    } else if (process.platform === 'linux') {
-      expect(['bubblewrap', 'none']).toContain(backend);
     } else {
       expect(['none', 'windows_restricted_token']).toContain(backend);
     }
@@ -666,114 +628,6 @@ describe('sandbox platform detection', () => {
 
   test("isSandboxAvailable matches detectSandboxBackend !== 'none'", () => {
     expect(isSandboxAvailable()).toBe(detectSandboxBackend() !== 'none');
-  });
-});
-
-// 验证 Bubblewrap 参数生成 / Validate Bubblewrap argument generation
-describe('bwrap argument generation', () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'bwrap-args-test-'));
-  const canonicalWorkspace = realpathSync.native(workspace);
-  afterAll(() => rmSync(workspace, { recursive: true, force: true }));
-
-  test('includes workspace bind mount', () => {
-    const args = generateBwrapArgs(workspace);
-    expect(args).toContain('--bind');
-    expect(args).toContain(canonicalWorkspace);
-  });
-
-  test('uses a canonical read-only workspace bind when requested', () => {
-    const parent = mkdtempSync(join(tmpdir(), 'bwrap-link-test-'));
-    const link = join(parent, 'workspace-link');
-    symlinkSync(workspace, link, directoryLinkType());
-    try {
-      const args = generateBwrapArgs(link, { filesystemScope: 'read_only' });
-      const bindIndex = args.findIndex(
-        (value, index) => value === '--ro-bind' && args[index + 1] === canonicalWorkspace,
-      );
-      expect(bindIndex).toBeGreaterThanOrEqual(0);
-      expect(args.slice(bindIndex, bindIndex + 3)).toEqual([
-        '--ro-bind',
-        canonicalWorkspace,
-        canonicalWorkspace,
-      ]);
-      expect(args).not.toContain(link);
-    } finally {
-      rmSync(parent, { recursive: true, force: true });
-    }
-  });
-
-  test('does not add a special mask for Workspace git metadata', () => {
-    mkdirSync(join(workspace, '.git'), { recursive: true });
-    const args = generateBwrapArgs(workspace);
-    const workspaceIndex = args.findIndex(
-      (value, index) => value === '--bind' && args[index + 1] === canonicalWorkspace,
-    );
-    const gitIndex = args.findIndex(
-      (value, index) => value === '--tmpfs' && args[index + 1] === join(canonicalWorkspace, '.git'),
-    );
-    expect(workspaceIndex).toBeGreaterThanOrEqual(0);
-    expect(gitIndex).toBe(-1);
-  });
-
-  test('includes essential isolation flags', () => {
-    const args = generateBwrapArgs(workspace);
-    expect(args).toContain('--unshare-pid');
-    expect(args).toContain('--die-with-parent');
-    expect(args).toContain('--new-session');
-  });
-
-  test('includes minimal /dev and /proc', () => {
-    const args = generateBwrapArgs(workspace);
-    expect(args).toContain('--dev');
-    expect(args).toContain('--proc');
-  });
-
-  test('includes tmpfs /tmp', () => {
-    const args = generateBwrapArgs(workspace);
-    expect(args).toContain('--tmpfs');
-    expect(args).toContain('/tmp');
-  });
-
-  test('mounts /tmp before Workspace and runtime child binds', () => {
-    const runtimeDir = createTestRuntimeDir(workspace, 'bwrap-mount');
-    try {
-      const args = generateBwrapArgs(workspace, { sandboxRuntimeDir: runtimeDir });
-      const tmpfsIndex = args.findIndex(
-        (value, index) => value === '--tmpfs' && args[index + 1] === '/tmp',
-      );
-      const workspaceIndex = args.findIndex(
-        (value, index) => value === '--bind' && args[index + 1] === canonicalWorkspace,
-      );
-      const canonicalRuntime = realpathSync.native(runtimeDir);
-      const runtimeIndex = args.findIndex(
-        (value, index) => value === '--bind' && args[index + 1] === canonicalRuntime,
-      );
-      expect(tmpfsIndex).toBeGreaterThanOrEqual(0);
-      expect(workspaceIndex).toBeGreaterThan(tmpfsIndex);
-      expect(runtimeIndex).toBeGreaterThan(tmpfsIndex);
-    } finally {
-      cleanupTestRuntimeDir(runtimeDir);
-    }
-  });
-
-  test('includes system paths as read-only', () => {
-    const args = generateBwrapArgs(workspace);
-    if (process.platform === 'linux') {
-      expect(args).toContain('--ro-bind');
-      // 至少包含 /usr 或 /bin（取决于系统）
-      const hasSystemPath = args.includes('/usr') || args.includes('/bin');
-      expect(hasSystemPath).toBe(true);
-    }
-  });
-
-  test('can disable network namespace', () => {
-    const args = generateBwrapArgs(workspace, { network: 'disabled' });
-    expect(args).toContain('--unshare-net');
-  });
-
-  test('disables the network namespace by default', () => {
-    const args = generateBwrapArgs(workspace);
-    expect(args).toContain('--unshare-net');
   });
 });
 
@@ -879,48 +733,5 @@ describe('cli sandbox flag cutover', () => {
     expect(() => parseArgs(['resume', '--no-sandbox'])).toThrow(
       "Unsupported CLI option '--no-sandbox'",
     );
-  });
-});
-
-// 验证 seccomp 二进制查找和路径解析 / Validate seccomp binary lookup and path resolution
-describe('seccomp resolution', () => {
-  test('findApplySeccomp returns a path on supported architectures', () => {
-    const path = findApplySeccomp();
-    // x64 / arm64 至少一个存在 / at least one is present
-    if (process.arch === 'x64' || process.arch === 'arm64') {
-      expect(path).toBeString();
-      expect(path?.replace(/\\/g, '/')).toContain('vendor/seccomp');
-    } else {
-      expect(path).toBeNull();
-    }
-  });
-
-  test('resolveSeccompPath returns null for null input', () => {
-    expect(resolveSeccompPath(null, '/tmp/ws', '/tmp/runtime')).toBeNull();
-  });
-
-  test('resolveSeccompPath returns same path when binary is within workspace', () => {
-    const ws = '/tmp/my-workspace';
-    const binary = '/tmp/my-workspace/vendor/seccomp/arm64/apply-seccomp';
-    expect(resolveSeccompPath(binary, ws, '/tmp/runtime')).toBe(binary);
-  });
-
-  test('resolveSeccompPath copies binary when outside workspace', async () => {
-    const ws = mkdtempSync(join(tmpdir(), 'seccomp-test-'));
-    const srcDir = mkdtempSync(join(tmpdir(), 'seccomp-src-'));
-    const runtimeDir = createTestRuntimeDir(ws, 'seccomp');
-    try {
-      const srcBinary = join(srcDir, 'apply-seccomp');
-      await Bun.write(srcBinary, '#!/bin/sh\necho fake');
-      chmodSync(srcBinary, 0o755);
-
-      const resolved = resolveSeccompPath(srcBinary, ws, runtimeDir);
-      expect(resolved).toBe(join(runtimeDir, 'apply-seccomp'));
-      expect(existsSync(resolved!)).toBe(true);
-    } finally {
-      rmSync(ws, { recursive: true, force: true });
-      rmSync(srcDir, { recursive: true, force: true });
-      rmSync(runtimeDir, { recursive: true, force: true });
-    }
   });
 });

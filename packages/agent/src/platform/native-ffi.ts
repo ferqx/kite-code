@@ -135,13 +135,7 @@ export function ptr(buffer: Parameters<typeof import('bun:ffi').ptr>[0]): Pointe
   // Electron disables external ArrayBuffers. Read a real pointer through the C ABI
   // and keep the caller's original buffer as the owner of that address.
   firstByte ??= ffi
-    .load(
-      process.platform === 'win32'
-        ? 'msvcrt.dll'
-        : process.platform === 'darwin'
-          ? '/usr/lib/libSystem.B.dylib'
-          : 'libc.so.6',
-    )
+    .load(process.platform === 'win32' ? 'msvcrt.dll' : '/usr/lib/libSystem.B.dylib')
     .func('memchr', 'void *', ['void *', 'int', 'size_t']);
   const pointer = firstByte!(bytes, bytes[0]!, 1);
   if (pointer === null) throw Error('native_ffi_address_invalid');

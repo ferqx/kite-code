@@ -259,8 +259,7 @@ export async function runNativeRelease(
       }
     }
     case 'launch': {
-      if (!['darwin', 'linux'].includes(process.platform))
-        throw Error('native_platform_unsupported');
+      if (!['darwin'].includes(process.platform)) throw Error('native_platform_unsupported');
       const { NativeRuntimeAssetError, verifyNativeRuntimeBundle } = await import(
         '@kite-ai/service/native-runtime-assets'
       );

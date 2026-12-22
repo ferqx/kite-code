@@ -139,7 +139,7 @@ test('initialized x64 environment reuses an explicit compiler and other platform
   initializeDesktopBuildEnvironment({ env, platform: 'win32', arch: 'x64', tools: fixture.tools });
   expect(fixture.calls).toEqual([]);
   expect(env.KITE_WINDOWS_MSVC).toBe('C:\\自选工具\\cl.exe');
-  for (const platform of ['darwin', 'linux'] as const) {
+  for (const platform of ['darwin'] as const) {
     const other = ordinaryWindowsEnvironment(),
       original = { ...other };
     initializeDesktopBuildEnvironment({ env: other, platform, arch: 'x64', tools: fixture.tools });

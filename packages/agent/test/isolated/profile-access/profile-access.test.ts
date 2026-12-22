@@ -22,7 +22,7 @@ import { acquireInheritedProfileAccess, acquireProfileAccess } from '../../../sr
 
 const helper = fileURLToPath(new URL('./helper.ts', import.meta.url));
 const holder = fileURLToPath(new URL('./node-holder.cjs', import.meta.url));
-const posix = process.platform === 'darwin' || process.platform === 'linux';
+const posix = process.platform === 'darwin';
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-profile-access-')));
   const options = { dataRoot: join(root, 'data'), profile: 'test' };

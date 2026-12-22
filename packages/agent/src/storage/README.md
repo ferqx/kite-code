@@ -2,6 +2,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 # Store 边界
 
+普通用户输入与排队输入沿用[共享额度](../../../trajectory/src/input-budget.ts)。规范引用内的原文不占正文和评论的 UTF-8 额度，完整命令仍受传输容量约束。引用内容不改变命令来源或文件权限。
+
 当前未投产版本按用户确认统一为 Store `formatMajor=1`、内部自动审核回执 `version=1`，公开 API 保持 `/v1`。当前 reviewed schema 与新版审批完整合同保持；既有 Tool／Job、Native 私库和备份清单版本不属于本次重编号。Profile 的 `schemaChecksum` 在打开 SQLite 前区分历史同编号旧结构，实际数据库仍完整核 schema/checksum。`0001-baseline` 保持原字节；新增的受支持迁移及只读／写入准入见下节。
 
 [命令读取](sqlite/operations/commands.ts)在 `waitForCommand` 等待尚未启动的根会话扩展操作时核对未知效果。即使原 owner 仍在监督其他工作，受阻操作也返回 `recovery_required`。普通读取保留原 accepted 事实，取消中的命令、已启动执行和有独立证明的输出收集不走该分支。
@@ -10,11 +12,17 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 ## 桌面会话读队列
 
-配套桌面的 Runtime 在 Service 启动时初始化主会话与子会话的只读 WAL 连接。两个连接各有 SQLite Worker 和队列。会话状态、历史页和变更按已核实的 Session 层级分流。窗口请求按有无子派发选择队列，所属层级、父子关系、派发、消息水位和上下文选择由窗口事务核实。窗口成功后，有界路由缓存保留当前 Store 内不可变的 Session 层级，游标读可直接进入对应只读 Worker。未识别的 Session 由原 Store 核对，实际读取仍验证原会话和水位。带父会话和准确执行 ID 的子详情来源查询进入子会话队列。窗口事务批量取得可用于公开正文投影的输入解释来源，Runtime 仍核对原命令摘要、会话与 Store 身份以及回执。SQLite 写入、归档登记和执行受理使用配套 Service 的原 Store。两条只读队列在 Service 退出时排空并关闭。 [读队列](../sqlite.ts) · [窗口事务](sqlite/operations.ts)
+配套桌面的 Runtime 预开主会话只读 WAL 连接。Windows Electron 配套 Service 的主读队列在打开时通过[内部查询](worker/main.ts)判断是否存在未请求删除且未删除的子会话，只返回预热提示，不改变公开元数据。存在子会话时预热子队列，否则在发现子会话层级、子任务列表项、父会话中的子执行或派发工具记录时准备，直接读取也可创建。提示只决定预热时机，不能替代权限、身份与水位校验。其他配套环境仍预开两条队列。两个连接各有独立队列。Windows Electron 配套 Service 在同一只读宿主运行这些队列，其他环境仍各用独立 Worker。会话状态、历史页和变更按已核实的 Session 层级分流。窗口请求按有无子派发选择队列，所属层级、父子关系、派发、消息水位和上下文选择由窗口事务核实。窗口成功后，有界路由缓存保留当前 Store 内不可变的 Session 层级，游标读可直接进入对应只读队列。未识别的 Session 由原 Store 核对，实际读取仍验证原会话和水位。带父会话和准确执行 ID 的子详情来源查询优先进入子会话队列。Windows 配套 Service 子连接已回收且主连接空闲时，只允许这一条带 limit=1 的准确查询直接使用主读连接。查询仍核对原 Store、主体和派发；主连接繁忙时走子队列。窗口事务批量取得可用于公开正文投影的输入解释来源，Runtime 仍核对原命令摘要、会话与 Store 身份以及回执。SQLite 写入、归档登记和执行受理使用配套 Service 的原 Store。两条只读队列在 Service 退出时排空并关闭。 [读队列](../sqlite.ts) · [窗口事务](sqlite/operations.ts)
+
+Windows Electron 配套 Service 的[共享读宿主](worker/read-host.ts)按实例创建。主、子会话和模型历史、估算通过独立 MessagePort 持有各自的准入、队列、租约和只读 WAL 连接。不同连接的扫描可以并行，同一连接在事务结束前不执行下一项。窗口、状态、增量、历史目录、所选上下文和执行事实沿用同一份[查询和投影逻辑](sqlite/read-plan.ts)。[原生驱动](sqlite/node-database.ts)每批首个 sqlite3_step 异步执行，随后在专用读宿主同步取至多 31 行，每行检查取消。短查询、语句准备、事务边界及还原投影仍在宿主执行。目录流式合并相邻 Run，最多返回 256 组。Windows 配套事件宿主的子详情也在此线程上持有独立队列和只读连接。Service 只在连接时转交端口，后续 SQL 请求及回执不经 Service 主循环。另一个端口跟踪宿主存活和租约，异常断开时等待原生回调结算后清理孤立连接。共享线程退出会同时影响这些读端，事件扫描和写入仍各自独立。
+
+关闭单路时先排空请求，释放语句、连接并确认端口分离，最后一个使用者负责终止物理线程。共享宿主失联会影响其全部读端，重建时每路仍核对原 Store，写端独立。查询错误或取消通过原事务的回滚路径结算。[Windows 读取探针](../../test/fixtures/windows-native-readers.mjs)由 Electron 的 Node 模式运行，传入桌面制品中 agent/sqlite.js 路径，覆盖多路比对、取消、空闲重开、宿主失联与关闭。
 
 窗口在同一只读事务核对 Fork 原消息，交付正文展示所需的最小出处和时间事实。超预算的工具只读取展示字段和关联 Model ID，完整内容由准确工具读取。Worker 退出时结算在途请求。只读连接在确认原线程退出、释放原租约并核对 Store 身份后重建，本次读取最多续试一次。写请求失联后沿原持久回执对账。
 
-主、子模型历史准备各有一条按需创建的只读队列，沿同一可信会话层级路由，统计和已提交事件各自使用独立读连接。事件重放、水位检查和子会话状态读取可随客户端断线或宿主关停取消。已投递的任务保留队列槽位至回执或确认退出，关停确认来自读连接实际关闭。 [事件读宿主](../../../../apps/service/src/desktop-event-host.ts) · [读队列隔离回归](../../test/isolated/storage/message-changes.test.ts)
+Windows Electron 的独立事件宿主用[原生事件读取](sqlite/native-events.ts)串行处理水位和事件页。打开时沿用原有引擎、私有路径、格式和 Profile 租约检查。SQLite 在同一只读事务中读取水位和有序事件页，原生异步执行 sqlite3_step，游标和 revision 以十进制文本传递。与 Worker 共用[游标检查、范围过滤和公开事件投影](sqlite/operations/event-page.ts)。队列最多 128 个请求、14 MiB 输入。取消立即释放调用方，排队请求跳过，已提交的原生调用等待回调后清理事务。关闭先排空队列，再关闭数据库并释放租约。回滚失败的连接禁止复用。[Windows 制品探针](../../test/fixtures/windows-native-events.mjs)使用 Electron 的 Node 模式，参数为制品中 agent/sqlite.js 的路径。
+
+主、子模型历史准备各有一条按需创建的逻辑读队列，沿同一可信会话层级路由。Windows Electron 配套 Service 允许主历史、子历史和估算在同一 Store 内复用空闲只读连接。每次实际调用时选择连接；不同用途并发、尚未确认的取消、开关连接及故障清理期间都不会转借忙碌连接。辅助连接连续空闲 60 秒后关闭，下一次访问等待旧连接完成回收并重新核对 Store 身份。共享线程模式下 Service 子会话连接也在空闲 60 秒后关闭；取消仍等待已投递的请求结算。主窗口、事件宿主的子详情、事件扫描和写入连接不按此定时器关闭，其他环境沿用原独立读连接。事件重放、水位检查和子会话状态读取可随客户端断线或宿主关停取消。已投递的任务保留队列槽位至回执或确认退出，关停确认来自读连接实际关闭。 [事件读宿主](../../../../apps/service/src/desktop-event-host.ts) · [读队列隔离回归](../../test/isolated/storage/message-changes.test.ts)
 
 Host 发送队列分别为普通和控制任务保留 128／32 条等待容量及 14／16 MiB。已投递队列保留普通 224 条／14 MiB 与总量 256 条／16 MiB。每次只准入可投递的请求，等待的参数固定，投递前复核 owner 或 lease。窗口与增量取消会移除 Host 侧等待，已投递的读取收到取消后跳过未开始的 SQL。正在运行的事务正常结束，其回执释放队列槽位。计时分别报告 Host 等待、投递至回执以及 Worker 查询时间。 [线程退出回归](../../test/isolated/storage/worker-exit.test.ts) · [消息游标回归](../../test/isolated/storage/message-changes.test.ts)
 
@@ -102,7 +110,7 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 
 ## 消息历史变更读取
 
-配套桌面为消息窗口、模型历史、用量估算及事件扫描分配独立的 WAL 只读通道。端口收到已准入的模型内联正文时，唯一 writer 在原事务核对执行、owner、Run 活动和取消状态，并校验同一正文的已提交前缀。事件通知在事务确认后发出，读者以持久游标和 SQLite 事实决定进度。 [写入与唤醒](worker/main.ts) · [通道装配](../sqlite.ts)
+配套桌面将消息窗口和事件扫描与模型历史、用量估算隔离，辅助队列按[桌面会话读队列](#桌面会话读队列)复用空闲连接。端口收到已准入的模型内联正文时，唯一 writer 在原事务核对执行、owner、Run 活动和取消状态，并校验同一正文的已提交前缀。事件通知在事务确认后发出，读者以持久游标和 SQLite 事实决定进度。 [写入与唤醒](worker/main.ts) · [通道装配](../sqlite.ts)
 
 Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事件水位。后台用这些凭据取得选中历史，固定较早轮次的累计计量，原版本不可复原时继续返回估算不可用。估算准备和读者取消都不会挡住终态。模型上下文页可在读取快照中同批投影有限执行事实。模型与估算在各自的只读队列按原主体和执行查登记的分块候选和文件引用，并在文件读取时验证完整链。 [持久凭据迁移](migrations/0009-pending-turn-context.sql) · [终态估算](sqlite/turn-context-estimates.ts) · [分块索引](sqlite/model-output.ts)
 
@@ -198,6 +206,8 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 [0020](migrations/0020-event-lookup-indexes.sql)在 change_event 上为执行完成和 Agent 邮件就绪建立部分索引。等待时从索引核对水位，游标已追平时略过事件页查询。消息更新另按会话、对象和游标建立部分索引，首次写入消息无需倒查同会话其他对象。两个索引均不含正文，不改变保留范围与重放语义。
 
+[0021](migrations/0021-context-calibration.sql)新增独立校准表。每个冻结连接摘要保存数值权重、协方差、次数、用量中断标记与校验摘要，不保留输入正文。成功 Model 结算在原事务内更新，重复结算不重复学习。旧库升级后从空表开始，历史账单和已保存回合不重算。只读旧库缺表时走冷启动。
+
 [0018](migrations/0018-event-history.sql)把原正式桌面完整轨迹拆成 change_event 游标索引和同一游标指向的不可变 event_history。旧列只保留兼容占位。时间、日志字段和轨迹在原事务内封存，历史材料仍按证据版本授权读取。recorded_event 视图兼容旧内联行。升级不扫描重写已有正文。回收只删除所属索引行，关联历史和证据随之级联释放。目录读取沿用原消息时间语义。
 
 [Worker](worker/main.ts)在提交成功后投递本次请求的公开变更，回滚、需要补查输出归属和超出通知批次的情况交给游标补读。内存通知无重放职责。见[回滚和冷读回归](../../test/isolated/storage/session-logs.test.ts)。
@@ -248,11 +258,13 @@ Run resume／Job recovery lease同样分开记录SQL逻辑释放与原OS锁：�
 
 ## Worker 请求内的原生语句
 
-`SqliteOperations` 持有同步请求创建的 `query` 和 `prepare` 原生语句，包括 Drizzle query helper 的 prepared statement。`row/rows` 直接使用 operation-owned `prepare`：每次 ACK 已 finalize，缓存该包装不能复用原生语句，因此不进入连接级 query cache。具名操作在事务结束后返回已物化的值；Worker 在成功或失败 ACK 前逐项 finalize，在 strict close 前先释放本请求语句。safeIntegers、SQL／参数及原计时保持，连接初始化的原生语句仍由 strict close 收束。这项缓存 owner 精简不独立证明 RSS 原因或改善。
+`SqliteOperations` 持有请求创建的 `query` 和 `prepare` 原生语句，包括 Drizzle query helper 的 prepared statement。`row/rows` 直接使用 operation-owned `prepare`：每次 ACK 已 finalize，缓存该包装不能复用原生语句，因此不进入连接级 query cache。具名操作在事务结束后返回已物化的值；Worker 在成功或失败 ACK 前逐项 finalize，在 strict close 前先释放本请求语句。safeIntegers、SQL／参数及原计时保持，连接初始化的原生语句仍由 strict close 收束。这项缓存 owner 精简不独立证明 RSS 原因或改善。
+
+Windows Electron [SQLite 写入 Worker](worker/main.ts)把年轻代配置为 2 MiB，保留原老生代限制、请求上限和调度权重。写入队列空闲 60 秒后，若没有活动模型增量通道和未结事务，尝试执行 PRAGMA shrink_memory 归还可释放缓存。此操作不关闭连接、不改 WAL 和持久数据，不影响已返回的回执。下一次读取可能需要重新填充页缓存。
 
 释放计入 Worker total timing；原 SQL/COMMIT 分项、事务回滚、Command 身份和提交未知时查询规则保持。释放失败不能发送成功 ACK，也不重发原操作或效果。[原生 Worker 回归](../../test/isolated/storage/statement-lifecycle.test.ts)以真实 statement 的 `isFinalized` 在响应发送前核成功、错误与关闭路径，继续查询、只读重开和 cursor 保持。采用请求边界的理由见[语句 owner Note](../../../../.agents/notes/implemented/bug-fix/2026-10-08-request-scoped-sql-statements.md)；这项释放不代表完整 RSS 或全部 Runtime 资源资格。
 
-Worker 的首次和积压 pump 使用 `setImmediate`，每个宏任务至多执行一个同步事务后让出。原控制/正文/查询加权队列、容量预留和 close 排空此前已接纳请求保持；不把积压改成连续 microtask。原长 Run 的有界 DbTiming 诊断显示 7850 个请求累计排队约 11.95s、SQL 约 2.06s、COMMIT 约 0.31s，原 `setTimeout(0)` 的排队中位数约 1.26ms；取消和关闭确认。原[双 Worker timing](../../test/isolated/storage/timing.test.ts)继续核 control/body 早于末尾 query及观察异常不影响写入，不能以纯 queue 测试替代。该调度修复不证明 RSS 或完整资源资格。
+每个连接的首次和积压 pump 使用 `setImmediate`，每次调度只取一个请求，异步查询等待结算后再调度下一项。原控制/正文/查询加权队列、容量预留和 close 排空此前已接纳请求保持；不把积压改成连续 microtask。原长 Run 的有界 DbTiming 诊断显示 7850 个请求累计排队约 11.95s、SQL 约 2.06s、COMMIT 约 0.31s，原 `setTimeout(0)` 的排队中位数约 1.26ms；取消和关闭确认。原[双 Worker timing](../../test/isolated/storage/timing.test.ts)继续核 control/body 早于末尾 query及观察异常不影响写入，不能以纯 queue 测试替代。该调度修复不证明 RSS 或完整资源资格。
 
 `registerArtifact` 的完整字节验证在事务前按 8ms／64 个 64KiB 块分片；只暂停原请求的私有 generator，不并发执行 SQL。原 request ID、arrival、容量和同类别队首保留，其他类别的正文／查询可推进，close 继续等待此前准入请求。每次暂停先释放原语句并核无未结事务；真实 EOF、完整 hash 和原文件身份全部确认后才进入原短事务，再核 identity／scope。验证状态不接受调用参数中的 proof 标志，也不跨请求复用。首个 BEGIN 尚未开始的正常写锁等待可保留同一完整证明，但每次进入事务前仍核原路径无 symlink 及 dev／inode／size／ctime／mtime／mode；漂移明确拒绝。失败或最终 ACK 清理原 generator，关闭其原 FD，不重发已开始事务。真实 [注册响应性回归](../../test/isolated/storage/artifact-verification.test.ts)验证同 Store metadata／View 在大 Blob 注册完成前可读、原 close 排空与冷 hash，以及分片中的字节／scope 漂移和完整验证后写锁等待中的漂移均零 reference 效果；受控暂停只在隔离 Worker fixture 中存在。
 
@@ -302,7 +314,7 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 [会话项目指令迁移](migrations/0010-session-project-instructions.sql)按会话保存默认 Service 取得的根目录系统指令。初始化写入在短事务中核会话和工作区身份，已存在的快照直接复用，空数组也表示已初始化。旧库可从原业务 Model 的已派发来源计算首份根目录记录。迁移保留此前有效恢复证明。会话历史回收一并清除对应快照。
 
-[回合统计迁移](migrations/0008-turn-context-estimates.sql)以 Run 与原 Model Execution 持久保存估算。SQLite 在 `run.finished` 同一事务内核选区和统计起点后的相关事件，并封存结算时的游标、会话上界及累计用量。读取核当前主体与原 Model 身份。旧库可继续只读，写模式迁移保留原有历史与有效恢复证明。历史回收同时清理统计记录。 [统计读取与失效](../context-estimate.README.md)
+[回合统计迁移](migrations/0008-turn-context-estimates.sql)以 Run 与原 Model Execution 持久保存估算。SQLite 在 `run.finished` 同一事务内核选区和统计起点后的相关事件，并封存结算时的游标、会话上界及累计用量。读取核当前主体与原 Model 身份，保存与读取都核实原始输入基线和预测加总关系。旧库可继续只读，写模式迁移保留原有历史与有效恢复证明。历史回收同时清理统计记录。 [统计读取与失效](../context-estimate.README.md)
 
 `getView` 在同一短只读事务读取原 Session、Store、通知水位与显示投影。Run 选取该 Session 最近200个分配身份，加全部 `is_active=1`；Execution 选取最近200个身份，加全部 `planned/dispatching/running/outcome_unknown` 原事实。两组身份分别去重后按原 rowid 顺序返回，历史数量不能隐藏当前 Run、较早的运行中 Job 或未知结果。未知结果即使另有核实证明，也不在此查询中改写原状态；显示不授予恢复或取消权限。
 

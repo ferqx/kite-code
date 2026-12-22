@@ -222,6 +222,7 @@ function publicMessagePositions(
   limit: number,
   ids?: string[],
   newestFirst = false,
+  historyOnly = false,
 ) {
   const sourceRequest = safeJson('s.request_json');
   const reportReceipt = safeJson('report.receipt_json');
@@ -264,7 +265,7 @@ function publicMessagePositions(
       FROM (${manualCompressionFailurePositionsSql}) WHERE 1=1${byId}
     UNION ALL SELECT id,seq,NULL,'child_batch_summary',NULL,parent_run_id,NULL,session_id,NULL,NULL,NULL
       FROM (${childBatchSummaryPositionsSql}) WHERE 1=1${byId})
-    SELECT * FROM transcript WHERE ${visible.sql}
+    SELECT ${historyOnly ? 'id, run_id, seq' : '*'} FROM transcript WHERE ${visible.sql}
     ORDER BY seq ${newestFirst ? 'DESC' : 'ASC'} LIMIT ?`,
     sessionId,
     sessionId,
@@ -288,20 +289,25 @@ function publicMessagePositions(
 }
 
 /** Group adjacent physical messages of the same Run. Other public events have their own slot. */
-export function readPublicMessageEntries(
+export function* readPublicMessageEntries(
   db: SqliteOperations,
   sessionId: string,
   afterSeq: string,
   upperSeq: string,
 ) {
-  const [sql, ...args] = publicMessagePositions(db, sessionId, afterSeq, upperSeq, -1);
-  const positions = db.db.prepare<ReturnType<SqliteOperations['rows']>[number], typeof args>(sql);
-  (positions as typeof positions & { safeIntegers(value: boolean): typeof positions }).safeIntegers(
+  const [sql, ...args] = publicMessagePositions(
+    db,
+    sessionId,
+    afterSeq,
+    upperSeq,
+    -1,
+    undefined,
+    false,
     true,
   );
   const entries: SessionHistoryEntry[] = [];
-  try {
-    for (const row of positions.iterate(...args)) {
+  yield* db.scan(
+    (row) => {
       const runId = row.run_id == null ? null : String(row.run_id);
       const seq = String(row.seq);
       const previous = entries.at(-1);
@@ -309,14 +315,16 @@ export function readPublicMessageEntries(
         previous.lastSeq = seq;
         previous.count++;
       } else {
-        if (entries.length === 256) break;
+        if (entries.length === 256) return false;
         entries.push({ id: String(row.id), runId, firstSeq: seq, lastSeq: seq, count: 1 });
       }
-    }
-    return entries;
-  } finally {
-    positions.finalize();
-  }
+
+      return true;
+    },
+    sql,
+    ...args,
+  );
+  return entries;
 }
 
 /** Only result Sources taken by the anchor's continuation can share its receipt. */
@@ -418,7 +426,7 @@ function readCompletionBatch(
   return undefined;
 }
 
-export function readPublicMessages(
+export function* readPublicMessages(
   db: SqliteOperations,
   sessionId: string,
   afterSeq: string,
@@ -426,22 +434,24 @@ export function readPublicMessages(
   limit: number,
   ids?: string[],
   newestFirst = false,
-): MessageRecord[] {
-  return projectPublicMessages(
+): import('./read-plan').ReadPlan<MessageRecord[]> {
+  return yield* projectPublicMessages(
     db,
     sessionId,
-    db.rows(...publicMessagePositions(db, sessionId, afterSeq, upperSeq, limit, ids, newestFirst)),
+    yield* db.batch(
+      ...publicMessagePositions(db, sessionId, afterSeq, upperSeq, limit, ids, newestFirst),
+    ),
   );
 }
 
-export function readPublicMessageWindow(
+export function* readPublicMessageWindow(
   db: SqliteOperations,
   sessionId: string,
   upperSeq: string,
   limit: number,
   { opening, anchor }: { opening: boolean; anchor?: 'turn' },
 ) {
-  const positions = db.rows(
+  const positions = yield* db.batch(
     ...publicMessagePositions(db, sessionId, '0', upperSeq, limit + 1, undefined, true),
   );
   let hasEarlier = positions.length > limit;
@@ -453,7 +463,7 @@ export function readPublicMessageWindow(
       upperSeq,
       positions.map(({ id }) => String(id)),
     );
-  let inputs = opening ? openingInputs() : [];
+  let inputs = opening ? yield* openingInputs() : [];
   const oldest = positions.at(-1);
   const oldestSeq = oldest ? BigInt(String(oldest.seq)) : undefined;
   const input =
@@ -469,7 +479,7 @@ export function readPublicMessageWindow(
     const hasRecentInput = BigInt(inputs.at(-1)!.seq) >= oldestSeq;
     const available = 192 - limit;
     const maximum = hasRecentInput ? Math.min(available, block) : available;
-    const older = db.rows(
+    const older = yield* db.batch(
       ...publicMessagePositions(
         db,
         sessionId,
@@ -495,17 +505,15 @@ export function readPublicMessageWindow(
     // projects away. Keep the raw work bounded independently of the wire budget.
     const sizes = new Map(
       ids.length
-        ? db
-            .rows(
-              `SELECT m.id, length(CAST(m.source_json AS BLOB)) +
+        ? (yield* db.batch(
+            `SELECT m.id, length(CAST(m.source_json AS BLOB)) +
          COALESCE(CASE WHEN e.kind='tool' THEN min(98304,
            COALESCE(length(CAST(e.result_json AS BLOB)),0) + COALESCE(${intentBytesSql('e.intent_json')},0) +
            COALESCE(length(CAST(e.decision_source_json AS BLOB)),0)) END,0) AS bytes
        FROM message m LEFT JOIN execution e ON e.id=json_extract(m.source_json,'$.sourceIds[0]')
        WHERE m.id IN (${ids.map(() => '?').join(',')})`,
-              ...ids,
-            )
-            .map((row) => [row.id, Number(row.bytes ?? 0)] as const)
+            ...ids,
+          )).map((row) => [row.id, Number(row.bytes ?? 0)] as const)
         : [],
     );
     const rawByteLimit = 6 * 1024 * 1024;
@@ -518,26 +526,26 @@ export function readPublicMessageWindow(
       admitted++;
     }
     hasEarlier = admitted < older.length;
-    if (admitted) inputs = openingInputs();
+    if (admitted) inputs = yield* openingInputs();
   }
   return {
-    messages: projectPublicMessages(db, sessionId, positions),
+    messages: yield* projectPublicMessages(db, sessionId, positions),
     hasEarlier,
     openingInputs: inputs,
   };
 }
 
 /** Use the originating applied input for each represented Run, including sealed copies. */
-function readConversationOpeningInputs(
+function* readConversationOpeningInputs(
   db: SqliteOperations,
   sessionId: string,
   upperSeq: string,
   messageIds: readonly string[],
-): MessageRecord[] {
+): import('./read-plan').ReadPlan<MessageRecord[]> {
   if (!messageIds.length) return [];
   const visible = conversationHistoryWhere(db, sessionId, 'stored.seq');
   return db.messageRecords(
-    db.rows(
+    yield* db.batch(
       `WITH represented AS (
         SELECT DISTINCT coalesce(source.run_id, visible.run_id) AS run_id
         FROM message visible LEFT JOIN message source ON source.id=visible.fork_source_message_id
@@ -578,17 +586,17 @@ function readConversationOpeningInputs(
   );
 }
 
-function projectPublicMessages(
+function* projectPublicMessages(
   db: SqliteOperations,
   sessionId: string,
   rows: ReturnType<SqliteOperations['rows']>,
-): MessageRecord[] {
+): import('./read-plan').ReadPlan<MessageRecord[]> {
   const messageIds = rows.filter((row) => row.display_kind === 'message').map((row) => row.id!);
   const messages = new Map(
     messageIds.length
       ? db
           .messageRecords(
-            db.rows(
+            yield* db.batch(
               `SELECT * FROM message WHERE id IN (${messageIds.map(() => '?').join(',')})`,
               ...messageIds,
             ),

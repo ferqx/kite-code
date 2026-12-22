@@ -11,7 +11,7 @@ import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 
 const repository = resolve(import.meta.dir, '../../../..');
-const nativeTest = ['darwin', 'linux'].includes(process.platform) ? test : test.skip;
+const nativeTest = process.platform === 'darwin' ? test : test.skip;
 const sha = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
 async function until(read: () => boolean | Promise<boolean>) {
   const end = Date.now() + 10000;

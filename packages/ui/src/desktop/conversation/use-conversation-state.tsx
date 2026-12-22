@@ -42,6 +42,7 @@ export function useConversationState({
   loading: historyLoading,
   historyStart,
   openingInputIds,
+  followInputId,
   earlierHistoryPending = false,
   onOpeningNeedsHistory,
   onEarlierHistory,
@@ -88,6 +89,7 @@ export function useConversationState({
   historyStart?: ConversationHistoryStart;
   /** Original inputs whose preceding history is still being filled. */
   openingInputIds?: ReadonlySet<string>;
+  followInputId?: string;
   /** Earlier rows are still being read for the displayed window. */
   earlierHistoryPending?: boolean;
   onEarlierHistory?: () => void;
@@ -716,6 +718,24 @@ export function useConversationState({
     undefined,
   );
   const streamingText = streamingTail?.text;
+  const lastFollowInput = useRef(followInputId);
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element || !followInputId || lastFollowInput.current === followInputId) return;
+    lastFollowInput.current = followInputId;
+    // Only a fresh local dispatch releases a reading anchor. Receipts and
+    // subsequent streaming updates must still respect the next manual scroll.
+    reading.current.follow = true;
+    reading.current.anchor = undefined;
+    traceDisclosure.current = false;
+    jumpedMarker.current = undefined;
+    shortOpeningAnchor.current = undefined;
+    followingAnchor.current = undefined;
+    if (previewTail.current) previewTail.current.style.blockSize = '';
+    if (windowHistory) setShowAllHistory(false);
+    writeScroll(element, element.scrollHeight);
+    setFollowing(true);
+  }, [followInputId, windowHistory, writeScroll]);
   // The viewport observer handles size changes from child-local content and the panel.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Visible content, disclosure and reopening can move an anchor before ResizeObserver runs.
   useLayoutEffect(() => {

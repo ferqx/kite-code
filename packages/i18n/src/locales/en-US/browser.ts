@@ -124,8 +124,7 @@ export default {
   'couldNotDecodeTheFrameSelectionUnavailable':
     'Could not decode the frame. Selection unavailable.',
   'noViewAvailableYet': 'No view available yet.',
-  'theAgentBrowserIsNotSupportedOn':
-    'The agent browser is not supported on this platform. Only Linux currently provides the required process supervision.',
+  'theAgentBrowserIsNotSupportedOn': 'The agent browser is not supported on this platform.',
   'theHostDisabledTheAgentBrowser': 'The host disabled the agent browser.',
   'agentBrowserRuntimeUnavailable': 'Agent browser runtime unavailable.',
   'noUsableChromeOrChromiumBrowserFound': 'No usable Chrome or Chromium browser found.',

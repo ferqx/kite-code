@@ -13,6 +13,21 @@ import { composeBrowserDraft } from '../../src/browser-annotation-content';
 import { annotationFixture } from '../browser-annotation.fixture';
 import { memoryPrivateData } from '../private-data.fixture';
 
+const references = [
+  {
+    id: 'ref',
+    source: {
+      kind: 'message' as const,
+      messageId: 'internal-message',
+      start: 0,
+      end: 4,
+      before: '',
+      after: '',
+      quote: '预算说明',
+    },
+    comment: '补充理由',
+  },
+];
 async function until(check: () => boolean) {
   const end = Date.now() + 5000;
   while (!check()) {
@@ -29,6 +44,7 @@ test('Main recomputes both send/steer proof, rejects altered content/image order
       workspaceId: 'w',
       rootSessionId: 's',
       content: '原文\r\n',
+      references,
       browserAnnotations: [saved],
       annotationImageOffset: 0,
     };
@@ -192,7 +208,7 @@ test('first real Runtime ModelInput and SDK Provider request contain exact promp
       data: input.frame.data,
     });
     const prompt = '用户自己的完整提示词\r\n',
-      content = composeBrowserDraft({ content: prompt, browserAnnotations: [saved] });
+      content = composeBrowserDraft({ content: prompt, references, browserAnnotations: [saved] });
     await runtime.submitCommand({
       ...scope,
       commandId: 'send',
@@ -204,6 +220,7 @@ test('first real Runtime ModelInput and SDK Provider request contain exact promp
     const contextSelectionId = (await runtime.getView('s')).session.contextSelectionId!;
     const steer = composeBrowserDraft({
       content: '运行中补充',
+      references,
       browserAnnotations: [{ ...saved, id: 'steer-note', note: '运行中的注释全文' }],
     });
     await runtime.submitCommand({
@@ -224,6 +241,9 @@ test('first real Runtime ModelInput and SDK Provider request contain exact promp
     for (const [index, expected] of [content, steer].entries()) {
       const message = [...requests[index]!.messages].reverse().find((item) => item.role === 'user');
       expect(message?.content).toContain(expected);
+      expect(message?.content).toContain('<quote>预算说明</quote>');
+      expect(message?.content).toContain('<comment>补充理由</comment>');
+      expect(message?.content).not.toContain('internal-message');
       expect(message?.images).toEqual([{ mediaType: 'image/jpeg', data: input.frame.data }]);
       const user = [...bodies[index]!.messages].reverse().find((item) => item.role === 'user');
       expect(user?.content).toEqual([

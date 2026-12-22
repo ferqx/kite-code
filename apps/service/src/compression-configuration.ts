@@ -8,7 +8,7 @@ import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   effectiveModelInputCapacity,
   estimateModelContext,
-  projectModelContext,
+  localContextTokens,
   projectModelContextAsync,
 } from '@kite-ai/agent/context-estimate';
 import type { ModelTool } from '@kite-ai/ai';
@@ -32,6 +32,7 @@ export interface SummaryCompressionOptions {
   ) => Promise<boolean>;
   readonly validateExpanded?: (input: CompressionInput) => Promise<boolean>;
 }
+
 function fixedContext(input: CompressionInput) {
   if (input.replacementMessages) return input.replacementMessages;
   const history = modelHistory(input.sources, input.messages);
@@ -80,14 +81,12 @@ export function createSummaryCompressor(
     const tools = input.tools ?? options.automatic?.tools ?? [];
     const report = {
       basis: 'local-context-estimate-v1' as const,
-      beforeTokens: estimateModelContext(
+      beforeTokens: localContextTokens(
         { modelId: input.modelId, messages: input.messages, tools },
-        undefined,
-        undefined,
-        undefined,
+        input.calibration,
         input.measuredOutputs,
-      ).estimate.totalInputTokens,
-      afterTokens: estimateModelContext(
+      ),
+      afterTokens: localContextTokens(
         {
           messages: [
             ...fixedContext(input),
@@ -101,31 +100,40 @@ export function createSummaryCompressor(
           tools,
           modelId: input.modelId,
         },
-        undefined,
-        undefined,
-        undefined,
+        input.calibration,
         input.measuredOutputs,
-      ).estimate.totalInputTokens,
+      ),
     };
     reports.set(input, report);
     return report;
   };
+  // Core has already costed the actual candidate including dispatch-only notices.
+  // Standalone compressors can still project their own frozen input.
+  const decisionRequest = (input: CompressionInput) => ({
+    modelId: input.modelId ?? '',
+    messages: input.messages,
+    tools: input.tools ?? options.automatic?.tools ?? [],
+  });
+  const forecast = (input: CompressionInput) =>
+    input.tokenProjection ??
+    projectModelContextAsync(
+      decisionRequest(input),
+      input.tokenBaseline,
+      input.signal,
+      input.measuredOutputs,
+      input.calibration,
+    );
   const automatic =
       options.shouldCompress?.bind(options) ??
       (options.automatic
         ? async (input: CompressionInput) => {
-            const request = {
-              modelId: input.modelId ?? '',
-              messages: input.messages,
-              tools: input.tools ?? options.automatic!.tools ?? [],
-            };
-            const projection = await projectModelContextAsync(
-              request,
-              input.tokenBaseline,
-              input.signal,
-              input.measuredOutputs,
-            );
-            if (!input.recoveringOverflow && projection.totalInputTokens < threshold) return false;
+            const request = decisionRequest(input);
+            const projection = await forecast(input);
+            if (
+              !input.recoveringOverflow &&
+              projection.totalInputTokens + (input.automaticSafetyTokens ?? 0) < threshold
+            )
+              return false;
             const fixed = fixedContext(input);
             const retained = new Set((input.retainedMessages ?? []).map(retainedMessageKey));
             const history = modelHistory(input.sources, input.messages).filter(
@@ -134,20 +142,12 @@ export function createSummaryCompressor(
             const beforeTokens =
               projection.source === 'local_estimate'
                 ? projection.totalInputTokens
-                : estimateModelContext(
-                    request,
-                    undefined,
-                    undefined,
-                    undefined,
-                    input.measuredOutputs,
-                  ).estimate.totalInputTokens;
-            const fixedTokens = estimateModelContext(
+                : localContextTokens(request, input.calibration, input.measuredOutputs);
+            const fixedTokens = localContextTokens(
               { modelId: input.modelId, messages: fixed, tools: request.tools },
-              undefined,
-              undefined,
-              undefined,
+              input.calibration,
               input.measuredOutputs,
-            ).estimate.totalInputTokens;
+            );
             const originalFits = oldWindowFits(input, projection.totalInputTokens);
             const limit = originalFits
               ? threshold
@@ -165,19 +165,7 @@ export function createSummaryCompressor(
         ? async (input: CompressionInput & { readonly summary: string }) => {
             if (options.automatic && input.trigger === 'automatic') {
               const report = accounting(input);
-              const canUseOriginal = oldWindowFits(
-                input,
-                projectModelContext(
-                  {
-                    modelId: input.modelId ?? '',
-                    messages: input.messages,
-                    tools: input.tools ?? options.automatic.tools ?? [],
-                  },
-                  input.tokenBaseline,
-                  undefined,
-                  input.measuredOutputs,
-                ).totalInputTokens,
-              );
+              const canUseOriginal = oldWindowFits(input, (await forecast(input)).totalInputTokens);
               if (report.afterTokens >= report.beforeTokens) {
                 if (canUseOriginal) return false;
                 throw new AgentError('compression_not_reducing');
@@ -194,17 +182,15 @@ export function createSummaryCompressor(
       (usableInputTokens === undefined
         ? undefined
         : async (input: CompressionInput) =>
-            estimateModelContext(
+            localContextTokens(
               {
                 messages: input.messages,
                 tools: input.tools ?? options.automatic?.tools ?? [],
                 modelId: input.modelId,
               },
-              undefined,
-              undefined,
-              undefined,
+              input.calibration,
               input.measuredOutputs,
-            ).estimate.totalInputTokens <= usableInputTokens);
+            ) <= usableInputTokens);
   return Object.freeze({
     id: 'standard-summary',
     version: '1',
@@ -223,16 +209,7 @@ export function createSummaryCompressor(
         !history.some((message) => message.role === 'assistant' || message.role === 'tool')
       )
         return null;
-      const projection = projectModelContext(
-        {
-          modelId: input.modelId ?? '',
-          messages: input.messages,
-          tools: input.tools ?? options.automatic?.tools ?? [],
-        },
-        input.tokenBaseline,
-        undefined,
-        input.measuredOutputs,
-      );
+      const projection = await forecast(input);
       return {
         measurement: {
           triggerTokens: projection.totalInputTokens,

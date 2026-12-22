@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   AgentError,
+  createAgentLoopScheduler,
   createRuntime,
   openAgentLoopThread,
   prepareOutputDirectory,
@@ -16,9 +17,8 @@ import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import {
   bundledOfficeCliAsset,
   enableWindowsShellDiagnostics,
-  linuxShellInitAsset,
+  recoverShellScratch,
   shellSupervisorAsset,
-  startWindowsRunnerPool,
   windowsGitBashPreparation,
   windowsShellAssets,
   withBundledRipgrep,
@@ -27,7 +27,6 @@ import {
   McpStdioPortError,
   mcpRegistryLocalLauncherAsset,
   mcpStdioGuardianAsset,
-  mcpStdioLinuxAssets,
 } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { nodeFfiAsset } from '@kite-ai/agent/native-ffi';
@@ -35,7 +34,7 @@ import {
   createDesktopStartupWorktreeWorker,
   desktopStartupWorktreeHostAvailable,
 } from '@kite-ai/agent/permissions/shell';
-import { electronFrameworks, findExecutable } from '@kite-ai/agent/platform-runtime';
+import { electronFrameworks } from '@kite-ai/agent/platform-runtime';
 import { type ProfileSelection, selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { bundledOfficeSkillDirectory } from '@kite-ai/agent/skills';
@@ -57,6 +56,7 @@ import {
 import { macComputerAccess } from './computer-access';
 import { createDefaultProcessConfiguration, type ShellConfigurationOptions } from './configuration';
 import { desktopModelHost } from './desktop-model-host';
+import { createModelWorkerPool } from './desktop-model-pool';
 import { desktopReplyPreviews } from './desktop-reply-preview';
 import { desktopRuntime } from './desktop-runtime';
 import { createDesktopShellEnvironments } from './desktop-shell';
@@ -65,7 +65,6 @@ import { createDesktopWorktreeSettings } from './desktop-worktree-settings';
 import { desktopHistoryOptions } from './evaluation-profile';
 import { startService } from './index';
 import type { McpEnvironmentReader } from './mcp-launch-configuration';
-import { assertMcpSourceStdioAssetsClosed } from './mcp-source-configuration';
 import { windowsRuntimePinCloseUnknown } from './native-runtime-assets';
 import { createOutputPreviews } from './output-previews';
 import {
@@ -157,6 +156,9 @@ export interface ProcessServiceOptions {
   beforeResourceClose?: () => Promise<void>;
   desktopWorkerEntrypoint?: URL;
   desktopEventWorkerEntrypoint?: URL;
+  warmContextProjection?: () => void;
+  onChildReader?: () => void;
+  desktopReadHost?: ReturnType<typeof import('@kite-ai/agent/sqlite').createDesktopReadHost>;
 }
 
 /** Standard development hosts share one service module and protect both actual entries. */
@@ -353,7 +355,6 @@ export async function assembleProcessService(
     });
   } catch (error) {
     try {
-      assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
       runtimeAssetAccess?.release();
     } catch (cleanupError) {
       throw new ProcessServiceCleanupError('runtime_assembly', error, cleanupError, {
@@ -380,10 +381,21 @@ export async function assembleProcessService(
     bindWorkspaceSerialLocks,
     ...runtimeConfiguration
   } = configuration;
+  const loopScheduler =
+    process.platform === 'win32' && !process.versions.bun && isDesktopPairedStartup(startup)
+      ? createAgentLoopScheduler()
+      : undefined;
+  const modelPool =
+    options.desktopWorkerEntrypoint &&
+    process.platform === 'win32' &&
+    !process.versions.bun &&
+    isDesktopPairedStartup(startup)
+      ? createModelWorkerPool(options.desktopWorkerEntrypoint)
+      : undefined;
   const replyPreviews = isDesktopPairedStartup(startup) ? desktopReplyPreviews() : undefined;
   let runtime: ReturnType<typeof createRuntime> | undefined;
   let startupWorktree: ReturnType<typeof createDesktopStartupWorktreeCoordinator> | undefined;
-  let closeRunnerPool: (() => Promise<void>) | undefined;
+  let scratchRecovery: Promise<unknown> | undefined;
   let closeShellDiagnostics: (() => void) | undefined;
   const compactDesktopHistory =
     startup.runtimeProtection?.kind === 'native.candidate' && isDesktopPairedStartup(startup);
@@ -439,17 +451,27 @@ export async function assembleProcessService(
           ...(isDesktopPairedStartup(startup)
             ? {
                 openReplyPreview: replyPreviews?.open,
-                openRunLoop: openAgentLoopThread,
+                warmContextProjection: options.warmContextProjection,
+                openRunLoop: loopScheduler
+                  ? () => {
+                      options.warmContextProjection?.();
+                      return loopScheduler.open();
+                    }
+                  : openAgentLoopThread,
                 deferTurnContext: process.platform === 'win32',
-                ...(options.desktopWorkerEntrypoint &&
-                process.platform === 'win32' &&
-                !process.versions.bun
-                  ? { openModelStream: desktopModelHost(options.desktopWorkerEntrypoint, store!) }
-                  : {}),
-                conversationReads: createSqliteConversationReaders(store!, {
-                  dataRoot: selected.dataRoot,
-                  profile: selected.profile,
-                }),
+                ...(modelPool ? { openModelStream: desktopModelHost(modelPool, store!) } : {}),
+                conversationReads: createSqliteConversationReaders(
+                  store!,
+                  {
+                    dataRoot: selected.dataRoot,
+                    profile: selected.profile,
+                  },
+                  process.platform === 'win32' && !process.versions.bun
+                    ? options.onChildReader
+                    : undefined,
+                  undefined,
+                  options.desktopReadHost,
+                ),
               }
             : {}),
           instanceId: startup.instanceId,
@@ -462,7 +484,6 @@ export async function assembleProcessService(
       });
     } catch (error) {
       try {
-        assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
         await workspaceSerialLocks?.close();
         await artifacts?.close();
         await store.close();
@@ -536,7 +557,8 @@ export async function assembleProcessService(
           ? createOutputPreviews(runtime, selected.profilePath, subjectId)
           : undefined,
         beforeResourceClose: async () => {
-          await closeRunnerPool?.();
+          await Promise.all([modelPool?.close(), loopScheduler?.close()]);
+          await scratchRecovery;
           await startupWorktree?.close();
           if (desktopPair && windowsDesktop) {
             const stateRoot = join(selected.profilePath, 'windows-sandbox');
@@ -544,7 +566,6 @@ export async function assembleProcessService(
           }
           await registryRuntime?.close();
           await trace?.close();
-          assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
           registryRuntime?.releasePreparedAssets();
           await beforeResourceClose?.();
           await workspaceSerialLocks?.close();
@@ -719,11 +740,17 @@ export async function assembleProcessService(
     );
     if (isDesktopPairedStartup(startup)) runtime?.startDesktopRecovery(subjectId);
     startupWorktree?.start();
+    if (store && runtime) {
+      const currentStore = store;
+      scratchRecovery = recoverShellScratch(selected.coordinationPath, (id) =>
+        currentStore.getExecution(id),
+      ).catch(() => {
+        process.stderr.write('shell_scratch_recovery_deferred\n');
+      });
+    }
     const windows = shell?.windows;
     // Start the other backend without delaying readiness. A failed probe can retry on demand.
     if (desktopShell && shell) void desktopShell.warm(shell).catch(() => {});
-    if (desktopPair && windows && shell?.verifiedRunner)
-      closeRunnerPool = startWindowsRunnerPool(shell.verifiedRunner, windows.stateRoot);
     if (desktopPair && windows)
       closeShellDiagnostics = enableWindowsShellDiagnostics(windows.stateRoot);
     if (desktopPair && windows?.kind === 'native-git-bash' && windows.confinedBashCompatibility)
@@ -735,11 +762,10 @@ export async function assembleProcessService(
     return service;
   } catch (error) {
     try {
-      await closeRunnerPool?.();
-      assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
       await trace?.close();
       await startupWorktree?.close();
       await runtime?.close();
+      await Promise.all([modelPool?.close(), loopScheduler?.close()]);
       await workspaceSerialLocks?.close();
       runtimeAssetAccess?.release();
     } catch (cleanupError) {
@@ -772,7 +798,6 @@ function packagedMcpSourceAssets() {
       stdio: {
         guardianPath: mcpStdioGuardianAsset(),
         bunExecutable: process.execPath,
-        ...(process.platform === 'linux' ? { linux: mcpStdioLinuxAssets() } : {}),
       },
     };
   } catch (error) {
@@ -798,27 +823,19 @@ async function packagedShellAssets(
   macosGui = false,
   windowsDesktop = false,
   initial?: ShellConfigurationOptions,
-): Promise<
-  | (ShellConfigurationOptions & {
-      verifiedRunner?: Awaited<ReturnType<typeof windowsShellAssets>>['verifiedRunner'];
-    })
-  | undefined
-> {
-  if (!['darwin', 'linux', 'win32'].includes(process.platform)) return;
+): Promise<ShellConfigurationOptions | undefined> {
+  if (!['darwin', 'win32'].includes(process.platform)) return;
   let supervisorPath: string;
   let windows: Awaited<ReturnType<typeof windowsShellAssets>> | undefined;
   try {
     if (process.platform === 'win32')
       windows = await windowsShellAssets(join(profile.profilePath, 'windows-sandbox'), preference);
-    supervisorPath =
-      windows?.runner ??
-      (process.platform === 'linux' ? linuxShellInitAsset() : shellSupervisorAsset());
+    supervisorPath = windows?.runner ?? shellSupervisorAsset();
   } catch (error) {
     if (
       !(error instanceof Error) ||
       ![
         'shell_supervisor_asset_unavailable',
-        'linux_shell_init_asset_unavailable',
         'windows_shell_asset_unavailable',
         'windows_git_bash_unavailable',
         'windows_powershell_unavailable',
@@ -842,8 +859,6 @@ async function packagedShellAssets(
       windows: windows.windows,
     };
   }
-  const bubblewrap = process.platform === 'linux' ? findExecutable('bwrap') : undefined;
-  if (process.platform === 'linux' && !bubblewrap) return;
   const helper = await verifyDocumentHelper().catch(() => undefined);
   const documentRuntime = process.versions.electron
     ? await verifyDocumentNodeLauncher().catch(() => undefined)
@@ -853,6 +868,9 @@ async function packagedShellAssets(
   const desktopAssets = desktopRuntime();
   const frameworks = electronFrameworks(process.execPath);
   const ownedKeys = new Set([
+    'KITE_WORKSPACE_DIR',
+    'KITE_SCRATCH_DIR',
+    'KITE_OUTPUT_DIR',
     'KITE_DOCUMENTS_BUN',
     'KITE_DOCUMENTS_HELPER',
     'KITE_DOCUMENTS_NODE',
@@ -871,14 +889,12 @@ async function packagedShellAssets(
     ),
   );
   return {
-    platform: process.platform as 'linux' | 'darwin' | 'win32',
+    platform: process.platform as 'darwin' | 'win32',
     configurationId: windows
       ? windows.windows.kind === 'powershell'
         ? 'default.windows-powershell'
         : 'default.windows-host-shell-v1'
-      : process.platform === 'linux'
-        ? 'default.linux-host-shell-v1'
-        : 'default.macos-host-shell-v1',
+      : 'default.macos-host-shell-v1',
     env: {
       ...ripgrep.env,
       ...(helper && documentRuntime
@@ -897,8 +913,7 @@ async function packagedShellAssets(
     supervisorPath,
     bunExecutable: process.execPath,
     shellExecutable: windows?.shell ?? '/bin/sh',
-    ...(windows ? { windows: windows.windows, verifiedRunner: windows.verifiedRunner } : {}),
-    ...(bubblewrap ? { linux: { bubblewrapPath: realpathSync.native(bubblewrap) } } : {}),
+    ...(windows ? { windows: windows.windows } : {}),
     host: {
       controlBase: profile.coordinationPath,
       ...(macosGui ? { macosGui: true as const } : {}),

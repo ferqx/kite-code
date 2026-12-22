@@ -45,7 +45,7 @@ test('the continuous local Provider route excludes unsupported OS proxy discover
     );
 });
 
-test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+test.skipIf(!['darwin'].includes(process.platform))(
   'two default packaged Services run twenty original Sessions with real Files, child Agents and Shell work; cold facts cannot qualify padded elapsed time',
   async () => {
     const root = realpathSync.native(temporaryDirectory('kite-default-shell-continuous-'));
@@ -103,7 +103,7 @@ finally {await fixture.close();}`,
       const serviceResources = evidence.shell!.serviceResources;
       expect(serviceResources).toBeDefined();
       expect(serviceResources).toMatchObject({
-        version: process.platform === 'linux' ? 2 : 1,
+        version: 1,
         coverage: 'paired-services-only',
       });
       expect(
@@ -141,18 +141,15 @@ finally {await fixture.close();}`,
       expect(evidence.childCalls).toBe(40);
       expect(evidence.shell!.jobs).toHaveLength(40);
       expect(
-        evidence.shell!.jobs.every((job) =>
-          process.platform === 'linux'
-            ? job.ownedProcesses?.coverage === 'shell-owned-pid-namespace' &&
-              shellProcessEvidenceEnded(job.ownedProcesses)
-            : job.ownedProcesses?.coverage === 'shell-owned-coalition' &&
-              shellProcessEvidenceEnded(job.ownedProcesses),
+        evidence.shell!.jobs.every(
+          (job) =>
+            job.ownedProcesses?.coverage === 'shell-owned-coalition' &&
+            shellProcessEvidenceEnded(job.ownedProcesses),
         ),
       ).toBe(true);
       const unreaped = structuredClone(evidence);
       const proof = unreaped.shell!.jobs[0]!.ownedProcesses!;
-      if (proof.coverage === 'shell-owned-pid-namespace') proof.owner.wrapper.exit = null;
-      else proof.broker.exit = null;
+      proof.broker.exit = null;
       expect(verifyContinuousEvidence(unreaped, false, process.platform)).toContain(
         'continuous_shell_process_handoff_invalid',
       );

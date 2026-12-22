@@ -23,6 +23,7 @@ import {
   createMacosHostShellJob,
   decodeMacosShellProcessEvidence as decodeShellProcessEvidence,
   type MacosShellProcessEvidence as ShellProcessEvidence,
+  ShellScratch,
   shellProcessEvidenceEnded,
 } from '../../../src/jobs/shell';
 import { removeLaunchdRegistration } from '../../../src/platform/process/darwin-launchd-supervisor';
@@ -190,6 +191,37 @@ function options(full = false) {
     filesystemScope: full ? ('full_access' as const) : ('workspace_write' as const),
   };
 }
+macTest(
+  'scratch survives a failed Job and only the verified result reaches the workspace',
+  async () => {
+    const scratch = new ShellScratch();
+    const job = createMacosHostShellJob({ ...options(), scratch });
+    const before = readdirSync(workspace);
+    const saved = join(workspace, 'final.txt');
+    try {
+      const failed = terminal(await run(job, 'printf draft > "$KITE_SCRATCH_DIR/draft"; exit 7'));
+      expect(failed.result.outcome).toBe('failed');
+      expect(readdirSync(workspace)).toEqual(before);
+      expect(readdirSync(tempBase)).toHaveLength(1);
+      const next = terminal(
+        await run(
+          job,
+          'test "$KITE_SCRATCH_DIR" != "$TMPDIR" && /bin/cp "$KITE_SCRATCH_DIR/draft" final.txt',
+        ),
+      );
+      expect(next.result.outcome).toBe('succeeded');
+      await scratch.dispose();
+      expect(readdirSync(tempBase)).toEqual([]);
+      expect(readFileSync(saved, 'utf8')).toBe('draft');
+      expect(readdirSync(workspace).sort()).toEqual([...before, 'final.txt'].sort());
+    } finally {
+      await scratch.dispose();
+      rmSync(saved, { force: true });
+    }
+  },
+  20000,
+);
+
 macTest(
   'managed target and Git writes are confined to the selected launch',
   async () => {
@@ -659,7 +691,8 @@ macTest(
 macTest(
   'cancel joins one complete stop, forces TERM-ignoring detached descendants and leaves a foreign process alive',
   async () => {
-    const job = createMacosHostShellJob(options());
+    const scratch = new ShellScratch();
+    const job = createMacosHostShellJob({ ...options(), scratch });
     const pidFile = join(workspace, 'cancel-pids');
     const foreign = Bun.spawn(
       [process.execPath, '-e', 'setTimeout(()=>process.exit(0),10000);setInterval(()=>{},1000)'],
@@ -670,7 +703,11 @@ macTest(
       handle = await start(job, `exec ${quote(tree)} hold ${quote(pidFile)}`);
       const collected = collect(job, handle);
       await until(() => existsSync(pidFile));
+      const held = scratch.directory('owned', workspace, tempBase).root.canonical;
+      await scratch.dispose();
+      expect(existsSync(held)).toBeTrue();
       const stops = await Promise.all([job.cancel(handle), job.cancel(handle)]);
+      expect(existsSync(held)).toBeFalse();
       expect(stops.map((value) => value.status)).toEqual(['stopped', 'stopped']);
       expect(terminal(await collected)).toMatchObject({
         result: { outcome: 'cancelled', details: { forced: true } },
@@ -682,6 +719,7 @@ macTest(
       expect(readdirSync(control)).toEqual([]);
     } finally {
       if (handle) await job.dispose(handle);
+      await scratch.dispose();
       foreign.kill('SIGKILL');
       await foreign.exited;
     }
@@ -849,4 +887,80 @@ macTest(
     }
   },
   20_000,
+);
+const office = join(import.meta.dir, '../../../dist/platform/process/tools/officecli');
+(process.platform === 'darwin' && existsSync(office) ? test : test.skip)(
+  'bundled Office recipes validate in scratch and deliver only the final documents',
+  async () => {
+    const scratch = new ShellScratch();
+    const config = options();
+    const job = createMacosHostShellJob({
+      ...config,
+      scratch,
+      runtimeReadOnlyRoots: [...config.runtimeReadOnlyRoots, dirname(office)],
+      env: {
+        ...config.env,
+        PATH: `${dirname(office)}:${config.env.PATH}`,
+        OFFICECLI_SKIP_UPDATE: '1',
+      },
+    });
+    const before = readdirSync(workspace);
+    const saved: string[] = [];
+    try {
+      for (const name of ['review.docx', 'sales.xlsx', 'launch-plan.pptx']) {
+        const format = name.split('.')[1]!;
+        const skill = readFileSync(
+          join(import.meta.dir, '../../../assets/skills/office', format, 'SKILL.md'),
+          'utf8',
+        );
+        const recipe = skill
+          .split('In Git Shell or another POSIX shell:')[1]!
+          .split('```bash')[1]!
+          .split('```')[0]!;
+        const events = await run(job, recipe);
+        expect(
+          terminal(events).result.outcome,
+          JSON.stringify(events.filter((event) => event.type === 'output')),
+        ).toBe('succeeded');
+        expect(readdirSync(workspace).sort()).toEqual([...before, ...saved].sort());
+        const draft = `"$KITE_SCRATCH_DIR/${name}"`;
+        const verified = await run(job, `officecli validate ${draft} --json`);
+        expect(terminal(verified).result.outcome).toBe('succeeded');
+        saved.push(name);
+        const helper = join(import.meta.dir, '../../../src/tools/documents/kite-documents.ts');
+        let staging = '';
+        const publisher = createMacosHostShellJob({
+          ...config,
+          env: { ...config.env, KITE_WORKSPACE_DIR: workspace },
+          scratch,
+          outputCollection: {
+            async prepare(_context, temp) {
+              staging = join(temp.canonical, 'out');
+              privateDirectory(staging);
+              return { env: { KITE_OUTPUT_DIR: staging }, cleanupTransferred: true };
+            },
+          },
+        });
+        expect(readdirSync(workspace).sort()).toEqual([...before, ...saved.slice(0, -1)].sort());
+        const delivery = await run(
+          publisher,
+          `${quote(process.execPath)} --no-install ${quote(helper)} publish --input ${quote(name)} --out ${quote(name)}`,
+        );
+        expect(
+          terminal(delivery).result.outcome,
+          JSON.stringify(delivery.filter((event) => event.type === 'output')),
+        ).toBe('succeeded');
+        expect(readFileSync(join(workspace, name)).subarray(0, 2).toString()).toBe('PK');
+        expect(readFileSync(join(staging, name))).toEqual(readFileSync(join(workspace, name)));
+        rmSync(dirname(staging), { recursive: true });
+      }
+      await scratch.dispose();
+      expect(readdirSync(tempBase)).toEqual([]);
+      expect(readdirSync(workspace).sort()).toEqual([...before, ...saved].sort());
+    } finally {
+      await scratch.dispose();
+      for (const name of saved) rmSync(join(workspace, name), { force: true });
+    }
+  },
+  45000,
 );

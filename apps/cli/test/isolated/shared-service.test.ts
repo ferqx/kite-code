@@ -11,7 +11,7 @@ import { readDaemonReservation, selectDaemonEndpoint } from '@kite-ai/service/da
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { assertSharedWorkspace, connectSharedService } from '../../host/shared-service';
 
-const nativeTest = ['darwin', 'linux'].includes(process.platform) ? test : test.skip;
+const nativeTest = process.platform === 'darwin' ? test : test.skip;
 test('Node import outside the checkout does not load the native daemon entry', async () => {
   const root = realpathSync(temporaryDirectory('kite-shared-import-'));
   try {

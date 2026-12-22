@@ -38,6 +38,7 @@ export interface MacosHostPaths {
   readonly protectedFiles?: readonly string[];
   readonly readonlyAssets?: readonly string[];
   readonly runtimeReadOnlyRoots?: readonly string[];
+  readonly scratch?: import('./shell-scratch').ShellScratch;
   readonly temporaryRoot?: string;
   readonly trustedExecutables?: readonly string[];
   /** Trusted host selection from the actual dispatched authorization, never command JSON. */
@@ -220,6 +221,12 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           hostScope: scope,
           cleanup,
         };
+      const scratch = options.scratch?.directory(
+        context.sessionId,
+        workspace.canonical,
+        tempBase.canonical,
+      );
+      const scratchRoots = scratch ? [scratch.root.canonical] : [];
       const assetFilters = assets.map((asset) =>
         asset.digest === null ? subpath(asset.canonical) : literal(asset.canonical),
       );
@@ -253,7 +260,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           : `(allow file-map-executable ${[workspace.canonical, ...system, ...readonly.map((root) => root.canonical)].map(subpath).join(' ')} ${assetFilters.join(' ')})`,
         filesystem === 'full_access'
           ? '(allow file-write* file-write-create file-write-unlink file-ioctl)'
-          : `(allow file-write* file-write-create file-write-unlink file-ioctl ${[workspace.canonical, ...writable.map((root) => root.canonical), temp].map(subpath).join(' ')})`,
+          : `(allow file-write* file-write-create file-write-unlink file-ioctl ${[workspace.canonical, ...writable.map((root) => root.canonical), temp, ...scratchRoots].map(subpath).join(' ')})`,
         ...(managed
           ? [
               `(allow file-write* ${subpath(managed.target)} ${subpath(managed.commonDir)})`,
@@ -288,7 +295,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         ...(renameProtected.length
           ? [`(deny file-write-unlink ${renameProtected.map(literal).join(' ')})`]
           : []),
-        `(deny process-exec file-map-executable ${subpath(temp)})`,
+        `(deny process-exec file-map-executable ${[temp, ...scratchRoots].map(subpath).join(' ')})`,
         scope.network === 'internet' ? '(allow network*)' : '(deny network*)',
         ...(filesystem === 'full_access'
           ? []
@@ -303,7 +310,8 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         argv: ['-p', profile, realpathSync.native(shell), '-c', command],
         cwd: cwd.canonical,
         temp,
-        identities: [...bindings, runtimeTemp],
+        scratch,
+        identities: [...bindings, runtimeTemp, ...(scratch ? [scratch.root] : [])],
         runtimeTemp,
         profileDigest: createHash('sha256').update(profile).digest('hex'),
         preserveHostHome: true,

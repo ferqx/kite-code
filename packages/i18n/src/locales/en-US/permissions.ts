@@ -17,6 +17,7 @@ export default {
   'currentMode': 'Permission: {label}',
   'changingMode': 'Permission: {label}, changing',
   'name': 'Permission',
+  'projectAccessRevoked': 'Project access was revoked. Your message was not sent.',
   'fullTitle': 'Enable full access?',
   'fullDescription':
     'Kite can run commands, read and write files, and access the internet without asking each time.',

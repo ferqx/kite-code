@@ -1,7 +1,6 @@
 import { ClientError } from '@kite-ai/client';
 import { questionDraftKey } from '@kite-ai/ui';
 import { displayText } from '@kite-ai/ui/desktop/messages';
-
 import { annotationReceiptRefs } from '../browser-annotation-content';
 import type {
   NativeAnswerMetadata,
@@ -13,7 +12,11 @@ import { type NativePreparedModels, nativeModelScope } from '../native-model-pic
 import { afterNativePresentation } from '../native-presentation-frame';
 import { nativeReadDeadline } from '../native-read-deadline';
 import { resolveNativeWorktreeExit } from '../native-worktree-navigation';
-import { isCommittedPlainDraftClear } from '../note-draft-revision';
+import {
+  draftSignature,
+  isCommittedPlainDraftClear,
+  opportunisticSave,
+} from '../note-draft-revision';
 import { outputDraftLabel, outputDraftUri } from '../output-files-bridge';
 import { visualPlainText } from '../visualize/legacy';
 import {
@@ -237,7 +240,10 @@ export function useSessionSelection(
             caller.draft.browserAnnotations,
             phase,
           );
-        browserNotesRef.current.settle(caller.request.commandId, phase, key);
+        // Main can publish its unresolved journal entry while submit is still in flight.
+        // Only the local request can report an unknown result for that active handoff.
+        if (phase !== 'unknown' || browserNotesRef.current.pending(key) !== 'sending')
+          browserNotesRef.current.settle(caller.request.commandId, phase, key);
         if (caller.attachmentDraft && ['accepted', 'applied'].includes(phase)) {
           const proof = caller.attachmentDraft;
           const attachmentKey =
@@ -818,6 +824,23 @@ export function useSessionSelection(
           // checks. Only the editable copy drops retired preview metadata.
           const content = visualPlainText(saved.content, 'draft');
           const known = noteDraftStates.current.get(key);
+          // A reselect must not turn a conflicting revision into write authority.
+          // Keep the local copy and its original CAS until an explicit save verifies it.
+          if (
+            known?.uncertain &&
+            dirtyDrafts.current.has(key) &&
+            (known.id !== saved.id ||
+              known.workspaceId !== saved.workspaceId ||
+              (known.revision !== saved.revision &&
+                !(
+                  saved.revision === known.revision + 1 && draftSignature(saved) === known.uncertain
+                ) &&
+                !isCommittedPlainDraftClear(saved, known.revision, known.consumedCommand)))
+          ) {
+            draftRevision.current = known.revision;
+            setDraft(draftCache.current.get(key)?.content ?? known.savedContent ?? '');
+            return;
+          }
           const submitted = submittedWorktreeDrafts.current.get(key);
           if (
             submitted?.id === saved.id &&
@@ -847,6 +870,7 @@ export function useSessionSelection(
             saved.storeId === value.selection?.storeId &&
             saved.workspaceId === value.selection.session.workspaceId &&
             saved.rootSessionId === sessionId &&
+            !saved.references?.length &&
             !saved.browserAnnotations?.length &&
             !saved.outputFiles?.length &&
             !saved.annotationImageOffset &&
@@ -859,13 +883,16 @@ export function useSessionSelection(
           }
           getNavigationActions().rememberRestoredWorktreeDraft(key, saved);
           setDraft(draftCache.current.get(key)?.content ?? content);
-          browserNotesRef.current.restore(key, saved.browserAnnotations);
+          browserNotesRef.current.restore(key, saved.browserAnnotations, saved.references);
           imageDrafts.addFiles(
             key,
             (saved.outputFiles ?? []).map((output) => ({
               id: output.id,
               name: outputDraftLabel(output),
               uri: outputDraftUri(output),
+              ...(saved.unavailableReferenceIds?.includes(output.id)
+                ? { error: displayText('activity', 'referenceInvalid') }
+                : {}),
               prepared: true,
               output,
             })),
@@ -881,23 +908,32 @@ export function useSessionSelection(
                 caller.draft.browserAnnotations,
                 caller.phase,
               );
-          let signature =
-            known?.revision === saved.revision
-              ? known.signature
-              : JSON.stringify({
-                  content: saved.content,
-                  browserAnnotations: saved.browserAnnotations ?? [],
-                  annotationImageOffset: saved.annotationImageOffset ?? 0,
-                  outputFiles: saved.outputFiles ?? [],
-                });
+          if (saved.references?.length)
+            for (const caller of noteReceipts.current) {
+              if (
+                caller.scope.storeId !== saved.storeId ||
+                caller.scope.sessionId !== sessionId ||
+                caller.draft?.id !== saved.id ||
+                caller.draft.revision !== String(saved.revision) ||
+                !caller.referenceSpan
+              )
+                continue;
+              browserNotesRef.current.restoreReferenceBinding(
+                caller.request.commandId,
+                key,
+                caller.phase,
+              );
+            }
+          const signature = draftSignature(saved);
           for (const caller of noteReceipts.current)
             if (
               caller.scope.storeId === saved.storeId &&
               caller.scope.sessionId === sessionId &&
               caller.draft?.id === saved.id &&
               caller.draft.revision === String(saved.revision) &&
-              caller.draft.browserAnnotations &&
-              JSON.stringify(caller.draft.browserAnnotations) ===
+              (caller.draft.browserAnnotations ||
+                (saved.references?.length && caller.referenceSpan)) &&
+              JSON.stringify(caller.draft.browserAnnotations ?? []) ===
                 JSON.stringify(annotationReceiptRefs(saved))
             ) {
               const restored = draftCache.current.get(key) ?? { content };
@@ -906,11 +942,6 @@ export function useSessionSelection(
                 storeId: saved.storeId,
                 sessionId,
                 draft: restored.content === content ? restored : { content },
-              });
-              signature = JSON.stringify({
-                content: saved.content,
-                browserAnnotations: saved.browserAnnotations,
-                annotationImageOffset: saved.annotationImageOffset ?? 0,
               });
             }
           noteDraftStates.current.delete(key);
@@ -924,6 +955,7 @@ export function useSessionSelection(
             managed:
               !!saved.content ||
               !!saved.browserAnnotations?.length ||
+              !!saved.references?.length ||
               !!saved.outputFiles?.length ||
               known?.managed,
           });
@@ -989,7 +1021,7 @@ export function useSessionSelection(
     const sessionId = first.creation.sessionId;
     // Commit edits made during first-send handoff before retiring their
     // preparation copy. Exact object/CAS ownership preserves later edits.
-    if (!first.worktree && sourceKey && first.savedPreparationRevision !== undefined) {
+    if (!first.worktree && sourceKey) {
       setPreparationHandoff(true);
       try {
         while (isCurrentRead(current, epoch, nonce)) {
@@ -1001,30 +1033,34 @@ export function useSessionSelection(
             draftCache.current.get(targetKey) === target &&
             isCurrentRead(current, epoch, nonce);
           if (!getFirstSubmissionFlow().isPendingFirstDraft(targetKey))
-            await getFirstSubmissionFlow().saveBrowserDraft(targetKey, sessionId, {
-              content: target?.content ?? '',
-              browserAnnotations: browserNotesRef.current.document(targetKey),
-              annotationImageOffset: imageDrafts.get(targetKey).length,
-              outputFiles: imageDrafts
-                .files(targetKey)
-                .flatMap((file) => (file.output ? [file.output] : [])),
-            });
+            await opportunisticSave(
+              getFirstSubmissionFlow().saveBrowserDraft(targetKey, sessionId, {
+                content: target?.content ?? '',
+                ...browserNotesRef.current.referenceFields(targetKey),
+                browserAnnotations: browserNotesRef.current.document(targetKey),
+                annotationImageOffset: imageDrafts.get(targetKey).length,
+                outputFiles: imageDrafts
+                  .files(targetKey)
+                  .flatMap((file) => (file.output ? [file.output] : [])),
+              }),
+            );
           if (!owns()) continue;
-          await getFirstSubmissionFlow().saveBrowserDraft(
-            sourceKey,
-            'new-conversation',
-            {
-              content: '',
-              browserAnnotations: [],
-              annotationImageOffset: 0,
-              outputFiles: [],
-            },
-            first.creation.workspaceId,
-            owns,
+          await opportunisticSave(
+            getFirstSubmissionFlow().saveBrowserDraft(
+              sourceKey,
+              'new-conversation',
+              {
+                content: '',
+                browserAnnotations: [],
+                annotationImageOffset: 0,
+                outputFiles: [],
+              },
+              first.creation.workspaceId,
+              owns,
+            ),
           );
           if (!owns()) continue;
           preparationDrafts.current.set(sourceKey, { content: '' });
-          dirtyDrafts.current.delete(sourceKey);
           setDraft(target?.content ?? '');
           break;
         }

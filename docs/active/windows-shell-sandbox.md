@@ -203,7 +203,7 @@ Full 正交：Planning + Full 可直接执行但仍保留 Plan lifecycle。只�
 
 ## 当前 backend 选择
 
-配套桌面可预先创建尚未接收请求的 Windows Runner，空闲时不发出 READY。领取后仍由原 Job 发送请求、核验 READY、确认未取消并发送 GO。不得复用已收到命令的进程、权限令牌或工作区授权。备用进程不足时直接启动，收到请求后不因失败重发。
+Windows Runner 只在命令获准后按需创建。原 Job 发送请求、核验 READY、确认未取消并发送 GO。命令结束或取消后回收该 Runner，不预启动或补充空闲进程。不得复用进程、权限令牌或工作区授权，收到请求后不因失败重发。
 
 旧架构的 V6 Windows runtime 使用以下 outcome：
 
@@ -232,6 +232,8 @@ durable lifecycle adapter，也不得重新加入 `Bun.spawn`、第二个 runner
 使用当前登录用户 token 运行该 exact command，不创建、登录或依赖另一 Windows 本地账户。
 
 ## direct Workspace restricted-token backend
+
+可写 Shell 可以携带宿主分配的 `directWorkspace.scratchRoot`，与环境中的 `KITE_SCRATCH_DIR` 指向同一目录。Runner 核对卷号和文件索引，拒绝重解析点、工作区和单次 runtime 目录重叠，持有目录及祖先句柄。只使用该次 runtime SID 授权，准备失败、正常停止和显式清理均沿原 SID 撤销，不记入工作区常驻权限。只读调用和启动探针不接收此授权。显式选择 `$KITE_SCRATCH_DIR` 作为工作目录时，权限审核和 Runner 使用同一规范路径，工作区根不随之改变。目录内容由[任务绑定](../../packages/agent/src/jobs/README.md#跨调用临时目录)负责清理。
 
 1. TypeScript adapter 验证 pinned native runner，并在 TUI 首次渲染后安排 structural startup probe。
    它不枚举、复制、hash 或 reconciliation 用户仓库。

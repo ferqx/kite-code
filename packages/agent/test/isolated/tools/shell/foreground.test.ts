@@ -263,7 +263,7 @@ test('abort during final Shell output reading does not lose an already recorded 
   expect(c.dispatches()).toBe(0);
 });
 
-const posixTest = ['darwin', 'linux'].includes(process.platform) ? test : test.skip;
+const posixTest = process.platform === 'darwin' ? test : test.skip;
 for (const slow of [false, true])
   posixTest(
     `execution deadline excludes real Job approval wait and still stops dispatched work: slow=${slow}`,

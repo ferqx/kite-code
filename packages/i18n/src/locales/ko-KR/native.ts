@@ -1,10 +1,10 @@
 export default {
+  'referenceDraft': '초안에 추가',
   'webAnnotationSnapshot': '웹 주석-{id}-스냅샷.jpg',
   'pdfSelectionImage': 'PDF 선택 영역.png',
   'sending': '전송 중…',
   'closeChangeRequest': '수정 요청 닫기',
   'closeTheEditorWithoutWithdrawingTheSentRequest': '전송된 요청을 취소하지 않고 입력 닫기',
-  'maximum16000Characters': '최대 16,000자',
   'deliveryUnconfirmed':
     '전송 결과 미확인. 채팅에서 원래 요청을 확인하세요. 중복 전송하지 않습니다.',
   'notSentCheckChatStatusAndTryAgain':
@@ -171,7 +171,6 @@ export default {
   'highResolutionUnavailable': '고해상도 사용 불가',
   'couldNotPlayAnimation': '애니메이션 재생 실패',
   'imagePreview': '이미지 미리 보기',
-  'selectUpTo256Cells': '최대 256개 셀 선택 가능',
   'areaUnavailableSelectAgain': '이 영역을 사용할 수 없습니다. 다시 선택하세요',
   'selectionTooLongSelectASmallerRange': '선택한 내용이 너무 깁니다. 범위를 줄이세요',
   'kiteCannotAccessDataSafely': 'Kite에서 데이터에 안전하게 접근할 수 없습니다',

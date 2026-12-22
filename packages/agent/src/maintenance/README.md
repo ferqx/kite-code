@@ -32,6 +32,10 @@ macOS 的显式离线入口 [maintainApprovalInputArchive](approval-input-archiv
 
 [备份回归](../../test/isolated/maintenance/backup.test.ts)核 WAL、超过安全整数的边界及未知事实原字节；[恢复回归](../../test/isolated/maintenance/restore.test.ts)核新 Store 下旧事实／边界保持，GC 的实际历史与材料边界继续由[原回归](../../test/isolated/maintenance/gc.test.ts)覆盖。格式迁移和只读准入归[Store owner](../storage/README.md#trajectory-事实格式与一次性边界)。
 
+## Shell 临时目录回收
+
+[离线回收](output-staging.ts)和 Service 启动共用[临时目录恢复](../jobs/scratch-recovery.ts)。只处理协调目录中独立登记的对象，复核允许的父目录与原目录身份。临时目录与登记均不进入备份，数据恢复不会重新附加未交付的草稿。执行状态未知、证据缺失或身份发生变化时保留。
+
 ## 会话工作文件与 manifest v20
 
 [工作文件 owner](working-files.ts)仅从 `builtin.planning.record` 的 plan 文档／发布意图与 `builtin.files.output` 登记提取准确路径，不扫描任意 JSON 猜来源。Profile 中有登记工作文件时，备份使用 closed manifest v20：`assetFormatVersion` 保留原 v2–v19 资产语法，`workingFiles` 绑定 `working-files.jsonl` 的完整 SHA、字节数和文件数。无工作文件的旧格式继续沿原验证合同。
@@ -86,7 +90,7 @@ backup、inspect、restore／reconcile 和 GC 在各自调用的资源 owner 内
 
 SQLite 官方 [VACUUM 说明](https://www.sqlite.org/lang_vacuum.html) 定义 `VACUUM INTO` 为一致快照，提示中断可能留下损坏候选、非整数主键 rowid 可变，并说明 synchronous FULL 的输出同步。实现仍独立验证与同步，不以命令完成代替发布证明。实际发行 SQLite/驱动版本、已知缺陷、Linux/Windows、安装包和强杀发布窗口仍需 W19/W20 资格验证；Windows Bun x64 文件端口已接入，原生验收与正式安装资格尚未取得，具体见下节。
 
-Linux 迁移前的已安装 Terminal 用固定 Bun 内置 SQLite 3.53.2 验证了两 Worker 的 24 次并发 WAL 写。实际 CLI 的 backup、inspect 保留原数据库字节，恢复后冷读核到新 Store、原历史和配置。status 无未完成 journal，模型调用为零，`profileComplete:false`。当时的环境和当前 Electron Node 候选的验证范围见 [Terminal owner](../../../../apps/cli/docs/terminal-release.md#linux-当前引擎与安装维护链)。
+Linux 迁移前的已安装 Terminal 用固定 Bun 内置 SQLite 3.53.2 验证了两 Worker 的 24 次并发 WAL 写。实际 CLI 的 backup、inspect 保留原数据库字节，恢复后冷读核到新 Store、原历史和配置。status 无未完成 journal，模型调用为零，`profileComplete:false`。当时的环境和当前 Electron Node 候选的验证范围见 [Terminal owner](../../../../apps/cli/docs/terminal-release.md)。
 
 SQLite 的[只读 WAL 说明](https://www.sqlite.org/wal.html#read_only_databases)允许只读连接在可写目录创建 WAL/SHM；[文件复制说明](https://www.sqlite.org/howtocorrupt.html#_backup_or_restore_while_a_transaction_is_active)要求没有活动事务并保留配对 WAL。当前复制依赖已关闭数据库和现有排他 Profile 权，保留严格源检查；不以 immutable 忽略 WAL、原库 checkpoint、预热连接或 GC 消除变化。2026-10-05 通过公开 Artifact SH/reverify 和引擎选择，在首个 DB 前实际装载候选 SQLite 3.51.3 / `2026-03-13 10:38:09 737ae4a34738ffa0c3ff7f9bb18df914dd1cad163f28fd6b6e114a344fe6d618`，原两份维护文件顺序通过 9项84断言与15项264断言。真实 Core `Store.close` 和 Desktop owner 关闭后，没有重开原库预热；backup/inspect 保原完整字节及 WAL/SHM 缺失，已有 WAL 的提交事实、133份原草稿/unknown creation、17MiB媒体与取消无ready保持。精确输入与日志见[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)；未注入跨文件实体替换 barrier 或 scratch/lease 清理故障，不据此完成发行和三平台资格。
 
@@ -160,7 +164,6 @@ CLI/TUI v1 文件的 [caller-intents.ts](caller-intents.ts) 是维护私有结�
 
 [caller-intents.test.ts](../../test/isolated/maintenance/caller-intents.test.ts) 用 owned 临时 SQLite/profile 验证超过300KiB的真实完整请求字节、新 Store 恢复的原身份、128条/10MiB完整 JSON、重复/非法结构/超额、软硬链接/权限/no-follow、matching hash 的损坏结构不发布，以及旧 v2/v3 配置和 UI 偏好字节恢复。测试不执行原请求、不访问用户 profile/vault/Provider；CLI 实际强杀和调用者 journal 生命周期由 CLI/UI owner 独立验证，本维护证据不替代其资格。执行：`bun test packages/agent/test/isolated/maintenance/caller-intents.test.ts`。
 
-
 Desktop DB3 的 [desktop-callers.ts](desktop-callers.ts) 另核真实只读 SQLite 行。准确 application_id 为 1263888689，除原 drafts/creations/recovery_intents 外仅接纳 `CREATE TABLE caller_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)`，不凭 manifest 声明猜 schema。每行核原 SQL PK 等于 request.commandId、closed 五类 DTO/target/scope/subject/phase/draft、128 行和原 state UTF8 文本聚合16MiB。用实际 BLOB hex 核 UTF8 字节未被替换解码，非法字节拒绝；完整 bodyDigest 重算全部 request，requestDigest 仅排除 expectedStoreId/commandId 后按 canonical JSON 递归排序对象键并重算 SHA-256，文本 Unicode/CRLF 和数组顺序不改写。CLI/TUI 文件的既有元数据保存边界与此 DB3 内部证明检查分别保留。外层副本 proof 重新计算也不能掩盖内部坏 hash、scope、phase 或正文；失败不发布 ready/restore、不修改来源 Store 或驱逐原行。
 
 这些本地结构与摘要证明不成为 Service receipt、查询授权或首次 POST 权。恢复生成新 Store 时，完整原 caller 请求、单次 Plan、draft identity/revision/hash、subject 与旧 Store/Workspace/Session 都原样保留；维护不发送原请求、不重标。`coverage.profileComplete:false`、凭据/vault 排除及跨配置/Core/UI 采集非瞬时原子的边界保持。DB1/2 旧 reader 与 manifest v2/v3/v4 的物理白名单不扩大，未知 SQL 表或格式仍拒绝。
@@ -179,7 +182,6 @@ Desktop DB3 的 [desktop-callers.ts](desktop-callers.ts) 另核真实只读 SQLi
 
 取舍见[原边界与独立意图资产](../../../../.agents/notes/implemented/architecture/2026-10-04-file-recovery-boundary-and-intent-assets.md)；完整客户端实施状态仍由[完整恢复设计](../../../../.agents/notes/implemented/architecture/2026-10-03-sealed-readonly-fork-sources-and-file-restore.md)和对应 owner 维护。
 
-
 ## 原人类答案请求的独立离线资产
 
 Desktop DB5 的 [desktop-answers.ts](desktop-answers.ts) 独立核准确 `answer_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)`，必须与原 DB4 五表共同存在；manifest v7 接纳 DB5，旧 v2–v6 的准确字段、格式和物理白名单不扩大。没有新增独立 UI 文件，也不创建缺失 journal。 当前读器兼容原完整行和显式已确认 receiptVersion:1：只允许 accepted 普通审批/问答的原命令头、作用域、原卡身份与摘要，不含 answer 正文、未决或 planModeExit。维护按原 bytes 保存且不授予执行权。旧读器遇新 receiptVersion 安全拒绝（未承诺旧二进制可逆降级）。Agent 维护代码只依赖自身与 Node/Bun SQLite，不引用 Desktop/Client/CLI workspace。
@@ -191,7 +193,6 @@ Desktop DB5 的 [desktop-answers.ts](desktop-answers.ts) 独立核准确 `answer
 原 answer 表随同一私有 SQLite 的 VACUUM INTO 一致副本保存；source DB/WAL、snapshot proof、inspect 和 restore 独立核验。恢复生成新 Core Store，但 UI 的旧 Store、Session、Workspace、Interaction、Execution、Run、Command、subject、两种请求摘要、完整答案 Unicode/CRLF 与 phase 均保持。维护不执行答案、不重标身份、不恢复热 authority，不接触 Provider/vault。
 
 [真实 Node answer 资产测试](../../test/isolated/maintenance/desktop-answers.test.ts)由 [独立 fixture](../../test/isolated/maintenance/desktop-answer-assets-fixture.ts) 调用当前 Desktop PrivateData owner 写三种 unknown 答案，涵盖 312022 字节 Unicode/CRLF 正文和带 `asUserMessage` 的计划回复。使用空新增表守卫保留历史 DB5，验证 v7 备份、恢复及冷读均逐字节保留 SQL state、SQLite hash、原身份和摘要，且零 HTTP。坏 PK、摘要、phase、authority、重复 target、非法 UTF8、行／字节超额、非私有源和重算外层 proof 的坏候选均拒绝。Windows x64 以专用原生访问资产复验该文件，4 项通过，覆盖 Windows ACL 拒绝路径。
-
 
 ## MCP 选择意图的独立离线资产
 
@@ -243,7 +244,6 @@ closed document最多128条/16MiB，记录保完整原S/W/physical identity、�
 
 恢复生成新Store后保完整原bytes/IDs/subject/SHA/phase，不重标、执行或授予POST/批准/Vault权限。当前 [资产测试](../../test/isolated/maintenance/caller-intents.test.ts) 与 [CLI契约](../../../../apps/cli/test/isolated/caller-auth-contract.test.ts)验证实际A→B和HTTP前Store/subject拒绝；维护不复制owned凭据。当前协议与客户端分别由[认证active](../../../../docs/active/mcp-authentication.md)和[CLI owner](../../../../apps/cli/README.md)维护。
 
-
 ## Desktop DB6 与 manifest v14
 
 [assets.ts](assets.ts)核 application_id 1263888689 与 DB6 原六表加准确 configuration_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)、model_routes(store_id TEXT NOT NULL,session_id TEXT NOT NULL,model_id TEXT NOT NULL,PRIMARY KEY(store_id,session_id))。[独立 codec](desktop-configurations.ts)只依赖 Agent/Node/Bun：逐行核原 UTF8、PK、128行/16MiB、全部闭合 input/state/readSet/operation、明确字符串 enum、原 command/store/observation 与 pending phase；禁止 secret/opaqueRef/路径 authority/配置 effort。route 只含有效 Store/Session/model ID，不承载执行权。未知或坏行拒绝发布，原字节不清理。用户级 `contextWindow` 和 `providerEfforts` 只接收[与写入端相同的有限变动字段](../config/model-settings.ts)，核对原操作和只读结果查询身份，禁止携带 Workspace 或其他字段。连接请求的 `initialModelSettings`、`modelChanges` 和 `effortChoices` 也按相同校验规则核对名称、可选新模型 ID（newName）、可选模型别名、启用值、上下文和操作归属，只随原请求恢复，不触发写入。[配置备份测试](../../test/isolated/maintenance/desktop-configurations.test.ts)覆盖原 ID 保留和无效参数拒绝。
@@ -253,7 +253,6 @@ DB6 的[caller reader](desktop-callers.ts)独立重算完整 body/request SHA，
 备份和恢复随同私有 SQLite 保存原配置查询元数据、Session 模型偏好与完整 caller 请求。新 Core Store 不重标原 Store/Session/command/readSet，不把旧配置行当热 POST 权，临时页面档位不额外写入 route。[历史 Node DB6 验证](../../test/isolated/maintenance/desktop-configurations.test.ts)通过当前 Desktop owner 写入，在 owner 关闭并取得排他 profile 权后，仅移除确认为空的 DB7 MCP 表，得到真实 DB6 物理格式；测试断言公共 create/inspect/restore、新 Store 冷读保原字段与完整 ultar/minimal 请求、HTTP零，以及秘密/错误 enum 类型、重算内部SHA的数组effort、坏UTF8/route、旧manifest伪装拒绝。历史 DB5/6 tests 用[明确空表守卫](../../test/isolated/maintenance/assets-fixture.ts)，不丢弃有内容的新表；完整当前 DB7 维护测试见下一节。资格限本机离线私有资产，不代 Native在线回执、付费模型或其他平台验收。
 
 2026-10-16 在 Windows x64／Bun 1.4.2 对本次六档参数工作树执行 [SQLite caller 测试](../../test/isolated/maintenance/caller-effort.test.ts)，3项／43断言通过：六档及旧 none/minimal 的 start/follow-up 原字节保留、历史 grammar 拒绝 effort，以及重算摘要后的非法值拒绝。上述完整 Node DB6 测试修正临时路径和文件 URL 后，2项均在原夹具缺少 Windows 原生访问组件时以 `windows_access_asset_unavailable` 结束，未进入备份断言；本次不据此宣称完整 Windows 备份恢复已验证。
-
 
 ## Desktop DB7 与 manifest v15
 
@@ -268,7 +267,6 @@ Desktop Native MCP 的原请求现在是私有 DB7 的独立 `mcp_intents(comman
 同表另接受显式全局 `{version:2,scope:user,subjectId,request,bodySha256,requestSha256,phase}`，request 恰 `{storeId,commandId,expectedReadSet,operation}`，不含 Session／Workspace。read-set 为 SHA-256，operation 使用用户 MCP 有限闭合 grammar，秘密、URL 认证参数和任意原 JSON 拒绝；body 摘要覆盖完整请求，request 摘要仅排除 storeId／commandId。两个版本按每行 16MiB 验证（无跨历史累计上限），manifest 仍按实际资产使用 v15／v16，创建／inspect／restore 保同一版本与原字节。Native v2 冷行保持已严格保存的 completed／failed／cancelled，未决行只投影 unknown；恢复不自动 GET／POST，查回必须使用原 ID。原 v1 请求与恢复规则保持，项目记录不因出现在同表而成为全局配置或取得新 authority。
 
 DB7 维护核 SQL PK、精确字段、类型、枚举、摘要、重复 Command、最多 128 行/16MiB，以及原 SQL TEXT 的 BLOB hex 与 UTF8 全字节一致性。未知状态、损坏字节或秘密字段拒绝整份备份，不删除或修复。创建、检查与恢复核同一 grammar 并保原 state 字节；恢复后的旧 Store 请求只供冷读事实，不构成当前 Service receipt、POST 权限或自动重放。历史 Node fixture 仅在 owner 关闭、取得排他 profile 权且新表确认为空后物理降版，不删除真实新资产。独立 [DB7 验证](../../test/isolated/maintenance/desktop-mcp.test.ts) 覆盖十二动作、原请求与前 carrier、损坏枚举/secret/UTF8，以及实际 Node DB7 的 v15 backup/inspect/新 Store restore。
-
 
 ## Profile MCP 配置资产与 manifest v16
 
@@ -317,7 +315,6 @@ macOS真实代码版本链另由未修改的包内 `bin/kite maintenance backup/
 [真实 GC／离线 argv 测试](../../test/isolated/maintenance/gc.test.ts)用选定SQLite3.51.3核原owner busy／Store／宽限／引用／备份／Core字节、hostile预检零SQL和文件删除、取消，以及实际Runtime完成正文和同空间Fork清理、外部关系拒绝、原回执与去重／迟到新建封锁、未知Execution原证据完整保留。测试只推进维护时钟，不改真实mtime／ctime。当前 macOS证据覆盖POSIX端口；Windows GC原对象端口已接源码、原生验收未运行，详见上节。新增实际Runtime单组测试核live Fork空历史祖先保留、最后依赖删除后同批清链、原delete receipt／控制快照／digest及其他空间登记保留、unknown组Core完整bytes不变。macOS installed Native／登记前门的实际 DB8／v17 五项常用维护、过期 GC 的安装包 Host 选择器范围见[Native owner](../../../../apps/desktop/docs/native-release.md#macos-安装版离线维护)。DB9 原代码回退的本机有限运行边界另见[Native owner](../../../../apps/desktop/docs/native-release.md#真实代码升级与冷回退)；其余恢复发布窗口与完整W19／三平台资格仍按[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)闭合；新基线前版样本的当前适用范围归[release control](../../../../docs/active/release-control.md#sqlite-与可选能力)。
 
 模型运行配置现由 Service 唯一读取用户根目录 `~/.kite-code/kite-code.jsonc`，不属于 Profile 备份资产。这里保留的 `config.jsonc` 采集/恢复仅用于原 Profile 资产与已有清单兼容，不被当前 Service 解析；恢复 Profile 不覆盖或迁移全局用户文件，也不授予凭据。决定见[单用户配置 Note](../../../../.agents/notes/implemented/architecture/2026-10-15-single-user-configuration.md)。
-
 
 ## Desktop DB10 与 manifest v19
 

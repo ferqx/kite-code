@@ -9,6 +9,7 @@ import {
 } from '../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../src/artifacts';
 import { runFileEffects } from '../../../src/run-file-effects';
+import { createAgentLoopScheduler } from '../../../src/run-loop-scheduler';
 import { openAgentLoopThread } from '../../../src/run-loop-thread';
 import { publishBody, sealSource } from '../../../src/runtime/model-storage';
 import { openSqliteStore } from '../../../src/sqlite';
@@ -110,9 +111,14 @@ test('bounded Artifact streams publish and verify more than the old whole-blob l
   }
 });
 
-test('Run file work round trips bytes while SQL retains scoped admission and registration', async () => {
+test.each([
+  'dedicated',
+  'scheduled',
+])('%s: Run file work round trips bytes while SQL retains scoped admission and registration', async (mode) => {
   const { artifacts, input, store, root, close } = await fixture(true);
-  const worker = openAgentLoopThread({ sessionId: input.sessionId, runId: 'fixture-run' });
+  const scheduler = mode === 'scheduled' ? createAgentLoopScheduler() : undefined;
+  const worker =
+    scheduler?.open() ?? openAgentLoopThread({ sessionId: input.sessionId, runId: 'fixture-run' });
   let reader: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   const content = Buffer.from('UTF-8 存档\n'.repeat(9_000));
   const cancellation = new AbortController();
@@ -168,6 +174,7 @@ test('Run file work round trips bytes while SQL retains scoped admission and reg
   } finally {
     try {
       await Promise.all([worker.close(), reader?.close()]);
+      await scheduler?.close();
     } finally {
       await close();
     }
@@ -244,3 +251,53 @@ test('formal file worker stores only compressed model text and verifies cold log
     await close();
   }
 });
+
+test('file workers are shared between bursts, never across busy Runs, and retire while a Run waits', async () => {
+  const f = await fixture(true);
+  const scheduler = createAgentLoopScheduler();
+  const parent = scheduler.open();
+  const child = scheduler.open();
+  const observed: Worker[] = [];
+  const exited = new Set<Worker>();
+  const post = Worker.prototype.postMessage;
+  try {
+    const content = Buffer.from('verified physical bytes');
+    const ref = await f.artifacts.publish({ ...f.input, content });
+    const work = {
+      kind: 'read-artifact' as const,
+      profilePath: join(f.root, 'new'),
+      hash: ref.hash,
+      size: ref.size,
+    };
+    Worker.prototype.postMessage = function (message, options) {
+      if (message?.kind === 'file-effect') {
+        observed.push(this);
+        this.addEventListener('close', () => exited.add(this), { once: true });
+      }
+      return post.call(this, message, Array.isArray(options) ? { transfer: options } : options);
+    };
+    expect(Buffer.from(await parent.fileWork(work))).toEqual(content);
+    expect(Buffer.from(await child.fileWork(work))).toEqual(content);
+    expect(observed[1]).toBe(observed[0]);
+    const reads = await Promise.all([parent.fileWork(work), child.fileWork(work)]);
+    expect(reads.map((bytes) => Buffer.from(bytes))).toEqual([content, content]);
+    expect(observed[2]).not.toBe(observed[3]);
+    const deadline = Date.now() + 5000;
+    while (exited.size < 2 && Date.now() < deadline) await Bun.sleep(25);
+    expect(exited.size).toBe(2);
+    expect(Buffer.from(await child.fileWork(work))).toEqual(content);
+    expect(exited.has(observed[4]!)).toBe(false);
+    await child.close();
+    await expect(child.fileWork(work)).rejects.toThrow('agent_loop_thread_unavailable');
+    const lastExit = Promise.withResolvers<void>();
+    observed[4]!.addEventListener('close', () => lastExit.resolve(), { once: true });
+    await parent.close();
+    await lastExit.promise;
+    expect(exited.size).toBe(3);
+  } finally {
+    Worker.prototype.postMessage = post;
+    await Promise.all([parent.close(), child.close()]);
+    await scheduler.close();
+    await f.close();
+  }
+}, 15000);

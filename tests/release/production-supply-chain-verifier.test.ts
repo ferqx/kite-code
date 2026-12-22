@@ -100,7 +100,7 @@ function writeTarOctal(buffer: Buffer, offset: number, length: number, value: nu
   buffer[offset + length - 1] = 0;
 }
 
-function fixture(platform: ProductionArtifactPlatform = 'linux-x64') {
+function fixture(platform: ProductionArtifactPlatform = 'macos-arm64') {
   const root = mkdtempSync(join(tmpdir(), 'kite-production-supply-chain-'));
   const paths = {
     payload: join(root, `kite-${platform}.tar.gz`),
@@ -167,7 +167,6 @@ function fixture(platform: ProductionArtifactPlatform = 'linux-x64') {
         maxAgeSeconds: 3_600,
         requiredRouteIdentity: sha256('provider-policy'),
         requiredPlatformIdentity: {
-          'linux-x64': 'ubuntu-24.04-x64',
           'macos-arm64': 'macos-15-arm64',
           'windows-x64': 'windows-2025-x64',
         }[platform],
@@ -194,7 +193,6 @@ function fixture(platform: ProductionArtifactPlatform = 'linux-x64') {
     runtimeSchemaVersion: 21,
     supportedPlatforms: [
       {
-        'linux-x64': 'ubuntu-24.04-x64',
         'macos-arm64': 'macos-15-arm64',
         'windows-x64': 'windows-2025-x64',
       }[platform],
@@ -368,7 +366,7 @@ function fixture(platform: ProductionArtifactPlatform = 'linux-x64') {
           gh: 'C:\\Program Files\\GitHub CLI\\gh.exe',
           cosign: 'C:\\Program Files\\GitHub CLI\\gh.exe',
           codesign: 'C:\\Program Files\\GitHub CLI\\gh.exe',
-          spctl: 'C:\\Program Files\\GitHub CLI\\GH.exe',
+          spctl: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe',
           pwsh: 'C:\\Program Files\\GitHub CLI\\gh.exe',
         }
       : {
@@ -379,25 +377,23 @@ function fixture(platform: ProductionArtifactPlatform = 'linux-x64') {
           pwsh: '/usr/bin/true',
         };
   const nativeSigner =
-    platform === 'linux-x64'
-      ? ({ platform, kind: 'github_actions_keyless' } as const)
-      : platform === 'macos-arm64'
-        ? ({
-            platform,
-            kind: 'apple_developer_id',
-            teamId: 'ABCDEFGHIJ',
-            certificateSha256: sha256('trusted-mac-leaf').replace('sha256:', '').toUpperCase(),
-            notarizationRequired: true,
-          } as const)
-        : ({
-            platform,
-            kind: 'authenticode',
-            signerCertificateSha256: 'A'.repeat(64),
-            signerSpkiSha256: 'B'.repeat(64),
-            trustedRootCertificateSha256: 'C'.repeat(64),
-            timestampCertificateSha256: 'D'.repeat(64),
-            timestampRequired: true,
-          } as const);
+    platform === 'macos-arm64'
+      ? ({
+          platform,
+          kind: 'apple_developer_id',
+          teamId: 'ABCDEFGHIJ',
+          certificateSha256: sha256('trusted-mac-leaf').replace('sha256:', '').toUpperCase(),
+          notarizationRequired: true,
+        } as const)
+      : ({
+          platform,
+          kind: 'authenticode',
+          signerCertificateSha256: 'A'.repeat(64),
+          signerSpkiSha256: 'B'.repeat(64),
+          trustedRootCertificateSha256: 'C'.repeat(64),
+          timestampCertificateSha256: 'D'.repeat(64),
+          timestampRequired: true,
+        } as const);
   const input: ProductionSupplyChainCliInput = {
     expected: identity(),
     platform,
@@ -563,7 +559,13 @@ describe('production supply-chain command builders', () => {
         KITE_RELEASE_COMMIT: expected.commit,
         KITE_RELEASE_RUN_ID: expected.runId,
         KITE_RELEASE_RUN_ATTEMPT: String(expected.runAttempt),
-        KITE_RELEASE_PLATFORM: 'linux-x64',
+        KITE_RELEASE_PLATFORM: 'macos-arm64',
+        KITE_RELEASE_MACOS_TEAM_ID: 'ABCDEFGHIJ',
+        KITE_RELEASE_MACOS_CERTIFICATE_SHA256: 'A'.repeat(64),
+        KITE_RELEASE_PLATFORM_VERIFIER_PATH: value.input.tools.platformVerifier!.path,
+        KITE_RELEASE_PLATFORM_VERIFIER_SHA256: value.input.tools.platformVerifier!.sha256,
+        KITE_RELEASE_MACOS_POLICY_VERIFIER_PATH: value.input.tools.macosPolicyVerifier!.path,
+        KITE_RELEASE_MACOS_POLICY_VERIFIER_SHA256: value.input.tools.macosPolicyVerifier!.sha256,
         KITE_RELEASE_PAYLOAD: value.paths.payload,
         KITE_RELEASE_NATIVE_LAUNCHER: value.paths.nativeLauncher,
         KITE_RELEASE_MANIFEST: value.paths.manifest,
@@ -598,7 +600,6 @@ describe('production supply-chain command builders', () => {
 
 function dependencies(value: ReturnType<typeof fixture>, commands: string[][]) {
   const runtime = {
-    'linux-x64': { platform: 'linux' as const, arch: 'x64' },
     'macos-arm64': { platform: 'darwin' as const, arch: 'arm64' },
     'windows-x64': { platform: 'win32' as const, arch: 'x64' },
   }[value.input.platform];
@@ -682,7 +683,7 @@ describe('production supply-chain admission verifier skeleton', () => {
         },
       });
       expect(commands.filter((command) => command.includes('attestation'))).toHaveLength(11);
-      expect(commands.filter((command) => command.includes('verify-blob'))).toHaveLength(2);
+      expect(commands.filter((command) => command.includes('verify-blob'))).toHaveLength(1);
       expect(commands.flat().join(' ')).toContain(join('nativeLauncher', 'kite'));
       expect(commands.flat().join(' ')).not.toContain(value.paths.nativeLauncher);
     } finally {
@@ -779,10 +780,7 @@ describe('production supply-chain admission verifier skeleton', () => {
         verifyProductionSupplyChainAdmission(value.input, {
           ...base,
           execute(command) {
-            if (
-              command.includes('verify-blob') &&
-              basename(command.at(-1) ?? '') === basename(value.paths.nativeLauncher)
-            ) {
+            if (command.includes('--assess')) {
               return { exitCode: 1, stdout: '', stderr: 'invalid signature' };
             }
             return base.execute(command);
@@ -873,7 +871,7 @@ describe('production supply-chain admission verifier skeleton', () => {
       writeFileSync(
         value.paths.payload,
         tarGz([
-          { path: PRODUCTION_NATIVE_LAUNCHER_ARCHIVE_PATH_['linux-x64'], bytes: launcher },
+          { path: PRODUCTION_NATIVE_LAUNCHER_ARCHIVE_PATH_['macos-arm64'], bytes: launcher },
           { path: 'pax-header', bytes: new TextEncoder().encode('path=kite/bin/kite'), type: 'x' },
         ]),
       );
@@ -884,7 +882,7 @@ describe('production supply-chain admission verifier skeleton', () => {
       writeFileSync(
         value.paths.payload,
         tarGz([
-          { path: PRODUCTION_NATIVE_LAUNCHER_ARCHIVE_PATH_['linux-x64'], bytes: launcher },
+          { path: PRODUCTION_NATIVE_LAUNCHER_ARCHIVE_PATH_['macos-arm64'], bytes: launcher },
           { path: 'kite/bin//', type: '5' },
         ]),
       );
@@ -895,7 +893,7 @@ describe('production supply-chain admission verifier skeleton', () => {
       writeFileSync(
         value.paths.payload,
         tarGz([
-          { path: PRODUCTION_NATIVE_LAUNCHER_ARCHIVE_PATH_['linux-x64'], bytes: launcher },
+          { path: PRODUCTION_NATIVE_LAUNCHER_ARCHIVE_PATH_['macos-arm64'], bytes: launcher },
           { path: 'kite/bin/./kite', bytes: new TextEncoder().encode('attacker-launcher') },
         ]),
       );

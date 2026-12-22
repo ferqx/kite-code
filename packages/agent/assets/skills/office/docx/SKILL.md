@@ -9,13 +9,17 @@ description: "Create, inspect, or revise editable Word documents (.docx) in Kite
 
 ## Kite runtime
 
+To continue editing an earlier delivery from this session, use the document helper in a standalone Shell command: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" history --input latest` (PowerShell prefix: `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER`). Page with next if needed. Select the matching fileId by name and time. Ask if ambiguous. Use the same prefix with `checkout --input <fileId>` for ordinary edits. It prefers the latest saved workspace file, including local edits, and falls back to the archive only if missing. Honor an explicitly supplied current file or new upload first. Only for explicit restoration or a specific archived version, use `checkout --input <fileId> --mode archived`. Work on the returned scratch draft, preserve local changes and publish under a new name. For exact restoration publish the unchanged draft. On document_version_conflict or an unverified source, stop and explain that nothing was published. The latest local contents are unknown. Omit stale draft values and ask whether to retry from the latest saved file. Never bypass it by copying, staging or switching to the archive.
+
+For every generation, editing, validation and preview command set the `exec_command` **workdir** field to the literal `$KITE_SCRATCH_DIR` (also on PowerShell). This keeps relative files and shell here-documents in task scratch. Use `$KITE_WORKSPACE_DIR` (PowerShell `$env:KITE_WORKSPACE_DIR`) for original workspace paths and final destinations. Omit workdir for the separate delivery command.
+
 Kite provides the bundled `officecli` on the Shell PATH. Start with the document operation. Use the actual Shell dialect and version shown in the Shell tool description.
 
-- **Use a workspace copy for edits.** Inspect the supplied file and honor the requested selection and template. Create a separate named copy in the workspace for changes. Keep intermediate documents and operation files there. Each Shell call starts with fresh process state, so define variables again and reopen the saved copy by path.
-- **Use standalone commands by default.** Set `$env:OFFICECLI_NO_AUTO_RESIDENT = '1'` in PowerShell or `export OFFICECLI_NO_AUTO_RESIDENT=1` in Git Shell and other POSIX shells in each call that edits the file. Group related edits with `officecli batch "$FILE" --input "$OPS" --json` and a UTF-8 JSON operation file. This avoids native argument quoting issues with multiline text, non-ASCII text and formulas. If a task explicitly requires a resident session, open, edit, save and close it in the same Shell call. Check the exit status and batch result before proceeding.
-- **Deliver the verified file.** Keep the saved final file in the workspace or at the user's requested location. Run `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER stage --input $FILE` in PowerShell or `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input "$FILE"` in Git Shell and POSIX shells. The successful call queues the file card and returns `absolutePath` and `markdownTarget` for the saved file. Write `[filename](<markdownTarget>)` using the returned Markdown path verbatim. If the helper is unavailable, follow the Shell delivery instructions. Keep previews, operation files and drafts in the workspace.
+- **Work in scratch.** Inspect the supplied file and honor the requested selection and template. Create or copy the editable document under `$KITE_SCRATCH_DIR` (PowerShell `$env:KITE_SCRATCH_DIR`). Preserve the original. Use distinct names for concurrent drafts. Keep scripts, previews, retries and any operation files there. Each Shell call starts fresh. Resolve the variable again and confirm the draft exists before resuming. If unavailable, keep all intermediate work in a single call using its private temporary directory. Never fall back to the workspace for drafts.
+- **Use standalone commands by default.** Set `$env:OFFICECLI_NO_AUTO_RESIDENT = '1'` in PowerShell or `export OFFICECLI_NO_AUTO_RESIDENT=1` in Git Shell and other POSIX shells in each call that edits the file. Group related edits with `officecli batch "$FILE" --json` using UTF-8 JSON on stdin. For large or replayable batches use `--input` with a unique file in scratch. This avoids native argument quoting issues with multiline text, non-ASCII text and formulas. If a task explicitly requires a resident session, open, edit, save and close it in the same Shell call. Check the exit status and batch result before proceeding.
+- **Publish once.** After validation, run a separate Shell call without workdir. Use the actual top-level scratch filename and final workspace filename (bare names, no directories). POSIX: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'review.docx' --out 'review.docx'`. PowerShell: `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER publish --input 'review.docx' --out 'review.docx'`. This saves and delivers the same verified bytes. Do not copy first or stage again. Existing targets are preserved. On failure check the final path before retrying. For an already saved file or an explicitly authorized different destination, use `stage --input` on the durable file only. Report the returned `absolutePath` using `[filename](<markdownTarget>)` verbatim.
 - **Check what is available.** Use `officecli help` for uncertain flags and check exit status or JSON instead of matching localized messages. Match the requested document language and formats. Use the available preview or viewer when visual verification is needed. Report the checks you actually ran.
-- **Verify recovery before retrying.** If a call times out or encounters a file lock, inspect the original Shell result. Resume from the last confirmed workspace file once the process has stopped and the file is available.
+- **Verify recovery before retrying.** If a call times out or encounters a file lock, inspect the original Shell result. Resume from the last confirmed scratch file once the process has stopped and the file is available.
 
 ## ⚠️ Help-First Rule
 
@@ -40,11 +44,11 @@ docx paths contain `[]`; some prop values contain `$`. Both are shell metacharac
 
 1. **Shell.** ALWAYS quote element paths: `"/body/p[1]"`, not `/body/p[1]` (zsh/bash glob `[N]`). Single-quote any value containing `$`: `--prop text='$50M'` — at any length, the whole value inside one pair of single quotes. Unquoted `$50M` is stripped to `M`; mixing `'…$var…'` and `"…$50…"` on one long string is where the `$50` silently vanishes.
 2. **CLI (`text=`).** The two-char escapes `\n`, `\v` and `\t` ARE interpreted in `--prop text=` (same rule as pptx): `\n` starts a **new paragraph** (each new `<w:p>` inherits the source paragraph's style), `\v` is a **soft line break** within one paragraph (`<w:br/>`), `\t` a `<w:tab/>`. Double the backslash (`\\n`) for a literal backslash-n (rarely wanted). Row-level table shortcuts `c1…cN` are the exception: there `\n` is a `<w:br/>` line break inside the cell (see recipe (e)).
-3. Write batch text in a UTF-8 JSON file with JSON escapes for newlines and control characters. Check the result with `view text` and the relevant element before publishing.
+3. Send batch text as UTF-8 JSON on stdin with JSON escapes for newlines and control characters. Check the result with `view text` and the relevant element before publishing.
 
 If in doubt, `view text` after writing and compare character-for-character.
 
-Check the exit code after each command or batch. After adding a style, table, TOC or section break, inspect the element with `get` before depending on it. In the Bash recipes below, `"$FILE"` is the path to your workspace copy. Use PowerShell syntax for shell-specific constructs when that is the active Shell.
+Check the exit code after each command or batch. After adding a style, table, TOC or section break, inspect the element with `get` before depending on it. In the Bash recipes below, `"$FILE"` is the path to your scratch copy. Use PowerShell syntax for shell-specific constructs when that is the active Shell.
 
 ## Requirements for Outputs
 
@@ -80,7 +84,7 @@ If any fails, STOP and fix before declaring done.
 
 Six steps. Every non-trivial build follows this shape.
 
-1. Create the new workspace file with `officecli create "$FILE"` or copy the supplied document before editing.
+1. Create the new scratch file with `officecli create "$FILE"` or copy the supplied document before editing.
 2. **Orient.** Existing file: `officecli view "$FILE" outline` — heading tree, section count, whether a TOC / watermark / tracked changes already exist. Never edit blind.
 3. **Build incrementally.** Structural first, content next, formatting last: styles & numbering defs → sections / page setup → headings & body → tables / images / fields / TOC → headers / footers → comments. After each structural op, `get` it back before stacking on top.
 4. **Format to spec.** Explicit heading sizes, spacing, widths, alignment, tabs, list indents — formatting is part of the deliverable, not optional polish.
@@ -89,37 +93,39 @@ Six steps. Every non-trivial build follows this shape.
 
 ## Quick Start
 
-Save this UTF-8 operation array as `docx-ops.json` in the workspace. Adapt the content to the task.
-
-```json
-[
-  {"command":"add","parent":"/body","type":"paragraph","props":{"text":"季度回顾","style":"Heading1","size":"20pt"}},
-  {"command":"add","parent":"/body","type":"paragraph","props":{"text":"本季度完成了三项交付。","size":"11pt"}}
-]
-```
-
-In PowerShell, check the exit code after each OfficeCLI command.
+Adapt the following content to the task. These examples create a fresh scratch document. Use a new name if a draft already exists.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $env:OFFICECLI_NO_AUTO_RESIDENT = '1'
-$FILE = 'review.docx'
+$FILE = Join-Path $env:KITE_SCRATCH_DIR 'review.docx'
 officecli create $FILE
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-officecli batch $FILE --input docx-ops.json --json
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@'
+[
+  {"command":"add","parent":"/body","type":"paragraph","props":{"text":"季度回顾","style":"Heading1","size":"20pt"}},
+  {"command":"add","parent":"/body","type":"paragraph","props":{"text":"本季度完成了三项交付。","size":"11pt"}}
+]
+'@ | officecli batch $FILE --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 officecli validate $FILE --json
 exit $LASTEXITCODE
 ```
 
-In Git Shell or another POSIX shell, chain the successful steps.
+In Git Shell or another POSIX shell:
 
 ```bash
 export OFFICECLI_NO_AUTO_RESIDENT=1
-FILE="review.docx"
-officecli create "$FILE" &&
-  officecli batch "$FILE" --input docx-ops.json --json &&
-  officecli validate "$FILE" --json
+FILE="${KITE_SCRATCH_DIR:?}/review.docx"
+officecli create "$FILE" || exit $?
+officecli batch "$FILE" --json <<'JSON' || exit $?
+[
+  {"command":"add","parent":"/body","type":"paragraph","props":{"text":"季度回顾","style":"Heading1","size":"20pt"}},
+  {"command":"add","parent":"/body","type":"paragraph","props":{"text":"本季度完成了三项交付。","size":"11pt"}}
+]
+JSON
+officecli validate "$FILE" --json
 ```
 
 Confirm the batch results and reopen the saved document with `officecli view "$FILE" outline` before delivery.
@@ -455,7 +461,7 @@ Borders use the format `style;size;color;space`: `single;4;FF0000;1`. Hex colors
 3. `officecli view "$FILE" text --max-lines 400` — typos, stray `\$`/`\t`/`\n` literals, placeholder tokens.
 4. Run `officecli validate "$FILE" --json` on the saved file and inspect the result.
 5. When a viewer is available, check pagination, margins, tables, headings and footers. Use HTML for a structural check if the renderer is unavailable. Describe any layout that you could only check structurally.
-6. Fix issues on the workspace copy and recheck the affected content before delivery.
+6. Fix issues on the scratch copy and recheck the affected content before delivery.
 
 ### Checks before delivery
 

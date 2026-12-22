@@ -350,6 +350,13 @@
   --prompt-toggle-gap: 8px;
   min-width: 0;
 }
+.kite-client .prompt-comments > p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kite-client .prompt-with-comments > * + .prompt-comments {
+  margin-top: 8px;
+}
 .kite-client .prompt-markdown-viewport {
   max-height: var(--prompt-collapsed-height);
   overflow: clip;

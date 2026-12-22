@@ -97,10 +97,7 @@ export interface UserMcpManagementOptions {
     | 'limits'
     | 'networkPolicy'
   >;
-  stdio?: Pick<
-    McpStdioPortOptions,
-    'guardianPath' | 'bunExecutable' | 'limits' | 'controlBase' | 'linux'
-  >;
+  stdio?: Pick<McpStdioPortOptions, 'guardianPath' | 'bunExecutable' | 'limits' | 'controlBase'>;
   oauth?: Partial<
     Pick<McpOAuthSessionOptions, 'openBrowser' | 'network' | 'callbackTimeoutMs' | 'now'>
   >;

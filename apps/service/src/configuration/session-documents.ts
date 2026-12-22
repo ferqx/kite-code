@@ -1,0 +1,139 @@
+import { createHash } from 'node:crypto';
+import { open, writeFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import type { AgentRuntime } from '@kite-ai/agent';
+import type { JobContext } from '@kite-ai/agent/extensions';
+
+import { type DocumentScope, localDocument, prefixes } from './document-origin';
+export function sessionDocumentRequest(command: string) {
+  const prefix = prefixes.find((value) => command.trim().startsWith(value));
+  if (!prefix) return;
+  const match =
+    /^(history|checkout) --input (['"]?)(latest|[a-f0-9]{64})\2(?: --mode (latest|archived|specific))?$/.exec(
+      command.trim().slice(prefix.length),
+    );
+  if (!match || (match[1] === 'checkout' && match[3] === 'latest')) return;
+  if (match[1] === 'history' && match[4]) return;
+  return { kind: match[1]!, id: match[3]!, ...(match[4] ? { mode: match[4] } : {}) };
+}
+
+/** Only the exact approved request can materialize a previous delivery for this Job. */
+export async function prepareSessionDocument(
+  runtime: Pick<
+    AgentRuntime,
+    'queryOutputFiles' | 'resolveOutputFile' | 'readArtifactStream' | 'getExecution' | 'getRun'
+  >,
+  context: JobContext,
+  scope: DocumentScope,
+  temp: string,
+  command: string,
+) {
+  const request = sessionDocumentRequest(command);
+  if (!request) return;
+  const { signal, sessionId } = context;
+  const source = { expectedStoreId: scope.expectedStoreId, subjectId: scope.subjectId, sessionId };
+  let beforeKey: string | undefined;
+  const metadata = join(temp, 'session-document.json');
+  do {
+    signal.throwIfAborted();
+    const page = await runtime.queryOutputFiles({
+      ...source,
+      limit: 20,
+      beforeKey,
+      includeContentHash: true,
+    });
+    const entries = page.items.filter(
+      (item) =>
+        item.sessionId === sessionId &&
+        item.storeId === source.expectedStoreId &&
+        item.locator.kind === 'delivery',
+    );
+    if (request.kind === 'history' && request.id === 'latest') {
+      await writeFile(
+        metadata,
+        JSON.stringify({
+          items: entries.map(({ name, fileId, publishedAt, contentHash, size }) => ({
+            name,
+            fileId,
+            publishedAt,
+            contentHash,
+            size,
+          })),
+          next: page.nextCursor ? entries.at(-1)?.fileId : undefined,
+        }),
+        { flag: 'wx', mode: 0o600, signal },
+      );
+      return;
+    }
+    const item = entries.find((entry) => entry.fileId === request.id);
+    if (item && request.kind === 'history') {
+      request.id = 'latest';
+      if (!page.nextCursor) break;
+    } else if (item) {
+      const record = await runtime.resolveOutputFile({ ...source, target: item });
+      const ref = record.reference;
+      if (
+        ref.sessionId !== sessionId ||
+        ref.storeId !== scope.expectedStoreId ||
+        ref.subjectId !== scope.subjectId ||
+        ref.scope.kind !== 'session' ||
+        ref.scope.id !== sessionId ||
+        record.fileId !== request.id ||
+        ref.hash !== item.contentHash ||
+        ref.size !== item.size ||
+        BigInt(ref.size) > 256n * 1024n * 1024n
+      )
+        throw Error('session_document_mismatch');
+      const local =
+        !request.mode || request.mode === 'latest'
+          ? await localDocument(runtime, scope, sessionId, record, signal)
+          : undefined;
+      const target = join(temp, 'session-document.bin');
+      if (local?.bytes) await writeFile(target, local.bytes, { flag: 'wx', mode: 0o600, signal });
+      else {
+        const stream = await runtime.readArtifactStream({
+          ...source,
+          scope: ref.scope,
+          refId: ref.id,
+          signal,
+        });
+        const file = await open(target, 'wx', 0o600);
+        const hash = createHash('sha256');
+        let count = 0;
+        try {
+          for await (const chunk of stream.content) {
+            signal.throwIfAborted();
+            count += chunk.byteLength;
+            if (count > Number(ref.size)) throw Error('session_document_mismatch');
+            hash.update(chunk);
+            await file.writeFile(chunk);
+          }
+          if (count !== Number(ref.size) || hash.digest('hex') !== ref.hash)
+            throw Error('session_document_mismatch');
+        } finally {
+          await file.close();
+        }
+      }
+      const extension = extname(item.name);
+      const draft = `version-${item.fileId}${/^\.[a-z0-9]{1,12}$/i.test(extension) ? extension : '.bin'}`;
+      await writeFile(
+        metadata,
+        JSON.stringify({
+          fileId: item.fileId,
+          name: item.name,
+          sha256: local?.hash ?? ref.hash,
+          baseHash: local?.hash ?? ref.hash,
+          archivedHash: ref.hash,
+          source: local?.bytes ? 'workspace' : 'archive',
+          modifiedSinceDelivery: local?.bytes ? local.hash !== ref.hash : undefined,
+          localMissing: local?.hash === null,
+          draft,
+        }),
+        { flag: 'wx', mode: 0o600, signal },
+      );
+      return;
+    }
+    beforeKey = page.nextCursor;
+  } while (beforeKey);
+  throw Error('session_document_not_found');
+}

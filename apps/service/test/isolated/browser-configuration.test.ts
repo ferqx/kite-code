@@ -35,7 +35,6 @@ function assets(root: string): NativeBrowserTransportOptions {
   return {
     executable,
     browserPath: executable,
-    linux: { bubblewrapPath: executable, initExecutable: executable },
     darwin: { guardianPath: executable, bunExecutable: executable },
     runtimeDirectory: join(root, 'private-browser'),
   };

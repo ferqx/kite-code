@@ -38,7 +38,7 @@ const keys = (value: unknown, expected: string[]) =>
   );
 const integer = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
-function native(value: NativeProcessObservation, version: 1 | 2) {
+function native(value: NativeProcessObservation) {
   return (
     keys(value, [
       'collector',
@@ -48,18 +48,14 @@ function native(value: NativeProcessObservation, version: 1 | 2) {
       'fileDescriptors',
       'unavailable',
     ]) &&
-    value.collector === (version === 1 ? 'darwin-libproc' : 'linux-procfs') &&
+    value.collector === 'darwin-libproc' &&
     integer(value.pid) &&
     value.pid > 0 &&
     integer(value.parentPid) &&
     integer(value.fileDescriptors) &&
     keys(value.startIdentity, ['kind', 'value']) &&
-    value.startIdentity?.kind ===
-      (version === 1 ? 'darwin-start-time' : 'linux-boot-start-ticks') &&
-    (version === 1
-      ? /^[1-9][0-9]*:(?:0|[1-9][0-9]{0,5})$/
-      : /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:[1-9][0-9]*$/
-    ).test(value.startIdentity.value) &&
+    value.startIdentity?.kind === 'darwin-start-time' &&
+    /^[1-9][0-9]*:(?:0|[1-9][0-9]{0,5})$/.test(value.startIdentity.value) &&
     Array.isArray(value.unavailable) &&
     value.unavailable.length === 0
   );
@@ -91,8 +87,8 @@ function sample(value: NativeProcessResources, pid: number, ownerPid: number, ve
     value.unsupported.join(',') === 'activeResources,handles' &&
     Array.isArray(value.unavailable) &&
     value.unavailable.length === 0 &&
-    native(value.before, version) &&
-    native(value.after, version) &&
+    native(value.before) &&
+    native(value.after) &&
     value.before.pid === pid &&
     value.after.pid === pid &&
     value.before.parentPid === ownerPid &&
@@ -113,7 +109,7 @@ export function verifyPairedServiceResources(
   },
 ): string[] {
   try {
-    const version = expected.platform === 'linux' ? 2 : 1;
+    const version = 1;
     if (
       !keys(value, [
         'version',
@@ -125,7 +121,7 @@ export function verifyPairedServiceResources(
         'cold',
       ]) ||
       value.version !== version ||
-      !['darwin', 'linux'].includes(expected.platform ?? 'darwin') ||
+      !['darwin'].includes(expected.platform ?? 'darwin') ||
       value.coverage !== 'paired-services-only' ||
       value.storeId !== expected.storeId ||
       value.candidateDigest !== expected.candidateDigest ||
@@ -141,7 +137,7 @@ export function verifyPairedServiceResources(
           !integer(row.pid) ||
           row.pid < 1 ||
           !row.spawn ||
-          !native(row.spawn, version) ||
+          !native(row.spawn) ||
           row.spawn.parentPid !== value.ownerPid ||
           !sameNativeProcess(row.spawn, row.ready.before) ||
           !sample(row.ready, row.pid, value.ownerPid, version) ||

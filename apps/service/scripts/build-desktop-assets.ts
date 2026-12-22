@@ -65,17 +65,13 @@ export function buildDesktopAssets(output: string, service = resolve(import.meta
   const windows = process.platform === 'win32';
   const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
   const desktop: Record<string, string> = {};
-  if (
-    ['darwin', 'linux', 'win32'].includes(process.platform) &&
-    ['x64', 'arm64'].includes(process.arch)
-  ) {
+  if (['darwin', 'win32'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch)) {
     const bin = desktopBin(service);
     if (windows && process.arch === 'x64')
       desktop['kite-disclosure.exe'] = digest(buildWindowsDisclosure(service, directory));
     const suffix = `-${process.platform}-${process.arch}`;
     const names = ['agent-desktop'];
     if (process.platform === 'darwin') names.push('agent-desktop-macos-helper');
-    if (process.platform === 'linux') names.push('agent-desktop-linux-clipboard-owner');
     for (const name of names) {
       const ext = windows ? '.exe' : '';
       const source = join(bin, name + suffix + ext);

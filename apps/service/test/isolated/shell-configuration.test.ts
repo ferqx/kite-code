@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
@@ -24,6 +24,48 @@ import {
 import { registerPermissionsTests } from './shell-configuration.permissions.cases';
 
 registerPermissionsTests();
+
+nativeTest(
+  'Service shares scratch across Shell Jobs and reclaims it after the command',
+  async () => {
+    const f = await fixture({
+      mode: 'full',
+      persistentPermissions: true,
+      hostBoundary: true,
+      commands: [
+        'test "$PWD" = "$KITE_SCRATCH_DIR" && printf saved > draft && printf "%s" "$PWD"',
+        'cp draft "$KITE_WORKSPACE_DIR/final.txt"',
+      ],
+    });
+    try {
+      f.a.workdir('$KITE_SCRATCH_DIR');
+      const before = readdirSync(f.workspace);
+      await f.submit();
+      const receipt = await f.done();
+      expect(receipt.status).toBe('applied');
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (job) => job.definitionId === 'shell.command',
+      );
+      expect(jobs.map((job) => job.status)).toEqual(['succeeded', 'succeeded']);
+      const output = await f.store.listExecutionOutput({
+        executionId: jobs[0]!.id,
+        afterSeq: '0',
+        limit: 10,
+      });
+      const draftRoot = output.items.map((item) => item.content).join('');
+      expect(draftRoot).toStartWith(
+        join(f.profile.coordinationPath, 'shell-staging', 'kite-scratch-'),
+      );
+      expect(readFileSync(join(f.workspace, 'final.txt'), 'utf8')).toBe('saved');
+      expect(readdirSync(f.workspace).sort()).toEqual([...before, 'final.txt'].sort());
+      await until(async () => (existsSync(draftRoot) ? undefined : true));
+      expect(JSON.stringify(f.a.requests[0])).toContain('Prefer stdin for transient input');
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);
 
 nativeTest(
   'default Shell tools use actual Workspace/env/assets and durable Job output; exact Command retry and reads cause no process replay',

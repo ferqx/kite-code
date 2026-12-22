@@ -4,7 +4,5 @@ import type { SandboxExecutionBackend } from '@kite-ai/runtime-contract';
 export type SandboxBackend = SandboxExecutionBackend;
 
 export function appSandboxBackendAvailable(backend: SandboxBackend): boolean {
-  return (
-    backend === 'seatbelt' || backend === 'bubblewrap' || backend === 'windows_restricted_token'
-  );
+  return backend === 'seatbelt' || backend === 'windows_restricted_token';
 }

@@ -12,7 +12,9 @@
 
 [共享系统提示](../model-context.ts)保留 Shell 使用指导，包括 PowerShell 下给 `rg` 传目录、用 `-g` 筛选文件。当前平台、解释器和随包 `rg` 版本由[动态环境](../working-environment.ts)提供。普通 Shell 的 [输出采集](shell-output.ts) 共用 Store 的 1 MiB JSON／记录预算，在运行中发布稳定前缀，随后有界保留最近输出，在原终态前按顺序发布省略量和尾部。标准输出和错误输出共用预算；两个流的省略字节分别保存。Git 工作树的受信 worker 继续使用完整帧读取。Store 和旧记录合同见 [Jobs owner](../jobs/README.md)。
 
-交付成品时，随包文档 helper 的 `stage` 将已保存的文件复制到当前 Job 的 `KITE_OUTPUT_DIR`，并通过标准输出向模型提供实际绝对路径和可直接用于 Markdown 的路径。随后的模型请求沿现有工具结果读取回执，归档沿原 Job 终态独立执行。 [交付命令](documents/README.md#成品路径与交付)
+文件生成命令使用 `workdir: "$KITE_SCRATCH_DIR"`，授权、风险审核与派发都解析同一会话与工作区的真实路径及身份。此值只作整体匹配，不展开任意变量。未设置时保留项目默认目录。
+
+[系统提示](../working-environment.ts)要求优先使用标准输入，跨调用的脚本、预览和草稿使用[受管临时目录](../jobs/README.md#跨调用临时目录)。没有该变量时在单次调用内使用独立临时目录。续编默认优先读取原工作区的已保存文件，[发布助手](documents/README.md#跨轮工作副本)在写入前复核来源。新成品用 `publish` 在同一调用保存并交付，保持原 Shell 审批。交付已保存成品时，随包文档 helper 的 `stage` 将已保存的文件复制到当前 Job 的 `KITE_OUTPUT_DIR`，并通过标准输出向模型提供实际绝对路径和可直接用于 Markdown 的路径。随后的模型请求沿现有工具结果读取回执，归档沿原 Job 终态独立执行。 [交付命令](documents/README.md#成品路径与交付)
 
 宿主把实际选中的方言、已核验版本、可用的 Windows 用户区域和 UTF-8 解码信息交给共享系统提示。PowerShell 的版本来自本次安装发现，Desktop／Core 指引依据真实 edition 或安装布局。工具概述说明 Job 生命周期、原句柄的用法、有界等待及具体权限申请。诊断指引优先采用退出状态和结构化输出。任务指定语言或区域时，使用实际程序提供的选项。 [Windows Job 运行环境](../jobs/README.md#默认-windows-git-bash)
 

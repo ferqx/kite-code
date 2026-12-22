@@ -142,5 +142,4 @@ test('Mac Request Approval ranges belong only to supported attached Tool; Auto a
   expect(await f.job!.grantOffers!(f.jobRequest, 'auto')).toHaveLength(1);
   expect(setup('windows_original_git_bash_current_user_job').tool!.authorizeChild).toBeUndefined();
   expect(setup('windows_unelevated_powershell_job').tool!.authorizeChild).toBeUndefined();
-  expect(setup('linux_owned_pid_namespace_bubblewrap').tool!.authorizeChild).toBeUndefined();
 });

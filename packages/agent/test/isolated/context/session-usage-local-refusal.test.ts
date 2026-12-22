@@ -13,7 +13,9 @@ test('real final wire local refusal does not destroy canonical cache coverage', 
   const root = mkdtempSync(join(tmpdir(), 'kite-usage-local-refusal-'));
   const profile = { dataRoot: join(root, 'data'), profile: 'fixture' };
   const store = await openSqliteStore(profile);
-  const capabilities = { contextWindowTokens: 6500, maxOutputTokens: 500 };
+  // 3,776 usable tokens fit the first two requests and the measured preflight,
+  // but not the third transformed wire after its measured prefix is invalidated.
+  const capabilities = { contextWindowTokens: 5300, maxOutputTokens: 500 };
   let requests = 0;
   let tools = 0;
   const model: ModelAdapter = {

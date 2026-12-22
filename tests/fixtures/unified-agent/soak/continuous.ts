@@ -357,7 +357,7 @@ export async function runContinuousSchedule(
 ): Promise<ContinuousEvidence> {
   if (signal?.aborted) throw Error('continuous_schedule_stopped');
   if (mode === 'formal') {
-    if (!['darwin', 'linux'].includes(process.platform))
+    if (!['darwin'].includes(process.platform))
       throw Error('continuous_qualified_background_shell_required');
     if (!candidateRoot) throw Error('continuous_candidate_required');
     const { openDefaultShellContinuousFixture } = await import('./continuous-default-shell');

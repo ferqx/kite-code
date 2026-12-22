@@ -65,8 +65,7 @@ export function acquireFileLock(
 ): FileLock {
   if (process.platform === 'win32')
     return acquireWindowsLock(path, mode, security ?? defaultWindowsPathSecurity());
-  if (process.platform !== 'darwin' && process.platform !== 'linux')
-    throw new Error('Unsupported lock platform.');
+  if (process.platform !== 'darwin') throw new Error('Unsupported lock platform.');
   const fd = openSync(
     path,
     constants.O_CREAT | constants.O_RDWR | (constants.O_NOFOLLOW ?? 0),
@@ -76,8 +75,7 @@ export function acquireFileLock(
 }
 /** Internal POSIX mutation guard. Inherited child copies keep the lock after the worker exits. */
 export function acquireExistingProcessLock(path: string): FileLock & { readonly fd: number } {
-  if (process.platform !== 'darwin' && process.platform !== 'linux')
-    throw new Error('Unsupported process lock platform.');
+  if (process.platform !== 'darwin') throw new Error('Unsupported process lock platform.');
   const fd = openSync(path, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
   return acquirePosixFd(path, fd, 'exclusive');
 }
@@ -89,7 +87,7 @@ export function acquireExistingWindowsProcessLock(path: string): FileLock {
 /** Trusted one-shot helper owns only this inherited descriptor copy. Never unlock the shared description. */
 export function acquireInheritedSharedFileLock(path: string, fd: number): FileLock {
   if (!Number.isSafeInteger(fd) || fd < 0) throw new Error('Invalid inherited lock descriptor.');
-  if (process.platform !== 'darwin' && process.platform !== 'linux') {
+  if (process.platform !== 'darwin') {
     closeSync(fd);
     throw new Error('Inherited profile locks require POSIX.');
   }
@@ -102,8 +100,7 @@ export function acquireExistingSharedFileLock(
 ): FileLock {
   if (process.platform === 'win32')
     return acquireWindowsLock(path, 'shared', security ?? defaultWindowsPathSecurity(), false);
-  if (process.platform !== 'darwin' && process.platform !== 'linux')
-    throw new Error('Unsupported lock platform.');
+  if (process.platform !== 'darwin') throw new Error('Unsupported lock platform.');
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   return acquirePosixFd(path, fd, 'shared', true);
 }
@@ -161,20 +158,19 @@ let flock: ((fd: number, operation: number) => number) | undefined;
 let flockError: (() => number) | undefined;
 function posixFlock(fd: number, operation: number, observation = false): number {
   if (!flock) {
-    const errorSymbol = process.platform === 'darwin' ? '__error' : '__errno_location';
-    const api = dlopen(process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6', {
+    const api = dlopen('/usr/lib/libSystem.B.dylib', {
       flock: { args: ['i32', 'i32'], returns: 'i32' },
-      [errorSymbol]: { args: [], returns: 'ptr' },
+      __error: { args: [], returns: 'ptr' },
     }).symbols;
     flock = api.flock!;
     flockError = () => {
-      const address = (api[errorSymbol]! as () => import('./native-ffi').Pointer | null)();
+      const address = (api.__error! as () => import('./native-ffi').Pointer | null)();
       if (address === null) throw new Error('Lock observation unavailable.');
       return new DataView(toArrayBuffer(address, 0, 4)).getInt32(0, true);
     };
   }
   const result = flock(fd, operation);
-  if (observation && result !== 0 && flockError!() !== (process.platform === 'darwin' ? 35 : 11))
+  if (observation && result !== 0 && flockError!() !== 35)
     throw new Error('Lock observation unavailable.');
   return result;
 }

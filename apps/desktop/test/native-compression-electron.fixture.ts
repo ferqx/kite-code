@@ -581,20 +581,10 @@ try {
   eq(originalContext?.modelId, 'local');
   eq(originalContext?.reportedBaseline, true);
   assert.ok(originalContext?.breakdown);
-  const { breakdown } = originalContext;
-  const localTokens =
-    breakdown.mcpTools +
-    breakdown.systemTools +
-    breakdown.systemPrompt +
-    breakdown.skills +
-    breakdown.messages +
-    breakdown.projectFiles +
-    breakdown.other;
   eq(
     beforeSwitch,
     `上下文估算 ${originalContext.totalInputTokens} / 65536 tokens；暂无缓存用量数据`,
   );
-  assert.notEqual(localTokens, originalContext.totalInputTokens);
   await ring.evaluate((element) => {
     const descriptions: string[] = [];
     Reflect.set(window, '__switchContextDescriptions', descriptions);
@@ -608,22 +598,11 @@ try {
     });
   });
   await selectNativeFixtureModel(page, 'alternate', 'alternate', 'local');
-  const switchedContext = `上下文估算 ${localTokens} / 131072 tokens；暂无缓存用量数据`;
-  await page.waitForFunction(
-    (expected) =>
-      document.querySelector('.composer-context-usage')?.getAttribute('aria-description') ===
-      expected,
-    switchedContext,
-  );
-  eq(await ring.getAttribute('aria-description'), switchedContext);
+  eq(await ring.getAttribute('aria-description'), beforeSwitch);
   const seen = await page.evaluate(
     () => Reflect.get(window, '__switchContextDescriptions') as string[],
   );
-  eq(
-    seen.length > 0 &&
-      seen.every((value) => /上下文估算 \d+ \/ (65536|131072) tokens；/.test(value)),
-    true,
-  );
+  eq(seen.length, 0);
   eq(await count(), 5);
   const composer = page.getByRole('textbox', { name: '当前会话私有草稿' });
   await composer.fill('/compact');
@@ -642,6 +621,7 @@ try {
   );
   await page.getByText(/上下文已压缩/).waitFor();
   eq(await activeSummary.count(), 0);
+  assert.match((await ring.getAttribute('aria-description')) ?? '', /\/ 131072 tokens/);
   eq(await composer.inputValue(), 'Draft while the selected model summarizes');
   eq(await count(), 6);
   await page.getByRole('button', { name: 'Native B', exact: true }).click();

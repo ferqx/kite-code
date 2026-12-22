@@ -9,8 +9,8 @@ import {
   verifyFileRestoreStatus,
 } from '../file-checkpoints';
 import type { ExtensionCommandRequest, Interaction } from '../generated/api';
+import { interactionAttachment } from '../interaction-attachment';
 import { parseCursorSequence } from '../sse';
-import { interactionAttachment } from './contracts';
 import type { AgentClient } from './core';
 
 export async function listBackgroundExecutions(

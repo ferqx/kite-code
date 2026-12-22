@@ -1,0 +1,102 @@
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  type LaunchIdentity,
+  launchIdentity,
+  removeRuntimeTemp,
+  removeRuntimeTempAsync,
+  verifyLaunchIdentities,
+} from './launch-identity';
+
+import { type ScratchOwner, trackScratch } from './scratch-recovery';
+
+type Entry = { root: LaunchIdentity; users: number; record?: ReturnType<typeof trackScratch> };
+
+function contains(root: string, path: string) {
+  const part = relative(root, path);
+  return !isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`);
+}
+
+/** One instance per command binding. Never derive paths from session IDs or command text. */
+export class ShellScratch {
+  private entries = new Map<string, Entry>();
+  private closed = false;
+  private readonly owner?: ScratchOwner;
+  constructor(owner?: ScratchOwner) {
+    this.owner = owner;
+  }
+
+  directory(session: string, workspace: string, base: string) {
+    if (this.closed) throw Error('shell_scratch_closed');
+    const key = JSON.stringify([session, workspace]);
+    let entry = this.entries.get(key);
+    if (!entry) {
+      const parent = contains(workspace, base) ? realpathSync.native(tmpdir()) : base;
+      if (contains(workspace, parent)) throw Error('shell_scratch_overlaps_workspace');
+      const path = mkdtempSync(join(parent, 'kite-scratch-'));
+      const root = launchIdentity(path);
+      if (root.canonical !== path) throw Error('shell_scratch_changed');
+      try {
+        const record = this.owner && trackScratch(this.owner, session, workspace, root);
+        entry = { root, users: 0, record };
+      } catch (error) {
+        removeRuntimeTemp(root);
+        throw error;
+      }
+      this.entries.set(key, entry);
+    }
+    verifyLaunchIdentities([entry.root]);
+    const current = entry;
+    return {
+      root: current.root,
+      check: current.record?.check,
+      acquire: (job = '') => {
+        if (this.closed) throw Error('shell_scratch_closed');
+        verifyLaunchIdentities([current.root]);
+        current.record?.start(job);
+        current.users++;
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          current.users--;
+          current.record?.stop(job);
+          if (this.closed && !current.users) {
+            current.record?.release();
+            removeRuntimeTemp(current.root);
+            current.record?.forget();
+          }
+        };
+      },
+    };
+  }
+
+  async dispose() {
+    this.closed = true;
+    const idle = [...this.entries.values()].filter((entry) => !entry.users);
+    this.entries.clear();
+    // An unconfirmed process tree keeps its directory until a late stop proof.
+    const settled = await Promise.allSettled(
+      idle.map(async (entry) => {
+        entry.record?.release();
+        for (const backoff of [0, 50, 200]) {
+          if (backoff) await delay(backoff);
+          try {
+            await removeRuntimeTempAsync(entry.root);
+            break;
+          } catch (error) {
+            if (
+              backoff === 200 ||
+              !['EBUSY', 'EPERM', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')
+            )
+              throw error;
+          }
+        }
+        entry.record?.forget();
+      }),
+    );
+    for (const item of settled) if (item.status === 'rejected') throw item.reason;
+  }
+}

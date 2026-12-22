@@ -3,8 +3,13 @@ import { fallbackSessionTitle } from '@kite-ai/trajectory';
 import { isMcpSourceReview, questionDraftKey } from '@kite-ai/ui';
 import { displayText, useLanguage } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type BrowserDraftDocument, composeBrowserDraft } from '../browser-annotation-content';
+import {
+  type BrowserDraftDocument,
+  composeBrowserDraft,
+  referenceSpan,
+} from '../browser-annotation-content';
 import type { BrowserAnnotationDrafts } from '../browser-annotation-drafts';
+import { referenceImageCount } from '../content-references';
 import { inputImageCount } from '../input-images-bridge';
 import { NativeAgentCreationHistory, nativeAgentCreationBatches } from '../native-agent-groups';
 import { hasPendingToolApproval } from '../native-approval-priority';
@@ -26,6 +31,7 @@ import {
   worktreeProgress,
   worktreeWithdrawsInput,
 } from '../native-worktree-preparation';
+import { opportunisticSave } from '../note-draft-revision';
 import type { createPageOptions } from './create-page-options';
 import {
   imageScope,
@@ -66,8 +72,6 @@ export function useConversationInput(
     generation,
     latestInputCommands,
     noteDraftStates,
-    reportDraftPersistenceError,
-    quitFeedback,
     draftRevision,
     resolvedChoice,
     firstSubmission,
@@ -166,6 +170,26 @@ export function useConversationInput(
   const { compactCurrentSession, saveBrowserDraft, acceptFirstResult, markFirstCreation } =
     firstSubmissionFlow;
 
+  function inputDocument(key: string, content: string): BrowserDraftDocument {
+    return {
+      content,
+      ...browserNotes.referenceFields(key),
+      browserAnnotations: browserNotes.document(key),
+      annotationImageOffset: imageDrafts.get(key).length,
+      outputFiles: imageDrafts.files(key).flatMap((file) => (file.output ? [file.output] : [])),
+    };
+  }
+  function messageForEstimate(text: string) {
+    if (!selection) return text;
+    try {
+      return composeBrowserDraft(
+        inputDocument(imageScope(selection.storeId, selection.session.id), text),
+      );
+    } catch {
+      // The submit path owns source-specific errors.
+      return text;
+    }
+  }
   function sendInput() {
     if (
       !bridge ||
@@ -185,6 +209,7 @@ export function useConversationInput(
       submittedDraft.content.trim().toLowerCase() === '/compact' &&
       !images.length &&
       !files.length &&
+      !browserNotes.references(draftKey).length &&
       !browserNotes.get(draftKey).length
     ) {
       void compactCurrentSession(draftKey);
@@ -202,6 +227,7 @@ export function useConversationInput(
       isNativeWorktreeExitCommand(submittedDraft.content) &&
       !images.length &&
       !files.length &&
+      !browserNotes.references(draftKey).length &&
       !browserNotes.get(draftKey).length
     ) {
       void report(exitWorktree, false, displayText('activity', 'backToSourceChat'));
@@ -213,15 +239,14 @@ export function useConversationInput(
       submittedText: string;
     try {
       noteBatch = browserNotes.capture(draftKey);
-      noteDocument = {
-        content: submittedDraft.content,
-        browserAnnotations: browserNotes.document(draftKey),
-        annotationImageOffset: images.length,
-        outputFiles: files.flatMap((file) => (file.output ? [file.output] : [])),
-      };
+      noteDocument = inputDocument(draftKey, submittedDraft.content);
       submittedText = composeBrowserDraft(noteDocument);
     } catch {
-      setNoteSaveError('annotationSnapshotNotReadyOrOriginalDelivery');
+      setNoteSaveError(
+        browserNotes.references(draftKey).length
+          ? 'referenceInvalid'
+          : 'annotationSnapshotNotReadyOrOriginalDelivery',
+      );
       return;
     }
     if (!submittedText.trim() && !images.length && !files.length) return;
@@ -235,7 +260,7 @@ export function useConversationInput(
       ...images.map((image) => image.id),
       ...noteBatch.entries.map((item) => item.imageId),
     ];
-    if (imageIds.length > inputImageCount) {
+    if (imageIds.length + referenceImageCount(noteDocument.references) > inputImageCount) {
       setNoteSaveError('imagesAndAnnotationSnapshotsCannotExceed10');
       return;
     }
@@ -267,14 +292,8 @@ export function useConversationInput(
         }
       }
       latestInputCommands.current.set(draftKey, commandId);
-      try {
-        await saveBrowserDraft(draftKey, sessionId, noteDocument);
-      } catch (error) {
-        if (noteDraftStates.current.get(draftKey)?.uncertain)
-          reportDraftPersistenceError(draftKey, '', quitFeedback.current.epoch, false);
-        throw error;
-      }
-      const attachmentRevision = await imageDrafts.flush(draftKey);
+      await opportunisticSave(saveBrowserDraft(draftKey, sessionId, noteDocument));
+      const attachmentRevision = imageDrafts.revisionForSend(draftKey);
       const submittedRevision = draftRevision.current;
       if (
         current !== generation.current ||
@@ -297,6 +316,9 @@ export function useConversationInput(
       };
       if (intent.kind !== 'input.steer' && !nextModelReady)
         throw Error('model_selection_unavailable');
+      const submittedImages = imageDrafts.submittedImages(sessionId, commandId, images);
+      const span = referenceSpan(noteDocument);
+
       if (
         firstSubmission?.creation.sessionId === sessionId &&
         firstSubmission.result?.phase === 'failed' &&
@@ -311,18 +333,18 @@ export function useConversationInput(
           attachmentRevision,
           imageIds,
           files,
-          images: images.map(({ name }) => ({ name })),
+          images: submittedImages,
+          referenceSpan: span,
           choice: resolvedChoice?.choice ?? {},
           plan: plan ? { scope: draftKey, token: plan } : undefined,
           result: undefined,
         };
         browserNotes.bind(commandId, noteBatch);
-        if (noteBatch.entries.length)
-          submittedDrafts.current.set(commandId, {
-            storeId: selection.storeId,
-            sessionId,
-            draft: submittedDraft,
-          });
+        submittedDrafts.current.set(commandId, {
+          storeId: selection.storeId,
+          sessionId,
+          draft: submittedDraft,
+        });
         firstRef.current = original;
         setFirstSubmission(original);
         setDraft('');
@@ -330,17 +352,18 @@ export function useConversationInput(
         try {
           const value = await bridge.request({
             method: 'conversation.send',
-            attachmentSessionId: sessionId,
+            ...(attachmentRevision === undefined ? {} : { attachmentSessionId: sessionId }),
             attachmentRevision,
             generation: current,
             creation: original.creation,
             intent,
-            ...(noteBatch.entries.length ? { draftDocument: noteDocument } : {}),
-            ...(!noteBatch.entries.length && submittedDraft.content.length > submittedText.length
-              ? {
-                  draftLineEndings: submittedDraft.content.slice(submittedText.length),
-                }
-              : {}),
+            ...(noteBatch.entries.length ||
+            noteBatch.references?.length ||
+            noteDocument.outputFiles?.length
+              ? { draftDocument: noteDocument }
+              : submittedDraft.content.length > submittedText.length
+                ? { draftLineEndings: submittedDraft.content.slice(submittedText.length) }
+                : {}),
             permissionMode: original.permissionMode,
             imageIds,
             fileIds: files.filter((file) => file.prepared).map((file) => file.id),
@@ -417,9 +440,10 @@ export function useConversationInput(
           afterMessageId: displayMessages.at(-1)?.id,
           afterInputCommandId: predecessor?.[0],
           text: submittedText,
+          referenceSpan: span,
           phase: 'sending',
           files: files.map(({ name }) => ({ name })),
-          images: images.map(({ name }) => ({ name })),
+          images: submittedImages,
         });
       });
       const savedForSend = noteDraftStates.current.get(draftKey);
@@ -428,6 +452,7 @@ export function useConversationInput(
       try {
         value = await bridge.request({
           method: 'submit',
+          draftDocument: noteDocument,
           attachmentRevision,
           generation: current,
           sessionId,
@@ -531,6 +556,7 @@ export function useConversationInput(
         !dirtyDrafts.current.has(draftKey) &&
         !imageDrafts.get(draftKey).length &&
         !imageDrafts.files(draftKey).length &&
+        !browserNotes.references(draftKey).length &&
         !browserNotes.get(draftKey).length &&
         value &&
         'draft' in value &&
@@ -606,6 +632,7 @@ export function useConversationInput(
     isNativeWorktreeExitCommand(draft) &&
     !imageDrafts.get(imageScope(selection.storeId, selection.session.id)).length &&
     !imageDrafts.files(imageScope(selection.storeId, selection.session.id)).length &&
+    !browserNotes.references(imageScope(selection.storeId, selection.session.id)).length &&
     !browserNotes.get(imageScope(selection.storeId, selection.session.id)).length;
   const currentSendLabel = localWorktreeExit
     ? displayText('activity', 'backToSourceChat')
@@ -1242,18 +1269,20 @@ export function useConversationInput(
                   (phase) => phase === 'accepted' || phase === 'applied' || phase === 'terminal',
                 )
               ? 'accepted'
-              : input.phase === 'unknown' || observedPhases.includes('unknown')
+              : input.phase === 'unknown' ||
+                  (dispatchingInputDraft?.commandId !== id && observedPhases.includes('unknown'))
                 ? 'unknown'
                 : 'sending';
         return [
           {
             ...nativePendingInputMessage(id, input, phase, selection),
-            hasAttachments: !!(input.files?.length || input.images?.length),
+            hasAttachments: !!(input.referenceSpan || input.files?.length || input.images?.length),
           },
         ];
       }),
     [
       inputDeliveries,
+      dispatchingInputDraft?.commandId,
       preparing,
       selection,
       displayMessages,
@@ -1776,6 +1805,7 @@ export function useConversationInput(
     cancelCurrentRunDisabled,
     sendLoading,
     sendInput,
+    messageForEstimate,
     cancelCurrentRunBusinessDisabled,
     localWorktreeExit,
     hasPendingRootBusinessInteraction,

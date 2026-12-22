@@ -92,6 +92,42 @@ requestAnimationFrame(function frame(now) {
 let files: File[] = [],
   sourceBytes: Uint8Array[] = [],
   hashes: string[] = [];
+// Standalone Chrome has no Electron preload. Only display the generated JPEG fixtures.
+window.kiteNativeImageDisplay ??= {
+  async render({ bytes, mediaType, edge, region }) {
+    const index = sourceBytes.findIndex(
+      (source) => source.length === bytes.length && source.every((b, i) => b === bytes[i]),
+    );
+    if (index < 0 || region || mediaType !== 'image/jpeg')
+      return { ok: false, code: 'native_image_display_invalid' };
+    const bitmap = await createImageBitmap(files[index]!);
+    try {
+      const { width: sourceWidth, height: sourceHeight } = bitmap;
+      const scale = Math.min(1, edge / Math.max(sourceWidth, sourceHeight));
+      const width = Math.round(sourceWidth * scale),
+        height = Math.round(sourceHeight * scale);
+      const target = new OffscreenCanvas(width, height);
+      target.getContext('2d')!.drawImage(bitmap, 0, 0, width, height);
+      const result = await target.convertToBlob({ type: 'image/webp' });
+      return {
+        ok: true,
+        value: {
+          bytes: new Uint8Array(await result.arrayBuffer()),
+          mimeType: 'image/webp',
+          width,
+          height,
+          sourceWidth,
+          sourceHeight,
+          animated: false,
+          frame: 'static',
+        },
+      };
+    } finally {
+      bitmap.close();
+    }
+  },
+  cancel() {},
+};
 const drafts = new Map<string, { hash: string; chunks: Uint8Array[] }>();
 const leases = new Map<string, number>();
 const digest = async (data: BufferSource) =>

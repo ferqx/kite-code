@@ -92,6 +92,7 @@ pub struct DirectWorkspaceSecurity {
     capabilities: Vec<CapabilitySid>,
     workspace_root: String,
     runtime_root: String,
+    scratch: Option<(String, Vec<fs::File>)>,
     runtime_capability_index: usize,
     ephemeral_workspace_capability_index: Option<usize>,
     ephemeral_snapshots: Vec<acl::DaclSnapshot>,
@@ -116,6 +117,11 @@ impl DirectWorkspaceSecurity {
         let runtime_capability = &self.capabilities[self.runtime_capability_index];
         if let Err(err) = acl::revoke_access(&self.runtime_root, runtime_capability.as_psid()) {
             failures.push(err.to_string());
+        }
+        if let Some((root, _pins)) = &self.scratch {
+            if let Err(err) = acl::revoke_access(root, runtime_capability.as_psid()) {
+                failures.push(err.to_string());
+            }
         }
         if let Some(index) = self.ephemeral_workspace_capability_index {
             for snapshot in self.ephemeral_snapshots.iter().rev() {
@@ -156,6 +162,7 @@ impl DirectWorkspaceSecurity {
 pub fn prepare_direct_workspace(
     workspace_root: &str,
     runtime_root: &str,
+    scratch_root: Option<&crate::protocol::WorktreeRoot>,
     filesystem_scope: FilesystemScope,
     runtime_capability_sid: &str,
     worktree_roots: &[crate::protocol::WorktreeRoot],
@@ -184,6 +191,21 @@ pub fn prepare_direct_workspace(
             "runtime root must be outside the Workspace",
         ));
     }
+    let mut scratch = if let Some(expected) = scratch_root {
+        if !matches!(
+            filesystem_scope,
+            FilesystemScope::WorkspaceWrite | FilesystemScope::FullAccess
+        ) || ephemeral_workspace_capability_sid.is_some()
+        {
+            return Err(error(
+                "restricted_token_workspace_invalid",
+                "invalid scratch grant",
+            ));
+        }
+        Some(pin_scratch(expected, &workspace_root, &runtime_root)?)
+    } else {
+        None
+    };
     let rollback_runtime_root = runtime_root.clone();
     let runtime_capability = CapabilitySid::parse(runtime_capability_sid).map_err(|source| {
         error(
@@ -200,6 +222,10 @@ pub fn prepare_direct_workspace(
 
     let prepared = (|| -> Result<DirectWorkspaceSecurity> {
         check_cancel(cancel)?;
+        if let Some((root, _pins)) = &scratch {
+            acl::grant_access(root, runtime_capability.as_psid(), RUNTIME_ALLOW)
+                .map_err(|source| error("restricted_token_acl_grant_failed", source.to_string()))?;
+        }
         let mut capabilities = Vec::new();
         let mut ephemeral_workspace_capability_index = None;
         let mut ephemeral_snapshots = Vec::new();
@@ -314,6 +340,7 @@ pub fn prepare_direct_workspace(
             capabilities,
             workspace_root,
             runtime_root,
+            scratch: scratch.take(),
             runtime_capability_index,
             ephemeral_workspace_capability_index,
             ephemeral_snapshots,
@@ -325,7 +352,14 @@ pub fn prepare_direct_workspace(
     if prepared.is_err() {
         let runtime_capability = CapabilitySid::parse(runtime_capability_sid)
             .map_err(|source| error("restricted_token_acl_cleanup_failed", source.to_string()))?;
-        acl::revoke_access(&rollback_runtime_root, runtime_capability.as_psid())
+        let runtime_cleanup =
+            acl::revoke_access(&rollback_runtime_root, runtime_capability.as_psid());
+        if let Some((root, _pins)) = &scratch {
+            acl::revoke_access(root, runtime_capability.as_psid()).map_err(|source| {
+                error("restricted_token_acl_cleanup_failed", source.to_string())
+            })?;
+        }
+        runtime_cleanup
             .map_err(|source| error("restricted_token_acl_cleanup_failed", source.to_string()))?;
     }
     prepared
@@ -581,6 +615,31 @@ fn workspace_member_protected_paths(workspace_root: &str, paths: Vec<String>) ->
 
 // Keep a non-delete-sharing handle through ACL preparation. A reparse point
 // must not substitute another directory between host validation and the grant.
+pub fn pin_scratch(
+    expected: &crate::protocol::WorktreeRoot,
+    workspace: &str,
+    runtime: &str,
+) -> Result<(String, Vec<fs::File>)> {
+    let pins = pin_worktree_root(expected)?;
+    let root = canonical_directory(&expected.path, "scratch")?;
+    let valid_name = Path::new(&root)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("kite-scratch-"));
+    if !valid_name
+        || !path_equal(&root, &expected.path)
+        || [workspace, runtime].iter().any(|other| {
+            path_equal(other, &root) || is_child_path(other, &root) || is_child_path(&root, other)
+        })
+    {
+        return Err(error(
+            "restricted_token_workspace_invalid",
+            "invalid scratch root",
+        ));
+    }
+    Ok((root, pins))
+}
+
 fn pin_worktree_root(expected: &crate::protocol::WorktreeRoot) -> Result<Vec<fs::File>> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows::Win32::Foundation::HANDLE;
@@ -1108,6 +1167,7 @@ mod tests {
         let result = prepare_direct_workspace(
             &workspace.to_string_lossy(),
             &runtime.to_string_lossy(),
+            None,
             FilesystemScope::WorkspaceWrite,
             &capability,
             &[],
