@@ -1097,6 +1097,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           toolConfigurations: effective.tools,
           skillAllowed: allowedSkill,
           skills: modelSkills,
+          diagnosticSkills: localSkills,
           installedUserSkills,
           remoteSkills,
           selectedSkills: skillSelection,

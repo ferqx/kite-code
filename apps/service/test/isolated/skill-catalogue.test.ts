@@ -560,3 +560,49 @@ test('configured Skill source reports bounded location facts and never reads dis
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('project diagnostics omit canonical profile targets without changing normal Skill bindings', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-skill-canonical-audit-')));
+  const workspace = join(root, 'workspace');
+  const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
+  const user = join(profile.profilePath, 'skills', 'user-owned');
+  const local = join(workspace, 'local');
+  mkdirSync(user, { recursive: true });
+  mkdirSync(local, { recursive: true });
+  for (const [dir, name] of [
+    [user, 'profile-target'],
+    [local, 'local-target'],
+  ] as const)
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      `---\nname: ${name}\ndescription: Synthetic guide\n---\nBody`,
+    );
+  symlinkSync(
+    user,
+    join(workspace, 'profile-link'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  const source = createConfiguredSkillSource({
+    workspaceRoot: workspace,
+    profile,
+    profileSkillsAllowed: async () => true,
+    toolIds: [],
+    skills: [
+      { id: 'profile-alias', path: 'profile-link' },
+      { id: 'local-alias', path: 'local' },
+    ],
+  });
+  try {
+    const original = await source.list();
+    expect(original.states.find((item) => item.id === 'profile-alias')).toMatchObject({
+      source: { scope: 'project' },
+    });
+    const diagnostic = await source.list('project-diagnostics');
+    expect(diagnostic.states.map(({ id }) => id)).toEqual(['local-alias']);
+    expect(diagnostic.entries).toEqual(original.entries);
+    expect(await source.list()).toEqual(original);
+  } finally {
+    await source.dispose();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
