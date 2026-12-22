@@ -38,9 +38,11 @@ Ordinary builtin Shell publishes its stable prefix live and buffers a bounded su
 
 ## 跨调用临时目录
 
-[ShellScratch](shell-scratch.ts) 由一次 Service 命令绑定持有，按会话和规范工作区根惰性分配随机目录。普通受管 Shell 通过 `KITE_SCRATCH_DIR` 复用它。工作目录变化不影响同一工作区的复用。目录在工作区外，按宿主目录身份复核。macOS 把该目录加入启动身份与写入范围，沿用临时目录的执行限制。Windows 的可写调用单独授予本次运行的临时权限。命令输入不能指定目录。
+[ShellScratch](shell-scratch.ts) 由一次 Service 命令绑定持有，按会话和规范工作区根惰性分配随机目录。普通受管 Shell 通过 `KITE_SCRATCH_DIR` 复用它。工作目录变化不影响同一工作区的复用。[权限装配](../permissions/shell.ts)将工作区路径注入 `KITE_WORKSPACE_DIR`，支持显式将任务目录选为进程 cwd，避免 here-document 的本地回退文件落在项目中。目录在工作区外，按宿主目录身份复核。macOS 把该目录加入启动身份与写入范围，沿用临时目录的执行限制。Windows 的可写调用单独授予本次运行的临时权限。命令输入不能指定目录。
 
-任务内单次 Job 失败不影响后续读取。绑定释放时仅清理原身份、无使用者的目录。未确认停止的调用仍持有目录，迟到的停止证明允许最后一个使用者清理。目录不进快照，冷恢复重新分配。宿主异常退出或始终无法确认停止时可能保留原目录。宿主不扫描、不按文件名清理用户工作区。参见[生命周期测试](../../test/isolated/jobs/shell-scratch.test.ts)和[设计取舍](../../../../.agents/notes/implemented/architecture/2026-12-22-shell-scratch.md)。
+任务内单次 Job 失败不影响后续读取。绑定释放时仅清理原身份、无使用者的目录。未确认停止的调用仍持有目录，迟到的停止证明允许最后一个使用者清理。[私有分配记录](scratch-recovery.ts)在派发之前写入当前 Job 身份，收到停止证明后解除。记录在工作目录外。冷恢复重新分配，Service 启动及离线 GC 回收已释放目录，意外中断的分配保留至少 24 小时且需原宿主退出。未解除的使用者还须有原 Store、会话、根任务及 Job 的 SQLite 终态和进程树停止证明。宿主不扫描、不按文件名清理用户工作区。参见[生命周期测试](../../test/isolated/jobs/shell-scratch.test.ts)和[设计取舍](../../../../.agents/notes/implemented/architecture/2026-12-22-shell-scratch.md)。
+
+[容量检查](scratch-capacity.ts)按 Shell 派发边界计量。当前目录只统计普通文件，忽略链接，超过一万项或 64 层停止遍历。其余目录取各自最近的登记值。任务、会话、Profile 的临时文件预算分别为 1、2、8 GiB，保留 64 MiB 可用空间。达到预算时先复查可回收的登记，再拒绝超限调用。已运行的进程可在两次检查之间超过预算。普通忙碌删除短暂重试，失败保留登记。临时空间预算不影响已有 Artifact 的引用和历史保留期。
 
 ## 宿主输出目录的生命周期
 

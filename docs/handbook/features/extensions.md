@@ -73,7 +73,7 @@ Native 的 `browser-use` 是内置全局技能，目录发现不依赖项目安�
 
 内置的 `docx`、`xlsx` 和 `pptx` 使用 OfficeCLI 的技能。`pdf` 使用 Kite 的 PDF 技能。可在支持 Skill 的客户端选用。Desktop 交付文件的预览修改沿用会话的 Skill 选择。用户安装的技能可与内置同名技能共存。 [办公文件基础操作](../clients/desktop/README.md#办公文件基础操作)
 
-Kite 的各平台制品随包提供对应版本的 OfficeCLI。内置办公技能在受管 Shell 中直接使用 `officecli`，优先从标准输入读取批量操作。编辑副本和预览放在[任务临时目录](tools-and-approvals.md)，核验后仅把成品保存到工作区或指定位置。文件与联网范围沿当前任务的授权。 [OfficeCLI 发行页](https://github.com/iOfficeAI/OfficeCLI/releases/tag/v1.0.161)
+Kite 的各平台制品随包提供对应版本的 OfficeCLI。内置办公技能在受管 Shell 中直接使用 `officecli`，优先从标准输入读取批量操作。用户要求继续编辑此前交付的文件时，默认沿用原交付位置已保存的本地修改。明确要求历史版本或原件缺失时才从本会话归档取回。编辑副本和预览放在[任务临时目录](tools-and-approvals.md)，核验后仅把成品保存到工作区或指定位置。文件与联网范围沿当前任务的授权。 [OfficeCLI 发行页](https://github.com/iOfficeAI/OfficeCLI/releases/tag/v1.0.161)
 
 搜索当前任务已选的本地工具目录、列出已选服务和加载已有工具定义无需人工审批或自动审核。Agent 发起 MCP 连接、查询远端目录、读取资源、获取提示或调用远端工具时，工作区写入模式每次请求用户审批，自动模式交由审批模型，完全模式按实际有效权限直接执行；远端只读注解不豁免审批。专用审批模型不可用时按[自动审核配置](models-and-configuration.md#自动审核配置)由当前会话模型接替，合计最多两次请求，拒绝、取消或重试耗尽不执行工具，也不重放已派发的调用。设置中的连接管理和内部连接维护不因此新增工具审批。父子权限交集、来源与认证检查继续生效。
 

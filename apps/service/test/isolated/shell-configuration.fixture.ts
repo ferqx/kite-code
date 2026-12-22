@@ -145,7 +145,14 @@ function endpoint(
       const call =
         sequence && !reviewPayload
           ? sequence[results.length]
-            ? { name: 'exec_command', input: { cmd: sequence[results.length], wait_ms: 4000 } }
+            ? {
+                name: 'exec_command',
+                input: {
+                  cmd: sequence[results.length],
+                  wait_ms: 4000,
+                  ...(workdir && { workdir }),
+                },
+              }
             : undefined
           : reviewPayload ||
               (background && results.length > 0) ||

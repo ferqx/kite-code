@@ -33,11 +33,12 @@ nativeTest(
       persistentPermissions: true,
       hostBoundary: true,
       commands: [
-        'test -n "$KITE_SCRATCH_DIR" && printf saved > "$KITE_SCRATCH_DIR/draft" && printf "%s" "$KITE_SCRATCH_DIR"',
-        'cp "$KITE_SCRATCH_DIR/draft" final.txt',
+        'test "$PWD" = "$KITE_SCRATCH_DIR" && printf saved > draft && printf "%s" "$PWD"',
+        'cp draft "$KITE_WORKSPACE_DIR/final.txt"',
       ],
     });
     try {
+      f.a.workdir('$KITE_SCRATCH_DIR');
       const before = readdirSync(f.workspace);
       await f.submit();
       const receipt = await f.done();

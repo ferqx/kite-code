@@ -924,17 +924,14 @@ const office = join(import.meta.dir, '../../../dist/platform/process/tools/offic
         ).toBe('succeeded');
         expect(readdirSync(workspace).sort()).toEqual([...before, ...saved].sort());
         const draft = `"$KITE_SCRATCH_DIR/${name}"`;
-        const verified = await run(
-          job,
-          `officecli validate ${draft} --json && /bin/cp ${draft} ${quote(name)}`,
-        );
+        const verified = await run(job, `officecli validate ${draft} --json`);
         expect(terminal(verified).result.outcome).toBe('succeeded');
         saved.push(name);
-        expect(readFileSync(join(workspace, name)).subarray(0, 2).toString()).toBe('PK');
         const helper = join(import.meta.dir, '../../../src/tools/documents/kite-documents.ts');
         let staging = '';
         const publisher = createMacosHostShellJob({
           ...config,
+          env: { ...config.env, KITE_WORKSPACE_DIR: workspace },
           scratch,
           outputCollection: {
             async prepare(_context, temp) {
@@ -944,18 +941,16 @@ const office = join(import.meta.dir, '../../../dist/platform/process/tools/offic
             },
           },
         });
+        expect(readdirSync(workspace).sort()).toEqual([...before, ...saved.slice(0, -1)].sort());
         const delivery = await run(
           publisher,
-          quote(process.execPath) +
-            ' --no-install ' +
-            quote(helper) +
-            ' stage --input ' +
-            quote(name),
+          `${quote(process.execPath)} --no-install ${quote(helper)} publish --input ${quote(name)} --out ${quote(name)}`,
         );
         expect(
           terminal(delivery).result.outcome,
           JSON.stringify(delivery.filter((event) => event.type === 'output')),
         ).toBe('succeeded');
+        expect(readFileSync(join(workspace, name)).subarray(0, 2).toString()).toBe('PK');
         expect(readFileSync(join(staging, name))).toEqual(readFileSync(join(workspace, name)));
         rmSync(dirname(staging), { recursive: true });
       }

@@ -669,10 +669,16 @@ async function createWindowsShellJobBackend(
       const tempIdentity = launchIdentity(temp);
       const collection =
         options.outputCollection && !readOnly?.continuation
-          ? await prepareShellOutputCollection(options.outputCollection, context, {
-              runtimeTemp: tempIdentity,
-              cleanup: () => removeRuntimeTempAsync(tempIdentity),
-            })
+          ? await prepareShellOutputCollection(
+              options.outputCollection,
+              context,
+              {
+                scratch,
+                runtimeTemp: tempIdentity,
+                cleanup: () => removeRuntimeTempAsync(tempIdentity),
+              },
+              scratch ? command : undefined,
+            )
           : undefined;
       const cleanup = collection ? async () => {} : () => removeRuntimeTempAsync(tempIdentity);
       const env = { ...(trusted?.env ?? options.env), ...collection?.env };
@@ -828,7 +834,7 @@ async function createWindowsShellJobBackend(
         timeoutMs: null,
         networkMode: scope.network === 'none' ? 'off' : 'allow_all',
       };
-      const releaseScratch = scratch?.acquire();
+      const releaseScratch = scratch?.acquire(context.executionId);
       let owner: WindowsOwnedChild;
       try {
         owner = startWindowsOwnedChild({
@@ -1170,6 +1176,7 @@ async function createWindowsShellJobBackend(
       }
       const handle: JobHandle = {
         reference: {
+          ...(collection?.documentOrigin ? { documentOrigin: collection.documentOrigin } : {}),
           nonce: invocation,
           executionId: context.executionId,
           supervisorPid: owner.pid,

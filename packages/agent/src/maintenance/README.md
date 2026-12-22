@@ -32,6 +32,10 @@ macOS 的显式离线入口 [maintainApprovalInputArchive](approval-input-archiv
 
 [备份回归](../../test/isolated/maintenance/backup.test.ts)核 WAL、超过安全整数的边界及未知事实原字节；[恢复回归](../../test/isolated/maintenance/restore.test.ts)核新 Store 下旧事实／边界保持，GC 的实际历史与材料边界继续由[原回归](../../test/isolated/maintenance/gc.test.ts)覆盖。格式迁移和只读准入归[Store owner](../storage/README.md#trajectory-事实格式与一次性边界)。
 
+## Shell 临时目录回收
+
+[离线回收](output-staging.ts)和 Service 启动共用[临时目录恢复](../jobs/scratch-recovery.ts)。只处理协调目录中独立登记的对象，复核允许的父目录与原目录身份。临时目录与登记均不进入备份，数据恢复不会重新附加未交付的草稿。执行状态未知、证据缺失或身份发生变化时保留。
+
 ## 会话工作文件与 manifest v20
 
 [工作文件 owner](working-files.ts)仅从 `builtin.planning.record` 的 plan 文档／发布意图与 `builtin.files.output` 登记提取准确路径，不扫描任意 JSON 猜来源。Profile 中有登记工作文件时，备份使用 closed manifest v20：`assetFormatVersion` 保留原 v2–v19 资产语法，`workingFiles` 绑定 `working-files.jsonl` 的完整 SHA、字节数和文件数。无工作文件的旧格式继续沿原验证合同。

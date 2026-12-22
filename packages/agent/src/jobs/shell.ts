@@ -44,6 +44,7 @@ export {
   ripgrepAsset,
   withBundledRipgrep,
 } from './ripgrep';
+export { recoverShellScratch } from './scratch-recovery';
 export {
   decodeMacosShellProcessEvidence,
   decodeShellProcessEvidence,
@@ -365,7 +366,12 @@ function shellJob(
       const gui = confined?.hostScope?.gui;
       const collection =
         confined && configuration.outputCollection
-          ? await prepareShellOutputCollection(configuration.outputCollection, context, confined)
+          ? await prepareShellOutputCollection(
+              configuration.outputCollection,
+              context,
+              confined,
+              confined.scratch && !trusted ? command : undefined,
+            )
           : undefined;
       const launch = confined ?? {
         executable: shell,
@@ -394,7 +400,7 @@ function shellJob(
             TEMP: confined.temp,
           }
         : env;
-      const releaseScratch = confined?.scratch?.acquire();
+      const releaseScratch = confined?.scratch?.acquire(context.executionId);
       let proc: ChildProcess;
       try {
         proc = spawn(bun, [...(trusted?.bunFlags ?? []), supervisor], {
@@ -448,6 +454,7 @@ function shellJob(
         get reference() {
           return {
             nonce,
+            ...(collection?.documentOrigin ? { documentOrigin: collection.documentOrigin } : {}),
             processGroupId: state.groupId ?? null,
             supervisorPid: proc.pid ?? null,
             ...(state.readyEvidence

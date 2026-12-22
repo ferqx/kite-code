@@ -152,7 +152,9 @@ DNS/private/allowlist/pinned-address 检查，并忽略环境 proxy。并发 sib
 
 ## Native filesystem projection
 
-macOS Seatbelt profile 在生成任何 allow rule 前 canonicalize Workspace 与受控 runtime temp。普通受管 Shell 还可写入当前[任务临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)，启动前复核原目录身份，禁止从该目录直接执行程序或映射可执行文件。此范围不包含其他任务的临时目录或整个暂存根。
+macOS Seatbelt profile 在生成任何 allow rule 前 canonicalize Workspace 与受控 runtime temp。普通受管 Shell 还可写入当前[任务临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)，启动前复核原目录身份，禁止从该目录直接执行程序或映射可执行文件。此范围不包含其他任务的临时目录或整个暂存根。[回收时](../../packages/agent/src/jobs/scratch-recovery.ts)未确认停止的原 Job 必须由同一 Store、会话与任务的停止证明解除，过期时间不能代替证明。
+
+[受管文档发布](../../packages/agent/src/tools/documents/README.md#跨轮工作副本)在排他写入前核对本任务当前会话和工作区的原件摘要或缺失状态。无法确认来源或读取失败时禁止自动改用归档。该检查覆盖受管发布助手，不扩展任意 Shell 命令的读写权限。
 Hardened Shell environment从只读`/private/var/select/developer_dir`解析当前Apple developer toolchain，并把其
 真实`usr/bin`置于sandbox PATH首位；不得通过`/usr/bin/git`的xcrun shim写入Seatbelt scope外的
 `DARWIN_USER_CACHE_DIR`，也不得为该cache扩大系统临时目录写权限。

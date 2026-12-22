@@ -233,7 +233,7 @@ durable lifecycle adapter，也不得重新加入 `Bun.spawn`、第二个 runner
 
 ## direct Workspace restricted-token backend
 
-可写 Shell 可以携带宿主分配的 `directWorkspace.scratchRoot`，与环境中的 `KITE_SCRATCH_DIR` 指向同一目录。Runner 核对卷号和文件索引，拒绝重解析点、工作区和单次 runtime 目录重叠，持有目录及祖先句柄。只使用该次 runtime SID 授权，准备失败、正常停止和显式清理均沿原 SID 撤销，不记入工作区常驻权限。只读调用和启动探针不接收此授权。目录内容由[任务绑定](../../packages/agent/src/jobs/README.md#跨调用临时目录)负责清理。
+可写 Shell 可以携带宿主分配的 `directWorkspace.scratchRoot`，与环境中的 `KITE_SCRATCH_DIR` 指向同一目录。Runner 核对卷号和文件索引，拒绝重解析点、工作区和单次 runtime 目录重叠，持有目录及祖先句柄。只使用该次 runtime SID 授权，准备失败、正常停止和显式清理均沿原 SID 撤销，不记入工作区常驻权限。只读调用和启动探针不接收此授权。显式选择 `$KITE_SCRATCH_DIR` 作为工作目录时，权限审核和 Runner 使用同一规范路径，工作区根不随之改变。目录内容由[任务绑定](../../packages/agent/src/jobs/README.md#跨调用临时目录)负责清理。
 
 1. TypeScript adapter 验证 pinned native runner，并在 TUI 首次渲染后安排 structural startup probe。
    它不枚举、复制、hash 或 reconciliation 用户仓库。

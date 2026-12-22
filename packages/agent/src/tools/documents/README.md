@@ -8,7 +8,17 @@ Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `
 
 改编后的技能按 Shell 工具报告的环境执行，提供 PowerShell 和 Git Shell 示例。常规编辑通过标准输入把 UTF-8 JSON 传给单进程 `officecli batch`。编辑副本、必要的操作文件、校验结果和预览放在[任务临时目录](../../jobs/README.md#跨调用临时目录)。验证后只复制最终成品到持久位置。可用的预览或查看器用于版面复核，结构校验读取退出状态和 JSON 结果。 [Shell 约定](../shell.README.md) · [交付约定](../../business/output-collection.README.md)
 
+## 跨轮工作副本
+
+仅当用户要求取回本会话交付时，使用独立命令 `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" history --input latest`。每页最多 20 项，下一页用返回的 next 值代替 latest。按文件 ID 选择 `checkout --input <fileId>`，回执中的 draft 是当前临时目录的工作副本。重复请求不得覆盖已编辑的副本。默认或显式 `--mode latest` 读取已核实来源的本地文件，仅原件缺失时取回归档。回执的 `source`、`modifiedSinceDelivery`、`localMissing`、`sha256` 分别说明来源、本地修改、原件缺失和实际副本摘要。显式恢复用 `--mode archived` 或 `--mode specific` 取指定 ID 的归档，直接另名发布。
+
+同一任务内，发布助手在提交前复核所有默认取回的原件，即使编辑器更改了草稿名。内容变化、删除、缺失后重现或无法安全读取都会触发 `document_version_conflict`，停止并告知用户。复核与排他创建是相邻的文件系统操作，无法锁定其他编辑器。
+
+[Service](../../../../../apps/service/src/configuration/session-documents.ts)只为精确匹配的已授权命令读取当前主体、Store 和会话的交付记录，按原交付命令及工作区身份定位本地文件。读取归档时经 Artifact 逐块核对字节数与摘要。Job 只收到所选版本及发布校验所需的基线，工作副本随任务回收。跨轮保留复用原有交付引用，无单独的永久草稿，也无需另一份过期缓存。工作区本地后续未交付的更改不在历史快照内。
+
 ## 成品路径与交付
+
+`publish --input <临时文件名> --out <工作区文件名>` 沿原 Shell 授权调用[随包助手](document-export.ts)，只接受单层可移植名称。拒绝链接、源变化及已占用目标。先从当前临时目录生成稳定快照，再排他发布独立的工作区副本，并将同一快照交给 Job 收集器。回执包含路径和内容 SHA-256，附件状态以收集结果为准。macOS 同卷使用排他重命名，从 Job 临时目录发布。跨卷时临时副本必须位于目标文件系统。目标已保存但交付失败时先核对目标，再用 stage 补交，不重写成品。
 
 在工作区或用户指定的已授权位置保存并核验成品后，调用 `kite-documents stage --input <文件>`。该命令拒绝当前 Job 暂存区和 `KITE_SCRATCH_DIR` 内的源文件，支持其他可交付的普通文件，排他复制到当前 Job 的 `KITE_OUTPUT_DIR`，并通过 stdout 返回 JSON。`absolutePath` 是实际源文件的规范绝对路径，`markdownTarget` 是同一路径的 Markdown 表示，使用正斜杠并转义有语法含义的字符。模型从本次 Shell 结果直接取得路径，将原样的 `markdownTarget` 写入 `[文件名](<路径>)`。暂存目录在归档后清理。原保存位置仍可由桌面按现有权限打开，文件卡提供归档快照。
 
@@ -23,7 +33,7 @@ Excel 编辑后，先在工作副本上复核重要汇总格。内置 XLSX 技�
 "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-render --input report.pdf --pages 2 --out .
 "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf --input spec.json --out report.pdf
 "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-fields --input report.pdf
-"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input report.pdf
+"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input report.pdf --out report.pdf
 ~~~
 
 `pdf-text` 从物理第 1 页起算，默认一页，单次最多 20 页。结果保留页标签、总页数、`nextPage` 和 `no_extractable_text` 状态。stdout 的 JSON 上限为 48 KiB，大结果可用 `--out` 排他保存到新的工作区 JSON 文件。`pdf-render` 单次最多四页，在 `--out` 指定的现有目录下创建专用子目录，stdout 返回所选 PNG 的绝对路径。模型通过后续显式调用 `view_images` 接收所需图像。 [PDF Skill](../../../assets/skills/office/pdf/SKILL.md#read-selected-pages)

@@ -1,6 +1,7 @@
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   type LaunchIdentity,
   launchIdentity,
@@ -9,7 +10,9 @@ import {
   verifyLaunchIdentities,
 } from './launch-identity';
 
-type Entry = { root: LaunchIdentity; users: number };
+import { type ScratchOwner, trackScratch } from './scratch-recovery';
+
+type Entry = { root: LaunchIdentity; users: number; record?: ReturnType<typeof trackScratch> };
 
 function contains(root: string, path: string) {
   const part = relative(root, path);
@@ -20,6 +23,10 @@ function contains(root: string, path: string) {
 export class ShellScratch {
   private entries = new Map<string, Entry>();
   private closed = false;
+  private readonly owner?: ScratchOwner;
+  constructor(owner?: ScratchOwner) {
+    this.owner = owner;
+  }
 
   directory(session: string, workspace: string, base: string) {
     if (this.closed) throw Error('shell_scratch_closed');
@@ -31,23 +38,36 @@ export class ShellScratch {
       const path = mkdtempSync(join(parent, 'kite-scratch-'));
       const root = launchIdentity(path);
       if (root.canonical !== path) throw Error('shell_scratch_changed');
-      entry = { root, users: 0 };
+      try {
+        const record = this.owner && trackScratch(this.owner, session, workspace, root);
+        entry = { root, users: 0, record };
+      } catch (error) {
+        removeRuntimeTemp(root);
+        throw error;
+      }
       this.entries.set(key, entry);
     }
     verifyLaunchIdentities([entry.root]);
     const current = entry;
     return {
       root: current.root,
-      acquire: () => {
+      check: current.record?.check,
+      acquire: (job = '') => {
         if (this.closed) throw Error('shell_scratch_closed');
         verifyLaunchIdentities([current.root]);
+        current.record?.start(job);
         current.users++;
         let released = false;
         return () => {
           if (released) return;
           released = true;
           current.users--;
-          if (this.closed && !current.users) removeRuntimeTemp(current.root);
+          current.record?.stop(job);
+          if (this.closed && !current.users) {
+            current.record?.release();
+            removeRuntimeTemp(current.root);
+            current.record?.forget();
+          }
         };
       },
     };
@@ -58,6 +78,25 @@ export class ShellScratch {
     const idle = [...this.entries.values()].filter((entry) => !entry.users);
     this.entries.clear();
     // An unconfirmed process tree keeps its directory until a late stop proof.
-    await Promise.all(idle.map((entry) => removeRuntimeTempAsync(entry.root)));
+    const settled = await Promise.allSettled(
+      idle.map(async (entry) => {
+        entry.record?.release();
+        for (const backoff of [0, 50, 200]) {
+          if (backoff) await delay(backoff);
+          try {
+            await removeRuntimeTempAsync(entry.root);
+            break;
+          } catch (error) {
+            if (
+              backoff === 200 ||
+              !['EBUSY', 'EPERM', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')
+            )
+              throw error;
+          }
+        }
+        entry.record?.forget();
+      }),
+    );
+    for (const item of settled) if (item.status === 'rejected') throw item.reason;
   }
 }

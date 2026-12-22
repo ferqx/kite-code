@@ -1,10 +1,14 @@
 import { type JobContext, JobStartError } from '../extensions';
 import type { PreparedShellOutputDirectory } from '../output-files';
-import type { LaunchIdentity } from './launch-identity';
+import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
 
 /** Host-only durable allocation. A resolved preparation transfers directory cleanup ownership. */
 export interface ShellOutputCollection {
-  prepare(context: JobContext, runtimeTemp: LaunchIdentity): Promise<PreparedShellOutputDirectory>;
+  prepare(
+    context: JobContext,
+    runtimeTemp: LaunchIdentity,
+    command?: string,
+  ): Promise<PreparedShellOutputDirectory>;
 }
 
 export class ShellOutputPreparationCleanupError extends Error {
@@ -20,19 +24,41 @@ export class ShellOutputPreparationCleanupError extends Error {
 export async function prepareShellOutputCollection(
   collection: ShellOutputCollection,
   context: JobContext,
-  launch: { runtimeTemp: LaunchIdentity; cleanup(): void | Promise<void> },
+  launch: {
+    scratch?: { check?: (signal: AbortSignal) => Promise<void> };
+    runtimeTemp: LaunchIdentity;
+    cleanup(): void | Promise<void>;
+  },
+  command?: string,
 ) {
   try {
     context.signal.throwIfAborted();
+    await launch.scratch?.check?.(context.signal);
+    if (command) verifyLaunchIdentities([launch.runtimeTemp]);
+    context.signal.throwIfAborted();
     // Do not check cancellation after this await: registration transfers cleanup
     // even if the producer is cancelled or cannot subsequently spawn.
-    return await collection.prepare(context, launch.runtimeTemp);
+    return await collection.prepare(context, launch.runtimeTemp, command);
   } catch (error) {
     try {
       await launch.cleanup();
     } catch (cleanupError) {
       throw new ShellOutputPreparationCleanupError(error, cleanupError);
     }
-    throw new JobStartError(undefined, 'shell_output_preparation_failed');
+    throw new JobStartError(
+      undefined,
+      error instanceof Error &&
+        [
+          'shell_scratch_capacity_exceeded',
+          'session_document_not_found',
+          'session_document_mismatch',
+          'document_version_conflict',
+          'document_source_unavailable',
+          'document_origin_unverified',
+          'document_workspace_changed',
+        ].includes(error.message)
+        ? error.message
+        : 'shell_output_preparation_failed',
+    );
   }
 }

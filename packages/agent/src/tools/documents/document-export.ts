@@ -1,8 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, mkdtemp, open, realpath, rmdir, stat, unlink } from 'node:fs/promises';
+import { link, lstat, mkdtemp, open, realpath, rmdir, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dlopen, ptr } from '../../platform/native-ffi';
+import { isSessionOutputName } from '../session-output-path';
+import { verifyDocumentBases } from './document-version';
 /** Shell allocation owns helper temporaries; standalone developer fixtures use OS temp. */
 export function documentTemporaryRoot() {
   const output = process.env.KITE_OUTPUT_DIR;
@@ -23,12 +26,85 @@ export async function stageDocument(source: string, signal?: AbortSignal, source
       throw Error('document_requires_saved_source');
   }
   if (sourceIdentity && absolutePath !== source) throw Error('document_source_changed');
-  await exportDocument(absolutePath, join(output, basename(absolutePath)), signal, sourceIdentity);
+  await exportDocument(
+    absolutePath,
+    join(output, basename(absolutePath)),
+    signal,
+    sourceIdentity,
+    output,
+    true,
+  );
+  return receipt(absolutePath);
+}
+
+function receipt(absolutePath: string) {
   const linkPath = process.platform === 'win32' ? absolutePath.replaceAll('\\', '/') : absolutePath;
   const markdownTarget = linkPath.replace(/[%<>&\\]/g, (character) =>
     encodeURIComponent(character),
   );
   return { success: true, absolutePath, markdownTarget };
+}
+
+// Both reads and writes stay inside the original supervised Shell and its approved roots.
+export async function publishDocument(input: string, name: string, signal?: AbortSignal) {
+  const {
+    KITE_SCRATCH_DIR: scratch,
+    KITE_WORKSPACE_DIR: workspace,
+    KITE_OUTPUT_DIR: output,
+  } = process.env;
+  if (
+    !workspace ||
+    !scratch ||
+    !output ||
+    !isSessionOutputName(input) ||
+    !isSessionOutputName(name)
+  )
+    throw Error('document_publish_arguments_invalid');
+  for (const path of [workspace, scratch, output]) {
+    if (!isAbsolute(path) || (await realpath(path)) !== path)
+      throw Error('document_publish_root_invalid');
+  }
+  const source = join(scratch, input),
+    destination = join(workspace, name),
+    staged = join(output, name);
+  const info = await lstat(source, { bigint: true });
+  if (!info.isFile() || info.nlink !== 1n || (await realpath(source)) !== source)
+    throw Error('document_source_invalid');
+  const identity = [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
+  const job = dirname(output);
+  const temporary = await mkdtemp(join(job, '.publish-'));
+  const snapshot = join(temporary, name);
+  try {
+    const digest = await exportDocument(source, snapshot, signal, identity);
+    const targetRoot = await stat(workspace, { bigint: true });
+    const local = (await stat(job, { bigint: true })).dev === targetRoot.dev;
+    try {
+      await exportDocument(
+        snapshot,
+        destination,
+        signal,
+        undefined,
+        local ? temporary : workspace,
+        true,
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+        throw Error('document_destination_exists');
+      throw error;
+    }
+    try {
+      signal?.throwIfAborted();
+      await link(snapshot, staged);
+    } catch (error) {
+      throw Error(`document_saved_delivery_failed: ${destination}`, { cause: error });
+    }
+    return { ...receipt(destination), sha256: digest };
+  } finally {
+    await unlink(snapshot).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    await rmdir(temporary);
+  }
 }
 
 const maximum = 256 * 1024 * 1024;
@@ -81,8 +157,11 @@ export async function exportDocument(
   out: string,
   signal?: AbortSignal,
   sourceIdentity?: string,
+  staging = dirname(out),
+  publishing = false,
 ) {
   signal?.throwIfAborted();
+  const digest = createHash('sha256');
   const input = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   let directory: string | undefined;
   let temporary: string | undefined;
@@ -100,7 +179,7 @@ export async function exportDocument(
       throw Error('document_source_changed');
     // Publish within the destination filesystem and sandbox write root. A private
     // sibling directory hides partial bytes without linking across Shell roots.
-    directory = await mkdtemp(join(dirname(out), '.kite-export-'));
+    directory = await mkdtemp(join(staging, '.kite-export-'));
     temporary = join(directory, randomUUID());
     target = await open(temporary, 'wx', 0o600);
     let count = 0;
@@ -109,6 +188,7 @@ export async function exportDocument(
       signal?.throwIfAborted();
       const { bytesRead } = await input.read(buffer, 0, buffer.length, null);
       if (!bytesRead) break;
+      digest.update(buffer.subarray(0, bytesRead));
       count += bytesRead;
       if (count > maximum) throw Error('document_size_limit');
       let offset = 0;
@@ -142,7 +222,27 @@ export async function exportDocument(
     )
       throw Error('document_source_changed');
     signal?.throwIfAborted();
-    await link(temporary, out);
+    if (publishing) await verifyDocumentBases(out, signal);
+    signal?.throwIfAborted();
+    if (process.platform === 'darwin' && staging !== dirname(out)) {
+      // Seatbelt can refuse hard links across write roots. RENAME_EXCL keeps
+      // publication atomic and never replaces a racing destination.
+      const api = dlopen('/usr/lib/libSystem.B.dylib', {
+        renamex_np: { args: ['ptr', 'ptr', 'u32'], returns: 'i32' },
+      });
+      const from = Buffer.from(`${temporary}\0`),
+        to = Buffer.from(`${out}\0`);
+      try {
+        if (api.symbols.renamex_np(ptr(from), ptr(to), 4) !== 0) {
+          if (await lstat(out).catch(() => null)) throw Error('document_destination_exists');
+          throw Error('document_publish_rename_failed');
+        }
+        temporary = undefined;
+      } finally {
+        api.close();
+      }
+    } else await link(temporary, out);
+    return digest.digest('hex');
   } finally {
     await input.close();
     await target?.close();

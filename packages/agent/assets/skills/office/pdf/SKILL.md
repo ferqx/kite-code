@@ -8,6 +8,10 @@ license: Complete terms in LICENSE.txt
 
 ## Overview
 
+To continue editing an earlier delivery from this session, use the document helper in a standalone Shell command: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" history --input latest` (PowerShell prefix: `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER`). Page with next if needed. Select the matching fileId by name and time. Ask if ambiguous. Use the same prefix with `checkout --input <fileId>` for ordinary edits. It prefers the latest saved workspace file, including local edits, and falls back to the archive only if missing. Honor an explicitly supplied current file or new upload first. Only for explicit restoration or a specific archived version, use `checkout --input <fileId> --mode archived`. Work on the returned scratch draft, preserve local changes and publish under a new name. For exact restoration publish the unchanged draft. On document_version_conflict or an unverified source, stop and explain that nothing was published. The latest local contents are unknown. Omit stale draft values and ask whether to retry from the latest saved file. Never bypass it by copying, staging or switching to the archive.
+
+For every generation, editing, validation and preview command set the `exec_command` **workdir** field to the literal `$KITE_SCRATCH_DIR` (also on PowerShell). This keeps relative files and shell here-documents in task scratch. Use `$KITE_WORKSPACE_DIR` (PowerShell `$env:KITE_WORKSPACE_DIR`) for original workspace paths and final destinations. Omit workdir for the separate delivery command.
+
 In Kite's managed Shell, use the bundled PDF helper for page text, page rendering, A4 generation, page operations and edits to existing text, checkbox and choice fields. Use the workspace copy path supplied with an attachment. The Python examples below apply when their dependencies are already available.
 
 ## Read selected pages
@@ -28,20 +32,22 @@ Use `pdf-render` for the specific pages you need to see. Give it an existing out
 
 ## Kite managed PDF workflow
 
+**Publish once.** After validation, run a separate Shell call without workdir. Use the actual top-level scratch filename and final workspace filename (bare names, no directories). POSIX: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'filled.pdf' --out 'filled.pdf'`. PowerShell: `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER publish --input 'filled.pdf' --out 'filled.pdf'`. This saves and delivers the same verified bytes. Do not copy first or stage again. Existing targets are preserved. On failure check the final path before retrying. For an already saved file or an explicitly authorized different destination, use `stage --input` on the durable file only. Report the returned `absolutePath` using `[filename](<markdownTarget>)` verbatim.
+
 For a form, inspect the source fields, write an operation specification, and use a new output path. Reopen the saved field data using the same command before staging it. For other PDF operations, use the generation and staging commands.
 
 ```sh
 "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-fields --input source.pdf
 "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf --input spec.json --out filled.pdf
 "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-fields --input filled.pdf
-"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input filled.pdf
+"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input filled.pdf --out filled.pdf
 ```
 
 ```powershell
 & $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER pdf-fields --input source.pdf
 & $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER pdf --input spec.json --out filled.pdf
 & $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER pdf-fields --input filled.pdf
-& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER stage --input filled.pdf
+& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER publish --input filled.pdf --out filled.pdf
 ```
 
 For fillable forms, read the managed workflow in [FORMS.md](FORMS.md). Use the exact field names and JSON booleans for checkboxes. A visual check mark alone cannot verify that the field is checked in the saved form. Keep page order for a form-fill edit. If the user requires both reordering and interactive field edits in the same deliverable, report the managed helper's limitation before substituting another deliverable.

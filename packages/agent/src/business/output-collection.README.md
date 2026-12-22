@@ -24,7 +24,7 @@
 
 宿主在平台准备开始前以 `prepareOutputStaging` 创建 Profile coordination 下私有持久 base。每个真实 `shell.command` Job 在 spawn 前创建 `out`，登记原 producer、准确父 Tool/Run 和目录身份，再注入 `KITE_OUTPUT_DIR`。平台仅移交已登记暂存目录的递归删除责任，进程、supervisor、IPC 和真实停止证明不变。
 
-Shell 向模型说明 `KITE_OUTPUT_DIR` 归本次 Job。跨调用复用的中间文件放在[受管临时目录](../jobs/README.md#跨调用临时目录)。验证后将成品保存到工作区或指定位置，再复制到交付 Job 的目录。收集器不接管任务临时目录。失败的生产 Job 中即使已有文件，也没有成功归档所需的终态证明。
+Shell 向模型说明 `KITE_OUTPUT_DIR` 归本次 Job。跨调用复用的中间文件放在[受管临时目录](../jobs/README.md#跨调用临时目录)。验证后将成品保存到工作区或指定位置，再复制到交付 Job 的目录。收集器不接管任务临时目录。`publish` 生成的新文件与 `stage` 提交的已有文件均沿相同的归档和失败恢复路径。版本取回使用原交付记录定位工作区原件或归档，不自行生成新的交付记录。失败的生产 Job 中即使已有文件，也没有成功归档所需的终态证明。
 
 目录身份区分两个 owner：producer 的 `allocation.identity` 保持原 LaunchIdentity，供平台启动与清理；`allocation.outputIdentity` 的 device/inode 在准备时从正式 Files native 持有的 root 采集，后续收集使用同一 native 身份域完整比较。Windows 保留全部64位 volume 与128位 FileID，不把 Bun lstat 的较窄设备号当成相同格式，不截断或仅比较低位。原 path/canonical、目录类型、无链接检查和 native root/逐组件句柄验证仍分别执行；身份不依赖内存缓存，句柄不进入持久记录。
 

@@ -17,6 +17,7 @@ import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import {
   bundledOfficeCliAsset,
   enableWindowsShellDiagnostics,
+  recoverShellScratch,
   shellSupervisorAsset,
   windowsGitBashPreparation,
   windowsShellAssets,
@@ -394,6 +395,7 @@ export async function assembleProcessService(
   const replyPreviews = isDesktopPairedStartup(startup) ? desktopReplyPreviews() : undefined;
   let runtime: ReturnType<typeof createRuntime> | undefined;
   let startupWorktree: ReturnType<typeof createDesktopStartupWorktreeCoordinator> | undefined;
+  let scratchRecovery: Promise<unknown> | undefined;
   let closeShellDiagnostics: (() => void) | undefined;
   const compactDesktopHistory =
     startup.runtimeProtection?.kind === 'native.candidate' && isDesktopPairedStartup(startup);
@@ -556,6 +558,7 @@ export async function assembleProcessService(
           : undefined,
         beforeResourceClose: async () => {
           await Promise.all([modelPool?.close(), loopScheduler?.close()]);
+          await scratchRecovery;
           await startupWorktree?.close();
           if (desktopPair && windowsDesktop) {
             const stateRoot = join(selected.profilePath, 'windows-sandbox');
@@ -737,6 +740,14 @@ export async function assembleProcessService(
     );
     if (isDesktopPairedStartup(startup)) runtime?.startDesktopRecovery(subjectId);
     startupWorktree?.start();
+    if (store && runtime) {
+      const currentStore = store;
+      scratchRecovery = recoverShellScratch(selected.coordinationPath, (id) =>
+        currentStore.getExecution(id),
+      ).catch(() => {
+        process.stderr.write('shell_scratch_recovery_deferred\n');
+      });
+    }
     const windows = shell?.windows;
     // Start the other backend without delaying readiness. A failed probe can retry on demand.
     if (desktopShell && shell) void desktopShell.warm(shell).catch(() => {});
@@ -857,6 +868,9 @@ async function packagedShellAssets(
   const desktopAssets = desktopRuntime();
   const frameworks = electronFrameworks(process.execPath);
   const ownedKeys = new Set([
+    'KITE_WORKSPACE_DIR',
+    'KITE_SCRATCH_DIR',
+    'KITE_OUTPUT_DIR',
     'KITE_DOCUMENTS_BUN',
     'KITE_DOCUMENTS_HELPER',
     'KITE_DOCUMENTS_NODE',

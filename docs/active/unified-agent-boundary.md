@@ -96,7 +96,7 @@ Web 经 Cookie 网关取得当前 View 并核实归属和读取资格后，可�
 
 Service 为新派发封存同批续跑及批次状态资格。父回复结束后，Core 依准确派发关系观察直属工作。已受理的直接续作可把原工作和后继父轮关联，合格报告在相关派发结算后进入同一个空闲续轮，每份跨原父轮接纳的报告各自核对原配置及交付许可。默认 Service 的新许可在派发时封存，可复用于原报告交付。续轮工具仍核当前权限。活动父轮依原检查点接收，旧快照保持原策略。子终态和父结果接纳分别投影。公共 Run 与子结果沿接纳证明保留派发身份、实际结果来源及续轮身份。Runtime 提示子模型以最终回复交付报告，普通协作消息承载需要对端处理的工作信息。Store 用续轮启动时间投影接纳顺序，Desktop 子详情读取绑定原载体、会话和持久消息身份。跨层取舍见[迟到子结果交付](../../.agents/notes/implemented/bug-fix/2026-11-16-late-agent-result-delivery.md)，桌面读口归 [Native owner](../../apps/desktop/docs/planning-and-settings.md#内部模型调用与子-agent)。
 
-Service 命令绑定拥有[跨调用临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)。Shell Job 只在派发期间持有使用权，文件交付仍由原单次 Job 分配和收集。
+Service 命令绑定拥有[跨调用临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)。Shell Job 只在派发期间持有使用权，文件交付仍由原单次 Job 分配和收集。跨轮编辑通过[已发布版本](../../packages/agent/src/tools/documents/README.md#跨轮工作副本)定位原交付，在 Service 核实来源后默认从工作区生成受管副本。文件缺失或用户明确指定历史版本才读取归档，不授予 Shell 对整个 Artifact 仓库的访问。
 
 工具反馈不成为执行权威：[Shell leaf](../../packages/agent/src/tools/shell.README.md)仅在可确定的本地引用缺失预查返回 failed，Store 读取异常及派发后未知仍保守结算。内部文件查询的过滤、预览与当前页跳过范围归 [Files owner](../../packages/agent/src/tools/files/README.md)，不恢复已退役的模型检索工具，也不能放宽原路径、权限及恢复约束。公开预设说明来自实际注册目录，准确只读 definition/version 白名单与父能力交集保持；[行为合同](../../packages/agent/src/model-context.ts)只指导推进、取证和交付，不新增完成状态、自动重放或额外审批。Runtime 仍以原 Command/Run、真实派发和必要条件作为权威。
 
