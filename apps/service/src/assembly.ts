@@ -127,6 +127,8 @@ export async function createWorkspaceAssembly(options: {
   systemSkills?: import('./system-skills').SystemSkills;
   toolConfigurations?: readonly JsonObject[];
   skills?: readonly JsonObject[];
+  /** Effective configuration, before any model catalogue metadata projection. */
+  diagnosticSkills?: readonly JsonObject[];
   remoteSkills?: import('./mcp-skills').McpSkills;
   installedUserSkills?: readonly InstalledUserSkill[];
   /** Original per-Run selectors from the configured catalogue; never a path or capability. */
@@ -541,6 +543,7 @@ export async function createWorkspaceAssembly(options: {
             }),
         async (id) => options.skillRefusal?.(id),
         options.remoteSkills,
+        async () => (await skillSource.list('project-diagnostics')).states,
       ),
       {
         id: 'skills.load',

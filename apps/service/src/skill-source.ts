@@ -68,6 +68,7 @@ export function createConfiguredSkillSource(
     profile: ProfileSelection;
     profileSkillsAllowed?: () => Promise<boolean>;
     skills?: readonly JsonObject[];
+    diagnosticSkills?: readonly JsonObject[];
     installedUserSkills?: readonly InstalledUserSkill[];
     disabledSkills?: ReadonlySet<string>;
     skillAllowed?: (id: string) => boolean;
@@ -78,7 +79,11 @@ export function createConfiguredSkillSource(
     knowledgeScope?: KnowledgeReadScope;
   },
 ) {
-  const configured = structuredClone(options.skills ?? []);
+  const modelSkills = structuredClone(options.skills ?? []);
+  const diagnosticSkills =
+    options.diagnosticSkills === undefined
+      ? modelSkills
+      : structuredClone(options.diagnosticSkills);
   const installed = structuredClone(options.installedUserSkills ?? []);
   const disabled = new Set(options.disabledSkills);
   const configurationRoot = options.userRoot ?? options.workspaceRoot;
@@ -142,9 +147,12 @@ export function createConfiguredSkillSource(
     installedBinding(summary: Pick<SkillSummary, 'id'>) {
       return sources.get(summary.id)?.installed;
     },
-    list() {
+    list(view?: 'project-diagnostics') {
       return admitted(async () => {
+        const diagnostic = view === 'project-diagnostics';
+        const configured = diagnostic ? diagnosticSkills : modelSkills;
         const states = new Map<string, ConfiguredSkillState>();
+        const outsideWorkspace = new Set<string>();
         const summaries = new Map<string, SkillSummary>();
         const nextSources = new Map<string, KnowledgeBinding>();
         const nextIds = new Map<string, string>();
@@ -176,14 +184,24 @@ export function createConfiguredSkillSource(
           if (!missingCapabilities.length) summaries.set(entry.id, entry);
         }
         const publish = () => {
-          sources = nextSources;
-          configuredIds = nextIds;
-          documents = nextDocuments;
+          // Inspecting project status is read-only. It must not replace the
+          // model's selected document bindings, including concurrent reads.
+          if (!diagnostic) {
+            sources = nextSources;
+            configuredIds = nextIds;
+            documents = nextDocuments;
+          }
           return {
             entries: [...summaries.values()].sort((a, b) =>
-              this.configuredId(a) < this.configuredId(b) ? -1 : 1,
+              (nextIds.get(a.id) ?? a.id) < (nextIds.get(b.id) ?? b.id) ? -1 : 1,
             ),
-            states: [...states.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
+            states: [...states.values()]
+              .filter(
+                (entry) =>
+                  view !== 'project-diagnostics' ||
+                  (entry.source?.scope === 'project' && !outsideWorkspace.has(entry.id)),
+              )
+              .sort((a, b) => (a.id < b.id ? -1 : 1)),
           };
         };
         if (configured.length === 0 && installed.length === 0) return publish();
@@ -341,6 +359,10 @@ export function createConfiguredSkillSource(
                     target = await realpath(
                       path.endsWith('SKILL.md') ? path : join(path, 'SKILL.md'),
                     );
+                  // A lexically local alias can resolve to a separately authorized
+                  // profile document. It is not part of a project-only audit.
+                  if (view === 'project-diagnostics' && !inside(root, target))
+                    outsideWorkspace.add(state.id);
                   if (
                     (!profileRootAvailable && inside(profileRoot, target)) ||
                     !roots.some((trusted) => inside(trusted, target))
