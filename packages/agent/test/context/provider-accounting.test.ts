@@ -3,6 +3,7 @@ import type { ModelMessage } from '@kite-ai/ai';
 import {
   computeContextProjection,
   contextEncoding,
+  continuationBinding,
   createContextObservationCounter,
   frozenTokenModelBinding,
   projectModelContext,
@@ -22,6 +23,31 @@ const request = {
   messages: [{ role: 'user' as const, content: '只读检查当前项目的执行链路。'.repeat(60) }],
   tools: [],
 };
+
+test('output binding uses the applied preset, preserves legacy isolation and rejects malformed evidence', () => {
+  const legacy = { modelId, snapshot };
+  const applied = { ...snapshot, modelBindingDigest: 'b'.repeat(64) };
+  const changed = { ...applied, contextTokenModelBindingDigest: 'c'.repeat(64) };
+  expect(continuationBinding(legacy, modelId)).toBeDefined();
+  expect(continuationBinding(legacy, modelId)).not.toEqual(
+    continuationBinding({ modelId, snapshot: applied }, modelId),
+  );
+  expect(continuationBinding({ modelId, snapshot: applied }, modelId)).toEqual(
+    continuationBinding(
+      { ...child, snapshot: { ...child.snapshot, configuration: changed } },
+      modelId,
+    ),
+  );
+  expect(frozenTokenModelBinding({ modelId, snapshot: changed }, modelId)).not.toEqual(
+    frozenTokenModelBinding(legacy, modelId),
+  );
+  expect(
+    continuationBinding(
+      { modelId, snapshot: { ...snapshot, modelBindingDigest: 'invalid' } },
+      modelId,
+    ),
+  ).toBeUndefined();
+});
 
 test('parent and child use the frozen upstream vocabulary, isolated by encoding in the worker cache', () => {
   expect(contextEncoding({ modelId, snapshot })).toBe('o200k_base');

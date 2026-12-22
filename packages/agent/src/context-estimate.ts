@@ -7,7 +7,7 @@ import { AgentError, type RunRecord } from './storage/types';
 /** Default presentation and compression window when a configured model declares none. */
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 256 * 1024;
 /** Derived presentation only; original model and compression receipts are unchanged. */
-export const CONTEXT_ESTIMATE_VERSION = 3;
+export const CONTEXT_ESTIMATE_VERSION = 4;
 
 type Encoding = 'cl100k_base' | 'o200k_base';
 type CountTokenChunk = (text: string, encoding?: Encoding) => number;
@@ -603,6 +603,26 @@ export function frozenTokenModelBinding(configuration: unknown, modelId: string)
   const snapshot = tokenSnapshot(configuration);
   const digest = snapshot?.contextTokenModelBindingDigest ?? snapshot?.modelBindingDigest;
   return typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest) ? digest : undefined;
+}
+
+/** The provider output belongs to the effective execution preset. The model
+ * picker digest may describe a different preset before the Run override. */
+export function continuationBinding(configuration: Json, modelId: string): string | undefined {
+  const model = frozenTokenModel(configuration, modelId);
+  const digest = tokenSnapshot(configuration)?.modelBindingDigest;
+  if (
+    model &&
+    (configuration as { modelId?: string } | null)?.modelId === modelId &&
+    typeof digest === 'string' &&
+    /^[a-f0-9]{64}$/.test(digest)
+  )
+    return canonicalJson(['effective', digest, model]);
+  if (digest !== undefined) return;
+  return canonicalJson([
+    'legacy',
+    frozenTokenModelBinding(configuration, modelId) ?? null,
+    model ?? configuration,
+  ]);
 }
 
 export function frozenModelInputLimit(configuration: unknown, modelId?: string) {

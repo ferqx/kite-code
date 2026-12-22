@@ -3,6 +3,7 @@ import {
   CONTEXT_ESTIMATE_VERSION,
   type ContextTokenBaseline,
   contextEncoding,
+  continuationBinding,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   effectiveModelInputCapacity,
   frozenModelInputLimit,
@@ -56,12 +57,8 @@ export async function readMeasuredContinuationOutputs(
     cache = new Map();
     measuredContinuationCache.set(runtime, cache);
   }
-  const modelBinding = (configuration: Json) =>
-    canonicalJson([
-      frozenTokenModelBinding(configuration, modelId) ?? null,
-      frozenTokenModel(configuration, modelId) ?? configuration,
-    ]);
-  const currentBinding = modelBinding(run.configuration);
+  const currentBinding = continuationBinding(run.configuration, modelId);
+  if (!currentBinding) return measured;
   const ids = new Set(
     messages
       .filter(
@@ -115,7 +112,7 @@ export async function readMeasuredContinuationOutputs(
           (settled.contextSelectionId !== run.contextSelectionId ||
             !frozenTokenModel(run.configuration, modelId) ||
             !frozenTokenModel(settled.configuration, modelId))) ||
-        modelBinding(settled.configuration) !== currentBinding
+        continuationBinding(settled.configuration, modelId) !== currentBinding
       )
         continue;
       const output = (fact.result as { usage?: { outputTokens?: unknown } } | null)?.usage

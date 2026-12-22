@@ -14,6 +14,8 @@ Status: implemented
 
 对照了 [OpenCode 的上下文压缩实现](https://github.com/anomalyco/opencode/blob/ed772f5009755b5262805a7ba07e66e1417f140a/packages/core/src/session/compaction.ts#L874-L903)。Kite 按自己的 token 口径与未知窗口策略处理。
 
+设置页绑定在本轮覆盖预设之前取得，两个不同默认值仍可能产生完全相同的执行配置。历史回复按最终执行摘要与冻结模型共同核验，避免把已核实的加密推理再次按字节估算。整份输入预测仍保留原有的绑定要求。
+
 ## Alternatives considered
 
 - 统一换成 o200k 或按网关品牌决定字段含义，都会使自定义路由失去可靠回退。对照同一会话的归档请求，实测基线配合新增估算可减少长历史反复累积的偏差。分类只有本地权重，因此按比例分配总数，不据此反推各类账单。

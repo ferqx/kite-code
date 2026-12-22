@@ -170,7 +170,7 @@ Windows daemon 的可信装配可借用本进程已经完成准入的原 live ar
 
 Model 用量通过 [AI 中立事件](../../packages/ai/src/index.ts)的独立 `usage` 快照交接，完整 finish 与工具派发仍分别核实。[Agent Execution](../../packages/agent/src/execution/index.ts)在成功、失败、取消结果中保留已收输入／输出、缓存、推理、原服务端总数及 `usage.raw`；只保存响应中的用量叶子，不复制 headers、凭据或其他原响应。未收到、无效或旧记录未保存的测量保持未知，原始明细不生成授权或执行成功。TUI 同原请求优先显示实测输入，缺失才用本地估算；完整 Model 输入身份与冻结容量仍独立核实，累计统计不代替当前上下文。既有 JSON result 承载新增可选字段，SQL baseline 与公开 HTTP schema 保持。当前接口、限制和实测范围归 [AI](../../packages/ai/README.md)、[Agent](../../packages/agent/README.md)和 [CLI Host](../../apps/cli/README.md)。 Native 可在长历史分页期间从固定上界的近期消息核实原模型回复。只有原执行、选定上下文和持久游标一致的只读估算才进入摘要与圆环。Core 可复用本地分块计数，公开统计字段保持。
 
-AI 按连接协议归一化原始用量，缓存读写和推理明细保留在所属总量内。Core 共用冻结路由、实测基线与增量估算，Service 压缩和最终派发使用相同词表。普通 Run 的上下文估算在结算时绑定原业务 Model、选区与会话，并随终态事务保存。Service 观察按原 Model 输入主体和身份准入。相同窗口可读取数字和有界名称，历史或选择变化后重新走封存来源核验。回合统计不会参与执行准入、授权、重试或恢复派发。 [Core 统计边界](../../packages/agent/src/context-estimate.README.md#回合结算)
+AI 按连接协议归一化原始用量，缓存读写和推理明细保留在所属总量内。历史回复只在原会话、选区与实际执行配置核实后用原输出校准。Core 共用冻结路由、实测基线与增量估算，Service 压缩和最终派发使用相同词表。普通 Run 的上下文估算在结算时绑定原业务 Model、选区与会话，并随终态事务保存。Service 观察按原 Model 输入主体和身份准入。相同窗口可读取数字和有界名称，历史或选择变化后重新走封存来源核验。回合统计不会参与执行准入、授权、重试或恢复派发。 [Core 统计边界](../../packages/agent/src/context-estimate.README.md#回合结算)
 
 Fork 在建立新根时初始化自己的权限模式，消息入口还可保存初始模型选择。切点内完整轮次授予分支只读资格，祖先证据沿用已封存的游标上界。旧快照仅在原回执、选择、消息复制和游标可核实时投影继承历史。旧审批事实可以阅读，审批回答、可复用授权和执行准入继续使用实际根的记录。分支的上下文估算验证原切点，实际累计用量独立查询。轨迹的来源核验覆盖首页与分页，桌面和导出包保留各页发现的证据缺口。[Core Fork 边界](../../packages/agent/src/storage/sqlite/context/README.md) · [Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-会话管理与分支)
 
