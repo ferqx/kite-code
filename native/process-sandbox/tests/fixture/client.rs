@@ -9,6 +9,23 @@ use std::{
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mode = args[1].as_str();
+    if mode == "cwd" {
+        let leaf = fs::read_to_string("route").unwrap();
+        if fs::read_to_string(&leaf).unwrap() != "late"
+            || fs::write(&leaf, "bad").is_ok()
+            || fs::read("outside-link").is_ok()
+        {
+            exit(35)
+        }
+        return;
+    }
+    if mode == "publish" || mode == "failed-output" {
+        fs::write("result.bin", b"ok").unwrap();
+        if mode == "failed-output" {
+            exit(18)
+        }
+        return;
+    }
     if mode == "streams" {
         use std::io::{Read, Write};
         let mut bytes = Vec::new();

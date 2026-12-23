@@ -355,3 +355,94 @@ fn bounded_bidirectional_streams() {
     );
     r.close().unwrap();
 }
+
+#[test]
+fn only_selected_successful_outputs_can_leave_the_job() {
+    use kite_process_sandbox::Streams;
+    let mut r = prepare("export", 3);
+    for mode in ["publish", "failed-output"] {
+        let (report, bytes) = r
+            .execute_output(
+                Invocation {
+                    scope: "export",
+                    cwd: Path::new("."),
+                    args: &[mode.into()],
+                    env: &BTreeMap::new(),
+                    children: Children::Deny,
+                    writable: true,
+                    network: Network::Offline,
+                    cancel: &AtomicBool::new(false),
+                    timeout: Duration::from_secs(10),
+                },
+                Streams {
+                    input: &[],
+                    output: None,
+                    output_limit: 1024,
+                },
+                "result.bin",
+            )
+            .unwrap();
+        if mode == "publish" {
+            assert_eq!(bytes.unwrap(), b"ok");
+        } else {
+            assert_eq!(report.outcome, Outcome::Exit(18));
+            assert!(bytes.is_none())
+        }
+    }
+    r.close().unwrap()
+}
+#[cfg(target_os = "macos")]
+#[test]
+fn direct_directory_resolves_only_the_selected_paths_at_execution() {
+    use kite_process_sandbox::{ReadDirectory, Streams};
+    let base = temp();
+    let tree = base.join("admitted");
+    fs::create_dir(&tree).unwrap();
+    let secret = base.join("secret");
+    fs::write(&secret, "outside").unwrap();
+    std::os::unix::fs::symlink(&secret, tree.join("outside-link")).unwrap();
+    assert!(ReadDirectory::capture("local", &tree, &[tree.join("protected")]).is_err());
+    let alias = base.join("alias");
+    std::os::unix::fs::symlink(&tree, &alias).unwrap();
+    assert!(ReadDirectory::capture("local", &tree, &[alias.clone()]).is_err());
+    fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(&secret, &alias).unwrap();
+    let grant = ReadDirectory::capture("local", &tree, &[alias.clone()]).unwrap();
+    let mut resources = prepare("local", 0);
+    for n in 0..1024 {
+        fs::write(tree.join(n.to_string()), "late").unwrap()
+    }
+    fs::write(tree.join("route"), "377").unwrap();
+    let mut invoke = || {
+        resources.execute_in(
+            Invocation {
+                scope: "local",
+                cwd: Path::new("."),
+                args: &["cwd".into()],
+                env: &BTreeMap::new(),
+                children: Children::Deny,
+                writable: false,
+                network: Network::Offline,
+                cancel: &AtomicBool::new(false),
+                timeout: Duration::from_secs(10),
+            },
+            Streams {
+                input: &[],
+                output: None,
+                output_limit: 1024,
+            },
+            &grant,
+        )
+    };
+    let report = invoke().unwrap();
+    assert_eq!(report.outcome, Outcome::Exit(0));
+    assert_eq!(report.stages.same_identity, 2);
+    fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(tree.join("377"), &alias).unwrap();
+    assert_eq!(invoke().unwrap_err(), "directory_scope_denied");
+    fs::rename(&tree, base.join("prior")).unwrap();
+    fs::create_dir(&tree).unwrap();
+    assert_eq!(invoke().unwrap_err(), "directory_identity_changed");
+    resources.close().unwrap();
+    fs::remove_dir_all(base).unwrap();
+}

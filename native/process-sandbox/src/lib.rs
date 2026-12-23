@@ -15,6 +15,8 @@ mod backend;
 #[path = "windows.rs"]
 mod backend;
 
+mod directory;
+pub use directory::ReadDirectory;
 mod streams;
 pub use streams::{Chunk, Stream, Streams};
 pub type Result<T> = std::result::Result<T, String>;
@@ -387,6 +389,36 @@ impl Resources {
         )
     }
     pub fn execute_stream(&mut self, req: Invocation, streams: Streams) -> Result<Receipt> {
+        self.invoke(req, streams, None, None).map(|v| v.0)
+    }
+    pub fn execute_in(
+        &mut self,
+        req: Invocation,
+        streams: Streams,
+        grant: &ReadDirectory,
+    ) -> Result<Receipt> {
+        self.invoke(req, streams, Some(grant), None).map(|v| v.0)
+    }
+    /// Return a single confirmed ordinary file to the host. Never write to an
+    /// external path, follow a link, or return data from an unsuccessful job.
+    pub fn execute_output(
+        &mut self,
+        req: Invocation,
+        streams: Streams,
+        leaf: &str,
+    ) -> Result<(Receipt, Option<Vec<u8>>)> {
+        if !req.writable || !component(leaf) || req.children != Children::Deny {
+            return Err("output_scope_denied".into());
+        }
+        self.invoke(req, streams, None, Some(leaf))
+    }
+    fn invoke(
+        &mut self,
+        req: Invocation,
+        streams: Streams,
+        directory: Option<&ReadDirectory>,
+        leaf: Option<&str>,
+    ) -> Result<(Receipt, Option<Vec<u8>>)> {
         #[cfg(windows)]
         kite_windows_runner::baseline::require_windows_10_22h2_or_later()?;
         let start = Instant::now();
@@ -419,13 +451,20 @@ impl Resources {
         if wd != "." && !relative(wd) {
             return Err("invalid_cwd".into());
         }
+        if directory.is_some() && (wd != "." || req.writable) {
+            return Err("directory_scope_denied".into());
+        }
         let work = PrivateDir::new()?;
-        let cwd = if wd == "." {
+        let cwd = if let Some(grant) = directory {
+            grant.check(req.scope)?.to_owned()
+        } else if wd == "." {
             work.0.clone()
         } else {
             work.0.join(wd)
         };
-        directories(&work.0, &cwd)?;
+        if directory.is_none() {
+            directories(&work.0, &cwd)?;
+        }
         self.poisoned = true;
         let mut stats = Stages::default();
         let check = Instant::now();
@@ -448,20 +487,33 @@ impl Resources {
         );
         let mut reusable = true;
         let result = streams.run(
-            |pipes, stop| backend::run(&self.exe, &data, &cwd, &env, &req, pipes, stop, &mut stats),
+            |pipes, stop| {
+                if let Some(grant) = directory {
+                    grant.check(req.scope)?;
+                }
+                backend::run(&self.exe, &data, &cwd, &env, &req, pipes, stop, &mut stats)
+            },
             &mut reusable,
         );
+        let published = if let (Ok((Outcome::Exit(0), _, _)), Some(name)) = (&result, leaf) {
+            directory::collect(&cwd, name, req.cancel).map(Some)
+        } else {
+            Ok(None)
+        };
         let before = Instant::now();
         work.close()?;
         self.poisoned = !reusable;
         let (outcome, spawn, cleanup) = result?;
-        Ok(Receipt {
-            outcome,
-            verified,
-            stages: stats,
-            elapsed: start.elapsed(),
-            spawn,
-            cleanup: cleanup + before.elapsed(),
-        })
+        Ok((
+            Receipt {
+                outcome,
+                verified,
+                stages: stats,
+                elapsed: start.elapsed(),
+                spawn,
+                cleanup: cleanup + before.elapsed(),
+            },
+            published?,
+        ))
     }
 }
