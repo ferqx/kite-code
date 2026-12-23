@@ -4,7 +4,7 @@ import { nativeScriptEngine } from '../jobs/native-script';
 import { pythonScriptEngine } from '../jobs/python-script';
 import { planPreview, type ScriptEngine } from '../jobs/static-preview';
 import type { ShellAccess } from '../shell-access';
-import { scriptOperands } from '../shell-input';
+import { frameworkCommand, scriptOperands } from '../shell-input';
 import { acceptedScopeLeaves } from './shell-dispatch-scope';
 import type { commandRequest } from './shell-invocation';
 
@@ -19,7 +19,7 @@ export function managedPlanner(
     if (operand) cmd = 'kite run ' + operand.file;
     return /^kite run [A-Za-z0-9_][\w-]*\.py(?: --fetch .+)?$/u.test(cmd)
       ? pythonScriptEngine(supervisor)
-      : /^(?:vite|next dev|(?:npm|pnpm|bun) run dev)(?: |$)/u.test(cmd) ||
+      : frameworkCommand(cmd) ||
           cmd.endsWith(' --project') ||
           cmd.startsWith('node ') ||
           (cmd.startsWith('kite run ') && (cmd.endsWith('.cjs') || cmd.includes('.cjs --get '))) ||

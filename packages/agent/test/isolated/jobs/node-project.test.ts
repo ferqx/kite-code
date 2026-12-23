@@ -23,7 +23,7 @@ import { projectInputs } from '../../../src/jobs/node-project';
 import { pythonScriptEngine } from '../../../src/jobs/python-script';
 import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
 import { automaticProject } from '../../../src/permissions/managed-script';
-import { parseShellCommandInput } from '../../../src/shell-input';
+import { frameworkCommand, parseShellCommandInput } from '../../../src/shell-input';
 import { createProjectFiles, createWorkspaceFiles } from '../../../src/tools/files';
 
 function context(signal: AbortSignal, network = 'internet'): JobContext {
@@ -203,7 +203,7 @@ for (const [cmd, marker] of [
         const engine = runtime(),
           owners = new WeakMap<JobHandle, JobDefinition>();
         const abort = new AbortController();
-        const command = 'npm run dev';
+        const command = cmd === 'vite' ? 'npm run dev' : 'pnpm dev';
         const manifest = join(root, 'package.json');
         const data = JSON.stringify({ scripts: { dev: cmd } });
         createPrivateText(manifest, data);
@@ -368,6 +368,25 @@ test('background has no ambient authority and npm lifecycle hooks cannot be drop
   expect(automaticProject(task, true)).toBe('kite run task.js --project');
   for (const cmd of ['node server.js', 'node app.cjs --port 8080', 'npm run dev'])
     expect(background(cmd).access).toEqual({ service: 'dev' });
+  for (const [cmd, entry] of [
+    ['pnpm dev --port 5200', 'pnpm dev'],
+    ['npm run dev -- --port 5200', 'npm run dev'],
+    ['yarn run dev --port 5200', 'yarn run dev'],
+  ] as const) {
+    expect(frameworkCommand(cmd)).toEqual({ entry, port: 5200 });
+    expect(background(cmd).access).toEqual({ service: 'dev' });
+    const manifest = new Map([
+      ['package.json', Buffer.from(JSON.stringify({ scripts: { dev: 'vite' } }))],
+    ]);
+    expect(resolveFramework(entry, manifest)).toBe('vite');
+  }
+  for (const cmd of [
+    'npm run dev --port 5200',
+    'pnpm dev --host 0.0.0.0',
+    'bun dev; echo x',
+    'npm run dev -- --port 5200 --open',
+  ])
+    expect(frameworkCommand(cmd)).toBeUndefined();
   for (const scripts of [
     { dev: 'vite --host 0.0.0.0' },
     { predev: 'anything', dev: 'vite' },

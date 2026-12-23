@@ -6,7 +6,13 @@ import { type JobContext, type JobDefinition, type JobHandle, JobStartError } fr
 import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
 import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import { type ShellAccess, workingTextPath } from '../shell-access';
-import { scopedNodeScript, scriptFetch, scriptGet, scriptOperands } from '../shell-input';
+import {
+  frameworkCommand,
+  scopedNodeScript,
+  scriptFetch,
+  scriptGet,
+  scriptOperands,
+} from '../shell-input';
 import { createWorkspaceFiles } from '../tools/files';
 import { frameworkHandler, nextCompilerInputs } from './framework-service';
 import { frameworkUpdates, sourceUpdate } from './framework-updates';
@@ -39,7 +45,8 @@ export interface ScriptEngine {
   ): Promise<string>;
 }
 export function resolveFramework(cmd: string, files: NodeProject) {
-  if (!cmd.endsWith(' run dev')) return cmd;
+  if (cmd === 'next dev' || cmd === 'vite') return cmd;
+  if (frameworkCommand(cmd)?.entry !== cmd) throw Error('project_dev_unsupported');
   const bytes = files.get('package.json');
   if (!bytes || bytes.length > 262144) throw Error('project_manifest_invalid');
   const scripts = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(bytes))?.scripts;
@@ -62,9 +69,7 @@ export function planPreview(
   owner?: Pick<JobContext, 'sessionId' | 'rootWorkCommandId' | 'executionId'>,
   endpoints?: ActiveEndpoints,
 ) {
-  const framework = /^(vite|next dev|(?:npm|pnpm|bun) run dev)(?: --port ([0-9]{4,5}))?$/u.exec(
-    command,
-  );
+  const framework = frameworkCommand(command);
   const proxy = scriptFetch(command, access);
   const network = proxy
     ? {
@@ -114,7 +119,7 @@ export function planPreview(
   if (native && !engine?.native) throw Error('script_engine_unavailable');
   if ((dynamic || script) && !engine) throw Error('script_engine_unavailable');
   const plan = framework
-    ? { directory: '', port: framework[2] ? Number(framework[2]) : null }
+    ? { directory: '', port: framework.port }
     : direct
       ? { directory: '', port: direct[2] ? Number(direct[2].slice(8)) : null }
       : script || target
@@ -158,8 +163,8 @@ export function planPreview(
     target,
     download,
     ...(network ? { network } : {}),
-    entry: framework?.[1] ?? direct?.[1] ?? null,
-    framework: framework?.[1] ?? null,
+    entry: framework?.entry ?? direct?.[1] ?? null,
+    framework: framework?.entry ?? null,
     project: !!project,
     protectedRoots: project || framework ? [...protectedRoots] : [],
     externalOutput: outputs[0] ? externalBinding(outputs[0], true) : null,

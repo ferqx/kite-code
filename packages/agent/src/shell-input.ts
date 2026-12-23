@@ -41,15 +41,25 @@ export function shellOperationKey(key: Json | undefined, executionId: string): s
   return typeof key === 'string' ? key : `sh_${modelIdentifier(executionId)}`;
 }
 
+export function frameworkCommand(command: string) {
+  const match =
+    /^(vite|next dev|npm run dev|(?:pnpm|bun|yarn) (?:run )?dev)(?:( --)? --port ([0-9]{4,5}))?$/u.exec(
+      command,
+    );
+  if (!match || command !== match[0]) return;
+  const entry = match[1]!;
+  if (match[3] && Boolean(match[2]) !== (entry === 'npm run dev')) return;
+  return { entry, port: match[3] ? Number(match[3]) : null };
+}
 export function backgroundService(cmd: string) {
   if (/^kite preview (?:dist|public|out|build)(?: --port [0-9]{4,5})?$/u.test(cmd))
     return 'preview' as const;
   if (
-    /^(?:kite dev (?:dist|public|out|build)(?: --node)?|vite|next dev|node server\.c?js)(?: --port [0-9]{4,5})?$/u.test(
+    /^(?:kite dev (?:dist|public|out|build)(?: --node)?|node server\.c?js)(?: --port [0-9]{4,5})?$/u.test(
       cmd,
     ) ||
     /^node [A-Za-z0-9_][\w-]*\.c?js --port [0-9]{4,5}$/u.test(cmd) ||
-    /^(?:npm|pnpm|bun) run dev$/u.test(cmd)
+    frameworkCommand(cmd)
   )
     return 'dev' as const;
   return undefined;
@@ -209,9 +219,8 @@ export function parseShellCommandInput(
     return;
   const nodeService =
     access?.service === 'dev' &&
-    /^(?:vite|next dev|(?:npm|pnpm|bun) run dev|node [A-Za-z0-9_][\w-]*\.c?js)(?: --port [0-9]{4,5})?$/u.test(
-      input.command,
-    );
+    (!!frameworkCommand(input.command) ||
+      /^node [A-Za-z0-9_][\w-]*\.c?js(?: --port [0-9]{4,5})?$/u.test(input.command));
   if (
     (access?.network === 'preview' || access?.service) &&
     (input.cancellation === 'detached' ||

@@ -215,6 +215,20 @@ mod tests {
             ),
             "script"
         );
+        for cmd in [
+            "pnpm dev",
+            "yarn dev --port 8081",
+            "npm run dev -- --port 5000",
+        ] {
+            assert_eq!(route(cmd, "preview", vec![]), "preview");
+        }
+        for cmd in [
+            "pnpm dev --host 0.0.0.0",
+            "npm run dev --port 5000",
+            "yarn dev --port 80",
+        ] {
+            assert_eq!(route(cmd, "preview", vec![]), "deny");
+        }
         assert_eq!(route("vite", "preview", vec![]), "preview");
         assert_eq!(route("next dev --port 3000", "preview", vec![]), "preview");
         assert_eq!(route("vite --host 0.0.0.0", "preview", vec![]), "deny");
@@ -472,10 +486,32 @@ pub fn sandbox_route(
             "deny"
         }
     } else if network == "preview"
-        && matches!(
-            command.as_str(),
-            "npm run dev" | "pnpm run dev" | "bun run dev"
-        )
+        && [
+            "npm run dev",
+            "pnpm run dev",
+            "bun run dev",
+            "yarn run dev",
+            "pnpm dev",
+            "bun dev",
+            "yarn dev",
+        ]
+        .iter()
+        .any(|entry| {
+            if command == *entry {
+                return true;
+            }
+            let separator = if *entry == "npm run dev" {
+                " -- --port "
+            } else {
+                " --port "
+            };
+            command
+                .strip_prefix(entry)
+                .and_then(|s| s.strip_prefix(separator))
+                .is_some_and(|port| {
+                    preview_plan(format!("kite preview dist --port {port}")).is_some()
+                })
+        })
     {
         if reads.is_empty() && writes.is_empty() {
             "preview"
