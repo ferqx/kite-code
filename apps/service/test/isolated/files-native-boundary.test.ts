@@ -25,6 +25,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 test('actual default Service reads ordinary files and rejects protected assets and a replaced execution root', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-native-service-')));
@@ -108,21 +109,11 @@ test('actual default Service reads ordinary files and rejects protected assets a
   });
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
-    JSON.stringify({
-      modelId: 'local',
-      models: [
-        {
-          id: 'local',
-          provider: 'compatible',
-          model: 'local',
-          baseURL: `http://127.0.0.1:${provider.port}/v1`,
-        },
-      ],
-      tools: ['files.read', 'files.write'].map((id) => ({
-        id,
-        definitionVersion: id === 'files.read' ? '5' : '3',
-      })),
-    }),
+    JSON.stringify(
+      localModelConfiguration(`http://127.0.0.1:${provider.port}/v1`, {
+        tools: ['files.read', 'files.write'],
+      }),
+    ),
   );
   const host = createDefaultProcessConfiguration({
     profile,
@@ -215,7 +206,9 @@ test('actual default Service reads ordinary files and rejects protected assets a
       },
     });
     await runtime.waitForCommand('work', { timeoutMs: 10000 });
-    const tools = (await store.listExecutions('s')).filter((row) => row.kind === 'tool');
+    const tools = (await store.listExecutions('s'))
+      .filter((row) => row.kind === 'tool')
+      .sort((a, b) => Number(a.callId.split('-').at(-1)) - Number(b.callId.split('-').at(-1)));
     expect(tools).toHaveLength(6 + compilerAssets.length * 2);
     for (const tool of tools.slice(0, 2)) {
       expect(tool.status, JSON.stringify(tool.result)).toBe('succeeded');

@@ -380,8 +380,10 @@ mod tests {
         std::fs::write(workspace.join("endpoint"), address.to_string()).unwrap();
         let executable = wide(&path_string(&binary));
         let cwd = wide(&path_string(&workspace));
+        let temp = path_string(&runtime);
         let environment = wide(&format!(
-            "KITE_STRICT_PROBE={invocation}\0SystemRoot={system_root}\0"
+            "APPDATA={temp}\0KITE_STRICT_PROBE={invocation}\0LOCALAPPDATA={temp}\0PATH={system_root}\\System32\0SystemDrive={}\0SystemRoot={system_root}\0TEMP={temp}\0TMP={temp}\0USERPROFILE={temp}\0windir={system_root}\0",
+            std::env::var("SystemDrive").unwrap()
         ));
         let command = format!(
             r#""{}" --ignored --exact appcontainer_profile::tests::offline_child_probe --test-threads=1"#,
