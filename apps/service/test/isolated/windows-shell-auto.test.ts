@@ -275,7 +275,19 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         }
         verifyPrivateView();
         const local = './reader.exe';
-        const generic = ['tar.exe -cf from-cli.tar input.txt', 'hostname.exe', local, local];
+        const data = join(workspace, 'assets');
+        privateDirectory(data);
+        createPrivateText(join(workspace, 'worker.exe'), readFileSync(client));
+        createPrivateText(join(data, 'route'), '运行时 data.txt');
+        createPrivateText(join(data, '运行时 data.txt'), 'selected');
+        const projectCommand = './worker.exe assets';
+        const generic = [
+          'tar.exe -cf from-cli.tar input.txt',
+          'hostname.exe',
+          local,
+          local,
+          projectCommand,
+        ];
         const cliCards = new Set<string>();
         const commands = [
           ...reads,
@@ -594,6 +606,34 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 .trim(),
             ).toBe(view + '|' + label);
           }
+          const worker = jobs[reads.length + 6]!;
+          expect(worker.reference).toMatchObject({ executor: 'original_console' });
+          expect(worker.result).toMatchObject({
+            details: {
+              mappedFiles: 0,
+              mappedBytes: 0,
+              inspectedEntries: 3,
+              cleanupConfirmed: true,
+            },
+          });
+          const observed = await store.listExecutionOutput({
+            executionId: worker.id,
+            afterSeq: '0',
+          });
+          expect(
+            observed.items
+              .map((item) => item.content)
+              .join('')
+              .trim(),
+          ).toBe(workspace + '|selected');
+          expect(readFileSync(join(data, 'route'), 'utf8')).toBe('运行时 data.txt');
+          expect(existsSync(join(workspace, 'unexpected'))).toBeFalse();
+          const security = defaultWindowsPathSecurity()!;
+          security.verifyDirectory(workspace);
+          security.verifyDirectory(data);
+          security.verifyFile(join(workspace, 'worker.exe'));
+          security.verifyFile(join(data, 'route'));
+          security.verifyFile(join(data, '运行时 data.txt'));
           expect(jobs[reads.length + 2]!.reference).toMatchObject({
             executor: 'offline_console',
             inputs: 1,

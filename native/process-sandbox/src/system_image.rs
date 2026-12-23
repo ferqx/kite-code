@@ -153,7 +153,11 @@ fn capture(
         env: &env,
         writable: false,
         network: Network::Offline,
-        children: Children::Deny,
+        children: if matches!(&access, backend::Access::Original(_, _, true)) {
+            Children::Inherit
+        } else {
+            Children::Deny
+        },
         timeout: Duration::from_secs(10),
         cancel,
     };
@@ -219,10 +223,10 @@ pub fn execute_original(
     baseline::require_windows_10_22h2_or_later()?;
     let dir = Path::new(cwd);
     if !dir.is_absolute()
-        || dir.parent() != Some(Path::new(root))
+        || (dir != Path::new(root) && dir.parent() != Some(Path::new(root)))
         || !component(name)
         || !name.to_ascii_lowercase().ends_with(".exe")
-        || entries.len() > 65
+        || entries.len() > 145
         || args.len() > 32
         || args.iter().any(|a| !component(a))
     {
@@ -236,19 +240,40 @@ pub fn execute_original(
             let mut files = Vec::new();
             let mut found = false;
             let mut admitted = false;
+            let mut folders = std::collections::BTreeSet::new();
             let exe = dir.join(name);
             for (leaf, identity) in entries {
                 if cancel.load(Ordering::Acquire) {
                     return Err("cancelled_before_spawn".into());
                 }
-                let is_dir = leaf.is_empty();
-                if !is_dir && !component(leaf) {
-                    return Err("invalid_entry".into());
+                let at_root = dir == Path::new(root);
+                let is_dir = leaf.is_empty() || leaf.ends_with('/');
+                let relative = leaf.strip_suffix('/').unwrap_or(leaf);
+                if leaf.is_empty() {
+                    if !files.is_empty() {
+                        return Err("invalid_root".into());
+                    }
+                } else {
+                    let mut parts = relative.split('/');
+                    let first = parts.next().unwrap();
+                    let second = parts.next();
+                    if !admitted
+                        || !component(first)
+                        || parts.next().is_some()
+                        || (is_dir && (!at_root || second.is_some()))
+                        || second.is_some_and(|child| !component(child) || !folders.contains(first))
+                        || (at_root && leaf != name && !args.iter().any(|arg| arg == first))
+                    {
+                        return Err("invalid_entry".into());
+                    }
+                    if is_dir {
+                        folders.insert(first);
+                    }
                 }
-                let path = if is_dir {
+                let path = if leaf.is_empty() {
                     dir.to_owned()
                 } else {
-                    dir.join(leaf)
+                    dir.join(relative)
                 };
                 let mut pin = backend::pin(&path, is_dir)?;
                 let handle = edit_handle(&path, is_dir, identity)?;
@@ -274,7 +299,7 @@ pub fn execute_original(
             capture(
                 &exe,
                 dir,
-                backend::Access::Original(&files, control),
+                backend::Access::Original(&files, control, dir == Path::new(root)),
                 expected,
                 args,
                 cancel,

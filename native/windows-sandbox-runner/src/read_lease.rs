@@ -172,6 +172,7 @@ impl<'a> ReadLease<'a> {
         name: &str,
         control: &std::path::Path,
         directory: &str,
+        traverse_root: bool,
     ) -> Result<Self, String> {
         use std::io::{Read, Write};
         use windows::Win32::Storage::FileSystem::{
@@ -227,11 +228,15 @@ impl<'a> ReadLease<'a> {
             active: vec![],
             journal: Some(journal),
         };
-        for (file, executable) in files {
+        for (index, (file, executable)) in files.iter().enumerate() {
             if present(file, profile)? {
                 return Err(ERROR.into());
             }
-            let mask = 0x120089 | if *executable { 0x20 } else { 0 };
+            let mask = if traverse_root && index == 0 {
+                0x1200a0
+            } else {
+                0x120089 | if *executable { 0x20 } else { 0 }
+            };
             lease.active.push(file);
             edit(file, profile, Some(mask))?;
             if !present(file, profile)? {
@@ -292,13 +297,13 @@ mod tests {
             File::options().access_mode(0x60080).open(&target).unwrap(),
             false,
         )];
-        let first = ReadLease::create(&old, &files, &name, &root, "same").unwrap();
+        let first = ReadLease::create(&old, &files, &name, &root, "same", false).unwrap();
         assert!(present(&files[0].0, &old).unwrap());
         std::mem::forget(first);
         let (name2, new) = fresh();
-        assert!(ReadLease::create(&new, &[], &name2, &root, "same").is_err());
+        assert!(ReadLease::create(&new, &[], &name2, &root, "same", false).is_err());
         assert!(present(&files[0].0, &old).unwrap());
-        let mut next = ReadLease::create(&new, &files, &name2, &root, "same").unwrap();
+        let mut next = ReadLease::create(&new, &files, &name2, &root, "same", false).unwrap();
         assert!(!present(&files[0].0, &old).unwrap());
         assert!(present(&files[0].0, &new).unwrap());
         next.finish().unwrap();

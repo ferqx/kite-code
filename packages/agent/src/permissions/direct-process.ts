@@ -17,7 +17,7 @@ const limit = 8 * 1024 * 1024;
 
 // Selection is syntactic. No interpretation of flags, program names or file formats.
 // Every existing operand is read-only, at most one absent leaf can be created.
-export function operands(command: string) {
+export function operands(command: string, local = false) {
   const [name, ...args] = command.split(' ');
   if (
     !name ||
@@ -29,6 +29,14 @@ export function operands(command: string) {
     return;
   const files: string[] = [];
   for (const arg of args) {
+    if (local && /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,95}$/.test(arg)) {
+      if (
+        /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|credentials?|secrets?|id_rsa|id_ed25519)$/i.test(arg)
+      )
+        return;
+      files.push(arg);
+      continue;
+    }
     if (/^--?[a-zA-Z0-9]+$/.test(arg)) continue;
     if (
       sensitive.test(arg) ||
@@ -58,10 +66,10 @@ function consolePlan(
     !defaultShellScope(value.executionScope)
   )
     return;
-  const local = dir.path !== workspace;
-  const parsed = operands(
-    local && value.command.startsWith('./') ? value.command.slice(2) : value.command,
-  );
+  const local = value.command.startsWith('./');
+  const rootLaunch = local && dir.path === workspace;
+  if (!local && dir.path !== workspace) return;
+  const parsed = operands(local ? value.command.slice(2) : value.command, rootLaunch);
   if (!parsed) return;
   const { name, args, files } = parsed;
   const protectedPaths: string[] = [];
@@ -78,35 +86,52 @@ function consolePlan(
     lstatSync(join(dir.path, leaf), { throwIfNoEntry: false, bigint: true });
   if (local) {
     if (
-      !value.command.startsWith('./') ||
-      !value.workdir ||
-      !/^[^./\\:][^/\\:]*$/u.test(value.workdir) ||
-      sensitive.test(value.workdir) ||
-      join(workspace, value.workdir) !== dir.path ||
+      (!rootLaunch &&
+        (!value.workdir ||
+          !/^[^./\\:][^/\\:]*$/u.test(value.workdir) ||
+          sensitive.test(value.workdir) ||
+          join(workspace, value.workdir) !== dir.path)) ||
       protectedPaths.length ||
       lstatSync(dir.path).isSymbolicLink() ||
       realpathSync.native(dir.path) !== dir.path
     )
       return;
-    const folder = opendirSync(dir.path);
     const members: string[] = [];
-    try {
-      for (let entry = folder.readSync(); entry; entry = folder.readSync()) {
-        if (
-          members.length === 64 ||
-          !entry.isFile() ||
-          entry.name.startsWith('.') ||
-          sensitive.test(entry.name) ||
-          /^(?:credentials?|secrets?)(?:\.|$)/i.test(entry.name)
-        )
-          return;
-        const info = stat(entry.name);
-        if (!info?.isFile() || info.nlink !== 1n) return;
-        members.push(entry.name);
-      }
-    } finally {
-      folder.closeSync();
+    function add(leaf: string) {
+      if (
+        members.length >= 128 ||
+        sensitive.test(leaf) ||
+        /^(?:credentials?|secrets?)(?:\.|$)/i.test(leaf.split('/').at(-1)!)
+      )
+        return false;
+      const info = stat(leaf);
+      if (!info?.isFile() || info.nlink !== 1n) return false;
+      members.push(leaf);
+      return true;
     }
+    function enumerate(prefix: string) {
+      const path = prefix ? join(dir.path, prefix.slice(0, -1)) : dir.path;
+      const start = members.length;
+      if (!lstatSync(path).isDirectory() || realpathSync.native(path) !== path) return false;
+      const folder = opendirSync(path);
+      try {
+        for (let entry = folder.readSync(); entry; entry = folder.readSync()) {
+          if (!entry.isFile() || entry.name.startsWith('.') || !add(prefix + entry.name))
+            return false;
+        }
+        return members.length > start;
+      } finally {
+        folder.closeSync();
+      }
+    }
+    if (rootLaunch) {
+      if (files.some((leaf) => leaf.toLowerCase() === name.toLowerCase()) || !add(name)) return;
+      for (const leaf of files) {
+        if (stat(leaf)?.isDirectory()) {
+          if (!enumerate(leaf + '/')) return;
+        } else if (!add(leaf)) return;
+      }
+    } else if (!enumerate('')) return;
     if (!members.includes(name) || Number(stat(name)?.size) > 32 * 1024 * 1024) return;
     const image = launchIdentity(join(dir.path, name), true);
     if (!image.digest || image.canonical !== join(dir.path, name)) return;
@@ -295,17 +320,24 @@ async function execute(
       if (plan.original) {
         const root = await files.inspectRootIdentity!();
         const identities = [root.device + ':' + root.inode];
+        const paths = [''];
         for (const leaf of plan.original.files) {
           signal.throwIfAborted();
-          const { file } = await files.inspectIdentity(leaf);
+          const { file, parent } = await files.inspectIdentity(leaf);
           if (!file) throw Error('operand_changed');
+          const folder = leaf.slice(0, leaf.lastIndexOf('/') + 1);
+          if (folder && !paths.includes(folder)) {
+            paths.push(folder);
+            identities.push(parent.device + ':' + parent.inode);
+          }
+          paths.push(leaf);
           identities.push(file.device + ':' + file.inode);
         }
         view = {
           control: plan.original.control,
           root: cwd,
           cwd: base,
-          files: ['', ...plan.original.files],
+          files: paths,
           identities,
         };
       }

@@ -27,6 +27,33 @@ fn main() {
         return;
     }
     let mode = args[1].as_str();
+    if mode == "assets" {
+        let result = Command::new(env::current_exe().unwrap())
+            .arg("read-selected")
+            .output()
+            .unwrap();
+        if !result.status.success() {
+            exit(43)
+        }
+        println!(
+            "{}|{}",
+            env::current_dir().unwrap().display(),
+            String::from_utf8(result.stdout).unwrap()
+        );
+        return;
+    }
+    if mode == "read-selected" {
+        let dir = PathBuf::from("assets");
+        let route = fs::read_to_string(dir.join("route")).unwrap();
+        if fs::read("outside-view").is_ok()
+            || fs::write(dir.join("route"), "changed").is_ok()
+            || fs::write("unexpected", "changed").is_ok()
+        {
+            exit(44)
+        }
+        print!("{}", fs::read_to_string(dir.join(route)).unwrap());
+        return;
+    }
     if mode == "streams" {
         use std::io::{Read, Write};
         let mut bytes = Vec::new();
