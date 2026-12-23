@@ -513,11 +513,11 @@ mod tests {
         let Ok(id) = std::env::var("KITE_STRICT_PROBE") else {
             return;
         };
-        assert!(valid_invocation_name(&id));
+        let expected = strict_profile_plan(&id, StrictAppContainerNetwork::Off).unwrap();
         unsafe {
             let sid =
                 windows::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName(
-                    PCWSTR(wide(&id).as_ptr()),
+                    PCWSTR(wide(&expected.name).as_ptr()),
                 )
                 .unwrap();
             let proof = crate::restricted_token::verify_offline_container(

@@ -30,6 +30,14 @@ permissions:
   contents: read
 
 jobs:
+  windows-container:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Verify AppContainer identity, descendants and cleanup
+        working-directory: native/windows-sandbox-runner
+        run: cargo test --locked --lib appcontainer_profile::tests
   native-probe:
     timeout-minutes: 30
     env:
@@ -63,10 +71,6 @@ jobs:
         run: bun run scripts/release/prepare-windows-native-ci.ts
       - name: Build MCP runtime assets
         run: bun packages/agent/src/mcp/build-assets.ts packages/agent/dist
-      - if: runner.os == 'Windows'
-        name: Verify AppContainer identity, descendants and cleanup
-        working-directory: native/windows-sandbox-runner
-        run: cargo test --locked --lib appcontainer_profile::tests
       - name: Native Files resource ownership and failure semantics
         working-directory: packages/agent/native/files
         run: cargo test --locked --lib
