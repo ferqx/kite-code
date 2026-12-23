@@ -475,38 +475,52 @@ async function openService(
     void close().catch(() => {});
   };
   signal.addEventListener('abort', cancel, { once: true });
+  let phase = 'sending';
+  let markers = 0;
   const read = async () => {
     let buffer = Buffer.alloc(0);
     for await (const chunk of io.stdout) {
       buffer = Buffer.concat([buffer, chunk]);
       if (buffer.length > 400000) throw invalid();
-      const end = buffer.indexOf(10);
-      if (end < 0) continue;
-      if (end !== buffer.length - 1 || !pending) throw invalid();
-      const response = JSON.parse(buffer.toString('utf8'));
-      buffer = Buffer.alloc(0);
-      if (pending.id === 0) {
-        if (response.ready !== true) {
-          const code =
-            typeof response.code === 'string' && /^[A-Z_]{1,40}$/u.test(response.code)
-              ? response.code.toLowerCase()
-              : 'failed';
-          pending.reject(Error('script_init_' + code));
-          pending = undefined;
-          return;
-        }
-        pending.resolve('');
-      } else {
+      while (buffer.length) {
+        const end = buffer.indexOf(10);
+        if (end < 0) break;
+        if (!pending) throw invalid();
+        const response = JSON.parse(buffer.subarray(0, end).toString('utf8'));
+        buffer = buffer.subarray(end + 1);
         if (
-          response.id !== pending.id ||
-          typeof response.body !== 'string' ||
-          Buffer.byteLength(response.body) > 65536
-        )
-          throw invalid();
-        JSON.parse(response.body);
-        pending.resolve(response.body);
+          project &&
+          pending.id === 0 &&
+          ['boot', 'vite', 'config', 'middleware', 'next'].includes(response.phase)
+        ) {
+          if (++markers > 5) throw invalid();
+          phase = response.phase;
+          continue;
+        }
+        if (buffer.length) throw invalid();
+        if (pending.id === 0) {
+          if (response.ready !== true) {
+            const code =
+              typeof response.code === 'string' && /^[A-Z_]{1,40}$/u.test(response.code)
+                ? response.code.toLowerCase()
+                : 'failed';
+            pending.reject(Error('script_init_' + code));
+            pending = undefined;
+            return;
+          }
+          pending.resolve('');
+        } else {
+          if (
+            response.id !== pending.id ||
+            typeof response.body !== 'string' ||
+            Buffer.byteLength(response.body) > 65536
+          )
+            throw invalid();
+          JSON.parse(response.body);
+          pending.resolve(response.body);
+        }
+        pending = undefined;
       }
-      pending = undefined;
     }
   };
   void read().then(cancel, cancel);
@@ -516,7 +530,9 @@ async function openService(
     signal.throwIfAborted();
     const timer = setTimeout(
       () => {
-        pending?.reject(Error(id === 0 ? 'script_init_timeout' : 'script_request_timeout'));
+        pending?.reject(
+          Error(id === 0 ? 'script_init_timeout_' + phase : 'script_request_timeout'),
+        );
         cancel();
       },
       project && id === 0 ? 180000 : 15000,
@@ -531,7 +547,10 @@ async function openService(
     }
   };
   try {
-    await exchange(0, () => io.load(serviceSource(source)));
+    await exchange(0, async () => {
+      await io.load(serviceSource(source));
+      if (phase === 'sending') phase = 'transferred';
+    });
     return {
       close,
       request(data) {

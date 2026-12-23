@@ -1,6 +1,8 @@
 // These adapters run only inside the isolated Node guest. The host owns the
 // listening socket. Never evaluate project code or load its plugins in Service.
 const transform = String.raw`
+ const phase=phase=>process.stdout.write(JSON.stringify({phase})+'\n');
+ phase('boot');
  // On Windows, resolve by opening the requested object through libuv.
  // Walking its drive ancestors requires unrelated metadata permissions.
  if(process.platform==='win32'){
@@ -9,6 +11,14 @@ const transform = String.raw`
      const native=fs[op].native;
      fs[op]=Object.assign((...args)=>native(...args),{native});
    }
+   // Framework probes for the toolchain and mapped drives cannot spawn
+   // children in the one-process Job. Fail them before opening IPC pipes.
+   const cp=require('node:child_process');
+   cp.spawnSync=cp.execSync=cp.execFileSync=()=>{throw Object.assign(Error('project_child_unavailable'),{code:'EPERM'})};
+   cp.exec=(cmd,...args)=>{
+     const callback=args.at(-1);
+     if(typeof callback==='function')queueMicrotask(()=>callback(Object.assign(Error('project_child_unavailable'),{code:'EPERM'})));
+   };
    require('node:module').syncBuiltinESMExports();
  }
  const transpile=(source,fileName,commonJS)=>{
@@ -25,15 +35,17 @@ export function frameworkHandler(kind: string, prefix: string) {
   if (kind === 'vite')
     return `
  ${transform}
- const server=await import('vite').then(({createServer})=>createServer({
+ const {createServer}=await import('vite');
+ phase('vite');
+ const server=await createServer({
    root:process.cwd(),base:${JSON.stringify(prefix)},configFile:false,envFile:false,resolve:{preserveSymlinks:true},logLevel:'silent',
    server:{host:'127.0.0.1',ws:false,middlewareMode:true,hmr:false,watch:null,fs:{strict:true,allow:[process.cwd()]}},
-   plugins:[{name:'kite-typescript',enforce:'pre',transform(code,id){
+   plugins:[{name:'kite-typescript',enforce:'pre',configResolved(){phase('config')},configureServer(){phase('middleware')},transform(code,id){
      const path=id.split('?')[0];
      if(path.endsWith('.ts')&&!path.includes('/node_modules/'))return {code:transpile(code,path,false),map:null};
    }}],
    optimizeDeps:{noDiscovery:true,include:[]},esbuild:false
- }));
+ });
  module.exports=async(req,res)=>{
    try{
    req.url=${JSON.stringify(prefix)}+req.url.slice(1);
@@ -48,6 +60,7 @@ export function frameworkHandler(kind: string, prefix: string) {
    require.extensions[ext]=(mod,filename)=>mod._compile(transpile(require('node:fs').readFileSync(filename,'utf8'),filename,true),filename);
  }
  const {renderToHTML}=require('next/dist/server/render');
+ phase('next');
  const App=require('next/app').default;
  const Document=require('next/document').default;
  const path=require('node:path');

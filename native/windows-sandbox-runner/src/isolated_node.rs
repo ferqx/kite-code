@@ -190,7 +190,7 @@ fn execute(
         collect(output)
     };
     let stderr = collect(errors);
-    let owner = job::create_job(16).map_err(|e| e.to_string())?;
+    let owner = job::create_job(if service { 1 } else { 16 }).map_err(|e| e.to_string())?;
     let mode = if service {
         r#"-e "const lines=require('node:readline').createInterface({input:process.stdin});lines.once('line',s=>eval(Buffer.from(s,'base64').toString()))""#
     } else {
