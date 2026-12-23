@@ -307,9 +307,9 @@ http.Server.prototype.listen=function(...args){
  return this;
 };
 console.log=console.error;
-(function(module,exports,require){
+(async function(module,exports,require){
 ${source}
-})(module,module.exports,require);
+})(module,module.exports,require).then(()=>{
 server??=module.exports instanceof http.Server?module.exports:http.createServer(module.exports);
 const send=value=>process.stdout.write(JSON.stringify(value)+'\\n');
 send({ready:true});
@@ -336,6 +336,7 @@ http.request({
  });
 }).end();
 });
+}).catch(()=>process.exit(1));
 `;
 }
 

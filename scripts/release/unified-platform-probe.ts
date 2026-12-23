@@ -144,33 +144,25 @@ export async function runUnifiedPlatformProbe(
     if (moved.digest !== candidate.digest) throw Error('relocated_candidate_digest_mismatch');
     parentLease = acquireArtifactAccess({ root: relocated, mode: 'shared' });
     const windows = process.platform === 'win32';
-    if (!windows) symlinkSync(join(relocated, 'node_modules'), join(app, 'node_modules'));
     const electron = moved.manifest.electronRuntime;
     const compiled = await Bun.build({
       entrypoints: [helperPath],
       target: electron ? 'node' : 'bun',
       packages: 'bundle',
-      ...(windows
-        ? {
-            plugins: [
-              {
-                name: 'relocated-windows-packages',
-                setup(builder: import('bun').PluginBuilder) {
-                  builder.onResolve(
-                    { filter: /^@kite-ai\/(?:agent|service)(?:\/|$)/u },
-                    ({ path }) => {
-                      const file = realpathSync(Bun.resolveSync(path, relocated));
-                      const rel = relative(join(relocated, 'node_modules', '@kite-ai'), file);
-                      if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep))
-                        throw Error('platform_probe_package_outside_candidate');
-                      return { path: pathToFileURL(file).href, external: true };
-                    },
-                  );
-                },
-              },
-            ],
-          }
-        : { external: ['@kite-ai/agent', '@kite-ai/service'] }),
+      plugins: [
+        {
+          name: 'relocated-candidate-packages',
+          setup(builder: import('bun').PluginBuilder) {
+            builder.onResolve({ filter: /^@kite-ai\/(?:agent|service)(?:\/|$)/u }, ({ path }) => {
+              const file = realpathSync(Bun.resolveSync(path, relocated));
+              const rel = relative(join(relocated, 'node_modules', '@kite-ai'), file);
+              if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep))
+                throw Error('platform_probe_package_outside_candidate');
+              return { path: pathToFileURL(file).href, external: true };
+            });
+          },
+        },
+      ],
       outdir: app,
       naming: 'probe.mjs',
     });

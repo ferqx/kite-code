@@ -157,7 +157,10 @@ test.skipIf(!installed)(
         if (first?.type !== 'output') throw Error('no service url');
         const url = first.content.trim();
         try {
-          const page = await (await fetch(url)).text();
+          const [document, head] = await Promise.all([fetch(url), fetch(url, { method: 'HEAD' })]);
+          expect(head.status).toBe(200);
+          expect(await head.text()).toBe('');
+          const page = await document.text();
           expect(page).toContain(marker);
           if (cmd === 'next dev')
             expect(await (await fetch(url + 'about')).text()).toContain('next-typed');

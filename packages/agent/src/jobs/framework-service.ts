@@ -15,7 +15,7 @@ export function frameworkHandler(kind: string, prefix: string) {
   if (kind === 'vite')
     return `
  ${transform}
- const ready=import('vite').then(({createServer})=>createServer({
+ const server=await import('vite').then(({createServer})=>createServer({
    root:process.cwd(),base:${JSON.stringify(prefix)},configFile:false,envFile:false,logLevel:'silent',
    server:{host:'127.0.0.1',ws:false,middlewareMode:true,hmr:false,watch:null,fs:{strict:true,allow:[process.cwd()]}},
    plugins:[{name:'kite-typescript',enforce:'pre',transform(code,id){
@@ -26,7 +26,6 @@ export function frameworkHandler(kind: string, prefix: string) {
  }));
  module.exports=async(req,res)=>{
    try{
-   const server=await ready;
    req.url=${JSON.stringify(prefix)}+req.url.slice(1);
    server.middlewares(req,res,err=>{res.statusCode=err?500:404;res.end('vite_route_unavailable')});
    }catch(error){console.error(error);res.statusCode=500;res.end('vite_handler_failed')}
