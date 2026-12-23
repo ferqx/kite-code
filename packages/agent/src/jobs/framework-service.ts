@@ -33,10 +33,41 @@ const transform = String.raw`
    return result.outputText;
  };
 `;
+// Compile browser CommonJS entries in the same offline Vite process. Rollup
+// emits shared chunks so the browser sees a single React instance.
+const browserDependencies = String.raw`
+let compiled;
+async function compileDependencies(){
+const {build}=await import('vite');
+const input={};
+for(const spec of ['react','react-dom','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime']){
+ let path;try{path=normalized(require.resolve(spec))}catch{continue}
+ if(!path.startsWith(normalized(process.cwd())+'/node_modules/'))continue;
+ const name=path.slice(normalized(process.cwd()).length+1);
+ if(!name.endsWith('.js'))continue;
+ input[name.slice(0,-3)]='virtual:kite:'+spec;
+}
+const result=await build({configFile:false,mode:'development',envFile:false,logLevel:'silent',publicDir:false,esbuild:false,
+  build:{write:false,modulePreload:false,reportCompressedSize:false,minify:false,target:'esnext',rollupOptions:{input,preserveEntrySignatures:'strict',output:{entryFileNames:'[name].js',chunkFileNames:'node_modules/.kite-vite/[hash].js'}}},
+  plugins:[{name:'kite-deps',enforce:'pre',
+    resolveId(id){if(id.startsWith('virtual:kite:'))return '\0'+id},
+    load(id){
+      if(!id.startsWith('\0virtual:kite:'))return;
+      const name=id.slice('\0virtual:kite:'.length);
+      const names=Object.keys(require(name)).filter(n=>/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(n)&&n!=='default');
+      return 'import pkg from '+JSON.stringify(name)+';export default pkg;'+names.map(n=>'export const '+n+'=pkg.'+n+';').join('');
+    },
+    transform(code,id){if(id.includes('/node_modules/'))return code.replaceAll('process.env.NODE_ENV','"development"')}
+  }]
+});
+return new Map(result.output.filter(o=>o.type==='chunk').map(o=>['/'+o.fileName,o.code]));
+}
+`;
 export function frameworkHandler(kind: string, prefix: string, port: number) {
   if (kind === 'vite')
     return `
  ${transform}
+ ${browserDependencies}
  const {createServer}=await import('vite');
  phase('vite');
  const server=await createServer({
@@ -51,6 +82,14 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  if(server.config.base!==${JSON.stringify(prefix)}||server.config.server.proxy||server.config.server.ws!==false||!server.config.server.middlewareMode||!server.config.server.fs.strict)throw Error('project_config_unsupported');
  module.exports=async(req,res)=>{
    try{
+   const path=req.url.split('?')[0];
+   if(['/node_modules/react/index.js','/node_modules/react-dom/index.js','/node_modules/react-dom/client.js','/node_modules/react/jsx-runtime.js','/node_modules/react/jsx-dev-runtime.js'].includes(path)||path.startsWith('/node_modules/.kite-vite/')){
+     const code=(await (compiled??=compileDependencies())).get(path);
+     if(code){
+       res.setHeader('Content-Type','text/javascript');
+       return res.end(code);
+     }
+   }
    // Serve the transformed client without an inline copy of its source map.
    if(req.url==='/@vite/client'||req.url==='/@vite/env'){
      const transformed=await server.transformRequest(req.url);
@@ -176,6 +215,13 @@ export function nextCompilerInputs(files: Map<string, Uint8Array>, prefix: strin
     export default {
       basePath:${JSON.stringify(prefix.slice(0, -1))},devIndicators:false,compress:false,
       webpack(config,{isServer}){
+        // Links have already been expanded into an immutable project tree.
+        // Never walk drive ancestors to resolve aliases in an AppContainer.
+        if(process.platform==='win32'){
+          config.resolve.symlinks=false;
+          config.resolveLoader.symlinks=false;
+          config.cache={type:'memory'};
+        }
         config.module.rules.unshift({test:/[.][jt]sx?$/,exclude:/node_modules/,enforce:'pre',loader:resolve('${loader}')});
         config.plugins.push({apply(compiler){globalThis.__kiteCompiler(compiler,isServer)}});
         return config;

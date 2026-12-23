@@ -549,6 +549,25 @@ test.skipIf(!pnpm)(
         );
         expect(reply.status).toBe(200);
         expect(reply.text).toContain(marker);
+        if (cmd === 'vite') {
+          for (const [path, member] of [
+            ['react/index.js', 'default'],
+            ['react/jsx-runtime.js', 'jsx'],
+            ['react-dom/client.js', 'createRoot'],
+          ]) {
+            const result = JSON.parse(
+              await service.request({
+                direct: true,
+                method: 'GET',
+                path: '/node_modules/' + path,
+                query: '',
+              }),
+            );
+            expect(result.status).toBe(200);
+            expect(result.text).toContain(member);
+            expect(result.text).toContain('export');
+          }
+        }
       } finally {
         await service.close();
       }
@@ -623,7 +642,24 @@ test.skipIf(!pnpm)(
     );
     nextCompilerInputs(files, '/fixture/');
     const service = await runtime().openService!(
-      frameworkHandler('next-app', '/fixture/', 5173),
+      // This isolated fixture has no user data. Keep compiler diagnostics
+      // out of production responses and report only a bounded excerpt on failure.
+      `let diagnostics='';
+      const write=process.stderr.write.bind(process.stderr);
+      process.stderr.write=(chunk,...args)=>{
+        diagnostics=(diagnostics+String(chunk)).slice(-8192);
+        return write(chunk,...args);
+      };
+      ${frameworkHandler('next-app', '/fixture/', 5173)}
+      const original=module.exports;
+      module.exports=Object.assign((req,res)=>{
+        const end=res.end;
+        res.end=function(data,...args){
+          const summary=diagnostics.replaceAll(process.cwd(),'<project>').slice(-2400);
+          return end.call(this,res.statusCode>=500?summary:data,...args);
+        };
+        return original(req,res);
+      },original);`,
       controller.signal,
       files,
       true,
@@ -632,7 +668,7 @@ test.skipIf(!pnpm)(
       const get = async (path: string) =>
         JSON.parse(await service.request({ method: 'GET', path, query: '', direct: true }));
       const index = await get('/');
-      expect(index.status).toBe(200);
+      expect(index.status, String(index.text).slice(-2400)).toBe(200);
       expect(index.text).toContain('read-only');
       expect(index.text).toContain('/fixture/_next/static/chunks/main-app.js');
       const bundle = await get('/_next/static/chunks/main-app.js');

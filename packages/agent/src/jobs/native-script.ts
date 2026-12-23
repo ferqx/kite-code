@@ -304,7 +304,7 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
 // Use Node's actual HTTP parser and ServerResponse implementation over a pair
 // of in-memory streams. The host owns the only listening socket and the URL.
 // Neither raw response headers nor request credentials cross that boundary.
-function serviceSource(source: string, nextDev: boolean) {
+function serviceSource(source: string, framework: boolean) {
   return `
 const http = require('node:http');
 const {Duplex} = require('node:stream');
@@ -325,7 +325,7 @@ http.Server.prototype.listen=function(...args){
  return this;
 };
 const writeFrame=process.stdout.write.bind(process.stdout);
-if(${nextDev})process.stdout.write=process.stderr.write.bind(process.stderr);
+if(${framework})process.stdout.write=process.stderr.write.bind(process.stderr);
 console.log=console.error;
 (async function(module,exports,require){
 ${source}
@@ -351,12 +351,12 @@ http.request({
  host:'127.0.0.1',createConnection:()=>front,headers:{connection:'close'}
 },res=>{
  let size=0;const chunks=[];
- res.on('data',data=>{if((size+=data.length)>${nextDev ? 12 * 1024 * 1024 : 65536})throw Error('too_large');chunks.push(data)});
+ res.on('data',data=>{if((size+=data.length)>${framework ? 12 * 1024 * 1024 : 65536})throw Error('too_large');chunks.push(data)});
  res.on('end',()=>{
  if(request.direct){
    const text=Buffer.concat(chunks).toString('utf8');
    const body=JSON.stringify({text,status:res.statusCode,type:res.headers['content-type']||'text/plain'});
-   if(${nextDev} && body.length>32000){
+   if(${framework} && body.length>32000){
      for(let i=0;i<body.length;i+=32000)send({id:request.id,fragment:body.slice(i,i+32000),last:i+32000>=body.length});
    }else send({id:request.id,body});
    return;
@@ -525,6 +525,7 @@ async function openService(
 ): Promise<NativeService> {
   signal.throwIfAborted();
   const io = await transport(node, runner, signal, project, nextDev, python);
+  const framework = !!project && !network;
   const controller = new AbortController();
   const broker = network
     ? scriptBroker(network, AbortSignal.any([signal, controller.signal]))
@@ -575,7 +576,7 @@ async function openService(
           continue;
         }
         if (
-          nextDev &&
+          framework &&
           pending.id > 0 &&
           response.id === pending.id &&
           typeof response.fragment === 'string'
@@ -622,7 +623,7 @@ async function openService(
           if (
             response.id !== pending.id ||
             typeof response.body !== 'string' ||
-            Buffer.byteLength(response.body) > (nextDev ? 16 * 1024 * 1024 : 65536)
+            Buffer.byteLength(response.body) > (framework ? 16 * 1024 * 1024 : 65536)
           )
             throw invalid();
           JSON.parse(response.body);
@@ -658,7 +659,7 @@ async function openService(
   try {
     await exchange(0, async () => {
       await io.load(
-        python ? source : network ? networkGuest(network) : serviceSource(source, nextDev),
+        python ? source : network ? networkGuest(network) : serviceSource(source, framework),
       );
       if (phase === 'sending') phase = 'transferred';
     });
