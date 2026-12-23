@@ -336,7 +336,11 @@ http.request({
  });
 }).end();
 });
-}).catch(()=>process.exit(1));
+}).catch(error=>{
+ const code=String(error?.code||'unknown');
+ process.stderr.write('framework_init_'+(/^[A-Z_]+$/.test(code)?code:'unknown')+'\\n');
+ process.exitCode=1;process.stdin.destroy();
+});
 `;
 }
 
@@ -381,6 +385,16 @@ async function transport(
           const diagnostic = await diagnostics;
           await owner.close();
           const final = owner.readEvidence();
+          if (
+            exit === 1 &&
+            diagnostic.startsWith('kite-windows-runner: service_exit_failed') &&
+            stopped.job.treeStopped &&
+            final.closed &&
+            !final.closeUnknown
+          ) {
+            const reason = /service_exit_failed:(framework_init_[a-zA-Z_]+)/u.exec(diagnostic)?.[1];
+            throw Error('script_' + (reason?.toLowerCase() ?? 'service_exit_failed'));
+          }
           if (exit !== 0 || !stopped.job.treeStopped || !final.closed || final.closeUnknown) {
             const reason = /^kite-windows-runner: ([a-z_]+)/u.exec(diagnostic)?.[1] ?? 'no_receipt';
             throw Error('script_cleanup_unknown', {

@@ -426,3 +426,5 @@ Windows 托管机的[诊断构建进程](../../scripts/release/platform-build.ts
 Windows Auto 在授权与实际派发时分别核对无附加参数的根目录 Node 入口。保持原始命令在授权摘要内，实际选择只读离线项目副本。Full、显式权限、其他工作目录和多命令不使用该自动转换。
 
 诊断流程在 Shell 资产就绪后分别运行真实项目和 Auto 会话。项目验证失败仍保留 Windows 会话的独立失败证据，任何失败仍然阻止该工作流通过。项目测试输入包括当前账户拥有的 package.json。
+
+在 Windows 只读副本上，Node 保留已核验的模块路径。框架通过 libuv 原生 realpath 打开目标，避免 JavaScript 从盘符根开始逐段查询。该适配只在无链接副本的来宾中生效，不授予宿主祖先目录访问权限。

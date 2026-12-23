@@ -1,6 +1,16 @@
 // These adapters run only inside the isolated Node guest. The host owns the
 // listening socket. Never evaluate project code or load its plugins in Service.
 const transform = String.raw`
+ // On Windows, resolve by opening the requested object through libuv.
+ // Walking its drive ancestors requires unrelated metadata permissions.
+ if(process.platform==='win32'){
+   const fs=require('node:fs');
+   for(const op of ['realpathSync','realpath']){
+     const native=fs[op].native;
+     fs[op]=Object.assign((...args)=>native(...args),{native});
+   }
+   require('node:module').syncBuiltinESMExports();
+ }
  const transpile=(source,fileName,commonJS)=>{
    const ts=require('typescript');
    const result=ts.transpileModule(source,{fileName,reportDiagnostics:true,compilerOptions:{
@@ -16,7 +26,7 @@ export function frameworkHandler(kind: string, prefix: string) {
     return `
  ${transform}
  const server=await import('vite').then(({createServer})=>createServer({
-   root:process.cwd(),base:${JSON.stringify(prefix)},configFile:false,envFile:false,logLevel:'silent',
+   root:process.cwd(),base:${JSON.stringify(prefix)},configFile:false,envFile:false,resolve:{preserveSymlinks:true},logLevel:'silent',
    server:{host:'127.0.0.1',ws:false,middlewareMode:true,hmr:false,watch:null,fs:{strict:true,allow:[process.cwd()]}},
    plugins:[{name:'kite-typescript',enforce:'pre',transform(code,id){
      const path=id.split('?')[0];

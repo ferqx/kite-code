@@ -199,7 +199,14 @@ fn execute(
     let arguments = if python {
         format!(r#""{exe}" -I -S -B -X utf8 -"#)
     } else {
-        format!(r#""{exe}" --max-old-space-size=192 --input-type=commonjs {mode}"#)
+        // No links can be created by the record decoder. Do not require
+        // Node's JS realpath walker to lstat the drive root (outside the SID).
+        let resolve = if req.modules > 0 {
+            "--preserve-symlinks --preserve-symlinks-main"
+        } else {
+            ""
+        };
+        format!(r#""{exe}" --max-old-space-size=192 --input-type=commonjs {resolve} {mode}"#)
     };
     let child = restricted_token::spawn_with_job_identity(
         owner,
@@ -336,7 +343,17 @@ pub(super) fn run(python: bool) -> Result<(), String> {
     if !serving {
         println!("{}", receipt);
     } else if receipt["exit"] != 0 {
-        return Err("service_exit_failed".into());
+        let code = receipt["stderr"]
+            .as_str()
+            .and_then(|s| {
+                s.lines().find(|line| {
+                    line.starts_with("framework_init_")
+                        && line.len() < 56
+                        && line.bytes().all(|c| c.is_ascii_alphabetic() || c == b'_')
+                })
+            })
+            .unwrap_or("unknown");
+        return Err(format!("service_exit_failed:{code}"));
     }
     Ok(())
 }
