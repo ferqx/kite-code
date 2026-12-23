@@ -109,13 +109,22 @@ const provider = await listenFetch({
   },
 });
 const providerUrl = new URL(`http://127.0.0.1:${provider.port}/`);
-async function until<T>(read: () => Promise<T>, predicate: (value: T) => boolean) {
-  const end = Date.now() + 30000;
+async function until<T>(stage: string, read: () => Promise<T>, predicate: (value: T) => boolean) {
+  // The first Auto dispatch stages the verified Git for Windows tree. Keep
+  // polling that original run under the outer candidate lifetime deadline.
+  const end = Date.now() + (windows && stage === 'shell-run' ? 90000 : 30000);
   for (;;) {
     const value = await read();
     if (predicate(value)) return value;
-    if (Date.now() > end) throw Error('platform_probe_actual_deadline');
-    await sleep(10);
+    if (Date.now() > end) {
+      const view = await service?.client.getView('s');
+      const states = view?.executions.map((e) => [e.definitionId, e.status]);
+      throw Error(
+        'platform_probe_actual_deadline:' +
+          JSON.stringify({ stage, shellCalls, fileCalls, states }).slice(0, 360),
+      );
+    }
+    await sleep(windows ? 100 : 10);
   }
 }
 let result: Record<string, unknown> | undefined;
@@ -189,6 +198,7 @@ try {
     content: 'Selected default Shell.',
   });
   const shell = await until(
+    'shell-command',
     () => client.getCommand(shellCommandId),
     (value) => value.status !== 'accepted',
   );
@@ -197,10 +207,21 @@ try {
     if (shell.status !== 'applied' || !shellRunId)
       throw Error(`default_shell_run_not_applied:${JSON.stringify(shell)}`);
     const shellRun = await until(
+      'shell-run',
       () => client.getRun(shellRunId),
       (value) => !value.isActive,
     );
+    if (shellRun.status !== 'completed')
+      throw Error(
+        'platform_shell_run_failed:' +
+          JSON.stringify({
+            status: shellRun.status,
+            shellCalls,
+            states: (await client.getView('s')).executions.map((e) => [e.definitionId, e.status]),
+          }),
+      );
     const jobs = await until(
+      'shell-job',
       async () =>
         (await client.getView('s')).executions.filter(
           (row) => row.definitionId === 'shell.command',
@@ -210,7 +231,6 @@ try {
     );
     const job = jobs[0]!;
     if (
-      shellRun.status !== 'completed' ||
       shellCalls !== 2 ||
       job.status !== 'succeeded' ||
       !JSON.stringify(job.result).includes('"processTreeStopped":true')
@@ -251,6 +271,19 @@ try {
       noReplay: false,
     };
   }
+  // Keep the original Files negative test at the highest ordinary mode.
+  // Only the completed Shell job above is measured as an Auto execution.
+  if (windows) {
+    const current = await client.getPermissionMode('s', { storeId });
+    await client.setPermissionMode('s', {
+      expectedStoreId: storeId,
+      commandId: 'files-platform',
+      mode: 'full',
+      makeDefault: false,
+      ifRevision: current.revision,
+      ifDefaultRevision: current.defaultRevision,
+    });
+  }
   await client.startRun('s', {
     kind: 'run.start',
     expectedStoreId: storeId,
@@ -258,12 +291,14 @@ try {
     content: 'New task: Ordinary Files and protected runtime assets.',
   });
   const command = await until(
+    'files-command',
     () => client.getCommand('actual-files'),
     (value) => value.status !== 'accepted',
   );
   const id = (command.receipt as { runId?: string } | null)?.runId;
   if (command.status !== 'applied' || !id) throw Error('actual_files_run_not_applied');
   const run = await until(
+    'files-run',
     () => client.getRun(id),
     (value) => !value.isActive,
   );
