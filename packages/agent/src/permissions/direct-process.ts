@@ -81,7 +81,10 @@ function consolePlan(
   const local = value.command.startsWith('./');
   const rootLaunch = local && dir.path === workspace;
   if (!local && dir.path !== workspace) return;
-  const parsed = operands(local ? value.command.slice(2) : value.command, rootLaunch);
+  const parsed = operands(
+    local ? value.command.slice(2) : value.command,
+    rootLaunch || (!local && value.command.includes('/')),
+  );
   if (!parsed) return;
   const { name, args, files } = parsed;
   const protectedPaths: string[] = [];
@@ -96,9 +99,17 @@ function consolePlan(
   }
   const stat = (leaf: string) =>
     lstatSync(join(dir.path, leaf), { throwIfNoEntry: false, bigint: true });
-  if (local) {
+  const systemRead =
+    !local &&
+    !name.includes('/') &&
+    !stat(name) &&
+    files.length > 0 &&
+    (value.command.includes('/') || files.every((leaf) => stat(leaf)?.isFile())) &&
+    (value.workdir === undefined || value.workdir === '.');
+  if (local || systemRead) {
     if (
-      (!rootLaunch &&
+      (local &&
+        !rootLaunch &&
         (!value.workdir ||
           !/^[^./\\:][^/\\:]*$/u.test(value.workdir) ||
           sensitive.test(value.workdir) ||
@@ -136,7 +147,7 @@ function consolePlan(
         folder.closeSync();
       }
     }
-    if (rootLaunch) {
+    if (rootLaunch || systemRead) {
       for (const operand of [name, ...files]) {
         let parent = dir.path;
         for (const segment of operand.split('/').slice(0, -1)) {
@@ -148,28 +159,42 @@ function consolePlan(
             return;
         }
       }
-      if (files.some((leaf) => leaf.toLowerCase() === name.toLowerCase()) || !add(name)) return;
+      if (files.some((leaf) => leaf.toLowerCase() === name.toLowerCase()) || (local && !add(name)))
+        return;
       for (const leaf of files) {
         if (stat(leaf)?.isDirectory()) {
-          if (!enumerate(leaf + '/')) return;
+          if (!local || !enumerate(leaf + '/')) return;
         } else if (!add(leaf)) return;
       }
     } else if (!enumerate('')) return;
-    if (!members.includes(name) || Number(stat(name)?.size) > 32 * 1024 * 1024) return;
-    const image = launchIdentity(join(dir.path, name), true);
-    if (!image.digest || image.canonical !== join(dir.path, name)) return;
+    const modules: { path: string; digest: string }[] = [];
+    if (rootLaunch) {
+      let total = 0;
+      for (const leaf of files.filter((leaf) => /\.dll$/i.test(leaf) && members.includes(leaf))) {
+        total += Number(stat(leaf)?.size);
+        if (total > 32 * 1024 * 1024) return;
+        const module = launchIdentity(join(dir.path, leaf), true);
+        if (!module.digest || module.canonical !== join(dir.path, leaf)) return;
+        modules.push({ path: leaf, digest: module.digest });
+      }
+    }
+    if (local && (!members.includes(name) || Number(stat(name)?.size) > 32 * 1024 * 1024)) return;
+
+    const image = local ? launchIdentity(join(dir.path, name), true) : undefined;
+    const digest = local ? image?.digest : consoleDigest(name);
+    if (!digest || (image && image.canonical !== join(dir.path, name))) return;
     return {
       name,
       args,
-      digest: image.digest,
+      digest,
       inputs: [] as never[],
       output: undefined,
       protectedPaths,
       root: { dev: dir.dev, ino: dir.ino },
-      original: { control, cwd: dir.path, files: members.sort() },
+      original: { control, cwd: dir.path, files: members.sort(), systemImage: !local, modules },
     };
   }
-  if (value.workdir !== undefined && value.workdir !== '.') return;
+  if (value.command.includes('/') || (value.workdir !== undefined && value.workdir !== '.')) return;
   if (stat(name)) return;
   const digest = consoleDigest(name);
   if (!digest) return;
@@ -358,6 +383,8 @@ async function execute(
         }
         view = {
           control: plan.original.control,
+          systemImage: plan.original.systemImage,
+          modules: plan.original.modules,
           root: cwd,
           cwd: base,
           files: paths,

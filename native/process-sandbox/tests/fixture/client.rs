@@ -31,7 +31,7 @@ fn main() {
         // Inherit the Job pipes. Opening a new NUL device is a separate permission.
         let status = Command::new(env::current_exe().unwrap())
             .arg("read-selected")
-            .arg(&args[2])
+            .args(&args[2..])
             .status()
             .unwrap();
         if !status.success() {
@@ -42,6 +42,30 @@ fn main() {
     if mode == "read-selected" {
         let dir = PathBuf::from("assets");
         let route = fs::read_to_string(dir.join("route")).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn LoadLibraryW(path: *const u16) -> *mut std::ffi::c_void;
+                fn GetModuleFileNameW(
+                    module: *mut std::ffi::c_void,
+                    path: *mut u16,
+                    size: u32,
+                ) -> u32;
+                fn FreeLibrary(module: *mut std::ffi::c_void) -> i32;
+            }
+            let path = env::current_dir().unwrap().join(args[3].replace('/', "\\"));
+            let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+            unsafe {
+                let handle = LoadLibraryW(wide.as_ptr());
+                assert!(!handle.is_null(), "{}", std::io::Error::last_os_error());
+                let mut actual = vec![0u16; 32768];
+                let n = GetModuleFileNameW(handle, actual.as_mut_ptr(), actual.len() as u32);
+                assert_eq!(&actual[..n as usize], &wide[..wide.len() - 1]);
+                assert_ne!(FreeLibrary(handle), 0);
+            }
+        }
         let selected = PathBuf::from(&args[2]);
         if fs::read(selected.with_file_name("sibling-1")).is_ok()
             || fs::read("outside-view").is_ok()

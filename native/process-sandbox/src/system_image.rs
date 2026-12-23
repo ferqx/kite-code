@@ -39,11 +39,11 @@ fn image(name: &str) -> Result<(PathBuf, File, String)> {
     {
         return Err("invalid_system_image".into());
     }
-    check_console(&mut file)?;
+    check_pe(&mut file, false)?;
     let digest = sha256_reader(&file).map_err(ioerr)?;
     Ok((path, file, digest))
 }
-fn check_console(file: &mut File) -> Result<()> {
+fn check_pe(file: &mut File, library: bool) -> Result<()> {
     // Only native console applications. No GUI launches, scripts or file associations.
     use std::io::{Seek, SeekFrom};
     let mut header = [0; 64];
@@ -52,7 +52,11 @@ fn check_console(file: &mut File) -> Result<()> {
     file.seek(SeekFrom::Start(offset.into())).map_err(ioerr)?;
     let mut pe = [0; 94];
     file.read_exact(&mut pe).map_err(ioerr)?;
-    if &header[..2] != b"MZ" || &pe[..4] != b"PE\0\0" || pe[92..94] != [3, 0] {
+    if &header[..2] != b"MZ"
+        || &pe[..4] != b"PE\0\0"
+        || (pe[23] & 0x20 != 0) != library
+        || (!library && pe[92..94] != [3, 0])
+    {
         return Err("not_console_image".into());
     }
     file.rewind().map_err(ioerr)?;
@@ -153,7 +157,7 @@ fn capture(
         env: &env,
         writable: false,
         network: Network::Offline,
-        children: if matches!(&access, backend::Access::Original(_, _, true)) {
+        children: if matches!(&access, backend::Access::Original(_, _, _, true)) {
             Children::Inherit
         } else {
             Children::Deny
@@ -223,6 +227,8 @@ pub fn execute_original(
     expected: &str,
     args: &[String],
     entries: &[(String, String)],
+    system_image: bool,
+    modules: &[(String, String)],
     cancel: &AtomicBool,
 ) -> Result<Completion> {
     baseline::require_windows_10_22h2_or_later()?;
@@ -231,6 +237,9 @@ pub fn execute_original(
         || (dir != Path::new(root) && dir.parent() != Some(Path::new(root)))
         || !relative_operand(name)
         || !name.to_ascii_lowercase().ends_with(".exe")
+        || (system_image && (dir != Path::new(root) || !component(name) || entries.len() < 2))
+        || (!modules.is_empty() && (system_image || dir != Path::new(root)))
+        || modules.len() > 16
         || entries.len() > 145
         || args.len() > 32
         || args.iter().any(|a| !relative_operand(a))
@@ -243,11 +252,24 @@ pub fn execute_original(
         || {
             let _root = backend::pin(Path::new(root), true)?;
             let mut files = Vec::new();
-            let mut found = false;
+            let system = if system_image {
+                let pinned = image(name)?;
+                if pinned.2 != expected {
+                    return Err("image_changed".into());
+                }
+                Some(pinned)
+            } else {
+                None
+            };
+            let mut found = system_image;
+            let mut libraries = 0;
             let mut admitted = false;
             let mut folders = std::collections::BTreeSet::new();
             let mut parents = BTreeMap::new();
-            let exe = dir.join(name.replace('/', "\\"));
+            let exe = system
+                .as_ref()
+                .map(|p| p.0.clone())
+                .unwrap_or_else(|| dir.join(name.replace('/', "\\")));
             for (leaf, identity) in entries {
                 if cancel.load(Ordering::Acquire) {
                     return Err("cancelled_before_spawn".into());
@@ -260,6 +282,9 @@ pub fn execute_original(
                         return Err("invalid_root".into());
                     }
                 } else {
+                    if system_image && (is_dir || leaf == name) {
+                        return Err("invalid_system_operand".into());
+                    }
                     let named = |p: &str| args.iter().any(|arg| arg == p);
                     let folder = relative.rsplit_once('/').map(|(p, _)| p);
                     let included = folder.is_some_and(|p| folders.contains(p));
@@ -295,25 +320,43 @@ pub fn execute_original(
                     return Err("entry_changed".into());
                 }
                 let program = leaf == name;
-                if program {
-                    check_console(&mut pin)?;
+                let library = modules.iter().find(|m| m.0 == *leaf);
+                let mut digest = expected;
+                if let Some((_, hash)) = library {
+                    if program
+                        || is_dir
+                        || !leaf.to_ascii_lowercase().ends_with(".dll")
+                        || !args.contains(leaf)
+                    {
+                        return Err("invalid_library".into());
+                    }
+                    libraries += 1;
+                    digest = hash;
+                }
+                if program || library.is_some() {
+                    check_pe(&mut pin, library.is_some())?;
                     if pin.metadata().map_err(ioerr)?.len() > 32 * 1024 * 1024
-                        || sha256_reader(&pin).map_err(ioerr)? != expected
+                        || sha256_reader(&pin).map_err(ioerr)? != digest
                     {
                         return Err("image_changed".into());
                     }
-                    found = true;
+                    found |= program;
                 }
                 admitted |= is_dir;
-                files.push((handle, program || is_dir));
+                files.push((handle, program || library.is_some() || is_dir));
             }
-            if !found || !admitted {
+            if !found || !admitted || libraries != modules.len() {
                 return Err("scope_denied".into());
             }
             capture(
                 &exe,
                 dir,
-                backend::Access::Original(&files, control, dir == Path::new(root)),
+                backend::Access::Original(
+                    &files,
+                    control,
+                    dir == Path::new(root),
+                    !system_image && dir == Path::new(root),
+                ),
                 expected,
                 args,
                 cancel,

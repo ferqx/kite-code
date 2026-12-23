@@ -288,7 +288,14 @@ for (const backend of ['powershell', 'git-bash'] as const) {
 
         createPrivateText(join(data, 'route'), '运行时 data.txt');
         createPrivateText(join(data, '运行时 data.txt'), 'selected');
-        const projectCommand = './bin/worker.exe assets large/group/existing.txt';
+        const library = join(bin, 'selected.dll');
+        createPrivateText(
+          library,
+          readFileSync(
+            join(process.env.SystemRoot ?? process.env.SYSTEMROOT!, 'System32', 'version.dll'),
+          ),
+        );
+        const projectCommand = './bin/worker.exe assets large/group/existing.txt bin/selected.dll';
         // The workspace already has a persistent capability SID from prior Jobs.
         // Compare its owner and DACL around this Job, including inherited flags.
         function workspaceSecurity() {
@@ -318,6 +325,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           local,
           local,
           projectCommand,
+          'tar.exe -tf from-cli.tar',
         ];
         const cliCards = new Set<string>();
         const commands = [
@@ -645,7 +653,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             details: {
               mappedFiles: 0,
               mappedBytes: 0,
-              inspectedEntries: 4,
+              inspectedEntries: 5,
               cleanupConfirmed: true,
             },
           });
@@ -666,7 +674,29 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           expect(afterWorker).toBe(beforeWorker);
           security.verifyDirectory(data);
           security.verifyFile(join(bin, 'worker.exe'));
+          security.verifyFile(library);
           security.verifyDirectory(bin);
+          const listing = jobs[reads.length + 7]!;
+          expect(listing.reference).toMatchObject({ executor: 'original_console' });
+          expect(listing.result).toMatchObject({
+            details: {
+              mappedBytes: 0,
+              mappedFiles: 0,
+              inspectedEntries: 1,
+              cleanupConfirmed: true,
+            },
+          });
+          const listed = await store.listExecutionOutput({
+            executionId: listing.id,
+            afterSeq: '0',
+          });
+          expect(
+            listed.items
+              .filter((item) => item.stream === 'stdout')
+              .map((item) => item.content)
+              .join('')
+              .trim(),
+          ).toBe('input.txt');
           security.verifyDirectory(nested);
           security.verifyFile(join(nested, 'existing.txt'));
           security.verifyFile(join(data, 'route'));

@@ -47,7 +47,7 @@ pub(super) enum Access<'a> {
     #[cfg(feature = "native-test")]
     Snapshot(&'a Path),
     Private(Option<&'a Path>),
-    Original(&'a [(File, bool)], &'a Path, bool),
+    Original(&'a [(File, bool)], &'a Path, bool, bool),
 }
 pub(super) fn launch(
     exe: &Path,
@@ -111,7 +111,7 @@ pub(super) fn launch(
                 output.is_some(),
             )?)
         }
-        Access::Original(files, control, root) => {
+        Access::Original(files, control, root, _) => {
             direct = Some(kite_windows_runner::read_lease::ReadLease::create(
                 &profile,
                 files,

@@ -466,6 +466,8 @@ fn original_view_serializes_grants_and_revokes_after_cancellation() {
             &digest,
             args,
             &entries,
+            false,
+            &[],
             stop,
         )
     };

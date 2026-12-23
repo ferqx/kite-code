@@ -87,6 +87,8 @@ interface Binding {
       bytes: Buffer[],
       output?: string,
       original?: {
+        systemImage: boolean;
+        modules: { path: string; digest: string }[];
         control: string;
         root: string;
         cwd: string;

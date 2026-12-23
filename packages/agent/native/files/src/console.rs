@@ -26,7 +26,14 @@ pub struct ConsoleResult {
     pub revoke_ms: f64,
 }
 #[napi(object)]
+pub struct ModuleIdentity {
+    pub path: String,
+    pub digest: String,
+}
+#[napi(object)]
 pub struct Original {
+    pub system_image: bool,
+    pub modules: Vec<ModuleIdentity>,
     pub control: String,
     pub root: String,
     pub cwd: String,
@@ -67,6 +74,12 @@ impl Task for Execution {
                 &self.digest,
                 &self.args,
                 &entries,
+                view.system_image,
+                &view
+                    .modules
+                    .iter()
+                    .map(|m| (m.path.clone(), m.digest.clone()))
+                    .collect::<Vec<_>>(),
                 &self.stop,
             )
             .map_err(|e| fail(&e));
