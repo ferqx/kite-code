@@ -138,7 +138,7 @@ jobs:
       - name: Create owned candidate parent and grandparent
         run: >-
           bun -e "import { privateDirectory } from './packages/agent/src/platform/windows-path-security'; privateDirectory('dist/probe/owned')"
-      - run: bun run release:build --directory dist/probe/owned/unified-terminal
+      - run: bun scripts/release/platform-build.ts --directory dist/probe/owned/unified-terminal
       - name: Actual relocated candidate Files, assets, default capability and lifetime probe
         run: >-
           bun run scripts/release/unified-platform-probe.ts
