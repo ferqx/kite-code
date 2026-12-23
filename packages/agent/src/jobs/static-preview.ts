@@ -134,7 +134,7 @@ export function planPreview(
         };
       })
     : [];
-  const active = endpoints?.match(target, owner);
+  const active = endpoints?.match(target ?? download, owner);
   return {
     ...(active ? { serviceExecution: active.executionId } : {}),
     root,
@@ -220,18 +220,17 @@ export async function startPreview(
   if (plan.externalOutput && scope.filesystem !== 'full_access')
     throw new JobStartError(undefined, 'script_path_denied');
   const { root } = plan;
+  const activeEndpoint = endpoints?.match(plan.target ?? plan.download, context);
+  if (plan.serviceExecution && activeEndpoint?.executionId !== plan.serviceExecution)
+    throw new JobStartError(undefined, 'preview_owner_changed');
+  const networkSignal = activeEndpoint
+    ? AbortSignal.any([context.signal, activeEndpoint.signal])
+    : context.signal;
   if (plan.target) {
     verifyLaunchIdentities([root]);
     const handle: JobHandle = { reference: { executor: 'managed_get' } };
     const abort = new AbortController();
-    const active = endpoints?.match(plan.target, context);
-    if (plan.serviceExecution && active?.executionId !== plan.serviceExecution)
-      throw new JobStartError(undefined, 'preview_owner_changed');
-    const signal = AbortSignal.any([
-      context.signal,
-      abort.signal,
-      ...(active ? [active.signal] : []),
-    ]);
+    const signal = AbortSignal.any([networkSignal, abort.signal]);
     const done = managedGet(plan.target, signal).then(
       (text) => ({ text, ok: true }),
       () => ({ text: '', ok: false }),
@@ -325,7 +324,8 @@ export async function startPreview(
       for (const { name } of plan.sources.slice(1))
         inputs[name] = await readSource(name, context.signal);
       if (plan.download) {
-        inputs.response = await managedGet(plan.download, context.signal);
+        inputs.response = await managedGet(plan.download, networkSignal);
+        networkSignal.throwIfAborted();
       }
       if (plan.project) {
         const snapshot = await projectInputs(root, plan.protectedRoots, context.signal);

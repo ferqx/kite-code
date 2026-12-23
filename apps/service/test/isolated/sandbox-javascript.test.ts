@@ -570,53 +570,57 @@ nativeTest(
   45000,
 );
 
-nativeTest(
-  'Auto reuses the exact live service of the same task without an extra local GET card',
-  async () => {
-    const f = await fixture({
-      mode: 'auto',
-      hostBoundary: true,
-      persistentPermissions: true,
-      review: 'reject',
-      stop: true,
-      command: 'kite preview dist',
-    });
-    try {
-      privateDirectory(join(f.workspace, 'dist'));
-      createPrivateText(join(f.workspace, 'dist', 'index.html'), 'owned-service');
-      f.a.permissions({ background: true });
-      f.a.checkService(() =>
-        until(async () => {
-          const running = (await f.store.listExecutions('s')).find(
-            (j) => j.definitionId === 'shell.command' && j.status === 'running',
-          );
-          if (!running) return;
-          return (
-            await f.store.listExecutionOutput({ executionId: running.id, afterSeq: '0' })
-          ).items[0]?.content.trim();
-        }),
-      );
-      await f.submit();
-      await f.done();
-      const jobs = (await f.store.listExecutions('s')).filter(
-        (j) => j.definitionId === 'shell.command',
-      );
-      expect(jobs.map((j) => j.status)).toEqual(['cancelled', 'succeeded']);
-      expect(
-        (await f.store.listExecutionOutput({ executionId: jobs[1]!.id, afterSeq: '0' })).items[0]
-          ?.content,
-      ).toBe('owned-service');
-      expect(
-        (
-          await f.store.listInteractions({
-            expectedStoreId: f.base.expectedStoreId,
-            sessionId: 's',
-          })
-        ).interactions,
-      ).toHaveLength(0);
-    } finally {
-      await f.close();
-    }
-  },
-  30000,
-);
+for (const command of ['kite get ', 'kite run read.cjs --get '])
+  nativeTest(
+    `Auto reuses the exact live service of the same task without an extra local GET card for ${command.trim()}`,
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        hostBoundary: true,
+        persistentPermissions: true,
+        review: 'reject',
+        stop: true,
+        command: 'kite preview dist',
+      });
+      try {
+        privateDirectory(join(f.workspace, 'dist'));
+        createPrivateText(join(f.workspace, 'dist', 'index.html'), 'owned-service');
+        f.a.permissions({ background: true });
+        createPrivateText(join(f.workspace, 'read.cjs'), 'process.stdout.write(files.response)');
+        f.a.checkService(
+          async () =>
+            command +
+            (await until(async () => {
+              const running = (await f.store.listExecutions('s')).find(
+                (j) => j.definitionId === 'shell.command' && j.status === 'running',
+              );
+              if (!running) return;
+              return (
+                await f.store.listExecutionOutput({ executionId: running.id, afterSeq: '0' })
+              ).items[0]?.content.trim();
+            })),
+        );
+        await f.submit();
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(jobs.map((j) => j.status)).toEqual(['cancelled', 'succeeded']);
+        expect(
+          (await f.store.listExecutionOutput({ executionId: jobs[1]!.id, afterSeq: '0' })).items[0]
+            ?.content,
+        ).toBe('owned-service');
+        expect(
+          (
+            await f.store.listInteractions({
+              expectedStoreId: f.base.expectedStoreId,
+              sessionId: 's',
+            })
+          ).interactions,
+        ).toHaveLength(0);
+      } finally {
+        await f.close();
+      }
+    },
+    30000,
+  );

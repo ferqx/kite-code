@@ -268,6 +268,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           preview,
         ];
         let previewUrl = '';
+        let previewSession: number | undefined;
         const indexBefore = readFileSync(join(workspace, '.git/index'));
         let index = 0;
         const answers = new Set<string>();
@@ -322,6 +323,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               const reply = [...request.messages].reverse().find((m) => m.role === 'tool');
               const session = JSON.parse(String(reply?.content)).session_id;
               expect(typeof session).toBe('number');
+              previewSession = session;
               for (let attempt = 0; attempt < 750 && !previewUrl; attempt++) {
                 const job = (await store.listExecutions(sessionId)).find(
                   (e) => e.definitionId === 'shell.command' && e.status === 'running',
@@ -341,8 +343,20 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               yield {
                 type: 'tool_call',
                 id: crypto.randomUUID(),
+                name: 'exec_command',
+                arguments: JSON.stringify({
+                  cmd: (powerShell ? 'kite get ' : 'kite run report.cjs --get ') + previewUrl,
+                  network: 'local',
+                  wait_ms: 15000,
+                }),
+              };
+              yield { ...finish, reason: 'tool_calls' };
+            } else if (index === commands.length + 2) {
+              yield {
+                type: 'tool_call',
+                id: crypto.randomUUID(),
                 name: 'terminate_session',
-                arguments: JSON.stringify({ session_id: session }),
+                arguments: JSON.stringify({ session_id: previewSession }),
               };
               yield { ...finish, reason: 'tool_calls' };
             } else yield finish;
@@ -499,9 +513,20 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               (e) => e.definitionId === 'authorization.check' || e.authorization?.check,
             ),
           ).toBeFalse();
-          const jobs = executions.filter(
+          const dispatched = executions.filter(
             (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
           );
+          const ownedGet = dispatched.at(-1)!;
+          expect(ownedGet.status).toBe('succeeded');
+          expect(ownedGet.reference).toMatchObject({
+            executor: powerShell ? 'managed_get' : 'isolated_node',
+          });
+          expect(
+            (
+              await store.listExecutionOutput({ executionId: ownedGet.id, afterSeq: '0' })
+            ).items[0]?.content.trim(),
+          ).toBe(powerShell ? 'preview' : JSON.stringify('/'));
+          const jobs = dispatched.slice(0, -1);
           expect(jobs.map((execution) => execution.status)).toEqual([
             ...Array(reads.length + 9).fill('succeeded'),
             'cancelled',
