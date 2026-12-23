@@ -63,10 +63,7 @@ pub fn run(
         .join(" ");
     let mut block = Vec::new();
     let mut env = env.clone();
-    env.insert(
-        "SystemRoot".into(),
-        std::env::var("SystemRoot").map_err(|_| "system_missing")?,
-    );
+    env.extend(kite_windows_runner::appcontainer_profile::offline_environment(path(cwd)?)?);
     for (name, value) in env {
         block.extend(format!("{name}={value}\0").encode_utf16());
     }

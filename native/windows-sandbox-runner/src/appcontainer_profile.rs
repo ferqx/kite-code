@@ -18,6 +18,31 @@ use windows::Win32::Security::{
 use crate::acl;
 use crate::job::{GENERIC_EXECUTE, GENERIC_READ, RUNTIME_ALLOW, WORKSPACE_ALLOW};
 
+/// AppContainer process creation needs the system and profile variables.
+/// Never forward the caller's profile, search path or credentials.
+pub fn offline_environment(
+    private_dir: &str,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let system = std::env::var("SystemRoot").map_err(|_| "isolated_system_missing")?;
+    let temp = private_dir.to_string();
+    Ok([
+        (
+            "SystemDrive".into(),
+            std::env::var("SystemDrive").map_err(|_| "isolated_drive_missing")?,
+        ),
+        ("SystemRoot".into(), system.clone()),
+        ("windir".into(), system.clone()),
+        ("PATH".into(), format!(r"{system}\System32")),
+        ("APPDATA".into(), temp.clone()),
+        ("LOCALAPPDATA".into(), temp.clone()),
+        ("USERPROFILE".into(), temp.clone()),
+        ("TMP".into(), temp.clone()),
+        ("TEMP".into(), temp),
+    ]
+    .into_iter()
+    .collect())
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StrictAppContainerNetwork {
     Off,

@@ -236,25 +236,8 @@ fn execute(
         fs::create_dir(&cache).map_err(|_| "cache_directory_failed")?;
         lease.add_build_cache(path(&cache)?)?;
     }
-    let system = std::env::var("SystemRoot").map_err(|_| "isolated_system_missing")?;
-    let temp = path(&runtime)?.to_string();
     let env = build_env_block(
-        &[
-            (
-                "SystemDrive".into(),
-                std::env::var("SystemDrive").map_err(|_| "isolated_drive_missing")?,
-            ),
-            ("SystemRoot".into(), system.clone()),
-            ("windir".into(), system.clone()),
-            ("PATH".into(), format!(r"{system}\System32")),
-            ("APPDATA".into(), temp.clone()),
-            ("LOCALAPPDATA".into(), temp.clone()),
-            ("USERPROFILE".into(), temp.clone()),
-            ("TMP".into(), temp.clone()),
-            ("TEMP".into(), temp),
-        ]
-        .into_iter()
-        .collect(),
+        &kite_windows_runner::appcontainer_profile::offline_environment(path(&runtime)?)?,
     );
     let event = job::create_cancel_event().map_err(|e| e.to_string())?;
     let service = req.service;
