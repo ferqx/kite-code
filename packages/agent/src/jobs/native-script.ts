@@ -1,0 +1,214 @@
+import { spawn } from 'node:child_process';
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  startWindowsOwnedChild,
+  WindowsOwnedChildStartError,
+} from '../platform/process/windows-owned-child';
+import { findExecutable } from '../platform/runtime';
+import {
+  type LaunchIdentity,
+  launchIdentity,
+  removeRuntimeTempAsync,
+  verifyLaunchIdentities,
+} from './launch-identity';
+import { confinedProfile } from './seatbelt';
+import type { ScriptEngine } from './static-preview';
+
+async function collect(input: AsyncIterable<Uint8Array>, limit: number) {
+  const parts: Buffer[] = [];
+  let length = 0;
+  for await (const bytes of input) {
+    length += bytes.length;
+    if (length <= limit) parts.push(Buffer.from(bytes));
+  }
+  if (length > limit) throw Error('script_output_limit');
+  return new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(parts));
+}
+
+async function runWindows(
+  node: LaunchIdentity,
+  runner: LaunchIdentity,
+  source: string,
+  signal: AbortSignal,
+) {
+  const temp = realpathSync.native(tmpdir());
+  const { SystemRoot, SystemDrive } = process.env;
+  if (!SystemRoot || !SystemDrive) throw Error('script_environment_unavailable');
+  const bytes = Buffer.from(JSON.stringify({ node: node.canonical, digest: node.digest, source }));
+  const frame = Buffer.alloc(4 + bytes.length);
+  frame.writeUInt32LE(bytes.length);
+  bytes.copy(frame, 4);
+  let owner: ReturnType<typeof startWindowsOwnedChild>;
+  try {
+    owner = startWindowsOwnedChild({
+      executable: runner.canonical,
+      argv: ['--appcontainer-node'],
+      cwd: temp,
+      env: { SystemRoot, SystemDrive, TEMP: temp, TMP: temp },
+      stdin: 'pipe',
+    });
+  } catch (error) {
+    if (error instanceof WindowsOwnedChildStartError) await error.cleanup;
+    throw error;
+  }
+  const child = owner;
+  const stop = () => {
+    void child.endStdin().catch(() => {});
+  };
+  const deadline = setTimeout(() => void child.stop({ graceMs: 0 }).catch(() => {}), 25000);
+  signal.addEventListener('abort', stop, { once: true });
+  const reads = Promise.allSettled([collect(child.stdout, 900000), collect(child.stderr, 4096)]);
+  async function closeChild() {
+    try {
+      const evidence = await child.stop({ graceMs: 0 });
+      await reads;
+      await child.close();
+      const final = child.readEvidence();
+      if (!evidence.job.treeStopped || !final.closed || final.closeUnknown) throw Error();
+    } catch {
+      throw Error('script_cleanup_unknown');
+    }
+  }
+  try {
+    signal.throwIfAborted();
+    await child.writeStdin(frame);
+    const exit = await child.exited;
+    const [out, err] = await reads;
+    if (exit !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled')
+      throw Error('script_runner_failed');
+    const receipt = JSON.parse(out.value);
+    if (receipt.stopped !== true || receipt.exit !== 0 || typeof receipt.stdout !== 'string')
+      throw Error('script_evaluation_failed');
+    return receipt.stdout as string;
+  } finally {
+    signal.removeEventListener('abort', stop);
+    clearTimeout(deadline);
+    await closeChild();
+  }
+}
+
+async function runMac(node: LaunchIdentity, source: string, signal: AbortSignal) {
+  const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-node-')));
+  try {
+    const profile =
+      confinedProfile(dir.canonical, dir.canonical, [], [node.canonical], []) +
+      '\n(deny network*)\n(deny file-write* (subpath "' +
+      dir.canonical.replaceAll('\\', '\\\\').replaceAll('"', '\\"') +
+      '"))';
+    const child = spawn(
+      '/usr/bin/sandbox-exec',
+      ['-p', profile, node.canonical, '--max-old-space-size=64', '-'],
+      {
+        cwd: dir.canonical,
+        env: { HOME: dir.canonical, TMPDIR: dir.canonical, PATH: '/usr/bin:/bin' },
+        stdio: 'pipe',
+      },
+    );
+    const kill = () => {
+      child.kill('SIGKILL');
+    };
+    const timer = setTimeout(kill, 15000);
+    signal.addEventListener('abort', kill, { once: true });
+    try {
+      const end = new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      });
+      const streams = Promise.allSettled([
+        collect(child.stdout, 65536),
+        collect(child.stderr, 65536),
+      ]);
+      child.stdin.on('error', () => {});
+      child.stdin.end(source);
+      const code = await end;
+      const [out, err] = await streams;
+      if (code !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled')
+        throw Error('script_evaluation_failed');
+      return out.value;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', kill);
+    }
+  } finally {
+    await removeRuntimeTempAsync(dir);
+  }
+}
+
+export function nativeScriptEngine(supervisor: { path: string; digest: string }): ScriptEngine {
+  const path = findExecutable(process.platform === 'win32' ? 'node.exe' : 'node');
+  if (!path || !['win32', 'darwin'].includes(process.platform))
+    throw Error('script_engine_unavailable');
+  const node = launchIdentity(path, true);
+  const runner = process.platform === 'win32' ? launchIdentity(supervisor.path, true) : undefined;
+  if (runner && runner.digest !== supervisor.digest) throw Error('script_runner_changed');
+  return {
+    native: true,
+    digest: JSON.stringify([node, runner]),
+    async evaluate(source, request, signal, inputs = {}) {
+      signal.throwIfAborted();
+      verifyLaunchIdentities(runner ? [runner, node] : [node]);
+      const code = request
+        ? nodeRequest(source, request)
+        : 'const files=Object.freeze(JSON.parse(' +
+          JSON.stringify(JSON.stringify(inputs)) +
+          '));\n' +
+          source;
+
+      const output = await (runner
+        ? runWindows(node, runner, code, signal)
+        : runMac(node, code, signal));
+      signal.throwIfAborted();
+      if (output.includes('\0') || Buffer.byteLength(output) > 65536)
+        throw Error('script_output_limit');
+      if (request) JSON.parse(output);
+      return output;
+    },
+  };
+}
+
+// Use Node's actual HTTP parser and ServerResponse implementation over a pair
+// of in-memory streams. The host owns the only listening socket and the URL.
+// Neither raw response headers nor request credentials cross that boundary.
+function nodeRequest(source: string, request: { method: string; path: string; query: string }) {
+  return `
+const http = require('node:http');
+const {Duplex} = require('node:stream');
+const request = ${JSON.stringify(request)};
+const connect = (other) => new Duplex({
+  read(){},
+  write(chunk,encoding,done){other().push(chunk);done()},
+  final(done){other().push(null);done()}
+});
+const front=connect(()=>back),back=connect(()=>front);
+let server;
+http.Server.prototype.listen=function(...args){
+ if(server)throw Error('multiple_servers');
+ server=this;
+ const cb=args.at(-1);
+ if(typeof cb==='function')this.once('listening',cb);
+ process.nextTick(()=>this.emit('listening'));
+ return this;
+};
+console.log=console.error;
+(function(module,exports,require){
+${source}
+})(module,module.exports,require);
+server??=module.exports instanceof http.Server?module.exports:http.createServer(module.exports);
+server.emit('connection',back);
+http.request({
+ method:request.method,path:request.path+request.query,
+ host:'127.0.0.1',createConnection:()=>front,headers:{connection:'close'}
+},res=>{
+ let size=0;const chunks=[];
+ res.on('data',data=>{if((size+=data.length)>65536)throw Error('too_large');chunks.push(data)});
+ res.on('end',()=>{
+ if(res.statusCode!==200)throw Error('unexpected_status');
+ const body=request.method==='HEAD'?'null':Buffer.concat(chunks).toString('utf8');
+ JSON.parse(body);
+ process.stdout.write(body,()=>process.exit(0));
+ });
+}).end();
+`;
+}

@@ -93,3 +93,5 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 可信worker在首层输出解码时拒绝非法或截断UTF-8，不能让替换字符掩盖输出损坏；普通Shell原二进制/替换字符行为不变。[真实原生回归](../../test/isolated/tools/git-worktree/launch-security.test.ts)同时核合法U+FFFD和原监督停止证明。macOS只读发现并封存系统native Git，不使用会向沙箱外写xcrun缓存的Apple调度桩，也不通过额外写范围放行它。
 
 保留会话执行根时，模型可用普通 Shell 创建持久工作树，核实成功后逐次指定绝对 `workdir`，文件工具使用绝对路径。默认 cwd 和写入范围不变。需要自动进入时使用 `git_worktree create`。普通 Shell 不增加工作树 AST 硬拦截，无法据此承诺拦截任意程序间接创建；临时目标的实际拒绝由 Worktree Tool／worker 执行。非常危险系统级命令的现有兜底保留。
+
+kite run task.cjs 使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。

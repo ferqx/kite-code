@@ -3,9 +3,7 @@
 //! A profile is an AppContainer security identity, never a Windows login
 //! account. The strict backend creates one random profile for one invocation,
 //! waits for its Job to be empty elsewhere, and then lets this owner delete
-//! the profile. This module deliberately does not expose a process launch API
-//! until the ACL and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` paths have
-//! native negative conformance coverage.
+//! the profile. The runner binds security capabilities before resume.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -167,15 +165,34 @@ impl<'a> StrictAppContainerAclLease<'a> {
         runtime_root: &str,
         shell_runtime_root: &str,
     ) -> Result<Self, String> {
+        Self::grant(
+            profile,
+            [
+                (workspace_root, WORKSPACE_ALLOW),
+                (runtime_root, RUNTIME_ALLOW),
+                (shell_runtime_root, GENERIC_READ | GENERIC_EXECUTE),
+            ],
+        )
+    }
+
+    /// Data-only hosts transfer inputs and results via pipes. Never grant
+    /// deletion, ACL modification or writes on any host directory.
+    pub fn readonly(
+        profile: &'a TransientStrictAppContainerProfile,
+        roots: [&str; 3],
+    ) -> Result<Self, String> {
+        Self::grant(profile, roots.map(|p| (p, GENERIC_READ | GENERIC_EXECUTE)))
+    }
+
+    fn grant(
+        profile: &'a TransientStrictAppContainerProfile,
+        roots: [(&str, u32); 3],
+    ) -> Result<Self, String> {
         let mut lease = Self {
             profile,
             granted: Vec::new(),
         };
-        for (path, access) in [
-            (workspace_root, WORKSPACE_ALLOW),
-            (runtime_root, RUNTIME_ALLOW),
-            (shell_runtime_root, GENERIC_READ | GENERIC_EXECUTE),
-        ] {
+        for (path, access) in roots {
             if let Err(error) = acl::grant_access(path, lease.profile.sid(), access) {
                 let cleanup = lease.finish();
                 return Err(match cleanup {

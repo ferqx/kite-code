@@ -1317,6 +1317,33 @@ pub fn spawn_current_user_in_job(
     stdout_write: HANDLE,
     stderr_write: HANDLE,
 ) -> RestrictedTokenResult<RestrictedProcess> {
+    spawn_with_job_identity(
+        job,
+        executable,
+        command_line,
+        cwd,
+        env_block,
+        stdin_read,
+        stdout_write,
+        stderr_write,
+        None,
+    )
+}
+
+/// The profile is supplied by the runner. Only the three pipes are inherited.
+/// Bind and verify the exact AppContainer SID while the child is still suspended.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_with_job_identity(
+    job: HANDLE,
+    executable: &str,
+    command_line: &str,
+    cwd: &str,
+    env_block: &[u16],
+    stdin_read: HANDLE,
+    stdout_write: HANDLE,
+    stderr_write: HANDLE,
+    profile: Option<&crate::appcontainer_profile::TransientStrictAppContainerProfile>,
+) -> RestrictedTokenResult<RestrictedProcess> {
     if !usable_handle(job) {
         return Err(error(
             "current_user_process_job_assign_failed",
@@ -1329,7 +1356,27 @@ pub fn spawn_current_user_in_job(
     validate_environment_block(env_block)?;
     let mut handles = [stdin_read, stdout_write, stderr_write];
     validate_stdio_handles(&handles)?;
-    let attributes = AttributeList::new(1)?;
+    let attributes = AttributeList::new(if profile.is_some() { 2 } else { 1 })?;
+    let mut caps = windows::Win32::Security::SECURITY_CAPABILITIES::default();
+    if let Some(container) = profile {
+        caps.AppContainerSid = container.sid();
+        unsafe {
+            UpdateProcThreadAttribute(
+                attributes.raw,
+                0,
+                windows::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES
+                    as usize,
+                Some(
+                    (&mut caps as *mut windows::Win32::Security::SECURITY_CAPABILITIES)
+                        .cast::<c_void>(),
+                ),
+                size_of::<windows::Win32::Security::SECURITY_CAPABILITIES>(),
+                None,
+                None,
+            )
+        }
+        .map_err(|e| error("appcontainer_attributes_failed", e.to_string()))?;
+    }
     unsafe {
         UpdateProcThreadAttribute(
             attributes.raw,
@@ -1401,6 +1448,11 @@ pub fn spawn_current_user_in_job(
                 format!("AssignProcessToJobObject failed: {windows_error}"),
             )
         })?;
+    }
+    if let Some(container) = profile {
+        container
+            .verify_offline_child(process.process)
+            .map_err(|e| error("appcontainer_identity_failed", e))?;
     }
     process.resume()?;
     Ok(process)

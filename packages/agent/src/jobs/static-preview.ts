@@ -11,6 +11,7 @@ import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
 
 export interface ScriptEngine {
   digest: string;
+  native?: boolean;
   evaluate(
     source: string,
     request: { method: string; path: string; query: string } | null,
@@ -25,7 +26,7 @@ export function planPreview(
   engine?: ScriptEngine,
   access?: ShellAccess,
 ) {
-  const script = /^kite run ([A-Za-z0-9_][\w-]*\.js)$/u.exec(command)?.[1];
+  const script = /^kite run ([A-Za-z0-9_][\w-]*\.c?js)$/u.exec(command)?.[1];
   const inputs = access?.read_paths ?? [],
     outputs = access?.write_paths ?? [];
   const route = sandboxRoute(
@@ -36,10 +37,12 @@ export function planPreview(
   );
   if (route !== (script ? 'script' : 'preview')) throw Error('managed_scope_denied');
   const dynamic = command.startsWith('kite dev ');
+  const native = !!script?.endsWith('.cjs') || command.includes(' --node');
+  if (native && !engine?.native) throw Error('script_engine_unavailable');
   if ((dynamic || script) && !engine) throw Error('script_engine_unavailable');
   const plan = script
     ? { directory: '', port: null }
-    : previewPlan(command.replace(/^kite dev /u, 'kite preview '));
+    : previewPlan(command.replace(/^kite dev /u, 'kite preview ').replace(' --node', ''));
   if (!plan) throw Error('preview_command_invalid');
   const directory = join(cwd, plan.directory);
   const root = launchIdentity(directory);
@@ -70,6 +73,7 @@ export function planPreview(
     output: outputs[0] ?? null,
     port: plan.port ?? null,
     dynamic,
+    native,
     script: script ?? null,
     engineDigest: dynamic || script ? engine!.digest : null,
   };
@@ -151,7 +155,9 @@ export async function startPreview(
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   };
   if (plan.script) {
-    const handle: JobHandle = { reference: { executor: 'isolated_javascript' } };
+    const handle: JobHandle = {
+      reference: { executor: plan.native ? 'isolated_node' : 'isolated_javascript' },
+    };
     let output = '',
       error = '',
       writing = false;
@@ -178,7 +184,7 @@ export async function startPreview(
     } finally {
       await files.close();
     }
-    const uncertain = error === 'script_creation_unconfirmed';
+    const uncertain = error === 'script_creation_unconfirmed' || error === 'script_cleanup_unknown';
     const cancelled = !writing && context.signal.aborted;
     owners.set(handle, {
       ...job,
@@ -205,6 +211,8 @@ export async function startPreview(
   }
   let authority = '';
   let active = 0;
+  const handler = plan.native ? 'server.cjs' : 'server.js';
+  let drain: (() => void) | undefined;
   const server = createServer({ maxHeaderSize: 8192 }, async (req, res) => {
     res.setHeader('Connection', 'close');
     res.setHeader('Cache-Control', 'no-store');
@@ -226,19 +234,19 @@ export async function startPreview(
       !path?.startsWith(prefix) ||
       !['GET', 'HEAD'].includes(req.method ?? '') ||
       abort.signal.aborted ||
-      active >= 8
+      active >= (plan.native ? 2 : 8)
     )
       return reject();
     const name = path.slice(prefix.length) || 'index.html';
     const route = plan.dynamic && (name === 'api' || name.startsWith('api/'));
-    if (plan.dynamic && name.toLowerCase() === 'server.js') return reject();
+    if (plan.dynamic && ['server.js', 'server.cjs'].includes(name.toLowerCase())) return reject();
     const mime = route ? 'application/json; charset=utf-8' : previewMime(name);
     if (!mime) return reject();
     active++;
     try {
       verifyLaunchIdentities([root]);
       if (route) {
-        const source = await readSource('server.js', abort.signal);
+        const source = await readSource(handler, abort.signal);
         const body = await engine!.evaluate(
           source,
           { method: req.method!, path: '/' + name, query: req.url!.slice(path.length) },
@@ -263,6 +271,7 @@ export async function startPreview(
       reject();
     } finally {
       active--;
+      if (!active) drain?.();
     }
   });
   server.maxConnections = 16;
@@ -281,6 +290,10 @@ export async function startPreview(
           server.close(() => resolve());
           server.closeAllConnections();
         });
+      if (active)
+        await new Promise<void>((resolve) => {
+          drain = resolve;
+        });
       await files.close();
     })().finally(ended));
   const onAbort = () => {
@@ -289,7 +302,7 @@ export async function startPreview(
   let failed = false;
   try {
     await files.readBytes('index.html', { maxBytes: 8 * 1024 * 1024, signal: abort.signal });
-    if (plan.dynamic) await readSource('server.js', context.signal);
+    if (plan.dynamic) await readSource(handler, context.signal);
     await bindPreview(server, plan.port, context.signal);
     server.on('error', () => {
       failed = true;

@@ -249,3 +249,5 @@ Worktree create省略path时，可信Host默认根为homedir()下`.kite-code/wor
 仅 Windows 原版 Git Bash 的普通 Shell 使用当前非提升用户可访问的文件与网络。非 Full 模式的原装进程需实际 Job 作一次不可复用的人答，旧范围授权、只读分类和旧父快照均不能换算成原装进程权限。Auto 的默认工作区范围只有在最终快照包含实际 Job 的受限授权后才派发。高风险卡批准同一受限 Job，范围外写入或启动失败不派发原装进程。原有硬拒绝仍先行。旧式 detached 请求在非 Full 模式直接拒绝，普通 background 仍归所属运行取消。PowerShell 和固定 git.worktree worker 不采用此合同。
 
 受管脚本在 Tool 和 Job 中绑定 Rust 路由、根目录、各输入文件身份、输出名称和解释器摘要。service 请求绑定目录和端口。受管路径不可退回原生 Shell。
+
+原生脚本与开发服务绑定宿主选定的 Node 和 Runner 身份。只有通过受管路径的请求可自动执行，不能降级为普通命令。

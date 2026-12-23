@@ -28,12 +28,12 @@ export function accessSchema(): Json {
       service: {
         enum: ['preview', 'dev'],
         description:
-          'Use kite preview dist for static files or kite dev dist for server.js handle(request) JSON routes under api/. Use dist, build, public or out with index.html. Optional --port 1024..65535. Open the returned URL.',
+          'Use kite preview dist for static files or kite dev dist for server.js handle(request) JSON routes under api/. For a Node HTTP server export server.cjs and use kite dev dist --node. Use dist, build, public or out with index.html. Optional --port 1024..65535. Open the returned URL.',
       },
       read_paths: {
         ...paths,
         description:
-          'For kite run task.js, workspace root txt/md/csv/json inputs provided as files[name].',
+          'For kite run task.js (JS) or kite run task.cjs (offline Node), workspace root txt/md/csv/json inputs provided as files[name].',
       },
       write_paths: {
         ...paths,

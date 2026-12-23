@@ -25,6 +25,7 @@ import {
   mapAssetVerification,
   verifyLaunchIdentitiesAsync,
 } from '../jobs/launch-identity';
+import { nativeScriptEngine } from '../jobs/native-script';
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
 import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
 import { creationParents } from '../jobs/shell-access';
@@ -773,12 +774,16 @@ export async function createShellConfiguration(input: {
       !!host,
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
+    const engineFor = (cmd: string) =>
+      cmd.endsWith('.cjs') || cmd.includes(' --node')
+        ? nativeScriptEngine(supervisor)
+        : input.scriptEngine;
     const previewFor = (command: string, access?: ShellAccess) =>
       planPreview(
         cwd,
         command,
         [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
-        input.scriptEngine,
+        engineFor(command),
         access,
       );
     function digestShellCommand(
@@ -1251,7 +1256,7 @@ export async function createShellConfiguration(input: {
                   preview,
                 ),
               );
-              return await startPreview(job, context, preview, handleOwners, input.scriptEngine);
+              return await startPreview(job, context, preview, handleOwners, engineFor(command));
             }
             if (classified.powerShell) {
               const denial = powerShellScopeDenial(classified.powerShell, executionScope(context));

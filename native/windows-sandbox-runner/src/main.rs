@@ -1,3 +1,4 @@
+mod isolated_node;
 use base64::Engine;
 use kite_windows_runner::direct_workspace;
 use kite_windows_runner::job;
@@ -33,7 +34,15 @@ extern "system" {
 
 fn main() {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    let exit = if arguments
+    let exit = if arguments == ["--appcontainer-node"] {
+        match require_windows_10_22h2_or_later().and_then(|_| isolated_node::run()) {
+            Ok(()) => 0,
+            Err(reason) => {
+                eprintln!("kite-windows-runner: {reason}");
+                1
+            }
+        }
+    } else if arguments
         .first()
         .is_some_and(|argument| argument == "--setup-managed-network")
     {

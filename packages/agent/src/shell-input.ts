@@ -123,7 +123,9 @@ export function parseShellCommandInput(
     (input.cancellation === 'detached' ||
       (input.workdir !== undefined && input.workdir !== '.') ||
       timeoutMs !== undefined ||
-      !/^kite (preview|dev) (dist|public|out|build)( --port [0-9]{4,5})?$/u.test(input.command))
+      !/^kite (?:preview (?:dist|public|out|build)|dev (?:dist|public|out|build)(?: --node)?)( --port [0-9]{4,5})?$/u.test(
+        input.command,
+      ))
   )
     return;
   if (
@@ -143,7 +145,7 @@ export function parseShellCommandInput(
       input.workdir !== undefined ||
       input.cancellation === 'detached' ||
       timeoutMs !== undefined ||
-      !/^kite run [A-Za-z0-9_][\w-]*\.js$/u.test(input.command))
+      !/^kite run [A-Za-z0-9_][\w-]*\.c?js$/u.test(input.command))
   )
     return;
   if (access?.network === 'preview' && !input.command.startsWith('kite preview ')) return;

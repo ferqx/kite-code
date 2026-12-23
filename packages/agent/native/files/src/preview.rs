@@ -172,6 +172,7 @@ pub fn sandbox_route(
         let script = command.trim_start_matches("kite run ");
         if script
             .strip_suffix(".js")
+            .or_else(|| script.strip_suffix(".cjs"))
             .is_some_and(|base| simple(&format!("{base}.txt"), false))
             && network == "none"
             && reads.len() <= 8
@@ -186,7 +187,12 @@ pub fn sandbox_route(
     } else if network == "preview" {
         if reads.is_empty()
             && writes.is_empty()
-            && preview_plan(command.replacen("kite dev ", "kite preview ", 1)).is_some()
+            && preview_plan(
+                command
+                    .replacen("kite dev ", "kite preview ", 1)
+                    .replacen(" --node", "", 1),
+            )
+            .is_some()
         {
             "preview"
         } else {
