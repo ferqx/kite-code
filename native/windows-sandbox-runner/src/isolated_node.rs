@@ -31,6 +31,8 @@ struct Request {
     next_dev: bool,
     #[serde(default)]
     broker: bool,
+    #[serde(default)]
+    vfs: bool,
 }
 
 fn path(p: &Path) -> Result<&str, String> {
@@ -262,8 +264,11 @@ fn execute(
         } else {
             ""
         };
+        let vfs = if req.vfs { "--experimental-vfs" } else { "" };
         let heap = if req.next_dev { 512 } else { 192 };
-        format!(r#""{exe}" --max-old-space-size={heap} --input-type=commonjs {resolve} {mode}"#)
+        format!(
+            r#""{exe}" --max-old-space-size={heap} --input-type=commonjs {resolve} {vfs} {mode}"#
+        )
     };
     let child = restricted_token::spawn_with_job_identity(
         owner,
@@ -360,6 +365,11 @@ pub(super) fn run(python: bool) -> Result<(), String> {
         || !req.node.is_absolute()
         || req.node.file_name().and_then(|s| s.to_str())
             != Some(if python { "python.exe" } else { "node.exe" })
+        || req.vfs
+            && (python
+                || req.service
+                || req.modules == 0
+                || req.digest != "b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e")
         || req.next_dev && (!req.service || req.modules == 0)
         || req.broker && (!python || !req.service)
         || python && (req.next_dev || req.modules == 0 || req.service != req.broker)

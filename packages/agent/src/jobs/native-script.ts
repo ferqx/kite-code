@@ -7,6 +7,7 @@ import {
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
 import { findExecutable } from '../platform/runtime';
+import { vfsRuntimeHashes, virtualProject } from './dependency-archive';
 import {
   type LaunchIdentity,
   launchIdentity,
@@ -69,6 +70,7 @@ export async function runWindows(
   signal: AbortSignal,
   project?: NodeProject,
   python = false,
+  vfs = false,
 ) {
   const owner = await ownedRunner(runner, python, !!project);
   const frame = frameFor({
@@ -76,6 +78,7 @@ export async function runWindows(
     digest: node.digest,
     source,
     modules: project?.size,
+    ...(vfs ? { vfs: true } : {}),
   });
   const child = owner;
   const stop = () => {
@@ -204,11 +207,12 @@ export async function runMac(
   signal: AbortSignal,
   project?: NodeProject,
   framework?: string,
+  vfs = false,
 ) {
   const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-node-')));
   try {
     if (project) await materialize(dir.canonical, project, signal);
-    const child = macNode(node, dir, ['-'], project, framework);
+    const child = macNode(node, dir, vfs ? ['--experimental-vfs', '-'] : ['-'], project, framework);
     const kill = () => {
       child.kill('SIGKILL');
     };
@@ -260,7 +264,7 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
       return openService(node, runner, source, signal, project, undefined, nextDev);
     },
     digest: JSON.stringify([node, runner]),
-    async evaluate(source, request, signal, inputs = {}, project, network) {
+    async evaluate(source, request, signal, inputs = {}, project, network, selection) {
       signal.throwIfAborted();
       verifyLaunchIdentities(runner ? [runner, node] : [node]);
       if (network) {
@@ -283,15 +287,19 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
           await instance.close();
         }
       }
+      const view =
+        selection && project && node.digest && vfsRuntimeHashes.has(node.digest)
+          ? virtualProject(project, selection.entry, selection.authority, signal)
+          : undefined;
       const code =
         'const files=Object.freeze(JSON.parse(' +
         JSON.stringify(JSON.stringify(inputs)) +
         '));\n' +
-        source;
+        (view?.source ?? source);
 
       const output = await (runner
-        ? runWindows(node, runner, code, signal, project)
-        : runMac(node, code, signal, project));
+        ? runWindows(node, runner, code, signal, view?.project ?? project, false, !!view)
+        : runMac(node, code, signal, view?.project ?? project, undefined, !!view));
       signal.throwIfAborted();
       if (output.includes('\0') || Buffer.byteLength(output) > 65536)
         throw Error('script_output_limit');

@@ -66,6 +66,8 @@ test('desktop verification is manual, OS-checked and uses the hosted Auto scenar
     'Install pinned pnpm project with private file copies',
     'Real project and framework isolation',
     'Check browser state through real framework updates',
+    'Prepare pinned optional Node VFS probe',
+    'Verify disk ZIP and dynamic imports inside native isolation',
   ]) {
     const i = steps.findIndex((step) => step.name === name);
     expect(i, name).toBeGreaterThan(gate);

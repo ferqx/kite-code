@@ -43,6 +43,7 @@ export interface ScriptEngine {
     inputs?: Record<string, string>,
     project?: NodeProject,
     network?: import('./script-network').ScriptNetwork,
+    selection?: { entry: string; authority: string },
   ): Promise<string>;
 }
 export function resolveFramework(cmd: string, files: NodeProject) {
@@ -381,6 +382,10 @@ export async function startPreview(
           inputs,
           snapshot.files,
           plan.network,
+          {
+            entry: plan.script,
+            authority: JSON.stringify([root, plan.protectedRoots, dependencyAuthority]),
+          },
         );
       } else
         output = await engine!.evaluate(

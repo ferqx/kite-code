@@ -187,6 +187,16 @@ jobs:
           TMP: ${{ runner.temp }}
           KITE_TEST_BROWSER_ROOT: ${{ runner.temp }}/kite-pnpm-project
         run: bun test packages/agent/test/isolated/jobs/node-project.test.ts -t 'browser keeps'
+      - name: Prepare pinned optional Node VFS probe
+        id: vfs_runtime
+        if: ${{ !cancelled() && steps.shell_assets.outcome == 'success' }}
+        run: bun tests/fixtures/unified-agent/prepare-node-vfs.ts "${{ runner.temp }}"
+      - name: Verify disk ZIP and dynamic imports inside native isolation
+        if: ${{ !cancelled() && steps.vfs_runtime.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: bun test packages/agent/test/isolated/jobs/dependency-archive.test.ts
       - name: Manual formal qualification against the original diagnostic packet
         if: always() && github.event_name == 'workflow_dispatch'
         run: >-
