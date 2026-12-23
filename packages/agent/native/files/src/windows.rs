@@ -30,6 +30,11 @@ use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+// READ_CONTROL | SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_TRAVERSE | FILE_LIST_DIRECTORY.
+// Keep the same traversal handle for pre-existing and newly created parents.
+// DELETE is needed only on the temporary leaf that will be renamed.
+const DIRECTORY_ACCESS: u32 = 0x1200a1;
+
 // A failed close never reconstructs or retries a HANDLE. Its complete owner is retained.
 static RETAINED: Mutex<Vec<Owner>> = Mutex::new(Vec::new());
 static UNRELEASED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -371,7 +376,7 @@ impl Owner {
             let dir = Dir::from_std_file(native_open(
                 null_mut(),
                 &format!("\\??\\{drive}"),
-                0x1200a1,
+                DIRECTORY_ACCESS,
                 Some(true),
                 null_mut(),
                 false,
@@ -388,7 +393,7 @@ impl Owner {
                 let dir = Dir::from_std_file(native_open(
                     parent.object.raw(),
                     name,
-                    0x1200a1,
+                    DIRECTORY_ACCESS,
                     Some(true),
                     null_mut(),
                     false,
@@ -592,7 +597,7 @@ impl Owner {
             "directory" => Object::Directory(ManuallyDrop::new(Dir::from_std_file(native_open(
                 entry.object.raw(),
                 &name,
-                0x1200a1,
+                DIRECTORY_ACCESS,
                 Some(true),
                 null_mut(),
                 false,
@@ -630,7 +635,11 @@ impl Owner {
                 let result = native_open(
                     entry.object.raw(),
                     &name,
-                    0x13019f,
+                    if kind == "create-directory" {
+                        DIRECTORY_ACCESS
+                    } else {
+                        0x13019f
+                    },
                     Some(kind == "create-directory"),
                     descriptor,
                     true,
@@ -1262,6 +1271,31 @@ mod tests {
         owner.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn publish_relative_to_freshly_created_parents() {
+        let root = root("create-publish");
+        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], true).unwrap();
+        let mut parent = owner.root();
+        for name in ["first", "second"] {
+            parent = owner
+                .open_at(parent, name.into(), "create-directory".into(), true)
+                .unwrap();
+            owner.verify_owner(parent).unwrap();
+        }
+        let temp = owner.open_at(parent, "stage".into(), "temporary".into(), true).unwrap();
+        owner.write(temp, b"snapshot").unwrap();
+        owner.sync(temp).unwrap();
+        owner.publish_at(parent, "stage".into(), "file.js".into(), true).unwrap();
+        owner.close_handle(temp).unwrap();
+        let leaf = owner.open_at(parent, "file.js".into(), "read".into(), true).unwrap();
+        owner.verify_owner(leaf).unwrap();
+        let mut bytes = [0u8; 8];
+        assert_eq!(owner.read(leaf, &mut bytes).unwrap(), 8);
+        assert_eq!(&bytes, b"snapshot");
+        owner.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn actual_publication_followed_by_failed_confirmation_retains_unknown() {
         let root = root("publish");

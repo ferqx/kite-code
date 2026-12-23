@@ -76,6 +76,7 @@ jobs:
           bun test --parallel=1 --max-concurrency=1 --timeout=90000
           apps/service/test/isolated/windows-shell-auto.test.ts
       - name: Native Files resource ownership and failure semantics
+        if: ${{ !cancelled() }}
         working-directory: packages/agent/native/files
         run: cargo test --locked --lib
       - name: Install isolated framework test inputs without lifecycle scripts
