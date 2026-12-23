@@ -83,7 +83,13 @@ fn edit(
         // A newly initialized descriptor otherwise clears the owner's DACL
         // protection flag. Carry the *current* inheritance bits on both edits.
         let mask = SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ;
-        SetSecurityDescriptorControl(sd, mask, SECURITY_DESCRIPTOR_CONTROL(control & mask.0))
+        // The kernel consumes AUTO_INHERIT_REQ when assigning a DACL. Merely
+        // copying AUTO_INHERITED loses it on an already converted descriptor.
+        let mut requested = control & mask.0;
+        if requested & SE_DACL_AUTO_INHERITED.0 != 0 {
+            requested |= SE_DACL_AUTO_INHERIT_REQ.0;
+        }
+        SetSecurityDescriptorControl(sd, mask, SECURITY_DESCRIPTOR_CONTROL(requested))
             .map_err(|_| ERROR)?;
         let mut info = DACL_SECURITY_INFORMATION;
         if control & SE_DACL_PROTECTED.0 != 0 {
@@ -106,7 +112,7 @@ fn edit(
         let _observed = Local(HLOCAL(observed.0));
         let mut now = 0;
         GetSecurityDescriptorControl(observed, &mut now, &mut revision).map_err(|_| ERROR)?;
-        if (now ^ control) & SE_DACL_PROTECTED.0 != 0 {
+        if (now ^ control) & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED).0 != 0 {
             return Err("read_lease_protection_changed".into());
         }
     }
