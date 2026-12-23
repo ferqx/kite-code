@@ -70,8 +70,6 @@ const provider = await listenFetch({
             name: 'exec_command',
             input: {
               cmd: 'printf default-shell; printf default-stderr >&2',
-              filesystem: 'workspace_write',
-              network: 'none',
             },
           }
         : null
@@ -180,7 +178,7 @@ try {
     ifRevision: mode.revision,
     ifDefaultRevision: mode.defaultRevision,
   });
-  const shellCommandId = process.platform === 'darwin' ? 'default-shell' : 'no-default-shell';
+  const shellCommandId = 'default-shell';
   await client.startRun('s', {
     kind: 'run.start',
     expectedStoreId: storeId,
@@ -191,7 +189,7 @@ try {
     () => client.getCommand(shellCommandId),
     (value) => value.status !== 'accepted',
   );
-  if (process.platform === 'darwin') {
+  {
     const shellRunId = (shell.receipt as { runId?: string } | null)?.runId;
     if (shell.status !== 'applied' || !shellRunId)
       throw Error(`default_shell_run_not_applied:${JSON.stringify(shell)}`);
@@ -240,22 +238,6 @@ try {
       stderrSha256: createHash('sha256').update(stderr).digest('hex'),
       coldRead: false,
       noReplay: false,
-    };
-  } else {
-    const shellView = await client.getView('s');
-    if (
-      shell.status !== 'rejected' ||
-      !JSON.stringify(shell).includes('shell_unavailable') ||
-      calls !== 0 ||
-      shellView.executions.length !== 0
-    )
-      throw Error('default_shell_gate_not_closed');
-    shellEvidence = {
-      status: 'unavailable',
-      commandId: shellCommandId,
-      reason: 'shell_unavailable',
-      providerCalls: 0,
-      jobs: 0,
     };
   }
   await client.startRun('s', {
@@ -324,8 +306,7 @@ try {
     throw Error('actual_selected_sqlite_mismatch');
   const cursor = (await reader.getMetadata()).lastChangeCursor;
   if (
-    (await reader.getCommand(shellCommandId))?.status !==
-      (process.platform === 'darwin' ? 'applied' : 'rejected') ||
+    (await reader.getCommand(shellCommandId))?.status !== 'applied' ||
     (await reader.getRun(id))?.status !== 'completed' ||
     (await reader.getMetadata()).lastChangeCursor !== cursor
   )

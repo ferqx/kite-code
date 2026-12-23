@@ -122,6 +122,28 @@ test.skipIf(!['darwin'].includes(process.platform))(
           coldRead: true,
           noReplay: true,
         });
+        const unavailable = sealUnifiedPlatform({
+          ...body,
+          platform: 'win32',
+          arch: 'x64',
+          missing: [
+            'cross_platform_confinement_not_qualified',
+            'native_fork_network_resource_limits_not_qualified',
+          ],
+          evidence: {
+            ...evidence,
+            shell: {
+              status: 'unavailable',
+              commandId: 'no-default-shell',
+              reason: 'shell_unavailable',
+              providerCalls: 0,
+              jobs: 0,
+            },
+          },
+        });
+        expect(verifyUnifiedPlatformReport(unavailable, 'diagnostic')).toContain(
+          'platform_shell_case_invalid',
+        );
         for (const field of ['processTreeStopped', 'coldRead', 'noReplay']) {
           const forged = sealUnifiedPlatform({
             ...body,
