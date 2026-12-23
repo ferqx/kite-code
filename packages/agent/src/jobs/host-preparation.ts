@@ -15,6 +15,7 @@ import {
   hasDesktopGrant,
 } from './desktop-application';
 import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
+import { type OperandView, prepareOperands } from './operand-view';
 import { commitProject } from './project-commit';
 import { projectScript, projectTest, projectTree } from './project-view';
 import { captureProtectedFiles } from './protected-files';
@@ -32,6 +33,7 @@ export interface MacosHostPaths {
   readonly scratchOnly?: boolean;
   readonly workspaceReadOnly?: boolean;
   readonly isolatedTest?: boolean;
+  readonly operands?: OperandView;
   readonly publicNetworkOnly?: boolean;
   readonly access?: ShellAccess;
   readonly accessParents?: ReturnType<typeof creationParents>;
@@ -221,7 +223,15 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         !within(workspace.canonical, cwd.canonical))
     )
       throw Error('readonly_scope_unavailable');
-    const testView = options.isolatedTest;
+    const operands = options.operands;
+    if (
+      operands &&
+      (!acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto') ||
+        !options.scratch ||
+        options.isolatedTest)
+    )
+      throw Error('invalid_operand_scope');
+    const testView = options.isolatedTest || !!operands;
     const writing =
       !!testView &&
       projectScript(command) &&
@@ -229,7 +239,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto');
     if (
       testView &&
-      ((!projectTest(command) && !writing) ||
+      ((!operands && !projectTest(command) && !writing) ||
         readOnly ||
         publication !== undefined ||
         options.scratchOnly ||
@@ -454,6 +464,22 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
             tempBase.canonical,
             ...readonly.map((root) => root.canonical),
           ];
+          if (operands) {
+            const blocked = excluded
+              .filter((p) => within(workspace.canonical, p))
+              .map((p) => relative(workspace.canonical, p));
+            const prepared = await prepareOperands(
+              workspace,
+              launch.cwd,
+              operands,
+              blocked,
+              signal,
+            );
+            launch.identities.push(prepared.view);
+            launch.commitView = () =>
+              prepared.commit((count, size) => options.scratch!.consumeProjectChanges(count, size));
+            return;
+          }
           const before = await projectTree(workspace, launch.cwd, excluded, signal);
           if (writing) {
             const view = launchIdentity(launch.cwd);

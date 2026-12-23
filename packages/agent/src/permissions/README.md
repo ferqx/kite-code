@@ -70,7 +70,7 @@ Auto 的内置 Shell 在实际 Job 判断执行范围。核实的直接执行和
 
 原装 Git Bash 配置复用同一次捕获的 Bash、MSYS 和 Git 摘要，并核对文件身份、大小和可执行性。启用 `git.worktree` 时同时探测工作树 worker 使用的 PowerShell，PowerShell 不可用时沿原工作树不可用结果处理。探测关闭结果未知时，装配按原错误结束。普通 Windows Job 沿用预热摘要，工作树 worker 仍单独复核所需资产。 [Windows Job](../jobs/README.md#默认-windows-git-bash)
 
-Windows Auto 对未能证明范围的命令要求人工决定。原装进程不能借受限后端或历史风险结论放行。
+Windows Auto 对未能证明范围的命令要求人工决定。[单进程派发](direct-process.ts)只在可信 Auto Job 的默认离线范围选择已绑定的控制台程序。Job 重新计算目录、程序与文件范围摘要，任何变化都不能沿用旧许可。原目录只读与私有副本分别记录，只有私有目录中获准的新建结果可以交付。原装进程不能借受限后端或历史风险结论放行。
 
 2026-11-18 Full 修复在 Windows x64 的 PowerShell 5.1.26100.10066、PowerShell 7.6.9 上通过两种执行身份和三种模式的回归。权限、约束、派发范围、运行中模式及 Shell 准确批准复用用例共 51 项通过，7,673 个文件类型检查通过。隔离 Kite Native 开发制品使用受控本地模型，三条会话分别在 5.1、7 和 Git Bash 中执行含变量／条件及本地文件写入的命令，PowerShell 还包含函数与动态原生调用。三条 Run 均 completed，原 Tool 与 Job 均成功、零工具审批卡，3 个原生 Job 均确认清理和进程树停止；窗口保单个用户消息和最终回复，无页面错误。此范围不代替真实模型 PPT 复测或安装发布资格。
 
@@ -190,7 +190,7 @@ Planning 默认宿主调用 `createBusinessPermissionPolicy`，并由 Planning o
 
 当前回归沿[解析](../../test/isolated/permissions/shell-command-policy.test.ts)核 bundled rg 的安全查询、选项值、hooks 与解压器副作用；[Service Shell](../../../../apps/service/test/isolated/shell-configuration.test.ts)和[检索集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)核只读任务的复合查询进入继承的三模式、普通平台保护及新审核超时不派发。该组显式注入的自定义审核器仍按旧合同接收任务上下文并可拒绝实际写入，不作为当前默认审核合同的证据；后者由上文 risk 回归与[真实模型入口](../../../../tests/e2e/live/model/README.md#审批策略与原生-shell-执行)分别验证。[同名模型](../../../../apps/service/test/isolated/shell-model-identity.test.ts)核能力身份隔离；[指导输入](../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核角色的实际模型 Source 与冻结。下段2026-11-03早先回归中的角色命令硬拒结果属于替换前行为，不能证明当前角色禁写。[前台](../../test/isolated/tools/shell/foreground.test.ts)的期限与取消语义保持。受控模型及本机效果不扩为真实模型判断、客户端界面或其他平台原生资格。
 
-Windows Git Shell 的原装进程以当前 Windows 用户身份执行并逐次核对实际权限。Auto 下受限 Job 的可核实查询直接执行，其余默认范围调用由实际 Job 审核。最终授权保留本次受限范围，普通工作区写入可以直接派发，Bash 分类器核实的读取使用只读文件范围。具体范围见下文 Windows 当前实现。
+Windows Git Shell 的原装进程以当前 Windows 用户身份执行并逐次核对实际权限。Auto 下受限 Job 的可核实查询及已确认有等效隔离的单程序调用直接执行，其他调用由实际 Job 按范围裁决。最终授权保留本次受限范围，普通工作区写入可以直接派发，Bash 分类器核实的读取使用只读文件范围。具体范围见下文 Windows 当前实现。
 
 同日当前角色继承差量在上述 macOS／Bun 环境，以 `bun test --parallel=1 --max-concurrency=1` 逐个绝对路径执行 Service Shell、同名模型、指导输入、[默认角色](../../../../apps/service/test/isolated/default-task-roles.test.ts)及[Task 分类](../../test/isolated/permissions/task-request.test.ts)五份整文件，51项／830断言通过；Windows 专属检索整文件在本机保留1项 skip，不据此宣称 Windows 已复验。根 typecheck 的8个 workspace、边界和测试归属检查通过。指导测试中的冷读取只隔离 host Source 恢复分支，现有完整 child 角色封套恢复限制未在本轮修复。
 

@@ -22,6 +22,54 @@ import {
 
 export function registerPermissionsTests() {
   nativeTest(
+    'Auto confines literal file operands and publishes only a verified new result',
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        persistentPermissions: true,
+        hostBoundary: true,
+        review: 'reject',
+        commands: [
+          "cp input.txt result.txt && cmp -s input.txt result.txt && printf '%s\\n' '--- verified ---' && cat result.txt",
+          'cp input.txt lost.txt && false',
+          'cp input.txt wrong.txt && rm input.txt',
+          'cat input.txt && printf "%s" missing.txt',
+          'cat input.txt missing.txt',
+          'cp input.txt out && cmp input.txt out',
+        ],
+      });
+      try {
+        writeFileSync(join(f.workspace, 'input.txt'), 'synthetic');
+        writeFileSync(join(f.workspace, '.env'), 'private');
+        await f.submit();
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(
+          jobs.map((j) => j.status),
+          JSON.stringify(jobs.map((j) => j.result)),
+        ).toEqual(['succeeded', 'failed', 'failed', 'succeeded', 'failed', 'succeeded']);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect(readFileSync(join(f.workspace, 'input.txt'), 'utf8')).toBe('synthetic');
+        expect(readFileSync(join(f.workspace, 'result.txt'), 'utf8')).toBe('synthetic');
+        expect(existsSync(join(f.workspace, 'lost.txt'))).toBeFalse();
+        expect(existsSync(join(f.workspace, 'wrong.txt'))).toBeFalse();
+        expect(existsSync(join(f.workspace, 'missing.txt'))).toBeFalse();
+        expect(readFileSync(join(f.workspace, 'out'), 'utf8')).toBe('synthetic');
+        const output = await f.store.listExecutionOutput({
+          executionId: jobs[0]!.id,
+          afterSeq: '0',
+        });
+        expect(output.items.map((i) => i.content).join('')).toContain('synthetic');
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+
+  nativeTest(
     'unavailable workdir reaches the next model without starting a Shell Job',
     async () => {
       const f = await fixture({ mode: 'accept_edits', hostBoundary: true });

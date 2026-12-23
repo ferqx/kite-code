@@ -15,10 +15,10 @@ export function projectTest(command: string) {
   );
 }
 const editable = /\.(?:txt|md|csv|json|css|html|ts|tsx|js|jsx|py)$/iu;
-const restricted =
+export const restrictedProjectName =
   /(?:^|\/)(?:package(?:-lock)?|tsconfig(?:\..+)?|jsconfig|deno|composer|bun|.*\.config|.*\.lock|manifest)\.[^/]+$/iu;
 export function editableProjectPath(path: string) {
-  return editable.test(path) && !restricted.test(path);
+  return editable.test(path) && !restrictedProjectName.test(path);
 }
 
 function literalWrite(command: string) {
@@ -60,7 +60,7 @@ export interface ProjectTree {
   files: Map<string, FileByteSnapshot>;
   directories: Map<string, { device: string; inode: string }>;
 }
-const privateName =
+export const privateName =
   /^(?:\.|node_modules$|__pycache__$|venv$|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.|$)|secrets?(?:\.|$))|\.(?:p12|pfx|pem|key|kdbx|sqlite|db)$/iu;
 const fileLimit = 8 * 1024 * 1024;
 

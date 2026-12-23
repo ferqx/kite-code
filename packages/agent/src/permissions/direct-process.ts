@@ -3,10 +3,11 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensions';
 import { consoleDigest, consoleExecution } from '../files-native-binding';
 import { launchIdentity } from '../jobs/launch-identity';
+import { planOperands } from '../jobs/operand-view';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
 import { acceptedScopeLeaves } from './shell-dispatch-scope';
-import type { commandRequest } from './shell-invocation';
+import { type commandRequest, isolatedProject } from './shell-invocation';
 import { createTextJob, textPlanner } from './text-sandbox';
 import { defaultShellScope, sensitive } from './workspace-shell-read';
 
@@ -162,21 +163,43 @@ export function directPlanner(
   ...options: Parameters<typeof textPlanner>
 ) {
   const literal = textPlanner(...options);
-  return (value: Command, dir: Directory, mode: boolean | JobContext = false) => {
+  return (
+    value: Command,
+    dir: Directory,
+    mode: boolean | JobContext = false,
+    commands?: Parameters<typeof planOperands>[1],
+  ) => {
     if (
-      windows &&
       control &&
       (typeof mode === 'boolean'
         ? mode
         : acceptedScopeLeaves(mode, 'shell.command').every((l) => l.mode === 'auto'))
     ) {
-      const plan = consolePlan(value, dir, [...options[2], control], options[0], control);
-      if (plan) return plan;
+      if (windows) {
+        const plan = consolePlan(value, dir, [...options[2], control], options[0], control);
+        if (plan) return plan;
+      } else if (
+        process.platform === 'darwin' &&
+        !isolatedProject(value) &&
+        dir.path === options[0] &&
+        value.cancellation === null &&
+        !value.gui &&
+        !value.access &&
+        !value.permissions &&
+        !value.background &&
+        defaultShellScope(value.executionScope)
+      ) {
+        const operands = planOperands(dir.path, commands, [...options[2], control]);
+        if (operands) return { operands };
+      }
     }
     return literal(value, dir);
   };
 }
-type Plan = NonNullable<ReturnType<ReturnType<typeof directPlanner>>>;
+type Plan = Exclude<
+  NonNullable<ReturnType<ReturnType<typeof directPlanner>>>,
+  { operands: unknown }
+>;
 export function startDirectJob(
   job: JobDefinition,
   context: JobContext,

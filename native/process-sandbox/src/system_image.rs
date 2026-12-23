@@ -1,4 +1,4 @@
-//! Short offline console calls. No shell lookup, command string or workspace ACL.
+//! Short offline console calls. Fixed image and argv, with a read lease only for original-directory launches.
 use super::*;
 use kite_windows_runner::{baseline, private_dir, sha256_reader};
 use std::{

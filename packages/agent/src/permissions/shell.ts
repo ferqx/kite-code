@@ -26,6 +26,7 @@ import {
   verifyLaunchIdentitiesAsync,
 } from '../jobs/launch-identity';
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
+import type { OperandView } from '../jobs/operand-view';
 import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
 import { creationParents } from '../jobs/shell-access';
 import { type ScriptEngine, startPreview } from '../jobs/static-preview';
@@ -133,6 +134,10 @@ export { hostExecutionScope, hostFilesystemScope } from './shell-dispatch-scope'
 export { shellToolIds } from './shell-invocation';
 export type { ShellConfigurationOptions } from './shell-options';
 
+function hashShellObject(value: unknown) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
 /** Allowlist is applied before the guardian, shell, or worker interpreter can execute. */
 async function worktreeAssets(
   options: ShellConfigurationOptions,
@@ -234,28 +239,20 @@ async function worktreeAssets(
     };
     const profile: TrustedWorkerLaunch = Object.freeze({
       ...profileBase,
-      digest: createHash('sha256')
-        .update(
-          JSON.stringify({
-            ...profileBase,
-            config,
-            bun,
-            ...(nativeWorker ? { workerPowerShell: powerShellLaunchIdentities(nativeWorker) } : {}),
-          }),
-        )
-        .digest('hex'),
+      digest: hashShellObject({
+        ...profileBase,
+        config,
+        bun,
+        ...(nativeWorker ? { workerPowerShell: powerShellLaunchIdentities(nativeWorker) } : {}),
+      }),
     });
     const captured = [worker, config, git, manifestAsset];
-    configuration.identity = createHash('sha256')
-      .update(
-        JSON.stringify({
-          configuration,
-          assets: [...captured, bun],
-          hooks: hookIdentity,
-          profile,
-        }),
-      )
-      .digest('hex');
+    configuration.identity = hashShellObject({
+      configuration,
+      assets: [...captured, bun],
+      hooks: hookIdentity,
+      profile,
+    });
     Object.freeze(configuration.git);
     Object.freeze(configuration);
     for (const item of captured) Object.freeze(item);
@@ -797,64 +794,64 @@ export async function createShellConfiguration(input: {
     ) {
       // A logical ensure key selects a new operation; it does not change this command's
       // authority. All execution semantics and private environment values remain hashed.
-      return createHash('sha256')
-        .update(
-          JSON.stringify({
-            namespace: 'builtin.shell.command-permission',
-            version: 1,
-            kind: request.kind,
-            definitionId: request.definitionId,
-            definitionVersion: request.definitionVersion,
-            configurationId: options.configurationId,
-            command: value.command,
-            ...(value.access ? { access: value.access, parents } : {}),
-            ...documents.fingerprint(delivery.proof),
-            ...(direct ? ('digest' in direct ? { console: direct } : { text: direct }) : {}),
-            ...(preview ? { preview } : {}),
-            ...(verifiedRead && (!windows || verifiedRead.steps)
-              ? { verifiedRead: verifiedRead.command }
-              : {}),
-            ...(verifiedRead?.officeCliDigest
-              ? {
-                  officeCliDigest: verifiedRead.officeCliDigest,
-                  ...(verifiedRead.officeCli ? { officeCli: verifiedRead.officeCli } : {}),
-                  officeCliInputIdentity: verifiedRead.officeCliInputIdentity ?? null,
-                }
-              : {}),
-            workdir: value.workdir ?? null,
-            cancellation: value.cancellation,
-            timeoutMs: value.timeoutMs,
-            ...(request.definitionId === 'shell.execute' && value.background
-              ? { background: true }
-              : {}),
-            executionScope: host ? value.executionScope : null,
-            ...(value.gui ? { gui: value.guiApplicationName } : {}),
-            ...(native
-              ? {
-                  windowsNativeUserProcess: true,
-                  authority: nativeScope,
-                  installation: native.identity,
-                }
-              : {}),
-            cwd: directory,
-            env: Object.entries(options.env).sort(([left], [right]) => left.localeCompare(right)),
-            assets,
-            parserAssets: commandPolicy.assets,
-            ...(classified?.powerShell
-              ? { powerShellFacts: classified.powerShell, searchAsset }
-              : {}),
-            ...(options.windows
-              ? {
-                  read: verifiedRead ?? null,
-                  git: git ?? null,
-                }
-              : {}),
-            ...(options.host ? { host: options.host } : {}),
-            graceMs: options.graceMs ?? 200,
-            maxQueuedBytes: options.maxQueuedBytes ?? 256 * 1024,
-          }),
-        )
-        .digest('hex');
+      return hashShellObject({
+        namespace: 'builtin.shell.command-permission',
+        version: 1,
+        kind: request.kind,
+        definitionId: request.definitionId,
+        definitionVersion: request.definitionVersion,
+        configurationId: options.configurationId,
+        command: value.command,
+        ...(value.access ? { access: value.access, parents } : {}),
+        ...documents.fingerprint(delivery.proof),
+        ...(direct
+          ? 'operands' in direct
+            ? direct
+            : 'digest' in direct
+              ? { console: direct }
+              : { text: direct }
+          : {}),
+        ...(preview ? { preview } : {}),
+        ...(verifiedRead && (!windows || verifiedRead.steps)
+          ? { verifiedRead: verifiedRead.command }
+          : {}),
+        ...(verifiedRead?.officeCliDigest
+          ? {
+              officeCliDigest: verifiedRead.officeCliDigest,
+              ...(verifiedRead.officeCli ? { officeCli: verifiedRead.officeCli } : {}),
+              officeCliInputIdentity: verifiedRead.officeCliInputIdentity ?? null,
+            }
+          : {}),
+        workdir: value.workdir ?? null,
+        cancellation: value.cancellation,
+        timeoutMs: value.timeoutMs,
+        ...(request.definitionId === 'shell.execute' && value.background
+          ? { background: true }
+          : {}),
+        executionScope: host ? value.executionScope : null,
+        ...(value.gui ? { gui: value.guiApplicationName } : {}),
+        ...(native
+          ? {
+              windowsNativeUserProcess: true,
+              authority: nativeScope,
+              installation: native.identity,
+            }
+          : {}),
+        cwd: directory,
+        env: Object.entries(options.env).sort(([left], [right]) => left.localeCompare(right)),
+        assets,
+        parserAssets: commandPolicy.assets,
+        ...(classified?.powerShell ? { powerShellFacts: classified.powerShell, searchAsset } : {}),
+        ...(options.windows
+          ? {
+              read: verifiedRead ?? null,
+              git: git ?? null,
+            }
+          : {}),
+        ...(options.host ? { host: options.host } : {}),
+        graceMs: options.graceMs ?? 200,
+        maxQueuedBytes: options.maxQueuedBytes ?? 256 * 1024,
+      });
     }
     async function rootAuthorization(request: AuthorizationRequest) {
       if (
@@ -956,7 +953,7 @@ export async function createShellConfiguration(input: {
       scratchOnly = false,
       publicationTarget?: string,
       workspaceReadOnly = false,
-      testView = false,
+      testView: boolean | OperandView = false,
       publicNetworkOnly = false,
       access?: ShellAccess,
       accessParents?: ReturnType<typeof creationParents>,
@@ -966,7 +963,7 @@ export async function createShellConfiguration(input: {
         cwd,
         !!scratch,
         omitDesktop,
-        scratchOnly || workspaceReadOnly || testView || publicNetworkOnly,
+        scratchOnly || workspaceReadOnly || !!testView || publicNetworkOnly,
         publicationTarget,
         bun.digest,
       );
@@ -1032,7 +1029,8 @@ export async function createShellConfiguration(input: {
               workspaceRoot: cwd,
               scratchOnly,
               workspaceReadOnly,
-              isolatedTest: testView,
+              isolatedTest: testView === true,
+              operands: typeof testView === 'object' ? testView : undefined,
               publicNetworkOnly,
               access,
               accessParents,
@@ -1259,7 +1257,12 @@ export async function createShellConfiguration(input: {
               const denial = powerShellScopeDenial(classified.powerShell, executionScope(context));
               if (denial) throw new AgentError(denial);
             }
-            const direct = directPlan(parsed, directory, context);
+            const verifiedRead =
+              parsed.gui || !host
+                ? undefined
+                : readPlan(command, classified, directory.path, parsed.executionScope);
+            const words = verifiedRead ? null : classified.plainCommands;
+            const direct = directPlan(parsed, directory, context, words);
             const scope = executionScope(
               context,
               !!native && (!!direct || !!confinedBashCompatibility),
@@ -1277,10 +1280,6 @@ export async function createShellConfiguration(input: {
                   defaultShellScope(leaf.executionScope),
               );
             if (native && !confinedNative) hostExecutionScope(context, 'shell.command', true);
-            const verifiedRead =
-              parsed.gui || !host
-                ? undefined
-                : readPlan(command, classified, directory.path, parsed.executionScope);
             const read = windows && defaultShellScope(scope) ? verifiedRead : undefined;
             const fullShell = options.windows?.fullShellExecutable;
             const searchShell =
@@ -1324,6 +1323,7 @@ export async function createShellConfiguration(input: {
             context.signal.throwIfAborted();
             if (
               direct &&
+              !('operands' in direct) &&
               defaultShellScope(scope) &&
               acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto')
             )
@@ -1388,16 +1388,19 @@ export async function createShellConfiguration(input: {
                 (scope.filesystem === 'workspace_write' || !!parsed.access) &&
                 acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto'));
             const testView =
-              !!auto &&
-              !verifiedRead &&
-              isolatedProject(parsed) &&
-              !usesDesktop(command) &&
-              !jobOptions.trustedWorkerLaunch(command);
+              direct && 'operands' in direct
+                ? direct.operands
+                : !!auto &&
+                  !verifiedRead &&
+                  isolatedProject(parsed) &&
+                  !usesDesktop(command) &&
+                  !jobOptions.trustedWorkerLaunch(command);
             const scratchOnly = !!auto && usesManagedScratch(parsed);
             const publication = auto ? documents.publication(parsed) : undefined;
             const readOnly =
               !!host &&
               !windows &&
+              !testView &&
               !!verifiedRead &&
               defaultShellScope(scope) &&
               !parsed.gui &&
@@ -1735,16 +1738,12 @@ export async function createShellConfiguration(input: {
                     configurationIdentity: digest(worktree.configuration),
                   },
                 }),
-            autoReviewKey: createHash('sha256')
-              .update(
-                JSON.stringify({
-                  request: request.input,
-                  configuration: worktree.configuration,
-                  assets: worktree.assets,
-                  profile: worktree.profile.digest,
-                }),
-              )
-              .digest('hex'),
+            autoReviewKey: hashShellObject({
+              request: request.input,
+              configuration: worktree.configuration,
+              assets: worktree.assets,
+              profile: worktree.profile.digest,
+            }),
           };
         }
         if (!shellCommandKind(request)) return undefined;
@@ -1851,7 +1850,12 @@ export async function createShellConfiguration(input: {
           ? plan
           : defaultShellScope(value.executionScope) &&
             readOnlySearchCommand(classified, shell.path, searchAsset.path);
-        const direct = directPlan(value, directory, policy?.mode === 'auto');
+        const direct = directPlan(
+          value,
+          directory,
+          policy?.mode === 'auto',
+          plan ? null : classified.plainCommands,
+        );
         const nativeAutoConfined =
           native &&
           (direct || confinedBashCompatibility) &&
@@ -1913,20 +1917,16 @@ export async function createShellConfiguration(input: {
                 autoTimeoutScope: value.executionScope,
               }
             : {}),
-          autoReviewKey: createHash('sha256')
-            .update(
-              JSON.stringify({
-                command: value.command,
-                cwd: directory,
-                env: Object.entries(options.env).sort(([a], [b]) => a.localeCompare(b)),
-                assets,
-                parserAssets: commandPolicy.assets,
-                ...(options.windows ? { git: git ?? null } : {}),
-                executionScope: host ? value.executionScope : null,
-                configurationId: options.configurationId,
-              }),
-            )
-            .digest('hex'),
+          autoReviewKey: hashShellObject({
+            command: value.command,
+            cwd: directory,
+            env: Object.entries(options.env).sort(([a], [b]) => a.localeCompare(b)),
+            assets,
+            parserAssets: commandPolicy.assets,
+            ...(options.windows ? { git: git ?? null } : {}),
+            executionScope: host ? value.executionScope : null,
+            configurationId: options.configurationId,
+          }),
           // Only the confined dispatching Job can carry a native Bash read proof.
           ...(nativeAutoConfined
             ? { safeRead: !!verifiedRead, autoTimeoutScope: 'stop' as const }
