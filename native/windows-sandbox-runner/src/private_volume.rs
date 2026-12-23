@@ -14,7 +14,8 @@ use windows::{
             IsWellKnownSid, WinLocalServiceSid, WinLocalSystemSid, WinNetworkServiceSid, PSID,
         },
         Storage::FileSystem::{
-            GetFinalPathNameByHandleW, GetLogicalDrives, QueryDosDeviceW, VOLUME_NAME_NT,
+            GetFinalPathNameByHandleW, GetLogicalDrives, QueryDosDeviceW, VOLUME_NAME_DOS,
+            VOLUME_NAME_NT,
         },
         System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
     },
@@ -40,12 +41,57 @@ fn counted(data: &mut [u16]) -> Result<UNICODE_STRING, String> {
         Buffer: PWSTR(data.as_mut_ptr()),
     })
 }
+struct Local(windows::Win32::Foundation::HLOCAL);
+impl Drop for Local {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::LocalFree(self.0);
+        }
+    }
+}
+fn security(
+    user: PSID,
+    profile: &crate::appcontainer_profile::TransientStrictAppContainerProfile,
+) -> Result<Local, String> {
+    use windows::Win32::Foundation::HLOCAL;
+    use windows::Win32::Security::{
+        Authorization::{
+            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        },
+        PSECURITY_DESCRIPTOR,
+    };
+    fn name(sid: PSID) -> Result<String, String> {
+        let mut text = PWSTR::null();
+        unsafe { ConvertSidToStringSidW(sid, &mut text) }.map_err(|_| UNAVAILABLE)?;
+        let _held = Local(HLOCAL(text.0.cast()));
+        unsafe { text.to_string() }.map_err(|_| UNAVAILABLE.into())
+    }
+    let owner = name(user)?;
+    let app = name(profile.sid())?;
+    let sddl: Vec<_> = format!("O:{owner}D:P(A;;GA;;;{owner})(A;;0x1;;;{app})\0")
+        .encode_utf16()
+        .collect();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            1,
+            &mut sd,
+            None,
+        )
+    }
+    .map_err(|_| UNAVAILABLE)?;
+    Ok(Local(HLOCAL(sd.0)))
+}
 pub struct PrivateVolume {
     _owner: OwnedHandle,
     pub root: String,
 }
 impl PrivateVolume {
-    pub fn bind(directory: &File) -> Result<Self, String> {
+    pub fn bind(
+        directory: &File,
+        profile: &crate::appcontainer_profile::TransientStrictAppContainerProfile,
+    ) -> Result<Self, String> {
         let sid = crate::restricted_token::primary_user_sid()?;
         if [WinLocalSystemSid, WinLocalServiceSid, WinNetworkServiceSid]
             .iter()
@@ -63,7 +109,20 @@ impl PrivateVolume {
         {
             return Err(UNAVAILABLE.into());
         }
+        let length = unsafe {
+            GetFinalPathNameByHandleW(HANDLE(directory.as_raw_handle()), &mut raw, VOLUME_NAME_DOS)
+        } as usize;
+        if length < 8
+            || length >= raw.len()
+            || raw[..4] != [92, 92, 63, 92]
+            || raw[5..7] != [58, 92]
+        {
+            return Err(UNAVAILABLE.into());
+        }
+        // Use a DOS substitution target so volume discovery recognizes the alias.
+        raw[1] = 63;
         let target = counted(&mut raw[..length])?;
+        let sd = security(PSID(sid.as_ptr().cast_mut().cast()), profile)?;
         let library: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
         let module =
             unsafe { GetModuleHandleW(PCWSTR(library.as_ptr())) }.map_err(|_| UNAVAILABLE)?;
@@ -93,7 +152,7 @@ impl PrivateVolume {
                 root: HANDLE::default(),
                 name: &mut name,
                 flags: 0x40,
-                security: std::ptr::null_mut(),
+                security: sd.0 .0,
                 qos: std::ptr::null_mut(),
             };
             let mut handle = HANDLE::default();
@@ -122,8 +181,16 @@ mod tests {
         let root = std::env::temp_dir().join(format!("kite-{:032x}", u128::from_le_bytes(id)));
         crate::private_dir::create(&root).unwrap();
         let file = crate::resource_handle::checked_file(&root, true, 0).unwrap();
-        let a = PrivateVolume::bind(&file).unwrap();
-        let b = PrivateVolume::bind(&file).unwrap();
+        let profile = crate::appcontainer_profile::TransientStrictAppContainerProfile::create(
+            crate::appcontainer_profile::strict_profile_plan(
+                &format!("kitecode.{:032x}", u128::from_le_bytes(id)),
+                crate::appcontainer_profile::StrictAppContainerNetwork::Off,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let a = PrivateVolume::bind(&file, &profile).unwrap();
+        let b = PrivateVolume::bind(&file, &profile).unwrap();
         let first = a.root.clone();
         let second = b.root.clone();
         assert_ne!(first, second);

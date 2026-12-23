@@ -67,7 +67,7 @@ pub(super) fn launch(
     let grant = Instant::now();
     let volume = if matches!(access, Access::Private(true)) {
         let original = pin(cwd, true)?;
-        let alias = kite_windows_runner::private_volume::PrivateVolume::bind(&original)?;
+        let alias = kite_windows_runner::private_volume::PrivateVolume::bind(&original, &profile)?;
         if identity(&original)? != identity(&pin(Path::new(&alias.root), true)?)? {
             return Err("volume_identity_changed".into());
         }
