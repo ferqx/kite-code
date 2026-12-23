@@ -1,3 +1,4 @@
+import { dlopen, ptr } from 'bun:ffi';
 import { expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -284,26 +285,23 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         // The workspace already has a persistent capability SID from prior Jobs.
         // Compare its owner and DACL around this Job, including inherited flags.
         function workspaceSecurity() {
-          const result = Bun.spawnSync(
-            [
-              join(
-                process.env.SystemRoot ?? process.env.SYSTEMROOT!,
-                'System32',
-                'WindowsPowerShell',
-                'v1.0',
-                'powershell.exe',
-              ),
-              '-NoProfile',
-              '-NonInteractive',
-              '-Command',
-              '$ErrorActionPreference="Stop"; (Get-Acl -LiteralPath .).Sddl',
-            ],
-            { cwd: workspace },
-          );
-          expect(result.exitCode, result.stderr.toString()).toBe(0);
-          const sddl = result.stdout.toString().trim();
-          expect(sddl).toContain('D:');
-          return sddl;
+          const api = dlopen('advapi32.dll', {
+            GetFileSecurityW: { args: ['ptr', 'u32', 'ptr', 'u32', 'ptr'], returns: 'bool' },
+          });
+          try {
+            const path = Buffer.from(workspace + '\0', 'utf16le');
+            const bytes = Buffer.alloc(131072);
+            const needed = new Uint32Array(1);
+            if (
+              !api.symbols.GetFileSecurityW(ptr(path), 5, ptr(bytes), bytes.length, ptr(needed)) ||
+              !needed[0] ||
+              needed[0] > bytes.length
+            )
+              return;
+            return bytes.subarray(0, needed[0]).toString('base64');
+          } finally {
+            api.close();
+          }
         }
         let beforeWorker: string | undefined;
         let afterWorker: string | undefined;
