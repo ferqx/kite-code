@@ -69,6 +69,9 @@ fn nt_status(status: i32) -> Result<()> {
     }
 }
 fn equal(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
     let a: Vec<u16> = a.encode_utf16().collect();
     let b: Vec<u16> = b.encode_utf16().collect();
     unsafe {
@@ -233,7 +236,7 @@ fn facts(handle: HANDLE) -> Result<FileStat> {
         .into(),
     })
 }
-fn final_path(handle: HANDLE) -> Result<String> {
+fn with_final_path<T>(handle: HANDLE, inspect: impl FnOnce(&[u16]) -> Result<T>) -> Result<T> {
     // Most paths fit in a small stack buffer. Always query the original
     // handle, including the retry for a long canonical path.
     let mut short = [0u16; 512];
@@ -262,13 +265,20 @@ fn final_path(handle: HANDLE) -> Result<String> {
         }
         &long[..length]
     };
+    let path = bytes
+        .strip_prefix(&[92, 92, 63, 92]) // Win32 extended path prefix
+        .ok_or_else(|| fail("file_path_invalid"))?;
+    inspect(path)
+}
+
+fn decode_path(bytes: &[u16]) -> Result<String> {
     let path = String::from_utf16(bytes).map_err(|_| fail("file_path_invalid"))?;
-    let path = path
-        .strip_prefix("\\\\?\\")
-        .ok_or_else(|| fail("file_path_invalid"))?
-        .to_owned();
     absolute(&path)?;
     Ok(path)
+}
+
+fn final_path(handle: HANDLE) -> Result<String> {
+    with_final_path(handle, decode_path)
 }
 
 enum Object {
@@ -494,23 +504,28 @@ impl Owner {
         Ok((id, stat))
     }
     fn verify(&mut self, id: u32) -> Result<FileStat> {
-        let entry = self.entry(id)?;
-        let (handle, path, identity) = (
-            entry.object.raw(),
-            entry.path.clone(),
-            entry.identity.clone(),
-        );
+        let handle = self.entry(id)?.object.raw();
         let stat = self.facts(handle)?;
-        if stat.identity() != identity || !equal(&final_path(handle)?, &path) {
+        let entry = self.entry(id)?;
+        // Re-query the original handle every time. An exact UTF-16 match
+        // already equals the validated path; case changes take the full path.
+        if stat.identity() != entry.identity
+            || !with_final_path(handle, |path| {
+                if entry.path.encode_utf16().eq(path.iter().copied()) {
+                    return Ok(true);
+                }
+                Ok(equal(&decode_path(path)?, &entry.path))
+            })?
+        {
             return Err(fail("file_root_changed"));
         }
         Ok(stat)
     }
     pub fn verify_root(&mut self) -> Result<()> {
-        let ids: Vec<_> = self.ancestors.iter().copied().chain([self.root]).collect();
-        for id in ids {
-            self.verify(id)?;
+        for i in 0..self.ancestors.len() {
+            self.verify(self.ancestors[i])?;
         }
+        self.verify(self.root)?;
         Ok(())
     }
     pub fn stat(&mut self, id: u32) -> Result<FileStat> {
@@ -1110,6 +1125,12 @@ mod tests {
             &expected
         ));
         owner.verify_owner(id).unwrap();
+        let held = owner.entries.get(&id).unwrap().path.clone();
+        owner.entries.get_mut(&id).unwrap().path = held.to_ascii_uppercase();
+        owner.verify_owner(id).unwrap();
+        owner.entries.get_mut(&id).unwrap().path = format!("{held}x");
+        assert_eq!(owner.verify_owner(id).unwrap_err().reason, "file_root_changed");
+        owner.entries.get_mut(&id).unwrap().path = held;
         owner.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }

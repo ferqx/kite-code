@@ -2,6 +2,10 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
+import {
+  minimumWindowsVersion,
+  verifyWindowsBaseline,
+} from '../../../packages/agent/src/jobs/windows-baseline';
 import { verifyWindowsProduct } from '../../../scripts/release/verify-windows-product';
 
 test('desktop probes reject servers, older clients and mismatched desktop versions', () => {
@@ -62,4 +66,25 @@ test('desktop verification is manual, OS-checked and uses the hosted Auto scenar
     expect(i, name).toBeGreaterThan(gate);
     expect(steps[i]).toEqual(hosted.find((step: { name: string }) => step.name === name));
   }
+});
+
+test('Windows shell preflight requires the declared native floor and a supported host', () => {
+  expect(minimumWindowsVersion).toBe('10.0.19045');
+  for (const host of ['10.0.19045', '10.0.22000', '10.0.26100'])
+    verifyWindowsBaseline(minimumWindowsVersion, host);
+  for (const host of [
+    '10.0.19044',
+    '6.3.26100',
+    '10.0.',
+    '10.0.19045abc',
+    '',
+    '10.0.9999999999999999999999999',
+  ])
+    expect(() => verifyWindowsBaseline(minimumWindowsVersion, host)).toThrow(
+      'unsupported_windows_version',
+    );
+  for (const declared of [undefined, null, 19045, '10.0.19044', '10.0.22000'])
+    expect(() => verifyWindowsBaseline(declared, '10.0.26100')).toThrow(
+      'windows_shell_asset_invalid',
+    );
 });

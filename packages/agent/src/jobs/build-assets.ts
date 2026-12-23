@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { buildShellSupervisor } from './build-shell-supervisor';
 import { buildWindowsStartupWorktreeGuardian } from './build-windows-startup-worktree-guardian';
 import { prepareShellTools } from './prepare-shell-tools';
+import { minimumWindowsVersion } from './windows-baseline';
 
 const outdir = process.argv[2] ?? 'dist';
 const desktop = process.argv.includes('--desktop');
@@ -43,6 +44,6 @@ if (process.platform === 'win32') {
   }
   writeFileSync(
     resolve(output, 'manifest.json'),
-    `${JSON.stringify({ protocol: 7, runtime: 'windows-restricted-token', files }, null, 2)}\n`,
+    `${JSON.stringify({ protocol: 7, runtime: 'windows-restricted-token', minimumWindowsVersion, files }, null, 2)}\n`,
   );
 }

@@ -7,6 +7,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { release } from 'node:os';
 import { join, resolve } from 'node:path';
 import { WebSocket } from 'ws';
 import {
@@ -22,6 +23,7 @@ import { nativeScriptEngine } from '../../../src/jobs/native-script';
 import { projectInputs, sendProject } from '../../../src/jobs/node-project';
 import { pythonScriptEngine } from '../../../src/jobs/python-script';
 import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
+import { verifyWindowsBaseline } from '../../../src/jobs/windows-baseline';
 import { automaticProject } from '../../../src/permissions/managed-script';
 import { frameworkCommand, parseShellCommandInput } from '../../../src/shell-input';
 import { createProjectFiles, createWorkspaceFiles } from '../../../src/tools/files';
@@ -57,6 +59,10 @@ function runtime(build = nativeScriptEngine) {
     import.meta.dir,
     '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
   );
+  if (process.platform === 'win32') {
+    const manifest = JSON.parse(readFileSync(resolve(path, '../manifest.json'), 'utf8'));
+    verifyWindowsBaseline(manifest.minimumWindowsVersion, release());
+  }
   return build({
     path,
     digest: process.platform === 'win32' ? launchIdentity(path, true).digest! : '',

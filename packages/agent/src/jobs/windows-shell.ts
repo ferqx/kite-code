@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { release } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +36,7 @@ import { usePrivateCaches } from './private-caches';
 import { bundledRipgrepPath, verifyRipgrepDigest } from './ripgrep';
 import type { TrustedWorkerLaunch } from './shell';
 import type { HostShellExecutionScopeResolver } from './shell-scope';
+import { verifyWindowsBaseline } from './windows-baseline';
 import { windowsCommandLookup } from './windows-command-lookup';
 import {
   captureInstalledWindowsGitBashRuntime,
@@ -196,6 +198,7 @@ export async function windowsShellAssets(
     Object.keys(manifest.files).sort().join(',') !== 'kite-windows-runner.exe,ktipc.dll'
   )
     throw Error('windows_shell_asset_invalid');
+  verifyWindowsBaseline(manifest.minimumWindowsVersion, release());
   const runner = join(root, 'kite-windows-runner.exe');
   for (const [file, hash] of Object.entries(manifest.files))
     if (digest(join(root, file)) !== hash) throw Error('windows_shell_asset_changed');

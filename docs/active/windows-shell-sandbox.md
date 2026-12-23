@@ -363,7 +363,7 @@ error、Job cleanup、ACL lease cleanup 或其他 command-time failure 都作为
 
 ## evidence 与错误分类
 
-native runner 在低于 Windows 10 22H2 (10.0.19045) 时 fail closed。Windows Server 2025 GitHub-hosted environment 是
+Shell 构建与加载共同核对 minimumWindowsVersion 为 10.0.19045，缺失或不符时停止。native runner 在低于 Windows 10 22H2 (10.0.19045) 时 fail closed。Windows Server 2025 GitHub-hosted environment 是
 runner build/Cargo/protocol、Local Provider 及成功 command dispatch conformance 的原生 evidence 来源。token、ACL
 与 Job conformance 通过仍不能提升 strict network/protected-glob
 或 production 资格。
