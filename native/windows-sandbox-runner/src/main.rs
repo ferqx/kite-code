@@ -1136,7 +1136,7 @@ impl CancelWatcher {
                         return;
                     }
                     if available < 4 || header_read < 4 {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        std::thread::park_timeout(std::time::Duration::from_millis(10));
                         continue;
                     }
                     let length = u32::from_le_bytes(header);
@@ -1145,7 +1145,7 @@ impl CancelWatcher {
                         return;
                     }
                     if available < 4u32.saturating_add(length) {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        std::thread::park_timeout(std::time::Duration::from_millis(10));
                         continue;
                     }
                     let mut stdin = std::io::stdin().lock();
@@ -1186,11 +1186,9 @@ impl CancelWatcher {
 
     fn stop_and_join(mut self) -> Result<(), String> {
         self.stop.store(true, Ordering::Release);
-        let result = self
-            .handle
-            .take()
-            .expect("cancel watcher handle must exist")
-            .join()
+        let handle = self.handle.take().expect("cancel watcher handle must exist");
+        handle.thread().unpark();
+        let result = handle.join()
             .map_err(|_| "cancel watcher panicked".to_string());
         // Drop is the sole HANDLE close owner and runs only after this join.
         result
@@ -1201,6 +1199,7 @@ impl Drop for CancelWatcher {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(handle) = self.handle.take() {
+            handle.thread().unpark();
             let _ = handle.join();
         }
         if let Some(cancel_event) = self.cancel_event.take() {

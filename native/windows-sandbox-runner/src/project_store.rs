@@ -30,6 +30,9 @@ pub struct Lease {
 
 const INVALID: &str = "project_store_invalid";
 fn pin(path: &Path, dir: bool) -> Result<File, String> {
+    checked_file(path, dir, 12 * 1024 * 1024)
+}
+fn checked_file(path: &Path, dir: bool, maximum: u64) -> Result<File, String> {
     let handle = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ.0 | if dir { FILE_SHARE_WRITE.0 } else { 0 })
@@ -46,7 +49,7 @@ fn pin(path: &Path, dir: bool) -> Result<File, String> {
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         unsafe { GetFileInformationByHandle(HANDLE(handle.as_raw_handle()), &mut info) }
             .map_err(|_| INVALID)?;
-        if info.nNumberOfLinks != 1 || meta.len() > 12 * 1024 * 1024 {
+        if info.nNumberOfLinks != 1 || meta.len() > maximum {
             return Err(INVALID.into());
         }
     }
@@ -58,6 +61,35 @@ pub struct Checkout {
     saved: PathBuf,
     live: PathBuf,
     pins: Vec<File>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Image {
+    id: String,
+    pub hit: bool,
+}
+
+impl Image {
+    pub fn checkout(&self, bin: &Path) -> Result<Checkout, String> {
+        if self.id.len() != 32 || !self.id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(INVALID.into());
+        }
+        let base = std::env::temp_dir().join(format!("kite-runtime-{}", self.id));
+        let mut entry = Checkout {
+            _base: pin(&base, true)?,
+            saved: base.join("node.exe"),
+            live: bin.join("node.exe"),
+            pins: Vec::new(),
+        };
+        if self.hit {
+            // Move only this file, never adjacent libraries or a previous
+            // directory ACL. Pin against writes until the new SID is gone.
+            fs::rename(&entry.saved, &entry.live).map_err(|_| "runtime_store_take")?;
+            entry.pins.push(checked_file(&entry.live, false, u64::MAX)?);
+        }
+        Ok(entry)
+    }
 }
 impl Lease {
     pub fn checkout(&self, work: &Path, modules: usize) -> Result<Checkout, String> {
@@ -138,7 +170,17 @@ impl Lease {
 impl Checkout {
     pub fn put_back(mut self) -> Result<(), String> {
         self.pins.clear();
-        fs::rename(self.live, self.saved).map_err(|_| "project_store_return".into())
+        for delay in [0, 25, 75, 150, 300, 600] {
+            if delay > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            match fs::rename(&self.live, &self.saved) {
+                Ok(()) => return Ok(()),
+                Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => continue,
+                Err(_) => break,
+            }
+        }
+        Err("project_store_return".into())
     }
 }
 

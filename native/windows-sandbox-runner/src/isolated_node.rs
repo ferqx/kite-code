@@ -35,6 +35,7 @@ struct Request {
     #[serde(default)]
     vfs: bool,
     store: Option<super::project_store::Lease>,
+    image: Option<super::project_store::Image>,
 }
 
 fn path(p: &Path) -> Result<&str, String> {
@@ -144,7 +145,19 @@ fn execute(
     for dir in [&workspace, &runtime, &bin] {
         fs::create_dir(dir).map_err(|_| "isolated_directory_failed")?;
     }
-    let store=req.store.as_ref().map(|spec|spec.checkout(&workspace,req.modules)).transpose()?;
+    let checkout = Instant::now();
+    let image = req
+        .image
+        .as_ref()
+        .map(|spec| spec.checkout(&bin))
+        .transpose()?;
+    let reused = req.image.as_ref().is_some_and(|spec| spec.hit);
+    let store = req
+        .store
+        .as_ref()
+        .map(|spec| spec.checkout(&workspace, req.modules))
+        .transpose()?;
+    let checkout_us = checkout.elapsed().as_micros();
     let started = Instant::now();
     let profile = TransientStrictAppContainerProfile::create(strict_profile_plan(
         name,
@@ -163,13 +176,38 @@ fn execute(
     let prepare_runtime = || -> Result<_, String> {
         let node = bin.join(if python { "python.exe" } else { "node.exe" });
         let start = Instant::now();
+        if reused {
+            // Both images are independent, immutable pins. Join both
+            // verifications before making the child process observable.
+            return std::thread::scope(|scope| {
+                let original = std::thread::Builder::new()
+                    .spawn_scoped(scope, || {
+                        let _source = pin_executable(req.node, &req.digest, "node")
+                            .map_err(|_| "isolated_runtime_changed")?;
+                        Ok::<_, String>(start.elapsed().as_micros())
+                    })
+                    .map_err(|_| "isolated_runtime_worker_failed")?;
+                let pin = pin_executable(node, &req.digest, "node")
+                    .map_err(|_| "isolated_copy_changed")?;
+                let check = start.elapsed().as_micros();
+                let verified = original
+                    .join()
+                    .map_err(|_| "isolated_runtime_worker_failed")??;
+                Ok((pin, verified, 0, check))
+            });
+        }
         let source = pin_executable(req.node, &req.digest, "node")
             .map_err(|_| "isolated_runtime_changed")?;
         let verify = start.elapsed().as_micros();
         fs::copy(&source.path, &node).map_err(|_| "isolated_copy_failed")?;
         let copied = start.elapsed().as_micros();
         let pin = pin_executable(node, &req.digest, "node").map_err(|_| "isolated_copy_changed")?;
-        Ok((pin, verify, copied - verify, start.elapsed().as_micros() - copied))
+        Ok((
+            pin,
+            verify,
+            copied - verify,
+            start.elapsed().as_micros() - copied,
+        ))
     };
     let mut modules_us = 0;
     let (executable, verify_us, copy_us, check_us) = if !python && req.modules > 0 {
@@ -374,15 +412,20 @@ fn execute(
     let stdout = output.ok().and_then(Result::ok);
     let stderr = diagnostic.ok().and_then(Result::ok);
     let complete = matches!(delivered, Ok(Ok(()))) && stdout.is_some() && stderr.is_some();
-    if complete && exit==Some(0) {
-        if let Some(store)=store{store.put_back()?;}
+    if complete && exit == Some(0) {
+        if let Some(store) = store {
+            store.put_back()?;
+        }
+        if let Some(image) = image {
+            image.put_back()?;
+        }
     }
     Ok(serde_json::json!({
         "exit": if complete { exit } else { None },
         "stdout": if complete && exit == Some(0) { stdout } else { None },
         "stderr": stderr, "stopped":true,
         "timingUs": {
-            "profile":profile_us, "acl":acl_us, "prepare":prepare_us,
+            "checkout":checkout_us, "imageHit":u8::from(reused), "profile":profile_us, "acl":acl_us, "prepare":prepare_us,
             "verify":verify_us, "copy":copy_us, "verifyCopy":check_us,
             "receive":modules_us, "spawn":spawn_us, "guest":guest_us,
             "stop":stop_us,"revoke":revoke_us,"deleteProfile":delete_us
@@ -395,7 +438,10 @@ pub(super) fn run(python: bool) -> Result<(), String> {
     let bytes =
         decode_frame(&mut std::io::stdin().lock()).map_err(|_| "isolated_request_missing")?;
     let req: Request = serde_json::from_slice(&bytes).map_err(|_| "isolated_request_invalid")?;
-    if (req.store.is_some() && (python || req.vfs || req.next_dev || req.modules==0)) || req.source.len() > 4 * 1024 * 1024
+    if (req.image.is_some()
+        && (req.service || python || req.vfs || req.next_dev || req.modules == 0))
+        || (req.store.is_some() && (python || req.vfs || req.next_dev || req.modules == 0))
+        || req.source.len() > 4 * 1024 * 1024
         || !req.node.is_absolute()
         || req.node.file_name().and_then(|s| s.to_str())
             != Some(if python { "python.exe" } else { "node.exe" })

@@ -1144,6 +1144,36 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       expect((await run('source', 'v2alpha')).readFiles).toBe(0);
       writeFileSync(entry, "module.exports='bravo'");
       expect((await run('dependency', 'v2bravo')).readFiles).toBe(1);
+      if (process.platform === 'win32') {
+        const selected = scriptProject((await capture()).files, 'main.js', signal);
+        // A plain map has no authority binding and always gets a fresh image.
+        // Interleave identical script launches within this runner.
+        for (const hit of [false, true, true, false]) {
+          const variant = hit ? selected : new Map(selected);
+          const before = performance.now();
+          const body = await engine.evaluate(
+            "const start=process.hrtime.bigint();require('./main.js');console.log(String((process.hrtime.bigint()-start)/1000n))",
+            null,
+            signal,
+            {},
+            variant,
+          );
+          const elapsed = Math.round((performance.now() - before) * 1000);
+          const [value, micros] = body.trim().split(/\r?\n/u);
+          expect(value).toBe('v2bravo');
+          expect(Number(micros)).toBeGreaterThan(0);
+          const timing = scriptTimingUs(variant)!;
+          expect(timing.imageHit).toBe(Number(hit));
+          expect(timing.verify).toBeGreaterThan(0);
+          expect(timing.verifyCopy).toBeGreaterThan(0);
+          expect(timing.copy === 0).toBe(hit);
+          console.log(
+            'Paired timingUs',
+            JSON.stringify({ elapsed, user: Number(micros), ...timing }),
+          );
+        }
+        await releaseIdleProject();
+      }
       const extra = join(dir, 'extra.js');
       createPrivateText(extra, '//extra');
       expect((await capture()).files.has('node_modules/demo/extra.js')).toBeTrue();

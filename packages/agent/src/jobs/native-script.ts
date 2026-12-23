@@ -15,7 +15,7 @@ import {
   verifyLaunchIdentities,
 } from './launch-identity';
 import { materialize, type NodeProject, sendProject, verifiedStore } from './node-project';
-import { checkoutProject, macProjectLease } from './project-lease';
+import { checkoutProject, checkoutRuntime, macProjectLease } from './project-lease';
 import { networkGuest, type ScriptNetwork, scriptBroker } from './script-network';
 import { confinedProfile } from './seatbelt';
 import type { ScriptEngine } from './static-preview';
@@ -78,8 +78,10 @@ export async function runWindows(
   vfs = false,
 ) {
   const lease = project && !python && !vfs ? await checkoutProject(project, signal) : undefined;
+  let runtime: Awaited<ReturnType<typeof checkoutRuntime>>;
   let success = false;
   try {
+    if (project && !python && !vfs) runtime = await checkoutRuntime(project, node.digest, signal);
     signal.throwIfAborted();
     const payload = lease?.files ?? project;
     const start = performance.now();
@@ -91,6 +93,7 @@ export async function runWindows(
       source,
       modules: payload?.size,
       store: lease?.request,
+      image: runtime && { id: runtime.id, hit: runtime.hit },
       ...(vfs ? { vfs: true } : {}),
     });
     const child = owner;
@@ -174,7 +177,11 @@ export async function runWindows(
       if (timing) timing.hostClose = Math.round((performance.now() - closing) * 1000);
     }
   } finally {
-    await lease?.finish(success && !signal.aborted);
+    try {
+      await lease?.finish(success && !signal.aborted);
+    } finally {
+      await runtime?.finish(success && !signal.aborted);
+    }
   }
 }
 
