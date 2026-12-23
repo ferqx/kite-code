@@ -29,7 +29,9 @@ export function scriptBroker(plan: ScriptNetwork, signal: AbortSignal) {
       signal.throwIfAborted();
       budget -= Buffer.byteLength(reply.text);
       if (budget < 0) throw Error('network_budget_exceeded');
-      data = Buffer.from(JSON.stringify(reply)).toString('base64');
+      data = Buffer.from(JSON.stringify(reply)).toString(
+        plan.entry.endsWith('.py') ? 'hex' : 'base64',
+      );
       offset = 0;
     }
     const part = data.slice(offset, offset + 2800);

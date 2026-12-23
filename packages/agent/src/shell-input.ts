@@ -81,6 +81,9 @@ export function scriptOperands(command: string) {
 export function scriptFetch(command: string, access?: ShellAccess) {
   if (!['public', 'localhost'].includes(access?.network ?? '')) return;
   const match =
+    /^kite run ([A-Za-z0-9_][\w-]*\.py) --fetch ((?:https?:\/\/[\w.:/-]+)(?: https?:\/\/[\w.:/-]+){0,3})$/u.exec(
+      command,
+    ) ??
     /^node (?:\.\/)?([A-Za-z0-9_][\w-]*\.[cm]?js) ((?:https?:\/\/[\w.:/-]+)(?: https?:\/\/[\w.:/-]+){0,3})$/u.exec(
       command,
     );
@@ -234,7 +237,7 @@ export function parseShellCommandInput(
   if (
     (nodeScript || input.command.startsWith('kite run ')) &&
     (!scoped ||
-      (!get && access?.network) ||
+      (!get && !proxy && access?.network) ||
       access?.service ||
       flat ||
       input.permissions !== undefined ||
@@ -245,6 +248,7 @@ export function parseShellCommandInput(
       (!operands &&
         !project &&
         !get &&
+        !proxy &&
         !nodeScript &&
         !/^kite run [A-Za-z0-9_][\w-]*\.(?:c?js|py)$/u.test(input.command)))
   )

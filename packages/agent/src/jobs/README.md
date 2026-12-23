@@ -270,9 +270,9 @@ Windows 的常驻服务停止时还要确认原进程句柄已发信号。临时
 
 [项目副本](node-project.ts)只选取受支持源码、数据和 Rollup 平台模块，最多扫描 30,000 项。macOS 只允许映射已复制的 Rollup 模块；Windows 在 Rust 启动前按有界记录创建文件。[框架处理器](framework-service.ts)只在受限 Node 内加载项目依赖。宿主通过原有 HTTP 代理转交请求，同一实例以串行更新接收已有源码的变更，每批最多 32 个文件、64 KiB，其他变化重建实例，安装依赖变化需重新启动。
 
-[离线 Python](python-script.ts)复用原生受管管道。macOS 选择开发工具自带的 Python 框架，Windows 仅复制标准安装中的有限模块，使用 -I -S -B 和 UTF-8，拒绝服务模式与依赖项目混用。
+[离线 Python](python-script.ts)复用原生受管管道。macOS 选择开发工具自带的 Python 框架，Windows 仅复制标准安装中的有限模块，使用 -I -S -B 和 UTF-8。Python 只有显式代理请求使用双向管道，不支持常驻 HTTP 服务或依赖项目混用。
 
-框架内的 TypeScript 转译在来宾进程中调用项目已安装的 TypeScript，不运行宿主插件或启动构建子进程。Vite 用于普通 TS 模块，Next.js 的 Pages SSR 支持 JS、JSX、TS 和 TSX 文件。
+框架内的 TypeScript 转译在来宾进程中调用项目已安装的 TypeScript，Vite 的原生配置和插件只在断网来宾加载，不运行宿主插件或启动构建子进程。Vite 用于普通 TS 模块，Next.js 的 Pages SSR 支持 JS、JSX、TS 和 TSX 文件。
 
 解释器传输保留路径限制，Windows 标准库快照排除名称受保护的 secrets.py。管道提早关闭时先等待原启动器清理回执，不能把部分传输视为执行成功。
 
@@ -286,7 +286,7 @@ pnpm 仅把项目内 node_modules/.pnpm 下的同名包链接解释为依赖边�
 
 [开发服务更新](framework-updates.ts)复用原回环监听，限定同源、原前缀、协议和来宾生成的令牌。只向已连接客户端发送受限更新和整页刷新事件，不透传浏览器帧、来宾任意事件或宿主文件路径。Vite 使用来宾中的客户端模块图失效与更新判定。Next.js Pages 在页面源码变化后使缓存失效并刷新浏览器。取消时终止连接、轮询与实例。
 
-[项目脚本代理](script-network.ts)将命令中的地址固化到同一 Job。宿主按编号一次性消费目标，使用原生受管管道返回分片，仅允许已绑定的 GET，不接受来宾指定的地址或请求头。来宾的 fetch 适配器不承担授权，绕过它仍没有套接字权限。
+[项目脚本代理](script-network.ts)为 Node fetch 和 Python 单文件 --fetch 共用同一准入逻辑，将命令中的地址固化到同一 Job。宿主按编号一次性消费目标，使用原生受管管道返回分片，仅允许已绑定的 GET，不接受来宾指定的地址或请求头。来宾的 fetch 适配器不承担授权，绕过它仍没有套接字权限。
 
 相同虚拟存储路径的 peer 依赖只在最近祖先解析到同一包时复用，避免同一渲染树加载多份 React。保留不同版本的嵌套依赖。平台原生模块仍只接收 Rollup 对应路径。
 

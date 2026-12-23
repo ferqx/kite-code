@@ -209,9 +209,11 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 
 项目脚本可用 `kite run main.mjs --project`，入口支持工作区根目录下的 js、cjs、mjs。Windows Auto 对没有额外参数与权限的单条 `node main.js` 也直接使用该副本。它在只读副本里使用已安装的普通文件依赖，只返回标准输出，不写回项目。pnpm 的项目内 .pnpm 虚拟存储可通过包目录链接读取普通文件和传递依赖。外部存储、硬链接文件、工作区外目录链接及通用原生扩展仍不支持。副本限 128 MiB、12,000 个文件，不复制隐藏配置。
 
-已安装依赖时可使用 `{"cmd":"npm run dev","background":true}`。宿主核实 package.json 中 dev 仅为 vite 或 next dev，含额外前后置钩子时停止。也可使用 `{"cmd":"vite","background":true,"wait_ms":0}` 或将命令改为 `next dev`。浏览器打开返回的地址。Vite 使用中间件提供 HTML、普通 JS 和 CSS，关闭自定义配置插件。连接返回地址时，已声明热更新的模块可以通过 Vite 客户端原地更新。Next.js 15 使用 Pages 渲染器处理 pages 或 src/pages 中的 JavaScript 页面。项目安装 TypeScript 后，Vite 可转译普通 TS 模块，Next.js 也能服务端渲染 JSX、TS 与 TSX 页面。Next.js Pages 更改后会刷新页面，不保留组件状态。检测到 app 或 src/app 的布局或页面时，Next.js 15 使用已安装的对应平台 SWC 在临时副本中启动原生开发服务器。支持基础 JSX 页面与浏览器开发包，要求使用默认配置。App Router 源码变化后重新编译并刷新页面。自定义 Next 配置、Server Actions 和 React Fast Refresh 尚未支持。新增、移除或大幅修改源码时需要重建实例，变更依赖需要重新启动。
+已安装依赖时可使用 `{"cmd":"npm run dev","background":true}`。宿主核实 package.json 中 dev 仅为 vite 或 next dev，含额外前后置钩子时停止。也可使用 `{"cmd":"vite","background":true,"wait_ms":0}` 或将命令改为 `next dev`。浏览器打开返回的地址。Vite 使用中间件提供 HTML、普通 JS 和 CSS，可用 Node 原生加载 Vite 配置和不依赖外部进程的插件。自定义反向代理与需要原生构建子进程的插件不可用。连接返回地址时，已声明热更新的模块可以通过 Vite 客户端原地更新。Next.js 15 使用 Pages 渲染器处理 pages 或 src/pages 中的 JavaScript 页面。项目安装 TypeScript 后，Vite 可转译普通 TS 模块，Next.js 也能服务端渲染 JSX、TS 与 TSX 页面。Next.js Pages 更改后会刷新页面，不保留组件状态。检测到 app 或 src/app 的布局或页面时，Next.js 15 使用已安装的对应平台 SWC 在临时副本中启动原生开发服务器。支持基础 JSX 页面与浏览器开发包，要求使用默认配置。App Router 源码变化后重新编译并刷新页面。自定义 Next 配置、Server Actions 和 React Fast Refresh 尚未支持。新增、移除或大幅修改源码时需要重建实例，变更依赖需要重新启动。
 
 在两个平台上都可以使用 `{"cmd":"kite get https://example.org/","network":"public"}` 读取公网 HTTPS 文本，或使用 `{"cmd":"kite get http://127.0.0.1:8080/health","network":"local"}` 读取本机服务。同一任务访问仍在运行的受管服务返回的完整地址时，无需重复确认。其他本机请求先确认目标。只允许一次 GET，公网使用 443，本机只允许 1024 及以上端口，不带凭据或查询参数，不跟随重定向，最多返回 512 KiB UTF-8 文本。
+
+在 Python 单文件中，可使用 `{"cmd":"kite run read.py --fetch https://example.org/data","network":"public"}`，在脚本内导入 sys 并用 `fetch(sys.argv[1])` 得到 UTF-8 文本。该函数使用和 Node 相同的宿主代理，不会放开 urllib 或原始套接字。
 
 在项目脚本中使用 fetch 时，可调用 `{"cmd":"node read.mjs https://example.org/data","network":"public"}`，然后在脚本中使用 `await fetch(process.argv[2])`。可列出最多四个公网 HTTPS 地址，或用 local 指定一个本机服务地址。每个地址只能按需读取一次，所有响应合计最多 512 KiB 文本。仅支持 GET，不转发自定义请求头、请求体或跳转。脚本仍在断网的只读项目副本中执行。
 

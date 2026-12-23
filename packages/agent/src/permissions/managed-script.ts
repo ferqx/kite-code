@@ -17,7 +17,7 @@ export function managedPlanner(
   const engineFor = (cmd: string) => {
     const operand = scriptOperands(cmd);
     if (operand) cmd = 'kite run ' + operand.file;
-    return /^kite run [A-Za-z0-9_][\w-]*\.py$/u.test(cmd)
+    return /^kite run [A-Za-z0-9_][\w-]*\.py(?: --fetch .+)?$/u.test(cmd)
       ? pythonScriptEngine(supervisor)
       : /^(?:vite|next dev|(?:npm|pnpm|bun) run dev)(?: |$)/u.test(cmd) ||
           cmd.endsWith(' --project') ||

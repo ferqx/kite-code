@@ -29,6 +29,8 @@ struct Request {
     modules: usize,
     #[serde(default, rename = "nextDev")]
     next_dev: bool,
+    #[serde(default)]
+    broker: bool,
 }
 
 fn path(p: &Path) -> Result<&str, String> {
@@ -224,7 +226,13 @@ fn execute(
         "-"
     };
     let arguments = if python {
-        format!(r#""{exe}" -I -S -B -X utf8 -"#)
+        if service {
+            format!(
+                r#""{exe}" -I -S -B -X utf8 -c "import json,sys;exec(json.loads(sys.stdin.readline()))""#
+            )
+        } else {
+            format!(r#""{exe}" -I -S -B -X utf8 -"#)
+        }
     } else {
         // No links can be created by the record decoder. Do not require
         // Node's JS realpath walker to lstat the drive root (outside the SID).
@@ -254,12 +262,16 @@ fn execute(
         if !service {
             return writer.write_all(req.source.as_bytes());
         }
-        use base64::Engine;
-        writeln!(
-            writer,
-            "{}",
-            base64::engine::general_purpose::STANDARD.encode(req.source.as_bytes())
-        )?;
+        if python {
+            writeln!(writer, "{}", serde_json::to_string(&req.source)?)?;
+        } else {
+            use base64::Engine;
+            writeln!(
+                writer,
+                "{}",
+                base64::engine::general_purpose::STANDARD.encode(req.source.as_bytes())
+            )?;
+        }
         for data in rx {
             writer.write_all(&data)?;
             writer.write_all(b"\n")?;
@@ -270,7 +282,11 @@ fn execute(
         let (timed_out, cancelled) = job::wait_for_process(
             p.process_handle(),
             event,
-            if service { None } else { Some(15000) },
+            if service && !python {
+                None
+            } else {
+                Some(if python && service { 30000 } else { 15000 })
+            },
         )
         .map_err(|e| e.to_string())?;
         if service && cancelled {
@@ -324,7 +340,8 @@ pub(super) fn run(python: bool) -> Result<(), String> {
         || req.node.file_name().and_then(|s| s.to_str())
             != Some(if python { "python.exe" } else { "node.exe" })
         || req.next_dev && (!req.service || req.modules == 0)
-        || python && (req.service || req.modules == 0)
+        || req.broker && (!python || !req.service)
+        || python && (req.next_dev || req.modules == 0 || req.service != req.broker)
     {
         return Err("isolated_request_invalid".into());
     }

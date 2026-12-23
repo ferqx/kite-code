@@ -207,6 +207,14 @@ mod tests {
             ),
             "deny"
         );
+        assert_eq!(
+            route(
+                "kite run main.py --fetch https://example.org/data",
+                "public",
+                vec![]
+            ),
+            "script"
+        );
         assert_eq!(route("vite", "preview", vec![]), "preview");
         assert_eq!(route("next dev --port 3000", "preview", vec![]), "preview");
         assert_eq!(route("vite --host 0.0.0.0", "preview", vec![]), "deny");
@@ -328,16 +336,24 @@ pub fn sandbox_route(
             .is_some_and(|n| simple(n, output))
     }
     let route = if matches!(network.as_str(), "public" | "localhost")
-        && command.starts_with("node ")
-        && command[5..].contains(' ')
+        && ((command.starts_with("node ") && command[5..].contains(' '))
+            || (command.starts_with("kite run ") && command.contains(" --fetch ")))
     {
-        let mut parts = command[5..].split(' ');
+        let python = command.starts_with("kite run ");
+        let mut parts = command[if python { 9 } else { 5 }..].split(' ');
         let raw = parts.next().unwrap_or_default();
         let file = raw.strip_prefix("./").unwrap_or(raw);
-        let valid = [".js", ".mjs", ".cjs"].iter().any(|ext| {
-            file.strip_suffix(ext)
-                .is_some_and(|base| simple(&format!("{base}.txt"), false))
-        });
+        let valid = if python {
+            parts.next() == Some("--fetch")
+                && file
+                    .strip_suffix(".py")
+                    .is_some_and(|base| simple(&format!("{base}.txt"), false))
+        } else {
+            [".js", ".mjs", ".cjs"].iter().any(|ext| {
+                file.strip_suffix(ext)
+                    .is_some_and(|base| simple(&format!("{base}.txt"), false))
+            })
+        };
         let mut count = 0;
         let exact = parts.all(|url| {
             count += 1;

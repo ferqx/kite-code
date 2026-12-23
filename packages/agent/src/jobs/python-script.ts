@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { dirname, join } from 'node:path';
 import { findExecutable } from '../platform/runtime';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
-import { runMac, runWindows } from './native-script';
+import { runMac, runPythonFetch, runWindows } from './native-script';
 import type { NodeProject } from './node-project';
 import type { ScriptEngine } from './static-preview';
 
@@ -111,10 +111,20 @@ export function pythonScriptEngine(supervisor: { path: string; digest: string })
   return {
     native: true,
     digest: JSON.stringify([assets.exe, runner, assets.hash, assets.framework]),
-    async evaluate(source, request, signal, inputs = {}, project) {
+    async evaluate(source, request, signal, inputs = {}, project, network) {
       if (request || project) throw Error('script_scope_denied');
       signal.throwIfAborted();
       verifyLaunchIdentities(runner ? [runner, assets.exe] : [assets.exe]);
+      if (network)
+        return runPythonFetch(
+          assets.exe,
+          runner,
+          pythonGuest(source, network.urls, network.entry),
+          signal,
+          assets.modules,
+          network,
+          assets.framework,
+        );
       const code =
         'import json\nfiles=json.loads(' +
         JSON.stringify(JSON.stringify(inputs)) +
@@ -130,4 +140,47 @@ export function pythonScriptEngine(supervisor: { path: string; digest: string })
       return output;
     },
   };
+}
+
+// No socket or urllib networking module is needed. The guest only selects
+// an index. Host-side admission and single-use accounting remain mandatory.
+function pythonGuest(source: string, urls: string[], entry: string) {
+  return `
+import json,sys
+urls=${JSON.stringify(urls)}
+sys.argv=[${JSON.stringify(entry)}]+urls
+reader=sys.stdin
+writer=sys.stdout
+def send(frame):
+    print(json.dumps(frame,ensure_ascii=False,separators=(',',':')),file=writer,flush=True)
+class Output:
+    def __init__(self):
+        self.size=0
+        self.parts=[]
+    def write(self,value):
+        self.size+=len(value.encode('utf8'))
+        if self.size>65536: raise ValueError('script_output_limit')
+        self.parts.append(value)
+        return len(value)
+    def flush(self): pass
+def fetch(url):
+    if url not in urls: raise ValueError('network_target_denied')
+    i=urls.index(url)
+    urls[i]=None
+    chunks=[]
+    while True:
+        send({'fetch':i})
+        reply=json.loads(reader.readline())
+        chunks.append(reply['part'])
+        if reply['final']: break
+        i='continue'
+    return json.loads(bytes.fromhex(''.join(chunks)).decode('utf8'))['text']
+send({'ready':True})
+request=json.loads(reader.readline())
+sys.stdout=out=Output()
+sys.stdin=None
+exec(compile(${JSON.stringify(source)},sys.argv[0],'exec'),{'__name__':'__main__','fetch':fetch})
+send({'id':request['id'],'body':json.dumps(''.join(out.parts),ensure_ascii=False)})
+reader.readline()
+`;
 }

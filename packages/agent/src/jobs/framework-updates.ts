@@ -14,7 +14,13 @@ export function sourceUpdate(previous: NodeProject, next: NodeProject, vite: boo
       ? /\.(?:js|jsx|ts|tsx|mjs|css)$/u
       : /^(?:src\/)?pages\/[\w/-]+\.(?:tsx?|jsx)$/u;
     bytes += data.length;
-    if (!supported.test(name) || bytes > 65536 || changes.length >= 32) return;
+    if (
+      /^(?:vite|postcss|tailwind)[.]config[.]/u.test(name) ||
+      !supported.test(name) ||
+      bytes > 65536 ||
+      changes.length >= 32
+    )
+      return;
     changes.push([name, new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(data)]);
   }
   const payload = JSON.stringify(changes);

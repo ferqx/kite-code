@@ -177,7 +177,7 @@ function macNode(
   return spawn(
     '/usr/bin/sandbox-exec',
     framework
-      ? ['-p', profile, node.canonical, '-I', '-S', '-B', '-X', 'utf8', '-']
+      ? ['-p', profile, node.canonical, '-I', '-S', '-B', '-X', 'utf8', ...args]
       : [
           '-p',
           profile,
@@ -391,9 +391,10 @@ async function transport(
   signal: AbortSignal,
   project?: NodeProject,
   nextDev = false,
+  python?: { framework?: string },
 ) {
   if (runner) {
-    const owner = await ownedRunner(runner, false, !!project);
+    const owner = await ownedRunner(runner, !!python, !!project);
     const diagnostics = collect(owner.stderr, 4096).catch(() => '');
     return {
       stdout: owner.stdout,
@@ -406,6 +407,7 @@ async function transport(
             digest: node.digest,
             source,
             service: true,
+            ...(python ? { broker: true } : {}),
             ...(nextDev ? { nextDev: true } : {}),
             modules: project?.size,
           }),
@@ -456,12 +458,14 @@ async function transport(
   const child = macNode(
     node,
     dir,
-    [
-      '-e',
-      "const lines=require('node:readline').createInterface({input:process.stdin});lines.once('line',s=>eval(Buffer.from(s,'base64').toString()))",
-    ],
+    python
+      ? ['-c', 'import json,sys;exec(json.loads(sys.stdin.readline()))']
+      : [
+          '-e',
+          "const lines=require('node:readline').createInterface({input:process.stdin});lines.once('line',s=>eval(Buffer.from(s,'base64').toString()))",
+        ],
     project,
-    undefined,
+    python?.framework,
     nextDev,
   );
   const end = new Promise<void>((resolve) => {
@@ -476,7 +480,8 @@ async function transport(
   return {
     stdout: child.stdout,
     stderr: child.stderr,
-    load: (source: string) => write(Buffer.from(source).toString('base64')),
+    load: (source: string) =>
+      write(python ? JSON.stringify(source) : Buffer.from(source).toString('base64')),
     send: (value: unknown) => write(JSON.stringify(value)),
     async close() {
       child.kill('SIGKILL');
@@ -484,6 +489,28 @@ async function transport(
       await removeRuntimeTempAsync(dir);
     },
   };
+}
+
+export async function runPythonFetch(
+  exe: LaunchIdentity,
+  runner: LaunchIdentity | undefined,
+  source: string,
+  signal: AbortSignal,
+  modules: NodeProject | undefined,
+  network: ScriptNetwork,
+  framework?: string,
+) {
+  if (!network.entry.endsWith('.py') || (!runner && !framework)) throw Error('script_scope_denied');
+  const guest = await openService(exe, runner, source, signal, modules, network, false, {
+    framework,
+  });
+  try {
+    const output = JSON.parse(await guest.request({ method: 'GET', path: '/', query: '' }));
+    if (typeof output !== 'string' || output.includes('\0')) throw Error('script_output_invalid');
+    return output;
+  } finally {
+    await guest.close();
+  }
 }
 
 async function openService(
@@ -494,9 +521,10 @@ async function openService(
   project?: NodeProject,
   network?: ScriptNetwork,
   nextDev = false,
+  python?: { framework?: string },
 ): Promise<NativeService> {
   signal.throwIfAborted();
-  const io = await transport(node, runner, signal, project, nextDev);
+  const io = await transport(node, runner, signal, project, nextDev, python);
   const controller = new AbortController();
   const broker = network
     ? scriptBroker(network, AbortSignal.any([signal, controller.signal]))
@@ -629,7 +657,9 @@ async function openService(
   };
   try {
     await exchange(0, async () => {
-      await io.load(network ? networkGuest(network) : serviceSource(source, nextDev));
+      await io.load(
+        python ? source : network ? networkGuest(network) : serviceSource(source, nextDev),
+      );
       if (phase === 'sending') phase = 'transferred';
     });
     return {

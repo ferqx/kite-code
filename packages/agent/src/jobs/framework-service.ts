@@ -40,7 +40,7 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  const {createServer}=await import('vite');
  phase('vite');
  const server=await createServer({
-   root:process.cwd(),base:${JSON.stringify(prefix)},configFile:false,envFile:false,resolve:{preserveSymlinks:true},logLevel:'silent',
+   root:process.cwd(),base:${JSON.stringify(prefix)},configLoader:'native',envFile:false,resolve:{preserveSymlinks:true},logLevel:'silent',
    server:{host:'127.0.0.1',ws:false,middlewareMode:true,hmr:{clientPort:${port}},watch:null,fs:{strict:true,allow:[process.cwd()]}},
    plugins:[{name:'kite-typescript',enforce:'pre',configResolved(){phase('config')},configureServer(){phase('middleware')},load(id){return overlay.get(normalized(id.split('?')[0]))??null},transform(code,id){
      const path=id.split('?')[0];
@@ -48,6 +48,7 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
    }}],
    optimizeDeps:{noDiscovery:true,include:[]},esbuild:false
  });
+ if(server.config.base!==${JSON.stringify(prefix)}||server.config.server.proxy||server.config.server.ws!==false||!server.config.server.middlewareMode||!server.config.server.fs.strict)throw Error('project_config_unsupported');
  module.exports=async(req,res)=>{
    try{
    // Serve the transformed client without an inline copy of its source map.

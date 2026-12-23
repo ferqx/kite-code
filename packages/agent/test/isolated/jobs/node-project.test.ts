@@ -20,6 +20,7 @@ import { frameworkHandler } from '../../../src/jobs/framework-service';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { nativeScriptEngine } from '../../../src/jobs/native-script';
 import { projectInputs } from '../../../src/jobs/node-project';
+import { pythonScriptEngine } from '../../../src/jobs/python-script';
 import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
 import { automaticProject } from '../../../src/permissions/managed-script';
 import { parseShellCommandInput } from '../../../src/shell-input';
@@ -51,12 +52,12 @@ function context(signal: AbortSignal, network = 'internet'): JobContext {
   };
 }
 
-function runtime() {
+function runtime(build = nativeScriptEngine) {
   const path = resolve(
     import.meta.dir,
     '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
   );
-  return nativeScriptEngine({
+  return build({
     path,
     digest: process.platform === 'win32' ? launchIdentity(path, true).digest! : '',
   });
@@ -451,7 +452,11 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
     const target = 'http://127.0.0.1:' + server.port + '/data';
     const engine = runtime();
     const run = async (entry: string) => {
-      const command = 'node ' + entry + ' ' + target;
+      const python = entry.endsWith('.py');
+      const engine = runtime(python ? pythonScriptEngine : nativeScriptEngine);
+      const command = python
+        ? 'kite run ' + entry + ' --fetch ' + target
+        : 'node ' + entry + ' ' + target;
       const access = parseShellCommandInput({ command, network: 'local' }, 'execute', true)?.access;
       expect(access).toEqual({ network: 'localhost' });
       const plan = planPreview(root, command, [], engine, access);
@@ -486,6 +491,12 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       expect(events[0]).toMatchObject({ content: '200 10000\n' });
       expect(events.at(-1)).toMatchObject({ result: { outcome: 'succeeded' } });
       expect(hits).toEqual(['GET /data']);
+      createPrivateText(
+        join(root, 'fetch.py'),
+        "import json,sys\nprint(len(json.loads(fetch(sys.argv[1]))['value']))",
+      );
+      expect((await run('fetch.py'))[0]).toMatchObject({ content: '10000\n' });
+      expect(hits).toEqual(['GET /data', 'GET /data']);
       for (const url of [target + '?q=x', target + ' ' + target, 'http://localhost:80/']) {
         expect(() =>
           planPreview(root, 'node main.mjs ' + url, [], engine, { network: 'localhost' }),
@@ -508,13 +519,22 @@ test.skipIf(!pnpm)(
     const files = snapshot.files;
     expect([...files.keys()].some((path) => path.includes('.pnpm/'))).toBeFalse();
     expect([...files.keys()].some((path) => path.endsWith('.node'))).toBeTrue();
+    files.set(
+      'vite.config.mjs',
+      Buffer.from(`
+      import { defineConfig } from 'vite';
+      export default defineConfig({plugins:[{name:'fixture',transformIndexHtml(html){
+        return html.replace('pnpm-vite','pnpm-vite-plugin');
+      }}]});
+    `),
+    );
     files.set('index.html', Buffer.from('<html><body>pnpm-vite</body></html>'));
     files.set(
       'pages/index.js',
       Buffer.from("module.exports=()=>require('react').createElement('h1',null,'pnpm-next')"),
     );
     for (const [cmd, marker] of [
-      ['vite', 'pnpm-vite'],
+      ['vite', 'pnpm-vite-plugin'],
       ['next dev', 'pnpm-next'],
     ] as const) {
       const engine = runtime();

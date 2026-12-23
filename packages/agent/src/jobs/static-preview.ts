@@ -76,11 +76,13 @@ export function planPreview(
   if (network && new Set(network.urls.map((url) => new URL(url).href)).size !== network.urls.length)
     throw Error('network_target_invalid');
   const project =
-    proxy?.file ?? /^kite run ([A-Za-z0-9_][\w-]*\.[cm]?js) --project$/u.exec(command)?.[1];
+    (proxy?.file.endsWith('.py') ? undefined : proxy?.file) ??
+    /^kite run ([A-Za-z0-9_][\w-]*\.[cm]?js) --project$/u.exec(command)?.[1];
   const operands = scriptOperands(command);
   const get = scriptGet(command);
   const download = get ? getTarget('kite get ' + get[2], access) : null;
   const script =
+    proxy?.file ??
     operands?.file ??
     get?.[1] ??
     project ??
@@ -359,7 +361,15 @@ export async function startPreview(
           snapshot.files,
           plan.network,
         );
-      } else output = await engine!.evaluate(source, null, context.signal, inputs);
+      } else
+        output = await engine!.evaluate(
+          source,
+          null,
+          networkSignal,
+          inputs,
+          undefined,
+          plan.network,
+        );
       context.signal.throwIfAborted();
       if (plan.output) {
         writing = true;
