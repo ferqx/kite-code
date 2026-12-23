@@ -86,9 +86,15 @@ async function runWindows(
     const exit = await child.exited;
     const [out, err] = await reads;
     if (exit !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled')
-      throw Error('script_runner_failed');
-    const receipt = JSON.parse(out.value);
-    if (receipt.stopped !== true || receipt.exit !== 0 || typeof receipt.stdout !== 'string')
+      throw Error('script_cleanup_unknown');
+    let receipt: { stopped: unknown; exit: unknown; stdout: unknown; stderr: unknown };
+    try {
+      receipt = JSON.parse(out.value);
+    } catch {
+      throw Error('script_cleanup_unknown');
+    }
+    if (receipt?.stopped !== true) throw Error('script_cleanup_unknown');
+    if (receipt.exit !== 0 || typeof receipt.stdout !== 'string')
       throw Error('script_evaluation_failed', {
         cause: Error('Node exit ' + receipt.exit + ' ' + String(receipt.stderr).slice(0, 512)),
       });

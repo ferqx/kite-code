@@ -67,12 +67,24 @@ export function getTarget(command: string, access?: ShellAccess) {
     throw Error('network_target_invalid');
   return { local, host: url.hostname, port: local ? Number(url.port) : 443, path: url.pathname };
 }
+// Cancelling a lookup cannot stop every OS resolver. Discard late answers
+// before creating a socket and release the waiting Job immediately.
+export function resolveForGet(host: string, signal: AbortSignal, lookup = resolveTunnel) {
+  signal.throwIfAborted();
+  return new Promise<Awaited<ReturnType<typeof resolveTunnel>>>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    void lookup(host + ':443')
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', abort));
+  });
+}
 export async function managedGet(target: ReturnType<typeof getTarget>, signal: AbortSignal) {
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
   timeout.throwIfAborted();
   const dest = target.local
     ? { address: '127.0.0.1', family: 4 }
-    : await resolveTunnel(target.host + ':443');
+    : await resolveForGet(target.host, timeout);
   timeout.throwIfAborted();
   return new Promise<string>((resolve, reject) => {
     const fail = () => reject(Error('network_request_failed'));

@@ -89,6 +89,13 @@ nativeTest(
     } finally {
       await service.close();
     }
+    await expect(
+      runtime.evaluate(
+        "process.stdout.write('x'.repeat(65537))",
+        null,
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('script_evaluation_failed');
     const cancel = new AbortController();
     const running = runtime.evaluate('setInterval(()=>{},1000)', null, cancel.signal);
     const timer = setTimeout(() => cancel.abort(), 600);

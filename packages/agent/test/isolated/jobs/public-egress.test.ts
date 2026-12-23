@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { resolveForGet } from '../../../src/jobs/managed-access';
 import { resolveTunnel } from '../../../src/jobs/public-egress';
 
 test('one resolution pins an eligible numeric address and rejects mixed public and private answers', async () => {
@@ -49,4 +50,20 @@ test('tunnel fails before DNS for local names, invalid authorities and unsupport
     expect(error.message).toBe('egress_denied');
   }
   expect(calls).toBe(0);
+});
+
+test('a cancelled GET stops waiting for DNS and discards late results', async () => {
+  const signal = new AbortController();
+  let complete!: (entry: { address: string; family: number }) => void;
+  const pending = resolveForGet(
+    'example.org',
+    signal.signal,
+    async () =>
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+  );
+  signal.abort(new Error('cancelled'));
+  await expect(pending).rejects.toThrow('cancelled');
+  complete({ address: '93.184.216.34', family: 4 });
 });

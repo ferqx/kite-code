@@ -199,13 +199,17 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
     lease.finish()?;
     drop(lease);
     profile.finish()?;
-    if matches!(status, Ok(0)) && !matches!(delivered, Ok(Ok(()))) {
-        return Err("isolated_input_incomplete".into());
-    }
-    Ok(
-        serde_json::json!({"exit":status?, "stdout":output.map_err(|_|"isolated_stdout_failed")??,
-        "stderr":diagnostic.map_err(|_|"isolated_stderr_failed")??,"stopped":true}),
-    )
+    // Cleanup is now confirmed independently of the guest's outcome. Never
+    // publish partial output, even when a pipe fails after a zero exit.
+    let exit = status.ok();
+    let stdout = output.ok().and_then(Result::ok);
+    let stderr = diagnostic.ok().and_then(Result::ok);
+    let complete = matches!(delivered, Ok(Ok(()))) && stdout.is_some() && stderr.is_some();
+    Ok(serde_json::json!({
+        "exit": if complete { exit } else { None },
+        "stdout": if complete && exit == Some(0) { stdout } else { None },
+        "stderr": stderr, "stopped":true
+    }))
 }
 
 pub(super) fn run() -> Result<(), String> {

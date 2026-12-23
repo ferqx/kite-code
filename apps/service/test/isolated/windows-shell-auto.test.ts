@@ -69,6 +69,18 @@ for (const backend of ['powershell', 'git-bash'] as const) {
       const root = temporaryDirectory('kite-windows-shell-auto-');
       const workspace = join(root, 'workspace');
 
+      let hits = 0;
+      const localServer = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch() {
+          hits++;
+          return new Response('local-ok');
+        },
+      });
+      const localGet = 'kite get http://127.0.0.1:' + localServer.port + '/ready';
+      const external = join(root, 'outside.txt');
+      const outputPath = join(root, 'summary.txt');
       const stateRoot = join(root, 'sandbox');
       const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'auto' });
       try {
@@ -222,11 +234,18 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           join(workspace, 'server.js'),
           "require('node:http').createServer((req,res)=>res.end(JSON.stringify(req.url))).listen(3000)",
         );
+        createPrivateText(external, 'external-sample');
+        createPrivateText(
+          join(workspace, 'report.cjs'),
+          "console.log(Object.values(files).join(''))",
+        );
         const preview = powerShell ? 'kite dev dist' : 'node server.js';
         const commands = [
           ...reads,
           create,
           ...scripts.map((step) => step.command),
+          'kite run report.cjs',
+          localGet,
           reads[0]!,
           'kite run task.js',
           'node native.cjs',
@@ -275,19 +294,26 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 id: crypto.randomUUID(),
                 name: 'exec_command',
                 arguments: JSON.stringify(
-                  command === 'kite run task.js'
-                    ? {
-                        cmd: command,
-                        access: { read_paths: ['message.txt'], write_paths: ['result.txt'] },
-                      }
-                    : command === 'node native.cjs'
+                  command === localGet
+                    ? { cmd: command, access: { network: 'local' } }
+                    : command === 'kite run report.cjs'
                       ? {
                           cmd: command,
-                          access: { read_paths: ['message.txt'], write_paths: ['native.txt'] },
+                          access: { read_paths: [external], write_paths: [outputPath] },
                         }
-                      : command === preview
-                        ? { cmd: command, access: { service: 'dev' }, wait_ms: 0 }
-                        : { cmd: command },
+                      : command === 'kite run task.js'
+                        ? {
+                            cmd: command,
+                            access: { read_paths: ['message.txt'], write_paths: ['result.txt'] },
+                          }
+                        : command === 'node native.cjs'
+                          ? {
+                              cmd: command,
+                              access: { read_paths: ['message.txt'], write_paths: ['native.txt'] },
+                            }
+                          : command === preview
+                            ? { cmd: command, access: { service: 'dev' }, wait_ms: 0 }
+                            : { cmd: command },
                 ),
               };
               yield { ...finish, reason: 'tool_calls' };
@@ -390,7 +416,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               content: 'Read the fixture, run the exact scripts, then query the workspace again.',
             },
           });
-          const deadline = Date.now() + 60000;
+          const deadline = Date.now() + 75000;
           while (Date.now() < deadline) {
             const start = await store.getCommand('start');
             if (start?.status === 'rejected') throw Error(JSON.stringify(start.receipt));
@@ -400,8 +426,19 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               if (answers.has(card.id)) continue;
               const script = scripts[answers.size]!;
               expect(card.kind).toBe('approval');
-              expect(JSON.stringify(card.request)).toContain(script.filename);
-              expect(existsSync(join(workspace, script.name + '.txt'))).toBeFalse();
+              const shown = JSON.stringify(card.request);
+              if (script) {
+                expect(shown).toContain(script.filename);
+                expect(existsSync(join(workspace, script.name + '.txt'))).toBeFalse();
+              } else if (answers.size === scripts.length) {
+                expect(shown).toContain(JSON.stringify(external).slice(1, -1));
+                expect(shown).toContain(JSON.stringify(outputPath).slice(1, -1));
+                expect(existsSync(outputPath)).toBeFalse();
+              } else {
+                expect(answers.size).toBe(scripts.length + 1);
+                expect(shown).toContain(localGet);
+              }
+              expect(hits).toBe(0);
               if (!answers.size) {
                 expect(readdirSync(stateRoot)).toEqual([]);
                 expect(readFileSync(join(workspace, '.git/index'))).toEqual(indexBefore);
@@ -415,7 +452,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 interactionId: card.id,
                 expectedRevision: card.revision,
                 answer:
-                  answers.size === 1
+                  answers.size === 1 || !script
                     ? { kind: 'approval', decision: 'approve', optionId: 'once' }
                     : { kind: 'approval', decision: 'deny' },
               });
@@ -448,7 +485,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               chunks.items.filter((c) => c.stream === 'stderr').map((c) => c.content.slice(0, 640)),
             );
           }
-          expect(answers.size).toBe(scripts.length);
+          expect(answers.size).toBe(scripts.length + 2);
+          expect(readFileSync(outputPath, 'utf8')).toBe('external-sample\n');
+          expect(hits).toBe(1);
           expect(readFileSync(join(workspace, 'ordinary.txt'), 'utf8').trim()).toBe('ordinary');
           expect(existsSync(join(workspace, 'denied.txt'))).toBeFalse();
           expect(existsSync(join(workspace, 'another.txt'))).toBeFalse();
@@ -463,7 +502,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
           );
           expect(jobs.map((execution) => execution.status)).toEqual([
-            ...Array(reads.length + 5).fill('succeeded'),
+            ...Array(reads.length + 7).fill('succeeded'),
             'cancelled',
           ]);
           expect(
@@ -475,6 +514,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               }),
             ),
           );
+          expect(jobs.at(-5)?.reference).toMatchObject({ executor: 'managed_get' });
           expect(jobs.at(-3)?.reference).toMatchObject({ executor: 'isolated_javascript' });
           expect(jobs.at(-2)?.reference).toMatchObject({ executor: 'isolated_node' });
           expect(readFileSync(join(workspace, 'native.txt'), 'utf8')).toBe('node hello\n');
@@ -534,6 +574,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         console.error('Windows Shell fixture failed', error);
         throw error;
       } finally {
+        localServer.stop(true);
         removeTemporaryDirectory(root);
       }
     },

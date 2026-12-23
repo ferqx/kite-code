@@ -96,6 +96,7 @@ jobs:
       - name: Native Auto sandbox and loopback lifecycle
         run: >-
           bun test --parallel=1 --max-concurrency=1 --timeout=90000
+          packages/agent/test/isolated/jobs/public-egress.test.ts
           packages/agent/test/isolated/jobs/native-script.test.ts
           packages/agent/test/isolated/jobs/static-preview.test.ts
           packages/agent/test/isolated/permissions/text-sandbox.test.ts
