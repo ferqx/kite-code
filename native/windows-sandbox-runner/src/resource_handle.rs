@@ -38,5 +38,6 @@ pub fn checked_file(path: &Path, dir: bool, maximum: u64) -> Result<File, String
             return Err(INVALID.into());
         }
     }
+    crate::private_dir::verify(&handle, false)?;
     Ok(handle)
 }

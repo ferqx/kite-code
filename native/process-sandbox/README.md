@@ -11,3 +11,5 @@ Windows 复用 Runner 的 AppContainer、受限继承句柄、ACL 租约和 Job 
 在本目录运行 cargo test --locked --features native-test --test process -- --nocapture。样例通过运行时文件决定目标，未链接本库。比较相同读取任务，分别记录初次准备、每次核验、执行和清理，原生执行器测试没有客户端审批观测。Windows 验证沿用 19045 兼容基线。
 
 Offline 阻止来宾与宿主通信。Windows AppContainer 仍可创建套接字并绑定端口，不能承诺 bind 失败。要求禁止监听的 DenyListen 在 Windows 启动前返回 network_unavailable，macOS 由 Seatbelt 拒绝。ManagedLoopback 两端均未接入。原生测试分开探测绑定和双向回环连通性。
+
+prepare_cancellable 接收宿主取消标记。准备和复核中每 64 KiB 检查，取消不会交付未核验的映像。Windows 准备与执行共用 Runner 的 19045 下限与私有根创建检查。失败启动、异常退出、重新授权和清理分别在原生夹具核对。

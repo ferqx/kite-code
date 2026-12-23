@@ -20,6 +20,12 @@ const INVALID: &str = "project_store_invalid";
 fn pin(path: &Path, dir: bool) -> Result<File, String> {
     checked_file(path, dir, 12 * 1024 * 1024)
 }
+fn private_base(path: &Path) -> Result<File, String> {
+    let file = pin(path, true)?;
+    kite_windows_runner::private_dir::verify(&file, true)?;
+    Ok(file)
+}
+
 pub struct Checkout {
     _base: File,
     saved: PathBuf,
@@ -53,7 +59,7 @@ impl Image {
         }
         let base = std::env::temp_dir().join(format!("kite-runtime-{}", self.id));
         let mut entry = Checkout {
-            _base: pin(&base, true)?,
+            _base: private_base(&base)?,
             saved: base.join(name),
             live: bin.join(name),
             pins: Vec::new(),
@@ -87,7 +93,7 @@ impl Lease {
         }
         let base = std::env::temp_dir().join(format!("kite-deps-{}", self.id));
         let mut entry = Checkout {
-            _base: pin(&base, true)?,
+            _base: private_base(&base)?,
             saved: base.join(name),
             live: work.join(name),
             pins: Vec::new(),
@@ -179,7 +185,7 @@ mod tests {
         let work = base.join("job");
         let name = "shared-data";
         let tree = base.join(name);
-        fs::create_dir(&base).unwrap();
+        kite_windows_runner::private_dir::create(&base).unwrap();
         fs::create_dir(&work).unwrap();
         fs::create_dir(&tree).unwrap();
         let mut records = Vec::new();

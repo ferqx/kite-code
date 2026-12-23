@@ -115,12 +115,13 @@ impl PrivateDir {
         #[cfg(unix)]
         let mut builder = fs::DirBuilder::new();
         #[cfg(windows)]
-        let builder = fs::DirBuilder::new();
+        kite_windows_runner::private_dir::create(&path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
             builder.mode(0o700);
         }
+        #[cfg(unix)]
         builder.create(&path).map_err(ioerr)?;
         Ok(Self(path))
     }
@@ -155,6 +156,20 @@ impl Resources {
         image: Vec<u8>,
         data: impl IntoIterator<Item = (String, Vec<u8>)>,
     ) -> Result<Self> {
+        Self::prepare_cancellable(scope, program, image, data, &AtomicBool::new(false))
+    }
+    pub fn prepare_cancellable(
+        scope: &str,
+        program: &str,
+        image: Vec<u8>,
+        data: impl IntoIterator<Item = (String, Vec<u8>)>,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
+        #[cfg(windows)]
+        kite_windows_runner::baseline::require_windows_10_22h2_or_later()?;
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled_before_prepare".into());
+        }
         if scope.is_empty()
             || !component(program)
             || image.is_empty()
@@ -168,15 +183,23 @@ impl Resources {
         let mut prepared = Counts::default();
         fs::create_dir(root.0.join("resources")).map_err(ioerr)?;
         let mut insert = |path: PathBuf, bytes: Vec<u8>| -> Result<()> {
+            if cancel.load(Ordering::Acquire) {
+                return Err("cancelled_during_prepare".into());
+            }
             prepared.bytes += bytes.len() as u64;
             prepared.files += 1;
             if prepared.files > 12001 || prepared.bytes > 384 * 1024 * 1024 {
                 return Err("resource_limit".into());
             }
             fs::create_dir_all(path.parent().unwrap()).map_err(ioerr)?;
-            File::create_new(&path)
-                .and_then(|mut f| f.write_all(&bytes))
-                .map_err(ioerr)?;
+            let mut file = File::create_new(&path).map_err(ioerr)?;
+            for chunk in bytes.chunks(65536) {
+                if cancel.load(Ordering::Acquire) {
+                    return Err("cancelled_during_prepare".into());
+                }
+                file.write_all(chunk).map_err(ioerr)?;
+            }
+            drop(file);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -195,6 +218,9 @@ impl Resources {
                 return Err("invalid_resource_path".into());
             }
             insert(root.0.join("resources").join(name), bytes)?;
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled_during_prepare".into());
         }
         Ok(Self {
             root,
@@ -215,6 +241,10 @@ impl Resources {
         let mut chunk = [0u8; 65536];
         while let Some(dir) = pending.pop() {
             let pin = backend::pin(&dir, true)?;
+            #[cfg(windows)]
+            if dir == self.root.0 {
+                kite_windows_runner::private_dir::verify(&pin, true)?;
+            }
             pins.push(pin);
             for child in fs::read_dir(dir).map_err(ioerr)? {
                 if request.cancel.load(Ordering::Acquire) {
@@ -240,6 +270,9 @@ impl Resources {
                         return Err("size_changed".into());
                     }
                     for part in bytes.chunks(chunk.len()) {
+                        if request.cancel.load(Ordering::Acquire) {
+                            return Err("cancelled_before_spawn".into());
+                        }
                         file.read_exact(&mut chunk[..part.len()]).map_err(ioerr)?;
                         if part != &chunk[..part.len()] {
                             return Err("content_changed".into());
@@ -257,6 +290,8 @@ impl Resources {
         Ok((totals, pins))
     }
     pub fn execute(&mut self, req: Invocation) -> Result<Receipt> {
+        #[cfg(windows)]
+        kite_windows_runner::baseline::require_windows_10_22h2_or_later()?;
         let start = Instant::now();
         if self.poisoned || req.scope != self.scope {
             return Err("scope_denied".into());

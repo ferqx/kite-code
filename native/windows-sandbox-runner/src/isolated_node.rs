@@ -443,7 +443,7 @@ pub(super) fn run(python: bool) -> Result<(), String> {
     getrandom::getrandom(&mut id).map_err(|_| "isolated_random_failed")?;
     let name = format!("kitecode.{:032x}", u128::from_le_bytes(id));
     let root = std::env::temp_dir().join(&name);
-    fs::create_dir(&root).map_err(|_| "isolated_temp_failed")?;
+    kite_windows_runner::private_dir::create(&root)?;
     let serving = req.service;
     let project = req.modules > 0;
     let initial_us = started.elapsed().as_micros();

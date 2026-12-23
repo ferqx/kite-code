@@ -24,14 +24,9 @@ use windows::Win32::Foundation::{CloseHandle, ERROR_BROKEN_PIPE, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
 };
-use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, OSVERSIONINFOW};
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 
-const WINDOWS_10_22H2_BUILD: u32 = 19_045;
-
-#[link(name = "ntdll")]
-extern "system" {
-    fn RtlGetVersion(version: *mut OSVERSIONINFOW) -> i32;
-}
+use kite_windows_runner::baseline::require_windows_10_22h2_or_later;
 
 fn main() {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
@@ -319,31 +314,6 @@ fn validate_runtime(request: &InvocationRequest) -> Result<PinnedExecutable, (i3
         }
         _ => Err((2, "shell runtime request invalid".to_string())),
     }
-}
-
-/// RtlGetVersion is used instead of the manifest-sensitive GetVersionEx API,
-/// so Windows 10 and Windows 11 report their actual build to the fail-closed
-/// compatibility check.
-fn require_windows_10_22h2_or_later() -> Result<(), String> {
-    let mut version = OSVERSIONINFOW {
-        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
-        ..Default::default()
-    };
-    let status = unsafe { RtlGetVersion(&mut version) };
-    if status < 0 {
-        return Err("windows_version_query_failed".to_string());
-    }
-    if !version_meets_windows_10_22h2_floor(version.dwMajorVersion, version.dwBuildNumber) {
-        return Err(format!(
-            "unsupported_windows_version: requires Windows 10 22H2 (10.0.{WINDOWS_10_22H2_BUILD}) or later, got {}.{}.{}",
-            version.dwMajorVersion, version.dwMinorVersion, version.dwBuildNumber
-        ));
-    }
-    Ok(())
-}
-
-fn version_meets_windows_10_22h2_floor(major: u32, build: u32) -> bool {
-    major >= 10 && build >= WINDOWS_10_22H2_BUILD
 }
 
 fn run_cleanup() -> i32 {
@@ -1403,14 +1373,6 @@ mod tests {
             FilesystemScope::FullAccess,
         ));
     }
-    #[test]
-    fn windows_10_api_floor_accepts_22h2_and_windows_11_builds() {
-        assert!(version_meets_windows_10_22h2_floor(10, 19_045));
-        assert!(version_meets_windows_10_22h2_floor(10, 26_200));
-        assert!(!version_meets_windows_10_22h2_floor(10, 19_044));
-        assert!(!version_meets_windows_10_22h2_floor(6, 9_999));
-    }
-
     #[test]
     fn network_authorized_environment_preserves_profile_paths_and_overlays_request_values() {
         let mut profile = std::collections::BTreeMap::new();

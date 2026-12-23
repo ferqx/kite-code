@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { defaultWindowsPathSecurity } from '../platform/windows-path-security';
 import { createProjectFiles } from '../tools/files';
 import {
   type LaunchIdentity,
@@ -58,11 +59,13 @@ function exclusiveSlot(prefix: string) {
       if (!slot) {
         const id = randomBytes(16).toString('hex');
         const dir = join(realpathSync.native(tmpdir()), prefix + id);
-        mkdirSync(dir, { mode: 0o700 });
+        if (process.platform === 'win32') defaultWindowsPathSecurity()!.createDirectory(dir, true);
+        else mkdirSync(dir, { mode: 0o700 });
         slot = { root: launchIdentity(dir), id, key };
       }
       const current = slot;
       verifyLaunchIdentities([current.root]);
+      defaultWindowsPathSecurity()?.verifyDirectory(current.root.canonical);
       let ended = false;
       return {
         root: current.root,
@@ -75,6 +78,7 @@ function exclusiveSlot(prefix: string) {
             if (!ok) await removeRuntimeTempAsync(current.root);
             else {
               verifyLaunchIdentities([current.root]);
+              defaultWindowsPathSecurity()?.verifyDirectory(current.root.canonical);
               idle = current;
               process.once('exit', dispose);
               timer = setTimeout(() => {

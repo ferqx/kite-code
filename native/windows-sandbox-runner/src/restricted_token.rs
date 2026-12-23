@@ -372,6 +372,28 @@ pub(crate) fn verify_offline_container(
     facts
 }
 
+pub(crate) fn primary_user_sid() -> Result<Vec<u32>, String> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+        .map_err(|_| "private_token_open")?;
+    let _owner = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let info = query_token_information(token, TokenUser).map_err(|_| "private_token_query")?;
+    if info.len() < size_of::<TOKEN_USER>() {
+        return Err("private_token_short".into());
+    }
+    let sid = unsafe { (*info.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    if sid.0.is_null() || !unsafe { IsValidSid(sid).as_bool() } {
+        return Err("private_sid_invalid".into());
+    }
+    let bytes = unsafe { windows::Win32::Security::GetLengthSid(sid) } as usize;
+    let mut copy = vec![0u32; bytes.div_ceil(4)];
+    unsafe {
+        std::ptr::copy_nonoverlapping(sid.0.cast::<u8>(), copy.as_mut_ptr().cast(), bytes);
+    }
+    Ok(copy)
+}
+
 fn query_token_information(
     token: HANDLE,
     class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,

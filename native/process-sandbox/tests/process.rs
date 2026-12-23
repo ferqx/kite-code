@@ -208,3 +208,36 @@ fn isolated_loopback_communication() {
     );
     resources.close().unwrap();
 }
+
+#[test]
+fn cancelled_preparation_and_failed_launch_do_not_poison_new_grants() {
+    let stop = AtomicBool::new(false);
+    let data = (0..64).map(|i| {
+        if i == 8 {
+            stop.store(true, Ordering::Release)
+        }
+        (i.to_string(), vec![1; 1024])
+    });
+    assert!(
+        matches!(Resources::prepare_cancellable("x","client",vec![1],data,&stop),Err(e) if e=="cancelled_during_prepare")
+    );
+    stop.store(false, Ordering::Release);
+    let mut bad = Resources::prepare("broken", "broken.exe", vec![0, 1, 2], []).unwrap();
+    let outcome = launch(&mut bad, "broken", 2, "read", &stop);
+    assert!(!matches!(outcome,Ok(ref r) if r.outcome==Outcome::Exit(0)));
+    bad.close().unwrap();
+    let mut fresh = prepare("recovered", 8);
+    assert_eq!(
+        launch(&mut fresh, "recovered", 8, "child", &stop)
+            .unwrap()
+            .outcome,
+        Outcome::Exit(17)
+    );
+    assert_eq!(
+        launch(&mut fresh, "recovered", 8, "read", &stop)
+            .unwrap()
+            .outcome,
+        Outcome::Exit(0)
+    );
+    fresh.close().unwrap();
+}
