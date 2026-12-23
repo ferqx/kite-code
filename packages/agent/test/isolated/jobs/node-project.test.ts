@@ -171,6 +171,49 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
   },
   60000,
 );
+// Compare both readers on the same owned files after measuring real cold
+// startup. Reverse the order on the second pair to limit warm-cache bias.
+async function compareCapture(root: string) {
+  const sample = async (capture: boolean) => {
+    const start = performance.now();
+    const reader = createProjectFiles({ root, strictReads: true, protectReads: true }, capture);
+    const signal = new AbortController().signal;
+    const hashes: string[] = [];
+    async function visit(path: string) {
+      let afterName: string | undefined;
+      do {
+        const page = await reader.list({ path, afterName, limit: 200 });
+        const names: string[] = [];
+        for (const item of page.entries) {
+          if (item.kind === 'directory') await visit(path + '/' + item.name);
+          else if (item.kind === 'file' && item.name.endsWith('.js')) names.push(item.name);
+        }
+        for (const file of await reader.readSiblings(path, names, signal, 128 * 1024 * 1024)) {
+          hashes.push(file.path + ' ' + file.baseline.hash);
+        }
+        afterName = page.next ?? undefined;
+      } while (afterName);
+    }
+    try {
+      await visit('node_modules/next/dist/client');
+    } finally {
+      await reader.close();
+    }
+    return { ms: Math.round(performance.now() - start), hashes };
+  };
+  const a = await sample(false),
+    b = await sample(true),
+    c = await sample(true),
+    d = await sample(false);
+  expect(a.hashes.length).toBeGreaterThan(100);
+  for (const run of [b, c, d]) expect(run.hashes).toEqual(a.hashes);
+  console.info(
+    'Capture paired files, standard ms, snapshot ms',
+    a.hashes.length,
+    (a.ms + d.ms) / 2,
+    (b.ms + c.ms) / 2,
+  );
+}
 const installed = process.env.KITE_TEST_NODE_PROJECT;
 for (const [cmd, marker] of [
   ['vite', 'vite-works'],
@@ -343,6 +386,7 @@ for (const [cmd, marker] of [
           expect((await stream.next()).value).toMatchObject({ result: { outcome: 'cancelled' } });
         }
         await expect(fetch(url)).rejects.toThrow();
+        if (cmd === 'vite') await compareCapture(root);
       } finally {
         removeTemporaryDirectory(root);
       }

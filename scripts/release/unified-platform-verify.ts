@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { matchesRunner } from './platform-runner';
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -69,6 +70,10 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
       )
   )
     errors.push('platform_missing_boundary_invalid');
+  const expectedRunner = process.env.QUALIFICATION_RUNNER_CLASS;
+  const hosted =
+    expectedRunner !== undefined ||
+    (object(value.github) && Object.hasOwn(value.github, 'runnerClass'));
   if (
     !closed(value.github, [
       'repository',
@@ -79,7 +84,17 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
       'workflowSha',
       'runId',
       'runAttempt',
+      ...(hosted ? ['runnerClass', 'osRelease', 'windowsProduct'] : []),
     ]) ||
+    (hosted &&
+      (!matchesRunner(
+        value.github.runnerClass,
+        value.platform,
+        value.arch,
+        value.github.osRelease,
+        value.github.windowsProduct,
+      ) ||
+        (expectedRunner !== undefined && expectedRunner !== value.github.runnerClass))) ||
     Object.values(value.github).some((item) => item !== null && !text(item))
   )
     errors.push('platform_github_binding_invalid');

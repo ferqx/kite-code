@@ -714,6 +714,25 @@ test('platform diagnostics and explicit promotion each require their original ve
   }
 });
 
+test('hosted diagnostics require both server builds and distinct runner classes', () => {
+  const path = '.github/workflows/platform-capability-probe.yml';
+  const source = readFileSync(resolve(import.meta.dir, '../../..', path), 'utf8');
+  for (const term of [
+    'windows-2022',
+    'windows-2025-x64-github-hosted',
+    'macos-15-arm64-github-hosted',
+    'verify-windows-product.ts',
+    'matrix.runner_class',
+  ]) {
+    const root = fixture();
+    put(root, path, source.replace(term, 'invalid'));
+    expect(
+      checkUnifiedFormalConsumers(root).violations.some(
+        (v) => v.code === 'formal-ci-platform-matrix',
+      ),
+    ).toBeTrue();
+  }
+});
 test('CI working-directory and command indirection cannot resolve an undeclared legacy workspace', () => {
   const root = fixture(),
     file = join(root, '.github/workflows/probe.yml');

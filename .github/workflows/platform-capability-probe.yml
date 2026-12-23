@@ -49,6 +49,8 @@ jobs:
         include:
           - os: macos-15
             runner_class: macos-15-arm64-github-hosted
+          - os: windows-2022
+            runner_class: windows-2022-x64-github-hosted
           - os: windows-2025
             runner_class: windows-2025-x64-github-hosted
     runs-on: ${{ matrix.os }}
@@ -59,7 +61,7 @@ jobs:
           bun-version: 1.4.4
       - if: runner.os == 'Windows'
         name: Record the native Windows product and build
-        run: bun scripts/release/verify-windows-product.ts server
+        run: bun scripts/release/verify-windows-product.ts ${{ matrix.os }}
       - if: runner.os == 'Windows'
         name: Verify Windows version floor, AppContainer identity, descendants and cleanup
         working-directory: native/windows-sandbox-runner

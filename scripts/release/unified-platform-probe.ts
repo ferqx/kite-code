@@ -18,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { runnerEvidence } from './platform-runner';
 
 type AcquireArtifactAccess = typeof import('@kite-ai/agent/artifact-access').acquireArtifactAccess;
 type VerifyTerminalRuntimeBundle =
@@ -77,6 +78,7 @@ export async function runUnifiedPlatformProbe(
     workflowSha: process.env.GITHUB_WORKFLOW_SHA ?? null,
     runId: process.env.GITHUB_RUN_ID ?? null,
     runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
+    ...runnerEvidence(),
   };
   const base = {
     version: 1,

@@ -6,18 +6,23 @@ import {
   minimumWindowsVersion,
   verifyWindowsBaseline,
 } from '../../../packages/agent/src/jobs/windows-baseline';
+import { matchesRunner } from '../../../scripts/release/platform-runner';
 import { verifyWindowsProduct } from '../../../scripts/release/verify-windows-product';
 
 test('desktop probes reject servers, older clients and mismatched desktop versions', () => {
   verifyWindowsProduct('win10', 1, 19045);
   verifyWindowsProduct('win11', 1, 22000);
-  verifyWindowsProduct('server', 3, 26100);
+  verifyWindowsProduct('windows-2025', 3, 26100);
+  verifyWindowsProduct('windows-2022', 3, 20348);
   for (const [name, product, build] of [
     ['win10', 1, 19044],
     ['win10', 1, 22000],
     ['win10', 3, 19045],
     ['win11', 3, 26100],
-    ['server', 1, 26100],
+    ['windows-2025', 1, 26100],
+    ['windows-2022', 3, 26100],
+    ['windows-2025', 3, 20348],
+    ['windows-2022', 1, 20348],
     ['win11', 1, 19045],
     ['win11', 1, NaN],
     ['win10', '1', 19045],
@@ -87,4 +92,20 @@ test('Windows shell preflight requires the declared native floor and a supported
     expect(() => verifyWindowsBaseline(declared, '10.0.26100')).toThrow(
       'windows_shell_asset_invalid',
     );
+});
+
+test('each hosted class must agree with the native OS and architecture', () => {
+  for (const [label, platform, arch, release, product] of [
+    ['windows-2022-x64-github-hosted', 'win32', 'x64', '10.0.20348', '3'],
+    ['windows-2025-x64-github-hosted', 'win32', 'x64', '10.0.26100', '3'],
+    ['macos-15-arm64-github-hosted', 'darwin', 'arm64', '24.6.0', null],
+  ] as const) {
+    expect(matchesRunner(label, platform, arch, release, product)).toBeTrue();
+    expect(matchesRunner(label, platform, arch, release, '1')).toBeFalse();
+    expect(matchesRunner(label, platform, arch, '10.0.19045', product)).toBeFalse();
+    expect(matchesRunner(label, platform, 'ia32', release, product)).toBeFalse();
+  }
+  expect(
+    matchesRunner('windows-2022-x64-github-hosted', 'win32', 'x64', '10.0.26100', '3'),
+  ).toBeFalse();
 });

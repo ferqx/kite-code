@@ -159,7 +159,7 @@ fail-closed result。host fallback 不是 isolation evidence，也不能改变 e
 ### Windows 10 API 兼容性基线
 
 [Agent Note 0074](../../.agents/notes/implemented/process/2026-08-08-windows-10-api-compatibility-baseline.md) 保留 Windows 10 22H2 (10.0.19045) 作为 API/build baseline。native startup gate 与 release
-manifest 会在低于该 baseline 时 fail closed。Windows 10 19045 与 Windows 11 客户端需独立验证。托管 windows-2025 为 Windows Server，只能作为服务器回归证据。该 baseline 不会让任一 Windows development backend 成为 production-qualified profile。
+manifest 会在低于该 baseline 时 fail closed。Windows 10 19045 与 Windows 11 客户端需独立验证。托管 windows-2022（20348）与 windows-2025（26100）为 Windows Server，只能作为服务器回归证据。该 baseline 不会让任一 Windows development backend 成为 production-qualified profile。
 
 [桌面验证](../../.github/workflows/windows-desktop-auto.yml)仅在默认分支手动选择 win10 或 win11。Runner 需为受信任工作流专用、单任务销毁的 x64 Windows 客户端，标签含 kite-ephemeral 与对应系统。预装 Rust、MSVC、Node、Git Bash、Python 和 Chrome，使用独立工作区与普通用户。不要将个人机器或允许不受信任 PR 的共享 Runner 接入。入口交叉核对系统报告的产品类型、构建号与运行时版本，客户端 19045 和 22000 以上分开记录。缺少对应机器、未运行或作业跳过均为未验证。该任务不产生正式资格。
 
@@ -402,9 +402,9 @@ canonical digest。静态 support matrix 当前为 `accepted_empty_support_set`�
 profile、composition root、runner image 或边界实现变化都需要新 evidence；只有记录已实施决定的 Agent Note
 与独立 release gate 才能加入非空生产支持项。
 
-GitHub-hosted evidence 还绑定 repository/head/ref/workflow ref/workflow SHA/run ID/attempt 与封闭
-runner class：`macos-15-arm64-github-hosted`、`ubuntu-24.04-x64-github-hosted`、
-`windows-2025-x64-github-hosted`。缺任一来源字段或未知 runner class 时 probe 直接失败；WSL2、
+托管诊断报告记录 repository/head/ref/workflow ref/workflow SHA/run ID/attempt。
+Platform Capability Probe 的 runner class 为 `macos-15-arm64-github-hosted`、`windows-2022-x64-github-hosted`、
+`windows-2025-x64-github-hosted`。探针核对 github-hosted 环境、真实架构、系统内核版本和 Windows 产品类型。独立验证器核对矩阵指定的类别与报告，构建号混用或未知类别时失败；WSL2、
 Docker 或 self-hosted 结果不能伪装成上述 class。
 
 workflow 还绑定 numeric repository ID，并在上传 artifact 前调用独立 verifier；expected source 来自
