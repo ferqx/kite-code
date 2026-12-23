@@ -28,18 +28,14 @@ fn main() {
     }
     let mode = args[1].as_str();
     if mode == "assets" {
-        let result = Command::new(env::current_exe().unwrap())
+        // Inherit the Job pipes. Opening a new NUL device is a separate permission.
+        let status = Command::new(env::current_exe().unwrap())
             .arg("read-selected")
-            .output()
+            .status()
             .unwrap();
-        if !result.status.success() {
+        if !status.success() {
             exit(43)
         }
-        println!(
-            "{}|{}",
-            env::current_dir().unwrap().display(),
-            String::from_utf8(result.stdout).unwrap()
-        );
         return;
     }
     if mode == "read-selected" {
@@ -51,7 +47,11 @@ fn main() {
         {
             exit(44)
         }
-        print!("{}", fs::read_to_string(dir.join(route)).unwrap());
+        println!(
+            "{}|{}",
+            env::current_dir().unwrap().display(),
+            fs::read_to_string(dir.join(route)).unwrap()
+        );
         return;
     }
     if mode == "streams" {
