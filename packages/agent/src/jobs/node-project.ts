@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { mkdir, readlink, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createWorkspaceFiles } from '../tools/files';
 import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
 
@@ -32,7 +32,33 @@ export async function projectInputs(
     entries = 0;
   // FILE_ID_INFO uses a volume serial; Bun's Windows lstat dev is a drive
   // index. Compare native identities from the same held Files owner.
-  async function walk(dir: string, depth: number, volume: string) {
+  // Only decode a link as a package edge. Never open its path or follow
+  // its target via the host filesystem. All content still goes through Files.
+  const visiting = new Set<string>();
+  async function packageLink(physical: string, logical: string, depth: number, volume: string) {
+    const name = logical.split('node_modules/').at(-1)!;
+    if (!/^(?:@[\w.-]+\/)?[\w.-]+$/u.test(name)) throw Error('project_link_invalid');
+    const link = join(root.canonical, physical);
+    const raw = await readlink(link);
+    const path = relative(root.canonical, resolve(dirname(link), raw))
+      .split(sep)
+      .join('/');
+    const match = /^node_modules\/\.pnpm\/([^/]+)\/node_modules\/(.+)$/u.exec(path);
+    if (!match || !segment.test(match[1]!) || !match[1]!.includes('@') || match[2] !== name)
+      throw Error('project_link_invalid');
+    if (visiting.has(path)) return;
+    visiting.add(path);
+    try {
+      await walk(path, depth, volume, logical);
+      if (!result.has(logical + '/package.json')) throw Error('project_link_invalid');
+      const peers = path.slice(0, -name.length - 1);
+      await walk(peers, depth + 1, volume, logical + '/node_modules', true);
+      if ((await readlink(link)) !== raw) throw Error('project_link_changed');
+    } finally {
+      visiting.delete(path);
+    }
+  }
+  async function walk(dir: string, depth: number, volume: string, dest = dir, peers = false) {
     if (depth > 32) throw Error('project_view_limit');
     let afterName: string | undefined;
     do {
@@ -43,12 +69,23 @@ export async function projectInputs(
         if (++entries > 30000) throw Error('project_view_limit');
         const name = item.name;
         if (!segment.test(name)) continue;
-        const path = dir ? dir + '/' + name : name;
+        const physical = dir ? dir + '/' + name : name;
+        const path = dest ? dest + '/' + name : name;
+        if (path.split('/').length > 33) throw Error('project_view_limit');
         const dep = path === 'node_modules' || path.startsWith('node_modules/');
         if (dep && !dependencies) continue;
+        if (dep && item.kind === 'symlink') {
+          await packageLink(physical, path, depth + 1, volume);
+          continue;
+        }
+        if (peers) {
+          if (item.kind === 'directory' && name.startsWith('@'))
+            await walk(physical, depth + 1, volume, path, true);
+          continue;
+        }
         if (item.kind === 'directory') {
           if (!dep && ['dist', 'coverage', 'out', 'build', 'venv'].includes(name)) continue;
-          await walk(path, depth + 1, volume);
+          await walk(physical, depth + 1, volume, path);
           continue;
         }
         if (
@@ -58,13 +95,14 @@ export async function projectInputs(
           continue;
         if (/(?:\.d\.ts|package-lock\.json)$/u.test(name)) continue;
         if (item.kind !== 'file') throw Error('project_view_invalid');
-        const { bytes, baseline } = await files.readBytes(path, {
+        const { bytes, baseline } = await files.readBytes(physical, {
           maxBytes: 12 * 1024 * 1024,
           signal,
         });
         size += bytes.length;
         if (size > budget || result.size >= 12000 || baseline.device !== volume)
           throw Error('project_view_limit');
+        if (result.has(path)) throw Error('project_package_conflict');
         result.set(path, bytes);
         if (!dep)
           digest.update(path).update('\0').update(createHash('sha256').update(bytes).digest());

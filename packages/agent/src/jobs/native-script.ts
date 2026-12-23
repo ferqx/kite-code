@@ -40,7 +40,7 @@ async function sendFrame(owner: Awaited<ReturnType<typeof ownedRunner>>, frame: 
     await owner.writeStdin(frame.subarray(offset, offset + 524288));
 }
 
-async function ownedRunner(runner: LaunchIdentity, python = false) {
+async function ownedRunner(runner: LaunchIdentity, python = false, projectTransfer = false) {
   const temp = realpathSync.native(tmpdir());
   const { SystemRoot, SystemDrive } = process.env;
   if (!SystemRoot || !SystemDrive) throw Error('script_environment_unavailable');
@@ -52,6 +52,7 @@ async function ownedRunner(runner: LaunchIdentity, python = false) {
       cwd: temp,
       env: { SystemRoot, SystemDrive, TEMP: temp, TMP: temp },
       stdin: 'pipe',
+      projectTransfer: projectTransfer ? true : undefined,
     });
   } catch (error) {
     if (error instanceof WindowsOwnedChildStartError) await error.cleanup;
@@ -68,7 +69,7 @@ export async function runWindows(
   project?: NodeProject,
   python = false,
 ) {
-  const owner = await ownedRunner(runner, python);
+  const owner = await ownedRunner(runner, python, !!project);
   const frame = frameFor({
     node: node.canonical,
     digest: node.digest,
@@ -358,7 +359,7 @@ async function transport(
   project?: NodeProject,
 ) {
   if (runner) {
-    const owner = await ownedRunner(runner);
+    const owner = await ownedRunner(runner, false, !!project);
     const diagnostics = collect(owner.stderr, 4096).catch(() => '');
     return {
       stdout: owner.stdout,

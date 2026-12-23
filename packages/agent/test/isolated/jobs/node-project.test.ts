@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test';
-import { linkSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   createPrivateText,
@@ -103,6 +110,47 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
   60000,
 );
 
+test.skipIf(!['win32', 'darwin'].includes(process.platform))(
+  'pnpm projects flatten local package edges and reject targets outside the virtual store',
+  async () => {
+    const root = temporaryDirectory('kite-pnpm-');
+    const links: string[] = [];
+    const edge = (at: string, to: string) => {
+      privateDirectory(join(at, '..'));
+      symlinkSync(to, at, process.platform === 'win32' ? 'junction' : 'dir');
+      links.push(at);
+    };
+    try {
+      const modules = join(root, 'node_modules');
+      const a = join(modules, '.pnpm', 'demo@1.0.0', 'node_modules', 'demo');
+      const b = join(modules, '.pnpm', '@test+lib@1.0.0', 'node_modules', '@test', 'lib');
+      for (const dir of [a, b]) {
+        privateDirectory(dir);
+        createPrivateText(join(dir, 'package.json'), '{}');
+      }
+      createPrivateText(join(a, 'index.js'), "module.exports=require('@test/lib')");
+      createPrivateText(join(b, 'index.js'), "module.exports='resolved'");
+      edge(join(modules, 'demo'), a);
+      edge(join(a, '..', '@test', 'lib'), b);
+      edge(join(b, '..', '..', 'demo'), a);
+      const signal = new AbortController().signal;
+      const view = await projectInputs(launchIdentity(root), [], signal);
+      expect(view.files.size).toBe(4);
+      expect(
+        await runtime().evaluate("console.log(require('demo'))", null, signal, {}, view.files),
+      ).toBe('resolved\n');
+      await expect(projectInputs(launchIdentity(root), [b], signal)).rejects.toThrow();
+      edge(join(modules, 'escape'), root);
+      await expect(projectInputs(launchIdentity(root), [], signal)).rejects.toThrow(
+        'project_link_invalid',
+      );
+    } finally {
+      for (const link of links.reverse()) unlinkSync(link);
+      removeTemporaryDirectory(root);
+    }
+  },
+  60000,
+);
 const installed = process.env.KITE_TEST_NODE_PROJECT;
 for (const [cmd, marker] of [
   ['vite', 'vite-works'],
@@ -160,6 +208,7 @@ for (const [cmd, marker] of [
         )?.access;
         expect(access).toEqual({ service: 'dev' });
         console.info('Starting isolated framework', cmd);
+        const start = performance.now();
         const handle = await startPreview(
           {} as JobDefinition,
           context(abort.signal),
@@ -171,6 +220,7 @@ for (const [cmd, marker] of [
         const first = (await stream.next()).value;
         if (first?.type !== 'output') throw Error('no service url');
         const url = first.content.trim();
+        console.info('Framework ready ms', cmd, Math.round(performance.now() - start));
         try {
           const [document, head] = await Promise.all([fetch(url), fetch(url, { method: 'HEAD' })]);
           expect(head.status).toBe(200);
@@ -178,6 +228,7 @@ for (const [cmd, marker] of [
           const page = await document.text();
           expect(page).toContain(marker);
           console.info('Received isolated page', cmd);
+          const update = performance.now();
           if (cmd === 'next dev') {
             expect(await (await fetch(url + 'about')).text()).toContain('next-typed');
             writeFileSync(
@@ -194,6 +245,11 @@ for (const [cmd, marker] of [
             writeFileSync(join(root, 'main.js'), "console.log('fresh-module')");
             expect(await (await fetch(url + 'main.js')).text()).toContain('fresh-module');
           }
+          console.info(
+            'Framework module and refresh ms',
+            cmd,
+            Math.round(performance.now() - update),
+          );
           expect((await fetch(url, { method: 'POST' })).status).toBe(404);
         } finally {
           abort.abort();
