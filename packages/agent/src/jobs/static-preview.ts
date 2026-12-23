@@ -293,7 +293,7 @@ export async function startPreview(
         ? reason instanceof Error && reason.message === 'file_baseline_conflict'
           ? 'file_baseline_conflict'
           : 'script_creation_unconfirmed'
-        : reason instanceof Error && /^(?:script|project)_[a-z_]+$/u.test(reason.message)
+        : reason instanceof Error && /^(?:script|project|file)_[a-z_]+$/u.test(reason.message)
           ? reason.message
           : 'script_failed';
     } finally {

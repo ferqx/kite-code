@@ -77,6 +77,11 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       ).toBeUndefined();
       const engine = runtime(),
         owners = new WeakMap<JobHandle, JobDefinition>();
+      // Exercise the raw transport separately from the public Job receipt, which
+      // deliberately omits interpreter diagnostics.
+      expect(
+        await engine.evaluate("console.log(require('fixture'))", null, signal, {}, snapshot.files),
+      ).toBe('installed\n');
       const handle = await startPreview(
         {} as JobDefinition,
         context(signal, 'none'),

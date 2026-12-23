@@ -180,7 +180,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           },
         });
         // The fixture has one match. Select-Object -First can stop rg early in PowerShell 5.1.
-        writeFileSync(
+        createPrivateText(
           join(workspace, 'package.json'),
           JSON.stringify({ name: 'inspection-fixture', hidden: 'not-selected' }),
         );

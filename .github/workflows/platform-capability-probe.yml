@@ -88,6 +88,7 @@ jobs:
           packages/agent/test/isolated/storage/build.test.ts
           apps/service/test/isolated/files-native-boundary.test.ts
       - name: Build Shell runtime and platform tools
+        id: shell_assets
         working-directory: packages/agent
         run: bun src/jobs/build-assets.ts dist
       - if: runner.os == 'macOS'
@@ -101,11 +102,6 @@ jobs:
           packages/agent/test/isolated/jobs/static-preview.test.ts
           packages/agent/test/isolated/permissions/text-sandbox.test.ts
           apps/service/test/isolated/sandbox-javascript.test.ts
-      - name: Windows Auto Shell dispatch
-        if: runner.os == 'Windows'
-        run: >-
-          bun test --parallel=1 --max-concurrency=1 --timeout=90000
-          apps/service/test/isolated/windows-shell-auto.test.ts
       - name: Install isolated framework test inputs without lifecycle scripts
         run: >-
           npm install --prefix "${{ runner.temp }}/kite-node-project" --ignore-scripts
@@ -116,6 +112,11 @@ jobs:
           TMP: ${{ runner.temp }}
           KITE_TEST_NODE_PROJECT: ${{ runner.temp }}/kite-node-project
         run: bun test packages/agent/test/isolated/jobs/node-project.test.ts
+      - name: Windows Auto Shell dispatch
+        if: runner.os == 'Windows' && !cancelled() && steps.shell_assets.outcome == 'success'
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=90000
+          apps/service/test/isolated/windows-shell-auto.test.ts
       - name: Native Files resource ownership and failure semantics
         working-directory: packages/agent/native/files
         run: cargo test --locked --lib

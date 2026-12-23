@@ -424,3 +424,5 @@ Windows 托管机的[诊断构建进程](../../scripts/release/platform-build.ts
 受管 Python 使用同一 AppContainer 和进程树约束。只接受可识别安装位置的 CPython，核验解释器、标准库子集与 DLL 内容，向私有目录传输有限资产。固定 python._pth 和隔离参数，不传递用户环境、site-packages 或 pip。缺失时不改走普通宿主进程。
 
 Windows Auto 在授权与实际派发时分别核对无附加参数的根目录 Node 入口。保持原始命令在授权摘要内，实际选择只读离线项目副本。Full、显式权限、其他工作目录和多命令不使用该自动转换。
+
+诊断流程在 Shell 资产就绪后分别运行真实项目和 Auto 会话。项目验证失败仍保留 Windows 会话的独立失败证据，任何失败仍然阻止该工作流通过。项目测试输入包括当前账户拥有的 package.json。
