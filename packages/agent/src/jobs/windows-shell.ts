@@ -673,7 +673,9 @@ async function createWindowsShellJobBackend(
       } catch (error) {
         throw new JobStartError(
           undefined,
-          error instanceof Error ? error.message : 'windows_shell_preparation_failed',
+          error instanceof Error && /^shell_scratch_[a-z_]+$/u.test(error.message)
+            ? error.message
+            : 'windows_shell_preparation_failed',
         );
       }
       const temp = realpathSync.native(mkdtempSync(join(options.controlBase, 'shell-')));

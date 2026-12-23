@@ -88,6 +88,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           });
           expect(result.exitCode, result.stderr.toString()).toBe(0);
         };
+        // Elevated CI creates .git as BUILTIN/Administrators by default.
+        // The restricted Bash token must see the real owner without a Git trust exception.
+        privateDirectory(join(workspace, '.git'));
         gitRun('init', '-q');
         writeFileSync(join(workspace, 'input.txt'), 'search-needle\n');
         writeFileSync(join(workspace, '.gitattributes'), '*.txt filter=side-effect\n');
