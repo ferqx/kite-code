@@ -255,6 +255,22 @@ export function createWorkspaceFiles(options: {
   /** Trusted host may apply the same deny scope to ordinary Tools as well as byte recovery. */
   protectReads?: boolean;
 }): WorkspaceFiles & NativeFileEditBatch {
+  const { readSiblings: _internal, ...files } = createProjectFiles(options);
+  return files;
+}
+
+// Internal project snapshot reader. No grouped reads are published to tools.
+export function createProjectFiles(
+  options: Parameters<typeof createWorkspaceFiles>[0],
+): WorkspaceFiles &
+  NativeFileEditBatch & {
+    readSiblings(
+      directory: string,
+      names: readonly string[],
+      signal: AbortSignal,
+      remaining: number,
+    ): Promise<FileByteSnapshot[]>;
+  } {
   const max = options.maxFileBytes;
   if (max !== undefined && (!Number.isSafeInteger(max) || max < 1)) fail('file_limit_invalid');
   if (options.protectedPaths !== undefined && !Array.isArray(options.protectedPaths))
@@ -415,7 +431,7 @@ export function createWorkspaceFiles(options: {
   }
   async function withReadParent<T>(
     path: string,
-    work: (parent: number, name: string) => Promise<T>,
+    work: (parent: number, name: string, verifyParents: () => void) => Promise<T>,
     strict = false,
   ): Promise<T> {
     check();
@@ -434,7 +450,10 @@ export function createWorkspaceFiles(options: {
         opened.push(fd);
         if (strict) io.verifyOwner(fd);
       }
-      result = await work(fd, parts.at(-1)!);
+      result = await work(fd, parts.at(-1)!, () => {
+        io.verifyOwner(rootFd);
+        for (const id of opened) io.verifyOwner(id);
+      });
     } catch (error) {
       failed = true;
       failure = error;
@@ -1054,7 +1073,74 @@ export function createWorkspaceFiles(options: {
   async function editBatch(input: FileEditBatchInput) {
     return write({ path: input.path, base: input.base, content: composeEditBatch(input).after });
   }
+  async function readPinnedBytes(
+    parent: number,
+    name: string,
+    path: string,
+    limit: number,
+    strict: boolean,
+    signal: AbortSignal,
+    checkpoint: ReturnType<typeof queryCheckpoint>,
+  ) {
+    const steps = readByteSteps(parent, name, path, limit, strict);
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        const step = steps.next();
+        if (step.done) {
+          signal.throwIfAborted();
+          check();
+          return step.value;
+        }
+        const pause = checkpoint();
+        if (pause) await pause;
+      }
+    } finally {
+      steps.return(undefined as never);
+    }
+  }
   return {
+    async readSiblings(directory, names, signal, remaining) {
+      signal.throwIfAborted();
+      if (!Number.isSafeInteger(remaining) || remaining < 0 || names.length > 200)
+        fail('file_limit_invalid');
+      const leaves = [...names];
+      if (!leaves.length) return [];
+      const paths = leaves.map((name) => {
+        const path = directory + '/' + name;
+        if (segments(name).length !== 1 || segments(path).join('/') !== path)
+          fail('file_path_invalid');
+        if (isProtected(path)) fail('file_path_protected');
+        return path;
+      });
+      return trackRead(() =>
+        withReadParent(
+          paths[0]!,
+          async (parent, _name, verifyParents) => {
+            const snapshots: FileByteSnapshot[] = [];
+            const checkpoint = queryCheckpoint(signal);
+            for (const [i, path] of paths.entries()) {
+              signal.throwIfAborted();
+              if (i) verifyParents();
+              const file = await readPinnedBytes(
+                parent,
+                leaves[i]!,
+                path,
+                Math.min(remaining, 12 * 1024 * 1024),
+                true,
+                signal,
+                checkpoint,
+              );
+              remaining -= file.bytes.length;
+              snapshots.push(file);
+            }
+            verifyParents();
+            return snapshots;
+          },
+          true,
+        ),
+      );
+    },
     relativePath(path) {
       if (
         typeof path !== 'string' ||
@@ -1124,25 +1210,8 @@ export function createWorkspaceFiles(options: {
         return trackRead(() =>
           withReadParent(
             path,
-            async (parent, name) => {
-              const steps = readByteSteps(parent, name, path, limit, strict),
-                checkpoint = queryCheckpoint(signal);
-              try {
-                for (;;) {
-                  signal.throwIfAborted();
-                  const step = steps.next();
-                  if (step.done) {
-                    signal.throwIfAborted();
-                    check();
-                    return step.value;
-                  }
-                  const pause = checkpoint();
-                  if (pause) await pause;
-                }
-              } finally {
-                steps.return(undefined as never);
-              }
-            },
+            (parent, name) =>
+              readPinnedBytes(parent, name, path, limit, strict, signal, queryCheckpoint(signal)),
             strict,
           ),
         );

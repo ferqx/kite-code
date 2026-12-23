@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { createWorkspaceFiles } from '../tools/files';
+import { createProjectFiles } from '../tools/files';
 import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
 
 export type NodeProject = Map<string, Uint8Array>;
@@ -19,7 +19,7 @@ export async function projectInputs(
     .map((p) => relative(root.canonical, p))
     .filter((p) => p && !isAbsolute(p) && p !== '..' && !p.startsWith('..' + sep))
     .map((p) => p.split(sep).join('/'));
-  const files = createWorkspaceFiles({
+  const files = createProjectFiles({
     root: root.canonical,
     expectedRootIdentity: { dev: root.device, ino: root.inode },
     strictReads: true,
@@ -67,6 +67,7 @@ export async function projectInputs(
       signal.throwIfAborted();
       const page = await files.list({ path: dir, afterName, limit: 200 });
       afterName = page.next ?? undefined;
+      const siblings: string[] = [];
       for (const item of page.entries) {
         if (++entries > 30000) throw Error('project_view_limit');
         const name = item.name;
@@ -100,6 +101,10 @@ export async function projectInputs(
           continue;
         if (/(?:\.d\.ts|package-lock\.json)$/u.test(name)) continue;
         if (item.kind !== 'file') throw Error('project_view_invalid');
+        if (dep) {
+          siblings.push(name);
+          continue;
+        }
         const { bytes, baseline } = await files.readBytes(physical, {
           maxBytes: 12 * 1024 * 1024,
           signal,
@@ -109,8 +114,18 @@ export async function projectInputs(
           throw Error('project_view_limit');
         if (result.has(path)) throw Error('project_package_conflict');
         result.set(path, bytes);
-        if (!dep)
-          digest.update(path).update('\0').update(createHash('sha256').update(bytes).digest());
+        digest.update(path).update('\0').update(createHash('sha256').update(bytes).digest());
+      }
+      if (siblings.length) {
+        if (result.size + siblings.length > 12000) throw Error('project_view_limit');
+        const batch = await files.readSiblings(dir, siblings, signal, budget - size);
+        for (const [i, file] of batch.entries()) {
+          const path = dest + '/' + siblings[i]!;
+          if (result.has(path) || file.baseline.device !== volume)
+            throw Error('project_package_conflict');
+          size += file.bytes.length;
+          result.set(path, file.bytes);
+        }
       }
     } while (afterName);
   }

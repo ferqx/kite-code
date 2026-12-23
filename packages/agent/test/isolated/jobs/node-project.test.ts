@@ -23,7 +23,7 @@ import { projectInputs } from '../../../src/jobs/node-project';
 import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
 import { automaticProject } from '../../../src/permissions/managed-script';
 import { parseShellCommandInput } from '../../../src/shell-input';
-import { createWorkspaceFiles } from '../../../src/tools/files';
+import { createProjectFiles, createWorkspaceFiles } from '../../../src/tools/files';
 
 function context(signal: AbortSignal, network = 'internet'): JobContext {
   return {
@@ -214,6 +214,18 @@ for (const [cmd, marker] of [
         expect(access).toEqual({ service: 'dev' });
         console.info('Starting isolated framework', cmd);
         const start = performance.now();
+        const launch = engine.openService!;
+        engine.openService = async (...args) => {
+          const staged = performance.now();
+          console.info('Framework capture ms', cmd, Math.round(staged - start), args[2]?.size);
+          const instance = await launch(...args);
+          console.info(
+            'Framework transport and boot ms',
+            cmd,
+            Math.round(performance.now() - staged),
+          );
+          return instance;
+        };
         const handle = await startPreview(
           {} as JobDefinition,
           context(abort.signal),
@@ -524,4 +536,40 @@ test.skipIf(!pnpm)(
     controller.abort();
   },
   240000,
+);
+
+test.skipIf(!['win32', 'darwin'].includes(process.platform))(
+  'sibling dependency reads hold one verified parent and enforce every leaf and aggregate budget',
+  async () => {
+    const root = temporaryDirectory('kite-package-group-');
+    const files = createProjectFiles({
+      root,
+      strictReads: true,
+      protectReads: true,
+      protectedPaths: ['lib/blocked.js'],
+    });
+    const signal = new AbortController().signal;
+    try {
+      privateDirectory(join(root, 'lib'));
+      for (const name of ['entry.js', 'peer.js', 'blocked.js'])
+        createPrivateText(join(root, 'lib', name), 'hello');
+      const read = (names: string[], remaining = 10) =>
+        files.readSiblings('lib', names, signal, remaining);
+      const pair = await read(['entry.js', 'peer.js']);
+      expect(pair.map((f) => f.path)).toEqual(['lib/entry.js', 'lib/peer.js']);
+      expect(pair[0]).toEqual(await files.readBytes('lib/entry.js', { maxBytes: 10 }));
+      await expect(read(['entry.js', 'peer.js'], 9)).rejects.toThrow();
+      for (const name of ['../peer.js', 'blocked.js', 'entry.js/', 'a/b'])
+        await expect(read(['entry.js', name])).rejects.toThrow();
+      linkSync(join(root, 'lib', 'peer.js'), join(root, 'lib', 'alias.js'));
+      await expect(read(['entry.js', 'peer.js'])).rejects.toThrow();
+      const cancel = new AbortController();
+      cancel.abort();
+      await expect(files.readSiblings('lib', ['entry.js'], cancel.signal, 10)).rejects.toThrow();
+      expect((await read(['entry.js'])).length).toBe(1);
+    } finally {
+      await files.close();
+      removeTemporaryDirectory(root);
+    }
+  },
 );

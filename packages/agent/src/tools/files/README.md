@@ -337,3 +337,5 @@ read 的 observation 另含 `excerpt:{text,truncated}`：仅取本次真实选�
 [Service 冷恢复回归](../../../../../apps/service/test/isolated/private-read-recovery.test.ts)使用独立进程的默认装配，在真实 SQLite 审核已结算、Files 尚未派发时 SIGKILL，再通过 HTTP 恢复：`approve_once`、`ask_user`、技术失败均因私有快照丢失明确失败，原／替换正文不进入请求、Store 或 Blob，也不新增读取执行或审核；原检查 owner 被破坏且公开 check 投影缺失时，恢复准入拒绝并保原 owner。该覆盖不包含尚未证明可达的同一目标多检查状态，不代替其他平台或真实客户端验收。
 
 [真实工作树冷恢复](../../../../../apps/service/test/isolated/worktree-read-recovery.test.ts)在 Auto 同一 Run 激活真实 linked worktree，后继 Model 和普通工作区读取已封存 epoch 1、尚未派发时 SIGKILL，再由 HTTP 恢复原读取执行并取得目标树字节；随后显式 exit 和新读取回到原根。原 Model 不重复调用，项目说明与 Files 同根，共享 Workspace 不改。此 macOS native 装配回归不包含 Shell 子进程执行；外部私有快照丢失仍按上一段失败，不借普通工作区恢复重建正文。
+
+项目快照内部可在一个持有的父目录上连续读取同页最多 200 个兄弟文件。逐项核对受保护路径、祖先身份、文件所有者、单链接和读前读后状态，共享取消信号和剩余字节预算。失败不返回部分结果。模型工具和公共 WorkspaceFiles 不公开该入口。
