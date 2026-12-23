@@ -75,7 +75,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         gitRun('config', '--local', 'diff.external', sideEffect);
 
         const user = join(profile.profilePath, 'config.jsonc');
-        writeFileSync(
+        createPrivateText(
           user,
           JSON.stringify({
             providers: {
@@ -85,7 +85,10 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 models: { unused: { options: { maxOutputTokens: 32, reasoningEffort: 'high' } } },
               },
             },
-            agent: { model: 'local:unused' },
+            agent: {
+              model: 'local:unused',
+              tools: { mode: 'selected', include: ['shell.execute', 'shell.read', 'shell.stop'] },
+            },
           }),
         );
         const assets = await windowsShellFixture();
@@ -285,7 +288,13 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             prepare: (context, identity) => prepareOutputDirectory(runtime, context, identity),
           },
           resolveRunConfiguration: async (input) => {
-            const selected = await host.resolveRunConfiguration!(input);
+            const selected = await host.resolveRunConfiguration!(input).catch((error: unknown) => {
+              console.error(
+                'Windows Shell binding failed',
+                error instanceof Error ? error.stack : 'unknown',
+              );
+              throw error;
+            });
             expect(selected.authorizationCheck).toBeUndefined();
             const request = {
               modelId: selected.modelId!,
@@ -334,6 +343,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           });
           const deadline = Date.now() + 40000;
           while (Date.now() < deadline) {
+            const start = await store.getCommand('start');
+            if (start?.status === 'rejected') throw Error(JSON.stringify(start.receipt));
             for (const card of (
               await store.listInteractions({ expectedStoreId, sessionId, state: 'pending' })
             ).interactions) {
@@ -469,7 +480,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       const readEffects = () =>
         existsSync(effect) ? readFileSync(effect, 'utf8').trimEnd().split(/\r?\n/u) : [];
       const userConfigurationPath = join(profile.profilePath, 'config.jsonc');
-      writeFileSync(
+      createPrivateText(
         userConfigurationPath,
         JSON.stringify({
           providers: {
@@ -479,7 +490,10 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
               models: { unused: {} },
             },
           },
-          agent: { model: 'local:unused' },
+          agent: {
+            model: 'local:unused',
+            tools: { mode: 'selected', include: ['shell.execute', 'shell.read', 'shell.stop'] },
+          },
         }),
       );
       const { runner } = await windowsShellFixture();
@@ -520,7 +534,13 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           prepare: (context, identity) => prepareOutputDirectory(runtime, context, identity),
         },
         resolveRunConfiguration: async (input) => {
-          const selected = await host.resolveRunConfiguration!(input);
+          const selected = await host.resolveRunConfiguration!(input).catch((error: unknown) => {
+            console.error(
+              'Windows Shell binding failed',
+              error instanceof Error ? error.stack : 'unknown',
+            );
+            throw error;
+          });
           let issued = false;
           const model: ModelAdapter = {
             async *stream(request) {
@@ -586,6 +606,8 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           const deadline = Date.now() + 10000;
           let cards = (await store.listInteractions(pending)).interactions;
           while (!cards.length && Date.now() < deadline) {
+            const start = await store.getCommand(commandId);
+            if (start?.status === 'rejected') throw Error(JSON.stringify(start.receipt));
             await Bun.sleep(20);
             cards = (await store.listInteractions(pending)).interactions;
           }

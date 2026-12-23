@@ -361,7 +361,10 @@ export async function fixture(
                   KITE_DOCUMENTS_BUN: process.execPath,
                   OFFICECLI_SKIP_UPDATE: '1',
                 }
-              : { PATH: '/usr/bin:/bin', FIXED_VALUE: 'trusted-fixed' },
+              : {
+                  PATH: '/Applications/Xcode.app/Contents/Developer/usr/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin',
+                  FIXED_VALUE: 'trusted-fixed',
+                },
             supervisorPath:
               windows?.canonical ??
               (options.badAsset ? join(root, 'absent-guardian.js') : built.outputs[0]!.path),

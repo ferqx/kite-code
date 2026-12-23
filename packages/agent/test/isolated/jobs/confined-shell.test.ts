@@ -497,7 +497,8 @@ macTest(
       outdir: join(f.root, 'artifact'),
       target: 'bun',
       splitting: true,
-      packages: 'external',
+      packages: 'bundle',
+      external: ['@kite-ai/agent'],
     });
     expect(built.success).toBe(true);
     const asset = await Bun.build({
@@ -509,7 +510,9 @@ macTest(
     expect(asset.success).toBe(true);
     const leaf = (await import(join(f.root, 'artifact/jobs/shell.js'))) as {
       createMacosConfinedShellJob: typeof createMacosConfinedShellJob;
+      shellSupervisorAsset(): string;
     };
+    expect(leaf.shellSupervisorAsset()).toBe(asset.outputs[0]!.path);
     const job = leaf.createMacosConfinedShellJob({ ...f.options, supervisorPath: undefined });
     expect((await run(job, 'printf complete-built')).output).toBe('complete-built');
     rmSync(join(f.root, 'artifact/platform/process/shell-supervisor.js'));

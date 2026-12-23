@@ -1815,7 +1815,7 @@ for (const mode of ['auto', 'full', 'accept_edits'] as const)
         f.a.command(`set -e
 printf hello > '${output}'
 if printf no > '${sibling}';then exit 2;fi
-/usr/bin/python3 - <<'PY'
+python3 - <<'PY'
 import socket
 socket.create_connection(('127.0.0.1',${address.port}),timeout=2).close()
 try: socket.socket().bind(('0.0.0.0',0))
