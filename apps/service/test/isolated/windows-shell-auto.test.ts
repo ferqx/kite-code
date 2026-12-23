@@ -281,6 +281,32 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         createPrivateText(join(data, 'route'), '运行时 data.txt');
         createPrivateText(join(data, '运行时 data.txt'), 'selected');
         const projectCommand = './worker.exe assets';
+        // The workspace already has a persistent capability SID from prior Jobs.
+        // Compare its owner and DACL around this Job, including inherited flags.
+        function workspaceSecurity() {
+          const result = Bun.spawnSync(
+            [
+              join(
+                process.env.SystemRoot ?? process.env.SYSTEMROOT!,
+                'System32',
+                'WindowsPowerShell',
+                'v1.0',
+                'powershell.exe',
+              ),
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              '$ErrorActionPreference="Stop"; (Get-Acl -LiteralPath .).Sddl',
+            ],
+            { cwd: workspace },
+          );
+          expect(result.exitCode, result.stderr.toString()).toBe(0);
+          const sddl = result.stdout.toString().trim();
+          expect(sddl).toContain('D:');
+          return sddl;
+        }
+        let beforeWorker: string | undefined;
+        let afterWorker: string | undefined;
         const generic = [
           'tar.exe -cf from-cli.tar input.txt',
           'hostname.exe',
@@ -342,6 +368,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             });
             const command = commands[index++];
             if (command !== undefined) {
+              if (command === projectCommand) beforeWorker = workspaceSecurity();
+              if (commands[index - 2] === projectCommand) afterWorker = workspaceSecurity();
               if (command === local && commands[index - 2] === local) {
                 verifyPrivateView();
                 writeFileSync(join(view, 'route'), 'second.dat');
@@ -629,7 +657,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           expect(readFileSync(join(data, 'route'), 'utf8')).toBe('运行时 data.txt');
           expect(existsSync(join(workspace, 'unexpected'))).toBeFalse();
           const security = defaultWindowsPathSecurity()!;
-          security.verifyDirectory(workspace);
+          expect(beforeWorker).toBeDefined();
+          expect(afterWorker).toBe(beforeWorker);
           security.verifyDirectory(data);
           security.verifyFile(join(workspace, 'worker.exe'));
           security.verifyFile(join(data, 'route'));
