@@ -330,3 +330,13 @@ Service 和原生 Job 组 88 项通过、4 项 Windows 专用测试跳过。权�
 - 原生入口支持 `kite run task.cjs`，或带精确文件声明的 `node task.js` 和 `node task.cjs`。QuickJS 继续处理 `kite run task.js`。宿主经标准输入交付代码和数据，脚本无法借代理向外申请追加权限。双方都要求系统安装可信 Node。
 - `node server.js` 搭配 `access.service` 的 dev 值可处理宿主网址下的 GET 与 HEAD。`kite dev dist --node` 处理静态目录及 api/ JSON。常驻 Node 使用原生 HTTP 解析器及双工流，宿主消费响应体并筛选类型和状态，丢弃来宾设置的 Cookie。源文件改变时先等待旧进程停止。宿主负责绑定回环地址和取消。
 - 两个平台都可用单次 GET 访问已授权的回环或公网 HTTPS 目标。外部文件按准确路径和父目录绑定，排他发布一个文本结果。这些能力不等于给通用 Shell 开放路径、监听或网络。依赖项目模块、任意解释器、WebSocket 与框架热更新不属于已验证的单文件入口。
+
+### 原生回归记录
+
+[同一版本两端对照](https://github.com/ferqx/kite-code/actions/runs/51242942377)的 macOS 15 通过 47 项 Files 和 19 项沙箱与网络测试，Windows 2025 通过 52 项 Files 和 14 项适用沙箱与网络测试。差异含 5 项 macOS 专用 Service 测试，Windows 另行运行 PowerShell、Git Bash 完整会话。两端均跑了真实 Node、管道请求、离线限制、输出超限、取消、外部目标竞争与回环拒绝。
+
+[追加清理验证的 Windows 记录](https://github.com/ferqx/kite-code/actions/runs/51243622053/job/158285770361)中，52 项 Files、15 项适用沙箱与网络、4 项 Windows Shell、14 项 Rust Files、5 项 AppContainer 和 80 项适用公共契约均通过。服务连续三次启动、请求、关闭，旧实例不再接收调用。之前一次关闭返回清理未知，现保留明确的进程退出与 Job 清空双重检查，不在未知状态重放脚本。
+
+每种 Windows Shell 的 12 项受管日常任务均未生成审批卡，包括查询、文本创建、两种离线脚本、服务启动与终止。另有 6 项需要人答。四项未受管脚本允许一次、拒绝三次，另两项分别只授权一个外部输入输出组合和一个回环 GET。无审批模型调用。这是固定场景统计，不能外推日常打断率。
+
+本机 macOS 公共契约 178 项通过。云端额外发现文档助手缺失与 Homebrew SQLite 身份不匹配，补齐构建后本机复验真实 PPTX 与搬迁两项通过。Windows 诊断构建在 SQLite 编译后仍返回 artifact_scope_denied，未生成正式资格报告。以上仅说明受管入口及已执行用例，不代表一般原生进程、完整框架或发布平台均已通过。
