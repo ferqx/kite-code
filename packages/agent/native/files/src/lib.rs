@@ -68,6 +68,12 @@ pub struct DirectoryEntry {
 }
 
 #[napi(object)]
+pub struct ProjectDirectory {
+    pub stamp: String,
+    pub entries: Option<Vec<DirectoryEntry>>,
+}
+
+#[napi(object)]
 pub struct ProjectLeaf {
     pub stamp: String,
     pub length: u32,
@@ -116,6 +122,30 @@ impl NativeFiles {
         strict: bool,
     ) -> Result<u32> {
         self.owner.open_at(parent, name, kind, strict)
+    }
+    // A hit only skips enumeration. Every leaf must still be opened and
+    // checked against the current owner, policy, identity and content stamp.
+    #[napi]
+    pub fn project_directory(&mut self, parent: u32, expected: String) -> Result<ProjectDirectory> {
+        let stamp = |owner: &mut Owner| -> Result<String> {
+            owner.verify_root()?;
+            owner.verify_owner(parent)?;
+            let s = owner.stat(parent)?;
+            if s.kind != "directory" {
+                return Err(fail("file_changed"));
+            }
+            Ok(format!("{}:{}:{}:{}:{}:{}", s.dev, s.ino, s.size, s.nlink, s.mtime_ns, s.ctime_ns))
+        };
+        let before = stamp(&mut self.owner)?;
+        let entries = if before == expected {
+            None
+        } else {
+            Some(self.owner.list_at(parent, Some(30000))?)
+        };
+        if before != stamp(&mut self.owner)? {
+            return Err(fail("file_changed"));
+        }
+        Ok(ProjectDirectory { stamp: before, entries })
     }
     #[napi]
     pub fn read_project_siblings(

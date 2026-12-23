@@ -1083,3 +1083,70 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
     }
   },
 );
+
+test.skipIf(!['win32', 'darwin'].includes(process.platform))(
+  'generic script checks directory reuse and leaf invalidation across isolated launches',
+  async () => {
+    const root = temporaryDirectory('kite-resource-');
+    const dir = join(root, 'node_modules', 'demo');
+    const signal = new AbortController().signal;
+    const engine = runtime();
+    try {
+      privateDirectory(dir);
+      const main = join(root, 'main.js');
+      const entry = join(dir, 'index.js');
+      createPrivateText(main, "console.log(require('demo'))");
+      createPrivateText(entry, "module.exports='alpha'");
+      for (let i = 0; i < 410; i++)
+        createPrivateText(join(dir, i + '.js'), '//' + 'x'.repeat(4094));
+      const capture = (blocked: string[] = [], active = signal) =>
+        projectInputs(launchIdentity(root), blocked, active, true, false, 'main.js', 'session');
+      async function run(phase: string, expected: string) {
+        const start = performance.now();
+        const snapshot = await capture();
+        const captured = performance.now();
+        expect(
+          await engine.evaluate("require('./main.js')", null, signal, {}, snapshot.files),
+        ).toBe(expected + '\n');
+        const metrics = projectMeasurements(snapshot.files)!;
+        console.log(
+          'Generic lifecycle',
+          JSON.stringify({
+            phase,
+            ms: Math.round(performance.now() - start),
+            capture: Math.round(captured - start),
+            ...metrics,
+          }),
+        );
+        expect(metrics.copiedFiles).toBe(411);
+        return metrics;
+      }
+      const first = await run('cold', 'alpha');
+      expect(first.scanned).toBe(412);
+      const warm = await run('restart', 'alpha');
+      expect(warm.scanned).toBe(0);
+      expect(warm.indexed).toBe(412);
+      expect(warm.readBytes).toBe(0);
+      writeFileSync(main, "console.log('v2'+require('demo'))");
+      expect((await run('source', 'v2alpha')).readFiles).toBe(0);
+      writeFileSync(entry, "module.exports='bravo'");
+      expect((await run('dependency', 'v2bravo')).readFiles).toBe(1);
+      const extra = join(dir, 'extra.js');
+      createPrivateText(extra, '//extra');
+      expect((await capture()).files.has('node_modules/demo/extra.js')).toBeTrue();
+      unlinkSync(extra);
+      expect((await capture()).files.has('node_modules/demo/extra.js')).toBeFalse();
+      const restricted = await capture([entry]);
+      expect(restricted.metrics?.indexed).toBe(0);
+      expect(restricted.files.has('node_modules/demo/index.js')).toBeFalse();
+      const controller = new AbortController();
+      const pending = capture([], controller.signal);
+      controller.abort();
+      await expect(pending).rejects.toThrow();
+      expect((await capture()).metrics?.hits).toBe(0);
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  60000,
+);

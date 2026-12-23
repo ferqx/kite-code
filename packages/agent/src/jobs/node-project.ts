@@ -12,6 +12,7 @@ const measurements = new WeakMap<
   NodeProject,
   {
     scanned: number;
+    indexed: number;
     readBytes: number;
     readFiles: number;
     hits: number;
@@ -116,14 +117,12 @@ export async function projectInputs(
   }
   async function walk(dir: string, depth: number, volume: string, dest = dir, peers = false) {
     if (depth > 32) throw Error('project_view_limit');
-    let afterName: string | undefined;
-    do {
+    signal.throwIfAborted();
+    const listing = files.projectEntries(dir);
+    for (let offset = 0; offset < listing.length; offset += 200) {
       signal.throwIfAborted();
-      const page = await files.list({ path: dir, afterName, limit: 200 });
-      afterName = page.next ?? undefined;
       const siblings: string[] = [];
-      for (const item of page.entries) {
-        if (snapshot && dir.startsWith('node_modules')) snapshot.metrics.scanned++;
+      for (const item of listing.slice(offset, offset + 200)) {
         if (++entries > 30000) throw Error('project_view_limit');
         const name = item.name;
         if (!segment.test(name)) continue;
@@ -224,7 +223,7 @@ export async function projectInputs(
             captured.set(dir + '/' + siblings[i]!, file.bytes);
         }
       }
-    } while (afterName);
+    }
   }
   try {
     const identity = await files.inspectRootIdentity!();

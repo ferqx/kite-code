@@ -256,7 +256,11 @@ export function createWorkspaceFiles(options: {
   /** Trusted host may apply the same deny scope to ordinary Tools as well as byte recovery. */
   protectReads?: boolean;
 }): WorkspaceFiles & NativeFileEditBatch {
-  const { readSiblings: _internal, ...files } = createProjectFiles(options);
+  const {
+    readSiblings: _internal,
+    projectEntries: _entries,
+    ...files
+  } = createProjectFiles(options);
   return files;
 }
 
@@ -267,6 +271,7 @@ export function createProjectFiles(
   snapshot?: ProjectSnapshot,
 ): WorkspaceFiles &
   NativeFileEditBatch & {
+    projectEntries(path: string): FileEntry[];
     readSiblings(
       directory: string,
       names: readonly string[],
@@ -963,9 +968,13 @@ export function createProjectFiles(
     const parts = segments(path);
     const sentinel = [...parts, '.kite-list-sentinel'].join('/');
     const list = (parent: number) => {
-      const result = io
-        .listAt(parent)
-        .filter((entry) => !protectReads || !isProtected([...parts, entry.name].join('/')));
+      const listing =
+        snapshot && (path === 'node_modules' || path.startsWith('node_modules/'))
+          ? snapshot.directory(path, io, parent)
+          : io.listAt(parent);
+      const result = listing.filter(
+        (entry) => !protectReads || !isProtected([...parts, entry.name].join('/')),
+      );
       return result.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     };
     if (!cursor) return withParent(sentinel, list);
@@ -1148,6 +1157,7 @@ export function createProjectFiles(
     }
   }
   return {
+    projectEntries: entries,
     async readSiblings(directory, names, signal, remaining) {
       signal.throwIfAborted();
       if (!Number.isSafeInteger(remaining) || remaining < 0 || names.length > 200)

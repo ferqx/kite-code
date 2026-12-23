@@ -24,6 +24,13 @@ export interface WorkspaceFileIo {
     kind: 'directory' | 'create-directory' | 'read' | 'temporary',
     strict?: boolean,
   ): number;
+  projectDirectory?(
+    parent: number,
+    expected: string,
+  ): {
+    stamp: string;
+    entries?: ReturnType<WorkspaceFileIo['listAt']> | null;
+  };
   readProjectSiblings?(
     directories: number[],
     names: string[],

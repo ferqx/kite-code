@@ -27,6 +27,7 @@ interface NativeOwner {
   stat(id: number): NativeStat;
   verifyOwner(id: number): void;
   openAt(parent: number, name: string, kind: string, strict: boolean): number;
+  projectDirectory?: WorkspaceFileIo['projectDirectory'];
   readProjectSiblings?: WorkspaceFileIo['readProjectSiblings'];
   read(id: number, length: number): Uint8Array;
   write(id: number, bytes: Uint8Array): void;
@@ -150,6 +151,12 @@ export function createNativeWorkspaceFileIo(
       kind: 'directory' | 'create-directory' | 'read' | 'temporary',
       strict = false,
     ) => native(() => owner.openAt(parent, name, kind, strict)),
+    ...(typeof owner.projectDirectory === 'function'
+      ? {
+          projectDirectory: (parent: number, expected: string) =>
+            native(() => owner.projectDirectory!(parent, expected)),
+        }
+      : {}),
     ...(process.platform === 'win32' && typeof owner.readProjectSiblings === 'function'
       ? {
           readProjectSiblings(
