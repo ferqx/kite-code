@@ -67,6 +67,24 @@ jobs:
         run: bun run scripts/release/prepare-windows-native-ci.ts
       - name: Build MCP runtime assets
         run: bun packages/agent/src/mcp/build-assets.ts packages/agent/dist
+      - name: Actual Files tools and relocated Node-API companion
+        env:
+          # Win32 file handles resolve 8.3 aliases to long paths. Use the runner's
+          # canonical scratch directory for the fixture subprocesses too.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=30000
+          packages/agent/test/isolated/files/native-addon.test.ts
+          packages/agent/test/isolated/files/native-packaged.test.ts
+          packages/agent/test/isolated/files/native-path-lifetime.test.ts
+          packages/agent/test/isolated/files/windows.test.ts
+          packages/agent/test/isolated/files/external-file-reads.test.ts
+          packages/agent/test/isolated/files/tool-paths.test.ts
+          packages/agent/test/isolated/files/recovery-primitives.test.ts
+          packages/agent/test/isolated/file-checkpoints/capture.test.ts
+          packages/agent/test/isolated/storage/build.test.ts
+          apps/service/test/isolated/files-native-boundary.test.ts
       - name: Prepare isolated JavaScript runtime
         run: bun apps/service/src/trace-extensions/engine/build-assets.ts apps/service/dist
       - name: Build Shell runtime and platform tools
@@ -86,19 +104,6 @@ jobs:
       - name: Native Files resource ownership and failure semantics
         working-directory: packages/agent/native/files
         run: cargo test --locked --lib
-      - name: Actual Files tools and relocated Node-API companion
-        run: >-
-          bun test --parallel=1 --max-concurrency=1 --timeout=30000
-          packages/agent/test/isolated/files/native-addon.test.ts
-          packages/agent/test/isolated/files/native-packaged.test.ts
-          packages/agent/test/isolated/files/native-path-lifetime.test.ts
-          packages/agent/test/isolated/files/windows.test.ts
-          packages/agent/test/isolated/files/external-file-reads.test.ts
-          packages/agent/test/isolated/files/tool-paths.test.ts
-          packages/agent/test/isolated/files/recovery-primitives.test.ts
-          packages/agent/test/isolated/file-checkpoints/capture.test.ts
-          packages/agent/test/isolated/storage/build.test.ts
-          apps/service/test/isolated/files-native-boundary.test.ts
       - name: Current public boundary and fail-closed contracts
         run: >-
           bun test --parallel=1 --max-concurrency=1

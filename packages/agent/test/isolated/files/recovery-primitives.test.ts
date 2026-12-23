@@ -3,24 +3,25 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   linkSync,
-  mkdirSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildNativeFilesFixture } from '../../../../../tests/fixtures/build-tool-environment';
+import {
+  createPrivateText,
+  privateDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createFileTools, createWorkspaceFiles } from '../../../src/files';
 
 const budget = { maxBytes: 1024 * 1024 };
 function fixture(protectedPaths: string[] = []) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-recovery-')));
+  const root = temporaryDirectory('kite-files-recovery-');
   const files = createWorkspaceFiles({ root, protectedPaths });
   return {
     root,
@@ -50,7 +51,7 @@ test('trusted byte primitives preserve binary, BOM/CRLF and full baseline withou
       Buffer.from([0, 255, 128, 13, 10]),
       Buffer.alloc(70000, 231),
     ]);
-    writeFileSync(join(f.root, 'data'), original);
+    createPrivateText(join(f.root, 'data'), original);
     const snapshot = await f.files.readBytes('data', budget);
     expect(Buffer.from(snapshot.bytes)).toEqual(original);
     expect(snapshot.baseline.hash).toBe(createHash('sha256').update(original).digest('hex'));
@@ -98,7 +99,7 @@ test('trusted byte primitives preserve binary, BOM/CRLF and full baseline withou
 test('finite budgets, current content and inode CAS reject without publication', async () => {
   const f = fixture();
   try {
-    writeFileSync(join(f.root, 'data'), Buffer.from([0, 1, 2, 3]));
+    createPrivateText(join(f.root, 'data'), Buffer.from([0, 1, 2, 3]));
     const original = await f.files.readBytes('data', budget);
     await denied(f.files.readBytes('data', { maxBytes: 3 }), 'file_too_large');
     for (const maxBytes of [0, -1, NaN, Infinity, 1.5])
@@ -117,7 +118,7 @@ test('finite budgets, current content and inode CAS reject without publication',
       f.files.restore({ path: 'data', bytes: original.bytes, base: original.baseline, ...budget }),
       'file_baseline_conflict',
     );
-    writeFileSync(join(f.root, 'other'), original.bytes);
+    createPrivateText(join(f.root, 'other'), original.bytes);
     renameSync(join(f.root, 'other'), join(f.root, 'data'));
     await denied(
       f.files.remove({ path: 'data', base: original.baseline, ...budget }),
@@ -140,11 +141,11 @@ test('finite budgets, current content and inode CAS reject without publication',
 test('root, protected component prefixes, unsafe paths, symlinks, hardlinks and directories remain closed', async () => {
   const f = fixture(['protected', '.git']);
   try {
-    mkdirSync(join(f.root, 'protected'));
-    mkdirSync(join(f.root, '.git'));
-    mkdirSync(join(f.root, 'dir'));
-    writeFileSync(join(f.root, 'protected', 'data'), 'secret');
-    writeFileSync(join(f.root, '.gitignore'), 'plain');
+    privateDirectory(join(f.root, 'protected'));
+    privateDirectory(join(f.root, '.git'));
+    privateDirectory(join(f.root, 'dir'));
+    createPrivateText(join(f.root, 'protected', 'data'), 'secret');
+    createPrivateText(join(f.root, '.gitignore'), 'plain');
     const ok = await f.files.readBytes('.gitignore', budget);
     expect(ok.baseline.size).toBe(5);
     for (const path of ['protected', 'protected/data', '.git/config']) {
@@ -196,7 +197,7 @@ test('original Workspace identity and explicit host size bound survive new primi
   const f = fixture();
   const moved = `${f.root}-moved`;
   try {
-    writeFileSync(join(f.root, 'data'), 'original');
+    createPrivateText(join(f.root, 'data'), 'original');
     const baseline = (await f.files.readBytes('data', budget)).baseline;
     const limited = createWorkspaceFiles({ root: f.root, maxFileBytes: 2 });
     try {
@@ -212,8 +213,8 @@ test('original Workspace identity and explicit host size bound survive new primi
       expect(existsSync(moved)).toBe(false);
     } else {
       renameSync(f.root, moved);
-      mkdirSync(f.root);
-      writeFileSync(join(f.root, 'data'), 'foreign');
+      privateDirectory(f.root);
+      createPrivateText(join(f.root, 'data'), 'foreign');
       await denied(f.files.readBytes('data', budget), 'file_root_changed');
       await denied(
         f.files.restore({ path: 'data', bytes: Buffer.from('bad'), base: baseline, ...budget }),
@@ -411,7 +412,7 @@ test('parent creation races, access denial and unknown handles keep accurate out
 });
 
 test('built public byte leaf executes outside the source tree with exact restore/remove facts', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-built-files-recovery-')));
+  const root = temporaryDirectory('kite-built-files-recovery-');
   try {
     const entry = fileURLToPath(new URL('../../../src/files.ts', import.meta.url));
     const built = join(root, 'files.js');
@@ -421,6 +422,7 @@ test('built public byte leaf executes outside the source tree with exact restore
     );
     expect(build.exitCode, build.stderr.toString()).toBe(0);
     await buildNativeFilesFixture(root);
+    privateDirectory(join(root, 'workspace'));
     const child = Bun.spawnSync(
       [
         process.execPath,
@@ -428,7 +430,7 @@ test('built public byte leaf executes outside the source tree with exact restore
         `
       import {readFileSync, mkdirSync} from 'node:fs';
       const {createWorkspaceFiles}=await import(${JSON.stringify(pathToFileURL(built).href)});
-      mkdirSync('workspace');
+
       const files=createWorkspaceFiles({root:process.cwd()+'/workspace'});
       const bytes=Buffer.from([239,187,191,13,10,0,255,128]);
       try {

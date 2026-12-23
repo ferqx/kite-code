@@ -19,7 +19,7 @@ import {
 
 export { privateDirectory };
 
-export function createPrivateText(path: string, text: string) {
+export function createPrivateText(path: string, text: string | Uint8Array) {
   defaultWindowsPathSecurity()?.createFile(path);
   writeFileSync(path, text, { mode: 0o600 });
 }

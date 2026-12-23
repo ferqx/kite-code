@@ -1,18 +1,15 @@
 import { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
-import {
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../../src';
 import { createArtifactStore } from '../../../../src/artifacts';
 import type { Extension, ReadContext } from '../../../../src/extensions';
@@ -50,15 +47,15 @@ export async function fixture(
     | 'lazy'
     | 'lazy-close' = 'normal',
 ) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-checkpoint-capture-')));
+  const root = temporaryDirectory('kite-checkpoint-capture-');
   const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
+  privateDirectory(workspace);
   const original = Buffer.from(`\uFEFF${'完整预像\r\n'.repeat(40000)}`);
-  writeFileSync(join(workspace, 'original.txt'), original);
+  createPrivateText(join(workspace, 'original.txt'), original);
   const alternate = join(root, 'alternate');
-  mkdirSync(alternate);
+  privateDirectory(alternate);
   const alternateOriginal = Buffer.from('alternate preimage\r\n');
-  writeFileSync(join(alternate, 'original.txt'), alternateOriginal);
+  createPrivateText(join(alternate, 'original.txt'), alternateOriginal);
   let selectedRoot = workspace,
     rootEpoch = '0';
   const capturedRoots = new Map<
@@ -593,7 +590,7 @@ export async function fixture(
       await checkpoint.close();
       await artifacts.close();
       await locks.close();
-      rmSync(root, { recursive: true, force: true });
+      removeTemporaryDirectory(root);
     },
   };
 }

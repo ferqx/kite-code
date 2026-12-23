@@ -1,21 +1,15 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, linkSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import { createFileTools, createWorkspaceFiles } from '../../../src/files';
@@ -26,12 +20,12 @@ const nativeTest = process.platform === 'win32' ? test : test.skip;
 const hash = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex');
 const budget = { maxBytes: 1024 * 1024 };
 function fixture(protectedPaths: string[] = []) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-windows-files-')));
+  const root = temporaryDirectory('kite-windows-files-');
   let files: ReturnType<typeof createWorkspaceFiles>;
   try {
     files = createWorkspaceFiles({ root, protectedPaths, protectReads: true });
   } catch (error) {
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
     throw error;
   }
   return {
@@ -39,7 +33,7 @@ function fixture(protectedPaths: string[] = []) {
     files,
     async close() {
       await files.close();
-      rmSync(root, { recursive: true, force: true });
+      removeTemporaryDirectory(root);
     },
   };
 }
@@ -126,9 +120,9 @@ nativeTest(
 nativeTest(
   'Windows ordinary Core accepts absolute workspace read paths and supplies the complete Artifact to the next Model',
   async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-windows-files-core-')));
+    const root = temporaryDirectory('kite-windows-files-core-');
     const workspace = join(root, 'workspace');
-    mkdirSync(workspace);
+    privateDirectory(workspace);
     let files: ReturnType<typeof createWorkspaceFiles> | undefined;
     let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
     let artifacts: ReturnType<typeof createArtifactStore> | undefined;
@@ -142,7 +136,7 @@ nativeTest(
       artifacts = createArtifactStore({ profile, store });
       const content = `\uFEFFstart\r\n${'完整 α\r\n'.repeat(120000)}end\r\n`;
       expect(Buffer.byteLength(content)).toBeGreaterThan(1024 * 1024);
-      writeFileSync(join(workspace, 'large.txt'), content);
+      createPrivateText(join(workspace, 'large.txt'), content);
       const finish: Extract<ModelEvent, { type: 'finish' }> = {
         type: 'finish',
         reason: 'stop',
@@ -245,7 +239,7 @@ nativeTest(
           failures.push(error);
         }
       }
-      if (!failures.length) rmSync(root, { recursive: true, force: true });
+      if (!failures.length) removeTemporaryDirectory(root);
       if (failures.length) {
         failure = new AggregateError(
           failed ? [failure, ...failures] : failures,
@@ -317,14 +311,14 @@ nativeTest(
   'Windows aliases, reparse points and protected roots never widen the selected Workspace',
   async () => {
     const f = fixture(['protected', '.git']);
-    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'kite-windows-files-outside-')));
+    const outside = temporaryDirectory('kite-windows-files-outside-');
     try {
-      mkdirSync(join(f.root, 'protected'));
-      mkdirSync(join(f.root, '.git'));
-      writeFileSync(join(f.root, '.git', 'config'), 'private');
-      writeFileSync(join(f.root, 'protected', 'secret'), 'secret');
-      writeFileSync(join(f.root, 'Exact.txt'), 'local');
-      writeFileSync(join(outside, 'outside.txt'), 'outside');
+      privateDirectory(join(f.root, 'protected'));
+      privateDirectory(join(f.root, '.git'));
+      createPrivateText(join(f.root, '.git', 'config'), 'private');
+      createPrivateText(join(f.root, 'protected', 'secret'), 'secret');
+      createPrivateText(join(f.root, 'Exact.txt'), 'local');
+      createPrivateText(join(outside, 'outside.txt'), 'outside');
       for (const path of [
         'Exact.txt:stream',
         'Exact.txt.',
@@ -367,8 +361,8 @@ nativeTest(
       }
       if (renamed) {
         try {
-          mkdirSync(f.root);
-          writeFileSync(join(f.root, 'Exact.txt'), 'replacement');
+          privateDirectory(f.root);
+          createPrivateText(join(f.root, 'Exact.txt'), 'replacement');
           await expect(f.files.read('Exact.txt')).rejects.toMatchObject({
             code: 'file_root_changed',
           });
@@ -381,7 +375,7 @@ nativeTest(
       expect(readFileSync(join(outside, 'outside.txt'), 'utf8')).toBe('outside');
     } finally {
       await f.close();
-      rmSync(outside, { recursive: true, force: true });
+      removeTemporaryDirectory(outside);
     }
   },
 );

@@ -3,16 +3,12 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
-  mkdirSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -23,14 +19,19 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
+import {
+  createPrivateText,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 test('actual default Service reads ordinary files and rejects protected assets and a replaced execution root', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-native-service-')));
+  const root = temporaryDirectory('kite-files-native-service-');
   const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
+  privateDirectory(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'profiles'), profile: 'new' });
   privateDirectory(profile.profilePath);
   const assets = filesNativeAssets().map((url) => fileURLToPath(url));
@@ -44,9 +45,9 @@ test('actual default Service reads ordinary files and rejects protected assets a
   const originalCompilerBytes = compilerAssets.map((path) => readFileSync(path));
   expect(existsSync(deniedNew)).toBe(false);
   const ordinary = join(root, 'ordinary.txt');
-  writeFileSync(ordinary, 'complete external ordinary text');
+  createPrivateText(ordinary, 'complete external ordinary text');
   const sourcePath = join(workspace, 'workspace.ts');
-  writeFileSync(sourcePath, 'export const original = 42;\r\n');
+  createPrivateText(sourcePath, 'export const original = 42;\r\n');
   const replacementText = 'export const replacement = 99;\r\n';
   const workspaceReadProofs = new Map<string, string>();
   let modelCalls = 0;
@@ -76,8 +77,8 @@ test('actual default Service reads ordinary files and rejects protected assets a
       if (modelCalls === 3) {
         // The next Run's opening Model request already carries the original workspace binding.
         renameSync(workspace, join(root, 'original-workspace'));
-        mkdirSync(workspace);
-        writeFileSync(sourcePath, replacementText);
+        privateDirectory(workspace);
+        createPrivateText(sourcePath, replacementText);
         toolCalls = [calls[0]!];
       }
       const delta =
@@ -278,22 +279,22 @@ test('actual default Service reads ordinary files and rejects protected assets a
     await store.close();
     provider.stop(true);
     rmSync(deniedNew, { force: true });
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 }, 30000);
 
 test('a held native Files owner rejects a stale Session root and closes before returning', async () => {
-  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-root-replace-')));
+  const fixture = temporaryDirectory('kite-files-root-replace-');
   const root = join(fixture, 'workspace');
   const original = join(fixture, 'original');
   const replacement = join(fixture, 'replacement');
   let files: ReturnType<typeof createWorkspaceFiles> | undefined;
   try {
-    mkdirSync(root);
+    privateDirectory(root);
     const before = lstatSync(root, { bigint: true });
     const expectedRootIdentity = { dev: String(before.dev), ino: String(before.ino) };
     renameSync(root, original);
-    mkdirSync(root);
+    privateDirectory(root);
     expect(() => {
       files = createWorkspaceFiles({ root, expectedRootIdentity });
     }).toThrow('execution_root_changed');
@@ -305,6 +306,6 @@ test('a held native Files owner rejects a stale Session root and closes before r
     }).toThrow();
   } finally {
     await files?.close();
-    rmSync(fixture, { recursive: true, force: true });
+    removeTemporaryDirectory(fixture);
   }
 });

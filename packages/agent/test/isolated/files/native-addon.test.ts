@@ -3,21 +3,22 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createNativeWorkspaceFileIo } from '../../../src/files-native-binding';
 import { defaultWindowsPathSecurity } from '../../../src/platform/windows-path-security';
 
 test('Node-API capability preserves native publication, complete bytes and protected/no-follow boundaries', () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-addon-')));
+  const root = temporaryDirectory('kite-native-addon-');
   mkdirSync(join(root, 'protected'));
   writeFileSync(join(root, 'protected', 'secret'), 'private');
   const io = createNativeWorkspaceFileIo(root, ['protected'], true);
@@ -77,12 +78,12 @@ test('Node-API capability preserves native publication, complete bytes and prote
     expect(() => io.verifyRoot()).toThrow('file_closed');
   } finally {
     io.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
 
 test('Node-API directory budgets count protected entries and keep unlimited callers unchanged', () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-list-')));
+  const root = temporaryDirectory('kite-native-list-');
   const io = createNativeWorkspaceFileIo(root, ['protected'], true);
   try {
     expect(io.listAt(io.root, 0)).toEqual([]);
@@ -111,12 +112,12 @@ test('Node-API directory budgets count protected entries and keep unlimited call
       expect(() => io.listAt(io.root, invalid)).toThrow('file_io_invalid');
   } finally {
     io.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
 
 test('native directory creation is create-only, private and anchored without following existing links', () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-parent-')));
+  const root = temporaryDirectory('kite-native-parent-');
   const io = createNativeWorkspaceFileIo(root, ['protected'], false);
   try {
     const parent = io.openAt(io.root, 'created', 'create-directory', true);
@@ -144,6 +145,6 @@ test('native directory creation is create-only, private and anchored without fol
     expect(() => io.openAt(io.root, 'link', 'directory', true)).toThrow();
   } finally {
     io.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
