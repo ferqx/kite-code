@@ -181,12 +181,15 @@ export async function runUnifiedPlatformProbe(
       {
         cwd: workspace,
         env: {
-          HOME: join(workspace, 'home'),
+          HOME: join(windows ? barrier : workspace, 'home'),
           ...(windows
             ? {
                 SystemRoot: process.env.SystemRoot,
                 SystemDrive: process.env.SystemDrive,
-                USERPROFILE: join(workspace, 'home'),
+                USERPROFILE: join(barrier, 'home'),
+                windir: process.env.SystemRoot,
+                PATHEXT: process.env.PATHEXT,
+                ComSpec: process.env.ComSpec,
                 TEMP: root,
                 TMP: root,
               }

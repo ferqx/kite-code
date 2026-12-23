@@ -168,6 +168,7 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
       'providerCalls',
       'jobs',
       'processTreeStopped',
+      ...(value.platform === 'win32' ? ['readOnly'] : []),
       'stdoutSha256',
       'stderrSha256',
       'coldRead',
@@ -180,8 +181,12 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
     shell.providerCalls !== 2 ||
     shell.jobs !== 1 ||
     shell.processTreeStopped !== true ||
+    (value.platform === 'win32' && shell.readOnly !== true) ||
     shell.stdoutSha256 !== createHash('sha256').update('default-shell').digest('hex') ||
-    shell.stderrSha256 !== createHash('sha256').update('default-stderr').digest('hex') ||
+    shell.stderrSha256 !==
+      createHash('sha256')
+        .update(value.platform === 'win32' ? '' : 'default-stderr')
+        .digest('hex') ||
     shell.coldRead !== true ||
     shell.noReplay !== true
   )

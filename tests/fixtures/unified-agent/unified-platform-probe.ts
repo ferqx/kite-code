@@ -23,7 +23,8 @@ const lease = acquireArtifactAccess({ root: candidateRoot, mode: 'shared' });
 const candidate = runtimeAssets.verifyTerminalRuntimeBundle(candidateRoot);
 if (candidate.manifest.electronRuntime)
   runtimeAssets.assertRunningElectronRuntime(candidate.manifest.electronRuntime);
-const home = join(workspace, 'home');
+const windows = process.platform === 'win32';
+const home = join(windows ? barrier : workspace, 'home');
 privateDirectory(home);
 process.env.HOME = home;
 const userConfiguration = ownedUserConfiguration(home);
@@ -69,7 +70,9 @@ const provider = await listenFetch({
         ? {
             name: 'exec_command',
             input: {
-              cmd: 'printf default-shell; printf default-stderr >&2',
+              cmd: windows
+                ? 'printf default-shell'
+                : 'printf default-shell; printf default-stderr >&2',
             },
           }
         : null
@@ -172,8 +175,8 @@ try {
   const mode = await client.getPermissionMode('s', { storeId });
   await client.setPermissionMode('s', {
     expectedStoreId: storeId,
-    commandId: 'full-platform',
-    mode: 'full',
+    commandId: 'mode-platform',
+    mode: windows ? 'auto' : 'full',
     makeDefault: false,
     ifRevision: mode.revision,
     ifDefaultRevision: mode.defaultRevision,
@@ -212,7 +215,15 @@ try {
       job.status !== 'succeeded' ||
       !JSON.stringify(job.result).includes('"processTreeStopped":true')
     )
-      throw Error('default_shell_stop_not_confirmed');
+      throw Error(
+        'default_shell_stop_not_confirmed:' +
+          JSON.stringify({
+            run: shellRun.status,
+            shellCalls,
+            job: job.status,
+            result: job.result,
+          }).slice(0, 400),
+      );
     shellExecutionId = job.id;
     const output = await client.listExecutionOutput(job.id, { afterSeq: '0', limit: 200 });
     const stdout = output.items
@@ -223,7 +234,7 @@ try {
       .filter((row) => row.stream === 'stderr')
       .map((row) => row.content)
       .join('');
-    if (stdout !== 'default-shell' || stderr !== 'default-stderr')
+    if (stdout !== 'default-shell' || stderr !== (windows ? '' : 'default-stderr'))
       throw Error('default_shell_actual_output_mismatch');
     shellOutput = output;
     shellEvidence = {
@@ -326,6 +337,12 @@ try {
       calls !== 7
     )
       throw Error('cold_default_shell_facts_changed');
+    if (windows) {
+      const ref = job.reference as { confinement?: { filesystem?: string } } | null;
+      if (ref?.confinement?.filesystem !== 'read_only')
+        throw Error('windows_shell_read_only_required');
+      shellEvidence.readOnly = true;
+    }
     shellEvidence.coldRead = true;
     shellEvidence.noReplay = true;
   }
