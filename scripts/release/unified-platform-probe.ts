@@ -121,8 +121,9 @@ export async function runUnifiedPlatformProbe(
       relocated = join(workspace, 'candidate'),
       app = join(root, 'probe'),
       barrier = join(root, 'barrier');
-    for (const path of [workspace, relocated, app, barrier])
-      mkdirSync(path, { recursive: true, mode: 0o700 });
+    // chmod does not create a private Windows DACL. Set it before copying
+    // so the entire relocated tree inherits the same protection as staging.
+    for (const path of [workspace, relocated, app, barrier]) privateDirectory(path);
     for (const file of candidate.manifest.files) {
       const destination = join(relocated, file.path);
       mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
