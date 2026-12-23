@@ -45,9 +45,10 @@ export function backgroundService(cmd: string) {
   if (/^kite preview (?:dist|public|out|build)(?: --port [0-9]{4,5})?$/u.test(cmd))
     return 'preview' as const;
   if (
-    /^(?:kite dev (?:dist|public|out|build)(?: --node)?|vite|next dev|node [A-Za-z0-9_][\w-]*\.c?js)(?: --port [0-9]{4,5})?$/u.test(
+    /^(?:kite dev (?:dist|public|out|build)(?: --node)?|vite|next dev|node server\.c?js)(?: --port [0-9]{4,5})?$/u.test(
       cmd,
     ) ||
+    /^node [A-Za-z0-9_][\w-]*\.c?js --port [0-9]{4,5}$/u.test(cmd) ||
     /^(?:npm|pnpm|bun) run dev$/u.test(cmd)
   )
     return 'dev' as const;

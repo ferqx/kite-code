@@ -203,7 +203,7 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 - `{"cmd":"kite run task.js data.json > result.txt"}` 运行根目录中的同步 JavaScript。脚本通过 `files["data.json"]` 读取文本，用 `console.log` 输出。不需要额外的权限参数。可读取最多八个 txt、md、csv、json 文件，输出只能新建一个 txt、md 或 csv。工作区内填写根目录文件名。也可使用当前任务所选附件的工作副本相对路径作为输入，含空格的路径用单引号包裹。指定工作区外的文件时填写完整绝对路径，Auto 会合并确认本次读取和新建的目标。脚本只收到所选文件的文本。脚本和每个输入最多 256 KiB，输出最多 64 KiB，运行限时 250 毫秒。脚本无法使用 Node、进程、环境变量或网络。
 - `{"cmd":"kite dev dist","background":true}` 使用与静态预览相同的本机地址规则。目录中还需 server.js，定义同步函数 `function handle({method,path,query}) { return {path} }`。相对地址 api/ 下的 GET 和 HEAD 请求会重新加载该文件，返回 JSON。修正处理器错误后刷新即可。此方式不启动 Vite、Next 或任意项目进程。
 
-需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。使用 `kite dev dist --node` 配合后台模式时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。也可在工作区根目录用 `{"cmd":"node server.js","background":true,"wait_ms":0}` 启动独立的 Node HTTP 服务，处理返回网址下的 GET 和 HEAD 请求。宿主负责监听，脚本中的 listen 不会直接打开端口，需固定端口时在命令后加 --port 8080。Node 在请求间保留内存状态，入口源码变化后在下一次请求时重启。每次处理最长 15 秒，仅支持有限的文本响应，不转发任意请求头和响应头，无法访问工作区依赖包或直接联网。
+需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。使用 `kite dev dist --node` 配合后台模式时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。也可在工作区根目录用 `{"cmd":"node server.js","background":true,"wait_ms":0}` 启动独立的 Node HTTP 服务，处理返回网址下的 GET 和 HEAD 请求。宿主负责监听，脚本中的 listen 不会直接打开端口，需固定端口时在命令后加 --port 8080。未指定端口时，只有约定的 server.js 或 server.cjs 入口按 Node 服务处理，其他 Node 脚本放到后台仍按普通任务执行。Node 在请求间保留内存状态，入口源码变化后在下一次请求时重启。每次处理最长 15 秒，仅支持有限的文本响应，不转发任意请求头和响应头，无法访问工作区依赖包或直接联网。
 
 离线 Python 单文件任务使用 `kite run report.py`。脚本通过 files 字典读取声明的文本，标准输出可排他创建一个新文件。Windows 需要标准安装位置的 CPython，macOS 使用 Xcode 或 Command Line Tools 中的 Python。只支持基础标准库，不加载虚拟环境和第三方包。
 

@@ -102,16 +102,6 @@ jobs:
           packages/agent/test/isolated/jobs/static-preview.test.ts
           packages/agent/test/isolated/permissions/text-sandbox.test.ts
           apps/service/test/isolated/sandbox-javascript.test.ts
-      - name: Install isolated framework test inputs without lifecycle scripts
-        run: >-
-          npm install --prefix "${{ runner.temp }}/kite-node-project" --ignore-scripts
-          --no-package-lock --no-audit --no-fund vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4
-      - name: Real project and framework isolation
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-          KITE_TEST_NODE_PROJECT: ${{ runner.temp }}/kite-node-project
-        run: bun test packages/agent/test/isolated/jobs/node-project.test.ts
       - name: Windows Auto Shell dispatch
         if: runner.os == 'Windows' && !cancelled() && steps.shell_assets.outcome == 'success'
         run: >-
@@ -163,6 +153,19 @@ jobs:
           bun run scripts/release/unified-platform-verify.ts
           "--report=${{ github.workspace }}/dist/unified-evidence/platform.json"
           --mode=diagnostic
+      - name: Install isolated framework test inputs without lifecycle scripts
+        id: framework_inputs
+        if: ${{ !cancelled() && steps.shell_assets.outcome == 'success' }}
+        run: >-
+          npm install --prefix "${{ runner.temp }}/kite-node-project" --ignore-scripts
+          --no-package-lock --no-audit --no-fund vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4
+      - name: Real project and framework isolation
+        if: ${{ !cancelled() && steps.framework_inputs.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          KITE_TEST_NODE_PROJECT: ${{ runner.temp }}/kite-node-project
+        run: bun test packages/agent/test/isolated/jobs/node-project.test.ts
       - name: Manual formal qualification against the original diagnostic packet
         if: always() && github.event_name == 'workflow_dispatch'
         run: >-

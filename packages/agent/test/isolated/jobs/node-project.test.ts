@@ -104,56 +104,55 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
 );
 
 const installed = process.env.KITE_TEST_NODE_PROJECT;
-test.skipIf(!installed)(
-  'real Vite and Next.js requests, module delivery, source change and cancellation',
-  async () => {
-    const root = temporaryDirectory('kite-web-project-');
-    try {
-      const copy = (from: string, to: string) => {
-        privateDirectory(to);
-        for (const e of readdirSync(from, { withFileTypes: true })) {
-          if (e.name.startsWith('.')) continue;
-          const path = join(from, e.name),
-            target = join(to, e.name);
-          if (e.isDirectory()) copy(path, target);
-          else if (
-            e.isFile() &&
-            (/\.(?:[cm]?js|json|css|html)$/u.test(e.name) || /^rollup[.].+[.]node$/u.test(e.name))
-          )
-            createPrivateText(target, readFileSync(path));
-        }
-      };
-      copy(join(installed!, 'node_modules'), join(root, 'node_modules'));
-      createPrivateText(
-        join(root, 'index.html'),
-        '<!doctype html><script type="module" src="/main.js"></script><div>vite-works</div>',
-      );
-      createPrivateText(join(root, 'main.js'), "console.log('vite-module')");
-      createPrivateText(
-        join(root, 'typed.ts'),
-        "const message: string = 'typed-module';console.log(message)",
-      );
-      privateDirectory(join(root, 'pages'));
-      createPrivateText(
-        join(root, 'pages', 'about.tsx'),
-        "export default function Page(){const text:string='next-typed';return <h1>{text}</h1>}",
-      );
-      createPrivateText(
-        join(root, 'pages', 'index.js'),
-        "const React=require('react');module.exports=()=>React.createElement('h1',null,'next-works')",
-      );
-      for (const [cmd, marker] of [
-        ['vite', 'vite-works'],
-        ['next dev', 'next-works'],
-      ] as const) {
+for (const [cmd, marker] of [
+  ['vite', 'vite-works'],
+  ['next dev', 'next-works'],
+] as const)
+  test.skipIf(!installed)(
+    `real ${cmd} requests, module delivery and cancellation`,
+    async () => {
+      const root = temporaryDirectory('kite-web-project-');
+      try {
+        const copy = (from: string, to: string) => {
+          privateDirectory(to);
+          for (const e of readdirSync(from, { withFileTypes: true })) {
+            if (e.name.startsWith('.')) continue;
+            const path = join(from, e.name),
+              target = join(to, e.name);
+            if (e.isDirectory()) copy(path, target);
+            else if (
+              e.isFile() &&
+              (/\.(?:[cm]?js|json|css|html)$/u.test(e.name) || /^rollup[.].+[.]node$/u.test(e.name))
+            )
+              createPrivateText(target, readFileSync(path));
+          }
+        };
+        copy(join(installed!, 'node_modules'), join(root, 'node_modules'));
+        createPrivateText(
+          join(root, 'index.html'),
+          '<!doctype html><script type="module" src="/main.js"></script><div>vite-works</div>',
+        );
+        createPrivateText(join(root, 'main.js'), "console.log('vite-module')");
+        createPrivateText(
+          join(root, 'typed.ts'),
+          "const message: string = 'typed-module';console.log(message)",
+        );
+        privateDirectory(join(root, 'pages'));
+        createPrivateText(
+          join(root, 'pages', 'about.tsx'),
+          "export default function Page(){const text:string='next-typed';return <h1>{text}</h1>}",
+        );
+        createPrivateText(
+          join(root, 'pages', 'index.js'),
+          "const React=require('react');module.exports=()=>React.createElement('h1',null,'next-works')",
+        );
         const engine = runtime(),
           owners = new WeakMap<JobHandle, JobDefinition>();
         const abort = new AbortController();
         const command = 'npm run dev';
         const manifest = join(root, 'package.json');
         const data = JSON.stringify({ scripts: { dev: cmd } });
-        if (cmd === 'vite') createPrivateText(manifest, data);
-        else writeFileSync(manifest, data);
+        createPrivateText(manifest, data);
         const access = parseShellCommandInput(
           { command, background: true },
           'execute',
@@ -179,9 +178,14 @@ test.skipIf(!installed)(
           const page = await document.text();
           expect(page).toContain(marker);
           console.info('Received isolated page', cmd);
-          if (cmd === 'next dev')
+          if (cmd === 'next dev') {
             expect(await (await fetch(url + 'about')).text()).toContain('next-typed');
-          if (cmd === 'vite') {
+            writeFileSync(
+              join(root, 'pages', 'about.tsx'),
+              'export default function Page(){return <p>fresh-page</p>}',
+            );
+            expect(await (await fetch(url + 'about')).text()).toContain('fresh-page');
+          } else {
             const typed = await (await fetch(url + 'typed.ts')).text();
             expect(typed).toContain('typed-module');
             expect(typed).not.toContain(': string');
@@ -196,13 +200,12 @@ test.skipIf(!installed)(
           expect((await stream.next()).value).toMatchObject({ result: { outcome: 'cancelled' } });
         }
         await expect(fetch(url)).rejects.toThrow();
+      } finally {
+        removeTemporaryDirectory(root);
       }
-    } finally {
-      removeTemporaryDirectory(root);
-    }
-  },
-  360000,
-);
+    },
+    360000,
+  );
 
 test('automatic project selection preserves explicit scope, command syntax and mode', () => {
   const parse = (command: string) => parseShellCommandInput({ command }, 'execute', true)!;
@@ -231,6 +234,14 @@ test('background has no ambient authority and npm lifecycle hooks cannot be drop
       true,
     )?.access,
   ).toBeUndefined();
+  const background = (command: string) =>
+    parseShellCommandInput({ command, background: true }, 'execute', true)!;
+  const task = background('node task.js');
+  expect(task.access).toBeUndefined();
+  expect(task.executionScope.network).toBe('none');
+  expect(automaticProject(task, true)).toBe('kite run task.js --project');
+  for (const cmd of ['node server.js', 'node app.cjs --port 8080', 'npm run dev'])
+    expect(background(cmd).access).toEqual({ service: 'dev' });
   for (const scripts of [
     { dev: 'vite --host 0.0.0.0' },
     { predev: 'anything', dev: 'vite' },

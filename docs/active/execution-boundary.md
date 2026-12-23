@@ -19,7 +19,7 @@ projection、release-controlled execution policy 或对应 feature flag 时。
 
 [内置桌面应用操作](authorization.md#内置桌面应用操作)在原 GUI Job 中由固定程序直接执行，按应用核对派发证据和程序身份。其他桌面图形 Shell 在原 Job 获得对应模式的直接批准后，以当前 macOS 用户身份启动于该用户的 Aqua launchd 域，使用宿主桌面、文件与网络权限。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
-默认 Service 仅装配 Windows 和 macOS 的 Shell 后端。
+默认 Service 仅装配 Windows 和 macOS 的 Shell 后端。受管项目与后台开发服务共用[授权契约](authorization.md)，在 Windows 的 AppContainer 或 macOS 的 Seatbelt 中加载只读项目副本。解释器无法直接联网。宿主持有监听器，确认服务就绪后才返回回环地址。同一会话和根任务只可复用仍在运行的精确端口和随机路径前缀。取消时撤销地址，关闭在途请求并核验原实例清理结果。普通脚本放到后台不增加网络权限。
 
 原 Profile Skill verifier 的准确来源投影及历史 native 验证保留为旧机制证据；当前普通 Skill 只有知识读取，不执行验证或补偿代码。普通 Shell 没有该来源例外，显式 POSIX 与固定 confined 工厂分别保各自合同。
 
