@@ -757,7 +757,7 @@ export function createProjectFiles(
       const chunks: Buffer[] = [];
       const digest = createHash('sha256');
       let count = 0;
-      const block = Buffer.alloc(64 * 1024);
+      const block = Buffer.alloc(Math.min(65536, Math.max(4096, Number(before.size))));
       for (;;) {
         const size = io.read(fd, block);
         if (!size) break;

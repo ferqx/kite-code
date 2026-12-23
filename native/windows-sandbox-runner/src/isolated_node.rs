@@ -64,6 +64,7 @@ fn receive_modules(root: &Path, count: usize, next_dev: bool) -> Result<(), Stri
         return Err("project_count_limit".into());
     }
     let mut input = std::io::stdin().lock();
+    let mut last_parent = None;
     let mut compiler = false;
     let mut remaining = 128 * 1024 * 1024usize;
     for _ in 0..count {
@@ -108,8 +109,12 @@ fn receive_modules(root: &Path, count: usize, next_dev: bool) -> Result<(), Stri
             return Err("project_path_denied".into());
         }
         let target = root.join(name);
-        fs::create_dir_all(target.parent().ok_or("project_parent")?)
-            .map_err(|_| "project_directory")?;
+        // Only the runner can populate this view before the guest starts.
+        let parent = target.parent().ok_or("project_parent")?;
+        if last_parent.as_deref() != Some(parent) {
+            fs::create_dir_all(parent).map_err(|_| "project_directory")?;
+            last_parent = Some(parent.to_path_buf());
+        }
         let mut file = File::create_new(target).map_err(|_| "project_create")?;
         let written = std::io::copy(&mut input.by_ref().take(size as u64), &mut file)
             .map_err(|_| "project_copy")?;

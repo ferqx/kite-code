@@ -234,14 +234,35 @@ fn facts(handle: HANDLE) -> Result<FileStat> {
     })
 }
 fn final_path(handle: HANDLE) -> Result<String> {
-    let mut bytes = vec![0u16; 32768];
-    let length =
-        unsafe { GetFinalPathNameByHandleW(handle, bytes.as_mut_ptr(), bytes.len() as u32, 0) };
-    if length == 0 || length as usize >= bytes.len() {
+    // Most paths fit in a small stack buffer. Always query the original
+    // handle, including the retry for a long canonical path.
+    let mut short = [0u16; 512];
+    let mut length =
+        unsafe { GetFinalPathNameByHandleW(handle, short.as_mut_ptr(), short.len() as u32, 0) }
+            as usize;
+    if length == 0 {
         return Err(os_error());
     }
-    let path =
-        String::from_utf16(&bytes[..length as usize]).map_err(|_| fail("file_path_invalid"))?;
+    let mut long;
+    let bytes = if length < short.len() {
+        &short[..length]
+    } else {
+        if length > 32768 {
+            return Err(fail("file_path_invalid"));
+        }
+        long = vec![0u16; length];
+        length =
+            unsafe { GetFinalPathNameByHandleW(handle, long.as_mut_ptr(), long.len() as u32, 0) }
+                as usize;
+        if length == 0 {
+            return Err(os_error());
+        }
+        if length >= long.len() {
+            return Err(fail("file_changed"));
+        }
+        &long[..length]
+    };
+    let path = String::from_utf16(bytes).map_err(|_| fail("file_path_invalid"))?;
     let path = path
         .strip_prefix("\\\\?\\")
         .ok_or_else(|| fail("file_path_invalid"))?
@@ -1059,6 +1080,28 @@ mod tests {
             .strip_prefix("\\\\?\\")
             .unwrap()
             .into()
+    }
+    #[test]
+    fn long_handle_paths_recheck_the_entire_name() {
+        let root = root("long-handle");
+        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], false).unwrap();
+        let mut id = owner.root();
+        let mut expected = root.to_string_lossy().into_owned();
+        for _ in 0..5 {
+            let name = "a".repeat(106);
+            expected = child(&expected, &name);
+            id = owner
+                .open_at(id, name, "create-directory".into(), true)
+                .unwrap();
+        }
+        assert!(expected.encode_utf16().count() > 512);
+        assert!(equal(
+            &final_path(owner.entry(id).unwrap().object.raw()).unwrap(),
+            &expected
+        ));
+        owner.verify_owner(id).unwrap();
+        owner.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn close_unknown_keeps_parents_and_never_retries_the_uncertain_original() {
