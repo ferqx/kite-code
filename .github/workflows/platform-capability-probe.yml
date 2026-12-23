@@ -109,7 +109,7 @@ jobs:
       - name: Install isolated framework test inputs without lifecycle scripts
         run: >-
           npm install --prefix "${{ runner.temp }}/kite-node-project" --ignore-scripts
-          --no-package-lock --no-audit --no-fund vite@7.3.6 next@15.5.12 react@19.2.4 react-dom@19.2.4
+          --no-package-lock --no-audit --no-fund vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4
       - name: Real project and framework isolation
         env:
           TEMP: ${{ runner.temp }}

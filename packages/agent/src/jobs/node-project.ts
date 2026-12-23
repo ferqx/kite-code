@@ -30,7 +30,9 @@ export async function projectInputs(
   const digest = createHash('sha256');
   let size = 0,
     entries = 0;
-  async function walk(dir: string, depth: number) {
+  // FILE_ID_INFO uses a volume serial; Bun's Windows lstat dev is a drive
+  // index. Compare native identities from the same held Files owner.
+  async function walk(dir: string, depth: number, volume: string) {
     if (depth > 32) throw Error('project_view_limit');
     let afterName: string | undefined;
     do {
@@ -46,7 +48,7 @@ export async function projectInputs(
         if (dep && !dependencies) continue;
         if (item.kind === 'directory') {
           if (!dep && ['dist', 'coverage', 'out', 'build', 'venv'].includes(name)) continue;
-          await walk(path, depth + 1);
+          await walk(path, depth + 1, volume);
           continue;
         }
         if (
@@ -61,7 +63,7 @@ export async function projectInputs(
           signal,
         });
         size += bytes.length;
-        if (size > budget || result.size >= 12000 || baseline.device !== root.device)
+        if (size > budget || result.size >= 12000 || baseline.device !== volume)
           throw Error('project_view_limit');
         result.set(path, bytes);
         if (!dep)
@@ -70,7 +72,8 @@ export async function projectInputs(
     } while (afterName);
   }
   try {
-    await walk('', 0);
+    const identity = await files.inspectRootIdentity!();
+    await walk('', 0, identity.device);
     return { files: result, digest: digest.digest('hex') };
   } finally {
     await files.close();

@@ -242,6 +242,11 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           join(workspace, 'download.cjs'),
           "if(files.response!=='local-ok')throw Error(); console.log('received')",
         );
+        createPrivateText(join(workspace, 'value.cjs'), "module.exports='module-value'");
+        createPrivateText(
+          join(workspace, 'project.cjs'),
+          "if(require('./value.cjs')!=='module-value')throw Error();console.log('project-ok')",
+        );
         createPrivateText(join(workspace, 'local.py'), "print('isolated-python')");
         createPrivateText(external, 'external-sample');
         createPrivateText(
@@ -253,6 +258,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           ...reads,
           create,
           ...scripts.map((step) => step.command),
+          'node project.cjs',
           'kite run local.py',
           'kite run report.cjs',
           localGet,
@@ -512,7 +518,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
           );
           expect(jobs.map((execution) => execution.status)).toEqual([
-            ...Array(reads.length + 8).fill('succeeded'),
+            ...Array(reads.length + 9).fill('succeeded'),
             'cancelled',
           ]);
           expect(
@@ -524,6 +530,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               }),
             ),
           );
+          expect(jobs.at(-8)?.reference).toMatchObject({ executor: 'isolated_node' });
           expect(jobs.at(-7)?.reference).toMatchObject({ executor: 'isolated_python' });
           expect(jobs.at(-5)?.reference).toMatchObject({
             executor: powerShell ? 'managed_get' : 'isolated_node',

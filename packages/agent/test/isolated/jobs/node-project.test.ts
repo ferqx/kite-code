@@ -12,6 +12,7 @@ import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { nativeScriptEngine } from '../../../src/jobs/native-script';
 import { projectInputs } from '../../../src/jobs/node-project';
 import { planPreview, startPreview } from '../../../src/jobs/static-preview';
+import { automaticProject } from '../../../src/permissions/managed-script';
 import { parseShellCommandInput } from '../../../src/shell-input';
 
 function context(signal: AbortSignal, network = 'internet'): JobContext {
@@ -64,6 +65,11 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       );
       createPrivateText(join(root, '.env'), 'not-for-guest');
       const signal = new AbortController().signal;
+      const snapshot = await projectInputs(launchIdentity(root), [], signal);
+      expect([...snapshot.files.keys()].sort()).toEqual([
+        'main.mjs',
+        'node_modules/fixture/index.js',
+      ]);
       const cmd = 'kite run main.mjs --project';
       expect(parseShellCommandInput({ command: cmd }, 'execute', true)).toBeDefined();
       expect(
@@ -117,7 +123,15 @@ test.skipIf(!installed)(
         '<!doctype html><script type="module" src="/main.js"></script><div>vite-works</div>',
       );
       createPrivateText(join(root, 'main.js'), "console.log('vite-module')");
+      createPrivateText(
+        join(root, 'typed.ts'),
+        "const message: string = 'typed-module';console.log(message)",
+      );
       privateDirectory(join(root, 'pages'));
+      createPrivateText(
+        join(root, 'pages', 'about.tsx'),
+        "export default function Page(){const text:string='next-typed';return <h1>{text}</h1>}",
+      );
       createPrivateText(
         join(root, 'pages', 'index.js'),
         "const React=require('react');module.exports=()=>React.createElement('h1',null,'next-works')",
@@ -145,7 +159,12 @@ test.skipIf(!installed)(
         try {
           const page = await (await fetch(url)).text();
           expect(page).toContain(marker);
+          if (cmd === 'next dev')
+            expect(await (await fetch(url + 'about')).text()).toContain('next-typed');
           if (cmd === 'vite') {
+            const typed = await (await fetch(url + 'typed.ts')).text();
+            expect(typed).toContain('typed-module');
+            expect(typed).not.toContain(': string');
             expect(page).toContain(new URL(url).pathname + 'main.js');
             expect(await (await fetch(url + 'main.js')).text()).toContain('vite-module');
             writeFileSync(join(root, 'main.js'), "console.log('fresh-module')");
@@ -164,3 +183,18 @@ test.skipIf(!installed)(
   },
   360000,
 );
+
+test('automatic project selection preserves explicit scope, command syntax and mode', () => {
+  const parse = (command: string) => parseShellCommandInput({ command }, 'execute', true)!;
+  const plain = parse('node main.js');
+  expect(automaticProject(plain, true)).toBe('kite run main.js --project');
+  expect(automaticProject(plain, false)).toBeUndefined();
+  expect(automaticProject({ ...plain, access: { network: 'public' } }, true)).toBeUndefined();
+  for (const command of [
+    'node main.js; echo x',
+    'node ../main.js',
+    'node main.js --flag',
+    'node /main.js',
+  ])
+    expect(automaticProject(parse(command), true)).toBeUndefined();
+});

@@ -25,12 +25,10 @@ import {
   mapAssetVerification,
   verifyLaunchIdentitiesAsync,
 } from '../jobs/launch-identity';
-import { nativeScriptEngine } from '../jobs/native-script';
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
-import { pythonScriptEngine } from '../jobs/python-script';
 import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
 import { creationParents } from '../jobs/shell-access';
-import { planPreview, type ScriptEngine, startPreview } from '../jobs/static-preview';
+import { type ScriptEngine, startPreview } from '../jobs/static-preview';
 import { captureWindowsGitBashRuntime, windowsGitProgram } from '../jobs/windows-git-bash';
 import { windowsGitBashPreparation } from '../jobs/windows-git-bash-preparation';
 import {
@@ -82,6 +80,7 @@ import { shellToolCapability as describe } from './capabilities';
 import { createDocumentDelivery } from './document-delivery';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { macosGitCandidates } from './macos-git';
+import { automaticProject, managedDigestArgs, managedPlanner } from './managed-script';
 import { managedWorktreeWrites } from './managed-worktree';
 import { type OfficeCliReadLaunch, planBundledOfficeRead } from './office-cli-read';
 import { powerShellScopeDenial } from './powershell-command-policy';
@@ -776,25 +775,12 @@ export async function createShellConfiguration(input: {
       !!host,
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
-    const engineFor = (cmd: string) =>
-      /^kite run [A-Za-z0-9_][\w-]*\.py$/u.test(cmd)
-        ? pythonScriptEngine(supervisor)
-        : /^(?:vite|next dev)(?: |$)/u.test(cmd) ||
-            cmd.endsWith(' --project') ||
-            cmd.startsWith('node ') ||
-            (cmd.startsWith('kite run ') &&
-              (cmd.endsWith('.cjs') || cmd.includes('.cjs --get '))) ||
-            (cmd.startsWith('kite dev ') && cmd.includes(' --node'))
-          ? nativeScriptEngine(supervisor)
-          : input.scriptEngine;
-    const previewFor = (command: string, access?: ShellAccess) =>
-      planPreview(
-        cwd,
-        command,
-        [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
-        engineFor(command),
-        access,
-      );
+    const { engineFor, previewFor } = managedPlanner(
+      cwd,
+      supervisor,
+      [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
+      input.scriptEngine,
+    );
     function digestShellCommand(
       request: Pick<AuthorizationRequest, 'kind' | 'definitionId' | 'definitionVersion'>,
       value: NonNullable<ReturnType<typeof commandRequest>>,
@@ -1247,10 +1233,11 @@ export async function createShellConfiguration(input: {
               directory.path,
             );
             diagnostic?.mark('classificationDone');
-            if (managedShell(parsed)) {
+            const project = automaticProject(parsed, !!windows && !!host, context);
+            if (project || managedShell(parsed)) {
               if (!host || classified.hardDenied || directory.path !== cwd)
                 throw new AgentError('preview_unavailable');
-              const preview = previewFor(command, parsed.access);
+              const preview = previewFor(project ?? command, parsed.access);
               verifyShellDigest(
                 context,
                 digestShellCommand(
@@ -1258,14 +1245,11 @@ export async function createShellConfiguration(input: {
                   parsed,
                   directory,
                   classified,
-                  undefined,
-                  undefined,
-                  null,
-                  [],
-                  preview,
+                  ...managedDigestArgs(preview),
                 ),
               );
-              return await startPreview(job, context, preview, handleOwners, engineFor(command));
+              const engine = engineFor(project ?? command);
+              return await startPreview(job, context, preview, handleOwners, engine);
             }
             if (classified.powerShell) {
               const denial = powerShellScopeDenial(classified.powerShell, executionScope(context));
@@ -1807,16 +1791,27 @@ export async function createShellConfiguration(input: {
           documents.inspect(value, directory.path) === 'invalid-source'
         )
           return { hardAllowed: false, denialReason: 'document_delivery_source_invalid' };
-        if (managedShell(value)) {
+        const project = automaticProject(value, !!windows && !!host && policy?.mode === 'auto');
+        if (project || managedShell(value)) {
           if (!host || classified.hardDenied || directory.path !== cwd)
             return { hardAllowed: false, denialReason: 'preview_unavailable' };
           try {
             return {
               hardAllowed: true,
               safeRead: false,
-              ...managedEffects(value, request.kind === 'job', policy?.mode === 'full'),
+              ...managedEffects(
+                project ? { ...value, command: project } : value,
+                request.kind === 'job',
+                policy?.mode === 'full',
+              ),
               executionScope: value.executionScope,
-              commandDigest: digestShellCommand(request, value, directory, classified, undefined),
+              commandDigest: digestShellCommand(
+                request,
+                value,
+                directory,
+                classified,
+                ...managedDigestArgs(previewFor(project ?? value.command, value.access)),
+              ),
             };
           } catch {
             return { hardAllowed: false, denialReason: 'preview_root_unavailable' };

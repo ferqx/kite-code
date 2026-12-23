@@ -271,3 +271,5 @@ Windows 的常驻服务停止时还要确认原进程句柄已发信号。临时
 [项目副本](node-project.ts)只选取受支持源码、数据和 Rollup 平台模块，最多扫描 30,000 项。macOS 只允许映射已复制的 Rollup 模块；Windows 在 Rust 启动前按有界记录创建文件。[框架处理器](framework-service.ts)只在受限 Node 内加载项目依赖。宿主通过原有 HTTP 代理转交请求，源码摘要变化时重建实例，安装依赖变化需重新启动。
 
 [离线 Python](python-script.ts)复用原生受管管道。macOS 选择开发工具自带的 Python 框架，Windows 仅复制标准安装中的有限模块，使用 -I -S -B 和 UTF-8，拒绝服务模式与依赖项目混用。
+
+框架内的 TypeScript 转译在来宾进程中调用项目已安装的 TypeScript，不运行宿主插件或启动构建子进程。Vite 用于普通 TS 模块，Next.js 的 Pages SSR 支持 JS、JSX、TS 和 TSX 文件。

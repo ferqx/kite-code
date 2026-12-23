@@ -28,7 +28,7 @@ export function accessSchema(): Json {
       service: {
         enum: ['preview', 'dev'],
         description:
-          'Use kite preview dist for static files or kite dev dist for server.js handle(request) JSON routes under api/. For a Node HTTP server export server.cjs and use kite dev dist --node. Use dist, build, public or out with index.html. Optional --port 1024..65535. Alternatively use node server.js with service dev for a standalone Node HTTP handler at the workspace root (GET/HEAD, built-ins only). For an installed project use vite (plain JS middleware, no HMR) or next dev (Next 15 Pages JS server rendering only) with dev. Open the returned URL.',
+          'Use kite preview dist for static files or kite dev dist for server.js handle(request) JSON routes under api/. For a Node HTTP server export server.cjs and use kite dev dist --node. Use dist, build, public or out with index.html. Optional --port 1024..65535. Alternatively use node server.js with service dev for a standalone Node HTTP handler at the workspace root (GET/HEAD, built-ins only). For an installed project use vite (JS/TS middleware, no HMR) or next dev (Next 15 Pages server rendering only, TypeScript required for TSX) with dev. Open the returned URL.',
       },
       read_paths: {
         ...paths,
