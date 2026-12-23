@@ -495,6 +495,16 @@ pub fn grant_workspace_access_cancellable(
     )
 }
 
+/// Preserve unrelated ACEs and protected descendants. Unlike explicit
+/// revocation this repair pass must remain cancellable on large workspaces.
+pub(crate) fn withdraw_interrupted_workspace_grant(
+    path: &str,
+    sid: PSID,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(), AclError> {
+    write_dacl_with_aces(path, sid, &[], DACL_SECURITY_INFORMATION, Some(cancel))
+}
+
 /// Grant a normal identity access to one path without propagating the ACE to
 /// descendants. This is used for directory traversal along an invocation's
 /// already-authorized roots.

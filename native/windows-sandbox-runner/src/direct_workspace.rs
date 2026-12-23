@@ -456,6 +456,8 @@ fn ensure_persistent_workspace_capability_at(
             incomplete_on_disk = true;
             ledger
         };
+        // Capture this before the current preparation writes its own marker.
+        let resuming = !ledger.setup_complete && !incomplete_on_disk;
         let setup_matches = ledger_setup_matches(&ledger, &paths_digest);
         let capability = CapabilitySid::parse(&ledger.capability_sid)
             .map_err(|source| error("restricted_token_ledger_invalid", source.to_string()))?;
@@ -523,6 +525,21 @@ fn ensure_persistent_workspace_capability_at(
             if !incomplete_on_disk {
                 ledger.setup_complete = false;
                 write_ledger(&path, &ledger)?;
+            }
+            if resuming && workspace_grant_present {
+                // Reapplying identical inheritable ACEs may leave an interrupted
+                // subtree unchanged. Withdraw only our SID before propagating
+                // it again. Keep the incomplete marker through both passes.
+                check_cancel(cancel)?;
+                let removed = acl::withdraw_interrupted_workspace_grant(
+                    workspace_root,
+                    capability.as_psid(),
+                    cancel,
+                );
+                check_cancel(cancel)?;
+                removed.map_err(|source| {
+                    error("restricted_token_acl_repair_failed", source.to_string())
+                })?;
             }
             let granted = acl::grant_workspace_access_cancellable(
                 workspace_root,

@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parse } from 'yaml';
 import { verifyWindowsProduct } from '../../../scripts/release/verify-windows-product';
 
 test('desktop probes reject servers, older clients and mismatched desktop versions', () => {
@@ -17,4 +20,46 @@ test('desktop probes reject servers, older clients and mismatched desktop versio
     ['unknown', 1, 19045],
   ] as const)
     expect(() => verifyWindowsProduct(name, product, build)).toThrow();
+});
+
+test('desktop verification is manual, OS-checked and uses the hosted Auto scenarios', () => {
+  const workflow = (name: string) =>
+    parse(
+      readFileSync(resolve(import.meta.dir, '../../../.github/workflows/' + name + '.yml'), 'utf8'),
+    );
+  const desktop = workflow('windows-desktop-auto');
+  const job = desktop.jobs['desktop-auto'];
+  expect(Object.keys(desktop.on)).toEqual(['workflow_dispatch']);
+  expect(desktop.on.workflow_dispatch.inputs.desktop.options).toEqual(['win10', 'win11']);
+  expect(desktop.permissions).toEqual({ contents: 'read' });
+  expect(job.if).toContain('github.event.repository.default_branch');
+  expect(job['runs-on']).toEqual([
+    'self-hosted',
+    'Windows',
+    'X64',
+    'kite-ephemeral',
+    '${{ inputs.desktop }}',
+  ]);
+  const steps: { name?: string; run?: string }[] = job.steps;
+  const gate = steps.findIndex(
+    (s) => s.run === 'bun scripts/release/verify-windows-product.ts ${{ inputs.desktop }}',
+  );
+  expect(gate).toBeGreaterThan(0);
+  expect(steps.findIndex((s) => s.run === 'bun install --frozen-lockfile')).toBeGreaterThan(gate);
+  const hosted = workflow('platform-capability-probe').jobs['native-probe'].steps;
+  for (const name of [
+    'Verify Windows version floor, AppContainer identity, descendants and cleanup',
+    'Actual Files tools and relocated Node-API companion',
+    'Native Auto sandbox and loopback lifecycle',
+    'Windows Auto Shell dispatch',
+    'Native Files resource ownership and failure semantics',
+    'Install isolated framework test inputs without lifecycle scripts',
+    'Install pinned pnpm project with private file copies',
+    'Real project and framework isolation',
+    'Check browser state through real framework updates',
+  ]) {
+    const i = steps.findIndex((step) => step.name === name);
+    expect(i, name).toBeGreaterThan(gate);
+    expect(steps[i]).toEqual(hosted.find((step: { name: string }) => step.name === name));
+  }
 });

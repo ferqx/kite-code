@@ -161,6 +161,8 @@ fail-closed result。host fallback 不是 isolation evidence，也不能改变 e
 [Agent Note 0074](../../.agents/notes/implemented/process/2026-08-08-windows-10-api-compatibility-baseline.md) 保留 Windows 10 22H2 (10.0.19045) 作为 API/build baseline。native startup gate 与 release
 manifest 会在低于该 baseline 时 fail closed。Windows 10 19045 与 Windows 11 客户端需独立验证。托管 windows-2025 为 Windows Server，只能作为服务器回归证据。该 baseline 不会让任一 Windows development backend 成为 production-qualified profile。
 
+[桌面验证](../../.github/workflows/windows-desktop-auto.yml)仅在默认分支手动选择 win10 或 win11。Runner 需为受信任工作流专用、单任务销毁的 x64 Windows 客户端，标签含 kite-ephemeral 与对应系统。预装 Rust、MSVC、Node、Git Bash、Python 和 Chrome，使用独立工作区与普通用户。不要将个人机器或允许不受信任 PR 的共享 Runner 接入。入口交叉核对系统报告的产品类型、构建号与运行时版本，客户端 19045 和 22000 以上分开记录。缺少对应机器、未运行或作业跳过均为未验证。该任务不产生正式资格。
+
 ### native protocol 兼容性
 
 [Agent Note 0101](../../.agents/notes/implemented/bug-fix/2026-08-13-approved-invocation-native-guards-and-network-projection.md) 将 native invocation protocol 提升到 V6。当时的 adapter 与 runner 以 manifest 内固定的
