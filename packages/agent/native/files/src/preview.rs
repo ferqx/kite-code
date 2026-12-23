@@ -187,6 +187,26 @@ mod tests {
             "script"
         );
         assert_eq!(route("kite run data.py", "internet", vec![]), "deny");
+        assert_eq!(
+            route(
+                "node main.mjs https://example.com/a https://other.org/b",
+                "public",
+                vec![]
+            ),
+            "script"
+        );
+        assert_eq!(
+            route("node main.mjs http://127.0.0.1:5000/a", "public", vec![]),
+            "deny"
+        );
+        assert_eq!(
+            route(
+                "node main.mjs http://localhost:5000/a http://localhost:5000/b",
+                "localhost",
+                vec![]
+            ),
+            "deny"
+        );
         assert_eq!(route("vite", "preview", vec![]), "preview");
         assert_eq!(route("next dev --port 3000", "preview", vec![]), "preview");
         assert_eq!(route("vite --host 0.0.0.0", "preview", vec![]), "deny");
@@ -307,7 +327,39 @@ pub fn sandbox_route(
             .and_then(|value| value.to_str())
             .is_some_and(|n| simple(n, output))
     }
-    let route = if let Some((file, url)) = command
+    let route = if matches!(network.as_str(), "public" | "localhost")
+        && command.starts_with("node ")
+        && command[5..].contains(' ')
+    {
+        let mut parts = command[5..].split(' ');
+        let raw = parts.next().unwrap_or_default();
+        let file = raw.strip_prefix("./").unwrap_or(raw);
+        let valid = [".js", ".mjs", ".cjs"].iter().any(|ext| {
+            file.strip_suffix(ext)
+                .is_some_and(|base| simple(&format!("{base}.txt"), false))
+        });
+        let mut count = 0;
+        let exact = parts.all(|url| {
+            count += 1;
+            url.len() <= 2048
+                && url
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b":/.-_".contains(&b))
+                && match network.as_str() {
+                    "localhost" => {
+                        count == 1
+                            && (url.starts_with("http://localhost:")
+                                || url.starts_with("http://127.0.0.1:"))
+                    }
+                    _ => count <= 4 && url.starts_with("https://"),
+                }
+        });
+        if reads.is_empty() && writes.is_empty() && valid && exact && count > 0 {
+            "script"
+        } else {
+            "deny"
+        }
+    } else if let Some((file, url)) = command
         .strip_prefix("kite run ")
         .and_then(|c| c.split_once(" --get "))
     {

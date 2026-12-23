@@ -213,6 +213,8 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 
 在两个平台上都可以使用 `{"cmd":"kite get https://example.org/","network":"public"}` 读取公网 HTTPS 文本，或使用 `{"cmd":"kite get http://127.0.0.1:8080/health","network":"local"}` 读取本机服务。同一任务访问仍在运行的受管服务返回的完整地址时，无需重复确认。其他本机请求先确认目标。只允许一次 GET，公网使用 443，本机只允许 1024 及以上端口，不带凭据或查询参数，不跟随重定向，最多返回 512 KiB UTF-8 文本。
 
+在项目脚本中使用 fetch 时，可调用 `{"cmd":"node read.mjs https://example.org/data","network":"public"}`，然后在脚本中使用 `await fetch(process.argv[2])`。可列出最多四个公网 HTTPS 地址，或用 local 指定一个本机服务地址。每个地址只能按需读取一次，所有响应合计最多 512 KiB 文本。仅支持 GET，不转发自定义请求头、请求体或跳转。脚本仍在断网的只读项目副本中执行。
+
 脚本只需要处理一次网络响应时，可以使用 `{"cmd":"kite run report.cjs --get https://example.org/data","network":"public"}`。宿主按命令给出的地址读取一次文本，离线脚本用 `files.response` 取值。该入口不能混用文件授权。与直接读取相同，只有同一任务的在用受管服务地址可复用本机访问授权。
 
 受管脚本命令中的输出只能排他新建，不能覆盖已有目标。`network` 的 `local` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows 通用进程当前仅提供 `internet` 联网申请，不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。

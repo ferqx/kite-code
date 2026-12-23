@@ -6,7 +6,7 @@ import { type JobContext, type JobDefinition, type JobHandle, JobStartError } fr
 import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
 import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import { type ShellAccess, workingTextPath } from '../shell-access';
-import { scopedNodeScript, scriptGet, scriptOperands } from '../shell-input';
+import { scopedNodeScript, scriptFetch, scriptGet, scriptOperands } from '../shell-input';
 import { createWorkspaceFiles } from '../tools/files';
 import { frameworkHandler } from './framework-service';
 import { frameworkUpdates, sourceUpdate } from './framework-updates';
@@ -34,6 +34,7 @@ export interface ScriptEngine {
     signal: AbortSignal,
     inputs?: Record<string, string>,
     project?: NodeProject,
+    network?: import('./script-network').ScriptNetwork,
   ): Promise<string>;
 }
 export function resolveFramework(cmd: string, files: NodeProject) {
@@ -63,7 +64,18 @@ export function planPreview(
   const framework = /^(vite|next dev|(?:npm|pnpm|bun) run dev)(?: --port ([0-9]{4,5}))?$/u.exec(
     command,
   );
-  const project = /^kite run ([A-Za-z0-9_][\w-]*\.[cm]?js) --project$/u.exec(command)?.[1];
+  const proxy = scriptFetch(command, access);
+  const network = proxy
+    ? {
+        entry: proxy.file,
+        urls: proxy.urls,
+        targets: proxy.urls.map((url) => getTarget('kite get ' + url, access)),
+      }
+    : null;
+  if (network && new Set(network.urls.map((url) => new URL(url).href)).size !== network.urls.length)
+    throw Error('network_target_invalid');
+  const project =
+    proxy?.file ?? /^kite run ([A-Za-z0-9_][\w-]*\.[cm]?js) --project$/u.exec(command)?.[1];
   const operands = scriptOperands(command);
   const get = scriptGet(command);
   const download = get ? getTarget('kite get ' + get[2], access) : null;
@@ -135,13 +147,14 @@ export function planPreview(
         };
       })
     : [];
-  const active = endpoints?.match(target ?? download, owner);
+  const active = endpoints?.match(target ?? download ?? network?.targets[0] ?? null, owner);
   return {
     ...(active ? { serviceExecution: active.executionId } : {}),
     root,
     sources,
     target,
     download,
+    ...(network ? { network } : {}),
     entry: framework?.[1] ?? direct?.[1] ?? null,
     framework: framework?.[1] ?? null,
     project: !!project,
@@ -216,12 +229,15 @@ export async function startPreview(
   const scope = hostExecutionScope(context);
   if (plan.engineDigest && plan.engineDigest !== engine?.digest)
     throw new JobStartError(undefined, 'script_engine_changed');
-  if ((!plan.script || plan.download) && scope.network !== 'internet')
+  if ((!plan.script || plan.download || plan.network) && scope.network !== 'internet')
     throw new JobStartError(undefined, 'preview_scope_denied');
   if (plan.externalOutput && scope.filesystem !== 'full_access')
     throw new JobStartError(undefined, 'script_path_denied');
   const { root } = plan;
-  const activeEndpoint = endpoints?.match(plan.target ?? plan.download, context);
+  const activeEndpoint = endpoints?.match(
+    plan.target ?? plan.download ?? plan.network?.targets[0] ?? null,
+    context,
+  );
   if (plan.serviceExecution && activeEndpoint?.executionId !== plan.serviceExecution)
     throw new JobStartError(undefined, 'preview_owner_changed');
   const networkSignal = activeEndpoint
@@ -337,9 +353,10 @@ export async function startPreview(
             JSON.stringify('./' + plan.script) +
             ').catch(e=>{console.error(e);process.exitCode=1})',
           null,
-          context.signal,
+          networkSignal,
           inputs,
           snapshot.files,
+          plan.network,
         );
       } else output = await engine!.evaluate(source, null, context.signal, inputs);
       context.signal.throwIfAborted();

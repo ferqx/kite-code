@@ -80,13 +80,16 @@ export function resolveForGet(host: string, signal: AbortSignal, lookup = resolv
   });
 }
 export async function managedGet(target: ReturnType<typeof getTarget>, signal: AbortSignal) {
+  return (await managedResponse(target, signal)).text;
+}
+export async function managedResponse(target: ReturnType<typeof getTarget>, signal: AbortSignal) {
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
   timeout.throwIfAborted();
   const dest = target.local
     ? { address: '127.0.0.1', family: 4 }
     : await resolveForGet(target.host, timeout);
   timeout.throwIfAborted();
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<{ text: string; status: number; type: string }>((resolve, reject) => {
     const fail = () => reject(Error('network_request_failed'));
     const request = (target.local ? httpGet : httpsGet)(
       {
@@ -125,7 +128,22 @@ export async function managedGet(target: ReturnType<typeof getTarget>, signal: A
           try {
             const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
             if (!response.complete || text.includes('\0')) return fail();
-            resolve(text);
+            const type = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
+            resolve({
+              text,
+              status: response.statusCode!,
+              type:
+                type &&
+                [
+                  'application/json',
+                  'text/html',
+                  'text/plain',
+                  'text/csv',
+                  'application/xml',
+                ].includes(type)
+                  ? type
+                  : 'text/plain',
+            });
           } catch {
             fail();
           }

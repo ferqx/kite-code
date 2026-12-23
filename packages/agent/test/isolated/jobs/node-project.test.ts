@@ -16,6 +16,7 @@ import {
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
 import type { JobContext, JobDefinition, JobHandle } from '../../../src/extensions';
+import { frameworkHandler } from '../../../src/jobs/framework-service';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { nativeScriptEngine } from '../../../src/jobs/native-script';
 import { projectInputs } from '../../../src/jobs/node-project';
@@ -420,4 +421,107 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       removeTemporaryDirectory(root);
     }
   },
+);
+
+test.skipIf(!['win32', 'darwin'].includes(process.platform))(
+  'project fetch is on demand, single-use, exact and works over bounded frames',
+  async () => {
+    const root = temporaryDirectory('kite-net-');
+    const hits: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch(req) {
+        hits.push(req.method + ' ' + new URL(req.url).pathname);
+        return Response.json({ value: 'hello'.repeat(2000) });
+      },
+    });
+    const target = 'http://127.0.0.1:' + server.port + '/data';
+    const engine = runtime();
+    const run = async (entry: string) => {
+      const command = 'node ' + entry + ' ' + target;
+      const access = parseShellCommandInput({ command, network: 'local' }, 'execute', true)?.access;
+      expect(access).toEqual({ network: 'localhost' });
+      const plan = planPreview(root, command, [], engine, access);
+      const owners = new WeakMap<JobHandle, JobDefinition>();
+      const h = await startPreview(
+        {} as JobDefinition,
+        context(new AbortController().signal),
+        plan,
+        owners,
+        engine,
+      );
+      const events = [];
+      for await (const e of owners.get(h)!.observe(h)) events.push(e);
+      return events;
+    };
+    try {
+      createPrivateText(join(root, 'unused.cjs'), "console.log('offline')");
+      createPrivateText(
+        join(root, 'main.mjs'),
+        `
+      const url=process.argv[2];
+      const deny=async(...args)=>{try{await fetch(...args)}catch{return}throw Error('unexpected')};
+      await deny(url+'x');await deny(url,{method:'POST'});await deny(url,{headers:{Cookie:'private'}});
+      const response=await fetch(url);
+      console.log(response.status,(await response.json()).value.length);
+      await deny(url);
+    `,
+      );
+      expect((await run('unused.cjs'))[0]).toMatchObject({ content: 'offline\n' });
+      expect(hits).toEqual([]);
+      const events = await run('main.mjs');
+      expect(events[0]).toMatchObject({ content: '200 10000\n' });
+      expect(events.at(-1)).toMatchObject({ result: { outcome: 'succeeded' } });
+      expect(hits).toEqual(['GET /data']);
+      for (const url of [target + '?q=x', target + ' ' + target, 'http://localhost:80/']) {
+        expect(() =>
+          planPreview(root, 'node main.mjs ' + url, [], engine, { network: 'localhost' }),
+        ).toThrow();
+      }
+    } finally {
+      server.stop(true);
+      removeTemporaryDirectory(root);
+    }
+  },
+  60000,
+);
+
+const pnpm = process.env.KITE_TEST_PNPM_PROJECT;
+test.skipIf(!pnpm)(
+  'pnpm installed Vite and Next load through the virtual store without host links',
+  async () => {
+    const controller = new AbortController();
+    const snapshot = await projectInputs(launchIdentity(resolve(pnpm!)), [], controller.signal);
+    const files = snapshot.files;
+    expect([...files.keys()].some((path) => path.includes('.pnpm/'))).toBeFalse();
+    expect([...files.keys()].some((path) => path.endsWith('.node'))).toBeTrue();
+    files.set('index.html', Buffer.from('<html><body>pnpm-vite</body></html>'));
+    files.set(
+      'pages/index.js',
+      Buffer.from("module.exports=()=>require('react').createElement('h1',null,'pnpm-next')"),
+    );
+    for (const [cmd, marker] of [
+      ['vite', 'pnpm-vite'],
+      ['next dev', 'pnpm-next'],
+    ] as const) {
+      const engine = runtime();
+      const service = await engine.openService!(
+        frameworkHandler(cmd, '/fixture/', 5173),
+        controller.signal,
+        files,
+      );
+      try {
+        const reply = JSON.parse(
+          await service.request({ direct: true, method: 'GET', path: '/', query: '' }),
+        );
+        expect(reply.status).toBe(200);
+        expect(reply.text).toContain(marker);
+      } finally {
+        await service.close();
+      }
+    }
+    controller.abort();
+  },
+  240000,
 );

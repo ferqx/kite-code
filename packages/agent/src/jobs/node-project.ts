@@ -35,6 +35,7 @@ export async function projectInputs(
   // Only decode a link as a package edge. Never open its path or follow
   // its target via the host filesystem. All content still goes through Files.
   const visiting = new Set<string>();
+  const resolvedPackages = new Map<string, string>();
   async function packageLink(physical: string, logical: string, depth: number, volume: string) {
     const name = logical.split('node_modules/').at(-1)!;
     if (!/^(?:@[\w.-]+\/)?[\w.-]+$/u.test(name)) throw Error('project_link_invalid');
@@ -46,6 +47,7 @@ export async function projectInputs(
     const match = /^node_modules\/\.pnpm\/([^/]+)\/node_modules\/(.+)$/u.exec(path);
     if (!match || !segment.test(match[1]!) || !match[1]!.includes('@') || match[2] !== name)
       throw Error('project_link_invalid');
+    resolvedPackages.set(logical, path);
     if (visiting.has(path)) return;
     visiting.add(path);
     try {
@@ -90,7 +92,10 @@ export async function projectInputs(
         }
         if (
           !/\.(?:[cm]?js|jsx|tsx?|css|html|json)$/iu.test(name) &&
-          !/^node_modules\/@rollup\/rollup-[\w-]+\/rollup[.][\w-]+[.]node$/u.test(path)
+          !(
+            dep &&
+            /(?:^|\/)node_modules\/@rollup\/rollup-[\w-]+\/rollup[.][\w-]+[.]node$/u.test(path)
+          )
         )
           continue;
         if (/(?:\.d\.ts|package-lock\.json)$/u.test(name)) continue;
@@ -112,6 +117,32 @@ export async function projectInputs(
   try {
     const identity = await files.inspectRootIdentity!();
     await walk('', 0, identity.device);
+    // Identical peer links must resolve to one module instance (React hooks).
+    // Only collapse a link when the nearest installed ancestor is identical.
+    const redundant = new Set<string>();
+    for (const [logical, physical] of resolvedPackages) {
+      const parts = logical.split('/node_modules/');
+      const name = parts.pop()!;
+      while (parts.length) {
+        parts.pop();
+        const peer = parts.length
+          ? parts.join('/node_modules/') + '/node_modules/' + name
+          : 'node_modules/' + name;
+        if (resolvedPackages.get(peer) === physical) redundant.add(logical);
+        if (resolvedPackages.has(peer) || result.has(peer + '/package.json')) break;
+      }
+    }
+    if (redundant.size)
+      for (const path of result.keys()) {
+        let parent = path;
+        while (parent.includes('/')) {
+          parent = parent.slice(0, parent.lastIndexOf('/'));
+          if (redundant.has(parent)) {
+            result.delete(path);
+            break;
+          }
+        }
+      }
     return { files: result, digest: digest.digest('hex') };
   } finally {
     await files.close();

@@ -570,7 +570,7 @@ nativeTest(
   45000,
 );
 
-for (const command of ['kite get ', 'kite run read.cjs --get '])
+for (const command of ['kite get ', 'kite run read.cjs --get ', 'node request.mjs '])
   nativeTest(
     `Auto reuses the exact live service of the same task without an extra local GET card for ${command.trim()}`,
     async () => {
@@ -587,6 +587,10 @@ for (const command of ['kite get ', 'kite run read.cjs --get '])
         createPrivateText(join(f.workspace, 'dist', 'index.html'), 'owned-service');
         f.a.permissions({ background: true });
         createPrivateText(join(f.workspace, 'read.cjs'), 'process.stdout.write(files.response)');
+        createPrivateText(
+          join(f.workspace, 'request.mjs'),
+          'process.stdout.write(await (await fetch(process.argv[2])).text())',
+        );
         f.a.checkService(
           async () =>
             command +

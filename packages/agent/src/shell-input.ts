@@ -76,6 +76,19 @@ export function scriptOperands(command: string) {
   if (access) return { file: match[1]!, access };
   return undefined;
 }
+// URL operands are ordinary argv. Only narrow scopes select the guest
+// transport. A local grant can identify exactly one task endpoint.
+export function scriptFetch(command: string, access?: ShellAccess) {
+  if (!['public', 'localhost'].includes(access?.network ?? '')) return;
+  const match =
+    /^node (?:\.\/)?([A-Za-z0-9_][\w-]*\.[cm]?js) ((?:https?:\/\/[\w.:/-]+)(?: https?:\/\/[\w.:/-]+){0,3})$/u.exec(
+      command,
+    );
+  if (!match || command !== match[0]) return;
+  const urls = match[2]!.split(' ');
+  if (access?.network === 'localhost' && urls.length !== 1) return;
+  return { file: match[1]!, urls };
+}
 export function scriptGet(command: string) {
   return /^kite run ([A-Za-z0-9_][\w-]*\.cjs) --get (https?:\/\/\S+)$/u.exec(command);
 }
@@ -216,6 +229,7 @@ export function parseShellCommandInput(
   const project = /^kite run [A-Za-z0-9_][\w-]*\.[cm]?js --project$/u.test(input.command);
   if (project && access) return;
   const get = scriptGet(input.command);
+  const proxy = scriptFetch(input.command, access);
   const nodeScript = scopedNodeScript(input.command, access);
   if (
     (nodeScript || input.command.startsWith('kite run ')) &&
@@ -236,7 +250,7 @@ export function parseShellCommandInput(
   )
     return;
   if (
-    (get || input.command.startsWith('kite get ')) &&
+    (get || proxy || input.command.startsWith('kite get ')) &&
     (!scoped ||
       !['public', 'localhost'].includes(access?.network ?? '') ||
       access?.read_paths ||

@@ -159,11 +159,18 @@ jobs:
         run: >-
           npm install --prefix "${{ runner.temp }}/kite-node-project" --ignore-scripts
           --no-package-lock --no-audit --no-fund vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4
+      - name: Install pinned pnpm project with private file copies
+        id: pnpm_inputs
+        if: ${{ !cancelled() && steps.framework_inputs.outcome == 'success' }}
+        run: |
+          bun -e "require('node:fs').mkdirSync(process.argv[1],{recursive:true})" "${{ runner.temp }}/kite-pnpm-project"
+          npm exec --yes --package=pnpm@10.28.2 -- pnpm --dir "${{ runner.temp }}/kite-pnpm-project" add --ignore-scripts --package-import-method=copy vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4
       - name: Real project and framework isolation
         if: ${{ !cancelled() && steps.framework_inputs.outcome == 'success' }}
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
+          KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
           KITE_TEST_NODE_PROJECT: ${{ runner.temp }}/kite-node-project
         run: bun test packages/agent/test/isolated/jobs/node-project.test.ts
       - name: Manual formal qualification against the original diagnostic packet

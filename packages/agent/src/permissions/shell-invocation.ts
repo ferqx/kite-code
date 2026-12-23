@@ -4,7 +4,7 @@ import type { AuthorizationRequest } from '../extensions';
 import { sandboxRoute } from '../files-native-binding';
 import { projectScript, projectTest } from '../jobs/project-view';
 import { absoluteAccessPath } from '../shell-access';
-import { parseShellCommandInput, scopedNodeScript, scriptGet } from '../shell-input';
+import { parseShellCommandInput, scopedNodeScript, scriptFetch, scriptGet } from '../shell-input';
 import type { ShellConfigurationOptions } from './shell';
 
 export function shellCommandKind(request: AuthorizationRequest): 'tool' | 'job' | undefined {
@@ -127,6 +127,7 @@ export function managedShell(value: Parsed) {
       value.access?.network === 'preview' ||
       value.command.startsWith('kite get ') ||
       value.command.startsWith('kite run ') ||
+      scriptFetch(value.command, value.access) ||
       scopedNodeScript(value.command, value.access),
   );
 }
@@ -146,7 +147,7 @@ export function managedEffects(value: Parsed, job: boolean, full: boolean, sameT
   const outside = [...(value.access?.read_paths ?? []), ...(value.access?.write_paths ?? [])].some(
     absoluteAccessPath,
   );
-  const download = scriptGet(value.command);
+  const download = scriptGet(value.command) ?? scriptFetch(value.command, value.access);
   const local =
     (download || value.command.startsWith('kite get ')) && value.access?.network === 'localhost';
   const effects = download

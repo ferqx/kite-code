@@ -396,7 +396,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
                 ? {
                     enum: ['local', 'public', 'internet'],
                     description:
-                      'Omit for offline work. Use local for an exact loopback request, public for public HTTPS or internet for broader network needs. Use kite get URL to read text.',
+                      'Omit for offline work. Use local for an exact loopback request, public for public HTTPS or internet for broader network needs. Use kite get URL to read text. For a project script using fetch, pass exact GET targets as arguments, e.g. node read.mjs https://example.org/data.',
                   }
                 : { enum: ['none', 'internet', 'local', 'public'] },
               ...(foreground && (published || options.macosGui)

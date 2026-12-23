@@ -14,6 +14,7 @@ import {
   verifyLaunchIdentities,
 } from './launch-identity';
 import { materialize, type NodeProject, sendProject } from './node-project';
+import { networkGuest, type ScriptNetwork, scriptBroker } from './script-network';
 import { confinedProfile } from './seatbelt';
 import type { ScriptEngine } from './static-preview';
 
@@ -255,9 +256,21 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
       return openService(node, runner, source, signal, project);
     },
     digest: JSON.stringify([node, runner]),
-    async evaluate(source, request, signal, inputs = {}, project) {
+    async evaluate(source, request, signal, inputs = {}, project, network) {
       signal.throwIfAborted();
       verifyLaunchIdentities(runner ? [runner, node] : [node]);
+      if (network) {
+        if (request || !project) throw Error('script_scope_denied');
+        const guest = await openService(node, runner, '', signal, project, network);
+        try {
+          const result = JSON.parse(await guest.request({ method: 'GET', path: '/', query: '' }));
+          if (typeof result !== 'string' || result.includes('\0'))
+            throw Error('script_output_invalid');
+          return result;
+        } finally {
+          await guest.close();
+        }
+      }
       if (request) {
         const instance = await openService(node, runner, source, signal);
         try {
@@ -313,7 +326,7 @@ ${source}
 })(module,module.exports,require).then(()=>{
 server??=module.exports instanceof http.Server?module.exports:http.createServer(module.exports);
 const send=value=>process.stdout.write(JSON.stringify(value)+'\\n');
-send({ready:true,token:module.exports.kiteToken});
+send({ready:true,token:module.exports?.kiteToken});
 let parts='';
 lines.on('line',async line=>{
 const request=JSON.parse(line);
@@ -465,9 +478,14 @@ async function openService(
   source: string,
   signal: AbortSignal,
   project?: NodeProject,
+  network?: ScriptNetwork,
 ): Promise<NativeService> {
   signal.throwIfAborted();
   const io = await transport(node, runner, signal, project);
+  const controller = new AbortController();
+  const broker = network
+    ? scriptBroker(network, AbortSignal.any([signal, controller.signal]))
+    : undefined;
   let stopped: Promise<void> | undefined;
   let seq = 0;
   let token: string | undefined;
@@ -477,6 +495,7 @@ async function openService(
   const invalid = () => Error('script_handler_failed');
   const close = () => {
     if (!stopped) {
+      controller.abort();
       signal.removeEventListener('abort', cancel);
       pending?.reject(invalid());
       pending = undefined;
@@ -511,6 +530,12 @@ async function openService(
           continue;
         }
         if (buffer.length) throw invalid();
+        if (broker && pending.id === 1 && Object.hasOwn(response, 'fetch')) {
+          const next = await broker(response.fetch);
+          if (stopped) throw invalid();
+          await io.send(next);
+          continue;
+        }
         if (pending.id === 0) {
           if (response.ready !== true) {
             const code =
@@ -567,7 +592,7 @@ async function openService(
   };
   try {
     await exchange(0, async () => {
-      await io.load(serviceSource(source));
+      await io.load(network ? networkGuest(network) : serviceSource(source));
       if (phase === 'sending') phase = 'transferred';
     });
     return {
