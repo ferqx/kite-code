@@ -31,6 +31,7 @@ fn main() {
         // Inherit the Job pipes. Opening a new NUL device is a separate permission.
         let status = Command::new(env::current_exe().unwrap())
             .arg("read-selected")
+            .arg(&args[2])
             .status()
             .unwrap();
         if !status.success() {
@@ -41,15 +42,18 @@ fn main() {
     if mode == "read-selected" {
         let dir = PathBuf::from("assets");
         let route = fs::read_to_string(dir.join("route")).unwrap();
-        if fs::read("outside-view").is_ok()
+        let selected = PathBuf::from(&args[2]);
+        if fs::read(selected.with_file_name("sibling-1")).is_ok()
+            || fs::read("outside-view").is_ok()
             || fs::write(dir.join("route"), "changed").is_ok()
             || fs::write("unexpected", "changed").is_ok()
         {
             exit(44)
         }
         println!(
-            "{}|{}",
+            "{}|{}|{}",
             env::current_dir().unwrap().display(),
+            fs::read_to_string(selected).unwrap(),
             fs::read_to_string(dir.join(route)).unwrap()
         );
         return;

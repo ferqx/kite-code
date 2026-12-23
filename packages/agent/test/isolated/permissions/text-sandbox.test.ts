@@ -99,6 +99,21 @@ test('literal console dispatch neither expands shell syntax nor grants implicit 
     'source.txt',
   ]);
   expect(operands('another.exe')?.args).toEqual([]);
+  expect(operands('bin/tool.exe library/group/item', true)?.files).toEqual(['library/group/item']);
+  for (const path of [
+    '../items',
+    'assets/.git/config',
+    'items//file',
+    'private.pem/file',
+    'bin/aux.txt',
+    'bin/file:stream',
+    'group/credentials.json',
+    '/absolute',
+    'data/../other',
+    'bin/tool.exe;foo',
+  ]) {
+    expect(operands('bin/tool.exe ' + path, true)).toBeUndefined();
+  }
   for (const command of [
     'tool.exe --x=1',
     'tool.exe file.txt; calc',

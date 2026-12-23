@@ -208,7 +208,12 @@ fn capture(
     })
 }
 
-// Use the pinned original files for a host-admitted, flat read-only directory.
+fn relative_operand(value: &str) -> bool {
+    value.split('/').count() <= 16 && value.split('/').all(component)
+}
+
+// Only named directories are readable. Intermediate directories are pinned
+// against replacement without granting access to any siblings.
 // No recursive inheritance, guest-controlled enumeration or output publication.
 pub fn execute_original(
     control: &Path,
@@ -224,11 +229,11 @@ pub fn execute_original(
     let dir = Path::new(cwd);
     if !dir.is_absolute()
         || (dir != Path::new(root) && dir.parent() != Some(Path::new(root)))
-        || !component(name)
+        || !relative_operand(name)
         || !name.to_ascii_lowercase().ends_with(".exe")
         || entries.len() > 145
         || args.len() > 32
-        || args.iter().any(|a| !component(a))
+        || args.iter().any(|a| !relative_operand(a))
     {
         return Err("directory_scope_denied".into());
     }
@@ -241,7 +246,8 @@ pub fn execute_original(
             let mut found = false;
             let mut admitted = false;
             let mut folders = std::collections::BTreeSet::new();
-            let exe = dir.join(name);
+            let mut parents = BTreeMap::new();
+            let exe = dir.join(name.replace('/', "\\"));
             for (leaf, identity) in entries {
                 if cancel.load(Ordering::Acquire) {
                     return Err("cancelled_before_spawn".into());
@@ -254,26 +260,34 @@ pub fn execute_original(
                         return Err("invalid_root".into());
                     }
                 } else {
-                    let mut parts = relative.split('/');
-                    let first = parts.next().unwrap();
-                    let second = parts.next();
+                    let named = |p: &str| args.iter().any(|arg| arg == p);
+                    let folder = relative.rsplit_once('/').map(|(p, _)| p);
+                    let included = folder.is_some_and(|p| folders.contains(p));
                     if !admitted
-                        || !component(first)
-                        || parts.next().is_some()
-                        || (is_dir && (!at_root || second.is_some()))
-                        || second.is_some_and(|child| !component(child) || !folders.contains(first))
-                        || (at_root && leaf != name && !args.iter().any(|arg| arg == first))
+                        || (!at_root && (is_dir || folder.is_some()))
+                        || (at_root && leaf != name && !named(relative) && (is_dir || !included))
+                        || (!included && !relative_operand(relative))
+                        || (included && !component(relative.rsplit('/').next().unwrap()))
                     {
                         return Err("invalid_entry".into());
                     }
+                    if let Some(parent) = folder {
+                        let mut path = dir.to_owned();
+                        for segment in parent.split('/') {
+                            path.push(segment);
+                            if !parents.contains_key(&path) {
+                                parents.insert(path.clone(), backend::pin(&path, true)?);
+                            }
+                        }
+                    }
                     if is_dir {
-                        folders.insert(first);
+                        folders.insert(relative);
                     }
                 }
                 let path = if leaf.is_empty() {
                     dir.to_owned()
                 } else {
-                    dir.join(relative)
+                    dir.join(relative.replace('/', "\\"))
                 };
                 let mut pin = backend::pin(&path, is_dir)?;
                 let handle = edit_handle(&path, is_dir, identity)?;

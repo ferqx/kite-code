@@ -278,10 +278,17 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         const local = './reader.exe';
         const data = join(workspace, 'assets');
         privateDirectory(data);
-        createPrivateText(join(workspace, 'worker.exe'), readFileSync(client));
+        const bin = join(workspace, 'bin');
+        const large = join(workspace, 'large');
+        const nested = join(large, 'group');
+        for (const folder of [bin, large, nested]) privateDirectory(folder);
+        createPrivateText(join(bin, 'worker.exe'), readFileSync(client));
+        createPrivateText(join(nested, 'existing.txt'), 'existing');
+        for (let n = 0; n < 256; n++) createPrivateText(join(nested, 'sibling-' + n), 'unselected');
+
         createPrivateText(join(data, 'route'), '运行时 data.txt');
         createPrivateText(join(data, '运行时 data.txt'), 'selected');
-        const projectCommand = './worker.exe assets';
+        const projectCommand = './bin/worker.exe assets large/group/existing.txt';
         // The workspace already has a persistent capability SID from prior Jobs.
         // Compare its owner and DACL around this Job, including inherited flags.
         function workspaceSecurity() {
@@ -638,7 +645,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             details: {
               mappedFiles: 0,
               mappedBytes: 0,
-              inspectedEntries: 3,
+              inspectedEntries: 4,
               cleanupConfirmed: true,
             },
           });
@@ -651,14 +658,17 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               .map((item) => item.content)
               .join('')
               .trim(),
-          ).toBe(workspace + '|selected');
+          ).toBe(workspace + '|existing|selected');
           expect(readFileSync(join(data, 'route'), 'utf8')).toBe('运行时 data.txt');
           expect(existsSync(join(workspace, 'unexpected'))).toBeFalse();
           const security = defaultWindowsPathSecurity()!;
           expect(beforeWorker).toBeDefined();
           expect(afterWorker).toBe(beforeWorker);
           security.verifyDirectory(data);
-          security.verifyFile(join(workspace, 'worker.exe'));
+          security.verifyFile(join(bin, 'worker.exe'));
+          security.verifyDirectory(bin);
+          security.verifyDirectory(nested);
+          security.verifyFile(join(nested, 'existing.txt'));
           security.verifyFile(join(data, 'route'));
           security.verifyFile(join(data, '运行时 data.txt'));
           expect(jobs[reads.length + 2]!.reference).toMatchObject({

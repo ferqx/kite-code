@@ -17,23 +17,35 @@ const limit = 8 * 1024 * 1024;
 
 // Selection is syntactic. No interpretation of flags, program names or file formats.
 // Every existing operand is read-only, at most one absent leaf can be created.
+function localPath(path: string) {
+  const parts = path.split('/');
+  return (
+    parts.length <= 16 &&
+    parts.every(
+      (part) =>
+        /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,94}[a-zA-Z0-9_-]$|^[a-zA-Z0-9_]$/.test(part) &&
+        !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|credentials?|secrets?|id_rsa|id_ed25519)(?:\.|$)/i.test(
+          part,
+        ) &&
+        !sensitive.test(part),
+    )
+  );
+}
 export function operands(command: string, local = false) {
   const [name, ...args] = command.split(' ');
   if (
     !name ||
-    !/^[a-z0-9_][a-z0-9_-]{0,63}\.exe$/i.test(name) ||
+    (local
+      ? !localPath(name) || !/\.exe$/i.test(name)
+      : !/^[a-z0-9_][a-z0-9_-]{0,63}\.exe$/i.test(name)) ||
     command.length > 2048 ||
     args.length > 32 ||
-    /[^a-zA-Z0-9._ -]/.test(command)
+    (!local && /[^a-zA-Z0-9._ -]/.test(command))
   )
     return;
   const files: string[] = [];
   for (const arg of args) {
-    if (local && /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,95}$/.test(arg)) {
-      if (
-        /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|credentials?|secrets?|id_rsa|id_ed25519)$/i.test(arg)
-      )
-        return;
+    if (local && localPath(arg)) {
       files.push(arg);
       continue;
     }
@@ -125,6 +137,17 @@ function consolePlan(
       }
     }
     if (rootLaunch) {
+      for (const operand of [name, ...files]) {
+        let parent = dir.path;
+        for (const segment of operand.split('/').slice(0, -1)) {
+          parent = join(parent, segment);
+          if (
+            !lstatSync(parent, { throwIfNoEntry: false })?.isDirectory() ||
+            realpathSync.native(parent) !== parent
+          )
+            return;
+        }
+      }
       if (files.some((leaf) => leaf.toLowerCase() === name.toLowerCase()) || !add(name)) return;
       for (const leaf of files) {
         if (stat(leaf)?.isDirectory()) {
@@ -326,7 +349,7 @@ async function execute(
           const { file, parent } = await files.inspectIdentity(leaf);
           if (!file) throw Error('operand_changed');
           const folder = leaf.slice(0, leaf.lastIndexOf('/') + 1);
-          if (folder && !paths.includes(folder)) {
+          if (folder && plan.args.includes(folder.slice(0, -1)) && !paths.includes(folder)) {
             paths.push(folder);
             identities.push(parent.device + ':' + parent.inode);
           }
