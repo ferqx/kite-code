@@ -366,3 +366,18 @@ Service 和原生 Job 组 88 项通过、4 项 Windows 专用测试跳过。权�
 同一提交 c1334e90e 的[Windows 2025](https://github.com/ferqx/kite-code/actions/runs/51262906880/job/158349026104) 和 [macOS 15](https://github.com/ferqx/kite-code/actions/runs/51262906880/job/158349026704) 均通过六项项目测试。包含普通 ESM 和依赖加载、隐藏配置隔离、硬链接拒绝、Vite 与 Next.js Pages 的 GET、HEAD、源码刷新、POST 拒绝和取消后地址失效。Windows 两个框架的整项测试各约 49 秒，macOS 约 9 秒和 8 秒，含夹具复制和重建。这里的通过只覆盖[手册所列能力](../handbook/features/tools-and-approvals.md)，不含完整框架 CLI、任意插件、App Router、WebSocket 热更新和链接式依赖安装。
 
 [19c853844 的 Windows 会话](https://github.com/ferqx/kite-code/actions/runs/51263290518/job/158350269780)中，PowerShell 和 Git Bash 各有 21 个 Shell Job。每组 15 个免交互任务中，14 个成功，1 个常驻服务按要求取消。六次预期交互覆盖四次普通受限执行无法接管的脚本、一次外部文件读写和一次非本任务服务访问，三次拒绝保持无副作用。直接 GET 和脚本 --get 读取本任务服务均未增加交互。该样本专门包含边界拒绝，不能用来估计用户日常审批率。Files 的 52 项 Windows 测试均通过。以上证据与搬迁诊断、正式发布资格分开判定。
+
+### 同提交原生验收
+
+实现提交 4d7c300c8 的 [Windows 2025 原生作业](https://github.com/ferqx/kite-code/actions/runs/51270135080/job/158372695101)和 [macOS 15 原生作业](https://github.com/ferqx/kite-code/actions/runs/51270135080/job/158381192822) 均通过诊断。macOS 首次在队列中取消，单独重跑后完成。两端均核验原候选与搬迁副本、受保护资产、两个独立共享锁、最后持有者退出前后独占锁的冲突和取得、一个真实 Shell Job、停止、冷读、无重放与清理。Windows 读回的 Job 还须具备只读隔离。原 artifact_scope_denied 和搬迁后的 terminal_bundle_unavailable 均未复现。
+
+| 实测项 | Windows 2025 | macOS 15 |
+| --- | --- | --- |
+| Files | 52 通过 | 47 通过，5 跳过 |
+| 原生 Auto 与回环 | 17 通过，9 跳过 | 26 通过 |
+| 独立 Windows Shell 会话 | 4 通过，PowerShell 与 Git Bash 保持上述交互次数 | 不适用 |
+| 公共边界 | 80 通过，98 跳过 | 178 通过 |
+| 项目与框架 | 6 通过 | 6 通过 |
+| Rust Files | 14 通过 | 10 通过 |
+
+本次 Vite 与 Next.js 完整场景在 Windows 分别约 62 秒和 63 秒，macOS 分别约 7 秒和 7 秒。不可据此认定两端延迟一致。跳过项不计通过。两端手动正式资格检查都返回 default_effectful_platform_not_qualified，工作流整体未通过。诊断不授予正式发布资格，不扩大通用脚本的网络、文件或进程权限。
