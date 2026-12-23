@@ -1,4 +1,4 @@
-//! One offline Node invocation. Host requests are data, never a shell command.
+//! One offline Node or Python invocation. Host requests are data, never a shell command.
 //! The guest sees only a disposable view. No profile, project or network ACLs
 //! are granted. Only the runner can issue the final cleanup receipt.
 use super::{
@@ -103,7 +103,12 @@ fn receive_modules(root: &Path, count: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, String> {
+fn execute(
+    req: Request,
+    root: &Path,
+    name: &str,
+    python: bool,
+) -> Result<serde_json::Value, String> {
     let workspace = root.join("work");
     let runtime = root.join("temp");
     let bin = root.join("bin");
@@ -118,8 +123,8 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
         &profile,
         [path(&workspace)?, path(&runtime)?, path(&bin)?],
     )?;
-    receive_modules(&workspace, req.modules)?;
-    let node = bin.join("node.exe");
+    receive_modules(if python { &bin } else { &workspace }, req.modules)?;
+    let node = bin.join(if python { "python.exe" } else { "node.exe" });
     let source =
         pin_executable(req.node, &req.digest, "node").map_err(|_| "isolated_runtime_changed")?;
     fs::copy(&source.path, &node).map_err(|_| "isolated_copy_failed")?;
@@ -191,10 +196,15 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
     } else {
         "-"
     };
+    let arguments = if python {
+        format!(r#""{exe}" -I -S -B -X utf8 -"#)
+    } else {
+        format!(r#""{exe}" --max-old-space-size=192 --input-type=commonjs {mode}"#)
+    };
     let child = restricted_token::spawn_with_job_identity(
         owner,
         exe,
-        &format!(r#""{exe}" --max-old-space-size=192 --input-type=commonjs {mode}"#),
+        &arguments,
         cwd,
         &env,
         handles.0,
@@ -270,13 +280,15 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
     }))
 }
 
-pub(super) fn run() -> Result<(), String> {
+pub(super) fn run(python: bool) -> Result<(), String> {
     let bytes =
         decode_frame(&mut std::io::stdin().lock()).map_err(|_| "isolated_request_missing")?;
     let req: Request = serde_json::from_slice(&bytes).map_err(|_| "isolated_request_invalid")?;
     if req.source.len() > 4 * 1024 * 1024
         || !req.node.is_absolute()
-        || req.node.file_name().and_then(|s| s.to_str()) != Some("node.exe")
+        || req.node.file_name().and_then(|s| s.to_str())
+            != Some(if python { "python.exe" } else { "node.exe" })
+        || python && (req.service || req.modules == 0)
     {
         return Err("isolated_request_invalid".into());
     }
@@ -287,7 +299,7 @@ pub(super) fn run() -> Result<(), String> {
     fs::create_dir(&root).map_err(|_| "isolated_temp_failed")?;
     let serving = req.service;
     let project = req.modules > 0;
-    let result = execute(req, &root, &name);
+    let result = execute(req, &root, &name, python);
     // Only release the known disposable artifacts. A newly introduced
     // entry must prevent success, never trigger recursive deletion.
     let remove = |path: &Path, directory: bool| -> Result<(), String> {
@@ -307,7 +319,11 @@ pub(super) fn run() -> Result<(), String> {
         }
         Err("isolated_cleanup_failed".into())
     };
-    remove(&root.join("bin").join("node.exe"), false)?;
+    if python && root.join("bin").exists() {
+        fs::remove_dir_all(root.join("bin")).map_err(|_| "python_cleanup_failed")?;
+    } else {
+        remove(&root.join("bin").join("node.exe"), false)?;
+    }
     if project && root.join("work").exists() {
         // Only the disposable, read-only view is populated by the broker.
         fs::remove_dir_all(root.join("work")).map_err(|_| "project_cleanup_failed")?;

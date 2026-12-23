@@ -166,7 +166,7 @@ export function parseShellCommandInput(
       (!project &&
         !get &&
         !nodeScript &&
-        !/^kite run [A-Za-z0-9_][\w-]*\.c?js$/u.test(input.command)))
+        !/^kite run [A-Za-z0-9_][\w-]*\.(?:c?js|py)$/u.test(input.command)))
   )
     return;
   if (

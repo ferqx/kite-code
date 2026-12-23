@@ -40,7 +40,7 @@ async function sendFrame(owner: Awaited<ReturnType<typeof ownedRunner>>, frame: 
     await owner.writeStdin(frame.subarray(offset, offset + 524288));
 }
 
-async function ownedRunner(runner: LaunchIdentity) {
+async function ownedRunner(runner: LaunchIdentity, python = false) {
   const temp = realpathSync.native(tmpdir());
   const { SystemRoot, SystemDrive } = process.env;
   if (!SystemRoot || !SystemDrive) throw Error('script_environment_unavailable');
@@ -48,7 +48,7 @@ async function ownedRunner(runner: LaunchIdentity) {
   try {
     owner = startWindowsOwnedChild({
       executable: runner.canonical,
-      argv: ['--appcontainer-node'],
+      argv: [python ? '--appcontainer-python' : '--appcontainer-node'],
       cwd: temp,
       env: { SystemRoot, SystemDrive, TEMP: temp, TMP: temp },
       stdin: 'pipe',
@@ -60,14 +60,15 @@ async function ownedRunner(runner: LaunchIdentity) {
   return owner;
 }
 
-async function runWindows(
+export async function runWindows(
   node: LaunchIdentity,
   runner: LaunchIdentity,
   source: string,
   signal: AbortSignal,
   project?: NodeProject,
+  python = false,
 ) {
-  const owner = await ownedRunner(runner);
+  const owner = await ownedRunner(runner, python);
   const frame = frameFor({
     node: node.canonical,
     digest: node.digest,
@@ -112,7 +113,9 @@ async function runWindows(
     if (receipt?.stopped !== true) throw Error('script_cleanup_unknown');
     if (receipt.exit !== 0 || typeof receipt.stdout !== 'string')
       throw Error('script_evaluation_failed', {
-        cause: Error('Node exit ' + receipt.exit + ' ' + String(receipt.stderr).slice(0, 512)),
+        cause: Error(
+          'Interpreter exit ' + receipt.exit + ' ' + String(receipt.stderr).slice(0, 512),
+        ),
       });
     return receipt.stdout as string;
   } finally {
@@ -122,7 +125,13 @@ async function runWindows(
   }
 }
 
-function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[], project?: NodeProject) {
+function macNode(
+  node: LaunchIdentity,
+  dir: LaunchIdentity,
+  args: string[],
+  project?: NodeProject,
+  framework?: string,
+) {
   // Homebrew distributes Node and its dynamic libraries as separate kegs.
   // Permit mapping only shared libraries, not arbitrary files in the prefix.
   const linked = /^\/(?:opt\/homebrew|usr\/local)\/Cellar\/node(?:@\d+)?\//u.test(node.canonical)
@@ -131,7 +140,14 @@ function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[], proj
 (allow file-read* file-map-executable (regex #"^/(opt/homebrew|usr/local)/(Cellar|opt)/[^/]+/([^/]+/)?lib/[^/]+[.]dylib$"))`
     : '';
   const profile =
-    confinedProfile(dir.canonical, dir.canonical, [], [node.canonical], []) +
+    confinedProfile(
+      dir.canonical,
+      dir.canonical,
+      framework ? [framework] : [],
+      [node.canonical],
+      [],
+    ) +
+    (framework ? '\n(allow file-map-executable (subpath ' + JSON.stringify(framework) + '))' : '') +
     linked +
     [...(project?.keys() ?? [])]
       .filter((p) => p.endsWith('.node'))
@@ -145,7 +161,16 @@ function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[], proj
     '"))';
   return spawn(
     '/usr/bin/sandbox-exec',
-    ['-p', profile, node.canonical, '--max-old-space-size=192', '--input-type=commonjs', ...args],
+    framework
+      ? ['-p', profile, node.canonical, '-I', '-S', '-B', '-X', 'utf8', '-']
+      : [
+          '-p',
+          profile,
+          node.canonical,
+          '--max-old-space-size=192',
+          '--input-type=commonjs',
+          ...args,
+        ],
     {
       cwd: dir.canonical,
       env: {
@@ -158,16 +183,17 @@ function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[], proj
     },
   );
 }
-async function runMac(
+export async function runMac(
   node: LaunchIdentity,
   source: string,
   signal: AbortSignal,
   project?: NodeProject,
+  framework?: string,
 ) {
   const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-node-')));
   try {
     if (project) await materialize(dir.canonical, project, signal);
-    const child = macNode(node, dir, ['-']);
+    const child = macNode(node, dir, ['-'], project, framework);
     const kill = () => {
       child.kill('SIGKILL');
     };
@@ -189,7 +215,7 @@ async function runMac(
       if (code !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled')
         throw Error('script_evaluation_failed', {
           cause: Error(
-            'Node exit ' +
+            'Interpreter exit ' +
               code +
               ' ' +
               (err.status === 'fulfilled' ? err.value.slice(0, 512) : 'stderr unavailable'),

@@ -34,8 +34,10 @@ extern "system" {
 
 fn main() {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    let exit = if arguments == ["--appcontainer-node"] {
-        match require_windows_10_22h2_or_later().and_then(|_| isolated_node::run()) {
+    let exit = if arguments == ["--appcontainer-node"] || arguments == ["--appcontainer-python"] {
+        match require_windows_10_22h2_or_later()
+            .and_then(|_| isolated_node::run(arguments[0] == "--appcontainer-python"))
+        {
             Ok(()) => 0,
             Err(reason) => {
                 eprintln!("kite-windows-runner: {reason}");

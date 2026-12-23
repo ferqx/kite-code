@@ -205,6 +205,8 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 
 需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。声明 read_paths 或 write_paths 后，单文件命令 `node task.js` 和 `node task.cjs` 也使用相同的离线执行方式。使用 `kite dev dist --node` 配合 `access.service` 的 dev 值时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。也可在工作区根目录用 `{"cmd":"node server.js","access":{"service":"dev"},"wait_ms":0}` 启动独立的 Node HTTP 服务，处理返回网址下的 GET 和 HEAD 请求。宿主负责监听，脚本中的 listen 不会直接打开端口，需固定端口时在命令后加 --port 8080。Node 在请求间保留内存状态，入口源码变化后在下一次请求时重启。每次处理最长 15 秒，仅支持有限的文本响应，不转发任意请求头和响应头，无法访问工作区依赖包或直接联网。
 
+离线 Python 单文件任务使用 `kite run report.py`。脚本通过 files 字典读取声明的文本，标准输出可排他创建一个新文件。Windows 需要标准安装位置的 CPython，macOS 使用 Xcode 或 Command Line Tools 中的 Python。只支持基础标准库，不加载虚拟环境和第三方包。
+
 项目脚本可用 `kite run main.mjs --project`，入口支持工作区根目录下的 js、cjs、mjs。它在只读副本里使用已安装的普通文件依赖，只返回标准输出，不写回项目。目录链接、硬链接依赖和原生扩展不属于通用支持范围。副本限 128 MiB、12,000 个文件，不复制隐藏配置。
 
 已安装依赖时可使用 `{"cmd":"vite","access":{"service":"dev"},"wait_ms":0}` 或将命令改为 `next dev`。浏览器打开返回的地址。Vite 使用中间件提供 HTML、普通 JS 和 CSS，关闭配置插件和 WebSocket。Next.js 15 使用 Pages 渲染器处理 pages 下无需编译的 JavaScript 页面。当前不支持完整打包、App Router 或 HMR。源码变化后刷新请求会重建受限实例。

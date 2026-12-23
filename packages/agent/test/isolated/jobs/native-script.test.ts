@@ -8,13 +8,14 @@ import {
 } from '../../../../../tests/fixtures/test-filesystem';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { nativeScriptEngine } from '../../../src/jobs/native-script';
+import { pythonScriptEngine } from '../../../src/jobs/python-script';
 
-function engine() {
+function engine(build = nativeScriptEngine) {
   const path = resolve(
     import.meta.dir,
     '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
   );
-  return nativeScriptEngine({
+  return build({
     path,
     digest: process.platform === 'win32' ? launchIdentity(path, true).digest! : '',
   });
@@ -126,6 +127,35 @@ nativeTest(
       await expect(
         Promise.resolve().then(() => service.request({ method: 'GET', path: '/api', query: '' })),
       ).rejects.toThrow();
+    }
+  },
+  45000,
+);
+
+nativeTest(
+  'Python uses isolated UTF-8 stdio, receives only declared data, and cannot open the host canary',
+  async () => {
+    const root = temporaryDirectory('kite-python-');
+    try {
+      const path = join(root, 'host.txt');
+      createPrivateText(path, 'private');
+      const runtime = engine(pythonScriptEngine);
+      const result = await runtime.evaluate(
+        [
+          'import os, sys',
+          'try:',
+          '    open(' + JSON.stringify(path) + ').read()',
+          '    raise Exception("unexpected access")',
+          'except OSError: pass',
+          'print(json.dumps([sys.flags.isolated,os.getenv("GITHUB_ACTIONS"),files["data.txt"].upper()]))',
+        ].join('\n'),
+        null,
+        new AbortController().signal,
+        { 'data.txt': '中文 sample' },
+      );
+      expect(JSON.parse(result)).toEqual([1, null, '中文 SAMPLE']);
+    } finally {
+      removeTemporaryDirectory(root);
     }
   },
   45000,

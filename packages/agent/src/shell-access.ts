@@ -33,7 +33,7 @@ export function accessSchema(): Json {
       read_paths: {
         ...paths,
         description:
-          'For kite run task.js (JS) or kite run task.cjs / node task.js (offline Node), workspace root or exact absolute txt/md/csv/json inputs provided as files[name].',
+          'For kite run task.py (isolated Python), kite run task.js (JS) or kite run task.cjs / node task.js (offline Node), workspace root or exact absolute txt/md/csv/json inputs provided as files[name].',
       },
       write_paths: {
         ...paths,

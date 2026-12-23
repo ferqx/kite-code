@@ -269,3 +269,5 @@ Windows 的受管临时工作区位于 Profile 协调目录。所有权记录使
 Windows 的常驻服务停止时还要确认原进程句柄已发信号。临时目录清理只处理已知条目，遇到暂时占用时短暂等待并限次重试。不得借此重新执行脚本。
 
 [项目副本](node-project.ts)只选取受支持源码、数据和 Rollup 平台模块，最多扫描 30,000 项。macOS 只允许映射已复制的 Rollup 模块；Windows 在 Rust 启动前按有界记录创建文件。[框架处理器](framework-service.ts)只在受限 Node 内加载项目依赖。宿主通过原有 HTTP 代理转交请求，源码摘要变化时重建实例，安装依赖变化需重新启动。
+
+[离线 Python](python-script.ts)复用原生受管管道。macOS 选择开发工具自带的 Python 框架，Windows 仅复制标准安装中的有限模块，使用 -I -S -B 和 UTF-8，拒绝服务模式与依赖项目混用。

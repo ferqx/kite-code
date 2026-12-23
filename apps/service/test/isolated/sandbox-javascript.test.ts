@@ -539,3 +539,35 @@ nativeTest(
   },
   30000,
 );
+
+nativeTest(
+  'Auto publishes Python output from an isolated script with no prompt',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      command: 'kite run report.py',
+    });
+    try {
+      createPrivateText(join(f.workspace, 'report.py'), "print(files['input.txt'].upper())");
+      createPrivateText(join(f.workspace, 'input.txt'), 'python');
+      f.a.permissions({ access: { read_paths: ['input.txt'], write_paths: ['answer.txt'] } });
+      await f.submit();
+      await f.done();
+      expect(readFileSync(join(f.workspace, 'answer.txt'), 'utf8').trim()).toBe('PYTHON');
+      expect(
+        (
+          await f.store.listInteractions({
+            expectedStoreId: f.base.expectedStoreId,
+            sessionId: 's',
+          })
+        ).interactions,
+      ).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  },
+  45000,
+);

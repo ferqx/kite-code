@@ -27,6 +27,7 @@ import {
 } from '../jobs/launch-identity';
 import { nativeScriptEngine } from '../jobs/native-script';
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
+import { pythonScriptEngine } from '../jobs/python-script';
 import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
 import { creationParents } from '../jobs/shell-access';
 import { planPreview, type ScriptEngine, startPreview } from '../jobs/static-preview';
@@ -776,13 +777,16 @@ export async function createShellConfiguration(input: {
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
     const engineFor = (cmd: string) =>
-      /^(?:vite|next dev)(?: |$)/u.test(cmd) ||
-      cmd.endsWith(' --project') ||
-      cmd.startsWith('node ') ||
-      (cmd.startsWith('kite run ') && (cmd.endsWith('.cjs') || cmd.includes('.cjs --get '))) ||
-      (cmd.startsWith('kite dev ') && cmd.includes(' --node'))
-        ? nativeScriptEngine(supervisor)
-        : input.scriptEngine;
+      /^kite run [A-Za-z0-9_][\w-]*\.py$/u.test(cmd)
+        ? pythonScriptEngine(supervisor)
+        : /^(?:vite|next dev)(?: |$)/u.test(cmd) ||
+            cmd.endsWith(' --project') ||
+            cmd.startsWith('node ') ||
+            (cmd.startsWith('kite run ') &&
+              (cmd.endsWith('.cjs') || cmd.includes('.cjs --get '))) ||
+            (cmd.startsWith('kite dev ') && cmd.includes(' --node'))
+          ? nativeScriptEngine(supervisor)
+          : input.scriptEngine;
     const previewFor = (command: string, access?: ShellAccess) =>
       planPreview(
         cwd,

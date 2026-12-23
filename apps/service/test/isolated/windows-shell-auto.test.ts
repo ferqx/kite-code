@@ -242,6 +242,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           join(workspace, 'download.cjs'),
           "if(files.response!=='local-ok')throw Error(); console.log('received')",
         );
+        createPrivateText(join(workspace, 'local.py'), "print('isolated-python')");
         createPrivateText(external, 'external-sample');
         createPrivateText(
           join(workspace, 'report.cjs'),
@@ -252,6 +253,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           ...reads,
           create,
           ...scripts.map((step) => step.command),
+          'kite run local.py',
           'kite run report.cjs',
           localGet,
           reads[0]!,
@@ -424,7 +426,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               content: 'Read the fixture, run the exact scripts, then query the workspace again.',
             },
           });
-          const deadline = Date.now() + 75000;
+          const deadline = Date.now() + 95000;
           while (Date.now() < deadline) {
             const start = await store.getCommand('start');
             if (start?.status === 'rejected') throw Error(JSON.stringify(start.receipt));
@@ -510,7 +512,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
           );
           expect(jobs.map((execution) => execution.status)).toEqual([
-            ...Array(reads.length + 7).fill('succeeded'),
+            ...Array(reads.length + 8).fill('succeeded'),
             'cancelled',
           ]);
           expect(
@@ -522,6 +524,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               }),
             ),
           );
+          expect(jobs.at(-7)?.reference).toMatchObject({ executor: 'isolated_python' });
           expect(jobs.at(-5)?.reference).toMatchObject({
             executor: powerShell ? 'managed_get' : 'isolated_node',
           });
@@ -588,7 +591,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         removeTemporaryDirectory(root);
       }
     },
-    85000,
+    110000,
   );
 }
 

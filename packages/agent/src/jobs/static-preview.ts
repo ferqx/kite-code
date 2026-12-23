@@ -45,7 +45,7 @@ export function planPreview(
     project ??
     (scopedNodeScript(command, access)
       ? command.slice(5)
-      : /^kite run ([A-Za-z0-9_][\w-]*\.c?js)$/u.exec(command)?.[1]);
+      : /^kite run ([A-Za-z0-9_][\w-]*\.(?:c?js|py))$/u.exec(command)?.[1]);
   const inputs = access?.read_paths ?? [],
     outputs = access?.write_paths ?? [];
   const target = command.startsWith('kite get ') ? getTarget(command, access) : null;
@@ -66,6 +66,7 @@ export function planPreview(
     !!framework ||
     command.startsWith('node ') ||
     !!script?.endsWith('.cjs') ||
+    !!script?.endsWith('.py') ||
     command.includes(' --node');
   if (native && !engine?.native) throw Error('script_engine_unavailable');
   if ((dynamic || script) && !engine) throw Error('script_engine_unavailable');
@@ -244,7 +245,13 @@ export async function startPreview(
   };
   if (plan.script) {
     const handle: JobHandle = {
-      reference: { executor: plan.native ? 'isolated_node' : 'isolated_javascript' },
+      reference: {
+        executor: plan.script.endsWith('.py')
+          ? 'isolated_python'
+          : plan.native
+            ? 'isolated_node'
+            : 'isolated_javascript',
+      },
     };
     let output = '',
       error = '',

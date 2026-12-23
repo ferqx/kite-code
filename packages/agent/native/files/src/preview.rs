@@ -182,6 +182,11 @@ mod tests {
             ),
             "deny"
         );
+        assert_eq!(
+            route("kite run data.py", "none", vec!["file.csv".into()]),
+            "script"
+        );
+        assert_eq!(route("kite run data.py", "internet", vec![]), "deny");
         assert_eq!(route("vite", "preview", vec![]), "preview");
         assert_eq!(route("next dev --port 3000", "preview", vec![]), "preview");
         assert_eq!(route("vite --host 0.0.0.0", "preview", vec![]), "deny");
@@ -362,6 +367,12 @@ pub fn sandbox_route(
         if script
             .strip_suffix(".js")
             .or_else(|| script.strip_suffix(".cjs"))
+            .or_else(|| {
+                command
+                    .starts_with("kite run ")
+                    .then(|| script.strip_suffix(".py"))
+                    .flatten()
+            })
             .is_some_and(|base| simple(&format!("{base}.txt"), false))
             && network == "none"
             && reads.len() <= 8
