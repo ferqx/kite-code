@@ -13,7 +13,7 @@ export async function projectInputs(
   protectedRoots: readonly string[],
   signal: AbortSignal,
   dependencies = true,
-  nextDev = false,
+  nextDev: boolean | 'available' = false,
 ) {
   verifyLaunchIdentities([root]);
   const protectedPaths = protectedRoots
@@ -112,7 +112,12 @@ export async function projectInputs(
           )
         )
           continue;
-        if (/(?:\.d\.ts|package-lock\.json)$/u.test(name)) continue;
+        if (name === 'package-lock.json') continue;
+        if (
+          name.endsWith('.d.ts') &&
+          !(nextDev && /^node_modules\/@types\/(?:node|react)\/index\.d\.ts$/u.test(path))
+        )
+          continue;
         if (item.kind !== 'file') throw Error('project_view_invalid');
         if (dep) {
           siblings.push(name);
@@ -145,7 +150,7 @@ export async function projectInputs(
   try {
     const identity = await files.inspectRootIdentity!();
     await walk('', 0, identity.device);
-    if (nextDev && !compiler) throw Error('project_compiler_missing');
+    if (nextDev === true && !compiler) throw Error('project_compiler_missing');
     // Identical peer links must resolve to one module instance (React hooks).
     // Only collapse a link when the nearest installed ancestor is identical.
     const redundant = new Set<string>();
@@ -172,7 +177,7 @@ export async function projectInputs(
           }
         }
       }
-    return { files: result, digest: digest.digest('hex') };
+    return { files: result, digest: digest.digest('hex'), compiler };
   } finally {
     await files.close();
   }

@@ -164,7 +164,7 @@ jobs:
         if: ${{ !cancelled() && steps.framework_inputs.outcome == 'success' }}
         run: |
           bun -e "require('node:fs').mkdirSync(process.argv[1],{recursive:true})" "${{ runner.temp }}/kite-pnpm-install"
-          npm exec --yes --package=pnpm@10.28.2 -- pnpm --dir "${{ runner.temp }}/kite-pnpm-install" add --ignore-scripts --package-import-method=copy vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4
+          npm exec --yes --package=pnpm@10.28.2 -- pnpm --dir "${{ runner.temp }}/kite-pnpm-install" add --ignore-scripts --package-import-method=copy vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4 "@types/react@19.2.17" "@types/node@24.13.4"
           bun tests/fixtures/unified-agent/stage-pnpm-project.ts "${{ runner.temp }}"
       - name: Real project and framework isolation
         if: ${{ !cancelled() && steps.framework_inputs.outcome == 'success' }}

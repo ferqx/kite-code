@@ -16,7 +16,7 @@ export function sourceUpdate(
     if (Buffer.compare(before, data) === 0) continue;
     const supported =
       framework === 'next-app'
-        ? /^(?:src\/)?(?:app|components)\/[\w/-]+\.[jt]sx?$/u
+        ? /^(?:src\/)?(?:app|pages|components)\/[\w/-]+\.[jt]sx?$/u
         : framework === 'vite'
           ? /\.(?:js|jsx|ts|tsx|mjs|css)$/u
           : /^(?:src\/)?pages\/[\w/-]+\.(?:tsx?|jsx)$/u;

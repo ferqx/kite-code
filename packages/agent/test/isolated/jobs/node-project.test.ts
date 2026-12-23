@@ -627,7 +627,7 @@ test.skipIf(!pnpm)(
     files.set(
       'app/page.js',
       Buffer.from(
-        `import fs from 'node:fs';export default function Page(){let result='writable';try{fs.writeFileSync('created.txt','x')}catch{result='read-only'}return <p>app-{result}</p>}`,
+        `import fs from 'node:fs';export default function Page(){let result='writable';try{fs.writeFileSync('created.txt','x')}catch{result='read-only'}return <p>{process.env.KITE_FIXTURE_LABEL}-{result}</p>}`,
       ),
     );
     files.set(
@@ -637,8 +637,14 @@ test.skipIf(!pnpm)(
       ),
     );
     files.set(
-      'app/client/page.js',
-      Buffer.from("'use client';export default function Counter(){return <button>before</button>}"),
+      'app/client/page.tsx',
+      Buffer.from(
+        "'use client';export default function Counter(){const label:string='before';return <button>{label}</button>}",
+      ),
+    );
+    files.set(
+      'next.config.mjs',
+      Buffer.from("export default {env:{KITE_FIXTURE_LABEL:'native-config'}}"),
     );
     nextCompilerInputs(files, '/fixture/');
     const service = await runtime().openService!(
@@ -670,6 +676,7 @@ test.skipIf(!pnpm)(
       const index = await get('/');
       expect(index.status, String(index.text).slice(-2400)).toBe(200);
       expect(index.text).toContain('read-only');
+      expect(index.text).toContain('native-config');
       expect(index.text).toContain('/fixture/_next/static/chunks/main-app.js');
       const bundle = await get('/_next/static/chunks/main-app.js');
       expect(bundle.status).toBe(200);
@@ -678,8 +685,8 @@ test.skipIf(!pnpm)(
       const events = await service.update!(
         JSON.stringify([
           [
-            'app/client/page.js',
-            "'use client';export default function Counter(){return <button>after</button>}",
+            'app/client/page.tsx',
+            "'use client';export default function Counter(){const label:string='after';return <button>{label}</button>}",
           ],
         ]),
       );

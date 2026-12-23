@@ -123,6 +123,19 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  ${transform}
  process.env.NEXT_TELEMETRY_DISABLED='1';
  process.env.WATCHPACK_POLLING='true';
+ process.env.CI='1';
+ // Next's TypeScript bootstrap may rewrite these two generated files.
+ // Retain read-only inputs and direct only the generated copies into .next.
+ const fsp=require('node:fs/promises');
+ const path=require('node:path');
+ const originalWrite=fsp.writeFile.bind(fsp);
+ fsp.writeFile=(file,...args)=>{
+   if(typeof file==='string'&&['tsconfig.json','next-env.d.ts'].some(name=>path.resolve(file)===path.resolve(name))){
+     file=path.resolve('.next','kite-'+path.basename(file));
+   }
+   return originalWrite(file,...args);
+ };
+ require('node:module').syncBuiltinESMExports();
  const compilers=new Set();
  let hash='',failed=false;
  globalThis.__kiteSource=name=>overlay.get(normalized(name));
@@ -197,8 +210,24 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
 // Do not grant write access to a source file to trigger a watcher.
 export function nextCompilerInputs(files: Map<string, Uint8Array>, prefix: string) {
   const loader = 'kite-development-loader.cjs';
-  if (files.has(loader) || [...files.keys()].some((p) => /^next[.]config[.]/u.test(p)))
-    throw Error('project_config_unsupported');
+  const configs = [...files.keys()].filter((p) => /^next[.]config[.]/u.test(p));
+  if (files.has(loader) || configs.length > 1) throw Error('project_config_unsupported');
+  let configImport = 'const projectConfig={};';
+  const config = configs[0];
+  if (config) {
+    if (!/^next[.]config[.](?:mjs|js)$/u.test(config)) throw Error('project_config_unsupported');
+    const name = 'kite-original-' + config;
+    if (files.has(name)) throw Error('project_config_unsupported');
+    files.set(name, files.get(config)!);
+    files.delete(config);
+    configImport = "import projectConfig from './" + name + "';";
+  }
+  if (
+    !files.has('tsconfig.json') &&
+    [...files.keys()].some((p) => !p.startsWith('node_modules/') && /[.]tsx?$/u.test(p))
+  ) {
+    files.set('tsconfig.json', Buffer.from('{"compilerOptions":{"jsx":"preserve","noEmit":true}}'));
+  }
   files.set(
     loader,
     Buffer.from(`
@@ -212,9 +241,15 @@ export function nextCompilerInputs(files: Map<string, Uint8Array>, prefix: strin
     'next.config.mjs',
     Buffer.from(`
     import {resolve} from 'node:path';
-    export default {
+    ${configImport}
+    export default async (phase,defaults)=>{
+      const settings=await (typeof projectConfig==='function'?projectConfig(phase,defaults):projectConfig);
+      if(!settings||settings.basePath||settings.assetPrefix||(settings.distDir&&settings.distDir!=='.next')||settings.output==='export')throw Error('project_config_unsupported');
+      return {...settings,
       basePath:${JSON.stringify(prefix.slice(0, -1))},devIndicators:false,compress:false,
-      webpack(config,{isServer}){
+      webpack(config,options){
+        if(settings.webpack)config=settings.webpack(config,options);
+        const {isServer}=options;
         // Links have already been expanded into an immutable project tree.
         // Never walk drive ancestors to resolve aliases in an AppContainer.
         if(process.platform==='win32'){
@@ -225,7 +260,7 @@ export function nextCompilerInputs(files: Map<string, Uint8Array>, prefix: strin
         config.module.rules.unshift({test:/[.][jt]sx?$/,exclude:/node_modules/,enforce:'pre',loader:resolve('${loader}')});
         config.plugins.push({apply(compiler){globalThis.__kiteCompiler(compiler,isServer)}});
         return config;
-      }
+      }};
     };
   `),
   );

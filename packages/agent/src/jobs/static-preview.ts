@@ -456,12 +456,34 @@ export async function startPreview(
     service = undefined;
     if (plan.framework && snapshot) {
       const kind = resolveFramework(plan.framework, snapshot.files);
-      const nextDev =
+      const appRouter =
         kind === 'next dev' &&
         [...snapshot.files.keys()].some((name) =>
           /^(?:src\/)?app\/(?:.*\/)?(?:page|layout)\.[jt]sx?$/u.test(name),
         );
-      const project = await projectInputs(root, plan.protectedRoots, abort.signal, true, nextDev);
+      const pages =
+        kind === 'next dev' &&
+        [...snapshot.files.keys()].some((name) => /^(?:src\/)?pages\/.*[.][jt]sx?$/u.test(name));
+      const project = await projectInputs(
+        root,
+        plan.protectedRoots,
+        abort.signal,
+        true,
+        appRouter ? true : pages ? 'available' : false,
+      );
+      const needsTypes = [...snapshot.files.keys()].some(
+        (name) => /[.]tsx?$/u.test(name) || name === 'tsconfig.json',
+      );
+      const typesReady = [
+        'typescript/lib/typescript.js',
+        '@types/node/index.d.ts',
+        '@types/react/index.d.ts',
+      ].every((file) => project.files.has('node_modules/' + file));
+      const nextDev = project.compiler && (appRouter || !needsTypes || typesReady);
+      if (project.compiler && !nextDev) {
+        for (const path of project.files.keys())
+          if (path.includes('/@next/swc-') && path.endsWith('.node')) project.files.delete(path);
+      }
       if (project.digest !== source) throw Error('project_changed');
       const address = server.address();
       if (!address || typeof address === 'string') throw Error('project_port_missing');
