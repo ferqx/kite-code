@@ -683,3 +683,9 @@ macOS 默认 Shell 的实际复制核对任务触发了额外确认。保留已�
 e2396e5e8 两代 Server 功能诊断通过，正式资格仍为 default_effectful_platform_not_qualified。受管代理拒绝其他任务凭据、取消后停止接收、动态服务启动和回收均在两代临时 Runner 通过。macOS 15 首次及两次重试均在分配 Runner 前取消。本机 macOS 同提交两组集成回归 30 + 180 项及 Rust 原生 5 项通过。最近一次同提交三平台功能诊断通过的版本仍为 a84bc37dd，不能将该次 macOS 结果算入 e2396e5e8。
 
 已有工具链阶段让系统控制台程序在仅需现有输入时使用原目录只读租约，保持单进程限制。对原工作区显式本地程序，额外核验命令明确选中的本地 PE 依赖，固定摘要、对象与执行权限，不因目录授权自动执行其中全部文件。用系统归档工具按常规参数读取已有归档，另核对项目程序在子进程内实际加载所选模块及撤权情况。
+
+[6f7e087a7 原生工具和模块复验](https://github.com/ferqx/kite-code/actions/runs/51440883614)在 Windows 2022 PowerShell、Git Bash、Windows 2025 PowerShell、Git Bash 上依次使用系统 tar.exe -tf 读取刚生成的归档，核对目录项，耗时 66、42、46、80 毫秒。原项目程序在子进程内通过系统加载器加载显式选择的本地 DLL，核对实际映射路径并释放，整个 Job 分别为 77、63、81、352 毫秒。最后一次授权耗时 183 毫秒、Profile 创建耗时 106 毫秒，单次结果存在长尾。模块样本是测试准备时从 Windows 系统目录复制到项目的 version.dll，运行时没有复制输入。该样本证明显式模块路径，不证明任意工具链能够自动发现所有间接依赖。
+
+两代 Windows Server 功能诊断通过，正式资格仍未通过。四组共 24 次目标控制台 Job 成功且确认回收，额外审批为 0，保留每组 6 次预期权限交互。16 次原目录执行映射输入为 0 字节，4 次归档创建各映射 22 字节，主机名查询无输入。本机 macOS 同提交 30 + 180 项和 5 项 Rust 测试通过。真实模型复用 e2396e5e8 的本机证据，后续只改 Windows 执行路径及其类型、测试和文档。
+
+同提交 [macOS 15 作业](https://github.com/ferqx/kite-code/actions/runs/51440883614/job/158978036000)第二次重试获得 Runner。原路径在 1025 个资源中选择 2 个，耗时 306 毫秒。三平台 functional diagnosticPassed 均为 true，唯一失败步骤均为正式资格 default_effectful_platform_not_qualified。本次没有变更本机或 Runner 的防火墙、账户或回环豁免。
