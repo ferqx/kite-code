@@ -52,6 +52,14 @@ fn edit(
         if dacl.is_null() || !IsValidAcl(dacl).as_bool() {
             return Err(ERROR.into());
         }
+        use windows::Win32::Security::{
+            GetSecurityDescriptorControl, SetSecurityDescriptorControl,
+            PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_DESCRIPTOR_CONTROL,
+            SE_DACL_AUTO_INHERITED, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_PROTECTED,
+        };
+        let mut control = 0;
+        let mut revision = 0;
+        GetSecurityDescriptorControl(descriptor, &mut control, &mut revision).map_err(|_| ERROR)?;
         let mut entry = EXPLICIT_ACCESS_W::default();
         entry.grfAccessMode = if access.is_some() {
             GRANT_ACCESS
@@ -72,7 +80,35 @@ fn edit(
         let sd = PSECURITY_DESCRIPTOR(std::ptr::addr_of_mut!(absolute).cast());
         InitializeSecurityDescriptor(sd, 1).map_err(|_| ERROR)?;
         SetSecurityDescriptorDacl(sd, true, Some(next), false).map_err(|_| ERROR)?;
-        SetKernelObjectSecurity(handle, DACL_SECURITY_INFORMATION, sd).map_err(|_| ERROR)?;
+        // A newly initialized descriptor otherwise clears the owner's DACL
+        // protection flag. Carry the *current* inheritance bits on both edits.
+        let mask = SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ;
+        SetSecurityDescriptorControl(sd, mask, SECURITY_DESCRIPTOR_CONTROL(control & mask.0))
+            .map_err(|_| ERROR)?;
+        let mut info = DACL_SECURITY_INFORMATION;
+        if control & SE_DACL_PROTECTED.0 != 0 {
+            info |= PROTECTED_DACL_SECURITY_INFORMATION;
+        }
+        SetKernelObjectSecurity(handle, info, sd).map_err(|_| ERROR)?;
+        let mut observed = PSECURITY_DESCRIPTOR::default();
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            None,
+            None,
+            Some(&mut observed),
+        )
+        .ok()
+        .map_err(|_| ERROR)?;
+        let _observed = Local(HLOCAL(observed.0));
+        let mut now = 0;
+        GetSecurityDescriptorControl(observed, &mut now, &mut revision).map_err(|_| ERROR)?;
+        if (now ^ control) & SE_DACL_PROTECTED.0 != 0 {
+            return Err("read_lease_protection_changed".into());
+        }
     }
     Ok(())
 }
