@@ -34,6 +34,7 @@ struct Request {
     broker: bool,
     #[serde(default)]
     vfs: bool,
+    store: Option<super::project_store::Lease>,
 }
 
 fn path(p: &Path) -> Result<&str, String> {
@@ -143,6 +144,7 @@ fn execute(
     for dir in [&workspace, &runtime, &bin] {
         fs::create_dir(dir).map_err(|_| "isolated_directory_failed")?;
     }
+    let store=req.store.as_ref().map(|spec|spec.checkout(&workspace,req.modules)).transpose()?;
     let started = Instant::now();
     let profile = TransientStrictAppContainerProfile::create(strict_profile_plan(
         name,
@@ -372,6 +374,9 @@ fn execute(
     let stdout = output.ok().and_then(Result::ok);
     let stderr = diagnostic.ok().and_then(Result::ok);
     let complete = matches!(delivered, Ok(Ok(()))) && stdout.is_some() && stderr.is_some();
+    if complete && exit==Some(0) {
+        if let Some(store)=store{store.put_back()?;}
+    }
     Ok(serde_json::json!({
         "exit": if complete { exit } else { None },
         "stdout": if complete && exit == Some(0) { stdout } else { None },
@@ -390,7 +395,7 @@ pub(super) fn run(python: bool) -> Result<(), String> {
     let bytes =
         decode_frame(&mut std::io::stdin().lock()).map_err(|_| "isolated_request_missing")?;
     let req: Request = serde_json::from_slice(&bytes).map_err(|_| "isolated_request_invalid")?;
-    if req.source.len() > 4 * 1024 * 1024
+    if (req.store.is_some() && (python || req.vfs || req.next_dev || req.modules==0)) || req.source.len() > 4 * 1024 * 1024
         || !req.node.is_absolute()
         || req.node.file_name().and_then(|s| s.to_str())
             != Some(if python { "python.exe" } else { "node.exe" })

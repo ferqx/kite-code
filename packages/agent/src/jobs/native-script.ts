@@ -14,7 +14,8 @@ import {
   removeRuntimeTempAsync,
   verifyLaunchIdentities,
 } from './launch-identity';
-import { materialize, type NodeProject, sendProject } from './node-project';
+import { materialize, type NodeProject, sendProject, verifiedStore } from './node-project';
+import { checkoutProject } from './project-lease';
 import { networkGuest, type ScriptNetwork, scriptBroker } from './script-network';
 import { confinedProfile } from './seatbelt';
 import type { ScriptEngine } from './static-preview';
@@ -76,89 +77,104 @@ export async function runWindows(
   python = false,
   vfs = false,
 ) {
-  const start = performance.now();
-  const owner = await ownedRunner(runner, python, !!project);
-  const owned = performance.now();
-  const frame = frameFor({
-    node: node.canonical,
-    digest: node.digest,
-    source,
-    modules: project?.size,
-    ...(vfs ? { vfs: true } : {}),
-  });
-  const child = owner;
-  const stop = () => {
-    void child.endStdin().catch(() => {});
-  };
-  const deadline = setTimeout(
-    () => void child.stop({ graceMs: 0 }).catch(() => {}),
-    project ? 120000 : 25000,
-  );
-  signal.addEventListener('abort', stop, { once: true });
-  const reads = Promise.allSettled([collect(child.stdout, 900000), collect(child.stderr, 4096)]);
-  async function closeChild() {
-    try {
-      const evidence = await child.stop({ graceMs: 0 });
-      await reads;
-      await child.close();
-      const final = child.readEvidence();
-      if (!evidence.job.treeStopped || !final.closed || final.closeUnknown) throw Error();
-    } catch {
-      throw Error('script_cleanup_unknown');
-    }
-  }
+  const lease = project && !python && !vfs ? await checkoutProject(project, signal) : undefined;
+  let success = false;
   try {
     signal.throwIfAborted();
-    try {
-      await sendFrame(child, frame);
-      if (project) await sendProject(project, (b) => sendFrame(child, b), signal);
-    } catch {
-      // A rejected module closes the input pipe before the host finishes.
-      // Let the original owner finish cleanup and collect its diagnostic.
-      stop();
-    }
-    const sent = performance.now();
-    const exit = await child.exited;
-    const [out, err] = await reads;
-    if (exit !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled') {
-      const diagnostic = err.status === 'fulfilled' ? err.value : '';
-      const code = /^kite-windows-runner: ([a-z_]+)/u.exec(diagnostic)?.[1] ?? 'no_receipt';
-      throw Error('script_cleanup_unknown', { cause: Error('runner exit ' + exit + ' ' + code) });
-    }
-    let receipt: {
-      timingUs?: Record<string, number>;
-      stopped: unknown;
-      exit: unknown;
-      stdout: unknown;
-      stderr: unknown;
+    const payload = lease?.files ?? project;
+    const start = performance.now();
+    const owner = await ownedRunner(runner, python, !!project);
+    const owned = performance.now();
+    const frame = frameFor({
+      node: node.canonical,
+      digest: node.digest,
+      source,
+      modules: payload?.size,
+      store: lease?.request,
+      ...(vfs ? { vfs: true } : {}),
+    });
+    const child = owner;
+    const stop = () => {
+      void child.endStdin().catch(() => {});
     };
-    try {
-      receipt = JSON.parse(out.value);
-    } catch {
-      throw Error('script_cleanup_unknown');
+    const deadline = setTimeout(
+      () => void child.stop({ graceMs: 0 }).catch(() => {}),
+      project ? 120000 : 25000,
+    );
+    signal.addEventListener('abort', stop, { once: true });
+    const reads = Promise.allSettled([collect(child.stdout, 900000), collect(child.stderr, 4096)]);
+    async function closeChild() {
+      try {
+        const evidence = await child.stop({ graceMs: 0 });
+        await reads;
+        await child.close();
+        const final = child.readEvidence();
+        if (!evidence.job.treeStopped || !final.closed || final.closeUnknown) throw Error();
+      } catch {
+        throw Error('script_cleanup_unknown');
+      }
     }
-    if (receipt?.stopped !== true) throw Error('script_cleanup_unknown');
-    if (receipt.exit !== 0 || typeof receipt.stdout !== 'string')
-      throw Error('script_evaluation_failed', {
-        cause: Error(
-          'Interpreter exit ' + receipt.exit + ' ' + String(receipt.stderr).slice(0, 512),
-        ),
-      });
-    if (project && receipt.timingUs)
-      timings.set(project, {
-        ...receipt.timingUs,
-        hostStart: Math.round((owned - start) * 1000),
-        hostSend: Math.round((sent - owned) * 1000),
-        hostExit: Math.round((performance.now() - start) * 1000),
-      });
-    return receipt.stdout as string;
+    try {
+      signal.throwIfAborted();
+      try {
+        await sendFrame(child, frame);
+        if (payload) await sendProject(payload, (b) => sendFrame(child, b), signal);
+      } catch {
+        // A rejected module closes the input pipe before the host finishes.
+        // Let the original owner finish cleanup and collect its diagnostic.
+        stop();
+      }
+      const sent = performance.now();
+      const exit = await child.exited;
+      const [out, err] = await reads;
+      if (exit !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled') {
+        const diagnostic = err.status === 'fulfilled' ? err.value : '';
+        const code = /^kite-windows-runner: ([a-z_]+)/u.exec(diagnostic)?.[1] ?? 'no_receipt';
+        throw Error('script_cleanup_unknown', { cause: Error('runner exit ' + exit + ' ' + code) });
+      }
+      let receipt: {
+        timingUs?: Record<string, number>;
+        stopped: unknown;
+        exit: unknown;
+        stdout: unknown;
+        stderr: unknown;
+      };
+      try {
+        receipt = JSON.parse(out.value);
+      } catch {
+        throw Error('script_cleanup_unknown');
+      }
+      if (receipt?.stopped !== true) throw Error('script_cleanup_unknown');
+      if (receipt.exit !== 0 || typeof receipt.stdout !== 'string')
+        throw Error('script_evaluation_failed', {
+          cause: Error(
+            'Interpreter exit ' + receipt.exit + ' ' + String(receipt.stderr).slice(0, 512),
+          ),
+        });
+      if (project && receipt.timingUs)
+        timings.set(project, {
+          ...receipt.timingUs,
+          hostStart: Math.round((owned - start) * 1000),
+          hostSend: Math.round((sent - owned) * 1000),
+          hostExit: Math.round((performance.now() - start) * 1000),
+        });
+      if (project && lease?.request.hit)
+        verifiedStore(project, lease.request.count, lease.request.bytes);
+      success = true;
+      return receipt.stdout as string;
+    } finally {
+      signal.removeEventListener('abort', stop);
+      clearTimeout(deadline);
+      const closing = performance.now();
+      const completed = success;
+      success = false;
+      await closeChild();
+      success = completed;
+      const timing = project && timings.get(project);
+      if (timing) timing.hostClose = Math.round((performance.now() - closing) * 1000);
+    }
   } finally {
-    signal.removeEventListener('abort', stop);
-    clearTimeout(deadline);
-    const closing = performance.now();
-    await closeChild();
-    const timing = project && timings.get(project);
-    if (timing) timing.hostClose = Math.round((performance.now() - closing) * 1000);
+    await lease?.finish(success && !signal.aborted);
   }
 }
 
@@ -430,7 +446,18 @@ async function transport(
   vfs = false,
 ) {
   if (runner) {
-    const owner = await ownedRunner(runner, !!python, !!project);
+    const lease =
+      project && !nextDev && !python && !vfs ? await checkoutProject(project, signal) : undefined;
+    const payload = lease?.files ?? project;
+    let owner: Awaited<ReturnType<typeof ownedRunner>>;
+    try {
+      signal.throwIfAborted();
+      owner = await ownedRunner(runner, !!python, !!project);
+    } catch (error) {
+      await lease?.finish(false);
+      throw error;
+    }
+    let loaded = false;
     const diagnostics = collect(owner.stderr, 4096).catch(() => '');
     return {
       stdout: owner.stdout,
@@ -446,13 +473,18 @@ async function transport(
             ...(vfs ? { vfs: true } : {}),
             ...(python ? { broker: true } : {}),
             ...(nextDev ? { nextDev: true } : {}),
-            modules: project?.size,
+            modules: payload?.size,
+            store: lease?.request,
           }),
         );
-        if (project) await sendProject(project, (b) => sendFrame(owner, b), signal);
+        if (payload) await sendProject(payload, (b) => sendFrame(owner, b), signal);
+        if (project && lease?.request.hit)
+          verifiedStore(project, lease.request.count, lease.request.bytes);
+        loaded = true;
       },
       send: (value: unknown) => owner.writeStdin(frameFor(value)),
       async close() {
+        let clean = false;
         const timer = setTimeout(() => void owner.stop({ graceMs: 0 }).catch(() => {}), 7000);
         try {
           await owner.endStdin().catch(() => {});
@@ -477,8 +509,10 @@ async function transport(
               cause: Error('runner exit ' + exit + ' ' + reason),
             });
           }
+          clean = true;
         } finally {
           clearTimeout(timer);
+          await lease?.finish(clean && loaded);
         }
       },
     };

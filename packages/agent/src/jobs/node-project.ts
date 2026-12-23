@@ -5,6 +5,7 @@ import { createProjectFiles } from '../tools/files';
 import { projectSnapshot } from '../tools/files/project-snapshot';
 import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
 import { dependencyDemand, includeTransitive } from './project-demand';
+import { bindProjectScope, inheritScope } from './project-lease';
 import { scriptResources } from './script-resources';
 
 export type NodeProject = Map<string, Uint8Array>;
@@ -13,6 +14,8 @@ const measurements = new WeakMap<
   {
     scanned: number;
     indexed: number;
+    verifiedStoreFiles?: number;
+    verifiedStoreBytes?: number;
     readBytes: number;
     readFiles: number;
     hits: number;
@@ -25,6 +28,13 @@ export function projectMeasurements(files: NodeProject) {
   const data = measurements.get(files);
   return data ? { ...data } : undefined;
 }
+export function verifiedStore(project: NodeProject, count: number, bytes: number) {
+  const m = measurements.get(project);
+  if (m) {
+    m.verifiedStoreFiles = count;
+    m.verifiedStoreBytes = bytes;
+  }
+}
 function transferred(files: NodeProject) {
   const metrics = measurements.get(files);
   if (!metrics) return;
@@ -36,6 +46,7 @@ function transferred(files: NodeProject) {
 }
 export function scriptProject(project: NodeProject, entry: string, signal: AbortSignal) {
   const selected = scriptResources(project, entry, signal);
+  inheritScope(selected, project);
   const original = measurements.get(project);
   if (selected !== project && original) measurements.set(selected, { ...original });
   return selected;
@@ -286,6 +297,7 @@ export async function projectInputs(
   }
   signal.throwIfAborted();
   snapshot?.commit();
+  if (snapshot) bindProjectScope(result, snapshot.key);
   if (snapshot) measurements.set(result, { ...snapshot.metrics, copiedBytes: 0, copiedFiles: 0 });
   return {
     files: result,

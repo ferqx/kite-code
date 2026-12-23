@@ -19,6 +19,7 @@ export function projectSnapshot(identity: unknown) {
   const metrics = { scanned: 0, indexed: 0, readFiles: 0, readBytes: 0, hits: 0, hitBytes: 0 };
   return {
     metrics,
+    key,
     directory(path: string, io: WorkspaceFileIo, parent: number) {
       const cached = listings.get(path) ?? previous?.get(path);
       const result = io.projectDirectory?.(parent, cached?.stamp ?? '');

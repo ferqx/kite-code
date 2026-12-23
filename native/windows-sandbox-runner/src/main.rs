@@ -1,4 +1,5 @@
 mod isolated_node;
+mod project_store;
 use base64::Engine;
 use kite_windows_runner::direct_workspace;
 use kite_windows_runner::job;

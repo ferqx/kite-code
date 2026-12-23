@@ -27,6 +27,7 @@ import {
   scriptProject,
   sendProject,
 } from '../../../src/jobs/node-project';
+import { checkoutProject, releaseIdleProject } from '../../../src/jobs/project-lease';
 import { pythonScriptEngine } from '../../../src/jobs/python-script';
 import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
 import { verifyWindowsBaseline } from '../../../src/jobs/windows-baseline';
@@ -442,6 +443,14 @@ for (const [cmd, marker] of [
             if (ready?.type !== 'output') throw Error('restart_missing_url');
             const restarted = ready.content.trim();
             const metrics = stats(phase);
+            if (
+              process.platform === 'win32' &&
+              ![...current!.keys()].some((n) => n.endsWith('.node')) &&
+              phase !== 'dependency'
+            ) {
+              expect(metrics.copiedFiles).toBe(0);
+              expect(metrics.verifiedStoreFiles).toBe(cold.copiedFiles);
+            }
             expect(metrics.hits).toBeGreaterThan(0);
             expect(metrics.readFiles).toBeLessThan(cold.readFiles);
             if (phase === 'dependency') {
@@ -1235,6 +1244,78 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
         expect(selected.has('node_modules/demo/index.js')).toBeTrue();
       }
     } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  60000,
+);
+
+test.skipIf(!['darwin', 'win32'].includes(process.platform))(
+  'dynamic project restarts check the exclusive tree against current scope and bytes',
+  async () => {
+    const root = temporaryDirectory('kite-physical-');
+    try {
+      const engine = runtime();
+      const dir = join(root, 'node_modules', 'fixture');
+      privateDirectory(dir);
+      const main = join(root, 'main.js');
+      createPrivateText(main, "const load=require;console.log(load('fixture'))");
+      const index = join(dir, 'index.js');
+      createPrivateText(index, "module.exports='first'");
+      for (let i = 0; i < 160; i++) createPrivateText(join(dir, i + '.js'), '//' + i);
+      const signal = new AbortController().signal;
+      const capture = async (blocked: string[] = []) =>
+        scriptProject(
+          (
+            await projectInputs(
+              launchIdentity(root),
+              blocked,
+              signal,
+              true,
+              false,
+              'main.js',
+              'scope',
+            )
+          ).files,
+          'main.js',
+          signal,
+        );
+      async function launch(phase: string, expected: string, hit: boolean, blocked: string[] = []) {
+        const start = performance.now();
+        const view = await capture(blocked);
+        const output = await engine.evaluate("require('./main.js')", null, signal, {}, view);
+        expect(output.trim()).toBe(expected);
+        const stats = projectMeasurements(view)!;
+        console.log(
+          'Dynamic lifecycle',
+          JSON.stringify({ phase, ms: Math.round(performance.now() - start), ...stats }),
+        );
+        const count = 161 - blocked.length;
+        if (hit && process.platform === 'win32') {
+          expect(stats.verifiedStoreFiles).toBe(count);
+          expect(stats.copiedBytes).toBe(0);
+          expect(stats.copiedFiles).toBe(0);
+        } else expect(stats.copiedFiles).toBe(count);
+      }
+      await launch('cold', 'first', false);
+      await launch('restart', 'first', true);
+      writeFileSync(main, "const load=require;console.log('v2'+load('fixture'))");
+      await launch('source', 'v2first', true);
+      writeFileSync(index, "module.exports='other'");
+      await launch('dependency', 'v2other', false);
+      await launch('scope', 'v2other', false, [join(dir, '4.js')]);
+      const view = await capture();
+      const held = await checkoutProject(view, signal);
+      expect(held?.request.hit).toBeFalse();
+      try {
+        expect(await checkoutProject(view, signal)).toBeUndefined();
+        await launch('overlap', 'v2other', false);
+      } finally {
+        await held?.finish(false);
+      }
+      await expect(checkoutProject(view, AbortSignal.abort())).rejects.toThrow();
+    } finally {
+      await releaseIdleProject();
       removeTemporaryDirectory(root);
     }
   },
