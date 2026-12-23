@@ -9,6 +9,20 @@ use std::{
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mode = args[1].as_str();
+    if mode == "view" {
+        if env::var_os("KITE_RESOURCE_ROOT").is_some()
+            || fs::write("route", b"bad").is_ok()
+            || fs::write("extra", b"bad").is_ok()
+        {
+            exit(37);
+        }
+        let key = fs::read_to_string("route").unwrap();
+        print!(
+            "{}",
+            fs::read_to_string(PathBuf::from("items").join(key)).unwrap()
+        );
+        return;
+    }
     if mode == "cwd" {
         let leaf = fs::read_to_string("route").unwrap();
         if fs::read_to_string(&leaf).unwrap() != "late"

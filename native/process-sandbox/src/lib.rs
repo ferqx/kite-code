@@ -207,6 +207,12 @@ pub struct Resources {
     poisoned: bool,
     pub prepared: Counts,
 }
+#[derive(Clone, Copy)]
+enum WorkingDirectory<'a> {
+    Private,
+    Original(&'a ReadDirectory),
+    Snapshot,
+}
 impl Resources {
     pub fn prepare(
         scope: &str,
@@ -428,7 +434,14 @@ impl Resources {
         )
     }
     pub fn execute_stream(&mut self, req: Invocation, streams: Streams) -> Result<Receipt> {
-        self.invoke(req, streams, None, None).map(|v| v.0)
+        self.invoke(req, streams, WorkingDirectory::Private, None)
+            .map(|v| v.0)
+    }
+    /// Present the authorized snapshot as a normal read-only working directory.
+    /// Neither the caller's source path nor an adapter variable is exposed.
+    pub fn execute_view(&mut self, req: Invocation, streams: Streams) -> Result<Receipt> {
+        self.invoke(req, streams, WorkingDirectory::Snapshot, None)
+            .map(|v| v.0)
     }
     pub fn execute_in(
         &mut self,
@@ -436,7 +449,8 @@ impl Resources {
         streams: Streams,
         grant: &ReadDirectory,
     ) -> Result<Receipt> {
-        self.invoke(req, streams, Some(grant), None).map(|v| v.0)
+        self.invoke(req, streams, WorkingDirectory::Original(grant), None)
+            .map(|v| v.0)
     }
     /// Return a single confirmed ordinary file to the host. Never write to an
     /// external path, follow a link, or return data from an unsuccessful job.
@@ -449,13 +463,13 @@ impl Resources {
         if !req.writable || !component(leaf) || req.children != Children::Deny {
             return Err("output_scope_denied".into());
         }
-        self.invoke(req, streams, None, Some(leaf))
+        self.invoke(req, streams, WorkingDirectory::Private, Some(leaf))
     }
     fn invoke(
         &mut self,
         req: Invocation,
         streams: Streams,
-        directory: Option<&ReadDirectory>,
+        directory: WorkingDirectory,
         leaf: Option<&str>,
     ) -> Result<(Receipt, Option<Vec<u8>>)> {
         #[cfg(windows)]
@@ -495,20 +509,29 @@ impl Resources {
         if wd != "." && !relative(wd) {
             return Err("invalid_cwd".into());
         }
-        if directory.is_some() && (wd != "." || req.writable) {
-            return Err("directory_scope_denied".into());
-        }
-        let work = PrivateDir::new()?;
-        let cwd = if let Some(grant) = directory {
-            grant.check(req.scope)?.to_owned()
-        } else if wd == "." {
-            work.0.clone()
+        let data = self.root.0.join("resources");
+        let work = if matches!(directory, WorkingDirectory::Private) {
+            Some(PrivateDir::new()?)
         } else {
-            work.0.join(wd)
+            if wd != "." || req.writable {
+                return Err("directory_scope_denied".into());
+            }
+            None
         };
-        if directory.is_none() {
-            directories(&work.0, &cwd)?;
-        }
+        let cwd = match directory {
+            WorkingDirectory::Private => {
+                let root = &work.as_ref().unwrap().0;
+                let cwd = if wd == "." {
+                    root.clone()
+                } else {
+                    root.join(wd)
+                };
+                directories(root, &cwd)?;
+                cwd
+            }
+            WorkingDirectory::Original(grant) => grant.check(req.scope)?.to_owned(),
+            WorkingDirectory::Snapshot => data.clone(),
+        };
         let output = leaf
             .map(|name| directory::OutputSlot::create(&cwd, name))
             .transpose()?;
@@ -518,7 +541,9 @@ impl Resources {
         let (verified, _pins) = match self.check(&req, &mut stats) {
             Ok(checked) => checked,
             Err(error) => {
-                work.close()?;
+                if let Some(work) = work {
+                    work.close()?;
+                }
                 if error == "cancelled_before_spawn" {
                     self.poisoned = false;
                 }
@@ -526,16 +551,17 @@ impl Resources {
             }
         };
         stats.verify = check.elapsed();
-        let data = self.root.0.join("resources");
         let mut env = req.env.clone();
-        env.insert(
-            "KITE_RESOURCE_ROOT".into(),
-            data.to_str().ok_or("path_encoding")?.into(),
-        );
+        if matches!(directory, WorkingDirectory::Private) {
+            env.insert(
+                "KITE_RESOURCE_ROOT".into(),
+                data.to_str().ok_or("path_encoding")?.into(),
+            );
+        }
         let mut reusable = true;
         let result = streams.run(
             |pipes, stop| {
-                if let Some(grant) = directory {
+                if let WorkingDirectory::Original(grant) = directory {
                     grant.check(req.scope)?;
                 }
                 backend::run(&self.exe, &data, &cwd, &env, &req, pipes, stop, &mut stats)
@@ -548,7 +574,9 @@ impl Resources {
             Ok(None)
         };
         let before = Instant::now();
-        work.close()?;
+        if let Some(work) = work {
+            work.close()?;
+        }
         self.poisoned = !reusable;
         let (outcome, spawn, cleanup) = result?;
         Ok((

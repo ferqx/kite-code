@@ -491,3 +491,45 @@ fn host_tcp_is_scoped_and_does_not_authorize_binding() {
     assert!(TcpStream::connect(addr).is_err());
     r.close().unwrap();
 }
+
+#[test]
+fn ordinary_relative_paths_in_an_immutable_snapshot() {
+    use kite_process_sandbox::{Stream, Streams};
+    let mut resources = prepare("view", 1024);
+    for writable in [true, false, false] {
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        let receipt = resources.execute_view(
+            Invocation {
+                scope: "view",
+                cwd: Path::new("."),
+                args: &["view".into()],
+                env: &BTreeMap::new(),
+                writable,
+                network: Network::Offline,
+                children: Children::Deny,
+                timeout: Duration::from_secs(10),
+                cancel: &AtomicBool::new(false),
+            },
+            Streams {
+                input: &[],
+                output_limit: 1024,
+                output: Some(tx),
+            },
+        );
+        if writable {
+            assert_eq!(receipt.unwrap_err(), "directory_scope_denied");
+            continue;
+        }
+        let receipt = receipt.unwrap();
+        assert_eq!(receipt.outcome, Outcome::Exit(0));
+        let mut stdout = Vec::new();
+        for (kind, data) in rx {
+            assert_eq!(kind, Stream::Stdout);
+            stdout.extend(data);
+        }
+        assert_eq!(stdout, b"view-651");
+        assert_eq!(receipt.stages.same_identity, 1026);
+        println!("Relative view {receipt:?}");
+    }
+    resources.close().unwrap();
+}
