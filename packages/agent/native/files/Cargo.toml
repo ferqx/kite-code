@@ -10,6 +10,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+kite-process-policy = { path = "../../../../native/process-policy" }
 cap-std = "=4.0.3"
 cap-fs-ext = "=4.0.3"
 napi = { version = "=3.14.2", default-features = false, features = ["napi8", "dyn-symbols"] }

@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { type JobContext, type JobDefinition, type JobHandle, JobStartError } from '../extensions';
-import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
+import { previewMime, previewPlan, processLoopback, sandboxRoute } from '../files-native-binding';
 import { acceptedScopeLeaves, hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import { type ShellAccess, workingTextPath } from '../shell-access';
 import {
@@ -722,11 +722,12 @@ export async function startPreview(
       onAbort();
     });
     const address = server.address();
-    if (!address || typeof address === 'string' || address.address !== '127.0.0.1') throw Error();
-    authority = '127.0.0.1:' + address.port;
+    if (!address || typeof address === 'string') throw Error();
+    const port = processLoopback(address);
+    authority = '127.0.0.1:' + port;
     context.signal.throwIfAborted();
     context.signal.addEventListener('abort', onAbort, { once: true });
-    endpoints?.add(context, address.port, prefix, abort.signal);
+    endpoints?.add(context, port, prefix, abort.signal);
     const handle: JobHandle = {
       reference: {
         executor: plan.dynamic ? 'dynamic_preview' : 'static_preview',

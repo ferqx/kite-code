@@ -42,6 +42,7 @@ pub fn run(
     req: &Invocation,
     pipes: streams::Pipes,
     stop: &AtomicBool,
+    stats: &mut Stages,
 ) -> Result<(Outcome, Duration, Duration)> {
     let start = Instant::now();
     let mut metadata = String::new();
@@ -51,7 +52,10 @@ pub fn run(
         }
     }
     let image = literal(exe)?;
-    let resources = literal(data)?;
+    let resources = kite_process_policy::directory_filters(&[data
+        .to_str()
+        .ok_or("path_encoding")?
+        .to_owned()])?;
     let work = literal(cwd)?;
     let fork = if req.children == Children::Inherit {
         "(allow process-fork)"
@@ -72,7 +76,7 @@ pub fn run(
 (allow signal (target same-sandbox))
 (allow sysctl-read)
 (allow file-read-metadata {metadata})
-(allow file-read* (subpath "/System") (subpath "/usr/lib") (literal {image}) (subpath {resources}) (subpath {work}) (literal "/dev/null"))
+(allow file-read* (subpath "/System") (subpath "/usr/lib") (literal {image}) {resources} (subpath {work}) (literal "/dev/null"))
 (allow file-map-executable (subpath "/System") (subpath "/usr/lib") (literal {image}))
 {writes}
 (deny network*)"#
@@ -80,6 +84,7 @@ pub fn run(
     if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
         return Err("cancelled_before_spawn".into());
     }
+    let creating = Instant::now();
     let mut child = Command::new("/usr/bin/sandbox-exec")
         .args(["-p", &policy])
         .arg(exe)
@@ -93,7 +98,9 @@ pub fn run(
         .process_group(0)
         .spawn()
         .map_err(ioerr)?;
+    stats.create = creating.elapsed();
     let spawn = start.elapsed();
+    let running = Instant::now();
     let group = -(child.id() as i32);
     let outcome = loop {
         if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
@@ -113,6 +120,7 @@ pub fn run(
             Err(e) => break Err(ioerr(e)),
         }
     };
+    stats.run = running.elapsed();
     let cleanup = Instant::now();
     unsafe {
         libc::kill(group, libc::SIGKILL);
@@ -129,5 +137,15 @@ pub fn run(
         }
         std::thread::sleep(Duration::from_millis(3));
     }
+    stats.stop = cleanup.elapsed();
     Ok((outcome?, spawn, cleanup.elapsed()))
+}
+
+pub fn identity(file: &File) -> Result<(u64, u64)> {
+    let meta = file.metadata().map_err(ioerr)?;
+    Ok((meta.dev() as u64, meta.ino()))
+}
+pub fn stamp(file: &File) -> Result<[i64; 4]> {
+    let m = file.metadata().map_err(ioerr)?;
+    Ok([m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()])
 }

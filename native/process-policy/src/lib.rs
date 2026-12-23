@@ -1,0 +1,41 @@
+//! Policy primitives for trusted, already-authorized roots and host-owned sockets.
+//! No command text or language decisions enter here.
+use std::path::{Component, Path};
+
+pub fn directory_filters(roots: &[String]) -> Result<String, &'static str> {
+    if roots.is_empty() || roots.len() > 256 {
+        return Err("invalid_process_roots");
+    }
+    let mut result = Vec::new();
+    for name in roots {
+        let path = Path::new(name);
+        if !path.is_absolute()
+            || path.parent().is_none()
+            || name.len() > 4096
+            || name.chars().any(char::is_control)
+            || path
+                .components()
+                .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+            || name.split('/').any(|p| p == "." || p == "..")
+        {
+            return Err("invalid_process_root");
+        }
+        result.push(format!(
+            "(subpath \"{}\")",
+            name.replace('\\', "\\\\").replace('"', "\\\"")
+        ));
+    }
+    Ok(result.join(" "))
+}
+pub fn loopback_endpoint(address: &str, port: u32) -> Result<u16, &'static str> {
+    if address != "127.0.0.1" || !(1024..=65535).contains(&port) {
+        return Err("invalid_loopback_endpoint");
+    }
+    Ok(port as u16)
+}
+pub fn proxy_rule(port: u32) -> Result<String, &'static str> {
+    let endpoint = loopback_endpoint("127.0.0.1", port)?;
+    Ok(format!(
+        r#"(allow network-outbound (remote ip "localhost:{endpoint}"))"#
+    ))
+}

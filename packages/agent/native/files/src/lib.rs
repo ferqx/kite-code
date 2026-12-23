@@ -1,5 +1,19 @@
 mod preview;
 mod sandbox;
+
+#[napi]
+pub fn process_directory_filters(roots:Vec<String>)->napi::Result<String>{
+    kite_process_policy::directory_filters(&roots).map_err(fail)
+}
+#[napi]
+pub fn process_loopback(address:String,port:u32)->napi::Result<u32>{
+    kite_process_policy::loopback_endpoint(&address,port).map(u32::from).map_err(fail)
+}
+#[napi]
+pub fn process_proxy_rule(port:u32)->napi::Result<String>{
+    kite_process_policy::proxy_rule(port).map_err(fail)
+}
+
 use napi::{
     Error, Result, Status,
     bindgen_prelude::{Buffer, Uint8Array},

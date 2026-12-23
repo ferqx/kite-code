@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { processDirectories } from '../files-native-binding';
 
 function literal(path: string): string {
   return `(literal "${path.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}")`;
@@ -44,10 +45,10 @@ export function confinedProfile(
   }
   return [
     SEATBELT_BASE_POLICY,
-    `(allow file-read* ${reads.map(subpath).join(' ')} ${[...executables, ...systemFiles].map(literal).join(' ')})`,
+    `(allow file-read* ${processDirectories(reads)} ${[...executables, ...systemFiles].map(literal).join(' ')})`,
     `(allow file-read-metadata ${[...ancestors].map(literal).join(' ')})`,
     `(allow file-map-executable ${system.map(subpath).join(' ')} ${executables.map(literal).join(' ')})`,
-    `(allow file-write* file-write-create file-write-unlink file-ioctl ${[workspace, temp].map(subpath).join(' ')})`,
+    `(allow file-write* file-write-create file-write-unlink file-ioctl ${processDirectories([workspace, temp])})`,
     `(deny file-write* file-write-create file-write-unlink file-ioctl ${readonlyRoots.map(subpath).join(' ')} ${executables.map(literal).join(' ')})`,
     protectedRoots.length
       ? `(deny file-read* file-read-metadata file-map-executable file-write* file-write-create file-write-unlink file-ioctl ${protectedRoots.map(subpath).join(' ')})`

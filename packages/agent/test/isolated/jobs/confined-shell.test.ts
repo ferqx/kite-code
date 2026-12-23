@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,6 +19,13 @@ import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { confinedProfile } from '../../../src/jobs/seatbelt';
 import { createMacosConfinedShellJob } from '../../../src/jobs/shell';
 
+// Relocated Shell chunks load the same digest-verified native policy
+// companion as the packaged application.
+function copyPolicyCompanion(destination: string) {
+  cpSync(join(import.meta.dir, '../../../src/native/files'), join(destination, 'native/files'), {
+    recursive: true,
+  });
+}
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -426,6 +434,7 @@ for (const exit of ['eof', 'sigkill'] as const)
       naming: 'shell.js',
     });
     expect(leaf.success).toBe(true);
+    copyPolicyCompanion(join(f.root, 'jobs'));
     const parentPath = join(f.root, 'parent.js');
     writeFileSync(
       parentPath,
@@ -501,6 +510,7 @@ macTest(
       external: ['@kite-ai/agent'],
     });
     expect(built.success).toBe(true);
+    copyPolicyCompanion(join(f.root, 'artifact'));
     const asset = await Bun.build({
       entrypoints: [join(packageRoot, 'src/platform/process/shell-supervisor.ts')],
       outdir: join(f.root, 'artifact/platform/process'),

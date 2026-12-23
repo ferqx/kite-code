@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { createServer } from 'node:http';
 import { connect, type Socket } from 'node:net';
+import { processLoopback } from '../files-native-binding';
 import { publicAddress } from '../platform/public-address';
 
 // The host resolves once and connects to the selected numeric address. No
@@ -81,7 +82,7 @@ export async function publicEgress(signal: AbortSignal) {
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
+    server.listen({ port: 0, host: '127.0.0.1', exclusive: true }, () => {
       server.off('error', reject);
       server.on('error', dispose);
       resolve();
@@ -93,9 +94,12 @@ export async function publicEgress(signal: AbortSignal) {
     signal.throwIfAborted();
   }
   const address = server.address();
-  if (!address || typeof address === 'string') {
+  try {
+    if (!address || typeof address === 'string') throw Error('egress_unavailable');
+    const port = processLoopback(address);
+    return { port, url: `http://job:${secret}@127.0.0.1:${port}`, dispose };
+  } catch {
     dispose();
     throw Error('egress_unavailable');
   }
-  return { port: address.port, url: `http://job:${secret}@127.0.0.1:${address.port}`, dispose };
 }

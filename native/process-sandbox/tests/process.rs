@@ -103,7 +103,12 @@ fn native_runtime_access() {
         let receipt = launch(&mut resources, "reader", count, "baseline", &stop).unwrap();
         assert_eq!(receipt.outcome, Outcome::Exit(0));
         assert_eq!(receipt.verified.files, count + 2);
-        println!("Process pair round={round} native_us={plain_us} restricted_us={} spawn_us={} cleanup_us={} verified_files={} verified_bytes={} copied_files={} copied_bytes={}",receipt.elapsed.as_micros(),receipt.spawn.as_micros(),receipt.cleanup.as_micros(),receipt.verified.files,receipt.verified.bytes,receipt.materialized.files,receipt.materialized.bytes);
+        assert_eq!(receipt.stages.same_identity, count + 2);
+        if round > 0 {
+            assert_eq!(receipt.stages.resources_read.files, 1);
+        }
+        println!("Resource timings {:?}", receipt.stages);
+        println!("Process pair round={round} native_us={plain_us} restricted_us={} spawn_us={} cleanup_us={} verified_files={} verified_bytes={} same_identity={} reread_bytes={}",receipt.elapsed.as_micros(),receipt.spawn.as_micros(),receipt.cleanup.as_micros(),receipt.verified.files,receipt.verified.bytes,receipt.stages.same_identity,receipt.stages.resources_read.bytes);
     }
     fs::remove_dir_all(plain).unwrap();
     for mode in ["read", "write", "only", "fork", "listen", "sleep", "tree"] {
@@ -136,7 +141,7 @@ fn native_runtime_access() {
             },
             "{mode}"
         );
-        assert_eq!(outcome.materialized.files, 0);
+        assert_eq!(outcome.stages.same_identity, count + 2);
     }
     resources.close().unwrap();
 }
@@ -245,14 +250,14 @@ fn cancelled_preparation_and_failed_launch_do_not_poison_new_grants() {
 #[test]
 fn bounded_bidirectional_streams() {
     use kite_process_sandbox::{Stream, Streams};
-    use std::sync::Mutex;
+    use std::sync::mpsc::sync_channel;
     let input = vec![b'x'; 200_000];
     let stop = AtomicBool::new(false);
     let args = ["streams".to_owned()];
     let env = BTreeMap::new();
-    for budget in [input.len() + 6, 1024] {
-        let mut r = prepare("pipes", 4);
-        let output = Mutex::new((Vec::new(), Vec::new()));
+    let mut r = prepare("pipes", 4);
+    for budget in [1024, input.len() + 6] {
+        let (tx, rx) = sync_channel(128);
         let response = r.execute_stream(
             Invocation {
                 scope: "pipes",
@@ -268,17 +273,16 @@ fn bounded_bidirectional_streams() {
             Streams {
                 input: &input,
                 output_limit: budget,
-                output: &|kind, bytes| {
-                    let mut data = output.lock().unwrap();
-                    match kind {
-                        Stream::Stdout => data.0.extend_from_slice(bytes),
-                        Stream::Stderr => data.1.extend_from_slice(bytes),
-                    };
-                    true
-                },
+                output: Some(tx),
             },
         );
-        let (out, err) = output.into_inner().unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        for (kind, bytes) in rx {
+            match kind {
+                Stream::Stdout => out.extend(bytes),
+                Stream::Stderr => err.extend(bytes),
+            }
+        }
         assert_eq!(out.len() + err.len(), budget);
         if budget == 1024 {
             assert_eq!(response.unwrap_err(), "output_limit")
@@ -287,6 +291,67 @@ fn bounded_bidirectional_streams() {
             assert_eq!(out, input);
             assert_eq!(err, b"notice");
         }
-        r.close().unwrap();
     }
+    for disconnected in [false, true] {
+        let (tx, rx) = sync_channel(1);
+        let _held = if disconnected {
+            drop(rx);
+            None
+        } else {
+            Some(rx)
+        };
+        let result = r.execute_stream(
+            Invocation {
+                scope: "pipes",
+                args: &args,
+                cwd: Path::new("."),
+                env: &env,
+                writable: false,
+                children: Children::Deny,
+                network: Network::Offline,
+                timeout: Duration::from_secs(8),
+                cancel: &stop,
+            },
+            Streams {
+                input: &input,
+                output_limit: input.len() + 6,
+                output: Some(tx),
+            },
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            if disconnected {
+                "stream_closed"
+            } else {
+                "stream_backpressure"
+            }
+        );
+    }
+    let large = vec![1; 8 * 1024 * 1024];
+    let result = r
+        .execute_stream(
+            Invocation {
+                scope: "pipes",
+                args: &["sleep".into()],
+                cwd: Path::new("."),
+                env: &env,
+                writable: false,
+                children: Children::Deny,
+                network: Network::Offline,
+                timeout: Duration::from_millis(400),
+                cancel: &stop,
+            },
+            Streams {
+                input: &large,
+                output_limit: 10,
+                output: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(result.outcome, Outcome::TimedOut);
+    assert_eq!(
+        launch(&mut r, "pipes", 4, "read", &stop).unwrap().outcome,
+        Outcome::Exit(0)
+    );
+    r.close().unwrap();
 }

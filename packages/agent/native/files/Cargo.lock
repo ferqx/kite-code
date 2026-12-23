@@ -220,12 +220,17 @@ version = "0.1.0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
+ "kite-process-policy",
  "libc",
  "napi",
  "napi-build",
  "napi-derive",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "kite-process-policy"
+version = "0.1.0"
 
 [[package]]
 name = "libc"

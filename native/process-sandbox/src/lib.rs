@@ -16,7 +16,7 @@ mod backend;
 mod backend;
 
 mod streams;
-pub use streams::{Stream, Streams};
+pub use streams::{Chunk, Stream, Streams};
 pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Network {
@@ -53,11 +53,25 @@ pub struct Counts {
     pub files: usize,
     pub bytes: u64,
 }
+#[derive(Default, Debug)]
+pub struct Stages {
+    pub verify: Duration,
+    pub profile: Duration,
+    pub grant: Duration,
+    pub create: Duration,
+    pub run: Duration,
+    pub stop: Duration,
+    pub revoke: Duration,
+    pub remove_profile: Duration,
+    pub resources_read: Counts,
+    pub pinned_peak: usize,
+    pub same_identity: usize,
+}
 #[derive(Debug)]
 pub struct Receipt {
     pub outcome: Outcome,
     pub verified: Counts,
-    pub materialized: Counts,
+    pub stages: Stages,
     pub elapsed: Duration,
     pub spawn: Duration,
     pub cleanup: Duration,
@@ -155,6 +169,11 @@ impl Drop for PrivateDir {
 /// Snapshot of a complete, preauthorized set. A single mutable borrow
 /// excludes simultaneous ACL changes and reuse across live guests.
 pub struct Resources {
+    #[cfg(windows)]
+    seals: BTreeMap<PathBuf, File>,
+    #[cfg(unix)]
+    stamps: BTreeMap<PathBuf, [i64; 4]>,
+    identities: BTreeMap<PathBuf, (u64, u64)>,
     root: PrivateDir,
     scope: String,
     exe: PathBuf,
@@ -193,6 +212,7 @@ impl Resources {
         let root = PrivateDir::new()?;
         let exe = root.0.join("bin").join(program);
         let mut entries = BTreeMap::new();
+        let mut identities = BTreeMap::new();
         let mut prepared = Counts::default();
         directories(&root.0, &root.0.join("resources"))?;
         let mut created = std::collections::HashSet::new();
@@ -219,6 +239,7 @@ impl Resources {
                 }
                 file.write_all(chunk).map_err(ioerr)?;
             }
+            identities.insert(path.clone(), backend::identity(&file)?);
             drop(file);
             #[cfg(unix)]
             {
@@ -243,6 +264,11 @@ impl Resources {
             return Err("cancelled_during_prepare".into());
         }
         Ok(Self {
+            #[cfg(windows)]
+            seals: BTreeMap::new(),
+            #[cfg(unix)]
+            stamps: BTreeMap::new(),
+            identities,
             root,
             scope: scope.to_owned(),
             exe,
@@ -252,10 +278,13 @@ impl Resources {
         })
     }
     pub fn close(self) -> Result<()> {
+        #[cfg(windows)]
+        drop(self.seals);
         self.root.close()
     }
-    fn check(&self, request: &Invocation) -> Result<(Counts, Vec<File>)> {
+    fn check(&mut self, request: &Invocation, stats: &mut Stages) -> Result<(Counts, Vec<File>)> {
         let mut totals = Counts::default();
+        #[allow(unused_mut)]
         let mut pins = Vec::new();
         let mut pending = vec![self.root.0.clone()];
         let mut chunk = [0u8; 65536];
@@ -265,7 +294,11 @@ impl Resources {
             if dir == self.root.0 {
                 kite_windows_runner::private_dir::verify(&pin, true)?;
             }
+            stats.pinned_peak = stats.pinned_peak.max(pins.len() + 1);
+            #[cfg(windows)]
             pins.push(pin);
+            #[cfg(unix)]
+            drop(pin);
             for child in fs::read_dir(dir).map_err(ioerr)? {
                 if request.cancel.load(Ordering::Acquire) {
                     return Err("cancelled_before_spawn".into());
@@ -289,18 +322,52 @@ impl Resources {
                     if file.metadata().map_err(ioerr)?.len() != bytes.len() as u64 {
                         return Err("size_changed".into());
                     }
+                    if self.identities.get(&path) != Some(&backend::identity(&file)?) {
+                        return Err("resource_replaced".into());
+                    }
+                    stats.same_identity += 1;
+                    totals.files += 1;
+                    totals.bytes += bytes.len() as u64;
+                    #[cfg(windows)]
+                    {
+                        stats.pinned_peak =
+                            stats.pinned_peak.max(pins.len() + self.seals.len() + 1);
+                        if self.seals.contains_key(&path) {
+                            continue;
+                        }
+                    }
+                    #[cfg(unix)]
+                    let before = backend::stamp(&file)?;
+                    #[cfg(unix)]
+                    if path != self.exe && self.stamps.get(&path) == Some(&before) {
+                        continue;
+                    }
+                    stats.resources_read.files += 1;
                     for part in bytes.chunks(chunk.len()) {
                         if request.cancel.load(Ordering::Acquire) {
                             return Err("cancelled_before_spawn".into());
                         }
                         file.read_exact(&mut chunk[..part.len()]).map_err(ioerr)?;
+                        stats.resources_read.bytes += part.len() as u64;
                         if part != &chunk[..part.len()] {
                             return Err("content_changed".into());
                         }
                     }
-                    totals.files += 1;
-                    totals.bytes += bytes.len() as u64;
-                    pins.push(file);
+                    #[cfg(unix)]
+                    {
+                        if before != backend::stamp(&file)? {
+                            return Err("resource_changed".into());
+                        }
+                        self.stamps.insert(path, before);
+                    }
+                    #[cfg(windows)]
+                    {
+                        if path != self.exe && self.seals.len() < 2048 {
+                            self.seals.insert(path, file);
+                        } else {
+                            pins.push(file);
+                        }
+                    }
                 }
             }
         }
@@ -315,7 +382,7 @@ impl Resources {
             Streams {
                 input: &[],
                 output_limit: 1024 * 1024,
-                output: &|_, _| true,
+                output: None,
             },
         )
     }
@@ -347,6 +414,7 @@ impl Resources {
         if req.cancel.load(Ordering::Acquire) {
             return Err("cancelled_before_spawn".into());
         }
+        streams.validate()?;
         let wd = req.cwd.to_str().ok_or("invalid_cwd")?;
         if wd != "." && !relative(wd) {
             return Err("invalid_cwd".into());
@@ -359,22 +427,38 @@ impl Resources {
         };
         directories(&work.0, &cwd)?;
         self.poisoned = true;
-        let (verified, _pins) = self.check(&req)?;
+        let mut stats = Stages::default();
+        let check = Instant::now();
+        let (verified, _pins) = match self.check(&req, &mut stats) {
+            Ok(checked) => checked,
+            Err(error) => {
+                work.close()?;
+                if error == "cancelled_before_spawn" {
+                    self.poisoned = false;
+                }
+                return Err(error);
+            }
+        };
+        stats.verify = check.elapsed();
         let data = self.root.0.join("resources");
         let mut env = req.env.clone();
         env.insert(
             "KITE_RESOURCE_ROOT".into(),
             data.to_str().ok_or("path_encoding")?.into(),
         );
-        let (outcome, spawn, cleanup) = streams
-            .run(|pipes, stop| backend::run(&self.exe, &data, &cwd, &env, &req, pipes, stop))?;
+        let mut reusable = true;
+        let result = streams.run(
+            |pipes, stop| backend::run(&self.exe, &data, &cwd, &env, &req, pipes, stop, &mut stats),
+            &mut reusable,
+        );
         let before = Instant::now();
         work.close()?;
-        self.poisoned = false;
+        self.poisoned = !reusable;
+        let (outcome, spawn, cleanup) = result?;
         Ok(Receipt {
             outcome,
             verified,
-            materialized: Counts::default(),
+            stages: stats,
             elapsed: start.elapsed(),
             spawn,
             cleanup: cleanup + before.elapsed(),

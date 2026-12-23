@@ -254,10 +254,13 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           "console.log(Object.values(files).join(''))",
         );
         const preview = powerShell ? 'kite dev dist' : 'node server.js';
+        const generic = ['tar.exe -cf from-cli.tar input.txt', 'hostname.exe'];
+        const cliCards = new Set<string>();
         const commands = [
           ...reads,
           create,
           ...scripts.map((step) => step.command),
+          ...generic,
           'node project.cjs',
           'kite run local.py',
           'kite run report.cjs ' + external + ' > ' + outputPath,
@@ -442,6 +445,21 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               const script = scripts[answers.size]!;
               expect(card.kind).toBe('approval');
               const shown = JSON.stringify(card.request);
+              const cli = generic.find((c) => shown.includes(c));
+              if (cli) {
+                expect(answers.size).toBe(scripts.length);
+                expect(cliCards.has(cli)).toBeFalse();
+                cliCards.add(cli);
+                await runtime.answerInteraction({
+                  ...identity,
+                  commandId: crypto.randomUUID(),
+                  presentationSessionId: sessionId,
+                  interactionId: card.id,
+                  expectedRevision: card.revision,
+                  answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+                });
+                continue;
+              }
               if (script) {
                 expect(shown).toContain(script.filename);
                 expect(existsSync(join(workspace, script.name + '.txt'))).toBeFalse();
@@ -484,6 +502,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             'Shell dispatch',
             JSON.stringify({
               answers: answers.size,
+              extraCliApprovals: [...cliCards],
               issued: index,
               jobs: observations.map((e) => [
                 e.status,
@@ -527,8 +546,26 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             ).items[0]?.content.trim(),
           ).toBe(powerShell ? 'preview' : JSON.stringify('/'));
           const jobs = dispatched.slice(0, -1);
+          expect(
+            readFileSync(join(workspace, 'from-cli.tar')).includes(
+              Buffer.from('search-needle changed'),
+            ),
+          ).toBeTrue();
+          const hostJob = jobs[reads.length + 3]!;
+          const hostOutput = await store.listExecutionOutput({
+            executionId: hostJob.id,
+            afterSeq: '0',
+          });
+          expect(
+            hostOutput.items
+              .filter((item) => item.stream === 'stdout')
+              .map((item) => item.content)
+              .join('')
+              .trim().length,
+          ).toBeGreaterThan(0);
+
           expect(jobs.map((execution) => execution.status)).toEqual([
-            ...Array(reads.length + 9).fill('succeeded'),
+            ...Array(reads.length + 9 + generic.length).fill('succeeded'),
             'cancelled',
           ]);
           expect(

@@ -1069,3 +1069,51 @@ const office = join(import.meta.dir, '../../../dist/platform/process/tools/offic
   },
   45000,
 );
+
+macTest(
+  'native Shell consumes a late-selected resource by its original path and keeps writes private',
+  async () => {
+    const outside = join(root, 'input "batch"');
+    privateDirectory(outside);
+    const configuration = options();
+    const job = createMacosHostShellJob({
+      ...configuration,
+      runtimeReadOnlyRoots: [...configuration.runtimeReadOnlyRoots, outside],
+      workspaceReadOnly: true,
+      executionScope: { filesystem: 'workspace_write', network: 'none' },
+    });
+    for (let n = 0; n < 1024; n++) writeFileSync(join(outside, String(n)), String(n));
+    writeFileSync(join(outside, 'route'), '651');
+    const command = [
+      'set -eu',
+      'pwd',
+      'src=' + quote(outside),
+      'choice=$(/bin/cat "$src/route")',
+      '/usr/bin/cksum "$src/$choice"',
+      '/usr/bin/tar -cf "$TMPDIR/check.tar" -C "$src" "$choice"',
+      '/usr/bin/tar -xOf "$TMPDIR/check.tar" "$choice"',
+      'if printf bad > "$src/$choice"; then exit 11; fi',
+      'if /bin/cat ' + quote(join(root, 'private', 'secret')) + '; then exit 12; fi',
+    ].join('\n');
+    const start = performance.now();
+    const events = await run(job, command);
+    const stdout = events
+      .filter((e) => e.type === 'output' && e.stream === 'stdout')
+      .map((e) => ('content' in e ? e.content : ''))
+      .join('');
+    expect(terminal(events).result.outcome, JSON.stringify(events).slice(-1400)).toBe('succeeded');
+    expect(stdout).toContain(workspace);
+    expect(stdout).toContain(join(outside, '651'));
+    expect(stdout.trim().endsWith('651')).toBeTrue();
+    expect(readFileSync(join(outside, '651'), 'utf8')).toBe('651');
+    console.info(
+      'Shell original paths',
+      JSON.stringify({
+        elapsedMs: Math.round(performance.now() - start),
+        resources: 1025,
+        selected: 2,
+      }),
+    );
+  },
+  30000,
+);

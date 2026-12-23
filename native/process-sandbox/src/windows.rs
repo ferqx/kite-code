@@ -28,6 +28,7 @@ pub fn run(
     req: &Invocation,
     pipes: streams::Pipes,
     stop: &AtomicBool,
+    stats: &mut Stages,
 ) -> Result<(Outcome, Duration, Duration)> {
     let start = Instant::now();
     let name = format!("kitecode.{}", nonce()?);
@@ -35,6 +36,8 @@ pub fn run(
         &name,
         StrictAppContainerNetwork::Off,
     )?)?;
+    stats.profile = start.elapsed();
+    let grant = Instant::now();
     let mut lease = StrictAppContainerAclLease::resources(
         &profile,
         path(exe.parent().unwrap())?,
@@ -42,6 +45,7 @@ pub fn run(
         path(cwd)?,
         req.writable,
     )?;
+    stats.grant = grant.elapsed();
     let image = path(exe)?;
     let args = std::iter::once(image)
         .chain(req.args.iter().map(String::as_str))
@@ -74,6 +78,7 @@ pub fn run(
     if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
         return Err("cancelled_before_spawn".into());
     }
+    let creating = Instant::now();
     let child = Launch {
         image,
         command_line: &args,
@@ -82,7 +87,9 @@ pub fn run(
         streams: handles,
     }
     .start(raw, Identity::Container(&profile))?;
+    stats.create = creating.elapsed();
     let spawn = start.elapsed();
+    let running = Instant::now();
     drop(pipes);
     let outcome = loop {
         if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
@@ -101,6 +108,7 @@ pub fn run(
             _ => break Err("wait_failed".into()),
         }
     };
+    stats.run = running.elapsed();
     let cleanup = Instant::now();
     let empty = job::terminate_job_and_confirm(raw, 5000).confirmed();
     let stopped = unsafe { WaitForSingleObject(child.process_handle(), 5000) } == WAIT_OBJECT_0;
@@ -109,8 +117,26 @@ pub fn run(
     if !empty || !stopped {
         return Err("tree_stop_unknown".into());
     }
+    stats.stop = cleanup.elapsed();
+    let revoke = Instant::now();
     lease.finish()?;
     drop(lease);
+    stats.revoke = revoke.elapsed();
+    let remove = Instant::now();
     profile.finish()?;
+    stats.remove_profile = remove.elapsed();
     Ok((outcome?, spawn, cleanup.elapsed()))
+}
+
+pub fn identity(file: &File) -> Result<(u64, u64)> {
+    use windows::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
+        .map_err(|_| "resource_identity_unknown")?;
+    Ok((
+        info.dwVolumeSerialNumber.into(),
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+    ))
 }

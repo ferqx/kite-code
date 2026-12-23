@@ -51,7 +51,23 @@ export function previewMime(path: string) {
 export function sandboxRoute(command: string, network: string, reads: string[], writes: string[]) {
   return load().sandboxRoute?.(command, network, reads, writes) ?? 'deny';
 }
+export function processDirectories(roots: string[]) {
+  return load().processDirectoryFilters(roots);
+}
+export function processProxyRule(port: number) {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535)
+    throw Error('invalid_loopback_endpoint');
+  return load().processProxyRule(port);
+}
+export function processLoopback(address: { address: string; port: number }) {
+  if (!Number.isInteger(address.port) || address.port < 1024 || address.port > 65535)
+    throw Error('invalid_loopback_endpoint');
+  return load().processLoopback(address.address, address.port);
+}
 interface Binding {
+  processDirectoryFilters(roots: string[]): string;
+  processProxyRule(port: number): string;
+  processLoopback(address: string, port: number): number;
   sandboxRoute?(command: string, network: string, reads: string[], writes: string[]): string;
   previewPlan?(command: string): { directory: string; port?: number } | null;
   previewMime?(path: string): string | null;

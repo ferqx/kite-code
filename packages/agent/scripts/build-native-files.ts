@@ -87,6 +87,8 @@ export async function buildNativeFiles(outdir: string) {
   const binaryHash = sha(readFileSync(binary));
   if (!existsSync(asset) || sha(readFileSync(asset)) !== binaryHash) copyFileSync(binary, asset);
   const sources = [
+    '../../../../native/process-policy/Cargo.toml',
+    '../../../../native/process-policy/src/lib.rs',
     'Cargo.toml',
     'Cargo.lock',
     'rust-toolchain.toml',

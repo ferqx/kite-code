@@ -3,6 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { type JobContext, JobStartError } from '../extensions';
+import { processDirectories, processProxyRule } from '../files-native-binding';
 import { acceptedScopeLeaves } from '../permissions/shell-dispatch-scope';
 import type { ShellAccess } from '../shell-access';
 import { isSessionOutputName } from '../tools/session-output-path';
@@ -362,7 +363,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
             SEATBELT_BASE_POLICY.replace('(deny process-fork)', '(allow process-fork)'),
             ...(broker
               ? [
-                  `(allow file-read* ${[workspace.canonical, temp, ...scratchRoots, ...system, ...readonly.map((r) => r.canonical)].map(subpath).join(' ')} ${assetFilters.join(' ')} (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (subpath "/private/etc/ssl"))`,
+                  `(allow file-read* ${processDirectories([workspace.canonical, temp, ...scratchRoots, ...system, ...readonly.map((r) => r.canonical)])} ${assetFilters.join(' ')} (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (subpath "/private/etc/ssl"))`,
                   `(allow file-read-metadata ${[
                     workspace.canonical,
                     temp,
@@ -380,7 +381,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
               : `(allow file-map-executable ${[workspace.canonical, ...system, ...readonly.map((root) => root.canonical)].map(subpath).join(' ')} ${assetFilters.join(' ')})`,
             filesystem === 'full_access'
               ? '(allow file-write* file-write-create file-write-unlink file-ioctl)'
-              : `(allow file-write* file-write-create file-write-unlink file-ioctl ${[workspace.canonical, ...writable.map((root) => root.canonical), temp, ...scratchRoots].map(subpath).join(' ')})`,
+              : `(allow file-write* file-write-create file-write-unlink file-ioctl ${processDirectories([workspace.canonical, ...writable.map((root) => root.canonical), temp, ...scratchRoots])})`,
             ...(access?.write_paths
               ? [`(allow file-write-create ${access.write_paths.map(literal).join(' ')})`]
               : []),
@@ -476,10 +477,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       if (broker)
         launch.bindEgress = (port) => {
           if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('egress_invalid');
-          const selected = profile.replace(
-            '(deny network*)',
-            `(allow network-outbound (remote ip "localhost:${port}"))`,
-          );
+          const selected = profile.replace('(deny network*)', processProxyRule(port));
           if (selected === profile) throw Error('egress_unavailable');
           launch.argv[1] = selected;
           launch.profileDigest = createHash('sha256').update(selected).digest('hex');
