@@ -23,7 +23,7 @@ export function accessSchema(): Json {
       network: {
         enum: ['local', 'public', 'internet'],
         description:
-          'Use kite get http://127.0.0.1:PORT/path with local or kite get https://HOST/path with public for a single text GET without credentials, query or redirects. Unsupported scopes fail closed.',
+          'Use kite get http://127.0.0.1:PORT/path with local or kite get https://HOST/path with public for a single text GET without credentials, query or redirects. For an offline CJS transform use kite run task.cjs --get URL with the same scope. The host supplies one GET result as files.response. Unsupported scopes fail closed.',
       },
       service: {
         enum: ['preview', 'dev'],

@@ -108,13 +108,13 @@ jobs:
           apps/service/test/isolated/windows-shell-auto.test.ts
       - name: Install isolated framework test inputs without lifecycle scripts
         run: >-
-          npm install --prefix "\${{ runner.temp }}/kite-node-project" --ignore-scripts
+          npm install --prefix "${{ runner.temp }}/kite-node-project" --ignore-scripts
           --no-package-lock --no-audit --no-fund vite@7.3.6 next@15.5.12 react@19.2.4 react-dom@19.2.4
       - name: Real project and framework isolation
         env:
-          TEMP: \${{ runner.temp }}
-          TMP: \${{ runner.temp }}
-          KITE_TEST_NODE_PROJECT: \${{ runner.temp }}/kite-node-project
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          KITE_TEST_NODE_PROJECT: ${{ runner.temp }}/kite-node-project
         run: bun test packages/agent/test/isolated/jobs/node-project.test.ts
       - name: Native Files resource ownership and failure semantics
         working-directory: packages/agent/native/files
@@ -150,6 +150,9 @@ jobs:
           bun -e "import { privateDirectory } from './packages/agent/src/platform/windows-path-security'; privateDirectory('dist/probe/owned')"
       - run: bun scripts/release/platform-build.ts --directory dist/probe/owned/unified-terminal
       - name: Actual relocated candidate Files, assets, default capability and lifetime probe
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: >-
           bun run scripts/release/unified-platform-probe.ts
           "--candidate=${{ github.workspace }}/dist/probe/owned/unified-terminal"

@@ -493,3 +493,49 @@ nativeTest(
   },
   30000,
 );
+
+nativeTest(
+  'Auto binds a single exact GET to an offline script without forwarding network authority',
+  async () => {
+    let hits = 0;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(req) {
+        hits++;
+        return new Response(new URL(req.url).pathname);
+      },
+    });
+    const command = 'kite run download.cjs --get http://127.0.0.1:' + server.port + '/snapshot';
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      command,
+    });
+    try {
+      createPrivateText(
+        join(f.workspace, 'download.cjs'),
+        "if(files.response!=='/snapshot')throw Error(); console.log('received')",
+      );
+      f.a.permissions({ access: { network: 'local' } });
+      await f.submit();
+      const card = await f.card('shell.command');
+      expect(JSON.stringify(card.request)).toContain(command);
+      expect(hits).toBe(0);
+      await f.approve('shell.command', 'download-once');
+      await f.done();
+      expect(hits).toBe(1);
+      expect(
+        (await f.store.listExecutions('s'))
+          .filter((e) => e.definitionId === 'shell.command')
+          .map((e) => e.status),
+      ).toEqual(['succeeded']);
+    } finally {
+      await f.close();
+      server.stop(true);
+    }
+  },
+  30000,
+);

@@ -41,6 +41,9 @@ export function shellOperationKey(key: Json | undefined, executionId: string): s
   return typeof key === 'string' ? key : `sh_${modelIdentifier(executionId)}`;
 }
 
+export function scriptGet(command: string) {
+  return /^kite run ([A-Za-z0-9_][\w-]*\.cjs) --get (https?:\/\/\S+)$/u.exec(command);
+}
 export function scopedNodeScript(command: string, access?: ShellAccess) {
   return (
     !!(access?.read_paths || access?.write_paths) &&
@@ -147,11 +150,12 @@ export function parseShellCommandInput(
     return;
   const project = /^kite run [A-Za-z0-9_][\w-]*\.[cm]?js --project$/u.test(input.command);
   if (project && access) return;
+  const get = scriptGet(input.command);
   const nodeScript = scopedNodeScript(input.command, access);
   if (
     (nodeScript || input.command.startsWith('kite run ')) &&
     (!scoped ||
-      access?.network ||
+      (!get && access?.network) ||
       access?.service ||
       flat ||
       input.permissions !== undefined ||
@@ -159,11 +163,14 @@ export function parseShellCommandInput(
       input.workdir !== undefined ||
       input.cancellation === 'detached' ||
       timeoutMs !== undefined ||
-      (!project && !nodeScript && !/^kite run [A-Za-z0-9_][\w-]*\.c?js$/u.test(input.command)))
+      (!project &&
+        !get &&
+        !nodeScript &&
+        !/^kite run [A-Za-z0-9_][\w-]*\.c?js$/u.test(input.command)))
   )
     return;
   if (
-    input.command.startsWith('kite get ') &&
+    (get || input.command.startsWith('kite get ')) &&
     (!scoped ||
       !['public', 'localhost'].includes(access?.network ?? '') ||
       access?.read_paths ||

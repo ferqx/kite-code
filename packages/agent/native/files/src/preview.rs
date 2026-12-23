@@ -158,6 +158,30 @@ mod tests {
         }
         assert_eq!(route("kite run task.js", "internet", vec![]), "deny");
         assert_eq!(route("kite run con.js", "none", vec![]), "deny");
+        assert_eq!(
+            route(
+                "kite run fetch.cjs --get https://example.org/",
+                "public",
+                vec![]
+            ),
+            "script"
+        );
+        assert_eq!(
+            route(
+                "kite run fetch.cjs --get http://localhost:4000/",
+                "public",
+                vec![]
+            ),
+            "deny"
+        );
+        assert_eq!(
+            route(
+                "kite run fetch.cjs --get https://example.org/",
+                "public",
+                vec!["secret.txt".into()]
+            ),
+            "deny"
+        );
         assert_eq!(route("vite", "preview", vec![]), "preview");
         assert_eq!(route("next dev --port 3000", "preview", vec![]), "preview");
         assert_eq!(route("vite --host 0.0.0.0", "preview", vec![]), "deny");
@@ -261,7 +285,27 @@ pub fn sandbox_route(
             .and_then(|value| value.to_str())
             .is_some_and(|n| simple(n, output))
     }
-    let route = if command.starts_with("kite get ") {
+    let route = if let Some((file, url)) = command
+        .strip_prefix("kite run ")
+        .and_then(|c| c.split_once(" --get "))
+    {
+        if reads.is_empty()
+            && writes.is_empty()
+            && file
+                .strip_suffix(".cjs")
+                .is_some_and(|base| simple(&format!("{base}.txt"), false))
+            && ((network == "localhost"
+                && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")))
+                || (network == "public" && url.starts_with("https://")))
+            && url
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b":/.-_".contains(&b))
+        {
+            "script"
+        } else {
+            "deny"
+        }
+    } else if command.starts_with("kite get ") {
         if reads.is_empty()
             && writes.is_empty()
             && ((network == "public" && command.starts_with("kite get https://"))

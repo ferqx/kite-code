@@ -779,7 +779,7 @@ export async function createShellConfiguration(input: {
       /^(?:vite|next dev)(?: |$)/u.test(cmd) ||
       cmd.endsWith(' --project') ||
       cmd.startsWith('node ') ||
-      (cmd.startsWith('kite run ') && cmd.endsWith('.cjs')) ||
+      (cmd.startsWith('kite run ') && (cmd.endsWith('.cjs') || cmd.includes('.cjs --get '))) ||
       (cmd.startsWith('kite dev ') && cmd.includes(' --node'))
         ? nativeScriptEngine(supervisor)
         : input.scriptEngine;

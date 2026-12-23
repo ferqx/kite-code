@@ -78,7 +78,11 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           return new Response('local-ok');
         },
       });
-      const localGet = 'kite get http://127.0.0.1:' + localServer.port + '/ready';
+      const localGet =
+        (backend === 'powershell' ? 'kite get ' : 'kite run download.cjs --get ') +
+        'http://127.0.0.1:' +
+        localServer.port +
+        '/ready';
       const external = join(root, 'outside.txt');
       const outputPath = join(root, 'summary.txt');
       const stateRoot = join(root, 'sandbox');
@@ -233,6 +237,10 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         createPrivateText(
           join(workspace, 'server.js'),
           "require('node:http').createServer((req,res)=>res.end(JSON.stringify(req.url))).listen(3000)",
+        );
+        createPrivateText(
+          join(workspace, 'download.cjs'),
+          "if(files.response!=='local-ok')throw Error(); console.log('received')",
         );
         createPrivateText(external, 'external-sample');
         createPrivateText(
@@ -514,7 +522,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               }),
             ),
           );
-          expect(jobs.at(-5)?.reference).toMatchObject({ executor: 'managed_get' });
+          expect(jobs.at(-5)?.reference).toMatchObject({
+            executor: powerShell ? 'managed_get' : 'isolated_node',
+          });
           expect(jobs.at(-3)?.reference).toMatchObject({ executor: 'isolated_javascript' });
           expect(jobs.at(-2)?.reference).toMatchObject({ executor: 'isolated_node' });
           expect(readFileSync(join(workspace, 'native.txt'), 'utf8')).toBe('node hello\n');

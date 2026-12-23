@@ -4,7 +4,7 @@ import type { AuthorizationRequest } from '../extensions';
 import { sandboxRoute } from '../files-native-binding';
 import { projectScript, projectTest } from '../jobs/project-view';
 import { absoluteAccessPath } from '../shell-access';
-import { parseShellCommandInput, scopedNodeScript } from '../shell-input';
+import { parseShellCommandInput, scopedNodeScript, scriptGet } from '../shell-input';
 import type { ShellConfigurationOptions } from './shell';
 
 export function shellCommandKind(request: AuthorizationRequest): 'tool' | 'job' | undefined {
@@ -146,14 +146,18 @@ export function managedEffects(value: Parsed, job: boolean, full: boolean) {
   const outside = [...(value.access?.read_paths ?? []), ...(value.access?.write_paths ?? [])].some(
     absoluteAccessPath,
   );
-  const local = value.command.startsWith('kite get ') && value.access?.network === 'localhost';
-  const effects = outside
-    ? (['read', 'process', 'external'] as const)
-    : value.command.startsWith('kite run ') || scopedNodeScript(value.command, value.access)
-      ? value.access?.write_paths
-        ? (['read', 'workspace_write', 'process'] as const)
-        : (['read', 'process'] as const)
-      : (['read', 'network'] as const);
+  const download = scriptGet(value.command);
+  const local =
+    (download || value.command.startsWith('kite get ')) && value.access?.network === 'localhost';
+  const effects = download
+    ? (['read', 'network', 'process'] as const)
+    : outside
+      ? (['read', 'process', 'external'] as const)
+      : value.command.startsWith('kite run ') || scopedNodeScript(value.command, value.access)
+        ? value.access?.write_paths
+          ? (['read', 'workspace_write', 'process'] as const)
+          : (['read', 'process'] as const)
+        : (['read', 'network'] as const);
   return {
     effects,
     ...(job && !full && (outside || local)

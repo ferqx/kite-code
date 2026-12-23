@@ -211,6 +211,8 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 
 在两个平台上都可以使用 `{"cmd":"kite get https://example.org/","access":{"network":"public"}}` 读取公网 HTTPS 文本，或使用 `{"cmd":"kite get http://127.0.0.1:8080/health","access":{"network":"local"}}` 读取本机服务。Auto 对本机请求先确认目标。只允许一次 GET，公网使用 443，本机只允许 1024 及以上端口，不带凭据或查询参数，不跟随重定向，最多返回 512 KiB UTF-8 文本。
 
+脚本只需要处理一次网络响应时，可以使用 `{"cmd":"kite run report.cjs --get https://example.org/data","access":{"network":"public"}}`。宿主按命令给出的地址读取一次文本，离线脚本用 `files.response` 取值。该入口不能混用文件授权，本机请求继续在发出前确认。
+
 macOS 的 `access.write_paths` 可以申请在已有目录下额外创建最多八个指定绝对路径，不能用来覆盖已有目标。`access.network` 的 `local` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows 通用进程当前仅提供 `internet` 联网申请，不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。
 
 Shell 等待结束后原 Job 继续运行，主 Agent 和子 Agent 都用原 `session_id` 观察进度。需要停止时使用 `terminate_session` 并核实原终态。

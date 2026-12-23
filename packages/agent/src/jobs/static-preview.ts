@@ -6,7 +6,7 @@ import { type JobContext, type JobDefinition, type JobHandle, JobStartError } fr
 import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
 import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import type { ShellAccess } from '../shell-access';
-import { scopedNodeScript } from '../shell-input';
+import { scopedNodeScript, scriptGet } from '../shell-input';
 import { createWorkspaceFiles } from '../tools/files';
 import { frameworkHandler } from './framework-service';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
@@ -38,7 +38,10 @@ export function planPreview(
 ) {
   const framework = /^(vite|next dev)(?: --port ([0-9]{4,5}))?$/u.exec(command);
   const project = /^kite run ([A-Za-z0-9_][\w-]*\.[cm]?js) --project$/u.exec(command)?.[1];
+  const get = scriptGet(command);
+  const download = get ? getTarget('kite get ' + get[2], access) : null;
   const script =
+    get?.[1] ??
     project ??
     (scopedNodeScript(command, access)
       ? command.slice(5)
@@ -107,6 +110,7 @@ export function planPreview(
     root,
     sources,
     target,
+    download,
     entry: framework?.[1] ?? direct?.[1] ?? null,
     framework: framework?.[1] ?? null,
     project: !!project,
@@ -170,7 +174,7 @@ export async function startPreview(
   const scope = hostExecutionScope(context);
   if (plan.engineDigest && plan.engineDigest !== engine?.digest)
     throw new JobStartError(undefined, 'script_engine_changed');
-  if (!plan.script && scope.network !== 'internet')
+  if ((!plan.script || plan.download) && scope.network !== 'internet')
     throw new JobStartError(undefined, 'preview_scope_denied');
   if (plan.externalOutput && scope.filesystem !== 'full_access')
     throw new JobStartError(undefined, 'script_path_denied');
@@ -250,6 +254,9 @@ export async function startPreview(
       const inputs: Record<string, string> = {};
       for (const { name } of plan.sources.slice(1))
         inputs[name] = await readSource(name, context.signal);
+      if (plan.download) {
+        inputs.response = await managedGet(plan.download, context.signal);
+      }
       if (plan.project) {
         const snapshot = await projectInputs(root, plan.protectedRoots, context.signal);
         if (new TextDecoder().decode(snapshot.files.get(plan.script)) !== source)

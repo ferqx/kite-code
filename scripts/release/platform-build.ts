@@ -4,7 +4,7 @@ import { runUnifiedRelease } from './unified';
 // Elevated hosted runners can default to the Administrators group. Request
 // only TOKEN_QUERY and TOKEN_ADJUST_DEFAULT on this disposable build process.
 // Never change an existing file, the account, group membership or privileges.
-function selectBuildOwner() {
+export function selectBuildOwner() {
   const kernel = dlopen('kernel32.dll', {
     GetCurrentProcess: { args: [], returns: 'u64' },
     CloseHandle: { args: ['u64'], returns: 'bool' },
