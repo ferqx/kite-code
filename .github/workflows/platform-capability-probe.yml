@@ -58,9 +58,12 @@ jobs:
         with:
           bun-version: 1.4.4
       - if: runner.os == 'Windows'
-        name: Verify AppContainer identity, descendants and cleanup
+        name: Record the native Windows product and build
+        run: bun scripts/release/verify-windows-product.ts server
+      - if: runner.os == 'Windows'
+        name: Verify Windows version floor, AppContainer identity, descendants and cleanup
         working-directory: native/windows-sandbox-runner
-        run: cargo test --locked --lib appcontainer_profile::tests
+        run: cargo test --locked
       - run: bun install --frozen-lockfile
       - if: runner.os == 'Windows'
         name: Prepare installed Windows x64 Native compiler

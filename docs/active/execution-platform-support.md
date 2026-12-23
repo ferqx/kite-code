@@ -96,7 +96,7 @@ lefthook 安装失败继续是非关键开发工具故障，不能阻断应用�
 | --- | --- | --- | --- |
 | macOS 15 | Seatbelt | excluded | fresh candidate artifact 证明 filesystem 与 network-off，但没有硬 process-tree 上限、cleanup、Skill/MCP 继承与入口组合证据 |
 | Ubuntu 24.04 | none（bubblewrap namespace probe 不可用） | excluded | runner 不能启动所需 namespace；没有 filesystem、process-tree、继承与入口组合证据 |
-| Windows 10 22H2+（Win11 为主要原生证据） | windows_restricted_token（默认开发 backend） | excluded | direct token 缺少结构性网络与 strict production 资格；V3 ledger migration 尚待新 runner artifact |
+| Windows 10 22H2+（桌面版本需分别验证） | windows_restricted_token（默认开发 backend） | excluded | direct token 缺少结构性网络与 strict production 资格；V3 ledger migration 尚待新 runner artifact |
 
 [Agent Note 0081](../../.agents/notes/implemented/simplification/2026-08-08-windows-unelevated-direct-workspace-backend.md) 的 windows_restricted_token 是 Windows 默认开发路径：固定 runner 可用时，普通
 `networkMode=off` 调用以 restricted current-user token、capability-SID ACL 和 Job Object 直接运行
@@ -159,8 +159,7 @@ fail-closed result。host fallback 不是 isolation evidence，也不能改变 e
 ### Windows 10 API 兼容性基线
 
 [Agent Note 0074](../../.agents/notes/implemented/process/2026-08-08-windows-10-api-compatibility-baseline.md) 保留 Windows 10 22H2 (10.0.19045) 作为 API/build baseline。native startup gate 与 release
-manifest 会在低于该 baseline 时 fail closed。Win11 是 priority native-E2E environment；不得声称未经测试的
-physical Win10 behavior。该 baseline 不会让任一 Windows development backend 成为 production-qualified profile。
+manifest 会在低于该 baseline 时 fail closed。Windows 10 19045 与 Windows 11 客户端需独立验证。托管 windows-2025 为 Windows Server，只能作为服务器回归证据。该 baseline 不会让任一 Windows development backend 成为 production-qualified profile。
 
 ### native protocol 兼容性
 

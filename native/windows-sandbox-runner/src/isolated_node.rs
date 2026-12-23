@@ -148,23 +148,39 @@ fn execute(
         &profile,
         [path(&workspace)?, path(&runtime)?, path(&bin)?],
     )?;
-    receive_modules(
-        if python { &bin } else { &workspace },
-        req.modules,
-        req.next_dev,
-    )?;
+    // The trusted runtime and module tree have disjoint destinations for
+    // Node. Join both before granting cache access or launching the guest.
+    // Python's runtime files and executable share bin, so keep them serial.
+    let prepare_runtime = || -> Result<_, String> {
+        let node = bin.join(if python { "python.exe" } else { "node.exe" });
+        let source = pin_executable(req.node, &req.digest, "node")
+            .map_err(|_| "isolated_runtime_changed")?;
+        fs::copy(&source.path, &node).map_err(|_| "isolated_copy_failed")?;
+        pin_executable(node, &req.digest, "node").map_err(|_| "isolated_copy_changed".into())
+    };
+    let executable = if !python && req.modules > 0 {
+        std::thread::scope(|scope| -> Result<_, String> {
+            let task = std::thread::Builder::new()
+                .spawn_scoped(scope, prepare_runtime)
+                .map_err(|_| "isolated_runtime_worker_failed")?;
+            let modules = receive_modules(&workspace, req.modules, req.next_dev);
+            let runtime = task.join().map_err(|_| "isolated_runtime_worker_failed")?;
+            modules?;
+            runtime
+        })?
+    } else {
+        receive_modules(
+            if python { &bin } else { &workspace },
+            req.modules,
+            req.next_dev,
+        )?;
+        prepare_runtime()?
+    };
     if req.next_dev {
         let cache = workspace.join(".next");
         fs::create_dir(&cache).map_err(|_| "cache_directory_failed")?;
         lease.add_build_cache(path(&cache)?)?;
     }
-    let node = bin.join(if python { "python.exe" } else { "node.exe" });
-    let source =
-        pin_executable(req.node, &req.digest, "node").map_err(|_| "isolated_runtime_changed")?;
-    fs::copy(&source.path, &node).map_err(|_| "isolated_copy_failed")?;
-    let executable =
-        pin_executable(node, &req.digest, "node").map_err(|_| "isolated_copy_changed")?;
-
     let system = std::env::var("SystemRoot").map_err(|_| "isolated_system_missing")?;
     let temp = path(&runtime)?.to_string();
     let env = build_env_block(

@@ -19,7 +19,7 @@ import type { JobContext, JobDefinition, JobHandle } from '../../../src/extensio
 import { frameworkHandler, nextCompilerInputs } from '../../../src/jobs/framework-service';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { nativeScriptEngine } from '../../../src/jobs/native-script';
-import { projectInputs } from '../../../src/jobs/node-project';
+import { projectInputs, sendProject } from '../../../src/jobs/node-project';
 import { pythonScriptEngine } from '../../../src/jobs/python-script';
 import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
 import { automaticProject } from '../../../src/permissions/managed-script';
@@ -142,6 +142,17 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       expect(
         await runtime().evaluate("console.log(require('demo'))", null, signal, {}, view.files),
       ).toBe('resolved\n');
+      await expect(projectInputs(launchIdentity(root), [b], signal)).rejects.toThrow();
+      edge(join(modules, '@test', 'lib'), b);
+      const dedup = await projectInputs(launchIdentity(root), [], signal);
+      expect(dedup.reusedFiles).toBeGreaterThanOrEqual(2);
+      expect(dedup.reusedBytes).toBeGreaterThan(0);
+      expect(dedup.files.size).toBe(4);
+      writeFileSync(join(b, 'index.js'), "module.exports='new'");
+      const fresh = await projectInputs(launchIdentity(root), [], signal);
+      expect(Buffer.from(fresh.files.get('node_modules/@test/lib/index.js')!).toString()).toBe(
+        "module.exports='new'",
+      );
       await expect(projectInputs(launchIdentity(root), [b], signal)).rejects.toThrow();
       edge(join(modules, 'escape'), root);
       await expect(projectInputs(launchIdentity(root), [], signal)).rejects.toThrow(
@@ -534,7 +545,15 @@ test.skipIf(!pnpm)(
   'pnpm installed Vite and Next load through the virtual store without host links',
   async () => {
     const controller = new AbortController();
+    const start = performance.now();
     const snapshot = await projectInputs(launchIdentity(resolve(pnpm!)), [], controller.signal);
+    console.info(
+      'pnpm snapshot ms, reused files, bytes',
+      Math.round(performance.now() - start),
+      snapshot.reusedFiles,
+      snapshot.reusedBytes,
+    );
+    expect(snapshot.reusedFiles).toBeGreaterThan(0);
     const files = snapshot.files;
     expect([...files.keys()].some((path) => path.includes('.pnpm/'))).toBeFalse();
     expect([...files.keys()].some((path) => path.endsWith('.node'))).toBeTrue();
@@ -610,12 +629,15 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
   'sibling dependency reads hold one verified parent and enforce every leaf and aggregate budget',
   async () => {
     const root = temporaryDirectory('kite-package-group-');
-    const files = createProjectFiles({
-      root,
-      strictReads: true,
-      protectReads: true,
-      protectedPaths: ['lib/blocked.js'],
-    });
+    const files = createProjectFiles(
+      {
+        root,
+        strictReads: true,
+        protectReads: true,
+        protectedPaths: ['lib/blocked.js'],
+      },
+      true,
+    );
     const signal = new AbortController().signal;
     try {
       privateDirectory(join(root, 'lib'));
@@ -836,3 +858,45 @@ test.skipIf(!browserRoot)(
   },
   420000,
 );
+
+test('project transport bounds compiler chunks and stops on cancellation', async () => {
+  const data = Buffer.alloc(2 * 1024 * 1024 + 1, 42);
+  const inputs = new Map([
+    ['a.js', Buffer.alloc(0)],
+    ['b.js', data],
+    ['c.js', Buffer.from('x')],
+  ]);
+  const chunks: Buffer[] = [];
+  const abort = new AbortController();
+  await sendProject(
+    inputs,
+    async (chunk) => {
+      chunks.push(chunk);
+    },
+    abort.signal,
+  );
+  expect(Math.max(...chunks.map((c) => c.length))).toBeLessThanOrEqual(1024 * 1024);
+  const raw = Buffer.concat(chunks);
+  let offset = 0;
+  for (const [path, bytes] of inputs) {
+    expect(raw.readUInt32LE(offset)).toBe(path.length);
+    expect(raw.readUInt32LE(offset + 4)).toBe(bytes.length);
+    offset += 8;
+    expect(raw.toString('utf8', offset, offset + path.length)).toBe(path);
+    offset += path.length;
+    expect(raw.subarray(offset, offset + bytes.length).equals(bytes)).toBeTrue();
+    offset += bytes.length;
+  }
+  expect(offset).toBe(raw.length);
+  let writes = 0;
+  await expect(
+    sendProject(
+      inputs,
+      async () => {
+        if (++writes === 2) abort.abort();
+      },
+      abort.signal,
+    ),
+  ).rejects.toThrow();
+  expect(writes).toBe(2);
+});

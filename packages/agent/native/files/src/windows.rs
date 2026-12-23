@@ -459,6 +459,14 @@ impl Owner {
         result
     }
     fn add(&mut self, object: Object, path: String, temporary: bool) -> Result<u32> {
+        Ok(self.register(object, path, temporary)?.0)
+    }
+    fn register(
+        &mut self,
+        object: Object,
+        path: String,
+        temporary: bool,
+    ) -> Result<(u32, FileStat)> {
         self.serial = self
             .serial
             .checked_add(1)
@@ -483,7 +491,7 @@ impl Owner {
         let entry = self.entries.get_mut(&id).unwrap();
         entry.path = actual;
         entry.identity = stat.identity();
-        Ok(id)
+        Ok((id, stat))
     }
     fn verify(&mut self, id: u32) -> Result<FileStat> {
         let entry = self.entry(id)?;
@@ -632,8 +640,10 @@ impl Owner {
             }
             _ => return Err(fail("file_io_invalid")),
         };
-        let id = self.add(object, path, false)?;
-        if (kind == "directory") != (self.stat(id)?.kind == "directory") {
+        // Registration already obtained the kind from this exact handle
+        // and verified its final path. Later operations still revalidate it.
+        let (id, stat) = self.register(object, path, false)?;
+        if (kind == "directory") != (stat.kind == "directory") {
             return Err(fail("file_not_regular"));
         }
         Ok(id)

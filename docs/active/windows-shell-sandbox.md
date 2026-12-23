@@ -363,7 +363,7 @@ error、Job cleanup、ACL lease cleanup 或其他 command-time failure 都作为
 
 ## evidence 与错误分类
 
-native runner 在低于 Windows 10 22H2 (10.0.19045) 时 fail closed。Win11 GitHub-hosted environment 是
+native runner 在低于 Windows 10 22H2 (10.0.19045) 时 fail closed。Windows Server 2025 GitHub-hosted environment 是
 runner build/Cargo/protocol、Local Provider 及成功 command dispatch conformance 的原生 evidence 来源。token、ACL
 与 Job conformance 通过仍不能提升 strict network/protected-glob
 或 production 资格。
@@ -434,3 +434,5 @@ Windows Auto 在授权与实际派发时分别核对无附加参数的根目录 
 Next App Router 的离线 Job 在私有 work 中新建 .next，原生 ACL 租约只给该子目录增加缓存写入和清理能力。项目副本、编译器和运行目录继续只读。Rust 独立核对平台对应的 SWC 相对路径、数量和大小，停止原进程树并撤销租约后清理副本。
 
 AppContainer 中的框架如果因盘符祖先元数据不可见而收到 realpath 访问拒绝，只能从本来宾当前只读根逐段检查实际存在的对象。拒绝根外、设备流、尾部点和空格、符号链接及目录联接。该处理不改变令牌、ACL、宿主输入验证或任一实际打开操作。
+
+Windows 10 22H2 x64 是最低桌面基线。Windows 11 专有优化必须提供同权限的基础路径。Node 项目在 AppContainer 启动前并行准备只读模块与解释器，二者目录互不重叠。原始解释器和副本仍分别固定并校验摘要，等待两路结束后才可启动。Python 的解释器与依赖共用目录，保持串行。失败不自动重放或切换到宿主执行。

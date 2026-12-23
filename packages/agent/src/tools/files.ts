@@ -262,6 +262,7 @@ export function createWorkspaceFiles(options: {
 // Internal project snapshot reader. No grouped reads are published to tools.
 export function createProjectFiles(
   options: Parameters<typeof createWorkspaceFiles>[0],
+  projectCapture = false,
 ): WorkspaceFiles &
   NativeFileEditBatch & {
     readSiblings(
@@ -429,6 +430,26 @@ export function createProjectFiles(
     activeReads.add(pending);
     return pending;
   }
+  // Only one serial project capture owns this cursor. Windows directory
+  // handles deny delete sharing. Keep the common prefix pinned, never reopen
+  // a path by string and never cache a permission decision.
+  const pinned: { name: string; fd: number }[] = [];
+  const cursor = projectCapture && process.platform === 'win32' && protectReads;
+  function projectParent(parts: string[], strict: boolean) {
+    if (activeReads.size || parts.length > 33) fail('file_input_invalid');
+    let shared = 0;
+    while (shared < pinned.length && pinned[shared]!.name === parts[shared]) shared++;
+    while (pinned.length > shared) io.closeHandle(pinned.pop()!.fd);
+    let parent = rootFd;
+    for (const [i, name] of parts.entries()) {
+      if (i === pinned.length)
+        pinned.push({ name, fd: io.openAt(parent, name, 'directory', strict) });
+      parent = pinned[i]!.fd;
+      if (strict) io.verifyOwner(parent);
+      else if (i < shared) io.stat(parent);
+    }
+    return parent;
+  }
   async function withReadParent<T>(
     path: string,
     work: (parent: number, name: string, verifyParents: () => void) => Promise<T>,
@@ -439,6 +460,13 @@ export function createProjectFiles(
     if (!parts.length) fail('file_path_invalid');
     if ((strict || protectReads) && isProtected(parts.join('/'))) fail('file_path_protected');
     if (strict) io.verifyOwner(rootFd);
+    if (cursor && strict) {
+      const fd = projectParent(parts.slice(0, -1), true);
+      return work(fd, parts.at(-1)!, () => {
+        io.verifyOwner(rootFd);
+        for (const entry of pinned) io.verifyOwner(entry.fd);
+      });
+    }
     const opened: number[] = [];
     let fd = rootFd;
     let failed = false;
@@ -754,18 +782,24 @@ export function createProjectFiles(
         if (before.nlink !== 1n) fail('file_owner_invalid');
       }
       if (before.size > BigInt(limit)) fail('file_too_large');
+      // A project file is already bounded by its strict pre-read stat.
+      // Read directly into its final storage, including large SWC images.
+      const target = projectCapture ? Buffer.alloc(Number(before.size)) : undefined;
       const chunks: Buffer[] = [];
       const digest = createHash('sha256');
       let count = 0;
-      const block = Buffer.alloc(Math.min(65536, Math.max(4096, Number(before.size))));
+      const block = Buffer.alloc(target ? 1 : Math.min(65536, Math.max(4096, Number(before.size))));
       for (;;) {
-        const size = io.read(fd, block);
+        const output =
+          target && count < target.length ? target.subarray(count, count + 65536) : block;
+        const size = io.read(fd, output);
         if (!size) break;
         count += size;
         if (!Number.isSafeInteger(count) || count > limit) fail('file_too_large');
-        const chunk = Buffer.from(block.subarray(0, size));
+        if (target && count > target.length) fail('file_changed');
+        const chunk = output.subarray(0, size);
         digest.update(chunk);
-        chunks.push(chunk);
+        if (!target) chunks.push(Buffer.from(chunk));
         yield;
       }
       const after = io.stat(fd);
@@ -782,7 +816,7 @@ export function createProjectFiles(
         fail('file_changed');
       return {
         path,
-        bytes: Buffer.concat(chunks, count),
+        bytes: target ?? Buffer.concat(chunks, count),
         baseline: {
           hash: digest.digest('hex'),
           size: count,
@@ -918,12 +952,16 @@ export function createProjectFiles(
   function entries(path: string): FileEntry[] {
     const parts = segments(path);
     const sentinel = [...parts, '.kite-list-sentinel'].join('/');
-    return withParent(sentinel, (parent) => {
+    const list = (parent: number) => {
       const result = io
         .listAt(parent)
         .filter((entry) => !protectReads || !isProtected([...parts, entry.name].join('/')));
       return result.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    });
+    };
+    if (!cursor) return withParent(sentinel, list);
+    check();
+    if (isProtected(sentinel)) fail('file_path_protected');
+    return list(projectParent(parts, false));
   }
   /** Cooperative budget; each caller retains ownership of its live handles until finally. */
   function queryCheckpoint(signal?: AbortSignal) {

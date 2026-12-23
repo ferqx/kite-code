@@ -20,13 +20,16 @@ export async function projectInputs(
     .map((p) => relative(root.canonical, p))
     .filter((p) => p && !isAbsolute(p) && p !== '..' && !p.startsWith('..' + sep))
     .map((p) => p.split(sep).join('/'));
-  const files = createProjectFiles({
-    root: root.canonical,
-    expectedRootIdentity: { dev: root.device, ino: root.inode },
-    strictReads: true,
-    protectReads: true,
-    protectedPaths,
-  });
+  const files = createProjectFiles(
+    {
+      root: root.canonical,
+      expectedRootIdentity: { dev: root.device, ino: root.inode },
+      strictReads: true,
+      protectReads: true,
+      protectedPaths,
+    },
+    true,
+  );
   const result: NodeProject = new Map();
   const digest = createHash('sha256');
   let size = 0,
@@ -39,6 +42,11 @@ export async function projectInputs(
   const swc = 'node_modules/@next/swc-' + platform + '/next-swc.' + platform + '.node';
   let compiler = false;
   const visiting = new Set<string>();
+  // Physical keys come only from validated virtual-store paths in this
+  // capture. Reuse bytes across aliases, but charge every logical file.
+  const captured = new Map<string, Uint8Array>();
+  let reusedFiles = 0,
+    reusedBytes = 0;
   const resolvedPackages = new Map<string, string>();
   async function packageLink(physical: string, logical: string, depth: number, volume: string) {
     const name = logical.split('node_modules/').at(-1)!;
@@ -120,7 +128,15 @@ export async function projectInputs(
           continue;
         if (item.kind !== 'file') throw Error('project_view_invalid');
         if (dep) {
-          siblings.push(name);
+          const bytes = captured.get(physical);
+          if (bytes) {
+            if (result.has(path)) throw Error('project_package_conflict');
+            size += bytes.length;
+            if (size > budget || result.size >= 12000) throw Error('project_view_limit');
+            result.set(path, bytes);
+            reusedFiles++;
+            reusedBytes += bytes.length;
+          } else siblings.push(name);
           continue;
         }
         const { bytes, baseline } = await files.readBytes(physical, {
@@ -132,7 +148,7 @@ export async function projectInputs(
           throw Error('project_view_limit');
         if (result.has(path)) throw Error('project_package_conflict');
         result.set(path, bytes);
-        digest.update(path).update('\0').update(createHash('sha256').update(bytes).digest());
+        digest.update(path).update('\0').update(Buffer.from(baseline.hash, 'hex'));
       }
       if (siblings.length) {
         if (result.size + siblings.length > 12000) throw Error('project_view_limit');
@@ -143,6 +159,8 @@ export async function projectInputs(
             throw Error('project_package_conflict');
           size += file.bytes.length;
           result.set(path, file.bytes);
+          if (dir.startsWith('node_modules/.pnpm/'))
+            captured.set(dir + '/' + siblings[i]!, file.bytes);
         }
       }
     } while (afterName);
@@ -177,7 +195,7 @@ export async function projectInputs(
           }
         }
       }
-    return { files: result, digest: digest.digest('hex'), compiler };
+    return { files: result, digest: digest.digest('hex'), compiler, reusedFiles, reusedBytes };
   } finally {
     await files.close();
   }
@@ -217,7 +235,19 @@ export async function sendProject(
     const head = Buffer.alloc(8);
     head.writeUInt32LE(name.length);
     head.writeUInt32LE(bytes.length, 4);
-    parts.push(head, name, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes.length >= 256 * 1024) {
+      parts.push(head, name);
+      length += 8 + name.length;
+      await flush();
+      // Avoid copying an entire compiler binary into a second pipe buffer.
+      for (let start = 0; start < view.length; start += 1024 * 1024) {
+        signal.throwIfAborted();
+        await write(view.subarray(start, start + 1024 * 1024));
+      }
+      continue;
+    }
+    parts.push(head, name, view);
     length += 8 + name.length + bytes.length;
     if (length >= 256 * 1024) await flush();
   }
