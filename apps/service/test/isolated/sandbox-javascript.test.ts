@@ -435,3 +435,61 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
     }
   },
 );
+
+nativeTest(
+  'Native server keeps state across real loopback requests and refreshes only changed source',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      stop: true,
+      command: 'node server.js',
+    });
+    let url = '';
+    const observed: string[] = [];
+    try {
+      const source = join(f.workspace, 'server.js');
+      createPrivateText(
+        source,
+        "let count=0;require('node:http').createServer((req,res)=>{res.setHeader('Set-Cookie','secret=1');res.end(req.url+':'+ ++count)}).listen(3000)",
+      );
+      f.a.permissions({ access: { service: 'dev' } });
+      f.a.beforeStop(async () => {
+        url = await until(async () => {
+          const j = (await f.store.listExecutions('s')).find(
+            (e) => e.definitionId === 'shell.command' && e.status === 'running',
+          );
+          if (!j) return;
+          return (
+            await f.store.listExecutionOutput({ executionId: j.id, afterSeq: '0' })
+          ).items[0]?.content.trim();
+        });
+        for (const path of ['', 'items']) {
+          const response = await fetch(url + path);
+          expect(response.headers.get('set-cookie')).toBeNull();
+          observed.push(await response.text());
+        }
+        writeFileSync(source, "module.exports=(req,res)=>{res.statusCode=201;res.end('updated')}");
+        const updated = await fetch(url);
+        observed.push(updated.status + ':' + (await updated.text()));
+      });
+      await f.submit();
+      await f.done();
+      expect(observed).toEqual(['/:1', '/items:2', '201:updated']);
+      expect(
+        (
+          await f.store.listInteractions({
+            expectedStoreId: f.base.expectedStoreId,
+            sessionId: 's',
+          })
+        ).interactions,
+      ).toHaveLength(0);
+      await expect(fetch(url)).rejects.toThrow();
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);

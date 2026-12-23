@@ -13,6 +13,10 @@ import { externalBinding, getTarget, managedGet, withExternalFile } from './mana
 export interface ScriptEngine {
   digest: string;
   native?: boolean;
+  openService?(
+    source: string,
+    signal: AbortSignal,
+  ): Promise<import('./native-script').NativeService>;
   evaluate(
     source: string,
     request: { method: string; path: string; query: string } | null,
@@ -39,19 +43,21 @@ export function planPreview(
   );
   if (route !== (target ? 'get' : script ? 'script' : 'preview'))
     throw Error('managed_scope_denied');
-  const dynamic = command.startsWith('kite dev ');
-  const native = !!script?.endsWith('.cjs') || command.includes(' --node');
+  const direct = /^node ([A-Za-z0-9_][\w-]*\.c?js)( --port [0-9]{4,5})?$/u.exec(command);
+  const dynamic = !!direct || command.startsWith('kite dev ');
+  const native = !!direct || !!script?.endsWith('.cjs') || command.includes(' --node');
   if (native && !engine?.native) throw Error('script_engine_unavailable');
   if ((dynamic || script) && !engine) throw Error('script_engine_unavailable');
-  const plan =
-    script || target
+  const plan = direct
+    ? { directory: '', port: direct[2] ? Number(direct[2].slice(8)) : null }
+    : script || target
       ? { directory: '', port: null }
       : previewPlan(command.replace(/^kite dev /u, 'kite preview ').replace(' --node', ''));
   if (!plan) throw Error('preview_command_invalid');
   const directory = join(cwd, plan.directory);
   const root = launchIdentity(directory);
   if (root.canonical !== directory) throw Error('preview_root_changed');
-  const path = script ? join(directory, script) : directory;
+  const path = direct ? join(directory, direct[1]!) : script ? join(directory, script) : directory;
   // Both supported platforms may resolve case and normalization aliases.
   const normalized = (path: string) => path.normalize('NFC').toLowerCase();
   const outside = (rel: string) => isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep);
@@ -81,6 +87,7 @@ export function planPreview(
     root,
     sources,
     target,
+    entry: direct?.[1] ?? null,
     externalOutput: outputs[0] ? externalBinding(outputs[0], true) : null,
     output: outputs[0] ?? null,
     port: plan.port ?? null,
@@ -269,7 +276,35 @@ export async function startPreview(
   }
   let authority = '';
   let active = 0;
-  const handler = plan.native ? 'server.cjs' : 'server.js';
+  const handler = plan.entry ?? (plan.native ? 'server.cjs' : 'server.js');
+  let service: import('./native-script').NativeService | undefined;
+  let loaded: string | undefined;
+  async function instance(source: string) {
+    if (!engine?.openService) throw Error('script_engine_unavailable');
+    if (service && source === loaded) return service;
+    await service?.close();
+    service = undefined;
+    service = await engine.openService(source, abort.signal);
+    loaded = source;
+    return service;
+  }
+  let pending = Promise.resolve();
+  function dispatch(
+    request: { method: string; path: string; query: string; direct?: boolean },
+    response: import('node:http').ServerResponse,
+  ) {
+    const result = pending.then(async () => {
+      abort.signal.throwIfAborted();
+      if (response.destroyed) throw Error('client_closed');
+      const source = await readSource(handler, abort.signal);
+      return (await instance(source)).request(request);
+    });
+    pending = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
   let drain: (() => void) | undefined;
   const server = createServer({ maxHeaderSize: 8192 }, async (req, res) => {
     res.setHeader('Connection', 'close');
@@ -292,11 +327,11 @@ export async function startPreview(
       !path?.startsWith(prefix) ||
       !['GET', 'HEAD'].includes(req.method ?? '') ||
       abort.signal.aborted ||
-      active >= (plan.native ? 2 : 8)
+      active >= 8
     )
       return reject();
     const name = path.slice(prefix.length) || 'index.html';
-    const route = plan.dynamic && (name === 'api' || name.startsWith('api/'));
+    const route = !!plan.entry || (plan.dynamic && (name === 'api' || name.startsWith('api/')));
     if (plan.dynamic && ['server.js', 'server.cjs'].includes(name.toLowerCase())) return reject();
     const mime = route ? 'application/json; charset=utf-8' : previewMime(name);
     if (!mime) return reject();
@@ -304,12 +339,43 @@ export async function startPreview(
     try {
       verifyLaunchIdentities([root]);
       if (route) {
-        const source = await readSource(handler, abort.signal);
-        const body = await engine!.evaluate(
-          source,
-          { method: req.method!, path: '/' + name, query: req.url!.slice(path.length) },
-          abort.signal,
-        );
+        const request = {
+          method: req.method!,
+          ...(plan.entry ? { direct: true } : {}),
+          path: '/' + (plan.entry ? path.slice(prefix.length) : name),
+          query: req.url!.slice(path.length),
+        };
+        const body = plan.native
+          ? await dispatch(request, res)
+          : await engine!.evaluate(await readSource(handler, abort.signal), request, abort.signal);
+
+        if (plan.entry) {
+          const reply = JSON.parse(body);
+          if (
+            !Number.isInteger(reply.status) ||
+            reply.status < 200 ||
+            reply.status > 599 ||
+            typeof reply.text !== 'string' ||
+            typeof reply.type !== 'string'
+          )
+            throw Error();
+          res.statusCode = reply.status;
+          const type = reply.type.split(';')[0].trim().toLowerCase();
+          res.setHeader(
+            'Content-Type',
+            ([
+              'text/html',
+              'text/plain',
+              'text/css',
+              'application/json',
+              'text/javascript',
+            ].includes(type)
+              ? type
+              : 'text/plain') + '; charset=utf-8',
+          );
+          res.end(req.method === 'HEAD' ? undefined : reply.text);
+          return;
+        }
         res.setHeader('Content-Type', mime);
         res.end(req.method === 'HEAD' ? undefined : body);
         return;
@@ -333,7 +399,7 @@ export async function startPreview(
     }
   });
   server.maxConnections = 16;
-  server.setTimeout(10000, (s) => s.destroy());
+  server.setTimeout(plan.native ? 16000 : 10000, (s) => s.destroy());
   let ended!: () => void;
   const done = new Promise<void>((r) => {
     ended = r;
@@ -352,16 +418,25 @@ export async function startPreview(
         await new Promise<void>((resolve) => {
           drain = resolve;
         });
-      await files.close();
+      try {
+        await service?.close();
+      } finally {
+        await files.close();
+      }
     })().finally(ended));
   const onAbort = () => {
     void close().catch(() => {});
   };
   let failed = false;
   try {
-    await files.readBytes('index.html', { maxBytes: 8 * 1024 * 1024, signal: abort.signal });
-    if (plan.dynamic) await readSource(handler, context.signal);
+    if (!plan.entry)
+      await files.readBytes('index.html', { maxBytes: 8 * 1024 * 1024, signal: abort.signal });
+    if (plan.dynamic && !plan.native) await readSource(handler, context.signal);
     await bindPreview(server, plan.port, context.signal);
+    if (plan.native) {
+      context.signal.addEventListener('abort', onAbort, { once: true });
+      await instance(await readSource(handler, context.signal));
+    }
     server.on('error', () => {
       failed = true;
       onAbort();

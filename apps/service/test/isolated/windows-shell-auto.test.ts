@@ -219,10 +219,10 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           "console.log(process.release.name,files['message.txt'])",
         );
         createPrivateText(
-          join(workspace, 'dist', 'server.cjs'),
+          join(workspace, 'server.js'),
           "require('node:http').createServer((req,res)=>res.end(JSON.stringify(req.url))).listen(3000)",
         );
-        const preview = powerShell ? 'kite dev dist' : 'kite dev dist --node';
+        const preview = powerShell ? 'kite dev dist' : 'node server.js';
         const commands = [
           ...reads,
           create,
@@ -295,7 +295,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               const reply = [...request.messages].reverse().find((m) => m.role === 'tool');
               const session = JSON.parse(String(reply?.content)).session_id;
               expect(typeof session).toBe('number');
-              for (let attempt = 0; attempt < 250 && !previewUrl; attempt++) {
+              for (let attempt = 0; attempt < 750 && !previewUrl; attempt++) {
                 const job = (await store.listExecutions(sessionId)).find(
                   (e) => e.definitionId === 'shell.command' && e.status === 'running',
                 );
@@ -307,7 +307,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 if (!previewUrl) await Bun.sleep(20);
               }
               expect(previewUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}\/$/);
-              expect(await (await fetch(previewUrl)).text()).toBe('preview');
+              expect(await (await fetch(previewUrl)).text()).toBe(
+                powerShell ? 'preview' : JSON.stringify('/'),
+              );
               expect(await (await fetch(previewUrl + 'api/check')).json()).toBe('/api/check');
               yield {
                 type: 'tool_call',

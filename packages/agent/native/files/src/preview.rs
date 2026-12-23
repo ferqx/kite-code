@@ -264,6 +264,23 @@ pub fn sandbox_route(
         } else {
             "deny"
         }
+    } else if network == "preview" && command.starts_with("node ") {
+        let mut parts = command[5..].splitn(2, ' ');
+        let script = parts.next().unwrap_or_default();
+        let valid = script
+            .strip_suffix(".js")
+            .or_else(|| script.strip_suffix(".cjs"))
+            .is_some_and(|base| simple(&format!("{base}.txt"), false));
+        let port = parts.next().map(|p| format!(" {p}")).unwrap_or_default();
+        if valid
+            && reads.is_empty()
+            && writes.is_empty()
+            && preview_plan(format!("kite preview dist{port}")).is_some()
+        {
+            "preview"
+        } else {
+            "deny"
+        }
     } else if network == "preview" {
         if reads.is_empty()
             && writes.is_empty()

@@ -776,7 +776,9 @@ export async function createShellConfiguration(input: {
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
     const engineFor = (cmd: string) =>
-      cmd.endsWith('.cjs') || cmd.includes(' --node')
+      cmd.startsWith('node ') ||
+      (cmd.startsWith('kite run ') && cmd.endsWith('.cjs')) ||
+      (cmd.startsWith('kite dev ') && cmd.includes(' --node'))
         ? nativeScriptEngine(supervisor)
         : input.scriptEngine;
     const previewFor = (command: string, access?: ShellAccess) =>

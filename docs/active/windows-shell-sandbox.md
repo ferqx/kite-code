@@ -412,3 +412,5 @@ Windows 默认 Service 在生成执行摘要前收窄超限的继承环境，保
 [离线 Node 入口](../../native/windows-sandbox-runner/src/isolated_node.rs)每次创建独立 AppContainer 身份，对临时解释器与输入授予只读权限，限制继承句柄到三根管道。启动器在恢复线程前验证容器 SID 和零网络能力，确认 Job 清空、撤销 ACL、删除配置和临时目录后才返回成功。外部网络与回环端口不直接授权给 Node。
 
 受管文件和网络操作不要求 Windows 进程直接获得目标目录写权限、监听能力或网络 capability。数据经过单文件代理和固定目标的 GET 请求，具体上限见[工具与审批](../handbook/features/tools-and-approvals.md)。
+
+常驻 Node HTTP 服务使用同一隔离入口，宿主通过有界管道逐次发送请求。容器不获得套接字，取消时终止整个 Job，热更新等待原进程停止后再加载入口。

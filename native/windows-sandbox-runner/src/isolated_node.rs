@@ -23,6 +23,8 @@ struct Request {
     node: PathBuf,
     digest: String,
     source: String,
+    #[serde(default)]
+    service: bool,
 }
 
 fn path(p: &Path) -> Result<&str, String> {
@@ -94,7 +96,9 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
         .collect(),
     );
     let event = job::create_cancel_event().map_err(|e| e.to_string())?;
-    let cancel = CancelWatcher::spawn(event, name.into())?;
+    let service = req.service;
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    let cancel = CancelWatcher::watch(event, name.into(), service.then_some(tx))?;
     let exe = path(&executable.path)?;
     let cwd = path(&workspace)?;
     let handles = create_stdio()?;
@@ -109,13 +113,37 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
         file(handles.5),
     );
     let mut writer = writer;
-    let stdout = collect(output);
+    let stdout = if service {
+        std::thread::spawn(move || {
+            let mut stream = output;
+            let mut chunk = [0u8; 8192];
+            let mut destination = std::io::stdout();
+            loop {
+                let n = stream.read(&mut chunk).map_err(|_| "service_read_failed")?;
+                if n == 0 {
+                    break;
+                }
+                destination
+                    .write_all(&chunk[..n])
+                    .and_then(|_| destination.flush())
+                    .map_err(|_| "service_forward_failed")?;
+            }
+            Ok(String::new())
+        })
+    } else {
+        collect(output)
+    };
     let stderr = collect(errors);
     let owner = job::create_job(16).map_err(|e| e.to_string())?;
+    let mode = if service {
+        r#"-e "const lines=require('node:readline').createInterface({input:process.stdin});lines.once('line',s=>eval(Buffer.from(s,'base64').toString()))""#
+    } else {
+        "-"
+    };
     let child = restricted_token::spawn_with_job_identity(
         owner,
         exe,
-        &format!(r#""{exe}" --max-old-space-size=64 --input-type=commonjs -"#),
+        &format!(r#""{exe}" --max-old-space-size=64 --input-type=commonjs {mode}"#),
         cwd,
         &env,
         handles.0,
@@ -126,10 +154,32 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
     drop((input, out, err));
     // Feeding the original pipe avoids Node resolving a filesystem entry
     // through inaccessible ancestors of the AppContainer's private view.
-    let feed = std::thread::spawn(move || writer.write_all(req.source.as_bytes()));
+    let feed = std::thread::spawn(move || {
+        if !service {
+            return writer.write_all(req.source.as_bytes());
+        }
+        use base64::Engine;
+        writeln!(
+            writer,
+            "{}",
+            base64::engine::general_purpose::STANDARD.encode(req.source.as_bytes())
+        )?;
+        for data in rx {
+            writer.write_all(&data)?;
+            writer.write_all(b"\n")?;
+        }
+        Ok(())
+    });
     let status = child.as_ref().map_err(|e| e.to_string()).and_then(|p| {
-        let (timed_out, cancelled) = job::wait_for_process(p.process_handle(), event, Some(15000))
-            .map_err(|e| e.to_string())?;
+        let (timed_out, cancelled) = job::wait_for_process(
+            p.process_handle(),
+            event,
+            if service { None } else { Some(15000) },
+        )
+        .map_err(|e| e.to_string())?;
+        if service && cancelled {
+            return Ok(0);
+        }
         if timed_out || cancelled {
             return Err("isolated_cancelled_or_timeout".into());
         }
@@ -173,8 +223,14 @@ pub(super) fn run() -> Result<(), String> {
     let name = format!("kitecode.{:032x}", u128::from_le_bytes(id));
     let root = std::env::temp_dir().join(&name);
     fs::create_dir(&root).map_err(|_| "isolated_temp_failed")?;
+    let serving = req.service;
     let result = execute(req, &root, &name);
     fs::remove_dir_all(&root).map_err(|_| "isolated_cleanup_failed")?;
-    println!("{}", result?);
+    let receipt = result?;
+    if !serving {
+        println!("{}", receipt);
+    } else if receipt["exit"] != 0 {
+        return Err("service_exit_failed".into());
+    }
     Ok(())
 }

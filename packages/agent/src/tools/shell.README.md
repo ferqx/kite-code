@@ -94,6 +94,6 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 
 保留会话执行根时，模型可用普通 Shell 创建持久工作树，核实成功后逐次指定绝对 `workdir`，文件工具使用绝对路径。默认 cwd 和写入范围不变。需要自动进入时使用 `git_worktree create`。普通 Shell 不增加工作树 AST 硬拦截，无法据此承诺拦截任意程序间接创建；临时目标的实际拒绝由 Worktree Tool／worker 执行。非常危险系统级命令的现有兜底保留。
 
-kite run task.cjs 使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
+kite run task.cjs 使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。node server.js 搭配 access.service 的 dev 值通过宿主监听和管道处理 GET 与 HEAD，入口变化后按需重启常驻进程。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
 
 kite get 只接受 network 为 local 或 public 的对应 URL。kite run 的绝对路径通过单文件代理访问，不能与联网能力混用。输出按新建语义处理。

@@ -79,6 +79,16 @@ nativeTest(
       new AbortController().signal,
     );
     expect(JSON.parse(body)).toEqual(['GET', '/api/test?ok=1', null]);
+    const service = await runtime.openService!(
+      'let n=0;module.exports=(req,res)=>res.end(JSON.stringify({n:++n}))',
+      new AbortController().signal,
+    );
+    try {
+      expect(JSON.parse(await service.request(request))).toEqual({ n: 1 });
+      expect(JSON.parse(await service.request(request))).toEqual({ n: 2 });
+    } finally {
+      await service.close();
+    }
     const cancel = new AbortController();
     const running = runtime.evaluate('setInterval(()=>{},1000)', null, cancel.signal);
     const timer = setTimeout(() => cancel.abort(), 600);

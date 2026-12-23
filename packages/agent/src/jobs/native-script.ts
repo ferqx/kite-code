@@ -27,19 +27,17 @@ async function collect(input: AsyncIterable<Uint8Array>, limit: number) {
   return new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(parts));
 }
 
-async function runWindows(
-  node: LaunchIdentity,
-  runner: LaunchIdentity,
-  source: string,
-  signal: AbortSignal,
-) {
-  const temp = realpathSync.native(tmpdir());
-  const { SystemRoot, SystemDrive } = process.env;
-  if (!SystemRoot || !SystemDrive) throw Error('script_environment_unavailable');
-  const bytes = Buffer.from(JSON.stringify({ node: node.canonical, digest: node.digest, source }));
+function frameFor(value: unknown) {
+  const bytes = Buffer.from(JSON.stringify(value));
   const frame = Buffer.alloc(4 + bytes.length);
   frame.writeUInt32LE(bytes.length);
   bytes.copy(frame, 4);
+  return frame;
+}
+async function ownedRunner(runner: LaunchIdentity) {
+  const temp = realpathSync.native(tmpdir());
+  const { SystemRoot, SystemDrive } = process.env;
+  if (!SystemRoot || !SystemDrive) throw Error('script_environment_unavailable');
   let owner: ReturnType<typeof startWindowsOwnedChild>;
   try {
     owner = startWindowsOwnedChild({
@@ -53,6 +51,17 @@ async function runWindows(
     if (error instanceof WindowsOwnedChildStartError) await error.cleanup;
     throw error;
   }
+  return owner;
+}
+
+async function runWindows(
+  node: LaunchIdentity,
+  runner: LaunchIdentity,
+  source: string,
+  signal: AbortSignal,
+) {
+  const owner = await ownedRunner(runner);
+  const frame = frameFor({ node: node.canonical, digest: node.digest, source });
   const child = owner;
   const stop = () => {
     void child.endStdin().catch(() => {});
@@ -91,31 +100,34 @@ async function runWindows(
   }
 }
 
+function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[]) {
+  // Homebrew distributes Node and its dynamic libraries as separate kegs.
+  // Permit mapping only shared libraries, not arbitrary files in the prefix.
+  const linked = /^\/(?:opt\/homebrew|usr\/local)\/Cellar\/node(?:@\d+)?\//u.test(node.canonical)
+    ? String.raw`
+(allow file-read-metadata (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt") (subpath "/usr/local/Cellar") (subpath "/usr/local/opt"))
+(allow file-read* file-map-executable (regex #"^/(opt/homebrew|usr/local)/(Cellar|opt)/[^/]+/([^/]+/)?lib/[^/]+[.]dylib$"))`
+    : '';
+  const profile =
+    confinedProfile(dir.canonical, dir.canonical, [], [node.canonical], []) +
+    linked +
+    '\n(deny network*)\n(deny file-write* (subpath "' +
+    dir.canonical.replaceAll('\\', '\\\\').replaceAll('"', '\\"') +
+    '"))';
+  return spawn(
+    '/usr/bin/sandbox-exec',
+    ['-p', profile, node.canonical, '--max-old-space-size=64', '--input-type=commonjs', ...args],
+    {
+      cwd: dir.canonical,
+      env: { HOME: dir.canonical, TMPDIR: dir.canonical, PATH: '/usr/bin:/bin' },
+      stdio: 'pipe',
+    },
+  );
+}
 async function runMac(node: LaunchIdentity, source: string, signal: AbortSignal) {
   const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-node-')));
   try {
-    // Homebrew distributes Node and its dynamic libraries as separate kegs.
-    // Permit mapping only shared libraries, not arbitrary files in the prefix.
-    const linked = /^\/(?:opt\/homebrew|usr\/local)\/Cellar\/node(?:@\d+)?\//u.test(node.canonical)
-      ? String.raw`
-(allow file-read-metadata (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt") (subpath "/usr/local/Cellar") (subpath "/usr/local/opt"))
-(allow file-read* file-map-executable (regex #"^/(opt/homebrew|usr/local)/(Cellar|opt)/[^/]+/([^/]+/)?lib/[^/]+[.]dylib$"))`
-      : '';
-    const profile =
-      confinedProfile(dir.canonical, dir.canonical, [], [node.canonical], []) +
-      linked +
-      '\n(deny network*)\n(deny file-write* (subpath "' +
-      dir.canonical.replaceAll('\\', '\\\\').replaceAll('"', '\\"') +
-      '"))';
-    const child = spawn(
-      '/usr/bin/sandbox-exec',
-      ['-p', profile, node.canonical, '--max-old-space-size=64', '--input-type=commonjs', '-'],
-      {
-        cwd: dir.canonical,
-        env: { HOME: dir.canonical, TMPDIR: dir.canonical, PATH: '/usr/bin:/bin' },
-        stdio: 'pipe',
-      },
-    );
+    const child = macNode(node, dir, ['-']);
     const kill = () => {
       child.kill('SIGKILL');
     };
@@ -162,16 +174,27 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
   if (runner && runner.digest !== supervisor.digest) throw Error('script_runner_changed');
   return {
     native: true,
+    async openService(source, signal) {
+      verifyLaunchIdentities(runner ? [runner, node] : [node]);
+      return openService(node, runner, source, signal);
+    },
     digest: JSON.stringify([node, runner]),
     async evaluate(source, request, signal, inputs = {}) {
       signal.throwIfAborted();
       verifyLaunchIdentities(runner ? [runner, node] : [node]);
-      const code = request
-        ? nodeRequest(source, request)
-        : 'const files=Object.freeze(JSON.parse(' +
-          JSON.stringify(JSON.stringify(inputs)) +
-          '));\n' +
-          source;
+      if (request) {
+        const instance = await openService(node, runner, source, signal);
+        try {
+          return await instance.request(request);
+        } finally {
+          await instance.close();
+        }
+      }
+      const code =
+        'const files=Object.freeze(JSON.parse(' +
+        JSON.stringify(JSON.stringify(inputs)) +
+        '));\n' +
+        source;
 
       const output = await (runner
         ? runWindows(node, runner, code, signal)
@@ -179,7 +202,7 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
       signal.throwIfAborted();
       if (output.includes('\0') || Buffer.byteLength(output) > 65536)
         throw Error('script_output_limit');
-      if (request) JSON.parse(output);
+
       return output;
     },
   };
@@ -188,17 +211,17 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
 // Use Node's actual HTTP parser and ServerResponse implementation over a pair
 // of in-memory streams. The host owns the only listening socket and the URL.
 // Neither raw response headers nor request credentials cross that boundary.
-function nodeRequest(source: string, request: { method: string; path: string; query: string }) {
+function serviceSource(source: string) {
   return `
 const http = require('node:http');
 const {Duplex} = require('node:stream');
-const request = ${JSON.stringify(request)};
+
 const connect = (other) => new Duplex({
   read(){},
   write(chunk,encoding,done){other().push(chunk);done()},
   final(done){other().push(null);done()}
 });
-const front=connect(()=>back),back=connect(()=>front);
+
 let server;
 http.Server.prototype.listen=function(...args){
  if(server)throw Error('multiple_servers');
@@ -213,6 +236,11 @@ console.log=console.error;
 ${source}
 })(module,module.exports,require);
 server??=module.exports instanceof http.Server?module.exports:http.createServer(module.exports);
+const send=value=>process.stdout.write(JSON.stringify(value)+'\\n');
+send({ready:true});
+lines.on('line',line=>{
+const request=JSON.parse(line);
+const front=connect(()=>back),back=connect(()=>front);
 server.emit('connection',back);
 http.request({
  method:request.method,path:request.path+request.query,
@@ -221,11 +249,161 @@ http.request({
  let size=0;const chunks=[];
  res.on('data',data=>{if((size+=data.length)>65536)throw Error('too_large');chunks.push(data)});
  res.on('end',()=>{
+ if(request.direct){
+   const text=Buffer.concat(chunks).toString('utf8');
+   send({id:request.id,body:JSON.stringify({text,status:res.statusCode,type:res.headers['content-type']||'text/plain'})});
+   return;
+ }
  if(res.statusCode!==200)throw Error('unexpected_status');
  const body=request.method==='HEAD'?'null':Buffer.concat(chunks).toString('utf8');
  JSON.parse(body);
- process.stdout.write(body,()=>process.exit(0));
+ send({id:request.id,body});
  });
 }).end();
+});
 `;
+}
+
+type Request = { direct?: boolean; method: string; path: string; query: string };
+export interface NativeService {
+  request(data: Request): Promise<string>;
+  close(): Promise<void>;
+}
+
+async function transport(node: LaunchIdentity, runner?: LaunchIdentity) {
+  if (runner) {
+    const owner = await ownedRunner(runner);
+    return {
+      stdout: owner.stdout,
+      stderr: owner.stderr,
+      load: (source: string) =>
+        owner.writeStdin(
+          frameFor({ node: node.canonical, digest: node.digest, source, service: true }),
+        ),
+      send: (value: unknown) => owner.writeStdin(frameFor(value)),
+      async close() {
+        const timer = setTimeout(() => void owner.stop({ graceMs: 0 }).catch(() => {}), 7000);
+        try {
+          await owner.endStdin().catch(() => {});
+          const exit = await owner.exited;
+          const stopped = await owner.stop({ graceMs: 0 });
+          await owner.close();
+          const final = owner.readEvidence();
+          if (exit !== 0 || !stopped.job.treeStopped || !final.closed || final.closeUnknown)
+            throw Error('script_cleanup_unknown');
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+    };
+  }
+  const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-http-')));
+  const child = macNode(node, dir, [
+    '-e',
+    "const lines=require('node:readline').createInterface({input:process.stdin});lines.once('line',s=>eval(Buffer.from(s,'base64').toString()))",
+  ]);
+  const end = new Promise<void>((resolve) => {
+    child.once('close', () => resolve());
+    child.once('error', () => resolve());
+  });
+  child.stdin.on('error', () => {});
+  const write = (line: string) =>
+    new Promise<void>((resolve, reject) =>
+      child.stdin.write(line + '\n', (error) => (error ? reject(error) : resolve())),
+    );
+  return {
+    stdout: child.stdout,
+    stderr: child.stderr,
+    load: (source: string) => write(Buffer.from(source).toString('base64')),
+    send: (value: unknown) => write(JSON.stringify(value)),
+    async close() {
+      child.kill('SIGKILL');
+      await end;
+      await removeRuntimeTempAsync(dir);
+    },
+  };
+}
+
+async function openService(
+  node: LaunchIdentity,
+  runner: LaunchIdentity | undefined,
+  source: string,
+  signal: AbortSignal,
+): Promise<NativeService> {
+  signal.throwIfAborted();
+  const io = await transport(node, runner);
+  let stopped: Promise<void> | undefined;
+  let seq = 0;
+  let pending:
+    | { id: number; resolve: (body: string) => void; reject: (e: Error) => void }
+    | undefined;
+  const invalid = () => Error('script_handler_failed');
+  const close = () => {
+    if (!stopped) {
+      signal.removeEventListener('abort', cancel);
+      pending?.reject(invalid());
+      pending = undefined;
+      stopped = io.close();
+    }
+    return stopped;
+  };
+  const cancel = () => {
+    void close().catch(() => {});
+  };
+  signal.addEventListener('abort', cancel, { once: true });
+  const read = async () => {
+    let buffer = Buffer.alloc(0);
+    for await (const chunk of io.stdout) {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (buffer.length > 400000) throw invalid();
+      const end = buffer.indexOf(10);
+      if (end < 0) continue;
+      if (end !== buffer.length - 1 || !pending) throw invalid();
+      const response = JSON.parse(buffer.toString('utf8'));
+      buffer = Buffer.alloc(0);
+      if (pending.id === 0) {
+        if (response.ready !== true) throw invalid();
+        pending.resolve('');
+      } else {
+        if (
+          response.id !== pending.id ||
+          typeof response.body !== 'string' ||
+          Buffer.byteLength(response.body) > 65536
+        )
+          throw invalid();
+        JSON.parse(response.body);
+        pending.resolve(response.body);
+      }
+      pending = undefined;
+    }
+  };
+  void read().then(cancel, cancel);
+  void collect(io.stderr, 4096).catch(cancel);
+  const exchange = async (id: number, write: () => Promise<void>) => {
+    if (pending || stopped) throw invalid();
+    signal.throwIfAborted();
+    const timer = setTimeout(cancel, 15000);
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        pending = { id, resolve, reject };
+        void write().catch(cancel);
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    await exchange(0, () => io.load(serviceSource(source)));
+    return {
+      close,
+      request(data) {
+        const message = { id: ++seq, ...data };
+        if (Buffer.byteLength(JSON.stringify(message)) > 3072) throw invalid();
+        return exchange(seq, () => io.send(message));
+      },
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }

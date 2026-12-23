@@ -1084,6 +1084,13 @@ struct CancelWatcher {
 
 impl CancelWatcher {
     fn spawn(cancel_event: HANDLE, invocation_id: String) -> Result<Self, String> {
+        Self::watch(cancel_event, invocation_id, None)
+    }
+    fn watch(
+        cancel_event: HANDLE,
+        invocation_id: String,
+        service: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+    ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         // windows::HANDLE is not Send. Transfer only its stable numeric value;
@@ -1141,6 +1148,17 @@ impl CancelWatcher {
                     let mut stdin = std::io::stdin().lock();
                     match decode_frame(&mut stdin) {
                         Ok(payload) => {
+                            if let Some(send) = &service {
+                                if !payload.is_empty()
+                                    && payload.len() <= 3072
+                                    && !payload.contains(&10)
+                                    && send.try_send(payload).is_ok()
+                                {
+                                    continue;
+                                }
+                                job::signal_cancel(cancel_event);
+                                return;
+                            }
                             let _ = decode_control_frame::<CancelPayload>(
                                 &payload,
                                 "cancel",

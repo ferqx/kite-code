@@ -118,14 +118,18 @@ export function parseShellCommandInput(
     (!access || flat || input.permissions !== undefined || input.gui !== undefined)
   )
     return;
+  const nodeService =
+    access?.service === 'dev' &&
+    /^node [A-Za-z0-9_][\w-]*\.c?js(?: --port [0-9]{4,5})?$/u.test(input.command);
   if (
     (access?.network === 'preview' || access?.service) &&
     (input.cancellation === 'detached' ||
       (input.workdir !== undefined && input.workdir !== '.') ||
       timeoutMs !== undefined ||
-      !/^kite (?:preview (?:dist|public|out|build)|dev (?:dist|public|out|build)(?: --node)?)( --port [0-9]{4,5})?$/u.test(
-        input.command,
-      ))
+      (!nodeService &&
+        !/^kite (?:preview (?:dist|public|out|build)|dev (?:dist|public|out|build)(?: --node)?)( --port [0-9]{4,5})?$/u.test(
+          input.command,
+        )))
   )
     return;
   if (
@@ -160,7 +164,8 @@ export function parseShellCommandInput(
   )
     return;
   if (access?.network === 'preview' && !input.command.startsWith('kite preview ')) return;
-  if (access?.service && !input.command.startsWith('kite ' + access.service + ' ')) return;
+  if (access?.service && !nodeService && !input.command.startsWith('kite ' + access.service + ' '))
+    return;
   if (
     !input.command.startsWith('kite run ') &&
     (access?.read_paths || access?.write_paths?.some((p) => !p.startsWith('/')))
