@@ -10,7 +10,7 @@ Windows 复用 Runner 的 AppContainer、受限继承句柄、ACL 租约和 Job 
 
 在本目录运行 cargo test --locked --features native-test --test process -- --nocapture。样例通过运行时文件决定目标，未链接本库。比较相同读取任务，分别记录初次准备、每次核验、执行和清理，原生执行器测试没有客户端审批观测。Windows 验证沿用 19045 兼容基线。
 
-Offline 阻止来宾与宿主通信。Windows AppContainer 仍可创建套接字并绑定端口，不能承诺 bind 失败。要求禁止监听的 DenyListen 在 Windows 启动前返回 network_unavailable，macOS 由 Seatbelt 拒绝。ManagedLoopback 两端均未接入。原生测试分开探测绑定和双向回环连通性。
+Offline 阻止来宾与宿主通信。Windows AppContainer 仍可创建套接字并绑定端口，不能承诺 bind 失败。要求禁止监听的 DenyListen 在 Windows 启动前返回 network_unavailable，macOS 由 Seatbelt 拒绝。单独声明 ManagedLoopback 两端均拒绝。macOS HostTcp 由宿主持有监听器，按任务范围放行 localhost 指定端口的 TCP 出站，不能保证对端身份。仍需应用层认证。Windows 不支持直接回连。原生测试分开探测绑定和双向回环连通性。
 
 prepare_cancellable 接收宿主取消标记。准备和复核中每 64 KiB 检查，取消不会交付未核验的映像。Windows 准备与执行共用 Runner 的 19045 下限与私有根创建检查。失败启动、异常退出、重新授权和清理分别在原生夹具核对。
 
@@ -20,4 +20,4 @@ macOS execute_in 仅接收已整体授权的只读目录。捕获与执行时固
 
 execute_output 只允许无子进程的私有可写工作目录。退出码为零后按宿主指定的单个文件名提取至多 8 MiB，拒绝链接和对象替换。返回字节由宿主另行授权发布，库不改动外部目标。
 
-结果文件由宿主预建，调用者应覆盖该文件。原样保留随机标记、删除重建和原子换名均不支持。这样 Windows 来宾的默认所有者不能影响发布资格。
+结果文件由宿主预建，调用者应覆盖该文件。空结果、删除重建和原子换名均不支持。这样 Windows 来宾的默认所有者不能影响发布资格。

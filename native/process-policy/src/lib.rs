@@ -36,7 +36,7 @@ pub fn loopback_endpoint(address: &str, port: u32) -> Result<u16, &'static str> 
 pub fn proxy_rule(port: u32) -> Result<String, &'static str> {
     let endpoint = loopback_endpoint("127.0.0.1", port)?;
     Ok(format!(
-        r#"(allow network-outbound (remote ip "localhost:{endpoint}"))"#
+        r#"(allow network-outbound (remote tcp "localhost:{endpoint}"))"#
     ))
 }
 

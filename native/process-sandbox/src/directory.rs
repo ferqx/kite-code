@@ -72,21 +72,17 @@ impl ReadDirectory {
 pub(crate) struct OutputSlot {
     path: PathBuf,
     identity: (u64, u64),
-    marker: String,
 }
 impl OutputSlot {
     pub fn create(root: &Path, name: &str) -> Result<Self> {
         let path = root.join(name);
         #[cfg(windows)]
-        let mut file = kite_windows_runner::private_dir::new_file(&path)?;
+        let file = kite_windows_runner::private_dir::new_file(&path)?;
         #[cfg(unix)]
-        let mut file = File::create_new(&path).map_err(ioerr)?;
-        let marker = nonce()?;
-        file.write_all(marker.as_bytes()).map_err(ioerr)?;
+        let file = File::create_new(&path).map_err(ioerr)?;
         Ok(Self {
             path,
             identity: backend::identity(&file)?,
-            marker,
         })
     }
     pub fn collect(self, cancel: &AtomicBool) -> Result<Vec<u8>> {
@@ -124,11 +120,8 @@ impl OutputSlot {
         if original != backend::stamp(&file)? {
             return Err("result_changed".into());
         }
-        if bytes
-            .windows(self.marker.len())
-            .any(|part| part == self.marker.as_bytes())
-        {
-            return Err("result_not_overwritten".into());
+        if bytes.is_empty() {
+            return Err("result_empty".into());
         }
         Ok(bytes)
     }

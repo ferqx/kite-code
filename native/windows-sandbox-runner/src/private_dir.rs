@@ -48,6 +48,24 @@ fn with_security<T>(
         return Err("private_path_invalid".into());
     }
     name.push(0);
+    // Only the self-relative template is shared. The kernel still constructs
+    // each object's inherited DACL from its own parent at creation time.
+    thread_local! {
+        static ROOT: Result<Local,String> = security_template(true);
+        static CHILD: Result<Local,String> = security_template(false);
+    }
+    let template = if root { &ROOT } else { &CHILD };
+    template.with(|descriptor| {
+        let sd = descriptor.as_ref().map_err(Clone::clone)?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0 .0,
+            ..Default::default()
+        };
+        create(PCWSTR(name.as_ptr()), &attributes)
+    })
+}
+fn security_template(root: bool) -> Result<Local, String> {
     let mut text = PWSTR::null();
     unsafe { ConvertSidToStringSidW(user()?, &mut text) }.map_err(|_| "private_sid_string")?;
     let _text = Local(HLOCAL(text.0.cast()));
@@ -69,13 +87,10 @@ fn with_security<T>(
         )
     }
     .map_err(|_| "private_sddl")?;
-    let _sd = Local(HLOCAL(sd.0));
-    let attributes = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: sd.0,
-        ..Default::default()
-    };
-    create(PCWSTR(name.as_ptr()), &attributes)
+    if sd.0.is_null() {
+        return Err("private_sddl".into());
+    }
+    Ok(Local(HLOCAL(sd.0)))
 }
 fn directory(path: &Path, root: bool) -> Result<(), String> {
     with_security(path, root, |name, attributes| {

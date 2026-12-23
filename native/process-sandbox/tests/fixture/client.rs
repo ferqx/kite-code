@@ -19,6 +19,16 @@ fn main() {
         }
         return;
     }
+    if mode == "in-place" {
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .write(true)
+            .open("result.bin")
+            .unwrap()
+            .write_all(b"ok")
+            .unwrap();
+        return;
+    }
     if mode == "untouched" {
         return;
     }
@@ -51,6 +61,23 @@ fn main() {
             .is_ok_and(|s| s.code() == Some(17));
         if launched != (mode == "fork") {
             exit(21)
+        }
+        return;
+    }
+    if mode == "host-tcp" {
+        use std::io::Write;
+        use std::net::{TcpStream, UdpSocket};
+        TcpStream::connect(&args[2])
+            .unwrap()
+            .write_all(b"selected")
+            .unwrap();
+        if TcpStream::connect(&args[3]).is_ok()
+            || TcpListener::bind(("127.0.0.1", 0)).is_ok()
+            || UdpSocket::bind(("127.0.0.1", 0))
+                .and_then(|socket| socket.send_to(b"bad", &args[2]))
+                .is_ok()
+        {
+            exit(29)
         }
         return;
     }

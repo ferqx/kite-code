@@ -18,6 +18,18 @@ use windows::Win32::{
 
 const INVALID: &str = "project_store_invalid";
 pub fn checked_file(path: &Path, dir: bool, maximum: u64) -> Result<File, String> {
+    inspect(path, dir, maximum).map(|record| record.file)
+}
+
+pub struct VerifiedHandle {
+    pub file: File,
+    pub identity: (u64, u64),
+    pub length: u64,
+}
+
+// Return the same object information used to reject hard links. Callers must
+// retain the handle while relying on the identity and size.
+pub fn inspect(path: &Path, dir: bool, maximum: u64) -> Result<VerifiedHandle, String> {
     let handle = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ.0 | if dir { FILE_SHARE_WRITE.0 } else { 0 })
@@ -30,14 +42,19 @@ pub fn checked_file(path: &Path, dir: bool, maximum: u64) -> Result<File, String
     {
         return Err(INVALID.into());
     }
-    if !dir {
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        unsafe { GetFileInformationByHandle(HANDLE(handle.as_raw_handle()), &mut info) }
-            .map_err(|_| INVALID)?;
-        if info.nNumberOfLinks != 1 || meta.len() > maximum {
-            return Err(INVALID.into());
-        }
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(handle.as_raw_handle()), &mut info) }
+        .map_err(|_| INVALID)?;
+    if !dir && (info.nNumberOfLinks != 1 || meta.len() > maximum) {
+        return Err(INVALID.into());
     }
     crate::private_dir::verify(&handle, false)?;
-    Ok(handle)
+    Ok(VerifiedHandle {
+        file: handle,
+        identity: (
+            info.dwVolumeSerialNumber.into(),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        ),
+        length: meta.len(),
+    })
 }

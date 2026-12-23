@@ -20,13 +20,37 @@ pub use directory::ReadDirectory;
 mod streams;
 pub use streams::{Chunk, Stream, Streams};
 pub type Result<T> = std::result::Result<T, String>;
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Network {
+/// The host owns this socket until every borrowing invocation has stopped.
+/// A Seatbelt rule authorizes a localhost TCP port, not an authenticated peer.
+pub struct HostTcp {
+    scope: String,
+    listener: std::net::TcpListener,
+}
+impl HostTcp {
+    pub fn bind(scope: &str) -> Result<Self> {
+        if scope.is_empty() || !cfg!(target_os = "macos") {
+            return Err("network_unavailable".into());
+        }
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(ioerr)?;
+        let address = listener.local_addr().map_err(ioerr)?;
+        kite_process_policy::loopback_endpoint(&address.ip().to_string(), address.port().into())?;
+        Ok(Self {
+            scope: scope.into(),
+            listener,
+        })
+    }
+    pub fn listener(&self) -> &std::net::TcpListener {
+        &self.listener
+    }
+}
+#[derive(Clone, Copy)]
+pub enum Network<'a> {
     /// Isolate communication. Does not promise that local bind() fails.
     Offline,
     /// Also require the OS to reject creation of a TCP listener.
     DenyListen,
     ManagedLoopback,
+    HostTcp(&'a HostTcp),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Children {
@@ -39,7 +63,7 @@ pub struct Invocation<'a> {
     pub cwd: &'a Path,
     pub env: &'a BTreeMap<String, String>,
     pub writable: bool,
-    pub network: Network,
+    pub network: Network<'a>,
     pub children: Children,
     pub timeout: Duration,
     pub cancel: &'a AtomicBool,
@@ -320,11 +344,26 @@ impl Resources {
                     pending.push(path);
                 } else {
                     let bytes = self.entries.get(&path).ok_or("unexpected_file")?;
-                    let mut file = backend::pin(&path, false)?;
-                    if file.metadata().map_err(ioerr)?.len() != bytes.len() as u64 {
+                    #[cfg(windows)]
+                    let (mut file, length, identity) = {
+                        let record = kite_windows_runner::resource_handle::inspect(
+                            &path,
+                            false,
+                            384 * 1024 * 1024,
+                        )?;
+                        (record.file, record.length, record.identity)
+                    };
+                    #[cfg(unix)]
+                    let (mut file, length, identity) = {
+                        let file = backend::pin(&path, false)?;
+                        let length = file.metadata().map_err(ioerr)?.len();
+                        let id = backend::identity(&file)?;
+                        (file, length, id)
+                    };
+                    if length != bytes.len() as u64 {
                         return Err("size_changed".into());
                     }
-                    if self.identities.get(&path) != Some(&backend::identity(&file)?) {
+                    if self.identities.get(&path) != Some(&identity) {
                         return Err("resource_replaced".into());
                     }
                     stats.same_identity += 1;
@@ -425,10 +464,15 @@ impl Resources {
         if self.poisoned || req.scope != self.scope {
             return Err("scope_denied".into());
         }
-        if req.network == Network::ManagedLoopback
-            || (cfg!(windows) && req.network == Network::DenyListen)
-        {
-            return Err("network_unavailable".into());
+        match req.network {
+            Network::Offline => (),
+            Network::DenyListen if cfg!(target_os = "macos") => (),
+            Network::HostTcp(endpoint)
+                if cfg!(target_os = "macos") && endpoint.scope == req.scope =>
+            {
+                ()
+            }
+            _ => return Err("network_unavailable".into()),
         }
         if req.timeout.is_zero()
             || req.timeout > Duration::from_secs(300)

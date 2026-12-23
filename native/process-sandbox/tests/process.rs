@@ -360,7 +360,7 @@ fn bounded_bidirectional_streams() {
 fn only_selected_successful_outputs_can_leave_the_job() {
     use kite_process_sandbox::Streams;
     let mut r = prepare("export", 3);
-    for mode in ["untouched", "publish", "failed-output"] {
+    for mode in ["untouched", "publish", "in-place", "failed-output"] {
         let result = r.execute_output(
             Invocation {
                 scope: "export",
@@ -381,11 +381,11 @@ fn only_selected_successful_outputs_can_leave_the_job() {
             "result.bin",
         );
         if mode == "untouched" {
-            assert_eq!(result.unwrap_err(), "result_not_overwritten");
+            assert_eq!(result.unwrap_err(), "result_empty");
             continue;
         }
         let (report, bytes) = result.unwrap();
-        if mode == "publish" {
+        if mode == "publish" || mode == "in-place" {
             assert_eq!(bytes.unwrap(), b"ok");
         } else {
             assert_eq!(report.outcome, Outcome::Exit(18));
@@ -448,4 +448,46 @@ fn direct_directory_resolves_only_the_selected_paths_at_execution() {
     assert_eq!(invoke().unwrap_err(), "directory_identity_changed");
     resources.close().unwrap();
     fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn host_tcp_is_scoped_and_does_not_authorize_binding() {
+    use kite_process_sandbox::HostTcp;
+    use std::io::Read;
+    if cfg!(windows) {
+        assert!(HostTcp::bind("service").is_err());
+        return;
+    }
+    let mut r = prepare("service", 0);
+    let peer = HostTcp::bind("service").unwrap();
+    let unrelated = HostTcp::bind("other").unwrap();
+    let addr = peer.listener().local_addr().unwrap();
+    let args = [
+        "host-tcp".into(),
+        addr.to_string(),
+        unrelated.listener().local_addr().unwrap().to_string(),
+    ];
+    let mut run = |endpoint: &HostTcp| {
+        r.execute(Invocation {
+            scope: "service",
+            cwd: Path::new("."),
+            args: &args,
+            env: &BTreeMap::new(),
+            writable: false,
+            network: Network::HostTcp(endpoint),
+            children: Children::Deny,
+            timeout: Duration::from_secs(5),
+            cancel: &AtomicBool::new(false),
+        })
+    };
+    assert_eq!(run(&unrelated).unwrap_err(), "network_unavailable");
+    assert_eq!(run(&peer).unwrap().outcome, Outcome::Exit(0));
+    peer.listener().set_nonblocking(true).unwrap();
+    let (mut socket, _) = peer.listener().accept().unwrap();
+    let mut data = [0; 8];
+    socket.read_exact(&mut data).unwrap();
+    assert_eq!(&data, b"selected");
+    drop(peer);
+    assert!(TcpStream::connect(addr).is_err());
+    r.close().unwrap();
 }
