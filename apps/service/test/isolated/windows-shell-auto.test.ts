@@ -11,6 +11,7 @@ import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { discoverWindowsPowerShell } from '../../../../packages/agent/src/jobs/windows-powershell';
+import { defaultWindowsPathSecurity } from '../../../../packages/agent/src/platform/windows-path-security';
 import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
 import {
   createPrivateText,
@@ -266,21 +267,13 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         createPrivateText(join(view, 'route'), 'first.dat');
         createPrivateText(join(view, 'first.dat'), 'one');
         createPrivateText(join(view, 'second.dat'), 'two');
-        function acl() {
-          const result = Bun.spawnSync(
-            [
-              'powershell.exe',
-              '-NoProfile',
-              '-NonInteractive',
-              '-Command',
-              '$ErrorActionPreference="Stop"; @(".","route","first.dat","second.dat","reader.exe") | ForEach-Object { (Get-Acl -LiteralPath $_).Sddl }',
-            ],
-            { cwd: view },
-          );
-          expect(result.exitCode).toBe(0);
-          return result.stdout.toString().trim();
+        function verifyPrivateView() {
+          const security = defaultWindowsPathSecurity()!;
+          security.verifyDirectory(view);
+          for (const leaf of ['reader.exe', 'route', 'first.dat', 'second.dat'])
+            security.verifyFile(join(view, leaf));
         }
-        const initialAcl = acl();
+        verifyPrivateView();
         const local = './reader.exe';
         const generic = ['tar.exe -cf from-cli.tar input.txt', 'hostname.exe', local, local];
         const cliCards = new Set<string>();
@@ -338,7 +331,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             const command = commands[index++];
             if (command !== undefined) {
               if (command === local && commands[index - 2] === local) {
-                expect(acl()).toBe(initialAcl);
+                verifyPrivateView();
                 writeFileSync(join(view, 'route'), 'second.dat');
               }
               yield {
@@ -581,7 +574,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             ),
           ).toBeTrue();
           expect(cliCards.size).toBe(0);
-          expect(acl()).toBe(initialAcl);
+          verifyPrivateView();
           expect(readFileSync(join(view, 'route'), 'utf8')).toBe('second.dat');
           expect(existsSync(join(view, 'missing.bin'))).toBeFalse();
           for (const [n, label] of ['one', 'two'].entries()) {

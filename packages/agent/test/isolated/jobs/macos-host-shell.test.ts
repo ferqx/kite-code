@@ -9,6 +9,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
@@ -1084,6 +1085,7 @@ macTest(
     });
     for (let n = 0; n < 1024; n++) writeFileSync(join(outside, String(n)), String(n));
     writeFileSync(join(outside, 'route'), '651');
+    symlinkSync(join(root, 'private', 'secret'), join(outside, 'alias'));
     const command = [
       'set -eu',
       'pwd',
@@ -1093,6 +1095,8 @@ macTest(
       '/usr/bin/tar -cf "$TMPDIR/check.tar" -C "$src" "$choice"',
       '/usr/bin/tar -xOf "$TMPDIR/check.tar" "$choice"',
       'if printf bad > "$src/$choice"; then exit 11; fi',
+      'if /bin/cat "$src/alias"; then exit 13; fi',
+      'if test -e "$src/missing"; then exit 14; fi',
       'if /bin/cat ' + quote(join(root, 'private', 'secret')) + '; then exit 12; fi',
     ].join('\n');
     const start = performance.now();

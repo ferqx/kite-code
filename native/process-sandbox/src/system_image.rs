@@ -183,7 +183,7 @@ fn capture(
         if let Some(name) = leaf {
             let path = cwd.join(name);
             if path.try_exists().map_err(ioerr)? {
-                Some(directory::OutputSlot::created(path)?.collect(cancel)?)
+                Some(collect(&path, cancel)?)
             } else {
                 None
             }
@@ -315,4 +315,36 @@ fn edit_handle(path: &Path, dir: bool, expected: &str) -> Result<File> {
         return Err("entry_changed".into());
     }
     Ok(file)
+}
+
+fn collect(path: &Path, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    let mut file = backend::pin(path, false)?;
+    let length = file.metadata().map_err(ioerr)?.len();
+    if length > 8 * 1024 * 1024 {
+        return Err("result_too_large".into());
+    }
+    let mut bytes = Vec::with_capacity(length as usize);
+    let mut buffer = [0u8; 65536];
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err("publication_cancelled".into());
+        }
+        let n = file.read(&mut buffer).map_err(ioerr)?;
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > length as usize {
+            return Err("result_changed".into());
+        }
+        bytes.extend_from_slice(&buffer[..n]);
+    }
+    if bytes.len() != length as usize
+        || backend::identity(&file)? != backend::identity(&backend::pin(path, false)?)?
+    {
+        return Err("result_changed".into());
+    }
+    if bytes.is_empty() {
+        return Err("result_empty".into());
+    }
+    Ok(bytes)
 }

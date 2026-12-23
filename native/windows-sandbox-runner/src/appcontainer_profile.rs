@@ -260,18 +260,6 @@ impl<'a> StrictAppContainerAclLease<'a> {
         cwd: &str,
         writable: bool,
     ) -> Result<Self, String> {
-        if data == cwd {
-            if writable {
-                return Err("resource_view_read_only".into());
-            }
-            return Self::grant(
-                profile,
-                [
-                    (image, GENERIC_READ | GENERIC_EXECUTE),
-                    (data, GENERIC_READ),
-                ],
-            );
-        }
         let work = if writable {
             GENERIC_READ | crate::job::GENERIC_WRITE | 0x40
         } else {

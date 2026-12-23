@@ -2,6 +2,7 @@ pub mod read_lease;
 pub mod process;
 pub mod baseline;
 pub mod private_dir;
+pub mod private_volume;
 pub mod acl;
 pub mod appcontainer_profile;
 pub mod direct_workspace;

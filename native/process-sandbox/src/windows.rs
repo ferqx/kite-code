@@ -65,6 +65,16 @@ pub(super) fn launch(
     )?)?;
     stats.profile = start.elapsed();
     let grant = Instant::now();
+    let volume = if matches!(access, Access::Private(true)) {
+        let original = pin(cwd, true)?;
+        let alias = kite_windows_runner::private_volume::PrivateVolume::bind(&original)?;
+        if identity(&original)? != identity(&pin(Path::new(&alias.root), true)?)? {
+            return Err("volume_identity_changed".into());
+        }
+        Some(alias)
+    } else {
+        None
+    };
     let mut lease = None;
     let mut direct = None;
     match access {
@@ -98,6 +108,7 @@ pub(super) fn launch(
         }
     }
     stats.grant = grant.elapsed();
+    let cwd = volume.as_ref().map(|v| Path::new(&v.root)).unwrap_or(cwd);
     let image = path(exe)?;
     let args = std::iter::once(image)
         .chain(req.args.iter().map(String::as_str))
@@ -179,6 +190,7 @@ pub(super) fn launch(
     }
     drop(lease);
     drop(direct);
+    drop(volume);
     stats.revoke = revoke.elapsed();
     let remove = Instant::now();
     profile.finish()?;

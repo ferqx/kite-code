@@ -15,44 +15,18 @@ mod backend;
 #[path = "windows.rs"]
 mod backend;
 
-mod directory;
+mod streams;
 #[cfg(windows)]
 pub mod system_image;
-pub use directory::ReadDirectory;
-mod streams;
 pub use streams::{Chunk, Stream, Streams};
 pub type Result<T> = std::result::Result<T, String>;
-/// The host owns this socket until every borrowing invocation has stopped.
-/// A Seatbelt rule authorizes a localhost TCP port, not an authenticated peer.
-pub struct HostTcp {
-    scope: String,
-    listener: std::net::TcpListener,
-}
-impl HostTcp {
-    pub fn bind(scope: &str) -> Result<Self> {
-        if scope.is_empty() || !cfg!(target_os = "macos") {
-            return Err("network_unavailable".into());
-        }
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(ioerr)?;
-        let address = listener.local_addr().map_err(ioerr)?;
-        kite_process_policy::loopback_endpoint(&address.ip().to_string(), address.port().into())?;
-        Ok(Self {
-            scope: scope.into(),
-            listener,
-        })
-    }
-    pub fn listener(&self) -> &std::net::TcpListener {
-        &self.listener
-    }
-}
-#[derive(Clone, Copy)]
-pub enum Network<'a> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Network {
     /// Isolate communication. Does not promise that local bind() fails.
     Offline,
     /// Also require the OS to reject creation of a TCP listener.
     DenyListen,
     ManagedLoopback,
-    HostTcp(&'a HostTcp),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Children {
@@ -65,7 +39,7 @@ pub struct Invocation<'a> {
     pub cwd: &'a Path,
     pub env: &'a BTreeMap<String, String>,
     pub writable: bool,
-    pub network: Network<'a>,
+    pub network: Network,
     pub children: Children,
     pub timeout: Duration,
     pub cancel: &'a AtomicBool,
@@ -208,12 +182,6 @@ pub struct Resources {
     entries: BTreeMap<PathBuf, Vec<u8>>,
     poisoned: bool,
     pub prepared: Counts,
-}
-#[derive(Clone, Copy)]
-enum WorkingDirectory<'a> {
-    Private,
-    Original(&'a ReadDirectory),
-    Snapshot,
 }
 impl Resources {
     pub fn prepare(
@@ -436,59 +404,16 @@ impl Resources {
         )
     }
     pub fn execute_stream(&mut self, req: Invocation, streams: Streams) -> Result<Receipt> {
-        self.invoke(req, streams, WorkingDirectory::Private, None)
-            .map(|v| v.0)
-    }
-    /// Present the authorized snapshot as a normal read-only working directory.
-    /// Neither the caller's source path nor an adapter variable is exposed.
-    pub fn execute_view(&mut self, req: Invocation, streams: Streams) -> Result<Receipt> {
-        self.invoke(req, streams, WorkingDirectory::Snapshot, None)
-            .map(|v| v.0)
-    }
-    pub fn execute_in(
-        &mut self,
-        req: Invocation,
-        streams: Streams,
-        grant: &ReadDirectory,
-    ) -> Result<Receipt> {
-        self.invoke(req, streams, WorkingDirectory::Original(grant), None)
-            .map(|v| v.0)
-    }
-    /// Return a single confirmed ordinary file to the host. Never write to an
-    /// external path, follow a link, or return data from an unsuccessful job.
-    pub fn execute_output(
-        &mut self,
-        req: Invocation,
-        streams: Streams,
-        leaf: &str,
-    ) -> Result<(Receipt, Option<Vec<u8>>)> {
-        if !req.writable || !component(leaf) || req.children != Children::Deny {
-            return Err("output_scope_denied".into());
-        }
-        self.invoke(req, streams, WorkingDirectory::Private, Some(leaf))
-    }
-    fn invoke(
-        &mut self,
-        req: Invocation,
-        streams: Streams,
-        directory: WorkingDirectory,
-        leaf: Option<&str>,
-    ) -> Result<(Receipt, Option<Vec<u8>>)> {
         #[cfg(windows)]
         kite_windows_runner::baseline::require_windows_10_22h2_or_later()?;
         let start = Instant::now();
         if self.poisoned || req.scope != self.scope {
             return Err("scope_denied".into());
         }
-        match req.network {
-            Network::Offline => (),
-            Network::DenyListen if cfg!(target_os = "macos") => (),
-            Network::HostTcp(endpoint)
-                if cfg!(target_os = "macos") && endpoint.scope == req.scope =>
-            {
-                ()
-            }
-            _ => return Err("network_unavailable".into()),
+        if req.network == Network::ManagedLoopback
+            || (cfg!(windows) && req.network == Network::DenyListen)
+        {
+            return Err("network_unavailable".into());
         }
         if req.timeout.is_zero()
             || req.timeout > Duration::from_secs(300)
@@ -511,41 +436,20 @@ impl Resources {
         if wd != "." && !relative(wd) {
             return Err("invalid_cwd".into());
         }
-        let data = self.root.0.join("resources");
-        let work = if matches!(directory, WorkingDirectory::Private) {
-            Some(PrivateDir::new()?)
+        let work = PrivateDir::new()?;
+        let cwd = if wd == "." {
+            work.0.clone()
         } else {
-            if wd != "." || req.writable {
-                return Err("directory_scope_denied".into());
-            }
-            None
+            work.0.join(wd)
         };
-        let cwd = match directory {
-            WorkingDirectory::Private => {
-                let root = &work.as_ref().unwrap().0;
-                let cwd = if wd == "." {
-                    root.clone()
-                } else {
-                    root.join(wd)
-                };
-                directories(root, &cwd)?;
-                cwd
-            }
-            WorkingDirectory::Original(grant) => grant.check(req.scope)?.to_owned(),
-            WorkingDirectory::Snapshot => data.clone(),
-        };
-        let output = leaf
-            .map(|name| directory::OutputSlot::create(&cwd, name))
-            .transpose()?;
+        directories(&work.0, &cwd)?;
         self.poisoned = true;
         let mut stats = Stages::default();
         let check = Instant::now();
         let (verified, _pins) = match self.check(&req, &mut stats) {
             Ok(checked) => checked,
             Err(error) => {
-                if let Some(work) = work {
-                    work.close()?;
-                }
+                work.close()?;
                 if error == "cancelled_before_spawn" {
                     self.poisoned = false;
                 }
@@ -553,44 +457,28 @@ impl Resources {
             }
         };
         stats.verify = check.elapsed();
+        let data = self.root.0.join("resources");
         let mut env = req.env.clone();
-        if matches!(directory, WorkingDirectory::Private) {
-            env.insert(
-                "KITE_RESOURCE_ROOT".into(),
-                data.to_str().ok_or("path_encoding")?.into(),
-            );
-        }
+        env.insert(
+            "KITE_RESOURCE_ROOT".into(),
+            data.to_str().ok_or("path_encoding")?.into(),
+        );
         let mut reusable = true;
         let result = streams.run(
-            |pipes, stop| {
-                if let WorkingDirectory::Original(grant) = directory {
-                    grant.check(req.scope)?;
-                }
-                backend::run(&self.exe, &data, &cwd, &env, &req, pipes, stop, &mut stats)
-            },
+            |pipes, stop| backend::run(&self.exe, &data, &cwd, &env, &req, pipes, stop, &mut stats),
             &mut reusable,
         );
-        let published = if let (Ok((Outcome::Exit(0), _, _)), Some(slot)) = (&result, output) {
-            slot.collect(req.cancel).map(Some)
-        } else {
-            Ok(None)
-        };
         let before = Instant::now();
-        if let Some(work) = work {
-            work.close()?;
-        }
+        work.close()?;
         self.poisoned = !reusable;
         let (outcome, spawn, cleanup) = result?;
-        Ok((
-            Receipt {
-                outcome,
-                verified,
-                stages: stats,
-                elapsed: start.elapsed(),
-                spawn,
-                cleanup: cleanup + before.elapsed(),
-            },
-            published?,
-        ))
+        Ok(Receipt {
+            outcome,
+            verified,
+            stages: stats,
+            elapsed: start.elapsed(),
+            spawn,
+            cleanup: cleanup + before.elapsed(),
+        })
     }
 }

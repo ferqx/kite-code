@@ -27,50 +27,6 @@ fn main() {
         return;
     }
     let mode = args[1].as_str();
-    if mode == "view" {
-        if env::var_os("KITE_RESOURCE_ROOT").is_some()
-            || fs::write("route", b"bad").is_ok()
-            || fs::write("extra", b"bad").is_ok()
-        {
-            exit(37);
-        }
-        let key = fs::read_to_string("route").unwrap();
-        print!(
-            "{}",
-            fs::read_to_string(PathBuf::from("items").join(key)).unwrap()
-        );
-        return;
-    }
-    if mode == "cwd" {
-        let leaf = fs::read_to_string("route").unwrap();
-        if fs::read_to_string(&leaf).unwrap() != "late"
-            || fs::write(&leaf, "bad").is_ok()
-            || fs::read("outside-link").is_ok()
-        {
-            exit(35)
-        }
-        return;
-    }
-    if mode == "in-place" {
-        use std::io::Write;
-        fs::OpenOptions::new()
-            .write(true)
-            .open("result.bin")
-            .unwrap()
-            .write_all(b"ok")
-            .unwrap();
-        return;
-    }
-    if mode == "untouched" {
-        return;
-    }
-    if mode == "publish" || mode == "failed-output" {
-        fs::write("result.bin", b"ok").unwrap();
-        if mode == "failed-output" {
-            exit(18)
-        }
-        return;
-    }
     if mode == "streams" {
         use std::io::{Read, Write};
         let mut bytes = Vec::new();
@@ -93,23 +49,6 @@ fn main() {
             .is_ok_and(|s| s.code() == Some(17));
         if launched != (mode == "fork") {
             exit(21)
-        }
-        return;
-    }
-    if mode == "host-tcp" {
-        use std::io::Write;
-        use std::net::{TcpStream, UdpSocket};
-        TcpStream::connect(&args[2])
-            .unwrap()
-            .write_all(b"selected")
-            .unwrap();
-        if TcpStream::connect(&args[3]).is_ok()
-            || TcpListener::bind(("127.0.0.1", 0)).is_ok()
-            || UdpSocket::bind(("127.0.0.1", 0))
-                .and_then(|socket| socket.send_to(b"bad", &args[2]))
-                .is_ok()
-        {
-            exit(29)
         }
         return;
     }

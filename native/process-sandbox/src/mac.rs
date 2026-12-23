@@ -67,17 +67,6 @@ pub fn run(
     } else {
         String::new()
     };
-    let outbound = match req.network {
-        Network::HostTcp(endpoint) => kite_process_policy::proxy_rule(
-            endpoint
-                .listener()
-                .local_addr()
-                .map_err(ioerr)?
-                .port()
-                .into(),
-        )?,
-        _ => String::new(),
-    };
     let policy = format!(
         r#"(version 1)
 (import "system.sb")
@@ -90,8 +79,7 @@ pub fn run(
 (allow file-read* (subpath "/System") (subpath "/usr/lib") (literal {image}) {resources} (subpath {work}) (literal "/dev/null"))
 (allow file-map-executable (subpath "/System") (subpath "/usr/lib") (literal {image}))
 {writes}
-(deny network*)
-{outbound}"#
+(deny network*)"#
     );
     if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
         return Err("cancelled_before_spawn".into());
