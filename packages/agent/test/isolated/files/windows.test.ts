@@ -148,7 +148,7 @@ nativeTest(
             type: 'tool_call',
             id: 'read',
             name: 'read_file',
-            arguments: JSON.stringify({ path: join(workspace, 'large.txt'), max_lines: 120002 }),
+            arguments: JSON.stringify({ path: join(workspace, 'large.txt'), limit: 120002 }),
           },
           { ...finish, reason: 'tool_calls' },
         ],
@@ -192,7 +192,7 @@ nativeTest(
       const execution = (await store.listExecutions('s')).find(
         (row) => row.definitionId === 'files.read',
       )!;
-      expect(execution.status).toBe('succeeded');
+      expect(execution.status, JSON.stringify(execution.result)?.slice(0, 450)).toBe('succeeded');
       expect(execution.definitionVersion).toBe('4');
       const result = execution.result as {
         content: string;

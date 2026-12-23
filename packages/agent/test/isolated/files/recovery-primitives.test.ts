@@ -243,7 +243,7 @@ test('native sync and close boundary failures distinguish zero publication, comm
       `
     import {mock} from 'bun:test';
     import * as fs from 'node:fs';
-    import {tmpdir} from 'node:os';
+    import {temporaryDirectory,privateDirectory,createPrivateText,removeTemporaryDirectory} from ${JSON.stringify(new URL('../../../../../tests/fixtures/test-filesystem.ts', import.meta.url).href)};
     import {join} from 'node:path';
     import {createNativeWorkspaceFileIo} from ${JSON.stringify(pathToFileURL(binding).href)};
     const actual = {...fs};
@@ -270,13 +270,13 @@ test('native sync and close boundary failures distinguish zero publication, comm
       }};
     }}));
     const {createWorkspaceFiles} = await import(${JSON.stringify(entry)});
-    const root = actual.realpathSync(actual.mkdtempSync(join(tmpdir(),'kite-files-sync-')));
+    const root = temporaryDirectory('kite-files-sync-');
     const files = createWorkspaceFiles({root});
     const budget = {maxBytes:1024};
     const facts = [];
     async function run(operation) {try {await operation; return 'success';} catch(e) {return e.code;}}
     try {
-      target = root + '/data'; actual.writeFileSync(target,'original');
+      target = root + '/data'; createPrivateText(target,'original');
       const original = await files.readBytes('data',budget);
       mode = 'before'; facts.push(await run(files.restore({path:'data',base:original.baseline,bytes:Buffer.from('next'),...budget})), actual.readFileSync(target,'utf8'));
       mode = 'drift'; facts.push(await run(files.restore({path:'data',base:original.baseline,bytes:Buffer.from('next'),...budget})), actual.readFileSync(target,'utf8'));
@@ -289,12 +289,12 @@ test('native sync and close boundary failures distinguish zero publication, comm
       mode = 'close'; facts.push(await run(files.restore({path:'new',base:created.baseline,bytes:Buffer.from('closed'),...budget})), actual.readFileSync(root+'/new','utf8'));
       facts.push(actual.readdirSync(root).filter(name=>name.startsWith('.kite-write-')).length);
       console.log(JSON.stringify(facts));
-    } finally {await files.close(); actual.rmSync(root,{recursive:true,force:true});}
+    } finally {await files.close(); removeTemporaryDirectory(root);}
   `,
     ],
     { stdout: 'pipe', stderr: 'pipe' },
   );
-  expect(child.exitCode).toBe(0);
+  expect(child.exitCode, child.stderr.toString()).toBe(0);
   expect(JSON.parse(child.stdout.toString())).toEqual(
     [
       undefined,
@@ -326,19 +326,19 @@ test('parent creation races, access denial and unknown handles keep accurate out
       `
     import {mock} from 'bun:test';
     import * as fs from 'node:fs';
-    import {tmpdir} from 'node:os';
+    import {temporaryDirectory,privateDirectory,createPrivateText,removeTemporaryDirectory} from ${JSON.stringify(new URL('../../../../../tests/fixtures/test-filesystem.ts', import.meta.url).href)};
     import {join} from 'node:path';
     import {AgentError} from ${JSON.stringify(types)};
     import {createNativeWorkspaceFileIo} from ${JSON.stringify(pathToFileURL(binding).href)};
     const actualNative = createNativeWorkspaceFileIo;
-    const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'kite-parent-races-')));
+    const root = temporaryDirectory('kite-parent-races-');
     let mode = '', workspace = '', outside = '', createdCount = 0;
     mock.module(${JSON.stringify(binding)}, () => ({createNativeWorkspaceFileIo(...args) {
       const io = actualNative(...args);
       return {...io, openAt(parent, name, kind, strict) {
         if(kind === 'create-directory') {
           createdCount++;
-          if(mode === 'race-dir') { mode = ''; fs.mkdirSync(join(workspace,name)); }
+          if(mode === 'race-dir') { mode = ''; privateDirectory(join(workspace,name)); }
           if(mode === 'race-link') { mode = ''; fs.symlinkSync(outside,join(workspace,name),process.platform==='win32'?'junction':'dir'); }
           if(mode === 'denied' || (mode === 'partial' && createdCount === 2)) throw new AgentError('EACCES');
           if(mode === 'unknown') { const id = io.openAt(parent,name,kind,strict); io.closeHandle(id); throw new AgentError('file_close_unknown'); }
@@ -351,8 +351,8 @@ test('parent creation races, access denial and unknown handles keep accurate out
     try {
       for (const scenario of ['race-dir','race-link','denied','partial','unknown']) {
         mode=scenario; createdCount=0;
-        workspace=join(root,scenario); fs.mkdirSync(workspace);
-        outside=join(root,scenario+'-outside'); fs.mkdirSync(outside);
+        workspace=join(root,scenario); privateDirectory(workspace);
+        outside=join(root,scenario+'-outside'); privateDirectory(outside);
         const files=createWorkspaceFiles({root:workspace});
         try {
           const result=await createFileTools(files).find(t=>t.id==='files.write').execute(
@@ -364,7 +364,7 @@ test('parent creation races, access denial and unknown handles keep accurate out
         } finally {await files.close();}
       }
       console.log(JSON.stringify(facts));
-    } finally {fs.rmSync(root,{recursive:true,force:true});}
+    } finally {removeTemporaryDirectory(root);}
   `,
     ],
     { stdout: 'pipe', stderr: 'pipe' },

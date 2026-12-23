@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createPrivateText } from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { artifactPath } from '../../../src/artifacts-files';
 import { bytesDigest } from '../../../src/business/file-checkpoints/records';
@@ -19,6 +20,16 @@ import {
 import { registerPublicationTests } from './capture/publication.cases';
 
 registerPublicationTests();
+
+// The elevated Windows runner assigns new SQLite sidecars to Administrators.
+// Only seed absent files after a clean close of this fixture's own database.
+function prepareColdProfile(profile: { dataRoot: string; profile: string }) {
+  if (process.platform !== 'win32') return;
+  for (const suffix of ['-wal', '-shm']) {
+    const file = join(profile.dataRoot, profile.profile, 'core.db' + suffix);
+    if (!existsSync(file)) createPrivateText(file, '');
+  }
+}
 
 test('actual code-only restore independently asks, aggregates selected later Run, restores full original bytes and removes creations without Model', async () => {
   const f = await fixture('restore-ask');
@@ -104,6 +115,7 @@ test('actual code-only restore independently asks, aggregates selected later Run
       revision,
     );
     await f.runtime.close();
+    prepareColdProfile(f.profile);
     const cold = await openSqliteStore(f.profile);
     const coldLocks = createWorkspaceSerialLocks(f.profile);
     const runtime = createRuntime({
@@ -617,6 +629,7 @@ test('publication followed by actual restore journal CAS failure remains unknown
     });
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
     await f.runtime.close();
+    prepareColdProfile(f.profile);
     const cold = await openSqliteStore({ ...f.profile, mode: 'readonly' });
     try {
       const read: ReadContext = {

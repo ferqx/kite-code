@@ -67,6 +67,8 @@ jobs:
         run: bun run scripts/release/prepare-windows-native-ci.ts
       - name: Build MCP runtime assets
         run: bun packages/agent/src/mcp/build-assets.ts packages/agent/dist
+      - name: Prepare isolated JavaScript runtime
+        run: bun apps/service/src/trace-extensions/engine/build-assets.ts apps/service/dist
       - name: Actual Files tools and relocated Node-API companion
         env:
           # Win32 file handles resolve 8.3 aliases to long paths. Use the runner's
@@ -85,8 +87,6 @@ jobs:
           packages/agent/test/isolated/file-checkpoints/capture.test.ts
           packages/agent/test/isolated/storage/build.test.ts
           apps/service/test/isolated/files-native-boundary.test.ts
-      - name: Prepare isolated JavaScript runtime
-        run: bun apps/service/src/trace-extensions/engine/build-assets.ts apps/service/dist
       - name: Build Shell runtime and platform tools
         working-directory: packages/agent
         run: bun src/jobs/build-assets.ts dist

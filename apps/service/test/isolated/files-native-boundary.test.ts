@@ -1,14 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  lstatSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, lstatSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -108,7 +100,7 @@ test('actual default Service reads ordinary files and rejects protected assets a
       );
     },
   });
-  writeFileSync(
+  createPrivateText(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify(
       localModelConfiguration(`http://127.0.0.1:${provider.port}/v1`, {
@@ -145,7 +137,10 @@ test('actual default Service reads ordinary files and rejects protected assets a
     artifacts,
     workspaceSerialLocks,
     async resolveRunConfiguration(input) {
-      const resolved = await host.resolveRunConfiguration!(input);
+      const resolved = await host.resolveRunConfiguration!(input).catch((error: unknown) => {
+        console.error('Files binding', error instanceof Error ? error.stack : 'unknown');
+        throw error;
+      });
       return {
         ...resolved,
         async readStepCapabilities(input) {
@@ -210,6 +205,13 @@ test('actual default Service reads ordinary files and rejects protected assets a
     const tools = (await store.listExecutions('s'))
       .filter((row) => row.kind === 'tool')
       .sort((a, b) => Number(a.callId.split('-').at(-1)) - Number(b.callId.split('-').at(-1)));
+    if (!tools.length)
+      console.error(
+        'Files admission',
+        modelCalls,
+        (await store.getCommand('work'))?.receipt,
+        (await store.getView('s')).runs.map((r) => r.status),
+      );
     expect(tools).toHaveLength(6 + compilerAssets.length * 2);
     for (const tool of tools.slice(0, 2)) {
       expect(tool.status, JSON.stringify(tool.result)).toBe('succeeded');
