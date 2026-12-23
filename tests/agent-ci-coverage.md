@@ -67,3 +67,5 @@ TUI 专项旅程和界面回归移出 Required 的独立分片与 Linux 默认�
 Windows Auto Shell dispatch 在两代 Server、两种后端分别检查普通单程序执行的真实回执、产物和输出。额外审批立即失败，不自动代答。
 
 原目录用例复用通用进程步骤构建的 resource-client.exe。两次真实 Job 读取不同相对文件，要求 cwd 与指定目录一致、映射字节为零，检查前后 DACL 及缺失文件状态。
+
+全量资源副本的比较实现位于 native-test 的 tests/fixture/snapshot.rs。Windows 生产执行回归同时检查实际原目录执行、同项目串行、取消、ACL 恢复和私有输入输出，不能用独立对照替代。

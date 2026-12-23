@@ -85,6 +85,7 @@ impl Streams<'_> {
         start: impl FnOnce(Pipes, &AtomicBool) -> Result<T>,
         reusable: &mut bool,
     ) -> Result<T> {
+        self.validate()?;
         let (stdin, mut writer) = pipe().map_err(ioerr)?;
         let (out, stdout) = pipe().map_err(ioerr)?;
         let (err, stderr) = pipe().map_err(ioerr)?;

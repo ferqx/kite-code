@@ -394,3 +394,105 @@ fn system_process_keeps_missing_arguments_absent_and_only_returns_a_created_file
         .any(|w| w == b"verified-content"));
     assert!(execute(program, "changed", &[], &[], None, &stop).is_err());
 }
+
+#[cfg(windows)]
+#[test]
+fn original_view_serializes_grants_and_revokes_after_cancellation() {
+    use kite_process_sandbox::system_image::execute_original;
+    use kite_windows_runner::{private_dir, resource_handle::checked_file, sha256_hex};
+    use std::{io::Write, os::windows::io::AsRawHandle};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO},
+    };
+    let parent = temp();
+    let root = parent.join("project");
+    let control = parent.join("authority");
+    let cwd = root.join("任务 files");
+    for path in [&root, &control, &cwd] {
+        private_dir::create(path).unwrap()
+    }
+    let image = fs::read(program()).unwrap();
+    let digest = sha256_hex(&image);
+    for (name, bytes) in [
+        ("reader.exe", image.as_slice()),
+        ("route", b"value.txt"),
+        ("value.txt", b"sample"),
+    ] {
+        private_dir::new_file(&cwd.join(name))
+            .unwrap()
+            .write_all(bytes)
+            .unwrap()
+    }
+    private_dir::new_file(&root.join("outside-view"))
+        .unwrap()
+        .write_all(b"outside")
+        .unwrap();
+    let entries = ["", "reader.exe", "route", "value.txt"]
+        .into_iter()
+        .map(|name| {
+            let path = if name.is_empty() {
+                cwd.clone()
+            } else {
+                cwd.join(name)
+            };
+            let handle = checked_file(&path, name.is_empty(), u64::MAX).unwrap();
+            let mut id = FILE_ID_INFO::default();
+            unsafe {
+                GetFileInformationByHandleEx(
+                    HANDLE(handle.as_raw_handle()),
+                    FileIdInfo,
+                    std::ptr::addr_of_mut!(id).cast(),
+                    std::mem::size_of_val(&id) as u32,
+                )
+            }
+            .unwrap();
+            (
+                name.to_owned(),
+                format!(
+                    "{}:{}",
+                    id.VolumeSerialNumber,
+                    u128::from_le_bytes(id.FileId.Identifier)
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    let run = |args: &[String], stop: &AtomicBool| {
+        execute_original(
+            &control,
+            root.to_str().unwrap(),
+            cwd.to_str().unwrap(),
+            "reader.exe",
+            &digest,
+            args,
+            &entries,
+            stop,
+        )
+    };
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| run(&["sleep".into()], &stop));
+        let start = Instant::now();
+        while fs::read_dir(&control).unwrap().count() == 0
+            && start.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let second = scope.spawn(|| run(&[], &AtomicBool::new(false)));
+        std::thread::sleep(Duration::from_millis(200));
+        stop.store(true, Ordering::Release);
+        assert!(matches!(
+            first.join().unwrap().as_ref().err().map(String::as_str),
+            Some("process_cancelled" | "cancelled_before_spawn")
+        ));
+        let done = second.join().unwrap().unwrap();
+        assert_eq!(done.code, 0, "{}", String::from_utf8_lossy(&done.stderr));
+        assert_eq!(
+            String::from_utf8(done.stdout).unwrap().trim(),
+            format!("{}|sample", cwd.display())
+        );
+    });
+    assert_eq!(fs::read_dir(&control).unwrap().count(), 0);
+    private_dir::verify(&checked_file(&cwd, true, 0).unwrap(), true).unwrap();
+    fs::remove_dir_all(parent).unwrap();
+}

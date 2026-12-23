@@ -93,10 +93,12 @@ pub fn execute(
         return Err("unbound_operand".into());
     }
     let work = PrivateDir::new()?;
+    let cwd = work.0.join("work");
+    private_dir::create(&cwd)?;
     let result = (|| {
         let mut pins = Vec::new();
         for (leaf, bytes) in inputs {
-            let target = work.0.join(leaf);
+            let target = cwd.join(leaf);
             let mut file = private_dir::new_file(&target)?;
             for chunk in bytes.chunks(65536) {
                 if cancel.load(Ordering::Acquire) {
@@ -109,15 +111,15 @@ pub fn execute(
         }
         let result = capture(
             &path,
-            &work.0,
-            backend::Access::Private(output.is_some()),
+            &cwd,
+            backend::Access::Private(output.map(|_| work.0.as_path())),
             expected,
             args,
             cancel,
             output,
         )?;
         if result.code == 0 && output.is_some() {
-            for item in fs::read_dir(&work.0).map_err(ioerr)? {
+            for item in fs::read_dir(&cwd).map_err(ioerr)? {
                 let name = item
                     .map_err(ioerr)?
                     .file_name()

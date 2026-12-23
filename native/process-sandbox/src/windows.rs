@@ -20,6 +20,7 @@ pub fn pin(path: &Path, dir: bool) -> Result<File> {
 fn path(p: &Path) -> Result<&str> {
     p.to_str().ok_or_else(|| "path_encoding".into())
 }
+#[cfg(feature = "native-test")]
 pub fn run(
     exe: &Path,
     data: &Path,
@@ -43,8 +44,9 @@ pub fn run(
 }
 
 pub(super) enum Access<'a> {
+    #[cfg(feature = "native-test")]
     Snapshot(&'a Path),
-    Private(bool),
+    Private(Option<&'a Path>),
     Original(&'a [(File, bool)], &'a Path),
 }
 pub(super) fn launch(
@@ -65,19 +67,34 @@ pub(super) fn launch(
     )?)?;
     stats.profile = start.elapsed();
     let grant = Instant::now();
-    let volume = if matches!(access, Access::Private(true)) {
-        let original = pin(cwd, true)?;
+    if matches!(access, Access::Private(Some(_))) {
+        profile.require_user_owned_output();
+    }
+    let mut volume_lease = None;
+    let volume = if let Access::Private(Some(base)) = access {
+        let original = pin(base, true)?;
         let alias = kite_windows_runner::private_volume::PrivateVolume::bind(&original, &profile)?;
         if identity(&original)? != identity(&pin(Path::new(&alias.root), true)?)? {
             return Err("volume_identity_changed".into());
         }
-        Some(alias)
+        let relative = cwd.strip_prefix(base).map_err(|_| "private_path_invalid")?;
+        let target = Path::new(&alias.root).join(relative);
+        if identity(&pin(cwd, true)?)? != identity(&pin(&target, true)?)? {
+            return Err("private_path_changed".into());
+        }
+        volume_lease = Some(StrictAppContainerAclLease::private_operands(
+            &profile,
+            path(base)?,
+            false,
+        )?);
+        Some((alias, target))
     } else {
         None
     };
     let mut lease = None;
     let mut direct = None;
     match access {
+        #[cfg(feature = "native-test")]
         Access::Snapshot(data) => {
             lease = Some(StrictAppContainerAclLease::resources(
                 &profile,
@@ -88,13 +105,10 @@ pub(super) fn launch(
             )?)
         }
         Access::Private(output) => {
-            if output {
-                profile.require_user_owned_output();
-            }
             lease = Some(StrictAppContainerAclLease::private_operands(
                 &profile,
                 path(cwd)?,
-                output,
+                output.is_some(),
             )?)
         }
         Access::Original(files, control) => {
@@ -108,7 +122,7 @@ pub(super) fn launch(
         }
     }
     stats.grant = grant.elapsed();
-    let cwd = volume.as_ref().map(|v| Path::new(&v.root)).unwrap_or(cwd);
+    let cwd = volume.as_ref().map(|v| v.1.as_path()).unwrap_or(cwd);
     let image = path(exe)?;
     let args = std::iter::once(image)
         .chain(req.args.iter().map(String::as_str))
@@ -190,6 +204,10 @@ pub(super) fn launch(
     }
     drop(lease);
     drop(direct);
+    if let Some(mut l) = volume_lease.take() {
+        l.finish()?;
+    }
+    drop(volume_lease);
     drop(volume);
     stats.revoke = revoke.elapsed();
     let remove = Instant::now();
