@@ -6,7 +6,7 @@ import type {
 } from '../../extensions';
 import { canonicalJson, semanticDigest } from '../../json';
 import { InputSchemaCompiler } from '../../schema-cache';
-import type { ExecutionAdmission, ReadAuthorizationCheckInput, Store } from '../../storage/port';
+import type { ExecutionAdmission, Store } from '../../storage/port';
 import {
   AgentError,
   type Json,
@@ -35,7 +35,6 @@ export class UnifiedExecution {
   readonly validator = new InputSchemaCompiler();
   readonly options: ExecutionOptions;
   readonly interactions: InteractionGate;
-  readonly authorizationChecks = new Map<string, ReadAuthorizationCheckInput>();
   readonly authorizationDecisions = new Map<string, AcceptedAuthorization>();
   private readonly jobAuthorizationTimes = new Map<string, number | null>();
   readonly unconfirmedJobs = new Map<
@@ -149,43 +148,13 @@ export class UnifiedExecution {
                     this.options.prepareExecutionConfirmation!(scope, request, execution),
                 }
               : {}),
-          previousCheck: this.authorizationChecks.get(request.executionId),
           previousPolicy: previousPolicy?.executionConfirmation ? undefined : previousPolicy,
-          ...(!final && this.options.checkAuthorization
-            ? {
-                check: async (
-                  decision: import('../../extensions').PermissionDecision,
-                  signal: AbortSignal,
-                  verifyFreshReview: (signal: AbortSignal) => Promise<void>,
-                ) => {
-                  const reference = await this.options.checkAuthorization!(
-                    { ...scope, signal },
-                    { ...request, signal },
-                    source,
-                    decision,
-                    verifyFreshReview,
-                  );
-                  if (reference && !('policyEvidenceId' in reference) && !signal.aborted)
-                    this.authorizationChecks.set(request.executionId, reference);
-                  return reference;
-                },
-              }
-            : {}),
         },
         request,
         source,
       )
       .then((decision) => {
         this.authorizationDecisions.set(request.executionId, decision);
-        const check = this.authorizationChecks.get(request.executionId);
-        // An ask-user check is not an authorization grant. Keep its exact reference
-        // after human acceptance so final dispatch can still verify the check
-        // request and policy without starting another resource-bound check.
-        if (
-          !decision.checkExecutionId &&
-          (!decision.interactionId || check?.policyRevision !== decision.revision)
-        )
-          this.authorizationChecks.delete(request.executionId);
         return decision;
       })
       .finally(() => {
@@ -193,7 +162,6 @@ export class UnifiedExecution {
       });
   }
   resetAuthorizationForRefresh(executionId: string): void {
-    this.authorizationChecks.delete(executionId);
     // A mode refresh discards permission authority, not the original human fact.
     // authorize passes only this proof onward and always observes current policy.
     if (!this.authorizationDecisions.get(executionId)?.executionConfirmation)
@@ -214,7 +182,6 @@ export class UnifiedExecution {
       return await work(bound);
     } finally {
       this.jobAuthorizationTimes.delete(executionId);
-      this.authorizationChecks.delete(executionId);
       this.authorizationDecisions.delete(executionId);
       release?.();
       scope.signal.removeEventListener('abort', abort);
@@ -889,7 +856,7 @@ export class UnifiedExecution {
         throw new InputProcessingDecidedAdmission();
       throw error;
     }
-    let directApproval: 'human' | 'model' | undefined;
+    let directApproval: 'human' | undefined;
     if (
       kind === 'job' &&
       !decision.grant &&
@@ -897,12 +864,9 @@ export class UnifiedExecution {
       !decision.executionConfirmation
     ) {
       if (decision.interactionId && !decision.checkExecutionId) directApproval = 'human';
-      if (!decision.interactionId && decision.checkExecutionId && decision.materialReviewed)
-        directApproval = 'model';
     }
     return {
       revision: decision.revision,
-      ...(decision.materialReviewed ? { materialReviewed: true as const } : {}),
       ...(directApproval ? { directApproval } : {}),
       ...(decision.snapshot === undefined ? {} : { snapshot: structuredClone(decision.snapshot) }),
       ...(kind === 'tool' ||
@@ -919,10 +883,6 @@ export class UnifiedExecution {
         : {}),
     };
   }
-  authorizationCheck(...args: Parameters<typeof modelOps.authorizationCheck>) {
-    return modelOps.authorizationCheck.call(this, ...args);
-  }
-
   internalModel(...args: Parameters<typeof modelOps.internalModel>) {
     return modelOps.internalModel.call(this, ...args);
   }

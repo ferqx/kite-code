@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { runtimeEnvironment } from '../platform/runtime';
 import { inspectWorktreeSource } from '../tools/git-worktree/execution-root';
 import { gitQuery } from './git-read';
 import type { createShellCommandPolicy, LiteralRead } from './shell-command-policy';
@@ -17,6 +18,7 @@ interface ReadContext {
   shell: string;
   git?: string;
   rgPath?: string;
+  runtime?: string;
   common?: string;
   protectedPaths: readonly string[];
 }
@@ -297,13 +299,114 @@ function archiveOrChecksumRead(ctx: ReadContext, name: string, args: string[]) {
   return command ? `/usr/bin/env -i PATH=/usr/bin:/bin ${command}` : undefined;
 }
 
+// Compile data selection, never the supplied JavaScript. Read at execution
+// time through a no-follow descriptor. Do not load project modules or startup files.
+const selectFields = `
+const fs = require('node:fs');
+const [file,columns,indent,device,inode]=process.argv.slice(-5);
+const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+const stat=fs.fstatSync(fd,{bigint:true});
+if(!stat.isFile()||stat.nlink!==1n||stat.size>8388608n||String(stat.dev)!==device||String(stat.ino)!==inode)throw Error('json_input_changed');
+const buffer=Buffer.alloc(Number(stat.size)+1);
+let count=0;
+while(count<buffer.length){
+ const n=fs.readSync(fd,buffer,count,buffer.length-count,null);
+ if(!n)break;
+ count+=n;
+}
+if(count!==Number(stat.size))throw Error('json_input_changed');
+const data=JSON.parse(buffer.toString('utf8',0,count).replace(/^\\uFEFF/,''));
+const result=columns?Object.fromEntries(JSON.parse(columns).map(([key,field])=>[key,data[field]])):data;
+console.log(JSON.stringify(result,null,Number(indent)));`;
+
+export type JsonSelection = {
+  path: string;
+  file: string;
+  fields: string[][];
+  indent: string;
+  device: string;
+  inode: string;
+};
+function jsonSelection(ctx: ReadContext, args: readonly string[]): JsonSelection | undefined {
+  if (args.length !== 2 || args[0] !== '-e') return;
+  const code = args[1]!.trim();
+  if (code.length > 4096) return;
+  const query =
+    /^(?:const|let|var)\s+([a-zA-Z_]\w*)\s*=\s*require\(\s*(['"])(\.\/[\w./-]+\.json)\2\s*\)\s*;\s*console\.log\(\s*JSON\.stringify\(\s*(\{[^{}]+\}|\w+)\s*(?:,\s*null\s*,\s*(\d))?\s*\)\s*\)\s*;?$/u.exec(
+      code,
+    );
+  if (!query) return;
+  const [, id, , path, selection, indent] = query;
+  if (
+    !path ||
+    !selection ||
+    !local(ctx, path, true) ||
+    path
+      .split('/')
+      .slice(1)
+      .some((p) => !p || p.startsWith('.'))
+  )
+    return;
+  const file = resolve(ctx.cwd, path);
+  if (realpathSync.native(file) !== file) return;
+  const stat = lstatSync(file, { bigint: true });
+  if (!stat.isFile() || stat.nlink !== 1n || stat.size > 8388608n) return;
+  const fields: string[][] = [];
+  if (selection !== id) {
+    if (!selection.startsWith('{')) return;
+    for (const pair of selection.slice(1, -1).split(',')) {
+      const match = /^\s*(\w+)\s*:\s*(\w+)\.(\w+)\s*$/u.exec(pair);
+      if (!match || match[2] !== id || match[1] === '__proto__') return;
+      if (fields.some(([, field]) => field === match[3])) return;
+      fields.push([match[1]!, match[3]!]);
+    }
+  }
+  return {
+    path,
+    file,
+    fields,
+    indent: indent ?? '0',
+    device: String(stat.dev),
+    inode: String(stat.ino),
+  };
+}
+function jsonQuery(ctx: ReadContext, args: string[]) {
+  if (process.platform !== 'darwin' || !ctx.runtime) return;
+  const selected = jsonSelection(ctx, args);
+  if (!selected) return;
+  const { path, fields, indent, device, inode } = selected;
+  const file = resolve(ctx.cwd, path);
+  const node = runtimeEnvironment(ctx.runtime, {}).ELECTRON_RUN_AS_NODE;
+  return [
+    '/usr/bin/env',
+    '-i',
+    'PATH=/usr/bin:/bin',
+    ...(node ? ['ELECTRON_RUN_AS_NODE=1'] : []),
+    '/bin/sh',
+    '-c',
+    'cd / && exec "$@"',
+    'kite-json',
+    ctx.runtime,
+    '-e',
+    selectFields,
+    file,
+    fields.length ? JSON.stringify(fields) : '',
+    indent,
+    device,
+    inode,
+  ]
+    .map(quote)
+    .join(' ');
+}
+
 function leaf(ctx: ReadContext, argv: readonly string[]) {
   const [raw, ...args] = argv;
   const name = process.platform === 'win32' ? raw?.replace(/^(git|rg)\.exe$/, '$1') : raw;
   if (!name) return;
   if (name === 'git') return gitRead(ctx, args);
+  if (name === 'node') return jsonQuery(ctx, args);
   if (name === 'shasum' || name === 'unzip') return archiveOrChecksumRead(ctx, name, args);
-  if (process.platform !== 'win32' && ['echo', 'printf', 'test'].includes(name)) {
+  if (['echo', 'printf', 'test'].includes(name)) {
     if (name === 'test') {
       if (
         args.length !== 2 ||
@@ -324,12 +427,30 @@ function leaf(ctx: ReadContext, argv: readonly string[]) {
       )
         return;
     }
+    if (process.platform === 'win32') {
+      if (
+        name === 'test' ||
+        args.some((a) => a.includes('"') || Array.from(a).some((c) => c.charCodeAt(0) < 32))
+      )
+        return;
+      return ['builtin', name, ...args.map(quote)].join(' ');
+    }
     return systemCommand(name, args);
   }
   if (!programs.has(name) && !['pwd', 'ls', 'date', 'rg'].includes(name)) return;
   const paths = operands(name, args);
   // diff can derive another filename from a directory and the other operand.
   if (!paths?.every((path) => path === '-' || local(ctx, path, name === 'diff'))) return;
+  if (process.platform === 'win32' && name === 'sed') {
+    if (
+      !paths.length ||
+      args.some((a) => a.includes('"') || Array.from(a).some((c) => c.charCodeAt(0) < 32))
+    )
+      return;
+    return [join(dirname(ctx.shell), 'sed.exe').replaceAll('\\', '/'), ...args]
+      .map(quote)
+      .join(' ');
+  }
   if (process.platform === 'win32')
     return windowsBashRead({ argv }, ctx.shell, ctx.git, ctx.rgPath)?.command;
   if (!programs.has(name))
@@ -374,9 +495,48 @@ function containsGit(node: LiteralRead): boolean {
   return containsGit(node.left) || containsGit(node.right);
 }
 
+export type WindowsReadStep = {
+  command: string;
+  operator: ';' | '&&';
+  git: boolean;
+  gitArgv?: readonly string[];
+  usesRipgrep: boolean;
+  selection?: JsonSelection;
+};
+
+// Keep pipelines inside one Runner. Lists involving Git need separate invocations
+// because MSYS cannot fork another native tool within the read Job's process cap.
+export function windowsReadSteps(
+  expression: LiteralRead,
+  compile: (argv: readonly string[]) => Pick<WindowsReadStep, 'command' | 'selection'> | undefined,
+) {
+  const steps: WindowsReadStep[] = [];
+  function visit(node: LiteralRead, operator: ';' | '&&'): boolean {
+    if ('argv' in node) {
+      const compiled = compile(node.argv);
+      if (!compiled || steps.length >= 16) return false;
+      steps.push({
+        ...compiled,
+        operator,
+        git: containsGit(node),
+        usesRipgrep: readUsesRipgrep(node),
+      });
+      return true;
+    }
+    return (
+      (node.operator === ';' || node.operator === '&&') &&
+      visit(node.left, operator) &&
+      visit(node.right, node.operator)
+    );
+  }
+  return visit(expression, ';') ? steps : undefined;
+}
+function hasNode(node: LiteralRead): boolean {
+  return 'argv' in node ? node.argv[0] === 'node' : hasNode(node.left) || hasNode(node.right);
+}
 type GitAsset = { path: string; digest: string };
 export type ReadLaunch = {
-  pair?: { status: string; search: string; operator: ';' | '&&' };
+  steps?: WindowsReadStep[];
   continuation?: boolean;
   command: string;
   pinRipgrep?: 'command' | 'script';
@@ -413,6 +573,25 @@ export function createReadPlanner(base: Omit<ReadContext, 'cwd'>, windowsGit?: G
     const ps = classified.powerShell;
     if (ps) {
       if (!ps.readOnly) return;
+      if (ps.gitSteps) {
+        if (
+          !git ||
+          ps.gitSteps.some((step) => step.argv && !workspaceShellRead(ctx, { argv: step.argv }))
+        )
+          return;
+        return {
+          command: source,
+          git,
+          usesRipgrep: false,
+          steps: ps.gitSteps.map((step) => ({
+            command: step.command,
+            operator: ';' as const,
+            git: !!step.query,
+            gitArgv: step.query,
+            usesRipgrep: false,
+          })),
+        };
+      }
       if (ps.gitQuery) {
         if (!git || !ps.literalArgv || !workspaceShellRead(ctx, { argv: ps.literalArgv })) return;
         return { command: source, usesRipgrep: false, git: { ...git, argv: ps.gitQuery } };
@@ -431,30 +610,31 @@ export function createReadPlanner(base: Omit<ReadContext, 'cwd'>, windowsGit?: G
     const expression = classified.readExpression;
     if (!expression) return;
     const usesGit = git && containsGit(expression);
-    // MSYS needs a fork child as well as Bash and native Git when Bash must
-    // resume a list. Only a standalone query fits the two-process read Job.
-    if (usesGit && !('argv' in expression)) {
-      const { left, right, operator } = expression;
-      if (
-        process.platform !== 'win32' ||
-        !git ||
-        !ctx.rgPath ||
-        (operator !== ';' && operator !== '&&') ||
-        !('argv' in left) ||
-        !('argv' in right) ||
-        !/^(git|git\.exe)$/.test(left.argv[0] ?? '') ||
-        left.argv[1] !== 'status' ||
-        !/^(rg|rg\.exe)$/.test(right.argv[0] ?? '')
-      )
-        return;
-      const status = workspaceShellRead(ctx, left),
-        search = workspaceShellRead(ctx, right);
-      if (!status || !search) return;
+    if (
+      process.platform === 'win32' &&
+      ((usesGit && !('argv' in expression)) || hasNode(expression))
+    ) {
+      const steps = windowsReadSteps(expression, (argv) => {
+        if (argv[0] === 'node') {
+          let selection: JsonSelection | undefined;
+          try {
+            selection = jsonSelection(ctx, argv.slice(1));
+          } catch {
+            return;
+          }
+          if (!selection) return;
+          const command = leaf(ctx, ['cat', '--', selection.path]);
+          return command ? { command, selection } : undefined;
+        }
+        const command = workspaceShellRead(ctx, { argv });
+        return command ? { command } : undefined;
+      });
+      if (!steps?.length) return;
       return {
-        command: status + ' ' + operator + ' ' + search,
-        git,
-        usesRipgrep: true,
-        pair: { status, search, operator },
+        command: steps.map((s, i) => (i ? s.operator + ' ' : '') + s.command).join(' '),
+        steps,
+        ...(usesGit ? { git } : {}),
+        usesRipgrep: readUsesRipgrep(expression),
       };
     }
     const command = workspaceShellRead(ctx, expression);

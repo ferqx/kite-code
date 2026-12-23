@@ -76,7 +76,6 @@
     "tests/fixtures/unified-agent/**/*.ts",
     "tests/e2e/live/model/model-tools.live.ts",
     "tests/e2e/live/model/approval-execution.live.ts",
-    "tests/e2e/live/model/approval-review-semantics.live.ts",
     "tests/e2e/live/model/loop-continuity.live.ts",
     "tests/e2e/live/model/model-tools-all.live.ts",
     "tests/e2e/live/model/planning-business-approval.live.ts",

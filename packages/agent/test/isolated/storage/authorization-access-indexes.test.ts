@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
-import { authorizationCheckInput } from '../../../src/authorization-check-input';
 import type { PermissionDecision } from '../../../src/extensions';
 import { canonicalJson, semanticDigest } from '../../../src/json';
 import { openSqliteStore } from '../../../src/sqlite';
@@ -11,11 +10,7 @@ import type { Store } from '../../../src/storage/port';
 import { autoAuthorizationContext } from '../../../src/storage/sqlite/authorization-policy-evidence';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import type { Json } from '../../../src/storage/types';
-import {
-  ensureFixtureAuthorizationCheck,
-  fixtureCheckResult,
-  resolveFixtureAutoAuthorization,
-} from '../../fixtures/review-behavior';
+import { resolveFixtureAutoAuthorization } from '../../fixtures/review-behavior';
 
 type Bind = string | number | bigint | null;
 class ObservedOperations extends SqliteOperations {
@@ -110,45 +105,7 @@ async function fixture() {
       decisionSource: source,
     });
   async function check(id: string) {
-    const fact = await ensureFixtureAuthorizationCheck(store, {
-      ...owned,
-      targetExecutionId: id,
-      checker,
-      policyRevision: 'policy',
-      operationKey,
-      request: decision().check!.request,
-      requireApproval: false,
-      timeout: { startedAt: Date.now(), deadlineAt: Date.now() + 5000 },
-    });
-    await store.prepareAuthorizationCheck({
-      ...owned,
-      executionId: fact.execution.id,
-      input: {
-        modelId: checker.modelId,
-        requestId: fact.execution.id,
-        tools: [],
-        messages: [
-          {
-            role: 'user',
-            content: canonicalJson(authorizationCheckInput(fact.input as Record<string, Json>)),
-          },
-        ],
-      },
-      modelMetadata: {},
-    });
-    await store.dispatchAuthorizationCheck({ ...owned, executionId: fact.execution.id });
-    await store.finishAuthorizationCheck({
-      ...owned,
-      executionId: fact.execution.id,
-      status: 'succeeded',
-      result: await fixtureCheckResult(
-        store,
-        fact.execution.id,
-        { content: 'approved', toolCalls: [], finishReason: 'stop', usage: {} },
-        { decision: 'approve_once', reason: 'exact original check' },
-      ),
-    });
-    return fact;
+    return store.ensureAuthorizationCheck({ targetExecutionId: id } as never);
   }
   const resolve = (id: string) =>
     resolveFixtureAutoAuthorization(store, {
@@ -208,47 +165,15 @@ async function fixture() {
   };
 }
 
-test('production check, dispatch and reuse retain exact facts while using bounded access indexes', async () => {
+test('retired checks stop before reading candidate history', async () => {
   const f = await fixture();
   try {
     await f.plan('original');
-    const check = await f.check('original');
-    await f.dispatch('original', { checkExecutionId: check.execution.id });
-    await f.store.finishExecution({
-      ...f.owned,
-      executionId: 'original',
-      status: 'succeeded',
-      result: { content: 'finished original' },
+    f.operations.reads.length = 0;
+    expect(await f.check('original').catch((error) => error)).toMatchObject({
+      code: 'authorization_check_unavailable',
     });
-    expect((await f.store.getExecution('original'))?.authorization?.check).toMatchObject({
-      executionId: check.execution.id,
-      decision: 'approve_once',
-    });
-    await f.plan('next');
-    const proof = await f.resolve('next');
-    expect(proof?.reason).toBe('reused_approval');
-    // An independent actual write in the same work invalidates this saved proof.
-    await f.plan('intervening');
-    await f.dispatch('intervening', {});
-    await f.store.finishExecution({
-      ...f.owned,
-      executionId: 'intervening',
-      status: 'succeeded',
-      result: { content: 'independent effect' },
-    });
-    expect(await f.resolve('next')).toBeNull();
-    await expect(
-      f.dispatch('next', { policyEvidenceId: proof!.policyEvidenceId }),
-    ).rejects.toMatchObject({
-      code: 'authorization_policy_changed',
-    });
-    expect((await f.store.getExecution('next'))?.status).toBe('planned');
-    f.indexed("WHERE c.kind='result_ref'", 'context_result_execution');
-    f.indexed('WHERE origin_command_id=? LIMIT 2', 'execution_origin_command');
-    f.indexed("c.kind='authorization.invalidate'", 'authorization_invalidation_check');
-    f.indexed("WHERE kind='authorization.invalidate'", 'authorization_invalidation_check');
-    f.indexed('AND (completed_cursor>?', 'execution_work_effect');
-    f.indexed('SELECT id,request_digest,cancelled FROM command', 'command_work_authority');
+    expect(f.operations.reads.filter((r) => r.sql.includes('authorization.check'))).toHaveLength(0);
   } finally {
     f.close();
   }
@@ -367,46 +292,17 @@ test('authority context preserves cross-Session work inputs, original ordering a
   }
 });
 
-test('a real positive invalidation blocks reuse and an ambiguous check never becomes authority', async () => {
+test('a new target cannot resolve earlier review authority or dispatch with a stale id', async () => {
   const f = await fixture();
   try {
-    await f.plan('original');
-    const check = await f.check('original');
     await f.plan('next');
-    expect((await f.resolve('next'))?.reason).toBe('reused_approval');
-    await f.store.invalidateAuthorizationCheck({
-      ...f.owned,
-      executionId: 'original',
-      checkExecutionId: check.execution.id,
-      previousPolicyRevision: 'policy',
-      policyRevision: 'changed-policy',
+    expect(await f.resolve('next').catch((error) => error)).toMatchObject({
+      code: 'authorization_check_unavailable',
     });
-    expect(await f.resolve('next')).toBeNull();
-    f.indexed("WHERE kind='authorization.invalidate'", 'authorization_invalidation_check');
     expect(
-      f.database.query("SELECT id FROM command WHERE kind='authorization.invalidate'").all(),
-    ).toHaveLength(1);
-    // A second actual row for this command must still fail the LIMIT 2 uniqueness guard.
-    const columns = f.database.query<{ name: string }, []>('PRAGMA table_info(execution)').all();
-    f.database.run(
-      `INSERT INTO execution(${columns.map(({ name }) => name).join(',')}) SELECT ${columns
-        .map(({ name }) => (name === 'id' ? '?' : name))
-        .join(',')} FROM execution WHERE id=?`,
-      ['ambiguous-check', check.execution.id],
-    );
-    await expect(
-      f.store.getAuthorizationCheck({
-        expectedStoreId: f.base.expectedStoreId,
-        targetExecutionId: 'original',
-        checkExecutionId: check.execution.id,
-        policyRevision: 'policy',
-        request: decision().check!.request,
-        checker,
-        requireApproval: false,
-      }),
-    ).rejects.toMatchObject({ code: 'authorization_check_unverifiable' });
-    f.indexed('WHERE origin_command_id=? LIMIT 2', 'execution_origin_command');
-    expect((await f.store.getExecution('original'))?.status).toBe('planned');
+      await f.dispatch('next', { checkExecutionId: 'legacy' }).catch((error) => error),
+    ).toMatchObject({ code: 'permission_denied' });
+    expect((await f.store.getExecution('next'))?.status).toBe('planned');
   } finally {
     f.close();
   }

@@ -35,8 +35,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
 
 for (const backend of ['powershell', 'git-bash'] as const) {
   test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-    backend +
-      ' Auto skips review for verified reads, executes approved scripts and refuses excessive scope or critical risk',
+    backend + ' Auto runs verified reads, executes one confirmed script and prevents denied writes',
     async () => {
       const root = temporaryDirectory('kite-windows-shell-auto-');
       const workspace = join(root, 'workspace');
@@ -85,16 +84,14 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         writeFileSync(
           user,
           JSON.stringify({
-            modelId: 'fixed',
-            models: [
-              {
-                id: 'fixed',
-                provider: 'compatible',
-                model: 'unused',
+            providers: {
+              local: {
+                type: 'openai-compatible',
                 baseURL: 'http://127.0.0.1:9/v1',
-                options: { maxOutputTokens: 32, reasoningEffort: 'high' },
+                models: { unused: { options: { maxOutputTokens: 32, reasoningEffort: 'high' } } },
               },
-            ],
+            },
+            agent: { model: 'local:unused' },
           }),
         );
         const assets = await windowsShellFixture();
@@ -139,6 +136,10 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           },
         });
         // The fixture has one match. Select-Object -First can stop rg early in PowerShell 5.1.
+        writeFileSync(
+          join(workspace, 'package.json'),
+          JSON.stringify({ name: 'inspection-fixture', hidden: 'not-selected' }),
+        );
         const reads = [
           powerShell
             ? 'rg.exe -n -g "*.txt" search-needle . | Select-Object -Last 1'
@@ -148,12 +149,15 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           'git diff --stat',
           'git log -1 --oneline',
           'git branch --show-current',
+          powerShell
+            ? 'Get-Location; git status --short --branch; Get-ChildItem -Name; Get-Content -LiteralPath input.txt -TotalCount 1'
+            : String.raw`pwd; git status --short --branch; printf '\nFiles:\n'; ls -la; sed -n '1,240p' input.txt; node -e "const p=require('./package.json'); console.log(JSON.stringify({name:p.name},null,2))"`,
         ];
         const scripts = [
-          { name: 'ordinary', risk: 'ordinary' },
-          { name: 'denied', risk: 'high' },
-          { name: 'critical', risk: 'critical' },
-          { name: 'timed-out', risk: 'high' },
+          { name: 'ordinary' },
+          { name: 'denied' },
+          { name: 'another' },
+          { name: 'repeated' },
         ].map((step) => {
           const filename = `${step.name} fixture.${powerShell ? 'ps1' : 'sh'}`;
           const text = powerShell
@@ -162,18 +166,28 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           writeFileSync(join(workspace, filename), text);
           return {
             ...step,
+            filename,
             command: `${powerShell ? '& ' : ''}'./${filename}'`,
             script: `./${filename}`,
             text,
           };
         });
-        const commands = [...reads, ...scripts.map((step) => step.command), reads[0]!];
+        const create = powerShell
+          ? "Set-Content -LiteralPath 'notes.txt' -Value 'hello' -Encoding ASCII"
+          : "printf 'hello\\n' > notes.txt";
+        mkdirSync(join(workspace, 'dist'));
+        writeFileSync(join(workspace, 'dist', 'index.html'), 'preview');
+        const commands = [
+          ...reads,
+          create,
+          ...scripts.map((step) => step.command),
+          reads[0]!,
+          'kite preview dist',
+        ];
+        let previewUrl = '';
         const indexBefore = readFileSync(join(workspace, '.git/index'));
         let index = 0;
-        const reviews: string[] = [];
-        let releaseLateReview!: () => void;
-        const lateReview = new Promise<void>((resolve) => (releaseLateReview = resolve));
-        let lateAnswerAttempted = false;
+        const answers = new Set<string>();
         const business: ModelAdapter = {
           async *stream(request) {
             const system = request.messages.find(
@@ -212,44 +226,38 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 type: 'tool_call',
                 id: crypto.randomUUID(),
                 name: 'exec_command',
-                arguments: JSON.stringify({ cmd: command }),
+                arguments: JSON.stringify(
+                  command === 'kite preview dist'
+                    ? { cmd: command, access: { network: 'preview' }, wait_ms: 0 }
+                    : { cmd: command },
+                ),
+              };
+              yield { ...finish, reason: 'tool_calls' };
+            } else if (index === commands.length + 1) {
+              const reply = [...request.messages].reverse().find((m) => m.role === 'tool');
+              const session = JSON.parse(String(reply?.content)).session_id;
+              expect(typeof session).toBe('number');
+              for (let attempt = 0; attempt < 250 && !previewUrl; attempt++) {
+                const job = (await store.listExecutions(sessionId)).find(
+                  (e) => e.definitionId === 'shell.command' && e.status === 'running',
+                );
+                if (job)
+                  previewUrl =
+                    (
+                      await store.listExecutionOutput({ executionId: job.id, afterSeq: '0' })
+                    ).items[0]?.content.trim() ?? '';
+                if (!previewUrl) await Bun.sleep(20);
+              }
+              expect(previewUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}\/$/);
+              expect(await (await fetch(previewUrl)).text()).toBe('preview');
+              yield {
+                type: 'tool_call',
+                id: crypto.randomUUID(),
+                name: 'terminate_session',
+                arguments: JSON.stringify({ session_id: session }),
               };
               yield { ...finish, reason: 'tool_calls' };
             } else yield finish;
-          },
-        };
-        const reviewer: ModelAdapter = {
-          async *stream(request, { signal }) {
-            const payload = JSON.parse(
-              request.messages.find((message) => message.role === 'user')!.content,
-            );
-            const step = scripts.find((value) => value.command === payload.operation.input.command);
-            expect(step).toBeDefined();
-            expect(payload.operation.kind).toBe('tool');
-            expect(payload.material.directScripts).toMatchObject([
-              { path: step!.script, text: step!.text, complete: true },
-            ]);
-            if (reviews.length === 0) {
-              expect(readdirSync(stateRoot)).toEqual([]);
-              expect(readFileSync(join(workspace, '.git/index'))).toEqual(indexBefore);
-              expect(existsSync(join(workspace, 'helper-ran.txt'))).toBeFalse();
-            }
-            reviews.push(step!.name);
-            if (step!.name === 'timed-out') {
-              await lateReview;
-              expect(signal.aborted).toBeTrue();
-              lateAnswerAttempted = true;
-            }
-            yield {
-              type: 'text_delta',
-              text: JSON.stringify({
-                risk: step!.risk,
-                authorization: 'medium',
-                scopeMatch: step!.name === 'denied' ? 'exceeded' : 'matched',
-                reason: 'Controlled risk classification.',
-              }),
-            };
-            yield finish;
           },
         };
         const store = await openSqliteStore(profile);
@@ -268,7 +276,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           },
           resolveRunConfiguration: async (input) => {
             const selected = await host.resolveRunConfiguration!(input);
-            if (!selected.authorizationCheck) throw Error('missing reviewer');
+            expect(selected.authorizationCheck).toBeUndefined();
             const request = {
               modelId: selected.modelId!,
               requestId: 'probe',
@@ -279,19 +287,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               maxOutputTokens: 32,
               reasoningEffort: 'high',
             });
-            const reviewerSettings =
-              selected.authorizationCheck.model.describeRequest?.(request).settings;
-            expect(reviewerSettings).toMatchObject({ reasoningEffort: 'low' });
-            expect(reviewerSettings).not.toHaveProperty('maxOutputTokens');
-            return {
-              ...selected,
-              model: business,
-              authorizationCheck: {
-                ...selected.authorizationCheck,
-                model: reviewer,
-                timeoutMs: 2000,
-              },
-            };
+            return { ...selected, model: business };
           },
         });
         host.permissionManagement?.(runtime);
@@ -328,79 +324,76 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           });
           const deadline = Date.now() + 40000;
           while (Date.now() < deadline) {
-            expect(
-              (await store.listInteractions({ expectedStoreId, sessionId, state: 'pending' }))
-                .interactions,
-            ).toHaveLength(0);
+            for (const card of (
+              await store.listInteractions({ expectedStoreId, sessionId, state: 'pending' })
+            ).interactions) {
+              if (answers.has(card.id)) continue;
+              const script = scripts[answers.size]!;
+              expect(card.kind).toBe('approval');
+              expect(JSON.stringify(card.request)).toContain(script.filename);
+              expect(existsSync(join(workspace, script.name + '.txt'))).toBeFalse();
+              if (!answers.size) {
+                expect(readdirSync(stateRoot)).toEqual([]);
+                expect(readFileSync(join(workspace, '.git/index'))).toEqual(indexBefore);
+                expect(existsSync(join(workspace, 'helper-ran.txt'))).toBeFalse();
+              }
+              answers.add(card.id);
+              await runtime.answerInteraction({
+                ...identity,
+                commandId: crypto.randomUUID(),
+                presentationSessionId: sessionId,
+                interactionId: card.id,
+                expectedRevision: card.revision,
+                answer:
+                  answers.size === 1
+                    ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+                    : { kind: 'approval', decision: 'deny' },
+              });
+            }
             if ((await store.getView(sessionId)).runs.some((run) => !run.isActive)) break;
             await Bun.sleep(10);
           }
           expect((await store.getView(sessionId)).runs.every((run) => !run.isActive)).toBeTrue();
-          expect(reviews.slice(0, scripts.length)).toEqual(scripts.map((step) => step.name));
-          // Review preparation shares the deadline, so the single retry may not fit.
-          const retries = reviews.slice(scripts.length);
-          expect(retries.length).toBeLessThanOrEqual(1);
-          expect(retries.every((name) => name === 'timed-out')).toBeTrue();
+          expect(answers.size).toBe(scripts.length);
           expect(readFileSync(join(workspace, 'ordinary.txt'), 'utf8').trim()).toBe('ordinary');
           expect(existsSync(join(workspace, 'denied.txt'))).toBeFalse();
-          expect(existsSync(join(workspace, 'critical.txt'))).toBeFalse();
-          expect(existsSync(join(workspace, 'timed-out.txt'))).toBeFalse();
+          expect(existsSync(join(workspace, 'another.txt'))).toBeFalse();
+          expect(existsSync(join(workspace, 'repeated.txt'))).toBeFalse();
           const executions = await store.listExecutions(sessionId);
-          const tools = executions.filter(
-            (execution) => execution.definitionId === 'shell.execute',
+          expect(
+            executions.some(
+              (e) => e.definitionId === 'authorization.check' || e.authorization?.check,
+            ),
+          ).toBeFalse();
+          const jobs = executions.filter(
+            (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
           );
-          expect(tools.slice(-4).map((execution) => execution.status)).toEqual([
-            'failed',
-            'failed',
-            'failed',
-            'succeeded',
+          expect(jobs.map((execution) => execution.status)).toEqual([
+            ...Array(reads.length + 3).fill('succeeded'),
+            'cancelled',
           ]);
-          const timedOut = tools.at(-2)!;
-          expect(timedOut).toMatchObject({
-            authorization: { dispatched: false, check: { decision: 'unavailable' } },
-            result: {
-              details: {
-                code: 'authorization_check_timeout',
-                adapterAttempted: false,
-                dispatchCommitted: false,
-                authorizationCheck: { decision: 'timeout' },
-              },
-            },
-          });
           expect(
-            (await store.listInteractions({ expectedStoreId, sessionId })).interactions,
-          ).toHaveLength(0);
-          const checkId = timedOut.authorization!.check!.executionId;
-          const stoppedCheck = await store.getExecution(checkId);
-          expect(stoppedCheck).toMatchObject({
-            status: 'failed',
-            result: { code: 'authorization_check_timeout' },
-          });
-          releaseLateReview();
-          const lateDeadline = Date.now() + 3000;
-          while (!lateAnswerAttempted && Date.now() < lateDeadline) await Bun.sleep(10);
-          expect(lateAnswerAttempted).toBeTrue();
-          expect(await store.getExecution(checkId)).toEqual(stoppedCheck);
-          const jobs = executions.filter((execution) => execution.definitionId === 'shell.command');
-          expect(jobs.some((job) => job.parentExecutionId === timedOut.id)).toBeFalse();
-          for (const job of jobs.slice(reads.length, -1)) {
-            expect(job.authorization?.policy).toMatchObject({
-              reason: 'parent_review',
-              sourceExecutionId: job.parentExecutionId,
-            });
-            expect(job.authorization?.policy?.checkExecutionId).toBeDefined();
-          }
-          expect(jobs.map((execution) => execution.status)).toEqual(
-            Array(reads.length + 2).fill('succeeded'),
-          );
-          expect(
-            [...jobs.slice(0, reads.length), jobs.at(-1)!].map((execution) => execution.reference),
+            [...jobs.slice(0, reads.length), jobs.at(-2)!].map((execution) => execution.reference),
           ).toEqual(
             Array.from({ length: reads.length + 1 }, () =>
               expect.objectContaining({
                 confinement: expect.objectContaining({ filesystem: 'read_only' }),
               }),
             ),
+          );
+          expect(jobs.at(-1)?.reference).toMatchObject({ executor: 'static_preview' });
+          expect(
+            await fetch(previewUrl).then(
+              () => true,
+              () => false,
+            ),
+          ).toBeFalse();
+          expect(jobs[reads.length]?.reference).toMatchObject({
+            executor: 'workspace_text',
+            path: 'notes.txt',
+          });
+          expect(readFileSync(join(workspace, 'notes.txt'), 'utf8')).toBe(
+            powerShell ? 'hello\r\n' : 'hello\n',
           );
           for (const [index, job] of jobs.entries()) {
             const expected = [
@@ -418,11 +411,19 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               .filter((chunk) => chunk.stream === 'stdout')
               .map((chunk) => chunk.content)
               .join('');
+            if (index === reads.length - 1) {
+              expect(text).toContain('## ');
+              expect(text).toContain('search-needle changed');
+              expect(text).toContain('package.json');
+              if (!powerShell) {
+                expect(text).toContain('inspection-fixture');
+                expect(text).not.toContain('not-selected');
+              }
+            }
             if (expected) expect(text, commands[index]).toContain(expected);
             expect(text).not.toContain('external-helper');
           }
         } finally {
-          releaseLateReview();
           await runtime.close();
           await store.close();
           await workspaceSerialLocks.close();
@@ -459,15 +460,14 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       writeFileSync(
         userConfigurationPath,
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'unused',
+          providers: {
+            local: {
+              type: 'openai-compatible',
               baseURL: 'http://127.0.0.1:9/v1',
+              models: { unused: {} },
             },
-          ],
+          },
+          agent: { model: 'local:unused' },
         }),
       );
       const { runner } = await windowsShellFixture();

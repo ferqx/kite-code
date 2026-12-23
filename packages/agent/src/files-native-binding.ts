@@ -37,7 +37,23 @@ interface NativeOwner {
   closeHandle(id: number): void;
   close(): void;
 }
+export function sandboxText(command: string, powerShell: boolean, major: number) {
+  return load().sandboxText?.(command, powerShell, major);
+}
+export function previewPlan(command: string) {
+  return load().previewPlan?.(command);
+}
+export function previewMime(path: string) {
+  return load().previewMime?.(path);
+}
 interface Binding {
+  previewPlan?(command: string): { directory: string; port?: number } | null;
+  previewMime?(path: string): string | null;
+  sandboxText?(
+    command: string,
+    powerShell: boolean,
+    major: number,
+  ): { path: string; content: string } | null;
   backendVersion(): string;
   NativeFiles: new (
     root: string,

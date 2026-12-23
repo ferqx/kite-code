@@ -26,6 +26,8 @@ import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { readNativeSearchPermission } from '../../src/permission-configuration';
 import { createPermissionManagement } from '../../src/permission-management';
+import { routeId } from '../../src/user-configuration';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 async function until<T>(read: () => Promise<T | null>) {
   const deadline = Date.now() + 5000;
@@ -158,29 +160,21 @@ async function fixture(
       undefined,
     );
   const configurationPath = join(profile.profilePath, 'config.jsonc');
+  const local = localModelConfiguration(`http://127.0.0.1:${provider.port}/v1`, {
+    tools: options.ordinarySearch
+      ? ['web.search']
+      : scenario
+        ? ['files.read', 'files.write']
+        : ['files.write'],
+  });
   const configuration = {
-    modelId: 'local',
-    models: [
-      {
-        id: 'local',
-        provider: 'compatible',
-        model: 'local',
-        baseURL: `http://127.0.0.1:${provider.port}/v1`,
-      },
+    ...local,
+    providers: {
+      ...local.providers,
       ...(options.ordinarySearch
-        ? [
-            {
-              id: 'unselected',
-              provider: 'deepseek',
-              providerName: 'owned-search',
-              model: 'unused',
-              baseURL: 'https://api.deepseek.com',
-              credentialRef: searchRef,
-            },
-          ]
-        : []),
-    ],
-    tools: scenario ? [{ id: 'files.read' }, { id: 'files.write' }] : [{ id: 'files.write' }],
+        ? { 'owned-search': { type: 'deepseek', credentialRef: searchRef, models: { unused: {} } } }
+        : {}),
+    },
   };
   writeFileSync(configurationPath, JSON.stringify(configuration));
   let policy: PermissionPolicySnapshot = {
@@ -188,7 +182,7 @@ async function fixture(
     workspaceTrust: trusted,
     revision: 'host-1',
     allowed: [
-      { kind: 'model', definitionId: 'local', definitionVersion: '1' },
+      { kind: 'model', definitionId: routeId('local', 'local'), definitionVersion: '1' },
       { kind: 'tool', definitionId: 'files.write', definitionVersion: '3' },
       { kind: 'tool', definitionId: 'files.read', definitionVersion: '5' },
     ],
@@ -212,7 +206,7 @@ async function fixture(
           }) as typeof fetch,
         }
       : {}),
-    // These scenarios intentionally exercise the retained custom task-review contract.
+    // These scenarios intentionally exercise the retained host policy contract.
     ...(options.customTaskReview
       ? {
           authorizationCheck: {
@@ -266,7 +260,7 @@ async function fixture(
     permissions: host.permissions!,
     resolveRunConfiguration: async (input) => {
       const binding = await host.resolveRunConfiguration!(input);
-      if (!afterFinalToolAuthorization && !options.forceConfirmation) return binding;
+      if (!afterFinalToolAuthorization && !options.forceConfirmation && !scenario) return binding;
       let toolAuthorizations = 0;
       return {
         ...binding,
@@ -275,8 +269,25 @@ async function fixture(
             const decision = await binding.permissions!.authorize(request);
             if (request.kind === 'tool' && ++toolAuthorizations === 2)
               await afterFinalToolAuthorization?.();
-            if (options.forceConfirmation && request.kind === 'tool' && decision.check)
-              return { ...decision, check: { ...decision.check, requireApproval: true } };
+            if (scenario && request.definitionId === 'files.write' && decision.allowed)
+              return { ...decision, allowed: false, reason: 'project_read_only' };
+            if (
+              options.forceConfirmation &&
+              request.kind === 'tool' &&
+              decision.allowed &&
+              (
+                await management.readMode({
+                  expectedStoreId,
+                  subjectId: 'owner',
+                  sessionId: request.sessionId,
+                })
+              ).mode === 'auto'
+            )
+              return {
+                ...decision,
+                allowed: false,
+                approval: { request: { title: 'Owner confirmation' } },
+              };
             return decision;
           },
         },
@@ -407,7 +418,7 @@ async function fixture(
   };
 }
 
-test('custom task-review keeps a rejected project placeholder write undispatched while the real SDK continues read-only to its answer', async () => {
+test('host policy keeps a rejected project placeholder write undispatched while the real SDK continues read-only to its answer', async () => {
   const f = await fixture('auto', true, false, undefined, undefined, 'readonly-auto-reject', {
     customTaskReview: true,
   });
@@ -425,15 +436,13 @@ test('custom task-review keeps a rejected project placeholder write undispatched
     ]);
     const write = tools.find((row) => row.definitionId === 'files.write')!;
     expect(write.status).toBe('failed');
-    expect(write.authorization).toMatchObject({
-      dispatched: false,
-      check: { decision: 'reject', reason: f.rejectionReason },
-    });
+    expect(write.authorization?.dispatched).toBe(false);
+    expect(write.authorization?.check).toBeUndefined();
     expect(write.result).toMatchObject({
       outcome: 'failed',
       details: {
         code: 'permission_denied',
-        reason: f.rejectionReason,
+        reason: 'project_read_only',
         adapterAttempted: false,
         dispatchCommitted: false,
       },
@@ -442,7 +451,7 @@ test('custom task-review keeps a rejected project placeholder write undispatched
       tools.filter((row) => row.definitionId === 'files.read').map((row) => row.status),
     ).toEqual(['succeeded', 'succeeded']);
     expect(readFileSync(join(f.workspace, f.projectFile), 'utf8')).toBe(f.projectBytes);
-    expect(f.authReviews).toHaveLength(1);
+    expect(f.authReviews).toHaveLength(0);
     expect(
       tools
         .filter((row) => row.definitionId === 'files.read')
@@ -457,7 +466,7 @@ test('custom task-review keeps a rejected project placeholder write undispatched
     expect(
       recovery.find((message) => message.role === 'tool' && message.tool_call_id === 'call-2')
         ?.content,
-    ).toContain(f.rejectionReason);
+    ).toContain('current permissions');
     expect(
       recovery.find((message) => message.role === 'tool' && message.tool_call_id === 'call-2')
         ?.content,
@@ -465,11 +474,6 @@ test('custom task-review keeps a rejected project placeholder write undispatched
     expect(
       (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
     ).toHaveLength(0);
-    expect(
-      await f.store.getCommand(
-        `authorization-check-decline-${write.authorization!.check!.executionId}`,
-      ),
-    ).toBeNull();
     expect(
       view.messages.some(
         (message) => message.role === 'assistant' && message.content.includes('低代码协议包'),
@@ -565,7 +569,7 @@ test('current workspace trust and injected trust ceilings independently block to
   }
 }, 15000);
 
-test('custom task-review and trusted injected policies follow a live root mode change in the original pending Run', async () => {
+test('host policy and trusted injected policies follow a live root mode change in the original pending Run', async () => {
   for (const injected of ['default', 'policy', 'permissions']) {
     const f = await fixture(
       injected === 'default' ? null : 'auto',
@@ -593,19 +597,14 @@ test('custom task-review and trusted injected policies follow a live root mode c
       expect(card.state).toBe('cancelled');
       expect(card.answer).toBeNull();
       expect(f.requests).toHaveLength(2);
-      expect(f.authReviews).toHaveLength(1);
+      expect(f.authReviews).toHaveLength(0);
     } finally {
       await f.close();
     }
   }
 }, 15000);
 
-test('custom task-review Run keeps actual selected definitions across JSONC disable, while current programmatic policy narrowing blocks its old card', async () => {
-  const askUser = { id: 'ask_user', version: '1', extensionId: 'builtin.ask-user' };
-  const mcp = [
-    { id: 'mcp.sources.list', version: '1', extensionId: 'builtin.mcp.sources' },
-    { id: 'mcp.connect', version: '1', extensionId: 'builtin.mcp' },
-  ];
+test('host policy Run keeps actual selected definitions across JSONC disable, while current programmatic policy narrowing blocks its old card', async () => {
   for (const revoke of [false, true]) {
     const f = await fixture('auto', true, false, undefined, undefined, undefined, {
       customTaskReview: true,
@@ -614,11 +613,17 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
     try {
       await f.run();
       const card = await f.pending();
-      expect(f.authReviews).toHaveLength(1);
+      expect(f.authReviews).toHaveLength(0);
       const originalRun = (await f.store.getView('s')).runs.find(
         (run) => run.rootWorkCommandId === 'work',
       )!;
-      writeFileSync(f.configurationPath, JSON.stringify({ ...f.configuration, tools: [] }));
+      writeFileSync(
+        f.configurationPath,
+        JSON.stringify({
+          ...f.configuration,
+          agent: { ...f.configuration.agent, tools: { mode: 'selected', include: [] } },
+        }),
+      );
       if (revoke) f.policy = { ...f.policy, workspaceTrust: false };
       await f.approve(card);
       await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
@@ -630,7 +635,7 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
       const oldRun = await f.store.getRun(originalRun.id);
       expect(oldRun?.configuration).toEqual(originalRun.configuration);
       expect(oldRun?.configuration).toMatchObject({
-        tools: [askUser, { id: 'files.write', version: '3', extensionId: 'builtin.files' }, ...mcp],
+        tools: [{ id: 'files.write', version: '3', extensionId: 'builtin.files' }],
       });
       await f.run('new-work', 'New task: explicit file task');
       const command = await f.runtime.waitForCommand('new-work', { timeoutMs: 5000 });
@@ -655,7 +660,7 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
       });
       expect(newRun.status).toBe('completed');
       expect(newRun.configuration).toMatchObject({
-        tools: [askUser, ...mcp],
+        tools: [],
       });
       const originalWrite = view.executions.find(
         (row) => row.runId === originalRun.id && row.definitionId === 'files.write',
@@ -759,7 +764,7 @@ test.each([
   ['token=synthetic-fixture-only', 0],
   ['{"api_key":"synthetic-fixture-only"}', 0],
   ['100% complete token%3Dsynthetic-fixture-only', 0],
-  ['仅限内部：项目进度', 1],
+  ['仅限内部：项目进度', 0],
 ] as const)(
   'Auto holds sensitive search before dispatch: %s',
   async (query, reviews) => {
@@ -771,16 +776,6 @@ test.each([
     try {
       await setManaged(f, 'auto');
       await f.run('search', 'Find sources');
-      if (reviews) {
-        await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
-        expect(f.searchQueries).toEqual([]);
-        expect(f.authReviews).toHaveLength(1);
-        expect(JSON.stringify(f.authReviews[0])).toContain(query);
-        expect(
-          (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
-        ).toHaveLength(0);
-        return;
-      }
       const card = await f.pending();
       expect(card.definitionId).toBe('web.search');
       expect(f.searchQueries).toEqual([]);
@@ -879,7 +874,7 @@ test('default Runtime freshly reads durable Accept Edits and actual trusted scop
   }
 }, 15000);
 
-test('durable trust revocation invalidates custom task-review Auto host-required card while injected hosts retain user mode control', async () => {
+test('durable trust revocation invalidates host policy Auto host-required card while injected hosts retain user mode control', async () => {
   const f = await fixture(null, true, false, undefined, undefined, undefined, {
     customTaskReview: true,
     forceConfirmation: true,
@@ -888,7 +883,7 @@ test('durable trust revocation invalidates custom task-review Auto host-required
     const identity = await setManaged(f, 'auto');
     await f.run();
     const card = await f.pending();
-    expect(f.authReviews).toHaveLength(1);
+    expect(f.authReviews).toHaveLength(0);
     expect(existsSync(join(f.workspace, 'output.txt'))).toBe(false);
     const trust = await f.management.readTrust({ ...identity, workspaceId: 'w' });
     await f.management.setTrust({
@@ -1087,7 +1082,7 @@ test('default and injected hosts apply HTTP tightening before final dispatch in 
       }
       await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
       expect(readFileSync(output, 'utf8')).toBe('exact first');
-      expect(f.authReviews).toHaveLength(1);
+      expect(f.authReviews).toHaveLength(0);
       expect(
         (
           await f.management.readMode({

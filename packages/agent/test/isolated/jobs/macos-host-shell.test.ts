@@ -192,6 +192,111 @@ function options(full = false) {
   };
 }
 macTest(
+  'public network Job reaches only its own authenticated proxy and cannot contact local services',
+  async () => {
+    const secret = join(root, 'outside-network-job.txt');
+    writeFileSync(secret, 'private');
+    let reached = 0;
+    const local = createServer((client) => {
+      reached++;
+      client.destroy();
+    });
+    await new Promise<void>((resolve) => local.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = local.address() as { port: number };
+      const job = createMacosHostShellJob({
+        ...options(),
+        publicNetworkOnly: true,
+        executionScope: { filesystem: 'workspace_write', network: 'internet' },
+      });
+      const events = await run(
+        job,
+        `set -e
+test -n "$https_proxy"
+if /bin/cat ${quote(secret)}; then exit 3; fi
+if /usr/bin/curl -q --noproxy '*' -s --max-time 2 http://127.0.0.1:${port}/; then exit 2; fi
+code=$(/usr/bin/curl -q --proxy "$https_proxy" --noproxy '' --max-time 3 -s -o /dev/null -w '%{http_connect}' https://127.0.0.1/ || true)
+printf 'proxy=%s' "$code"
+test "$code" = 403`,
+      );
+      expect(terminal(events).result.outcome, JSON.stringify(events).slice(0, 480)).toBe(
+        'succeeded',
+      );
+      expect(reached).toBe(0);
+    } finally {
+      local.close();
+    }
+  },
+  20000,
+);
+
+macTest(
+  'verified workspace reads confine descendants and allow private temp writes only',
+  async () => {
+    const job = createMacosHostShellJob({
+      ...options(),
+      workspaceReadOnly: true,
+      executionScope: { filesystem: 'workspace_write', network: 'none' },
+    });
+    const outside = join(root, 'outside');
+    const target = join(workspace, 'readonly-unexpected');
+    const events = await run(
+      job,
+      [
+        '/bin/cat tree.c >/dev/null || exit 1',
+        'printf temp > "$TMPDIR/probe" || exit 2',
+        `if /bin/cat ${quote(outside)}; then exit 3; fi`,
+        `if /bin/sh -c ${quote('printf unexpected > ' + quote(target))}; then exit 4; fi`,
+        'printf isolated',
+      ].join('\n'),
+    );
+    expect(terminal(events).result.outcome, JSON.stringify(events).slice(0, 900)).toBe('succeeded');
+    expect(existsSync(target)).toBe(false);
+    expect(JSON.stringify(events)).not.toContain('broad host read');
+  },
+  20000,
+);
+
+macTest(
+  'scratch-only launch isolates file reads, writes and descendants',
+  async () => {
+    const scratch = new ShellScratch();
+    const directory = scratch.directory('owned', workspace, tempBase).root.canonical;
+    const job = createMacosHostShellJob({
+      ...options(),
+      scratch,
+      cwd: directory,
+      workspaceRoot: workspace,
+      scratchOnly: true,
+      executionScope: { filesystem: 'workspace_write', network: 'none' },
+    });
+    try {
+      const outside = join(root, 'outside');
+      const target = join(workspace, 'unexpected-write');
+      const events = await run(
+        job,
+        [
+          'printf saved > draft || exit 1',
+          'test "$(cat draft)" = saved || exit 2',
+          `if /bin/cat ${quote(outside)}; then exit 3; fi`,
+          `if /bin/sh -c ${quote('printf unexpected > ' + quote(target))}; then exit 4; fi`,
+          'printf isolated',
+        ].join('\n'),
+      );
+      expect(terminal(events).result.outcome, JSON.stringify(events).slice(0, 600)).toBe(
+        'succeeded',
+      );
+      expect(existsSync(target)).toBe(false);
+      expect(JSON.stringify(events)).not.toContain('broad host read');
+      expect(readFileSync(join(directory, 'draft'), 'utf8')).toBe('saved');
+    } finally {
+      await scratch.dispose();
+    }
+  },
+  20000,
+);
+
+macTest(
   'scratch survives a failed Job and only the verified result reaches the workspace',
   async () => {
     const scratch = new ShellScratch();

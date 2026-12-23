@@ -468,7 +468,6 @@ export async function dispatchLiveControl(
       await this.extensionHost.run(command, live.owner, controller, undefined, 'live-control', {
         runId,
         context: reviewContext,
-        authorizationCheck: lease.binding.authorizationCheck,
         retain: lease.retain,
         assertFresh,
         dispatched: () => {

@@ -13,7 +13,10 @@ import { launchPairedService } from '@kite-ai/service/paired';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 import { ptyDeadline } from '../fixtures/tui-pty';
 
@@ -27,11 +30,6 @@ test('built Service and actual PTY permission controls preserve exact grants and
   privateDirectory(evidence);
   privateDirectory(workspace);
   privateDirectory(profile.profilePath);
-  // This fixture asserts English labels independently of the host device locale.
-  privateDirectory(join(profile.profilePath, 'ui'));
-  writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-    mode: 0o600,
-  });
   let calls = 0,
     reviewCalls = 0;
   let passed = false;
@@ -119,7 +117,12 @@ test('built Service and actual PTY permission controls preserve exact grants and
         results.length === 0
           ? {
               name: 'exec_command',
-              input: { wait_ms: 0, cmd: "printf 'owned\\n' >> effects", background: true },
+              input: {
+                wait_ms: 0,
+                cmd: "printf 'owned\\n' >> effects",
+                filesystem: 'full_access',
+                network: 'none',
+              },
             }
           : observed?.status !== 'succeeded'
             ? { name: 'poll_command', input: { session_id: started.session_id, wait_ms: 4000 } }
@@ -148,16 +151,11 @@ test('built Service and actual PTY permission controls preserve exact grants and
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        tools: ['shell.execute', 'shell.read'].map((id) => ({ id, definitionVersion: '1' })),
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
+        ui: { language: 'en-US' },
+        ...localModelConfiguration(provider.url.href + 'v1', {
+          id: 'fixed',
+          tools: ['shell.execute', 'shell.read'],
+        }),
       }),
       { mode: 0o600 },
     );
@@ -315,8 +313,7 @@ test('built Service and actual PTY permission controls preserve exact grants and
 
     expect(readFileSync(join(workspace, 'effects'), 'utf8')).toBe('owned\nowned\nowned\n');
     expect(calls).toBe(10);
-    // All four tasks reach review. The saved grant answers the second handoff only.
-    expect(reviewCalls).toBe(4);
+    expect(reviewCalls).toBe(0);
     const db = new Database(profile.databasePath, { readonly: true });
     try {
       expect(

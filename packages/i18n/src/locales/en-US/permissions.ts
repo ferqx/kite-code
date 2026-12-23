@@ -7,9 +7,9 @@ export default {
   'accept_editsMenuLabel': 'Workspace edits',
   'accept_editsDetail':
     'Read and edit workspace files. Accessing other files or the internet requires approval.',
-  'autoLabel': 'Auto-review',
-  'autoMenuLabel': 'Auto-review',
-  'autoDetail': 'Read and edit verified workspace files. The model reviews external changes.',
+  'autoLabel': 'Auto-execute',
+  'autoMenuLabel': 'Auto-execute',
+  'autoDetail': 'Run verified workspace operations directly. Ask for additional permissions.',
   'fullLabel': 'Full access',
   'fullMenuLabel': 'Full access',
   'fullDetail':

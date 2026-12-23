@@ -108,20 +108,46 @@ impl TransientStrictAppContainerProfile {
         self.sid
     }
 
+    pub fn verify_offline_child(
+        &self,
+        process: windows::Win32::Foundation::HANDLE,
+    ) -> Result<(), String> {
+        if self.network() != StrictAppContainerNetwork::Off {
+            return Err("strict_profile_not_offline".into());
+        }
+        crate::restricted_token::verify_offline_container(process, self.sid)
+            .map_err(|_| "strict_profile_token_mismatch".to_owned())
+    }
+
     pub fn network(&self) -> StrictAppContainerNetwork {
         self.plan.network
     }
 }
 
+impl TransientStrictAppContainerProfile {
+    pub fn finish(mut self) -> Result<(), String> {
+        let name = wide(&self.plan.name);
+        unsafe { DeleteAppContainerProfile(PCWSTR(name.as_ptr())) }
+            .map_err(|error| format!("strict_appcontainer_profile_cleanup_failed: {error}"))?;
+        self.release_sid();
+        Ok(())
+    }
+
+    fn release_sid(&mut self) {
+        unsafe {
+            let _ = FreeSid(self.sid);
+        }
+        self.sid = PSID(ptr::null_mut());
+    }
+}
 impl Drop for TransientStrictAppContainerProfile {
     fn drop(&mut self) {
-        let name = wide(&self.plan.name);
-        unsafe {
-            let _ = DeleteAppContainerProfile(PCWSTR(name.as_ptr()));
-            if !self.sid.0.is_null() {
-                let _ = FreeSid(self.sid);
-                self.sid = PSID(ptr::null_mut());
+        if !self.sid.0.is_null() {
+            let name = wide(&self.plan.name);
+            unsafe {
+                let _ = DeleteAppContainerProfile(PCWSTR(name.as_ptr()));
             }
+            self.release_sid();
         }
     }
 }
@@ -129,20 +155,20 @@ impl Drop for TransientStrictAppContainerProfile {
 /// Invocation-scoped direct-Workspace ACL grants for the strict profile.
 /// The profile is never retained beyond this lease. Callers must drop the
 /// lease only after the AppContainer Job has confirmed zero active processes.
-pub struct StrictAppContainerAclLease {
-    sid: PSID,
+pub struct StrictAppContainerAclLease<'a> {
+    profile: &'a TransientStrictAppContainerProfile,
     granted: Vec<String>,
 }
 
-impl StrictAppContainerAclLease {
+impl<'a> StrictAppContainerAclLease<'a> {
     pub fn acquire(
-        profile: &TransientStrictAppContainerProfile,
+        profile: &'a TransientStrictAppContainerProfile,
         workspace_root: &str,
         runtime_root: &str,
         shell_runtime_root: &str,
     ) -> Result<Self, String> {
         let mut lease = Self {
-            sid: profile.sid(),
+            profile,
             granted: Vec::new(),
         };
         for (path, access) in [
@@ -150,7 +176,7 @@ impl StrictAppContainerAclLease {
             (runtime_root, RUNTIME_ALLOW),
             (shell_runtime_root, GENERIC_READ | GENERIC_EXECUTE),
         ] {
-            if let Err(error) = acl::grant_access(path, lease.sid, access) {
+            if let Err(error) = acl::grant_access(path, lease.profile.sid(), access) {
                 let cleanup = lease.finish();
                 return Err(match cleanup {
                     Ok(()) => format!("strict_appcontainer_acl_grant_failed: {error}"),
@@ -167,7 +193,7 @@ impl StrictAppContainerAclLease {
     pub fn finish(&mut self) -> Result<(), String> {
         let mut failures = Vec::new();
         for path in self.granted.drain(..).rev() {
-            if let Err(error) = acl::revoke_access(&path, self.sid) {
+            if let Err(error) = acl::revoke_access(&path, self.profile.sid()) {
                 failures.push(error.to_string());
             }
         }
@@ -182,7 +208,7 @@ impl StrictAppContainerAclLease {
     }
 }
 
-impl Drop for StrictAppContainerAclLease {
+impl Drop for StrictAppContainerAclLease<'_> {
     fn drop(&mut self) {
         let _ = self.finish();
     }
@@ -237,15 +263,12 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
-    use windows::Win32::Security::{
-        GetTokenInformation, TokenCapabilities, TokenIsAppContainer, SECURITY_CAPABILITIES,
-        TOKEN_GROUPS, TOKEN_QUERY,
-    };
+    use windows::Win32::Security::SECURITY_CAPABILITIES;
     use windows::Win32::System::JobObjects::AssignProcessToJobObject;
     use windows::Win32::System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
-        OpenProcessToken, ResumeThread, UpdateProcThreadAttribute, WaitForSingleObject,
-        CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT, INFINITE, LPPROC_THREAD_ATTRIBUTE_LIST,
+        ResumeThread, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED,
+        CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
         PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTUPINFOEXW,
     };
 
@@ -277,7 +300,7 @@ mod tests {
         assert_eq!(profile.name(), name);
         assert_eq!(profile.network(), StrictAppContainerNetwork::Off);
         assert!(!profile.sid().0.is_null());
-        drop(profile);
+        profile.finish().unwrap();
     }
 
     #[test]
@@ -301,9 +324,25 @@ mod tests {
             &path_string(&shell),
         )
         .unwrap();
+        for path in [&workspace, &runtime, &shell] {
+            assert!(acl::has_ace_for_sid(
+                &path_string(path),
+                profile.sid(),
+                acl::ACCESS_ALLOWED_ACE_TYPE
+            )
+            .unwrap());
+        }
         lease.finish().unwrap();
         drop(lease);
-        drop(profile);
+        for path in [&workspace, &runtime, &shell] {
+            assert!(!acl::has_ace_for_sid(
+                &path_string(path),
+                profile.sid(),
+                acl::ACCESS_ALLOWED_ACE_TYPE
+            )
+            .unwrap());
+        }
+        profile.finish().unwrap();
         remove_dir_all(root).unwrap();
     }
 
@@ -313,8 +352,41 @@ mod tests {
         let plan = strict_profile_plan(&invocation, StrictAppContainerNetwork::Off).unwrap();
         let profile = TransientStrictAppContainerProfile::create(plan).unwrap();
         let system_root = std::env::var("SystemRoot").expect("SystemRoot is available on Windows");
-        let executable = format!(r"{system_root}\System32\cmd.exe");
-        let command = format!(r#""{executable}" /d /c exit 0"#);
+        let root = std::env::temp_dir().join(format!("kite-offline-{invocation}"));
+        std::fs::create_dir(&root).unwrap();
+        let workspace = root.join("workspace");
+        let shell = root.join("shell");
+        let runtime = root.join("runtime");
+        for path in [&workspace, &shell, &runtime] {
+            std::fs::create_dir(path).unwrap();
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        // Establish positive controls outside the sandbox before testing denial.
+        let control = std::net::TcpStream::connect(address).unwrap();
+        drop(listener.accept().unwrap());
+        drop(control);
+        listener.set_nonblocking(true).unwrap();
+        std::fs::write(root.join("outside.txt"), "outside").unwrap();
+        let mut lease = StrictAppContainerAclLease::acquire(
+            &profile,
+            &path_string(&workspace),
+            &path_string(&runtime),
+            &path_string(&shell),
+        )
+        .unwrap();
+        let binary = shell.join("probe.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &binary).unwrap();
+        std::fs::write(workspace.join("endpoint"), address.to_string()).unwrap();
+        let executable = wide(&path_string(&binary));
+        let cwd = wide(&path_string(&workspace));
+        let environment = wide(&format!(
+            "KITE_STRICT_PROBE={invocation}\0SystemRoot={system_root}\0"
+        ));
+        let command = format!(
+            r#""{}" --ignored --exact appcontainer_profile::tests::offline_child_probe --test-threads=1"#,
+            binary.display()
+        );
         let mut command_w = wide(&command);
         let mut bytes = 0usize;
         unsafe {
@@ -328,7 +400,7 @@ mod tests {
         assert!(bytes > 0, "attribute-list size query failed: {}", unsafe {
             GetLastError().0
         });
-        let mut storage = vec![0u8; bytes];
+        let mut storage = vec![0usize; bytes.div_ceil(std::mem::size_of::<usize>())];
         let attributes = LPPROC_THREAD_ATTRIBUTE_LIST(storage.as_mut_ptr().cast::<c_void>());
         unsafe { InitializeProcThreadAttributeList(attributes, 1, 0, &mut bytes) }
             .expect("initialize attribute list");
@@ -359,14 +431,14 @@ mod tests {
         let mut process = PROCESS_INFORMATION::default();
         let created = unsafe {
             CreateProcessW(
-                None,
+                PCWSTR(executable.as_ptr()),
                 PWSTR(command_w.as_mut_ptr()),
                 None,
                 None,
                 false,
-                CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
-                None,
-                PCWSTR::null(),
+                CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                Some(environment.as_ptr().cast()),
+                PCWSTR(cwd.as_ptr()),
                 &startup.StartupInfo,
                 &mut process,
             )
@@ -377,55 +449,122 @@ mod tests {
         created.expect("create offline AppContainer process");
         assert_ne!(process.hProcess, HANDLE::default());
         assert_ne!(process.hThread, HANDLE::default());
-        let mut token = HANDLE::default();
-        unsafe { OpenProcessToken(process.hProcess, TOKEN_QUERY, &mut token) }
-            .expect("open AppContainer child token");
-        let mut is_appcontainer = 0u32;
-        let mut returned = 0u32;
-        unsafe {
-            GetTokenInformation(
-                token,
-                TokenIsAppContainer,
-                Some((&mut is_appcontainer as *mut u32).cast::<c_void>()),
-                std::mem::size_of::<u32>() as u32,
-                &mut returned,
-            )
-        }
-        .expect("query AppContainer child token");
-        let mut capability_storage = vec![0u8; std::mem::size_of::<TOKEN_GROUPS>()];
-        unsafe {
-            GetTokenInformation(
-                token,
-                TokenCapabilities,
-                Some(capability_storage.as_mut_ptr().cast::<c_void>()),
-                capability_storage.len() as u32,
-                &mut returned,
-            )
-        }
-        .expect("query offline AppContainer capabilities");
-        let capability_groups = unsafe { &*(capability_storage.as_ptr().cast::<TOKEN_GROUPS>()) };
-        assert_eq!(
-            capability_groups.GroupCount, 0,
-            "offline AppContainer child must carry no network capability",
-        );
-        unsafe {
-            let _ = CloseHandle(token);
-        }
-        assert_ne!(is_appcontainer, 0, "child must carry an AppContainer token");
-        let job = crate::job::create_job(1).expect("create strict AppContainer Job");
+        let job = crate::job::create_job(2).expect("create strict AppContainer Job");
         unsafe { AssignProcessToJobObject(job, process.hProcess) }
             .expect("assign AppContainer child to Job before resume");
+        if let Err(reason) = profile.verify_offline_child(process.hProcess) {
+            let _ = crate::job::terminate_job_and_confirm(job, 5000);
+            unsafe {
+                let _ = CloseHandle(process.hThread);
+                let _ = CloseHandle(process.hProcess);
+                let _ = CloseHandle(job);
+            }
+            panic!("{reason}");
+        }
         assert_ne!(unsafe { ResumeThread(process.hThread) }, u32::MAX);
-        assert_eq!(
-            unsafe { WaitForSingleObject(process.hProcess, INFINITE) }.0,
-            0
-        );
+        let wait = unsafe { WaitForSingleObject(process.hProcess, 15000) }.0;
+        let exit = crate::job::child_exit_code(process.hProcess);
+        let stopped = crate::job::terminate_job_and_confirm(job, 5000);
         unsafe {
             let _ = CloseHandle(process.hThread);
             let _ = CloseHandle(process.hProcess);
             let _ = CloseHandle(job);
         }
-        drop(profile);
+        assert!(stopped.confirmed());
+        for path in [&workspace, &runtime, &shell] {
+            assert!(acl::has_ace_for_sid(
+                &path_string(path),
+                profile.sid(),
+                acl::ACCESS_ALLOWED_ACE_TYPE
+            )
+            .unwrap());
+        }
+        lease.finish().unwrap();
+        drop(lease);
+        for path in [&workspace, &runtime, &shell] {
+            assert!(!acl::has_ace_for_sid(
+                &path_string(path),
+                profile.sid(),
+                acl::ACCESS_ALLOWED_ACE_TYPE
+            )
+            .unwrap());
+        }
+        profile.finish().unwrap();
+        let descendant = std::fs::read_to_string(workspace.join("descendant"));
+        let result = std::fs::read_to_string(workspace.join("success"));
+        let outside = std::fs::read_to_string(root.join("outside.txt"));
+        let created = root.join("forbidden.txt").exists();
+        remove_dir_all(root).unwrap();
+        assert_eq!(wait, 0);
+        assert_eq!(exit, Ok(0));
+        assert_eq!(result.unwrap(), invocation);
+        assert_eq!(descendant.unwrap(), invocation);
+        assert_eq!(outside.unwrap(), "outside");
+        assert!(!created);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    #[ignore = "executed only by the suspended zero-capability child"]
+    fn offline_child_probe() {
+        let Ok(id) = std::env::var("KITE_STRICT_PROBE") else {
+            return;
+        };
+        assert!(valid_invocation_name(&id));
+        unsafe {
+            let sid =
+                windows::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName(
+                    PCWSTR(wide(&id).as_ptr()),
+                )
+                .unwrap();
+            let proof = crate::restricted_token::verify_offline_container(
+                windows::Win32::System::Threading::GetCurrentProcess(),
+                sid,
+            );
+            let _ = FreeSid(sid);
+            proof.unwrap();
+        }
+        let work = std::env::current_dir().unwrap();
+        assert!(work.ends_with(format!("kite-offline-{id}/workspace")));
+        let root = work.parent().unwrap();
+        let address: std::net::SocketAddr = std::fs::read_to_string("endpoint")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(address.ip().is_loopback());
+        assert_eq!(
+            std::fs::read(root.join("outside.txt")).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            std::fs::File::create_new(root.join("forbidden.txt"))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert!(
+            std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(2))
+                .is_err()
+        );
+        if std::env::var_os("KITE_CHILD_DEPTH").is_some() {
+            std::fs::write("descendant", id).unwrap();
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "appcontainer_profile::tests::offline_child_probe",
+                "--test-threads=1",
+            ])
+            .env("KITE_CHILD_DEPTH", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::write("success", id).unwrap();
     }
 
     fn unique_test_suffix() -> u128 {

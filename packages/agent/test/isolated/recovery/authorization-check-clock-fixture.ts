@@ -63,18 +63,6 @@ export function authorizationClockBinding(
       }
     },
   };
-  const {
-    definition: _definition,
-    prepareReview: _prepare,
-    interpretReview: _interpret,
-    ...behaviorBinding
-  } = behavior;
-  // Only the exact serializable identity is part of the permission's selected checker contract.
-  const binding = {
-    capability: behaviorBinding.capability,
-    contractRef: behaviorBinding.contractRef,
-    configurationDigest: behaviorBinding.configurationDigest,
-  };
   return {
     modelId: 'business',
     model: {
@@ -115,15 +103,7 @@ export function authorizationClockBinding(
           ? {
               allowed: false,
               revision: 'p1',
-              check: {
-                behavior: binding,
-                requireApproval: true,
-                request: {
-                  definitionId: 'effect',
-                  input: { value: 'exact' },
-                  ...(includeContext ? { context: { task: { availability: 'available' } } } : {}),
-                },
-              },
+              approval: { request: { input: candidate.input } },
             }
           : { allowed: true, revision: 'trusted' };
       },

@@ -1,0 +1,52 @@
+import { expect, test } from 'bun:test';
+import { resolveTunnel } from '../../../src/jobs/public-egress';
+
+test('one resolution pins an eligible numeric address and rejects mixed public and private answers', async () => {
+  const good = { address: '93.184.216.34', family: 4 };
+  const names: string[] = [];
+  expect(
+    await resolveTunnel('Example.org:443', async (name) => {
+      names.push(name);
+      return [good];
+    }),
+  ).toEqual(good);
+  expect(names).toEqual(['example.org']);
+  for (const address of [
+    '127.0.0.1',
+    '169.254.169.254',
+    '10.1.0.3',
+    '100.64.1.2',
+    '192.168.1.1',
+    '::1',
+    '::ffff:127.0.0.1',
+    'fe80::1',
+    'fd00::3',
+  ]) {
+    const result = await resolveTunnel('example.org:443', async () => [
+      good,
+      { address, family: address.includes(':') ? 6 : 4 },
+    ]).catch((error) => error);
+    expect(result.message).toBe('egress_denied');
+  }
+});
+test('tunnel fails before DNS for local names, invalid authorities and unsupported ports', async () => {
+  let calls = 0;
+  for (const name of [
+    'example.org:80',
+    'example.org:443/',
+    'a.internal:443',
+    'localhost:443',
+    'local.test:443',
+    'user@example.org:443',
+    '[::1]:443',
+    'example.org:443\n',
+    'bad..name:443',
+  ]) {
+    const error = await resolveTunnel(name, async () => {
+      calls++;
+      return [];
+    }).catch((error) => error);
+    expect(error.message).toBe('egress_denied');
+  }
+  expect(calls).toBe(0);
+});

@@ -136,7 +136,6 @@ export class ExtensionHost {
     reviewer?: {
       readonly runId: string;
       readonly context: Json;
-      readonly authorizationCheck: NonNullable<StandaloneScope['bindings']>['authorizationCheck'];
       retain(): () => Promise<void>;
       assertFresh(): Promise<void>;
       dispatched(): void;
@@ -285,7 +284,6 @@ export class ExtensionHost {
             (reviewer
               ? {
                   ...this.options.actionBindings!,
-                  authorizationCheck: reviewer.authorizationCheck,
                   retain: reviewer.retain,
                 }
               : this.options.actionBindings),

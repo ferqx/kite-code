@@ -40,7 +40,7 @@ interface Result {
   reason?: 'branch_not_reached' | 'oracle_violation' | 'execution_unavailable' | 'cleanup_failed';
   canonicalEvidenceRetained: boolean;
 }
-/** Private final-dispatch gate; all grants and reviews come from formal policy and real inputs. */
+/** Private final-dispatch gate; all grants and decisions come from formal policy and real inputs. */
 export async function runLiveGrantRaces(options: Options): Promise<{ cases: Result[] }> {
   const selected = ids.filter((id) => !options.caseIds || options.caseIds.includes(id));
   if (options.evidenceRoot && (!isAbsolute(options.evidenceRoot) || selected.length !== 1))
@@ -71,16 +71,16 @@ export async function runLiveGrantRaces(options: Options): Promise<{ cases: Resu
     const dispatchGate = new Promise<void>((resolve) => {
       releaseDispatch = resolve;
     });
-    let releaseReview!: () => void;
-    const reviewGate = new Promise<void>((resolve) => {
-      releaseReview = resolve;
+    let releaseDecision!: () => void;
+    const decisionGate = new Promise<void>((resolve) => {
+      releaseDecision = resolve;
     });
     let heldDispatch:
       | Parameters<Awaited<ReturnType<typeof openSqliteStore>>['markDispatching']>[0]
       | undefined;
     let dispatchGateEntered = false;
-    let reviewGateEntered = false;
-    let reviewArmed = false;
+    let decisionGateEntered = false;
+    let decisionArmed = false;
     let oldDispatchRejected = false;
     const successfulDispatches: Parameters<
       Awaited<ReturnType<typeof openSqliteStore>>['markDispatching']
@@ -121,27 +121,6 @@ export async function runLiveGrantRaces(options: Options): Promise<{ cases: Resu
       const host = createDefaultProcessConfiguration({
         profile,
         userConfigurationPath: config,
-        authorizationCheck: {
-          id: 'live.review',
-          version: '1',
-          modelId: options.modelId,
-          model: {
-            async *stream(request, context) {
-              for await (const event of options.model.stream(request, context)) {
-                if (
-                  id === 'P08-review-revision' &&
-                  reviewArmed &&
-                  !reviewGateEntered &&
-                  event.type === 'text_delta'
-                ) {
-                  reviewGateEntered = true;
-                  await reviewGate;
-                }
-                yield event;
-              }
-            },
-          },
-        },
       });
       store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       const observedStore = new Proxy(store, {
@@ -198,7 +177,12 @@ export async function runLiveGrantRaces(options: Options): Promise<{ cases: Resu
                   reason: 'live_target_out_of_scope',
                 };
             }
-            return binding.permissions!.authorize(request);
+            const decision = await binding.permissions!.authorize(request);
+            if (decisionArmed && request.definitionId === 'files.write' && !decisionGateEntered) {
+              decisionGateEntered = true;
+              await decisionGate;
+            }
+            return decision;
           },
         },
       });
@@ -391,18 +375,18 @@ export async function runLiveGrantRaces(options: Options): Promise<{ cases: Resu
           currentRevision = (await setMode('accept_edits')).revision;
           releaseDispatch();
         } else {
-          reviewArmed = true;
+          decisionArmed = true;
           await setMode('auto');
           releaseDispatch();
-          while (!reviewGateEntered && Date.now() < end) {
+          while (!decisionGateEntered && Date.now() < end) {
             options.signal.throwIfAborted();
             await Bun.sleep(30);
           }
-          if (!reviewGateEntered) throw Error('branch_not_reached');
-          checks.realReviewOutputHeldBeforeCurrentModeChange =
-            reviewGateEntered && !existsSync(target);
+          if (!decisionGateEntered) throw Error('branch_not_reached');
+          checks.hostDecisionHeldBeforeCurrentModeChange =
+            decisionGateEntered && !existsSync(target);
           currentRevision = (await setMode('accept_edits')).revision;
-          releaseReview();
+          releaseDecision();
         }
         checks.revisionChangedAfterSavedGrant =
           heldDispatch.authorization?.controlReads?.some(
@@ -509,7 +493,7 @@ export async function runLiveGrantRaces(options: Options): Promise<{ cases: Resu
       if (reason === 'oracle_violation') status = 'failed';
     } finally {
       releaseDispatch();
-      releaseReview();
+      releaseDecision();
       let closed = true;
       try {
         client?.disposeNetwork();
@@ -570,7 +554,7 @@ export async function runLiveGrantRaces(options: Options): Promise<{ cases: Resu
       coverage: [
         id === 'P08-grant-revision'
           ? 'durable_once_grant_old_revision_rejected'
-          : 'real_review_output_late_after_mode_change',
+          : 'host_decision_late_after_mode_change',
         'same_exact_execution_fresh_human_approval_once',
         'default_policy_real_root_child',
         'no_other_grant_or_review_race_coverage',

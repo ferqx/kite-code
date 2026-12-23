@@ -7,10 +7,9 @@ export default {
   'accept_editsMenuLabel': '작업 공간 내 편집',
   'accept_editsDetail':
     '작업 공간의 일반 파일을 읽고 쓸 수 있습니다. 외부 파일 접근과 인터넷 사용은 승인이 필요합니다.',
-  'autoLabel': '자동 검토',
-  'autoMenuLabel': '자동 검토',
-  'autoDetail':
-    '작업 공간에서 확인된 일반 파일을 읽고 쓸 수 있습니다. 외부 변경은 모델이 검토합니다.',
+  'autoLabel': '자동 실행',
+  'autoMenuLabel': '자동 실행',
+  'autoDetail': '확인된 작업은 바로 실행하고 추가 권한이 필요하면 물어봅니다.',
   'fullLabel': '전체 액세스',
   'fullMenuLabel': '전체 액세스',
   'fullDetail':

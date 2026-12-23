@@ -16,7 +16,7 @@ const nativeTest = process.platform === 'darwin' ? test : test.skip;
 const shellNames = ['exec_command', 'poll_command', 'terminate_session'];
 
 nativeTest(
-  'actual Desktop development Service executes Shell for root and child roles and runs Auto-reviewed GUI Jobs in Aqua',
+  'actual Desktop development Service executes Shell for root and child roles and runs user-confirmed Auto GUI Jobs in Aqua',
   async () => {
     const cache = join(repository, '.cache');
     mkdirSync(cache, { recursive: true });
@@ -162,15 +162,14 @@ nativeTest(
       writeFileSync(
         user.path,
         JSON.stringify({
-          modelId: 'local',
-          models: [
-            {
-              id: 'local',
-              provider: 'compatible',
-              model: 'fixture',
+          providers: {
+            local: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixture: {} },
             },
-          ],
+          },
+          agent: { model: 'local:fixture' },
         }),
         { mode: 0o600 },
       );
@@ -356,8 +355,24 @@ nativeTest(
         kind: 'run.start',
         content: 'DEV_SHELL_GUI',
       });
+      const accepted = new Set<string>();
       const guiDeadline = Date.now() + 15000;
       for (;;) {
+        for (const item of (
+          await client.listInteractions('gui', { storeId: expectedStoreId, state: 'pending' })
+        ).interactions) {
+          if (accepted.has(item.id)) continue;
+          expect(item.definitionId).toBe('shell.command');
+          expect(item.request).toMatchObject({ input: { command: guiCommand } });
+          expect(accepted.size).toBe(0);
+          accepted.add(item.id);
+          await client.answerInteraction('gui', item.id, {
+            expectedStoreId,
+            commandId: 'confirm-gui',
+            expectedRevision: item.revision,
+            answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+          });
+        }
         const guiView = await client.getView('gui');
         const run = guiView.runs.find((row) => row.originCommandId === 'run-gui');
         if (run && !run.isActive) {
@@ -380,7 +395,7 @@ nativeTest(
         expect(job).toMatchObject({
           status: 'succeeded',
           input: { gui: 'Electron' },
-          authorization: { dispatched: true, check: { decision: 'approve_once' } },
+          authorization: { dispatched: true, human: { accepted: true, optionId: 'once' } },
           reference: {
             confinement: { backend: 'macos-gui-user-process' },
             ownedProcesses: { coalition: { domain: expect.stringMatching(/^gui\//) } },
@@ -392,21 +407,12 @@ nativeTest(
             },
           },
         });
-        expect(job?.authorization?.human).toBeUndefined();
+        expect(job?.authorization?.check).toBeUndefined();
       } finally {
         await cold.close();
       }
-      expect(guiReviews).toEqual([
-        expect.objectContaining({
-          operation: expect.objectContaining({
-            input: {
-              command: guiCommand,
-              gui: true,
-              permissions: { filesystem: 'full_access', network: 'internet' },
-            },
-          }),
-        }),
-      ]);
+      expect(guiReviews).toEqual([]);
+      expect(accepted.size).toBe(1);
     } finally {
       await service?.close();
       provider.stop(true);

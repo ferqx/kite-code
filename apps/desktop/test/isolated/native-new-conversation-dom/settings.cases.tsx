@@ -295,7 +295,7 @@ export function registerSettingsTests() {
       await act(async () =>
         f.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[1]!.click(),
       );
-      await f.until(() => permission.getAttribute('aria-label') === '权限：自动审核');
+      await f.until(() => permission.getAttribute('aria-label') === '权限：自动执行');
       expect(f.calls.find((call) => call.method === 'permission.mode')).toMatchObject({
         observationId: 1,
         mode: 'auto',
@@ -1057,7 +1057,7 @@ export function registerSettingsTests() {
       expect(permission().disabled).toBe(false);
       expect(f.host.querySelectorAll('input[name="permission-mode"]')).toHaveLength(3);
       await choose(1);
-      expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
+      expect(permission().getAttribute('aria-label')).toBe('权限：自动执行');
       expect(mutations()).toHaveLength(1);
       expect(mutations()[0]).toMatchObject({
         generation: 1,
@@ -1079,7 +1079,7 @@ export function registerSettingsTests() {
       expect(cancelledConfirmations).toContain(staleConfirmation.request.requestId);
       await act(async () => staleConfirmation.resolve(true));
       expect(mutations()).toHaveLength(1);
-      expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
+      expect(permission().getAttribute('aria-label')).toBe('权限：自动执行');
       await choose(2);
       const currentConfirmation = confirmations[2]!;
       expect(currentConfirmation.request.requestId).not.toBe(staleConfirmation.request.requestId);
@@ -1089,7 +1089,7 @@ export function registerSettingsTests() {
       expect(mutations()[1]).toMatchObject({ observationId: 2, mode: 'full', makeDefault: false });
       expect(permission().getAttribute('aria-label')).toBe('权限：完全访问');
       await f.click('Original A');
-      expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
+      expect(permission().getAttribute('aria-label')).toBe('权限：自动执行');
       expect(promptValue(f.input('当前会话私有草稿'))).toBe('retained current draft 雪🙂');
       expect(
         f.calls.filter((call) =>
@@ -1250,7 +1250,7 @@ export function registerSettingsTests() {
         expect(permission()).toBe(originalPermission);
         expect(f.input('当前会话私有草稿')).toBe(originalDraft);
         expect(permission().getAttribute('aria-busy')).toBe('true');
-        expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
+        expect(permission().getAttribute('aria-label')).toBe('权限：自动执行');
       }
 
       // The user can make the original decision while Main is still refreshing.
@@ -1283,7 +1283,7 @@ export function registerSettingsTests() {
         expect(permission().getAttribute('aria-label')).toBe('权限：完全访问');
       } else {
         expect(mutations).toHaveLength(0);
-        expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
+        expect(permission().getAttribute('aria-label')).toBe('权限：自动执行');
         if (decision === 'permission conflict') {
           expect(f.host.body.textContent).toContain('权限状态已变化，请按最新模式重新选择。');
         }
@@ -1338,7 +1338,7 @@ export function registerSettingsTests() {
       );
       expect(f.calls.filter((call) => call.method === 'permission.mode')).toHaveLength(1);
       const heldPermission = f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!;
-      expect(heldPermission.getAttribute('aria-label')).toBe('权限：自动审核，切换中');
+      expect(heldPermission.getAttribute('aria-label')).toBe('权限：自动执行，切换中');
       expect(heldPermission.getAttribute('aria-disabled')).toBe('true');
       expect(heldPermission.disabled).toBe(false);
       expect(send.disabled).toBe(true);
@@ -1355,7 +1355,7 @@ export function registerSettingsTests() {
       expect(f.input('当前会话私有草稿')).toBe(input);
       expect(promptValue(input)).toBe('stable send icon 雪🙂');
       await act(async () => releasePermission());
-      expect(heldPermission.getAttribute('aria-label')).toBe('权限：自动审核');
+      expect(heldPermission.getAttribute('aria-label')).toBe('权限：自动执行');
       expect(heldPermission.disabled).toBe(false);
       expect(send.disabled).toBe(false);
       expect(icon()).toEqual(initialIcon);

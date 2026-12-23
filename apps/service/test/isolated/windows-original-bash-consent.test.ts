@@ -21,7 +21,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   usage: { inputTokens: 1, outputTokens: 1 },
 };
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'Git Shell Auto reviews the exact sandboxed or native Job and hands uncertain effects to the owner',
+  'Git Shell Auto binds sandboxed and native jobs to exact owner decisions',
   async () => {
     const root = temporaryDirectory('kite-bash-consent-');
     const cwd = join(root, 'workspace'),
@@ -51,15 +51,14 @@ server.stop(true);
     writeFileSync(
       cfg,
       JSON.stringify({
-        modelId: 'owned',
-        models: [
-          {
-            id: 'owned',
-            provider: 'compatible',
-            model: 'unused',
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: 'http://127.0.0.1:9/v1',
+            models: { unused: {} },
           },
-        ],
+        },
+        agent: { model: 'local:unused' },
         tools: [{ id: 'shell.execute', definitionVersion: '1' }],
       }),
     );
@@ -110,12 +109,9 @@ server.stop(true);
     const locks = createWorkspaceSerialLocks(profile);
     host.bindWorkspaceSerialLocks?.(locks);
     let businessNext = false,
-      risk: 'ordinary' | 'high' | 'critical' = 'ordinary',
-      checks = 0,
       command = '',
       fullAccess = false,
       service = false;
-    let releaseReview: (() => void) | undefined;
     const business: ModelAdapter = {
       async *stream(_request, { signal }) {
         if (businessNext) {
@@ -142,32 +138,6 @@ server.stop(true);
         }
       },
     };
-    const reviewer: ModelAdapter = {
-      async *stream(request) {
-        checks++;
-        if (fullAccess) {
-          const payload = JSON.parse(request.messages.find(({ role }) => role === 'user')!.content);
-          expect(payload).toMatchObject({
-            operation: { kind: 'job', input: { command } },
-            material: { scope: { filesystem: 'full_access', network: 'internet' } },
-          });
-        }
-        if (fullAccess && risk === 'ordinary')
-          await new Promise<void>((resolve) => {
-            releaseReview = resolve;
-          });
-        yield {
-          type: 'text_delta',
-          text: JSON.stringify({
-            risk,
-            authorization: 'medium',
-            scopeMatch: risk === 'high' ? 'uncertain' : 'matched',
-            reason: 'Controlled fixture classification.',
-          }),
-        };
-        yield finish;
-      },
-    };
     const runtime = createRuntime({
       ...host,
       store,
@@ -182,9 +152,6 @@ server.stop(true);
         return {
           ...selected,
           model: business,
-          ...(selected.authorizationCheck
-            ? { authorizationCheck: { ...selected.authorizationCheck, model: reviewer } }
-            : {}),
         };
       },
     });
@@ -234,16 +201,10 @@ server.stop(true);
               : ['approved', 'denied'];
         for (const [i, choice] of cases.entries()) {
           const before = actual(),
-            startChecks = checks,
             id = mode + '-' + i;
           businessNext = true;
           fullAccess = choice.startsWith('native');
           service = choice === 'cancel';
-          risk = choice.endsWith('critical')
-            ? 'critical'
-            : choice === 'denied' || choice === 'native-high'
-              ? 'high'
-              : 'ordinary';
           command = fullAccess
             ? `printf x >> ../${choice}.txt`
             : service
@@ -272,7 +233,6 @@ server.stop(true);
               if (cards.has(item.id)) continue;
               cards.add(item.id);
               answered++;
-              expect(mode).toBe('accept_edits');
               expect(item.definitionId).toBe('shell.command');
 
               const [choiceView, sessionOption] = readApprovalOptions(item.request);
@@ -304,21 +264,10 @@ server.stop(true);
                 presentationSessionId: sessionId,
                 interactionId: item.id,
                 expectedRevision: item.revision,
-                answer:
-                  choice === 'approved'
-                    ? { kind: 'approval', decision: 'approve', optionId: 'once' }
-                    : { kind: 'approval', decision: 'deny' },
+                answer: ['approved', 'outside', 'read', 'native'].includes(choice)
+                  ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+                  : { kind: 'approval', decision: 'deny' },
               });
-            }
-            if (releaseReview) {
-              expect(choice).toBe('native');
-              expect(existsSync(join(root, 'native.txt'))).toBe(false);
-              const job = (await store.listExecutions(sessionId)).find(
-                (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
-              );
-              expect(job?.authorization?.dispatched).not.toBe(true);
-              releaseReview();
-              releaseReview = undefined;
             }
             const run = (await store.getView(sessionId)).runs.find(
               (row) => row.originCommandId === id,
@@ -357,9 +306,13 @@ server.stop(true);
             await Bun.sleep(30);
           }
           expect(settled).toBe(true);
-          expect(answered).toBe(mode === 'accept_edits' ? 1 : 0);
+          expect(
+            (await store.listExecutions(sessionId)).some(
+              (e) => e.definitionId === 'authorization.check',
+            ),
+          ).toBeFalse();
+          expect(answered).toBe(mode === 'full' ? 0 : 1);
           expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
-          if (mode === 'auto') expect(checks - startChecks).toBe(1);
           if (fullAccess) {
             const job = (await store.listExecutions(sessionId)).find(
               (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
@@ -368,7 +321,7 @@ server.stop(true);
               expect(readFileSync(join(root, 'native.txt'), 'utf8')).toBe('x');
               expect(job).toMatchObject({
                 status: 'succeeded',
-                authorization: { dispatched: true, check: { decision: 'approve_once' } },
+                authorization: { dispatched: true },
                 reference: {
                   confinement: {
                     backend: 'windows-native-git-bash-job',
@@ -437,7 +390,6 @@ server.stop(true);
       }
       expect(existsSync(join(stateRoot, 'runtime'))).toBe(true);
     } finally {
-      releaseReview?.();
       await runtime.close();
       await store.close();
       await locks.close();

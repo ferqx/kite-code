@@ -442,7 +442,15 @@ export function createModelToolSurface(
         ? { validate: projected.validate, active: projected.active }
         : {}),
     });
-    tools.push({ ...tool, id: name, inputSchema: projected.inputSchema });
+    const legacy = presentation?.legacyParameters;
+    const inputSchema =
+      legacy?.length && presentation
+        ? schemaProjection(presentation.inputSchema ?? tool.inputSchema, {
+            ...presentation,
+            omitParameters: [...(presentation.omitParameters ?? []), ...legacy],
+          }).inputSchema
+        : projected.inputSchema;
+    tools.push({ ...tool, id: name, inputSchema });
   }
   return {
     changed,

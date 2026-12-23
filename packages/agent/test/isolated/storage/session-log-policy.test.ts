@@ -3,46 +3,7 @@ import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
-import type { PermissionDecision } from '../../../src/extensions';
-import { canonicalJson, semanticDigest } from '../../../src/json';
 import { openSqliteStore } from '../../../src/sqlite';
-import type { AutoAuthorizationEvidence } from '../../../src/storage/port';
-import {
-  ensureFixtureAuthorizationCheck,
-  fixtureCheckResult,
-  resolveFixtureAutoAuthorization,
-} from '../../fixtures/review-behavior';
-
-const checker = { id: 'checker', version: '1', modelId: 'reviewer' };
-const operationKey = 'a'.repeat(64);
-function decision(kind: 'tool' | 'job' = 'tool'): PermissionDecision {
-  return {
-    allowed: false,
-    revision: `policy-${kind}`,
-    check: {
-      request: { task: 'authorized fixture' },
-      timeoutScope: { filesystem: 'full_access', network: 'none' },
-    },
-    snapshot: {
-      namespace: 'builtin.permissions',
-      version: '1',
-      data: {
-        mode: 'auto',
-        workspaceTrust: true,
-        policyRevision: 'stable-control',
-        capability: {
-          kind,
-          definitionId: kind === 'tool' ? 'shell.execute' : 'shell.command',
-          definitionVersion: '1',
-          hardAllowed: true,
-          effects:
-            kind === 'tool' ? ['process', 'unknown', 'record_write'] : ['process', 'unknown'],
-          executionScope: { filesystem: 'full_access', network: 'internet' },
-        },
-      },
-    },
-  };
-}
 
 async function fixture() {
   const root = temporaryDirectory('kite-auto-policy-');
@@ -75,7 +36,6 @@ async function fixture() {
     ...owned,
     commandId: 'work',
     configuration: {
-      authorizationCheck: { ...checker, timeoutMs: 3000 },
       tools: [{ id: 'shell.execute', version: '1', extensionId: 'builtin.shell' }],
     },
   });
@@ -119,111 +79,11 @@ async function fixture() {
       ...(parentExecutionId ? { parentExecutionId } : {}),
     });
   }
-  async function check(
-    id: string,
-    answer: 'approve_once' | 'reject' | 'ask_user' | 'timeout' | 'pending' | 'technical',
-    future = false,
-    requireApproval = false,
-  ) {
-    const now = Date.now(),
-      timeout = { startedAt: now - 50, deadlineAt: future ? now + 60000 : now - 1 };
-    const fact = await ensureFixtureAuthorizationCheck(store, {
-      ...owned,
-      targetExecutionId: ids.get(id) ?? id,
-      checker,
-      policyRevision: 'policy-tool',
-      operationKey,
-      request: decision().check!.request,
-      timeout,
-      requireApproval,
-    });
-    if (answer === 'technical') {
-      await store.finishAuthorizationCheck({
-        ...owned,
-        executionId: fact.execution.id,
-        status: 'failed',
-        result: { code: 'model_failed' },
-      });
-    } else if (answer === 'timeout') {
-      await store.finishAuthorizationCheck({
-        ...owned,
-        executionId: fact.execution.id,
-        status: 'failed',
-        result: {
-          code: 'authorization_check_timeout',
-          deadlineAt: timeout.deadlineAt,
-          incomplete: true,
-        },
-      });
-    } else {
-      await store.prepareAuthorizationCheck({
-        ...owned,
-        executionId: fact.execution.id,
-        input: {
-          modelId: checker.modelId,
-          requestId: fact.execution.id,
-          tools: [],
-          messages: [{ role: 'user', content: canonicalJson(fact.input) }],
-        },
-        modelMetadata: {},
-      });
-      await store.dispatchAuthorizationCheck({ ...owned, executionId: fact.execution.id });
-      if (answer === 'pending') return fact;
-      await store.finishAuthorizationCheck({
-        ...owned,
-        executionId: fact.execution.id,
-        status: 'succeeded',
-        result: await fixtureCheckResult(
-          store,
-          fact.execution.id,
-          {
-            content: JSON.stringify({ decision: answer, reason: 'Exact fixture decision' }),
-            toolCalls: [],
-            finishReason: 'stop',
-            usage: {},
-          },
-          { decision: answer, reason: 'Exact fixture decision' },
-        ),
-      });
-    }
-    return fact;
-  }
-  function resolve(id: string, current = decision(), timedOutCheckId?: string) {
-    return resolveFixtureAutoAuthorization(store, {
-      ...owned,
-      targetExecutionId: ids.get(id) ?? id,
-      decision: current,
-      checker,
-      operationKey,
-      ...(timedOutCheckId ? { timedOutCheckId } : {}),
-    });
-  }
-  async function dispatch(id: string, proof: AutoAuthorizationEvidence, current = decision()) {
-    const target = (await store.getExecution(ids.get(id) ?? id))!;
-    return store.markDispatching({
-      ...owned,
-      executionId: target.id,
-      authorization: {
-        allowed: true,
-        revision: current.revision,
-        definitionVersion: '1',
-        inputDigest: await semanticDigest(target.input),
-        snapshot: proof.snapshot,
-        policyEvidenceId: proof.policyEvidenceId,
-      },
-      requirements: [],
-      freshness: { checked: true, source },
-    });
-  }
   return {
     root,
     store,
     owned,
-    run,
     plan,
-    check,
-    resolve,
-    dispatch,
     close: async () => {
       await store.close();
       rmSync(root, { recursive: true, force: true });
@@ -234,34 +94,65 @@ async function fixture() {
 test('policy logs preserve append-time source identity, finite scopes and status through current drift and cold reads', async () => {
   const f = await fixture();
   try {
-    await f.plan('first');
-    const checked = await f.check('first', 'approve_once');
-    const first = (await f.store.getExecution('first'))!;
-    await f.store.markDispatching({
-      ...f.owned,
-      executionId: 'first',
-      authorization: {
-        allowed: true,
-        revision: 'policy-tool',
-        definitionVersion: '1',
-        inputDigest: await semanticDigest(first.input),
-        snapshot: decision().snapshot,
-        checkExecutionId: checked.execution.id,
-      },
-      requirements: [],
-      freshness: { checked: true, source: first.decisionSource },
-    });
-    await f.store.finishExecution({
-      ...f.owned,
-      executionId: 'first',
-      status: 'succeeded',
-      result: { content: 'done' },
-    });
+    // Reproduce the historical event envelope in a private database. New
+    // writers cannot mint the former model grant to produce these rows.
     await f.plan('second');
-    const proof = (await f.resolve('second'))!;
-    await f.dispatch('second', proof);
-    await f.plan('nested', 'job', 'second');
-    const nested = (await f.resolve('nested', decision('job')))!;
+    const proof = { policyEvidenceId: 'original-evidence' };
+    const nested = { policyEvidenceId: 'nested-evidence' };
+    const checked = { execution: { id: 'original-check' } };
+    const historical = new Database(join(f.root, 'new', 'core.db'));
+    try {
+      for (const [targetExecutionId, policyEvidenceId, reason, source] of [
+        [
+          'second',
+          proof.policyEvidenceId,
+          'reused_approval',
+          { kind: 'check', id: checked.execution.id, targetExecutionId: 'first' },
+        ],
+        [
+          'nested',
+          nested.policyEvidenceId,
+          'parent_review',
+          { kind: 'policy', id: proof.policyEvidenceId },
+        ],
+      ] as const) {
+        const scope = { filesystem: 'full_access', network: 'internet' };
+        const policy = {
+          targetExecutionId,
+          policyEvidenceId,
+          reason,
+          source,
+          requestedScope: scope,
+          effectiveScope: scope,
+        };
+        const record = {
+          format: 'kite.session-log',
+          version: 1,
+          occurredAt: Date.now(),
+          snapshot: {
+            category: 'execution',
+            recordedStatus: 'planned',
+            details: {
+              executionId: targetExecutionId,
+              kind: targetExecutionId === 'second' ? 'tool' : 'job',
+              policy,
+            },
+            modelExecutionId: null,
+            modelInputDigest: null,
+          },
+          payload: policy,
+        };
+        historical.run(
+          "INSERT INTO change_event(scope_session_id,object_id,revision,type,payload_json) VALUES('s',?,1,'authorization.policy',?)",
+          [targetExecutionId, JSON.stringify(record)],
+        );
+      }
+      historical.run(
+        'UPDATE storage_meta SET last_change_cursor=(SELECT max(cursor) FROM change_event)',
+      );
+    } finally {
+      historical.close();
+    }
     const query = {
       expectedStoreId: f.owned.expectedStoreId,
       sessionId: 's',
@@ -299,12 +190,7 @@ test('policy logs preserve append-time source identity, finite scopes and status
     expect(changes.events.find((e) => e.type === 'authorization.policy')!.payload).toEqual(
       policies[0]!.details.policy!,
     );
-    await f.store.finishExecution({
-      ...f.owned,
-      executionId: 'second',
-      status: 'failed',
-      result: { content: 'later failure' },
-    });
+    await f.plan('later');
     expect(
       (await f.store.getSessionLogs({ ...query, upperCursor: page.upperCursor })).entries,
     ).toEqual(page.entries);

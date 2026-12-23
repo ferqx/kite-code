@@ -67,22 +67,17 @@ async function fixture(sealChecker = true) {
   };
 }
 
-test('same target ensure reuses its original fact despite a new timeout clock and never renews its deadline', async () => {
+test('same target cannot start a check or retry with a later deadline', async () => {
   const f = await fixture();
   try {
-    const first = await ensureFixtureAuthorizationCheck(f.store, f.request);
+    const first = await ensureFixtureAuthorizationCheck(f.store, f.request).catch((error) => error);
     const second = await ensureFixtureAuthorizationCheck(f.store, {
       ...f.request,
       timeout: { startedAt: Date.now(), deadlineAt: Date.now() + 60000 },
-    });
-    expect(first.created).toBe(true);
-    expect(second.created).toBe(false);
-    expect(second.execution.id).toBe(first.execution.id);
-    expect(second.input).toEqual(first.input);
-    expect((second.input as { timeout: unknown }).timeout).toEqual(f.request.timeout);
-    expect(
-      (await f.store.listExecutions('s')).filter((item) => item.kind === 'model'),
-    ).toHaveLength(1);
+    }).catch((error) => error);
+    for (const result of [first, second])
+      expect(result).toMatchObject({ code: 'authorization_check_unavailable' });
+    expect((await f.store.listExecutions('s')).map((item) => item.id)).toEqual(['target']);
   } finally {
     await f.close();
   }
@@ -92,7 +87,9 @@ for (const changed of ['request', 'policy', 'operation', 'human', 'context'] as 
   test(`same target ensure does not reuse a different ${changed} binding`, async () => {
     const f = await fixture();
     try {
-      const first = await ensureFixtureAuthorizationCheck(f.store, f.request);
+      const first = await ensureFixtureAuthorizationCheck(f.store, f.request).catch(
+        (error) => error,
+      );
       const next = {
         ...f.request,
         timeout: { startedAt: Date.now(), deadlineAt: Date.now() + 3000 },
@@ -128,12 +125,12 @@ for (const changed of ['request', 'policy', 'operation', 'human', 'context'] as 
         });
       }
 
-      const second = await ensureFixtureAuthorizationCheck(f.store, next);
-      expect(second.created).toBe(true);
-      expect(second.execution.id).not.toBe(first.execution.id);
+      const second = await ensureFixtureAuthorizationCheck(f.store, next).catch((error) => error);
+      for (const result of [first, second])
+        expect(result).toMatchObject({ code: 'authorization_check_unavailable' });
       expect(
         (await f.store.listExecutions('s')).filter((item) => item.kind === 'model'),
-      ).toHaveLength(2);
+      ).toHaveLength(0);
     } finally {
       await f.close();
     }
@@ -149,7 +146,7 @@ for (const changed of ['missing', 'id', 'version', 'modelId'] as const) {
       if (changed === 'version') next.checker.version = 'different-options-digest';
       if (changed === 'modelId') next.checker.modelId = 'replacement-model';
       const error = await ensureFixtureAuthorizationCheck(f.store, next).catch((error) => error);
-      expect(error).toMatchObject({ code: 'authorization_check_binding_invalid' });
+      expect(error).toMatchObject({ code: 'authorization_check_unavailable' });
       expect((await f.store.getMetadata()).lastChangeCursor).toBe(before);
       expect(
         (await f.store.listExecutions('s')).filter((execution) => execution.kind === 'model'),

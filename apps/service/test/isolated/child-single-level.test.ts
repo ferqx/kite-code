@@ -31,15 +31,14 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
       writeFileSync(
         configurationPath,
         JSON.stringify({
-          modelId: 'owned',
-          models: [
-            {
-              id: 'owned',
-              provider: 'compatible',
-              model: 'not-dispatched',
+          providers: {
+            local: {
+              type: 'openai-compatible',
               baseURL: 'http://127.0.0.1:1/v1',
+              models: { owned: {} },
             },
-          ],
+          },
+          agent: { model: 'local:owned' },
         }),
       );
       const host = createDefaultProcessConfiguration({

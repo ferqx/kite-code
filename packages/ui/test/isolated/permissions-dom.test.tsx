@@ -268,8 +268,8 @@ async function composerPermissionFixture(language = 'zh-CN') {
   const choosePermission = async (mode: NonNullable<ComposerProps['permission']>) => {
     await openMenu();
     const labels = language.startsWith('zh')
-      ? { full: '完全访问', auto: '自动审核', accept_edits: '工作区内修改' }
-      : { full: 'Full access', auto: 'Auto-review', accept_edits: 'Workspace edits' };
+      ? { full: '完全访问', auto: '自动执行', accept_edits: '工作区内修改' }
+      : { full: 'Full access', auto: 'Auto-execute', accept_edits: 'Workspace edits' };
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
       (item) => item.querySelector('.permission-menu-copy > span')?.textContent === labels[mode],
     );
@@ -617,9 +617,9 @@ test('Composer holds permission choices until the pending switch has settled', a
   }
 });
 for (const [locale, triggerName, fullLabel, warning] of [
-  ['zh-TW', '權限：自動審核', '完整存取', '啟用完整存取？'],
-  ['ja-JP', '権限：自動審査', 'フルアクセス', 'フルアクセスを許可しますか？'],
-  ['ko-KR', '권한: 자동 검토', '전체 액세스', '전체 액세스를 허용할까요?'],
+  ['zh-TW', '權限：自動執行', '完整存取', '啟用完整存取？'],
+  ['ja-JP', '権限：自動実行', 'フルアクセス', 'フルアクセスを許可しますか？'],
+  ['ko-KR', '권한: 자동 실행', '전체 액세스', '전체 액세스를 허용할까요?'],
 ] as const) {
   test(`Composer displays the ${locale} permission and both warning risks without sending a decision`, async () => {
     const f = await composerPermissionFixture(locale);

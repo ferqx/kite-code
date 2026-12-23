@@ -312,11 +312,14 @@ export function registerPermissionsTests() {
           const scope = { ...f.base, sessionId };
           const db = new Database(f.profile.databasePath, { readonly: true });
           try {
-            const child = db
-              .query<{ seq: number }, [string]>(
-                "SELECT seq FROM command WHERE session_id=? AND kind='extension.invoke'",
-              )
-              .get(sessionId)!;
+            const child = await until(
+              async () =>
+                db
+                  .query<{ seq: number }, [string]>(
+                    "SELECT seq FROM command WHERE session_id=? AND kind='extension.invoke'",
+                  )
+                  .get(sessionId) ?? undefined,
+            );
             const root = db
               .query<{ next_seq: number }, []>("SELECT next_seq FROM session WHERE id='s'")
               .get()!;
@@ -794,7 +797,7 @@ export function registerPermissionsTests() {
     30000,
   );
   nativeTest(
-    'default delegated Shell preserves accepted parent/child policy snapshots for Full and Auto model approval',
+    'default delegated Shell preserves accepted parent/child policy snapshots for Full and Auto user approval',
     async () => {
       const f = await fixture({
         hostBoundary: true,
@@ -854,18 +857,19 @@ export function registerPermissionsTests() {
         await setMode('auto', 'child-auto');
         f.a.command(`printf denied > '${outside}'; printf auto >> effect`);
         await f.submit('grant-child');
+        await f.approve('shell.command', 'allow-child-workspace');
         expect((await f.done('grant-child')).status).toBe('applied');
         const approvedJob = await childJob('grant-child');
         expect(approvedJob).toMatchObject({
           status: 'succeeded',
-          authorization: { policy: { reason: 'parent_review' } },
+          authorization: { dispatched: true },
           result: { details: { processTreeStopped: true } },
         });
         expect(approvedJob.sessionId).not.toBe('s');
         expect(
           (await f.store.listInteractions({ ...f.base, sessionId: approvedJob.sessionId }))
             .interactions,
-        ).toHaveLength(0);
+        ).toHaveLength(1);
         expect(
           (await f.store.listExecutions('s')).filter(
             (row) =>
@@ -882,7 +886,7 @@ export function registerPermissionsTests() {
             authorization: { dispatched: true },
           }),
         ]);
-        expect(f.a.reviews).toHaveLength(1);
+        expect(f.a.reviews).toHaveLength(0);
         expect(readFileSync(outside, 'utf8')).toBe('full');
         expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('fullauto');
         expect(snapshots.map(permissionSnapshot)).toEqual(
@@ -1127,15 +1131,16 @@ export function registerPermissionsTests() {
         await setMode('auto', 'host-auto');
         f.a.command(`printf denied > '${outside}'; printf workspace >> effect`);
         await f.submit('grant-workspace');
+        await f.approve('shell.command', 'allow-workspace');
         await f.done('grant-workspace');
-        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
         const job = await finishedJob();
         expect(job).toMatchObject({
           status: 'succeeded',
-          authorization: { policy: { reason: 'parent_review' } },
+          authorization: { dispatched: true },
           result: { details: { processTreeStopped: true } },
         });
-        expect(f.a.reviews).toHaveLength(1);
+        expect(f.a.reviews).toHaveLength(0);
         expect(readFileSync(outside, 'utf8')).toBe('full');
         expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('workspace');
         expect(snapshots.map(permissionSnapshot)).toEqual([
@@ -1174,7 +1179,7 @@ export function registerPermissionsTests() {
     20000,
   );
   nativeTest(
-    'macOS Shell reports the actual offline scope with a failed localhost listener and runs when separately approved for network',
+    'macOS Auto Shell blocks localhost listeners both offline and under the approved public proxy',
     async () => {
       const script = `const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('ready')});try{console.log(await (await fetch(server.url)).text());}finally{server.stop(true);}`;
       const f = await fixture({
@@ -1186,6 +1191,7 @@ export function registerPermissionsTests() {
       });
       try {
         await f.submit();
+        await f.approve('shell.command', 'allow-offline');
         await f.done();
         const jobs = () =>
           f.store
@@ -1218,20 +1224,21 @@ export function registerPermissionsTests() {
 
         f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
         await f.submit('grant-loopback');
+        await f.approve('shell.command', 'allow-public');
         await f.done('grant-loopback');
         const [original, approved] = await jobs();
         expect(original).toEqual(offline);
         expect(approved).toMatchObject({
-          status: 'succeeded',
+          status: 'failed',
           reference: { confinement: { filesystem: 'workspace_write', network: 'internet' } },
-          result: { details: { processTreeStopped: true, exitCode: 0 } },
+          result: { details: { processTreeStopped: true } },
         });
         const approvedOutput = await f.store.listExecutionOutput({
           executionId: approved!.id,
           afterSeq: '0',
           limit: 50,
         });
-        expect(approvedOutput.items.map((item) => item.content).join('')).toBe('ready\n');
+        expect(approvedOutput.items.map((item) => item.content).join('')).toContain('listen');
       } finally {
         await f.close();
       }

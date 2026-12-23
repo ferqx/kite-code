@@ -102,6 +102,8 @@ export interface ToolDefinition {
     readonly parameterNames?: Readonly<Record<string, string>>;
     readonly hidden?: boolean;
     /** Restrict a public entry without removing the original internal control contract. */
+    /** Previously published top-level inputs accepted by the decoder only. */
+    readonly legacyParameters?: readonly string[];
     readonly omitParameters?: readonly string[];
     readonly requiredParameters?: readonly string[];
     /** Explicit public input surface in internal field names. Core still validates inputSchema. */
@@ -151,7 +153,7 @@ export interface JobContext {
     /** Accepted evidence reviewed the prepared risk material; never set for timeout continuation. */
     readonly materialReviewed?: true;
     /** The Store accepted this Job's own human interaction or material review for dispatch. */
-    readonly directApproval?: 'human' | 'model';
+    readonly directApproval?: 'human';
     readonly acceptedGrant?: { readonly contractId: string; readonly scope: Json } | null;
     readonly snapshot?: { namespace: string; version: string; data: Json };
   };

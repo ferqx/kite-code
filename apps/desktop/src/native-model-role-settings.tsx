@@ -23,22 +23,16 @@ type Target = { model: string; reasoningEffort?: NativeReasoningEffort };
 type FastValue = Target & {
   purposes?: { sessionTitle?: Target; autoApproval?: Target };
 };
-type Purpose = 'sessionTitle' | 'autoApproval';
+type Purpose = 'sessionTitle';
 
 const purposeLabels: Record<Purpose, string> = {
   get sessionTitle() {
     return displayText('settings', 'chatTitles');
   },
-  get autoApproval() {
-    return displayText('settings', 'automaticApproval');
-  },
 };
 const purposeDescriptions: Record<Purpose, string> = {
   get sessionTitle() {
     return displayText('settings', 'overrideChatTitleModelAndReasoning');
-  },
-  get autoApproval() {
-    return displayText('settings', 'overrideAutoapprovalModelAndReasoningOtherwise');
   },
 };
 
@@ -171,7 +165,6 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
       <div className="settings-row">
         <span>
           <strong>{settingsCopy('fastModel')}</strong>
-          <small>{settingsCopy('forTitlesAndAutoapprovalDefaultsTo')}</small>
         </span>
         <div className="settings-model-role-controls">
           <ModelEffortSelector
@@ -197,7 +190,7 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
           />
         </div>
       </div>
-      {(['sessionTitle', 'autoApproval'] as const).map((purpose) => {
+      {(['sessionTitle'] as const).map((purpose) => {
         const override = target(fast?.purposes?.[purpose]);
         const overrideOptions = modelOptions(override?.model);
         const overrideModel = override?.model

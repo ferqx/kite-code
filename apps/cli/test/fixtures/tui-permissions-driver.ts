@@ -118,9 +118,10 @@ try {
   assert.equal(trustReceipt.canonicalIdentity, trustRequest.canonicalIdentity);
   assert.equal(trustReceipt.externalReadScopeDigest, trustRequest.externalReadScopeDigest);
   await pump();
-  // Formal request approval admits workspace writes. Explicit Auto with an actual
-  // high-risk review exercises one exact card; its own Job inherits that decision.
-  await wait('❯ 自动审核');
+  // Verify the new Auto label, then use Request Approval for explicit exact grants.
+  await wait('❯ 自动执行');
+  await key('\x1b[A');
+  await wait('❯ 请求批准');
   await key('\r');
   await wait('Confirm original');
   await key('\r');
@@ -140,7 +141,7 @@ try {
   );
   assert.equal(existsSync(join(input.workspace, 'effects')), false);
   await key('\x1b[B');
-  await wait('本会话内允许此命令');
+  await wait('本会话内相同命令');
   await key('\r');
   await wait('interaction.answer: applied');
   await pump();
@@ -164,12 +165,12 @@ try {
   await key('\x1b');
   await wait('New Run >');
   await send('New task: owned-3');
-  await wait('本会话内允许此命令');
+  await wait('本会话内相同命令');
   await key('\x03');
   await pump();
   await wait('New Run >');
   await send('New task: owned-4');
-  await wait('本会话内允许此命令');
+  await wait('本会话内相同命令');
   const pendingBeforeMode = rows(
     "select id,run_id from interaction where definition_id='shell.execute' and state='pending'",
   ) as { id: string; run_id: string }[];
@@ -177,8 +178,8 @@ try {
   const originalPending = pendingBeforeMode[0]!;
   await key('\x10');
   await wait('Permissions · original Session');
-  await wait('Mode 自动审核 (auto)');
-  await key('\x1b[B');
+  await wait('Mode 请求批准 (accept_edits)');
+  await key('\x1b[A');
   await key('\r');
   await wait('Confirm original');
   await key('\r');

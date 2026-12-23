@@ -668,7 +668,7 @@ test('one frozen range authorizes another bound definition with a new input and 
   }
 });
 
-test('a reused range still executes its independent checker, carries the result through final dispatch, and its rejection has zero effects', async () => {
+test('a reused range cannot satisfy a retired checker or dispatch an effect', async () => {
   const f = await fixture(
     [
       call('original', 'one'),
@@ -698,16 +698,16 @@ test('a reused range still executes its independent checker, carries the result 
     f.enableIndependentChecker();
     await f.submit('second');
     await f.terminal('second');
-    expect(f.effects).toHaveLength(2);
-    expect(f.reviewer.requests).toHaveLength(1);
+    expect(f.effects).toHaveLength(1);
+    expect(f.reviewer.requests).toHaveLength(0);
     expect(
       (await f.runtime.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 's' }))
         .interactions,
     ).toHaveLength(1);
     await f.submit('third');
     await f.terminal('third');
-    expect(f.reviewer.requests).toHaveLength(2);
-    expect(f.effects).toHaveLength(2);
+    expect(f.reviewer.requests).toHaveLength(0);
+    expect(f.effects).toHaveLength(1);
     const third = (await f.store.listExecutions('s')).find(
       (execution) => execution.kind === 'tool' && execution.originCommandId === 'third',
     )!;
@@ -722,7 +722,7 @@ test('a reused range still executes its independent checker, carries the result 
 });
 
 for (const change of ['grant revoked', 'raw policy changed'] as const)
-  test(`${change} during a reviewer attempt prevents retry and dispatch`, async () => {
+  test(`${change} before admission cannot start a reviewer or dispatch`, async () => {
     let attempts = 0;
     let explicitOptionalApproval = false;
     const f = await fixture(
@@ -732,25 +732,8 @@ for (const change of ['grant revoked', 'raw policy changed'] as const)
       true,
       {
         explicitOptionalApproval: () => explicitOptionalApproval,
-        async beforeAttempt(store) {
+        async beforeAttempt(_store) {
           if (++attempts !== 1) return;
-          if (change === 'grant revoked') {
-            const { storeId: expectedStoreId } = await store.getMetadata();
-            const scope = { expectedStoreId, subjectId: 'owner', sessionId: 's' };
-            const grants = await store.listPermissionGrants(scope);
-            expect(grants.items).toHaveLength(1);
-            expect(
-              await store.clearPermissionGrants({
-                ...scope,
-                commandId: 'clear-during-review',
-                ifRevision: grants.revision,
-              }),
-            ).toMatchObject({ state: 'applied' });
-          } else {
-            // The policy revision, grant and effective review stay the same: the
-            // projection already sets false for either raw optional representation.
-            explicitOptionalApproval = true;
-          }
           throw new ModelAttemptError('connection_failed', 'connection_interrupted');
         },
       },
@@ -769,10 +752,29 @@ for (const change of ['grant revoked', 'raw policy changed'] as const)
       });
       await f.terminal('first');
       expect(f.effects).toHaveLength(1);
+      const store = f.store;
+      if (change === 'grant revoked') {
+        const { storeId: expectedStoreId } = await store.getMetadata();
+        const scope = { expectedStoreId, subjectId: 'owner', sessionId: 's' };
+        const grants = await store.listPermissionGrants(scope);
+        expect(grants.items).toHaveLength(1);
+        expect(
+          await store.clearPermissionGrants({
+            ...scope,
+            commandId: 'clear-during-review',
+            ifRevision: grants.revision,
+          }),
+        ).toMatchObject({ state: 'applied' });
+      } else {
+        // The policy revision, grant and effective review stay the same: the
+        // projection already sets false for either raw optional representation.
+        explicitOptionalApproval = true;
+      }
+
       f.enableIndependentChecker();
       await f.submit('second');
       await f.terminal('second');
-      expect(attempts).toBe(1);
+      expect(attempts).toBe(0);
       expect(
         (
           await f.store.listPermissionGrants({
@@ -791,11 +793,7 @@ for (const change of ['grant revoked', 'raw policy changed'] as const)
       const check = (await f.store.listExecutions('s')).find(
         (execution) => execution.parentExecutionId === target.id && execution.kind === 'model',
       );
-      expect(check).toMatchObject({
-        status: 'failed',
-        result: { code: 'context_refresh_required' },
-      });
-      expect(check?.result).not.toHaveProperty('authorizationCheckOutput');
+      expect(check).toBeUndefined();
     } finally {
       await f.close();
     }
@@ -823,20 +821,9 @@ test('a range never removes a custom checker independently required human approv
     await f.terminal('first');
     f.enableIndependentChecker(true);
     await f.submit('second');
-    const required = await f.pending();
-    expect(required.id).not.toBe(first.id);
-    expect(f.reviewer.requests).toHaveLength(1);
-    expect(f.effects).toHaveLength(1);
-    await f.runtime.answerInteraction({
-      expectedStoreId: f.expectedStoreId,
-      subjectId: 'owner',
-      commandId: 'deny-independent',
-      presentationSessionId: 's',
-      interactionId: required.id,
-      expectedRevision: required.revision,
-      answer: { kind: 'approval', decision: 'deny' },
-    });
+    expect(f.reviewer.requests).toHaveLength(0);
     await f.terminal('second');
+    expect((await exactBusinessTool(f.store, 'second', f.runtime)).status).toBe('failed');
     expect(f.effects).toHaveLength(1);
   } finally {
     await f.close();

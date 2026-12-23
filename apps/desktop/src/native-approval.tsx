@@ -242,6 +242,12 @@ function shellOnceLabel(policy: ReturnType<typeof approvalPolicy>) {
   if (policy.macosGui) return displayText('activity', 'allowGraphicalExecutionThisTimeOnly');
   if (policy.nativeWindows) return displayText('activity', 'justThisOnce');
   if (policy.ambiguous) return displayText('activity', 'approveScopeUnconfirmed');
+  if (
+    policy.access?.network === 'preview' ||
+    policy.access?.network === 'localhost' ||
+    policy.access?.network === 'public'
+  )
+    return displayText('activity', 'justThisOnce');
   if (policy.scope?.outside && policy.scope.online)
     return displayText('activity', 'allowNetworkAccessAndWritesOutsideThe');
   if (policy.scope?.outside) return displayText('activity', 'allowWritesOutsideTheWorkspace');
@@ -595,6 +601,23 @@ export function NativeApproval({
               : verifiedPolicy.external && fileRead
                 ? uiText('allowReading')
                 : undefined);
+  const access = command !== undefined ? verifiedPolicy.access : undefined;
+  const accessNote = access
+    ? [
+        access.network === 'preview'
+          ? uiText('shellPreviewOnly')
+          : access.network === 'localhost'
+            ? uiText('shellLocalConnections')
+            : access.network === 'public'
+              ? uiText('shellPublicHttps')
+              : access.network
+                ? uiText('allowInternetAccess')
+                : undefined,
+        ...access.paths,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : undefined;
   const elevated =
     command !== undefined &&
     !application &&
@@ -688,9 +711,7 @@ export function NativeApproval({
               ? uiText('sendTheImageDescriptionToTheCurrent')
               : command !== undefined && verifiedPolicy.nativeWindows
                 ? uiText('thisCommandRunsAsTheCurrentWindows')
-                : elevated
-                  ? shellOnceLabel(verifiedPolicy)
-                  : undefined
+                : (accessNote ?? (elevated ? shellOnceLabel(verifiedPolicy) : undefined))
         }
         operationKind={
           searchQuery

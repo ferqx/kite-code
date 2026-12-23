@@ -324,6 +324,54 @@ impl TokenInformation {
     }
 }
 
+/// Check the exact AppContainer identity and empty capabilities before resume.
+/// The caller owns the process handle and the expected profile SID.
+pub(crate) fn verify_offline_container(
+    process: HANDLE,
+    expected: PSID,
+) -> RestrictedTokenResult<()> {
+    use windows::Win32::Security::{
+        EqualSid, TokenAppContainerSid, TokenCapabilities, TokenIsAppContainer,
+        TOKEN_APPCONTAINER_INFORMATION,
+    };
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }
+        .map_err(|_| error("container_token_unavailable", "cannot open process token"))?;
+    let facts = (|| {
+        let flag = query_token_information(token, TokenIsAppContainer)?;
+        let identity = query_token_information(token, TokenAppContainerSid)?;
+        let caps = query_token_information(token, TokenCapabilities)?;
+        if flag.len() != size_of::<u32>()
+            || caps.len() < size_of::<u32>()
+            || identity.len() < size_of::<TOKEN_APPCONTAINER_INFORMATION>()
+        {
+            return Err(error(
+                "container_token_invalid",
+                "incomplete token information",
+            ));
+        }
+        unsafe {
+            let sid =
+                (*identity.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>()).TokenAppContainer;
+            if *flag.as_ptr().cast::<u32>() != 1
+                || *caps.as_ptr().cast::<u32>() != 0
+                || sid.0.is_null()
+                || !IsValidSid(sid).as_bool()
+                || EqualSid(sid, expected).is_err()
+            {
+                return Err(error(
+                    "container_token_mismatch",
+                    "expected offline invocation identity",
+                ));
+            }
+        }
+        Ok(())
+    })();
+    unsafe { CloseHandle(token) }
+        .map_err(|_| error("container_token_close_failed", "token cleanup unknown"))?;
+    facts
+}
+
 fn query_token_information(
     token: HANDLE,
     class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,

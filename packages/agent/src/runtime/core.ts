@@ -36,14 +36,13 @@ import * as childAgentsOps from './child-agents';
 import * as commandsOps from './commands';
 import * as contextEstimatesOps from './context-estimates';
 import {
-  type AuthorizationCheckBinding,
   ConfigurationPreparationCleanupError,
   type RunBinding,
   type RuntimeLifecycleState,
   type RuntimeOptions,
-  sealAuthorizationCheck,
   sealExtension,
   sealSources,
+  validateLegacyChecker,
 } from './contracts';
 import * as executeRunOps from './execute-run';
 import * as jobReportsOps from './job-reports';
@@ -89,8 +88,6 @@ export class AgentRuntime {
   readonly configurationReleases: (() => Promise<void>)[] = [];
   preparationCleanupFailed = false;
   readonly childRetainers = new Map<string, () => () => Promise<void>>();
-  readonly authorizationCheckTasks = new Map<string, Promise<void>>();
-  readonly authorizationOperationTasks = new Map<string, Promise<void>>();
   readonly internalModelTasks = new Set<Promise<unknown>>();
   readonly runBindingLeases = new Map<
     string,
@@ -104,7 +101,6 @@ export class AgentRuntime {
     string,
     { controller: AbortController; task: Promise<void> }
   >();
-  readonly defaultChecker: AuthorizationCheckBinding | undefined;
   readonly childSlots = new ChildSlots();
   readonly childSlotsBySession = new Map<string, number>();
   readonly childAdmissions = new WeakMap<
@@ -216,7 +212,7 @@ export class AgentRuntime {
       options.supportsExtensionInputs === true && !!options.resolveRunConfiguration;
     this.changeWaits = new ChangeWaits(options.store);
     this.controlObservation = new ControlObservation(options.store);
-    this.defaultChecker = sealAuthorizationCheck(options.authorizationCheck);
+    validateLegacyChecker(options.authorizationCheck);
     this.instanceId = options.instanceId ?? crypto.randomUUID();
     this.extensions = Object.freeze((options.extensions ?? []).map(sealExtension));
     const extensions = new Set<string>();
@@ -265,6 +261,7 @@ export class AgentRuntime {
           await release();
         };
       });
+      validateLegacyChecker(configuration.authorizationCheck);
       this.childConfigurations.set(configuration.id, {
         binding: {
           model: configuration.model,
@@ -282,9 +279,6 @@ export class AgentRuntime {
           readStepCapabilities: configuration.readStepCapabilities,
           nativeWebSearch: configuration.nativeWebSearch,
           afterTurn: configuration.afterTurn ?? options.afterTurn,
-          authorizationCheck: sealAuthorizationCheck(
-            configuration.authorizationCheck ?? this.defaultChecker,
-          ),
           permissions: configuration.permissions,
           conditions: configuration.conditions,
           initializeRequirements: configuration.initializeRequirements,
@@ -301,7 +295,6 @@ export class AgentRuntime {
             captured.extensions,
             configuration.permissions,
             captured.toolBehaviors,
-            configuration.authorizationCheck ?? this.defaultChecker,
           ),
         },
         inputSchema: structuredClone(
@@ -344,8 +337,7 @@ export class AgentRuntime {
         this.prepareExecutionConfirmation(scope, request, execution),
       authorizeParent: (scope, request, decision, parentId) =>
         this.authorizeParent(scope, request, decision, parentId),
-      checkAuthorization: (scope, request, source, decision, verifyFreshReview) =>
-        this.checkAuthorization(scope, request, source, decision, verifyFreshReview),
+
       waitForChange: (cursor, signal, timeoutMs) => {
         const waiting = this.changeWaits.wait(cursor, signal, timeoutMs);
         this.watchControls();
@@ -412,7 +404,6 @@ export class AgentRuntime {
       jobs: actionCatalogue.jobs,
       permissions: this.options.permissions,
       conditions: this.options.conditions,
-      authorizationCheck: this.defaultChecker,
       // Global trusted definitions live until Runtime resource cleanup. Descendant
       // operations retain that same lifecycle; per-Run resolver assets are absent.
       retain: () => {
@@ -736,28 +727,6 @@ export class AgentRuntime {
 
   reviewBinding(...args: Parameters<typeof capabilitiesOps.reviewBinding>) {
     return capabilitiesOps.reviewBinding.call(this, ...args);
-  }
-
-  reviewBehavior(...args: Parameters<typeof capabilitiesOps.reviewBehavior>) {
-    return capabilitiesOps.reviewBehavior.call(this, ...args);
-  }
-
-  checkAuthorization(...args: Parameters<typeof authorizationOps.checkAuthorization>) {
-    return authorizationOps.checkAuthorization.call(this, ...args);
-  }
-
-  checkAutoOperation(...args: Parameters<typeof authorizationOps.checkAutoOperation>) {
-    return authorizationOps.checkAutoOperation.call(this, ...args);
-  }
-
-  prepareToolReview(...args: Parameters<typeof authorizationOps.prepareToolReview>) {
-    return authorizationOps.prepareToolReview.call(this, ...args);
-  }
-
-  performAuthorizationCheck(
-    ...args: Parameters<typeof authorizationOps.performAuthorizationCheck>
-  ) {
-    return authorizationOps.performAuthorizationCheck.call(this, ...args);
   }
 
   prepareExecutionConfirmation(

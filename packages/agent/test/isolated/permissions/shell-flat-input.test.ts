@@ -155,7 +155,10 @@ test.skipIf(process.platform !== 'darwin')(
           expect(decision.allowed).toBe(true);
           expect(decision.check).toBeUndefined();
           expect(reviewContexts).toBe(before);
-        } else expect(decision.check).toBeDefined();
+        } else {
+          expect(decision.check).toBeUndefined();
+          expect(decision.approval).toBeDefined();
+        }
       }
     } finally {
       f.close();
@@ -207,8 +210,10 @@ test.skipIf(process.platform !== 'darwin')(
           expect(capability.executionScope).toEqual(
             mode === 'full' ? { filesystem: 'full_access', network: 'internet' } : scope,
           );
-          if (mode === 'auto') expect(decision.check).toBeDefined();
-          else if (mode === 'full') expect(decision.allowed).toBe(true);
+          if (mode === 'auto') {
+            expect(decision.check).toBeUndefined();
+            expect(decision.approval).toBeDefined();
+          } else if (mode === 'full') expect(decision.allowed).toBe(true);
           else if (scope.filesystem === 'workspace_write' && scope.network === 'none')
             expect(decision.allowed).toBe(true);
           else {
@@ -571,6 +576,53 @@ test.skipIf(process.platform !== 'win32')(
           });
         }
       }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'access binds separate ceilings, exact paths and parent identities to the Shell digest',
+  async () => {
+    const f = await fixture();
+    try {
+      const folder = join(f.workspace, 'export');
+      mkdirSync(folder);
+      const digest = (access: Json) =>
+        f.configuration.commandDigest(f.request({ command: 'pwd', access }));
+      const target = { write_paths: [join(folder, 'output.md')] };
+      const original = await digest(target);
+      expect(original).toBeDefined();
+      expect(await digest({ write_paths: [join(folder, 'other.md')] })).not.toBe(original);
+      renameSync(folder, folder + '-moved');
+      mkdirSync(folder);
+      expect(await digest(target)).not.toBe(original);
+      const scopes = await Promise.all(
+        ['localhost', 'public', 'internet'].map((network) => digest({ network })),
+      );
+      expect(scopes.every(Boolean)).toBeTrue();
+      expect(new Set(scopes).size).toBe(3);
+      for (const access of [
+        {},
+        { network: 'all' },
+        { write_paths: ['../out'] },
+        { write_paths: ['/tmp/.env'] },
+        { write_paths: ['/x', '/x'] },
+        { unknown: true },
+      ])
+        expect(await digest(access as Json)).toBeUndefined();
+      for (const extra of [
+        { network: 'none' },
+        { filesystem: 'full_access' },
+        { gui: 'Terminal' },
+        { permissions: { filesystem: 'workspace_write', network: 'none' } },
+      ])
+        expect(
+          await f.configuration.commandDigest(
+            f.request({ command: 'pwd', access: target, ...extra }),
+          ),
+        ).toBeUndefined();
     } finally {
       f.close();
     }

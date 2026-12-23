@@ -304,7 +304,6 @@ export function createConfiguration(
         throw new AgentError('resource_host_already_bound');
       processBindings.oauthSerialLocks = locks;
     },
-    ...(options.authorizationCheck ? { authorizationCheck: options.authorizationCheck } : {}),
     resolveRunConfiguration,
     resolveRecoveryRunConfiguration,
     registryMcpCredential: mcpSources.manageRegistryMcpCredential,

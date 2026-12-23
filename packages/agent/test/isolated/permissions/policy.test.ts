@@ -178,7 +178,7 @@ test('capability refinement receives this authorization policy without a second 
   expect(reads).toBe(1);
   expect(decision).toMatchObject({
     allowed: false,
-    reason: 'auto_check_required',
+    reason: 'approval_required',
     snapshot: { data: { mode: 'auto', policyRevision: 'original' } },
     controlReads: source.controlReads,
   });
@@ -197,7 +197,7 @@ test('a capability callback cannot mutate the policy used for authorization', as
   };
   const identity = { kind: 'tool' as const, definitionId: 'files.write', definitionVersion: '3' };
   for (const [mode, trust, allowed, reason] of [
-    ['auto', true, true, 'auto_check_required'],
+    ['auto', true, true, 'approval_required'],
     ['full', false, true, 'workspace_untrusted'],
     ['full', true, false, 'capability_not_allowed'],
   ] as const) {
@@ -317,9 +317,8 @@ test('trusted Auto review selection skips business context but retains hard boun
       if (selection === 'none') expect(decision.allowed).toBe(true);
       else {
         expect(decision.allowed).toBe(false);
-        expect(decision.check?.request).toMatchObject({ mode: 'auto' });
-        expect(decision.check?.request).not.toHaveProperty('reviewPurpose');
-        expect(decision.check?.request).not.toHaveProperty('context');
+        expect(decision.check).toBeUndefined();
+        expect(decision.approval?.request).toMatchObject({ mode: 'auto' });
       }
       f.capability = { ...f.capability, hardAllowed: false };
       expect(await f.permissions.authorize(request)).toMatchObject({
@@ -619,7 +618,7 @@ test('trusted Accept Edits workspace writes and safe Auto reads execute without 
   }
 });
 
-test('Full does not reuse namesake Model authority for a Tool; Auto without a Core reviewer reads context and requests a real human', async () => {
+test('Full does not reuse namesake Model authority for a Tool; Auto requests a human without reading model context', async () => {
   const denied = await fixture('full', 'fixed');
   try {
     denied.policy = {
@@ -642,15 +641,14 @@ test('Full does not reuse namesake Model authority for a Tool; Auto without a Co
     await auto.submit();
     const card = await auto.pending();
     expect(card.request).toMatchObject({
-      policy: { mode: 'auto', reason: 'auto_check_unavailable' },
+      policy: { mode: 'auto', reason: 'approval_required' },
     });
     expect(auto.effects).toBe(0);
-    expect(auto.reviews).toBeGreaterThan(0);
-    const contextReads = auto.reviews;
+    expect(auto.reviews).toBe(0);
     await auto.approve(card);
     await auto.runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect(auto.effects).toBe(1);
-    expect(auto.reviews).toBeGreaterThanOrEqual(contextReads);
+    expect(auto.reviews).toBe(0);
   } finally {
     await auto.close();
   }
@@ -740,8 +738,7 @@ test('record_write stays outside Accept Edits; Request Approval and unqualified 
       }
       await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
       expect(f.effects).toBe(1);
-      if (mode === 'auto') expect(f.reviews).toBeGreaterThan(0);
-      else expect(f.reviews).toBe(0);
+      expect(f.reviews).toBe(0);
     } finally {
       await f.close();
     }
@@ -869,7 +866,7 @@ test('Browser control reduction still requires the exact selected and hard-allow
   }
 });
 
-test('normal Auto policy defaults reviewer timeout to the registered tool execution strategy', async () => {
+test('normal Auto never schedules a reviewer or timeout', async () => {
   const identity = {
     kind: 'tool' as const,
     definitionId: 'remote.operation',
@@ -899,8 +896,9 @@ test('normal Auto policy defaults reviewer timeout to the registered tool execut
     signal: new AbortController().signal,
   });
   expect(result.allowed).toBe(false);
-  expect(result.check?.timeoutScope).toBe('governed');
-  expect(result.reason).toBe('auto_check_required');
+  expect(result.check).toBeUndefined();
+  expect(result.approval).toBeDefined();
+  expect(result.reason).toBe('approval_required');
 });
 
 test('registered builtin browser operations retain their effects and never request review or approval in any mode', async () => {

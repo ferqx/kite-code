@@ -151,7 +151,7 @@ Native 权限管理使用可选 `permission_controls`：`getPermissionMode(sessi
 
 权限写入只发送一次。未收到有效回执时报告 `network_outcome_unknown`，使用 `getPermissionMutation(commandId,{storeId})` 查询原选择；SDK 不以新身份重发。CAS 冲突保留原选择，由调用者重新读取当前事实后让用户决定。未来响应字段保留，伪造 authority 字段在发送前拒绝。[真实 Client 反例](test/isolated/permission-controls.test.ts)覆盖物理断线、身份变化、错误范围、终态和超过 Number 精度的 revision；[默认宿主 SQL/HTTP 测试](../../apps/service/test/isolated/permission-http.test.ts)另验证重启后原事实、事务回执、目录替换与零执行效果。正式 CLI/TUI 与 Native 入口使用同一三策略合同，只读 BrowserClient 保持既有 GET 范围。
 
-桌面与 TUI 共用 `approvalPolicy` 从宿主审批请求和父子策略交集读取权限范围，不从工具参数推断授权。
+桌面与 TUI 共用 `approvalPolicy` 从宿主审批请求和父子策略交集读取权限范围，不从工具参数推断授权。仅显示与原执行范围一致的宿主 shellAccess 目标和网络类型，交集冲突时显示范围未确认。
 
 可选 Native `permission_grants` 提供 `listPermissionGrants(sessionId,{storeId,afterSeq?,upperSeq?,limit?})` 和 `listAllPermissionGrants(sessionId,{storeId},{signal?})`。常规授权属于实际来源 Session，只有验证过的同用户同工作区 Shell 持久前缀可跨会话显示；每页最多 200 项，完整读取固定 upper 与原 epoch，只在全部成功后返回。目录投影保存 ruleId/contractId、scope/scopeDigest、真实消费 bindings 和原 presentation，连同原 Interaction、decision revision、来源 definition/version、inputDigest 与执行身份只读返回；私有主体与完整策略绑定不进入目录。`clearPermissionGrants(sessionId,{expectedStoreId,commandId,ifRevision})` 按原 epoch 清除该 Session 的局部授权及当前工作区共享前缀；未知仍只调用 `getPermissionMutation`，不重发。成功回执明确原 Session 与新 epoch，授权新增也推进 epoch，不以目录条数推导版本。[SDK 反例](test/isolated/permission-grants.test.ts)验证 202 项两页、晚新增隔离、epoch 漂移不返回前缀、坏范围与游标、提交后坏回执及原查询唯一 POST；[真实默认 Shell](../../apps/service/test/isolated/shell-configuration.test.ts)核对独立 Tool/Job 授权、两次新 key 的真实效果和物理丢失 clear 响应。BrowserClient 不提供授权目录或写入。
 

@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AuthorizationRequest } from '../../../src/extensions';
-import { describeDocumentDelivery } from '../../../src/permissions/document-delivery';
+import {
+  describeDocumentDelivery,
+  officePublication,
+} from '../../../src/permissions/document-delivery';
 import { createShellConfiguration } from '../../../src/permissions/shell';
 import { verifyDocumentHelper } from '../../../src/tools/documents/document-runtime';
 
@@ -194,3 +197,20 @@ test.skipIf(process.platform !== 'darwin')(
     }
   },
 );
+
+test('automatic Office publishing accepts only the fixed helper and portable top-level names', () => {
+  const command = `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'draft.pptx' --out '年度报告 2026.pptx'`;
+  expect(officePublication(command)).toEqual({
+    source: 'draft.pptx',
+    target: '年度报告 2026.pptx',
+  });
+  for (const raw of [
+    command + '; pwd',
+    command + '\n',
+    command.replace('draft.pptx', '../draft.pptx'),
+    command.replace('draft.pptx', 'draft.pdf'),
+    command.replace('年度报告 2026.pptx', '.hidden.pptx'),
+    command.replace('KITE_DOCUMENTS_HELPER', 'OTHER_HELPER'),
+  ])
+    expect(officePublication(raw)).toBeUndefined();
+});

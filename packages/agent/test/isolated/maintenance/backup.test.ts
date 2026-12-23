@@ -517,6 +517,7 @@ test('built maintenance leaf creates and inspects a backup from a consumer outsi
       '0019-indexed-facts.sql',
       '0020-event-lookup-indexes.sql',
       '0021-context-calibration.sql',
+      '0022-retire-model-authorization.sql',
       '0002-recovery-audit.sql',
       '0003-session-reconciliation.sql',
       '0004-pending-input-order.sql',

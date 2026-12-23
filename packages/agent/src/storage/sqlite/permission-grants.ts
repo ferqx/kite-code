@@ -10,10 +10,8 @@ import {
 } from '../../permission-grants';
 import type { DispatchInput, Store } from '../port';
 import { AgentError, type InteractionAnswer, type Json, type PermissionGrant } from '../types';
-import { authorizationCheckFact, shellGrantReview } from './authorization-check';
 import type { SqliteOperations } from './operations';
 
-const sessionCommand = 'builtin.shell.session-command';
 const persistentPrefix = 'builtin.shell.persistent-prefix';
 // A shared prefix keeps its original Session, interaction and decision. It is
 // visible only to the same owner in the same workspace, even when clearing.
@@ -164,87 +162,6 @@ function exact(row: Row, value: ReturnType<typeof target>, offer: GrantOffer): b
     )
   );
 }
-function eligible(offer: GrantOffer, review: ReturnType<typeof shellGrantReview>, execution: Row) {
-  const scope = offer.scope;
-  const binding = offer.policyBindings[0];
-  if (
-    !review ||
-    offer.bindings.length !== 1 ||
-    !binding ||
-    binding.satisfiesCheck ||
-    binding.requireApproval ||
-    !scope ||
-    typeof scope !== 'object' ||
-    Array.isArray(scope) ||
-    typeof review.command !== 'string' ||
-    JSON.parse(String(execution.intent_json)).command !== review.command
-  )
-    return false;
-  if (offer.contractId === sessionCommand)
-    return (
-      offer.ruleId === 'builtin.shell.command' &&
-      typeof scope.commandDigest === 'string' &&
-      scope.commandDigest === review.commandDigest &&
-      /^[a-f0-9]{64}$/.test(scope.commandDigest)
-    );
-  const argv = review.argv;
-  return (
-    offer.ruleId === 'builtin.shell.command' &&
-    typeof scope.environmentDigest === 'string' &&
-    scope.environmentDigest === review.environmentDigest &&
-    /^[a-f0-9]{64}$/.test(scope.environmentDigest) &&
-    Array.isArray(argv) &&
-    argv.every((token) => typeof token === 'string') &&
-    Array.isArray(scope.prefix) &&
-    scope.prefix.length === 2 &&
-    scope.prefix.every(
-      (token, index) => typeof token === 'string' && token.length > 0 && argv[index] === token,
-    )
-  );
-}
-
-/** Both invocations must match the same sealed offer. Only the explicitly
- * selected prefix may have different trailing arguments and file evidence. */
-function commandGrantProof(db: SqliteOperations, row: Row, current: Row, offer: GrantOffer) {
-  const original = db.row(
-    `SELECT e.*,i.policy_revision FROM execution e JOIN interaction i ON i.execution_id=e.id
-     JOIN session s ON s.id=e.session_id
-     WHERE e.id=? AND i.id=? AND e.kind=? AND e.adapter_id=? AND e.definition_version=?
-       AND s.workspace_id=? AND s.delete_requested=0`,
-    row.execution_id!,
-    row.id!,
-    current.kind!,
-    current.adapter_id!,
-    current.definition_version!,
-    row.workspace_id!,
-  );
-  if (!original) return null;
-  const first = original.id === current.id;
-  if (!first) {
-    if (!original.dispatched || !original.dispatch_authorization_json) return null;
-    const dispatch = JSON.parse(String(original.dispatch_authorization_json));
-    if (
-      dispatch.interactionId !== row.id ||
-      dispatch.grant?.grantId !== row.id ||
-      dispatch.materialReviewed !== true ||
-      dispatch.revision !== original.policy_revision
-    )
-      return null;
-  }
-  const prior = shellGrantReview(db, String(original.id), !first);
-  if (!prior || prior.revision !== original.policy_revision || !eligible(offer, prior, original))
-    return null;
-  const latest = first ? prior : shellGrantReview(db, String(current.id));
-  if (!latest || latest.environment !== prior.environment || !eligible(offer, latest, current))
-    return null;
-  if (
-    latest.uncertainty !== prior.uncertainty ||
-    (offer.contractId === sessionCommand &&
-      (latest.command !== prior.command || latest.fingerprint !== prior.fingerprint))
-  )
-    return null;
-  return { first, revision: latest.revision, checkId: latest.checkId };
-}
 function proof(db: SqliteOperations, row: Row): void {
   const interaction = db.row('SELECT * FROM interaction WHERE id=?', row.id!);
   const original = db.row('SELECT * FROM execution WHERE id=?', row.execution_id!);
@@ -317,15 +234,8 @@ export function savePermissionGrant(db: SqliteOperations, interaction: Row, exec
   if (db.row('SELECT id FROM permission_grant WHERE id=?', interaction.id!)) return;
   if (offer.contractId === 'builtin.shell.task-command')
     throw new AgentError('permission_grant_unverifiable');
-  if (isShellHandoffContract(offer.contractId)) {
-    const check = shellGrantReview(db, String(execution.id));
-    if (
-      !check ||
-      check.revision !== interaction.policy_revision ||
-      !eligible(offer, check, execution)
-    )
-      throw new AgentError('permission_grant_unverifiable');
-  }
+  if (isShellHandoffContract(offer.contractId))
+    throw new AgentError('permission_grant_unverifiable');
   const value = target(db, String(execution.id), String(interaction.origin_store_id));
   const seq = change(
     db,
@@ -356,295 +266,8 @@ export function savePermissionGrant(db: SqliteOperations, interaction: Row, exec
 // A catalog change is not necessarily a change to this specific authorization.
 // Accept only an authentic earlier observation followed exclusively by additions.
 // The caller still verifies the exact live row, decision and current Shell review.
-function dispatchEpochMatches(
-  db: SqliteOperations,
-  value: ReturnType<typeof target>,
-  row: Row,
-  offer: GrantOffer,
-  observed: string,
-) {
-  const store = String(row.origin_store_id);
-  const subject = String(value.command.subject_id);
-  const session = String(value.execution.session_id);
-  const current = epoch(db, store, subject, session);
-  if (observed === current) return true;
-  if (
-    !isShellHandoffContract(offer.contractId) ||
-    decimal(observed) < BigInt(String(row.seq)) ||
-    decimal(observed) > decimal(current)
-  )
-    return false;
-  return !!db.row(
-    `SELECT 1 FROM permission_grant_change c
-     WHERE c.seq=?1 AND c.origin_store_id=?2 AND c.subject_id=?3
-       AND (c.session_id=?4 OR EXISTS (
-         SELECT 1 FROM permission_grant g WHERE g.origin_store_id=?2 AND g.subject_id=?3
-           AND g.workspace_id=?5 AND (g.seq=c.seq OR g.revoked_seq=c.seq)
-           AND json_extract(g.payload_json,'$.contractId')='${persistentPrefix}'))
-       AND NOT EXISTS (
-         SELECT 1 FROM permission_grant_change d WHERE d.origin_store_id=?2 AND d.subject_id=?3
-           AND d.session_id=?4 AND d.seq>?1 AND d.kind<>'grant')
-       AND NOT EXISTS (
-         SELECT 1 FROM permission_grant g WHERE g.origin_store_id=?2 AND g.subject_id=?3
-           AND g.workspace_id=?5 AND g.revoked_seq>?1
-           AND json_extract(g.payload_json,'$.contractId')='${persistentPrefix}')`,
-    decimal(observed),
-    store,
-    subject,
-    session,
-    value.session.workspace_id!,
-  );
-}
 const desktopContract = 'builtin.shell.desktop-application';
 const queryContract = 'builtin.mcp.auto-query';
-function reviewedScope(snapshot: DispatchInput['authorization']['snapshot']) {
-  if (snapshot?.namespace === 'builtin.business.permissions') {
-    const wrapper = snapshot.data;
-    if (!wrapper || typeof wrapper !== 'object' || Array.isArray(wrapper)) return;
-    if (wrapper.gate !== null) {
-      const gate = wrapper.gate;
-      if (
-        !gate ||
-        typeof gate !== 'object' ||
-        Array.isArray(gate) ||
-        gate.namespace !== 'builtin.planning' ||
-        gate.version !== '1'
-      )
-        return;
-      const plan = gate.data;
-      if (
-        !plan ||
-        typeof plan !== 'object' ||
-        Array.isArray(plan) ||
-        !plan.planning ||
-        typeof plan.planning !== 'object' ||
-        Array.isArray(plan.planning) ||
-        plan.planning.status !== 'disabled'
-      )
-        return;
-    }
-    snapshot = wrapper.current as NonNullable<typeof snapshot>;
-  }
-  const data = snapshot?.data;
-  if (
-    snapshot?.namespace !== 'builtin.permissions' ||
-    snapshot.version !== '1' ||
-    !data ||
-    typeof data !== 'object' ||
-    Array.isArray(data) ||
-    data.mode !== 'auto' ||
-    data.workspaceTrust !== true ||
-    (!data.desktopReview && !data.mcpQueryReview)
-  )
-    return;
-  const cap = data.capability;
-  if (data.mcpQueryReview) {
-    const offer = parseGrantOffer(data.mcpQueryReview);
-    const binding = offer.policyBindings[0];
-    if (
-      !cap ||
-      typeof cap !== 'object' ||
-      Array.isArray(cap) ||
-      cap.kind !== 'tool' ||
-      cap.hardAllowed !== true ||
-      typeof cap.definitionId !== 'string' ||
-      !/^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(cap.definitionId) ||
-      offer.contractId !== queryContract ||
-      offer.ruleId !== 'builtin.mcp.query' ||
-      offer.bindings.length !== 1 ||
-      !binding?.satisfiesCheck ||
-      binding.requireApproval ||
-      binding.capability.kind !== 'tool' ||
-      binding.capability.definitionId !== cap.definitionId ||
-      binding.capability.definitionVersion !== cap.definitionVersion
-    )
-      return;
-    return offer;
-  }
-  const offer = parseGrantOffer(data.desktopReview);
-  const binding = offer.policyBindings[0];
-  const app = offer.scope;
-  if (
-    !cap ||
-    typeof cap !== 'object' ||
-    Array.isArray(cap) ||
-    cap.macosGuiShell !== true ||
-    cap.hardAllowed !== true ||
-    !app ||
-    typeof app !== 'object' ||
-    Array.isArray(app) ||
-    !app.identity ||
-    cap.desktopApplication !== app.identity ||
-    offer.contractId !== desktopContract ||
-    offer.ruleId !== 'builtin.shell.application' ||
-    offer.bindings.length !== 1 ||
-    !binding?.satisfiesCheck ||
-    binding.requireApproval ||
-    binding.capability.kind !== 'job' ||
-    binding.capability.definitionId !== 'shell.command' ||
-    binding.capability.definitionVersion !== '1'
-  )
-    return;
-  return offer;
-}
-// New grants for unrelated apps do not revoke a checked application. A clear always does.
-function desktopEpoch(db: SqliteOperations, store: string, subject: string, session: string) {
-  return String(
-    db.row(
-      "SELECT CAST(MAX(seq) AS TEXT) AS revision FROM permission_grant_change WHERE origin_store_id=? AND subject_id=? AND session_id=? AND kind='clear'",
-      store,
-      subject,
-      session,
-    )?.revision ?? '0',
-  );
-}
-// Only directly reviewed app and MCP query scopes can be sources. No synthetic human interaction.
-export function desktopApprovalStamp(db: SqliteOperations, input: DispatchInput, execution: Row) {
-  const auth = input.authorization;
-  if (!auth.checkExecutionId || auth.interactionId || auth.grant || auth.policyEvidenceId)
-    return {};
-  const offer = reviewedScope(auth.snapshot);
-  if (
-    offer?.contractId === queryContract &&
-    execution.kind === 'tool' &&
-    execution.adapter_id === offer.bindings[0]?.definitionId
-  ) {
-    const value = target(db, input.executionId, input.expectedStoreId);
-    return {
-      mcpQueryEpoch: desktopEpoch(
-        db,
-        input.expectedStoreId,
-        String(value.command.subject_id),
-        String(execution.session_id),
-      ),
-    };
-  }
-  if (
-    execution.kind !== 'job' ||
-    execution.adapter_id !== 'shell.command' ||
-    !auth.materialReviewed ||
-    offer?.contractId !== desktopContract
-  )
-    return {};
-  const value = target(db, input.executionId, input.expectedStoreId);
-  return {
-    desktopGrantEpoch: desktopEpoch(
-      db,
-      input.expectedStoreId,
-      String(value.command.subject_id),
-      String(execution.session_id),
-    ),
-  };
-}
-
-export const desktopApprovalCandidatesSql = `SELECT e.id,e.dispatch_authorization_json FROM execution e JOIN command c ON e.origin_command_id=c.id
-    WHERE e.origin_store_id=? AND e.session_id=? AND c.subject_id=? AND e.kind='job' AND e.adapter_id='shell.command'
-    AND e.definition_version='1' AND e.state='succeeded' AND e.dispatched=1 AND e.cancel_requested=0
-    AND json_extract(e.dispatch_authorization_json,'$.desktopGrantEpoch')=?
-    AND coalesce(json_extract(e.dispatch_authorization_json,'$.snapshot.data.current.data.desktopReview.scopeDigest'),
-                 json_extract(e.dispatch_authorization_json,'$.snapshot.data.desktopReview.scopeDigest'))=?
-    ORDER BY e.rowid DESC`;
-
-const queryCandidatesSql = `SELECT e.id,e.dispatch_authorization_json FROM execution e JOIN command c ON e.origin_command_id=c.id
- WHERE e.origin_store_id=? AND e.session_id=? AND c.subject_id=? AND e.kind='tool'
- AND e.adapter_id=? AND e.definition_version=? AND e.state='succeeded' AND e.dispatched=1 AND e.cancel_requested=0
- AND json_extract(e.dispatch_authorization_json,'$.mcpQueryEpoch')=?
- AND coalesce(json_extract(e.dispatch_authorization_json,'$.snapshot.data.current.data.mcpQueryReview.scopeDigest'),
- json_extract(e.dispatch_authorization_json,'$.snapshot.data.mcpQueryReview.scopeDigest'))=?
- ORDER BY e.rowid DESC`;
-
-function priorReviewedApproval(
-  db: SqliteOperations,
-  value: ReturnType<typeof target>,
-  offer: GrantOffer,
-): GrantUse | null {
-  const current = value.execution;
-  const query = offer.contractId === queryContract;
-  if (
-    value.session.parent_id !== null ||
-    (query
-      ? current.kind !== 'tool' ||
-        current.adapter_id !== offer.bindings[0]?.definitionId ||
-        current.definition_version !== offer.bindings[0]?.definitionVersion
-      : offer.contractId !== desktopContract ||
-        current.kind !== 'job' ||
-        current.adapter_id !== 'shell.command' ||
-        current.definition_version !== '1')
-  )
-    return null;
-  const revision = epoch(
-    db,
-    String(current.origin_store_id),
-    String(value.command.subject_id),
-    String(current.session_id),
-  );
-  const rows = db.rows(
-    query ? queryCandidatesSql : desktopApprovalCandidatesSql,
-    current.origin_store_id!,
-    current.session_id!,
-    value.command.subject_id!,
-    ...(query ? [current.adapter_id!, current.definition_version!] : []),
-    desktopEpoch(
-      db,
-      String(current.origin_store_id),
-      String(value.command.subject_id),
-      String(current.session_id),
-    ),
-    offer.scopeDigest,
-  );
-  for (const row of rows) {
-    const auth = JSON.parse(
-      String(row.dispatch_authorization_json),
-    ) as DispatchInput['authorization'];
-    const original = reviewedScope(auth.snapshot);
-    if (
-      !original ||
-      !auth.allowed ||
-      !auth.checkExecutionId ||
-      (!query && !auth.materialReviewed) ||
-      auth.interactionId ||
-      auth.grant ||
-      auth.policyEvidenceId ||
-      canonicalJson(original as unknown as Json) !== canonicalJson(offer as unknown as Json)
-    )
-      continue;
-    if (
-      db.row(
-        "SELECT id FROM command WHERE kind='authorization.invalidate' AND status='applied' AND cancelled=0 AND origin_store_id=? AND json_extract(receipt_json,'$.checkExecutionId')=?",
-        current.origin_store_id!,
-        auth.checkExecutionId,
-      )
-    )
-      continue;
-    try {
-      const { payload, result } = authorizationCheckFact(
-        db,
-        String(row.id),
-        auth.checkExecutionId,
-        auth.revision,
-      );
-      if (
-        result.decision !== 'approve_once' ||
-        (!query && !result.materialReviewed) ||
-        payload.requireApproval !== false
-      )
-        continue;
-      const binding = offer.policyBindings[0]!;
-      return {
-        grantId: `${query ? 'mcp-query' : 'desktop'}-${auth.checkExecutionId}`,
-        revision,
-        acceptedRevision: auth.revision,
-        offer,
-        binding: binding.capability,
-        reuseRevision: binding.reuseRevision,
-      };
-    } catch (error) {
-      if (!(error instanceof AgentError)) throw error;
-    }
-  }
-  return null;
-}
-
 export function verifyPermissionGrantDispatch(db: SqliteOperations, input: DispatchInput): void {
   const reference = input.authorization.grant;
   if (!reference) return;
@@ -677,17 +300,7 @@ export function verifyPermissionGrantDispatch(db: SqliteOperations, input: Dispa
     (offer.contractId === desktopContract && reference.grantId.startsWith('desktop-')) ||
     offer.contractId === queryContract
   ) {
-    const expected = reviewedScope(input.authorization.snapshot);
-    const actual = expected && priorReviewedApproval(db, value, expected);
-    if (
-      !actual ||
-      input.authorization.interactionId ||
-      input.authorization.checkExecutionId ||
-      input.authorization.policyEvidenceId ||
-      canonicalJson(actual as unknown as Json) !== canonicalJson(reference as unknown as Json)
-    )
-      throw new AgentError('permission_grant_changed');
-    return;
+    throw new AgentError('permission_grant_changed');
   }
   const row = db.row('SELECT * FROM permission_grant WHERE id=?', reference.grantId);
   if (
@@ -702,25 +315,17 @@ export function verifyPermissionGrantDispatch(db: SqliteOperations, input: Dispa
       definitionId: String(value.execution.adapter_id),
       definitionVersion: String(value.execution.definition_version),
     }) ||
-    !dispatchEpochMatches(db, value, row, offer, reference.revision)
+    isShellHandoffContract(offer.contractId) ||
+    reference.revision !==
+      epoch(
+        db,
+        String(row.origin_store_id),
+        String(value.command.subject_id),
+        String(value.execution.session_id),
+      )
   )
     throw new AgentError('permission_grant_changed');
   proof(db, row);
-  if (isShellHandoffContract(offer.contractId)) {
-    const accepted = commandGrantProof(db, row, value.execution, offer);
-    const auth = input.authorization;
-    if (
-      !accepted ||
-      auth.revision !== accepted.revision ||
-      auth.materialReviewed !== true ||
-      auth.policyEvidenceId ||
-      auth.executionConfirmation ||
-      (accepted.first
-        ? auth.interactionId !== row.id || auth.checkExecutionId !== undefined
-        : auth.interactionId !== undefined || auth.checkExecutionId !== accepted.checkId)
-    )
-      throw new AgentError('permission_grant_changed');
-  }
 }
 export function callPermissionGrant(
   db: SqliteOperations,
@@ -839,19 +444,7 @@ export function callPermissionGrant(
           )
             continue;
           proof(db, row);
-          if (isShellHandoffContract(offer.contractId)) {
-            try {
-              if (!commandGrantProof(db, row, value.execution, offer)) continue;
-            } catch (error) {
-              // Changes to an earlier review invalidate only that candidate.
-              if (
-                error instanceof AgentError &&
-                error.code === 'authorization_check_binding_changed'
-              )
-                continue;
-              throw error;
-            }
-          }
+          if (isShellHandoffContract(offer.contractId)) continue;
           result = {
             grantId: String(row.id),
             revision: epoch(
@@ -867,11 +460,6 @@ export function callPermissionGrant(
           } satisfies GrantUse;
           break;
         }
-        if (
-          !result &&
-          (current.contractId === desktopContract || current.contractId === queryContract)
-        )
-          result = priorReviewedApproval(db, value, current);
         if (result) break;
       }
     } else {

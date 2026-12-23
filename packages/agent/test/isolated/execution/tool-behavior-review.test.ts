@@ -63,7 +63,7 @@ for (const scenario of [
       description: 'Bounded recorded fixture',
       inputSchema: { type: 'object' },
       async execute(_input, context) {
-        expect(context.dispatchAuthorization?.materialReviewed).toBe(true);
+        expect(context.dispatchAuthorization?.materialReviewed).toBeUndefined();
         effects++;
         return { outcome: 'succeeded', content: 'painted once' };
       },
@@ -181,33 +181,36 @@ for (const scenario of [
         subjectId: 'owner',
         request: { kind: 'run.start', content: 'paint blue' },
       });
+      const pending = async () =>
+        (await runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }))
+          .interactions[0];
+      const deadline = Date.now() + 2500;
+      let card = await pending();
+      while (!card && Date.now() < deadline) {
+        await Bun.sleep(10);
+        card = await pending();
+      }
+      expect(card?.definitionId).toBe(tool.id);
+      expect(effects).toBe(0);
+      await runtime.answerInteraction({
+        expectedStoreId,
+        subjectId: 'owner',
+        presentationSessionId: 's',
+        commandId: 'decision',
+        interactionId: card!.id,
+        expectedRevision: card!.revision,
+        answer: rejected
+          ? { kind: 'approval', decision: 'deny' }
+          : { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
       await runtime.waitForCommand('work', { timeoutMs: 10000 });
       const view = await store.getView('s');
       const effect = view.executions.find((execution) => execution.definitionId === tool.id)!;
       expect(effect.status).toBe(rejected ? 'failed' : 'succeeded');
       expect(effects).toBe(rejected ? 0 : 1);
-      expect(reviews).toBe(1);
-      expect(interpretations).toBe(scenario === 'incomplete-output' ? 0 : 1);
-      const check = view.executions.find((execution) => execution.definitionId === 'reviewer')!;
-      const result = check.result as Record<string, any>;
-      if (rejected) {
-        expect(check.status).toBe('failed');
-        expect(result.code).toBe(
-          scenario === 'incomplete-output'
-            ? 'authorization_check_output_limit'
-            : 'authorization_check_output_invalid',
-        );
-        return;
-      }
-      expect(result.authorizationCheckOutput).toMatchObject({
-        version: 1,
-        behavior: { contractRef: 'fixture.paint-review' },
-        target: { executionId: effect.id, attempt: effect.attempt },
-        answer: { decision: 'approve_once' },
-        evidence: { classification: 'paint' },
-      });
-      expect(!!result.modelOutput).toBe(large);
-      const saved = JSON.stringify(result);
+      expect(reviews).toBe(0);
+      expect(interpretations).toBe(0);
+      expect(view.executions.some((item) => item.definitionId === 'reviewer')).toBe(false);
       expect((view.runs[0]!.configuration as Record<string, any>).toolBehaviors).toEqual([
         {
           capability: behavior.capability,
@@ -243,11 +246,10 @@ for (const scenario of [
           },
         },
       });
-      expect(JSON.stringify((await store.getExecution(check.id))!.result)).toBe(saved);
-      expect((await store.getExecution(effect.id))!.status).toBe('succeeded');
-      expect(effects).toBe(1);
-      expect(reviews).toBe(1);
-      expect(interpretations).toBe(1);
+      expect((await store.getExecution(effect.id))!.status).toBe(effect.status);
+      expect(effects).toBe(rejected ? 0 : 1);
+      expect(reviews).toBe(0);
+      expect(interpretations).toBe(0);
     } finally {
       await runtime.close();
       await store.close();

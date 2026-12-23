@@ -31,6 +31,7 @@ import {
 } from './launch-identity';
 import { type BundledOfficeCliInvocation, windowsBundledOfficeLaunch } from './officecli-runtime';
 import { prepareShellOutputCollection, type ShellOutputCollection } from './output-collection';
+import { usePrivateCaches } from './private-caches';
 import { bundledRipgrepPath, verifyRipgrepDigest } from './ripgrep';
 import type { TrustedWorkerLaunch } from './shell';
 import type { HostShellExecutionScopeResolver } from './shell-scope';
@@ -738,6 +739,7 @@ async function createWindowsShellJobBackend(
           TMPDIR: temp,
         });
       else env.TMPDIR = temp.replaceAll('\\', '/');
+      if (!trusted && scope.filesystem !== 'full_access') usePrivateCaches(env, temp);
       const git = readOnly?.git;
       if (git) {
         for (const key of Object.keys(env)) {

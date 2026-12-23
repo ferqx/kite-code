@@ -111,6 +111,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0019-indexed-facts',
       '0020-event-lookup-indexes',
       '0021-context-calibration',
+      '0022-retire-model-authorization',
     ]);
     expect(
       db
@@ -198,6 +199,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0019-indexed-facts.sql',
       '0020-event-lookup-indexes.sql',
       '0021-context-calibration.sql',
+      '0022-retire-model-authorization.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -222,6 +224,7 @@ test.each([
   '0019-indexed-facts',
   '0020-event-lookup-indexes',
   '0021-context-calibration',
+  '0022-retire-model-authorization',
 ])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {
@@ -552,4 +555,71 @@ test('indexed facts preserve 0018 rows and exact decimal cursors on migration', 
     sourceEventType: 'new',
     occurredAt: 12,
   });
+});
+
+test('an already open legacy connection cannot create, dispatch or complete checks across upgrade', () => {
+  const root = temporaryDirectory('kite-check-upgrade-');
+  const path = join(root, 'legacy.db');
+  const writer = new Database(path);
+  const old = new Database(path);
+  try {
+    writer.exec(`CREATE TABLE command(id TEXT PRIMARY KEY,kind TEXT);
+    CREATE TABLE execution(id TEXT PRIMARY KEY,kind TEXT,run_id TEXT,origin_command_id TEXT,state TEXT,dispatched INTEGER,dispatch_authorization_json TEXT,result_json TEXT);
+    CREATE TABLE recovery_audit_writer(singleton,writing);
+    CREATE TABLE recovery_audit(schema_cookie,version,store_id);
+    CREATE TABLE storage_meta(store_id,singleton);
+    INSERT INTO command VALUES ('old','authorization.check'),('business','run.start');
+    INSERT INTO execution VALUES
+      ('queued','model',NULL,'old','planned',0,NULL,NULL),
+      ('running','model',NULL,'old','running',1,NULL,'partial'),
+      ('historical','model',NULL,'old','succeeded',1,NULL,'approve_once'),
+      ('tool','tool','r','business','planned',0,NULL,NULL),
+      ('sent','job',NULL,'business','running',1,NULL,NULL);`);
+    const dispatch = old.query(
+      "UPDATE execution SET dispatched=1, state='dispatching', dispatch_authorization_json=? WHERE id=?",
+    );
+    expect(old.query('SELECT COUNT(*) AS n FROM execution').get()).toEqual({ n: 5 });
+    const migration = supportedSchemas()
+      .at(-1)!
+      .migrations.find((m) => m.id === '0022-retire-model-authorization')!;
+    writer.exec(migration.sql);
+    expect(() => old.run("INSERT INTO command VALUES ('next','authorization.check')")).toThrow(
+      'authorization_check_unavailable',
+    );
+    expect(() => dispatch.run('{}', 'queued')).toThrow('authorization_check_unavailable');
+    expect(() =>
+      old.run(
+        "UPDATE execution SET state='succeeded',result_json='approve_once' WHERE id='running'",
+      ),
+    ).toThrow('authorization_check_unavailable');
+    for (const auth of [
+      {},
+      { checkExecutionId: 'old' },
+      { authority: 'host', checkExecutionId: 'old' },
+      { authority: 'host', materialReviewed: true },
+    ])
+      expect(() => dispatch.run(JSON.stringify(auth), 'tool')).toThrow(
+        'authorization_policy_changed',
+      );
+    expect(old.query("SELECT result_json FROM execution WHERE id='historical'").get()).toEqual({
+      result_json: 'approve_once',
+    });
+    expect(old.query("SELECT state,result_json FROM execution WHERE id='running'").get()).toEqual({
+      state: 'running',
+      result_json: 'partial',
+    });
+    expect(old.query("SELECT state FROM execution WHERE id='tool'").get()).toEqual({
+      state: 'planned',
+    });
+    writer.run("UPDATE execution SET state='cancelled' WHERE id='queued'");
+    writer.run("UPDATE execution SET state='failed' WHERE id='running'");
+    old.run("UPDATE execution SET state='succeeded' WHERE id='sent'");
+    expect(old.query("SELECT state FROM execution WHERE id='sent'").get()).toEqual({
+      state: 'succeeded',
+    });
+  } finally {
+    old.close();
+    writer.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

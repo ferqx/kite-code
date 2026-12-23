@@ -1,3 +1,5 @@
+mod preview;
+mod sandbox;
 use napi::{
     Error, Result, Status,
     bindgen_prelude::{Buffer, Uint8Array},

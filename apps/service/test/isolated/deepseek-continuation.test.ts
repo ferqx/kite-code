@@ -5,12 +5,11 @@ import { createRuntime, type ModelBodyReference } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createWebFetchExtension, type WebHop } from '@kite-ai/agent/web-fetch';
-import { createCompatibleModelBinding } from '@kite-ai/ai/sdk';
+import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
-import { createRunModelAdapters } from '../../src/authorization-check-model';
 import { SessionExportPageSchema, schemas } from '../../src/http/schema';
 import { modelInputResponse, modelOutputResponse } from '../../src/model-input-response';
 import { providerConnectionId } from '../../src/model-providers';
@@ -129,11 +128,9 @@ test('DeepSeek Chat reasoning is readable in its original output and continues a
         },
       ),
     });
-    const { model } = createRunModelAdapters({
-      modelId,
+    const model = createSdkModelAdapter({
       models: new Map([[modelId, binding]]),
-      preset: {},
-      supportsCheckReasoning: false,
+      presets: new Map([[modelId, {}]]),
     });
     const web = createWebFetchExtension({
       extractor: {

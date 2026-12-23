@@ -629,7 +629,8 @@ test('confirmed Windows Shell cleanup presents the actual scope and recovery wit
         output: 'original durable output\n',
       });
       expect(presented.guidance).toContain('filesystem:"workspace_write" and network:"none"');
-      expect(presented.guidance.includes('filesystem:"full_access"')).toBe(cleanupConfirmed);
+      expect(presented.guidance.includes('access.network')).toBe(cleanupConfirmed);
+      expect(presented.guidance).not.toContain('Request filesystem:');
       if (cleanupConfirmed) {
         expect(presented.guidance).toContain('if the diagnostics confirm');
         expect(presented.guidance).toContain('including localhost');
@@ -733,16 +734,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       expect(tool.description).not.toMatch(/Shell:|user locale|rg --files|ripgrep.*version/i);
       expect(tool.inputSchema.properties).toMatchObject({
         command: { type: 'string', minLength: 1, maxLength: 262144 },
-        filesystem: {
-          description: expect.stringContaining(
-            'Loading a skill does not grant broader access. On Windows, request full_access for a required native helper when its startup or bidirectional local named pipe needs that scope, even for a workspace file.',
-          ),
-        },
-        network: {
-          description: expect.stringContaining(
-            'Set "none" for local file work and local named-pipe IPC, including when requesting full_access.',
-          ),
-        },
+        access: { properties: { network: { enum: ['internet', 'preview'] } } },
       });
     }
     const { description } = windows.tools!.find(({ id }) => id === 'shell.execute')!;
@@ -769,14 +761,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
     expect(nativeGitBash.description).toContain(lifecycle);
     expect(nativeGitBash.description).not.toContain('Bidirectional local named pipes');
     expect(nativeGitBash.inputSchema.properties).toMatchObject({
-      filesystem: {
-        description:
-          'Use "workspace_write" for local workspace commands. Eligible Auto calls with network "none" enforce this write scope. The installed Git Bash uses ordinary user file access when that scope is authorized.',
-      },
-      network: {
-        description:
-          'Use "none" for local workspace work. Restricted execution uses offline environment hints. Installed Git Bash uses normal user network access when that scope is authorized.',
-      },
+      access: { properties: { network: { enum: ['internet', 'preview'] } } },
     });
     expect(surface.request.messages[0]!.toolCalls).toEqual([
       {
@@ -806,8 +791,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
         'background',
         'description',
         'wait_ms',
-        'filesystem',
-        'network',
+        'access',
         'workdir',
         'max_output_tokens',
       ].sort(),
@@ -818,6 +802,8 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
         name: 'exec_command',
         arguments: JSON.stringify({ cmd: 'read', ...input }),
       });
+    expect(decode({ access: { network: 'public' } }).model?.error).toBeUndefined();
+    expect(decode({ access: { network: 'all' } }).model?.error).toBe('invalid_tool_arguments');
     const valid = decode({ wait_ms: 30000, network: 'internet' });
     expect(valid.model?.error).toBeUndefined();
     expect(JSON.parse(valid.arguments)).toEqual({
@@ -901,14 +887,11 @@ test('default foreground execution waits for one original Job and preserves its 
         description: expect.stringContaining('a long-running task'),
       },
       wait_ms: { maximum: 30000 },
-      filesystem: {
-        description:
-          'Local commands, including skill discovery, validation, and delivery, normally use "workspace_write". Request "full_access" only when an authorized operation needs access outside that scope. Loading a skill does not grant broader access.',
-      },
-      network: {
-        description: expect.stringContaining(
-          'including localhost, 127.0.0.1, ::1, LAN and the Internet',
-        ),
+      access: {
+        properties: {
+          network: { enum: ['localhost', 'public', 'internet', 'preview'] },
+          write_paths: { type: 'array' },
+        },
       },
     });
     const jobs = view.executions.filter((execution) => execution.kind === 'job');
@@ -1019,6 +1002,23 @@ test('foreground and original Shell read preserve interleaved output bytes acros
   }
 });
 
+test('insufficient model input capacity prevents a Shell dispatch before any effect', async () => {
+  const f = await fixture(
+    [calls(['exec_command', { cmd: 'emit output', max_output_tokens: 50000 }]), [finish]],
+    false,
+    false,
+    [],
+    2000,
+  );
+  try {
+    const view = await f.run();
+    expect(view.runs[0]?.reason).toBe('compression_insufficient_space');
+    expect(f.started).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
 test('large Shell output keeps the supervised cursor and saves only the output section received by the model', async () => {
   const chunks = Array.from({ length: 180 }, (_, index) => {
     const prefix = `chunk-${String(index).padStart(3, '0')}: `;
@@ -1026,14 +1026,14 @@ test('large Shell output keeps the supervised cursor and saves only the output s
   });
   const f = await fixture(
     [
-      calls(['exec_command', { cmd: 'emit output', max_output_tokens: 50000 }]),
+      calls(['exec_command', { cmd: 'emit output', max_output_tokens: 500 }]),
       calls(['poll_command', { session_id: 'original', max_output_tokens: 64 }]),
       [finish],
     ],
     false,
     false,
     chunks.map((content) => ({ type: 'output', stream: 'stdout', content })),
-    2000,
+    8192,
   );
   try {
     const view = await f.run();

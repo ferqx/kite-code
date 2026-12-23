@@ -9,7 +9,7 @@ import type { Json } from '@kite-ai/agent/extensions';
 import type { RunRecord } from '@kite-ai/agent/storage';
 import type { ReasoningEffort } from '@kite-ai/ai';
 
-export type ModelRolePurpose = 'sessionTitle' | 'autoApproval';
+export type ModelRolePurpose = 'sessionTitle';
 
 function object(value: Json | undefined): JsonObject | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -40,7 +40,6 @@ export function modelRoleModelIds(roles: EffectiveConfiguration['modelRoles']): 
   };
   add(roles?.fast);
   add(roles?.fast?.purposes?.sessionTitle);
-  add(roles?.fast?.purposes?.autoApproval);
   return [...ids];
 }
 

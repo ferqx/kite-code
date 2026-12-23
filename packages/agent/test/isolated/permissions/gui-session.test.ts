@@ -166,8 +166,16 @@ test('GUI requests require a named application and preserve ordinary shell defau
   expect(shellGuiSchema).toEqual({ type: 'string', minLength: 1, maxLength: 128 });
   const base = {
     command: 'printf hello',
-    permissions: { filesystem: 'full_access', network: 'internet' },
+    permissions: { filesystem: 'full_access', network: 'internet' } as const,
   };
+  const guiOnly = { command: 'open', gui: 'Electron' };
+  expect(parseShellCommandInput(guiOnly, 'execute', true)?.executionScope).toEqual(
+    base.permissions,
+  );
+  expect(parseShellCommandInput(guiOnly, 'job', true)).toBeUndefined();
+  expect(
+    parseShellCommandInput({ ...guiOnly, access: { network: 'localhost' } }, 'execute', true),
+  ).toBeUndefined();
   for (const kind of ['execute', 'job'] as const) {
     for (const gui of [true, false, '', '   ', 'a\nb', null, 123])
       expect(parseShellCommandInput({ ...base, gui }, kind, true)).toBeUndefined();

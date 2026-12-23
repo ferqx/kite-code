@@ -190,3 +190,30 @@ test('Shell scope hint remains visible when a reusable child approval is selecte
     ui.unmount();
   }
 });
+
+test('Shell approval displays frozen access instead of model supplied paths', () => {
+  const request = {
+    definitionId: 'shell.command',
+    definitionVersion: '1',
+    input: { command: 'build', access: { write_paths: ['/spoof'] } },
+    policy: {
+      executionScope: { filesystem: 'full_access', network: 'internet' },
+      shellAccess: { network: 'localhost', write_paths: ['/chosen/report.md'] },
+    },
+  };
+  const card = {
+    kind: 'approval',
+    sessionId: 's',
+    definitionId: 'shell.command',
+    definitionVersion: '1',
+    request,
+  } as unknown as Interaction;
+  const ui = render(<TuiApprovalPanel card={card} choices={['approve', 'deny']} selected={0} />);
+  try {
+    expect(ui.lastFrame()).toContain('仅连接本机服务');
+    expect(ui.lastFrame()).toContain('/chosen/report.md');
+    expect(ui.lastFrame()).not.toContain('/spoof');
+  } finally {
+    ui.unmount();
+  }
+});

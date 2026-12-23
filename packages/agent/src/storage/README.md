@@ -2,6 +2,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 # Store 边界
 
+[0022](migrations/0022-retire-model-authorization.sql)在写事务内关闭旧审核命令及回执入口并更新恢复审计的 schema cookie。旧审核写 RPC 仅用于拒绝旧请求。历史读取、已派发操作的真实回执和取消清理仍可用。旧连接不能用旧凭据启动新 Tool 或 Job。见[模式测试](../../test/isolated/storage/trajectory-schema.test.ts)和[兼容性测试](../../test/isolated/execution/authorization-history-compatibility.test.ts)。
+
 普通用户输入与排队输入沿用[共享额度](../../../trajectory/src/input-budget.ts)。规范引用内的原文不占正文和评论的 UTF-8 额度，完整命令仍受传输容量约束。引用内容不改变命令来源或文件权限。
 
 当前未投产版本按用户确认统一为 Store `formatMajor=1`、内部自动审核回执 `version=1`，公开 API 保持 `/v1`。当前 reviewed schema 与新版审批完整合同保持；既有 Tool／Job、Native 私库和备份清单版本不属于本次重编号。Profile 的 `schemaChecksum` 在打开 SQLite 前区分历史同编号旧结构，实际数据库仍完整核 schema/checksum。`0001-baseline` 保持原字节；新增的受支持迁移及只读／写入准入见下节。
@@ -413,11 +415,11 @@ Windows 原生私有 ACL 拒绝 `windows_path_security_denied` 在公开预检�
 
 begin 取得真实 root OS 锁并登记受限 RunResumeLease。Runtime 按实际 carrier/父 Run 顺序准备全部可信绑定、权限 ceiling 和 record read-set；最终 commit 核完整组摘要和配置后原子交接 planned/continuation frontier、child carrier 与原监督祖先的 generation。已知终态只改变监督所属 epoch，不改变状态、结果 revision、身份或 attempt；未闭合纯 Model 另保存失败结果。Host 先登记原操作，唯一 Loop 再继续；实际 Job 观察、槽位、取消与 Run binding lease 共用正常路径，子超期先结算。
 
-零派发 Tool 已有结算的 Auto 检查时，同一恢复 commit 核实准确 `authorization.check` 来源、target、封存输入和终态结果，原检查 Model 与目标一并交接 fencing generation；active、unknown、取消或身份不实不取得接管资格，任一代次失真令整项事务回滚。新版内部检查只消费原统一回执，不接管旧 child 审核格式。原请求、输出凭据、ID/attempt 与人工决定保持，零新 Model/子会话/授权。[交接回归](../../test/isolated/recovery/run-resume-check-ownership.test.ts)验证真实冷接续。
+[冷启动权限恢复](../../test/isolated/recovery/run-resume-configuration-compatibility.test.ts)使用真实 SIGKILL 核对原人工卡、旧 owner 世代拒绝、配置变化和单次效果。不得通过原审核模型重新生成许可。
 
 会话恢复分别查询首次主对话和工作目录首次可用的主对话。逐条检查模型步骤的目录不可用标记，缺少标记时参考 Run 配置。首轮目录缺失时，后者用于恢复原工具定义及其归属，系统消息仍取前者。未出现可用轮次时不固定降级工具表。
 
-新版 Run 显式恢复核原封存的审核 preset／预算、checker 与全部工具行为绑定；缺失或配置漂移明确失败，不再把 `authorizationReview` 映射成 `authorizationCheck`，也不推断缺省设置。SQL commit 只消费原保存配置，不改写历史快照；已结算检查只消费原 v1 回执，不运行当前解释器或 Provider。原期限、结果、准确 target 与独立真人要求保持。[当前格式强杀恢复回归](../../test/isolated/recovery/run-resume-configuration-compatibility.test.ts)验证原检查期限、原审批和一次执行。[格式与校验错误回归](../../test/isolated/recovery/run-resume-audit-migration.test.ts)验证拒绝无效存储时保持原文件字节。
+新 Run 恢复以业务模型和工具配置、原 owner 世代及原权限卡为准。旧审批模型绑定不能产生许可。配置不兼容时不接受恢复。
 
 所有四处具名 Run 创建事务捕获 `context_selection_id`；当前 selection 漂移拒绝恢复。`initialization_state` 持久区分 unstarted／started／completed：任何初始化回调前先登记 started，注册 requirement 结果与 completed 同事务提交，空 refs 也必须完成封存。恢复 completed 复用原 refs，不重跑回调；started 拒绝重放半执行的闭包；unstarted 只有零 Execution 时可进入原初始化入口。
 

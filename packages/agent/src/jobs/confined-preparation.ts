@@ -23,9 +23,13 @@ export interface PreparedMacosShellLaunch {
   identities: import('./launch-identity').LaunchIdentity[];
   runtimeTemp: import('./launch-identity').LaunchIdentity;
   profileDigest?: string;
+  bindEgress?: (port: number) => void;
+  commitView?: () => Promise<void>;
+  prepareView?: (signal: AbortSignal) => Promise<void>;
   preserveHostHome?: boolean;
   desktopEnv?: Record<string, string>;
   hostScope?: HostShellExecutionScope;
+  networkAccess?: 'public' | 'localhost' | 'internet';
   cleanup(): void;
 }
 /** Host-only capture. Revalidated after ordinary authorization/resources, at the actual Job start. */

@@ -10,17 +10,8 @@ import {
   receiveAgentMessages,
 } from '../agent-mail-operations';
 import { callArtifact } from '../artifact-operations';
+import { getAuthorizationCheck, invalidateAuthorizationCheck } from '../authorization-check';
 import {
-  dispatchAuthorizationCheck,
-  ensureAuthorizationCheck,
-  finishAuthorizationCheck,
-  getAuthorizationCheck,
-  invalidateAuthorizationCheck,
-  persistAuthorizationCheckPartial,
-  prepareAuthorizationCheck,
-} from '../authorization-check';
-import {
-  resolveAutoAuthorization,
   resolveShellAuthorization,
   resolveWorktreeAuthorization,
 } from '../authorization-policy-evidence';
@@ -161,16 +152,14 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       );
     case 'finishInternalModel':
       return finishInternalModel(this, args[0] as Parameters<Store['finishInternalModel']>[0]);
+    // Reserved wire operations from older workers cannot write or mint grants.
     case 'ensureAuthorizationCheck':
-      return ensureAuthorizationCheck(
-        this,
-        args[0] as Parameters<Store['ensureAuthorizationCheck']>[0],
-      );
+    case 'prepareAuthorizationCheck':
+    case 'dispatchAuthorizationCheck':
+    case 'persistAuthorizationCheckPartial':
+    case 'finishAuthorizationCheck':
     case 'resolveAutoAuthorization':
-      return resolveAutoAuthorization(
-        this,
-        args[0] as Parameters<Store['resolveAutoAuthorization']>[0],
-      );
+      throw new AgentError('authorization_check_unavailable');
     case 'resolveWorktreeAuthorization':
       return resolveWorktreeAuthorization(
         this,
@@ -183,26 +172,6 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       );
     case 'readExecutionEvidence':
       return readExecutionEvidence(this, args[0] as Parameters<Store['readExecutionEvidence']>[0]);
-    case 'prepareAuthorizationCheck':
-      return prepareAuthorizationCheck(
-        this,
-        args[0] as Parameters<Store['prepareAuthorizationCheck']>[0],
-      );
-    case 'dispatchAuthorizationCheck':
-      return dispatchAuthorizationCheck(
-        this,
-        args[0] as Parameters<Store['dispatchAuthorizationCheck']>[0],
-      );
-    case 'persistAuthorizationCheckPartial':
-      return persistAuthorizationCheckPartial(
-        this,
-        args[0] as Parameters<Store['persistAuthorizationCheckPartial']>[0],
-      );
-    case 'finishAuthorizationCheck':
-      return finishAuthorizationCheck(
-        this,
-        args[0] as Parameters<Store['finishAuthorizationCheck']>[0],
-      );
     case 'getAuthorizationCheck':
       return getAuthorizationCheck(this, args[0] as Parameters<Store['getAuthorizationCheck']>[0]);
     case 'invalidateAuthorizationCheck':

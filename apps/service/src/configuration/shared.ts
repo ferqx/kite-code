@@ -45,6 +45,12 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot.defaultAutoReview,
     snapshot.defaultAutoReviewDigest,
   );
+  if (
+    defaultAutoReview === 'deterministic' &&
+    (snapshot.authorizationCheckPreset.kind !== 'disabled' ||
+      Object.keys(snapshot.authorizationCheckPreset).length !== 1)
+  )
+    throw new AgentError('recovery_configuration_changed');
   const capabilities = snapshot.actualCapabilities;
   return {
     snapshot,

@@ -16,7 +16,7 @@ for (const mode of ['run', 'interrupt'] as const)
         network = join(f.root, 'network');
       writeFileSync(
         runner,
-        `import {appendFileSync,writeFileSync} from 'node:fs';import {runTUIHost} from ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui.tsx')).href)};const actual=globalThis.fetch;let saved,lost=false;globalThis.fetch=Object.assign(async(...args:Parameters<typeof fetch>)=>{const options=args[1],path=new URL(String(args[0])).pathname,body=options?.body?JSON.parse(String(options.body)):null;appendFileSync(${JSON.stringify(network)},JSON.stringify({method:options?.method??'GET',path,body})+'\\n');const result=await actual(...args);if(options?.method==='POST'&&['run.resume','session.recover'].includes(body?.kind)){saved=body.commandId;await result.arrayBuffer();throw Error('committed response physically lost');}if(saved&&!lost&&path==='/v1/commands/'+saved){lost=true;await result.arrayBuffer();writeFileSync(${JSON.stringify(join(f.root, 'lost'))},'lost');throw Error('first original GET physically lost');}return result;},{preconnect:actual.preconnect});await runTUIHost({testDiagnostics:true,dataRoot:${JSON.stringify(f.profile.dataRoot)},profile:'owned',thread:'s',cwd:${JSON.stringify(f.workspace)},artifact:${JSON.stringify(f.artifact)},onLaunched:({pid})=>writeFileSync(${JSON.stringify(join(f.root, 'service-pid'))},String(pid))});`,
+        `import {appendFileSync,writeFileSync} from 'node:fs';import {runTUIHost} from ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui.tsx')).href)};Object.assign(process.env,${JSON.stringify(f.userConfiguration.homeEnvironment)});const actual=globalThis.fetch;let saved,lost=false;globalThis.fetch=Object.assign(async(...args:Parameters<typeof fetch>)=>{const options=args[1],path=new URL(String(args[0])).pathname,body=options?.body?JSON.parse(String(options.body)):null;appendFileSync(${JSON.stringify(network)},JSON.stringify({method:options?.method??'GET',path,body})+'\\n');const result=await actual(...args);if(options?.method==='POST'&&['run.resume','session.recover'].includes(body?.kind)){saved=body.commandId;await result.arrayBuffer();throw Error('committed response physically lost');}if(saved&&!lost&&path==='/v1/commands/'+saved){lost=true;await result.arrayBuffer();writeFileSync(${JSON.stringify(join(f.root, 'lost'))},'lost');throw Error('first original GET physically lost');}return result;},{preconnect:actual.preconnect});await runTUIHost({testDiagnostics:true,dataRoot:${JSON.stringify(f.profile.dataRoot)},profile:'owned',thread:'s',cwd:${JSON.stringify(f.workspace)},artifact:${JSON.stringify(f.artifact)},onLaunched:({pid})=>writeFileSync(${JSON.stringify(join(f.root, 'service-pid'))},String(pid))});`,
       );
       const built = await compileFileRecoveryTUI(f.root, runner);
       if (!built.success) throw new AggregateError(built.logs, 'recovery_tui_compile_failed');
@@ -63,15 +63,8 @@ for (const mode of ['run', 'interrupt'] as const)
           status: mode === 'run' ? 'completed' : 'interrupted',
         },
       ]);
-      expect(f.reviews).toHaveLength(1);
-      expect(f.reviewProof()).toEqual([
-        {
-          state: 'succeeded',
-          outcome: null,
-          decision: 'ask_user',
-          target: (f.reviews[0]!.input.target as { executionId: string }).executionId,
-        },
-      ]);
+      expect(f.reviews).toHaveLength(0);
+      expect(f.reviewProof()).toEqual([]);
       if (mode === 'run') {
         expect(mutations[0]!.body!.runId).toBe(f.run.id);
         expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('ORIGINAL_EFFECT_ONCE');
@@ -95,7 +88,7 @@ for (const kind of ['run', 'interrupt'] as const)
         pidPath = join(f.root, 'service-pid');
       writeFileSync(
         runner,
-        `import {appendFileSync,writeFileSync} from 'node:fs';import {runTUIHost} from ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui.tsx')).href)};const actual=globalThis.fetch;let saved,lost=false;globalThis.fetch=Object.assign(async(...args:Parameters<typeof fetch>)=>{const options=args[1],path=new URL(String(args[0])).pathname,body=options?.body?JSON.parse(String(options.body)):null;appendFileSync(${JSON.stringify(network)},JSON.stringify({pid:process.pid,method:options?.method??'GET',path,body})+'\\n');const result=await actual(...args);if(options?.method==='POST'&&['run.resume','session.recover'].includes(body?.kind)){saved=body.commandId;await result.arrayBuffer();throw Error('committed recovery response lost');}if(saved&&!lost&&path==='/v1/commands/'+saved){lost=true;await result.arrayBuffer();throw Error('original GET lost');}return result;},{preconnect:actual.preconnect});await runTUIHost({testDiagnostics:true,dataRoot:${JSON.stringify(f.profile.dataRoot)},profile:'owned',thread:'s',cwd:${JSON.stringify(f.workspace)},artifact:${JSON.stringify(f.artifact)},onLaunched:({pid})=>writeFileSync(${JSON.stringify(pidPath)},String(pid))});`,
+        `import {appendFileSync,writeFileSync} from 'node:fs';import {runTUIHost} from ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui.tsx')).href)};Object.assign(process.env,${JSON.stringify(f.userConfiguration.homeEnvironment)});const actual=globalThis.fetch;let saved,lost=false;globalThis.fetch=Object.assign(async(...args:Parameters<typeof fetch>)=>{const options=args[1],path=new URL(String(args[0])).pathname,body=options?.body?JSON.parse(String(options.body)):null;appendFileSync(${JSON.stringify(network)},JSON.stringify({pid:process.pid,method:options?.method??'GET',path,body})+'\\n');const result=await actual(...args);if(options?.method==='POST'&&['run.resume','session.recover'].includes(body?.kind)){saved=body.commandId;await result.arrayBuffer();throw Error('committed recovery response lost');}if(saved&&!lost&&path==='/v1/commands/'+saved){lost=true;await result.arrayBuffer();throw Error('original GET lost');}return result;},{preconnect:actual.preconnect});await runTUIHost({testDiagnostics:true,dataRoot:${JSON.stringify(f.profile.dataRoot)},profile:'owned',thread:'s',cwd:${JSON.stringify(f.workspace)},artifact:${JSON.stringify(f.artifact)},onLaunched:({pid})=>writeFileSync(${JSON.stringify(pidPath)},String(pid))});`,
       );
       const built = await compileFileRecoveryTUI(f.root, runner);
       if (!built.success) throw new AggregateError(built.logs, 'recovery_tui_compile_failed');
@@ -122,15 +115,8 @@ for (const kind of ['run', 'interrupt'] as const)
         { id: f.run.id, origin_command_id: 'work' },
       ]);
       expect(f.calls()).toBe(1);
-      expect(f.reviews).toHaveLength(1);
-      expect(f.reviewProof()).toEqual([
-        {
-          state: 'succeeded',
-          outcome: null,
-          decision: 'ask_user',
-          target: (f.reviews[0]!.input.target as { executionId: string }).executionId,
-        },
-      ]);
+      expect(f.reviews).toHaveLength(0);
+      expect(f.reviewProof()).toEqual([]);
       expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
       expect(f.rows("SELECT kind FROM command WHERE kind='command.cancel'")).toEqual([]);
       const journal = JSON.parse(
@@ -157,7 +143,7 @@ test('80x24 configured-host TUI original report ID creates one source-bound repo
       network = join(f.root, 'report-network');
     writeFileSync(
       runner,
-      `import {appendFileSync,writeFileSync} from 'node:fs';import {runTUIHost} from ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui.tsx')).href)};const actual=globalThis.fetch;let saved,lost=false;globalThis.fetch=Object.assign(async(...args:Parameters<typeof fetch>)=>{const options=args[1],path=new URL(String(args[0])).pathname,body=options?.body?JSON.parse(String(options.body)):null;appendFileSync(${JSON.stringify(network)},JSON.stringify({method:options?.method??'GET',path,body})+'\\n');const result=await actual(...args);if(options?.method==='POST'&&path===${JSON.stringify(`/v1/sessions/s/job-reports/${f.reportId}/resume`)}){saved=body.commandId;await result.arrayBuffer();throw Error('committed original report recovery response lost');}if(saved&&!lost&&path==='/v1/commands/'+saved){lost=true;await result.arrayBuffer();throw Error('first original report recovery GET lost');}return result;},{preconnect:actual.preconnect});await runTUIHost({testDiagnostics:true,dataRoot:${JSON.stringify(f.profile.dataRoot)},profile:'owned',thread:'s',cwd:${JSON.stringify(f.workspace)},artifact:${JSON.stringify(f.artifact)},onLaunched:({pid})=>writeFileSync(${JSON.stringify(join(f.root, 'service-pid'))},String(pid))});`,
+      `import {appendFileSync,writeFileSync} from 'node:fs';import {runTUIHost} from ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui.tsx')).href)};Object.assign(process.env,${JSON.stringify(f.userConfiguration.homeEnvironment)});const actual=globalThis.fetch;let saved,lost=false;globalThis.fetch=Object.assign(async(...args:Parameters<typeof fetch>)=>{const options=args[1],path=new URL(String(args[0])).pathname,body=options?.body?JSON.parse(String(options.body)):null;appendFileSync(${JSON.stringify(network)},JSON.stringify({method:options?.method??'GET',path,body})+'\\n');const result=await actual(...args);if(options?.method==='POST'&&path===${JSON.stringify(`/v1/sessions/s/job-reports/${f.reportId}/resume`)}){saved=body.commandId;await result.arrayBuffer();throw Error('committed original report recovery response lost');}if(saved&&!lost&&path==='/v1/commands/'+saved){lost=true;await result.arrayBuffer();throw Error('first original report recovery GET lost');}return result;},{preconnect:actual.preconnect});await runTUIHost({testDiagnostics:true,dataRoot:${JSON.stringify(f.profile.dataRoot)},profile:'owned',thread:'s',cwd:${JSON.stringify(f.workspace)},artifact:${JSON.stringify(f.artifact)},onLaunched:({pid})=>writeFileSync(${JSON.stringify(join(f.root, 'service-pid'))},String(pid))});`,
     );
     const built = await compileFileRecoveryTUI(f.root, runner);
     if (!built.success) throw new AggregateError(built.logs, 'recovery_tui_compile_failed');
@@ -199,7 +185,7 @@ test('80x24 configured-host TUI original report ID creates one source-bound repo
       { origin_command_id: 'work', status: 'completed' },
       { origin_command_id: f.reportId, status: 'completed' },
     ]);
-    expect(f.calls()).toEqual({ parentCalls: 3, childCalls: 1, reviewCalls: 2 });
+    expect(f.calls()).toEqual({ parentCalls: 3, childCalls: 1, reviewCalls: 0 });
     expect(
       f.rows(
         `SELECT state,attempt,result_revision,delivery FROM execution WHERE id='${f.executionId}'`,

@@ -47,7 +47,7 @@ test('retired Skill installation metadata cannot assert authorization or suppres
   expect(authorization(false)).toContain(assistantProgress);
 });
 
-test('an unsealed permission check stays in the Model directory and the same cursor window after prepare', async () => {
+test('a retired permission check cannot reserve an entry in the Model directory or hide later models', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-check-directory-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'owned' });
   try {
@@ -99,15 +99,15 @@ test('an unsealed permission check stays in the Model directory and the same cur
       definitionId: 'fixture.effect',
       input: { value: 'exact' },
     });
-    const check = await ensureFixtureAuthorizationCheck(store, {
+    const rejected = await ensureFixtureAuthorizationCheck(store, {
       expectedStoreId,
       owner,
       targetExecutionId: 'target',
       policyRevision: 'p1',
       request: { task: 'exact effect' },
       checker: { id: 'checker', version: '1', modelId: 'check-model' },
-    });
-    // A subsequent ordinary model must not cause pagination to skip the still-unsealed check.
+    }).catch((error) => error);
+    expect(rejected).toMatchObject({ code: 'authorization_check_unavailable' });
     await store.planExecution({
       ...plan,
       executionId: 'later-model',
@@ -120,50 +120,12 @@ test('an unsealed permission check stays in the Model directory and the same cur
     const before = await store.listModelInputs({ ...scope, limit: 1 });
     expect(before.items).toHaveLength(1);
     expect(before.items[0]).toMatchObject({
-      executionId: check.execution.id,
-      runId: null,
+      executionId: 'later-model',
       status: 'planned',
-      confirmation: 'unconfirmed',
     });
-    for (const read of [store.getModelInputSnapshot, store.getModelOutputSnapshot]) {
-      let rejected: unknown;
-      try {
-        await read({ ...scope, executionId: check.execution.id });
-      } catch (error) {
-        rejected = error;
-      }
-      expect(rejected).toMatchObject({ code: 'model_input_unavailable' });
-    }
-    await store.prepareAuthorizationCheck({
-      expectedStoreId,
-      owner,
-      executionId: check.execution.id,
-      input: {
-        modelId: 'check-model',
-        requestId: check.execution.id,
-        messages: [
-          {
-            role: 'user',
-            content: authorizationCheckText(check.input as Record<string, Json>),
-            sourceIds: [check.commandId, check.execution.id],
-          },
-        ],
-        tools: [],
-      },
-    });
-    const after = await store.listModelInputs({ ...scope, upperSeq: before.upperSeq, limit: 1 });
-    expect(after.items).toEqual(before.items);
-    const next = await store.listModelInputs({
-      ...scope,
-      upperSeq: before.upperSeq,
-      afterSeq: before.nextAfterSeq!,
-      limit: 1,
-    });
-    expect(next.items.map((item) => item.executionId)).toEqual(['later-model']);
     expect(
-      (await store.getModelInputSnapshot({ ...scope, executionId: check.execution.id }))
-        .authorizationCheck,
-    ).toEqual({ sourceIds: [check.commandId, check.execution.id] });
+      (await store.listExecutions('s')).filter((row) => row.kind === 'model').map((row) => row.id),
+    ).toEqual(['later-model']);
     expect((await store.getView('s')).runs).toHaveLength(1);
     expect((await store.listExecutions('s')).every((item) => item.childSessionId === null)).toBe(
       true,

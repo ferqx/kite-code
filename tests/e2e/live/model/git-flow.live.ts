@@ -161,8 +161,7 @@ async function adapter(phase: string): Promise<ModelAdapter> {
     },
   };
 }
-const business = await adapter('business'),
-  review = await adapter('review');
+const business = await adapter('business');
 const configurationPath = join(profile.profilePath, 'config.jsonc');
 save(configurationPath, {
   modelId: 'live',
@@ -229,9 +228,6 @@ async function boot(first: boolean) {
   const instrument = (binding: RunConfiguration, _actor: string) => ({
     ...binding,
     model: business,
-    ...(binding.authorizationCheck
-      ? { authorizationCheck: { ...binding.authorizationCheck, model: review } }
-      : {}),
   });
   const runtime = createRuntime({
     ...host,

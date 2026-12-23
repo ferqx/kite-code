@@ -1,5 +1,19 @@
 # Shell Job leaf
 
+[静态开发预览](static-preview.ts)只在显式 preview 请求下由宿主绑定 127.0.0.1。Rust 校验目录、端口、资源路径和类型。请求须匹配实际 Host 与随机 URL 前缀，按原生文件句柄及根身份重新读取，单文件最多 8 MiB，无目录索引、脚本解释器或代理。首选端口在监听前遇到 EACCES 或 EADDRINUSE 才可尝试一次动态端口。精确端口、状态未知和取消不重试。终止时关闭连接、停止读取、释放根句柄。[受限缓存](private-caches.ts)在启动前把常见 Python、npm、Bun、XDG 缓存指向 Job 临时目录。程序运行后报告的拒绝不触发原命令重放。
+
+[额外路径和网络范围](shell-access.ts)在 macOS 由 Seatbelt 执行。额外路径仅增加字面路径的创建权限，不能排除原工作区内已有的权限。已有目标、非规范父目录与身份变化会阻止启动。localhost 仅允许出站回环，public 强制受控代理。即使 Full 也保留明确指定的窄范围。
+
+跨平台 Auto 优先通过[受限文本创建](../permissions/text-sandbox.ts)直接创建符合条件的单个文本文件。该路径不复制工作区，不运行子进程。其余脚本按平台和授权选择执行后端。
+
+[项目副本](project-view.ts)限制为 4096 项、24 层、单文件 8 MiB、合计 64 MiB。默认目录下的离线 unittest、pytest 和 bun test 只接受列明的命令。宿主从工作区文件接口读取，拒绝不支持的节点与跨设备路径。副本没有隐藏文件和常见依赖目录，不能保证任意项目等价运行。
+
+[写回](project-commit.ts)适用于 macOS Auto 默认目录下符合隔离条件的 Python、Node、Bun、Shell 脚本或内联程序，以及简单 echo、printf 和带引号结束标记的 cat 文本重定向。程序内容视为不可信，不能直接写原目录。自动执行仍须持有本次 Job 的有效授权。进程树结束后在原工作区身份锁下校验父目录和每个目标基线。每个绑定累计最多 32 个文件、前后总计 4 MiB。目录变化、删除、非支持文本和配置变更拒绝发布。先同步前后镜像和意图，再逐个有条件发布。失败按相反顺序仅回退仍能证明归属的版本。多文件对其他进程不是瞬间可见的原子事务。下次同工作区写回时核对未结束日志，全部符合前像或后像才能清理，混合或不同版本保留证据并返回 `project_outcome_unknown`。日志不能触发脚本重跑或对用户文件的自动修复。见[写回用例](../../test/isolated/jobs/project-view.test.ts)。
+
+[网络代理](public-egress.ts)按 Job 创建，使用临时凭证。配置代理的 macOS 工作区进程只放行代理本地端口，代理仅允许 CONNECT 到全部解析结果均为公网的目标，按已核地址连接 443。取消、终态或启动失败关闭连接。此限制不审查隧道内容，不保证项目中的所有秘密都已识别，也不覆盖 Full、GUI、Windows 或独立远端服务。见[地址测试](../../test/isolated/jobs/public-egress.test.ts)。
+
+[macOS 宿主](host-preparation.ts)对受管 Auto 草稿使用独立的文件读取和写入范围，固定发布助手仅增加准确成品路径的创建权限。[Shell 适配器](../permissions/shell.ts)在派发时重新核对命令、工作目录、后端和原授权范围。普通工作区 Shell 仍有较宽读取权限。Windows 的离线提示不等于强制断网。见[原生隔离用例](../../test/isolated/jobs/macos-host-shell.test.ts)。
+
 本 leaf 提供显式 POSIX、macOS host/confined 与 Windows 可信工厂。macOS confined 的 deny-fork 理由仍见[原决定](../../../../.agents/notes/implemented/architecture/2026-10-03-macos-confined-shell-refuses-fork-and-temp-exec.md)；允许 fork 的完整后代方案见[coalition 决定](../../../../.agents/notes/implemented/architecture/2026-10-07-macos-host-shell-owned-coalition.md)。
 
 [createShellJob](shell.ts) 保留显式 POSIX 装配。[createMacosHostShellJob](shell.ts) 由 macOS 默认 ProcessService 选择；factory/import 不启动进程，不读取旧数据。调用者明确选择 cwd/env，统一宿主负责命令、工作区权限与派发；Job input 仅包含 command，Model/HTTP 不能提供 launcher、路径范围或隔离声明。根 manifest 的 `./jobs/shell` 是公开 leaf 导出。
@@ -152,7 +166,7 @@ Runner 以非交互、无 Profile 方式直接启动 PowerShell。脚本经所�
 
 Runner 从 PowerShell AST 识别独立命令，再按实际 Job 内的命令解析确认原生应用。原生应用的非零码进入原 Job 回执。固定内置 `rg` 的单条调用也显式传递 `$LASTEXITCODE`。未捕获的命令找不到和应用启动异常分别返回 127 和 126，并记录原错误类型及消息。复合脚本和动态调用可检查 `$LASTEXITCODE` 并显式决定退出状态。成品继续按原 Job 的成功终态归档。见 [Windows Job 回归](../../test/isolated/jobs/windows-shell.test.ts)和[文件交付](../business/output-collection.README.md)。
 
-Windows Bash 的 `git status` 加 `rg` 只读组合由 [分段适配器](../permissions/windows-read-pair.ts) 按单个逻辑 Job 顺序执行。第一段确认退出并清理后再启动第二段，`&&` 遇到非零退出即停止，`;` 允许普通非零退出后继续。取消、派发未确认或清理未知时不追加执行。
+Windows Git Bash 含 Git 或 JSON 提取的只读序列和受支持的 PowerShell Git 组合由 [分段适配器](../permissions/windows-read-pair.ts) 按单个逻辑 Job 顺序执行。每段确认退出并清理后再启动下一段，`&&` 遇到非零退出跳过依赖步骤，`;` 允许普通非零退出后继续。取消、派发未确认或清理未知时不追加执行。
 
 Windows Git Bash 为受管工作树准备 PowerShell 时，同一进程内的并发与后续 Run 共用首次成功的版本探测。探测失败可重试，启动工作树进程前仍核对原可执行文件和依赖。桌面端更换版本后可重新打开 Shell 设置或重启 Service。
 

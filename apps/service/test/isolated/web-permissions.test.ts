@@ -12,6 +12,7 @@ import { createClient } from '@kite-ai/client';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const reviewReason = 'Exact requested destination rejected by the safety reviewer';
@@ -100,19 +101,18 @@ async function fixture(
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'local',
-      models: [
-        {
-          id: 'local',
-          provider: 'compatible',
-          model: 'local',
+      agent: { model: 'local:local' },
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: `http://127.0.0.1:${provider.port}/v1`,
+          models: { local: {} },
         },
-      ],
-      tools: [{ id: 'web_fetch', definitionVersion: '1' }],
+      },
     }),
   );
   const host = createDefaultProcessConfiguration({
+    hostConfiguration: { configuration: { tools: [{ id: 'web_fetch', definitionVersion: '1' }] } },
     userConfigurationPath: `${profile.profilePath}/config.jsonc`,
     profile,
     permissionPolicy: {
@@ -121,7 +121,7 @@ async function fixture(
         workspaceTrust: true,
         revision: 'actual-web-policy',
         allowed: [
-          { kind: 'model', definitionId: 'local', definitionVersion: '1' },
+          { kind: 'model', definitionId: routeId('local', 'local'), definitionVersion: '1' },
           { kind: 'tool', definitionId: 'web_fetch', definitionVersion: '1' },
         ],
       }),
@@ -284,7 +284,7 @@ test('default Auto web_fetch skips risk review while actual fetch and network gu
       expect(
         ((run.configuration as Record<string, unknown>).snapshot as Record<string, unknown>)
           .defaultAutoReview,
-      ).toBe('shell_risk');
+      ).toBe('deterministic');
       if (!guard) {
         expect(await f.tool()).toMatchObject({ status: 'succeeded' });
         expect(JSON.stringify((await f.tool())?.result)).toContain('complete approved body');

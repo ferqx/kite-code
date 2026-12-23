@@ -404,35 +404,14 @@ try {
   const business = await liveAdapter('business');
   report.model = business.metadata;
   const businessSettings = object(business.metadata.settings);
-  const reviewer = await liveAdapter('review', {
-    ...businessSettings,
-    reasoningEffort: 'low',
-    ...(selectedModel === 'default'
-      ? {
-          maxOutputTokens: Math.min(
-            typeof businessSettings.maxOutputTokens === 'number'
-              ? businessSettings.maxOutputTokens
-              : 256,
-            256,
-          ),
-        }
-      : {}),
-  });
-  report.reviewOutputLimitQualification =
-    selectedModel === 'default'
-      ? '256 tokens when supported by the configured adapter'
-      : 'Codex transport does not support an output-token ceiling';
   const localSource = selectedModel === 'default' ? false : createCodexLocalSource();
   const discovery = localSource ? localSource.discover() : null;
   check(!localSource || discovery, 'local_session_unavailable');
-  report.reviewer = reviewer.metadata;
+
   function instrument(binding: RunConfiguration): RunConfiguration {
     return {
       ...binding,
       ...(binding.model ? { model: wrap(business.model) } : {}),
-      ...(binding.authorizationCheck
-        ? { authorizationCheck: { ...binding.authorizationCheck, model: wrap(reviewer.model) } }
-        : {}),
     };
   }
   const configurationPath = join(profile.profilePath, 'config.jsonc');

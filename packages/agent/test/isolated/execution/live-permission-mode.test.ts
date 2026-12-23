@@ -496,7 +496,7 @@ test('explicit refusal is not revived by later mode relaxation', async () => {
   }
 });
 
-test('a running stale automatic review cannot delay a root relaxation or apply its late refusal', async () => {
+test('Auto waits for a human and a root relaxation never invokes the retired reviewer', async () => {
   const held = barrier();
   let reviewCalls = 0;
   const f = await fixture({
@@ -513,23 +513,14 @@ test('a running stale automatic review cannot delay a root relaxation or apply i
   try {
     await f.setMode('auto');
     await f.submit();
-    await until(async () => {
-      if (reviewCalls) return true;
-      const interactions = await f.store.listInteractions({
-        expectedStoreId: f.base.expectedStoreId,
-        sessionId: 's',
-        state: 'pending',
-      });
-      if (interactions.interactions.length)
-        throw Error(`unexpected review fallback ${JSON.stringify(interactions.interactions[0])}`);
-      return null;
-    });
+    await f.pending();
+    expect(f.effects()).toBe(0);
     await f.setMode('full');
     await until(async () => (f.effects() === 1 ? true : null));
     held.release();
     await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect(f.effects()).toBe(1);
-    expect(reviewCalls).toBe(1);
+    expect(reviewCalls).toBe(0);
     expect(
       (
         await f.store.listInteractions({
@@ -724,7 +715,7 @@ test('direct child releases its stale resource wait and invalidates the fresh ca
   }
 });
 
-test('direct child discards a late Auto approval after tightening to a fresh manual request', async () => {
+test('direct child discards a stale Auto card after tightening to a fresh manual request', async () => {
   const held = barrier();
   const reviewReturned = barrier();
   let reviewCalls = 0;
@@ -750,11 +741,14 @@ test('direct child discards a late Auto approval after tightening to a fresh man
   try {
     await f.setMode('auto');
     await f.submit();
-    await held.entered;
-    expect(reviewCalls).toBe(1);
+    const old = await f.pending();
+    expect(reviewCalls).toBe(0);
     expect(f.effects()).toBe(0);
     await f.setMode('accept_edits');
-    const fresh = await f.pending();
+    const fresh = await until(async () => {
+      const next = await f.pending();
+      return next.id === old.id ? null : next;
+    });
     expect(fresh.ancestry).toHaveLength(2);
     expect((await f.store.getSession(fresh.sessionId))?.rootSessionId).toBe('s');
     const review = (await f.store.listExecutions(fresh.sessionId)).find(
@@ -763,10 +757,8 @@ test('direct child discards a late Auto approval after tightening to a fresh man
         execution.kind === 'model' &&
         execution.runId === null,
     )!;
-    expect(review).toBeDefined();
-    held.release();
-    await reviewReturned.entered;
-    await f.runtime.waitForCommand(review.originCommandId, { timeoutMs: 5000 });
+    expect(review).toBeUndefined();
+    await f.approve(old, 'stale').catch(() => {});
     expect(f.effects()).toBe(0);
     expect((await f.store.getExecution(fresh.executionId))?.status).toBe('planned');
     expect(f.dispatches.some((input) => input.executionId === fresh.executionId)).toBe(false);
@@ -782,7 +774,7 @@ test('direct child discards a late Auto approval after tightening to a fresh man
     await f.approve(fresh, 'approve-after-stale-auto');
     await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect(f.effects()).toBe(1);
-    expect(reviewCalls).toBe(1);
+    expect(reviewCalls).toBe(0);
     expect(f.effectStarts.map((start) => start.executionId)).toEqual([fresh.executionId]);
   } finally {
     held.release();

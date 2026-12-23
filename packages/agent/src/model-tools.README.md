@@ -2,7 +2,7 @@
 
 模型提供业务输入，宿主以原回执引用保管准确基线、版本和执行身份。引用不授予权限，不选择最新对象或重放原操作；持久取舍见[准确引用决定](../../../.agents/notes/implemented/architecture/2026-11-08-model-tool-exact-references.md)。
 
-[model-tools.ts](model-tools.ts) 负责 Agent 内部工具名称、参数与模型公开工具表面的转换。[ToolDefinition.model](extensions/index.ts) 只保存纯数据：`name`、`snakeCase`、`parameterNames`、`hidden`、`omitParameters`、`requiredParameters`、可选公开 `inputSchema` 和结果呈现的 `resultVersion`，不接收执行函数、权限对象或第二套工具实现。可选公开 inputSchema 只控制模型表面，Core 仍校验原定义的完整内部输入；它不转换旧字段或新增执行前处理平台。各 leaf 拥有名称、说明与字段选择；实际定义 ID、version、input schema、execute/resume、effects、来源和权限继续由原 owner 负责。
+[model-tools.ts](model-tools.ts) 负责 Agent 内部工具名称、参数与模型公开工具表面的转换。[ToolDefinition.model](extensions/index.ts) 只保存纯数据：`name`、`snakeCase`、`parameterNames`、`hidden`、`legacyParameters`、`omitParameters`、`requiredParameters`、可选公开 `inputSchema` 和结果呈现的 `resultVersion`，不接收执行函数、权限对象或第二套工具实现。可选公开 inputSchema 只控制模型表面，Core 仍校验原定义的完整内部输入；它不转换旧字段或新增执行前处理平台。各 leaf 拥有名称、说明与字段选择；实际定义 ID、version、input schema、execute/resume、effects、来源和权限继续由原 owner 负责。
 
 ## 结果呈现
 
@@ -52,7 +52,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 
 `snakeCase:true` 只转换 JSON Schema 明确声明的 `properties`，并同步该节点的 `required`；组合分支按本次实际实参选择，仅保留激活且存在的字段规则。`parameterNames` 使用内部字段点路径指定公开 key，例如 `offset → start_line`、`limit → max_lines`，数组元素配置路径用 `*`，实际调用记录具体元素索引，避免改变 opaque 兄弟元素。记录的路径是输入字段位置，不是对象内容的搜索替换。
 
-`omitParameters` 按内部顶层字段名收窄公开入口，`requiredParameters` 将已声明且未移除的顶层字段设为公开必填，不能添加不存在的字段。它们只约束本次模型 schema，合法输入最终仍转回原定义校验；当前六个协作工具使用各自的闭合 schema。
+`legacyParameters` 从新模型的工具列表隐藏曾公开的顶层参数，解码时按原约束校验。它不允许使用从未公开的内部参数。`omitParameters` 按内部顶层字段名收窄公开入口，`requiredParameters` 将已声明且未移除的顶层字段设为公开必填，不能添加不存在的字段。它们只约束本次模型 schema，合法输入最终仍转回原定义校验；当前六个协作工具使用各自的闭合 schema。
 
 没有声明属性的任意 JSON 保持原样，包括 Task 的 `input`、prompt 的 `arguments`、远端 MCP schema 和 schema/default 等数据。模型投影不递归猜测业务 key，也不修改 JSON Schema 关键字。需要字段改名的 schema 若包含无法支持的 `$ref`，明确拒绝，不能只改表面或偷偷放宽校验。
 
@@ -72,7 +72,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | --- | --- | --- |
 | `files.read` | `read_file` | `path,offset?,limit?`。UTF-8 源码和工程文本按行读取，起始行从 1 开始。文档和表格走受管 Shell |
 | `files.write/edit` | `write_file`、`edit_file` | `path,content` 或 `path,old_string,new_string,replace_all?`。宿主从本次封存请求选用准确同路径基线 |
-| `shell.execute/read/stop` | `exec_command`、`poll_command`、`terminate_session` | 启动使用 `cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,filesystem?,network?`。启用图形能力的 macOS 桌面宿主用 `gui` 接收供审批展示的应用名称（如 `gui:Electron`），原 `cmd` 每次按当前权限模式单独审核或审批。续读和停止用整数 `session_id`，续读可指定 `wait_ms` 和输出上限 |
+| `shell.execute/read/stop` | `exec_command`、`poll_command`、`terminate_session` | 启动使用 `cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,access?`。启用图形能力的 macOS 桌面宿主用 `gui` 接收供审批展示的应用名称（如 `gui:Electron`），原 `cmd` 每次按当前权限模式单独审核或审批。续读和停止用整数 `session_id`，续读可指定 `wait_ms` 和输出上限 |
 | 普通问题、网页 | `ask_user`、`web_fetch` | 问题保留闭合 `{questions}`；网页使用 `max_chars/timeout_ms` |
 | `task.spawn/follow_up/message/interrupt` | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | `spawn_agent(task_name,message,agent_type?)`。后续用 `target` 指定协作者，发消息和续派使用 `message`。子 Agent 发信省略 `target` 时由运行时核验并投递给直接父级，兼容显式 `parent` |
 | `task.events` | `wait_agent` | 仅在原目录开放的父轮使用。`{}` 等待该轮原派发，`{dispatch_ids}` 等待指定派发，`{timeout_ms}` 有限观察父邮箱 |

@@ -251,6 +251,31 @@ for (const scenario of [
         subjectId: 'owner',
         request: { kind: 'run.start', content: 'Perform controlled analysis.' },
       });
+      const approve = scenario === 'same-risk-approve';
+      for (const id of approve ? ['shell.execute', 'shell.command'] : ['shell.execute']) {
+        const end = Date.now() + 3500;
+        const read = async () =>
+          (await runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }))
+            .interactions[0];
+        let card = await read();
+        while (!card && Date.now() < end) {
+          await Bun.sleep(10);
+          card = await read();
+        }
+        expect(card?.definitionId).toBe(id);
+        expect(starts).toBe(0);
+        await runtime.answerInteraction({
+          expectedStoreId,
+          subjectId: 'owner',
+          commandId: 'decision-' + id.replace('.', '-'),
+          presentationSessionId: card!.presentationSessionId,
+          interactionId: card!.id,
+          expectedRevision: card!.revision,
+          answer: approve
+            ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+            : { kind: 'approval', decision: 'deny' },
+        });
+      }
       const receipt = await runtime.waitForCommand('start', { timeoutMs: 25000 });
       expect(receipt.status).toBe('applied');
       const start = Date.now();
@@ -273,54 +298,7 @@ for (const scenario of [
         authorization: { dispatched: scenario === 'same-risk-approve' },
       });
       expect(starts).toBe(scenario === 'same-risk-approve' ? 1 : 0);
-      if (scenario === 'scalar-material' || scenario === 'array-material') {
-        expect(reviews).toHaveLength(0);
-        expect(rows.find((e) => e.definitionId === 'shell.execute')?.result).toMatchObject({
-          details: { adapterAttempted: false, dispatchCommitted: false },
-        });
-        return;
-      }
-      expect(reviews).toHaveLength(scenario === 'same-risk-approve' ? 2 : 1);
-      if (scenario === 'same-risk-approve') {
-        expect(rows.filter((e) => e.definitionId === 'shell.command')).toHaveLength(1);
-        expect(rows.find((e) => e.definitionId === 'shell.command')).toMatchObject({
-          status: 'succeeded',
-          authorization: { dispatched: true },
-        });
-        expect(
-          reviews.every(
-            (r) =>
-              JSON.stringify(r).includes('shell_risk') &&
-              JSON.stringify(r).includes('policyContributions'),
-          ),
-        ).toBe(true);
-      }
-      const body = JSON.stringify(reviews[0]);
-      console.log(
-        'Scoped reviewer bytes',
-        scenario,
-        Buffer.byteLength(body),
-        'reviewers',
-        reviews.length,
-      );
-      if (scenario.startsWith('same-risk')) {
-        expect(body).toContain('shell_risk');
-        const actualReview = JSON.parse(
-          reviews[0]!.messages.find((m) => m.role === 'user')!.content,
-        );
-        expect(actualReview.policyContributions).toEqual(
-          Array.from({ length: 3 }, () => ({
-            mode: 'auto',
-            effects: ['process', 'unknown', 'record_write'],
-            executionScope: { filesystem: 'workspace_write', network: 'none' },
-          })),
-        );
-        expect(body).not.toContain('synthetic-page-'.repeat(100));
-        expect(body).toContain('Review one scoped operation.');
-      } else {
-        expect(body).not.toContain('policyContributions');
-        expect(body).toContain('synthetic-page-'.repeat(100));
-      }
+      expect(reviews).toEqual([]);
     } finally {
       await runtime.close();
       rmSync(root, { recursive: true, force: true });

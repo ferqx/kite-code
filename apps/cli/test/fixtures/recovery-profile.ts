@@ -17,7 +17,6 @@ import { launchPairedService } from '@kite-ai/service/paired';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { loopbackModelEnvironment } from '../../../../tests/fixtures/loopback-model-environment';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import {
@@ -43,7 +42,7 @@ export type RecoveryFixtureHost = {
   userConfiguration: ReturnType<typeof ownedUserConfiguration>;
 };
 
-/** Explicit task-review checker, actual compatible SDK/Auto card, SIGKILL and owned SQLite. */
+/** Explicit host confirmation, actual compatible SDK/Auto card, SIGKILL and owned SQLite. */
 export async function recoveryProfile(
   options: {
     prepareShell?: (
@@ -195,43 +194,33 @@ export async function recoveryProfile(
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        // This recovery case owns one Files effect; defaults merge by tool ID.
-        tools: ordinaryHostConfigurationDefaults(true, true).tools.map(({ id }) => ({
-          id,
-          enabled: id === 'ask_user' || id === 'files.write' || (!!shell && id === 'shell.execute'),
-          ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
-        })),
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { fixed: {} },
           },
-        ],
+        },
+        agent: {
+          model: 'local:fixed',
+          tools: {
+            mode: 'selected',
+            include: ['ask_user', 'files.write', ...(shell ? ['shell.execute'] : [])],
+          },
+        },
       }),
       { mode: 0o600 },
     );
     await buildOwnedDaemon(join(root, 'artifact'));
-    // Default Auto reviews Shell risk only. This recovery fixture explicitly owns
-    // the existing task-review contract so its original Files approval survives
-    // the crash without changing the ordinary host's classification.
     const chosen = join(root, 'artifact/recovery-service.js');
     const daemonEntrypoint = join(root, 'artifact/recovery-daemon.js');
-    const checkerId = 'fixture.recovery.task-review';
     const configure = `import { selectProfile } from '@kite-ai/agent/profile';
-import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 function configure(startup, context) {
     // The production daemon deliberately starts with a minimal environment.
     // This owned entry pins the same local Provider transport for both hosts.
     Object.assign(process.env, ${JSON.stringify(modelEnvironment)});
-    const model = createCompatibleModelBinding({
-      name: 'compatible', protocol: 'chat-completions',
-      modelId: 'fixed', baseURL: ${JSON.stringify(`${provider.url.href}v1`)},
-    });
-    return createDefaultProcessConfiguration({
+    const host=createDefaultProcessConfiguration({
       ordinaryHostTools: true,
       shell: ${JSON.stringify(shell)},
       profile: selectProfile(startup.profile),
@@ -239,14 +228,12 @@ function configure(startup, context) {
       userConfigurationPath: ${JSON.stringify(userConfiguration.path)},
       hostConfiguration: startup.hostConfiguration,
       runtimeAssets: ${JSON.stringify([chosen, daemonEntrypoint])},
-      authorizationCheck: {
-        id: ${JSON.stringify(checkerId)}, version: '1', modelId: 'fixed',
-        model: createSdkModelAdapter({
-          models: new Map([['fixed', model]]),
-          presets: new Map([['fixed', { maxOutputTokens: 256 }]]),
-        }),
-      },
     });
+    const confirm=async binding=>({...binding,permissions:{async authorize(request){
+      const decision=await binding.permissions.authorize(request);
+      return request.definitionId==='files.write'&&decision.allowed?{...decision,allowed:false,approval:{request:{title:'Confirm original write'}}}:decision;
+    }}});
+    return {...host,resolveRunConfiguration:async input=>confirm(await host.resolveRunConfiguration(input)),resolveRecoveryRunConfiguration:async input=>confirm(await host.resolveRecoveryRunConfiguration(input))};
   }
 `;
     const entrypoints = [
@@ -349,37 +336,19 @@ function configure(startup, context) {
       rows(
         "SELECT e.state,json_extract(e.result_json,'$.outcome') AS outcome,json_extract(json_extract(e.result_json,'$.content'),'$.decision') AS decision,e.parent_execution_id AS target FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE c.kind='authorization.check'",
       ) as { state: string; outcome: string | null; decision: string | null; target: string }[];
-    const checker = database()
-      .query(
-        "SELECT json_extract(c.request_json,'$.input.checker.id') AS id FROM command c WHERE c.kind='authorization.check'",
-      )
-      .get() as { id: string } | null;
     if (
-      reviews.length !== 1 ||
-      checker?.id !== checkerId ||
-      reviews[0]!.body.max_tokens !== 256 ||
-      JSON.stringify(reviews[0]!.body.tools ?? []) !== '[]' ||
+      reviews.length ||
       existsSync(join(workspace, 'effect')) ||
       readFileSync(ledger, 'utf8') !== 'decision\n'
     )
-      throw Error(
-        `original_actual_review_not_ready ${JSON.stringify({
-          reviewCount: reviews.length,
-          checkerId: checker?.id ?? null,
-          maxTokens: reviews[0]?.body.max_tokens ?? null,
-          maxCompletionTokens: reviews[0]?.body.max_completion_tokens ?? null,
-          modelTools: reviews[0]?.body.tools ?? [],
-          effectExists: existsSync(join(workspace, 'effect')),
-          ledger: readFileSync(ledger, 'utf8'),
-        })}`,
-      );
-    const target = reviews[0]!.input.target as {
-      executionId: string;
-      sessionId: string;
-      runId: string;
-      definitionId: string;
-      definitionVersion: string;
-      input: Record<string, unknown>;
+      throw Error('original_confirmation_not_ready');
+    const target = {
+      executionId: card.executionId,
+      sessionId: card.sessionId,
+      runId: run.id,
+      definitionId: card.definitionId,
+      definitionVersion: '3',
+      input: { path: 'effect', content: 'ORIGINAL_EFFECT_ONCE' },
     };
     const original = database()
       .query(
@@ -400,21 +369,9 @@ function configure(startup, context) {
       original.call_id !== 'original-file' ||
       original.dispatched !== 0 ||
       !isDeepStrictEqual(JSON.parse(String(original.intent_json)), target.input) ||
-      !isDeepStrictEqual(target.input, {
-        path: 'effect',
-        content: 'ORIGINAL_EFFECT_ONCE',
-      }) ||
-      JSON.stringify(reviewProof()) !==
-        JSON.stringify([
-          {
-            state: 'succeeded',
-            outcome: null,
-            decision: 'ask_user',
-            target: target.executionId,
-          },
-        ])
+      reviewProof().length !== 0
     )
-      throw Error('original_actual_review_proof_invalid');
+      throw Error('original_confirmation_invalid');
     process.kill(warm.pid, 'SIGKILL');
     await warm.exited;
     warm.client.disposeNetwork();

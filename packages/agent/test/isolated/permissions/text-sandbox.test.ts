@@ -1,0 +1,92 @@
+import { expect, test } from 'bun:test';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
+import type { JobDefinition, JobHandle } from '../../../src/extensions';
+import { createTextJob, textPlanner } from '../../../src/permissions/text-sandbox';
+import { parseShellCommandInput } from '../../../src/shell-input';
+
+for (const powershell of [false, true])
+  test.skipIf(!['darwin', 'win32'].includes(process.platform))(
+    'Rust text sandbox binds a single creation without invoking the interpreter ' + powershell,
+    async () => {
+      const path = realpathSync.native(temporaryDirectory('kite-text-'));
+      const directory = { path, dev: '', ino: '' };
+      const target = join(path, 'notes.txt');
+      const command = powershell
+        ? "Set-Content -LiteralPath 'notes.txt' -Value 'text' -Encoding ASCII"
+        : 'echo text > notes.txt';
+      const input = parseShellCommandInput({ command }, 'job', true)!;
+      const planner = textPlanner(path, powershell, [], true);
+      try {
+        const plan = planner(input, directory);
+        if (powershell) {
+          const unicode = {
+            ...input,
+            command: "Set-Content -LiteralPath '报告.md' -Value '完成' -Encoding UTF8",
+          };
+          expect(textPlanner(path, true, [], true, 5)(unicode, directory)?.content).toBe(
+            '\uFEFF完成\r\n',
+          );
+          expect(textPlanner(path, true, [], true, 7)(unicode, directory)?.content).toBe(
+            '完成\r\n',
+          );
+        }
+        expect(textPlanner(path, powershell, [target], true)(input, directory)).toBeNull();
+        expect(plan?.content).toBe(powershell ? 'text\r\n' : 'text\n');
+        expect(planner({ ...input, command: command + '; echo oops' }, directory)).toBeNull();
+        expect(
+          planner(
+            { ...input, executionScope: { filesystem: 'workspace_write', network: 'internet' } },
+            directory,
+          ),
+        ).toBeNull();
+        expect(textPlanner(path, powershell, [path], true)(input, directory)).toBeNull();
+        const never = async (): Promise<never> => {
+          throw Error('unexpected process');
+        };
+        const job: JobDefinition = {
+          id: 'test',
+          version: '1',
+          description: 'test',
+          inputSchema: { type: 'object', properties: {} },
+          start: never,
+          observe(): never {
+            throw Error('unexpected process');
+          },
+          cancel: never,
+          dispose: never,
+        };
+        async function run(signal: AbortSignal) {
+          const owners = new WeakMap<JobHandle, JobDefinition>();
+          const handle = await createTextJob(
+            job,
+            { signal, executionId: 'e', sessionId: 's' },
+            path,
+            plan!,
+            owners,
+          );
+          const events = [];
+          const owner = owners.get(handle)!;
+          for await (const event of owner.observe(handle)) events.push(event);
+          await owner.dispose(handle);
+          return events;
+        }
+        expect(await run(AbortSignal.abort())).toMatchObject([
+          { result: { outcome: 'cancelled' } },
+        ]);
+        expect(existsSync(target)).toBeFalse();
+        writeFileSync(target, 'other');
+        expect(planner(input, directory)).toBeNull();
+        expect(await run(new AbortController().signal)).toMatchObject([
+          { result: { outcome: 'failed', content: 'file_baseline_conflict' } },
+        ]);
+        expect(readFileSync(target, 'utf8')).toBe('other');
+      } finally {
+        removeTemporaryDirectory(path);
+      }
+    },
+  );

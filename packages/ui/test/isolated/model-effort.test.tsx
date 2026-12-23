@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom';
 import { act, useState } from 'react';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' });
+Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
 class TestResizeObserver {
   observe() {}
   unobserve() {}

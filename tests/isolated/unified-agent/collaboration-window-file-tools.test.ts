@@ -55,16 +55,20 @@ for (const { mode, followupKind } of cases) {
     writeFileSync(
       configPath,
       JSON.stringify({
-        modelId: 'controlled',
-        models: [
-          {
-            id: 'controlled',
-            provider: 'compatible',
-            model: 'never-network',
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: 'http://127.0.0.1:1/v1',
+            models: { controlled: {} },
           },
-        ],
-        tools: ['files.write', 'task.spawn', 'task.follow_up', 'task.events'].map((id) => ({ id })),
+        },
+        agent: {
+          model: 'local:controlled',
+          tools: {
+            mode: 'selected',
+            include: ['files.write', 'task.spawn', 'task.follow_up', 'task.events'],
+          },
+        },
       }),
     );
     const reviews: string[] = [];
@@ -112,7 +116,8 @@ for (const { mode, followupKind } of cases) {
     const expectedStoreId = (await store.getMetadata()).storeId;
     const identity = { expectedStoreId, subjectId: 'owner' };
     const modelSteps = new Map<string, number>();
-    let childA = '';
+    let childA = '',
+      targetA = '';
     let followupDispatched = false;
     let parentPaused = false;
     let releaseFollowup!: () => void;
@@ -137,7 +142,7 @@ for (const { mode, followupKind } of cases) {
           const index = marker.includes('WRITE:C') ? 2 : marker.includes('WRITE:A') ? 0 : 1;
           if (step === 0) {
             const write = request.tools.find((tool) => tool.id === 'write_file')!;
-            expect(object(write.inputSchema.properties)).toHaveProperty('base_ref');
+            expect(object(write.inputSchema.properties)).not.toHaveProperty('base_ref');
             expect(object(write.inputSchema.properties)).not.toHaveProperty('base');
             const input = { path: targets[index]!, content: bodies[index]! };
             seenInputs.push({ path: input.path, input });
@@ -145,8 +150,8 @@ for (const { mode, followupKind } of cases) {
             yield { ...finish, reason: 'tool_calls' };
           } else {
             const result = request.messages.filter((message) => message.role === 'tool').at(-1)!;
-            expect(result.content).toContain(targets[index]!);
-            expect(JSON.parse(result.content)).toHaveProperty('base_ref');
+            if (index === 1) expect(result.content).toContain('approval_denied');
+
             yield { type: 'text_delta', text: `WROTE ${bodies[index]}` };
             yield finish;
           }
@@ -162,79 +167,42 @@ for (const { mode, followupKind } of cases) {
             ),
           ).toBe(true);
           followupDispatched = true;
-          yield call('follow_up_agent', { agent_id: childA, content: 'WRITE:C' });
+          yield call('follow_up_agent', { target: targetA, message: 'WRITE:C' });
           yield { ...finish, reason: 'tool_calls' };
           return;
         }
         if (step === 0) {
-          yield call('spawn_agent', { prompt: 'WRITE:A', task_name: 'A' });
-          yield call('spawn_agent', { prompt: 'WRITE:B', task_name: 'B' });
+          yield call('spawn_agent', { message: 'WRITE:A', task_name: 'A' });
+          yield call('spawn_agent', { message: 'WRITE:B', task_name: 'B' });
           yield { ...finish, reason: 'tool_calls' };
           return;
         }
-        const receipts = request.messages
-          .filter((message) => message.role === 'tool')
-          .flatMap((message) => {
-            try {
-              const value = JSON.parse(message.content);
-              return typeof value.work_ref === 'string' ? [value] : [];
-            } catch {
-              return [];
-            }
-          });
-        const refs = followupDispatched ? receipts.slice(-1) : receipts;
-        expect(refs).toHaveLength(followupDispatched ? 1 : 2);
-        const allCarriers = (await store.listExecutions('parent')).filter(
-          (entry) => entry.childSessionId,
-        );
-        const carriers = refs
-          .map(
-            (value) =>
-              allCarriers.filter((entry) => value.agent_id === entry.childSessionId).at(-1)!,
-          )
-          .filter(Boolean);
-        const currentCarriers = [];
-        for (const entry of carriers) {
-          const parent = entry.parentExecutionId
-            ? await store.getExecution(entry.parentExecutionId)
-            : null;
-          if (parent?.runId === runId) currentCarriers.push(entry);
-        }
-        if (
-          currentCarriers.length === refs.length &&
-          currentCarriers.every((entry) =>
-            ['succeeded', 'failed', 'cancelled'].includes(entry.status),
-          )
-        ) {
-          if (!followupDispatched && followupKind !== 'active_parent') {
-            yield finish;
-          } else if (!followupDispatched) {
-            parentPaused = true;
-            await new Promise<void>((resolve, reject) => {
-              const aborted = () => reject(context.signal.reason);
-              context.signal.addEventListener('abort', aborted, { once: true });
-              void followupReady.then(() => {
-                context.signal.removeEventListener('abort', aborted);
-                resolve();
-              });
-              if (context.signal.aborted) aborted();
+        await until(async () => {
+          context.signal.throwIfAborted();
+          const carriers = (await store.listExecutions('parent')).filter((e) => e.childSessionId);
+          return carriers.length === (followupDispatched ? 3 : 2) &&
+            carriers.every((e) => ['succeeded', 'failed', 'cancelled'].includes(e.status))
+            ? true
+            : undefined;
+        });
+        if (!followupDispatched && followupKind !== 'active_parent') {
+          yield finish;
+        } else if (!followupDispatched) {
+          parentPaused = true;
+          await new Promise<void>((resolve, reject) => {
+            const aborted = () => reject(context.signal.reason);
+            context.signal.addEventListener('abort', aborted, { once: true });
+            void followupReady.then(() => {
+              context.signal.removeEventListener('abort', aborted);
+              resolve();
             });
-            context.signal.throwIfAborted();
-            followupDispatched = true;
-            yield call('follow_up_agent', { agent_id: childA, content: 'WRITE:C' });
-            yield { ...finish, reason: 'tool_calls' };
-          } else yield finish;
-        } else {
-          const wait = request.tools.find((tool) => tool.id === 'wait_agent_events')!;
-          expect(object(wait.inputSchema.properties)).toHaveProperty('work_refs');
-          expect(object(wait.inputSchema.properties)).toHaveProperty('wait_ms');
-          expect(object(wait.inputSchema.properties)).not.toHaveProperty('timeout_ms');
-          yield call('wait_agent_events', {
-            work_refs: refs.map((value) => value.work_ref),
-            wait_ms: 5000,
+            if (context.signal.aborted) aborted();
           });
+          context.signal.throwIfAborted();
+          followupDispatched = true;
+          yield call('follow_up_agent', { target: targetA, message: 'WRITE:C' });
           yield { ...finish, reason: 'tool_calls' };
-        }
+        } else yield finish;
       },
     };
     const runtime = createRuntime({
@@ -314,17 +282,6 @@ for (const { mode, followupKind } of cases) {
       expect(a).toBeDefined();
       expect(b).toBeDefined();
       expect(a.sessionId).not.toBe(b.sessionId);
-      await until(async () =>
-        (await store.listExecutions('parent')).some(
-          (entry) =>
-            entry.definitionId === 'task.events' &&
-            entry.authorization?.dispatched === true &&
-            ['dispatching', 'running'].includes(entry.status) &&
-            entry.result === null,
-        )
-          ? true
-          : undefined,
-      );
       expect((await store.getView('parent')).runs.some((run) => run.isActive)).toBe(true);
       expect(targets.every((target) => !existsSync(target))).toBe(true);
       const originalCarriers = (await store.listExecutions('parent')).filter(
@@ -412,7 +369,18 @@ for (const { mode, followupKind } of cases) {
       }
       const oldParentRun = await store.getRun(originalParentRunId);
       const oldChildRun = await store.getRun(a.runId!);
-      const oldCarrier = await store.getExecution(originalCarrier.id);
+      const oldCarrier = (await store.getExecution(originalCarrier.id))!;
+      const checkOriginal = async () => {
+        const current = (await store.getExecution(originalCarrier.id))!;
+        if (oldCarrier!.delivery === 'pending' && current.delivery === 'consumed') {
+          expect(current.resultAcceptance).not.toBeNull();
+          expect(current).toEqual({
+            ...oldCarrier,
+            delivery: 'consumed',
+            resultAcceptance: current.resultAcceptance,
+          });
+        } else expect(current).toEqual(oldCarrier);
+      };
       const oldTool = await store.getExecution(a.executionId);
       const oldCard = await runtime.getInteraction({
         expectedStoreId,
@@ -420,6 +388,15 @@ for (const { mode, followupKind } of cases) {
         interactionId: a.id,
       });
       childA = a.sessionId;
+      targetA =
+        'a' +
+        (
+          await store.listStableAgents({
+            ...identity,
+            sessionId: 'parent',
+            extensionId: 'builtin.task',
+          })
+        ).items.find((e) => e.agentId === childA)!.seq;
       if (followupKind === 'active_parent') {
         releaseFollowup();
       } else {
@@ -446,7 +423,7 @@ for (const { mode, followupKind } of cases) {
           if (card.definitionId === 'task.follow_up') {
             delegationCard = card;
             expect(object(object(card.request).input)).toMatchObject({
-              agentId: childA,
+              agentId: targetA,
               content: 'WRITE:C',
             });
             await answer(card, true);
@@ -499,31 +476,36 @@ for (const { mode, followupKind } of cases) {
         definitionId: 'task.follow_up',
         definitionVersion: '1',
         status: 'succeeded',
-        input: { agentId: childA, content: 'WRITE:C' },
+        input: { agentId: targetA, content: 'WRITE:C' },
       });
-      expect(delegationCard).toBeDefined();
-      const delegationAnswer = (await runtime.getInteraction({
-        expectedStoreId,
-        sessionId: 'parent',
-        interactionId: delegationCard!.id,
-      }))!;
-      expect(delegationAnswer).toMatchObject({
-        state: 'answered',
-        executionId: source.id,
-        runId: parentRun.id,
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-      });
-      expect(delegationAnswer.acceptedDecisionRevision).not.toBeNull();
-      expect(source.interactionBinding).toEqual({
-        interactionId: delegationAnswer.id,
-        decisionRevision: delegationAnswer.acceptedDecisionRevision,
-      });
-      expect(source.authorization?.human).toMatchObject({
-        interactionId: delegationAnswer.id,
-        accepted: true,
-        decision: 'approve',
-        optionId: 'once',
-      });
+      if (mode === 'auto') {
+        expect(delegationCard).toBeUndefined();
+        expect(source.authorization?.human).toBeUndefined();
+      } else {
+        expect(delegationCard).toBeDefined();
+        const delegationAnswer = (await runtime.getInteraction({
+          expectedStoreId,
+          sessionId: 'parent',
+          interactionId: delegationCard!.id,
+        }))!;
+        expect(delegationAnswer).toMatchObject({
+          state: 'answered',
+          executionId: source.id,
+          runId: parentRun.id,
+          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        });
+        expect(delegationAnswer.acceptedDecisionRevision).not.toBeNull();
+        expect(source.interactionBinding).toEqual({
+          interactionId: delegationAnswer.id,
+          decisionRevision: delegationAnswer.acceptedDecisionRevision,
+        });
+        expect(source.authorization?.human).toMatchObject({
+          interactionId: delegationAnswer.id,
+          accepted: true,
+          decision: 'approve',
+          optionId: 'once',
+        });
+      }
       expect(childRun.carrierExecutionId).toBe(nextCarrier.id);
       expect(childCommand).toMatchObject({
         id: `child-start-${nextCarrier.id}`,
@@ -561,14 +543,14 @@ for (const { mode, followupKind } of cases) {
         expect(await store.getRun(originalParentRunId)).toEqual(oldParentRun);
       }
       expect(await store.getRun(a.runId!)).toEqual(oldChildRun);
-      expect(await store.getExecution(originalCarrier.id)).toEqual(oldCarrier);
+      await checkOriginal();
       await answer(next, true);
       await runtime.waitForCommand(followupKind === 'active_parent' ? 'first' : 'second', {
         timeoutMs: 10000,
       });
       expect(await store.getExecution(a.executionId)).toEqual(oldTool);
       expect(await store.getRun(a.runId!)).toEqual(oldChildRun);
-      expect(await store.getExecution(originalCarrier.id)).toEqual(oldCarrier);
+      await checkOriginal();
       expect(
         await runtime.getInteraction({ expectedStoreId, sessionId: 'parent', interactionId: a.id }),
       ).toEqual(oldCard);
@@ -598,7 +580,7 @@ for (const { mode, followupKind } of cases) {
         ),
       ).toBe(true);
       expect((await controls.readMode({ ...identity, sessionId: 'parent' })).mode).toBe(mode);
-      expect(reviews.filter((id) => id === 'files.write')).toHaveLength(mode === 'auto' ? 3 : 0);
+      expect(reviews).toHaveLength(0);
     } finally {
       await runtime.close();
       releaseFollowup();

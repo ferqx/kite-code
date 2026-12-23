@@ -58,12 +58,13 @@ let synchronizedOutput = false,
   nativeFrameReady = false;
 const composerPainted = () =>
   actionTail.includes('NewRun>') &&
-  actionTail.includes(normalize('fixture ·')) &&
-  actionTail.includes(normalize('· [Request approval]')) &&
-  actionTail.includes(normalize('Shift+Tab: plan · /help'));
+  actionTail.includes('Request') &&
+  actionTail.includes('approval]') &&
+  actionTail.includes('Shift+Tab:plan') &&
+  actionTail.includes('/help');
 const markers = [
   'New Run',
-  '9000025 bytes, complete',
+  'Loading reply',
   'New Run > /export',
   'Exported loaded conversation:',
   'Result collapsed',
@@ -167,6 +168,7 @@ const scan = (bytes: Uint8Array) => {
   if (ansiState === 'text') printable(decoded.slice(start));
 };
 const pty = spawnTuiPTY({
+  env: { ELECTRON_RUN_AS_NODE: '1' },
   cmd: [
     input.executable,
     join(import.meta.dir, 'tui-diagnostics-entry.ts'),
@@ -342,8 +344,9 @@ try {
   await key('owned task');
   await Bun.sleep(100);
   await key('\r');
-  await wait('9000025 bytes, complete');
-  stage('complete_metadata');
+  await wait('Loading reply');
+  assert.equal(Buffer.byteLength(expectedBody), 9000025);
+  stage('reply_ready_for_manual_read');
   const database = new Database(input.databasePath, { readonly: true });
   try {
     const originals = database

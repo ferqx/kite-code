@@ -23,6 +23,8 @@ import {
 import { captureMacosHostLaunch, type MacosHostPaths } from './host-preparation';
 import type { ShellOutputCollection } from './output-collection';
 import { prepareShellOutputCollection } from './output-collection';
+import { usePrivateCaches } from './private-caches';
+import { publicEgress } from './public-egress';
 
 import {
   copyShellProcessEvidence,
@@ -363,9 +365,21 @@ function shellJob(
       })();
       const trusted = configuration.trustedWorkerLaunch?.(command, context);
       const confined = prepare?.(command, shell, context);
+      if (confined?.prepareView) {
+        try {
+          await confined.prepareView(context.signal);
+          context.signal.throwIfAborted();
+        } catch {
+          confined.cleanup();
+          throw new JobStartError(
+            undefined,
+            context.signal.aborted ? 'shell_start_cancelled' : 'project_view_unavailable',
+          );
+        }
+      }
       const gui = confined?.hostScope?.gui;
       const collection =
-        confined && configuration.outputCollection
+        confined && !confined.prepareView && configuration.outputCollection
           ? await prepareShellOutputCollection(
               configuration.outputCollection,
               context,
@@ -373,6 +387,17 @@ function shellJob(
               confined.scratch && !trusted ? command : undefined,
             )
           : undefined;
+      let proxy: Awaited<ReturnType<typeof publicEgress>> | undefined;
+      if (confined?.bindEgress) {
+        try {
+          proxy = await publicEgress(context.signal);
+          confined.bindEgress(proxy.port);
+        } catch {
+          proxy?.dispose();
+          if (!collection) confined.cleanup();
+          throw new JobStartError(undefined, 'egress_unavailable');
+        }
+      }
       const launch = confined ?? {
         executable: shell,
         argv: ['-c', command],
@@ -393,6 +418,16 @@ function shellJob(
       const childEnv = confined
         ? {
             ...env,
+            ...(proxy
+              ? {
+                  http_proxy: proxy.url,
+                  https_proxy: proxy.url,
+                  HTTP_PROXY: proxy.url,
+                  HTTPS_PROXY: proxy.url,
+                  NO_PROXY: '',
+                  no_proxy: '',
+                }
+              : {}),
             ...(confined.preserveHostHome ? {} : { HOME: confined.temp }),
             ...(confined.scratch ? { KITE_SCRATCH_DIR: confined.scratch.root.canonical } : {}),
             TMPDIR: confined.temp,
@@ -400,6 +435,8 @@ function shellJob(
             TEMP: confined.temp,
           }
         : env;
+      if (confined && !confined.preserveHostHome && !trusted && !gui)
+        usePrivateCaches(childEnv, confined.temp);
       const releaseScratch = confined?.scratch?.acquire(context.executionId);
       let proc: ChildProcess;
       try {
@@ -411,6 +448,7 @@ function shellJob(
         });
       } catch (error) {
         releaseScratch?.();
+        proxy?.dispose();
         if (!collection) confined?.cleanup();
         throw error;
       }
@@ -424,6 +462,7 @@ function shellJob(
         process: proc,
         cleanup: () => {
           releaseScratch?.();
+          proxy?.dispose();
           if (!collection) confined?.cleanup();
         },
         queue: [],
@@ -434,7 +473,10 @@ function shellJob(
         terminal: new Promise((resolve) => {
           settle = resolve;
         }),
-        settle: () => settle(),
+        settle: () => {
+          proxy?.dispose();
+          settle();
+        },
         stopped: new Promise((resolve) => {
           proveStop = resolve;
         }),
@@ -472,6 +514,7 @@ function shellJob(
                     ...(confined.profileDigest ? { profileDigest: confined.profileDigest } : {}),
                     subprocesses: configuration.supervision ? 'coalition_owned' : 'denied',
                     ...confined.hostScope,
+                    ...(confined.networkAccess ? { networkAccess: confined.networkAccess } : {}),
                   },
                 }
               : {}),
@@ -794,19 +837,48 @@ function shellJob(
             state.evidence.binding,
             process.pid,
           );
-          finish(
-            state,
-            {
-              ...state.pendingTerminal,
-              details: {
-                ...(state.pendingTerminal.details as Record<string, Json>),
-                ...(evidence
-                  ? { ownedProcesses: evidence as unknown as Json }
-                  : { ownedProcessesUnavailable: 'shell_owned_process_evidence_unavailable' }),
-              },
+          const stopped = !!evidence && shellProcessEvidenceEnded(evidence);
+          const result = {
+            ...state.pendingTerminal,
+            details: {
+              ...(state.pendingTerminal.details as Record<string, Json>),
+              ...(evidence
+                ? { ownedProcesses: evidence as unknown as Json }
+                : { ownedProcessesUnavailable: 'shell_owned_process_evidence_unavailable' }),
             },
-            !!evidence && shellProcessEvidenceEnded(evidence),
-          );
+          };
+          if (stopped && !state.result && result.outcome === 'succeeded' && confined?.commitView) {
+            // The broker is reaped. Do not let a broker-close timer race the
+            // final baseline checks, publication or compensation.
+            if (state.terminalTimer) clearTimeout(state.terminalTimer);
+            clearControlDisconnectTimer(state);
+            void confined.commitView().then(
+              () => finish(state, result, true),
+              (error) => {
+                const unknown =
+                  error instanceof Error && error.message === 'project_outcome_unknown';
+                const code = unknown
+                  ? 'project_outcome_unknown'
+                  : context.signal.aborted
+                    ? 'project_cancelled'
+                    : 'project_changes_not_published';
+                finish(
+                  state,
+                  {
+                    ...result,
+                    outcome: unknown
+                      ? 'outcome_unknown'
+                      : context.signal.aborted
+                        ? 'cancelled'
+                        : 'failed',
+                    content: code,
+                    details: { ...result.details, code },
+                  },
+                  true,
+                );
+              },
+            );
+          } else finish(state, result, stopped);
           return;
         }
         finish(
@@ -840,7 +912,7 @@ function shellJob(
             executable: launch.executable,
             argv: launch.argv,
             identities: confined?.identities,
-            runtimeTemp: collection ? undefined : confined?.runtimeTemp,
+            runtimeTemp: collection || confined?.commitView ? undefined : confined?.runtimeTemp,
             profileDigest: confined?.profileDigest,
             ...(gui ? { gui: true } : {}),
             cwd: launch.cwd,

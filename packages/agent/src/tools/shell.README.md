@@ -1,6 +1,10 @@
 # Ordinary Shell Tools
 
-模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,filesystem?,network?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
+Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和文本重定向可自动进入项目副本。实际可用的副本、写回与联网条件见 [Job 边界](../jobs/README.md)。选择更宽的执行范围或更改命令必须重新核对授权。
+
+当前 Auto 由宿主在 Job 启动前复核范围。已验证只读、macOS 受限草稿和[受控发布](documents/README.md)可以直接执行。其他需要批准的进程由用户确认。旧模型审核只用于解释历史记录。
+
+模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,access?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
 
 当前模型历史中已有经核验的成功启动回执，且整数会话已结束、输出已读完时，省略同一 Job 的自动完成通知。显式引用、未读完的输出和缺少原回执的完成通知仍保留。原执行记录不变。
 
@@ -22,7 +26,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 原 Windows Job 的已结算查找失败回执可携带命令名与候选路径。模型展示核对原 Job 和终态身份后，提供候选绝对路径、来源及单独核验可执行文件和运行时的提示。原命令退出码、双流内容和授权证据继续归该次执行回执。依赖本地进程状态的工作先选定磁盘保存点，同次调用完成修改、保存和关闭，后续调用从磁盘重新打开核对。 [模型结果回归](../../test/isolated/tools/shell/model-presentation.test.ts)
 
-受限 Windows PowerShell 辅助进程指引要求在原 Job 内保存并关闭，提示提前选择程序支持的单进程模式。确需访问受拒的双向本地命名管道时，模型可以通过原授权入口为该条命令申请 `filesystem:full_access` 并保持 `network:none`。共享冲突后先核落盘结果并确认文件已释放，再发起下一次调用。 [原生实机对照](../jobs/README.md#默认-windows-git-bash)
+受限 Windows PowerShell 优先使用单进程模式。双向管道或辅助进程失败后先检查进程清理与已保存效果，不能自动改用完整权限重跑。
 
 原命令及其子进程结束后，打开的编辑会话和仅在进程内的未保存状态不能留给后续 `shell_execute`。后续调用重新打开已保存的工作区文件，每组编辑、保存和关闭在同一个仍运行的命令内完成。模型反馈只有核对原操作的准确终态且 `cleanupConfirmed`、`processTreeStopped` 均为 true 时，才说明进程作用域已结束、从落盘文件继续；不根据进程峰值或外层 Runner 的终止请求猜测有多少驻留进程。反馈由现有呈现层追加，原回执、输出与审批决定保持。[原 Loop 回归](../../test/isolated/tools/shell/unified-entry.test.ts)覆盖确认与未确认清理、后续模型输入、一次派发和原始结果不变。
 
@@ -38,7 +42,9 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 内部和原历史前台调用保留 `execution_timeout_ms`，范围 1 至 3600000 毫秒，省略时前台路径沿原 Job 的终态结算。当前模型投影隐藏执行期限字段，公开已有的 `background` 布尔值。内部校验拒绝同时使用 `background:true` 和前台期限，零 Job 派发。内部 `shell_wait` 使用 0 至 30000 毫秒的观察期限，默认 30000 毫秒。 [前台内部路径](shell-foreground.ts)
 
-`filesystem` 和 `network` 是独立的顶层申请，省略分别为 `workspace_write`、`none`；只填一个不会开放另一个。`network:internet` 包括 localhost、127.0.0.1、::1、局域网和互联网；风险通过不为 `network:none` 申请增加联网能力。`filesystem:full_access` 申请外部写入，不切换 Full 审批模式，也不自动扩大实际执行范围。默认普通宿主不再额外遮挡 Profile、配置、认证、controlBase 或整目录运行资产；自定义显式保护及 confined 宿主仍沿其原约束。原权限模块统一解析新申请与旧 Job 输入，执行器仍只使用最终接纳的授权证明。description 不进入风险模型输入、命令语义指纹或 Job input；原调用参数和完整性绑定仍保真。
+使用 `access.network: preview` 和完整命令 `kite preview dist` 在本机预览静态构建结果，可选 `--port 1024..65535`。不接受 detached、额外路径、其他工作目录和命令拼接。该命令是 Kite 工具内的受管操作，不能交给系统 Shell 解释。使用原 session_id 续读或终止。
+
+[特殊需求](../shell-access.ts)经[统一解析](../shell-input.ts)进入 Job。新模型可省略 `access`，默认工作区离线。macOS 可声明 `write_paths` 和 `network`，Windows 通用进程仅提供 `network: internet`，另有独立受管预览。GUI 单独使用应用名，仍须真实桌面许可。旧顶层 filesystem、network 保留输入兼容，历史嵌套 permissions 只在内部解析。混用会在派发前失败。
 
 对内建 Shell 的普通命令，若确认用户在启动前拒绝，且未尝试派发，下一轮模型仍收到“未执行、不得重试或绕过”；若本次明确申请了范围，反馈同时列出申请的文件与网络范围，不重复命令或路径。这里记录的是请求，不是进程实际权限或重试许可。
 
@@ -46,7 +52,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 Windows x64 源码运行使用本机登录的 `gpt-6-luna`（思考强度中）验证模型收到的工具声明及实际启动和续读。合成长任务使用 `background:true`，同轮短检索省略后台标记。使用 10000ms 等待的另一条短检索在首次回执后沿原会话续读一次并成功，Job 只派发一次。省略参数时的两个默认值及显式零等待由 [Shell 定向回归](../../test/isolated/tools/shell/shell.test.ts) 单独验证。
 
-原装 Windows Git Bash 的工具说明明确指出它没有文件或网络沙箱；若任务必须由系统强制窄范围，不应选择它。非完全模式不能把旧 detached 调用转为原装用户进程；正常后台运行仍跟随父操作。其他支持范围请求的宿主在工具说明开头和参数中要求 Agent 先选范围。本地命令（包括技能查找、验证和交付）在工作区范围足够时使用 `workspace_write`。仅在已获任务授权的操作确需超出该范围时，才申请 `filesystem:full_access`；加载技能本身不授予更宽权限。Windows 本地辅助进程的启动和双向管道可能需要完整文件范围，即使源文件在工作区内。本地文件和管道操作使用 `network:none`。Windows 工作区命令失败且原 Job 确认已清理时，模型反馈标明原实际范围，提示先核实受限原因和落盘效果再申请新调用。执行范围由本次授权、当前模式和硬上限决定。
+原装 Windows Git Bash 使用当前用户的文件和网络能力。不能提供强制隔离时不发布细粒度参数。已确认结束的受限命令优先核对失败原因与已保存结果。旧 detached 调用不能转为原装用户进程。
 
 首次正数等待以原 Job 的初次授权结算时间和等待起点中较晚者计时，资源排队计入等待。原 Run 截止时间及取消始终有效，零等待快照和后续轮询不延长。
 

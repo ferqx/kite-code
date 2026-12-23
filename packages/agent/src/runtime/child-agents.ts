@@ -37,8 +37,8 @@ import {
   type RunBinding,
   type RunConfiguration,
   type RunExecutionCheckpoint,
-  sealAuthorizationCheck,
   sealSources,
+  validateLegacyChecker,
 } from './contracts';
 import type { AgentRuntime } from './core';
 
@@ -408,6 +408,7 @@ export async function resolveChildDefinition(
   };
   try {
     await checkRecordFreshness();
+    validateLegacyChecker(configuration.authorizationCheck);
     const captured = this.runDefinitions(
       configuration.extensions,
       configuration.toolIds,
@@ -436,7 +437,6 @@ export async function resolveChildDefinition(
             captured.extensions,
             configuration.permissions,
             captured.toolBehaviors,
-            configuration.authorizationCheck ?? this.defaultChecker,
           ),
         },
         binding: {
@@ -455,9 +455,6 @@ export async function resolveChildDefinition(
           jobs: captured.jobs,
           toolBehaviors: captured.toolBehaviors,
           extensions: captured.extensions,
-          authorizationCheck: sealAuthorizationCheck(
-            configuration.authorizationCheck ?? this.defaultChecker,
-          ),
         },
       },
       continuation,

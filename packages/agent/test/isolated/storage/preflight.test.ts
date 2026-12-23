@@ -415,6 +415,10 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     new URL('../../../src/storage/migrations/0021-context-calibration.sql', import.meta.url),
     join(packageRoot, 'dist/storage/migrations/0021-context-calibration.sql'),
   );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0022-retire-model-authorization.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0022-retire-model-authorization.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

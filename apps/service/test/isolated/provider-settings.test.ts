@@ -286,7 +286,7 @@ for (const format of ['populated', 'empty'] as const) {
       expect(Object.keys(kept)).toEqual(['keep']);
       expect(kept).toMatchObject({ keep: { contextWindowTokens: 131072 } });
       expect(after.modelRoles).toEqual({
-        fast: { model: keep.id, purposes: { autoApproval: { model: keep.id } } },
+        fast: { model: keep.id },
       });
       const last = await f.client.updateProviderSettings(
         await f.input('remove-last', { ...removeBase, removeModelNames: ['keep'] }),

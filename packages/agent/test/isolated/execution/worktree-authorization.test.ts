@@ -686,17 +686,16 @@ test('a Worktree without a registered owner behavior keeps each internal Job app
   }
 });
 
-test('custom legacy Auto without the host exemption keeps its original generic review', async () => {
+test('custom Auto without a host exemption requires one human approval for the frozen operation', async () => {
   const f = await fixture({ mode: 'auto', autoExempt: false });
   try {
     const result = await f.run();
-    expect(result.cards).toHaveLength(0);
-    expect(f.counts().checks).toBe(1);
+    expect(result.cards).toHaveLength(1);
+    expect(f.counts().checks).toBe(0);
     expect(f.starts).toHaveLength(2);
     for (const job of result.executions.filter((row) => row.kind === 'job'))
       expect(job.authorization?.policy).toMatchObject({
         reason: 'parent_review',
-        checkExecutionId: expect.any(String),
       });
   } finally {
     await f.close();
@@ -779,7 +778,8 @@ test('ordinary Shell cannot inherit Auto worktree authority even for the identic
   try {
     const result = await f.run();
     expect(result.executions.some((row) => row.definitionId === 'git.worktree')).toBe(false);
-    expect(f.counts().checks).toBeGreaterThan(0);
+    expect(f.counts().checks).toBe(0);
+    expect(result.cards.length).toBeGreaterThan(0);
     expect(f.starts.map((request) => request.phase)).toEqual(['prepare_create']);
     expect(
       result.executions

@@ -66,6 +66,9 @@ const object = (value: unknown) => (record(value) ? value : undefined);
 export function approvalPolicy(policy: unknown, followIntersections: boolean) {
   const pending = [policy];
   let scope: { outside: boolean; online: boolean } | undefined;
+  let access:
+    | { network?: 'public' | 'localhost' | 'internet' | 'preview'; paths: string[] }
+    | undefined;
   let ambiguous = false;
   let nativeWindows = false;
   let macosGui = false;
@@ -112,7 +115,44 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
     }
     const next = { outside: filesystem === 'full_access', online: networkScope === 'internet' };
     if (scope && (scope.outside !== next.outside || scope.online !== next.online)) ambiguous = true;
+    const declared = object(entry.shellAccess);
+    if (declared) {
+      const net = declared.network;
+      const paths = declared.write_paths ?? [];
+      if (
+        (net !== undefined &&
+          net !== 'preview' &&
+          net !== 'localhost' &&
+          net !== 'public' &&
+          net !== 'internet') ||
+        !!net !== next.online ||
+        !Array.isArray(paths) ||
+        !!paths.length !== next.outside ||
+        paths.length > 8 ||
+        paths.some(
+          (p) =>
+            typeof p !== 'string' ||
+            !p.startsWith('/') ||
+            p.length > 4096 ||
+            /[\p{Cc}\p{Cf}]/u.test(p),
+        )
+      )
+        ambiguous = true;
+      else {
+        const current = { network: net, paths };
+        if (access && JSON.stringify(access) !== JSON.stringify(current)) ambiguous = true;
+        access = { network: net, paths };
+      }
+    }
     scope = next;
   }
-  return { scope, ambiguous, nativeWindows, macosGui, external, network };
+  return {
+    scope,
+    ambiguous,
+    nativeWindows,
+    macosGui,
+    external,
+    network,
+    ...(!ambiguous && !nativeWindows && access ? { access } : {}),
+  };
 }

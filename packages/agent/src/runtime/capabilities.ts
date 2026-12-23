@@ -1,7 +1,5 @@
-import { createHash } from 'node:crypto';
 import type { ModelMessage } from '@kite-ai/ai';
 import type { ToolScope } from '../execution';
-import { defaultAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
 import type {
   AuthorizationRequest,
   Extension,
@@ -10,8 +8,7 @@ import type {
   Permissions,
   ToolDefinition,
 } from '../extensions';
-import { canonicalJson, semanticDigest } from '../json';
-import { bindReviewPolicy, reviewPolicyFacts } from '../permissions/auto-check';
+import { semanticDigest } from '../json';
 import type { AutoAuthorizationEvidence } from '../storage/port';
 import { AgentError, type Json, type RunRecord } from '../storage/types';
 import {
@@ -20,7 +17,6 @@ import {
   type TrustedToolBehavior,
 } from '../tool-behavior';
 import {
-  type AuthorizationCheckBinding,
   freeze,
   type RuntimeBusyReason,
   type RuntimeLifecycleState,
@@ -39,12 +35,7 @@ export function getLifecycleState(this: AgentRuntime): RuntimeLifecycleState {
   if (this.admissions) reasons.push('admission');
   if (this.tasks.size || this.pendingSessions.size || this.wakeups.size || this.startupRecovery)
     reasons.push('dispatch');
-  if (
-    this.active.size ||
-    this.activeExecutions.size ||
-    this.authorizationCheckTasks.size ||
-    this.internalModelTasks.size
-  )
+  if (this.active.size || this.activeExecutions.size || this.internalModelTasks.size)
     reasons.push('execution');
   if (this.extensionHost.operationCount || this.execution.unconfirmedJobCount)
     reasons.push('background');
@@ -280,19 +271,11 @@ export function configurationSnapshot(
   registeredExtensions = this.extensions,
   permissions: Permissions | undefined = this.options.permissions,
   toolBehaviors: readonly TrustedToolBehavior[] = this.options.toolBehaviors ?? [],
-  checker: AuthorizationCheckBinding | undefined = this.defaultChecker,
   sessionChildCapacity?: SessionChildCapacity,
 ): Json {
   return {
     modelId,
-    authorizationCheck: checker
-      ? {
-          id: checker.id,
-          version: checker.version,
-          modelId: checker.modelId,
-          timeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
-        }
-      : null,
+    authorizationCheck: null,
     toolBehaviors: toolBehaviors.map(({ capability, contractRef, configurationDigest }) => ({
       capability: { ...capability },
       contractRef,
@@ -363,73 +346,5 @@ export function reviewBinding(
     capability: { ...behavior.capability },
     contractRef: behavior.contractRef,
     configurationDigest: behavior.configurationDigest,
-  };
-}
-
-export function reviewBehavior(
-  this: AgentRuntime,
-  scope: ToolScope,
-  request: AuthorizationRequest,
-  checker: AuthorizationCheckBinding,
-  decision: PermissionDecision,
-): TrustedToolBehavior {
-  const selected = (scope.bindings?.toolBehaviors ?? this.options.toolBehaviors ?? []).find(
-    (behavior) =>
-      behavior.capability.kind === request.kind &&
-      behavior.capability.definitionId === request.definitionId &&
-      behavior.capability.definitionVersion === request.definitionVersion,
-  );
-  if (decision.check?.behavior) {
-    const ownerBindings = decision.check.reviewOwnerBindings;
-    if (ownerBindings) {
-      const facts = reviewPolicyFacts(decision.check.request, request);
-      const actual = selected && this.reviewBinding(selected);
-      if (
-        !selected?.prepareReview ||
-        !selected.reviewEquivalenceBinding ||
-        !actual ||
-        !facts?.length ||
-        facts.length !== ownerBindings.length ||
-        !ownerBindings.every(
-          (binding) =>
-            binding.contractRef === actual.contractRef &&
-            /^[a-f0-9]{64}$/.test(binding.configurationDigest) &&
-            canonicalJson(binding.capability as unknown as Json) ===
-              canonicalJson(actual.capability as unknown as Json),
-        ) ||
-        !ownerBindings.some(
-          (binding) =>
-            canonicalJson(binding as unknown as Json) === canonicalJson(actual as unknown as Json),
-        ) ||
-        !facts.every(
-          (policy) =>
-            canonicalJson(
-              bindReviewPolicy(selected.reviewEquivalenceBinding!, policy) as unknown as Json,
-            ) === canonicalJson(decision.check!.behavior as unknown as Json),
-        )
-      )
-        throw new AgentError('authorization_check_binding_invalid');
-      return selected;
-    }
-    if (
-      !selected?.prepareReview ||
-      canonicalJson(this.reviewBinding(selected) as unknown as Json) !==
-        canonicalJson(decision.check.behavior as unknown as Json)
-    )
-      throw new AgentError('authorization_check_binding_invalid');
-    return selected;
-  }
-  return {
-    capability: {
-      kind: request.kind,
-      definitionId: request.definitionId,
-      definitionVersion: request.definitionVersion,
-    },
-    contractRef: 'kite.authorization-check',
-    configurationDigest: createHash('sha256')
-      .update(canonicalJson({ id: checker.id, version: checker.version, modelId: checker.modelId }))
-      .digest('hex'),
-    definition: {} as ToolDefinition,
-    ...(selected?.prepareParentProof ? { prepareParentProof: selected.prepareParentProof } : {}),
   };
 }

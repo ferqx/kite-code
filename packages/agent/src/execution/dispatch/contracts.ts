@@ -15,13 +15,7 @@ import type {
   ToolResult,
 } from '../../extensions';
 import type { FileEditBatchPlan } from '../../file-edit-batch-plan';
-import type { AuthorizationCheckBinding } from '../../runtime';
-import type {
-  AutoAuthorizationEvidence,
-  ExecutionAdmission,
-  ReadAuthorizationCheckInput,
-  Store,
-} from '../../storage/port';
+import type { AutoAuthorizationEvidence, ExecutionAdmission, Store } from '../../storage/port';
 import {
   AgentError,
   type CommandRecord,
@@ -212,7 +206,6 @@ export interface ExecutionScope {
 }
 export interface ScopedBindings {
   readonly nativeWebSearch?: NativeWebSearchBinding;
-  readonly authorizationCheck?: AuthorizationCheckBinding;
   readonly toolBehaviors?: readonly import('../../tool-behavior').TrustedToolBehavior[];
   readonly extensions: readonly Extension[];
   readonly tools: ReadonlyMap<string, ToolDefinition>;
@@ -296,13 +289,6 @@ export interface ExecutionOptions {
     decision: import('../../extensions').PermissionDecision,
     parentExecutionId: string | null,
   ) => Promise<AutoAuthorizationEvidence | null>;
-  checkAuthorization?: (
-    scope: ToolScope,
-    request: AuthorizationRequest,
-    source: Json,
-    decision: import('../../extensions').PermissionDecision,
-    verifyFreshReview: (signal: AbortSignal) => Promise<void>,
-  ) => Promise<ReadAuthorizationCheckInput | AutoAuthorizationEvidence | null>;
   openModelInput?: (scope: ExecutionScope, input: Json) => Promise<ModelRequest>;
   sealModelInput?: (scope: ExecutionScope, request: ModelRequest) => Promise<Json>;
   publishModelOutput?: (

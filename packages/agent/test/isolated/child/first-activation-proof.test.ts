@@ -309,6 +309,28 @@ async function checkMutations(
 ) {
   for (const [table, id, field, bad] of mutations) {
     const previous = row(f, table, id)[field]!;
+    if (table === 'execution' && field === 'dispatched' && bad === 1) {
+      expect(() => f.db.run('UPDATE execution SET dispatched=1 WHERE id=?', [id])).toThrow(
+        'authorization_policy_changed',
+      );
+      // Simulate corrupt predecessor metadata written by a current writer too.
+      const auth = row(f, table, id).dispatch_authorization_json;
+      f.db.run('UPDATE execution SET dispatch_authorization_json=? WHERE id=?', [
+        JSON.stringify({ authority: 'host' }),
+        id,
+      ]);
+      try {
+        f.db.run('UPDATE execution SET dispatched=1 WHERE id=?', [id]);
+        await rejectedUnchanged(f, action, 'execution.dispatched=1');
+      } finally {
+        f.db.run('UPDATE execution SET dispatched=?,dispatch_authorization_json=? WHERE id=?', [
+          previous,
+          auth ?? null,
+          id,
+        ]);
+      }
+      continue;
+    }
     f.db.run(`UPDATE ${table} SET ${field}=? WHERE id=?`, [bad, id]);
     try {
       await rejectedUnchanged(f, action, `${table}.${field}=${bad}`);

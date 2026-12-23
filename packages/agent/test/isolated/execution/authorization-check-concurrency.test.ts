@@ -4,16 +4,14 @@ import { pathToFileURL } from 'node:url';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { openSqliteStore } from '../../../src/sqlite';
-import { eventually, finish, permissionSnapshot } from './authorization-check/fixture';
+import { finish, permissionSnapshot } from './authorization-check/fixture';
 
-test('independent automatic checks reach the model without a default queue but still gate each effect', async () => {
+test('concurrent legacy checks fail closed without scheduling any reviewer or dispatching effects', async () => {
   const root = temporaryDirectory('kite-review-model-concurrency-');
   const store = await openSqliteStore({ dataRoot: root, profile: 'test' });
-  const release = Promise.withResolvers<void>();
   const arrivals: string[] = [];
   const effects: string[] = [];
   const sessions = Array.from({ length: 11 }, (_, i) => `review-${i}`);
-  const denied = sessions.at(-1)!;
   const toolId = 'fixture.effect';
   const runtime = createRuntime({
     store,
@@ -39,21 +37,8 @@ test('independent automatic checks reach the model without a default queue but s
       version: '1',
       modelId: 'reviewer',
       model: {
-        async *stream(input) {
-          expect(input.tools).toEqual([]);
-          const payload = JSON.parse(input.messages.find(({ role }) => role === 'user')!.content!);
-          const label = payload.target.input.label;
-          expect(sessions).toContain(label);
-          expect(payload.target.sessionId).toBe(label);
-          arrivals.push(label);
-          await release.promise;
-          yield {
-            type: 'text_delta',
-            text: JSON.stringify({
-              decision: label === denied ? 'reject' : 'approve_once',
-              reason: 'Exact independent fixture operation',
-            }),
-          };
+        async *stream() {
+          arrivals.push('unexpected');
           yield finish;
         },
       },
@@ -116,31 +101,23 @@ test('independent automatic checks reach the model without a default queue but s
         });
       }),
     );
-    await eventually(async () => (arrivals.length === sessions.length ? true : null));
-    expect([...arrivals].sort()).toEqual([...sessions].sort());
-    expect(effects).toEqual([]);
-    const executing = await Promise.all(sessions.map((id) => store.listExecutions(id)));
-    expect(
-      executing.every((list) =>
-        list.some(
-          (execution) =>
-            execution.kind === 'tool' &&
-            execution.status === 'planned' &&
-            execution.authorization?.check?.status === 'running',
-        ),
-      ),
-    ).toBe(true);
-
-    release.resolve();
     await Promise.all(sessions.map((id) => runtime.waitForCommand(`work-${id}`)));
-    expect([...effects].sort()).toEqual(sessions.filter((id) => id !== denied).sort());
-    const rejected = (await store.listExecutions(denied)).find(({ kind }) => kind === 'tool');
-    expect(rejected).toMatchObject({
-      status: 'failed',
-      authorization: { dispatched: false, check: { decision: 'reject' } },
-    });
+    expect(arrivals).toEqual([]);
+    expect(effects).toEqual([]);
+    for (const id of sessions) {
+      const rows = await store.listExecutions(id);
+      expect(rows.filter((row) => row.kind === 'model').map((row) => row.definitionId)).toEqual([
+        'main',
+        'main',
+      ]);
+      const tool = rows.find((row) => row.definitionId === toolId);
+      expect(tool?.status).toBe('failed');
+      expect(tool?.authorization?.check).toBeUndefined();
+      expect((await runtime.getExecution(tool!.id))?.result).toMatchObject({
+        details: { reason: 'authorization_check_unavailable' },
+      });
+    }
   } finally {
-    release.resolve();
     try {
       await runtime.close();
     } finally {

@@ -2,6 +2,10 @@
 
 本 crate 由 Agent 的 [构建 companion](../../scripts/build-native-files.ts)编译；[唯一加载器](../../src/files-native-binding.ts)接回原 `WorkspaceFileIo`，不增加 Model Tool、权限来源或恢复状态。正式构建只携带原生资产，不携带或调用编译器。源码开发先运行根 `bun run build:files-native`；根安装脚本也构建该资产。
 
+[预览策略](src/preview.rs)仅接受固定静态目录和精确端口，资源白名单逐段排除隐藏路径、设备名、数据流、编码分隔符和源映射。文件内容通过同一 NativeFiles 后端读取。PowerShell 字面量创建支持 -LiteralPath、无通配的 -Path 和位置路径，可选 -NoNewline。省略编码时，只接受 PowerShell 7 或 5.1 的 ASCII 内容，7 另支持非 ASCII 文本。
+
+跨平台 [sandbox_text](src/sandbox.rs) 将一条完整的 Bash 或 PowerShell 字面量命令编译成文件名和内容，不能启动解释器。目标仅限单层普通名称及 txt、md、csv 后缀。PowerShell 的 ASCII 仅接受 ASCII 输入，UTF8 在 5.1 保留 BOM，在 7 不加 BOM。调用方在[派发前](../../src/permissions/text-sandbox.ts)复核授权并使用 NativeFiles 提交新文件。
+
 [工具链准备脚本](../../scripts/prepare-files-cargo.ts) 优先通过 rustup 运行 [指定版本](rust-toolchain.toml) 的 Cargo，缺少工具链时自动安装。仅有独立 Cargo 时沿用它。两者都找不到时，从 Rust 官方下载 rustup-init 1.29.3，按目标平台核对 SHA-256 后安装到用户 Cargo 目录，不改 shell 配置或已有默认工具链。校验失败时停止，禁止跳过校验。
 
 构建向 stderr 依次报告原生编译、资产准备和依赖许可证收集三个阶段，实时转发 Cargo 诊断，全部完成后输出资产路径；失败仍保留 Cargo 诊断及非零退出。`cargo metadata` 的 JSON 留给脚本解析，不混入进度输出。

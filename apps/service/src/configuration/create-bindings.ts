@@ -39,10 +39,9 @@ import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { createSessionTitleExtension } from '@kite-ai/agent/session-title';
 import { sqliteStorageAssets } from '@kite-ai/agent/sqlite';
 import { webExtractorAssets } from '@kite-ai/agent/web-fetch';
-import { createCompatibleModelBinding, type ReasoningEffort } from '@kite-ai/ai/sdk';
+import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { createAgentPluginStore } from '../agent-plugin-store';
 import type { createWorkspaceAssembly } from '../assembly';
-import { createRunModelAdapters } from '../authorization-check-model';
 import {
   type BrowserConfigurationOptions,
   createBrowserConfiguration,
@@ -626,7 +625,7 @@ export function createBindings(
     afterTurn,
     childRoles,
     defaultTaskRoles: classifyDefaultTasks,
-    defaultAutoReview: !options.authorizationCheck && !options.permissions,
+    defaultAutoReview: !options.permissions,
     readRuntime: () => policyRuntime,
     bindRuntime: (runtime) => {
       policyRuntime = runtime;
@@ -679,7 +678,6 @@ export function createBindings(
     transport: Awaited<ReturnType<typeof resolveModelTransport>>,
     sessionId: string,
     models: readonly ModelConfiguration[] = [],
-    checkReasoningEffort?: ReasoningEffort,
   ) => {
     if (selected.provider === 'codex') {
       if (!localCodex) throw new ConfigurationError('codex_auth_required');
@@ -699,13 +697,12 @@ export function createBindings(
         modelId: selected.model,
         ...credentials,
       });
-      const adapters = createRunModelAdapters({
-        modelId: selected.id,
-        models: new Map([[selected.id, binding]]),
-        preset,
-        supportsCheckReasoning: true,
-        ...(checkReasoningEffort === undefined ? {} : { checkReasoningEffort }),
-      });
+      const adapters = {
+        model: createSdkModelAdapter({
+          models: new Map([[selected.id, binding]]),
+          presets: new Map([[selected.id, preset]]),
+        }),
+      };
       return { ...adapters, generateImage };
     }
     const apiKey =
@@ -745,13 +742,12 @@ export function createBindings(
       ),
     });
     const preset = parseModelPreset(selected.options);
-    const adapters = createRunModelAdapters({
-      modelId: selected.id,
-      models: new Map([[selected.id, binding]]),
-      preset,
-      supportsCheckReasoning: preset.reasoningEffort !== undefined,
-      ...(checkReasoningEffort === undefined ? {} : { checkReasoningEffort }),
-    });
+    const adapters = {
+      model: createSdkModelAdapter({
+        models: new Map([[selected.id, binding]]),
+        presets: new Map([[selected.id, preset]]),
+      }),
+    };
     if (
       !(
         options.openAIResponsesFetch &&

@@ -1885,3 +1885,36 @@ for (const definitionId of ['browser.open', 'browser.navigate']) {
     }
   });
 }
+
+test('Shell approval uses verified access for its target and loopback notice', async () => {
+  const f = fixture();
+  const request = {
+    definitionId: 'shell.execute',
+    definitionVersion: '1',
+    input: { command: 'build', access: { write_paths: ['/spoof'] } },
+    policy: {
+      reason: 'approval_required',
+      executionScope: { filesystem: 'full_access', network: 'internet' },
+      shellAccess: { network: 'localhost', write_paths: ['/chosen/report.md'] },
+    },
+    options: [{ optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } }],
+  };
+  try {
+    await act(async () =>
+      f.root.render(
+        <InteractionCard
+          compactApproval
+          interaction={{ ...card, request }}
+          onAnswer={() => {}}
+          renderApproval={(props) => <NativeApproval {...props} embedded />}
+        />,
+      ),
+    );
+    const note = f.host.querySelector('.approval-native-scope');
+    expect(note?.textContent).toContain('仅连接本机服务');
+    expect(note?.textContent).toContain('/chosen/report.md');
+    expect(note?.textContent).not.toContain('/spoof');
+  } finally {
+    await f.close();
+  }
+});

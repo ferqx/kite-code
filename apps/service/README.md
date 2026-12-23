@@ -294,7 +294,7 @@ Planning 仅为计划模式。 默认 Planning 的原人答 deny 会保存简短
 
 桌面普通输入可携带 Planning 的 `revision` 意图。Service 核同会话的已保存计划，再装配当轮修订、审阅及实施进度工具。真正修订前沿普通权限执行，选择编写新版的同一模型决策内也受计划实施门禁约束。恢复使用原轮封存的意图与工具集合。 [输入和权限装配](src/planning-configuration.ts)
 
-[审核模型装配](src/authorization-check-model.ts)复用当前选定模型的凭据和传输绑定，创建独立 low reasoning preset。普通 compatible 连接在模型已选用 reasoningEffort 时使用 low，已支持 reasoning 的登录 adapter 同样使用 low。内置审核统一省略 `maxOutputTokens`，不继承业务模型的输出上限。注入的自定义 checker 使用其自有设置。默认单次审核期限 30000ms，显式配置优先；实际审批检查总预算为其两倍，包含准备和排队，重试规则归[权限 owner](../../packages/agent/src/permissions/README.md#有界审批模型重试)。checker identity 按实际 checkOptions 与 Shell 风险合同摘要计算，`snapshot.authorizationCheckPreset` 封存真实设置与期限。活动旧 Run 如果无法重建原绑定，恢复明确失败。[Auto 回归](test/isolated/auto-configuration.test.ts)核通用设置与失败路径。[Windows Shell 回归](test/isolated/windows-shell-auto.test.ts)核默认审核省略输出上限、超时零派发和迟到结果。
+[Run 装配](src/configuration/create-run-binding.ts)只创建业务模型适配器。新默认运行保存 deterministic 和禁用审核的标识。快速角色只用于标题，旧审核设置不触发凭据解析、模型重试或回退。[Service 回归](test/isolated/auto-configuration.test.ts)覆盖普通写入、人工批准与拒绝、撤销、取消、旧目标失效与重开。下文涉及模型审批的运行说明只适用于历史数据。
 
 工具包导出实际定义及[可信行为工厂](../../packages/agent/src/tool-behavior.ts)，`forRun` 按实际定义对象、kind／id／version 静态登记；普通 Extension／MCP 元数据和配置文本不能自签行为。Shell／Files／worktree owner 提供范围与领域审核，Service 只选择当前产品默认和全局上限。默认策略明确绑定 `check.behavior`，AND 只有所有检查选择同一行为才保留；混合独立检查沿通用 checker，不借 Shell 风险解释器替代。Run 保存准确行为 contractRef／configurationDigest；CLI/TUI/Native 同步使用 `options/optionId`，公开路由保持 `/v1`，不保留旧答案解析。范围与最终事务归[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
 
@@ -770,7 +770,7 @@ Service 的权限职责限于 HTTP 接口与主体/Store/Session 身份校验、
 
 Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 Model 操作先核对当前 Workspace trust、准确注册版本、allowlist 与硬可用性，失败不会生成可扩大该边界的人工卡。请求批准允许可信 Workspace 内的 read/edit；正式 Shell 使用 Workspace 可写且无网络的默认范围，外部写入或联网请求分别取得准确单次审批。Full 跳过普通逐项风险审批，但不跳过这些硬约束或取消；不确定 effect 仍由真实宿主执行能力限制。所有审批的最终参数、执行身份和重新校验由现有 Core Interaction/UnifiedExecution 负责。
 
-新默认 Auto 按真实注册所属标记内置 Shell 为 shell_risk；需要审核的 Files 和 MCP 进入[通用 Markdown 任务审核](../../packages/agent/src/permissions/README.md#默认通用-auto-审核请求)，其余可信内置能力按各自规则选择 none。Service 从同会话当前选区内已接纳的计划答复中读取最新获批版本，Planning owner 核对原请求、批准与文档摘要。Shell 分类不调用 readCheckContext，准确 operation 和受限事实材料交风险模型。内置 Shell 的 Auto 策略只消费明确模型批准，high 需要明确授权、范围匹配且无关键疑问，Windows 原装 Git Bash 按实际范围执行同一策略。旧 Run、完整自定义 Permissions 和注入审核器保持原 task/plan/拒绝材料合同。分类本身不执行 Provider。Core 使用 `authorizationCheck` 创建 `authorization.check` 与原会话的唯一无 Run Model，完成一次持久的无工具检查；按本轮审核绑定和失败分类最多再审核一次，不重放工具。不创建 child/carrier，也不占子 Agent 槽。默认绑定沿原 Run 封存 SDK route/options；新合同 marker 与完整提示词／固定映射 digest 冻结为 defaultAutoReview/defaultAutoReviewDigest，旧 Run 两字段同缺才沿 legacy，残缺或变化在模型装配前拒绝恢复。新绑定只接实际 Shell owner 的 prepareRiskReview；宿主显式注入审核器不改变其合同；runless Action 没有默认绑定时继续真实人工回退。原 input/source/attempt/policy/controlReads、准确 prepared 请求、完整输出与完成结果摘要进入最终 proof，其他能力的强制人工上限保留双 proof，新审核的旧式 ask_user 回答按拒绝结算。已配置审核器的技术失败返回未派发的工具结果并交回下一 Model，reject 保留原因。新请求携带独立 system 指引，区分技术失败与真实拒绝，后续调用仍独立审核，细则归[权限 owner](../../packages/agent/src/permissions/README.md)。旧 child 审核记录只读保留、冷读零重跑。大请求继续由[完整正文](../../packages/agent/src/model-body/README.md)封存与展开。
+默认 Auto 在可信注册与实时范围均满足时直接执行。Shell 的实际进程在 Job 处核对范围。Files 和 MCP 无法直接证明授权时进入人工确认或按策略拒绝。不再构造审批模型请求。
 
 [真实权限测试](../../packages/agent/test/isolated/permissions/policy.test.ts) 用临时 SQLite Worker、同 Core Loop 和固定 Model 验证：准确单次批准与原命令重复零重放；等待中 trust/allowlist/注册可用性/模式变化后的旧批准零 Tool 效果；可信 read/edit 与 Full 普通风险跳过；同名 Model/Tool 隔离；Full 硬约束和版本拒绝；未装配 Core reviewer 时 Auto 准确人工回退；默认 SDK reviewer 的真实证据见下段。有限无 I/O 校验另验证 capability 数量和取消，不以策略真值表代替派发证据。
 
@@ -856,7 +856,9 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 `Execution.authorization.policy` 经单条 Execution、SessionView 和 BrowserView 的同源 schema 保留有限的复用／父级审核／超时继续原因、证据来源及 requested/effective scope。`authorization.policy` 日志同时保留原事件的闭合 `details.policy`，不把策略 Command 的 source ID 当作 Execution，也不回填旧封存缺失项。[实际 Runtime／HTTP／Native SDK／Cookie Browser 回归](test/isolated/authorization-policy-observation.test.ts)核复用与超时两条真实传递链、读取零业务写及私密内容不进入日志；不代表普通客户端窗口的交互验收。
 
-默认 `autoApproval.timeoutMs` 为30000毫秒的单次审批请求上限，可在[配置手册](../../docs/handbook/features/models-and-configuration.md#自动审核配置)规定范围内显式设置整数；配置和 Core 宿主绑定拒绝越界值。Core 统一负责最多两次审批请求及两倍总预算，Service 不另加重试或放行逻辑。专用审核模型不可用时按封存绑定由会话模型接替，同会话后续审核直接使用该轮会话主模型，同模型只有明确超时／断连可重试，其他技术失败、拒绝和取消均按各自原因结束，未取得有效批准不派发工具，也不因技术失败新增人工卡；独立必需人工审批仍沿准确卡片。已批准结论与 Tool→原 Job 的复用由准确任务、参数、审核材料和当前策略绑定，变化即失效；原父子／宿主硬上限和受保护资源保持。
+旧 autoApproval 配置和历史审核详情只用于兼容。新运行没有审批模型、超时重试、回退或新增模型审核归档。
+
+旧用途不出现在可选模型用途或新保存的角色中。会话标题、业务计划确认、MCP 连接与调用仍沿各自的生命周期处理。见[计划测试](test/isolated/per-run-planning-configuration.test.ts)与[MCP 测试](test/isolated/mcp-configuration.test.ts)。
 
 控制读取在既有安全检查点内共享同一观察，最终派发仍重核当前策略。隔离读取压测中同一场景的查询约由510次／秒降至74次／秒；这只说明该控制读取路径的压力下降，不表示整体工具吞吐或真实模型长任务加速，实际任务延迟仍受模型、审批队列与工具本身影响。
 
@@ -864,11 +866,11 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 ## 默认 Shell 装配
 
-配对的 macOS Electron Service 启用图形执行申请。以下单次规则适用于普通图形命令。自动审核模式使用已有 Shell 风险审核检查原 Job，其他模式由原 Job 请求单次人工批准。Agent adapter 在核验原 Job 的直接批准及会话／Task 最终权限叶后进入当前用户的 Aqua 会话。终端宿主及显式私有保护配置沿各自原路径。 [授权契约](../../docs/active/authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+配对的 macOS Electron Service 启用图形执行申请。普通图形命令在 Auto 中需要用户授权。已验证的 Desktop 操作仍按适配器的实际范围核对。文档草稿和固定发布路径不授予 GUI 权限。
 
 同一 Service 内，主会话和子会话的内置 Shell Job 不使用 Kite 的并发槽。可信宿主显式传入的 `processConcurrency` 仍只限制声明通用进程资源的非 Shell 任务。取消与关闭未知保留原 Job 的持久归属和资源清理。 [SQLite 调度回归](../../packages/agent/test/isolated/tools/shell/process-capacity.test.ts)
 
-Windows 的真实 Service 按会话绑定 PowerShell 或 Git Bash。Auto 下 PowerShell 可直接派发已核实的只读调用，Git Shell 的默认工作区调用由实际 Job 审核后走受限 Git Bash，核实的只读命令使用只读文件范围。原装 Git Bash 调用按实际进程范围交给自动审核，批准后由原 Job 派发。 [权限 owner](../../packages/agent/src/permissions/README.md) · [两个后端的原生 Service 回归](test/isolated/windows-shell-auto.test.ts)
+Windows Service 按会话绑定 PowerShell 或 Git Bash。参见 [Windows Shell 边界](../../docs/active/windows-shell-sandbox.md)。Auto 不通过审核模型放行原装进程。
 
 [工作树宿主](src/worktree-host.ts)核实创建 Job 已派发且绑定原工具，核对原会话、Store 和命令。macOS 受管默认目标沿已批准的创建步骤使用精确目录权限，显式外部目标不继承。历史执行只用于识别同一轮已知的路径失败。[三模式及父子授权回归](test/isolated/git-worktree-permissions.test.ts)覆盖创建、拒绝与删除保护。
 
@@ -915,7 +917,7 @@ Windows x64 桌面在 Service 启动时校验 Runner V7 与包内资产，默认
 
 host Job.start 失败仅将固定非秘密适配器码交给原 Core outcome_unknown 合同；私有路径、native 错误正文和 guardian stderr 不进入业务输出。launchd 早期失败诊断留在受保护 control base，读取正文最多8192bytes，不据诊断宣称业务子树已停止。
 
-Shell Extension 属于每 Run 的真实绑定：`shell.launch` 经普通 Tool 派发再 `operations.ensure` 创建准确 `shell.command@1`，Tool 批准不免除 Job 的独立权限复核、持久派发与原 supervision；Auto 对准确同一语义可复用原审核依据，不再重复调用审核模型。正式 host 的可选 `permissions:{filesystem:'workspace_write'|'full_access',network:'none'|'internet'}` 是准确本次范围请求，省略时为 Workspace/无网络；Tool 原样传 Job，低层 Job 仍只消费 `{command}`。请求批准可直接派发默认范围的不透明 Shell，外部写入/网络由人工审批；Auto 使用原真实 reviewer，Full 普通范围为 Full/Internet，固定危险拒绝先执行。Core `markDispatching` 接受权限/controlReads 后传原 `dispatchAuthorization`；Service 从 `builtin.permissions@1` 的可信 executionScope 逐维求父子交集。旧可信无 scope 叶只保 mode ceiling：Full 为 Full/Internet，其他为 Workspace/无网络，不据人类批准扩大旧调用。空、未知或损坏策略拒绝。原 allowed=false 可表示最终接纳的审批挑战，快照本身不能签发授权。
+Shell Extension 按 Run 绑定。Shell Tool 通过 operations.ensure 创建对应的 shell.command Job。Job 核实实际范围、当前授权版本和父链，缺少授权时阻止进程启动。
 
 [Agent Shell 命令分析](../../packages/agent/src/permissions/shell-command-policy.ts) 使用固定官方 `web-tree-sitter`/`tree-sitter-bash` WASM，只接受有限字面量 AST；不透明命令不证明安全。独立扫描原关键系统删除/Git 固定拒绝，语法错误后仍扫描前面的字面量命令，未知参数保原位置；不声称识别全部动态危险程序或 Windows 原生语法。解析资产 canonical path/SHA 进入配置与 command digest，并加入只读资产。Bash 分类使用装配时已验证并加载的 WASM 字节，不重复读取磁盘文件。实际启动的外部程序仍在派发时核验。相同命令授权还绑定准确 scope、cwd/env、配置、执行资产和现行控制读集；失败不自动扩大范围重放。原 explicit 无 host 工厂继续原 POSIX 语义，不取得正式范围资格。
 
@@ -997,7 +999,7 @@ Settings 模型业务端口为 `GET /v1/config/user/models?storeId=...` 和 `POS
 
 模型业务请求冻结原 command/Store、user scope、expectedReadSet 和单一 enabled/default/effort/contextWindow/providerEfforts/modelRole 操作。服务核完整用户模型候选：所有模型都可启停，包括当前默认模型，也允许全部禁用；启停不清空或替换默认ID。显式设置默认仍只能选择启用且 configured 的route，已有默认引用继续校验存在与配置可用，但其disabled状态不会阻止模型偏好修改或其他提供商配置维护。其他条目/注释/未知字段保持。没有项目模型层；可信宿主覆盖导致操作不能生效时明确拒绝，普通 JSONC 不可路由期望值仍与模型设置业务约束分开。
 
-`modelRole` 操作以单一 `fast` 角色写入或清除 `modelRoles.fast`，只接受已启用且 configured 的目标模型和合法思考档位（连接配置了 providerEfforts 子集时还须在子集内）；Provider 格式归一化后写回原始别名路由引用，装配格式保存模型 ID，清除移除顶层 `modelRoles`。模型设置读取返回归一化 `modelRoles` 供客户端展示角色徽标与摘要。删除 fast 基础目标时清除角色，回到跟随默认模型。仅删除用途目标时只清除对应覆盖。禁用模型不改写角色引用。Run 绑定在启动时解析 `fast` 的 `autoApproval` 目标并封存自动审核 preset，目标禁用或无法取得凭据时使用本轮会话模型的审核适配器。独立目标可用时，将会话模型 ID、绑定摘要与独立审核 preset 一并封存并计入 checker 身份。旧快照没有第二审核目标时不补入；会话标题从来源 Run 封存快照解析 `sessionTitle` 目标并核对绑定摘要，标题目标失败不阻断业务 Run。活动 Run 与恢复沿用封存配置，配置或审核 preset 变化按既有 `recovery_configuration_changed` 规则拒绝。显式自定义审核器不读取模型角色。
+modelRole 的 fast 角色用于会话标题。会话标题从来源 Run 封存快照解析 sessionTitle 目标并核对绑定摘要。标题目标失败不阻断业务 Run。旧审核目标不再装配。恢复时仍拒绝不匹配的运行配置。
 
 模型目录为所有配置可用的模型投影六档 `low/medium/high/xhigh/max/ultar` choices、当前 reasoningEffort 和只读原因；不按 Provider family、名称或 `reasoningSupported` 标记过滤。完整请求、配置、快照与 mutation 枚举另保留已有 none/minimal。`compatible_wire` 表示当前统一适配器可编码，远端接受情况由实际请求决定；ultar 不改写为 ultra 或 max。配置不完整和可信宿主 options 覆盖仍保原写入门禁。effort 保存保留其他 options，null 清除该模型的用户级 override；既有 provider effort 可重新成为有效值，结果以重读为准，不涉及项目继承。活动 Run 保持封存值，后续 Run 使用新配置。
 
@@ -1483,15 +1485,15 @@ HTTP流的[传输owner](src/artifact-stream.ts)对正常EOF、客户端取消和
 
 连接审核的 selectedMcpServer 取自 Run 已选配置，连接 Tool 和后台 Job 按准确 serverId 投影同一名称，不采用模型自报的名称。
 
-MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或所选动态目录解析之后，经 `mcp-tool-permissions.ts` 收束：仅宿主核实的本地工具搜索和已选服务列表保留只读权限，在当前授权范围内直接执行。连接、远端目录和实际调用不接受远端注解提供 safe-read 或默认 Auto 豁免，工作区写入需人工审批，动态工具可按已核验的服务配置、连接、目录代次和工具定义复用显式人工会话许可。连接和目录操作不能借用。Auto 首次需模型审批，普通查询执行成功后可在原根会话相同注册和目标范围内复用。写入、高风险及不明确调用逐次审核。有效 Full 直接执行。按统一审核规则最多两次请求，专用审核模型不可用时由本轮会话模型接替，耗尽或其他技术失败均未派发结束；拒绝、取消及非法输出不重试，重试只在原审批检查内，不重放 Tool；非 Tool 的连接 Job 与设置管理保原权限合同。
+MCP Agent 工具由 [permission-configuration](src/permission-configuration.ts) 核实宿主注册或所选动态目录，按 [MCP 权限](src/mcp-tool-permissions.ts) 核对连接及工具身份。工具自述不能签发授权。
 
-## MCP 自动审核的选定工具语义
+## MCP 选定工具与外部文件
 
-[默认 MCP 装配](src/mcp-configuration.ts)从 lifecycle 的实际已选 ToolDefinition 对象读取原名称、描述、输入结构和工具提示属性，审核投影只纳入四种布尔风险提示，仅在同一注册对象上复用有界元数据，只把本次工具的 `untrustedMcpTool` 交给[权限策略](../../packages/agent/src/permissions/README.md)，不扩展到同目录其他工具或连接配置。描述最多 2048 个 UTF-16 code units 并标明 complete/truncated/absent；结构最多 8 层、128 个节点、每层64个属性、8 KiB JSON，超过界限标 omitted，不裁成貌似完整的 schema。字面值及引用被省略的 structure_only 始终表示不完整语义，相关取舍和安全边界由权限 owner 维护。
+[默认 MCP 装配](src/mcp-configuration.ts)沿用 lifecycle 的实际已选 ToolDefinition。缺少明确直接授权的请求走用户确认，拒绝或过期时不发出调用。
 
-[实际 SDK 回归](test/isolated/mcp-configuration.test.ts)核默认 Auto 任务投影中的名称／描述／结构、准确 Tool id/version/参数、原系统提示、首次 HTTP 408 超时后的原输入重试和只执行一次远端效果，以及仅有不完整流 EOF 时不重试且零远端效果；重复读取原 Model input 不重新连接或重放工具。大型 MCP 目录触发模型来源转存时，回归同时核对来源 ID、审核收到的原用户输入与实际调用次数。[生命周期回归](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)核真实对象绑定、跨 Store／Session／未选 server 不发布、目录失效及冷历史不恢复。以上受控模型回答证明材料与执行链，不证明模型对任意远端语义的判断质量；实际客户端与真实模型资格分别验收。
+旧版 [SDK 回归](test/isolated/mcp-configuration.test.ts) 中涉及审批模型投影的断言不代表现行执行行为。
 
-默认 Files 的可信 `prepareTool` 只在 Core 完整权限硬门禁与必要条件通过后私有预读普通外部文本，不在描述能力时读正文；特殊输入／计划／图片适配与独立人工上限保原合同。私有 metadata 绑定准确 Store／Session／root work／Run／Execution／attempt／owner／输入，根身份另由原子 `workspaceScope` 回调参与绑定；描述器只读取 metadata，缺失只调整自身默认 safeRead 分类，不覆写父子权限决定。正文仅在单次闭包中，最终 `markDispatching` 后生成原 ToolResult／Artifact，拒绝／取消／失败清理，已有审核的冷恢复不重建快照。实现与测试归 [Files owner](../../packages/agent/src/tools/files/README.md)。
+默认 Files 在硬门禁后对符合条件的普通外部文本进行私有预读，用户同意前不把正文送给任务模型。拒绝、取消和源文件变化见[外部文件测试](test/isolated/full-external-files.test.ts)。
 
 [请求压缩](src/model-request-compression.ts)仅对官方 OpenAI Responses 准确地址、至少 256 KiB 且未指定编码的 JSON POST 启用。zstd 体积未缩小或本地编码器失败时，未取消的原请求只发送一次。压缩请求收到未重定向的 HTTP 415 且响应明确声明 `Accept-Encoding: identity` 时，只回退一次，后续在该服务实例的同一会话内直接用原文。宿主只记录收到明确编码拒绝的会话 ID，普通会话不保留状态。Worker 启动时接收当前选择，发现编码拒绝时回报宿主。原文仍被拒绝（HTTP 415）时，以 `model_request_format_rejected` 结算，不进入传输重连。取消、含糊的 415、其他 HTTP 错误和网络异常不触发编码回退。见[回归](test/isolated/model-request-compression.test.ts)。远端明确 HTTP 413 与未知网络失败由 AI/Core 区分；Core 的[本地图窗口](../../packages/agent/src/model-body/README.md#工具视觉结果)不把传输压缩率当作供应商接收阈值。权限与原归档序位由 Core 验证，Service 负责把归档复看接入当前授权的 Files 工具面。
 

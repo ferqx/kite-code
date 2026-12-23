@@ -11,7 +11,10 @@ import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { launchPairedService } from '@kite-ai/service/paired';
 import * as runtimeAssets from '@kite-ai/service/runtime-assets';
 import { listenFetch } from '../../../apps/service/src/fetch-listener';
-import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { loopbackModelEnvironment } from '../loopback-model-environment';
 
 const [workspace, candidateRoot, barrier] = process.argv.slice(2);
@@ -123,16 +126,10 @@ try {
     if (Date.now() > deadline) throw Error('platform_probe_lease_barrier_expired');
     await sleep(5);
   }
-  const configuration = (tools: { id: string; definitionVersion: string }[]) =>
-    JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${providerUrl.href}v1` },
-      ],
-      tools,
-    });
+  const configuration = (tools: string[]) =>
+    JSON.stringify(localModelConfiguration(providerUrl.href + 'v1', { id: 'fixed', tools }));
   const configPath = userConfiguration.path;
-  writeFileSync(configPath, configuration([{ id: 'shell.execute', definitionVersion: '1' }]), {
+  writeFileSync(configPath, configuration(['shell.execute', 'files.read', 'files.write']), {
     mode: 0o600,
   });
   service = await launchPairedService({
@@ -261,14 +258,6 @@ try {
       jobs: 0,
     };
   }
-  writeFileSync(
-    configPath,
-    configuration([
-      { id: 'files.read', definitionVersion: '5' },
-      { id: 'files.write', definitionVersion: '3' },
-    ]),
-    { mode: 0o600 },
-  );
   await client.startRun('s', {
     kind: 'run.start',
     expectedStoreId: storeId,

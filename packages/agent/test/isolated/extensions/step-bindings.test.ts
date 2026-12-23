@@ -1031,7 +1031,7 @@ test('an independently wrapped Run policy still gates the final Tool authorizati
   }
 });
 
-test('a Run mandatory human confirmation survives the selected Step policy and one automatic reviewer', async () => {
+test('a Run mandatory human confirmation survives the selected Step policy without model review', async () => {
   let effects = 0;
   const ext = extension('1', [
     tool('fixture.write', '1', async () => {
@@ -1066,7 +1066,6 @@ test('a Run mandatory human confirmation survives the selected Step policy and o
               allowed: false,
               revision: 'run-mandatory',
               approval: { request: { title: 'Independent Run confirmation' } },
-              check: { request: { kind: 'run-ceiling', requires: 'human' }, requireApproval: true },
             }
           : { allowed: true, revision: 'run-mandatory' };
       },
@@ -1095,7 +1094,7 @@ test('a Run mandatory human confirmation survives the selected Step policy and o
           })
         ).interactions[0] ?? null,
     );
-    expect(reviewer.requests).toHaveLength(1);
+    expect(reviewer.requests).toHaveLength(0);
     expect(effects).toBe(0);
     await f.runtime.answerInteraction({
       ...f.base,
@@ -1107,14 +1106,14 @@ test('a Run mandatory human confirmation survives the selected Step policy and o
     });
     expect((await f.done())!.status).toBe('completed');
     expect(effects).toBe(1);
-    expect(reviewer.requests).toHaveLength(1);
+    expect(reviewer.requests).toHaveLength(0);
   } finally {
     await f.close();
   }
 });
 
 for (const artifactBacked of [false, true])
-  test(`automatic review uses each original Model Step behavior rather than the initial Run behavior (${artifactBacked ? 'artifact' : 'inline'})`, async () => {
+  test(`human approval uses the selected Step binding without model review (${artifactBacked ? 'artifact' : 'inline'})`, async () => {
     let current = 'a';
     const effects: string[] = [];
     const definition = tool('fixture.reviewed', '1', async () => {
@@ -1191,7 +1190,7 @@ for (const artifactBacked of [false, true])
                   ? {
                       allowed: false,
                       revision: selected.configurationDigest,
-                      check: { request: { selected: binding }, behavior: binding },
+                      approval: { request: { selected: binding } },
                     }
                   : { allowed: true, revision: selected.configurationDigest };
               },
@@ -1202,9 +1201,30 @@ for (const artifactBacked of [false, true])
     );
     try {
       await f.submit();
+      for (const step of ['a', 'b']) {
+        const card = await fact(
+          async () =>
+            (
+              await f.runtime.listInteractions({
+                expectedStoreId: f.base.expectedStoreId,
+                sessionId: 's',
+                state: 'pending',
+              })
+            ).interactions[0] ?? null,
+        );
+        expect(JSON.stringify(card.request)).toContain(step.repeat(64));
+        await f.runtime.answerInteraction({
+          ...f.base,
+          commandId: 'answer-' + step,
+          presentationSessionId: 's',
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        });
+      }
       expect((await f.done())!.status).toBe('completed');
       expect(effects).toEqual(['a', 'b']);
-      expect(reviewer.requests).toHaveLength(2);
+      expect(reviewer.requests).toHaveLength(0);
       const models = (await f.store.listExecutions('s')).filter(
         (execution) => execution.kind === 'model' && execution.definitionId === 'fixed',
       );

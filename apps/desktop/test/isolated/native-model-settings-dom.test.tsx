@@ -81,13 +81,11 @@ test('role settings save fast model, effort and purpose overrides through origin
   try {
     await f.renderRole(selected('old'));
     expect(f.element.textContent).toContain('快速模型');
-    expect(f.element.textContent).toContain(
-      '用于会话标题与默认自动审批；未配置时跟随会话所选默认模型',
-    );
-    expect(f.element.querySelectorAll('[data-model-trigger]')).toHaveLength(3);
+    expect(f.element.textContent).not.toContain('自动审批');
+    expect(f.element.querySelectorAll('[data-model-trigger]')).toHaveLength(2);
     expect(f.element.querySelector('[data-slot="select-trigger"]')).toBeNull();
     expect(modelTrigger('快速模型').textContent).toBe('跟随默认模型');
-    expect(modelTrigger('自动审批模型').textContent).toBe('跟随默认模型');
+    expect(modelTrigger('会话标题模型').textContent).toBe('跟随默认模型');
     await chooseModel('快速模型', 'deepseek', 'b');
     expect(roleRequests().at(-1)).toEqual({
       method: 'settings.models.role',
@@ -112,15 +110,15 @@ test('role settings save fast model, effort and purpose overrides through origin
     });
     await click(modelTrigger('快速模型'));
     await settle();
-    await chooseModel('自动审批模型', 'openai', 'a');
+    await chooseModel('会话标题模型', 'openai', 'a');
     expect(roleRequests().at(-1)).toEqual({
       method: 'settings.models.role',
       generation: 1,
       observationId: 7,
       role: 'fast',
-      value: { model: 'b', reasoningEffort: 'high', purposes: { autoApproval: { model: 'a' } } },
+      value: { model: 'b', reasoningEffort: 'high', purposes: { sessionTitle: { model: 'a' } } },
     });
-    await click(modelTrigger('自动审批模型'));
+    await click(modelTrigger('会话标题模型'));
     await settle();
     await openModels('快速模型', true);
     const follow = [...f.element.querySelectorAll<HTMLButtonElement>('.model-effort-inherit')].find(

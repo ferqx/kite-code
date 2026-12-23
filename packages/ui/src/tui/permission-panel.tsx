@@ -11,7 +11,7 @@ import { TuiText as Text, useInkI18n, useTuiPresentation } from './presentation'
 const modes = ['accept_edits', 'auto', 'full'] as const;
 const modeLabels = {
   accept_edits: '请求批准',
-  auto: '自动审核',
+  auto: '自动执行',
   full: '完全访问',
 } as const;
 type Choice =
@@ -46,7 +46,9 @@ export function TuiPermissionPanel({ controller }: { controller: TuiController }
     accept_edits: t(
       'Workspace files are allowed. External file access and internet use require approval.',
     ),
-    auto: t('Verified workspace file operations run directly. The model reviews external changes.'),
+    auto: t(
+      'Verified workspace file operations run directly. External changes require your approval.',
+    ),
     full: t('Access files and the network freely; extremely dangerous operations remain denied.'),
   };
   useInput((input, key) => {

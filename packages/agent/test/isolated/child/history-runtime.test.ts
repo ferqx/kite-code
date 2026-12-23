@@ -15,7 +15,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   reason: 'stop',
   usage: { inputTokens: 1, outputTokens: 1 },
 };
-test('more than a thousand sequential children and independent authorization checks reuse one hot slot after failure and cancellation', async () => {
+test('more than a thousand sequential children without any approval checks reuse one hot slot after failure and cancellation', async () => {
   const root = temporaryDirectory('kite-child-history-');
   const profile = { dataRoot: root, profile: 'test' };
   const store = await openSqliteStore(profile);
@@ -68,13 +68,11 @@ test('more than a thousand sequential children and independent authorization che
     maxConcurrentSubagents: 1,
     permissions: {
       async authorize(request) {
-        return request.definitionId === 'fixture.effect'
-          ? {
-              allowed: false,
-              revision: 'owned',
-              check: { request: { task: 'Exact child effect' } },
-            }
-          : { allowed: true, revision: 'owned' };
+        return {
+          allowed: true,
+          revision:
+            request.definitionId === 'fixture.effect' ? 'trusted-registered-effect' : 'owned',
+        };
       },
     },
     authorizationCheck: {
@@ -214,7 +212,7 @@ test('more than a thousand sequential children and independent authorization che
     expect(settled).toBe(1003);
     expect(statuses.slice(0, 2)).toEqual(['failed', 'cancelled']);
     expect(statuses.slice(2).every((status) => status === 'succeeded')).toBe(true);
-    expect(reviews).toBe(1001);
+    expect(reviews).toBe(0);
     expect(effects).toBe(1001);
     expect(new Set(refs.map((ref) => ref.childSessionId)).size).toBe(1003);
     db = new Database(join(root, 'test', 'core.db'));

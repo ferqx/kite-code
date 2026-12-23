@@ -78,9 +78,7 @@ for (const unsupported of [undefined, 'parent', 'child'] as const)
               ? {
                   allowed: false,
                   revision: `${scope}-soft-challenge`,
-                  ...(scope === 'parent'
-                    ? { check: { request: { scope } } }
-                    : { approval: { request: { scope } } }),
+                  approval: { request: { scope } },
                 }
               : { allowed: true, revision: `${scope}-allowed` };
           originals.add(decision);

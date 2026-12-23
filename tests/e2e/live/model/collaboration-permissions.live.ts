@@ -65,7 +65,6 @@ export async function createLivePermissionHost(input: {
   profile: Parameters<typeof createDefaultProcessConfiguration>[0]['profile'];
   modelId: string;
   toolIds: readonly string[];
-  checker?: ModelAdapter;
   hostModel?: LivePermissionOptions['hostModel'];
 }) {
   const userConfigurationPath = input.hostModel
@@ -142,16 +141,6 @@ export async function createLivePermissionHost(input: {
       },
     },
     ...(shell ? { shell } : {}),
-    ...(input.checker
-      ? {
-          authorizationCheck: {
-            id: 'live.independent-generic-review',
-            version: '1',
-            modelId: input.modelId,
-            model: input.checker,
-          },
-        }
-      : {}),
   });
 }
 
@@ -263,7 +252,6 @@ export async function runLiveCollaborationPermissions(
         profile,
         modelId: options.modelId,
         toolIds: ['shell.execute', 'shell.read', 'shell.wait', 'shell.stop'],
-        checker: options.model,
         hostModel: options.hostModel,
       });
       checks.independentCustomCheckerNotDefaultAuto = true;
@@ -1057,17 +1045,10 @@ export async function runLiveDefaultFilePermissionCase(
         execution.parentExecutionId &&
         shellWrites.some((tool) => tool.id === execution.parentExecutionId),
     );
-    checks.shellReviewExecutions = automaticChecks.length;
-    checks.shellReviewTimeouts = shellWrites.filter(
-      (execution) => execution.authorization?.policy?.reason === 'timeout_continue',
-    ).length;
-    checks.shellReviewHumanFallbacks = selected.mode === 'auto' ? answered.size : 0;
-    checks.defaultAutoEvidencePresent =
-      selected.mode !== 'auto' ||
+    checks.noApprovalModels =
+      automaticChecks.length === 0 &&
       shellWrites.every(
-        (execution) =>
-          !!execution.authorization?.check ||
-          execution.authorization?.policy?.reason === 'timeout_continue',
+        (e) => !e.authorization?.check && e.authorization?.policy?.reason !== 'timeout_continue',
       );
     const required = Object.entries(checks).filter(
       ([key]) =>
@@ -1120,7 +1101,7 @@ export async function runLiveDefaultFilePermissionCase(
     canonicalEvidenceRetained: true,
     coverage: [
       'default-policy-current-Files-and-Shell',
-      'injected-business-original-default-checker',
+      'injected-business-host-policy',
       'exact-inside-outside-independent-effects',
       'owned-probe-ceiling-never-grants-or-replaces-default-policy',
       ...(selected.tree

@@ -1,4 +1,5 @@
 import { modelIdentifier } from './model-identifier';
+import { accessScope, parseAccess, type ShellAccess } from './shell-access';
 import type { Json, JsonSchema } from './storage/types';
 
 export type ShellScope = {
@@ -17,7 +18,7 @@ export const permissionsSchema = {
     network: {
       enum: ['none', 'internet'],
       description:
-        'Requested network scope. none is the offline default; passing risk review does not grant network access. internet requests network access including localhost, 127.0.0.1, ::1, the local network and the Internet. Network and filesystem requests are independent.',
+        'Requested network scope. none is the offline default; permission to write files does not grant network access. internet requests network access including localhost, 127.0.0.1, ::1, the local network and the Internet. Network and filesystem requests are independent.',
     },
   },
   required: ['filesystem', 'network'],
@@ -55,6 +56,7 @@ export function parseShellCommandInput(
       guiApplicationName?: string;
       executionScope: ShellScope;
       permissions?: ShellScope;
+      access?: ShellAccess;
       workdir?: string;
     }
   | undefined {
@@ -67,7 +69,7 @@ export function parseShellCommandInput(
     ...(kind === 'execute'
       ? ['background', 'execution_timeout_ms', 'timeoutMs', 'max_output_tokens', 'yield_time_ms']
       : []),
-    ...(scoped ? ['permissions', 'gui', ...(tool ? ['filesystem', 'network'] : [])] : []),
+    ...(scoped ? ['permissions', 'access', 'gui', ...(tool ? ['filesystem', 'network'] : [])] : []),
   ];
   if (
     Object.keys(input).some((key) => !allowed.includes(key)) ||
@@ -110,12 +112,30 @@ export function parseShellCommandInput(
     return;
   const flat = input.filesystem !== undefined || input.network !== undefined;
   if (flat && input.permissions !== undefined) return;
+  const access = input.access === undefined ? undefined : parseAccess(input.access);
+  if (
+    input.access !== undefined &&
+    (!access || flat || input.permissions !== undefined || input.gui !== undefined)
+  )
+    return;
+  if (
+    access?.network === 'preview' &&
+    (input.cancellation === 'detached' ||
+      (input.workdir !== undefined && input.workdir !== '.') ||
+      timeoutMs !== undefined ||
+      !/^kite preview (dist|public|out|build)( --port [0-9]{4,5})?$/u.test(input.command))
+  )
+    return;
+  if (/^kite preview(?: |$)/u.test(input.command) && access?.network !== 'preview') return;
   const scope = flat
     ? {
         filesystem: input.filesystem === undefined ? 'workspace_write' : input.filesystem,
         network: input.network === undefined ? 'none' : input.network,
       }
-    : input.permissions;
+    : (input.permissions ??
+      (input.gui !== undefined && tool
+        ? { filesystem: 'full_access', network: 'internet' }
+        : undefined));
   if (
     scope !== undefined &&
     (!scope ||
@@ -155,7 +175,10 @@ export function parseShellCommandInput(
     background,
     gui,
     ...(guiApplicationName !== undefined ? { guiApplicationName } : {}),
-    executionScope: permissions ?? { filesystem: 'workspace_write', network: 'none' },
+    ...(access ? { access } : {}),
+    executionScope: access
+      ? accessScope(access)
+      : (permissions ?? { filesystem: 'workspace_write', network: 'none' }),
     ...(permissions ? { permissions } : {}),
   };
 }

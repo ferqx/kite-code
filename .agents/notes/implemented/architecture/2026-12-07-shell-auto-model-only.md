@@ -24,3 +24,5 @@ Windows 已安装客户端的一次本地会话有 11 条申请完整文件范�
 行为和验证归 [授权手册](../../../../docs/handbook/features/tools-and-approvals.md)、[权限 owner](../../../../packages/agent/src/permissions/README.md)及 [Windows 执行边界](../../../../docs/active/windows-shell-sandbox.md)。
 
 后续[任务授权审核](2026-12-15-shell-task-authorization.md)调整了任务输入、风险决定与单次人工转交。执行事实、硬边界和自动批准后不重复确认继续适用。
+
+[取消模型审批的设计](./2026-12-22-deterministic-authorization.md)针对新执行，本文仍解释原审核决定与历史记录。

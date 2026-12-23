@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -13,7 +12,6 @@ import {
 import {
   ConfigurationError,
   createConfigurationSnapshot,
-  defaultAuthorizationCheckTimeoutMs,
   type JsonObject,
   resolveConfiguration,
 } from '@kite-ai/agent/config';
@@ -31,7 +29,7 @@ import {
   mcpResourceModelToolIds,
 } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
-import { hostReadOnlyTool, shellRiskReviewContractDigest } from '@kite-ai/agent/permissions';
+import { hostReadOnlyTool } from '@kite-ai/agent/permissions';
 import {
   createShellConfiguration,
   linkedGitWrites,
@@ -63,12 +61,7 @@ import { mcpSourceRegistrationToolId, mcpSourcesExtensionId } from '../mcp-sourc
 import { pluginReferenceSource } from '../mcp-sources/discovery';
 import { modelBindingDigest, parseModelPreset } from '../model-options';
 import { isSupportedModelProvider, modelProtocol } from '../model-providers';
-import {
-  resolveModelRoleTarget,
-  roleTargetModel,
-  sealedRoleModel,
-  sealedTitleRoleTarget,
-} from '../model-roles';
+import { roleTargetModel, sealedRoleModel, sealedTitleRoleTarget } from '../model-roles';
 import { resolveModelTransport } from '../model-transport';
 import { readDesktopNetworkPolicy } from '../network-policy';
 import { directoryIndependentTool } from '../permission-configuration';
@@ -172,7 +165,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       optionalProviderTools?: readonly string[];
       readOnlyTask?: boolean;
       readOnlyTaskDescription?: string;
-      defaultAutoReview?: 'shell_risk' | null;
+      defaultAutoReview?: 'shell_risk' | 'deterministic' | null;
     },
     recovery?: ReturnType<typeof readServiceRecoverySnapshot>['recovery'] & {
       manifestTools?: Json;
@@ -192,23 +185,15 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const existingRunIdentity =
         recovery?.runIdentity ??
         (activeRun ? { runId: activeRun.id, sessionId: activeRun.sessionId } : undefined);
-      const inheritedReview = recovery
-        ? recovery.defaultAutoReview
-        : selection?.defaultAutoReview === null
-          ? undefined
-          : (selection?.defaultAutoReview ?? 'shell_risk');
-      if (
-        (options.authorizationCheck || options.permissions) &&
-        ((recovery && inheritedReview) || selection?.defaultAutoReview === 'shell_risk')
-      )
+      const builtinPolicy = !options.permissions;
+      if (!builtinPolicy && (recovery?.defaultAutoReview || selection?.defaultAutoReview))
         throw new AgentError('recovery_configuration_changed');
-      const defaultAutoReview =
-        !options.authorizationCheck && !options.permissions ? inheritedReview : undefined;
-      // Rebuild the sealed identities for exact recovery/receipt comparisons.
-      // New review requests still use the installed policy, not saved prompt text.
-      const defaultAutoReviewDigest = defaultAutoReview
-        ? (recovery?.defaultAutoReviewDigest ?? shellRiskReviewContractDigest)
-        : undefined;
+      const defaultAutoReview = recovery
+        ? recovery.defaultAutoReview
+        : builtinPolicy && selection?.defaultAutoReview !== null
+          ? ('deterministic' as const)
+          : undefined;
+      const defaultAutoReviewDigest = recovery?.defaultAutoReviewDigest;
       const businessInputs = readBusinessRunInputs(command.request);
       const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
       // Exact old Runs keep their original authorization behavior. New Runs
@@ -1328,131 +1313,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             );
         }
         const resolved = await resolveModel(selected, modelTransport, session.id, effective.models);
-        const { model, checkOptions: primaryCheckOptions } = resolved;
+        const { model } = resolved;
         generateImage = resolved.generateImage;
-        const autoApprovalRole = options.authorizationCheck
-          ? undefined
-          : resolveModelRoleTarget(effective.modelRoles, 'autoApproval');
-        let autoApprovalModel = selected;
-        let checkModel = resolved.checkModel;
-        let checkOptions = primaryCheckOptions;
-        if (autoApprovalRole) {
-          const candidate = effective.models?.find((model) => model.id === autoApprovalRole.model);
-          if (
-            candidate &&
-            candidate.enabled !== false &&
-            isSupportedModelProvider(candidate.provider) &&
-            candidate.baseURL &&
-            candidate.model &&
-            (candidate.id !== selected.id || autoApprovalRole.reasoningEffort !== undefined)
-          ) {
-            try {
-              const roleResolved = await resolveModel(
-                candidate,
-                modelTransport,
-                session.id,
-                effective.models,
-                autoApprovalRole.reasoningEffort,
-              );
-              autoApprovalModel = candidate;
-              checkModel = roleResolved.checkModel;
-              checkOptions = roleResolved.checkOptions;
-            } catch (error) {
-              signal?.throwIfAborted();
-              if (
-                candidate.id === selected.id ||
-                !(error instanceof ConfigurationError || error instanceof AgentError) ||
-                ![
-                  'credential_unavailable',
-                  'codex_auth_required',
-                  'codex_auth_unavailable',
-                  'codex_auth_expired',
-                  'codex_auth_invalid',
-                ].includes(error.code)
-              )
-                throw error;
-            }
-          }
-        }
-        // Legacy Runs never authorized a second review destination.
-        const sessionFallback =
-          autoApprovalRole &&
-          autoApprovalRole.model !== selected.id &&
-          (!recovery || recovery.authorizationCheckPreset.sessionFallback)
-            ? {
-                modelId: selected.id,
-                bindingDigest: modelBindingDigest(selected),
-                options: primaryCheckOptions,
-              }
-            : undefined;
-        const visualEvidence =
-          !sessionFallback &&
-          autoApprovalModel.modelCapabilities?.imageInput === true &&
-          autoApprovalModel.modelCapabilities.contextWindowTokens !== undefined
-            ? {
-                contextWindowTokens: autoApprovalModel.modelCapabilities.contextWindowTokens,
-                ...((checkOptions.maxOutputTokens ??
-                  autoApprovalModel.modelCapabilities.maxOutputTokens) === undefined
-                  ? {}
-                  : {
-                      maxOutputTokens:
-                        checkOptions.maxOutputTokens ??
-                        autoApprovalModel.modelCapabilities.maxOutputTokens,
-                    }),
-              }
-            : undefined;
-        const authorizationCheck = {
-          ...(options.authorizationCheck ?? {
-            id: 'builtin.auto',
-            version: createHash('sha256')
-              .update(
-                JSON.stringify({
-                  provider: autoApprovalModel.provider,
-                  id: autoApprovalModel.id,
-                  model: autoApprovalModel.model,
-                  baseURL: autoApprovalModel.baseURL,
-                  credentialRef: autoApprovalModel.credentialRef ?? null,
-                  options: checkOptions,
-                  ...(visualEvidence ? { visualEvidence } : {}),
-                  ...(sessionFallback ? { sessionFallback } : {}),
-                  ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
-                }),
-              )
-              .digest('hex'),
-            modelId: autoApprovalModel.id,
-            model: checkModel,
-            ...(visualEvidence ? { visualEvidence } : {}),
-            ...(sessionFallback
-              ? {
-                  sessionFallback: {
-                    modelId: selected.id,
-                    model: resolved.checkModel,
-                    reasoningEffort: primaryCheckOptions.reasoningEffort,
-                  },
-                }
-              : {}),
-          }),
-          timeoutMs:
-            options.authorizationCheck?.timeoutMs ??
-            snapshot.configuration.autoApproval?.timeoutMs ??
-            defaultAuthorizationCheckTimeoutMs,
+        // Retain the saved preset only as historical data. It must never cause
+        // a provider lookup, a credential read or a model execution.
+        const authorizationCheckPreset = recovery?.authorizationCheckPreset ?? {
+          kind: 'disabled',
         };
-        const authorizationCheckPreset = {
-          checker: {
-            id: authorizationCheck.id,
-            version: authorizationCheck.version,
-            modelId: authorizationCheck.modelId,
-          },
-          options: options.authorizationCheck ? null : checkOptions,
-          ...(sessionFallback ? { sessionFallback } : {}),
-          timeoutMs: authorizationCheck.timeoutMs,
-        };
-        if (
-          recovery &&
-          planningSnapshotDigest(authorizationCheckPreset as unknown as Json) !==
-            planningSnapshotDigest(recovery.authorizationCheckPreset)
-        )
-          throw new AgentError('recovery_configuration_changed');
         const runPermissions = permissionConfiguration.forRun({
           command,
           modelId: selected.id,
@@ -1703,7 +1570,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 ),
               },
             }),
-          authorizationCheck,
           conditions: planning.conditions,
           model,
           modelId: selected.id,
@@ -1873,7 +1739,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(!recovery || recovery.searchPresent ? { webSearch: searchBinding.route } : {}),
             authorizationCheckPreset,
             defaultAutoReview: defaultAutoReview ?? null,
-            ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
+            ...(defaultAutoReviewDigest ? { defaultAutoReviewDigest } : {}),
             ...(readOnlyTaskSource ? { readOnlyTaskSource } : {}),
             modelTransport: modelTransport.snapshot,
             skillSelection: {

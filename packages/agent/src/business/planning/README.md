@@ -50,7 +50,7 @@ Plan 原记录和历史审阅正文不随当前文件变化；恢复保留实际
 
 `planning.write@1` 保存不可变正文版本及 CAS `plan.current`；`planning.read@1` 读取；`planning.review@1` 审阅准确 ID/version/digest，保存真实 accepted informational receipt。写入与审阅是两次独立调用。批准保存 `run/<actualRunId>/approval/<planId>/<version>` 不可变记录，核对原 accepted Interaction、批准 Execution 的实际 Run/Session/Store 与当前完整 plan digest；同 Session 后继 Run、旧版计划、旧答案或 runless 用户 Action 不能取得后继 Run 批准。不再写入无人消费的 `approval/<planId>/<version>` 副本；`approval.current/...` 仅用于上下文投影，不是派发 grant。批准不授予 Tool 权限，所有调用继续经过宿主 Permissions。正文、标题须非空、step IDs 唯一，不添加旧的 30,000 字/12 步/replan reason 长度产品限制；持久记录及公共 frame 的现有有限传输边界仍适用。
 
-默认通用 Auto 使用 `readApprovedPlanReview` 验证同一会话最近获批的计划正文。宿主按会话中单调递增的计划版本选择已接纳的批准，候选的原审阅工具结果须处于当前选区。Planning 核对会话批准索引、原 Run 的不可变审批、原 Interaction 以及封存计划的摘要。更新但未获批的草稿不替换这份审核材料。该投影提供历史范围证据，任何当前 Run 的计划执行许可继续由 `readPlanningState` 核验。[通用审核合同](../../permissions/README.md#默认通用-auto-审核请求)
+批准的业务计划不产生 Tool 或 Job 的权限。文件、Shell 和子任务在实际操作时重新核对当前策略。恢复、回退到旧选区或提交新草稿均不把旧审批模型的材料变成授权。见[计划与权限回归](../../../../../apps/service/test/isolated/per-run-planning-configuration.test.ts)。
 
 扩展的纯 `context.capture` 自动贡献当前计划与批准凭据的 canonical 数据，来源 ID 为 `builtin.planning:<session>:<plan>:<version>`，摘要覆盖完整当前计划和批准身份。贡献仅在记录指向的实际批准 Run 仍 active、同 Session、Run 专属证明与 accepted Interaction 全等时显示批准，否则 approval=null，不从 input 或模型猜目标。计划资料标为 `user/after_history`，不获得 system 权限。`sourcesFor` 是需要显式宿主组合时的同一贡献实现，不应再重复装配同一来源。
 

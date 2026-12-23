@@ -605,7 +605,7 @@ export function registerWorkspaceTests() {
       expect(confirmations[0]!.request.language).toBe('zh');
       expect(f.host.querySelector('.full-permission-dialog')).toBeNull();
       await act(async () => confirmations[0]!.resolve(false));
-      expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
+      expect(permission().getAttribute('aria-label')).toBe('权限：自动执行');
       await chooseFull();
       expect(confirmations).toHaveLength(2);
       await act(async () => confirmations[1]!.resolve(true));

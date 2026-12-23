@@ -1,5 +1,7 @@
 # CLI 与 TUI
 
+新执行按[权限契约](../../docs/active/authorization.md)处理。Auto 不调用审批模型。当前权限卡由用户操作，模型审核状态仅供历史回放。快速模型的用途不再包含审批。
+
 [CLI](host/index.ts) 与 [TUI](host/tui.tsx) 在本地显式选择项目的新会话中使用 Service 的 projectCommandId。显式重新添加已移除的项目时使用新 ID，已登记的同一目录复用现有项目。共享服务固定的工作区、无参数当前目录、恢复和状态读取均不据此授信。显式 --trust-workspace 保留权限控制回执和原范围。
 
 ## 生成图片的导出

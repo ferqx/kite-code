@@ -61,11 +61,7 @@ import {
   pendingOutputCollectionCommand,
 } from '../owner-dispatch';
 import { getPendingInputQueue, mutatePendingInputQueue } from '../pending-input-queue';
-import {
-  callPermissionGrant,
-  desktopApprovalStamp,
-  verifyPermissionGrantDispatch,
-} from '../permission-grants';
+import { callPermissionGrant, verifyPermissionGrantDispatch } from '../permission-grants';
 import { assertContextRefreshPlan } from '../recovery-audit-validation';
 import { intentText } from '../request-bodies';
 import { readFirstSessionRun } from '../session-first-run';
@@ -803,7 +799,7 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
           "UPDATE execution SET state='dispatching',dispatched=1,dispatch_authorization_json=? WHERE id=?",
           canonicalJson({
             ...input.authorization,
-            ...desktopApprovalStamp(this, input, execution),
+            ...(execution.kind === 'tool' || execution.kind === 'job' ? { authority: 'host' } : {}),
             ...(execution.kind === 'tool' &&
             execution.adapter_id === 'git.worktree' &&
             input.authorization.worktreeDecisionSeal

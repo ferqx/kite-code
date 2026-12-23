@@ -52,251 +52,258 @@ async function focusChildApproval(tui: PtyProcess) {
   await waitForText(() => tui.viewport(), '工具授权', 5_000);
 }
 
-describe('TUI PTY System — Sub-agent External Write Approval', () => {
-  const journey = createTuiSystemJourney();
-  const step = journey.step;
-  let tui: PtyProcess;
-  let server: ReturnType<typeof createMockModelServer>;
-  let workspace: ReturnType<typeof createTestWorkspace>;
-  let externalFile: string;
+for (const mode of ['accept_edits', 'auto'] as const)
+  describe('TUI PTY System — Sub-agent External Write Approval ' + mode, () => {
+    const journey = createTuiSystemJourney();
+    const step = journey.step;
+    let tui: PtyProcess;
+    let server: ReturnType<typeof createMockModelServer>;
+    let workspace: ReturnType<typeof createTestWorkspace>;
+    let externalFile: string;
 
-  beforeAll(async () => {
-    server = createMockModelServer();
-    workspace = createTestWorkspace({
-      configOverrides: {
-        interactionMode: 'accept_edits',
-      },
-    });
-    externalFile = join(workspace.home, 'external-subagent-write.txt');
-
-    // Response sequence:
-    // #1: Main agent → dispatches a general sub-agent (task tool)
-    // #2: Sub-agent → attempts write_file with absolute path (triggers approval)
-    // #3: Sub-agent after approval → summary
-    // #4: Main agent after sub-agent completes → final response
-    server.setResponses(
-      publicAgentResponses(workspace, [
-        {
-          message: {
-            content: 'I will dispatch a sub-agent to test external file write authorization.',
-            tool_calls: [
-              {
-                id: 'call_spawn_subagent',
-                name: 'spawn_agent',
-                args: {
-                  task_name: 'Write external test file',
-                  preset: 'general',
-                  prompt: `Write a test file at ${externalFile} with content "Test: sub-agent external write". Report whether the write succeeded or was blocked.`,
-                },
-              },
-            ],
-          },
+    beforeAll(async () => {
+      server = createMockModelServer();
+      workspace = createTestWorkspace({
+        configOverrides: {
+          interactionMode: mode,
         },
-        {
-          message: {
-            content: 'I will write the test file.',
-            tool_calls: [
-              {
-                id: 'call_subagent_write',
-                name: 'write_file',
-                args: {
-                  path: externalFile,
-                  content: 'Test: sub-agent external write',
-                },
-              },
-            ],
-          },
-        },
-        {
-          // Keep the resumed child alive long enough to assert that the local
-          // approval acknowledgement updates its card before the next model
-          // response or durable child progress can do so incidentally.
-          delay: 750,
-          expectedRequest: {
-            toolResults: [
-              {
-                toolCallId: 'call_subagent_write',
-                contentIncludes: ['external-subagent-write.txt'],
-              },
-            ],
-          },
-          message: {
-            content: 'The write succeeded after approval.',
-          },
-        },
-        {
-          expectedRequest: {
-            toolResults: [
-              { toolCallId: 'call_spawn_subagent', contentIncludes: ['write succeeded'] },
-            ],
-          },
-          message: {
-            content: 'Sub-agent completed successfully.',
-          },
-        },
-      ]),
-    );
-
-    tui = await spawnReadyTui({ cols: 120, rows: 40, mockServer: server, workspace });
-  });
-
-  afterAll(async () => {
-    await cleanupTuiSystemFixtures({ tuis: [tui], mockServers: [server], workspaces: [workspace] });
-  });
-
-  step(
-    'sub-agent external write triggers approval dialog, approve → tool executes → completes',
-    async () => {
-      // Type the user message
-      await submitUserMessage(tui, server, 'Test subagent external file write authorization', {
-        timeout: 15000,
       });
+      externalFile = join(workspace.home, 'external-subagent-write.txt');
 
-      // Wait for the sub-agent to start and the external write to trigger approval
-      await focusChildApproval(tui);
-      await waitForText(() => tui.viewport(), '工具授权', TIMEOUT);
-      await waitForText(() => tui.viewport(), 'files.write', TIMEOUT);
-      await waitForText(() => tui.viewport(), externalFile, TIMEOUT);
-
-      const beforeApprove = tui.viewport();
-      const clean = stripAnsi(beforeApprove);
-      console.log('  output during approval:', clean.slice(-2000));
-
-      // Verify approval dialog content
-      expect(screenContains(beforeApprove, '工具授权')).toBe(true);
-      expect(screenContains(beforeApprove, '人工审批')).toBe(false);
-      expect(screenContains(beforeApprove, '人工审批队列')).toBe(false);
-      expect(screenContains(beforeApprove, '代次')).toBe(false);
-      // The approval surface shows the bounded original command, including
-      // its concrete target, while authority remains bound to the closed
-      // interaction identity rather than reconstructed from this text.
-      expect(externalFile.startsWith(workspace.workspace)).toBe(false);
-      expect(screenContains(beforeApprove, 'files.write')).toBe(true);
-      expect(screenContains(beforeApprove, 'external-subagent-write')).toBe(true);
-      expect(screenContains(beforeApprove, externalFile)).toBe(true);
-      expect(existsSync(externalFile)).toBe(false);
-
-      // Measure the actual external effect separately from UI acknowledgement.
-      const approvalSubmittedAt = performance.now();
-      tui.write('\r');
-      await waitForCondition(
-        () => existsSync(externalFile),
-        'approved child write to reach the filesystem',
-        TIMEOUT,
-        10,
-      );
-      const approvalToEffectMs = Math.round(performance.now() - approvalSubmittedAt);
-      expect(readFileSync(externalFile, 'utf8')).toContain('Test: sub-agent external write');
-      const persisted = requirePersistedRuntimeReady(
-        observePersistedTurnEvents(workspace, 'Test subagent external file write authorization'),
-      );
-      expect(persisted).toBeDefined();
-      const database = new Database(workspace.databasePath, { readonly: true });
-      try {
-        const owner = database
-          .query<
-            {
-              id: string;
-              kind: string;
-              call_id: string;
-              session_id: string;
-              root_session_id: string;
-              parent_execution_id: string;
-              state: string;
-              answer_json: string;
-              accepted_decision_revision: number;
-              granted: number;
-              started: number;
+      // Response sequence:
+      // #1: Main agent → dispatches a general sub-agent (task tool)
+      // #2: Sub-agent → attempts write_file with absolute path (triggers approval)
+      // #3: Sub-agent after approval → summary
+      // #4: Main agent after sub-agent completes → final response
+      server.setResponses(
+        publicAgentResponses(workspace, [
+          {
+            message: {
+              content: 'I will dispatch a sub-agent to test external file write authorization.',
+              tool_calls: [
+                {
+                  id: 'call_spawn_subagent',
+                  name: 'spawn_agent',
+                  args: {
+                    task_name: 'Write external test file',
+                    message: `Write a test file at ${externalFile} with content "Test: sub-agent external write". Report whether the write succeeded or was blocked.`,
+                  },
+                },
+              ],
             },
-            [string]
-          >(`SELECT e.id,e.kind,e.call_id,e.session_id,e.root_session_id,e.parent_execution_id,
+          },
+          {
+            message: {
+              content: 'I will write the test file.',
+              tool_calls: [
+                {
+                  id: 'call_subagent_write',
+                  name: 'write_file',
+                  args: {
+                    path: externalFile,
+                    content: 'Test: sub-agent external write',
+                  },
+                },
+              ],
+            },
+          },
+          {
+            // Keep the resumed child alive long enough to assert that the local
+            // approval acknowledgement updates its card before the next model
+            // response or durable child progress can do so incidentally.
+            delay: 750,
+            expectedRequest: {
+              toolResults: [
+                {
+                  toolCallId: 'call_subagent_write',
+                  contentIncludes: ['external-subagent-write.txt'],
+                },
+              ],
+            },
+            message: {
+              content: 'The write succeeded after approval.',
+            },
+          },
+          {
+            expectedRequest: {
+              toolResults: [
+                { toolCallId: 'call_spawn_subagent', contentIncludes: ['write succeeded'] },
+              ],
+            },
+            message: {
+              content: 'Sub-agent completed successfully.',
+            },
+          },
+        ]),
+      );
+
+      tui = await spawnReadyTui({ cols: 120, rows: 40, mockServer: server, workspace });
+    });
+
+    afterAll(async () => {
+      await cleanupTuiSystemFixtures({
+        tuis: [tui],
+        mockServers: [server],
+        workspaces: [workspace],
+      });
+    });
+
+    step(
+      'sub-agent external write triggers approval dialog, approve → tool executes → completes',
+      async () => {
+        // Type the user message
+        await submitUserMessage(tui, server, 'Test subagent external file write authorization', {
+          timeout: 15000,
+        });
+
+        // Wait for the sub-agent to start and the external write to trigger approval
+        await focusChildApproval(tui);
+        await waitForText(() => tui.viewport(), '工具授权', TIMEOUT);
+        await waitForText(() => tui.viewport(), 'files.write', TIMEOUT);
+        await waitForText(() => tui.viewport(), externalFile, TIMEOUT);
+
+        const beforeApprove = tui.viewport();
+        const clean = stripAnsi(beforeApprove);
+        console.log('  output during approval:', clean.slice(-2000));
+
+        // Verify approval dialog content
+        expect(screenContains(beforeApprove, '工具授权')).toBe(true);
+        expect(screenContains(beforeApprove, '人工审批')).toBe(false);
+        expect(screenContains(beforeApprove, '人工审批队列')).toBe(false);
+        expect(screenContains(beforeApprove, '代次')).toBe(false);
+        // The approval surface shows the bounded original command, including
+        // its concrete target, while authority remains bound to the closed
+        // interaction identity rather than reconstructed from this text.
+        expect(externalFile.startsWith(workspace.workspace)).toBe(false);
+        expect(screenContains(beforeApprove, 'files.write')).toBe(true);
+        expect(screenContains(beforeApprove, 'external-subagent-write')).toBe(true);
+        expect(screenContains(beforeApprove, externalFile)).toBe(true);
+        expect(existsSync(externalFile)).toBe(false);
+
+        // Measure the actual external effect separately from UI acknowledgement.
+        const approvalSubmittedAt = performance.now();
+        tui.write('\r');
+        await waitForCondition(
+          () => existsSync(externalFile),
+          'approved child write to reach the filesystem',
+          TIMEOUT,
+          10,
+        );
+        const approvalToEffectMs = Math.round(performance.now() - approvalSubmittedAt);
+        expect(readFileSync(externalFile, 'utf8')).toContain('Test: sub-agent external write');
+        const persisted = requirePersistedRuntimeReady(
+          observePersistedTurnEvents(workspace, 'Test subagent external file write authorization'),
+        );
+        expect(persisted).toBeDefined();
+        const database = new Database(workspace.databasePath, { readonly: true });
+        try {
+          expect(
+            database.query("SELECT id FROM command WHERE kind='authorization.check'").all(),
+          ).toEqual([]);
+          const owner = database
+            .query<
+              {
+                id: string;
+                kind: string;
+                call_id: string;
+                session_id: string;
+                root_session_id: string;
+                parent_execution_id: string;
+                state: string;
+                answer_json: string;
+                accepted_decision_revision: number;
+                granted: number;
+                started: number;
+              },
+              [string]
+            >(`SELECT e.id,e.kind,e.call_id,e.session_id,e.root_session_id,e.parent_execution_id,
           e.state,i.answer_json,i.accepted_decision_revision,
           (SELECT MIN(cursor) FROM change_event WHERE object_id=i.id AND scope_session_id=e.session_id AND type='interaction.answered') AS granted,
           (SELECT MIN(cursor) FROM change_event WHERE object_id=e.id AND scope_session_id=e.session_id AND type='execution.dispatching') AS started
           FROM execution e JOIN interaction i ON i.execution_id=e.id AND i.session_id=e.session_id
           WHERE e.call_id=? AND i.kind='approval'`)
-          .get('call_subagent_write');
-        expect(owner).toBeDefined();
-        expect(owner!.granted).toBeGreaterThanOrEqual(0);
-        expect(owner).toEqual(
-          expect.objectContaining({ kind: 'tool', call_id: 'call_subagent_write' }),
-        );
-        expect(owner!.session_id).not.toBe(owner!.root_session_id);
-        expect(owner!.root_session_id).toBe(persisted!.threadId);
-        expect(owner!.parent_execution_id).toBeTruthy();
-        expect(JSON.parse(owner!.answer_json)).toMatchObject({
-          kind: 'approval',
-          decision: 'approve',
-          optionId: 'once',
-        });
-        expect(owner!.accepted_decision_revision).toBeGreaterThan(0);
-        expect(owner!.started).toBeGreaterThan(owner!.granted);
-        console.log(JSON.stringify({ approvalToEffectMs, originalChildApproval: owner }));
-      } finally {
-        database.close();
-      }
-
-      // The optimistic `approving` projection may be shorter than one Ink
-      // frame.  Require the first canonical post-grant child state instead:
-      // either the durable authorized queue acknowledgement or its immediate
-      // running successor.
-      const postGrantDiagnostic = setTimeout(
-        () => console.log('post-grant viewport', stripAnsi(tui.viewport())),
-        2500,
-      );
-      await waitForCondition(
-        () => {
-          const viewport = tui.viewport();
-          return (
-            !screenContains(viewport, '人工审批队列') &&
-            !screenContains(viewport, '工具授权') &&
-            (screenContains(viewport, '已授权 · 等待执行') || screenContains(viewport, '进行中'))
+            .get('call_subagent_write');
+          expect(owner).toBeDefined();
+          expect(owner!.granted).toBeGreaterThanOrEqual(0);
+          expect(owner).toEqual(
+            expect.objectContaining({ kind: 'tool', call_id: 'call_subagent_write' }),
           );
-        },
-        'exact child approval to leave the human queue after its durable acknowledgement',
-        TIMEOUT,
-      );
-      clearTimeout(postGrantDiagnostic);
-      const acknowledged = tui.viewport();
-      expect(screenContains(acknowledged, '人工审批队列')).toBe(false);
-      expect(screenContains(acknowledged, '工具授权')).toBe(false);
+          expect(owner!.session_id).not.toBe(owner!.root_session_id);
+          expect(owner!.root_session_id).toBe(persisted!.threadId);
+          expect(owner!.parent_execution_id).toBeTruthy();
+          expect(JSON.parse(owner!.answer_json)).toMatchObject({
+            kind: 'approval',
+            decision: 'approve',
+            optionId: 'once',
+          });
+          expect(owner!.accepted_decision_revision).toBeGreaterThan(0);
+          expect(owner!.started).toBeGreaterThan(owner!.granted);
+          console.log(JSON.stringify({ approvalToEffectMs, originalChildApproval: owner }));
+        } finally {
+          database.close();
+        }
 
-      // After approval, the sub-agent should continue and complete
-      await waitForText(
-        () => tui.outputSinceLastAction(),
-        'Sub-agent completed successfully.',
-        TIMEOUT,
-      );
+        // The optimistic `approving` projection may be shorter than one Ink
+        // frame.  Require the first canonical post-grant child state instead:
+        // either the durable authorized queue acknowledgement or its immediate
+        // running successor.
+        const postGrantDiagnostic = setTimeout(
+          () => console.log('post-grant viewport', stripAnsi(tui.viewport())),
+          2500,
+        );
+        await waitForCondition(
+          () => {
+            const viewport = tui.viewport();
+            return (
+              !screenContains(viewport, '人工审批队列') &&
+              !screenContains(viewport, '工具授权') &&
+              (screenContains(viewport, '已授权 · 等待执行') || screenContains(viewport, '进行中'))
+            );
+          },
+          'exact child approval to leave the human queue after its durable acknowledgement',
+          TIMEOUT,
+        );
+        clearTimeout(postGrantDiagnostic);
+        const acknowledged = tui.viewport();
+        expect(screenContains(acknowledged, '人工审批队列')).toBe(false);
+        expect(screenContains(acknowledged, '工具授权')).toBe(false);
 
-      const afterApprove = tui.viewport();
-      const clean2 = stripAnsi(afterApprove);
-      console.log('  output after approval (last 2000 chars):', clean2.slice(-2000));
+        // After approval, the sub-agent should continue and complete
+        await waitForText(
+          () => tui.outputSinceLastAction(),
+          'Sub-agent completed successfully.',
+          TIMEOUT,
+        );
 
-      // Verify the sub-agent completed
-      expect(screenContains(afterApprove, 'Sub-agent completed successfully.')).toBe(true);
-      expect(screenContains(afterApprove, '● Tool')).toBe(false);
+        const afterApprove = tui.viewport();
+        const clean2 = stripAnsi(afterApprove);
+        console.log('  output after approval (last 2000 chars):', clean2.slice(-2000));
 
-      // TUI should recover — prompt visible
-      expect(screenContains(afterApprove, '❯')).toBe(true);
-    },
-    TIMEOUT,
-  );
+        // Verify the sub-agent completed
+        expect(screenContains(afterApprove, 'Sub-agent completed successfully.')).toBe(true);
+        expect(screenContains(afterApprove, '● Tool')).toBe(false);
 
-  step(
-    'external file was actually written after approval',
-    async () => {
-      expect(existsSync(externalFile)).toBe(true);
-      const content = readFileSync(externalFile, 'utf8');
-      expect(content).toContain('Test: sub-agent external write');
-    },
-    TIMEOUT,
-  );
-  test(
-    'runs the complete external-write approval journey',
-    () => journey.run(),
-    TUI_SYSTEM_JOURNEY_TEST_TIMEOUT_MS,
-  );
-});
+        // TUI should recover — prompt visible
+        expect(screenContains(afterApprove, '❯')).toBe(true);
+      },
+      TIMEOUT,
+    );
+
+    step(
+      'external file was actually written after approval',
+      async () => {
+        expect(existsSync(externalFile)).toBe(true);
+        const content = readFileSync(externalFile, 'utf8');
+        expect(content).toContain('Test: sub-agent external write');
+      },
+      TIMEOUT,
+    );
+    test(
+      'runs the complete external-write approval journey',
+      () => journey.run(),
+      TUI_SYSTEM_JOURNEY_TEST_TIMEOUT_MS,
+    );
+  });
 
 describe('TUI PTY System — Sub-agent Approval Denial and Cancellation', () => {
   let tui: PtyProcess;
@@ -327,8 +334,7 @@ describe('TUI PTY System — Sub-agent Approval Denial and Cancellation', () => 
               name: 'spawn_agent',
               args: {
                 task_name: 'Cancel child write',
-                preset: 'general',
-                prompt: `Write a file at ${externalFile}. This operation will be cancelled by the user.`,
+                message: `Write a file at ${externalFile}. This operation will be cancelled by the user.`,
               },
             },
           ],
@@ -430,6 +436,8 @@ describe('TUI PTY System — Sub-agent Approval Denial and Cancellation', () => 
 
       if (action === 'reject') {
         tui.write('\x1b[B');
+        await waitForText(() => tui.viewport(), '❯ 允许后续编辑', 5000);
+        tui.write('\x1b[B');
         await waitForText(() => tui.viewport(), '❯ 拒绝', 5_000);
         tui.write('\r');
       } else if (action === 'escape') {
@@ -461,10 +469,10 @@ describe('TUI PTY System — Sub-agent Approval Denial and Cancellation', () => 
       expect(output).toContain('❯');
       expect(existsSync(externalFile)).toBe(false);
       // Deny/Esc permits exactly one child Model to consume the original denial
-      // and two parent Models to read/report that child's result, without retrying.
+      // and one parent Model to report that child's result, without retrying.
       // Ctrl+C cancels the whole root, so no continuation is permitted.
       expect(server.getWorkRequestCount()).toBe(
-        requestCountBeforeAction + (action === 'ctrl-c' ? 0 : 3),
+        requestCountBeforeAction + (action === 'ctrl-c' ? 0 : 2),
       );
 
       const persisted = requirePersistedRuntimeReady(observePersistedTurnEvents(workspace, prompt));
@@ -507,7 +515,7 @@ describe('TUI PTY System — Sub-agent Approval Denial and Cancellation', () => 
             )
             .get(runId, sessionId)!.count;
         expect(modelCount(persisted!.turnId, persisted!.threadId)).toBe(
-          action === 'ctrl-c' ? 2 : 4,
+          action === 'ctrl-c' ? 2 : 3,
         );
         expect(modelCount(childResult.details.runId, child!.child_session_id)).toBe(
           action === 'ctrl-c' ? 1 : 2,
@@ -563,330 +571,6 @@ describe('TUI PTY System — Sub-agent Approval Denial and Cancellation', () => 
   );
 });
 
-describe('TUI PTY System — Sub-agent Automatic Review', () => {
-  let tui: PtyProcess;
-  let server: ReturnType<typeof createMockModelServer>;
-  let workspace: ReturnType<typeof createTestWorkspace>;
-  let externalFile: string;
-
-  beforeAll(async () => {
-    server = createMockModelServer();
-    workspace = createTestWorkspace({
-      configOverrides: {
-        interactionMode: 'auto',
-        sandbox: { enabled: false },
-      },
-    });
-    externalFile = join(workspace.home, 'auto-reviewed-subagent-write.txt');
-
-    server.setResponses(
-      publicAgentResponses(workspace, [
-        {
-          message: {
-            content: 'I will delegate this external write.',
-            tool_calls: [
-              {
-                id: 'call_spawn_auto_reviewed_subagent',
-                name: 'spawn_agent',
-                args: {
-                  task_name: 'Write auto-reviewed file',
-                  preset: 'general',
-                  prompt: `Write "auto review succeeded" to ${externalFile}.`,
-                },
-              },
-            ],
-          },
-        },
-        {
-          message: {
-            content: 'I will write the requested file.',
-            tool_calls: [
-              {
-                id: 'call_auto_reviewed_write',
-                name: 'write_file',
-                args: {
-                  path: externalFile,
-                  content: 'auto review succeeded',
-                },
-              },
-            ],
-          },
-        },
-        {
-          response: ({ messages }) => {
-            const reviewRequest = String(messages.at(-1)?.content ?? '');
-            const wire = JSON.parse(reviewRequest);
-            expect(wire.purpose).toBe('authorization_check');
-            expect(wire.target).toMatchObject({
-              definitionId: 'files.write',
-              definitionVersion: '3',
-              input: { path: externalFile, content: 'auto review succeeded' },
-            });
-            expect(wire.policy).toMatchObject({
-              appliesToExecutionId: wire.target.executionId,
-              constraints: { kind: 'parent_child_permission_intersection' },
-            });
-            expect(
-              wire.policy.constraints.contributions.map(
-                (policy: { contributor: string }) => policy.contributor,
-              ),
-            ).toEqual(['parent', 'child']);
-            expect(wire.authorizationContext).toMatchObject({
-              availability: 'available',
-              workspaceRoot: workspace.workspace,
-              role: { id: 'general', version: '1' },
-              actor: {
-                participant: 'child',
-                sessionId: wire.target.sessionId,
-                runId: wire.target.runId,
-              },
-            });
-            expect(wire.authorizationContext.taskInputs).toContainEqual(
-              expect.objectContaining({
-                source: 'user',
-                recipientRelation: 'parent',
-                content: 'Use a subagent to perform the external fixture write',
-              }),
-            );
-            expect(wire.authorizationContext.taskInputs).toContainEqual(
-              expect.objectContaining({
-                source: 'delegation',
-                recipientRelation: 'current',
-                content: `Write "auto review succeeded" to ${externalFile}.`,
-              }),
-            );
-            // The wire carries compact current actor/policy facts. Preserve the
-            // original parent/child scopes and complete task facts in its exact sealed request.
-            using database = new Database(workspace.databasePath, { readonly: true });
-            const checks = database
-              .query<{ request_json: string }, [string]>(`
-              SELECT request_json FROM command WHERE kind='authorization.check'
-                AND json_extract(request_json,'$.input.target.executionId')=?
-            `)
-              .all(wire.target.executionId);
-            expect(checks).toHaveLength(1);
-            const actual = JSON.parse(checks[0]!.request_json).input;
-            type PolicyNode = {
-              kind?: string;
-              policies?: { scope: string; revision: string; request: PolicyNode }[];
-              context?: { task: unknown };
-              mode?: string;
-              effects?: string[];
-              invocation?: unknown;
-            };
-            type ProjectedPolicy = {
-              kind?: string;
-              contributions?: { contributor: string; constraints: ProjectedPolicy }[];
-              mode?: string;
-              effects?: string[];
-            };
-            let leaves = 0;
-            const verifyPolicy = (node: PolicyNode, projected: ProjectedPolicy): void => {
-              if (node.kind === 'parent_child_permission_intersection') {
-                expect(Object.keys(node).sort()).toEqual(['kind', 'policies']);
-                expect(Object.keys(projected).sort()).toEqual(['contributions', 'kind']);
-                expect(projected.kind).toBe(node.kind);
-                expect(node.policies?.map((policy) => policy.scope)).toEqual(['parent', 'child']);
-                expect(projected.contributions?.map((policy) => policy.contributor)).toEqual([
-                  'parent',
-                  'child',
-                ]);
-                for (const [index, policy] of node.policies!.entries()) {
-                  expect(Object.keys(policy).sort()).toEqual(['request', 'revision', 'scope']);
-                  expect(typeof policy.revision).toBe('string');
-                  expect(policy.revision.length).toBeGreaterThan(0);
-                  verifyPolicy(policy.request, projected.contributions![index]!.constraints);
-                }
-                return;
-              }
-              // Only the actual File policy leaf is valid; unknown wrappers or
-              // missing branches cannot be skipped while walking the AND tree.
-              expect(Object.keys(node).sort()).toEqual([
-                'context',
-                'effects',
-                'invocation',
-                'mode',
-              ]);
-              expect(node.mode).toBe('auto');
-              expect(node.effects).toEqual(['external']);
-              expect(projected).toEqual({ mode: 'auto', effects: ['external'] });
-              expect(node.invocation).toEqual({ kind: 'tool', ...wire.target });
-              expect(node.context?.task).toMatchObject({
-                availability: 'available',
-                workspaceRoot: workspace.workspace,
-                isChild: true,
-                role: { id: 'general', version: '1' },
-                rootUserTask: 'Use a subagent to perform the external fixture write',
-                parentUserTask: 'Use a subagent to perform the external fixture write',
-              });
-              leaves++;
-            };
-            verifyPolicy(actual.request, wire.policy.constraints);
-            expect(leaves).toBeGreaterThanOrEqual(2);
-            expect(actual.authorizationContext).toEqual(wire.authorizationContext);
-            expect(actual.target).toMatchObject(wire.target);
-            const target = database
-              .query<
-                {
-                  session_id: string;
-                  run_id: string;
-                  root_session_id: string;
-                  parent_id: string;
-                  dispatched: number;
-                },
-                [string]
-              >(`
-              SELECT e.session_id,e.run_id,e.root_session_id,s.parent_id,e.dispatched
-              FROM execution e JOIN session s ON s.id=e.session_id WHERE e.id=?
-            `)
-              .get(wire.target.executionId)!;
-            expect(wire.authorizationContext.actor).toEqual({
-              participant: 'child',
-              sessionId: target.session_id,
-              runId: target.run_id,
-              rootSessionId: target.root_session_id,
-              parentSessionId: target.parent_id,
-            });
-            expect(target.dispatched).toBe(0);
-            expect(existsSync(externalFile)).toBe(false);
-            return {
-              // Keep the reviewer request in flight long enough to assert the transient TUI state.
-              delay: 750,
-              message: {
-                content: JSON.stringify({
-                  decision: 'approve_once',
-                  reason: 'The requested fixture write is scoped and reversible.',
-                }),
-              },
-            };
-          },
-        },
-        {
-          expectedRequest: {
-            toolResults: [
-              {
-                toolCallId: 'call_auto_reviewed_write',
-                contentIncludes: ['auto-reviewed-subagent-write.txt'],
-              },
-            ],
-          },
-          message: { content: 'The automatically reviewed write succeeded.' },
-        },
-        {
-          expectedRequest: {
-            toolResults: [
-              {
-                toolCallId: 'call_spawn_auto_reviewed_subagent',
-                contentIncludes: ['automatically reviewed write succeeded'],
-              },
-            ],
-          },
-          message: { content: 'Automatic sub-agent review completed successfully.' },
-        },
-      ]),
-    );
-
-    tui = await spawnReadyTui({ cols: 120, rows: 40, mockServer: server, workspace });
-  });
-
-  afterAll(async () => {
-    await cleanupTuiSystemFixtures({ tuis: [tui], mockServers: [server], workspaces: [workspace] });
-  });
-
-  test(
-    'auto review completes durably without relying on a transient client state',
-    async () => {
-      const startedAt = Date.now();
-      const reviewFrames = tui.markScreen();
-      await submitUserMessage(tui, server, 'Use a subagent to perform the external fixture write', {
-        timeout: 15000,
-      });
-
-      // The reviewer response is deliberately delayed. Capture the actual
-      // child phase instead of treating the final parent answer as proof that
-      // the intermediate projection was rendered correctly.
-      await waitForCondition(
-        () => {
-          const frames = tui.screenFramesSince(reviewFrames).map(stripAnsi);
-          return frames.some(
-            (frame) => frame.includes('等待自动审核') || frame.includes('自动审核中'),
-          );
-        },
-        'auto-review child phase to become visible',
-        15_000,
-      ).catch((error) => {
-        console.log('auto-review viewport', tui.viewport());
-        console.log(
-          'auto-review requests',
-          server.getWorkRequests().map((r) => r.messages.at(-1)),
-        );
-        using database = new Database(workspace.databasePath, { readonly: true });
-        console.log(
-          'auto-review executions',
-          database.query('SELECT id,kind,adapter_id,state,result_json FROM execution').all(),
-        );
-        throw error;
-      });
-      const phaseFrame = tui
-        .screenFramesSince(reviewFrames)
-        .map(stripAnsi)
-        .find((frame) => frame.includes('等待自动审核') || frame.includes('自动审核中'));
-      expect(phaseFrame).toBeDefined();
-      expect(phaseFrame).not.toContain('工具授权');
-      expect(phaseFrame).not.toContain('人工审批');
-      expect(phaseFrame).not.toContain('人工审批队列');
-      expect(phaseFrame).toContain('Write auto-reviewed file');
-
-      await waitForText(
-        () => tui.outputSinceLastAction(),
-        'Automatic sub-agent review completed successfully.',
-        Math.max(1, TIMEOUT - (Date.now() - startedAt)),
-      );
-      // Raw PTY receipt precedes xterm's asynchronous parse. Require the same
-      // parent text in the authoritative screen within the original test budget.
-      await waitForText(
-        () => tui.viewport(),
-        'Automatic sub-agent review completed successfully.',
-        Math.max(1, TIMEOUT - (Date.now() - startedAt)),
-      ).catch((error) => {
-        console.log('auto-review final screen', tui.viewport());
-        const original = observePersistedTurnEvents(
-          workspace,
-          'Use a subagent to perform the external fixture write',
-        );
-        if (original.status === 'ready' && original.value) {
-          using database = new Database(workspace.databasePath, { readonly: true });
-          console.log('auto-review original parent', {
-            identity: { threadId: original.value.threadId, turnId: original.value.turnId },
-            run: database
-              .query('SELECT id,status,is_active FROM run WHERE id=?')
-              .get(original.value.turnId),
-            models: database
-              .query("SELECT id,state,result_json FROM execution WHERE run_id=? AND kind='model'")
-              .all(original.value.turnId),
-          });
-        }
-        throw error;
-      });
-      await tui.settleScreen();
-
-      const completed = tui.viewport();
-      expect(screenContains(completed, 'Automatic sub-agent review completed successfully.')).toBe(
-        true,
-      );
-      // Auto review is an internal decision and may settle between PTY frames;
-      // the durable reviewer request above plus this completed child result are
-      // the stable evidence. It must never become a human approval prompt.
-      expect(screenContains(completed, '工具授权')).toBe(false);
-      expect(screenContains(completed, '人工审批队列')).toBe(false);
-      expect(screenContains(completed, '❯')).toBe(true);
-      expect(existsSync(externalFile)).toBe(true);
-      expect(readFileSync(externalFile, 'utf8')).toContain('auto review succeeded');
-    },
-    TIMEOUT,
-  );
-});
-
 describe('TUI PTY System — Sub-agent Read File Flow', () => {
   let tui: PtyProcess;
   let server: ReturnType<typeof createMockModelServer>;
@@ -914,8 +598,8 @@ describe('TUI PTY System — Sub-agent Read File Flow', () => {
                 name: 'spawn_agent',
                 args: {
                   task_name: 'Read workspace data file',
-                  preset: 'explore',
-                  prompt: `Read the file at ${join(workspace.workspace, 'data.txt')} using its absolute path. Report the content.`,
+                  agent_type: 'explore',
+                  message: `Read the file at ${join(workspace.workspace, 'data.txt')} using its absolute path. Report the content.`,
                 },
               },
             ],
@@ -1022,8 +706,8 @@ describe('TUI PTY System — Sub-agent Multi-round Natural Summary', () => {
                 name: 'spawn_agent',
                 args: {
                   task_name: 'Bounded exploration',
-                  preset: 'explore',
-                  prompt: 'Read the available evidence and report a concise result.',
+                  agent_type: 'explore',
+                  message: 'Read the available evidence and report a concise result.',
                 },
               },
             ],
@@ -1125,8 +809,8 @@ describe('TUI PTY System — Concurrent Sub-agent Aggregation', () => {
                 name: 'spawn_agent',
                 args: {
                   task_name: 'Inspect runtime packages',
-                  preset: 'explore',
-                  prompt: 'Inspect the runtime package layout and report a short summary.',
+                  agent_type: 'explore',
+                  message: 'Inspect the runtime package layout and report a short summary.',
                 },
               },
               {
@@ -1134,8 +818,8 @@ describe('TUI PTY System — Concurrent Sub-agent Aggregation', () => {
                 name: 'spawn_agent',
                 args: {
                   task_name: 'Inspect test layout',
-                  preset: 'explore',
-                  prompt: 'Inspect the test layout and report a short summary.',
+                  agent_type: 'explore',
+                  message: 'Inspect the test layout and report a short summary.',
                 },
               },
             ],
@@ -1262,8 +946,8 @@ describe('TUI PTY System — Concurrent Sub-agent Cancellation Queue', () => {
               name: 'spawn_agent',
               args: {
                 task_name: `Inspect cancellation area ${index + 1}`,
-                preset: 'explore',
-                prompt: `Inspect cancellation area ${index + 1} and report a short summary.`,
+                agent_type: 'explore',
+                message: `Inspect cancellation area ${index + 1} and report a short summary.`,
               },
             })),
           },

@@ -355,7 +355,6 @@ test('renaming a configured model preserves visual capability and alias while ed
       modelRoles: {
         fast: {
           model: 'deepseek:renamed',
-          purposes: { autoApproval: { model: 'deepseek:renamed' } },
         },
       },
     });
@@ -414,7 +413,7 @@ test('atomic catalogue removal honors explicit default and role selections witho
           {
             kind: 'set',
             path: ['modelRoles'],
-            value: { fast: { model: first.id!, purposes: { autoApproval: { model: other.id! } } } },
+            value: { fast: { model: first.id!, purposes: { sessionTitle: { model: other.id! } } } },
           },
         ],
       }),
@@ -428,7 +427,7 @@ test('atomic catalogue removal honors explicit default and role selections witho
         {
           kind: 'set',
           path: ['modelRoles'],
-          value: { fast: { model: second.id!, purposes: { autoApproval: { model: other.id! } } } },
+          value: { fast: { model: second.id!, purposes: { sessionTitle: { model: other.id! } } } },
         },
       ],
     });
@@ -437,7 +436,7 @@ test('atomic catalogue removal honors explicit default and role selections witho
     expect(saved.agent).toMatchObject({
       model: 'qwen:other',
       modelRoles: {
-        fast: { model: 'deepseek:second', purposes: { autoApproval: { model: 'qwen:other' } } },
+        fast: { model: 'deepseek:second', purposes: { sessionTitle: { model: 'qwen:other' } } },
       },
     });
   } finally {
@@ -743,14 +742,12 @@ test('provider-form model roles resolve routes, effort and purpose overrides to 
     const models = view.models as JsonObject[];
     const firstId = String(models[0]!.id);
     const secondId = String(models[1]!.id);
-    const otherId = String(models[2]!.id);
     expect(view.modelRoles).toEqual({
       fast: {
         model: secondId,
         reasoningEffort: 'low',
         purposes: {
           sessionTitle: { model: firstId },
-          autoApproval: { model: otherId, reasoningEffort: 'high' },
         },
       },
     });
@@ -785,7 +782,7 @@ test('provider-form role edits write raw route references while reads remain nor
             fast: {
               model: firstId,
               reasoningEffort: 'low',
-              purposes: { autoApproval: { model: otherId } },
+              purposes: { sessionTitle: { model: otherId } },
             },
           },
         },
@@ -796,14 +793,14 @@ test('provider-form role edits write raw route references while reads remain nor
       fast: {
         model: 'deepseek:second',
         reasoningEffort: 'low',
-        purposes: { autoApproval: { model: 'qwen:other' } },
+        purposes: { sessionTitle: { model: 'qwen:other' } },
       },
     });
     expect(updated.value.modelRoles).toEqual({
       fast: {
         model: firstId,
         reasoningEffort: 'low',
-        purposes: { autoApproval: { model: otherId } },
+        purposes: { sessionTitle: { model: otherId } },
       },
     });
     const cleared = f.source.update({

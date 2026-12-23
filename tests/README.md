@@ -16,7 +16,7 @@ Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/iso
 
 模型重连沿[真实 HTTP 断流](../apps/service/test/isolated/responses-loop.test.ts)核对至少七次每 5 秒的固定间隔重连和原轮恢复。 [Runtime 重连回归](../packages/agent/test/isolated/execution/model-attempt.test.ts)核对固定间隔中停止以及原工具零效果。 [桌面转写回归](../apps/desktop/test/isolated/native-transcript-dom.test.tsx)核对每次实际派发只产生一条「正在尝试重连」，等待和未派发的停止无额外消息，原轮次状态在重连中无秒数，恢复和停止后的记录及终态可重开读取。 [实际样式浏览器回归](../apps/desktop/test/native-live-tool-aggregation-browser-runner.fixture.ts)比较空回复通知与普通工具的文字颜色及会话间距。
 
-macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolated/shell-configuration.test.ts)核手动模式的原 Job 单次审批、Auto 拒绝／高风险／超时零派发，以及默认无网络和获准联网对本机监听的实际效果。[开发 Shell 回归](isolated/unified-agent/development-desktop-shell.test.ts)核实际开发配对 Service 中获准的原 Job 进入 Aqua、保存输出并清理。[Native Shell 制品](../apps/desktop/test/isolated/native-shell-lifecycle-bundle.test.ts)核窗口中的申请应用名称、审核中至完成的原 Job、Electron 自身沙箱、原输出与确切停止凭证。[原审批卡回归](../apps/desktop/test/isolated/native-approval-dom.test.tsx)核应用审批卡的应用名、用途及空白行，历史布尔请求使用「图形执行」，缺少图形权限证据的请求沿普通审批显示原命令。
+macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolated/shell-configuration.test.ts)核手动模式的原 Job 单次审批、Auto 本人确认、拒绝与取消零越权派发，以及默认无网络和获准联网对本机监听的实际效果。[开发 Shell 回归](isolated/unified-agent/development-desktop-shell.test.ts)核实际开发配对 Service 中获准的原 Job 经一次本人确认进入 Aqua、保存输出并清理，无审核模型调用。[Native Shell 制品](../apps/desktop/test/isolated/native-shell-lifecycle-bundle.test.ts)核窗口中的申请应用名称、审核中至完成的原 Job、Electron 自身沙箱、原输出与确切停止凭证。[原审批卡回归](../apps/desktop/test/isolated/native-approval-dom.test.tsx)核应用审批卡的应用名、用途及空白行，历史布尔请求使用「图形执行」，缺少图形权限证据的请求沿普通审批显示原命令。
 
 2026-12-10，macOS arm64／Bun 1.4.4，Native Shell 制品整例 849 条断言通过。实窗看到审批前原 Job 为 planned，批准后 Electron 报告渲染进程自身沙箱已启用，原 Job 正常结束并移除 Aqua 登记。冷读核图形会话只有一次批准和一次 Shell Job；原普通 Shell 精确停止、Main／Service 强制退出与冷重开零重放回归通过。原流式渲染 Electron 和 Chrome 夹具经图形宿主 Job 各完成两项并确认全树停止。Service Shell 整文件 37 项通过。
 
@@ -565,7 +565,7 @@ Windows另接[安装版本／维护完整caller](fixtures/unified-agent/windows-
 
 [当前会话 Auto 窗口](../apps/desktop/test/isolated/native-auto-approval-bundle.test.ts)构建完整 Native＋Terminal，搬迁并删除原输出后沿原 Composer／Approval／ToolActivity 验证实际批准、拒绝、转人工、无效结果和准确停止；本机固定 Provider 持有原审查，核 Store／Session／Execution／任务与参数，停止后才释放迟到批准。原文件效果、两个人工 answer、普通退出后五条冷记录及零重复调用分别核实，最终再以公开 Store 只读核原 ID 和终态。夹具按原写入卡 `.tool-edit-heading` 定位，失败会释放所属审查以收尾而保留原断言；120秒整例、45秒 driver 和10秒 UI 时限保持。它是 macOS 当前 Store 的产品路径验证，不代替全恢复／installed／其他平台；实际输入与失败见[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原会话权限停止与自动审批闭环)。
 
-[冷审核恢复](../packages/agent/test/isolated/recovery/run-resume-check-ownership.test.ts)使用真实子进程留下已结算的审核及失去 owner 的原 Run。seed 完整写闭同目录临时文件后才发布原 ready，父仍在原五秒内观察并真实停止所持 child，不能以空文件存在代替完整 Store ID。异常独立关闭已取得的冷 Store／DB，保留原错误、ready 字节与可取得的 metadata；原 identity／proof／generation、13 个静态断言和每例十秒期限保持。临时目录及 URL 转换使用标准平台接口，Windows/Linux 原生资格仍后置；本机原并发完整回归和唯一控制复现的准确范围归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13当前默认回归与冷审核恢复交接)。
+[冷启动权限恢复](../packages/agent/test/isolated/recovery/run-resume-configuration-compatibility.test.ts)使用真实 SIGKILL 核对原人工卡、旧 owner 世代拒绝、配置变化和单次效果。不得通过原审核模型重新生成许可。
 
 ## 显式命令与 CI
 

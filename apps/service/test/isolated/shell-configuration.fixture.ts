@@ -14,6 +14,7 @@ import { fixtureScopeOption } from '../../../../tests/fixtures/permission-grant'
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createCodexLocalSource } from '../../src/codex-auth';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -62,13 +63,16 @@ function endpoint(
   reviewDelayMs = 0,
   childCount = 1,
   computer = false,
-  sequence?: string[],
+  sequence?: (string | { cmd: string })[],
 ) {
   let actualCommand = command;
   const childTask = childPreset
     ? 'Inspect source read-only. Do not modify files.'
     : 'child-shell-task';
-  let permissions: (RequestedScope & { gui?: true | string }) | undefined;
+  let permissions:
+    | (RequestedScope & { gui?: true | string })
+    | { access: { network?: 'public' | 'localhost' | 'preview'; write_paths?: string[] } }
+    | undefined;
   let description: string | undefined;
   let workdir: string | undefined;
   const reviews: Record<string, unknown>[] = [];
@@ -142,15 +146,15 @@ function endpoint(
                 },
                 { name: 'poll_command', input: { session_id: sessionId, wait_ms: 4000 } },
               ];
+      const step = sequence?.[results.length];
       const call =
         sequence && !reviewPayload
-          ? sequence[results.length]
+          ? step
             ? {
                 name: 'exec_command',
                 input: {
-                  cmd: sequence[results.length],
+                  ...(typeof step === 'string' ? { cmd: step, ...(workdir && { workdir }) } : step),
                   wait_ms: 4000,
-                  ...(workdir && { workdir }),
                 },
               }
             : undefined
@@ -205,7 +209,7 @@ function endpoint(
   return {
     requests,
     reviews,
-    permissions(value?: RequestedScope & { gui?: true | string }) {
+    permissions(value?: typeof permissions) {
       permissions = value;
     },
     workdir(value?: string) {
@@ -235,7 +239,8 @@ export async function fixture(
     badAsset?: boolean;
     stop?: boolean;
     command?: string;
-    commands?: string[];
+    commands?: (string | { cmd: string })[];
+    office?: { helper: string; bin: string };
     computer?: boolean;
     background?: boolean;
     persistentPermissions?: boolean;
@@ -301,19 +306,16 @@ export async function fixture(
       definitionVersion: '1',
     })),
   };
-  const document =
-    options.desktopCli || options.persistentPermissions
-      ? localModelConfiguration(a.baseURL, {
-          id: 'model',
-          tools: [
-            ...(options.computer ? ['computer.execute'] : []),
-            ...(options.child ? ['task.spawn'] : []),
-            'shell.execute',
-            'shell.read',
-            'shell.stop',
-          ],
-        })
-      : configuration;
+  const document = localModelConfiguration(a.baseURL, {
+    id: 'model',
+    tools: [
+      ...(options.computer ? ['computer.execute'] : []),
+      ...(options.child ? ['task.spawn'] : []),
+      'shell.execute',
+      'shell.read',
+      'shell.stop',
+    ],
+  });
   writeFileSync(configPath, JSON.stringify(document));
   const codexHome = join(root, 'codex-home');
   const sourceHome =
@@ -333,6 +335,9 @@ export async function fixture(
   if (options.desktopCliDigest) writeFileSync(stub, 'never executed');
   const windows = options.desktopCliDigest ? launchIdentity(stub, true) : undefined;
   const hostOptions: Parameters<typeof createDefaultProcessConfiguration>[0] = {
+    ...(options.missing
+      ? { hostConfiguration: { configuration: { tools: configuration.tools } } }
+      : {}),
     ...(options.computer ? { ordinaryHostTools: true as const } : {}),
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
@@ -342,7 +347,14 @@ export async function fixture(
           shell: {
             platform: windows ? ('win32' as const) : ('darwin' as const),
             configurationId: 'qualified-fixture-1',
-            env: { PATH: '/usr/bin:/bin', FIXED_VALUE: 'trusted-fixed' },
+            env: options.office
+              ? {
+                  PATH: options.office.bin + ':/usr/bin:/bin',
+                  KITE_DOCUMENTS_HELPER: options.office.helper,
+                  KITE_DOCUMENTS_BUN: process.execPath,
+                  OFFICECLI_SKIP_UPDATE: '1',
+                }
+              : { PATH: '/usr/bin:/bin', FIXED_VALUE: 'trusted-fixed' },
             supervisorPath:
               windows?.canonical ??
               (options.badAsset ? join(root, 'absent-guardian.js') : built.outputs[0]!.path),
@@ -374,7 +386,9 @@ export async function fixture(
                     ...(options.desktopCli ? { desktopCli: options.desktopCli } : {}),
                     protectedRoots: [],
                     readonlyAssets: [],
-                    runtimeReadOnlyRoots: [],
+                    runtimeReadOnlyRoots: options.office
+                      ? [options.office.bin, join(options.office.helper, '..')]
+                      : [],
                   },
                 }
               : {}),
@@ -389,7 +403,16 @@ export async function fixture(
               workspaceTrust: true,
               revision: 'trusted-shell-fixture',
               allowed: [
-                { kind: 'model' as const, definitionId: 'model', definitionVersion: '1' },
+                {
+                  kind: 'model' as const,
+                  definitionId: routeId('model', 'model'),
+                  definitionVersion: '1',
+                },
+                {
+                  kind: 'model' as const,
+                  definitionId: routeId('model', 'local-B'),
+                  definitionVersion: '1',
+                },
                 ...['shell.execute', 'shell.read', 'shell.stop']
                   .filter((id) => options.deny !== 'tool' || id !== 'shell.execute')
                   .map((id) => ({
@@ -449,6 +472,7 @@ export async function fixture(
                 // Durable sequence gap models a child with more local history than its root.
                 const db = new Database(profile.databasePath);
                 try {
+                  db.run('PRAGMA busy_timeout=3000');
                   db.run('UPDATE session SET next_seq=next_seq+100 WHERE id=?', [
                     context.sessionId,
                   ]);
@@ -511,7 +535,7 @@ export async function fixture(
     workspace,
     a,
     b,
-    configuration,
+    configuration: document,
     configPath,
     runtime,
     store,

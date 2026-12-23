@@ -1,6 +1,5 @@
 import { sealCompressor } from '../context';
 import type { StandaloneScope } from '../execution';
-import { defaultAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
 import type { Extension } from '../extensions';
 import { canonicalJson } from '../json';
 import {
@@ -17,9 +16,9 @@ import {
   type RunBinding,
   type RunConfiguration,
   type RunExecutionCheckpoint,
-  sealAuthorizationCheck,
   sealExtension,
   sealSources,
+  validateLegacyChecker,
 } from './contracts';
 import type { AgentRuntime } from './core';
 
@@ -137,7 +136,7 @@ export async function resumeRun(
         resolved?.modelHiddenToolIds,
         resolved?.toolBehaviors,
       );
-      const checker = sealAuthorizationCheck(resolved?.authorizationCheck ?? this.defaultChecker);
+      validateLegacyChecker(resolved?.authorizationCheck);
       const snapshot = resolved?.snapshot ?? null;
       const configuration = this.configurationSnapshot(
         modelId,
@@ -145,14 +144,7 @@ export async function resumeRun(
           ...(snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
             ? snapshot
             : { value: snapshot }),
-          authorizationCheck: checker
-            ? {
-                id: checker.id,
-                version: checker.version,
-                modelId: checker.modelId,
-                timeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
-              }
-            : null,
+          authorizationCheck: null,
         },
         catalogue.definitions,
         resolved?.maxConcurrentSubagents,
@@ -160,7 +152,6 @@ export async function resumeRun(
         catalogue.extensions,
         resolved?.permissions,
         catalogue.toolBehaviors,
-        checker,
         this.sealedSessionChildCapacity(state.run.configuration),
       );
       let permissions = resolved?.permissions;
@@ -239,7 +230,6 @@ export async function resumeRun(
         conditions: resolved?.conditions,
         initializeRequirements:
           resolved?.initializeRequirements ?? this.options.initializeRunRequirements,
-        authorizationCheck: checker,
         readStepCapabilities,
         nativeWebSearch: resolved?.nativeWebSearch,
         afterTurn: resolved?.afterTurn ?? this.options.afterTurn,
@@ -868,7 +858,6 @@ export async function resumeJobReport(
       let binding: Partial<RunBinding> = {
         afterTurn: this.options.afterTurn,
         compressor: sealCompressor(this.options.compressor),
-        authorizationCheck: this.defaultChecker,
         initializeRequirements: this.options.initializeRunRequirements,
       };
       if (this.options.resolveRecoveryRunConfiguration) {
@@ -894,6 +883,7 @@ export async function resumeJobReport(
           resolved.toolBehaviors,
         );
         snapshot = structuredClone(resolved.snapshot);
+        validateLegacyChecker(resolved.authorizationCheck);
         binding = {
           ...binding,
           modelHiddenToolIds:
@@ -906,29 +896,18 @@ export async function resumeJobReport(
           nativeWebSearch: resolved.nativeWebSearch,
           afterTurn: resolved.afterTurn ?? binding.afterTurn,
           compressor: sealCompressor(resolved.compressor ?? binding.compressor),
-          authorizationCheck: sealAuthorizationCheck(
-            resolved.authorizationCheck ?? this.defaultChecker,
-          ),
         };
       } else if (this.options.resolveRunConfiguration) {
         throw new AgentError('report_recovery_binding_unavailable');
       }
       if (!model) throw new AgentError('report_recovery_binding_unavailable');
-      const checker = binding.authorizationCheck;
       const configuration = this.configurationSnapshot(
         modelId,
         {
           ...(snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
             ? snapshot
             : { value: snapshot }),
-          authorizationCheck: checker
-            ? {
-                id: checker.id,
-                version: checker.version,
-                modelId: checker.modelId,
-                timeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
-              }
-            : null,
+          authorizationCheck: null,
         },
         catalogue.definitions,
         limit,
@@ -936,7 +915,6 @@ export async function resumeJobReport(
         catalogue.extensions,
         binding.permissions,
         catalogue.toolBehaviors,
-        checker,
         this.sealedSessionChildCapacity(parent.configuration),
       );
       if (canonicalJson(configuration) !== canonicalJson(parent.configuration))

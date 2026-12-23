@@ -21,12 +21,7 @@ import {
   sameCapability,
   selectedApprovalOption,
 } from '../permission-grants';
-import type {
-  AutoAuthorizationEvidence,
-  ExecutionAdmission,
-  ReadAuthorizationCheckInput,
-  Store,
-} from '../storage/port';
+import type { AutoAuthorizationEvidence, ExecutionAdmission, Store } from '../storage/port';
 import {
   AgentError,
   type ExecutionRecord,
@@ -37,11 +32,9 @@ import {
   type RequirementEvaluation,
   type RequirementRef,
 } from '../storage/types';
-import { AuthorizationCheckUnavailableError } from './authorization-check-feedback';
 import {
   type AuthorizationChangeWait,
   AuthorizationRefreshRequired,
-  FileEditBatchRequiresIndependentReview,
   modeControlsChanged,
 } from './authorization-refresh';
 import {
@@ -49,23 +42,6 @@ import {
   independentRead,
   type ToolDispatchAdmission,
 } from './tool-dispatch-admission';
-
-function handoffDetail(reason: string | undefined) {
-  switch (reason) {
-    case 'payload':
-      return '请确认命令要发送的文件和内容。';
-    case 'recipient':
-      return '请确认接收数据的服务和账号。';
-    case 'target':
-      return '请确认命令实际操作的目标和范围。';
-    case 'side_effects':
-      return '请确认命令附带的其他操作。';
-    case 'authority':
-      return '请确认本次操作是否在你的授权范围内。';
-    default:
-      return undefined;
-  }
-}
 
 /** Compose only from the trusted policy portion, never from model-supplied tool input.
  * The durable option label is visible on every surface before the choice is made. */
@@ -179,13 +155,7 @@ export interface InteractionScope {
     decision: PermissionDecision,
     parentExecutionId: string | null,
   ) => Promise<AutoAuthorizationEvidence | null>;
-  previousCheck?: ReadAuthorizationCheckInput;
   previousPolicy?: PermissionDecision;
-  check?: (
-    decision: PermissionDecision,
-    signal: AbortSignal,
-    verifyFreshReview: (signal: AbortSignal) => Promise<void>,
-  ) => Promise<ReadAuthorizationCheckInput | AutoAuthorizationEvidence | null>;
   expectedStoreId: string;
   owner: OwnerRef;
   executionId: string;
@@ -218,6 +188,14 @@ export class InteractionGate {
     this.store = store;
     this.permissions = permissions;
     this.waitForChange = waitForChange;
+  }
+
+  private async currentDecision(request: AuthorizationRequest) {
+    const decision = await this.permissions.authorize(request);
+    // Old injected policies cannot convert a missing checker into a grant
+    // or use a persisted model answer to satisfy a fresh execution.
+    if (decision.check) throw publicDenial('authorization_check_unavailable');
+    return decision;
   }
 
   private async changes(cursor: string, signal: AbortSignal) {
@@ -270,7 +248,7 @@ export class InteractionGate {
       // defer steer there; stale completion decisions leave their resource wait.
       await scope.checkpoint?.();
       await scope.checkFreshness?.();
-      const current = await this.permissions.authorize(request);
+      const current = await this.currentDecision(request);
       if (current.revision !== decision.revision) {
         if (modeControlsChanged(decision.controlReads, current.controlReads))
           throw new AuthorizationRefreshRequired();
@@ -327,26 +305,6 @@ export class InteractionGate {
     } catch (cause) {
       if (!(cause instanceof AuthorizationRefreshRequired)) throw cause;
     }
-  }
-
-  private async invalidateCheck(
-    scope: InteractionScope,
-    previous: PermissionDecision | undefined,
-    current: PermissionDecision,
-    checkExecutionId?: string,
-  ): Promise<never> {
-    if (!previous || !modeControlsChanged(previous.controlReads, current.controlReads))
-      throw new AgentError('authorization_check_binding_changed');
-    await this.store.invalidateAuthorizationCheck({
-      expectedStoreId: scope.expectedStoreId,
-      owner: scope.owner,
-      executionId: scope.executionId,
-      checkExecutionId,
-      previousPolicyRevision: previous.revision,
-      policyRevision: current.revision,
-      controlReads: current.controlReads,
-    });
-    throw new AuthorizationRefreshRequired();
   }
 
   private async pause(signal: AbortSignal): Promise<void> {
@@ -430,7 +388,7 @@ export class InteractionGate {
         return await this.authorizeOnce(scope, request, source);
       } catch (error) {
         if (!(error instanceof AuthorizationRefreshRequired) || scope.final) throw error;
-        scope = { ...scope, previousCheck: undefined, previousPolicy: undefined };
+        scope = { ...scope, previousPolicy: undefined };
       }
     }
   }
@@ -445,7 +403,7 @@ export class InteractionGate {
     const proof = 'proof' in prepared ? prepared.proof : undefined;
     const binding = proof?.binding ?? ('binding' in prepared ? prepared.binding : undefined)!;
     const checkPolicy = async (decision: PermissionDecision): Promise<void> => {
-      if (!decision.allowed && !decision.approval && !decision.check)
+      if (!decision.allowed && !decision.approval)
         throw publicDenial(decision.reason ?? 'permission_denied');
       if (
         !(await consumesExecutionConfirmation(this.permissions, request, decision, binding.owner))
@@ -561,7 +519,7 @@ export class InteractionGate {
         checkpoint: async () => {
           await scope.checkpoint?.();
           await scope.checkFreshness?.();
-          const current = await this.permissions.authorize(request);
+          const current = await this.currentDecision(request);
           await checkPolicy(current);
         },
       },
@@ -571,7 +529,7 @@ export class InteractionGate {
     if (interaction.answer?.kind !== 'approval' || interaction.answer.decision !== 'approve')
       throw new AgentError('approval_denied');
     if (interaction.answer.optionId !== 'once') throw new AgentError('interaction_answer_invalid');
-    const current = await this.permissions.authorize(request);
+    const current = await this.currentDecision(request);
     await checkPolicy(current);
     const accepted = await this.accept(scope, interaction);
     return {
@@ -599,7 +557,7 @@ export class InteractionGate {
     const admissionRevision = scope.readAdmission?.read?.revision;
     const cursor = (await this.store.getMetadata()).lastChangeCursor;
     scope.onAdmissionPhase?.('policyStarted');
-    let decision = await this.permissions.authorize(request);
+    let decision = await this.currentDecision(request);
     scope.onAdmissionPhase?.('policyReturned');
     scope.signal.throwIfAborted();
     const execution = await this.store.readExecutionAdmission(scope.executionId);
@@ -617,7 +575,7 @@ export class InteractionGate {
         // A preceding approval may outlive this speculative policy observation.
         // Re-enter the normal gate after it settles, before opening any interaction.
         await scope.readAdmission.wait();
-        if (decision.check || decision.approval || execution.interactionBinding)
+        if (decision.approval || execution.interactionBinding)
           return this.authorizeOnce({ ...scope, readAdmission: undefined }, request, source);
       }
       scope.signal.throwIfAborted();
@@ -626,15 +584,13 @@ export class InteractionGate {
       scope.onDirectRead &&
       !execution.interactionBinding &&
       !scope.executionConfirmation &&
-      !scope.previousCheck &&
       !scope.previousPolicy &&
       (request.kind === 'tool' || request.kind === 'job') &&
       canCommitShellRead(decision, request.kind, request.sessionId);
     if (scope.onDirectRead && !deferFreshness) await scope.checkFreshness?.();
-    if (scope.fileEditBatch && decision.check) throw new FileEditBatchRequiresIndependentReview();
     const confirmation =
       scope.executionConfirmation ??
-      (decision.allowed || decision.approval || decision.check
+      (decision.allowed || decision.approval
         ? await scope.prepareExecutionConfirmation?.(execution)
         : null);
     scope.signal.throwIfAborted();
@@ -661,24 +617,6 @@ export class InteractionGate {
       (o) => !isShellHandoffContract(o.contractId),
     );
     let reusableGrant: GrantUse | null = null;
-    let originalRawReview: string | undefined;
-    const reviewWithGrant = (current: PermissionDecision, grant: GrantUse): PermissionDecision => {
-      const binding = grant.offer.policyBindings.find((binding) =>
-        sameCapability(binding.capability, request),
-      );
-      if (!binding) throw new AgentError('permission_grant_changed');
-      if (!current.check) return current;
-      return {
-        ...current,
-        check: {
-          ...current.check,
-          requireApproval:
-            execution.interactionBinding && scope.previousCheck
-              ? scope.previousCheck.requireApproval === true
-              : (binding.requireApproval ?? current.check.requireApproval) === true,
-        },
-      };
-    };
     if (
       (!execution.interactionBinding || previous?.grant) &&
       !decision.allowed &&
@@ -694,58 +632,9 @@ export class InteractionGate {
           sameCapability(binding.capability, request),
         );
         if (!binding) throw new AgentError('permission_grant_changed');
-        if (
-          !execution.interactionBinding &&
-          binding.satisfiesCheck &&
-          !(binding.requireApproval ?? decision.check?.requireApproval)
-        ) {
-          const { check: _check, approval: _approval, ...rest } = decision;
-          return { ...rest, allowed: true, grant: reusableGrant };
-        }
-        if (decision.check) originalRawReview = canonicalJson(decision.check as unknown as Json);
-        decision = reviewWithGrant(decision, reusableGrant);
-        if (!execution.interactionBinding && !decision.check)
+        if (!execution.interactionBinding)
           return { ...decision, allowed: true, grant: reusableGrant };
       }
-    }
-    if (
-      !execution.interactionBinding &&
-      previous?.policyEvidenceId &&
-      decision.check &&
-      previous.revision === decision.revision &&
-      (await semanticDigest(previous.check?.request ?? null)) ===
-        (await semanticDigest(decision.check.request))
-    )
-      return {
-        ...decision,
-        allowed: true,
-        policyEvidenceId: previous.policyEvidenceId,
-        ...(reusableGrant ? { grant: reusableGrant } : {}),
-        ...(previous.materialReviewed ? { materialReviewed: true as const } : {}),
-        ...(previous.snapshot ? { snapshot: previous.snapshot } : {}),
-      };
-    let reference = scope.previousCheck;
-    let policyEvidence: AutoAuthorizationEvidence | undefined;
-    let checkedGrant: string | undefined;
-    let reviewerHandoff = false;
-    let handoff: string | undefined;
-    let materialReviewed = false;
-    if (
-      reference &&
-      (reference.policyRevision !== decision.revision ||
-        !decision.check ||
-        (reference.requireApproval === true) !== (decision.check.requireApproval === true) ||
-        (reference.requestBody?.reference.hash ?? (await semanticDigest(reference.request))) !==
-          (await semanticDigest(decision.check.request)))
-    ) {
-      if (modeControlsChanged(scope.previousPolicy?.controlReads, decision.controlReads))
-        await this.invalidateCheck(
-          scope,
-          scope.previousPolicy,
-          decision,
-          reference.checkExecutionId,
-        );
-      throw new AgentError('authorization_check_binding_changed');
     }
     if (!execution.interactionBinding && decision.allowed) {
       if (deferFreshness) scope.onDirectRead?.();
@@ -762,249 +651,7 @@ export class InteractionGate {
         return { ...decision, allowed: true, policyEvidenceId: inherited.policyEvidenceId };
     }
     if (request.kind === 'model') throw new AgentError('permission_denied', decision.reason);
-    if (decision.check?.modelOnly && decision.check.requireApproval)
-      throw publicDenial('approval_required');
-    if (
-      decision.check &&
-      (!execution.interactionBinding || decision.check.requireApproval || reference)
-    ) {
-      if (!reference && scope.check && !scope.final) {
-        const controller = new AbortController();
-        const abort = () => controller.abort(scope.signal.reason);
-        scope.signal.addEventListener('abort', abort, { once: true });
-        if (scope.signal.aborted) abort();
-        const expectedReview = decision;
-        const expectedGrant = reusableGrant;
-        const verifyFreshReview = async (signal: AbortSignal) => {
-          signal.throwIfAborted();
-          let current = await this.permissions.authorize({ ...request, signal });
-          if (expectedGrant) {
-            // Never let a grant's projection hide changes in the raw policy decision.
-            if (
-              !current.check ||
-              canonicalJson(current.check as unknown as Json) !== originalRawReview
-            )
-              throw new AgentError('context_refresh_required');
-            // A saved reference alone is not authority: resolve the exact still-applicable
-            // grant again under the current policy before comparing effective review requests.
-            const currentGrant =
-              !current.allowed && current.grantOffers?.length
-                ? await this.store.getPermissionGrant({
-                    expectedStoreId: scope.expectedStoreId,
-                    executionId: scope.executionId,
-                    offers: current.grantOffers,
-                  })
-                : null;
-            if (
-              !currentGrant ||
-              canonicalJson(currentGrant as unknown as Json) !==
-                canonicalJson(expectedGrant as unknown as Json)
-            )
-              throw new AgentError('context_refresh_required');
-            current = reviewWithGrant(current, currentGrant);
-          }
-          signal.throwIfAborted();
-          if (
-            current.revision !== expectedReview.revision ||
-            canonicalJson((current.check ?? null) as unknown as Json) !==
-              canonicalJson(expectedReview.check as unknown as Json)
-          )
-            throw new AgentError('context_refresh_required');
-        };
-        try {
-          scope.onAdmissionPhase?.('reviewStarted');
-          const reviewed =
-            (await Promise.race([
-              scope.check(decision, controller.signal, verifyFreshReview),
-              this.policyChanged(
-                { ...scope, signal: controller.signal },
-                { ...request, signal: controller.signal },
-                decision,
-                cursor,
-              ),
-            ])) ?? undefined;
-          scope.onAdmissionPhase?.('reviewReturned');
-          if (reviewed && 'policyEvidenceId' in reviewed) policyEvidence = reviewed;
-          else reference = reviewed;
-        } catch (error) {
-          if (error instanceof AuthorizationRefreshRequired)
-            await this.invalidateCheck(scope, decision, await this.permissions.authorize(request));
-          throw error;
-        } finally {
-          controller.abort();
-          scope.signal.removeEventListener('abort', abort);
-        }
-      }
-      if (policyEvidence) {
-        let current = await this.permissions.authorize(request);
-        if (reusableGrant && current.check) {
-          const binding = current.grantOffers
-            ?.find((offer) => offer.scopeDigest === reusableGrant.offer.scopeDigest)
-            ?.policyBindings.find((binding) => sameCapability(binding.capability, request));
-          if (!binding || binding.reuseRevision !== reusableGrant.reuseRevision)
-            throw new AgentError('permission_grant_changed');
-          current = {
-            ...current,
-            check: {
-              ...current.check,
-              requireApproval:
-                execution.interactionBinding && scope.previousCheck
-                  ? scope.previousCheck.requireApproval === true
-                  : (binding.requireApproval ?? current.check?.requireApproval) === true,
-            },
-          };
-        }
-        scope.signal.throwIfAborted();
-        await scope.checkFreshness?.();
-        if (
-          current.revision !== decision.revision ||
-          !current.check ||
-          current.check.requireApproval
-        )
-          throw new AuthorizationRefreshRequired();
-        return {
-          ...current,
-          allowed: true,
-          policyEvidenceId: policyEvidence.policyEvidenceId,
-          ...(reusableGrant ? { grant: reusableGrant } : {}),
-          ...(policyEvidence.materialReviewed ? { materialReviewed: true as const } : {}),
-          ...(policyEvidence.snapshot ? { snapshot: policyEvidence.snapshot } : {}),
-        };
-      }
-      // Review/human waits are confined to the resource-free authorization phase.
-      if (!reference && scope.final) throw new AgentError('authorization_refresh_required');
-      if (!reference && decision.check.stopOnTimeout && !execution.interactionBinding)
-        throw new AgentError('authorization_check_unavailable');
-      if (reference) {
-        const checkedDecision = decision;
-        decision = await this.permissions.authorize(request);
-        if (reusableGrant && decision.check) {
-          const reusable = decision.grantOffers
-            ?.find((offer) => offer.scopeDigest === reusableGrant.offer.scopeDigest)
-            ?.policyBindings.find((binding) => sameCapability(binding.capability, request));
-          if (!reusable || reusable.reuseRevision !== reusableGrant.reuseRevision)
-            throw new AgentError('permission_grant_changed');
-          decision = {
-            ...decision,
-            check: {
-              ...decision.check,
-              requireApproval:
-                execution.interactionBinding && scope.previousCheck
-                  ? scope.previousCheck.requireApproval === true
-                  : (reusable.requireApproval ?? decision.check?.requireApproval) === true,
-            },
-          };
-        }
-        scope.signal.throwIfAborted();
-        await scope.checkFreshness?.();
-        if (
-          !decision.check ||
-          (reference.requireApproval === true) !== (decision.check.requireApproval === true) ||
-          decision.revision !== reference.policyRevision ||
-          (await semanticDigest(decision.check.request)) !==
-            (reference.requestBody?.reference.hash ?? (await semanticDigest(reference.request)))
-        ) {
-          if (modeControlsChanged(checkedDecision.controlReads, decision.controlReads))
-            await this.invalidateCheck(
-              scope,
-              checkedDecision,
-              decision,
-              reference.checkExecutionId,
-            );
-          throw new AgentError('authorization_check_binding_changed');
-        }
-        const checked = await this.store.getAuthorizationCheck(reference);
-        materialReviewed = checked.materialReviewed === true;
-        // A configured checker that failed technically supplied no human decision.
-        // Settle the undispatched operation so its caller can continue the Agent Loop.
-        if (checked.decision === 'unavailable') {
-          const check = await this.store.getExecution(checked.checkExecutionId);
-          if (!check) throw new AgentError('authorization_check_unverifiable');
-          const timedOut =
-            check.result &&
-            typeof check.result === 'object' &&
-            !Array.isArray(check.result) &&
-            check.result.code === 'authorization_check_timeout';
-          if (decision.check.stopOnTimeout || !timedOut || !decision.check.requireApproval)
-            throw new AuthorizationCheckUnavailableError(
-              checked.checkExecutionId,
-              checked.reason,
-              check.result,
-            );
-          // The review budget never removes an independent human requirement.
-          decision = {
-            ...decision,
-            approval: {
-              ...decision.approval,
-              request: {
-                kind: 'approval_after_check_timeout',
-                checkExecutionId: checked.checkExecutionId,
-                originalRequest: decision.approval?.request ?? null,
-              },
-            },
-          };
-        }
-        if (checked.decision === 'approve_once' && !decision.check?.requireApproval)
-          return {
-            ...(decision.worktreeDecisionSeal
-              ? { worktreeDecisionSeal: decision.worktreeDecisionSeal }
-              : {}),
-            allowed: true,
-            revision: decision.revision,
-            checkExecutionId: checked.checkExecutionId,
-            ...(reusableGrant ? { grant: reusableGrant } : {}),
-            ...(materialReviewed ? { materialReviewed: true as const } : {}),
-            ...(decision.controlReads === undefined ? {} : { controlReads: decision.controlReads }),
-            ...(decision.snapshot === undefined ? {} : { snapshot: decision.snapshot }),
-          } satisfies AcceptedAuthorization;
-        if (checked.decision === 'reject') throw publicDenial(checked.reason, true);
-        if (checked.decision === 'ask_user') {
-          // Only an already-bound historical card can resume its original handoff.
-          if (!execution.interactionBinding || decision.check?.modelOnly)
-            throw publicDenial(checked.reason, true);
-          reviewerHandoff = !decision.check?.requireApproval;
-          if (reviewerHandoff) handoff = handoffDetail(checked.handoffReason);
-        }
-        if (checked.decision === 'approve_once') checkedGrant = checked.checkExecutionId;
-        if (scope.final && !checkedGrant && !execution.interactionBinding)
-          throw new AgentError('authorization_refresh_required');
-      }
-      decision = {
-        ...decision,
-        approval: decision.approval ?? {
-          request: {
-            reason: checkedGrant
-              ? 'authorization_check_requires_user_approval'
-              : 'authorization_check_unavailable',
-            check: reference?.requestBody
-              ? {
-                  kind: 'artifact',
-                  complete: true,
-                  reference: {
-                    id: reference.requestBody.reference.id,
-                    mediaType: reference.requestBody.reference.mediaType,
-                    size: reference.requestBody.reference.size,
-                    scope: reference.requestBody.reference.scope,
-                  },
-                }
-              : decision.check!.request,
-          },
-        },
-      };
-    }
-    if (reusableGrant && !decision.check?.requireApproval && checkedGrant)
-      return {
-        ...decision,
-        allowed: true,
-        grant: reusableGrant,
-        checkExecutionId: checkedGrant,
-        ...(materialReviewed ? { materialReviewed: true as const } : {}),
-      };
-    if (
-      !decision.allowed &&
-      !decision.approval &&
-      !(decision.check && execution.interactionBinding)
-    )
+    if (!decision.allowed && !decision.approval)
       throw publicDenial(decision.reason ?? 'permission_denied');
     if (scope.final && !execution.interactionBinding)
       throw new AgentError('authorization_refresh_required');
@@ -1032,23 +679,8 @@ export class InteractionGate {
             request,
             decision.approval!.request,
             (decision.approval!.options ?? approvalOptions(decision.grantOffers)).filter(
-              (o) =>
-                o.kind === 'once' ||
-                !isShellHandoffContract(o.contractId) ||
-                (reviewerHandoff &&
-                  materialReviewed &&
-                  decision.check?.behavior?.contractRef === 'builtin.shell.risk-and-command'),
+              (option) => option.kind === 'once' || !isShellHandoffContract(option.contractId),
             ),
-          ).map((option) =>
-            handoff && option.kind === 'once'
-              ? {
-                  ...option,
-                  presentation: {
-                    ...option.presentation,
-                    details: [handoff, ...option.presentation.details],
-                  },
-                }
-              : option,
           )) as unknown as Json,
       ...(batchRequest ? { fileEditBatch: batchRequest } : {}),
       definitionId: request.definitionId,
@@ -1078,8 +710,6 @@ export class InteractionGate {
             ...((scope.sealApprovalRequest
               ? await scope.sealApprovalRequest(approvalRequest())
               : approvalRequest()) as Record<string, Json>),
-            // Read-only copy hint bound to the original durable reviewer decision.
-            ...(reviewerHandoff ? { approvalPresentation: 'reviewer_handoff' } : {}),
             ...(decision.controlReads
               ? { approvalControlReads: decision.controlReads as unknown as Json }
               : {}),
@@ -1106,7 +736,7 @@ export class InteractionGate {
         ]);
       } catch (error) {
         if (error instanceof AuthorizationRefreshRequired) {
-          const current = await this.permissions.authorize(request);
+          const current = await this.currentDecision(request);
           await this.refresh(scope, interaction, current);
         }
         throw error;
@@ -1120,9 +750,9 @@ export class InteractionGate {
       // the user's task. Explicit task cancellation uses its own command.
       throw new AgentError('approval_denied');
     }
-    if (waited) decision = await this.permissions.authorize(request);
+    if (waited) decision = await this.currentDecision(request);
     scope.signal.throwIfAborted();
-    if (!decision.allowed && !decision.approval && !decision.check)
+    if (!decision.allowed && !decision.approval)
       throw publicDenial(decision.reason ?? 'permission_denied');
     if (decision.revision !== interaction.policyRevision)
       await this.refresh(scope, interaction, decision);
@@ -1200,8 +830,6 @@ export class InteractionGate {
       decisionRevision: accepted.acceptedDecisionRevision!,
       ...(decision.controlReads === undefined ? {} : { controlReads: decision.controlReads }),
       ...(decision.snapshot === undefined ? {} : { snapshot: decision.snapshot }),
-      ...(checkedGrant ? { checkExecutionId: checkedGrant } : {}),
-      ...(materialReviewed ? { materialReviewed: true as const } : {}),
     } satisfies AcceptedAuthorization;
   }
 
@@ -1220,7 +848,7 @@ export class InteractionGate {
       if (!execution) throw new AgentError('execution_not_found');
       const observePermission = async (): Promise<InformationPermissionStamp> => {
         scope.signal.throwIfAborted();
-        const decision = await this.permissions.authorize({
+        const decision = await this.currentDecision({
           kind: execution.kind,
           sessionId: execution.sessionId,
           runId: execution.runId,
@@ -1231,7 +859,7 @@ export class InteractionGate {
           signal: scope.signal,
         });
         scope.signal.throwIfAborted();
-        if (!decision.allowed && !decision.approval && !decision.check)
+        if (!decision.allowed && !decision.approval)
           throw new AgentError('information_permission_denied');
         return {
           revision: decision.revision,

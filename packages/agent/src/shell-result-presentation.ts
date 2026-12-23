@@ -49,7 +49,11 @@ function shellFailureGuidance(operation: ExecutionRecord, observed: Record<strin
     (scope.network !== 'none' && scope.network !== 'internet')
   )
     return;
-  const applied = `The command ran with filesystem:${JSON.stringify(scope.filesystem)} and network:${JSON.stringify(scope.network)}.`;
+  const applied =
+    scope.backend === 'macos-seatbelt' &&
+    (scope.networkAccess === 'public' || scope.networkAccess === 'localhost')
+      ? `The command ran with ${scope.networkAccess === 'public' ? 'public HTTPS proxy access' : 'loopback connections only, without listeners'}.`
+      : `The command ran with filesystem:${JSON.stringify(scope.filesystem)} and network:${JSON.stringify(scope.network)}.`;
   const original = object(object(observed.result)?.details);
   if (
     scope.backend === 'macos-gui-user-process' &&
@@ -82,7 +86,7 @@ function shellFailureGuidance(operation: ExecutionRecord, observed: Record<strin
     return `${applied} Verify the original process cleanup and saved effects before requesting another execution.`;
   if (scope.backend !== 'windows-restricted-token-job' || scope.filesystem !== 'workspace_write')
     return applied;
-  return `${applied} Check saved effects first. Request filesystem:"full_access" through the normal approval flow for the necessary command only if the diagnostics confirm that the workspace scope blocked a required helper or local named pipe. Use network:"none" for file work and local named-pipe IPC. Request authorized network:"internet" for required network access, including localhost.`;
+  return `${applied} Check saved effects first. Prefer a single-process alternative if the diagnostics confirm a blocked helper or named pipe. Omit access for local files or named pipes. Use access.network for necessary authorized network connections, including localhost.`;
 }
 
 type ShellResultInput = {

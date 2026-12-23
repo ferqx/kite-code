@@ -161,7 +161,8 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
             ),
           ).toBe(true);
           expect(f.browserRequests).toEqual([]);
-          expect(f.bindings.every((binding) => binding.checkerTimeout === 8000)).toBe(true);
+          expect(f.bindings.length).toBeGreaterThan(1);
+          expect(f.requests.every((r) => r.tools.length > 0)).toBeTrue();
         } finally {
           await f?.close();
           rmSync(root, { recursive: true, force: true });

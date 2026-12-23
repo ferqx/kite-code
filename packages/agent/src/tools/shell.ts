@@ -13,6 +13,7 @@ import type {
 } from '../extensions';
 import { canonicalJson } from '../json';
 import { modelCursor, readModelCursor } from '../model-cursor';
+import { accessSchema } from '../shell-access';
 import {
   parseShellCommandInput,
   shellGuiSchema,
@@ -304,7 +305,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
   const scopeGuidance = options.windowsNativeGitBash
     ? ' Eligible Auto calls use restricted workspace execution. Calls that require the installed Git Bash with ordinary Windows user file and network access follow the authorization policy for that scope.'
     : options.permissionsSchema
-      ? ' Choose the filesystem request before composing the command. Authorization and host limits determine the effective scope. Before requesting wider access, verify the cause and any prior effects.'
+      ? ' Omit access for ordinary workspace work. Declare special needs only when necessary. Check prior effects before retrying.'
       : '';
   const windowsGuidance = options.windows
     ? [
@@ -320,10 +321,6 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         .filter(Boolean)
         .join(' ')
     : '';
-  const windowsFilesystemGuidance =
-    options.windows && !options.windowsNativeGitBash
-      ? ' On Windows, request full_access for a required native helper when its startup or bidirectional local named pipe needs that scope, even for a workspace file.'
-      : '';
   const outputGuidance = options.outputCollection
     ? 'KITE_OUTPUT_DIR belongs to the current Job. Use KITE_SCRATCH_DIR when available for intermediate files across calls. Never stage a scratch path. Keep the verified final file in the workspace or user-requested destination. If KITE_DOCUMENTS_BUN and KITE_DOCUMENTS_HELPER are available, the helper can publish a saved file using stage --input <saved-file> in a separate command after validation. Keep document creation, validation, and other shell commands out of that delivery invocation. It copies the saved file into KITE_OUTPUT_DIR and returns its actual absolutePath and a Markdown-ready absolute path in markdownTarget. Report the saved location with [filename](<markdownTarget>), using that value exactly. Otherwise resolve the actual absolute path in Shell before reporting it and copy the saved file to KITE_OUTPUT_DIR. Files from a failed Job are not delivered.'
     : '';
@@ -393,24 +390,15 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         ...(options.permissionsSchema
           ? {
               permissions: options.permissionsSchema,
-              filesystem: {
-                enum: ['workspace_write', 'full_access'],
-                description: options.windowsNativeGitBash
-                  ? 'Use "workspace_write" for local workspace commands. Eligible Auto calls with network "none" enforce this write scope. The installed Git Bash uses ordinary user file access when that scope is authorized.'
-                  : `Local commands, including skill discovery, validation, and delivery, normally use "workspace_write". Request "full_access" only when an authorized operation needs access outside that scope. Loading a skill does not grant broader access.${windowsFilesystemGuidance}`,
-              },
-              network: {
-                enum: ['none', 'internet'],
-                description: options.windowsNativeGitBash
-                  ? 'Use "none" for local workspace work. Restricted execution uses offline environment hints. Installed Git Bash uses normal user network access when that scope is authorized.'
-                  : 'Set "none" for local file work and local named-pipe IPC, including when requesting full_access. Set "internet" for required, authorized network access, including localhost, 127.0.0.1, ::1, LAN and the Internet.',
-              },
+              access: accessSchema(!!options.windows),
+              filesystem: { enum: ['workspace_write', 'full_access'] },
+              network: { enum: ['none', 'internet'] },
               ...(foreground && options.macosGui
                 ? {
                     gui: {
                       ...shellGuiSchema,
                       description:
-                        'For a user-requested macOS graphical program or test, give the application name shown during approval, such as "Electron". Also request filesystem:"full_access" and network:"internet". The command specifies what runs. Request session consent for the named application. Unverified graphical commands require separate consent for each distinct command. Omit gui for non-graphical commands. Approved commands run with the logged-in user’s native access.',
+                        'For a user-requested macOS graphical program or test, give the application name shown during approval, such as "Electron". Omit access for GUI commands. The command specifies what runs. Request session consent for the named application. Unverified graphical commands require separate consent for each distinct command. Omit gui for non-graphical commands. Approved commands run with the logged-in user’s native access.',
                     },
                   }
                 : {}),
@@ -443,7 +431,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
       return {
         outcome: 'failed',
         content:
-          'invalid_shell_arguments: No command was started. Use valid independent filesystem/network requests, do not mix them with legacy permissions, and do not combine background:true with a foreground execution deadline.',
+          'invalid_shell_arguments: No command was started. Use only the available access fields, and do not combine background:true with a foreground execution deadline.',
         details: { code: 'invalid_shell_arguments' },
       };
     const presentation = (await options.classifyPresentation?.(command)) ?? 'standalone';
@@ -458,6 +446,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           input: {
             command,
             ...(parsed.workdir ? { workdir: parsed.workdir } : {}),
+            ...(parsed.access ? { access: parsed.access } : {}),
             ...(parsed.permissions !== undefined ? { permissions: parsed.permissions } : {}),
             ...(parsed.guiApplicationName ? { gui: parsed.guiApplicationName } : {}),
           },
@@ -515,6 +504,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           snakeCase: true,
           parameterNames: { command: 'cmd', yield_time_ms: 'wait_ms' },
           inputSchema: schema(true),
+          legacyParameters: ['filesystem', 'network'],
           omitParameters: [
             'key',
             'permissions',
@@ -549,7 +539,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
             return {
               outcome: 'failed',
               content:
-                'invalid_shell_arguments: No command was started. Check the current tool schema and supply valid independent filesystem and network values.',
+                'invalid_shell_arguments: No command was started. Check the current tool schema and declare only the necessary access.',
               details: { code: 'invalid_shell_arguments' },
             };
           const launched = await launch(input, context, 'execute');

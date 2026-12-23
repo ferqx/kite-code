@@ -32,7 +32,7 @@ export default {
   'loadCompleteAttachment': '讀取完整附件',
   'cancelLoading': '取消讀取附件',
   'requestApproval': '工作區內修改',
-  'automaticReview': '自動審核',
+  'automaticReview': '自動執行',
   'fullAccess': '完整存取',
   'applicationUnconfirmedCheckTheOriginalReceiptOr':
     '未確認應用。保留原選擇；請核對原回執，或重新讀取后再明確選擇。',

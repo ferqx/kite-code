@@ -24,6 +24,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { readBusinessRunInputs } from '../../src/planning-configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const intent = {
@@ -124,20 +125,27 @@ async function fixture(
     },
   };
   const configuration = {
-    modelId: 'local',
-    models: [
-      {
-        id: 'local',
-        provider: 'compatible',
-        model: 'local',
+    providers: {
+      local: {
+        type: 'openai-compatible',
         baseURL: `http://127.0.0.1:${provider.port}/v1`,
         credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
+        models: { local: {} },
       },
-    ],
-    tools: [
-      { id: 'files.read', definitionVersion: '5' },
-      { id: 'files.write', definitionVersion: '3' },
-    ],
+    },
+    agent: {
+      model: 'local:local',
+      tools: {
+        mode: 'selected',
+        include: [
+          'planning.write',
+          'planning.update',
+          'planning.review',
+          'files.read',
+          'files.write',
+        ],
+      },
+    },
   };
   const configurationPath = join(profile.profilePath, 'config.jsonc');
   writeFileSync(configurationPath, JSON.stringify(configuration));
@@ -166,7 +174,7 @@ async function fixture(
         workspaceTrust: trusted,
         revision: `current-policy-${revision}`,
         allowed: [
-          { kind: 'model', definitionId: 'local', definitionVersion: '1' },
+          { kind: 'model', definitionId: routeId('local', 'local'), definitionVersion: '1' },
           { kind: 'tool', definitionId: 'files.read', definitionVersion: '5' },
           { kind: 'tool', definitionId: 'files.write', definitionVersion: '3' },
           ...['planning.read', 'planning.write', 'planning.review', 'planning.update'].map(
@@ -879,7 +887,7 @@ test('interactive Plan settles conversation and keeps a draft incomplete without
   }
 }, 20000);
 
-test('Auto Markdown selects the latest approved plan in the current history, including after rewind', async () => {
+test('Auto keeps plan decisions separate from external file consent across drafts and rewind', async () => {
   const f = await fixture(async (step, f): Promise<Call> => {
     const selected = f.workId;
     if (selected === 'after-draft' || selected === 'after-rewind')
@@ -935,35 +943,30 @@ test('Auto Markdown selects the latest approved plan in the current history, inc
   });
   try {
     await f.policy('auto');
-    const currentReviewPlan = () => {
-      const body = (f.reviews.at(-1)?.messages as { role: string; content: string }[]).find(
-        (message) => message.role === 'user',
-      )!.content;
-      return body
-        .split('## Latest Approved Execution Plan\n')[1]!
-        .split('## Current Approval Constraints')[0]!;
+    const confirmWrite = async (id: string) => {
+      const card = await f.card('approval');
+      expect(card.definitionId).toBe('files.write');
+      expect(existsSync(join(f.root, id + '.txt'))).toBeFalse();
+      await f.client.answerInteraction('s', card.id, {
+        expectedStoreId: f.expectedStoreId,
+        commandId: 'confirm-' + id,
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
+      expect((await f.done()).status).toBe('completed');
+      expect(existsSync(join(f.root, id + '.txt'))).toBeTrue();
+      expect(f.reviews).toHaveLength(0);
     };
     for (const id of ['first-plan', 'second-plan']) {
       await f.submit(id);
-      const approval = await f.approvePlan();
-      expect((await f.done()).status).toBe('completed');
-      const planSection = currentReviewPlan();
-      expect(planSection).toContain(`Approval record ${JSON.stringify(approval.id)}`);
-      expect(planSection).toContain(`> Approved body for ${id}`);
-      expect(planSection.match(/^- Plan ID /gm)).toHaveLength(1);
-      if (id === 'second-plan') expect(planSection).not.toContain('first-plan');
+      await f.approvePlan();
+      await confirmWrite(id);
     }
-    expect(f.reviews).toHaveLength(2);
-    const latestApproved = currentReviewPlan();
     await f.submit('unapproved-draft');
     await f.done();
     expect((await f.record('plan.current'))?.value).toMatchObject({ planId: 'unapproved-draft' });
-    expect(f.reviews).toHaveLength(2);
     await f.submit('after-draft', false);
-    expect((await f.done()).status).toBe('completed');
-    expect(f.reviews).toHaveLength(3);
-    expect(currentReviewPlan()).toBe(latestApproved);
-
+    await confirmWrite('after-draft');
     const firstRun = (await f.store.getView('s')).runs.find(
       (run) => run.originCommandId === 'first-plan',
     )!;
@@ -979,17 +982,7 @@ test('Auto Markdown selects the latest approved plan in the current history, inc
       boundary: { messageId: checkpoint.id, seq: checkpoint.seq },
     });
     await f.submit('after-rewind', false);
-    expect((await f.done()).status).toBe('completed');
-    expect(f.reviews).toHaveLength(4);
-    const planSection = currentReviewPlan();
-    expect(planSection).toContain('> Approved body for first-plan');
-    expect(planSection).not.toContain('second-plan');
-    expect(planSection.match(/^- Plan ID /gm)).toHaveLength(1);
-    const raw = (f.reviews.at(-1)!.messages as { role: string; content: string }[]).find(
-      (message) => message.role === 'user',
-    )!.content;
-    expect(raw).toContain('> New task: first-plan');
-    expect(raw).not.toContain('> New task: second-plan');
+    await confirmWrite('after-rewind');
     expect(
       (await f.store.listMessages('s')).some(
         (message) => message.content === 'New task: second-plan',
@@ -1031,14 +1024,7 @@ test('plan approval never overrides newly current Auto human decision or trust d
     });
     expect((await f.done()).status).toBe('failed');
     expect(existsSync(join(f.workspace, 'after.txt'))).toBe(false);
-    expect(f.reviews).toHaveLength(1);
-    const reviewMessage = (f.reviews[0]!.messages as { role: string; content: string }[]).find(
-      (message) => message.role === 'user',
-    );
-    expect(reviewMessage).toBeDefined();
-    const payload = fixtureReviewRequest(reviewMessage!.content);
-    expect(payload.purpose).toBe('authorization_check');
-    expect(payload.target.definitionId).toBe('files.write');
+    expect(f.reviews).toHaveLength(0);
   } finally {
     release();
     await f.close();

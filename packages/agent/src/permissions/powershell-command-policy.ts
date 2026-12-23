@@ -68,6 +68,9 @@ foreach ($node in $nodes) {
                 }
             )
             $commands.Add(@{ name = $node.GetCommandName(); arguments = $arguments;
+                statement = $node.Extent.Text;
+                standalone = $node.Parent -is [System.Management.Automation.Language.PipelineAst] -and
+                    $node.Parent.Parent -eq $root.EndBlock -and $node.Parent.Extent.Text -ceq $node.Extent.Text;
                 bareStatement = $node.Parent -is [System.Management.Automation.Language.PipelineAst] -and
                     $node.Parent.PipelineElements.Count -eq 1 -and $node.Redirections.Count -eq 0;
                 piped = $node.Parent -is [System.Management.Automation.Language.PipelineAst] -and $node.Parent.PipelineElements[0] -ne $node })
@@ -95,6 +98,8 @@ type Invocation = {
   arguments: Argument[];
   piped: boolean;
   bareStatement: boolean;
+  standalone: boolean;
+  statement: string;
 };
 type Syntax = {
   valid: boolean;
@@ -511,6 +516,11 @@ export interface PowerShellClassification extends PowerShellAssessment {
   readonly usesRipgrep?: true;
   readonly pinRipgrep?: 'command' | 'script';
   readonly gitQuery?: readonly string[];
+  readonly gitSteps?: readonly {
+    command: string;
+    argv?: readonly string[];
+    query?: readonly string[];
+  }[];
   readonly officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
 }
 
@@ -564,6 +574,30 @@ export function createPowerShellCommandPolicy(
       let pinRipgrep = false;
       let usesRipgrep = false;
       let gitQuery: readonly string[] | undefined;
+      const batch =
+        syntax.simple &&
+        syntax.commands.length > 1 &&
+        syntax.commands.length <= 16 &&
+        syntax.redirects.length === 0 &&
+        syntax.commands.every(
+          (c) =>
+            c.standalone &&
+            c.bareStatement &&
+            c.name &&
+            [
+              'git',
+              'git.exe',
+              'get-location',
+              'get-childitem',
+              'get-content',
+              'write-output',
+              'get-item',
+            ].includes(c.name.toLowerCase()),
+        );
+      const approvedGit = new Map<
+        Invocation,
+        { argv: readonly string[]; query: readonly string[] }
+      >();
       for (const invocation of syntax.commands) {
         if (!invocation.name) {
           uncertain = true;
@@ -603,13 +637,14 @@ export function createPowerShellCommandPolicy(
           const query = args && buildGitQuery(args);
           if (
             !query ||
-            syntax.commands.length !== 1 ||
+            (!batch && syntax.commands.length !== 1) ||
             !invocation.bareStatement ||
             args?.some(networkPath)
           )
             uncertain = true;
           else {
-            gitQuery = query;
+            if (batch) approvedGit.set(invocation, { argv: [invocation.name, ...args!], query });
+            else gitQuery = query;
           }
         } else if (
           (name === 'get-filehash' && (bare || module === 'utility')) ||
@@ -733,6 +768,14 @@ export function createPowerShellCommandPolicy(
             }
           : {}),
         ...(readOnly && gitQuery ? { gitQuery } : {}),
+        ...(readOnly && approvedGit.size
+          ? {
+              gitSteps: syntax.commands.map((c) => ({
+                command: c.statement,
+                ...approvedGit.get(c),
+              })),
+            }
+          : {}),
       };
     },
   };

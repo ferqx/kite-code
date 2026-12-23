@@ -393,7 +393,7 @@ export function registerHandoffTests() {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.click('Original A');
       const permission = f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!;
-      expect(permission.getAttribute('aria-label')).toBe('权限：自动审核');
+      expect(permission.getAttribute('aria-label')).toBe('权限：自动执行');
       expect(f.calls.filter((call) => call.method === 'permission.mode')).toHaveLength(0);
       await act(async () => {
         permission.focus();
@@ -501,7 +501,7 @@ export function registerHandoffTests() {
       await f.click('Original A');
       expect(promptValue(f.input('当前会话私有草稿'))).toBe('private A');
       expect(f.host.querySelector('[data-permission-trigger]')?.getAttribute('aria-label')).toBe(
-        '权限：自动审核',
+        '权限：自动执行',
       );
       expect(f.host.querySelector('[role="dialog"]')).toBeNull();
       expect(f.host.body.textContent).not.toContain('确认项目读取范围');

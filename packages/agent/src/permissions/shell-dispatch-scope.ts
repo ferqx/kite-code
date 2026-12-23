@@ -117,15 +117,63 @@ export function hostExecutionScope(
         leaf.macosGui &&
         (leaf.guiCommandGrant ||
           (desktop && (leaf.mode === 'full' || hasDesktopGrant(context, desktop))) ||
-          (leaf.mode === 'auto'
-            ? context.dispatchAuthorization?.directApproval === 'model' ||
-              (context.dispatchAuthorization?.directApproval === 'human' &&
-                context.dispatchAuthorization.materialReviewed === true)
-            : context.dispatchAuthorization?.directApproval === 'human')),
+          context.dispatchAuthorization?.directApproval === 'human'),
     ) ||
       filesystem !== 'full_access' ||
       network !== 'internet')
   )
     throw new AgentError('macos_gui_shell_approval_required');
   return { filesystem, network, ...(gui ? { gui: true as const } : {}) };
+}
+
+export function verifyShellDigest(context: JobContext, digest: string) {
+  const leaves = [
+    ...dispatchScopeLeaves(
+      context.dispatchAuthorization?.snapshot,
+      'shell_dispatch_scope_unavailable',
+    ),
+  ];
+  if (
+    !context.dispatchAuthorization?.revision ||
+    !leaves.length ||
+    leaves.some(({ namespace, data }) => {
+      const capability = data.capability;
+      return (
+        namespace !== 'builtin.permissions' ||
+        !capability ||
+        typeof capability !== 'object' ||
+        Array.isArray(capability) ||
+        capability.kind !== 'job' ||
+        capability.definitionId !== 'shell.command' ||
+        capability.definitionVersion !== '1' ||
+        capability.commandDigest !== digest
+      );
+    })
+  )
+    throw new AgentError('shell_workdir_changed');
+}
+
+export function workerExecutionScopes(native: boolean) {
+  const workerScopes = new Map<
+    string,
+    { filesystem: 'workspace_write' | 'full_access'; network: 'none' }
+  >();
+  const executionScope = (context: JobContext, confinedNative = false) => {
+    const requested = workerScopes.get(context.executionId);
+    const accepted = hostExecutionScope(
+      context,
+      'shell.command',
+      !!native && !requested && !confinedNative,
+    );
+    return requested
+      ? {
+          filesystem:
+            accepted.filesystem === 'workspace_write' || requested.filesystem === 'workspace_write'
+              ? ('workspace_write' as const)
+              : ('full_access' as const),
+          network: 'none' as const,
+        }
+      : accepted;
+  };
+  return { workerScopes, executionScope };
 }

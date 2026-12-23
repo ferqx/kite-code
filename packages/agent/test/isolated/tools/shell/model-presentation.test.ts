@@ -154,7 +154,8 @@ test('the numeric poll presents actual Windows scope only for the verified origi
   });
   const presented = JSON.parse(formatShellResult(f)!);
   expect(presented).toMatchObject(receipt);
-  expect(presented.guidance).toContain('only if the diagnostics confirm');
+  expect(presented.guidance).toContain('if the diagnostics confirm');
+  expect(presented.guidance).toContain('access.network');
   expect(presented.guidance).toContain('including localhost');
   expect(JSON.parse(String(f.result.content))).toEqual(receipt);
 

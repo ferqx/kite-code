@@ -73,12 +73,7 @@ export function NativeSettingsLayout({
       settings('allowComputerControl'),
       ...(canReadWebSearch ? [copy('searchWeb'), settings('searchProvider')] : []),
     ],
-    modelRoles: [
-      settings('fastModel'),
-      settings('chatTitles'),
-      settings('automaticApproval'),
-      settings('reasoningEffort'),
-    ],
+    modelRoles: [settings('fastModel'), settings('chatTitles'), settings('reasoningEffort')],
     providers: ['API', 'HTTP'],
     network: ['MCP', settings('skipMcpTls')],
   };

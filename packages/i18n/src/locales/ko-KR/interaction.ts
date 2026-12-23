@@ -33,7 +33,7 @@ export default {
   'loadCompleteAttachment': '전체 첨부 불러오기',
   'cancelLoading': '불러오기 취소',
   'requestApproval': '작업 공간 내 편집',
-  'automaticReview': '자동 검토',
+  'automaticReview': '자동 실행',
   'fullAccess': '전체 액세스',
   'applicationUnconfirmedCheckTheOriginalReceiptOr':
     '적용 미확인. 원래 확인서를 확인하거나 다시 읽은 후 선택하세요.',

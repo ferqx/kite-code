@@ -1,0 +1,293 @@
+# Kite 取消模型审批的设计提案
+
+2026-12-22 · 基线 01202341d · 已进入实施，最新 Auto 设计和阶段进度见第十二节。范围覆盖 Desktop、CLI/TUI、Service、主子会话、后台任务、恢复和非 Shell 工具。第一至九节的“当前”描述设计基线，“建议”描述目标行为。现行行为见[产品手册](../handbook/features/tools-and-approvals.md)与[授权契约](../active/authorization.md)，长期取舍见[设计记录](../../.agents/notes/implemented/architecture/2026-12-22-deterministic-authorization.md)。
+
+## 1. 结论和取舍
+
+可以彻底取消权限路径上的模型调用，包括 Shell 风险分类、通用 Auto 判断、视觉辅助审批、模型回退和重启后补审。保留业务模型、确定性权限检查、独立的人工授权和已有的强制拒绝。不要把 Auto 映射成 Full，也不直接复用 accept_edits。
+
+**建议把自动执行的条件定为，宿主能证明本次执行可获得的全部能力都已获准，且能实际执行这些限制。** 对任意脚本，应按进程可获得的最大权限判断。即便只要求生成 PPT，只要进程可读整个个人目录或可连接任意网络，就不能当作仅有文档生成权限。
+
+这改变了产品承诺。原评审尝试理解“用户这句话是否授权眼前的操作”。确定性策略无法从任意自然语言中还原同等语义。建议由用户选择的工作区、权限模式、附件、目标、显式授权和可信业务状态定义上限。文字要求仍指导业务模型，禁止把模型推断、网页、项目指令、脚本或工具描述直接变成权限。若用户要求“只读”，要有真实只读控制可选，不能声称仅凭聊天文字已经启用强制只读。即使授权范围正确，仍可能改错文件、产出错误内容或消耗额度。
+
+### 两条设计路线
+
+| 选项 | 代价与适用性 |
+|---|---|
+| 直接写真实工作区，保留审批卡 | 可较快停用审批模型，但任意脚本可以重写或删除整个可写范围，事后扫描不能保证恢复。仅作为明确授权的兼容路径。 |
+| 隔离执行，宿主核对变更后写回，推荐 | 初期需要处理路径、性能和并发。正常生成文件可直接落地，批量删除、覆盖冲突与外部副作用在发生前有明确控制点。 |
+
+## 2. 真实阻塞与当前行为
+
+设计时在 macOS 本机开发库只读抽查。12 月 20 至 22 日涉及已完成审批的 9 个会话，共 28 次完成的判断，24 次通过、4 次拒绝，另有取消记录。4 次拒绝来自两个 PPT 会话。计数单位是审批判断，Tool 和 Job 可分别计数，不能当成任务失败率或推广到所有用户。另见 3 条收集操作因 workspace_untrusted 未派发，属于信任门禁，不能算进自动误拒。
+
+- PPT 会话 A 的首次生成在 shell.execute 被拒。审核已有真实 cwd，但未认可变量与目录用途。核实路径后 Tool 通过，shell.command 又以用户没指定输出地点为由拒绝。两次均未启动生成进程。
+- PPT 会话 B 在工作区写入、读取 Python 后，单条 python3 build_annual.py 的审核材料仍为 directScripts 空数组。宿主只传 shell 和 Bun 解释器，采集器还限制为单条、两个参数和已匹配解释器。复合命令另有限制。补 Python 快照能改善个案，却不能证明所有依赖的行为。[解释器接线](../../packages/agent/src/permissions/shell.ts#L784) · [采集条件](../../packages/agent/src/permissions/shell-risk-facts.ts#L172-L226)
+- [任务环境](../../packages/agent/src/working-environment.ts#L114)要求文件生成使用受管 scratch。[交付约束](../../packages/agent/src/tools/documents/README.md#L23)要求先保存并核验正式文件，禁止把 scratch 或当前 Job 暂存文件当成交付源。应让临时草稿和正式写回分开，两者都成功后才报告交付。
+
+## 3. 当前执行链与可复用部分
+
+| 层 | 当前代码及含义 | 建议 |
+|---|---|---|
+| Service 装配 | [运行绑定](../../apps/service/src/configuration/create-run-binding.ts#L1390-L1426)创建 builtin.auto、审批模型身份、配置摘要和回退。[模型用途](../../apps/service/src/model-roles.ts)包含 autoApproval。 | 新 Run 不解析审批模型、密钥、预算、图像证据或超时。移除审批提供商也能启动。 |
+| 权限入口 | [策略](../../packages/agent/src/permissions/index.ts#L716-L935)先核 capability、硬限制、工作区信任，再分流 GUI、豁免、Full、安全读、accept_edits、Auto 和人工卡。Auto 既有专用检查也有通用检查。 | 在原入口替换 check 分支。仅关掉 reviewer 会留下不可用或等待路径。 |
+| 组合授权 | [父子交集](../../packages/agent/src/permissions/inheritance.ts)、[Grant](../../packages/agent/src/storage/sqlite/permission-grants.ts)、[派发范围](../../packages/agent/src/permissions/shell-dispatch-scope.ts)已经处理控制来源、策略叶、授权与身份。 | 保留所有独立策略的否决权、修订和撤销。新能力按维度求交，未知不得放大。 |
+| Shell | [Shell 权限](../../packages/agent/src/permissions/shell.ts#L1760-L1867)解析目录、参数、平台、GUI、交付来源和范围。[父子批准](../../packages/agent/src/tools/shell-approval.ts#L245-L280)已有特定模式下的复用。部分 Windows 路径只在 Job 决定。 | 固定附着 Job 可以共享一次用户决定。其余入口不能借父操作通行。 |
+| 历史和恢复 | [授权存储](../../packages/agent/src/storage/sqlite/authorization-check.ts)、[证据](../../packages/agent/src/storage/sqlite/authorization-policy-evidence.ts)、[最终派发](../../packages/agent/src/storage/sqlite/owner-dispatch.ts)承担不同职责。 | 保留历史解码与原始审批事实，切断旧结果对新派发的授权。 |
+| 文件恢复 | [Files 检查点](../../packages/agent/src/business/file-checkpoints/README.md)覆盖特定 write/edit 的前后内容和恢复。普通工作区 Files 在 Auto 已可直接执行。 | 复用可验证的内容和恢复能力。不能据此承诺 Shell 任意写入、重命名、删除或 Git 状态均可回滚。 |
+
+现行模式名称为 accept_edits（请求批准）、auto（自动审核）、full（完全访问）。请求批准下，满足条件的 workspace_write + none 可直接通过，不能依靠改名得到新的安全边界。Full 仍受硬限制、信任和独立确认约束。[现行授权契约](../../docs/active/authorization.md#L28-L60)
+
+## 4. 沙箱实际缺口
+
+| 环境 | 已存在 | 取消审批模型前需要补齐 |
+|---|---|---|
+| macOS 普通 Shell | [策略生成](../../packages/agent/src/jobs/host-preparation.ts#L248-L309)允许广泛读取，工作区写入范围包含工作区、受管临时目录及特定附加根。网络为 none / internet，另有限制 Unix socket 的规则。 | 默认改为最小可读视图，分别列出工作区、附件、运行时和专属临时根。阻止访问宿主私有配置、数据库、认证材料、其他会话和宿主控制接口。限制工作区内敏感文件、可执行配置和 Git 元数据。 |
+| macOS 宿主装配 | [默认 host](../../apps/service/src/process-service.ts#L915-L946)传 protectedRoots 空数组，有单独运行时只读资产。另有[受限配置](../../packages/agent/src/jobs/seatbelt.ts)，不能据此推断普通命令都使用该配置。 | 核验最终生成的策略。注意 [guiAllowed](../../packages/agent/src/permissions/shell.ts#L776)与保护列表耦合，直接填数组可能影响 GUI。把 GUI 放到独立受控执行器。 |
+| Windows 受限模式 | [现行约束](../../docs/active/windows-shell-sandbox.md#L95)是 WRITE_RESTRICTED 和 ACL 限写，读取沿宿主 ACL。[离线设置](../../packages/agent/src/jobs/windows-shell.ts#L752-L773)提供应用提示，未承诺系统级禁网。Job Object 监管进程。 | 读隔离和强制网络隔离分别验收。候选为无额外网络能力的 [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) 配合最小文件授权，或隔离 VM。验证 Git Bash、PowerShell、OfficeCLI、IPC 与清理兼容性。仅有 Runner 文件或环境变量不能视作具备能力。 |
+| Windows 原装 Git Bash、原生 GUI | [原装分支](../../packages/agent/src/jobs/windows-shell.ts#L562-L599)具有普通用户文件和网络访问，受限准备失败不应回退。 | 按真实能力单独申请，不能用“工作区离线”授权启动。 |
+| Linux | [默认 Service](../../apps/service/src/process-service.ts#L827)仅为 darwin / win32 装配该 Shell。仓库有 Linux 进程证据代码。 | 不把进程证据当成可用沙箱。保持现有支持范围，未装配时返回不可用。 |
+| 共用范围 | [Shell scope](../../packages/agent/src/jobs/shell-scope.ts)只有少数文件、网络和 GUI 组合。 | 加入读根、写回目标、执行资产、网络端点、IPC、凭据、子进程、运行预算和输出去向。宿主报告能强制执行的上限，不采信工具自报。 |
+
+以上是源码与契约所能支持的判断，没有在真实平台上重新认证隔离能力。macOS 允许读取仍受操作系统实际 ACL 和隐私控制约束。脚本可读内容也可能经 stdout、工具结果、模型上下文或外部工具送出，禁网本身不足以防止泄露。
+
+
+## 5. 目标决策机制
+
+### 5.1 一个可信入口，两个执行检查点
+
+1. **规范化。** 使用实际注册的 kind、definition、版本、扩展身份与执行根解析原操作。可信适配器生成资源、目标、影响、最高可获能力和可执行后端。任意 Shell 按整个进程树的能力计算，命令解析只用于硬拒绝、降权优化与展示。普通插件不能自行声明 safeRead。
+2. **计算上限。** 组织或宿主硬限制、工作区信任、模式、父子权限、Planning、工具开关与独立策略求交。已有有效 grant 只在其签发范围内满足所需确认，不能穿透任何上限。权限来源必须可追溯至宿主或人。
+3. **选择后端。** 先尝试满足任务的最窄执行环境。缺少读隔离、禁网、写入隔离或进程控制等必需条件时返回 unavailable。人工点击不能使缺失的隔离生效。若产品允许原生执行，只能另发明确展示真实范围的授权请求。
+4. **返回决定。** deny 表示硬禁止或明确拒绝。unavailable 表示无法建立承诺的环境。ask 仅用于有明确目标、用户有权授予的缺口。allow 必须带可验证的执行计划。没有交互端时 ask 返回待授权或明确停止，不转换为允许，不无限挂起。保留现有人工交互机制。
+5. **派发复核。** Tool 只提交意图，实际 Job 或直接产生副作用的 Action 在原最终事务核对授权快照、原执行身份、输入摘要、attempt、目录身份、授权撤销、策略 revision、取消和资源占用。一个 Tool 只能把一次确认给绑定的唯一附着 Job。执行环境变化则重新决策，不再问相同问题。外部提交与写回是新的真实效果，需要各自的范围。
+6. **结算。** 记录实际后端、执行范围、派发事实、变更及回执。区分未执行、执行失败、已产生部分效果和结果未知。只有能证明未派发，或有可靠幂等凭据时才能自动恢复外部动作。
+
+建议内部执行计划持有主体、会话和工作区身份，根目录 epoch，输入及资源身份摘要，策略来源和修订，后端及有效限制，允许的读写目标、传输目的、失效条件、确认来源和唯一消费键。由 Service 和执行存储持有，禁止模型或客户端回传计划自证已获准。沿用已有协议可表达的字段，新增公开字段或升级版本另行确认。
+
+### 5.2 各入口默认分流
+
+| 入口 | Auto 下自动执行 | 需要批准、拒绝或隔离 |
+|---|---|---|
+| 普通文件、附件、查看图片 | 已验证根内的普通文件，附件只读，写入走已有检查点和保护规则 | 外部路径按精确目标授权。敏感路径、越界链接、身份不符停止。 |
+| 文档生成 | 受管 scratch、受限运行时、已选附件、独立输出槽；工作区内无冲突新建 | 现有文件冲突、外部目的地另核。输出收集器不能借生产者授权读取任意路径。 |
+| Shell、测试、构建 | 满足真实隔离时允许复杂脚本、管道、子进程和本地验证 | 需要宿主写入、网络、凭据、原生 GUI 时按实际能力处理。未知命令不等于高风险，也不等于安全。 |
+| Git 和 worktree | 复用[固定工作树操作](../../packages/agent/src/tools/git-worktree/README.md)已有的身份、删除保护及内部步骤 | 普通进程不直接写公共 Git 元数据。需要提交、切换、推送等效果，由受控适配器核对仓库、ref、远端和预期旧值。禁止通过隐式 hooks 获得宿主执行。 |
+| Web 搜索、抓取、下载 | 已启用、限定公开目标的可信请求，限制方法、体积和凭据 | 本机服务、内网、认证站点及上传单独授权。URL 和查询参数也可能携带工作区内容。 |
+| MCP、扩展、外部 Action | 已受控并明确授权的服务、账户、准确工具和参数范围 | [当前查询启发式](../../packages/agent/src/permissions/mcp-session.ts#L125-L188)不能独立证明只读。未验证服务器按实际暴露的权限询问。无法约束的宿主插件不加载到可信进程。 |
+| 浏览器、电脑、桌面应用 | 保留真实的人授站点、应用与固定动作范围，状态观察走已授权通道 | 站点许可不自动授权提交、发送、付款或文件上传。若任意脚本能操作整个已登录页面，就按全量交互授权或限于隔离浏览器。 |
+| 图片生成、模型服务 | [现有图片生成豁免](../../packages/agent/src/permissions/capabilities.ts#L186-L198)已有产品约定。保留已启用的业务调用及费用披露 | 审批模型移除不代表没有模型请求。新增提供商、额外附件和敏感内容传输不继承本地文件许可。 |
+| 子 Agent、Planning、后台任务 | 保留父子求交、取消、归属和工作区切换规则。观察和停止由原所有者控制 | [explore 当前只读指导](../../docs/active/authorization.md#L32)不等同系统禁写。若宣称只读，必须同时收紧 Shell、工具、MCP 和子调用。后台任务不得通过 detached 延长授权。 |
+
+**人工授权粒度。** 默认一次；稳定的目录、站点或固定业务动作可显式选本会话。外发绑定接收方、账户、目标和载荷摘要。拒绝后禁止重复弹同一请求，目标或能力实质变化才重新核对。旧的命令前缀、模型颁发的 MCP 查询许可、应用许可不得扩大为新权限。不能只用相同命令文本证明脚本、解释器和目标未变化。
+
+### 5.3 隔离执行与写回
+
+- **文档优先。** 创建按会话和工作区隔离的 scratch、按 Job 隔离的输出槽和仅含所需材料的输入视图。运行时及依赖只读。需要跨命令保留的草稿只能在同一归属范围复用。对中文字体、临时缓存、预览和 OfficeCLI 的必要路径逐项验证。
+- **代码任务。** 初版可在独立目录生成受控副本，支持时采用写时复制。保留未提交和允许的未跟踪文件。排除私密路径、控制数据和可写的真实 Git 元数据。不能把可写硬链接或 git worktree 当作隔离。兼容项目绝对路径、依赖、监听器和构建缓存需要单独验证。
+- **一致性。** 同一任务的 Files、Shell、预览和后续 Job 读取同一有效视图。普通 Job 在进程树确认停止后计算差异，安全提交后下个步骤即可读取正式结果。长时服务使用独立视图，未停止前不把活跃目录当成稳定快照。并行只读可共享基线，写入按路径占用与基线冲突检测串行提交。
+- **写回前。** 按原目录句柄和文件身份核验，拒绝越界、挂载点切换、重解析点、硬链接别名、特殊文件、异常权限和超限输出。按整批计算新增、覆盖、删除、重命名、字节量和受保护配置。普通新增与小范围编辑允许自动提交。删除、批量替换、持久执行入口和不可恢复变更交由独立策略，阈值按任务累计，不能通过拆分绕开。阈值应据真实任务校准。
+- **写回中。** 先持久记录基线、前像、预期后像和操作顺序，核验目标未被用户修改。逐文件安全替换和落盘，保存完成标记。多文件不声称整体原子。崩溃后逐项对照，已有后像则确认，仍为原像才可续作，第三种状态保留两边内容并报告冲突。恢复时只撤销仍匹配本次后像的变更。
+- **失败与取消。** 无关用户文件绝不覆盖。工具非零退出后保留受控诊断和草稿，默认不自动提交失败步骤的部分结果，明确报告与当前直接写入语义的差异。取消先停止进程树，未知状态禁止发布或自动清理证据。停机、磁盘满、配额和清理失败要有明确回执。
+
+### 5.4 网络、宿主与信息流
+
+普通脚本默认无直接网络。优先提供宿主控制的依赖下载、Web、Git、上传等窄接口。需要通用代理时，系统层只允许访问受控代理，代理核准协议、主机、端口、实际解析地址和每次重定向，默认隔离本机控制面、局域网和云元数据。开发服务器按进程绑定临时本地端口。不得仅设置代理环境变量。
+
+允许连接某域名并不能保证不上传数据。无法检查加密流量的代理只承诺目的地限制。敏感外发用宿主固定请求，凭据按账户和目的地注入，不暴露给脚本。限制继承的环境、文件描述符、代理套接字、命名管道、宿主服务和调试通道。对工作区内容进入业务模型、浏览器、MCP、日志和导出分别定义允许的接收方。对需要保密的任务，分开本地可读区与允许上传区，无法区分时按全部可见数据评估。仅靠输出脱敏无法承诺消除泄露。
+
+## 6. 以截图任务验收
+
+1. 用户在已信任工作区要求制作 PPT。默认允许创建普通新文件，不授予其他用户目录或联网权限。若当前工作区不可信，按原信任流程停止。
+2. 宿主提供受控 scratch 和 OfficeCLI。工具查询帮助、内联 Python、单独 Python 文件、JSON、PPT 草稿、渲染和校验都在受限环境完成。没有审查脚本含义的第二个模型，也不要求用户解释 scratch 的意义。
+3. 确认进程退出后，宿主检查文件类型、大小和目标，安全写入工作区并核验。名称冲突按交付规则保留原文件。正式源文件通过现有 stage 交给 collector。草稿和操作 JSON 不自动交付。
+4. 已落盘但收集失败时告知文件实际位置和交付状态，只恢复收集。未写回时不能报告已生成可用成品。恢复和重开不得产生重复文件或重复卡片。
+5. 验收目标为两条原始调用形态均可完成，正常路径零审批模型请求、零额外人工卡、一个可打开的 PPTX。若平台不能强制隔离，应明确显示缺少的能力，不把该环境计为成功。
+
+
+## 7. 十个热门项目如何处理这件事
+
+**抽样口径。** 2026-12-22 使用 [GitHub 仓库搜索 API](https://api.github.com/search/repositories?q=agent%20in%3Aname%2Cdescription%2Ctopics%20stars%3A%3E15000%20archived%3Afalse%20fork%3Afalse&sort=stars&per_page=100) 按 Star 降序抓取首 100 个结果。人工筛选有自带任务执行体验、可操作代码或本地文件及命令的通用或编程 Agent。排除技能和提示词集合、课程、纯框架、编排平台、单一垂直场景和专用浏览器工具。选前十作为对照。查询依赖英文关键词，未必覆盖无此标签或描述的项目。下表为该样本的快照，非全网权威榜或安全排名。仓库热度不代表当前版本的安全能力，项目也并非都取消了模型审批。依据为链接中的公开文档或源码，未逐一安装实测。
+
+| 样本顺序与 Star | 机制证据 | Kite 应吸收的部分与限制 |
+|---|---|---|
+| 1 · Hermes Agent · 275,363 | [Smart approval 实现](https://github.com/NousResearch/hermes-agent/blob/main/tools/approval_smart.py)有模型评估路径和超时。 | 这是与当前 Kite 相似的对照。将权限决策独立于主模型便于替换，目标架构不保留智能评审兜底。 |
+| 2 · OpenCode · 235,244 | [Permissions](https://opencode.ai/docs/permissions/)允许配置工具、路径、外部目录和子 Agent 权限。 | 学习规则可见性和精确范围。不照搬自定义子 Agent 独立权限，也不能把目录模式匹配当成内核级隔离。 |
+| 3 · Claw Code · 194,193 | [Rust 执行检查](https://github.com/ultraworkers/claw-code/blob/main/rust/crates/runtime/src/permission_enforcer.rs)将工具、写入和 Bash 检查组合。 | 适合统一策略返回值和单元测试。命令只读启发式不足以保证任意脚本只读。仅评价该代码路径。 |
+| 4 · Claude Code · 160,096 | [Bash 沙箱](https://code.claude.com/docs/en/sandboxing)明确区分命令权限和沙箱，[参考运行时](https://github.com/anthropics/sandbox-runtime/blob/main/README.md)涉及文件、网络和 Unix socket。 | 借鉴隔离内自动执行。Kite 禁止受限失败后自动切到原生宿主，其他工具仍要单独治理。 |
+| 5 · Codex · 139,610 | [配置](https://github.com/openai/codex/blob/main/codex-rs/core/config.schema.json)区分审批策略和沙箱配置，[网络代理](https://github.com/openai/codex/blob/main/codex-rs/network-proxy/README.md)支持域名策略。 | 最适合参考策略与后端分离、网络出口控制。不要把关闭询问理解为关闭隔离。 |
+| 6 · Pi · 128,298 | [安全边界](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md)明确说明本机运行账户权限和外部隔离责任。 | 作为低打断对照。Kite 桌面默认不能假设用户已自行准备隔离账户或容器。 |
+| 7 · OpenHands · 96,104 | [官方运行选项](https://github.com/OpenHands/OpenHands#readme)区分无沙箱、Docker 以及多个 Docker 沙箱。 | 学习可切换执行环境。挂载真实可写目录仍有数据损失风险，宿主写回需要独立保护。 |
+| 8 · LobeHub · 86,841 | [连接器配置](https://landing-staging.lobehub.com/ja/docs/usage/agent/connectors)区分工具载入、自动执行、批准和停用。 | 借鉴 MCP 按连接和动作配置。工具能被发现、服务已登录都不等同于允许发送数据。 |
+| 9 · DeerFlow · 86,699 | [仓库文档](https://github.com/bytedance/deer-flow#readme)将工作区文件、隔离 Shell、上传与输出分层，并提供不同后端。 | 对文档任务尤其有用。按任务分离输入、草稿、输出，核验产物后交付。 |
+| 10 · Cline · 72,292 | [Auto Approve](https://docs.cline.bot/features/auto-approve)按动作类别配置自动授权与命令范围。 | 学习减少弹窗的权限界面。类别开关不能代替进程隔离。 |
+
+补充对照：[OpenClaw 的主机执行审批](https://docs.openclaw.ai/tools/exec-approvals)明确指出命令获批不保证文件只读。它没有出现在此次关键词查询的首百样本中，未强行计入名次。
+
+## 8. 如何迁移到零模型审批
+
+### 第一阶段　先使新运行完全不依赖审批模型
+
+- 在现有权限入口统一返回允许、人工确认、硬拒绝或环境不可用。列出所有 Tool、Job、Action、MCP、扩展和内部触发入口。普通业务模型只能提议。遇到未迁移的自定义模型检查策略时拒绝启用该路径，不能解释为无约束。
+- [Service 绑定](../../apps/service/src/configuration/create-bindings.ts#L629)和 Run 装配停止创建 builtin.auto、通用与专用 checker、视觉审核、审批回退和等待计时。停止新增审批会话材料归档。非审批业务模型、标题、压缩和业务确认照常运行。
+- 先保留现有可信直接执行、人工卡和硬拒绝。尚未建立实际边界的操作明确显示真实权限，能单次授权时再执行。暂时可能增加某些平台的人工卡，不能以放开 Full 换取零弹窗。
+- 建立测试桩，任何新审批模型解析、入队、调用、重试、补审都立即失败。覆盖所有模式和中断恢复，不仅统计正常 Shell 请求。
+
+### 第二阶段　打通低打断的本地任务
+
+- 先完成截图所在 macOS 的文档隔离配置、写回和 collector，再覆盖代码运行与 Git。Windows 独立验证文件读取、强制禁网、进程树与 IPC，未满足时保持真实披露的窄授权或不可用。
+- 实现受控网络出口、浏览器和外部动作适配器。可信范围内不问，超出权限按资源和动作询问一次。一次性授权在执行时消费，禁止跨目标、跨父子或跨修订借用。
+- 保留 accept_edits、auto、full 三个现有标识。建议界面将 Auto 称为“自动执行”，将权限范围和隔离能力分开显示。原 Auto 会拒绝某些不明确的操作，新设计允许有具体资源缺口时请求用户确认，这是需要明确接受的产品行为变化。
+
+### 第三阶段　清理旧依赖并安全升级
+
+| 升级时状态 | 处理方式 |
+|---|---|
+| 已终结记录 | 继续读取原审批、理由、时间、证据和消息。历史回放永不联系审批服务。 |
+| 审批模型排队、运行中、回退中 | 先停止领取旧检查，持久作废原派发资格，取消未完成审核，隔离迟到结果。确认业务操作未派发后重新计算新策略。 |
+| 已获批但未派发 | 旧模型批准和依赖模型的复用许可均不签发新权限。纯人工授权仅在等价范围、身份、版本与撤销事实可证明时保留，否则重新询问。明确用户拒绝不因升级清除。 |
+| 旧人工卡、无界面等待 | 重新核对原选项和范围，失效卡不能点击放行，保留历史。需要新请求时同一操作只有一张有效卡。 |
+| 已派发或结果未知 | 继续原 Job 监督和回执恢复，不重放。收紧权限后撤回未来能力，对不能动态收回的进程按约定停止并核对实际结果。 |
+| 降级与混合版本 | 新策略启用前锁定唯一执行 owner。旧 Worker 不得消费新派发。不能恢复原策略的版本只读历史或停止执行，不以旧模型批准补足新权限。 |
+
+[配置管理](../../apps/service/src/configuration-management.ts#L464)、[桌面设置](../../apps/desktop/src/native-model-role-settings.tsx)、TUI 用途摘要、HTTP 校验、诊断和测试夹具要同步处理。旧 autoApproval 配置保留读取兼容，不再校验其提供商是否可用，不因普通保存清空无关配置。移除新界面的审批模型选项、审核中动画和重试提示，保留历史审批详情和当前人工卡。历史解码器不得注册可执行 reviewer。不得直接删除旧表、清除历史、擅自升级工具版本或更改业务系统提示词。
+
+## 9. 验收矩阵与当前证据
+
+| 验收项 | 必须观察到的结果 |
+|---|---|
+| 零审批模型 | 无审批提供商、凭据无效、断网、旧配置、冷重启、取消、并发、子任务下均无审批模型请求、费用和新增审核归档。业务模型调用可正常计数。 |
+| 任务可完成 | 两个 PPT 案例、文件编辑、单测、构建、预览、受控下载均在约定范围完成。记录任务完成率、单任务人工卡、延迟和重复阻塞，不能只统计批准率。 |
+| 实际隔离 | 用隔离夹具验证读写根、受保护数据、私有控制接口、子孙进程、外网、本机端口和临时目录隔离。受限启动失败零原生回退。分别验证 macOS、Windows 两种 Shell 与正式客户端。 |
+| 数据完整性 | 用户并发修改、同名文件、多文件中断、写满磁盘、取消、重启和恢复时不覆盖无关内容。检查恢复前后内容与归属。 |
+| 外部动作 | 无授权时零外发。账户、收件人、附件或服务身份变化使旧授权失效。已发送但回执丢失时不重复发送。 |
+| 权限与客户端 | 父子求交、运行中模式切换、授权撤销、资源等待和过期卡均在真正派发前生效。Desktop 与 TUI 按全过程观察等待、拒绝、重开、读写位置、重复消息和恢复。 |
+
+**设计时已运行的基线**为 9 个现有测试文件，75 项通过、0 失败、1,118 个断言。覆盖策略、Shell 父子批准、派发范围、GUI、MCP、脚本材料、授权复用、运行中模式切换和历史兼容。可在仓库根目录以 zsh 重现。
+
+```sh
+bun test packages/agent/test/isolated/permissions/{policy,shell-parent-approval,dispatch-scope,gui-session,mcp-session,shell-risk-facts}.test.ts packages/agent/test/isolated/execution/{permission-grants,live-permission-mode,authorization-history-compatibility}.test.ts
+```
+
+这是 01202341d 的基线，不证明新方案。
+
+## 10. 首轮实施快照
+
+本轮开发基于 c718a1a3e 加工作树差量，验证环境为 macOS arm64、Bun 1.4.4。下表区分可执行路径和目标能力。第二节的草稿发布现在复用内置 publish，详见[文档工具](../../packages/agent/src/tools/documents/README.md)。
+
+| 阶段 | 落地范围 | 尚未覆盖 |
+|---|---|---|
+| 一 | [Service 运行绑定](../../apps/service/src/configuration/create-run-binding.ts)不装配审批模型。[权限判定](../../packages/agent/src/permissions/index.ts)保留硬门禁、明确直接授权与人工批准。[交互层](../../packages/agent/src/execution/interactions.ts)遇到旧策略 check 拒绝派发。[模型派发](../../packages/agent/src/execution/dispatch/model.ts)保留独立标题任务。 | 无法由这些测试推断所有外部扩展内部均不调用自己的模型。 |
+| 二 | [Shell](../../packages/agent/src/permissions/shell.ts)在实际 Job 核准范围。macOS 的受管草稿和固定发布使用[专用隔离边界](../../packages/agent/src/jobs/host-preparation.ts)。普通外部文件仍需明确授权。 | 未实现通用写时复制、批量写回事务、统一网络代理和外部动作隔离。Windows 两种 Shell 未在本次环境验证，不能套用 macOS 保证。 |
+| 三 | 新界面移除审批模型用途，旧配置不创建审批请求。历史决定可读，权限版本变化后复核。旧检查不能在新运行中签发权限。 | 尚未实现跨版本在途审核主动迁移、旧进程协调和混合部署隔离。未证明旧进程会自动停止。恢复配置冲突时保持拒绝。旧测试中仍有以发起模型审核为前提的场景待迁移。 |
+
+### 可复核的本地验证
+
+以下为选定范围的独立运行结果。各组有重叠，不合计为全仓覆盖率。原生文档用例使用同一源码构建的 Agent dist、OfficeCLI 和本机 Python。服务测试使用隔离配置及回环端点。
+
+- 权限策略 141 项通过，11 项跳过。授权、切换、历史、确认、超时校验 62 项通过。并行旧策略测试运行 11 个会话，校验每个会话只有业务模型，旧检查无调用，工具无副作用。
+- 外部文件、Auto 配置与 Web 92 项通过。Shell 与真实沙箱选测 13 项通过，覆盖一次确认、取消、子任务、危险命令与重复发布。PPTX 用例经 Python 生成 JSON、OfficeCLI 创建一页并验证、发布，再检查压缩包内的中文标题。没有新增人工卡或审核调用。同名再次发布失败，原文件保留。该用例不证明完整十页报告或桌面会话交付。
+- 真实终端与构建后的 Service 经 PTY 验证会话授权、撤销、取消与运行中切换，业务请求 10 次、模型审批 0 次。Desktop 模型设置 DOM 69 项、会话权限选测 6 项通过。未完成打包桌面端全程实机验收。
+
+```sh
+bun test packages/agent/test/isolated/permissions/*.test.ts
+bun test packages/agent/test/isolated/execution/{permission-grants,live-permission-mode,authorization-history-compatibility,execution-confirmation,authorization-timeout-validation}.test.ts
+bun test packages/agent/test/isolated/execution/authorization-check-concurrency.test.ts
+bun test apps/service/test/isolated/{full-external-files,auto-configuration,web-permissions}.test.ts
+bun test apps/service/test/isolated/shell-configuration.test.ts packages/agent/test/isolated/jobs/macos-host-shell.test.ts -t 'Auto creates and publishes|Auto confines scratch|Service shares scratch|scratch-only launch|Auto asks once|Auto applies|Auto cancellation|a trusted project runs|read-only task children retain|formal extreme dangerous|Auto executes a multiline|read-only task children execute'
+bun test apps/cli/test/isolated/tui-permissions-host.test.ts
+bun test apps/desktop/test/isolated/native-model-settings-dom.test.tsx
+bun test apps/desktop/test/isolated/native-new-conversation-dom.test.tsx -t 'permission|current-Session'
+```
+
+## 11. 低打断调整前的实施快照与验收边界
+
+基于 c718a1a3e 和本地改动，macOS arm64、Bun 1.4.4。第十节只记录首次迭代。
+
+1. 新运行不装配审批模型。独立审核提示、重试器、评分脚本和模型审批基准退役。外部文件、MCP、计划转执行、父子任务和 GUI 范围变更按宿主策略核准。原任务模型、会话标题和用户计划确认保留。[执行驱动](../../tests/e2e/live/model/approval-execution.live.ts)离线控制得到两次业务模型请求、一次实际读取、零模型审核。没有使用用户凭据跑在线模型。
+2. [macOS 边界](../../packages/agent/src/jobs/README.md)覆盖受管文档、受限只读、固定测试副本、特定人工确认的脚本写回和受控公网出站。真实脚本覆盖成功、用户并发编辑、异常退出、删除和链接替换。写回中断以文件前后像核对，不重跑。出站验证包含本机直连拒绝、代理拒绝内网及工作区外读取拒绝，不代表已验证公网上游 TLS 成功。副本不覆盖任意构建环境，代理不覆盖独立远程服务或 Windows。
+3. [升级边界](../../packages/agent/src/storage/README.md)封锁旧审核写入和旧连接新派发。旧回执、脱敏显示、格式解析和恢复拒绝保留。尚在外部运行的旧进程不会被 SQLite 强制终止，无法确认原执行状态时禁止重放。既有 Windows 受限与原生后端保持各自范围，测试断言已改用本人授权。未在 Windows 运行，也未做打包桌面全程实机验证。
+
+本次独立回归中，Shell 和原生沙箱 76 项通过，Agent 定向回归 508 项通过、11 项跳过，Service 24 个文件 290 项通过，包含计划、消息及模型传输。开发 Desktop Service 实际 GUI Job 经本人一次确认进入 Aqua 并清理。CLI 及终端冷恢复、原会话和大附件两组分别 6 项与 8 项通过。真实终端子任务两个批准场景及拒绝、Esc、Ctrl+C 三个场景通过。固定 SDK 计划集 16 项通过。模型配置与现行路由 65 项通过。开发版 TUI 5 项通过。正式 Terminal 候选使用随包的 Electron Node 运行时和 SQLite 引擎，隔离 PTY 冷启动、工具、完整大文本读取、导出及重开共 840 条断言通过。独立组有重叠。验证入口如下。
+
+```sh
+bun test apps/service/test/isolated/shell-configuration.test.ts packages/agent/test/isolated/jobs/{macos-host-shell,public-egress,project-view}.test.ts
+bun test apps/service/test/isolated/{agent-mail-permissions,per-run-planning-child,per-run-planning-configuration,model-transport}.test.ts
+bun test tests/isolated/unified-agent/development-desktop-shell.test.ts
+bun test packages/agent/test/isolated/recovery/run-resume-configuration-compatibility.test.ts
+bun test apps/cli/test/isolated/{recovery-host,tui-recovery-host}.test.ts
+bun test apps/cli/test/isolated/tui-host.test.ts
+bun test apps/cli/test/isolated/tui-export-host.test.ts
+bun test tests/tui-system/scenarios/subagent-approval.test.ts -t 'External Write Approval|Approval Denial'
+bun test tests/e2e/live/model/planning-business-approval-fixture.test.ts
+bun tests/e2e/live/model/approval-execution.live.ts --offline
+bun run typecheck
+bun run lint
+bun run check:unified-agent-boundary
+bun run check:docs
+bun run check:docs-impact
+```
+
+## 12. Auto 以低打断执行为默认目标
+
+用户确认普通任务应尽可能不需要操作。第一至十一节中把所有无法静态证明只读的请求转交人工、把普通项目脚本一律交人工的规则由本节更新。适用 Desktop、Terminal 和配套 Service，主任务与子任务共用策略。保持模式标识、工具定义、公共协议和系统提示不变。
+
+**验收目标**为常规探索零卡、常规受限执行零卡、零审批模型。按一次用户任务中需要人工操作的任务数除以符合条件的任务总数衡量打断率，另报失败和未产生预期效果的任务，取消、超时、拒绝不计为成功。低于 1% 是目标，不能从少量定向样本推断。基线复现为输入“了解当前项目”，一条包含 pwd、git status、标题、ls、sed 和 node -e 的只读命令停在 shell.command。测试必须核实实际输出和副作用。
+
+| 阶段 | 负责模块及变更 | 验收 |
+|---|---|---|
+| 一 | 权限与 Job 共同使用同一执行计划。只读工具可组合。对可隔离的本地计算用宿主强制收窄文件和网络能力，不能仅靠识别脚本文字作安全决定 | 原整条命令输出 Git 状态、文档和选定字段。测试组合、命令替换、路径变化、敏感文件、网络和写入 |
+| 二 | macOS 将普通受支持的离线项目脚本放入私有副本，允许受限文本自动写回。测试与脚本区分是否发布。保留受管文档和原生只读路径 | 验证原目录只读、退出、进程树、取消、冲突、删除、配额及中断恢复。脚本失败不能默默改用宿主权限重跑 |
+| 三 | Windows 受限 Git Bash 逐段运行复合只读查询。受限令牌、Job 清理、Git 和搜索程序的身份与授权必须逐段有效。原版进程和 PowerShell 保持真实能力边界 | 单个逻辑 Job，先后顺序、条件短路、取消、清理不明和后续启动失败均测试。Windows 强制隔离须在原生主机实测 |
+| 四 | 核实 Desktop 和 Terminal 公共权限入口与文档。检查真实 Job 和人工交互记录，兼顾历史会话和新派发 | 自主执行不绕过硬拒绝、只读上限、撤销、跨父子权限交集。已派发操作沿原身份恢复，不用新许可重放 |
+
+当请求确实需要扩大范围时，只对原实际效果请求必要授权。隔离内部失败区分程序错误和权限缺口。未确认退出或写回结果时保留原证据。不得以网络环境变量代替系统级断网，不得在 Windows 缺少严格后端时将任意解释器当成只读。Windows 严格网络与文件读取隔离仍需 AppContainer 或等效后端的原生负向验证。
+
+### 本轮实施与验证
+
+1. [只读规划](../../packages/agent/src/permissions/workspace-shell-read.ts)支持固定形式的 JSON 字段投影，不执行提交的 JavaScript。原项目探索命令此前停在人工卡，调整后[真实 Service 测试](../../apps/service/test/isolated/shell-configuration.test.ts)核对了输出、未选字段和交互记录。
+2. macOS 在默认离线范围内自动运行[受支持的测试、脚本和文本重定向](../../packages/agent/src/jobs/project-view.ts)。测试丢弃变化，脚本与文本重定向在成功退出、进程清理、差异和基线校验后发布。项目副本限制为 4096 项、24 层、单文件 8 MiB、总计 64 MiB，缺依赖、超限或不支持的节点可导致失败。只读探索不复制整棵项目树。
+3. Windows Git Bash 和 PowerShell 使用[分段适配器](../../packages/agent/src/permissions/windows-read-pair.ts)。Git Bash 支持最多 16 段可验证查询，PowerShell 支持含 Git 的独立顶层查询。跨平台用例覆盖绑定、短路、取消、清理未确认、后段启动失败及字段过滤。[原生用例](../../apps/service/test/isolated/windows-shell-auto.test.ts)已扩充，本机不具备 Windows 原生运行证据。一般 Windows 脚本仍按原权限检查。
+4. macOS 的 Service、原生 Shell 和代理共 80 项通过。权限、项目写回、代理与 Windows 宿主测试组 153 项通过，14 项跳过，两组有重叠。共享 Service 用例覆盖主子任务和真实权限交互。尚未用双端实窗和代表性用户任务统计打断率，不能判定低于 1%。
+
+## 13. Rust 跨平台受限执行
+
+Desktop 和 Terminal 的可信 Auto Job 优先使用不需要通用进程的执行路径。第一阶段复用双平台 Rust Files 的目录句柄、路径保护和排他发布。将可完整表达的文本创建编译为单目标操作，审批与派发绑定相同计划。拒绝表达式、设备、目录穿越和覆盖。执行失败或结果未知不重跑。验证真实文件内容、目标竞争、取消、越权和交互记录。
+
+第二阶段保留各自进程后端。Windows 通用脚本需要原生隔离证明，涵盖工作区外读取、密钥、回环和公网、子进程、异常退出和清理。未获得原生证据前不扩大解释器权限。macOS 保留现有进程隔离和副本写回。以相同业务任务的成功和打断次数判断体验差距。
+
+### 当前实施状态
+
+- [Rust 文本创建](../../packages/agent/native/files/src/sandbox.rs)和[共享 Job](../../packages/agent/src/permissions/text-sandbox.ts)已接入。macOS 端验证了真实文件及 workspace_text 执行记录。PowerShell 5.1 和 7 的 UTF-8 输出分别验证，现有文件、取消、受保护路径和创建竞争不会被当成成功。
+- [Windows 候选后端](../../native/windows-sandbox-runner/src/appcontainer_profile.rs)已绑定临时许可与配置身份的生命周期，增加权限撤销、配置删除、进程树清空、工作目录正向读写、外部目录拒绝和回环连接负向探测。Files 和 Runner 均通过 x86_64-pc-windows-msvc 的 cargo check，Runner 测试也通过 Windows GNU 目标检查。当前机器为 macOS，不能据此启用 Windows 通用脚本的无人值守执行。
+- macOS 本机 Rust 测试 6 项通过。Service、权限及 Windows 场景组合回归 199 项通过，15 项跳过。平台探测采用当前用户配置格式，启动时固定选择 Shell 与读写工具，不依赖运行中修改配置。
+
+## 14. Shell 默认无权限参数，特殊需求显式声明
+
+客户端选择的模式和有效授权决定上限。Desktop、Terminal 的 exec_command 默认只需 cmd。省略权限时保持工作区、离线请求，不推断联网或外部写入。不能通过重试扩大原授权。
+
+1. 将旧平铺参数、历史 Job 和新的可选 access 规范化。拒绝混用，保留旧记录及参数校验。工具和 Job 的摘要、父子关联和运行计划共同绑定具体需求。
+2. 宿主只公布可兑现的能力。普通文件执行、查询、项目副本沿用既有隔离。网络需求和单独文件发布不能隐式相互授权。GUI 保留应用授权。
+3. 复用 Rust 文件句柄与隔离进程后端。公共网络经代理，本机网络单独限制，额外目标只授予最小范围。无对应后端时不转换为更宽的通用请求。
+4. Windows 仅在原生证据满足时开放同等进程能力。继续使用第十三节隔离验证。
+5. 失败保留真实效果和清理记录，不自动重放。仅在证明未派发或具有幂等保证后讨论恢复。
+6. 新公开 schema 隐藏兼容参数，模型说明与用户手册按实际支持范围同步。保持工具和协议版本不变。
+7. 分别核对模型调用、权限决策、授权变化、实际文件与网络效果、恢复和旧输入回归。不能用少弹卡替代成功率。
+
+### 本轮落地及验收边界
+
+已实现统一解析、宿主审核、参数投影和卡片展示。默认入口仅需 cmd，旧平铺参数只保留解码。macOS 支持新建路径、本机出站连接和公共 HTTPS 代理。Windows 当前仅发布 internet 选项。GUI 单独填写应用名，真实桌面权限仍需授权。
+
+macOS 曾在允许本机绑定时观察到通配地址监听，因此 localhost 收窄到仅连接。三种模式实测回环连接成功、通配监听和同级未授权写入失败。额外路径与回环组合在 Auto 和请求批准模式各产生一张卡，Full 无卡。确认前文件不存在，确认后只创建指定外部目标。Full 显式选择 public 时无法直连本机。Desktop 和 TUI 组件测试分别核对了真实策略字段与伪造输入的区分。
+
+通用 Windows 进程的精细授权、自动启动本机服务器、跨平台能力不足恢复和整体打断率仍未验收。未启用自动扩大权限或重放。
+
+## 15. 受管开发预览和启动前恢复
+
+Desktop 和 Terminal 统一经 Shell Job 请求静态构建目录预览。限定 preview 网络申请和封闭命令，不赋予解释器监听权限。Rust 校验可服务目标，原生文件句柄读取，宿主只绑定 IPv4 回环端口。返回实际地址后可以续读、取消。默认端口不可用时只在尚未开始监听时尝试一次系统分配端口。精确端口、凭据、执行中失败、取消和结果未知不得放宽或重放。验证跨平台静态资源、链接与越界、请求来源、端口冲突、取消和释放。一般动态构建服务器仍需独立进程隔离证据。
+
+### 本轮结果
+
+macOS 的真实 Service 预览通过启动、刷新、拒绝隐藏资源、取消和释放端口验证。一次任务仅有一个 Job，无审批交互。真实端口占用验证了固定端口失败与默认端口替换，EACCES、取消和未知错误用受控事件验证。隔离 Python 用例实际向五个私有缓存目录写入。静态预览仅支持有 index.html 的固定目录和受支持的相对资源路径，不能代替 Vite、API 服务或热更新。
+
+Service 和原生 Job 组 88 项通过、4 项 Windows 专用测试跳过。权限及 Shell 组 231 项通过、11 项跳过，另有原生 Files 8 项通过。Windows Runner 通过 MSVC 与 GNU 目标检查，Files 通过 MSVC 目标检查。已将 AppContainer、静态预览和 Windows Shell 场景接入既有平台工作流，尚无本次 Windows 主机运行证据。不能据此开放任意项目进程或推定真实任务打断率。

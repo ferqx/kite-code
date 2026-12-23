@@ -516,7 +516,6 @@ try {
     localCodex: false,
     credentialBackend: createTemporaryCredentialBackend(),
     compressor,
-    authorizationCheck: { id: 'live-continuity-check', version: '1', modelId: live.modelId, model },
     shell: {
       platform: 'darwin',
       configurationId: 'owned-live-loop-continuity',

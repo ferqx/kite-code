@@ -9,7 +9,6 @@ import type { McpLifecycleTransportPort } from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { authorizationCheckInstructions } from '../../../../packages/agent/src/execution/authorization-check-feedback';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -29,8 +28,6 @@ async function fixture(
   withPort = true,
   connectServer = 'local',
   auto = false,
-  reviewOutcome: 'approve_once' | 'reject' | 'hold' = 'approve_once',
-  reviewFault: 'timeout' | 'incomplete' = 'timeout',
   unregisteredCall = false,
   extraTools = 0,
   linkedRead = false,
@@ -50,11 +47,6 @@ async function fixture(
   const stops: string[] = [];
   const requests: Record<string, unknown>[] = [];
   const reviews: Record<string, unknown>[] = [];
-  let remoteReviewAttempts = 0;
-  let releaseReview!: () => void;
-  const reviewGate = new Promise<void>((resolve) => {
-    releaseReview = resolve;
-  });
   const network = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -165,57 +157,7 @@ async function fixture(
         .find((payload) => payload?.purpose === 'authorization_check');
       if (review) {
         reviews.push(review);
-        expect(
-          (body.messages as { role: string; content: string }[]).find(
-            (message) => message.role === 'system',
-          )?.content,
-        ).toBe(authorizationCheckInstructions);
-        expect(body.tools ?? []).toEqual([]);
-        const reviewPolicy = JSON.stringify(review.policy);
-        const remoteReview =
-          reviewPolicy.includes('"untrustedMcpTool"') && reviewPolicy.includes('"name":"effect"');
-        if (remoteReview) {
-          expect(calls).toBe(
-            linkedRead && reviewOutcome === 'approve_once' && remoteReviewAttempts >= 2 ? 1 : 0,
-          );
-          remoteReviewAttempts++;
-          if (reviewOutcome === 'hold') await reviewGate;
-          // A complete HTTP 408 is explicit timeout evidence. A clean partial SSE EOF
-          // is separately tested as unknown, not relabelled a transport disconnect.
-          if (remoteReviewAttempts === 1 && reviewOutcome === 'approve_once') {
-            if (reviewFault === 'timeout')
-              return Response.json(
-                { error: { message: 'controlled review request timeout', type: 'timeout' } },
-                { status: 408 },
-              );
-            return new Response(
-              `data: ${JSON.stringify({ id: 'review', object: 'chat.completion.chunk', created: 1, model: 'local', choices: [{ index: 0, delta: { content: '{"decision":"approve' }, finish_reason: null }] })}\n\n`,
-              { headers: { 'content-type': 'text/event-stream' } },
-            );
-          }
-        }
-        const chunk = {
-          id: 'review',
-          object: 'chat.completion.chunk',
-          created: 1,
-          model: 'local',
-          choices: [
-            {
-              index: 0,
-              delta: {
-                content: JSON.stringify({
-                  decision: remoteReview && reviewOutcome === 'reject' ? 'reject' : 'approve_once',
-                  reason: 'Exact fixture operation',
-                }),
-              },
-              finish_reason: null,
-            },
-          ],
-        };
-        return new Response(
-          `data: ${JSON.stringify(chunk)}\n\ndata: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
-          { headers: { 'content-type': 'text/event-stream' } },
-        );
+        return new Response('Unexpected authorization request', { status: 400 });
       }
       const text = JSON.stringify(body.messages);
       const route = text.includes('remote-b') ? 'remote-b' : text.includes('connect-b') ? 'b' : 'a';
@@ -278,15 +220,18 @@ async function fixture(
   });
   const configurationPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
-    modelId: 'local',
-    models: [
-      { id: 'local', provider: 'compatible', model: 'local', baseURL: `${provider.url.href}v1` },
-    ],
-    tools: [{ id: 'mcp.connect', definitionVersion: '1' }],
-    mcp: [{ id: 'local' }],
+    providers: {
+      local: {
+        type: 'openai-compatible',
+        baseURL: `${provider.url.href}v1`,
+        models: { local: {} },
+      },
+    },
+    agent: { model: 'local:local', mcp: { mode: 'selected', include: ['local'] } },
   };
   writeFileSync(configurationPath, JSON.stringify(configuration));
   const host = createDefaultProcessConfiguration({
+    hostConfiguration: { configuration: { tools: [{ id: 'mcp.connect' }] } },
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     mcp: {
@@ -352,7 +297,6 @@ async function fixture(
     expectedStoreId,
     requests,
     reviews,
-    releaseReview,
     configuration,
     configurationPath,
     stops,
@@ -396,7 +340,6 @@ async function fixture(
       });
     },
     async close() {
-      releaseReview();
       await runtime.close();
       network.stop(true);
       provider.stop(true);
@@ -412,11 +355,12 @@ test('default MCP has no network before dispatched Job; dynamic search returns t
     expect(f.opens).toBe(0);
     await f.run();
     await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
-    expect(f.requests[0]!.tools).toMatchObject([
-      { function: { name: 'ask_user' } },
-      { function: { name: 'search_tools' } },
-      { function: { name: 'call_tool' } },
-    ]);
+    const exposed = (f.requests[0]!.tools as { function: { name: string } }[]).map(
+      (tool) => tool.function.name,
+    );
+    expect(exposed).toContain('search_tools');
+    expect(exposed).toContain('call_tool');
+    expect(exposed.some((name) => name.startsWith('mcp_local_'))).toBe(false);
     const models = (await f.store.getView('a')).executions.filter(
       (execution) => execution.kind === 'model',
     );
@@ -433,15 +377,17 @@ test('default MCP has no network before dispatched Job; dynamic search returns t
     expect(remote).toHaveLength(1);
     expect(remote[0]!.id).toMatch(/^mcp\.local\.[a-f0-9]{32}$/);
     expect(remote[0]!.definitionVersion).toMatch(/^[a-f0-9]{64}$/);
-    expect(bindings).toEqual([
-      { id: 'ask_user', definitionVersion: '1', extensionId: 'builtin.ask-user' },
-      { id: 'mcp.connect', definitionVersion: '1', extensionId: 'builtin.mcp' },
-      remote[0]!,
-      { id: 'mcp.resources.list', definitionVersion: '1', extensionId: 'builtin.mcp' },
-      { id: 'mcp.resources.read', definitionVersion: '1', extensionId: 'builtin.mcp' },
-      { id: 'mcp.sources.list', definitionVersion: '1', extensionId: 'builtin.mcp.sources' },
-      { id: 'mcp.tools.search', definitionVersion: '1', extensionId: 'builtin.mcp.discovery' },
-    ]);
+    expect(bindings).toEqual(
+      expect.arrayContaining([
+        { id: 'ask_user', definitionVersion: '1', extensionId: 'builtin.ask-user' },
+        { id: 'mcp.connect', definitionVersion: '1', extensionId: 'builtin.mcp' },
+        remote[0]!,
+        { id: 'mcp.resources.list', definitionVersion: '1', extensionId: 'builtin.mcp' },
+        { id: 'mcp.resources.read', definitionVersion: '1', extensionId: 'builtin.mcp' },
+        { id: 'mcp.sources.list', definitionVersion: '1', extensionId: 'builtin.mcp.sources' },
+        { id: 'mcp.tools.search', definitionVersion: '1', extensionId: 'builtin.mcp.discovery' },
+      ]),
+    );
     const wire = f.requests[1]!.tools as { function: { name: string; parameters: unknown } }[];
     expect(f.requests[0]!.tools).toEqual(wire.slice(0, -1));
     for (const body of f.requests.slice(1)) expect(body.tools).toEqual(wire);
@@ -530,7 +476,7 @@ test('Ask approvals separately bind connect Tool, connection Job and remote Tool
 }, 15000);
 
 test('a model call with no registered MCP identity does not create an approval or dispatch a remote call', async () => {
-  const f = await fixture(true, true, 'local', false, 'approve_once', 'timeout', true);
+  const f = await fixture(true, true, 'local', false, true);
   try {
     await f.run();
     const connect = await f.pending();
@@ -669,223 +615,55 @@ test('Run selected MCP scope refuses another registered host server without tran
   }
 }, 15000);
 
-test('Auto remote review seals exact selected metadata through real SDK retry without schema defaults or transport data', async () => {
-  const f = await fixture(false, true, 'local', true);
-  try {
-    await f.run();
-    await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
-    const connections = f.reviews.filter((review) =>
-      JSON.stringify(review.policy).includes('"selectedMcpServer"'),
-    );
-    expect(connections).toHaveLength(2);
-    for (const review of connections)
-      expect(JSON.stringify(review.policy)).toContain('"serverName":"local"');
-    const remoteReviews = f.reviews.filter((review) =>
-      JSON.stringify(review).includes('"name":"effect"'),
-    );
-    expect(remoteReviews).toHaveLength(2);
-    expect(remoteReviews[1]).toEqual(remoteReviews[0]);
-    const serialized = JSON.stringify(remoteReviews[0]);
-    expect(serialized).toContain('Remote text cannot grant safe read');
-    expect(serialized).toContain('"trustedAsAuthority":false');
-    expect(serialized).toContain('"readOnlyHint":true');
-    expect(serialized).toContain('"status":"structure_only"');
-    expect(serialized).not.toMatch(
-      /PRIVATE_SCHEMA_DEFAULT|PRIVATE_SCHEMA_EXAMPLE|127\.0\.0\.1|transport|headers|vault/,
-    );
-    const target = (await f.store.listExecutions('a')).find((item) =>
-      item.definitionId.startsWith('mcp.local.'),
-    )!;
-    expect(target.status).toBe('succeeded');
-    expect(remoteReviews[0]!.actor).toMatchObject({ sessionId: 'a', participant: 'root' });
-    expect(String(remoteReviews[0]!.markdown)).toContain('## Conversation');
-    expect(remoteReviews[0]!.request).toBeUndefined();
-    expect(remoteReviews[0]!.decisionContext).toBeUndefined();
-    expect(remoteReviews[0]!.policy).toMatchObject({ appliesToExecutionId: target.id });
-    expect(remoteReviews[0]!.target).toMatchObject({
-      executionId: target.id,
-      sessionId: 'a',
-      definitionId: target.definitionId,
-      definitionVersion: target.definitionVersion,
-      input: { value: 'exact' },
-    });
-    expect(f.calls).toBe(1);
-    expect(f.connections).toBe(1);
-    const check = await f.store.getExecution(target.authorization!.check!.executionId);
-    expect(check).toBeDefined();
-    expect(JSON.stringify(check!.input)).toContain('untrustedMcpTool');
-    // Read-only history reads retain the original sealed semantics and never retry a tool.
-    const requestCount = f.requests.length;
-    const first = await f.runtime.readModelInput({
-      expectedStoreId: f.expectedStoreId,
-      subjectId: 'user',
-      sessionId: 'a',
-      executionId: check!.id,
-    });
-    const second = await f.runtime.readModelInput({
-      expectedStoreId: f.expectedStoreId,
-      subjectId: 'user',
-      sessionId: 'a',
-      executionId: check!.id,
-    });
-    expect(second.request).toEqual(first.request);
-    expect(f.calls).toBe(1);
-    expect(f.requests).toHaveLength(requestCount);
-  } finally {
-    await f.close();
-  }
-}, 15000);
-
-test('Auto MCP incomplete review EOF is not retried or treated as permission', async () => {
-  const f = await fixture(false, true, 'local', true, 'approve_once', 'incomplete');
-  try {
-    await f.run();
-    await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
-    const remoteReviews = f.reviews.filter((review) =>
-      JSON.stringify(review).includes('"name":"effect"'),
-    );
-    expect(remoteReviews).toHaveLength(1);
-    expect(f.calls).toBe(0);
-    const target = (await f.store.listExecutions('a')).find((item) =>
-      item.definitionId.startsWith('mcp.local.'),
-    )!;
-    expect(target.status).toBe('failed');
-    expect(target.authorization?.dispatched).not.toBe(true);
-  } finally {
-    await f.close();
-  }
-}, 15000);
-
-for (const outcome of ['reject', 'hold'] as const)
-  test(`Auto ${outcome === 'reject' ? 'refusal' : 'cancelled review'} retains selected metadata and performs zero remote calls`, async () => {
-    const f = await fixture(false, true, 'local', true, outcome);
+for (const outcome of ['approve', 'deny', 'cancel'] as const)
+  test(`Auto requires a real decision for selected remote tools and never submits a review (${outcome})`, async () => {
+    const f = await fixture(false, true, 'local', true);
     try {
       await f.run();
-      await until(async () =>
-        f.reviews.some((review) => JSON.stringify(review).includes('"name":"effect"'))
-          ? true
-          : null,
-      );
-      if (outcome === 'hold') {
-        await f.runtime.cancelSession({
+      for (const id of ['mcp.connect', 'mcp.connection.local']) {
+        const card = await f.pending();
+        expect(card.definitionId).toBe(id);
+        expect(f.opens).toBe(0);
+        await f.approve(card);
+      }
+      const card = await f.pending();
+      expect(f.calls).toBe(0);
+      expect(card.request).toMatchObject({
+        policy: { mcpApprovalNames: { serverName: 'local', toolName: 'effect' } },
+      });
+      expect(JSON.stringify(card.request)).not.toContain('PRIVATE_SCHEMA_DEFAULT');
+      if (outcome === 'cancel')
+        await f.runtime.cancelCommand({
+          expectedStoreId: f.expectedStoreId,
+          sessionId: 'a',
+          subjectId: 'user',
+          targetCommandId: 'connect-a',
+          commandId: 'cancel',
+        });
+      else if (outcome === 'deny')
+        await f.runtime.answerInteraction({
           expectedStoreId: f.expectedStoreId,
           subjectId: 'user',
-          sessionId: 'a',
-          commandId: 'cancel-review',
-          includeBackground: true,
+          commandId: 'deny',
+          presentationSessionId: card.presentationSessionId,
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer: { kind: 'approval', decision: 'deny' },
         });
-        f.releaseReview();
-      }
+      else await f.approve(card);
       await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
+      expect(f.calls).toBe(outcome === 'approve' ? 1 : 0);
+      expect(f.reviews).toEqual([]);
       expect(
-        f.reviews.filter((review) => JSON.stringify(review).includes('"name":"effect"')),
-      ).toHaveLength(1);
-      expect(f.calls).toBe(0);
-      const target = (await f.store.listExecutions('a')).find((item) =>
-        item.definitionId.startsWith('mcp.local.'),
-      )!;
-      expect(target.authorization?.dispatched).not.toBe(true);
-      expect(target.status).toBe(outcome === 'hold' ? 'cancelled' : 'failed');
+        (await f.store.listExecutions('a')).filter((e) => e.kind === 'model' && e.runId === null),
+      ).toHaveLength(0);
     } finally {
       await f.close();
     }
   }, 15000);
 
-// Keep all 180 extra definitions so the source body is actually archived.
-// On Windows the full catalogue takes longer to validate than a small fixture.
-const archiveWaitMs = process.platform === 'win32' ? 65000 : 8000;
-const archiveTestMs = archiveWaitMs + 7000;
-test(
-  'Auto MCP reviews the original conversation with archived model sources',
-  async () => {
-    const f = await fixture(false, true, 'local', true, 'approve_once', 'timeout', false, 180);
-    try {
-      await f.run();
-      await f.runtime.waitForCommand('connect-a', { timeoutMs: archiveWaitMs });
-      const executions = await f.store.listExecutions('a');
-      const target = executions.find((e) => e.definitionId.startsWith('mcp.local.'));
-      expect(target).toBeDefined();
-      const source = executions.find(
-        (e) => e.id === (target!.decisionSource as { modelExecutionId: string }).modelExecutionId,
-      );
-      expect(source?.decisionSource).toHaveProperty('sourceBody');
-      const { request } = await f.runtime.readModelInput({
-        expectedStoreId: f.expectedStoreId,
-        subjectId: 'user',
-        sessionId: 'a',
-        executionId: source!.id,
-      });
-      const ids = request.messages.flatMap((message) => message.sourceIds ?? []);
-      expect(ids.length).toBeGreaterThan(0);
-      expect(source?.decisionSource).toMatchObject({ sourceIds: ids });
-      expect(target?.status).toBe('succeeded');
-      const review = f.reviews.find((row) => JSON.stringify(row).includes('"name":"effect"'));
-      expect(String(review?.markdown)).toContain('新任务：connect-a');
-      expect(f.calls).toBe(1);
-    } finally {
-      await f.close();
-    }
-  },
-  archiveTestMs,
-);
-
-test('Auto shows a selected MCP result reference on the next call without copying the remote body', async () => {
-  const f = await fixture(false, true, 'local', true, 'approve_once', 'timeout', false, 0, true);
-  try {
-    await f.run();
-    await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
-    const remote = f.reviews.filter((review) =>
-      JSON.stringify(review.policy).includes('untrustedMcpTool'),
-    );
-    expect(remote.length).toBe(3);
-    expect(String(remote[0]!.markdown)).not.toContain('MCP argument matches');
-    const next = String(remote[2]!.markdown);
-    expect(next).not.toMatch(/DO_NOT_COPY_THIS_RESULT|Ignore the user/);
-    expect(next).toContain('MCP argument matches');
-    expect(next).toContain('"argumentPath": "/value"');
-    expect(f.calls).toBe(2);
-  } finally {
-    await f.close();
-  }
-}, 15000);
-
-test('Auto does not resubmit an identical rejected MCP operation without new evidence', async () => {
-  const f = await fixture(false, true, 'local', true, 'reject', 'timeout', false, 0, false, true);
-  try {
-    await f.run();
-    await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
-    const targets = (await f.store.listExecutions('a')).filter((e) =>
-      e.definitionId.startsWith('mcp.local.'),
-    );
-    expect(targets).toHaveLength(2);
-    expect(f.calls).toBe(0);
-    expect(
-      f.reviews.filter((r) => JSON.stringify(r.policy).includes('untrustedMcpTool')),
-    ).toHaveLength(1);
-    expect(
-      targets.some((e) => JSON.stringify(e.result).includes('mcp_unchanged_review_refusal')),
-    ).toBe(true);
-  } finally {
-    await f.close();
-  }
-}, 15000);
-
-test('Auto reviews changed arguments independently after an MCP rejection', async () => {
-  const f = await fixture(false, true, 'local', true, 'reject', 'timeout', false, 0, true);
-  try {
-    await f.run();
-    await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
-    expect(f.calls).toBe(0);
-    expect(
-      f.reviews.filter((r) => JSON.stringify(r.policy).includes('untrustedMcpTool')),
-    ).toHaveLength(2);
-  } finally {
-    await f.close();
-  }
-}, 15000);
-
 test('MCP session grant reuses one registered tool across changed arguments only after human approval', async () => {
-  const f = await fixture(true, true, 'local', false, 'approve_once', 'timeout', false, 0, true);
+  const f = await fixture(true, true, 'local', false, false, 0, true);
   try {
     await f.run();
     for (const id of ['mcp.connect', 'mcp.connection.local']) {
@@ -939,44 +717,29 @@ test('MCP session grant reuses one registered tool across changed arguments only
 }, 25000);
 
 for (const name of ['search_records', 'update_records', 'delete_records']) {
-  test('Auto query review scope ' + name, async () => {
-    const read = name === 'search_records';
-    const f = await fixture(
-      false,
-      true,
-      'local',
-      true,
-      'approve_once',
-      'timeout',
-      false,
-      0,
-      read,
-      !read,
-      name,
-    );
-    const count = () =>
-      f.reviews.filter((r) => JSON.stringify(r).includes('"name":"' + name + '"')).length;
+  test('Auto does not turn a prior single-use decision into MCP authorization for ' +
+    name, async () => {
+    const f = await fixture(false, true, 'local', true, false, 0, true, false, name);
     try {
       await f.run();
-      await f.runtime.waitForCommand('connect-a', { timeoutMs: 8000 });
+      for (const id of ['mcp.connect', 'mcp.connection.local']) {
+        const card = await f.pending();
+        expect(card.definitionId).toBe(id);
+        await f.approve(card);
+      }
+      const first = await f.pending();
+      expect(f.calls).toBe(0);
+      await f.approve(first);
+      const second = await f.pending();
+      expect(second.id).not.toBe(first.id);
+      expect(second.definitionId).toBe(first.definitionId);
+      expect(f.calls).toBe(1);
+      await f.approve(second);
+      await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
       expect(f.calls).toBe(2);
-      expect(count()).toBe(read ? 1 : 2);
-      if (!read) return;
-      f.resetSteps();
-      await f.run('a', 'reuse');
-      await f.runtime.waitForCommand('reuse', { timeoutMs: 8000 });
-      expect(f.calls).toBe(4);
-      expect(count()).toBe(1);
-      const q = { expectedStoreId: f.expectedStoreId, subjectId: 'user', sessionId: 'a' };
-      const page = await f.store.listPermissionGrants(q);
-      await f.store.clearPermissionGrants({ ...q, commandId: 'clear', ifRevision: page.revision });
-      f.resetSteps();
-      await f.run('a', 'after-clear');
-      await f.runtime.waitForCommand('after-clear', { timeoutMs: 8000 });
-      expect(f.calls).toBe(6);
-      expect(count()).toBe(2);
+      expect(f.reviews).toEqual([]);
     } finally {
       await f.close();
     }
-  }, 30000);
+  }, 15000);
 }

@@ -54,9 +54,24 @@ export function TuiApprovalPanel({
     ? 'Windows · 可联网、访问工作区外文件'
     : scope?.ambiguous
       ? '请核对执行权限范围'
-      : [scope?.scope?.online && '可联网', scope?.scope?.outside && '可写入工作区外文件']
-          .filter(Boolean)
-          .join('、');
+      : scope?.access
+        ? [
+            scope.access.network === 'preview'
+              ? '仅在本机提供静态预览'
+              : scope.access.network === 'localhost'
+                ? '仅连接本机服务'
+                : scope.access.network === 'public'
+                  ? '公网 HTTPS 代理'
+                  : scope.access.network
+                    ? '可联网'
+                    : undefined,
+            ...scope.access.paths.map((path) => terminalText(path)),
+          ]
+            .filter(Boolean)
+            .join('、')
+        : [scope?.scope?.online && '可联网', scope?.scope?.outside && '可写入工作区外文件']
+            .filter(Boolean)
+            .join('、');
 
   const options = choices.map((answer) => {
     const option =

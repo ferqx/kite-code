@@ -29,10 +29,7 @@ async function setup(
     | 'source'
     | 'ask'
     | 'receipt'
-    | 'origin'
-    | 'request-scope'
-    | 'request-hash'
-    | 'request-cancel' = 'normal',
+    | 'origin' = 'normal',
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-model-body-')));
   const profile = { dataRoot: join(root, 'data'), profile: 'new' };
@@ -56,11 +53,8 @@ async function setup(
   const port: ArtifactContentStore = {
     ...artifacts,
     async publish(input) {
-      if (mode === 'request-cancel' && input.refId?.startsWith('authorization-check-request-')) {
-        readEntered = true;
-        await readGate;
-        input.signal?.throwIfAborted();
-      }
+      if (input.refId?.startsWith('authorization-check-request-'))
+        throw Error('unexpected check archive');
       return artifacts.publish(input);
     },
     read: (input) => holdRead(artifacts.read(input)),
@@ -157,26 +151,6 @@ async function setup(
   const runtime = createRuntime({
     store: new Proxy(store, {
       get(target, property) {
-        if (
-          property === 'ensureAuthorizationCheck' &&
-          (mode === 'request-scope' || mode === 'request-hash')
-        )
-          return async (input: Parameters<typeof store.ensureAuthorizationCheck>[0]) => {
-            const requestBody = input.requestBody!;
-            expect(requestBody).toBeDefined();
-            return store.ensureAuthorizationCheck({
-              ...input,
-              requestBody: {
-                ...requestBody,
-                reference: {
-                  ...requestBody.reference,
-                  ...(mode === 'request-scope'
-                    ? { scope: { kind: 'session' as const, id: 'foreign' } }
-                    : { hash: '0'.repeat(64) }),
-                },
-              },
-            });
-          };
         if (property === 'resolveAutoAuthorization')
           return async (input: Parameters<typeof store.resolveAutoAuthorization>[0]) => {
             cacheRequests.push({
@@ -232,16 +206,22 @@ async function setup(
       async authorize(request) {
         return request.kind === 'model' || request.definitionId === 'sample.body'
           ? { allowed: true, revision: 'p1' }
-          : {
-              allowed: false,
-              revision: 'p1',
-              check: {
-                request:
-                  mode === 'source' || mode === 'origin'
-                    ? { task: 'actual complete source', plan: null }
-                    : { task: body, plan: { full: body } },
-              },
-            };
+          : mode === 'ask'
+            ? {
+                allowed: false,
+                revision: 'p1',
+                approval: { request: { title: 'Confirm exact effect' } },
+              }
+            : {
+                allowed: false,
+                revision: 'p1',
+                check: {
+                  request:
+                    mode === 'source' || mode === 'origin'
+                      ? { task: 'actual complete source', plan: null }
+                      : { task: body, plan: { full: body } },
+                },
+              };
       },
     },
   });
@@ -341,16 +321,13 @@ async function assertInvalidBodyFeedback(
   expect(await f.store.getExecution(original.id)).toEqual(original);
 }
 
-test('17 MiB Tool body reaches actual Model and durable Auto reviewer completely through immutable Model intent refs and survives cold reopen', async () => {
+test('17 MiB Tool body reaches only the actual Model through immutable Model intent refs and survives cold reopen', async () => {
   const f = await setup();
   try {
     await f.start();
     await f.runtime.waitForCommand('work');
-    expect(f.cacheRequests.length).toBeGreaterThan(0);
-    expect(
-      f.cacheRequests.every((request) => request.bytes < 4096 && request.request === null),
-    ).toBe(true);
-    expect(f.effects()).toBe(1);
+    expect(f.cacheRequests).toEqual([]);
+    expect(f.effects()).toBe(0);
     expect(f.model.requests).toHaveLength(3);
     expect(
       f.model.requests[1]!.messages.find((message) => message.role === 'tool')!.content.endsWith(
@@ -360,18 +337,7 @@ test('17 MiB Tool body reaches actual Model and durable Auto reviewer completely
     expect(
       f.model.requests[1]!.messages.find((message) => message.role === 'tool')!.content,
     ).toContain('complete body stored');
-    expect(f.reviewer.requests).toHaveLength(1);
-    expect(f.reviewer.requests[0]!.tools).toEqual([]);
-    const review = JSON.parse(
-      f.reviewer.requests[0]!.messages.find((message) => message.role === 'user')!.content,
-    );
-    expect(review.request.task).toBe(body);
-    expect(review.request.plan.full).toBe(body);
-    expect(
-      review.decisionContext.messages.some((message: { content: string }) =>
-        message.content.endsWith(body),
-      ),
-    ).toBe(true);
+    expect(f.reviewer.requests).toEqual([]);
     const executions = await f.store.listExecutions('s');
     const actual = executions.find(
       (execution) =>
@@ -460,7 +426,7 @@ test('17 MiB Tool body reaches actual Model and durable Auto reviewer completely
       expect(model.requests[0]!.messages.some((message) => message.content.endsWith(body))).toBe(
         true,
       );
-      expect(f.effects()).toBe(1);
+      expect(f.effects()).toBe(0);
     } finally {
       await reopened.close();
     }
@@ -519,21 +485,17 @@ test('a Tool cannot substitute a different Artifact scope as Model body authorit
   }
 });
 
-test('large actual decision sources retain complete Provider and review content while persisted source identity stays compact', async () => {
+test('large actual decision sources retain complete Provider content while persisted source identity stays compact', async () => {
   const f = await setup('source');
   try {
     await f.start();
     await f.runtime.waitForCommand('work');
-    expect(f.effects()).toBe(1);
+    expect(f.effects()).toBe(0);
     expect(
       f.model.requests[0]!.messages.find((message) => message.sourceIds?.includes('host.large'))!
         .content,
     ).toBe(body);
-    const review = JSON.parse(
-      f.reviewer.requests[0]!.messages.find((message) => message.role === 'user')!.content,
-    );
-    expect(review.target.source.sources[0].content).toBe(body);
-    expect(review.target.source.sources[0].id).toBe('host.large');
+    expect(f.reviewer.requests).toEqual([]);
     const target = (await f.store.listExecutions('s')).find(
       (execution) => execution.kind === 'tool',
     )!;
@@ -546,7 +508,7 @@ test('large actual decision sources retain complete Provider and review content 
   }
 }, 30000);
 
-test('large Auto ask_user preserves a real bounded human card with the exact complete request attachment', async () => {
+test('large body uses a bounded direct human card without a model review attachment', async () => {
   const f = await setup('ask');
   try {
     await f.start();
@@ -566,29 +528,13 @@ test('large Auto ask_user preserves a real bounded human card with the exact com
     }
     expect(interaction).toBeDefined();
     expect(f.effects()).toBe(0);
-    const request = interaction!.request as unknown as {
-      policy: { check: { reference: import('../../../src/extensions').ArtifactRef } };
-    };
-    expect(JSON.stringify(request).length).toBeLessThan(32768);
-    expect(JSON.stringify(request)).not.toContain('subjectId');
-    expect(JSON.stringify(request)).not.toContain('owner');
-    const ref = request.policy.check.reference;
-    expect(ref.id).toStartWith('authorization-check-request-');
-    const complete = JSON.parse(
-      Buffer.from(
-        (
-          await f.runtime.readArtifact({
-            expectedStoreId: f.expectedStoreId,
-            sessionId: 's',
-            subjectId: 'owner',
-            refId: ref.id,
-            scope: ref.scope!,
-          })
-        ).content,
-      ).toString('utf8'),
-    );
-    expect(complete.task).toBe(body);
-    expect(complete.plan.full).toBe(body);
+    const request = JSON.stringify(interaction!.request);
+    expect(request.length).toBeLessThan(32768);
+    expect(request).toContain('Confirm exact effect');
+    expect(request).not.toContain('authorization-check-request-');
+    expect(request).not.toContain('subjectId');
+    expect(request).not.toContain('owner');
+    expect(f.reviewer.requests).toEqual([]);
     await f.runtime.answerInteraction({
       expectedStoreId: f.expectedStoreId,
       commandId: 'approve',
@@ -600,7 +546,7 @@ test('large Auto ask_user preserves a real bounded human card with the exact com
     });
     await f.runtime.waitForCommand('work');
     expect(f.effects()).toBe(1);
-    expect(f.reviewer.requests).toHaveLength(1);
+    expect(f.reviewer.requests).toHaveLength(0);
   } finally {
     await f.close();
   }
@@ -635,65 +581,10 @@ test('valid one MiB UTF-8 original task with worst-case JSON escaping remains co
   try {
     await f.start();
     await f.runtime.waitForCommand('work');
-    expect(f.effects()).toBe(1);
-    const review = JSON.parse(
-      f.reviewer.requests[0]!.messages.find((message) => message.role === 'user')!.content,
-    );
-    const content = '\0'.repeat(1024 * 1024);
-    expect(review.originCommandRequest.content).toBe(content);
-    expect(review.rootWorkRequest.content).toBe(content);
-    expect(
-      review.decisionContext.messages.some(
-        (message: { content: string }) => message.content === content,
-      ),
-    ).toBe(true);
-    expect(f.model.requests[0]!.messages.some((message) => message.content === content)).toBe(true);
-  } finally {
-    await f.close();
-  }
-}, 30000);
-
-for (const mode of ['request-scope', 'request-hash'] as const)
-  test(`a ${mode} mismatch in the sealed approval request cannot reach the reviewer or authorize an effect`, async () => {
-    const f = await setup(mode);
-    try {
-      await f.start();
-      await f.runtime.waitForCommand('work');
-      expect(f.effects()).toBe(0);
-      expect(f.reviewer.requests).toHaveLength(0);
-      const target = (await f.store.listExecutions('s')).find(
-        (value) => value.definitionId === 'sample.effect',
-      )!;
-      expect(target.status).toBe('failed');
-      expect(target.result).toMatchObject({
-        outcome: 'failed',
-        content: 'model_body_invalid',
-        details: { code: 'model_body_invalid', adapterAttempted: false, dispatchCommitted: false },
-      });
-    } finally {
-      await f.close();
-    }
-  }, 30000);
-
-test('cancellation during sealed approval-request publication prevents reviewer and effect dispatch', async () => {
-  const f = await setup('request-cancel');
-  try {
-    await f.start();
-    const end = Date.now() + 5000;
-    while (!f.readEntered() && Date.now() < end) await Bun.sleep(10);
-    expect(f.readEntered()).toBe(true);
-    await f.runtime.cancelCommand({
-      expectedStoreId: f.expectedStoreId,
-      sessionId: 's',
-      commandId: 'cancel',
-      targetCommandId: 'work',
-      subjectId: 'owner',
-    });
-    f.releaseRead();
-    await f.runtime.waitForCommand('work');
     expect(f.effects()).toBe(0);
-    expect(f.reviewer.requests).toHaveLength(0);
-    expect(f.model.requests).toHaveLength(2);
+    const content = '\0'.repeat(1024 * 1024);
+    expect(f.reviewer.requests).toEqual([]);
+    expect(f.model.requests[0]!.messages.some((message) => message.content === content)).toBe(true);
   } finally {
     await f.close();
   }

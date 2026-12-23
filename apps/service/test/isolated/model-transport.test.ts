@@ -1,5 +1,5 @@
 import { expect, mock, spyOn, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -282,8 +282,8 @@ test('real SDK Chat and Responses requests use the selected proxy; bypass, cance
         {
           modelId: 'fixture',
           requestId: protocol,
-          messages: [{ role: 'user', content: 'hello' }],
           tools: [],
+          messages: [{ role: 'user', content: 'hello' }],
         },
         { signal: new AbortController().signal },
       ))
@@ -375,17 +375,15 @@ for (const desktopVisuals of [false, true])
       writeFileSync(
         file,
         JSON.stringify({
-          modelId: 'fixture',
-          models: [
-            {
-              id: 'fixture',
-              provider: 'compatible',
+          providers: {
+            local: {
+              type: 'openai-compatible',
               protocol: 'responses',
-              model: 'fixture',
               baseURL: 'http://unresolvable-service-model.invalid/v1',
+              models: { fixture: {} },
             },
-          ],
-          tools: [],
+          },
+          agent: { model: 'local:fixture' },
         }),
       );
       const { createDefaultProcessConfiguration } = await import('../../src/configuration');
@@ -409,7 +407,7 @@ for (const desktopVisuals of [false, true])
         await runtime.createWorkspace({
           expectedStoreId,
           id: 'w',
-          rootUri: pathToFileURL(workspace).href,
+          rootUri: pathToFileURL(realpathSync.native(workspace)).href,
           name: 'fixture',
         });
         await runtime.createSession({
@@ -431,7 +429,10 @@ for (const desktopVisuals of [false, true])
           if (completed && !completed.isActive) break;
           await Bun.sleep(5);
         } while (Date.now() < deadline);
-        expect(completed?.status).toBe('completed');
+        expect(
+          completed?.status,
+          JSON.stringify((await store.listExecutions('s')).map((e) => [e.definitionId, e.result])),
+        ).toBe('completed');
         expect(requests).toEqual(['http://unresolvable-service-model.invalid/v1/responses']);
         expect(completed?.configuration).toMatchObject({
           snapshot: { modelTransport: { digest: expect.stringMatching(/^[a-f0-9]{64}$/) } },

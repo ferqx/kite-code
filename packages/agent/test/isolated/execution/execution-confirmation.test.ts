@@ -613,21 +613,28 @@ for (const scenario of [
         const rejected = jobs.filter((e) => e.status === 'failed');
         expect(rejected).toHaveLength(1);
         expect(rejected[0]!.authorization?.dispatched).toBe(false);
-        expect(rejected[0]!.result).toMatchObject({
-          content:
-            scenario === 'late-custom-job'
-              ? 'execution_confirmation_policy_unsupported'
-              : scenario === 'sql-step'
+        if (scenario === 'late-custom-job')
+          expect(rejected[0]!.result).toMatchObject({
+            details: { reason: 'authorization_check_unavailable', adapterAttempted: false },
+          });
+        else
+          expect(rejected[0]!.result).toMatchObject({
+            content:
+              scenario === 'sql-step'
                 ? 'execution_confirmation_step_mismatch'
                 : scenario.startsWith('sql-')
                   ? 'execution_confirmation_changed'
                   : 'execution_confirmation_step_mismatch',
-        });
+          });
       }
       if (['custom-check', 'custom-manual'].includes(scenario))
         expect(
           (await f.store.listExecutions('s')).find((e) => e.kind === 'tool')!.result,
-        ).toMatchObject({ content: 'execution_confirmation_policy_unsupported' });
+        ).toMatchObject(
+          scenario === 'custom-check'
+            ? { details: { reason: 'authorization_check_unavailable', adapterAttempted: false } }
+            : { content: 'execution_confirmation_policy_unsupported' },
+        );
     } finally {
       await f.close();
     }

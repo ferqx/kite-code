@@ -8,6 +8,10 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 验证：`bun run check:pre-release-architecture`、`bun test packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts tests/isolated/unified-agent/unified-platform.test.ts`、`bun run typecheck`、`bun run check:docs`；Windows native必须在实际win32执行，macOS types/POSIX结果不替代。
 
+Auto 不向模型请求批准。原生进程所需的真实人工确认不能用旧审核回执替代。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
+
+[AppContainer 原生探测](../../native/windows-sandbox-runner/src/appcontainer_profile.rs)仅用于测试。临时访问许可借用当前配置身份，撤销后核对目录权限，再显式检查配置删除结果。零网络能力进程须读取获准输入并写入回执，同时无法读取或新建工作区外的测试文件，不能连接宿主已验证可达的回环端口。等待有上限，进程树清空后才能回收。此探测不代表已验证公网或任意解释器，生产环境尚未启用该后端。
+
 2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
 ## 当前新图与Windows资格
@@ -18,7 +22,7 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 无资源等待、无审批且当前策略直接允许的内置只读 Shell 可在各自的 Tool 和 Job 授权后直接提交。提交事务仍核对权限版本，Job 独立判定运行范围，进程启动仍由 Windows Runner 执行。
 
-Windows Git Shell 在 Auto 下由实际 Shell Job 核准默认范围和原装进程调用。受限运行时来自本次绑定的 Git 安装，默认允许工作区写入并使用离线环境，可核实的只读调用使用只读文件范围。原装进程按当前 Windows 用户的实际文件和网络能力审核，模型批准即满足逐项审批。高风险须核明授权与范围，待人工决定时零派发。严重风险和审核技术失败均终止。请求批准模式的原装进程由准确 Job 收取一次人工确认。受限准备失败不回退到原装执行，打开设置不运行 Bash。
+Windows Git Shell 在 Auto 下由实际 Shell Job 核对运行范围。可验证的只读路径保留原约束。原装进程按当前用户的实际文件和网络能力申请人工授权，不接受模型批准。未获得必要授权时零派发，受限准备失败不回退到原装执行，打开设置不运行 Bash。下列模型审核测试为退役机制的历史证据。
 
 2026-12-07，Windows x64／Bun 1.4.4，以受控审核模型和真实 Service／SQLite／Shell 串行运行 [原装 Git Shell](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)与[受限 Git Bash 和 PowerShell](../../apps/service/test/isolated/windows-shell-auto.test.ts)，四例通过。原装完整范围在等待审核时零派发，批准后向隔离目录准确写入一次，确认清理。高风险、严重风险和超时均无人工卡及未授权效果。受限只读查询、工作区范围和请求批准模式按原回归观察。本轮未重建正式安装制品。
 
@@ -100,7 +104,13 @@ Job 只有在 READY 核验与 GO 写入确认后进入 running。失败准入仍
 
 Windows Git Bash 中，单条字面 `rg` 搜索可使用 `>/dev/null` 或 `1>/dev/null`。仅在解析树确认单个标准输出重定向、搜索参数和路径全部满足只读规则时，才由宿主固定程序和空设备。其他重定向仍进入普通权限判断。
 
-Windows Git Bash 的 `git status` 与 `rg` 两段字面命令仅在 `;` 或 `&&` 连接且逐段满足只读策略时按只读组合处理。授权绑定两段规范命令及连接符。两段分别进入离线只读沙箱，Git 段保留进程数上限，失败不回退重跑原脚本。
+[受管静态预览](../../packages/agent/src/jobs/static-preview.ts)和[字面量文件创建](../../packages/agent/native/files/src/sandbox.rs)不启动 Windows 通用进程。受限作业使用私有缓存路径。严格候选在恢复主线程前核验实际 AppContainer SID、容器标记和零能力，原生测试对子进程重复身份、越界读写及回环拒绝检查，等待 Job 进程树清空后再撤销授权。[平台验证](../../.github/workflows/platform-capability-probe.yml)在 Windows 上运行该测试。交叉检查不能替代这项原生验证。
+
+Windows 通用进程入口按宿主能力只公布 `access.network` 的 internet 选项。外部目标和精细联网范围尚无对应进程隔离证明，不能按较宽的通用命令派发。旧调用沿原约束解析。
+
+Windows 受支持的字面量新建文本操作由[共享 Rust 文件路径](../../packages/agent/src/permissions/text-sandbox.ts)执行，Git Bash 与 PowerShell 都不启动解释器。该路径不使用进程网络提示，不产生进程授权。Windows 进程隔离资格仍按原生 Runner 单独核对。
+
+Windows Git Bash 含 Git 或受支持 JSON 字段提取的只读列表，最多 16 段，以 `;` 或 `&&` 连接。含 Git 的 PowerShell 组合限已核实的独立顶层查询语句。每段单独启动并确认清理，保留 Git 进程数上限。取消或清理不明时停止，不回退重跑原脚本。此路径不授予任意解释器执行权限，原生验证须在 Windows 主机进行。
 
 业务允许／拒绝只由统一权限与计划／角色上限决定。Tool 和真实 Job 按各自原身份授权；runner 只消费最终 markDispatching 接纳的父／子范围交集，不按默认范围覆盖批准，也不再安装独立命令拒绝脚本。范围外的 OS 访问失败、坏协议／资产身份及清理未知仍按执行事实报告，不构成新的业务审批。批准外部写入后，完整文件范围可实际执行；不因它位于 Workspace 外在 Shell 层再拒一次。
 

@@ -13,9 +13,9 @@ import {
   parseGrantCandidate,
   sameCapability,
 } from '../permission-grants';
+import { parseAccess } from '../shell-access';
 import type { Json } from '../storage';
 import type { ToolBehaviorBinding } from '../tool-behavior';
-import { bindReviewPolicy } from './auto-check';
 import { isBuiltinBrowserApprovalExempt } from './capabilities';
 import { mcpQueryOffer, mcpSessionOffer } from './mcp-session';
 import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
@@ -123,7 +123,7 @@ export interface PermissionPolicyOptions {
     /** Isolated copy of this authorization's validated policy; never a second host read. */
     policy?: Readonly<PermissionPolicySnapshot>,
   ): CapabilityDescription | null | Promise<CapabilityDescription | null>;
-  /** Read-only host context. Review execution and its authority stay in Core, never this callback. */
+  /** Legacy callback accepted for source compatibility. Deterministic policy never reads it. */
   readCheckContext?(
     request: AuthorizationRequest,
   ): AuthorizationCheckContext | Promise<AuthorizationCheckContext>;
@@ -369,6 +369,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
             : []),
           ...(description.approvalExempt ? [description.approvalExempt] : []),
           ...(description.autoReview ? [description.autoReview] : []),
+          ...(policy.mode === 'auto' ? ['deterministic-authorization'] : []),
           ...(description.autoReview === 'check' && description.reviewBehavior
             ? ['stop_on_timeout']
             : []),
@@ -377,9 +378,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
             ? [`schedules-${description.schedulesWindowsShellJob}-job`]
             : []),
           ...(description.windowsNativeUserProcess ? ['windows-native-user-process'] : []),
-          ...(description.macosGuiShell
-            ? [policy.mode === 'auto' ? 'macos-gui-shell-model-review' : 'macos-gui-shell']
-            : []),
+          ...(description.macosGuiShell ? ['macos-gui-shell'] : []),
           ...(autoShell(policy, description)
             ? ['shell-review-with-session-and-prefix-consent']
             : []),
@@ -453,6 +452,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
     return {
       reuseRevision: grantDigest({
         policy: {
+          ...(facts.policy.mode === 'auto' &&
+          (candidate.contractId === 'builtin.mcp.auto-query' ||
+            candidate.contractId === 'builtin.shell.desktop-application')
+            ? { authority: 'human' }
+            : {}),
           identity: persistent ? 'workspace-prefix' : facts.policy.revision,
           mode: facts.policy.mode,
           workspaceTrust: facts.policy.workspaceTrust,
@@ -785,7 +789,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       }
       if (description.desktopApplication && policy.mode === 'full')
         return { ...controlProof, allowed: true, revision: boundRevision };
-      if (description.macosGuiShell && policy.mode !== 'auto') {
+      if (description.macosGuiShell) {
         return {
           ...deny('approval_required'),
           ...offerProof,
@@ -818,10 +822,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         return { ...controlProof, allowed: true, revision: boundRevision };
       const nativeUserProcessJob =
         description.windowsNativeUserProcess === true && request.kind === 'job';
-      const reviewedShell = autoShell(policy, description);
-      const modelOnly =
-        reviewedShell &&
-        description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command';
       const safeRead =
         description.safeRead && description.effects.every((effect) => effect === 'read');
       const workspaceEdit = description.effects.every(
@@ -841,83 +841,27 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           (policy.mode === 'accept_edits' && (workspaceEdit || scopedWorkspace)))
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
-      if (policy.mode === 'auto' && (!description.requiresApproval || description.macosGuiShell)) {
-        if (
-          description.macosGuiShell &&
-          (description.autoReview !== 'check' ||
-            description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command')
-        )
-          return deny('authorization_check_unavailable');
-        if (description.autoReview === 'none' && !nativeUserProcessJob)
-          return { ...offerProof, allowed: true, revision: boundRevision };
-        const dedicatedReview = description.autoReview === 'check';
-        const context =
-          !dedicatedReview && options.readCheckContext
-            ? structuredClone(await options.readCheckContext(request))
-            : undefined;
-        request.signal.throwIfAborted();
-        const { signal: _signal, ...invocation } = request;
-        const ownerBehavior = dedicatedReview ? description.reviewBehavior : undefined;
-        const equivalent = ownerBehavior && description.reviewEquivalenceBinding;
-        const behavior = equivalent
-          ? bindReviewPolicy(equivalent, {
-              mode: policy.mode,
-              effects: [...description.effects],
-              executionScope: description.executionScope ?? null,
-            })
-          : ownerBehavior;
-        return {
-          ...offerProof,
-          allowed: false,
-          revision: boundRevision,
-          reason: 'auto_check_required',
-          check: {
-            ...(modelOnly ? { modelOnly: true as const } : {}),
-            ...(description.autoReviewKey ? { operationKey: description.autoReviewKey } : {}),
-            ...(behavior
-              ? {
-                  behavior,
-                  ...(equivalent && ownerBehavior ? { reviewOwnerBindings: [ownerBehavior] } : {}),
-                  stopOnTimeout: true,
-                }
-              : modelOnly || description.autoTimeoutScope === 'stop'
-                ? { stopOnTimeout: true }
-                : { timeoutScope: description.autoTimeoutScope ?? 'governed' }),
-            request: {
-              mode: policy.mode,
-              effects: [...description.effects],
-              ...(description.executionScope ? { executionScope: description.executionScope } : {}),
-              invocation: structuredClone(invocation),
-              ...(description.untrustedMcpTool
-                ? {
-                    untrustedMcpTool: structuredClone(
-                      description.untrustedMcpTool,
-                    ) as unknown as Json,
-                  }
-                : {}),
-              ...(context ? { context: context as unknown as Json } : {}),
-            },
-          },
-          ...(modelOnly
-            ? {}
-            : {
-                approval: {
-                  options: approvalOptions(grantOffers),
-                  request: {
-                    mode: policy.mode,
-                    reason: 'auto_check_unavailable',
-                    ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
-                    ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
-                    effects: [...description.effects],
-                    ...(description.executionScope
-                      ? { executionScope: description.executionScope }
-                      : {}),
-                  },
-                },
-              }),
-        };
-      }
-      if (modelOnly) return deny('approval_required');
+      // Trusted adapters can prove a direct operation. Anything else needs a
+      // human decision. No tool text, task context or prior model answer is authority.
+      if (
+        policy.mode === 'auto' &&
+        !description.requiresApproval &&
+        !nativeUserProcessJob &&
+        description.autoReview === 'none'
+      )
+        return { ...offerProof, allowed: true, revision: boundRevision };
+      const shellAccess =
+        description.commandDigest &&
+        description.executionScope &&
+        !description.windowsNativeUserProcess &&
+        description.definitionVersion === '1' &&
+        ['shell.execute', 'shell.launch', 'shell.command'].includes(description.definitionId) &&
+        request.input &&
+        typeof request.input === 'object' &&
+        !Array.isArray(request.input) &&
+        request.input.access
+          ? parseAccess(request.input.access)
+          : undefined;
       const reason = 'approval_required';
       return {
         ...offerProof,
@@ -929,6 +873,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             mode: policy.mode,
             reason,
             ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
+            ...(shellAccess ? { shellAccess } : {}),
             effects: [...description.effects],
             ...(description.executionScope ? { executionScope: description.executionScope } : {}),
           },
