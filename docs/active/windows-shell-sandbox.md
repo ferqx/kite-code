@@ -406,3 +406,5 @@ config、prompt、pager、optional locks 与 fsmonitor；该分类不跳过 mode
 `builtin.shell/git.worktree@1` 沿 `shell.command@1` 使用候选的 Electron Node 运行固定 worker。启动前核对实际运行时、Git、worker、配置和空 hooks 资产，使用隔离环境及 Node 的固定启动参数。仅准确固定的 list 为只读。Full 保留该 worker 的原申请，network 固定 none。Windows Git Bash 与 PowerShell 都使用所属 Native Job。PowerShell 仅转换匹配原操作身份的 worker 命令，审批和历史使用原调用身份。 [Worker 参数](../../packages/agent/src/tools/git-worktree/protocol.ts)
 
 2026-11-06 的迁移前验收在 macOS arm64／Bun1.4.4／Git2.54.0 验证三个实际 action、launchd 启动保护和发行资产搬迁后的 Job。新版 Node worker 的 Linux 与 Windows 原生资格待各自验证。算法及配置边界由 Worktree owner 维护，Windows 删除仍遵循只读清理门禁。 [Worktree owner](../../packages/agent/src/tools/git-worktree/README.md) · [工作树清理规则](../development/worktree-safety.md)
+
+Windows 默认 Service 在生成执行摘要前收窄超限的继承环境，保留必要系统路径、语言、证书、代理和已绑定的工具位置。不会截断 PATH、放宽变量上限或在进程启动后换环境重试。普通配置沿用原值，具体执行仍遵守 Runner 的环境和联网限制。

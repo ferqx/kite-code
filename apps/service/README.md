@@ -1660,3 +1660,5 @@ Service 按当前工作区将包内 Skill 接入原[知识来源](src/skill-sour
 受管 STDIO 从已经安装的原始 `mcp.json` 和来源摘要恢复声明，已有安装可直接使用。将参数、环境变量值及工作目录中的 `PLUGIN_ROOT` 和 `PLUGIN_DATA` 占位符展开一次，默认工作目录为原包根。包内相对命令和配置的工作目录分别核对其所属目录；外部可执行命令从宿主可信 PATH 解析。连接 Job 在启动端口前复核当前安装代次、包内文件和工作目录，首次创建市场数据目录。验证失败结算为连接失败，进程尚未启动。实际启动和退出由原 STDIO guardian 管理，仅传递受限的系统环境和通过校验的包声明环境。Windows 长工作目录依赖同目录的可用系统短路径。包更新保留数据目录，更新后的新连接使用已核验的新快照。[STDIO 解析](src/agent-plugin-stdio.ts) · [连接 Job 回归](test/isolated/mcp-source-configuration.test.ts)
 
 [受管脚本](src/sandbox-javascript.ts)复用随包分发的 QuickJS WASM 并校验固定摘要。每次新建无宿主绑定的实例，内存上限 16 MiB、栈 256 KiB、执行预算 250 毫秒。缺少运行时不回退系统解释器。
+
+Windows 默认 Shell 在绑定前检查继承环境的大小。超过 128 项、64 KiB 或单值 16384 字符时，[环境选择](src/windows-shell-environment.ts)仅保留系统路径、运行时、语言、证书、代理和受管资产变量。保留项仍超限则由原校验拒绝。自定义宿主配置不自动裁剪，运行失败不重放。

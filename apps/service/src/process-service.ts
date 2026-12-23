@@ -92,6 +92,7 @@ import {
   borrowWindowsPairedArtifact,
   retainWindowsPairedArtifact,
 } from './windows-paired-artifact';
+import { boundWindowsEnvironment } from './windows-shell-environment';
 
 type ProcessResources = {
   runtime?: ReturnType<typeof createRuntime>;
@@ -888,6 +889,21 @@ async function packagedShellAssets(
       ),
     ),
   );
+  const env = {
+    ...ripgrep.env,
+    ...(helper && documentRuntime
+      ? {
+          KITE_DOCUMENTS_BUN: documentRuntime,
+          KITE_DOCUMENTS_HELPER: helper,
+          ...(process.versions.electron ? { KITE_DOCUMENTS_NODE: process.execPath } : {}),
+        }
+      : {}),
+    ...(officeSkills ? { KITE_OFFICE_SKILLS_DIR: officeSkills } : {}),
+    ...(officeCli ? { KITE_OFFICE_CLI: officeCli } : {}),
+    ...(!windows && desktopAssets?.desktopCli
+      ? { KITE_AGENT_DESKTOP: desktopAssets.desktopCli }
+      : {}),
+  };
   return {
     platform: process.platform as 'darwin' | 'win32',
     configurationId: windows
@@ -895,21 +911,7 @@ async function packagedShellAssets(
         ? 'default.windows-powershell'
         : 'default.windows-host-shell-v1'
       : 'default.macos-host-shell-v1',
-    env: {
-      ...ripgrep.env,
-      ...(helper && documentRuntime
-        ? {
-            KITE_DOCUMENTS_BUN: documentRuntime,
-            KITE_DOCUMENTS_HELPER: helper,
-            ...(process.versions.electron ? { KITE_DOCUMENTS_NODE: process.execPath } : {}),
-          }
-        : {}),
-      ...(officeSkills ? { KITE_OFFICE_SKILLS_DIR: officeSkills } : {}),
-      ...(officeCli ? { KITE_OFFICE_CLI: officeCli } : {}),
-      ...(!windows && desktopAssets?.desktopCli
-        ? { KITE_AGENT_DESKTOP: desktopAssets.desktopCli }
-        : {}),
-    },
+    env: windows ? boundWindowsEnvironment(env) : env,
     supervisorPath,
     bunExecutable: process.execPath,
     shellExecutable: windows?.shell ?? '/bin/sh',

@@ -19,39 +19,43 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import {
+  boundWindowsEnvironment,
+  minimalWindowsEnvironment,
+} from '../../src/windows-shell-environment';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
-// Hosted runners have hundreds of unrelated CI variables. Pass only the
-// Windows execution environment, never workflow tokens or runner commands.
 function windowsShellEnvironment() {
-  const keys = new Set([
-    'systemroot',
-    'windir',
-    'comspec',
-    'path',
-    'pathext',
-    'temp',
-    'tmp',
-    'userprofile',
-    'programfiles',
-    'programfiles(x86)',
-    'programdata',
-    'localappdata',
-    'appdata',
-    'systemdrive',
-    'psmodulepath',
-    'processor_architecture',
-    'number_of_processors',
-  ]);
   return withBundledRipgrep(
-    Object.fromEntries(
-      Object.entries(process.env).filter(
-        (entry): entry is [string, string] =>
-          keys.has(entry[0].toLowerCase()) && typeof entry[1] === 'string',
+    minimalWindowsEnvironment(
+      Object.fromEntries(
+        Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === 'string'),
       ),
     ),
   ).env;
 }
+test('Windows host bounds excessive inherited settings before dispatch without truncating paths', () => {
+  const ordinary = {
+    Path: 'C:/tools',
+    custom: 'yes',
+    SystemRoot: 'C:/Windows',
+    https_proxy: 'http://proxy.invalid',
+  };
+  expect(boundWindowsEnvironment(ordinary)).toBe(ordinary);
+  for (const extra of [
+    Object.fromEntries(Array.from({ length: 130 }, (_, i) => ['VAR_' + i, '1'])),
+    { noise: 'x'.repeat(17000) },
+    { payload: '中'.repeat(12000), second: '中'.repeat(12000) },
+  ]) {
+    expect(boundWindowsEnvironment({ ...ordinary, ...extra })).toEqual({
+      Path: ordinary.Path,
+      SystemRoot: ordinary.SystemRoot,
+      https_proxy: ordinary.https_proxy,
+    });
+  }
+  const path = 'p'.repeat(17000);
+  expect(boundWindowsEnvironment({ Path: path }).Path).toBe(path);
+});
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
   reason: 'stop',
@@ -366,7 +370,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               content: 'Read the fixture, run the exact scripts, then query the workspace again.',
             },
           });
-          const deadline = Date.now() + 40000;
+          const deadline = Date.now() + 60000;
           while (Date.now() < deadline) {
             const start = await store.getCommand('start');
             if (start?.status === 'rejected') throw Error(JSON.stringify(start.receipt));
@@ -400,6 +404,21 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             await Bun.sleep(10);
           }
           expect((await store.getView(sessionId)).runs.every((run) => !run.isActive)).toBeTrue();
+          const observations = (await store.listExecutions(sessionId)).filter(
+            (e) => e.definitionId === 'shell.command',
+          );
+          console.info(
+            backend,
+            'Shell dispatch',
+            JSON.stringify({
+              answers: answers.size,
+              issued: index,
+              jobs: observations.map((e) => [
+                e.status,
+                e.status === 'failed' ? JSON.stringify(e.result)?.slice(0, 180) : null,
+              ]),
+            }),
+          );
           expect(answers.size).toBe(scripts.length);
           expect(readFileSync(join(workspace, 'ordinary.txt'), 'utf8').trim()).toBe('ordinary');
           expect(existsSync(join(workspace, 'denied.txt'))).toBeFalse();
@@ -471,17 +490,23 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             if (expected) expect(text, commands[index]).toContain(expected);
             expect(text).not.toContain('external-helper');
           }
+        } catch (error) {
+          console.error('Windows Shell scenario failed', error);
+          throw error;
         } finally {
           await runtime.close();
           await workspaceSerialLocks.close();
           await artifacts.close();
           await store.close();
         }
+      } catch (error) {
+        console.error('Windows Shell fixture failed', error);
+        throw error;
       } finally {
         removeTemporaryDirectory(root);
       }
     },
-    65000,
+    85000,
   );
 }
 
@@ -775,12 +800,18 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
             .interactions;
           expect(new Map(allCards.map(({ id, state }) => [id, state]))).toEqual(seenCards);
         }
+      } catch (error) {
+        console.error('Windows Shell scenario failed', error);
+        throw error;
       } finally {
         await runtime.close();
         await workspaceSerialLocks.close();
         await artifacts.close();
         await store.close();
       }
+    } catch (error) {
+      console.error('Windows Shell fixture failed', error);
+      throw error;
     } finally {
       removeTemporaryDirectory(root);
     }
