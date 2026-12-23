@@ -68,6 +68,7 @@ test('desktop verification is manual, OS-checked and uses the hosted Auto scenar
     'Check browser state through real framework updates',
     'Prepare pinned optional Node VFS probe',
     'Verify disk ZIP and dynamic imports inside native isolation',
+    'Probe ProjFS hydration on already enabled Windows hosts',
   ]) {
     const i = steps.findIndex((step) => step.name === name);
     expect(i, name).toBeGreaterThan(gate);

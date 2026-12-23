@@ -205,6 +205,12 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  const Document=require('next/document').default;
  const path=require('node:path');
  const pagesRoot=typeof kiteRoot==='string'?kiteRoot:process.cwd();
+ const originalJS=require.extensions['.js'];
+ require.extensions['.js']=(mod,filename)=>{
+   const code=overlay.get(normalized(filename));
+   if(code===undefined)return originalJS(mod,filename);
+   return mod._compile(transpile(code,filename,true),filename);
+ };
  const token=require('node:crypto').randomBytes(16).toString('hex');
  const live='<script>(()=>{const socket=new WebSocket("ws://"+location.host+"${prefix}?token='+token+'","kite-pages");socket.onmessage=event=>{if(JSON.parse(event.data).type==="full-reload")location.reload()}})()</script>';
  module.exports=async(req,res)=>{
@@ -215,8 +221,8 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  const stem=(route==='/'?'/index':route);
  const file=['./pages','./src/pages'].flatMap(root=>['.js','.tsx','.jsx','.ts'].flatMap(ext=>[root+stem+ext,root+stem+'/index'+ext])).find(f=>require('node:fs').existsSync(f));
  if(!file){res.statusCode=404;return res.end()}
- const page=file.endsWith('.js')?await import(require('node:url').pathToFileURL(path.resolve(pagesRoot,file)).href):require(path.resolve(pagesRoot,file));
- const Component=page.default?.default||page.default;
+ const page=file.endsWith('.js')&&!overlay.size?await import(require('node:url').pathToFileURL(path.resolve(pagesRoot,file)).href):require(path.resolve(pagesRoot,file));
+ const Component=page.default?.default||page.default||page;
  const result=await renderToHTML(req,res,route,Object.fromEntries(url.searchParams),{
   App,Document,Component,ComponentMod:page,dev:true,experimental:{},buildManifest:{pages:{'/_app':[],[route]:[]},devFiles:[],polyfillFiles:[],lowPriorityFiles:[],rootMainFiles:[],ampDevFiles:[]},reactLoadableManifest:{},pageConfig:{unstable_runtimeJS:false},getServerSideProps:page.getServerSideProps,
   resolvedUrl:req.url,resolvedAsPath:req.url,assetPrefix:'',basePath:'',canonicalBase:'',runtimeConfig:{},nextConfigOutput:undefined

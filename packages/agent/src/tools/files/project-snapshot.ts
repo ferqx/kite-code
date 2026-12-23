@@ -11,7 +11,7 @@ export function projectSnapshot(identity: unknown) {
   const key = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
   const old = active?.key === key ? active.entries : undefined;
   const entries = new Map<string, RecordEntry>();
-  const metrics = { readFiles: 0, readBytes: 0, hits: 0, hitBytes: 0 };
+  const metrics = { scanned: 0, readFiles: 0, readBytes: 0, hits: 0, hitBytes: 0 };
   return {
     metrics,
     stamp(path: string) {

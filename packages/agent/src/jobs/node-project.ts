@@ -11,6 +11,7 @@ export type NodeProject = Map<string, Uint8Array>;
 const measurements = new WeakMap<
   NodeProject,
   {
+    scanned: number;
     readBytes: number;
     readFiles: number;
     hits: number;
@@ -122,6 +123,7 @@ export async function projectInputs(
       afterName = page.next ?? undefined;
       const siblings: string[] = [];
       for (const item of page.entries) {
+        if (snapshot && dir.startsWith('node_modules')) snapshot.metrics.scanned++;
         if (++entries > 30000) throw Error('project_view_limit');
         const name = item.name;
         if (!segment.test(name)) continue;

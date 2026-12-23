@@ -25,7 +25,10 @@ if (windows) {
     ],
     { encoding: 'utf8', timeout: 60000 },
   );
-  console.info('Windows optional capabilities', JSON.parse(evidence));
+  const capability = JSON.parse(evidence);
+  console.info('Windows optional capabilities', capability);
+  if (capability.projFS === 'Enabled' && capability.providerDll === true)
+    writeFileSync(process.env.GITHUB_OUTPUT!, 'projfs=enabled\n', { flag: 'a' });
 }
 const archive = 'node-v26.15.1-darwin-arm64.tar.gz';
 const file = windows ? 'node.exe' : archive;

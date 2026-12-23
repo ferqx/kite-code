@@ -463,3 +463,5 @@ Service 和原生 Job 组 88 项通过、4 项 Windows 专用测试跳过。权�
 - [Node VFS](https://nodejs.org/api/vfs.html) 与 [ZipFile](https://nodejs.org/api/zlib.html) 使用独立固定摘要的 Node 26.15.1 测试，不替换默认 Node。以 OS 沙箱隔离进程，验证挂载只读磁盘包、CJS、ESM、动态导入、原生扩展和热更新，记录真实读取与未读取内容。挂载本身没有隔离权限。原生映射、框架解析、HMR 或版本不满足时保留受限物理视图。
 - [MXC](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) 的 process-container 只在满足对应构建和补丁要求的 Windows 11 桌面验证；不用于 Windows 10、Server 或 macOS。
 - [ProjFS](https://learn.microsoft.com/en-us/windows/win32/projfs/enabling-windows-projected-file-system) 先只读探测可选组件状态与提供程序入口。没有组件不自动启用、不提升权限或要求重启。提供程序、越界拒绝、挂载回收和原生扩展验证未通过前不切换默认路径。
+
+分卷增量验收采用真实临时 pnpm 项目，分别检查冷启动、原样重启、修改页面、修改等长依赖。统计依赖目录遍历条目、从原项目读取的普通文件及字节、快照命中、分卷重建、进入来宾的压缩文件及字节和就绪时间。另测并发、取消中断、同一来宾的 JavaScript 与 TSX 更新。依赖清单扫描和转交分卷副本依然存在，不能把缓存命中计为零传输。

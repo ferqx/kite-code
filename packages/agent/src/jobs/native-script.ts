@@ -7,7 +7,7 @@ import {
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
 import { findExecutable } from '../platform/runtime';
-import { vfsRuntimeHashes, virtualProject } from './dependency-archive';
+import { verifiedVfsRuntime, virtualProject } from './dependency-archive';
 import {
   type LaunchIdentity,
   launchIdentity,
@@ -261,8 +261,8 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
     native: true,
     async openService(source, signal, project, nextDev, pages) {
       verifyLaunchIdentities(runner ? [runner, node] : [node]);
-      if (pages && !nextDev && project && node.digest && vfsRuntimeHashes.has(node.digest)) {
-        const view = virtualProject(project, pages.entry, pages.authority, signal);
+      if (pages && !nextDev && project && node.digest && verifiedVfsRuntime(node.digest)) {
+        const view = await virtualProject(project, pages.entry, pages.authority, signal);
         if (view) return openVirtualPages(node, runner, source, signal, view);
       }
       return openService(node, runner, source, signal, project, undefined, nextDev);
@@ -292,8 +292,8 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
         }
       }
       const view =
-        selection && project && node.digest && vfsRuntimeHashes.has(node.digest)
-          ? virtualProject(project, selection.entry, selection.authority, signal)
+        selection && project && node.digest && verifiedVfsRuntime(node.digest)
+          ? await virtualProject(project, selection.entry, selection.authority, signal)
           : undefined;
       const code =
         'const files=Object.freeze(JSON.parse(' +
@@ -533,9 +533,9 @@ export async function openVirtualPages(
   runner: LaunchIdentity | undefined,
   source: string,
   signal: AbortSignal,
-  view: NonNullable<ReturnType<typeof virtualProject>>,
+  view: NonNullable<Awaited<ReturnType<typeof virtualProject>>>,
 ) {
-  if (!node.digest || !vfsRuntimeHashes.has(node.digest)) throw Error('script_engine_unavailable');
+  if (!node.digest || !verifiedVfsRuntime(node.digest)) throw Error('script_engine_unavailable');
   const wrapped =
     view.bootstrap +
     "\nrequire=require('node:module').createRequire(require('node:path').join(kiteRoot,'entry.cjs'));\n" +

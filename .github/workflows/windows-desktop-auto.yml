@@ -118,3 +118,7 @@ jobs:
           TMP: ${{ runner.temp }}
           KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
         run: bun test packages/agent/test/isolated/jobs/dependency-archive.test.ts
+      - name: Probe ProjFS hydration on already enabled Windows hosts
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.vfs_runtime.outputs.projfs == 'enabled' }}
+        working-directory: native/windows-sandbox-runner
+        run: cargo test --locked --features projfs-probe --test projected_files

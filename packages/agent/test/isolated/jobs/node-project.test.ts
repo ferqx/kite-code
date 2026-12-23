@@ -1063,6 +1063,11 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       const second = await take();
       expect(second.metrics?.hits).toBe(4);
       expect(Buffer.from(second.files.get(p)!).toString()).toContain('original');
+      const [same, other] = await Promise.all([take(), take('separate-session')]);
+      expect(same.metrics?.hits).toBe(4);
+      expect(other.metrics?.hits).toBe(0);
+      same.files.get(p)!.fill(0);
+      expect(Buffer.from(other.files.get(p)!).toString()).toContain('original');
       expect((await take('reduced')).metrics?.hits).toBe(0);
       const protectedView = await take('reduced', [join(root, p)]);
       expect(protectedView.files.has(p)).toBeFalse();
