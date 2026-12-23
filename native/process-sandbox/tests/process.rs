@@ -1,3 +1,4 @@
+#![cfg(feature = "native-test")]
 use kite_process_sandbox::{Children, Invocation, Network, Outcome, Resources};
 use std::{
     collections::BTreeMap,
@@ -18,14 +19,7 @@ fn temp() -> PathBuf {
     dir
 }
 fn program() -> PathBuf {
-    std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("examples")
-        .join(format!("resource-client{}", std::env::consts::EXE_SUFFIX))
+    PathBuf::from(env!("CARGO_BIN_EXE_resource-client"))
 }
 fn prepare(id: &str, count: usize) -> Resources {
     let name = format!("client{}", std::env::consts::EXE_SUFFIX);

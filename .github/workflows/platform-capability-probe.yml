@@ -68,9 +68,7 @@ jobs:
         run: cargo test --locked
       - name: Check the language-independent native process contract
         working-directory: native/process-sandbox
-        run: |
-          cargo build --locked --example resource-client
-          cargo test --locked --test process -- --nocapture
+        run: cargo test --locked --features native-test --test process -- --nocapture
       - run: bun install --frozen-lockfile
       - if: runner.os == 'Windows'
         name: Prepare installed Windows x64 Native compiler
