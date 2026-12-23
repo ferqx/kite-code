@@ -63,6 +63,10 @@ async function ownedRunner(runner: LaunchIdentity, python = false, projectTransf
   return owner;
 }
 
+const timings = new WeakMap<NodeProject, Record<string, number>>();
+export function scriptTimingUs(project: NodeProject) {
+  return timings.get(project);
+}
 export async function runWindows(
   node: LaunchIdentity,
   runner: LaunchIdentity,
@@ -72,7 +76,9 @@ export async function runWindows(
   python = false,
   vfs = false,
 ) {
+  const start = performance.now();
   const owner = await ownedRunner(runner, python, !!project);
+  const owned = performance.now();
   const frame = frameFor({
     node: node.canonical,
     digest: node.digest,
@@ -111,6 +117,7 @@ export async function runWindows(
       // Let the original owner finish cleanup and collect its diagnostic.
       stop();
     }
+    const sent = performance.now();
     const exit = await child.exited;
     const [out, err] = await reads;
     if (exit !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled') {
@@ -118,7 +125,13 @@ export async function runWindows(
       const code = /^kite-windows-runner: ([a-z_]+)/u.exec(diagnostic)?.[1] ?? 'no_receipt';
       throw Error('script_cleanup_unknown', { cause: Error('runner exit ' + exit + ' ' + code) });
     }
-    let receipt: { stopped: unknown; exit: unknown; stdout: unknown; stderr: unknown };
+    let receipt: {
+      timingUs?: Record<string, number>;
+      stopped: unknown;
+      exit: unknown;
+      stdout: unknown;
+      stderr: unknown;
+    };
     try {
       receipt = JSON.parse(out.value);
     } catch {
@@ -131,11 +144,21 @@ export async function runWindows(
           'Interpreter exit ' + receipt.exit + ' ' + String(receipt.stderr).slice(0, 512),
         ),
       });
+    if (project && receipt.timingUs)
+      timings.set(project, {
+        ...receipt.timingUs,
+        hostStart: Math.round((owned - start) * 1000),
+        hostSend: Math.round((sent - owned) * 1000),
+        hostExit: Math.round((performance.now() - start) * 1000),
+      });
     return receipt.stdout as string;
   } finally {
     signal.removeEventListener('abort', stop);
     clearTimeout(deadline);
+    const closing = performance.now();
     await closeChild();
+    const timing = project && timings.get(project);
+    if (timing) timing.hostClose = Math.round((performance.now() - closing) * 1000);
   }
 }
 

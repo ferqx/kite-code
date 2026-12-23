@@ -14,6 +14,7 @@ use std::{
     io::{Read, Write},
     os::windows::io::FromRawHandle,
     path::{Path, PathBuf},
+    time::Instant,
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 
@@ -142,30 +143,41 @@ fn execute(
     for dir in [&workspace, &runtime, &bin] {
         fs::create_dir(dir).map_err(|_| "isolated_directory_failed")?;
     }
+    let started = Instant::now();
     let profile = TransientStrictAppContainerProfile::create(strict_profile_plan(
         name,
         StrictAppContainerNetwork::Off,
     )?)?;
+    let profile_us = started.elapsed().as_micros();
     let mut lease = StrictAppContainerAclLease::readonly(
         &profile,
         [path(&workspace)?, path(&runtime)?, path(&bin)?],
     )?;
+    let acl_us = started.elapsed().as_micros() - profile_us;
+    let preparation = Instant::now();
     // The trusted runtime and module tree have disjoint destinations for
     // Node. Join both before granting cache access or launching the guest.
     // Python's runtime files and executable share bin, so keep them serial.
     let prepare_runtime = || -> Result<_, String> {
         let node = bin.join(if python { "python.exe" } else { "node.exe" });
+        let start = Instant::now();
         let source = pin_executable(req.node, &req.digest, "node")
             .map_err(|_| "isolated_runtime_changed")?;
+        let verify = start.elapsed().as_micros();
         fs::copy(&source.path, &node).map_err(|_| "isolated_copy_failed")?;
-        pin_executable(node, &req.digest, "node").map_err(|_| "isolated_copy_changed".into())
+        let copied = start.elapsed().as_micros();
+        let pin = pin_executable(node, &req.digest, "node").map_err(|_| "isolated_copy_changed")?;
+        Ok((pin, verify, copied - verify, start.elapsed().as_micros() - copied))
     };
-    let executable = if !python && req.modules > 0 {
+    let mut modules_us = 0;
+    let (executable, verify_us, copy_us, check_us) = if !python && req.modules > 0 {
         std::thread::scope(|scope| -> Result<_, String> {
             let task = std::thread::Builder::new()
                 .spawn_scoped(scope, prepare_runtime)
                 .map_err(|_| "isolated_runtime_worker_failed")?;
+            let incoming = Instant::now();
             let modules = receive_modules(&workspace, req.modules, req.next_dev);
+            modules_us = incoming.elapsed().as_micros();
             let runtime = task.join().map_err(|_| "isolated_runtime_worker_failed")?;
             modules?;
             runtime
@@ -178,6 +190,7 @@ fn execute(
         )?;
         prepare_runtime()?
     };
+    let prepare_us = preparation.elapsed().as_micros();
     if req.next_dev {
         let cache = workspace.join(".next");
         fs::create_dir(&cache).map_err(|_| "cache_directory_failed")?;
@@ -270,6 +283,7 @@ fn execute(
             r#""{exe}" --max-old-space-size={heap} --input-type=commonjs {resolve} {vfs} {mode}"#
         )
     };
+    let spawn = Instant::now();
     let child = restricted_token::spawn_with_job_identity(
         owner,
         exe,
@@ -281,6 +295,8 @@ fn execute(
         handles.5,
         Some(&profile),
     );
+    let spawn_us = spawn.elapsed().as_micros();
+    let running = Instant::now();
     drop((input, out, err));
     // Feeding the original pipe avoids Node resolving a filesystem entry
     // through inaccessible ancestors of the AppContainer's private view.
@@ -323,6 +339,8 @@ fn execute(
         }
         job::child_exit_code(p.process_handle()).map_err(|_| "isolated_exit_unknown".into())
     });
+    let guest_us = running.elapsed().as_micros();
+    let stop = Instant::now();
     let stopped = job::terminate_job_and_confirm(owner, 5000);
     // A Job count of zero and the process object's signalled state are
     // independent observations. Wait for both before revoking access.
@@ -337,13 +355,17 @@ fn execute(
     if !stopped.confirmed() || !exited {
         return Err("isolated_stop_unknown".into());
     }
+    let stop_us = stop.elapsed().as_micros();
     let delivered = feed.join();
     let output = stdout.join();
     let diagnostic = stderr.join();
     drop(executable);
+    let cleanup = Instant::now();
     lease.finish()?;
     drop(lease);
+    let revoke_us = cleanup.elapsed().as_micros();
     profile.finish()?;
+    let delete_us = cleanup.elapsed().as_micros() - revoke_us;
     // Cleanup is now confirmed independently of the guest's outcome. Never
     // publish partial output, even when a pipe fails after a zero exit.
     let exit = status.ok();
@@ -353,11 +375,18 @@ fn execute(
     Ok(serde_json::json!({
         "exit": if complete { exit } else { None },
         "stdout": if complete && exit == Some(0) { stdout } else { None },
-        "stderr": stderr, "stopped":true
+        "stderr": stderr, "stopped":true,
+        "timingUs": {
+            "profile":profile_us, "acl":acl_us, "prepare":prepare_us,
+            "verify":verify_us, "copy":copy_us, "verifyCopy":check_us,
+            "receive":modules_us, "spawn":spawn_us, "guest":guest_us,
+            "stop":stop_us,"revoke":revoke_us,"deleteProfile":delete_us
+        }
     }))
 }
 
 pub(super) fn run(python: bool) -> Result<(), String> {
+    let started = Instant::now();
     let bytes =
         decode_frame(&mut std::io::stdin().lock()).map_err(|_| "isolated_request_missing")?;
     let req: Request = serde_json::from_slice(&bytes).map_err(|_| "isolated_request_invalid")?;
@@ -383,7 +412,9 @@ pub(super) fn run(python: bool) -> Result<(), String> {
     fs::create_dir(&root).map_err(|_| "isolated_temp_failed")?;
     let serving = req.service;
     let project = req.modules > 0;
+    let initial_us = started.elapsed().as_micros();
     let result = execute(req, &root, &name, python);
+    let cleanup = Instant::now();
     // Only release the known disposable artifacts. A newly introduced
     // entry must prevent success, never trigger recursive deletion.
     let remove = |path: &Path, directory: bool| -> Result<(), String> {
@@ -416,7 +447,10 @@ pub(super) fn run(python: bool) -> Result<(), String> {
         remove(&root.join(part), true)?;
     }
     remove(&root, true)?;
-    let receipt = result?;
+    let mut receipt = result?;
+    receipt["timingUs"]["remove"] = serde_json::json!(cleanup.elapsed().as_micros());
+    receipt["timingUs"]["initial"] = serde_json::json!(initial_us);
+    receipt["timingUs"]["runner"] = serde_json::json!(started.elapsed().as_micros());
     if !serving {
         println!("{}", receipt);
     } else if receipt["exit"] != 0 {

@@ -69,10 +69,23 @@ export function dependencyDemand(source: NodeProject, kind: string) {
           if (node.arguments?.[0]?.type !== 'StringLiteral') return;
           add(node.arguments[0].value);
         }
-        if (node.type === 'Identifier' && ['eval', 'createRequire'].includes(node.name ?? ''))
+        if (
+          node.type === 'Identifier' &&
+          ['eval', 'createRequire', 'require', 'module'].includes(node.name ?? '')
+        )
           return;
         for (const [key, child] of Object.entries(value))
-          if (key !== 'loc' && child && typeof child === 'object') stack.push(child);
+          if (key !== 'loc' && child && typeof child === 'object') {
+            // A direct require was already handled. Any other occurrence can
+            // escape through an alias: do not guess what that alias loads.
+            if (
+              key === 'callee' &&
+              node.type === 'CallExpression' &&
+              node.callee?.name === 'require'
+            )
+              continue;
+            stack.push(child);
+          }
       }
     }
   } catch {

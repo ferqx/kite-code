@@ -19,7 +19,7 @@ import {
 import type { JobContext, JobDefinition, JobHandle } from '../../../src/extensions';
 import { frameworkHandler, nextCompilerInputs } from '../../../src/jobs/framework-service';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
-import { nativeScriptEngine } from '../../../src/jobs/native-script';
+import { nativeScriptEngine, scriptTimingUs } from '../../../src/jobs/native-script';
 import {
   type NodeProject,
   projectInputs,
@@ -1111,6 +1111,11 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
           expected + '\n',
         );
         const metrics = projectMeasurements(selected)!;
+        if (process.platform === 'win32') {
+          const timing = scriptTimingUs(selected);
+          expect(timing?.runner).toBeGreaterThan(0);
+          console.log('Windows timingUs', JSON.stringify({ phase, ...timing }));
+        }
         console.log(
           'Generic lifecycle',
           JSON.stringify({
@@ -1193,3 +1198,45 @@ test('offline script materialization keeps static edges and falls back before un
   expect(select()).toBe(files);
   expect(() => scriptProject(files, 'main.mjs', AbortSignal.abort())).toThrow();
 });
+
+test.skipIf(!['win32', 'darwin'].includes(process.platform))(
+  'real project capture retains indirect require before one isolated execution',
+  async () => {
+    const root = temporaryDirectory('kite-load-');
+    try {
+      const dir = join(root, 'node_modules', 'demo');
+      privateDirectory(dir);
+      createPrivateText(join(dir, 'index.js'), "module.exports='loaded'");
+      for (let i = 0; i < 34; i++) createPrivateText(join(dir, i + '.js'), '// sibling');
+      const main = join(root, 'main.js');
+      createPrivateText(main, '');
+      const signal = new AbortController().signal;
+      const engine = runtime();
+      for (const code of [
+        "const load = require; console.log(load('demo'));",
+        "console.log(require('demo'))",
+        "const pkg='demo';console.log(require(pkg))",
+      ]) {
+        writeFileSync(main, code);
+        const view = await projectInputs(
+          launchIdentity(root),
+          [],
+          signal,
+          true,
+          false,
+          'main.js',
+          'same',
+        );
+        const selected = scriptProject(view.files, 'main.js', signal);
+        expect(await engine.evaluate("require('./main.js')", null, signal, {}, selected)).toBe(
+          'loaded\n',
+        );
+        expect(view.files.has('node_modules/demo/index.js')).toBeTrue();
+        expect(selected.has('node_modules/demo/index.js')).toBeTrue();
+      }
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  60000,
+);
