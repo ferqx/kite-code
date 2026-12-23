@@ -260,6 +260,6 @@ macOS host在读取deny中精确减去该子树及必要祖先metadata，单独�
 
 Windows 的受管临时工作区位于 Profile 协调目录。所有权记录使用 Windows 私有文件句柄写入和原子替换，位置不在 Runner 可写子树内。创建 Runner 前的临时工作区准入失败按未启动处理，已派发的任务仍须确认进程树和清理结果。
 
-[原生脚本](native-script.ts)解析并固定 Node 身份，Windows 只通过受管 Job 内的 Rust Runner 执行，macOS 使用禁止派生子进程、写私有输入和联网的 Seatbelt。Homebrew Node 仅额外允许读取和映射运行库路径下的动态库及读取相关路径元数据。单次调用上限 15 秒，输出 64 KiB。开发服务的宿主监听器转发每次请求，通过管道交给常驻受限进程的 Node HTTP 解析器和双工流。最多接受八个在途请求，按序执行，源码改变时先关闭原进程再加载。停止时取消并等待在途调用结束。
+[原生脚本](native-script.ts)解析并固定 Node 身份，Windows 只通过受管 Job 内的 Rust Runner 执行，macOS 使用禁止派生子进程、写私有输入和联网的 Seatbelt。Homebrew Node 仅额外允许读取和映射运行库路径下的动态库及读取相关路径元数据。离线子进程用 /dev/null 作为 OpenSSL 配置，不读取宿主的 Homebrew 配置。单次调用上限 15 秒，输出 64 KiB。开发服务的宿主监听器转发每次请求，通过管道交给常驻受限进程的 Node HTTP 解析器和双工流。最多接受八个在途请求，按序执行，源码改变时先关闭原进程再加载。停止时取消并等待在途调用结束。
 
 [受管访问](managed-access.ts)通过已绑定父目录身份的 Files 句柄读取单文件和排他创建。kite get 仅请求已验证的本机数值地址或经公共出口检查的 HTTPS 地址，使用原主机名校验证书，不跟随重定向。

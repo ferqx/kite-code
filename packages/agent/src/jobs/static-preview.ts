@@ -6,6 +6,7 @@ import { type JobContext, type JobDefinition, type JobHandle, JobStartError } fr
 import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
 import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import type { ShellAccess } from '../shell-access';
+import { scopedNodeScript } from '../shell-input';
 import { createWorkspaceFiles } from '../tools/files';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
 import { externalBinding, getTarget, managedGet, withExternalFile } from './managed-access';
@@ -31,7 +32,9 @@ export function planPreview(
   engine?: ScriptEngine,
   access?: ShellAccess,
 ) {
-  const script = /^kite run ([A-Za-z0-9_][\w-]*\.c?js)$/u.exec(command)?.[1];
+  const script = scopedNodeScript(command, access)
+    ? command.slice(5)
+    : /^kite run ([A-Za-z0-9_][\w-]*\.c?js)$/u.exec(command)?.[1];
   const inputs = access?.read_paths ?? [],
     outputs = access?.write_paths ?? [];
   const target = command.startsWith('kite get ') ? getTarget(command, access) : null;
@@ -43,9 +46,12 @@ export function planPreview(
   );
   if (route !== (target ? 'get' : script ? 'script' : 'preview'))
     throw Error('managed_scope_denied');
-  const direct = /^node ([A-Za-z0-9_][\w-]*\.c?js)( --port [0-9]{4,5})?$/u.exec(command);
+  const direct = script
+    ? null
+    : /^node ([A-Za-z0-9_][\w-]*\.c?js)( --port [0-9]{4,5})?$/u.exec(command);
   const dynamic = !!direct || command.startsWith('kite dev ');
-  const native = !!direct || !!script?.endsWith('.cjs') || command.includes(' --node');
+  const native =
+    command.startsWith('node ') || !!script?.endsWith('.cjs') || command.includes(' --node');
   if (native && !engine?.native) throw Error('script_engine_unavailable');
   if ((dynamic || script) && !engine) throw Error('script_engine_unavailable');
   const plan = direct

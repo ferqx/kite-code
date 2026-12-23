@@ -86,12 +86,25 @@ mod tests {
     use super::*;
     #[test]
     fn narrow_get_and_external_outputs_stay_managed() {
+        assert_eq!(
+            sandbox_route(
+                "node task.js".into(),
+                "none".into(),
+                vec!["input.txt".into()],
+                vec![]
+            ),
+            "script"
+        );
         let output = if cfg!(windows) {
             r"C:\Users\tester\report.txt"
         } else {
             "/tmp/report.txt"
         };
         for (cmd, network, result) in [
+            ("node server.js", "preview", "preview"),
+            ("node server.cjs --port 8080", "preview", "preview"),
+            ("node server.js --port 80", "preview", "deny"),
+            ("node server.js && whoami", "preview", "deny"),
             ("kite get http://localhost:8080/", "localhost", "get"),
             ("kite get https://example.org/", "public", "get"),
             ("kite get http://10.0.0.1/", "localhost", "deny"),
@@ -246,8 +259,15 @@ pub fn sandbox_route(
         } else {
             "deny"
         }
-    } else if command.starts_with("kite run ") {
-        let script = command.trim_start_matches("kite run ");
+    } else if command.starts_with("kite run ")
+        || (network == "none"
+            && command.starts_with("node ")
+            && (!reads.is_empty() || !writes.is_empty()))
+    {
+        let script = command
+            .strip_prefix("kite run ")
+            .or_else(|| command.strip_prefix("node "))
+            .unwrap_or_default();
         if script
             .strip_suffix(".js")
             .or_else(|| script.strip_suffix(".cjs"))

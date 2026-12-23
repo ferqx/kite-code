@@ -4,7 +4,7 @@ import type { AuthorizationRequest } from '../extensions';
 import { sandboxRoute } from '../files-native-binding';
 import { projectScript, projectTest } from '../jobs/project-view';
 import { absoluteAccessPath } from '../shell-access';
-import { parseShellCommandInput } from '../shell-input';
+import { parseShellCommandInput, scopedNodeScript } from '../shell-input';
 import type { ShellConfigurationOptions } from './shell';
 
 export function shellCommandKind(request: AuthorizationRequest): 'tool' | 'job' | undefined {
@@ -126,7 +126,8 @@ export function managedShell(value: Parsed) {
     value.access?.service ||
       value.access?.network === 'preview' ||
       value.command.startsWith('kite get ') ||
-      value.command.startsWith('kite run '),
+      value.command.startsWith('kite run ') ||
+      scopedNodeScript(value.command, value.access),
   );
 }
 export function unsupportedAccess({ command, access }: Parsed) {
@@ -148,7 +149,7 @@ export function managedEffects(value: Parsed, job: boolean, full: boolean) {
   const local = value.command.startsWith('kite get ') && value.access?.network === 'localhost';
   const effects = outside
     ? (['read', 'process', 'external'] as const)
-    : value.command.startsWith('kite run ')
+    : value.command.startsWith('kite run ') || scopedNodeScript(value.command, value.access)
       ? value.access?.write_paths
         ? (['read', 'workspace_write', 'process'] as const)
         : (['read', 'process'] as const)

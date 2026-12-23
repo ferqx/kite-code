@@ -130,11 +130,14 @@ jobs:
           apps/service/test/isolated/web-permissions.test.ts
           tests/isolated/unified-agent/unified-platform.test.ts
       - run: bun -e "require('node:fs').mkdirSync('dist/unified-evidence',{recursive:true})"
-      - run: bun run release:build --directory dist/unified-terminal
+      - name: Create owned candidate parent and grandparent
+        run: >-
+          bun -e "import { privateDirectory } from './packages/agent/src/platform/windows-path-security'; privateDirectory('dist/probe/owned')"
+      - run: bun run release:build --directory dist/probe/owned/unified-terminal
       - name: Actual relocated candidate Files, assets, default capability and lifetime probe
         run: >-
           bun run scripts/release/unified-platform-probe.ts
-          "--candidate=${{ github.workspace }}/dist/unified-terminal"
+          "--candidate=${{ github.workspace }}/dist/probe/owned/unified-terminal"
           "--output=${{ github.workspace }}/dist/unified-evidence/platform.json"
       - name: Check diagnostic evidence
         run: >-

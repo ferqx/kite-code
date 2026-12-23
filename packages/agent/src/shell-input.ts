@@ -41,6 +41,13 @@ export function shellOperationKey(key: Json | undefined, executionId: string): s
   return typeof key === 'string' ? key : `sh_${modelIdentifier(executionId)}`;
 }
 
+export function scopedNodeScript(command: string, access?: ShellAccess) {
+  return (
+    !!(access?.read_paths || access?.write_paths) &&
+    /^node [A-Za-z0-9_][\w-]*\.c?js$/u.test(command)
+  );
+}
+
 /** Shared request interpretation, not an authorization result. Jobs retain their historical input. */
 export function parseShellCommandInput(
   input: Json,
@@ -138,8 +145,9 @@ export function parseShellCommandInput(
     !access?.service
   )
     return;
+  const nodeScript = scopedNodeScript(input.command, access);
   if (
-    input.command.startsWith('kite run ') &&
+    (nodeScript || input.command.startsWith('kite run ')) &&
     (!scoped ||
       access?.network ||
       access?.service ||
@@ -149,7 +157,7 @@ export function parseShellCommandInput(
       input.workdir !== undefined ||
       input.cancellation === 'detached' ||
       timeoutMs !== undefined ||
-      !/^kite run [A-Za-z0-9_][\w-]*\.c?js$/u.test(input.command))
+      (!nodeScript && !/^kite run [A-Za-z0-9_][\w-]*\.c?js$/u.test(input.command)))
   )
     return;
   if (
@@ -167,6 +175,7 @@ export function parseShellCommandInput(
   if (access?.service && !nodeService && !input.command.startsWith('kite ' + access.service + ' '))
     return;
   if (
+    !nodeScript &&
     !input.command.startsWith('kite run ') &&
     (access?.read_paths || access?.write_paths?.some((p) => !p.startsWith('/')))
   )

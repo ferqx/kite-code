@@ -119,7 +119,12 @@ function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[]) {
     ['-p', profile, node.canonical, '--max-old-space-size=64', '--input-type=commonjs', ...args],
     {
       cwd: dir.canonical,
-      env: { HOME: dir.canonical, TMPDIR: dir.canonical, PATH: '/usr/bin:/bin' },
+      env: {
+        HOME: dir.canonical,
+        TMPDIR: dir.canonical,
+        PATH: '/usr/bin:/bin',
+        OPENSSL_CONF: '/dev/null',
+      },
       stdio: 'pipe',
     },
   );

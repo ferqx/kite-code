@@ -229,7 +229,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           ...scripts.map((step) => step.command),
           reads[0]!,
           'kite run task.js',
-          'kite run native.cjs',
+          'node native.cjs',
           preview,
         ];
         let previewUrl = '';
@@ -280,7 +280,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                         cmd: command,
                         access: { read_paths: ['message.txt'], write_paths: ['result.txt'] },
                       }
-                    : command === 'kite run native.cjs'
+                    : command === 'node native.cjs'
                       ? {
                           cmd: command,
                           access: { read_paths: ['message.txt'], write_paths: ['native.txt'] },

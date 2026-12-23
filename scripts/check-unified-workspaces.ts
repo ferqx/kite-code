@@ -782,7 +782,7 @@ export function checkUnifiedFormalConsumers(root: string): {
               name === 'release-candidate.yml'
                 ? 'bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-native.tar.gz'
                 : name === 'platform-capability-probe.yml'
-                  ? 'bun run release:build --directory dist/unified-terminal'
+                  ? 'bun run release:build --directory dist/probe/owned/unified-terminal'
                   : 'bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts apps/desktop/test/isolated/windows-node-access.test.ts';
             const consumer = steps.findIndex(
               (step) =>
@@ -804,7 +804,9 @@ export function checkUnifiedFormalConsumers(root: string): {
           const platformVerify = 'bun run scripts/release/unified-platform-verify.ts';
           if (platformDiagnostic || platformRelease) {
             const report = `\${{ github.workspace }}/dist/unified-evidence/platform.json`;
-            const candidate = `\${{ github.workspace }}/dist/unified-terminal`;
+            const candidate = platformDiagnostic
+              ? `\${{ github.workspace }}/dist/probe/owned/unified-terminal`
+              : `\${{ github.workspace }}/dist/unified-terminal`;
             const commandIndex = (command: string, condition?: string) =>
               steps.findIndex(
                 (step) =>
