@@ -1,23 +1,11 @@
 //! Exclusive checkout of a host-created private dependency directory. Never
 //! accept an absolute path, a link or a reusable AppContainer identity.
+use kite_windows_runner::resource_handle::checked_file;
 use kite_windows_runner::sha256_reader;
 use std::{
-    fs::{self, File, OpenOptions},
-    os::windows::{
-        fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
-    },
+    fs::{self, File},
     path::{Path, PathBuf},
 };
-use windows::Win32::{
-    Foundation::HANDLE,
-    Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-        FILE_SHARE_WRITE,
-    },
-};
-
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lease {
@@ -32,30 +20,6 @@ const INVALID: &str = "project_store_invalid";
 fn pin(path: &Path, dir: bool) -> Result<File, String> {
     checked_file(path, dir, 12 * 1024 * 1024)
 }
-fn checked_file(path: &Path, dir: bool, maximum: u64) -> Result<File, String> {
-    let handle = OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ.0 | if dir { FILE_SHARE_WRITE.0 } else { 0 })
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_BACKUP_SEMANTICS.0)
-        .open(path)
-        .map_err(|_| INVALID)?;
-    let meta = handle.metadata().map_err(|_| INVALID)?;
-    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
-        || (if dir { !meta.is_dir() } else { !meta.is_file() })
-    {
-        return Err(INVALID.into());
-    }
-    if !dir {
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        unsafe { GetFileInformationByHandle(HANDLE(handle.as_raw_handle()), &mut info) }
-            .map_err(|_| INVALID)?;
-        if info.nNumberOfLinks != 1 || meta.len() > maximum {
-            return Err(INVALID.into());
-        }
-    }
-    Ok(handle)
-}
-
 pub struct Checkout {
     _base: File,
     saved: PathBuf,
@@ -70,16 +34,28 @@ pub struct Image {
     pub hit: bool,
 }
 
+// Only the trusted adapter selects the mount leaf. It never comes from the wire.
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
 impl Image {
-    pub fn checkout(&self, bin: &Path) -> Result<Checkout, String> {
-        if self.id.len() != 32 || !self.id.bytes().all(|c| c.is_ascii_hexdigit()) {
+    pub fn checkout(&self, bin: &Path, name: &'static str) -> Result<Checkout, String> {
+        if !valid_name(name)
+            || self.id.len() != 32
+            || !self.id.bytes().all(|c| c.is_ascii_hexdigit())
+        {
             return Err(INVALID.into());
         }
         let base = std::env::temp_dir().join(format!("kite-runtime-{}", self.id));
         let mut entry = Checkout {
             _base: pin(&base, true)?,
-            saved: base.join("node.exe"),
-            live: bin.join("node.exe"),
+            saved: base.join(name),
+            live: bin.join(name),
             pins: Vec::new(),
         };
         if self.hit {
@@ -92,8 +68,14 @@ impl Image {
     }
 }
 impl Lease {
-    pub fn checkout(&self, work: &Path, modules: usize) -> Result<Checkout, String> {
-        if self.id.len() != 32
+    pub fn checkout(
+        &self,
+        work: &Path,
+        name: &'static str,
+        modules: usize,
+    ) -> Result<Checkout, String> {
+        if !valid_name(name)
+            || self.id.len() != 32
             || !self.id.bytes().all(|c| c.is_ascii_hexdigit())
             || self.count < 128
             || self.count > 12000
@@ -106,8 +88,8 @@ impl Lease {
         let base = std::env::temp_dir().join(format!("kite-deps-{}", self.id));
         let mut entry = Checkout {
             _base: pin(&base, true)?,
-            saved: base.join("node_modules"),
-            live: work.join("node_modules"),
+            saved: base.join(name),
+            live: work.join(name),
             pins: Vec::new(),
         };
         if self.hit {
@@ -195,7 +177,8 @@ mod tests {
         let id = format!("{:032x}", u128::from_le_bytes(random));
         let base = std::env::temp_dir().join(format!("kite-deps-{id}"));
         let work = base.join("job");
-        let tree = base.join("node_modules");
+        let name = "shared-data";
+        let tree = base.join(name);
         fs::create_dir(&base).unwrap();
         fs::create_dir(&work).unwrap();
         fs::create_dir(&tree).unwrap();
@@ -214,15 +197,15 @@ mod tests {
             count: 128,
             bytes: 128,
         };
-        let acquired = spec.checkout(&work, 1).unwrap();
-        assert!(fs::write(work.join("node_modules/1.js"), b"z").is_err());
+        let acquired = spec.checkout(&work, name, 1).unwrap();
+        assert!(fs::write(work.join(name).join("1.js"), b"z").is_err());
         acquired.put_back().unwrap();
         fs::write(tree.join("1.js"), b"z").unwrap();
-        assert!(spec.checkout(&work, 1).is_err());
-        fs::rename(work.join("node_modules"), &tree).unwrap();
+        assert!(spec.checkout(&work, name, 1).is_err());
+        fs::rename(work.join(name), &tree).unwrap();
         fs::write(tree.join("1.js"), b"x").unwrap();
         fs::hard_link(tree.join("1.js"), base.join("link")).unwrap();
-        assert!(spec.checkout(&work, 1).is_err());
+        assert!(spec.checkout(&work, name, 1).is_err());
         fs::remove_dir_all(base).unwrap();
     }
 }

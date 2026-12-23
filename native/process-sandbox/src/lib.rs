@@ -1,0 +1,312 @@
+//! Host-only process execution. A grant is supplied by an authorized owner,
+//! never parsed from a guest request or a shell command.
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+#[cfg(target_os = "macos")]
+#[path = "mac.rs"]
+mod backend;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod backend;
+
+pub type Result<T> = std::result::Result<T, String>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Network {
+    Offline,
+    ManagedLoopback,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Children {
+    Deny,
+    Inherit,
+}
+pub struct Invocation<'a> {
+    pub scope: &'a str,
+    pub args: &'a [String],
+    pub cwd: &'a Path,
+    pub env: &'a BTreeMap<String, String>,
+    pub writable: bool,
+    pub network: Network,
+    pub children: Children,
+    pub timeout: Duration,
+    pub cancel: &'a AtomicBool,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Exit(i32),
+    Cancelled,
+    TimedOut,
+}
+#[derive(Default, Debug)]
+pub struct Counts {
+    pub files: usize,
+    pub bytes: u64,
+}
+#[derive(Debug)]
+pub struct Receipt {
+    pub outcome: Outcome,
+    pub verified: Counts,
+    pub materialized: Counts,
+    pub elapsed: Duration,
+    pub spawn: Duration,
+    pub cleanup: Duration,
+}
+pub(crate) fn nonce() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|_| "random_unavailable")?;
+    Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
+}
+fn ioerr(e: io::Error) -> String {
+    format!("resource_io:{:?}", e.kind())
+}
+fn component(s: &str) -> bool {
+    !s.is_empty()
+        && !s.ends_with(['.', ' '])
+        && !s.starts_with('.')
+        && s.len() <= 180
+        && !s.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !s.chars().any(char::is_control)
+        && !matches!(
+            s.split('.').next().unwrap().to_ascii_uppercase().as_str(),
+            "CON"
+                | "AUX"
+                | "PRN"
+                | "NUL"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        )
+}
+fn relative(name: &str) -> bool {
+    name.len() <= 2048 && name.split('/').count() <= 32 && name.split('/').all(component)
+}
+
+struct PrivateDir(PathBuf);
+impl PrivateDir {
+    fn new() -> Result<Self> {
+        let path = std::env::temp_dir()
+            .canonicalize()
+            .map_err(ioerr)?
+            .join(format!("kite-process-{}", nonce()?));
+        #[cfg(unix)]
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(windows)]
+        let builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&path).map_err(ioerr)?;
+        Ok(Self(path))
+    }
+    fn close(mut self) -> Result<()> {
+        fs::remove_dir_all(&self.0).map_err(ioerr)?;
+        self.0.clear();
+        Ok(())
+    }
+}
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+/// Snapshot of a complete, preauthorized set. A single mutable borrow
+/// excludes simultaneous ACL changes and reuse across live guests.
+pub struct Resources {
+    root: PrivateDir,
+    scope: String,
+    exe: PathBuf,
+    entries: BTreeMap<PathBuf, Vec<u8>>,
+    poisoned: bool,
+    pub prepared: Counts,
+}
+impl Resources {
+    pub fn prepare(
+        scope: &str,
+        program: &str,
+        image: Vec<u8>,
+        data: impl IntoIterator<Item = (String, Vec<u8>)>,
+    ) -> Result<Self> {
+        if scope.is_empty()
+            || !component(program)
+            || image.is_empty()
+            || image.len() > 256 * 1024 * 1024
+        {
+            return Err("invalid_grant".into());
+        }
+        let root = PrivateDir::new()?;
+        let exe = root.0.join("bin").join(program);
+        let mut entries = BTreeMap::new();
+        let mut prepared = Counts::default();
+        fs::create_dir(root.0.join("resources")).map_err(ioerr)?;
+        let mut insert = |path: PathBuf, bytes: Vec<u8>| -> Result<()> {
+            prepared.bytes += bytes.len() as u64;
+            prepared.files += 1;
+            if prepared.files > 12001 || prepared.bytes > 384 * 1024 * 1024 {
+                return Err("resource_limit".into());
+            }
+            fs::create_dir_all(path.parent().unwrap()).map_err(ioerr)?;
+            File::create_new(&path)
+                .and_then(|mut f| f.write_all(&bytes))
+                .map_err(ioerr)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(
+                    &path,
+                    fs::Permissions::from_mode(if path == exe { 0o500 } else { 0o400 }),
+                )
+                .map_err(ioerr)?;
+            }
+            entries.insert(path, bytes);
+            Ok(())
+        };
+        insert(exe.clone(), image)?;
+        for (name, bytes) in data {
+            if !relative(&name) {
+                return Err("invalid_resource_path".into());
+            }
+            insert(root.0.join("resources").join(name), bytes)?;
+        }
+        Ok(Self {
+            root,
+            scope: scope.to_owned(),
+            exe,
+            entries,
+            poisoned: false,
+            prepared,
+        })
+    }
+    pub fn close(self) -> Result<()> {
+        self.root.close()
+    }
+    fn check(&self, request: &Invocation) -> Result<(Counts, Vec<File>)> {
+        let mut totals = Counts::default();
+        let mut pins = Vec::new();
+        let mut pending = vec![self.root.0.clone()];
+        let mut chunk = [0u8; 65536];
+        while let Some(dir) = pending.pop() {
+            let pin = backend::pin(&dir, true)?;
+            pins.push(pin);
+            for child in fs::read_dir(dir).map_err(ioerr)? {
+                if request.cancel.load(Ordering::Acquire) {
+                    return Err("cancelled_before_spawn".into());
+                }
+                let child = child.map_err(ioerr)?;
+                let path = child.path();
+                if child.file_type().map_err(ioerr)?.is_dir() {
+                    if !self
+                        .entries
+                        .range(path.clone()..)
+                        .next()
+                        .is_some_and(|(p, _)| p.starts_with(&path))
+                        && path != self.root.0.join("resources")
+                    {
+                        return Err("unexpected_directory".into());
+                    }
+                    pending.push(path);
+                } else {
+                    let bytes = self.entries.get(&path).ok_or("unexpected_file")?;
+                    let mut file = backend::pin(&path, false)?;
+                    if file.metadata().map_err(ioerr)?.len() != bytes.len() as u64 {
+                        return Err("size_changed".into());
+                    }
+                    for part in bytes.chunks(chunk.len()) {
+                        file.read_exact(&mut chunk[..part.len()]).map_err(ioerr)?;
+                        if part != &chunk[..part.len()] {
+                            return Err("content_changed".into());
+                        }
+                    }
+                    totals.files += 1;
+                    totals.bytes += bytes.len() as u64;
+                    pins.push(file);
+                }
+            }
+        }
+        if totals.files != self.entries.len() {
+            return Err("missing_resource".into());
+        }
+        Ok((totals, pins))
+    }
+    pub fn execute(&mut self, req: Invocation) -> Result<Receipt> {
+        let start = Instant::now();
+        if self.poisoned || req.scope != self.scope {
+            return Err("scope_denied".into());
+        }
+        if req.network != Network::Offline {
+            return Err("network_unavailable".into());
+        }
+        if req.timeout.is_zero()
+            || req.timeout > Duration::from_secs(300)
+            || req.args.iter().any(|a| a.contains('\0'))
+            || req.env.iter().any(|(k, v)| {
+                !k.starts_with("KITE_INPUT_")
+                    || !k
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
+                    || v.contains('\0')
+            })
+        {
+            return Err("invalid_process".into());
+        }
+        if req.cancel.load(Ordering::Acquire) {
+            return Err("cancelled_before_spawn".into());
+        }
+        let wd = req.cwd.to_str().ok_or("invalid_cwd")?;
+        if wd != "." && !relative(wd) {
+            return Err("invalid_cwd".into());
+        }
+        let work = PrivateDir::new()?;
+        let cwd = if wd == "." {
+            work.0.clone()
+        } else {
+            work.0.join(wd)
+        };
+        fs::create_dir_all(&cwd).map_err(ioerr)?;
+        self.poisoned = true;
+        let (verified, _pins) = self.check(&req)?;
+        let data = self.root.0.join("resources");
+        let mut env = req.env.clone();
+        env.insert(
+            "KITE_RESOURCE_ROOT".into(),
+            data.to_str().ok_or("path_encoding")?.into(),
+        );
+        let (outcome, spawn, cleanup) = backend::run(&self.exe, &data, &cwd, &env, &req)?;
+        let before = Instant::now();
+        work.close()?;
+        self.poisoned = false;
+        Ok(Receipt {
+            outcome,
+            verified,
+            materialized: Counts::default(),
+            elapsed: start.elapsed(),
+            spawn,
+            cleanup: cleanup + before.elapsed(),
+        })
+    }
+}

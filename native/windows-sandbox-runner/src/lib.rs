@@ -5,6 +5,7 @@ pub mod job;
 pub mod protected_paths;
 pub mod protocol;
 pub mod restricted_token;
+pub mod resource_handle;
 
 use std::io::Read;
 

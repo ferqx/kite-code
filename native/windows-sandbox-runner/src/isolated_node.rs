@@ -149,13 +149,13 @@ fn execute(
     let image = req
         .image
         .as_ref()
-        .map(|spec| spec.checkout(&bin))
+        .map(|spec| spec.checkout(&bin, "node.exe"))
         .transpose()?;
     let reused = req.image.as_ref().is_some_and(|spec| spec.hit);
     let store = req
         .store
         .as_ref()
-        .map(|spec| spec.checkout(&workspace, req.modules))
+        .map(|spec| spec.checkout(&workspace, "node_modules", req.modules))
         .transpose()?;
     let checkout_us = checkout.elapsed().as_micros();
     let started = Instant::now();

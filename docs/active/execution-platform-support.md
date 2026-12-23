@@ -466,3 +466,5 @@ Windows 诊断进程沿用构建用户的默认所有者约束，工作流参数
 开发服务验证使用独立的 npm 与 pnpm 项目。pnpm 固定包管理器版本、禁用安装脚本并使用 copy 导入，在新的私有夹具内重建原依赖链接关系，拒绝外部链接。除框架启动、更新和取消，还检查 App Router 的真实浏览器开发包、客户端增量编译哈希与新的服务端输出。独立的 Chrome 步骤在 pnpm 夹具上点击 Vite 和 Next.js App Router 的 React 按钮，修改源码，检查更新帧、页面未重载、点击状态保持、Next.js 增量脚本加载及取消后端口关闭。不能从这些用例推导所有框架插件或正式发布资格。
 
 三平台使用独立临时 Node 26.15.1 验证磁盘 ZipFile、只读虚拟模块加载和 Pages 渲染。下载包和解释器均固定摘要，不更改系统 Node。Windows 额外检查 Client-ProjFS 组件及 ProjectedFSLib.dll，未知或未安装时不启用。仅已启用的验证机运行独立 Rust 提供程序夹具，结果与 AppContainer 组合验证分开。两代 Server 均不构成 MXC 桌面实测。测试版本与资源访问边界见[实施计划](../plans/2026-12-22-deterministic-authorization.md)第 22 节。
+
+平台探针额外编译独立 Rust 测试程序并调用[通用进程库](../../native/process-sandbox/README.md)，覆盖运行时文件选择、隔离、子进程与取消。该测试是后台执行能力证据，不改变默认平台资格、Windows 10 最低构建或客户端审批策略。

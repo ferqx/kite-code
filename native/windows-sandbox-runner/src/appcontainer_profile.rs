@@ -184,6 +184,30 @@ impl<'a> StrictAppContainerAclLease<'a> {
         Self::grant(profile, roots.map(|p| (p, GENERIC_READ | GENERIC_EXECUTE)))
     }
 
+    /// A prepared image is executable. Data and disposable output directories
+    /// receive no execute, delete-root or DACL modification privilege.
+    pub fn resources(
+        profile: &'a TransientStrictAppContainerProfile,
+        image: &str,
+        data: &str,
+        cwd: &str,
+        writable: bool,
+    ) -> Result<Self, String> {
+        let work = if writable {
+            GENERIC_READ | crate::job::GENERIC_WRITE | 0x40
+        } else {
+            GENERIC_READ
+        };
+        Self::grant(
+            profile,
+            [
+                (image, GENERIC_READ | GENERIC_EXECUTE),
+                (data, GENERIC_READ),
+                (cwd, work),
+            ],
+        )
+    }
+
     // Only a fresh, empty cache created inside this invocation can be added.
     // FILE_DELETE_CHILD permits webpack to rotate cache entries, not the root.
     pub fn add_build_cache(&mut self, path: &str) -> Result<(), String> {
