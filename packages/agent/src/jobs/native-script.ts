@@ -94,14 +94,22 @@ async function runWindows(
 async function runMac(node: LaunchIdentity, source: string, signal: AbortSignal) {
   const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-node-')));
   try {
+    // Homebrew distributes Node and its dynamic libraries as separate kegs.
+    // Permit mapping only shared libraries, not arbitrary files in the prefix.
+    const linked = /^\/(?:opt\/homebrew|usr\/local)\/Cellar\/node(?:@\d+)?\//u.test(node.canonical)
+      ? String.raw`
+(allow file-read-metadata (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt") (subpath "/usr/local/Cellar") (subpath "/usr/local/opt"))
+(allow file-read* file-map-executable (regex #"^/(opt/homebrew|usr/local)/(Cellar|opt)/[^/]+/([^/]+/)?lib/[^/]+[.]dylib$"))`
+      : '';
     const profile =
       confinedProfile(dir.canonical, dir.canonical, [], [node.canonical], []) +
+      linked +
       '\n(deny network*)\n(deny file-write* (subpath "' +
       dir.canonical.replaceAll('\\', '\\\\').replaceAll('"', '\\"') +
       '"))';
     const child = spawn(
       '/usr/bin/sandbox-exec',
-      ['-p', profile, node.canonical, '--max-old-space-size=64', '-'],
+      ['-p', profile, node.canonical, '--max-old-space-size=64', '--input-type=commonjs', '-'],
       {
         cwd: dir.canonical,
         env: { HOME: dir.canonical, TMPDIR: dir.canonical, PATH: '/usr/bin:/bin' },
@@ -127,7 +135,14 @@ async function runMac(node: LaunchIdentity, source: string, signal: AbortSignal)
       const code = await end;
       const [out, err] = await streams;
       if (code !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled')
-        throw Error('script_evaluation_failed');
+        throw Error('script_evaluation_failed', {
+          cause: Error(
+            'Node exit ' +
+              code +
+              ' ' +
+              (err.status === 'fulfilled' ? err.value.slice(0, 512) : 'stderr unavailable'),
+          ),
+        });
       return out.value;
     } finally {
       clearTimeout(timer);

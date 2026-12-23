@@ -306,9 +306,14 @@ for (const scenario of ['pending', 'unknown', 'cancel', 'other_session'] as cons
 
 test('actual SQLite root owner keeps peer Action intake after an empty control poll while its detached Job is hot', async () => {
   const root = temporaryDirectory('kite-hot-owner-intake-');
-  const storeA = await openSqliteStore({ dataRoot: root, profile: 'new' });
-  prepareWindowsSidecars({ dataRoot: root, profile: 'new' });
-  const storeB = await openSqliteStore({ dataRoot: root, profile: 'new' });
+  const profile = { dataRoot: root, profile: 'new' };
+  if (process.platform === 'win32') {
+    const initial = await openSqliteStore(profile);
+    await initial.close();
+    prepareWindowsSidecars(profile);
+  }
+  const storeA = await openSqliteStore(profile);
+  const storeB = await openSqliteStore(profile);
   const starts: string[] = [];
   let finishBackground!: () => void;
   const backgroundFinished = new Promise<void>((resolve) => {

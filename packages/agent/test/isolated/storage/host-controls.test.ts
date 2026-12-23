@@ -23,8 +23,12 @@ async function fixture() {
   const root = temporaryDirectory('kite-host-controls-');
   chmodSync(root, 0o700);
   const profile = { dataRoot: root, profile: 'new' };
+  if (process.platform === 'win32') {
+    const initial = await openSqliteStore(profile);
+    await initial.close();
+    prepareWindowsSidecars(profile);
+  }
   const store = await openSqliteStore(profile);
-  prepareWindowsSidecars(profile);
   const expectedStoreId = (await store.getMetadata()).storeId;
   const db = new Database(join(root, 'new/core.db'));
   const base = { expectedStoreId, subjectId: 'user' };
