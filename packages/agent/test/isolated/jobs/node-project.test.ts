@@ -24,6 +24,7 @@ import {
   type NodeProject,
   projectInputs,
   projectMeasurements,
+  scriptProject,
   sendProject,
 } from '../../../src/jobs/node-project';
 import { pythonScriptEngine } from '../../../src/jobs/python-script';
@@ -1104,11 +1105,12 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       async function run(phase: string, expected: string) {
         const start = performance.now();
         const snapshot = await capture();
+        const selected = scriptProject(snapshot.files, 'main.js', signal);
         const captured = performance.now();
-        expect(
-          await engine.evaluate("require('./main.js')", null, signal, {}, snapshot.files),
-        ).toBe(expected + '\n');
-        const metrics = projectMeasurements(snapshot.files)!;
+        expect(await engine.evaluate("require('./main.js')", null, signal, {}, selected)).toBe(
+          expected + '\n',
+        );
+        const metrics = projectMeasurements(selected)!;
         console.log(
           'Generic lifecycle',
           JSON.stringify({
@@ -1118,7 +1120,8 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
             ...metrics,
           }),
         );
-        expect(metrics.copiedFiles).toBe(411);
+        expect(metrics.copiedFiles).toBe(1);
+        expect(metrics.copiedBytes).toBe(22);
         return metrics;
       }
       const first = await run('cold', 'alpha');
@@ -1150,3 +1153,43 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
   },
   60000,
 );
+
+test('offline script materialization keeps static edges and falls back before uncertain loads', () => {
+  const signal = new AbortController().signal;
+  const files: NodeProject = new Map();
+  const add = (name: string, code: string) => files.set(name, Buffer.from(code));
+  const select = () => scriptProject(files, 'main.mjs', signal);
+  for (let i = 0; i < 35; i++) add('node_modules/pkg/' + i + '.js', '// unused');
+  add('main.mjs', "import value from 'pkg'; console.log(value)");
+  add('node_modules/pkg/package.json', '{"main":"lib/start.js"}');
+  add('node_modules/pkg/lib/start.js', "module.exports=require('../data')");
+  add('node_modules/pkg/data.json', '42');
+  expect([...select().keys()]).toEqual([
+    'main.mjs',
+    'node_modules/pkg/package.json',
+    'node_modules/pkg/lib/start.js',
+    'node_modules/pkg/data.json',
+  ]);
+  for (const code of [
+    "require('fs')",
+    "import('./1.js')",
+    'require(name)',
+    "const read=require; read('./1')",
+    "require.resolve('./1')",
+    "require('./missing')",
+    "require('node:module')",
+    'globalThis.process',
+    "require('./folder/')",
+    'foo[',
+  ]) {
+    add('node_modules/pkg/lib/start.js', code);
+    expect(select()).toBe(files);
+  }
+  add('node_modules/pkg/lib/start.js', 'module.exports=42');
+  add('node_modules/pkg/package.json', '{"exports":"./lib/start.js"}');
+  expect(select()).toBe(files);
+  add('node_modules/pkg/package.json', '{"main":"lib/start.js"}');
+  add('node_modules/pkg/node_modules/sub/index.js', 'module.exports=2');
+  expect(select()).toBe(files);
+  expect(() => scriptProject(files, 'main.mjs', AbortSignal.abort())).toThrow();
+});

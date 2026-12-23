@@ -24,7 +24,7 @@ import {
   managedGet,
   withExternalFile,
 } from './managed-access';
-import { type NodeProject, projectInputs } from './node-project';
+import { type NodeProject, projectInputs, scriptProject } from './node-project';
 import { dependencyDemand } from './project-demand';
 
 export interface ScriptEngine {
@@ -381,7 +381,9 @@ export async function startPreview(
           null,
           networkSignal,
           inputs,
-          snapshot.files,
+          plan.network
+            ? snapshot.files
+            : scriptProject(snapshot.files, plan.script, context.signal),
           plan.network,
           {
             entry: plan.script,

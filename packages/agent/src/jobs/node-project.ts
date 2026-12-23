@@ -4,8 +4,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createProjectFiles } from '../tools/files';
 import { projectSnapshot } from '../tools/files/project-snapshot';
 import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
-
 import { dependencyDemand, includeTransitive } from './project-demand';
+import { scriptResources } from './script-resources';
 
 export type NodeProject = Map<string, Uint8Array>;
 const measurements = new WeakMap<
@@ -33,6 +33,12 @@ function transferred(files: NodeProject) {
       metrics.copiedFiles++;
       metrics.copiedBytes += bytes.length;
     }
+}
+export function scriptProject(project: NodeProject, entry: string, signal: AbortSignal) {
+  const selected = scriptResources(project, entry, signal);
+  const original = measurements.get(project);
+  if (selected !== project && original) measurements.set(selected, { ...original });
+  return selected;
 }
 const budget = 128 * 1024 * 1024;
 const segment =
