@@ -162,18 +162,33 @@ pub fn quote_argument(argument: &str) -> String {
     output
 }
 
-/// Compute the SHA-256 (hex) of a file.
+/// Hash the full pinned executable with the system provider. Windows 10
+/// supplies a predefined algorithm handle. Each read owns a fresh hash.
 pub fn sha256_reader(mut reader: impl Read) -> std::io::Result<String> {
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            break;
+    use windows::Win32::Security::Cryptography::{
+        BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptHashData,
+        BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE,
+    };
+    let check = |status: windows::Win32::Foundation::NTSTATUS| {
+        status.ok().map_err(std::io::Error::other)
+    };
+    let mut hash = BCRYPT_HASH_HANDLE::default();
+    check(unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash, None, None, 0) })?;
+    let result = (|| -> std::io::Result<[u8; 32]> {
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = reader.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            check(unsafe { BCryptHashData(hash, &buffer[..read], 0) })?;
         }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hasher.hex())
+        let mut digest = [0u8; 32];
+        check(unsafe { BCryptFinishHash(hash, &mut digest, 0) })?;
+        Ok(digest)
+    })();
+    check(unsafe { BCryptDestroyHash(hash) })?;
+    Ok(result?.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Compute the SHA-256 (hex) of raw bytes.
@@ -381,6 +396,21 @@ mod tests {
             sha256_bytes(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+    }
+
+    #[test]
+    fn pinned_image_digest_matches_at_block_edges_and_rejects_failed_reads() {
+        for size in [0, 3, 65535, 65536, 65537, 196609] {
+            let contents = vec![0x3c; size];
+            assert_eq!(sha256_reader(&contents[..]).unwrap(), sha256_hex(&contents));
+        }
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("test read failed"))
+            }
+        }
+        assert!(sha256_reader((&b"partial"[..]).chain(Broken)).is_err());
     }
 
     fn sha256_bytes(data: &[u8]) -> String {
