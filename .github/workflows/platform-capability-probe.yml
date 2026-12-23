@@ -106,6 +106,9 @@ jobs:
         working-directory: packages/agent/native/files
         run: cargo test --locked --lib
       - name: Current public boundary and fail-closed contracts
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: >-
           bun test --parallel=1 --max-concurrency=1
           packages/agent/test/isolated/jobs/confined-shell.test.ts

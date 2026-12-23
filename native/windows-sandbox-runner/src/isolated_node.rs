@@ -11,7 +11,7 @@ use kite_windows_runner::appcontainer_profile::{
 };
 use std::{
     fs::{self, File},
-    io::Read,
+    io::{Read, Write},
     os::windows::io::FromRawHandle,
     path::{Path, PathBuf},
 };
@@ -72,7 +72,7 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
     fs::copy(&source.path, &node).map_err(|_| "isolated_copy_failed")?;
     let executable =
         pin_executable(node, &req.digest, "node").map_err(|_| "isolated_copy_changed")?;
-    fs::write(workspace.join("main.cjs"), req.source).map_err(|_| "isolated_script_failed")?;
+
     let system = std::env::var("SystemRoot").map_err(|_| "isolated_system_missing")?;
     let temp = path(&runtime)?.to_string();
     let env = build_env_block(
@@ -108,14 +108,14 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
         file(handles.4),
         file(handles.5),
     );
-    drop(writer);
+    let mut writer = writer;
     let stdout = collect(output);
     let stderr = collect(errors);
     let owner = job::create_job(16).map_err(|e| e.to_string())?;
     let child = restricted_token::spawn_with_job_identity(
         owner,
         exe,
-        &format!(r#""{exe}" --max-old-space-size=64 main.cjs"#),
+        &format!(r#""{exe}" --max-old-space-size=64 --input-type=commonjs -"#),
         cwd,
         &env,
         handles.0,
@@ -124,6 +124,9 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
         Some(&profile),
     );
     drop((input, out, err));
+    // Feeding the original pipe avoids Node resolving a filesystem entry
+    // through inaccessible ancestors of the AppContainer's private view.
+    let feed = std::thread::spawn(move || writer.write_all(req.source.as_bytes()));
     let status = child.as_ref().map_err(|e| e.to_string()).and_then(|p| {
         let (timed_out, cancelled) = job::wait_for_process(p.process_handle(), event, Some(15000))
             .map_err(|e| e.to_string())?;
@@ -139,12 +142,16 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
     if !stopped.confirmed() {
         return Err("isolated_stop_unknown".into());
     }
+    let delivered = feed.join();
     let output = stdout.join();
     let diagnostic = stderr.join();
     drop(executable);
     lease.finish()?;
     drop(lease);
     profile.finish()?;
+    if matches!(status, Ok(0)) && !matches!(delivered, Ok(Ok(()))) {
+        return Err("isolated_input_incomplete".into());
+    }
     Ok(
         serde_json::json!({"exit":status?, "stdout":output.map_err(|_|"isolated_stdout_failed")??,
         "stderr":diagnostic.map_err(|_|"isolated_stderr_failed")??,"stopped":true}),

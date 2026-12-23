@@ -80,7 +80,9 @@ async function runWindows(
       throw Error('script_runner_failed');
     const receipt = JSON.parse(out.value);
     if (receipt.stopped !== true || receipt.exit !== 0 || typeof receipt.stdout !== 'string')
-      throw Error('script_evaluation_failed');
+      throw Error('script_evaluation_failed', {
+        cause: Error('Node exit ' + receipt.exit + ' ' + String(receipt.stderr).slice(0, 512)),
+      });
     return receipt.stdout as string;
   } finally {
     signal.removeEventListener('abort', stop);
