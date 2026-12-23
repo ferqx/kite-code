@@ -18,7 +18,10 @@ mod backend;
 pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Network {
+    /// Isolate communication. Does not promise that local bind() fails.
     Offline,
+    /// Also require the OS to reject creation of a TCP listener.
+    DenyListen,
     ManagedLoopback,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -258,7 +261,9 @@ impl Resources {
         if self.poisoned || req.scope != self.scope {
             return Err("scope_denied".into());
         }
-        if req.network != Network::Offline {
+        if req.network == Network::ManagedLoopback
+            || (cfg!(windows) && req.network == Network::DenyListen)
+        {
             return Err("network_unavailable".into());
         }
         if req.timeout.is_zero()

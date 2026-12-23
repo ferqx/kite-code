@@ -3,6 +3,7 @@ use kite_process_sandbox::{Children, Invocation, Network, Outcome, Resources};
 use std::{
     collections::BTreeMap,
     fs,
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
@@ -49,7 +50,9 @@ fn launch(
         cwd: Path::new("work area"),
         env: &env,
         writable: mode == "write",
-        network: if mode == "loopback" {
+        network: if mode == "listen" {
+            Network::DenyListen
+        } else if mode == "loopback" {
             Network::ManagedLoopback
         } else {
             Network::Offline
@@ -111,8 +114,18 @@ fn native_runtime_access() {
                     stop.store(true, Ordering::Release);
                 });
             }
-            launch(&mut resources, "reader", count, mode, &stop).unwrap()
+            launch(&mut resources, "reader", count, mode, &stop)
         });
+        if mode == "listen" && cfg!(windows) {
+            assert_eq!(outcome.unwrap_err(), "network_unavailable");
+            println!("contract listen strict unsupported before spawn");
+            continue;
+        }
+        let outcome = outcome.unwrap();
+        if mode == "tree" {
+            assert!(stop.load(Ordering::Acquire));
+        }
+
         println!("contract {mode} {outcome:?}");
         assert_eq!(
             outcome.outcome,
@@ -143,4 +156,55 @@ fn independent_grants_do_not_cross() {
             });
         }
     });
+}
+
+#[test]
+fn isolated_loopback_communication() {
+    let mut resources = prepare("net", 24);
+    let cancel = AtomicBool::new(false);
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let outbound = server.local_addr().unwrap();
+    let inbound = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let args = ["network".into(), outbound.to_string(), inbound.to_string()];
+    let end = AtomicBool::new(false);
+    let (receipt, attempts) = std::thread::scope(|scope| {
+        let connect = scope.spawn(|| {
+            let mut n = 0;
+            let start = Instant::now();
+            while !end.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(12) {
+                n += 1;
+                assert!(
+                    TcpStream::connect_timeout(&inbound, Duration::from_millis(50)).is_err(),
+                    "host reached sandbox listener"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            n
+        });
+        let result = resources.execute(Invocation {
+            scope: "net",
+            args: &args,
+            cwd: Path::new("."),
+            env: &BTreeMap::new(),
+            writable: false,
+            children: Children::Deny,
+            network: Network::Offline,
+            timeout: Duration::from_secs(8),
+            cancel: &cancel,
+        });
+        end.store(true, Ordering::Release);
+        (result.unwrap(), connect.join().unwrap())
+    });
+    println!("contract communication attempts={attempts} {receipt:?}");
+    assert!(attempts > 0);
+    assert_eq!(receipt.outcome, Outcome::Exit(0));
+    server.set_nonblocking(true).unwrap();
+    assert_eq!(
+        server.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    resources.close().unwrap();
 }

@@ -26,6 +26,23 @@ fn main() {
         }
         return;
     }
+    if mode == "network" {
+        let host = args[2].parse().unwrap();
+        if std::net::TcpStream::connect_timeout(&host, Duration::from_millis(600)).is_ok() {
+            exit(23)
+        }
+        if let Ok(server) = TcpListener::bind(&args[3]) {
+            server.set_nonblocking(true).unwrap();
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_millis(500) {
+                if server.accept().is_ok() {
+                    exit(24)
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        return;
+    }
     if mode == "listen" {
         if TcpListener::bind(("127.0.0.1", 0)).is_ok() {
             exit(22)
