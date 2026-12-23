@@ -148,6 +148,17 @@ export function parseShellCommandInput(
       !/^kite run [A-Za-z0-9_][\w-]*\.c?js$/u.test(input.command))
   )
     return;
+  if (
+    input.command.startsWith('kite get ') &&
+    (!scoped ||
+      !['public', 'localhost'].includes(access?.network ?? '') ||
+      access?.read_paths ||
+      access?.write_paths ||
+      input.workdir !== undefined ||
+      timeoutMs !== undefined ||
+      input.cancellation === 'detached')
+  )
+    return;
   if (access?.network === 'preview' && !input.command.startsWith('kite preview ')) return;
   if (access?.service && !input.command.startsWith('kite ' + access.service + ' ')) return;
   if (

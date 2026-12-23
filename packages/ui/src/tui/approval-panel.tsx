@@ -65,7 +65,8 @@ export function TuiApprovalPanel({
                   : scope.access.network
                     ? '可联网'
                     : undefined,
-            ...scope.access.paths.map((path) => terminalText(path)),
+            ...(scope.access.reads ?? []).map((path) => '读取 ' + terminalText(path)),
+            ...scope.access.paths.map((path) => '新建 ' + terminalText(path)),
           ]
             .filter(Boolean)
             .join('、')

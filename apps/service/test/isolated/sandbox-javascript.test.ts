@@ -16,7 +16,11 @@ import {
 import { sandboxJavaScript } from '../../src/sandbox-javascript';
 import { fixture, nativeTest, until } from './shell-configuration.fixture';
 
-function context(signal: AbortSignal, network = 'internet'): JobContext {
+function context(
+  signal: AbortSignal,
+  network = 'internet',
+  filesystem = 'workspace_write',
+): JobContext {
   return {
     sessionId: 's',
     executionId: 'e',
@@ -34,7 +38,7 @@ function context(signal: AbortSignal, network = 'internet'): JobContext {
             definitionId: 'shell.command',
             definitionVersion: '1',
             hardAllowed: true,
-            executionScope: { filesystem: 'workspace_write', network },
+            executionScope: { filesystem, network },
           },
         },
       },
@@ -225,4 +229,209 @@ nativeTest(
     }
   },
   20000,
+);
+
+nativeTest(
+  'Auto binds one approved external input and exact new output without native shell authority',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      command: 'kite run task.cjs',
+    });
+    const outside = temporaryDirectory('kite-text-broker-');
+    try {
+      const source = join(outside, 'report.txt'),
+        target = join(outside, 'summary.txt');
+      createPrivateText(source, 'sample');
+      createPrivateText(
+        join(f.workspace, 'task.cjs'),
+        "console.log(process.release.name,Object.values(files).join(''))",
+      );
+      f.a.permissions({ access: { read_paths: [source], write_paths: [target] } });
+      await f.submit();
+      const card = await f.card('shell.command');
+      expect(JSON.stringify(card.request)).toContain(source);
+      expect(JSON.stringify(card.request)).toContain(target);
+      expect(() => readFileSync(target)).toThrow();
+      await f.approve('shell.command', 'external-once');
+      await f.done();
+      expect(readFileSync(target, 'utf8')).toBe('node sample\n');
+      expect(
+        (
+          await f.store.listInteractions({
+            expectedStoreId: f.base.expectedStoreId,
+            sessionId: 's',
+          })
+        ).interactions,
+      ).toHaveLength(1);
+      expect(f.a.reviews).toEqual([]);
+    } finally {
+      await f.close();
+      removeTemporaryDirectory(outside);
+    }
+  },
+  30000,
+);
+
+nativeTest(
+  'Auto sends one scoped local GET only after approval, never follows redirects',
+  async () => {
+    let hits = 0;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch() {
+        hits++;
+        return new Response(null, { status: 302, headers: { location: '/never' } });
+      },
+    });
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      command: 'kite get http://127.0.0.1:' + server.port + '/test',
+    });
+    try {
+      f.a.permissions({ access: { network: 'local' } });
+      await f.submit();
+      await f.card('shell.command');
+      expect(hits).toBe(0);
+      await f.approve('shell.command', 'get-once');
+      await f.done();
+      expect(hits).toBe(1);
+      expect(
+        (await f.store.listExecutions('s'))
+          .filter((e) => e.definitionId === 'shell.command')
+          .map((e) => e.status),
+      ).toEqual(['failed']);
+    } finally {
+      await f.close();
+      server.stop(true);
+    }
+  },
+  30000,
+);
+
+test.skipIf(!['darwin', 'win32'].includes(process.platform))(
+  'External script targets bind owner and input identity, do not widen a reduced scope or clobber a race',
+  async () => {
+    const root = temporaryDirectory('kite-script-root-'),
+      other = temporaryDirectory('kite-script-other-');
+    const signal = new AbortController().signal;
+    const owners = new WeakMap<JobHandle, JobDefinition>(),
+      engine = sandboxJavaScript()!;
+    const job = {} as JobDefinition;
+    try {
+      const input = join(other, 'input.txt'),
+        output = join(other, 'new.txt');
+      createPrivateText(input, 'original');
+      createPrivateText(join(root, 'copy.js'), 'console.log(Object.values(files)[0])');
+      const bind = () =>
+        planPreview(root, 'kite run copy.js', [], engine, {
+          read_paths: [input],
+          write_paths: [output],
+        });
+      expect(() =>
+        planPreview(root, 'kite run copy.js', [other], engine, { read_paths: [input] }),
+      ).toThrow('preview_root_protected');
+      const first = bind();
+      await expect(
+        startPreview(job, context(signal, 'none'), first, owners, engine),
+      ).rejects.toThrow('script_path_denied');
+      const run = async (plan: ReturnType<typeof bind>) => {
+        const handle = await startPreview(
+          job,
+          context(signal, 'none', 'full_access'),
+          plan,
+          owners,
+          engine,
+        );
+        const events = [];
+        for await (const e of owners.get(handle)!.observe(handle)) events.push(e);
+        return events.at(-1);
+      };
+      writeFileSync(input, 'new input');
+      expect(await run(first)).toMatchObject({
+        result: { outcome: 'failed', content: 'script_changed' },
+      });
+      const approved = bind();
+      createPrivateText(output, 'keep');
+      expect(await run(approved)).toMatchObject({
+        result: { outcome: 'failed', content: 'file_baseline_conflict' },
+      });
+      expect(readFileSync(output, 'utf8')).toBe('keep');
+      expect(() => bind()).toThrow();
+      const allowed = join(other, 'created.txt');
+      expect(
+        await run(
+          planPreview(root, 'kite run copy.js', [], engine, {
+            read_paths: [input],
+            write_paths: [allowed],
+          }),
+        ),
+      ).toMatchObject({ result: { outcome: 'succeeded' } });
+      expect(readFileSync(allowed, 'utf8')).toBe('new input\n');
+    } finally {
+      removeTemporaryDirectory(root);
+      removeTemporaryDirectory(other);
+    }
+  },
+);
+test.skipIf(!['darwin', 'win32'].includes(process.platform))(
+  'Managed GET rejects redirects, credentials, address confusion and ungranted destinations',
+  async () => {
+    const root = temporaryDirectory('kite-get-');
+    let hits = 0;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request) {
+        hits++;
+        return new Response(
+          new URL(request.url).pathname === '/redirect' ? '' : 'ready',
+          new URL(request.url).pathname === '/redirect'
+            ? { status: 301, headers: { location: '/wrong' } }
+            : {},
+        );
+      },
+    });
+    try {
+      const prefix = 'kite get http://127.0.0.1:' + server.port;
+      const plan = (cmd: string) => planPreview(root, cmd, [], undefined, { network: 'localhost' });
+      for (const cmd of [
+        'kite get http://127.0.0.1:80',
+        'kite get http://10.0.0.1:5000',
+        'kite get http://localhost:3000@remote.io',
+        prefix + '?key=secret',
+        prefix + '; echo no',
+      ])
+        expect(() => plan(cmd)).toThrow();
+      expect(() => planPreview(root, prefix, [], undefined, { network: 'public' })).toThrow();
+      const owners = new WeakMap<JobHandle, JobDefinition>(),
+        job = {} as JobDefinition;
+      const signal = new AbortController().signal;
+      await expect(
+        startPreview(job, context(signal, 'none'), plan(prefix), owners),
+      ).rejects.toThrow('preview_scope_denied');
+      expect(hits).toBe(0);
+      const run = async (url: string) => {
+        const h = await startPreview(job, context(signal), plan(url), owners);
+        const events = [];
+        for await (const e of owners.get(h)!.observe(h)) events.push(e);
+        return events;
+      };
+      expect((await run(prefix + '/ready'))[0]).toMatchObject({ content: 'ready' });
+      expect((await run(prefix + '/redirect')).at(-1)).toMatchObject({
+        result: { outcome: 'failed' },
+      });
+      expect(hits).toBe(2);
+    } finally {
+      server.stop(true);
+      removeTemporaryDirectory(root);
+    }
+  },
 );

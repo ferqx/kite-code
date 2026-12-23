@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { type JobContext, type JobDefinition, type JobHandle, JobStartError } from '../extensions';
 import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
 import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import type { ShellAccess } from '../shell-access';
 import { createWorkspaceFiles } from '../tools/files';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
+import { externalBinding, getTarget, managedGet, withExternalFile } from './managed-access';
 
 export interface ScriptEngine {
   digest: string;
@@ -29,20 +30,23 @@ export function planPreview(
   const script = /^kite run ([A-Za-z0-9_][\w-]*\.c?js)$/u.exec(command)?.[1];
   const inputs = access?.read_paths ?? [],
     outputs = access?.write_paths ?? [];
+  const target = command.startsWith('kite get ') ? getTarget(command, access) : null;
   const route = sandboxRoute(
     command,
     access?.service ? 'preview' : (access?.network ?? (script ? 'none' : 'preview')),
     inputs,
     outputs,
   );
-  if (route !== (script ? 'script' : 'preview')) throw Error('managed_scope_denied');
+  if (route !== (target ? 'get' : script ? 'script' : 'preview'))
+    throw Error('managed_scope_denied');
   const dynamic = command.startsWith('kite dev ');
   const native = !!script?.endsWith('.cjs') || command.includes(' --node');
   if (native && !engine?.native) throw Error('script_engine_unavailable');
   if ((dynamic || script) && !engine) throw Error('script_engine_unavailable');
-  const plan = script
-    ? { directory: '', port: null }
-    : previewPlan(command.replace(/^kite dev /u, 'kite preview ').replace(' --node', ''));
+  const plan =
+    script || target
+      ? { directory: '', port: null }
+      : previewPlan(command.replace(/^kite dev /u, 'kite preview ').replace(' --node', ''));
   if (!plan) throw Error('preview_command_invalid');
   const directory = join(cwd, plan.directory);
   const root = launchIdentity(directory);
@@ -51,7 +55,9 @@ export function planPreview(
   // Both supported platforms may resolve case and normalization aliases.
   const normalized = (path: string) => path.normalize('NFC').toLowerCase();
   const outside = (rel: string) => isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep);
-  for (const candidate of [path, ...[...inputs, ...outputs].map((name) => join(directory, name))])
+  for (const candidate of target
+    ? []
+    : [path, ...[...inputs, ...outputs].map((name) => resolve(directory, name))])
     for (const deny of protectedRoots) {
       if (
         !outside(relative(normalized(candidate), normalized(deny))) ||
@@ -61,15 +67,21 @@ export function planPreview(
     }
   const sources = script
     ? [script, ...inputs].map((name) => {
-        const info = lstatSync(join(directory, name), { bigint: true });
+        const info = lstatSync(resolve(directory, name), { bigint: true });
         if (!info.isFile() || info.nlink !== 1n || info.size > 262144n)
           throw Error('script_unavailable');
-        return { name, id: [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':') };
+        return {
+          name,
+          external: externalBinding(name, false),
+          id: [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':'),
+        };
       })
     : [];
   return {
     root,
     sources,
+    target,
+    externalOutput: outputs[0] ? externalBinding(outputs[0], true) : null,
     output: outputs[0] ?? null,
     port: plan.port ?? null,
     dynamic,
@@ -130,7 +142,45 @@ export async function startPreview(
     throw new JobStartError(undefined, 'script_engine_changed');
   if (!plan.script && scope.network !== 'internet')
     throw new JobStartError(undefined, 'preview_scope_denied');
+  if (plan.externalOutput && scope.filesystem !== 'full_access')
+    throw new JobStartError(undefined, 'script_path_denied');
   const { root } = plan;
+  if (plan.target) {
+    verifyLaunchIdentities([root]);
+    const handle: JobHandle = { reference: { executor: 'managed_get' } };
+    const abort = new AbortController();
+    const signal = AbortSignal.any([context.signal, abort.signal]);
+    const done = managedGet(plan.target, signal).then(
+      (text) => ({ text, ok: true }),
+      () => ({ text: '', ok: false }),
+    );
+    owners.set(handle, {
+      ...job,
+      async *observe() {
+        const result = await done;
+        if (result.ok) yield { type: 'output', stream: 'stdout', content: result.text };
+        yield {
+          type: 'terminal',
+          supervision: 'ended',
+          result: {
+            outcome: result.ok ? 'succeeded' : signal.aborted ? 'cancelled' : 'failed',
+            content: result.ok ? '' : 'network_request_failed',
+            details: { exitCode: result.ok ? 0 : 1, cleanupConfirmed: true },
+          },
+        };
+      },
+      async cancel() {
+        abort.abort();
+        await done;
+        return { status: 'stopped' };
+      },
+      async dispose() {
+        abort.abort();
+        await done;
+      },
+    });
+    return handle;
+  }
   verifyLaunchIdentities([root]);
   const token = randomBytes(24).toString('hex');
   const prefix = '/' + token + '/';
@@ -142,15 +192,19 @@ export async function startPreview(
     protectReads: true,
   });
   const readSource = async (name: string, signal: AbortSignal) => {
+    const bound = plan.sources.find((s) => s.name === name);
     const check = () => {
-      const bound = plan.sources.find((s) => s.name === name);
       if (!bound) return;
-      const info = lstatSync(join(root.canonical, name), { bigint: true });
+      const info = lstatSync(resolve(root.canonical, name), { bigint: true });
       if (bound.id !== [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':'))
         throw Error('script_changed');
     };
     check();
-    const { bytes } = await files.readBytes(name, { maxBytes: 262144, signal });
+    const { bytes } = bound?.external
+      ? await withExternalFile(bound.external, (owner, leaf) =>
+          owner.readBytes(leaf, { maxBytes: 262144, signal }),
+        )
+      : await files.readBytes(name, { maxBytes: 262144, signal });
     check();
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   };
@@ -170,7 +224,11 @@ export async function startPreview(
       context.signal.throwIfAborted();
       if (plan.output) {
         writing = true;
-        await files.write({ path: plan.output, content: output, base: null });
+        if (plan.externalOutput)
+          await withExternalFile(plan.externalOutput, (owner, leaf) =>
+            owner.write({ path: leaf, content: output, base: null }),
+          );
+        else await files.write({ path: plan.output, content: output, base: null });
       }
     } catch (reason) {
       output = '';

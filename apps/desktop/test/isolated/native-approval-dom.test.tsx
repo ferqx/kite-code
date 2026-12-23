@@ -1895,7 +1895,11 @@ test('Shell approval uses verified access for its target and loopback notice', a
     policy: {
       reason: 'approval_required',
       executionScope: { filesystem: 'full_access', network: 'internet' },
-      shellAccess: { network: 'localhost', write_paths: ['/chosen/report.md'] },
+      shellAccess: {
+        network: 'localhost',
+        read_paths: ['C:\\data\\a.csv'],
+        write_paths: ['/chosen/report.md'],
+      },
     },
     options: [{ optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } }],
   };
@@ -1912,7 +1916,8 @@ test('Shell approval uses verified access for its target and loopback notice', a
     );
     const note = f.host.querySelector('.approval-native-scope');
     expect(note?.textContent).toContain('仅连接本机服务');
-    expect(note?.textContent).toContain('/chosen/report.md');
+    expect(note?.textContent).toContain('允许读取 C:\\data\\a.csv');
+    expect(note?.textContent).toContain('允许编辑 /chosen/report.md');
     expect(note?.textContent).not.toContain('/spoof');
   } finally {
     await f.close();

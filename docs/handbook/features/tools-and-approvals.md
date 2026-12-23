@@ -200,10 +200,12 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 
 两个平台还可在 Auto 下直接运行以下受管任务。需要已信任的工作区和可用的内置运行时。
 
-- `{"cmd":"kite run task.js","access":{"read_paths":["data.json"],"write_paths":["result.txt"]}}` 运行根目录中的同步 JavaScript。脚本通过 `files["data.json"]` 读取文本，用 `console.log` 输出。可省略 access。最多读取八个根目录下的 txt、md、csv、json 文件，只能创建一个新的 txt、md 或 csv。脚本和每个输入最多 256 KiB，输出最多 64 KiB，运行限时 250 毫秒。脚本无法使用 Node、进程、环境变量或网络。
+- `{"cmd":"kite run task.js","access":{"read_paths":["data.json"],"write_paths":["result.txt"]}}` 运行根目录中的同步 JavaScript。脚本通过 `files["data.json"]` 读取文本，用 `console.log` 输出。可省略 access。可读取最多八个 txt、md、csv、json 文件，输出只能新建一个 txt、md 或 csv。工作区内填写根目录文件名。指定工作区外的文件时填写完整绝对路径，Auto 会合并确认本次读取和新建的目标。脚本只收到所选文件的文本。脚本和每个输入最多 256 KiB，输出最多 64 KiB，运行限时 250 毫秒。脚本无法使用 Node、进程、环境变量或网络。
 - `{"cmd":"kite dev dist","access":{"service":"dev"},"background":true}` 使用与静态预览相同的本机地址规则。目录中还需 server.js，定义同步函数 `function handle({method,path,query}) { return {path} }`。相对地址 api/ 下的 GET 和 HEAD 请求会重新加载该文件，返回 JSON。修正处理器错误后刷新即可。此方式不启动 Vite、Next 或任意项目进程。
 
 需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。使用 `kite dev dist --node` 配合 `access.service` 的 dev 值时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。每次请求重建进程，最长运行 15 秒，无法访问工作区依赖包或直接联网。
+
+在两个平台上都可以使用 `{"cmd":"kite get https://example.org/","access":{"network":"public"}}` 读取公网 HTTPS 文本，或使用 `{"cmd":"kite get http://127.0.0.1:8080/health","access":{"network":"local"}}` 读取本机服务。Auto 对本机请求先确认目标。只允许一次 GET，公网使用 443，本机只允许 1024 及以上端口，不带凭据或查询参数，不跟随重定向，最多返回 512 KiB UTF-8 文本。
 
 macOS 的 `access.write_paths` 可以申请在已有目录下额外创建最多八个指定绝对路径，不能用来覆盖已有目标。`access.network` 的 `local` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows 通用进程当前仅提供 `internet` 联网申请，不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。
 

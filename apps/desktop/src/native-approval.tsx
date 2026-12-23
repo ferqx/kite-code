@@ -613,7 +613,8 @@ export function NativeApproval({
               : access.network
                 ? uiText('allowInternetAccess')
                 : undefined,
-        ...access.paths,
+        ...(access.reads ?? []).map((path) => uiText('allowReading') + ' ' + path),
+        ...access.paths.map((path) => uiText('allowEditing') + ' ' + path),
       ]
         .filter(Boolean)
         .join(' · ')

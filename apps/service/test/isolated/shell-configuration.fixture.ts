@@ -75,7 +75,7 @@ function endpoint(
         access: {
           service?: 'dev' | 'preview';
           read_paths?: string[];
-          network?: 'public' | 'localhost' | 'preview';
+          network?: 'local' | 'public' | 'localhost' | 'preview';
           write_paths?: string[];
         };
       }

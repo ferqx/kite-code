@@ -106,6 +106,7 @@ import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence'
 import {
   commandRequest,
   isolatedProject,
+  managedEffects,
   managedShell,
   managedShellEnvironment,
   shellCommandKind,
@@ -794,7 +795,7 @@ export async function createShellConfiguration(input: {
       verifiedRead: BoundReadLaunch | undefined,
       delivery = { proof: documents.inspect(value, directory.path) },
       text = textPlan(value, directory),
-      parents = creationParents(value.access),
+      parents = managedShell(value) ? [] : creationParents(value.access),
       preview = managedShell(value) ? previewFor(value.command, value.access) : undefined,
     ) {
       // A logical ensure key selects a new operation; it does not change this command's
@@ -1805,13 +1806,8 @@ export async function createShellConfiguration(input: {
             return {
               hardAllowed: true,
               safeRead: false,
-              effects: value.command.startsWith('kite run ')
-                ? value.access?.write_paths
-                  ? (['read', 'workspace_write', 'process'] as const)
-                  : (['read', 'process'] as const)
-                : (['read', 'network'] as const),
+              ...managedEffects(value, request.kind === 'job', policy?.mode === 'full'),
               executionScope: value.executionScope,
-              autoReview: 'none' as const,
               commandDigest: digestShellCommand(request, value, directory, classified, undefined),
             };
           } catch {

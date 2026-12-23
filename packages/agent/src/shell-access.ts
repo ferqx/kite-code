@@ -23,7 +23,7 @@ export function accessSchema(): Json {
       network: {
         enum: ['local', 'public', 'internet'],
         description:
-          'Local connections, public HTTPS proxy or broader network. Unsupported scopes fail closed.',
+          'Use kite get http://127.0.0.1:PORT/path with local or kite get https://HOST/path with public for a single text GET without credentials, query or redirects. Unsupported scopes fail closed.',
       },
       service: {
         enum: ['preview', 'dev'],
@@ -33,12 +33,12 @@ export function accessSchema(): Json {
       read_paths: {
         ...paths,
         description:
-          'For kite run task.js (JS) or kite run task.cjs (offline Node), workspace root txt/md/csv/json inputs provided as files[name].',
+          'For kite run task.js (JS) or kite run task.cjs (offline Node), workspace root or exact absolute txt/md/csv/json inputs provided as files[name].',
       },
       write_paths: {
         ...paths,
         description:
-          'For kite run, one new workspace root txt/md/csv file receives stdout. For native commands, request absolute new output paths.',
+          'For kite run, one new workspace root or exact absolute txt/md/csv file receives stdout. For native commands, request absolute new output paths.',
       },
     },
   };
@@ -47,6 +47,9 @@ export function compatibleAccessSchema(): Json {
   const schema = accessSchema() as { properties: Record<string, Json> };
   schema.properties.network = { enum: ['local', 'public', 'internet', 'preview', 'localhost'] };
   return schema;
+}
+export function absoluteAccessPath(path: string) {
+  return process.platform === 'win32' ? /^[A-Za-z]:[\\/]/u.test(path) : path.startsWith('/');
 }
 function validPaths(value: Json | undefined): value is string[] | undefined {
   return (
@@ -60,8 +63,10 @@ function validPaths(value: Json | undefined): value is string[] | undefined {
           typeof p === 'string' &&
           p.length > 0 &&
           p.length <= 4096 &&
-          !/[\p{Cc}\p{Cf}*?[\]\\]/u.test(p) &&
-          !(p.startsWith('/') ? p.slice(1) : p)
+          !/[\p{Cc}\p{Cf}*?[\]]/u.test(p) &&
+          (!p.includes('\\') || (process.platform === 'win32' && absoluteAccessPath(p))) &&
+          !(absoluteAccessPath(p) ? p.slice(process.platform === 'win32' ? 3 : 1) : p)
+            .replaceAll('\\', '/')
             .split('/')
             .some((part) => !part || part.startsWith('.')),
       ))
@@ -106,9 +111,7 @@ export function parseAccess(value: Json): ShellAccess | undefined {
 }
 export function accessScope(access: ShellAccess): ShellScope {
   return {
-    filesystem: access.write_paths?.some((path) => path.startsWith('/'))
-      ? 'full_access'
-      : 'workspace_write',
+    filesystem: access.write_paths?.some(absoluteAccessPath) ? 'full_access' : 'workspace_write',
     network: access.service || access.network ? 'internet' : 'none',
   };
 }

@@ -410,3 +410,5 @@ config、prompt、pager、optional locks 与 fsmonitor；该分类不跳过 mode
 Windows 默认 Service 在生成执行摘要前收窄超限的继承环境，保留必要系统路径、语言、证书、代理和已绑定的工具位置。不会截断 PATH、放宽变量上限或在进程启动后换环境重试。普通配置沿用原值，具体执行仍遵守 Runner 的环境和联网限制。
 
 [离线 Node 入口](../../native/windows-sandbox-runner/src/isolated_node.rs)每次创建独立 AppContainer 身份，对临时解释器与输入授予只读权限，限制继承句柄到三根管道。启动器在恢复线程前验证容器 SID 和零网络能力，确认 Job 清空、撤销 ACL、删除配置和临时目录后才返回成功。外部网络与回环端口不直接授权给 Node。
+
+受管文件和网络操作不要求 Windows 进程直接获得目标目录写权限、监听能力或网络 capability。数据经过单文件代理和固定目标的 GET 请求，具体上限见[工具与审批](../handbook/features/tools-and-approvals.md)。

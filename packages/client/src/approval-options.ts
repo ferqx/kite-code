@@ -67,7 +67,11 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
   const pending = [policy];
   let scope: { outside: boolean; online: boolean } | undefined;
   let access:
-    | { network?: 'public' | 'localhost' | 'internet' | 'preview'; paths: string[] }
+    | {
+        network?: 'public' | 'localhost' | 'internet' | 'preview';
+        paths: string[];
+        reads?: string[];
+      }
     | undefined;
   let ambiguous = false;
   let nativeWindows = false;
@@ -122,6 +126,14 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
       if (declared.service !== undefined && (declared.network !== undefined || net !== 'preview'))
         ambiguous = true;
       const paths = declared.write_paths ?? [];
+      const reads = declared.read_paths ?? [];
+      const absolute = (p: string) => /^(?:\/|[A-Za-z]:[\\/])/u.test(p);
+      const valid = (p: unknown): p is string =>
+        typeof p === 'string' &&
+        !!p &&
+        p.length <= 4096 &&
+        !/[\p{Cc}\p{Cf}]/u.test(p) &&
+        (absolute(p) || /^[\p{L}\p{N}_-]+\.(?:txt|md|csv|json)$/u.test(p));
       if (
         (net !== undefined &&
           net !== 'preview' &&
@@ -130,21 +142,18 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
           net !== 'internet') ||
         !!net !== next.online ||
         !Array.isArray(paths) ||
-        !!paths.length !== next.outside ||
-        paths.length > 8 ||
-        paths.some(
-          (p) =>
-            typeof p !== 'string' ||
-            !p.startsWith('/') ||
-            p.length > 4096 ||
-            /[\p{Cc}\p{Cf}]/u.test(p),
-        )
+        !Array.isArray(reads) ||
+        reads.length > 8 ||
+        !reads.every(valid) ||
+        !paths.every(valid) ||
+        paths.some(absolute) !== next.outside ||
+        paths.length > 8
       )
         ambiguous = true;
       else {
-        const current = { network: net, paths };
+        const current = { network: net, paths, ...(reads.length ? { reads } : {}) } as const;
         if (access && JSON.stringify(access) !== JSON.stringify(current)) ambiguous = true;
-        access = { network: net, paths };
+        access = current;
       }
     }
     scope = next;

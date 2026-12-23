@@ -85,6 +85,52 @@ pub fn preview_mime(path: String) -> Option<String> {
 mod tests {
     use super::*;
     #[test]
+    fn narrow_get_and_external_outputs_stay_managed() {
+        let output = if cfg!(windows) {
+            r"C:\Users\tester\report.txt"
+        } else {
+            "/tmp/report.txt"
+        };
+        for (cmd, network, result) in [
+            ("kite get http://localhost:8080/", "localhost", "get"),
+            ("kite get https://example.org/", "public", "get"),
+            ("kite get http://10.0.0.1/", "localhost", "deny"),
+            ("kite get https://example.org/", "localhost", "deny"),
+            ("kite get https://example.org/", "internet", "deny"),
+        ] {
+            assert_eq!(
+                sandbox_route(cmd.into(), network.into(), vec![], vec![]),
+                result
+            );
+        }
+        for bad in [
+            "/tmp/.config/file.txt",
+            "../output.txt",
+            r"\\server\docs\output.txt",
+            "report.txt:secret",
+            "other/data.txt",
+        ] {
+            assert_eq!(
+                sandbox_route(
+                    "kite run a.cjs".into(),
+                    "none".into(),
+                    vec![],
+                    vec![bad.into()]
+                ),
+                "deny"
+            );
+        }
+        assert_eq!(
+            sandbox_route(
+                "kite run a.cjs".into(),
+                "none".into(),
+                vec![],
+                vec![output.into()]
+            ),
+            "script"
+        );
+    }
+    #[test]
     fn restricted_routes_never_fallback_to_a_process() {
         let route = |cmd: &str, net: &str, paths: Vec<String>| {
             sandbox_route(cmd.into(), net.into(), paths, vec![])
@@ -168,7 +214,39 @@ pub fn sandbox_route(
                 && lower.chars().count() == 4)
             && (matches!(ext, "md" | "txt" | "csv") || (!output && ext == "json"))
     }
-    let route = if command.starts_with("kite run ") {
+    fn permitted(name: &str, output: bool) -> bool {
+        let path = std::path::Path::new(name);
+        if !path.is_absolute() {
+            return simple(name, output);
+        }
+        if name.starts_with(r"\\")
+            || name.starts_with("//")
+            || name.contains("..")
+            || path.components().any(|part| match part {
+                std::path::Component::Normal(p) => p.to_string_lossy().starts_with('.'),
+                std::path::Component::CurDir | std::path::Component::ParentDir => true,
+                _ => false,
+            })
+        {
+            return false;
+        }
+        path.file_name()
+            .and_then(|value| value.to_str())
+            .is_some_and(|n| simple(n, output))
+    }
+    let route = if command.starts_with("kite get ") {
+        if reads.is_empty()
+            && writes.is_empty()
+            && ((network == "public" && command.starts_with("kite get https://"))
+                || (network == "localhost"
+                    && (command.starts_with("kite get http://127.0.0.1:")
+                        || command.starts_with("kite get http://localhost:"))))
+        {
+            "get"
+        } else {
+            "deny"
+        }
+    } else if command.starts_with("kite run ") {
         let script = command.trim_start_matches("kite run ");
         if script
             .strip_suffix(".js")
@@ -177,8 +255,10 @@ pub fn sandbox_route(
             && network == "none"
             && reads.len() <= 8
             && writes.len() <= 1
-            && reads.iter().all(|n| simple(n, false))
-            && writes.iter().all(|n| simple(n, true) && !reads.contains(n))
+            && reads.iter().all(|n| permitted(n, false))
+            && writes
+                .iter()
+                .all(|n| permitted(n, true) && !reads.contains(n))
         {
             "script"
         } else {
