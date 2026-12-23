@@ -60,7 +60,9 @@ JSON`,
     try {
       f.a.workdir('$KITE_SCRATCH_DIR');
       await f.submit();
-      await f.done();
+      // This one command runs four real Jobs, including cold OfficeCLI
+      // startup. Leave cleanup time inside the 30s test deadline.
+      await f.runtime.waitForCommand('work', { timeoutMs: 25000 });
       const jobs = (await f.store.listExecutions('s')).filter(
         (row) => row.definitionId === 'shell.command',
       );
