@@ -8,7 +8,7 @@ import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import { type ShellAccess, workingTextPath } from '../shell-access';
 import { scopedNodeScript, scriptFetch, scriptGet, scriptOperands } from '../shell-input';
 import { createWorkspaceFiles } from '../tools/files';
-import { frameworkHandler } from './framework-service';
+import { frameworkHandler, nextCompilerInputs } from './framework-service';
 import { frameworkUpdates, sourceUpdate } from './framework-updates';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
 import {
@@ -436,9 +436,10 @@ export async function startPreview(
     if (service && source === loaded) return service;
     // Polls must not re-run a failed initialization against unchanged input.
     failedSource = source;
-    if (framework !== 'next-app' && previous && snapshot && service?.update) {
-      const patch = sourceUpdate(previous, snapshot.files, framework === 'vite');
+    if (previous && snapshot && service?.update) {
+      const patch = sourceUpdate(previous, snapshot.files, framework);
       if (patch) {
+        if (framework === 'next-app') publish?.([{ action: 'building' }]);
         const events = await service.update(patch).catch(async (error) => {
           await service!.close();
           service = undefined;
@@ -465,21 +466,7 @@ export async function startPreview(
       const address = server.address();
       if (!address || typeof address === 'string') throw Error('project_port_missing');
       framework = nextDev ? 'next-app' : kind;
-      if (nextDev) {
-        if ([...project.files.keys()].some((p) => /^next[.]config[.]/u.test(p)))
-          throw Error('project_config_unsupported');
-        project.files.set(
-          'next.config.mjs',
-          Buffer.from(
-            'export default ' +
-              JSON.stringify({
-                basePath: prefix.slice(0, -1),
-                devIndicators: false,
-                compress: false,
-              }),
-          ),
-        );
-      }
+      if (nextDev) nextCompilerInputs(project.files, prefix);
       service = await engine.openService(
         frameworkHandler(framework, prefix, address.port),
         abort.signal,

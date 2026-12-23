@@ -16,7 +16,7 @@ import {
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
 import type { JobContext, JobDefinition, JobHandle } from '../../../src/extensions';
-import { frameworkHandler } from '../../../src/jobs/framework-service';
+import { frameworkHandler, nextCompilerInputs } from '../../../src/jobs/framework-service';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { nativeScriptEngine } from '../../../src/jobs/native-script';
 import { projectInputs } from '../../../src/jobs/node-project';
@@ -618,9 +618,10 @@ test.skipIf(!pnpm)(
       ),
     );
     files.set(
-      'next.config.mjs',
-      Buffer.from("export default {basePath:'/fixture',compress:false,devIndicators:false}"),
+      'app/client/page.js',
+      Buffer.from("'use client';export default function Counter(){return <button>before</button>}"),
     );
+    nextCompilerInputs(files, '/fixture/');
     const service = await runtime().openService!(
       frameworkHandler('next-app', '/fixture/', 5173),
       controller.signal,
@@ -637,6 +638,19 @@ test.skipIf(!pnpm)(
       const bundle = await get('/_next/static/chunks/main-app.js');
       expect(bundle.status).toBe(200);
       expect(bundle.text.length).toBeGreaterThan(65536);
+      expect((await get('/client')).text).toContain('before');
+      const events = await service.update!(
+        JSON.stringify([
+          [
+            'app/client/page.js',
+            "'use client';export default function Counter(){return <button>after</button>}",
+          ],
+        ]),
+      );
+      expect(events).toMatchObject([
+        { action: 'built', hash: expect.stringMatching(/^[a-f0-9]+$/u) },
+      ]);
+      expect((await get('/client')).text).toContain('after');
     } finally {
       controller.abort();
       await service.close();

@@ -2,7 +2,11 @@ import type { Server } from 'node:http';
 import { WebSocketServer } from 'ws';
 import type { NodeProject } from './node-project';
 
-export function sourceUpdate(previous: NodeProject, next: NodeProject, vite: boolean) {
+export function sourceUpdate(
+  previous: NodeProject,
+  next: NodeProject,
+  framework: string | undefined,
+) {
   if (previous.size !== next.size) return;
   const changes: string[][] = [];
   let bytes = 0;
@@ -10,9 +14,12 @@ export function sourceUpdate(previous: NodeProject, next: NodeProject, vite: boo
     const before = previous.get(name);
     if (!before) return;
     if (Buffer.compare(before, data) === 0) continue;
-    const supported = vite
-      ? /\.(?:js|jsx|ts|tsx|mjs|css)$/u
-      : /^(?:src\/)?pages\/[\w/-]+\.(?:tsx?|jsx)$/u;
+    const supported =
+      framework === 'next-app'
+        ? /^(?:src\/)?(?:app|components)\/[\w/-]+\.[jt]sx?$/u
+        : framework === 'vite'
+          ? /\.(?:js|jsx|ts|tsx|mjs|css)$/u
+          : /^(?:src\/)?pages\/[\w/-]+\.(?:tsx?|jsx)$/u;
     bytes += data.length;
     if (
       /^(?:vite|postcss|tailwind)[.]config[.]/u.test(name) ||
@@ -106,6 +113,24 @@ export function frameworkUpdates(
         !s.includes('..') &&
         !s.startsWith('//') &&
         !s.startsWith('/@fs/');
+      if (protocol() === 'next-app') {
+        const built =
+          event?.action === 'built' &&
+          typeof event.hash === 'string' &&
+          /^[a-f0-9]{8,64}$/u.test(event.hash);
+        const body = JSON.stringify(
+          event?.action === 'building'
+            ? { action: 'building' }
+            : built
+              ? { action: 'built', hash: event.hash, errors: [], warnings: [] }
+              : { action: 'reloadPage' },
+        );
+        for (const client of sockets.clients) {
+          if (client.bufferedAmount > 65536) client.terminate();
+          else if (client.readyState === 1) client.send(body);
+        }
+        return;
+      }
       const valid =
         event?.type === 'update' &&
         Array.isArray(event.updates) &&
@@ -135,8 +160,7 @@ export function frameworkUpdates(
       );
       for (const client of sockets.clients) {
         if (client.bufferedAmount > 65536) client.terminate();
-        else if (client.readyState === 1)
-          client.send(protocol() === 'next-app' ? JSON.stringify({ action: 'reloadPage' }) : body);
+        else if (client.readyState === 1) client.send(body);
       }
       if (!valid) return;
     }

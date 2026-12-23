@@ -84,6 +84,16 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  ${transform}
  process.env.NEXT_TELEMETRY_DISABLED='1';
  process.env.WATCHPACK_POLLING='true';
+ const compilers=new Set();
+ let hash='',failed=false;
+ globalThis.__kiteSource=name=>overlay.get(normalized(name));
+ globalThis.__kiteCompiler=(compiler,isServer)=>{
+   compilers.add(compiler);
+   compiler.hooks.done.tap('KiteRefresh',stats=>{
+     if(stats.hasErrors())failed=true;
+     if(!isServer)hash=stats.hash;
+   });
+ };
  const app=require('next')({dev:true,dir:process.cwd(),hostname:'127.0.0.1',port:${port}});
  await app.prepare();
  phase('next');
@@ -91,6 +101,15 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  module.exports=(req,res)=>{
    req.url=${JSON.stringify(prefix.slice(0, -1))}+(req.url==='/'?'':req.url);
    return handler(req,res);
+ };
+ module.exports.kiteUpdate=async changes=>{
+   const before=hash;
+   failed=false;
+   for(const [name,text] of changes)overlay.set(normalized(name),text);
+   await Promise.all([...compilers].filter(c=>c.watching).map(c=>new Promise((resolve,reject)=>{
+     c.watching.invalidate(error=>error?reject(error):resolve());
+   })));
+   return !failed&&hash&&hash!==before?[{action:'built',hash}]:[{action:'reloadPage'}];
  };
  `;
   if (kind !== 'next dev') throw Error('project_service_invalid');
@@ -133,4 +152,35 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
    return [{type:'full-reload'}];
  };
  `;
+}
+
+// Webpack sees the new source through a loader inside the isolated process.
+// Do not grant write access to a source file to trigger a watcher.
+export function nextCompilerInputs(files: Map<string, Uint8Array>, prefix: string) {
+  const loader = 'kite-development-loader.cjs';
+  if (files.has(loader) || [...files.keys()].some((p) => /^next[.]config[.]/u.test(p)))
+    throw Error('project_config_unsupported');
+  files.set(
+    loader,
+    Buffer.from(`
+    module.exports=function(source){
+      this.cacheable(false);
+      return globalThis.__kiteSource(this.resourcePath)??source;
+    }
+  `),
+  );
+  files.set(
+    'next.config.mjs',
+    Buffer.from(`
+    import {resolve} from 'node:path';
+    export default {
+      basePath:${JSON.stringify(prefix.slice(0, -1))},devIndicators:false,compress:false,
+      webpack(config,{isServer}){
+        config.module.rules.unshift({test:/[.][jt]sx?$/,exclude:/node_modules/,enforce:'pre',loader:resolve('${loader}')});
+        config.plugins.push({apply(compiler){globalThis.__kiteCompiler(compiler,isServer)}});
+        return config;
+      }
+    };
+  `),
+  );
 }
