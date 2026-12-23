@@ -42,7 +42,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 内部和原历史前台调用保留 `execution_timeout_ms`，范围 1 至 3600000 毫秒，省略时前台路径沿原 Job 的终态结算。当前模型投影隐藏执行期限字段，公开已有的 `background` 布尔值。内部校验拒绝同时使用 `background:true` 和前台期限，零 Job 派发。内部 `shell_wait` 使用 0 至 30000 毫秒的观察期限，默认 30000 毫秒。 [前台内部路径](shell-foreground.ts)
 
-使用 `access.network: preview` 和完整命令 `kite preview dist` 在本机预览静态构建结果，可选 `--port 1024..65535`。不接受 detached、额外路径、其他工作目录和命令拼接。该命令是 Kite 工具内的受管操作，不能交给系统 Shell 解释。使用原 session_id 续读或终止。
+使用 `access.service: preview` 和完整命令 `kite preview dist` 在本机预览静态构建结果，可选 `--port 1024..65535`。不接受 detached、额外路径、其他工作目录和命令拼接。该命令是 Kite 工具内的受管操作，不能交给系统 Shell 解释。使用原 session_id 续读或终止。dev 服务使用 kite dev dist。离线脚本使用 kite run task.js 和可选 read_paths、write_paths。旧 network 的 preview 和 localhost 只在解码时接受。
 
 [特殊需求](../shell-access.ts)经[统一解析](../shell-input.ts)进入 Job。新模型可省略 `access`，默认工作区离线。macOS 可声明 `write_paths` 和 `network`，Windows 通用进程仅提供 `network: internet`，另有独立受管预览。GUI 单独使用应用名，仍须真实桌面许可。旧顶层 filesystem、network 保留输入兼容，历史嵌套 permissions 只在内部解析。混用会在派发前失败。
 

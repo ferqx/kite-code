@@ -111,3 +111,5 @@ Files 的目录与检索 API 仍服务客户端文件候选等内部读取，不
 Skill Workflow 的六个工具和专用外部文件三个工具已移除定义及宿主装配；旧名称没有 alias。`read_file` 的外部读取由 [external-file-reads](tools/external-file-reads.ts) 在同一定义下核准确授权与原生身份，不做外部项目指令发现；普通外部修改由[外部文件适配器](tools/full-access-files.ts)复用 `write_file/edit_file`，在请求批准、Auto 和 Full 三种模式下分别取得准确人工批准、自动审核或有效直接授权；适配器的历史名称不代表 Full-only 限制。Files 不接受 Shell 的权限申请字段，读取基线也不授予后续修改权。
 
 模型元数据可用 `model.inputSchema` 声明内部字段到当前模型的闭合输入形态。表面先核公开输入，Core 仍核准确 Tool 的内部输入。文件写入和技能去重从本次封存 Model 请求中验证真实原回执，原权限、尝试与恢复归各执行 owner。
+
+对声明 legacyParameters 的 Shell，解码依据内部 schema 和相同的字段投影，发布依据公开 schema。隐藏字段在条件谓词中的必填约束仍然有效，避免误拒绝后台调用。旧 network 枚举仅参与解码。

@@ -77,6 +77,11 @@ jobs:
           bun test --parallel=1 --max-concurrency=1 --timeout=90000
           packages/agent/test/isolated/jobs/static-preview.test.ts
           packages/agent/test/isolated/permissions/text-sandbox.test.ts
+          apps/service/test/isolated/sandbox-javascript.test.ts
+      - name: Windows Auto Shell dispatch
+        if: runner.os == 'Windows'
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=90000
           apps/service/test/isolated/windows-shell-auto.test.ts
       - name: Native Files resource ownership and failure semantics
         working-directory: packages/agent/native/files

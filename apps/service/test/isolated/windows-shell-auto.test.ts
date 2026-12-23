@@ -171,12 +171,22 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           : "printf 'hello\\n' > notes.txt";
         privateDirectory(join(workspace, 'dist'));
         createPrivateText(join(workspace, 'dist', 'index.html'), 'preview');
+        createPrivateText(
+          join(workspace, 'task.js'),
+          "console.log(files['message.txt'].toUpperCase())",
+        );
+        createPrivateText(join(workspace, 'message.txt'), 'hello');
+        createPrivateText(
+          join(workspace, 'dist', 'server.js'),
+          'function handle(r){return r.path}',
+        );
         const commands = [
           ...reads,
           create,
           ...scripts.map((step) => step.command),
           reads[0]!,
-          'kite preview dist',
+          'kite run task.js',
+          'kite dev dist',
         ];
         let previewUrl = '';
         const indexBefore = readFileSync(join(workspace, '.git/index'));
@@ -221,9 +231,14 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 id: crypto.randomUUID(),
                 name: 'exec_command',
                 arguments: JSON.stringify(
-                  command === 'kite preview dist'
-                    ? { cmd: command, access: { network: 'preview' }, wait_ms: 0 }
-                    : { cmd: command },
+                  command === 'kite run task.js'
+                    ? {
+                        cmd: command,
+                        access: { read_paths: ['message.txt'], write_paths: ['result.txt'] },
+                      }
+                    : command === 'kite dev dist'
+                      ? { cmd: command, access: { service: 'dev' }, wait_ms: 0 }
+                      : { cmd: command },
                 ),
               };
               yield { ...finish, reason: 'tool_calls' };
@@ -244,6 +259,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               }
               expect(previewUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}\/$/);
               expect(await (await fetch(previewUrl)).text()).toBe('preview');
+              expect(await (await fetch(previewUrl + 'api/check')).json()).toBe('/api/check');
               yield {
                 type: 'tool_call',
                 id: crypto.randomUUID(),
@@ -363,11 +379,11 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
           );
           expect(jobs.map((execution) => execution.status)).toEqual([
-            ...Array(reads.length + 3).fill('succeeded'),
+            ...Array(reads.length + 4).fill('succeeded'),
             'cancelled',
           ]);
           expect(
-            [...jobs.slice(0, reads.length), jobs.at(-2)!].map((execution) => execution.reference),
+            [...jobs.slice(0, reads.length), jobs.at(-3)!].map((execution) => execution.reference),
           ).toEqual(
             Array.from({ length: reads.length + 1 }, () =>
               expect.objectContaining({
@@ -375,7 +391,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               }),
             ),
           );
-          expect(jobs.at(-1)?.reference).toMatchObject({ executor: 'static_preview' });
+          expect(jobs.at(-2)?.reference).toMatchObject({ executor: 'isolated_javascript' });
+          expect(readFileSync(join(workspace, 'result.txt'), 'utf8')).toBe('HELLO\n');
+          expect(jobs.at(-1)?.reference).toMatchObject({ executor: 'dynamic_preview' });
           expect(
             await fetch(previewUrl).then(
               () => true,

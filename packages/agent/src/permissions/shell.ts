@@ -28,7 +28,7 @@ import {
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
 import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
 import { creationParents } from '../jobs/shell-access';
-import { planPreview, startPreview } from '../jobs/static-preview';
+import { planPreview, type ScriptEngine, startPreview } from '../jobs/static-preview';
 import { captureWindowsGitBashRuntime, windowsGitProgram } from '../jobs/windows-git-bash';
 import { windowsGitBashPreparation } from '../jobs/windows-git-bash-preparation';
 import {
@@ -45,7 +45,7 @@ import {
 import type { WorkingEnvironment } from '../model-context';
 import { nodeFfiAsset } from '../platform/native-ffi';
 import { runtimeEnvironment } from '../platform/runtime';
-import { accessSchema, type ShellAccess } from '../shell-access';
+import { compatibleAccessSchema, type ShellAccess } from '../shell-access';
 import { parseShellCommandInput, permissionsSchema, shellGuiSchema } from '../shell-input';
 import { AgentError } from '../storage/types';
 import { createComputerTool } from '../tools/computer';
@@ -105,9 +105,11 @@ import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence'
 import {
   commandRequest,
   isolatedProject,
+  managedShell,
   managedShellEnvironment,
   shellCommandKind,
   shellToolIds,
+  unsupportedAccess,
   worktreeCommandDigest,
 } from './shell-invocation';
 import type { ShellConfigurationOptions } from './shell-options';
@@ -535,6 +537,7 @@ export type DesktopStartupWorktreeWorker = Awaited<
 export async function createShellConfiguration(input: {
   bundledScript?: Parameters<typeof createShellRiskPreparer>[0]['bundledScript'];
   desktopPreview?: DesktopPreview;
+  scriptEngine?: ScriptEngine;
   desktopVisual?: import('../tools/computer-vision').DesktopVisual;
   computerExecutor?: Parameters<typeof createComputerTool>[0];
   desktopEnabled?: () => boolean;
@@ -770,11 +773,14 @@ export async function createShellConfiguration(input: {
       !!host,
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
-    const previewFor = (command: string) =>
-      planPreview(cwd, command, [
-        ...riskOptions.protectedPaths,
-        ...(host ? [host.controlBase] : []),
-      ]);
+    const previewFor = (command: string, access?: ShellAccess) =>
+      planPreview(
+        cwd,
+        command,
+        [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
+        input.scriptEngine,
+        access,
+      );
     function digestShellCommand(
       request: Pick<AuthorizationRequest, 'kind' | 'definitionId' | 'definitionVersion'>,
       value: NonNullable<ReturnType<typeof commandRequest>>,
@@ -784,7 +790,7 @@ export async function createShellConfiguration(input: {
       delivery = { proof: documents.inspect(value, directory.path) },
       text = textPlan(value, directory),
       parents = creationParents(value.access),
-      preview = value.access?.network === 'preview' ? previewFor(value.command) : undefined,
+      preview = managedShell(value) ? previewFor(value.command, value.access) : undefined,
     ) {
       // A logical ensure key selects a new operation; it does not change this command's
       // authority. All execution semantics and private environment values remain hashed.
@@ -1092,7 +1098,7 @@ export async function createShellConfiguration(input: {
                   command: { type: 'string', minLength: 1, maxLength: 262144 },
                   workdir: { type: 'string', minLength: 1, maxLength: 4096 },
                   permissions: permissionsSchema,
-                  access: accessSchema(!!windows),
+                  access: compatibleAccessSchema(),
                   ...(macosGui ? { gui: shellGuiSchema } : {}),
                 },
                 required: ['command'],
@@ -1227,10 +1233,10 @@ export async function createShellConfiguration(input: {
               directory.path,
             );
             diagnostic?.mark('classificationDone');
-            if (parsed.access?.network === 'preview') {
+            if (managedShell(parsed)) {
               if (!host || classified.hardDenied || directory.path !== cwd)
                 throw new AgentError('preview_unavailable');
-              const preview = previewFor(command);
+              const preview = previewFor(command, parsed.access);
               verifyShellDigest(
                 context,
                 digestShellCommand(
@@ -1245,7 +1251,7 @@ export async function createShellConfiguration(input: {
                   preview,
                 ),
               );
-              return await startPreview(job, context, preview, handleOwners);
+              return await startPreview(job, context, preview, handleOwners, input.scriptEngine);
             }
             if (classified.powerShell) {
               const denial = powerShellScopeDenial(classified.powerShell, executionScope(context));
@@ -1299,12 +1305,7 @@ export async function createShellConfiguration(input: {
                 !isDeepStrictEqual(readWrites(), gitWrites)
               )
                 throw new AgentError('shell_workdir_changed');
-              if (
-                parsed.access &&
-                windows &&
-                (parsed.access.write_paths || parsed.access.network !== 'internet')
-              )
-                throw new AgentError('shell_access_unavailable');
+              if (unsupportedAccess(parsed)) throw new AgentError('shell_access_unavailable');
               const digest = digestShellCommand(
                 { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' },
                 parsed,
@@ -1792,14 +1793,18 @@ export async function createShellConfiguration(input: {
           documents.inspect(value, directory.path) === 'invalid-source'
         )
           return { hardAllowed: false, denialReason: 'document_delivery_source_invalid' };
-        if (value.access?.network === 'preview') {
+        if (managedShell(value)) {
           if (!host || classified.hardDenied || directory.path !== cwd)
             return { hardAllowed: false, denialReason: 'preview_unavailable' };
           try {
             return {
               hardAllowed: true,
               safeRead: false,
-              effects: ['read', 'network'] as const,
+              effects: value.command.startsWith('kite run ')
+                ? value.access?.write_paths
+                  ? (['read', 'workspace_write', 'process'] as const)
+                  : (['read', 'process'] as const)
+                : (['read', 'network'] as const),
               executionScope: value.executionScope,
               autoReview: 'none' as const,
               commandDigest: digestShellCommand(request, value, directory, classified, undefined),
@@ -1808,11 +1813,7 @@ export async function createShellConfiguration(input: {
             return { hardAllowed: false, denialReason: 'preview_root_unavailable' };
           }
         }
-        if (
-          value.access &&
-          windows &&
-          (value.access.write_paths || value.access.network !== 'internet')
-        )
+        if (unsupportedAccess(value))
           return { hardAllowed: false, denialReason: 'shell_access_unavailable' };
         const ps = classified.powerShell;
         const scope =
@@ -1942,13 +1943,7 @@ export async function createShellConfiguration(input: {
       commandDigest,
       async commandPrefix(request: AuthorizationRequest) {
         const value = commandRequest(request, !!host);
-        if (
-          !value ||
-          value.gui ||
-          value.access?.network === 'preview' ||
-          value.command.length > 8192
-        )
-          return;
+        if (!value || value.gui || managedShell(value) || value.command.length > 8192) return;
         const directory = await executionDirectory(value.workdir, request.sessionId);
         const classified = await commandPolicy.classify(
           value.command,

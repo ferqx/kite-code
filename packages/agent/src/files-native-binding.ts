@@ -46,7 +46,11 @@ export function previewPlan(command: string) {
 export function previewMime(path: string) {
   return load().previewMime?.(path);
 }
+export function sandboxRoute(command: string, network: string, reads: string[], writes: string[]) {
+  return load().sandboxRoute?.(command, network, reads, writes) ?? 'deny';
+}
 interface Binding {
+  sandboxRoute?(command: string, network: string, reads: string[], writes: string[]): string;
   previewPlan?(command: string): { directory: string; port?: number } | null;
   previewMime?(path: string): string | null;
   sandboxText?(

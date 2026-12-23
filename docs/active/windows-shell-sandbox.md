@@ -106,7 +106,7 @@ Windows Git Bash 中，单条字面 `rg` 搜索可使用 `>/dev/null` 或 `1>/de
 
 [受管静态预览](../../packages/agent/src/jobs/static-preview.ts)和[字面量文件创建](../../packages/agent/native/files/src/sandbox.rs)不启动 Windows 通用进程。受限作业使用私有缓存路径。严格候选在恢复主线程前核验实际 AppContainer SID、容器标记和零能力，原生测试对子进程重复身份、越界读写及回环拒绝检查，等待 Job 进程树清空后再撤销授权。[平台验证](../../.github/workflows/platform-capability-probe.yml)在 Windows 上运行该测试。交叉检查不能替代这项原生验证。
 
-Windows 通用进程入口按宿主能力只公布 `access.network` 的 internet 选项。外部目标和精细联网范围尚无对应进程隔离证明，不能按较宽的通用命令派发。旧调用沿原约束解析。
+Windows 和 macOS 公布同一 Shell 参数。Windows 通用进程当前仅实现 internet 联网申请。受管 JavaScript 和 dev 回环服务不启动系统解释器。外部目标和精细联网范围尚无对应进程隔离证明，不能按较宽的通用命令派发。旧调用沿原约束解析。
 
 Windows 受支持的字面量新建文本操作由[共享 Rust 文件路径](../../packages/agent/src/permissions/text-sandbox.ts)执行，Git Bash 与 PowerShell 都不启动解释器。该路径不使用进程网络提示，不产生进程授权。Windows 进程隔离资格仍按原生 Runner 单独核对。
 

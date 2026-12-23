@@ -51,3 +51,5 @@ ABI `kite-files:2/cap-std:4.0.3` 增加内部 `create-directory` 打开种类，
 [平台 CI](../../../../.github/workflows/platform-capability-probe.yml)在 macOS、Linux、Windows 各自构建后执行 Rust 资源测试、真实 Node-API companion、三项文件工具、外部路径、检查点与默认 Service 测试，再沿原完整候选流程验证。接线不表示这些远端任务已经运行；长期取舍见[能力边界决定](../../../../.agents/notes/implemented/architecture/2026-10-16-files-node-api-capabilities.md)。
 
 Windows 的 FILE_RENAME_INFORMATION 缓冲长度至少覆盖结构体本身，避免单字符文件名 X／中发布时返回 ERROR_BAD_LENGTH；[Windows 文件测试](../../test/isolated/files/windows.test.ts)通过原父 HANDLE 实际核创建、替换与读取。ABI 与发布原子性保持。
+
+[能力选择](src/preview.rs)按命令、网络和文件范围选择受管脚本、预览、原生进程或拒绝。拒绝 Windows 尚不能强制的精细进程范围，脚本只接受有限的工作区文件名和单一新输出。

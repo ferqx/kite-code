@@ -117,7 +117,10 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
     if (scope && (scope.outside !== next.outside || scope.online !== next.online)) ambiguous = true;
     const declared = object(entry.shellAccess);
     if (declared) {
-      const net = declared.network;
+      const net =
+        declared.service === 'preview' || declared.service === 'dev' ? 'preview' : declared.network;
+      if (declared.service !== undefined && (declared.network !== undefined || net !== 'preview'))
+        ambiguous = true;
       const paths = declared.write_paths ?? [];
       if (
         (net !== undefined &&

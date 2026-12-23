@@ -123,7 +123,7 @@ export default {
   'answerSavedReceiptByRunUnconfirmed': 'Answer saved. Receipt by run unconfirmed.',
   'noSavedAnswers': 'No saved answers.',
   'savedAnswer': 'Saved answer',
-  'shellPreviewOnly': 'Local static preview only',
+  'shellPreviewOnly': 'Local preview only',
   'shellLocalConnections': 'Local connections only',
   'shellPublicHttps': 'Public HTTPS proxy',
   'allowInternetAccess': 'Allow internet access',

@@ -71,7 +71,14 @@ function endpoint(
     : 'child-shell-task';
   let permissions:
     | (RequestedScope & { gui?: true | string })
-    | { access: { network?: 'public' | 'localhost' | 'preview'; write_paths?: string[] } }
+    | {
+        access: {
+          service?: 'dev' | 'preview';
+          read_paths?: string[];
+          network?: 'public' | 'localhost' | 'preview';
+          write_paths?: string[];
+        };
+      }
     | undefined;
   let description: string | undefined;
   let workdir: string | undefined;

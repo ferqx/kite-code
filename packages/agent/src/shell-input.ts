@@ -119,14 +119,40 @@ export function parseShellCommandInput(
   )
     return;
   if (
-    access?.network === 'preview' &&
+    (access?.network === 'preview' || access?.service) &&
     (input.cancellation === 'detached' ||
       (input.workdir !== undefined && input.workdir !== '.') ||
       timeoutMs !== undefined ||
-      !/^kite preview (dist|public|out|build)( --port [0-9]{4,5})?$/u.test(input.command))
+      !/^kite (preview|dev) (dist|public|out|build)( --port [0-9]{4,5})?$/u.test(input.command))
   )
     return;
-  if (/^kite preview(?: |$)/u.test(input.command) && access?.network !== 'preview') return;
+  if (
+    /^kite (preview|dev)(?: |$)/u.test(input.command) &&
+    access?.network !== 'preview' &&
+    !access?.service
+  )
+    return;
+  if (
+    input.command.startsWith('kite run ') &&
+    (!scoped ||
+      access?.network ||
+      access?.service ||
+      flat ||
+      input.permissions !== undefined ||
+      input.gui !== undefined ||
+      input.workdir !== undefined ||
+      input.cancellation === 'detached' ||
+      timeoutMs !== undefined ||
+      !/^kite run [A-Za-z0-9_][\w-]*\.js$/u.test(input.command))
+  )
+    return;
+  if (access?.network === 'preview' && !input.command.startsWith('kite preview ')) return;
+  if (access?.service && !input.command.startsWith('kite ' + access.service + ' ')) return;
+  if (
+    !input.command.startsWith('kite run ') &&
+    (access?.read_paths || access?.write_paths?.some((p) => !p.startsWith('/')))
+  )
+    return;
   const scope = flat
     ? {
         filesystem: input.filesystem === undefined ? 'workspace_write' : input.filesystem,

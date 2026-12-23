@@ -71,6 +71,7 @@ import {
   readPlanningIntent,
 } from '../planning-configuration';
 import { projectSkills } from '../project-skills';
+import { sandboxJavaScript } from '../sandbox-javascript';
 import {
   assertCompressionModelPreference,
   compressionModelPreference,
@@ -879,6 +880,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const documentBases = new Map<string, DocumentScope['bases']>();
       const makeShell = (workspaceRoot: string) =>
         createShellConfiguration({
+          scriptEngine: sandboxJavaScript(),
           computerExecutor: browser.computerExecutor,
           desktopVisual: publish
             ? (event, signal) =>

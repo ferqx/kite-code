@@ -186,7 +186,8 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       context,
     );
     const access = options.access;
-    if (access?.network === 'preview') throw Error('preview_requires_host');
+    if (access?.service || access?.read_paths || access?.network === 'preview')
+      throw Error('preview_requires_host');
     if (
       access &&
       (accepted.gui ||

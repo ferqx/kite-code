@@ -1,24 +1,73 @@
 import { randomBytes } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { type JobContext, type JobDefinition, type JobHandle, JobStartError } from '../extensions';
-import { previewMime, previewPlan } from '../files-native-binding';
+import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
 import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
+import type { ShellAccess } from '../shell-access';
 import { createWorkspaceFiles } from '../tools/files';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
 
-export function planPreview(cwd: string, command: string, protectedRoots: readonly string[]) {
-  const plan = previewPlan(command);
+export interface ScriptEngine {
+  digest: string;
+  evaluate(
+    source: string,
+    request: { method: string; path: string; query: string } | null,
+    signal: AbortSignal,
+    inputs?: Record<string, string>,
+  ): Promise<string>;
+}
+export function planPreview(
+  cwd: string,
+  command: string,
+  protectedRoots: readonly string[],
+  engine?: ScriptEngine,
+  access?: ShellAccess,
+) {
+  const script = /^kite run ([A-Za-z0-9_][\w-]*\.js)$/u.exec(command)?.[1];
+  const inputs = access?.read_paths ?? [],
+    outputs = access?.write_paths ?? [];
+  const route = sandboxRoute(
+    command,
+    access?.service ? 'preview' : (access?.network ?? (script ? 'none' : 'preview')),
+    inputs,
+    outputs,
+  );
+  if (route !== (script ? 'script' : 'preview')) throw Error('managed_scope_denied');
+  const dynamic = command.startsWith('kite dev ');
+  if ((dynamic || script) && !engine) throw Error('script_engine_unavailable');
+  const plan = script
+    ? { directory: '', port: null }
+    : previewPlan(command.replace(/^kite dev /u, 'kite preview '));
   if (!plan) throw Error('preview_command_invalid');
-  const path = join(cwd, plan.directory);
-  const root = launchIdentity(path);
-  if (root.canonical !== path) throw Error('preview_root_changed');
+  const directory = join(cwd, plan.directory);
+  const root = launchIdentity(directory);
+  if (root.canonical !== directory) throw Error('preview_root_changed');
+  const path = script ? join(directory, script) : directory;
   const outside = (rel: string) => isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep);
-  for (const deny of protectedRoots) {
-    if (!outside(relative(path, deny)) || !outside(relative(deny, path)))
-      throw Error('preview_root_protected');
-  }
-  return { root, port: plan.port ?? null };
+  for (const candidate of [path, ...[...inputs, ...outputs].map((name) => join(directory, name))])
+    for (const deny of protectedRoots) {
+      if (!outside(relative(candidate, deny)) || !outside(relative(deny, candidate)))
+        throw Error('preview_root_protected');
+    }
+  const sources = script
+    ? [script, ...inputs].map((name) => {
+        const info = lstatSync(join(directory, name), { bigint: true });
+        if (!info.isFile() || info.nlink !== 1n || info.size > 262144n)
+          throw Error('script_unavailable');
+        return { name, id: [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':') };
+      })
+    : [];
+  return {
+    root,
+    sources,
+    output: outputs[0] ?? null,
+    port: plan.port ?? null,
+    dynamic,
+    script: script ?? null,
+    engineDigest: dynamic || script ? engine!.digest : null,
+  };
 }
 
 async function listen(server: Server, port: number) {
@@ -65,8 +114,12 @@ export async function startPreview(
   context: JobContext,
   plan: ReturnType<typeof planPreview>,
   owners: WeakMap<JobHandle, JobDefinition>,
+  engine?: ScriptEngine,
 ) {
-  if (hostExecutionScope(context).network !== 'internet')
+  const scope = hostExecutionScope(context);
+  if (plan.engineDigest && plan.engineDigest !== engine?.digest)
+    throw new JobStartError(undefined, 'script_engine_changed');
+  if (!plan.script && scope.network !== 'internet')
     throw new JobStartError(undefined, 'preview_scope_denied');
   const { root } = plan;
   verifyLaunchIdentities([root]);
@@ -79,6 +132,69 @@ export async function startPreview(
     strictReads: true,
     protectReads: true,
   });
+  const readSource = async (name: string, signal: AbortSignal) => {
+    const check = () => {
+      const bound = plan.sources.find((s) => s.name === name);
+      if (!bound) return;
+      const info = lstatSync(join(root.canonical, name), { bigint: true });
+      if (bound.id !== [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':'))
+        throw Error('script_changed');
+    };
+    check();
+    const { bytes } = await files.readBytes(name, { maxBytes: 262144, signal });
+    check();
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  };
+  if (plan.script) {
+    const handle: JobHandle = { reference: { executor: 'isolated_javascript' } };
+    let output = '',
+      error = '',
+      writing = false;
+    try {
+      const source = await readSource(plan.script, context.signal);
+      const inputs: Record<string, string> = {};
+      for (const { name } of plan.sources.slice(1))
+        inputs[name] = await readSource(name, context.signal);
+      output = await engine!.evaluate(source, null, context.signal, inputs);
+      context.signal.throwIfAborted();
+      if (plan.output) {
+        writing = true;
+        await files.write({ path: plan.output, content: output, base: null });
+      }
+    } catch (reason) {
+      output = '';
+      error = writing
+        ? reason instanceof Error && reason.message === 'file_baseline_conflict'
+          ? 'file_baseline_conflict'
+          : 'script_creation_unconfirmed'
+        : reason instanceof Error && /^script_[a-z_]+$/u.test(reason.message)
+          ? reason.message
+          : 'script_failed';
+    } finally {
+      await files.close();
+    }
+    owners.set(handle, {
+      ...job,
+      async *observe() {
+        if (output) yield { type: 'output', stream: 'stdout', content: output };
+        yield {
+          type: 'terminal',
+          supervision: error === 'script_creation_unconfirmed' ? 'unknown' : 'ended',
+          result: {
+            outcome:
+              !writing && context.signal.aborted ? 'cancelled' : error ? 'failed' : 'succeeded',
+            content: error,
+            details: { exitCode: error ? 1 : 0, cleanupConfirmed: true },
+          },
+        };
+      },
+      async cancel() {
+        return { status: 'already_finished' };
+      },
+      async dispose() {},
+    });
+    return handle;
+  }
   let authority = '';
   let active = 0;
   const server = createServer({ maxHeaderSize: 8192 }, async (req, res) => {
@@ -106,11 +222,24 @@ export async function startPreview(
     )
       return reject();
     const name = path.slice(prefix.length) || 'index.html';
-    const mime = previewMime(name);
+    const route = plan.dynamic && (name === 'api' || name.startsWith('api/'));
+    if (plan.dynamic && name.toLowerCase() === 'server.js') return reject();
+    const mime = route ? 'application/json; charset=utf-8' : previewMime(name);
     if (!mime) return reject();
     active++;
     try {
       verifyLaunchIdentities([root]);
+      if (route) {
+        const source = await readSource('server.js', abort.signal);
+        const body = await engine!.evaluate(
+          source,
+          { method: req.method!, path: '/' + name, query: req.url!.slice(path.length) },
+          abort.signal,
+        );
+        res.setHeader('Content-Type', mime);
+        res.end(req.method === 'HEAD' ? undefined : body);
+        return;
+      }
       const { bytes } = await files.readBytes(name, {
         maxBytes: 8 * 1024 * 1024,
         signal: abort.signal,
@@ -118,6 +247,11 @@ export async function startPreview(
       res.setHeader('Content-Type', mime);
       res.end(req.method === 'HEAD' ? undefined : bytes);
     } catch {
+      if (route) {
+        res.statusCode = 500;
+        res.end('handler_failed');
+        return;
+      }
       reject();
     } finally {
       active--;
@@ -147,6 +281,7 @@ export async function startPreview(
   let failed = false;
   try {
     await files.readBytes('index.html', { maxBytes: 8 * 1024 * 1024, signal: abort.signal });
+    if (plan.dynamic) await readSource('server.js', context.signal);
     await bindPreview(server, plan.port, context.signal);
     server.on('error', () => {
       failed = true;
@@ -157,7 +292,12 @@ export async function startPreview(
     authority = '127.0.0.1:' + address.port;
     context.signal.throwIfAborted();
     context.signal.addEventListener('abort', onAbort, { once: true });
-    const handle: JobHandle = { reference: { executor: 'static_preview', port: address.port } };
+    const handle: JobHandle = {
+      reference: {
+        executor: plan.dynamic ? 'dynamic_preview' : 'static_preview',
+        port: address.port,
+      },
+    };
     owners.set(handle, {
       ...job,
       async *observe() {

@@ -114,7 +114,7 @@ export default {
   'answerSavedReceiptByRunUnconfirmed': '回答已儲存，尚未確認被執行接收。',
   'noSavedAnswers': '沒有已儲存的回答。',
   'savedAnswer': '已儲存的回答',
-  'shellPreviewOnly': '僅在本機提供靜態預覽',
+  'shellPreviewOnly': '僅在本機提供預覽',
   'shellLocalConnections': '僅連線本機服務',
   'shellPublicHttps': '公網 HTTPS 代理',
   'allowInternetAccess': '允許聯網',

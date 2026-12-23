@@ -114,7 +114,7 @@ export default {
   'answerSavedReceiptByRunUnconfirmed': '回答已保存，尚未确认被执行接收。',
   'noSavedAnswers': '没有已保存的回答。',
   'savedAnswer': '已保存的回答',
-  'shellPreviewOnly': '仅在本机提供静态预览',
+  'shellPreviewOnly': '仅在本机提供预览',
   'shellLocalConnections': '仅连接本机服务',
   'shellPublicHttps': '公网 HTTPS 代理',
   'allowInternetAccess': '允许联网',

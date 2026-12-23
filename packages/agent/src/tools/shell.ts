@@ -13,7 +13,7 @@ import type {
 } from '../extensions';
 import { canonicalJson } from '../json';
 import { modelCursor, readModelCursor } from '../model-cursor';
-import { accessSchema } from '../shell-access';
+import { accessSchema, compatibleAccessSchema } from '../shell-access';
 import {
   parseShellCommandInput,
   shellGuiSchema,
@@ -330,7 +330,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
     description:
       'Model output preview budget in tokens (default 10000). The selected model can impose a lower budget.',
   };
-  const schema = (foreground: boolean) => ({
+  const schema = (foreground: boolean, published = false) => ({
     ...object(
       {
         key: {
@@ -390,10 +390,10 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         ...(options.permissionsSchema
           ? {
               permissions: options.permissionsSchema,
-              access: accessSchema(!!options.windows),
+              access: published ? accessSchema() : compatibleAccessSchema(),
               filesystem: { enum: ['workspace_write', 'full_access'] },
               network: { enum: ['none', 'internet'] },
-              ...(foreground && options.macosGui
+              ...(foreground && (published || options.macosGui)
                 ? {
                     gui: {
                       ...shellGuiSchema,
@@ -503,7 +503,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           name: 'exec_command',
           snakeCase: true,
           parameterNames: { command: 'cmd', yield_time_ms: 'wait_ms' },
-          inputSchema: schema(true),
+          inputSchema: schema(true, true),
           legacyParameters: ['filesystem', 'network'],
           omitParameters: [
             'key',
@@ -520,6 +520,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           'Use background:true only for a long-running task or a persistent process. For short commands, omit it. Wait is independent of background.',
           'Use poll_command with the numeric session_id to check a command with terminal:false, verify service readiness, or read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
           'Use terminate_session with the same session_id to stop an active command. A poll continues the original command; a new exec_command starts separate work. Use execution_id as planning evidence. Commands follow parent cancellation.',
+          'For portable offline JavaScript use kite run task.js. Only console.log and declared files are available. No Node, modules or network.',
           worktreeGuidance,
           windowsGuidance,
           outputGuidance,

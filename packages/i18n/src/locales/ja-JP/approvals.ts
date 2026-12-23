@@ -125,7 +125,7 @@ export default {
   'answerSavedReceiptByRunUnconfirmed': '回答保存済み。実行側の受領は未確認です。',
   'noSavedAnswers': '保存済み回答なし。',
   'savedAnswer': '保存済み回答',
-  'shellPreviewOnly': 'ローカルの静的プレビューのみ',
+  'shellPreviewOnly': 'ローカルのプレビューのみ',
   'shellLocalConnections': 'ローカル接続のみ',
   'shellPublicHttps': '公開 HTTPS プロキシ',
   'allowInternetAccess': 'ネット接続を許可',

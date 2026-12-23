@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { AuthorizationRequest } from '../extensions';
+import { sandboxRoute } from '../files-native-binding';
 import { projectScript, projectTest } from '../jobs/project-view';
 import { parseShellCommandInput } from '../shell-input';
 import type { ShellConfigurationOptions } from './shell';
@@ -116,4 +117,24 @@ export function worktreeCommandDigest(
       }),
     )
     .digest('hex');
+}
+
+type Parsed = NonNullable<ReturnType<typeof commandRequest>>;
+export function managedShell(value: Parsed) {
+  return Boolean(
+    value.access?.service ||
+      value.access?.network === 'preview' ||
+      value.command.startsWith('kite run '),
+  );
+}
+export function unsupportedAccess({ command, access }: Parsed) {
+  return (
+    !!access &&
+    sandboxRoute(
+      command,
+      access.service ? 'preview' : (access.network ?? 'none'),
+      access.read_paths ?? [],
+      access.write_paths ?? [],
+    ) !== 'process'
+  );
 }

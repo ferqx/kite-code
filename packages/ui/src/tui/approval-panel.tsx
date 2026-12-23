@@ -57,7 +57,7 @@ export function TuiApprovalPanel({
       : scope?.access
         ? [
             scope.access.network === 'preview'
-              ? '仅在本机提供静态预览'
+              ? '仅在本机提供预览'
               : scope.access.network === 'localhost'
                 ? '仅连接本机服务'
                 : scope.access.network === 'public'

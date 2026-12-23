@@ -734,7 +734,11 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       expect(tool.description).not.toMatch(/Shell:|user locale|rg --files|ripgrep.*version/i);
       expect(tool.inputSchema.properties).toMatchObject({
         command: { type: 'string', minLength: 1, maxLength: 262144 },
-        access: { properties: { network: { enum: ['internet', 'preview'] } } },
+        access: {
+          properties: {
+            network: { enum: ['local', 'public', 'internet', 'preview', 'localhost'] },
+          },
+        },
       });
     }
     const { description } = windows.tools!.find(({ id }) => id === 'shell.execute')!;
@@ -761,7 +765,9 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
     expect(nativeGitBash.description).toContain(lifecycle);
     expect(nativeGitBash.description).not.toContain('Bidirectional local named pipes');
     expect(nativeGitBash.inputSchema.properties).toMatchObject({
-      access: { properties: { network: { enum: ['internet', 'preview'] } } },
+      access: {
+        properties: { network: { enum: ['local', 'public', 'internet', 'preview', 'localhost'] } },
+      },
     });
     expect(surface.request.messages[0]!.toolCalls).toEqual([
       {
@@ -792,6 +798,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
         'description',
         'wait_ms',
         'access',
+        'gui',
         'workdir',
         'max_output_tokens',
       ].sort(),
@@ -802,6 +809,11 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
         name: 'exec_command',
         arguments: JSON.stringify({ cmd: 'read', ...input }),
       });
+    for (const network of ['local', 'localhost', 'preview'])
+      expect(decode({ access: { network } }).model?.error).toBeUndefined();
+    expect(
+      decode({ cmd: 'kite dev dist', access: { service: 'dev' } }).model?.error,
+    ).toBeUndefined();
     expect(decode({ access: { network: 'public' } }).model?.error).toBeUndefined();
     expect(decode({ access: { network: 'all' } }).model?.error).toBe('invalid_tool_arguments');
     const valid = decode({ wait_ms: 30000, network: 'internet' });
@@ -889,7 +901,9 @@ test('default foreground execution waits for one original Job and preserves its 
       wait_ms: { maximum: 30000 },
       access: {
         properties: {
-          network: { enum: ['localhost', 'public', 'internet', 'preview'] },
+          network: { enum: ['local', 'public', 'internet'] },
+          service: { enum: ['preview', 'dev'] },
+          read_paths: { type: 'array' },
           write_paths: { type: 'array' },
         },
       },

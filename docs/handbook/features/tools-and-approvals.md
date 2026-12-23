@@ -194,9 +194,14 @@ macOS 桌面端的 Shell 图形命令用 `gui: "Electron"` 指定应用名，无
 
 获准后命令以当前 macOS 用户权限访问桌面、文件和网络，Electron 或 Chrome 可以初始化自己的沙箱。Kite 保存原输出并在命令结束或停止时清理受管进程树。命令通过系统服务另行打开的应用可能继续运行。普通 Shell 失败的模型回执会标明该次实际文件和网络范围，便于识别本机访问受限的情况。
 
-macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Shell 工具使用 `{"cmd":"kite preview dist","access":{"network":"preview"},"background":true}`。可选目录是工作区根下的 dist、build、public 或 out，须有 index.html。使用返回的完整地址，资源链接使用相对路径。刷新页面会重新读取文件。终止会话中的该命令即可关闭监听。这个功能不运行项目脚本，也不提供热更新。默认尝试 5173，端口忙或无权绑定时会自动换用系统分配的端口。指定 `--port 8080` 等固定端口时不换端口。
+macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Shell 工具使用 `{"cmd":"kite preview dist","access":{"service":"preview"},"background":true}`。可选目录是工作区根下的 dist、build、public 或 out，须有 index.html。使用返回的完整地址，资源链接使用相对路径。刷新页面会重新读取文件。终止会话中的该命令即可关闭监听。这个功能不运行项目脚本，也不提供热更新。默认尝试 5173，端口忙或无权绑定时会自动换用系统分配的端口。指定 `--port 8080` 等固定端口时不换端口。
 
-macOS 的 `access.write_paths` 可以申请在已有目录下额外创建最多八个指定绝对路径，不能用来覆盖已有目标。`access.network` 的 `localhost` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows 通用进程当前仅提供 `internet` 联网申请，不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。
+两个平台还可在 Auto 下直接运行以下受管任务。需要已信任的工作区和可用的内置运行时。
+
+- `{"cmd":"kite run task.js","access":{"read_paths":["data.json"],"write_paths":["result.txt"]}}` 运行根目录中的同步 JavaScript。脚本通过 `files["data.json"]` 读取文本，用 `console.log` 输出。可省略 access。最多读取八个根目录下的 txt、md、csv、json 文件，只能创建一个新的 txt、md 或 csv。脚本和每个输入最多 256 KiB，输出最多 64 KiB，运行限时 250 毫秒。脚本无法使用 Node、进程、环境变量或网络。
+- `{"cmd":"kite dev dist","access":{"service":"dev"},"background":true}` 使用与静态预览相同的本机地址规则。目录中还需 server.js，定义同步函数 `function handle({method,path,query}) { return {path} }`。相对地址 api/ 下的 GET 和 HEAD 请求会重新加载该文件，返回 JSON。修正处理器错误后刷新即可。此方式不启动 Vite、Next 或任意项目进程。
+
+macOS 的 `access.write_paths` 可以申请在已有目录下额外创建最多八个指定绝对路径，不能用来覆盖已有目标。`access.network` 的 `local` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows 通用进程当前仅提供 `internet` 联网申请，不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。
 
 Shell 等待结束后原 Job 继续运行，主 Agent 和子 Agent 都用原 `session_id` 观察进度。需要停止时使用 `terminate_session` 并核实原终态。
 

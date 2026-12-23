@@ -3,88 +3,112 @@ import type { Json } from './storage/types';
 
 export type ShellAccess = {
   network?: 'localhost' | 'public' | 'internet' | 'preview';
+  service?: 'preview' | 'dev';
+  read_paths?: string[];
   write_paths?: string[];
 };
-export function accessSchema(windows: boolean) {
+const paths = {
+  type: 'array',
+  minItems: 1,
+  maxItems: 8,
+  uniqueItems: true,
+  items: { type: 'string', minLength: 1, maxLength: 4096 },
+};
+export function accessSchema(): Json {
   return {
     type: 'object',
     additionalProperties: false,
     minProperties: 1,
     properties: {
       network: {
-        enum: windows ? ['internet', 'preview'] : ['localhost', 'public', 'internet', 'preview'],
+        enum: ['local', 'public', 'internet'],
         description:
-          'For static previews use cmd "kite preview dist" with network preview. Only dist, build, public or out. Optional --port 1024..65535. Open the returned URL. ' +
-          (windows
-            ? 'Request authorized network access, including local services.'
-            : 'localhost connects to local services only. public uses an HTTPS proxy. internet requests broader access.'),
+          'Local connections, public HTTPS proxy or broader network. Unsupported scopes fail closed.',
       },
-      ...(!windows
-        ? {
-            write_paths: {
-              type: 'array',
-              minItems: 1,
-              maxItems: 8,
-              uniqueItems: true,
-              items: { type: 'string', minLength: 2, maxLength: 4096 },
-              description: 'Absolute new output paths under existing canonical directories.',
-            },
-          }
-        : {}),
+      service: {
+        enum: ['preview', 'dev'],
+        description:
+          'Use kite preview dist for static files or kite dev dist for server.js handle(request) JSON routes under api/. Use dist, build, public or out with index.html. Optional --port 1024..65535. Open the returned URL.',
+      },
+      read_paths: {
+        ...paths,
+        description:
+          'For kite run task.js, workspace root txt/md/csv/json inputs provided as files[name].',
+      },
+      write_paths: {
+        ...paths,
+        description:
+          'For kite run, one new workspace root txt/md/csv file receives stdout. For native commands, request absolute new output paths.',
+      },
     },
-  } as Json;
+  };
 }
-
+export function compatibleAccessSchema(): Json {
+  const schema = accessSchema() as { properties: Record<string, Json> };
+  schema.properties.network = { enum: ['local', 'public', 'internet', 'preview', 'localhost'] };
+  return schema;
+}
+function validPaths(value: Json | undefined): value is string[] | undefined {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.length > 0 &&
+      value.length <= 8 &&
+      new Set(value).size === value.length &&
+      value.every(
+        (p) =>
+          typeof p === 'string' &&
+          p.length > 0 &&
+          p.length <= 4096 &&
+          !/[\p{Cc}\p{Cf}*?[\]\\]/u.test(p) &&
+          !(p.startsWith('/') ? p.slice(1) : p)
+            .split('/')
+            .some((part) => !part || part.startsWith('.')),
+      ))
+  );
+}
 export function parseAccess(value: Json): ShellAccess | undefined {
   if (
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    Object.keys(value).some((k) => k !== 'network' && k !== 'write_paths')
+    !Object.keys(value).length ||
+    Object.keys(value).some((k) => !['network', 'service', 'read_paths', 'write_paths'].includes(k))
   )
     return;
-  const { network, write_paths } = value;
-  if (
-    network !== undefined &&
-    network !== 'preview' &&
-    network !== 'localhost' &&
-    network !== 'public' &&
-    network !== 'internet'
-  )
-    return;
-  if (network === 'preview' && write_paths !== undefined) return;
-  if (write_paths !== undefined) {
+  const { service, read_paths, write_paths } = value;
+  if (!validPaths(read_paths) || !validPaths(write_paths)) return;
+  const network = value.network === 'local' ? 'localhost' : value.network;
+  if (service !== undefined) {
     if (
-      !Array.isArray(write_paths) ||
-      !write_paths.length ||
-      write_paths.length > 8 ||
-      new Set(write_paths).size !== write_paths.length ||
-      write_paths.some(
-        (p) =>
-          typeof p !== 'string' ||
-          !p.startsWith('/') ||
-          p.length > 4096 ||
-          /[\p{Cc}\p{Cf}*?[\]\\]/u.test(p) ||
-          p
-            .slice(1)
-            .split('/')
-            .some((part) => !part || part.startsWith('.')),
-      )
+      (service !== 'preview' && service !== 'dev') ||
+      network !== undefined ||
+      read_paths ||
+      write_paths
     )
       return;
+    return { service };
   }
-  if (!network && !write_paths) return;
+  if (
+    network !== undefined &&
+    network !== 'localhost' &&
+    network !== 'public' &&
+    network !== 'internet' &&
+    network !== 'preview'
+  )
+    return;
+  if (network === 'preview' && (read_paths || write_paths)) return;
   return {
     ...(network ? { network } : {}),
-    ...(write_paths ? { write_paths: write_paths as string[] } : {}),
+    ...(read_paths ? { read_paths } : {}),
+    ...(write_paths ? { write_paths } : {}),
   };
 }
-
-// This is the authorization ceiling, not a launch plan. Narrow capabilities
-// must survive through dispatch even when two ceilings are identical.
 export function accessScope(access: ShellAccess): ShellScope {
   return {
-    filesystem: access.write_paths ? 'full_access' : 'workspace_write',
-    network: access.network ? 'internet' : 'none',
+    filesystem: access.write_paths?.some((path) => path.startsWith('/'))
+      ? 'full_access'
+      : 'workspace_write',
+    network: access.service || access.network ? 'internet' : 'none',
   };
 }

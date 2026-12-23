@@ -85,6 +85,27 @@ pub fn preview_mime(path: String) -> Option<String> {
 mod tests {
     use super::*;
     #[test]
+    fn restricted_routes_never_fallback_to_a_process() {
+        let route = |cmd: &str, net: &str, paths: Vec<String>| {
+            sandbox_route(cmd.into(), net.into(), paths, vec![])
+        };
+        assert_eq!(
+            route("kite run task.js", "none", vec!["data.json".into()]),
+            "script"
+        );
+        assert_eq!(route("kite dev dist", "preview", vec![]), "preview");
+        for path in ["../a.txt", "con.txt", "a.txt:stream", "secret.json"] {
+            assert_eq!(route("kite run task.js", "none", vec![path.into()]), "deny");
+        }
+        assert_eq!(route("kite run task.js", "internet", vec![]), "deny");
+        assert_eq!(route("kite run con.js", "none", vec![]), "deny");
+        assert_eq!(route("vite", "preview", vec![]), "deny");
+        assert_eq!(
+            route("node app.js", "public", vec![]),
+            if cfg!(windows) { "deny" } else { "process" }
+        );
+    }
+    #[test]
     fn exact_plans_and_static_assets_only() {
         assert_eq!(
             preview_plan("kite preview dist --port 8100".into())
@@ -117,4 +138,73 @@ mod tests {
             assert!(preview_mime(s.into()).is_none());
         }
     }
+}
+
+// Route decisions are independent of the user's approval mode. Never select
+// a broader process when a restricted capability is unavailable.
+#[napi]
+pub fn sandbox_route(
+    command: String,
+    network: String,
+    reads: Vec<String>,
+    writes: Vec<String>,
+) -> String {
+    fn simple(name: &str, output: bool) -> bool {
+        let Some((base, ext)) = name.split_once('.') else {
+            return false;
+        };
+        let lower = base.to_lowercase();
+        !base.is_empty()
+            && name.len() <= 200
+            && !base.starts_with('-')
+            && base
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            && !matches!(
+                lower.as_str(),
+                "aux" | "prn" | "con" | "nul" | "credentials" | "secrets" | "secret"
+            )
+            && !((lower.starts_with("com") || lower.starts_with("lpt"))
+                && lower.chars().count() == 4)
+            && (matches!(ext, "md" | "txt" | "csv") || (!output && ext == "json"))
+    }
+    let route = if command.starts_with("kite run ") {
+        let script = command.trim_start_matches("kite run ");
+        if script
+            .strip_suffix(".js")
+            .is_some_and(|base| simple(&format!("{base}.txt"), false))
+            && network == "none"
+            && reads.len() <= 8
+            && writes.len() <= 1
+            && reads.iter().all(|n| simple(n, false))
+            && writes.iter().all(|n| simple(n, true) && !reads.contains(n))
+        {
+            "script"
+        } else {
+            "deny"
+        }
+    } else if network == "preview" {
+        if reads.is_empty()
+            && writes.is_empty()
+            && preview_plan(command.replacen("kite dev ", "kite preview ", 1)).is_some()
+        {
+            "preview"
+        } else {
+            "deny"
+        }
+    } else if !reads.is_empty() || writes.iter().any(|p| !p.starts_with('/')) {
+        "deny"
+    } else if cfg!(windows)
+        && (!writes.is_empty() || matches!(network.as_str(), "public" | "localhost"))
+    {
+        "deny"
+    } else if matches!(
+        network.as_str(),
+        "public" | "localhost" | "internet" | "none"
+    ) {
+        "process"
+    } else {
+        "deny"
+    };
+    route.into()
 }

@@ -291,3 +291,9 @@ Desktop 和 Terminal 统一经 Shell Job 请求静态构建目录预览。限定
 macOS 的真实 Service 预览通过启动、刷新、拒绝隐藏资源、取消和释放端口验证。一次任务仅有一个 Job，无审批交互。真实端口占用验证了固定端口失败与默认端口替换，EACCES、取消和未知错误用受控事件验证。隔离 Python 用例实际向五个私有缓存目录写入。静态预览仅支持有 index.html 的固定目录和受支持的相对资源路径，不能代替 Vite、API 服务或热更新。
 
 Service 和原生 Job 组 88 项通过、4 项 Windows 专用测试跳过。权限及 Shell 组 231 项通过、11 项跳过，另有原生 Files 8 项通过。Windows Runner 通过 MSVC 与 GNU 目标检查，Files 通过 MSVC 目标检查。已将 AppContainer、静态预览和 Windows Shell 场景接入既有平台工作流，尚无本次 Windows 主机运行证据。不能据此开放任意项目进程或推定真实任务打断率。
+
+## 16. 统一 Shell 能力与受管脚本
+
+两个平台向模型发布相同的可选 access 对象。普通请求只需 cmd。read_paths 和 write_paths 描述明确目标，network 使用 local、public、internet，service 选择静态预览或动态开发。旧 localhost 与 preview 只供兼容解析。GUI 仍受实际宿主能力与独立同意约束。
+
+首先将平台分派移到 Rust，宿主绑定执行计划与资源身份。其次用原生文件句柄为离线 JavaScript 准备指定输入和单一新输出，QuickJS WebAssembly 只接收数据，不注入 Node、环境变量、宿主网络或进程接口。动态开发服务复用受管回环监听器，每次请求用新实例处理 API，刷新重新读取处理器。普通原生进程继续使用各平台强制隔离。没有等价能力则拒绝，不扩大上限。最后在两端运行同一组真实任务并分别记录成功、交互、取消和隔离证据。通用原生解释器需独立核实，不能由受管脚本测试替代。
