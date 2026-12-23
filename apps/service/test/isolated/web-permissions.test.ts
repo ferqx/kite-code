@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -9,7 +7,12 @@ import type { PermissionMode } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
-import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
@@ -24,9 +27,9 @@ async function fixture(
   batch = false,
   suffix = '',
 ) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-web-permission-')));
+  const root = temporaryDirectory('kite-web-permission-');
   const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
+  privateDirectory(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'new' });
   privateDirectory(profile.profilePath);
   let dns = 0,
@@ -98,7 +101,7 @@ async function fixture(
       });
     },
   });
-  writeFileSync(
+  createPrivateText(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
       agent: { model: 'local:local' },
@@ -113,7 +116,7 @@ async function fixture(
   );
   const host = createDefaultProcessConfiguration({
     hostConfiguration: { configuration: { tools: [{ id: 'web_fetch', definitionVersion: '1' }] } },
-    userConfigurationPath: `${profile.profilePath}/config.jsonc`,
+    userConfigurationPath: join(profile.profilePath, 'config.jsonc'),
     profile,
     permissionPolicy: {
       readPolicy: () => ({
@@ -231,7 +234,7 @@ async function fixture(
       } finally {
         await provider.stop(true);
         await web.stop(true);
-        rmSync(root, { recursive: true, force: true });
+        removeTemporaryDirectory(root);
       }
     },
   };

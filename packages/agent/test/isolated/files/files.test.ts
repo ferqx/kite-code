@@ -1,18 +1,13 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import type { ToolContext } from '../../../src/extensions';
 import { fileEditBatchPlans } from '../../../src/file-edit-batch-plan';
 import { createFileTools, createWorkspaceFiles, type WorkspaceFiles } from '../../../src/files';
@@ -22,10 +17,10 @@ const roots: string[] = [];
 const handles: WorkspaceFiles[] = [];
 afterEach(async () => {
   for (const handle of handles.splice(0)) await handle.close();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) removeTemporaryDirectory(root);
 });
 function fixture(maxFileBytes?: number) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-')));
+  const root = temporaryDirectory('kite-files-');
   roots.push(root);
   const files = createWorkspaceFiles({ root, maxFileBytes });
   handles.push(files);
@@ -251,7 +246,7 @@ test('same-line batch edits have individual counts but the file total only count
 });
 test('no-follow path chain, non-regular/encoding/size and traversal reject without writes', async () => {
   const { root, files } = fixture(32);
-  const other = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-external-')));
+  const other = temporaryDirectory('kite-files-external-');
   roots.push(other);
   writeFileSync(join(other, 'outside'), 'unchanged');
   symlinkSync(other, join(root, 'escape'));
@@ -266,17 +261,17 @@ test('no-follow path chain, non-regular/encoding/size and traversal reject witho
     expect(failed).toBe(true);
   }
   expect(readFileSync(join(other, 'outside'), 'utf8')).toBe('unchanged');
-  writeFileSync(join(root, 'large'), 'x'.repeat(33));
+  createPrivateText(join(root, 'large'), 'x'.repeat(33));
   await code(files.read('large'), 'file_too_large');
-  writeFileSync(join(root, 'invalid'), Buffer.from([0xff]));
+  createPrivateText(join(root, 'invalid'), Buffer.from([0xff]));
   await code(files.read('invalid'), 'file_encoding_invalid');
-  writeFileSync(join(root, 'binary'), Buffer.alloc(20));
+  createPrivateText(join(root, 'binary'), Buffer.alloc(20));
   await code(files.read('binary'), 'file_binary');
   await code(
     files.write({ path: 'binary-write', content: '\0'.repeat(20), base: null }),
     'file_binary',
   );
-  writeFileSync(join(root, 'bom'), Buffer.from([0xef, 0xbb, 0xbf, 0x61]));
+  createPrivateText(join(root, 'bom'), Buffer.from([0xef, 0xbb, 0xbf, 0x61]));
   expect((await files.read('bom')).content).toBe('\ufeffa');
   await code(
     files.write({ path: 'surrogate', content: '\ud800', base: null }),
@@ -291,9 +286,9 @@ test('no-follow path chain, non-regular/encoding/size and traversal reject witho
 });
 test('bounded list/search keysets include root files and never traverse symlinks', async () => {
   const { root, files } = fixture();
-  mkdirSync(join(root, 'nested'));
-  writeFileSync(join(root, 'a'), 'needle\nnone\nneedle');
-  writeFileSync(join(root, 'nested', 'b'), 'needle');
+  privateDirectory(join(root, 'nested'));
+  createPrivateText(join(root, 'a'), 'needle\nnone\nneedle');
+  createPrivateText(join(root, 'nested', 'b'), 'needle');
   symlinkSync(join(root, 'nested'), join(root, 'alias'));
   const p1 = await files.list({ limit: 2 });
   expect(p1.entries.map((e) => e.name)).toEqual(['a', 'alias']);
@@ -309,7 +304,7 @@ test('bounded list/search keysets include root files and never traverse symlinks
   const s2 = await files.search({ text: 'needle', limit: 2, after: s1.next! });
   expect(s2.matches.map((m) => m.path)).toEqual(['nested/b']);
   expect(s2.next).toBeNull();
-  writeFileSync(join(root, 'huge-line'), `needle${'x'.repeat(32768)}`);
+  createPrivateText(join(root, 'huge-line'), `needle${'x'.repeat(32768)}`);
   const complete = await files.search({ text: 'needle' });
   expect(complete.matches).toHaveLength(4);
   expect(
@@ -338,7 +333,7 @@ test('large Tool body requires Artifact capability while the file leaf retains c
 
 test('UTF-8 filenames preserve BOM and unpaired path input is never silently replaced', async () => {
   const { root, files } = fixture();
-  writeFileSync(join(root, '\ufeff你好'), 'bytes');
+  createPrivateText(join(root, '\ufeff你好'), 'bytes');
   expect((await files.list()).entries.map((entry) => entry.name)).toEqual(['\ufeff你好']);
   await code(files.read('\ud800'), 'file_path_invalid');
 });
@@ -350,7 +345,7 @@ test('read tool defaults to 200-line pages and preserves explicit ranges and ful
     (_, index) => `${index === 0 ? '\ufeff' : ''}line ${index + 1}\r\n`,
   );
   const text = lines.join('');
-  writeFileSync(join(root, 'paged.csv'), text);
+  createPrivateText(join(root, 'paged.csv'), text);
   const read = createFileTools(files).find((tool) => tool.id === 'files.read')!;
   const context = { signal: new AbortController().signal } as ToolContext;
   const page = async (input: Record<string, string | number>) => {
@@ -406,7 +401,7 @@ test('literal edits match the current content without a previous read, preservin
   } as unknown as ToolContext;
   const apply = (find: string, replace: string, replaceAll = false) =>
     edit.execute({ path, find, replace, replaceAll }, context);
-  writeFileSync(join(root, path), 'a b a');
+  createPrivateText(join(root, path), 'a b a');
   expect((await write.execute({ path, content: 'replace' }, context)).outcome).toBe('failed');
   expect((await apply('a', 'x')).outcome).toBe('failed');
   expect((await apply('absent', 'x')).outcome).toBe('failed');

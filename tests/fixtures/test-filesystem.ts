@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdtempSync,
   realpathSync,
@@ -18,6 +19,16 @@ import {
 } from '../../packages/agent/src/platform/windows-path-security';
 
 export { privateDirectory };
+
+// The elevated Windows runner assigns new SQLite sidecars to Administrators.
+// Only seed absent files in a new or closed test database before SQLite creates them.
+export function prepareWindowsSidecars(profile: { dataRoot: string; profile: string }) {
+  if (process.platform !== 'win32') return;
+  for (const suffix of ['-wal', '-shm']) {
+    const file = join(profile.dataRoot, profile.profile, 'core.db' + suffix);
+    if (!existsSync(file)) createPrivateText(file, '');
+  }
+}
 
 export function createPrivateText(path: string, text: string | Uint8Array) {
   defaultWindowsPathSecurity()?.createFile(path);

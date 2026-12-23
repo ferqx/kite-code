@@ -2,7 +2,10 @@ import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
-import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import {
+  prepareWindowsSidecars,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { defineExtension, type Json } from '../../../src/extensions';
 import { openSqliteStore } from '../../../src/sqlite';
@@ -304,6 +307,7 @@ for (const scenario of ['pending', 'unknown', 'cancel', 'other_session'] as cons
 test('actual SQLite root owner keeps peer Action intake after an empty control poll while its detached Job is hot', async () => {
   const root = temporaryDirectory('kite-hot-owner-intake-');
   const storeA = await openSqliteStore({ dataRoot: root, profile: 'new' });
+  prepareWindowsSidecars({ dataRoot: root, profile: 'new' });
   const storeB = await openSqliteStore({ dataRoot: root, profile: 'new' });
   const starts: string[] = [];
   let finishBackground!: () => void;
