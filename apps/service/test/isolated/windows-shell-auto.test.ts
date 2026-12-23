@@ -21,6 +21,37 @@ import {
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
+// Hosted runners have hundreds of unrelated CI variables. Pass only the
+// Windows execution environment, never workflow tokens or runner commands.
+function windowsShellEnvironment() {
+  const keys = new Set([
+    'systemroot',
+    'windir',
+    'comspec',
+    'path',
+    'pathext',
+    'temp',
+    'tmp',
+    'userprofile',
+    'programfiles',
+    'programfiles(x86)',
+    'programdata',
+    'localappdata',
+    'appdata',
+    'systemdrive',
+    'psmodulepath',
+    'processor_architecture',
+    'number_of_processors',
+  ]);
+  return withBundledRipgrep(
+    Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] =>
+          keys.has(entry[0].toLowerCase()) && typeof entry[1] === 'string',
+      ),
+    ),
+  ).env;
+}
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
   reason: 'stop',
@@ -110,14 +141,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           shell: {
             platform: 'win32',
             configurationId: 'windows-shell-auto-fixture',
-            env: withBundledRipgrep(
-              Object.fromEntries(
-                Object.entries(process.env).filter(
-                  (entry): entry is [string, string] =>
-                    typeof entry[1] === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(entry[0]),
-                ),
-              ),
-            ).env,
+            env: windowsShellEnvironment(),
             supervisorPath: assets.runner,
             bunExecutable: process.execPath,
             shellExecutable: powerShell?.executable.canonical ?? assets.shell,
@@ -277,13 +301,14 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         const expectedStoreId = (await store.getMetadata()).storeId;
         const workspaceSerialLocks = createWorkspaceSerialLocks(profile);
         host.bindWorkspaceSerialLocks?.(workspaceSerialLocks);
+        const artifacts = createArtifactStore({ profile, store });
         let runtime: ReturnType<typeof createRuntime>;
         runtime = createRuntime({
           ...host,
           store,
           permissions: host.permissions!,
           workspaceSerialLocks,
-          artifacts: createArtifactStore({ profile, store }),
+          artifacts,
           outputCollections: {
             prepare: (context, identity) => prepareOutputDirectory(runtime, context, identity),
           },
@@ -448,8 +473,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           }
         } finally {
           await runtime.close();
-          await store.close();
           await workspaceSerialLocks.close();
+          await artifacts.close();
+          await store.close();
         }
       } finally {
         removeTemporaryDirectory(root);
@@ -507,7 +533,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         shell: {
           platform: 'win32',
           configurationId: 'windows-shell-request-approval-fixture',
-          env: withBundledRipgrep({}).env,
+          env: windowsShellEnvironment(),
           supervisorPath: runner,
           bunExecutable: process.execPath,
           shellExecutable: powerShell.executable.canonical,
@@ -751,9 +777,9 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         }
       } finally {
         await runtime.close();
+        await workspaceSerialLocks.close();
         await artifacts.close();
         await store.close();
-        await workspaceSerialLocks.close();
       }
     } finally {
       removeTemporaryDirectory(root);

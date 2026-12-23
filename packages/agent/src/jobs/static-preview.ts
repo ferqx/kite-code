@@ -45,10 +45,15 @@ export function planPreview(
   const root = launchIdentity(directory);
   if (root.canonical !== directory) throw Error('preview_root_changed');
   const path = script ? join(directory, script) : directory;
+  // Both supported platforms may resolve case and normalization aliases.
+  const normalized = (path: string) => path.normalize('NFC').toLowerCase();
   const outside = (rel: string) => isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep);
   for (const candidate of [path, ...[...inputs, ...outputs].map((name) => join(directory, name))])
     for (const deny of protectedRoots) {
-      if (!outside(relative(candidate, deny)) || !outside(relative(deny, candidate)))
+      if (
+        !outside(relative(normalized(candidate), normalized(deny))) ||
+        !outside(relative(normalized(deny), normalized(candidate)))
+      )
         throw Error('preview_root_protected');
     }
   const sources = script
@@ -173,18 +178,21 @@ export async function startPreview(
     } finally {
       await files.close();
     }
+    const uncertain = error === 'script_creation_unconfirmed';
+    const cancelled = !writing && context.signal.aborted;
     owners.set(handle, {
       ...job,
       async *observe() {
         if (output) yield { type: 'output', stream: 'stdout', content: output };
         yield {
           type: 'terminal',
-          supervision: error === 'script_creation_unconfirmed' ? 'unknown' : 'ended',
+          supervision: uncertain ? 'unknown' : 'ended',
           result: {
-            outcome:
-              !writing && context.signal.aborted ? 'cancelled' : error ? 'failed' : 'succeeded',
+            outcome: cancelled ? 'cancelled' : error ? 'failed' : 'succeeded',
             content: error,
-            details: { exitCode: error ? 1 : 0, cleanupConfirmed: true },
+            details: uncertain
+              ? { exitCode: null, cleanupConfirmed: false }
+              : { exitCode: error ? 1 : 0, cleanupConfirmed: true },
           },
         };
       },

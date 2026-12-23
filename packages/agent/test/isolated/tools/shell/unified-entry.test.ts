@@ -730,6 +730,29 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
     expect(surface.tools[0]!.description).not.toContain(fileSafety);
     expect(surface.tools[0]!.description).not.toContain(hiddenHelper);
     const windows = createShellExtension({ job: f.job, permissionsSchema, windows: true });
+    for (const platform of [
+      windows,
+      createShellExtension({ job: f.job, permissionsSchema, macosGui: true }),
+    ]) {
+      const definitions = platform.tools!;
+      const exposed = createModelToolSurface(
+        {
+          modelId: 'fixed',
+          requestId: 'platform',
+          messages: [],
+          tools: definitions.map((tool) => ({
+            id: tool.id,
+            definitionVersion: tool.version,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          })),
+        },
+        new Map(definitions.map((tool) => [tool.id, tool])),
+      );
+      expect(exposed.tools.map((t) => t.inputSchema)).toEqual(
+        surface.tools.map((t) => t.inputSchema),
+      );
+    }
     for (const tool of windows.tools!.filter(({ id }) => id === 'shell.execute')) {
       expect(tool.description).not.toMatch(/Shell:|user locale|rg --files|ripgrep.*version/i);
       expect(tool.inputSchema.properties).toMatchObject({
