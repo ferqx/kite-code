@@ -148,12 +148,11 @@ nativeTest(
       hostBoundary: true,
       persistentPermissions: true,
       review: 'reject',
-      command: 'kite run task.js',
+      command: 'kite run task.js a.txt > b.txt',
     });
     try {
       createPrivateText(join(f.workspace, 'task.js'), "console.log(files['a.txt'].toUpperCase())");
       createPrivateText(join(f.workspace, 'a.txt'), 'hello');
-      f.a.permissions({ access: { read_paths: ['a.txt'], write_paths: ['b.txt'] } });
       await f.submit();
       await f.done();
       expect(f.a.reviews).toEqual([]);
@@ -193,7 +192,7 @@ nativeTest(
       privateDirectory(dir);
       createPrivateText(join(dir, 'index.html'), 'hello');
       createPrivateText(join(dir, 'server.js'), 'function handle(r){return r.path}');
-      f.a.permissions({ access: { service: 'dev' } });
+      f.a.permissions({ background: true });
       let observed = '';
       f.a.beforeStop(async () => {
         const url = await until(async () => {
@@ -296,7 +295,7 @@ nativeTest(
       command: 'kite get http://127.0.0.1:' + server.port + '/test',
     });
     try {
-      f.a.permissions({ access: { network: 'local' } });
+      f.a.permissions({ network: 'local' });
       await f.submit();
       await f.card('shell.command');
       expect(hits).toBe(0);
@@ -455,7 +454,7 @@ nativeTest(
         source,
         "let count=0;require('node:http').createServer((req,res)=>{res.setHeader('Set-Cookie','secret=1');res.end(req.url+':'+ ++count)}).listen(3000)",
       );
-      f.a.permissions({ access: { service: 'dev' } });
+      f.a.permissions({ background: true });
       f.a.beforeStop(async () => {
         url = await until(async () => {
           const j = (await f.store.listExecutions('s')).find(
@@ -519,7 +518,7 @@ nativeTest(
         join(f.workspace, 'download.cjs'),
         "if(files.response!=='/snapshot')throw Error(); console.log('received')",
       );
-      f.a.permissions({ access: { network: 'local' } });
+      f.a.permissions({ network: 'local' });
       await f.submit();
       const card = await f.card('shell.command');
       expect(JSON.stringify(card.request)).toContain(command);
@@ -548,12 +547,11 @@ nativeTest(
       hostBoundary: true,
       persistentPermissions: true,
       review: 'reject',
-      command: 'kite run report.py',
+      command: 'kite run report.py input.txt > answer.txt',
     });
     try {
       createPrivateText(join(f.workspace, 'report.py'), "print(files['input.txt'].upper())");
       createPrivateText(join(f.workspace, 'input.txt'), 'python');
-      f.a.permissions({ access: { read_paths: ['input.txt'], write_paths: ['answer.txt'] } });
       await f.submit();
       await f.done();
       expect(readFileSync(join(f.workspace, 'answer.txt'), 'utf8').trim()).toBe('PYTHON');

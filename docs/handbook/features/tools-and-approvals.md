@@ -188,34 +188,34 @@ macOS Shell 启动时等待监督进程认证、执行资产核验和命令就�
 
 Windows Shell 指引要求模型在同一个 Shell 中解析路径和执行删除或移动，递归操作前核对绝对目标是否位于工作区或用户明确授权的目录。用 PowerShell `Start-Process` 启动后台辅助程序时，指引要求隐藏窗口，用户明确要求可见交互窗口时按请求执行。
 
-普通 Shell 命令只需提供命令内容。默认请求为工作区写入和离线。需要额外权限时用可选的 `access` 声明，最终范围仍受当前模式、宿主和任务授权限制。旧的 `filesystem`、`network` 参数保留兼容，不能与 `access` 混用。
+普通 Shell 命令只需提供命令内容。默认请求为工作区写入和离线。文件范围由宿主结合工作区、输入文件和已有授权确定。只有需要联网时才提供可选的 `network`。后台只决定命令的运行方式，不授予额外网络或文件权限。
 
-macOS 桌面端的 Shell 图形命令用 `gui: "Electron"` 指定应用名，无需再填写文件和网络权限，也不能与 `access` 混用。图形进程仍使用当前用户的文件和网络权限。只接受非空字符串。普通命令省略 `gui`。三种权限模式首次使用都由你选择“会话内允许”或“拒绝”。能核实目标的内置桌面操作和[同一应用的电脑操作](#桌面应用授权)共用许可。其他图形命令会显示完整命令，应用名仅说明预期目标，无法限制实际访问范围。仅同一应用名、相同命令和执行范围可以复用，变更后重新询问。有效许可内不再自动审核。
+macOS 桌面端的 Shell 图形命令用 `gui: "Electron"` 指定应用名，无需再填写文件和网络权限，也不能与网络申请混用。图形进程仍使用当前用户的文件和网络权限。只接受非空字符串。普通命令省略 `gui`。三种权限模式首次使用都由你选择“会话内允许”或“拒绝”。能核实目标的内置桌面操作和[同一应用的电脑操作](#桌面应用授权)共用许可。其他图形命令会显示完整命令，应用名仅说明预期目标，无法限制实际访问范围。仅同一应用名、相同命令和执行范围可以复用，变更后重新询问。有效许可内不再自动审核。
 
 获准后命令以当前 macOS 用户权限访问桌面、文件和网络，Electron 或 Chrome 可以初始化自己的沙箱。Kite 保存原输出并在命令结束或停止时清理受管进程树。命令通过系统服务另行打开的应用可能继续运行。普通 Shell 失败的模型回执会标明该次实际文件和网络范围，便于识别本机访问受限的情况。
 
 Windows 默认 Shell 在继承的环境变量超出配置上限时，会在启动前只保留必要的系统路径、语言、证书、代理和工具位置。自定义变量可能不可用。如果保留的配置仍超限，命令不会启动。
 
-macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Shell 工具使用 `{"cmd":"kite preview dist","access":{"service":"preview"},"background":true}`。可选目录是工作区根下的 dist、build、public 或 out，须有 index.html。使用返回的完整地址，资源链接使用相对路径。刷新页面会重新读取文件。终止会话中的该命令即可关闭监听。这个功能不运行项目脚本，也不提供热更新。默认尝试 5173，端口忙或无权绑定时会自动换用系统分配的端口。指定 `--port 8080` 等固定端口时不换端口。
+macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Shell 工具使用 `{"cmd":"kite preview dist","background":true}`。可选目录是工作区根下的 dist、build、public 或 out，须有 index.html。使用返回的完整地址，资源链接使用相对路径。刷新页面会重新读取文件。终止会话中的该命令即可关闭监听。这个功能不运行项目脚本，也不提供热更新。默认尝试 5173，端口忙或无权绑定时会自动换用系统分配的端口。指定 `--port 8080` 等固定端口时不换端口。
 
 两个平台还可在 Auto 下直接运行以下受管任务。需要已信任的工作区和可用的内置运行时。
 
-- `{"cmd":"kite run task.js","access":{"read_paths":["data.json"],"write_paths":["result.txt"]}}` 运行根目录中的同步 JavaScript。脚本通过 `files["data.json"]` 读取文本，用 `console.log` 输出。可省略 access。可读取最多八个 txt、md、csv、json 文件，输出只能新建一个 txt、md 或 csv。工作区内填写根目录文件名。指定工作区外的文件时填写完整绝对路径，Auto 会合并确认本次读取和新建的目标。脚本只收到所选文件的文本。脚本和每个输入最多 256 KiB，输出最多 64 KiB，运行限时 250 毫秒。脚本无法使用 Node、进程、环境变量或网络。
-- `{"cmd":"kite dev dist","access":{"service":"dev"},"background":true}` 使用与静态预览相同的本机地址规则。目录中还需 server.js，定义同步函数 `function handle({method,path,query}) { return {path} }`。相对地址 api/ 下的 GET 和 HEAD 请求会重新加载该文件，返回 JSON。修正处理器错误后刷新即可。此方式不启动 Vite、Next 或任意项目进程。
+- `{"cmd":"kite run task.js data.json > result.txt"}` 运行根目录中的同步 JavaScript。脚本通过 `files["data.json"]` 读取文本，用 `console.log` 输出。不需要额外的权限参数。可读取最多八个 txt、md、csv、json 文件，输出只能新建一个 txt、md 或 csv。工作区内填写根目录文件名。指定工作区外的文件时填写完整绝对路径，Auto 会合并确认本次读取和新建的目标。脚本只收到所选文件的文本。脚本和每个输入最多 256 KiB，输出最多 64 KiB，运行限时 250 毫秒。脚本无法使用 Node、进程、环境变量或网络。
+- `{"cmd":"kite dev dist","background":true}` 使用与静态预览相同的本机地址规则。目录中还需 server.js，定义同步函数 `function handle({method,path,query}) { return {path} }`。相对地址 api/ 下的 GET 和 HEAD 请求会重新加载该文件，返回 JSON。修正处理器错误后刷新即可。此方式不启动 Vite、Next 或任意项目进程。
 
-需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。声明 read_paths 或 write_paths 后，单文件命令 `node task.js` 和 `node task.cjs` 也使用相同的离线执行方式。使用 `kite dev dist --node` 配合 `access.service` 的 dev 值时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。也可在工作区根目录用 `{"cmd":"node server.js","access":{"service":"dev"},"wait_ms":0}` 启动独立的 Node HTTP 服务，处理返回网址下的 GET 和 HEAD 请求。宿主负责监听，脚本中的 listen 不会直接打开端口，需固定端口时在命令后加 --port 8080。Node 在请求间保留内存状态，入口源码变化后在下一次请求时重启。每次处理最长 15 秒，仅支持有限的文本响应，不转发任意请求头和响应头，无法访问工作区依赖包或直接联网。
+需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。使用 `kite dev dist --node` 配合后台模式时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。也可在工作区根目录用 `{"cmd":"node server.js","background":true,"wait_ms":0}` 启动独立的 Node HTTP 服务，处理返回网址下的 GET 和 HEAD 请求。宿主负责监听，脚本中的 listen 不会直接打开端口，需固定端口时在命令后加 --port 8080。Node 在请求间保留内存状态，入口源码变化后在下一次请求时重启。每次处理最长 15 秒，仅支持有限的文本响应，不转发任意请求头和响应头，无法访问工作区依赖包或直接联网。
 
 离线 Python 单文件任务使用 `kite run report.py`。脚本通过 files 字典读取声明的文本，标准输出可排他创建一个新文件。Windows 需要标准安装位置的 CPython，macOS 使用 Xcode 或 Command Line Tools 中的 Python。只支持基础标准库，不加载虚拟环境和第三方包。
 
 项目脚本可用 `kite run main.mjs --project`，入口支持工作区根目录下的 js、cjs、mjs。Windows Auto 对没有额外参数与权限的单条 `node main.js` 也直接使用该副本。它在只读副本里使用已安装的普通文件依赖，只返回标准输出，不写回项目。目录链接、硬链接依赖和原生扩展不属于通用支持范围。副本限 128 MiB、12,000 个文件，不复制隐藏配置。
 
-已安装依赖时可使用 `{"cmd":"vite","access":{"service":"dev"},"wait_ms":0}` 或将命令改为 `next dev`。浏览器打开返回的地址。Vite 使用中间件提供 HTML、普通 JS 和 CSS，关闭配置插件和 WebSocket。Next.js 15 使用 Pages 渲染器处理 pages 或 src/pages 中的 JavaScript 页面。项目安装 TypeScript 后，Vite 可转译普通 TS 模块，Next.js 也能服务端渲染 JSX、TS 与 TSX 页面。当前不支持完整打包、App Router 或 HMR。源码变化后刷新请求会重建受限实例。
+已安装依赖时可使用 `{"cmd":"npm run dev","background":true}`。宿主核实 package.json 中 dev 仅为 vite 或 next dev，含额外前后置钩子时停止。也可使用 `{"cmd":"vite","background":true,"wait_ms":0}` 或将命令改为 `next dev`。浏览器打开返回的地址。Vite 使用中间件提供 HTML、普通 JS 和 CSS，关闭配置插件和 WebSocket。Next.js 15 使用 Pages 渲染器处理 pages 或 src/pages 中的 JavaScript 页面。项目安装 TypeScript 后，Vite 可转译普通 TS 模块，Next.js 也能服务端渲染 JSX、TS 与 TSX 页面。当前不支持完整打包、App Router 或 HMR。源码变化后刷新请求会重建受限实例。
 
-在两个平台上都可以使用 `{"cmd":"kite get https://example.org/","access":{"network":"public"}}` 读取公网 HTTPS 文本，或使用 `{"cmd":"kite get http://127.0.0.1:8080/health","access":{"network":"local"}}` 读取本机服务。Auto 对本机请求先确认目标。只允许一次 GET，公网使用 443，本机只允许 1024 及以上端口，不带凭据或查询参数，不跟随重定向，最多返回 512 KiB UTF-8 文本。
+在两个平台上都可以使用 `{"cmd":"kite get https://example.org/","network":"public"}` 读取公网 HTTPS 文本，或使用 `{"cmd":"kite get http://127.0.0.1:8080/health","network":"local"}` 读取本机服务。Auto 对本机请求先确认目标。只允许一次 GET，公网使用 443，本机只允许 1024 及以上端口，不带凭据或查询参数，不跟随重定向，最多返回 512 KiB UTF-8 文本。
 
-脚本只需要处理一次网络响应时，可以使用 `{"cmd":"kite run report.cjs --get https://example.org/data","access":{"network":"public"}}`。宿主按命令给出的地址读取一次文本，离线脚本用 `files.response` 取值。该入口不能混用文件授权，本机请求继续在发出前确认。
+脚本只需要处理一次网络响应时，可以使用 `{"cmd":"kite run report.cjs --get https://example.org/data","network":"public"}`。宿主按命令给出的地址读取一次文本，离线脚本用 `files.response` 取值。该入口不能混用文件授权，本机请求继续在发出前确认。
 
-macOS 的 `access.write_paths` 可以申请在已有目录下额外创建最多八个指定绝对路径，不能用来覆盖已有目标。`access.network` 的 `local` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows 通用进程当前仅提供 `internet` 联网申请，不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。
+受管脚本命令中的输出只能排他新建，不能覆盖已有目标。`network` 的 `local` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows 通用进程当前仅提供 `internet` 联网申请，不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。
 
 Shell 等待结束后原 Job 继续运行，主 Agent 和子 Agent 都用原 `session_id` 观察进度。需要停止时使用 `terminate_session` 并核实原终态。
 

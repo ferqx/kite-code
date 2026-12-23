@@ -70,6 +70,8 @@ function endpoint(
     ? 'Inspect source read-only. Do not modify files.'
     : 'child-shell-task';
   let permissions:
+    | { network: 'local' | 'public' }
+    | { background: true }
     | (RequestedScope & { gui?: true | string })
     | {
         access: {

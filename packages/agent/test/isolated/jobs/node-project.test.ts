@@ -11,7 +11,7 @@ import type { JobContext, JobDefinition, JobHandle } from '../../../src/extensio
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { nativeScriptEngine } from '../../../src/jobs/native-script';
 import { projectInputs } from '../../../src/jobs/node-project';
-import { planPreview, startPreview } from '../../../src/jobs/static-preview';
+import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
 import { automaticProject } from '../../../src/permissions/managed-script';
 import { parseShellCommandInput } from '../../../src/shell-input';
 
@@ -148,12 +148,22 @@ test.skipIf(!installed)(
         const engine = runtime(),
           owners = new WeakMap<JobHandle, JobDefinition>();
         const abort = new AbortController();
-        const access = { service: 'dev' } as const;
-        expect(parseShellCommandInput({ command: cmd, access }, 'execute', true)).toBeDefined();
+        const command = 'npm run dev';
+        const manifest = join(root, 'package.json');
+        const data = JSON.stringify({ scripts: { dev: cmd } });
+        if (cmd === 'vite') createPrivateText(manifest, data);
+        else writeFileSync(manifest, data);
+        const access = parseShellCommandInput(
+          { command, background: true },
+          'execute',
+          true,
+        )?.access;
+        expect(access).toEqual({ service: 'dev' });
+        console.info('Starting isolated framework', cmd);
         const handle = await startPreview(
           {} as JobDefinition,
           context(abort.signal),
-          planPreview(root, cmd, [], engine, access),
+          planPreview(root, command, [], engine, access),
           owners,
           engine,
         );
@@ -167,6 +177,7 @@ test.skipIf(!installed)(
           expect(await head.text()).toBe('');
           const page = await document.text();
           expect(page).toContain(marker);
+          console.info('Received isolated page', cmd);
           if (cmd === 'next dev')
             expect(await (await fetch(url + 'about')).text()).toContain('next-typed');
           if (cmd === 'vite') {
@@ -205,4 +216,26 @@ test('automatic project selection preserves explicit scope, command syntax and m
     'node /main.js',
   ])
     expect(automaticProject(parse(command), true)).toBeUndefined();
+});
+
+test('background has no ambient authority and npm lifecycle hooks cannot be dropped', () => {
+  expect(
+    parseShellCommandInput({ command: 'echo ok', background: true }, 'execute', true)
+      ?.executionScope.network,
+  ).toBe('none');
+  expect(
+    parseShellCommandInput(
+      { command: 'npm run dev', background: true, network: 'none' },
+      'execute',
+      true,
+    )?.access,
+  ).toBeUndefined();
+  for (const scripts of [
+    { dev: 'vite --host 0.0.0.0' },
+    { predev: 'anything', dev: 'vite' },
+    { dev: 'next dev', postdev: 'anything' },
+  ]) {
+    const manifest = new Map([['package.json', Buffer.from(JSON.stringify({ scripts }))]]);
+    expect(() => resolveFramework('npm run dev', manifest)).toThrow();
+  }
 });

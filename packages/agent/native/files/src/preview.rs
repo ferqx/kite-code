@@ -386,6 +386,17 @@ pub fn sandbox_route(
         } else {
             "deny"
         }
+    } else if network == "preview"
+        && matches!(
+            command.as_str(),
+            "npm run dev" | "pnpm run dev" | "bun run dev"
+        )
+    {
+        if reads.is_empty() && writes.is_empty() {
+            "preview"
+        } else {
+            "deny"
+        }
     } else if network == "preview" && command.starts_with("node ") {
         let mut parts = command[5..].splitn(2, ' ');
         let script = parts.next().unwrap_or_default();

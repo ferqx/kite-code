@@ -260,11 +260,11 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           ...scripts.map((step) => step.command),
           'node project.cjs',
           'kite run local.py',
-          'kite run report.cjs',
+          'kite run report.cjs ' + external + ' > ' + outputPath,
           localGet,
           reads[0]!,
-          'kite run task.js',
-          'node native.cjs',
+          'kite run task.js message.txt > result.txt',
+          'kite run native.cjs message.txt > native.txt',
           preview,
         ];
         let previewUrl = '';
@@ -311,25 +311,10 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 name: 'exec_command',
                 arguments: JSON.stringify(
                   command === localGet
-                    ? { cmd: command, access: { network: 'local' } }
-                    : command === 'kite run report.cjs'
-                      ? {
-                          cmd: command,
-                          access: { read_paths: [external], write_paths: [outputPath] },
-                        }
-                      : command === 'kite run task.js'
-                        ? {
-                            cmd: command,
-                            access: { read_paths: ['message.txt'], write_paths: ['result.txt'] },
-                          }
-                        : command === 'node native.cjs'
-                          ? {
-                              cmd: command,
-                              access: { read_paths: ['message.txt'], write_paths: ['native.txt'] },
-                            }
-                          : command === preview
-                            ? { cmd: command, access: { service: 'dev' }, wait_ms: 0 }
-                            : { cmd: command },
+                    ? { cmd: command, network: 'local' }
+                    : command === preview
+                      ? { cmd: command, background: true, wait_ms: 0 }
+                      : { cmd: command },
                 ),
               };
               yield { ...finish, reason: 'tool_calls' };

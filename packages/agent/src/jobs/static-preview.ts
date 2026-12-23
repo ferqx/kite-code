@@ -6,7 +6,7 @@ import { type JobContext, type JobDefinition, type JobHandle, JobStartError } fr
 import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
 import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import type { ShellAccess } from '../shell-access';
-import { scopedNodeScript, scriptGet } from '../shell-input';
+import { scopedNodeScript, scriptGet, scriptOperands } from '../shell-input';
 import { createWorkspaceFiles } from '../tools/files';
 import { frameworkHandler } from './framework-service';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
@@ -29,6 +29,21 @@ export interface ScriptEngine {
     project?: NodeProject,
   ): Promise<string>;
 }
+export function resolveFramework(cmd: string, files: NodeProject) {
+  if (!cmd.endsWith(' run dev')) return cmd;
+  const bytes = files.get('package.json');
+  if (!bytes || bytes.length > 262144) throw Error('project_manifest_invalid');
+  const scripts = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(bytes))?.scripts;
+  if (
+    !scripts ||
+    Object.hasOwn(scripts, 'predev') ||
+    Object.hasOwn(scripts, 'postdev') ||
+    !['vite', 'next dev'].includes(scripts.dev) ||
+    sandboxRoute(scripts.dev, 'preview', [], []) !== 'preview'
+  )
+    throw Error('project_dev_unsupported');
+  return scripts.dev as string;
+}
 export function planPreview(
   cwd: string,
   command: string,
@@ -36,11 +51,15 @@ export function planPreview(
   engine?: ScriptEngine,
   access?: ShellAccess,
 ) {
-  const framework = /^(vite|next dev)(?: --port ([0-9]{4,5}))?$/u.exec(command);
+  const framework = /^(vite|next dev|(?:npm|pnpm|bun) run dev)(?: --port ([0-9]{4,5}))?$/u.exec(
+    command,
+  );
   const project = /^kite run ([A-Za-z0-9_][\w-]*\.[cm]?js) --project$/u.exec(command)?.[1];
+  const operands = scriptOperands(command);
   const get = scriptGet(command);
   const download = get ? getTarget('kite get ' + get[2], access) : null;
   const script =
+    operands?.file ??
     get?.[1] ??
     project ??
     (scopedNodeScript(command, access)
@@ -50,7 +69,7 @@ export function planPreview(
     outputs = access?.write_paths ?? [];
   const target = command.startsWith('kite get ') ? getTarget(command, access) : null;
   const route = sandboxRoute(
-    command,
+    operands ? 'kite run ' + operands.file : command,
     access?.service ? 'preview' : (access?.network ?? (script ? 'none' : 'preview')),
     inputs,
     outputs,
@@ -341,7 +360,7 @@ export async function startPreview(
       const project = await projectInputs(root, plan.protectedRoots, abort.signal);
       if (project.digest !== source) throw Error('project_changed');
       service = await engine.openService(
-        frameworkHandler(plan.framework, prefix),
+        frameworkHandler(resolveFramework(plan.framework, project.files), prefix),
         abort.signal,
         project.files,
       );
@@ -460,7 +479,7 @@ export async function startPreview(
     }
   });
   server.maxConnections = 16;
-  server.setTimeout(plan.framework ? 150000 : plan.native ? 16000 : 10000, (s) => s.destroy());
+  server.setTimeout(plan.framework ? 210000 : plan.native ? 16000 : 10000, (s) => s.destroy());
   let ended!: () => void;
   const done = new Promise<void>((r) => {
     ended = r;

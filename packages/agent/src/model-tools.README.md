@@ -72,7 +72,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | --- | --- | --- |
 | `files.read` | `read_file` | `path,offset?,limit?`。UTF-8 源码和工程文本按行读取，起始行从 1 开始。文档和表格走受管 Shell |
 | `files.write/edit` | `write_file`、`edit_file` | `path,content` 或 `path,old_string,new_string,replace_all?`。宿主从本次封存请求选用准确同路径基线 |
-| `shell.execute/read/stop` | `exec_command`、`poll_command`、`terminate_session` | 启动使用 `cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,access?`。启用图形能力的 macOS 桌面宿主用 `gui` 接收供审批展示的应用名称（如 `gui:Electron`），原 `cmd` 每次按当前权限模式单独审核或审批。续读和停止用整数 `session_id`，续读可指定 `wait_ms` 和输出上限 |
+| `shell.execute/read/stop` | `exec_command`、`poll_command`、`terminate_session` | 启动使用 `cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,network?`。启用图形能力的 macOS 桌面宿主用 `gui` 接收供审批展示的应用名称（如 `gui:Electron`），原 `cmd` 每次按当前权限模式单独审核或审批。续读和停止用整数 `session_id`，续读可指定 `wait_ms` 和输出上限 |
 | 普通问题、网页 | `ask_user`、`web_fetch` | 问题保留闭合 `{questions}`；网页使用 `max_chars/timeout_ms` |
 | `task.spawn/follow_up/message/interrupt` | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | `spawn_agent(task_name,message,agent_type?)`。后续用 `target` 指定协作者，发消息和续派使用 `message`。子 Agent 发信省略 `target` 时由运行时核验并投递给直接父级，兼容显式 `parent` |
 | `task.events` | `wait_agent` | 仅在原目录开放的父轮使用。`{}` 等待该轮原派发，`{dispatch_ids}` 等待指定派发，`{timeout_ms}` 有限观察父邮箱 |
@@ -112,4 +112,4 @@ Skill Workflow 的六个工具和专用外部文件三个工具已移除定义�
 
 模型元数据可用 `model.inputSchema` 声明内部字段到当前模型的闭合输入形态。表面先核公开输入，Core 仍核准确 Tool 的内部输入。文件写入和技能去重从本次封存 Model 请求中验证真实原回执，原权限、尝试与恢复归各执行 owner。
 
-对声明 legacyParameters 的 Shell，解码依据内部 schema 和相同的字段投影，发布依据公开 schema。隐藏字段在条件谓词中的必填约束仍然有效，避免误拒绝后台调用。旧 network 枚举仅参与解码。
+对声明 legacyParameters 的 Shell，解码依据内部 schema 和相同的字段投影，发布依据公开 schema。隐藏字段在条件谓词中的必填约束仍然有效，避免误拒绝后台调用。顶层 network 可选，旧 access 和 filesystem 仅参与解码，宿主内部继续核对路径与服务边界。

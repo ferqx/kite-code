@@ -86,7 +86,7 @@ function shellFailureGuidance(operation: ExecutionRecord, observed: Record<strin
     return `${applied} Verify the original process cleanup and saved effects before requesting another execution.`;
   if (scope.backend !== 'windows-restricted-token-job' || scope.filesystem !== 'workspace_write')
     return applied;
-  return `${applied} Check saved effects first. Prefer a single-process alternative if the diagnostics confirm a blocked helper or named pipe. Omit access for local files or named pipes. Use access.network for necessary authorized network connections, including localhost.`;
+  return `${applied} Check saved effects first. Prefer a single-process alternative if the diagnostics confirm a blocked helper or named pipe. Omit network for local files or named pipes. Use network for necessary authorized network connections, including localhost.`;
 }
 
 type ShellResultInput = {

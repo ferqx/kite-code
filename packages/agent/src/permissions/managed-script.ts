@@ -3,6 +3,7 @@ import { nativeScriptEngine } from '../jobs/native-script';
 import { pythonScriptEngine } from '../jobs/python-script';
 import { planPreview, type ScriptEngine } from '../jobs/static-preview';
 import type { ShellAccess } from '../shell-access';
+import { scriptOperands } from '../shell-input';
 import { acceptedScopeLeaves } from './shell-dispatch-scope';
 import type { commandRequest } from './shell-invocation';
 
@@ -12,16 +13,19 @@ export function managedPlanner(
   protectedRoots: readonly string[],
   fallback?: ScriptEngine,
 ) {
-  const engineFor = (cmd: string) =>
-    /^kite run [A-Za-z0-9_][\w-]*\.py$/u.test(cmd)
+  const engineFor = (cmd: string) => {
+    const operand = scriptOperands(cmd);
+    if (operand) cmd = 'kite run ' + operand.file;
+    return /^kite run [A-Za-z0-9_][\w-]*\.py$/u.test(cmd)
       ? pythonScriptEngine(supervisor)
-      : /^(?:vite|next dev)(?: |$)/u.test(cmd) ||
+      : /^(?:vite|next dev|(?:npm|pnpm|bun) run dev)(?: |$)/u.test(cmd) ||
           cmd.endsWith(' --project') ||
           cmd.startsWith('node ') ||
           (cmd.startsWith('kite run ') && (cmd.endsWith('.cjs') || cmd.includes('.cjs --get '))) ||
           (cmd.startsWith('kite dev ') && cmd.includes(' --node'))
         ? nativeScriptEngine(supervisor)
         : fallback;
+  };
   const previewFor = (command: string, access?: ShellAccess) =>
     planPreview(cwd, command, protectedRoots, engineFor(command), access);
 

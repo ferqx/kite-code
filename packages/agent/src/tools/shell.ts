@@ -13,7 +13,7 @@ import type {
 } from '../extensions';
 import { canonicalJson } from '../json';
 import { modelCursor, readModelCursor } from '../model-cursor';
-import { accessSchema, compatibleAccessSchema } from '../shell-access';
+import { compatibleAccessSchema } from '../shell-access';
 import {
   parseShellCommandInput,
   shellGuiSchema,
@@ -305,7 +305,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
   const scopeGuidance = options.windowsNativeGitBash
     ? ' Eligible Auto calls use restricted workspace execution. Calls that require the installed Git Bash with ordinary Windows user file and network access follow the authorization policy for that scope.'
     : options.permissionsSchema
-      ? ' Omit access for ordinary workspace work. Declare special needs only when necessary. Check prior effects before retrying.'
+      ? ' The host manages file permissions. Omit network for ordinary workspace work. Check prior effects before retrying.'
       : '';
   const windowsGuidance = options.windows
     ? [
@@ -390,15 +390,21 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         ...(options.permissionsSchema
           ? {
               permissions: options.permissionsSchema,
-              access: published ? accessSchema() : compatibleAccessSchema(),
+              ...(!published ? { access: compatibleAccessSchema() } : {}),
               filesystem: { enum: ['workspace_write', 'full_access'] },
-              network: { enum: ['none', 'internet'] },
+              network: published
+                ? {
+                    enum: ['local', 'public', 'internet'],
+                    description:
+                      'Omit for offline work. Use local for an exact loopback request, public for public HTTPS or internet for broader network needs. Use kite get URL to read text.',
+                  }
+                : { enum: ['none', 'internet', 'local', 'public'] },
               ...(foreground && (published || options.macosGui)
                 ? {
                     gui: {
                       ...shellGuiSchema,
                       description:
-                        'For a user-requested macOS graphical program or test, give the application name shown during approval, such as "Electron". Omit access for GUI commands. The command specifies what runs. Request session consent for the named application. Unverified graphical commands require separate consent for each distinct command. Omit gui for non-graphical commands. Approved commands run with the logged-in user’s native access.',
+                        'For a user-requested macOS graphical program or test, give the application name shown during approval, such as "Electron". Omit network for GUI commands. The command specifies what runs. Request session consent for the named application. Unverified graphical commands require separate consent for each distinct command. Omit gui for non-graphical commands. Approved commands run with the logged-in user’s native access.',
                     },
                   }
                 : {}),
@@ -431,7 +437,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
       return {
         outcome: 'failed',
         content:
-          'invalid_shell_arguments: No command was started. Use only the available access fields, and do not combine background:true with a foreground execution deadline.',
+          'invalid_shell_arguments: No command was started. Do not combine background:true with a foreground execution deadline.',
         details: { code: 'invalid_shell_arguments' },
       };
     const presentation = (await options.classifyPresentation?.(command)) ?? 'standalone';
@@ -504,7 +510,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           snakeCase: true,
           parameterNames: { command: 'cmd', yield_time_ms: 'wait_ms' },
           inputSchema: schema(true, true),
-          legacyParameters: ['filesystem', 'network'],
+          legacyParameters: ['filesystem', 'access'],
           omitParameters: [
             'key',
             'permissions',
@@ -517,10 +523,10 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         description: [
           'Run one supervised shell command. Always pass the complete command in `cmd`, e.g. {"cmd":"git status --short"}. All other arguments are optional.',
           `Wait up to wait_ms milliseconds (default ${defaultExecWaitMs}). Zero skips waiting, not execution. The command can keep running after the wait.${scopeGuidance}`,
-          'Use background:true only for a long-running task or a persistent process. For short commands, omit it. Wait is independent of background.',
+          'Use background:true only for a long-running task or a persistent process. For example, use {"cmd":"npm run dev","background":true}. Open the returned loopback URL. For short commands, omit it. Wait is independent of background.',
           'Use poll_command with the numeric session_id to check a command with terminal:false, verify service readiness, or read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
           'Use terminate_session with the same session_id to stop an active command. A poll continues the original command; a new exec_command starts separate work. Use execution_id as planning evidence. Commands follow parent cancellation.',
-          'For portable offline JavaScript use kite run task.js. Only console.log and declared files are available. No Node, modules or network. Use kite run task.cjs for a standalone Node program with built-in modules, declared files[name] and stdout. For offline Python use kite run task.py with declared files[name] and stdout. Use kite run main.mjs --project for an offline read-only copy of project JS and installed dependencies with stdout only. Use kite dev dist --node for a server.cjs HTTP JSON service under api/.',
+          'For portable offline JavaScript use kite run task.js. Use kite run task.js input.txt > output.txt for named files and a new output. No Node, modules or network. Use kite run task.cjs for a standalone Node program with built-in modules, files[name] and stdout. For offline Python use kite run task.py with files[name] and stdout. Use kite run main.mjs --project for an offline read-only copy of project JS and installed dependencies with stdout only. Use kite dev dist --node for a server.cjs HTTP JSON service under api/.',
           worktreeGuidance,
           windowsGuidance,
           outputGuidance,
@@ -540,7 +546,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
             return {
               outcome: 'failed',
               content:
-                'invalid_shell_arguments: No command was started. Check the current tool schema and declare only the necessary access.',
+                'invalid_shell_arguments: No command was started. Check the command and optional network scope.',
               details: { code: 'invalid_shell_arguments' },
             };
           const launched = await launch(input, context, 'execute');

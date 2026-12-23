@@ -419,7 +419,7 @@ macOS 窗口预览在原 GUI Job 派发成功并复核 desktopApplication 后开
 
 macOS Shell GUI 只接收字符串应用名。已验证的固定桌面操作与对应电脑动作共享应用范围。其他图形命令的会话许可绑定 `shell.command`、应用名和完整命令摘要，派发核对原审核范围与当前 Job。三种模式均首次人批，不进入自动审核。旧审批记录仅供历史核对，不转为新授权。
 
-Shell 对两个平台发布相同的 access。Rust 按请求选择可执行的受限路径，local 归一为 localhost，service 的 preview 与 dev 只允许受管回环监听。脚本只通过 Files 接收明确输入并排他创建一个新输出。没有等价强制边界时拒绝，不转换成 internet 或无沙箱重试。
+Shell 对两个平台只公开顶层可选 network 作为一般权限参数。路径与服务由宿主根据受管命令推导，access 仅在旧调用和内部快照中保留。Rust 按请求选择可执行的受限路径，local 归一为 localhost，service 的 preview 与 dev 只允许受管回环监听。脚本只通过 Files 接收明确输入并排他创建一个新输出。没有等价强制边界时拒绝，不转换成 internet 或无沙箱重试。
 
 Auto 对受管脚本的外部访问和本机 GET 在原 Job 上确认。文件目标与父目录身份、URL 与访问等级进入摘要，执行前重新核验。公网 GET 只允许解析为全部公网地址的 HTTPS 目标。所有原生应用继续受独立的进程和网络限制。
 

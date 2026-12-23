@@ -14,39 +14,19 @@ const paths = {
   uniqueItems: true,
   items: { type: 'string', minLength: 1, maxLength: 4096 },
 };
-export function accessSchema(): Json {
+// Historical Shell calls and internal Job snapshots retain their original bounds.
+export function compatibleAccessSchema(): Json {
   return {
     type: 'object',
     additionalProperties: false,
     minProperties: 1,
     properties: {
-      network: {
-        enum: ['local', 'public', 'internet'],
-        description:
-          'Use kite get http://127.0.0.1:PORT/path with local or kite get https://HOST/path with public for a single text GET without credentials, query or redirects. For an offline CJS transform use kite run task.cjs --get URL with the same scope. The host supplies one GET result as files.response. Unsupported scopes fail closed.',
-      },
-      service: {
-        enum: ['preview', 'dev'],
-        description:
-          'Use kite preview dist for static files or kite dev dist for server.js handle(request) JSON routes under api/. For a Node HTTP server export server.cjs and use kite dev dist --node. Use dist, build, public or out with index.html. Optional --port 1024..65535. Alternatively use node server.js with service dev for a standalone Node HTTP handler at the workspace root (GET/HEAD, built-ins only). For an installed project use vite (JS/TS middleware, no HMR) or next dev (Next 15 Pages server rendering only, TypeScript required for TSX) with dev. Open the returned URL.',
-      },
-      read_paths: {
-        ...paths,
-        description:
-          'For kite run task.py (isolated Python), kite run task.js (JS) or kite run task.cjs / node task.js (offline Node), workspace root or exact absolute txt/md/csv/json inputs provided as files[name].',
-      },
-      write_paths: {
-        ...paths,
-        description:
-          'For kite run or a scoped standalone Node script, one new workspace root or exact absolute txt/md/csv file receives stdout. For native commands, request absolute new output paths.',
-      },
+      network: { enum: ['local', 'public', 'internet', 'preview', 'localhost'] },
+      service: { enum: ['preview', 'dev'] },
+      read_paths: paths,
+      write_paths: paths,
     },
   };
-}
-export function compatibleAccessSchema(): Json {
-  const schema = accessSchema() as { properties: Record<string, Json> };
-  schema.properties.network = { enum: ['local', 'public', 'internet', 'preview', 'localhost'] };
-  return schema;
 }
 export function absoluteAccessPath(path: string) {
   return process.platform === 'win32' ? /^[A-Za-z]:[\\/]/u.test(path) : path.startsWith('/');

@@ -629,7 +629,7 @@ test('confirmed Windows Shell cleanup presents the actual scope and recovery wit
         output: 'original durable output\n',
       });
       expect(presented.guidance).toContain('filesystem:"workspace_write" and network:"none"');
-      expect(presented.guidance.includes('access.network')).toBe(cleanupConfirmed);
+      expect(presented.guidance.includes('Use network')).toBe(cleanupConfirmed);
       expect(presented.guidance).not.toContain('Request filesystem:');
       if (cleanupConfirmed) {
         expect(presented.guidance).toContain('if the diagnostics confirm');
@@ -820,7 +820,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
         'background',
         'description',
         'wait_ms',
-        'access',
+        'network',
         'gui',
         'workdir',
         'max_output_tokens',
@@ -922,14 +922,7 @@ test('default foreground execution waits for one original Job and preserves its 
         description: expect.stringContaining('a long-running task'),
       },
       wait_ms: { maximum: 30000 },
-      access: {
-        properties: {
-          network: { enum: ['local', 'public', 'internet'] },
-          service: { enum: ['preview', 'dev'] },
-          read_paths: { type: 'array' },
-          write_paths: { type: 'array' },
-        },
-      },
+      network: { enum: ['local', 'public', 'internet'] },
     });
     const jobs = view.executions.filter((execution) => execution.kind === 'job');
     expect(jobs).toHaveLength(1);

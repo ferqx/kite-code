@@ -338,6 +338,7 @@ http.request({
 });
 }).catch(error=>{
  const code=String(error?.code||'unknown');
+ process.stdout.write(JSON.stringify({ready:false,code})+'\\n');
  process.stderr.write('framework_init_'+(/^[A-Z_]+$/.test(code)?code:'unknown')+'\\n');
  process.exitCode=1;process.stdin.destroy();
 });
@@ -485,7 +486,15 @@ async function openService(
       const response = JSON.parse(buffer.toString('utf8'));
       buffer = Buffer.alloc(0);
       if (pending.id === 0) {
-        if (response.ready !== true) throw invalid();
+        if (response.ready !== true) {
+          const code =
+            typeof response.code === 'string' && /^[A-Z_]{1,40}$/u.test(response.code)
+              ? response.code.toLowerCase()
+              : 'failed';
+          pending.reject(Error('script_init_' + code));
+          pending = undefined;
+          return;
+        }
         pending.resolve('');
       } else {
         if (
@@ -505,7 +514,13 @@ async function openService(
   const exchange = async (id: number, write: () => Promise<void>) => {
     if (pending || stopped) throw invalid();
     signal.throwIfAborted();
-    const timer = setTimeout(cancel, project && id === 0 ? 120000 : 15000);
+    const timer = setTimeout(
+      () => {
+        pending?.reject(Error(id === 0 ? 'script_init_timeout' : 'script_request_timeout'));
+        cancel();
+      },
+      project && id === 0 ? 180000 : 15000,
+    );
     try {
       return await new Promise<string>((resolve, reject) => {
         pending = { id, resolve, reject };

@@ -4,7 +4,7 @@ Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和
 
 当前 Auto 由宿主在 Job 启动前复核范围。已验证只读、macOS 受限草稿和[受控发布](documents/README.md)可以直接执行。其他需要批准的进程由用户确认。旧模型审核只用于解释历史记录。
 
-模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,access?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
+模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,network?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
 
 当前模型历史中已有经核验的成功启动回执，且整数会话已结束、输出已读完时，省略同一 Job 的自动完成通知。显式引用、未读完的输出和缺少原回执的完成通知仍保留。原执行记录不变。
 
@@ -42,9 +42,9 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 内部和原历史前台调用保留 `execution_timeout_ms`，范围 1 至 3600000 毫秒，省略时前台路径沿原 Job 的终态结算。当前模型投影隐藏执行期限字段，公开已有的 `background` 布尔值。内部校验拒绝同时使用 `background:true` 和前台期限，零 Job 派发。内部 `shell_wait` 使用 0 至 30000 毫秒的观察期限，默认 30000 毫秒。 [前台内部路径](shell-foreground.ts)
 
-使用 `access.service: preview` 和完整命令 `kite preview dist` 在本机预览静态构建结果，可选 `--port 1024..65535`。不接受 detached、额外路径、其他工作目录和命令拼接。该命令是 Kite 工具内的受管操作，不能交给系统 Shell 解释。使用原 session_id 续读或终止。dev 服务使用 kite dev dist。离线脚本使用 kite run task.js 和可选 read_paths、write_paths。旧 network 的 preview 和 localhost 只在解码时接受。
+使用 `background:true` 和完整命令 `kite preview dist` 在本机预览静态构建结果，可选 `--port 1024..65535`。不接受 detached、额外路径、其他工作目录和命令拼接。该命令是 Kite 工具内的受管操作，不能交给系统 Shell 解释。使用原 session_id 续读或终止。dev 服务使用 kite dev dist。离线脚本使用 kite run task.js 和可选的文件操作数及排他新建重定向。旧 network 的 preview 和 localhost 只在解码时接受。
 
-[特殊需求](../shell-access.ts)经[统一解析](../shell-input.ts)进入 Job。新模型可省略 `access`，默认工作区离线。macOS 可声明 `write_paths` 和 `network`，Windows 通用进程仅提供 `network: internet`，两个平台的受管入口均支持单次公网或本机 GET、精确文件代理和回环服务。GUI 单独使用应用名，仍须真实桌面许可。旧顶层 filesystem、network 保留输入兼容，历史嵌套 permissions 只在内部解析。混用会在派发前失败。
+[特殊需求](../shell-access.ts)经[统一解析](../shell-input.ts)进入 Job。模型默认只传 cmd，宿主解析文件目标。顶层可选 network 的范围为 local、public、internet。Windows 通用进程仅提供 `network: internet`，两个平台的受管入口均支持单次公网或本机 GET、精确文件代理和回环服务。GUI 单独使用应用名，仍须真实桌面许可。旧 access 与顶层 filesystem、network 保留输入兼容，历史嵌套 permissions 只在内部解析。混用会在派发前失败。
 
 对内建 Shell 的普通命令，若确认用户在启动前拒绝，且未尝试派发，下一轮模型仍收到“未执行、不得重试或绕过”；若本次明确申请了范围，反馈同时列出申请的文件与网络范围，不重复命令或路径。这里记录的是请求，不是进程实际权限或重试许可。
 
@@ -94,10 +94,10 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 
 保留会话执行根时，模型可用普通 Shell 创建持久工作树，核实成功后逐次指定绝对 `workdir`，文件工具使用绝对路径。默认 cwd 和写入范围不变。需要自动进入时使用 `git_worktree create`。普通 Shell 不增加工作树 AST 硬拦截，无法据此承诺拦截任意程序间接创建；临时目标的实际拒绝由 Worktree Tool／worker 执行。非常危险系统级命令的现有兜底保留。
 
-kite run task.cjs 及带 read_paths 或 write_paths 的 node task.js、node task.cjs 使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。node server.js 搭配 access.service 的 dev 值通过宿主监听和管道处理 GET 与 HEAD，入口变化后按需重启常驻进程。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
+kite run task.cjs  使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。node server.js 搭配 background:true通过宿主监听和管道处理 GET 与 HEAD，入口变化后按需重启常驻进程。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
 
 kite get 只接受 network 为 local 或 public 的对应 URL。kite run 的绝对路径通过单文件代理访问，不能与联网能力混用。输出按新建语义处理。
 
-显式项目命令 `kite run main.js --project`、`vite` 和 `next dev` 使用离线只读项目副本。后两者要求 access.service 为 dev，限定入口与限制见[用户手册](../../../../docs/handbook/features/tools-and-approvals.md)。
+显式项目命令 `kite run main.js --project`、`vite` 和 `next dev` 使用离线只读项目副本。后两者要求 background:true，也可使用仅指向对应框架的 npm run dev，限定入口与限制见[用户手册](../../../../docs/handbook/features/tools-and-approvals.md)。
 
 `kite run report.py` 为独立的离线 Python 入口，输入输出沿用受管文件协议。不会自动安装解释器、包或激活虚拟环境。

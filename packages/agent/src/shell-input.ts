@@ -41,6 +41,33 @@ export function shellOperationKey(key: Json | undefined, executionId: string): s
   return typeof key === 'string' ? key : `sh_${modelIdentifier(executionId)}`;
 }
 
+export function backgroundService(cmd: string) {
+  if (/^kite preview (?:dist|public|out|build)(?: --port [0-9]{4,5})?$/u.test(cmd))
+    return 'preview' as const;
+  if (
+    /^(?:kite dev (?:dist|public|out|build)(?: --node)?|vite|next dev|node [A-Za-z0-9_][\w-]*\.c?js)(?: --port [0-9]{4,5})?$/u.test(
+      cmd,
+    ) ||
+    /^(?:npm|pnpm|bun) run dev$/u.test(cmd)
+  )
+    return 'dev' as const;
+  return undefined;
+}
+export function scriptOperands(command: string) {
+  const match = /^kite run ([A-Za-z0-9_][\w-]*\.(?:c?js|py)) (.+)$/u.exec(command);
+  if (!match || match[2]!.startsWith('--')) return;
+  const [input, output, ...more] = match[2]!.split(/(?:^| )> /u);
+  if (more.length) return;
+  const paths = input ? input.split(' ') : [];
+  if (![...paths, ...(output ? [output] : [])].every((p) => /^[\p{L}\p{N}_./:\\-]+$/u.test(p)))
+    return;
+  const access = parseAccess({
+    ...(paths.length ? { read_paths: paths } : {}),
+    ...(output ? { write_paths: [output] } : {}),
+  });
+  if (access) return { file: match[1]!, access };
+  return undefined;
+}
 export function scriptGet(command: string) {
   return /^kite run ([A-Za-z0-9_][\w-]*\.cjs) --get (https?:\/\/\S+)$/u.exec(command);
 }
@@ -120,9 +147,37 @@ export function parseShellCommandInput(
       background)
   )
     return;
-  const flat = input.filesystem !== undefined || input.network !== undefined;
+  const narrow = input.network === 'local' || input.network === 'public';
+  if (
+    narrow &&
+    (input.filesystem !== undefined ||
+      input.permissions !== undefined ||
+      input.gui !== undefined ||
+      input.access !== undefined)
+  )
+    return;
+  const flat = input.filesystem !== undefined || (!narrow && input.network !== undefined);
   if (flat && input.permissions !== undefined) return;
-  const access = input.access === undefined ? undefined : parseAccess(input.access);
+  const implicit =
+    scoped &&
+    !flat &&
+    !narrow &&
+    input.access === undefined &&
+    input.permissions === undefined &&
+    input.gui === undefined;
+  const service = implicit && background ? backgroundService(input.command) : undefined;
+  const operands = scriptOperands(input.command);
+  const access =
+    input.access !== undefined
+      ? parseAccess(input.access)
+      : narrow
+        ? parseAccess({ network: input.network! })
+        : service
+          ? { service }
+          : implicit
+            ? operands?.access
+            : undefined;
+  if (operands && (!access || JSON.stringify(access) !== JSON.stringify(operands.access))) return;
   if (
     input.access !== undefined &&
     (!access || flat || input.permissions !== undefined || input.gui !== undefined)
@@ -130,7 +185,9 @@ export function parseShellCommandInput(
     return;
   const nodeService =
     access?.service === 'dev' &&
-    /^(?:vite|next dev|node [A-Za-z0-9_][\w-]*\.c?js)(?: --port [0-9]{4,5})?$/u.test(input.command);
+    /^(?:vite|next dev|(?:npm|pnpm|bun) run dev|node [A-Za-z0-9_][\w-]*\.c?js)(?: --port [0-9]{4,5})?$/u.test(
+      input.command,
+    );
   if (
     (access?.network === 'preview' || access?.service) &&
     (input.cancellation === 'detached' ||
@@ -163,7 +220,8 @@ export function parseShellCommandInput(
       input.workdir !== undefined ||
       input.cancellation === 'detached' ||
       timeoutMs !== undefined ||
-      (!project &&
+      (!operands &&
+        !project &&
         !get &&
         !nodeScript &&
         !/^kite run [A-Za-z0-9_][\w-]*\.(?:c?js|py)$/u.test(input.command)))
