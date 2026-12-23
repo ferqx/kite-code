@@ -450,15 +450,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 expect(answers.size).toBe(scripts.length);
                 expect(cliCards.has(cli)).toBeFalse();
                 cliCards.add(cli);
-                await runtime.answerInteraction({
-                  ...identity,
-                  commandId: crypto.randomUUID(),
-                  presentationSessionId: sessionId,
-                  interactionId: card.id,
-                  expectedRevision: card.revision,
-                  answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-                });
-                continue;
+                throw Error('Unexpected generic CLI approval: ' + cli);
               }
               if (script) {
                 expect(shown).toContain(script.filename);
@@ -503,6 +495,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             JSON.stringify({
               answers: answers.size,
               extraCliApprovals: [...cliCards],
+              consoleJobs: observations
+                .filter((e) => JSON.stringify(e.reference)?.includes('offline_console'))
+                .map((e) => [e.reference, e.result]),
               issued: index,
               jobs: observations.map((e) => [
                 e.status,
@@ -551,7 +546,18 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               Buffer.from('search-needle changed'),
             ),
           ).toBeTrue();
+          expect(cliCards.size).toBe(0);
+          expect(jobs[reads.length + 2]!.reference).toMatchObject({
+            executor: 'offline_console',
+            inputs: 1,
+            outputs: 1,
+          });
           const hostJob = jobs[reads.length + 3]!;
+          expect(hostJob.reference).toMatchObject({
+            executor: 'offline_console',
+            inputs: 0,
+            outputs: 0,
+          });
           const hostOutput = await store.listExecutionOutput({
             executionId: hostJob.id,
             afterSeq: '0',

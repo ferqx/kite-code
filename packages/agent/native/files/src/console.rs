@@ -1,0 +1,112 @@
+use crate::fail;
+use kite_process_sandbox::system_image;
+use napi::{
+    Env, Result, Task,
+    bindgen_prelude::{AsyncTask, Buffer},
+};
+use napi_derive::napi;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+#[napi]
+pub fn console_digest(name: String) -> Option<String> {
+    system_image::digest(&name).ok()
+}
+
+#[napi(object)]
+pub struct ConsoleResult {
+    pub code: i32,
+    pub stdout: Buffer,
+    pub stderr: Buffer,
+    pub output: Option<Buffer>,
+    pub profile_ms: f64,
+    pub grant_ms: f64,
+    pub revoke_ms: f64,
+}
+pub struct Execution {
+    name: String,
+    digest: String,
+    args: Vec<String>,
+    inputs: Vec<(String, Vec<u8>)>,
+    output: Option<String>,
+    stop: Arc<AtomicBool>,
+}
+impl Task for Execution {
+    type Output = system_image::Completion;
+    type JsValue = ConsoleResult;
+    fn compute(&mut self) -> Result<Self::Output> {
+        system_image::execute(
+            &self.name,
+            &self.digest,
+            &self.args,
+            &self.inputs,
+            self.output.as_deref(),
+            &self.stop,
+        )
+        .map_err(|e| fail(&e))
+    }
+    fn resolve(&mut self, _: Env, value: Self::Output) -> Result<Self::JsValue> {
+        let s = value.stages;
+        Ok(ConsoleResult {
+            code: value.code,
+            stdout: value.stdout.into(),
+            stderr: value.stderr.into(),
+            output: value.output.map(Buffer::from),
+            profile_ms: s.profile.as_secs_f64() * 1000.,
+            grant_ms: s.grant.as_secs_f64() * 1000.,
+            revoke_ms: s.revoke.as_secs_f64() * 1000.,
+        })
+    }
+}
+
+#[napi]
+pub struct ConsoleExecution {
+    stop: Arc<AtomicBool>,
+    started: bool,
+}
+#[napi]
+impl ConsoleExecution {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self {
+            stop: Arc::new(AtomicBool::new(false)),
+            started: false,
+        }
+    }
+    #[napi]
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+    #[napi]
+    pub fn start(
+        &mut self,
+        name: String,
+        digest: String,
+        args: Vec<String>,
+        names: Vec<String>,
+        bytes: Vec<Buffer>,
+        output: Option<String>,
+    ) -> Result<AsyncTask<Execution>> {
+        if self.started
+            || names.len() != bytes.len()
+            || names.len() > 16
+            || bytes.iter().map(|b| b.len()).sum::<usize>() > 8 * 1024 * 1024
+        {
+            return Err(fail("invalid_process_request"));
+        }
+        self.started = true;
+        Ok(AsyncTask::new(Execution {
+            name,
+            digest,
+            args,
+            inputs: names
+                .into_iter()
+                .zip(bytes.into_iter().map(|b| b.to_vec()))
+                .collect(),
+            output,
+            stop: self.stop.clone(),
+        }))
+    }
+}

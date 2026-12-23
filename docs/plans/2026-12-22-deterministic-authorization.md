@@ -637,3 +637,13 @@ macOS 首次排队取消，随后[外部硬链接读取失败](https://github.co
 单独使用只读快照作为 cwd，首次和再次运行分别为 372.9 / 850.0、458.6 / 151.5、托管 macOS 82.6 / 67.5、本机 323.8 / 55.9 毫秒。Server 2022 再次运行中创建 Profile 占 567.4 毫秒，ACL 授予和撤销共 196.8 毫秒，复用仍有长尾。四个环境都验证相对路径读取、新增和覆盖拒绝、同一份资源再次执行。此用例不经过审批层，不能代表默认 Shell 耗时。
 
 实际 Shell 夹具中每个 Windows 后端各发出 25 次调用，6 张预设卡之外仍有 2 张普通 CLI 卡。两种后端在两代 Server 的 tar.exe 和 hostname.exe 均由测试回答，额外 8 次均计为打断。不能据此宣称普通程序已自动接管。本机通过 9 项原生测试、两组 29 和 179 项工作流测试及独立迁移候选包诊断，原路径 Shell 在 1025 个文件中运行时选择两项。另跑的 46 项定向回归有重叠，不累加。
+
+## 26. 默认 Shell 在授权目录中执行
+
+优先使用原目录与已有工具链，操作系统在打开对象时裁决。不能证明整棵树、子进程和网络边界时只映射已经授权的资源。只能在映射也不可用时使用必要的单独副本。暂停通用 VFS、专用依赖存储和按语言或框架推导权限。此前快照仅作为受限后备和独立对照，禁止将缺少文件的视图标为完整工作区。
+
+- [Codex 启动准备](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/spawn_prep.rs) 按工作区根匹配能力 SID、生成受限令牌并处理受保护路径。[独立初始化](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/setup_provisioning.rs) 与逐命令执行分离。Kite 已有工作区账本、受限令牌与 Job Object，但离线环境变量不构成网络隔离，不能由此移除普通进程的确认。
+- [Anthropic sandbox-runtime 的 macOS 后端](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/macos-sandbox-utils.ts) 用 Seatbelt 表达宿主路径规则，代理由宿主管理。沿用 Kite 的原路径规则、端点持有和任务认证。
+- 首批在 Windows 默认 Auto 实际派发中接入受限单进程。仅处理能固定系统映像、字面参数、有限普通文件与新建目标的短前台调用。以 AppContainer 阻断外联，限制子进程，由 Files 复核明确操作数并只发布成功的新文件。不能确认时保留原裁决，已启动后禁止降级重放。两代 Server 上 PowerShell 和 Git Bash 的两条普通 CLI 总计 8 次新增审批须降至 0。检查实际执行器、输出、越界拒绝与取消。
+- 原工作区默认路径另行验证受限身份与网络强制边界。首次初始化只检查能力及准备必要的身份。项目授权按根身份、保护项和权限版本复核。逐命令只取最小令牌、受控环境与独立 Job。撤权先停止树再移除能力并检查账本。专用账户和 [WFP](https://learn.microsoft.com/en-us/windows/win32/fwp/windows-filtering-platform-start-page) 涉及系统权限、部署和卸载恢复，在未获系统级授权时不安装、不改变主机防火墙。保留 Win10 19045 和现有 AppContainer 退路。
+- 三平台区分独立库和产品派发。记录扫描、复制、冷暖开销、审批、文件监听、既有依赖和服务生命周期。未覆盖的原工作区及桌面能力不计为通过。

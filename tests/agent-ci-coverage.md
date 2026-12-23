@@ -63,3 +63,5 @@ TUI 专项旅程和界面回归移出 Required 的独立分片与 Linux 默认�
 平台原生探针在两个 Windows Server 与 macOS 15 上编译[独立原生程序](../native/process-sandbox/tests/fixture/client.rs)并运行[通用进程契约](../native/process-sandbox/tests/process.rs)。同机对照读取相同数据，记录原生耗时、隔离执行、复核与回收。此层不经过模型或审批派发。
 
 通用进程原生探针同时核对受限输出、消费者断开、大输入超时、资源身份和失败后的再次调用。默认 Shell 分开测试 macOS 原路径读取和 Windows PowerShell、Git Bash 下的实际 CLI 调用，保留原审批样例。
+
+Windows Auto Shell dispatch 在两代 Server、两种后端分别检查普通单程序执行的真实回执、产物和输出。额外审批立即失败，不自动代答。

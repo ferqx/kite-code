@@ -67,7 +67,35 @@ export function processLoopback(address: { address: string; port: number }) {
     throw Error('invalid_loopback_endpoint');
   return load().processLoopback(address.address, address.port);
 }
+export function consoleDigest(name: string) {
+  return load().consoleDigest?.(name);
+}
+export function consoleExecution() {
+  const Execution = load().ConsoleExecution;
+  if (!Execution) throw Error('console_unavailable');
+  return new Execution();
+}
 interface Binding {
+  consoleDigest?(name: string): string | null;
+  ConsoleExecution?: new () => {
+    stop(): void;
+    start(
+      name: string,
+      digest: string,
+      args: string[],
+      names: string[],
+      bytes: Buffer[],
+      output?: string,
+    ): Promise<{
+      code: number;
+      stdout: Buffer;
+      stderr: Buffer;
+      output?: Buffer;
+      profileMs: number;
+      grantMs: number;
+      revokeMs: number;
+    }>;
+  };
   processDirectoryFilters(roots: string[]): string;
   processTunnelHost(authority: string): string;
   processProxyRule(port: number): string;

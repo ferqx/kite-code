@@ -30,6 +30,20 @@ pub fn run(
     stop: &AtomicBool,
     stats: &mut Stages,
 ) -> Result<(Outcome, Duration, Duration)> {
+    launch(exe, Some(data), None, cwd, env, req, pipes, stop, stats)
+}
+
+pub(super) fn launch(
+    exe: &Path,
+    data: Option<&Path>,
+    output: Option<&Path>,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    req: &Invocation,
+    pipes: streams::Pipes,
+    stop: &AtomicBool,
+    stats: &mut Stages,
+) -> Result<(Outcome, Duration, Duration)> {
     let start = Instant::now();
     let name = format!("kitecode.{}", nonce()?);
     let profile = TransientStrictAppContainerProfile::create(strict_profile_plan(
@@ -38,13 +52,21 @@ pub fn run(
     )?)?;
     stats.profile = start.elapsed();
     let grant = Instant::now();
-    let mut lease = StrictAppContainerAclLease::resources(
-        &profile,
-        path(exe.parent().unwrap())?,
-        path(data)?,
-        path(cwd)?,
-        req.writable,
-    )?;
+    let mut lease = if let Some(data) = data {
+        StrictAppContainerAclLease::resources(
+            &profile,
+            path(exe.parent().unwrap())?,
+            path(data)?,
+            path(cwd)?,
+            req.writable,
+        )?
+    } else {
+        StrictAppContainerAclLease::private_operands(
+            &profile,
+            path(cwd)?,
+            output.map(path).transpose()?,
+        )?
+    };
     stats.grant = grant.elapsed();
     let image = path(exe)?;
     let args = std::iter::once(image)

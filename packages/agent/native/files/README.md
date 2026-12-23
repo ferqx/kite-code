@@ -77,3 +77,5 @@ Windows 批次可以接收与叶子一一对应的上轮元数据标识。仅当
 Node-API 同时提供受信宿主的目录过滤器与回环端点检查，来自 native/process-policy。入口不接受程序文本和授权选择。生成清单时一并记录共享来源。
 
 processTunnelHost 只检查 CONNECT 目标并返回规范化主机名，不查 DNS 或发起连接。
+
+Windows 伴随组件额外导出一次性的 ConsoleExecution。受信宿主在异步工作线程提交有限输入并通过同一实例取消。构建清单覆盖依赖的 Rust 执行库和 Windows Runner 源码。

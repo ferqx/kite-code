@@ -321,3 +321,5 @@ Windows 项目与解释器槽通过 WindowsPathSecurity 排他创建用户独占
 默认 macOS Shell 的目录规则和精确代理端口由共享 Rust 策略生成。授权根身份仍由宿主与 guardian 复核。受管预览与公网 CONNECT 代理在发布前验证实际 127.0.0.1 绑定及非特权端口，失败关闭。独立部署 Shell 时须包含来自同一次构建的 native/files 伴随组件与清单。
 
 CONNECT 在 DNS 前通过共享 Rust 入口校验 ASCII 域名与固定端口，宿主复核全部解析结果后连接数字地址。预览绑定后、启动处理程序前检查实际回环端点和取消状态。
+
+Windows 受限控制台调用由 [direct-process](../permissions/direct-process.ts) 组装。现有 Shell Job 负责观察、取消和输出，程序不能选择宿主写入路径。独立私有目录中的成功输出只按原授权创建新文件，退出失败不回放。

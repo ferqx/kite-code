@@ -77,6 +77,7 @@ import {
 } from '../tools/git-worktree/startup-gate';
 import * as winComputer from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
+import { directPlanner, startDirectJob } from './direct-process';
 import { createDocumentDelivery } from './document-delivery';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { macosGitCandidates } from './macos-git';
@@ -123,7 +124,6 @@ import {
 } from './shell-review-worktree';
 import { createShellRiskPreparer } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
-import { createTextJob, textPlanner } from './text-sandbox';
 import { windowsReadSequence } from './windows-read-pair';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
 import { workerEnvironment } from './worktree-worker-environment';
@@ -769,7 +769,9 @@ export async function createShellConfiguration(input: {
       );
       return resolveDirectory(scratch.directory(session, cwd, parent).root.canonical);
     };
-    const textPlan = textPlanner(
+    const directPlan = directPlanner(
+      !!windows,
+      host?.controlBase,
       cwd,
       !!powerShell,
       riskOptions.protectedPaths,
@@ -789,7 +791,7 @@ export async function createShellConfiguration(input: {
       classified: Awaited<ReturnType<typeof commandPolicy.classify>> | undefined,
       verifiedRead: BoundReadLaunch | undefined,
       delivery = { proof: documents.inspect(value, directory.path) },
-      text = textPlan(value, directory),
+      direct = directPlan(value, directory),
       parents = managedShell(value) ? [] : creationParents(value.access),
       preview = managedShell(value) ? previewFor(value.command, value.access) : undefined,
     ) {
@@ -807,7 +809,7 @@ export async function createShellConfiguration(input: {
             command: value.command,
             ...(value.access ? { access: value.access, parents } : {}),
             ...documents.fingerprint(delivery.proof),
-            ...(text ? { text } : {}),
+            ...(direct ? ('digest' in direct ? { console: direct } : { text: direct }) : {}),
             ...(preview ? { preview } : {}),
             ...(verifiedRead && (!windows || verifiedRead.steps)
               ? { verifiedRead: verifiedRead.command }
@@ -1257,16 +1259,21 @@ export async function createShellConfiguration(input: {
               const denial = powerShellScopeDenial(classified.powerShell, executionScope(context));
               if (denial) throw new AgentError(denial);
             }
-            const text = textPlan(parsed, directory);
+            const direct = directPlan(
+              parsed,
+              directory,
+              !!windows &&
+                acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto'),
+            );
             const scope = executionScope(
               context,
-              !!native && (!!text || !!confinedBashCompatibility),
+              !!native && (!!direct || !!confinedBashCompatibility),
             );
             if (parsed.gui !== (scope.gui === true))
               throw new AgentError('macos_gui_shell_approval_required');
             const confinedNative =
               native &&
-              (text || confinedBashCompatibility) &&
+              (direct || confinedBashCompatibility) &&
               defaultShellScope(scope) &&
               acceptedScopeLeaves(context, 'shell.command').some(
                 (leaf) =>
@@ -1313,7 +1320,7 @@ export async function createShellConfiguration(input: {
                 classified,
                 verifiedRead,
                 delivery,
-                text,
+                direct,
                 parents,
               );
               verifyShellDigest(context, digest);
@@ -1321,11 +1328,11 @@ export async function createShellConfiguration(input: {
 
             context.signal.throwIfAborted();
             if (
-              text &&
+              direct &&
               defaultShellScope(scope) &&
               acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto')
             )
-              return createTextJob(job, context, cwd, text, handleOwners);
+              return startDirectJob(job, context, cwd, direct, handleOwners);
             let staged: StagedBash | undefined;
             let launch = read;
             if (native && confinedNative) {
@@ -1849,10 +1856,10 @@ export async function createShellConfiguration(input: {
           ? plan
           : defaultShellScope(value.executionScope) &&
             readOnlySearchCommand(classified, shell.path, searchAsset.path);
-        const text = textPlan(value, directory);
+        const direct = directPlan(value, directory, policy?.mode === 'auto');
         const nativeAutoConfined =
           native &&
-          (text || confinedBashCompatibility) &&
+          (direct || confinedBashCompatibility) &&
           host &&
           request.kind === 'job' &&
           policy?.mode === 'auto' &&
@@ -1865,7 +1872,7 @@ export async function createShellConfiguration(input: {
             classified,
             plan,
             undefined,
-            text,
+            direct,
           ),
           ...(host &&
           windows &&
@@ -1880,7 +1887,7 @@ export async function createShellConfiguration(input: {
             : {}),
           ...(policy?.mode === 'auto' &&
           request.kind === 'job' &&
-          (text ||
+          (direct ||
             (host &&
               !windows &&
               scratch &&

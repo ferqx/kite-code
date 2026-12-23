@@ -16,6 +16,8 @@ mod backend;
 mod backend;
 
 mod directory;
+#[cfg(windows)]
+pub mod system_image;
 pub use directory::ReadDirectory;
 mod streams;
 pub use streams::{Chunk, Stream, Streams};

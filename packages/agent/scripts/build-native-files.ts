@@ -89,6 +89,16 @@ export async function buildNativeFiles(outdir: string) {
   const sources = [
     '../../../../native/process-policy/Cargo.toml',
     '../../../../native/process-policy/src/lib.rs',
+    ...['process-sandbox', 'windows-sandbox-runner'].flatMap((name) => {
+      const root = '../../../../native/' + name;
+      return [
+        root + '/Cargo.toml',
+        ...readdirSync(join(crate, root, 'src'))
+          .filter((path) => path.endsWith('.rs'))
+          .sort()
+          .map((path) => root + '/src/' + path),
+      ];
+    }),
     'Cargo.toml',
     'Cargo.lock',
     'rust-toolchain.toml',

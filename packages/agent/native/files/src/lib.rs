@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod console;
 mod preview;
 mod sandbox;
 

@@ -91,3 +91,28 @@ for (const powershell of [false, true])
       }
     },
   );
+
+test('literal console dispatch neither expands shell syntax nor grants implicit paths', async () => {
+  const { operands } = await import('../../../src/permissions/direct-process');
+  expect(operands('unknown-tool.exe -abc new.data source.txt')?.files).toEqual([
+    'new.data',
+    'source.txt',
+  ]);
+  expect(operands('another.exe')?.args).toEqual([]);
+  for (const command of [
+    'tool.exe --x=1',
+    'tool.exe file.txt; calc',
+    'tool.exe file.txt | other.exe',
+    'tool.exe ..\\outside.txt',
+    'tool.exe .env',
+    'tool.exe aux.txt',
+    'tool.exe file.txt:stream',
+    'tool.exe A.txt a.txt',
+    'tool.exe $HOME',
+    'tool.exe %USERPROFILE%',
+    'tool.exe a.txt\n',
+    './tool.exe',
+    'tool.exe file.txt > out.bin',
+  ])
+    expect(operands(command)).toBeUndefined();
+});

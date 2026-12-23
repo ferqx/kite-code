@@ -209,6 +209,25 @@ impl<'a> StrictAppContainerAclLease<'a> {
         Self::grant(profile, roots.map(|p| (p, GENERIC_READ | GENERIC_EXECUTE)))
     }
 
+    /// Never propagate a package SID onto a system binary or its parent.
+    /// Grant only the fresh private working directory and optional output file.
+    pub fn private_operands(
+        profile: &'a TransientStrictAppContainerProfile,
+        cwd: &str,
+        output: Option<&str>,
+    ) -> Result<Self, String> {
+        match output {
+            Some(file) => Self::grant(
+                profile,
+                [
+                    (cwd, GENERIC_READ),
+                    (file, GENERIC_READ | crate::job::GENERIC_WRITE),
+                ],
+            ),
+            None => Self::grant(profile, [(cwd, GENERIC_READ)]),
+        }
+    }
+
     /// A prepared image is executable. Data and disposable output directories
     /// receive no execute, delete-root or DACL modification privilege.
     pub fn resources(
