@@ -15,7 +15,7 @@ import {
   verifyLaunchIdentities,
 } from './launch-identity';
 import { materialize, type NodeProject, sendProject, verifiedStore } from './node-project';
-import { checkoutProject } from './project-lease';
+import { checkoutProject, macProjectLease } from './project-lease';
 import { networkGuest, type ScriptNetwork, scriptBroker } from './script-network';
 import { confinedProfile } from './seatbelt';
 import type { ScriptEngine } from './static-preview';
@@ -249,8 +249,15 @@ export async function runMac(
   vfs = false,
 ) {
   const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-node-')));
+  let lease: Awaited<ReturnType<typeof macProjectLease>>;
+  let success = false;
   try {
-    if (project) await materialize(dir.canonical, project, signal);
+    if (project) {
+      if (!framework && !vfs) lease = await macProjectLease(dir, project, signal);
+      await materialize(dir.canonical, lease?.files ?? project, signal);
+      if (lease?.request.hit) verifiedStore(project, lease.request.count, lease.request.bytes);
+    }
+    signal.throwIfAborted();
     const child = macNode(node, dir, vfs ? ['--experimental-vfs', '-'] : ['-'], project, framework);
     const kill = () => {
       child.kill('SIGKILL');
@@ -279,13 +286,18 @@ export async function runMac(
               (err.status === 'fulfilled' ? err.value.slice(0, 512) : 'stderr unavailable'),
           ),
         });
+      success = true;
       return out.value;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', kill);
     }
   } finally {
-    await removeRuntimeTempAsync(dir);
+    try {
+      await lease?.finish(success && !signal.aborted);
+    } finally {
+      await removeRuntimeTempAsync(dir);
+    }
   }
 }
 
@@ -518,12 +530,20 @@ async function transport(
     };
   }
   const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-http-')));
+  let lease: Awaited<ReturnType<typeof macProjectLease>>;
   if (project)
     try {
-      await materialize(dir.canonical, project, signal);
+      if (!python && !nextDev && !vfs) lease = await macProjectLease(dir, project, signal);
+      await materialize(dir.canonical, lease?.files ?? project, signal);
+      if (lease?.request.hit) verifiedStore(project, lease.request.count, lease.request.bytes);
+      signal.throwIfAborted();
       if (nextDev) mkdirSync(join(dir.canonical, '.next'), { mode: 0o700 });
     } catch (error) {
-      await removeRuntimeTempAsync(dir);
+      try {
+        await lease?.finish(false);
+      } finally {
+        await removeRuntimeTempAsync(dir);
+      }
       throw error;
     }
   const child = macNode(
@@ -540,8 +560,12 @@ async function transport(
     python?.framework,
     nextDev,
   );
+  let closed = false;
   const end = new Promise<void>((resolve) => {
-    child.once('close', () => resolve());
+    child.once('close', () => {
+      closed = true;
+      resolve();
+    });
     child.once('error', () => resolve());
   });
   child.stdin.on('error', () => {});
@@ -558,7 +582,11 @@ async function transport(
     async close() {
       child.kill('SIGKILL');
       await end;
-      await removeRuntimeTempAsync(dir);
+      try {
+        await lease?.finish(closed);
+      } finally {
+        await removeRuntimeTempAsync(dir);
+      }
     },
   };
 }

@@ -443,11 +443,7 @@ for (const [cmd, marker] of [
             if (ready?.type !== 'output') throw Error('restart_missing_url');
             const restarted = ready.content.trim();
             const metrics = stats(phase);
-            if (
-              process.platform === 'win32' &&
-              ![...current!.keys()].some((n) => n.endsWith('.node')) &&
-              phase !== 'dependency'
-            ) {
+            if (![...current!.keys()].some((n) => n.endsWith('.node')) && phase !== 'dependency') {
               expect(metrics.copiedFiles).toBe(0);
               expect(metrics.verifiedStoreFiles).toBe(cold.copiedFiles);
             }
@@ -1291,7 +1287,7 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
           JSON.stringify({ phase, ms: Math.round(performance.now() - start), ...stats }),
         );
         const count = 161 - blocked.length;
-        if (hit && process.platform === 'win32') {
+        if (hit) {
           expect(stats.verifiedStoreFiles).toBe(count);
           expect(stats.copiedBytes).toBe(0);
           expect(stats.copiedFiles).toBe(0);
@@ -1303,6 +1299,19 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
       await launch('source', 'v2first', true);
       writeFileSync(index, "module.exports='other'");
       await launch('dependency', 'v2other', false);
+      const check = await capture();
+      const probe = await checkoutProject(check, signal);
+      expect(probe?.request.hit).toBeTrue();
+      writeFileSync(
+        join(probe!.root.canonical, 'node_modules', 'fixture', 'index.js'),
+        "module.exports='wrong'",
+      );
+      await probe!.finish(true);
+      await expect(
+        engine.evaluate("require('./main.js')", null, signal, {}, check),
+      ).rejects.toThrow();
+      expect(projectMeasurements(check)?.copiedFiles).toBe(0);
+      await launch('after-taint', 'v2other', false);
       await launch('scope', 'v2other', false, [join(dir, '4.js')]);
       const view = await capture();
       const held = await checkoutProject(view, signal);

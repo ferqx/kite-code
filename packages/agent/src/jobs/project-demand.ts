@@ -71,7 +71,7 @@ export function dependencyDemand(source: NodeProject, kind: string) {
         }
         if (
           node.type === 'Identifier' &&
-          ['eval', 'createRequire', 'require', 'module'].includes(node.name ?? '')
+          ['eval', 'createRequire', 'require'].includes(node.name ?? '')
         )
           return;
         for (const [key, child] of Object.entries(value))

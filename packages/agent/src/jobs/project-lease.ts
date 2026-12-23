@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, realpathSync } from 'node:fs';
+import { rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createProjectFiles } from '../tools/files';
 import {
   type LaunchIdentity,
   launchIdentity,
@@ -87,6 +89,7 @@ export async function checkoutProject(project: NodeProject, signal: AbortSignal)
     verifyLaunchIdentities([current.root]);
     let ended = false;
     return {
+      root: current.root,
       request: { id: current.id, digest, hit, count: records.length, bytes },
       files: hit ? sources : project,
       async finish(ok: boolean) {
@@ -115,4 +118,92 @@ export async function checkoutProject(project: NodeProject, signal: AbortSignal)
     if (slot) await removeRuntimeTempAsync(slot.root);
     throw error;
   }
+}
+
+// Verify the moved copy through the ordinary Rust Files owner, never through
+// ambient paths. An unexpected entry is rejected before reading its content.
+async function verifyMovedTree(dir: LaunchIdentity, project: NodeProject, signal: AbortSignal) {
+  const files = createProjectFiles(
+    {
+      root: dir.canonical,
+      expectedRootIdentity: { dev: dir.device, ino: dir.inode },
+      strictReads: true,
+      protectReads: true,
+    },
+    true,
+  );
+  const expected = new Set([...project.keys()].filter((p) => p.startsWith('node_modules/')));
+  const parents = new Set<string>();
+  for (const name of expected) {
+    let part = name;
+    while (part.includes('/')) {
+      part = part.slice(0, part.lastIndexOf('/'));
+      parents.add(part);
+    }
+  }
+  const pending = ['node_modules'];
+  try {
+    while (pending.length) {
+      signal.throwIfAborted();
+      const folder = pending.pop()!;
+      const names: string[] = [];
+      const entries = files.projectEntries(folder);
+      if (!entries.length) throw Error('project_store_invalid');
+      for (const entry of entries) {
+        const path = folder + '/' + entry.name;
+        if (entry.kind === 'directory' && parents.delete(path)) pending.push(path);
+        else if (entry.kind === 'file' && expected.delete(path)) names.push(entry.name);
+        else throw Error('project_store_invalid');
+      }
+      for (let i = 0; i < names.length; i += 32) {
+        const batch = names.slice(i, i + 32);
+        const max = batch.reduce(
+          (total, name) => total + project.get(folder + '/' + name)!.length,
+          0,
+        );
+        const leaves = await files.readSiblings(folder, batch, signal, max);
+        if (leaves.length !== batch.length) throw Error('project_store_invalid');
+        for (const leaf of leaves)
+          if (Buffer.compare(leaf.bytes, project.get(leaf.path)!) !== 0)
+            throw Error('project_store_invalid');
+      }
+    }
+    if (expected.size) throw Error('project_store_invalid');
+  } finally {
+    await files.close();
+  }
+}
+export async function macProjectLease(
+  dir: LaunchIdentity,
+  project: NodeProject,
+  signal: AbortSignal,
+) {
+  const lease = await checkoutProject(project, signal);
+  if (!lease) return;
+  const live = join(dir.canonical, 'node_modules');
+  const saved = join(lease.root.canonical, 'node_modules');
+  if (lease.request.hit) {
+    try {
+      await rename(saved, live);
+      await verifyMovedTree(dir, project, signal);
+    } catch (error) {
+      await lease.finish(false);
+      throw error;
+    }
+  }
+  return {
+    ...lease,
+    async finish(ok: boolean) {
+      let moved = false;
+      try {
+        if (ok) {
+          verifyLaunchIdentities([lease.root, dir]);
+          await rename(live, saved);
+          moved = true;
+        }
+      } finally {
+        await lease.finish(moved);
+      }
+    },
+  };
 }
