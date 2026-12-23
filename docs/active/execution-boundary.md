@@ -405,3 +405,7 @@ TUI 的 `/permissions` 只用于选择 interaction mode，不显示或授予 pro
 事件入口重新验证 Full-qualified sandbox；失败时不改变 Runtime authorization 或 interaction mode。
 > 路径同步：执行边界引用当前无版本命名的 runtime state/store 文件；格式版本继续作为数据 metadata。
 > Capability boundary synchronization: sandbox recovery now imports capability digest helpers through the Builtin capability subpath rather than the root barrel.
+
+## 受管脚本的执行边界
+
+[受管任务](../../packages/agent/src/jobs/static-preview.ts)按授权快照核对运行时和目标。Windows 常驻 HTTP 处理器与单次脚本均由独立 Rust 入口在 AppContainer 内启动。宿主保留监听套接字和文件句柄，解释器不能通过管道申请新能力。单次脚本必须有停止证明方可发布结果。服务停止和入口重载等待原进程结束。没有确认清理时保留未知状态，不改用普通 Shell。开发任务的成功不构成完整生产平台资格。

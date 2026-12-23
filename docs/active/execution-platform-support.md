@@ -121,7 +121,9 @@ production verdict。受限 backend=none 时只显示该 backend 的 unsupported
 verdict 或 D-04 空支持集。prepared consumer 因此只把 `off`/受限 filesystem 当成需要 enforcement evidence
 的限制，不把已批准的 development `allow_all` 伪装成 allowlist/full-access qualification；静态
 `backendCapabilities.network.allowlist` 与 `filesystem.full_access` 仍保持 `unsupported`。[Agent Note 0088](../../.agents/notes/implemented/simplification/2026-08-08-remove-windows-appcontainer-backend.md) 已删除
-AppContainer、private staging 与 repository reconciliation。
+旧 Shell 的 AppContainer、private staging 与 repository reconciliation。
+
+[离线 Node 入口](../../native/windows-sandbox-runner/src/isolated_node.rs)为受管脚本和 HTTP 开发服务单独创建零网络能力的 AppContainer，不恢复旧 Shell 后端。macOS 在 Seatbelt 中运行同一单文件任务。单次 GET、外部文本文件和本机监听均由宿主执行，不改变一般进程的能力声明或生产准入结论。
 
 ### Unified startup downgrade
 

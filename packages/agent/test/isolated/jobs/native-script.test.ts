@@ -108,3 +108,25 @@ nativeTest(
   },
   30000,
 );
+
+nativeTest(
+  'Native services release each process before starting the next one',
+  async () => {
+    const runtime = engine();
+    for (let turn = 0; turn < 3; turn++) {
+      const service = await runtime.openService!(
+        'let n=0;module.exports=(req,res)=>res.end(JSON.stringify(++n))',
+        new AbortController().signal,
+      );
+      try {
+        expect(await service.request({ method: 'GET', path: '/api', query: '' })).toBe('1');
+      } finally {
+        await service.close();
+      }
+      await expect(
+        Promise.resolve().then(() => service.request({ method: 'GET', path: '/api', query: '' })),
+      ).rejects.toThrow();
+    }
+  },
+  45000,
+);

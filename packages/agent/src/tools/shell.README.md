@@ -44,7 +44,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 使用 `access.service: preview` 和完整命令 `kite preview dist` 在本机预览静态构建结果，可选 `--port 1024..65535`。不接受 detached、额外路径、其他工作目录和命令拼接。该命令是 Kite 工具内的受管操作，不能交给系统 Shell 解释。使用原 session_id 续读或终止。dev 服务使用 kite dev dist。离线脚本使用 kite run task.js 和可选 read_paths、write_paths。旧 network 的 preview 和 localhost 只在解码时接受。
 
-[特殊需求](../shell-access.ts)经[统一解析](../shell-input.ts)进入 Job。新模型可省略 `access`，默认工作区离线。macOS 可声明 `write_paths` 和 `network`，Windows 通用进程仅提供 `network: internet`，另有独立受管预览。GUI 单独使用应用名，仍须真实桌面许可。旧顶层 filesystem、network 保留输入兼容，历史嵌套 permissions 只在内部解析。混用会在派发前失败。
+[特殊需求](../shell-access.ts)经[统一解析](../shell-input.ts)进入 Job。新模型可省略 `access`，默认工作区离线。macOS 可声明 `write_paths` 和 `network`，Windows 通用进程仅提供 `network: internet`，两个平台的受管入口均支持单次公网或本机 GET、精确文件代理和回环服务。GUI 单独使用应用名，仍须真实桌面许可。旧顶层 filesystem、network 保留输入兼容，历史嵌套 permissions 只在内部解析。混用会在派发前失败。
 
 对内建 Shell 的普通命令，若确认用户在启动前拒绝，且未尝试派发，下一轮模型仍收到“未执行、不得重试或绕过”；若本次明确申请了范围，反馈同时列出申请的文件与网络范围，不重复命令或路径。这里记录的是请求，不是进程实际权限或重试许可。
 
@@ -94,6 +94,6 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 
 保留会话执行根时，模型可用普通 Shell 创建持久工作树，核实成功后逐次指定绝对 `workdir`，文件工具使用绝对路径。默认 cwd 和写入范围不变。需要自动进入时使用 `git_worktree create`。普通 Shell 不增加工作树 AST 硬拦截，无法据此承诺拦截任意程序间接创建；临时目标的实际拒绝由 Worktree Tool／worker 执行。非常危险系统级命令的现有兜底保留。
 
-kite run task.cjs 使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。node server.js 搭配 access.service 的 dev 值通过宿主监听和管道处理 GET 与 HEAD，入口变化后按需重启常驻进程。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
+kite run task.cjs 及带 read_paths 或 write_paths 的 node task.js、node task.cjs 使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。node server.js 搭配 access.service 的 dev 值通过宿主监听和管道处理 GET 与 HEAD，入口变化后按需重启常驻进程。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
 
 kite get 只接受 network 为 local 或 public 的对应 URL。kite run 的绝对路径通过单文件代理访问，不能与联网能力混用。输出按新建语义处理。

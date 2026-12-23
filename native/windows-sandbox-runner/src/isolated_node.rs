@@ -186,10 +186,17 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
         job::child_exit_code(p.process_handle()).map_err(|_| "isolated_exit_unknown".into())
     });
     let stopped = job::terminate_job_and_confirm(owner, 5000);
+    // A Job count of zero and the process object's signalled state are
+    // independent observations. Wait for both before revoking access.
+    let exited = child.as_ref().is_err()
+        || child.as_ref().is_ok_and(|p| unsafe {
+            windows::Win32::System::Threading::WaitForSingleObject(p.process_handle(), 5000)
+                == windows::Win32::Foundation::WAIT_OBJECT_0
+        });
     drop(child);
     unsafe { CloseHandle(owner) }.map_err(|_| "isolated_job_close_failed")?;
     cancel.stop_and_join()?;
-    if !stopped.confirmed() {
+    if !stopped.confirmed() || !exited {
         return Err("isolated_stop_unknown".into());
     }
     let delivered = feed.join();
@@ -229,7 +236,30 @@ pub(super) fn run() -> Result<(), String> {
     fs::create_dir(&root).map_err(|_| "isolated_temp_failed")?;
     let serving = req.service;
     let result = execute(req, &root, &name);
-    fs::remove_dir_all(&root).map_err(|_| "isolated_cleanup_failed")?;
+    // Only release the known disposable artifacts. A newly introduced
+    // entry must prevent success, never trigger recursive deletion.
+    let remove = |path: &Path, directory: bool| -> Result<(), String> {
+        for delay in [0, 25, 75, 150, 300, 600] {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            let removed = if directory {
+                fs::remove_dir(path)
+            } else {
+                fs::remove_file(path)
+            };
+            match removed {
+                Ok(()) => return Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(err) if matches!(err.raw_os_error(), Some(5 | 32 | 33 | 145)) => continue,
+                Err(_) => break,
+            }
+        }
+        Err("isolated_cleanup_failed".into())
+    };
+    remove(&root.join("bin").join("node.exe"), false)?;
+    for part in ["bin", "work", "temp"] {
+        remove(&root.join(part), true)?;
+    }
+    remove(&root, true)?;
     let receipt = result?;
     if !serving {
         println!("{}", receipt);

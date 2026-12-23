@@ -34,6 +34,11 @@ function frameFor(value: unknown) {
   bytes.copy(frame, 4);
   return frame;
 }
+async function sendFrame(owner: Awaited<ReturnType<typeof ownedRunner>>, frame: Buffer) {
+  for (let offset = 0; offset < frame.length; offset += 524288)
+    await owner.writeStdin(frame.subarray(offset, offset + 524288));
+}
+
 async function ownedRunner(runner: LaunchIdentity) {
   const temp = realpathSync.native(tmpdir());
   const { SystemRoot, SystemDrive } = process.env;
@@ -82,7 +87,7 @@ async function runWindows(
   }
   try {
     signal.throwIfAborted();
-    await child.writeStdin(frame);
+    await sendFrame(child, frame);
     const exit = await child.exited;
     const [out, err] = await reads;
     if (exit !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled')
@@ -284,11 +289,13 @@ export interface NativeService {
 async function transport(node: LaunchIdentity, runner?: LaunchIdentity) {
   if (runner) {
     const owner = await ownedRunner(runner);
+    const diagnostics = collect(owner.stderr, 4096).catch(() => '');
     return {
       stdout: owner.stdout,
-      stderr: owner.stderr,
+      stderr: undefined,
       load: (source: string) =>
-        owner.writeStdin(
+        sendFrame(
+          owner,
           frameFor({ node: node.canonical, digest: node.digest, source, service: true }),
         ),
       send: (value: unknown) => owner.writeStdin(frameFor(value)),
@@ -298,10 +305,15 @@ async function transport(node: LaunchIdentity, runner?: LaunchIdentity) {
           await owner.endStdin().catch(() => {});
           const exit = await owner.exited;
           const stopped = await owner.stop({ graceMs: 0 });
+          const diagnostic = await diagnostics;
           await owner.close();
           const final = owner.readEvidence();
-          if (exit !== 0 || !stopped.job.treeStopped || !final.closed || final.closeUnknown)
-            throw Error('script_cleanup_unknown');
+          if (exit !== 0 || !stopped.job.treeStopped || !final.closed || final.closeUnknown) {
+            const reason = /^kite-windows-runner: ([a-z_]+)/u.exec(diagnostic)?.[1] ?? 'no_receipt';
+            throw Error('script_cleanup_unknown', {
+              cause: Error('runner exit ' + exit + ' ' + reason),
+            });
+          }
         } finally {
           clearTimeout(timer);
         }
@@ -389,7 +401,7 @@ async function openService(
     }
   };
   void read().then(cancel, cancel);
-  void collect(io.stderr, 4096).catch(cancel);
+  if (io.stderr) void collect(io.stderr, 4096).catch(cancel);
   const exchange = async (id: number, write: () => Promise<void>) => {
     if (pending || stopped) throw invalid();
     signal.throwIfAborted();
