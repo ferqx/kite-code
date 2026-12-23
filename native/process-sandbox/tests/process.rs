@@ -241,3 +241,52 @@ fn cancelled_preparation_and_failed_launch_do_not_poison_new_grants() {
     );
     fresh.close().unwrap();
 }
+
+#[test]
+fn bounded_bidirectional_streams() {
+    use kite_process_sandbox::{Stream, Streams};
+    use std::sync::Mutex;
+    let input = vec![b'x'; 200_000];
+    let stop = AtomicBool::new(false);
+    let args = ["streams".to_owned()];
+    let env = BTreeMap::new();
+    for budget in [input.len() + 6, 1024] {
+        let mut r = prepare("pipes", 4);
+        let output = Mutex::new((Vec::new(), Vec::new()));
+        let response = r.execute_stream(
+            Invocation {
+                scope: "pipes",
+                args: &args,
+                cwd: Path::new("."),
+                env: &env,
+                writable: false,
+                children: Children::Deny,
+                network: Network::Offline,
+                timeout: Duration::from_secs(10),
+                cancel: &stop,
+            },
+            Streams {
+                input: &input,
+                output_limit: budget,
+                output: &|kind, bytes| {
+                    let mut data = output.lock().unwrap();
+                    match kind {
+                        Stream::Stdout => data.0.extend_from_slice(bytes),
+                        Stream::Stderr => data.1.extend_from_slice(bytes),
+                    };
+                    true
+                },
+            },
+        );
+        let (out, err) = output.into_inner().unwrap();
+        assert_eq!(out.len() + err.len(), budget);
+        if budget == 1024 {
+            assert_eq!(response.unwrap_err(), "output_limit")
+        } else {
+            assert_eq!(response.unwrap().outcome, Outcome::Exit(0));
+            assert_eq!(out, input);
+            assert_eq!(err, b"notice");
+        }
+        r.close().unwrap();
+    }
+}

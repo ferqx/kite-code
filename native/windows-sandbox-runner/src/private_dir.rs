@@ -38,8 +38,11 @@ fn user() -> Result<PSID, String> {
         .map_err(Clone::clone)?;
     Ok(PSID(bytes.as_ptr().cast_mut().cast()))
 }
-pub fn create(path: &Path) -> Result<(), String> {
-    crate::baseline::require_windows_10_22h2_or_later()?;
+fn with_security<T>(
+    path: &Path,
+    root: bool,
+    create: impl FnOnce(PCWSTR, &SECURITY_ATTRIBUTES) -> Result<T, String>,
+) -> Result<T, String> {
     let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
     if !path.is_absolute() || name.contains(&0) {
         return Err("private_path_invalid".into());
@@ -49,9 +52,13 @@ pub fn create(path: &Path) -> Result<(), String> {
     unsafe { ConvertSidToStringSidW(user()?, &mut text) }.map_err(|_| "private_sid_string")?;
     let _text = Local(HLOCAL(text.0.cast()));
     let sid = unsafe { text.to_string() }.map_err(|_| "private_sid_string")?;
-    let descriptor: Vec<u16> = format!("O:{sid}D:P(A;OICI;FA;;;{sid})\0")
-        .encode_utf16()
-        .collect();
+    let descriptor: Vec<u16> = (if root {
+        format!("O:{sid}D:P(A;OICI;FA;;;{sid})\0")
+    } else {
+        format!("O:{sid}\0")
+    })
+    .encode_utf16()
+    .collect();
     let mut sd = PSECURITY_DESCRIPTOR::default();
     unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -68,13 +75,66 @@ pub fn create(path: &Path) -> Result<(), String> {
         lpSecurityDescriptor: sd.0,
         ..Default::default()
     };
-    unsafe { CreateDirectoryW(PCWSTR(name.as_ptr()), Some(&attributes)) }
-        .map_err(|_| "private_create_failed")?;
+    create(PCWSTR(name.as_ptr()), &attributes)
+}
+fn directory(path: &Path, root: bool) -> Result<(), String> {
+    with_security(path, root, |name, attributes| {
+        unsafe { CreateDirectoryW(name, Some(attributes)) }
+            .map_err(|_| "private_create_failed".to_owned())
+    })
+}
+pub fn create(path: &Path) -> Result<(), String> {
+    crate::baseline::require_windows_10_22h2_or_later()?;
+    directory(path, true)?;
     let result = crate::resource_handle::checked_file(path, true, 0).and_then(|f| verify(&f, true));
     if result.is_err() {
         let _ = std::fs::remove_dir(path);
     }
     result
+}
+/// Only for descendants of a freshly created private root. An explicit
+/// owner is necessary even when the token's default owner is a group.
+pub fn directories(root: &Path, path: &Path) -> Result<(), String> {
+    let mut here = root.to_owned();
+    for part in path
+        .strip_prefix(root)
+        .map_err(|_| "private_scope")?
+        .components()
+    {
+        let std::path::Component::Normal(leaf) = part else {
+            return Err("private_component".into());
+        };
+        here.push(leaf);
+        if !here.try_exists().map_err(|_| "private_directory_unknown")? {
+            directory(&here, false)?;
+        }
+        let _pin = crate::resource_handle::checked_file(&here, true, 0)?;
+    }
+    Ok(())
+}
+pub fn new_file(path: &Path) -> Result<File, String> {
+    use std::os::windows::io::FromRawHandle;
+    use windows::Win32::{
+        Foundation::GENERIC_WRITE,
+        Storage::FileSystem::{CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE},
+    };
+    with_security(path, false, |name, attributes| {
+        let handle = unsafe {
+            CreateFileW(
+                name,
+                GENERIC_WRITE.0,
+                FILE_SHARE_NONE,
+                Some(attributes),
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+        }
+        .map_err(|_| "private_file_create")?;
+        let file = unsafe { File::from_raw_handle(handle.0) };
+        verify(&file, false)?;
+        Ok(file)
+    })
 }
 pub fn verify(file: &File, private_root: bool) -> Result<(), String> {
     let mut owner = PSID::default();
@@ -141,7 +201,8 @@ mod tests {
         create(&root).unwrap();
         assert!(create(&root).is_err());
         let child = root.join("child");
-        std::fs::create_dir(&child).unwrap();
+        directories(&root, &child).unwrap();
+        new_file(&child.join("payload")).unwrap();
         let pin = crate::resource_handle::checked_file(&child, true, 0).unwrap();
         assert!(verify(&pin, true).is_err());
         drop(pin);

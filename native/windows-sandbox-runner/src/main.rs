@@ -654,7 +654,8 @@ fn execute_restricted_token_invocation(
         ShellRuntime::Bash => build_bash_command_line(shell_path, &request.command_line),
         ShellRuntime::PowerShell => (build_powershell_command_line(shell_path), false),
     };
-    let child = if let Some(token) = token.as_ref() {
+    use kite_windows_runner::process::{Identity, Launch};
+    let identity = if let Some(token) = token.as_ref() {
         let expected_capabilities = if approved_filesystem {
             std::slice::from_ref(cleanup.approved_filesystem_guard().ok_or_else(|| {
                 "restricted_token_protected_guard_invalid: approved guard missing".to_string()
@@ -662,31 +663,18 @@ fn execute_restricted_token_invocation(
         } else {
             cleanup.capabilities()
         };
-        restricted_token::spawn_restricted_in_job(
-            token,
-            expected_capabilities,
-            job,
-            shell_path,
-            &command_line,
-            &request.cwd,
-            &env_block,
-            stdin_read,
-            stdout_write,
-            stderr_write,
-        )
+        Identity::Restricted(token, expected_capabilities)
     } else {
-        restricted_token::spawn_current_user_in_job(
-            job,
-            shell_path,
-            &command_line,
-            &request.cwd,
-            &env_block,
-            stdin_read,
-            stdout_write,
-            stderr_write,
-        )
+        Identity::ApprovedUser
+    };
+    let child = Launch {
+        image: shell_path,
+        command_line: &command_line,
+        cwd: &request.cwd,
+        environment: &env_block,
+        streams: [stdin_read, stdout_write, stderr_write],
     }
-    .map_err(|error| error.to_string())?;
+    .start(job, identity)?;
     timing.child_started_ms = Some(timing.started.elapsed().as_millis());
     drop(shell);
     runner_debug("restricted-token process launched");
@@ -1156,9 +1144,13 @@ impl CancelWatcher {
 
     fn stop_and_join(mut self) -> Result<(), String> {
         self.stop.store(true, Ordering::Release);
-        let handle = self.handle.take().expect("cancel watcher handle must exist");
+        let handle = self
+            .handle
+            .take()
+            .expect("cancel watcher handle must exist");
         handle.thread().unpark();
-        let result = handle.join()
+        let result = handle
+            .join()
             .map_err(|_| "cancel watcher panicked".to_string());
         // Drop is the sole HANDLE close owner and runs only after this join.
         result

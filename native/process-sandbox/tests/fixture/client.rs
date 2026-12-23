@@ -9,6 +9,14 @@ use std::{
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mode = args[1].as_str();
+    if mode == "streams" {
+        use std::io::{Read, Write};
+        let mut bytes = Vec::new();
+        std::io::stdin().read_to_end(&mut bytes).unwrap();
+        std::io::stderr().write_all(b"notice").unwrap();
+        std::io::stdout().write_all(&bytes).unwrap();
+        return;
+    }
     if mode == "child" {
         exit(17)
     }

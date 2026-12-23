@@ -4,9 +4,10 @@ use kite_windows_runner::{
         strict_profile_plan, StrictAppContainerAclLease, StrictAppContainerNetwork,
         TransientStrictAppContainerProfile,
     },
-    job, quote_argument,
+    job,
+    process::{Identity, Launch},
+    quote_argument,
     resource_handle::checked_file,
-    restricted_token,
 };
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows::Win32::{
@@ -19,28 +20,14 @@ pub fn pin(path: &Path, dir: bool) -> Result<File> {
 fn path(p: &Path) -> Result<&str> {
     p.to_str().ok_or_else(|| "path_encoding".into())
 }
-fn stdio() -> Result<File> {
-    let f = File::options()
-        .read(true)
-        .write(true)
-        .open("NUL")
-        .map_err(ioerr)?;
-    unsafe {
-        SetHandleInformation(
-            HANDLE(f.as_raw_handle()),
-            HANDLE_FLAG_INHERIT.0,
-            HANDLE_FLAG_INHERIT,
-        )
-    }
-    .map_err(|_| "stdio_inherit")?;
-    Ok(f)
-}
 pub fn run(
     exe: &Path,
     data: &Path,
     cwd: &Path,
     env: &BTreeMap<String, String>,
     req: &Invocation,
+    pipes: streams::Pipes,
+    stop: &AtomicBool,
 ) -> Result<(Outcome, Duration, Duration)> {
     let start = Instant::now();
     let name = format!("kitecode.{}", nonce()?);
@@ -68,7 +55,15 @@ pub fn run(
         block.extend(format!("{name}={value}\0").encode_utf16());
     }
     block.push(0);
-    let handles = [stdio()?, stdio()?, stdio()?];
+    let handles = [
+        HANDLE(pipes.stdin.as_raw_handle()),
+        HANDLE(pipes.stdout.as_raw_handle()),
+        HANDLE(pipes.stderr.as_raw_handle()),
+    ];
+    for handle in handles {
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) }
+            .map_err(|_| "stdio_inherit")?;
+    }
     let raw = job::create_job(if req.children == Children::Deny {
         1
     } else {
@@ -76,25 +71,21 @@ pub fn run(
     })
     .map_err(|e| e.to_string())?;
     let owner = unsafe { OwnedHandle::from_raw_handle(raw.0) };
-    if req.cancel.load(Ordering::Acquire) {
+    if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
         return Err("cancelled_before_spawn".into());
     }
-    let child = restricted_token::spawn_with_job_identity(
-        raw,
+    let child = Launch {
         image,
-        &args,
-        path(cwd)?,
-        &block,
-        HANDLE(handles[0].as_raw_handle()),
-        HANDLE(handles[1].as_raw_handle()),
-        HANDLE(handles[2].as_raw_handle()),
-        Some(&profile),
-    )
-    .map_err(|e| e.to_string())?;
+        command_line: &args,
+        cwd: path(cwd)?,
+        environment: &block,
+        streams: handles,
+    }
+    .start(raw, Identity::Container(&profile))?;
     let spawn = start.elapsed();
-    drop(handles);
+    drop(pipes);
     let outcome = loop {
-        if req.cancel.load(Ordering::Acquire) {
+        if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
             break Ok(Outcome::Cancelled);
         }
         if start.elapsed() >= req.timeout {

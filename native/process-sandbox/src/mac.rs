@@ -40,6 +40,8 @@ pub fn run(
     cwd: &Path,
     env: &BTreeMap<String, String>,
     req: &Invocation,
+    pipes: streams::Pipes,
+    stop: &AtomicBool,
 ) -> Result<(Outcome, Duration, Duration)> {
     let start = Instant::now();
     let mut metadata = String::new();
@@ -75,7 +77,7 @@ pub fn run(
 {writes}
 (deny network*)"#
     );
-    if req.cancel.load(Ordering::Acquire) {
+    if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
         return Err("cancelled_before_spawn".into());
     }
     let mut child = Command::new("/usr/bin/sandbox-exec")
@@ -85,16 +87,16 @@ pub fn run(
         .current_dir(cwd)
         .env_clear()
         .envs(env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdin(Stdio::from(pipes.stdin))
+        .stdout(Stdio::from(pipes.stdout))
+        .stderr(Stdio::from(pipes.stderr))
         .process_group(0)
         .spawn()
         .map_err(ioerr)?;
     let spawn = start.elapsed();
     let group = -(child.id() as i32);
     let outcome = loop {
-        if req.cancel.load(Ordering::Acquire) {
+        if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
             break Ok(Outcome::Cancelled);
         }
         if start.elapsed() >= req.timeout {

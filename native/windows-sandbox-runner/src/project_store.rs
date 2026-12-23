@@ -187,11 +187,15 @@ mod tests {
         let tree = base.join(name);
         kite_windows_runner::private_dir::create(&base).unwrap();
         fs::create_dir(&work).unwrap();
-        fs::create_dir(&tree).unwrap();
+        kite_windows_runner::private_dir::directories(&base, &tree).unwrap();
         let mut records = Vec::new();
         for i in 0..128 {
             let name = format!("{i}.js");
-            fs::write(tree.join(&name), b"x").unwrap();
+            std::io::Write::write_all(
+                &mut kite_windows_runner::private_dir::new_file(&tree.join(&name)).unwrap(),
+                b"x",
+            )
+            .unwrap();
             let hex: String = name.bytes().map(|b| format!("{b:02x}")).collect();
             records.push(format!("{hex}:{}\n", sha256_reader(&b"x"[..]).unwrap()));
         }

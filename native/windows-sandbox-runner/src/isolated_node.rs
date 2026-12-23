@@ -1,10 +1,7 @@
 //! One offline Node or Python invocation. Host requests are data, never a shell command.
 //! The guest sees only a disposable view. No profile, project or network ACLs
 //! are granted. Only the runner can issue the final cleanup receipt.
-use super::{
-    build_env_block, create_stdio, decode_frame, job, pin_executable, restricted_token,
-    CancelWatcher,
-};
+use super::{build_env_block, create_stdio, decode_frame, job, pin_executable, CancelWatcher};
 use kite_windows_runner::appcontainer_profile::{
     strict_profile_plan, StrictAppContainerAclLease, StrictAppContainerNetwork,
     TransientStrictAppContainerProfile,
@@ -117,10 +114,10 @@ fn receive_modules(root: &Path, count: usize, next_dev: bool) -> Result<(), Stri
         // Only the runner can populate this view before the guest starts.
         let parent = target.parent().ok_or("project_parent")?;
         if last_parent.as_deref() != Some(parent) {
-            fs::create_dir_all(parent).map_err(|_| "project_directory")?;
+            kite_windows_runner::private_dir::directories(root, parent)?;
             last_parent = Some(parent.to_path_buf());
         }
-        let mut file = File::create_new(target).map_err(|_| "project_create")?;
+        let mut file = kite_windows_runner::private_dir::new_file(&target)?;
         let written = std::io::copy(&mut input.by_ref().take(size as u64), &mut file)
             .map_err(|_| "project_copy")?;
         if written != size as u64 {
@@ -143,7 +140,7 @@ fn execute(
     let runtime = root.join("temp");
     let bin = root.join("bin");
     for dir in [&workspace, &runtime, &bin] {
-        fs::create_dir(dir).map_err(|_| "isolated_directory_failed")?;
+        kite_windows_runner::private_dir::directories(root, dir)?;
     }
     let checkout = Instant::now();
     let image = req
@@ -199,7 +196,10 @@ fn execute(
         let source = pin_executable(req.node, &req.digest, "node")
             .map_err(|_| "isolated_runtime_changed")?;
         let verify = start.elapsed().as_micros();
-        fs::copy(&source.path, &node).map_err(|_| "isolated_copy_failed")?;
+        let mut dest = kite_windows_runner::private_dir::new_file(&node)?;
+        let mut original = File::open(&source.path).map_err(|_| "isolated_copy_failed")?;
+        std::io::copy(&mut original, &mut dest).map_err(|_| "isolated_copy_failed")?;
+        drop(dest);
         let copied = start.elapsed().as_micros();
         let pin = pin_executable(node, &req.digest, "node").map_err(|_| "isolated_copy_changed")?;
         Ok((
@@ -307,17 +307,15 @@ fn execute(
         )
     };
     let spawn = Instant::now();
-    let child = restricted_token::spawn_with_job_identity(
-        owner,
-        exe,
-        &arguments,
+    use kite_windows_runner::process::{Identity, Launch};
+    let child = Launch {
+        image: exe,
+        command_line: &arguments,
         cwd,
-        &env,
-        handles.0,
-        handles.3,
-        handles.5,
-        Some(&profile),
-    );
+        environment: &env,
+        streams: [handles.0, handles.3, handles.5],
+    }
+    .start(owner, Identity::Container(&profile));
     let spawn_us = spawn.elapsed().as_micros();
     let running = Instant::now();
     drop((input, out, err));

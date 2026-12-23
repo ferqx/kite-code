@@ -15,6 +15,8 @@ mod backend;
 #[path = "windows.rs"]
 mod backend;
 
+mod streams;
+pub use streams::{Stream, Streams};
 pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Network {
@@ -105,6 +107,17 @@ fn relative(name: &str) -> bool {
     name.len() <= 2048 && name.split('/').count() <= 32 && name.split('/').all(component)
 }
 
+fn directories(root: &Path, path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        kite_windows_runner::private_dir::directories(root, path)
+    }
+    #[cfg(unix)]
+    {
+        let _ = root;
+        fs::create_dir_all(path).map_err(ioerr)
+    }
+}
 struct PrivateDir(PathBuf);
 impl PrivateDir {
     fn new() -> Result<Self> {
@@ -181,7 +194,8 @@ impl Resources {
         let exe = root.0.join("bin").join(program);
         let mut entries = BTreeMap::new();
         let mut prepared = Counts::default();
-        fs::create_dir(root.0.join("resources")).map_err(ioerr)?;
+        directories(&root.0, &root.0.join("resources"))?;
+        let mut created = std::collections::HashSet::new();
         let mut insert = |path: PathBuf, bytes: Vec<u8>| -> Result<()> {
             if cancel.load(Ordering::Acquire) {
                 return Err("cancelled_during_prepare".into());
@@ -191,7 +205,13 @@ impl Resources {
             if prepared.files > 12001 || prepared.bytes > 384 * 1024 * 1024 {
                 return Err("resource_limit".into());
             }
-            fs::create_dir_all(path.parent().unwrap()).map_err(ioerr)?;
+            let parent = path.parent().unwrap();
+            if created.insert(parent.to_path_buf()) {
+                directories(&root.0, parent)?;
+            }
+            #[cfg(windows)]
+            let mut file = kite_windows_runner::private_dir::new_file(&path)?;
+            #[cfg(unix)]
             let mut file = File::create_new(&path).map_err(ioerr)?;
             for chunk in bytes.chunks(65536) {
                 if cancel.load(Ordering::Acquire) {
@@ -290,6 +310,16 @@ impl Resources {
         Ok((totals, pins))
     }
     pub fn execute(&mut self, req: Invocation) -> Result<Receipt> {
+        self.execute_stream(
+            req,
+            Streams {
+                input: &[],
+                output_limit: 1024 * 1024,
+                output: &|_, _| true,
+            },
+        )
+    }
+    pub fn execute_stream(&mut self, req: Invocation, streams: Streams) -> Result<Receipt> {
         #[cfg(windows)]
         kite_windows_runner::baseline::require_windows_10_22h2_or_later()?;
         let start = Instant::now();
@@ -327,7 +357,7 @@ impl Resources {
         } else {
             work.0.join(wd)
         };
-        fs::create_dir_all(&cwd).map_err(ioerr)?;
+        directories(&work.0, &cwd)?;
         self.poisoned = true;
         let (verified, _pins) = self.check(&req)?;
         let data = self.root.0.join("resources");
@@ -336,7 +366,8 @@ impl Resources {
             "KITE_RESOURCE_ROOT".into(),
             data.to_str().ok_or("path_encoding")?.into(),
         );
-        let (outcome, spawn, cleanup) = backend::run(&self.exe, &data, &cwd, &env, &req)?;
+        let (outcome, spawn, cleanup) = streams
+            .run(|pipes, stop| backend::run(&self.exe, &data, &cwd, &env, &req, pipes, stop))?;
         let before = Instant::now();
         work.close()?;
         self.poisoned = false;
