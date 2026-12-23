@@ -257,3 +257,5 @@ macOS host在读取deny中精确减去该子树及必要祖先metadata，单独�
 [真实 confined 测试](../../test/isolated/jobs/confined-shell.test.ts)覆盖原 allow-fork 逃逸反例、固定 fork/daemon/setsid/foreign signal 拒绝，Workspace/temp 写与 readonly/protected/外部/symlink 拒绝，TCP+Unix 零接收、temp native exec 拒绝、factory/guardian root/profile 漂移零启动、TERM 忽略强停、父 EOF/SIGKILL 与私有 temp 清理、完整公开 manifest 源码树外 guardian 定位及缺资产拒绝。普通 Shell 原后代/自然退出/输出预算测试同时复验。当前实际资格仅为 macOS。
 
 动态服务在同一监听器下按请求读取 server.js，GET 和 HEAD 的 api 路由只传方法、相对路径和查询串。离线脚本只接收声明的 UTF-8 输入，输出经 Files 以 base=null 创建。创建状态不明时返回 unknown，不重试。
+
+Windows 的受管临时工作区位于 Profile 协调目录。所有权记录使用 Windows 私有文件句柄写入和原子替换，位置不在 Runner 可写子树内。创建 Runner 前的临时工作区准入失败按未启动处理，已派发的任务仍须确认进程树和清理结果。

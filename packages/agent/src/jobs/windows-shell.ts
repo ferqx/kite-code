@@ -658,14 +658,24 @@ async function createWindowsShellJobBackend(
         }
       })();
       const invocation = `kitecode.${randomBytes(16).toString('hex')}`;
-      const scratch =
-        scope.filesystem !== 'read_only' && !trusted
-          ? options.scratch?.directory(
-              context.sessionId,
-              workspaceRoot,
-              realpathSync.native(options.controlBase),
-            )
-          : undefined;
+      // Scratch admission precedes runner creation. A refusal here cannot
+      // leave an unobserved command running or require a process stop proof.
+      let scratch: ReturnType<NonNullable<typeof options.scratch>['directory']> | undefined;
+      try {
+        scratch =
+          scope.filesystem !== 'read_only' && !trusted
+            ? options.scratch?.directory(
+                context.sessionId,
+                workspaceRoot,
+                realpathSync.native(options.controlBase),
+              )
+            : undefined;
+      } catch (error) {
+        throw new JobStartError(
+          undefined,
+          error instanceof Error ? error.message : 'windows_shell_preparation_failed',
+        );
+      }
       const temp = realpathSync.native(mkdtempSync(join(options.controlBase, 'shell-')));
       const tempIdentity = launchIdentity(temp);
       const collection =

@@ -68,11 +68,11 @@ for (const backend of ['powershell', 'git-bash'] as const) {
     async () => {
       const root = temporaryDirectory('kite-windows-shell-auto-');
       const workspace = join(root, 'workspace');
-      const control = join(root, 'control');
+
       const stateRoot = join(root, 'sandbox');
       const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'auto' });
       try {
-        for (const path of [workspace, control, stateRoot]) privateDirectory(path);
+        for (const path of [workspace, stateRoot]) privateDirectory(path);
         privateDirectory(profile.profilePath);
         const git = realpathSync.native(Bun.which('git')!);
         const gitEnvironment = Object.fromEntries(
@@ -153,7 +153,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               ? { kind: 'powershell', powerShell, gitExecutable: git, stateRoot }
               : { kind: 'bash', fullShellExecutable: assets.fullShell, stateRoot },
             host: {
-              controlBase: control,
+              controlBase: profile.coordinationPath,
               protectedRoots: [],
               readonlyAssets: [],
               runtimeReadOnlyRoots: [],
@@ -415,10 +415,19 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               issued: index,
               jobs: observations.map((e) => [
                 e.status,
-                e.status === 'failed' ? JSON.stringify(e.result)?.slice(0, 180) : null,
+                e.status !== 'succeeded' ? JSON.stringify(e.result)?.slice(0, 500) : null,
               ]),
             }),
           );
+          for (const e of observations.filter(
+            (e) => e.status === 'failed' && e.authorization?.dispatched,
+          )) {
+            const chunks = await store.listExecutionOutput({ executionId: e.id, afterSeq: '0' });
+            console.error(
+              'Fixture command stderr',
+              chunks.items.filter((c) => c.stream === 'stderr').map((c) => c.content.slice(0, 640)),
+            );
+          }
           expect(answers.size).toBe(scripts.length);
           expect(readFileSync(join(workspace, 'ordinary.txt'), 'utf8').trim()).toBe('ordinary');
           expect(existsSync(join(workspace, 'denied.txt'))).toBeFalse();
@@ -515,11 +524,11 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
   async () => {
     const root = temporaryDirectory('kite-windows-shell-request-approval-');
     const workspace = join(root, 'workspace');
-    const control = join(root, 'control');
+
     const stateRoot = join(root, 'sandbox');
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'request-approval' });
     try {
-      for (const path of [workspace, control, stateRoot]) privateDirectory(path);
+      for (const path of [workspace, stateRoot]) privateDirectory(path);
       privateDirectory(profile.profilePath);
       const script = 'approval fixture.ps1';
       const command = `& './${script}'`;
@@ -564,7 +573,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           shellExecutable: powerShell.executable.canonical,
           windows: { kind: 'powershell', powerShell, stateRoot },
           host: {
-            controlBase: control,
+            controlBase: profile.coordinationPath,
             protectedRoots: [],
             readonlyAssets: [],
             runtimeReadOnlyRoots: [],
@@ -767,7 +776,11 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           seenCards.set(card.id, decision === 'cancel' ? 'cancelled' : 'answered');
           await runtime.waitForCommand(commandId, { timeoutMs: 10000 });
           const terminal = (await store.getExecution(job.id))!;
-          expect(terminal).toMatchObject({
+          expect({
+            status: terminal.status,
+            authorization: { dispatched: terminal.authorization?.dispatched },
+            result: terminal.result,
+          }).toMatchObject({
             status: decision === 'cancel' ? 'cancelled' : approving ? 'succeeded' : 'failed',
             authorization: { dispatched: approving },
           });
