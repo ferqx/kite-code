@@ -14,6 +14,7 @@ import { projectInputs } from '../../../src/jobs/node-project';
 import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
 import { automaticProject } from '../../../src/permissions/managed-script';
 import { parseShellCommandInput } from '../../../src/shell-input';
+import { createWorkspaceFiles } from '../../../src/tools/files';
 
 function context(signal: AbortSignal, network = 'internet'): JobContext {
   return {
@@ -239,3 +240,61 @@ test('background has no ambient authority and npm lifecycle hooks cannot be drop
     expect(() => resolveFramework('npm run dev', manifest)).toThrow();
   }
 });
+
+test.skipIf(!['win32', 'darwin'].includes(process.platform))(
+  'a quoted working input needs the original host binding and can never be a publish target',
+  async () => {
+    const root = temporaryDirectory('kite-attachment-');
+    const folder = '.kite-inputs/' + 'a'.repeat(64);
+    const name = folder + '/input-project notes.txt';
+    try {
+      privateDirectory(join(root, folder));
+      createPrivateText(join(root, name), 'selected');
+      createPrivateText(join(root, 'main.js'), 'input');
+      const command = "kite run main.js '" + name + "'";
+      const parsed = parseShellCommandInput({ command }, 'execute', true)!;
+      expect(parsed.access).toEqual({ read_paths: [name] });
+      expect(
+        parseShellCommandInput({ command: "kite run main.js > '" + name + "'" }, 'execute', true),
+      ).toBeUndefined();
+      const files = createWorkspaceFiles({ root, strictReads: true });
+      const rootIdentity = await files.inspectRootIdentity!();
+      const fileIdentity = (await files.inspectIdentity(name)).file!;
+      await files.close();
+      const engine = {
+        digest: 'test',
+        async evaluate(
+          _source: string,
+          _request: unknown,
+          _signal: AbortSignal,
+          inputs: Record<string, string> = {},
+        ) {
+          return inputs[name]!;
+        },
+      };
+      const plan = planPreview(root, command, [], engine, parsed.access);
+      for (const proof of [
+        null,
+        { rootIdentity, fileIdentity: { ...fileIdentity, inode: 'invalid' } },
+        { rootIdentity, fileIdentity },
+      ]) {
+        const owners = new WeakMap<JobHandle, JobDefinition>();
+        const h = await startPreview(
+          {} as JobDefinition,
+          context(new AbortController().signal, 'none'),
+          plan,
+          owners,
+          engine,
+          { resolveInput: async () => proof },
+        );
+        const events = [];
+        for await (const e of owners.get(h)!.observe(h)) events.push(e);
+        if (proof?.fileIdentity === fileIdentity)
+          expect(events[0]).toMatchObject({ content: 'selected' });
+        else expect(events[0]).toMatchObject({ result: { outcome: 'failed' } });
+      }
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+);

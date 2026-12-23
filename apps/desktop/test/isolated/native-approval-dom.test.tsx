@@ -1897,7 +1897,10 @@ test('Shell approval uses verified access for its target and loopback notice', a
       executionScope: { filesystem: 'full_access', network: 'internet' },
       shellAccess: {
         network: 'localhost',
-        read_paths: ['C:\\data\\a.csv'],
+        read_paths: [
+          'C:\\data\\a.csv',
+          '.kite-inputs/' + 'a'.repeat(64) + '/input-source file.csv',
+        ],
         write_paths: ['/chosen/report.md'],
       },
     },
@@ -1917,6 +1920,7 @@ test('Shell approval uses verified access for its target and loopback notice', a
     const note = f.host.querySelector('.approval-native-scope');
     expect(note?.textContent).toContain('仅连接本机服务');
     expect(note?.textContent).toContain('允许读取 C:\\data\\a.csv');
+    expect(note?.textContent).toContain('input-source file.csv');
     expect(note?.textContent).toContain('允许编辑 /chosen/report.md');
     expect(note?.textContent).not.toContain('/spoof');
   } finally {

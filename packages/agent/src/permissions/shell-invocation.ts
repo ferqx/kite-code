@@ -142,7 +142,7 @@ export function unsupportedAccess({ command, access }: Parsed) {
   );
 }
 
-export function managedEffects(value: Parsed, job: boolean, full: boolean) {
+export function managedEffects(value: Parsed, job: boolean, full: boolean, sameTask = false) {
   const outside = [...(value.access?.read_paths ?? []), ...(value.access?.write_paths ?? [])].some(
     absoluteAccessPath,
   );
@@ -160,7 +160,7 @@ export function managedEffects(value: Parsed, job: boolean, full: boolean) {
         : (['read', 'network'] as const);
   return {
     effects,
-    ...(job && !full && (outside || local)
+    ...(job && !full && (outside || (local && !sameTask))
       ? { requiresApproval: true as const }
       : { autoReview: 'none' as const }),
   };

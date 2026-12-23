@@ -200,7 +200,7 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 
 两个平台还可在 Auto 下直接运行以下受管任务。需要已信任的工作区和可用的内置运行时。
 
-- `{"cmd":"kite run task.js data.json > result.txt"}` 运行根目录中的同步 JavaScript。脚本通过 `files["data.json"]` 读取文本，用 `console.log` 输出。不需要额外的权限参数。可读取最多八个 txt、md、csv、json 文件，输出只能新建一个 txt、md 或 csv。工作区内填写根目录文件名。指定工作区外的文件时填写完整绝对路径，Auto 会合并确认本次读取和新建的目标。脚本只收到所选文件的文本。脚本和每个输入最多 256 KiB，输出最多 64 KiB，运行限时 250 毫秒。脚本无法使用 Node、进程、环境变量或网络。
+- `{"cmd":"kite run task.js data.json > result.txt"}` 运行根目录中的同步 JavaScript。脚本通过 `files["data.json"]` 读取文本，用 `console.log` 输出。不需要额外的权限参数。可读取最多八个 txt、md、csv、json 文件，输出只能新建一个 txt、md 或 csv。工作区内填写根目录文件名。也可使用当前任务所选附件的工作副本相对路径作为输入，含空格的路径用单引号包裹。指定工作区外的文件时填写完整绝对路径，Auto 会合并确认本次读取和新建的目标。脚本只收到所选文件的文本。脚本和每个输入最多 256 KiB，输出最多 64 KiB，运行限时 250 毫秒。脚本无法使用 Node、进程、环境变量或网络。
 - `{"cmd":"kite dev dist","background":true}` 使用与静态预览相同的本机地址规则。目录中还需 server.js，定义同步函数 `function handle({method,path,query}) { return {path} }`。相对地址 api/ 下的 GET 和 HEAD 请求会重新加载该文件，返回 JSON。修正处理器错误后刷新即可。此方式不启动 Vite、Next 或任意项目进程。
 
 需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。使用 `kite dev dist --node` 配合后台模式时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。也可在工作区根目录用 `{"cmd":"node server.js","background":true,"wait_ms":0}` 启动独立的 Node HTTP 服务，处理返回网址下的 GET 和 HEAD 请求。宿主负责监听，脚本中的 listen 不会直接打开端口，需固定端口时在命令后加 --port 8080。Node 在请求间保留内存状态，入口源码变化后在下一次请求时重启。每次处理最长 15 秒，仅支持有限的文本响应，不转发任意请求头和响应头，无法访问工作区依赖包或直接联网。
@@ -211,7 +211,7 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 
 已安装依赖时可使用 `{"cmd":"npm run dev","background":true}`。宿主核实 package.json 中 dev 仅为 vite 或 next dev，含额外前后置钩子时停止。也可使用 `{"cmd":"vite","background":true,"wait_ms":0}` 或将命令改为 `next dev`。浏览器打开返回的地址。Vite 使用中间件提供 HTML、普通 JS 和 CSS，关闭配置插件和 WebSocket。Next.js 15 使用 Pages 渲染器处理 pages 或 src/pages 中的 JavaScript 页面。项目安装 TypeScript 后，Vite 可转译普通 TS 模块，Next.js 也能服务端渲染 JSX、TS 与 TSX 页面。当前不支持完整打包、App Router 或 HMR。源码变化后刷新请求会重建受限实例。
 
-在两个平台上都可以使用 `{"cmd":"kite get https://example.org/","network":"public"}` 读取公网 HTTPS 文本，或使用 `{"cmd":"kite get http://127.0.0.1:8080/health","network":"local"}` 读取本机服务。Auto 对本机请求先确认目标。只允许一次 GET，公网使用 443，本机只允许 1024 及以上端口，不带凭据或查询参数，不跟随重定向，最多返回 512 KiB UTF-8 文本。
+在两个平台上都可以使用 `{"cmd":"kite get https://example.org/","network":"public"}` 读取公网 HTTPS 文本，或使用 `{"cmd":"kite get http://127.0.0.1:8080/health","network":"local"}` 读取本机服务。同一任务访问仍在运行的受管服务返回的完整地址时，无需重复确认。其他本机请求先确认目标。只允许一次 GET，公网使用 443，本机只允许 1024 及以上端口，不带凭据或查询参数，不跟随重定向，最多返回 512 KiB UTF-8 文本。
 
 脚本只需要处理一次网络响应时，可以使用 `{"cmd":"kite run report.cjs --get https://example.org/data","network":"public"}`。宿主按命令给出的地址读取一次文本，离线脚本用 `files.response` 取值。该入口不能混用文件授权，本机请求继续在发出前确认。
 

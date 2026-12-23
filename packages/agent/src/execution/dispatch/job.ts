@@ -265,6 +265,7 @@ export async function performJob(
         bindWindowsShellDiagnostic(
           {
             sessionId: scope.command.sessionId,
+            rootWorkCommandId: scope.command.rootWorkCommandId,
             executionId,
             signal: scope.signal,
             dispatchAuthorization,

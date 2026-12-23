@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { resolveForGet } from '../../../src/jobs/managed-access';
+import { ActiveEndpoints, resolveForGet } from '../../../src/jobs/managed-access';
 import { resolveTunnel } from '../../../src/jobs/public-egress';
 
 test('one resolution pins an eligible numeric address and rejects mixed public and private answers', async () => {
@@ -66,4 +66,23 @@ test('a cancelled GET stops waiting for DNS and discards late results', async ()
   signal.abort(new Error('cancelled'));
   await expect(pending).rejects.toThrow('cancelled');
   complete({ address: '93.184.216.34', family: 4 });
+});
+
+test('loopback ownership requires an active original service, exact prefix, session and root command', () => {
+  const endpoints = new ActiveEndpoints();
+  const owner = { sessionId: 's', executionId: 'job', rootWorkCommandId: 'work' };
+  const target = { local: true, host: '127.0.0.1', port: 4100, path: '/secret/item' };
+  const abort = new AbortController();
+  endpoints.add(owner, 4100, '/secret/', abort.signal);
+  expect(endpoints.match(target, owner)?.executionId).toBe('job');
+  for (const patch of [
+    { sessionId: 'other' },
+    { rootWorkCommandId: 'other' },
+    { rootWorkCommandId: undefined },
+  ])
+    expect(endpoints.match(target, { ...owner, ...patch })).toBeUndefined();
+  for (const patch of [{ path: '/secret-other/' }, { host: 'localhost' }, { port: 4101 }])
+    expect(endpoints.match({ ...target, ...patch }, owner)).toBeUndefined();
+  abort.abort();
+  expect(endpoints.match(target, owner)).toBeUndefined();
 });

@@ -5,12 +5,18 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { type JobContext, type JobDefinition, type JobHandle, JobStartError } from '../extensions';
 import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
 import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
-import type { ShellAccess } from '../shell-access';
+import { type ShellAccess, workingTextPath } from '../shell-access';
 import { scopedNodeScript, scriptGet, scriptOperands } from '../shell-input';
 import { createWorkspaceFiles } from '../tools/files';
 import { frameworkHandler } from './framework-service';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
-import { externalBinding, getTarget, managedGet, withExternalFile } from './managed-access';
+import {
+  type ActiveEndpoints,
+  externalBinding,
+  getTarget,
+  managedGet,
+  withExternalFile,
+} from './managed-access';
 import { type NodeProject, projectInputs } from './node-project';
 
 export interface ScriptEngine {
@@ -50,6 +56,8 @@ export function planPreview(
   protectedRoots: readonly string[],
   engine?: ScriptEngine,
   access?: ShellAccess,
+  owner?: Pick<JobContext, 'sessionId' | 'rootWorkCommandId' | 'executionId'>,
+  endpoints?: ActiveEndpoints,
 ) {
   const framework = /^(vite|next dev|(?:npm|pnpm|bun) run dev)(?: --port ([0-9]{4,5}))?$/u.exec(
     command,
@@ -126,7 +134,9 @@ export function planPreview(
         };
       })
     : [];
+  const active = endpoints?.match(target, owner);
   return {
+    ...(active ? { serviceExecution: active.executionId } : {}),
     root,
     sources,
     target,
@@ -184,12 +194,23 @@ export async function bindPreview(server: Server, port: number | null, signal: A
   }
 }
 
+export type WorkingInputResolver = (
+  context: JobContext,
+  name: string,
+) => Promise<Pick<
+  import('../input-working-files').WorkingInputRecord,
+  'rootIdentity' | 'fileIdentity'
+> | null>;
 export async function startPreview(
   job: JobDefinition,
   context: JobContext,
   plan: ReturnType<typeof planPreview>,
   owners: WeakMap<JobHandle, JobDefinition>,
   engine?: ScriptEngine,
+  {
+    endpoints,
+    resolveInput,
+  }: { endpoints?: ActiveEndpoints; resolveInput?: WorkingInputResolver } = {},
 ) {
   const scope = hostExecutionScope(context);
   if (plan.engineDigest && plan.engineDigest !== engine?.digest)
@@ -203,7 +224,14 @@ export async function startPreview(
     verifyLaunchIdentities([root]);
     const handle: JobHandle = { reference: { executor: 'managed_get' } };
     const abort = new AbortController();
-    const signal = AbortSignal.any([context.signal, abort.signal]);
+    const active = endpoints?.match(plan.target, context);
+    if (plan.serviceExecution && active?.executionId !== plan.serviceExecution)
+      throw new JobStartError(undefined, 'preview_owner_changed');
+    const signal = AbortSignal.any([
+      context.signal,
+      abort.signal,
+      ...(active ? [active.signal] : []),
+    ]);
     const done = managedGet(plan.target, signal).then(
       (text) => ({ text, ok: true }),
       () => ({ text: '', ok: false }),
@@ -254,11 +282,27 @@ export async function startPreview(
         throw Error('script_changed');
     };
     check();
-    const { bytes } = bound?.external
+    const working = workingTextPath(name);
+    const proof = working ? await resolveInput?.(context, name) : undefined;
+    if (working) {
+      const held = await files.inspectRootIdentity!();
+      if (
+        !proof ||
+        proof.rootIdentity.device !== held.device ||
+        proof.rootIdentity.inode !== held.inode
+      )
+        throw Error('script_input_unavailable');
+    }
+    const { bytes, baseline } = bound?.external
       ? await withExternalFile(bound.external, (owner, leaf) =>
           owner.readBytes(leaf, { maxBytes: 262144, signal }),
         )
       : await files.readBytes(name, { maxBytes: 262144, signal });
+    if (
+      proof &&
+      (proof.fileIdentity.device !== baseline.device || proof.fileIdentity.inode !== baseline.inode)
+    )
+      throw Error('script_input_changed');
     check();
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   };
@@ -526,6 +570,7 @@ export async function startPreview(
     authority = '127.0.0.1:' + address.port;
     context.signal.throwIfAborted();
     context.signal.addEventListener('abort', onAbort, { once: true });
+    endpoints?.add(context, address.port, prefix, abort.signal);
     const handle: JobHandle = {
       reference: {
         executor: plan.dynamic ? 'dynamic_preview' : 'static_preview',

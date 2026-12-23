@@ -141,6 +141,7 @@ export class JobStartError extends Error {
   }
 }
 export interface JobContext {
+  readonly rootWorkCommandId?: string;
   /** Scoped write-only result publication for opted-in adapters. */
   readonly resultArtifacts?: Pick<ArtifactWriter, 'publish'>;
   readonly sessionId: string;
@@ -580,6 +581,7 @@ export function defineExtension<T extends Extension>(extension: T): T {
   return extension;
 }
 export interface AuthorizationRequest {
+  readonly rootWorkCommandId?: string;
   kind: 'model' | 'tool' | 'job';
   sessionId: string;
   runId: string | null;

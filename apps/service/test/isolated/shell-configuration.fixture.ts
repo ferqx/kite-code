@@ -85,6 +85,7 @@ function endpoint(
   let description: string | undefined;
   let workdir: string | undefined;
   const reviews: Record<string, unknown>[] = [];
+  let checkService: (() => Promise<string>) | undefined;
   let beforeStop: ((sessionId: number) => Promise<void>) | undefined;
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
@@ -157,21 +158,28 @@ function endpoint(
               ];
       const step = sequence?.[results.length];
       const call =
-        sequence && !reviewPayload
-          ? step
-            ? {
-                name: 'exec_command',
-                input: {
-                  ...(typeof step === 'string' ? { cmd: step, ...(workdir && { workdir }) } : step),
-                  wait_ms: 4000,
-                },
-              }
-            : undefined
-          : reviewPayload ||
-              (background && results.length > 0) ||
-              (!(child && !isChild) && results.length > 0 && sessionId === undefined)
-            ? undefined
-            : calls[results.length];
+        checkService && results.length === 1 && !reviewPayload
+          ? {
+              name: 'exec_command',
+              input: { cmd: 'kite get ' + (await checkService()), network: 'local', wait_ms: 4000 },
+            }
+          : sequence && !reviewPayload
+            ? step
+              ? {
+                  name: 'exec_command',
+                  input: {
+                    ...(typeof step === 'string'
+                      ? { cmd: step, ...(workdir && { workdir }) }
+                      : step),
+                    wait_ms: 4000,
+                  },
+                }
+              : undefined
+            : reviewPayload ||
+                (background && results.length > 0) ||
+                (!(child && !isChild) && results.length > 0 && sessionId === undefined)
+              ? undefined
+              : calls[checkService && results.length > 1 ? results.length - 1 : results.length];
       if (call?.name === 'terminate_session') await beforeStop?.(sessionId!);
       const chunk = (delta: unknown, reason: string | null) =>
         `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
@@ -226,6 +234,9 @@ function endpoint(
     },
     description(value?: string) {
       description = value;
+    },
+    checkService(callback: () => Promise<string>) {
+      checkService = callback;
     },
     beforeStop(callback: (sessionId: number) => Promise<void>) {
       beforeStop = callback;

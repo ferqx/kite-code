@@ -383,3 +383,5 @@ Native 本地 PDF 只读预览使用 `renderLocalPdfSnapshot`，仅允许明确�
 `getWebSearchSettings` 的可选 `bindingChoices` 只含从符合搜索条件的模型连接派生的标识和显示名。客户端不按模型、预设或网址自行补全候选。空列表表示没有可绑定连接，缺少字段时不推断手动绑定能力。保存时用 `webSearch: {mode: "provider", providerId}` 引用当前选项的 `id`，`searchProviders` 传空数组，不传密钥。自动和停用模式、原 readSet、命令幂等约束继续生效。可选 `derivedDeepSeek` 仅描述自动选择的备用状态，不能授权派发。[设置与 HTTP 验证](../../apps/service/test/isolated/web-search-http.test.ts)
 
 Shell 审批只从冻结策略中的 shellAccess 读取读写目标。TUI 和桌面端分别标注输入和输出，识别 Windows 盘符，模型参数不能替换可信目标。
+
+Shell 审批范围从已封存策略解码，工作副本路径只作为读取目标展示。命令输入不能自行填充授权说明。

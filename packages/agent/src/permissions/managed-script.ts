@@ -1,4 +1,5 @@
 import type { JobContext } from '../extensions';
+import { ActiveEndpoints } from '../jobs/managed-access';
 import { nativeScriptEngine } from '../jobs/native-script';
 import { pythonScriptEngine } from '../jobs/python-script';
 import { planPreview, type ScriptEngine } from '../jobs/static-preview';
@@ -26,10 +27,14 @@ export function managedPlanner(
         ? nativeScriptEngine(supervisor)
         : fallback;
   };
-  const previewFor = (command: string, access?: ShellAccess) =>
-    planPreview(cwd, command, protectedRoots, engineFor(command), access);
+  const endpoints = new ActiveEndpoints();
+  const previewFor = (
+    command: string,
+    access?: ShellAccess,
+    owner?: Pick<JobContext, 'sessionId' | 'rootWorkCommandId' | 'executionId'>,
+  ) => planPreview(cwd, command, protectedRoots, engineFor(command), access, owner, endpoints);
 
-  return { engineFor, previewFor };
+  return { engineFor, previewFor, endpoints };
 }
 
 // Preserve the original command in the authorization digest. Only a plain

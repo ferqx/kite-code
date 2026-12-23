@@ -135,3 +135,44 @@ export async function managedGet(target: ReturnType<typeof getTarget>, signal: A
     request.once('error', fail);
   });
 }
+
+type Owner = { sessionId: string; rootWorkCommandId?: string; executionId: string };
+export class ActiveEndpoints {
+  private readonly active = new Map<
+    number,
+    { owner: Owner; prefix: string; signal: AbortSignal }
+  >();
+  add(owner: Owner, port: number, prefix: string, signal: AbortSignal) {
+    if (!owner.rootWorkCommandId || signal.aborted) return;
+    const live = {
+      owner: {
+        sessionId: owner.sessionId,
+        rootWorkCommandId: owner.rootWorkCommandId,
+        executionId: owner.executionId,
+      },
+      prefix,
+      signal,
+    };
+    this.active.set(port, live);
+    signal.addEventListener(
+      'abort',
+      () => {
+        if (this.active.get(port) === live) this.active.delete(port);
+      },
+      { once: true },
+    );
+  }
+  match(target: ReturnType<typeof getTarget> | null, request?: Owner) {
+    if (!request?.rootWorkCommandId || !target?.local || target.host !== '127.0.0.1') return;
+    const item = this.active.get(target.port);
+    if (
+      !item ||
+      item.signal.aborted ||
+      !target.path.startsWith(item.prefix) ||
+      item.owner.sessionId !== request.sessionId ||
+      item.owner.rootWorkCommandId !== request.rootWorkCommandId
+    )
+      return;
+    return { executionId: item.owner.executionId, signal: item.signal };
+  }
+}

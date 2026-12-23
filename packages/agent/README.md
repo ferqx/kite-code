@@ -515,3 +515,5 @@ Store 的锁与事务见[存储 owner](src/storage/README.md)。[Runtime 实测]
 输入继续使用原合法input import；[宿主工作副本](src/tools/input-working-files.ts)在命令提交前复制到工作区，Store登记映射并在原输入绑定事务标记bound。模型只看到该工作路径；同command/import重入复用原记录，不覆盖已绑定副本，历史Blob始终只读。此端口由宿主注入，Runtime不导入native文件实现。[安全回归](test/isolated/tools/input-working-files.test.ts)验证路径/链接、Unicode名称、partial/hash失败与绑定后保留编辑。
 
 分支继续执行时，Runtime 通过当前选择内的消息副本逐层核对来源，沿原绑定读取附件元数据。源会话删除后，已有分支仍可使用尚保留的所选来源。新读取经分支自己的权限和实际文件核验；原会话的工作副本准备记录及审批均由原会话持有。[分支继续与恢复回归](../../apps/service/test/isolated/file-checkpoint-fork.test.ts)
+
+Shell Job 授权与启动共用由 Core 从命令记录绑定的 rootWorkCommandId。它仅用于关联当前任务的受管地址，不从模型参数恢复。参见[权限实现](src/permissions/README.md)。

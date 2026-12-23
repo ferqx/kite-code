@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
   AgentError,
@@ -881,6 +881,45 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const makeShell = (workspaceRoot: string) =>
         createShellConfiguration({
           scriptEngine: sandboxJavaScript(),
+          async resolveInput(context, name) {
+            const runtime = processBindings.policyRuntime;
+            if (!runtime) return null;
+            const job = await runtime.getExecution(context.executionId);
+            const parent = job?.parentExecutionId
+              ? await runtime.getExecution(job.parentExecutionId)
+              : null;
+            if (
+              job?.kind !== 'job' ||
+              job.definitionId !== 'shell.command' ||
+              job.rootWorkCommandId !== context.rootWorkCommandId ||
+              job.sessionId !== context.sessionId ||
+              job.originStoreId !== command.originStoreId ||
+              parent?.kind !== 'tool' ||
+              parent.definitionId !== 'shell.execute' ||
+              parent.sessionId !== job.sessionId ||
+              parent.rootWorkCommandId !== job.rootWorkCommandId ||
+              !parent.runId
+            )
+              return null;
+            const run = await runtime.getRun(parent.runId);
+            if (
+              !run?.isActive ||
+              run.sessionId !== context.sessionId ||
+              run.originStoreId !== command.originStoreId ||
+              run.originCommandId !== parent.originCommandId ||
+              !run.contextSelectionId
+            )
+              return null;
+            const bound = await runtime.resolveWorkingInputFile({
+              expectedStoreId: command.originStoreId,
+              sessionId: context.sessionId,
+              subjectId: command.subjectId,
+              contextSelectionId: run.contextSelectionId,
+              uri: pathToFileURL(join(workspaceRoot, name)).href,
+              signal: context.signal,
+            });
+            return bound?.working.workingRelativePath === name ? bound.working : null;
+          },
           computerExecutor: browser.computerExecutor,
           desktopVisual: publish
             ? (event, signal) =>

@@ -271,6 +271,23 @@ pub fn sandbox_route(
             && (matches!(ext, "md" | "txt" | "csv") || (!output && ext == "json"))
     }
     fn permitted(name: &str, output: bool) -> bool {
+        if !output && let Some(rel) = name.strip_prefix(".kite-inputs/") {
+            return rel.split_once('/').is_some_and(|(id, leaf)| {
+                id.len() == 64
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                    && leaf.starts_with("input-")
+                    && leaf.len() <= 200
+                    && leaf
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || "_. -".contains(c))
+                    && matches!(
+                        leaf.rsplit_once('.'),
+                        Some((_, "md" | "txt" | "json" | "csv"))
+                    )
+            });
+        }
         let path = std::path::Path::new(name);
         if !path.is_absolute() {
             return simple(name, output);

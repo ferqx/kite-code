@@ -579,6 +579,9 @@ export class UnifiedExecution {
           : undefined;
       const request = {
         kind,
+        ...(kind === 'job' && 'command' in scope
+          ? { rootWorkCommandId: scope.command.rootWorkCommandId }
+          : {}),
         sessionId: work.sessionId,
         runId: work.runId,
         executionId,
@@ -785,6 +788,9 @@ export class UnifiedExecution {
     scope.signal.throwIfAborted();
     const request: AuthorizationRequest = {
       kind,
+      ...(kind === 'job' && 'command' in scope
+        ? { rootWorkCommandId: scope.command.rootWorkCommandId }
+        : {}),
       sessionId: work.sessionId,
       runId: work.runId,
       executionId,

@@ -540,6 +540,7 @@ export async function createShellConfiguration(input: {
   bundledScript?: Parameters<typeof createShellRiskPreparer>[0]['bundledScript'];
   desktopPreview?: DesktopPreview;
   scriptEngine?: ScriptEngine;
+  resolveInput?: import('../jobs/static-preview').WorkingInputResolver;
   desktopVisual?: import('../tools/computer-vision').DesktopVisual;
   computerExecutor?: Parameters<typeof createComputerTool>[0];
   desktopEnabled?: () => boolean;
@@ -775,7 +776,7 @@ export async function createShellConfiguration(input: {
       !!host,
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
-    const { engineFor, previewFor } = managedPlanner(
+    const { engineFor, previewFor, endpoints } = managedPlanner(
       cwd,
       supervisor,
       [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
@@ -1044,6 +1045,7 @@ export async function createShellConfiguration(input: {
     const job = await makeJob();
     const previews = new DesktopPreviewJobs(input.desktopPreview);
     const handleOwners = new WeakMap<JobHandle, JobDefinition>();
+    const services = { endpoints, resolveInput: input.resolveInput };
     const extension = createShellExtension({
       ...(selected.includes('computer.execute') && host?.desktopCli && input.computerExecutor
         ? windows && host.desktopCliDigest && guiAllowed
@@ -1237,7 +1239,7 @@ export async function createShellConfiguration(input: {
             if (project || managedShell(parsed)) {
               if (!host || classified.hardDenied || directory.path !== cwd)
                 throw new AgentError('preview_unavailable');
-              const preview = previewFor(project ?? command, parsed.access);
+              const preview = previewFor(project ?? command, parsed.access, context);
               verifyShellDigest(
                 context,
                 digestShellCommand(
@@ -1249,7 +1251,7 @@ export async function createShellConfiguration(input: {
                 ),
               );
               const engine = engineFor(project ?? command);
-              return await startPreview(job, context, preview, handleOwners, engine);
+              return await startPreview(job, context, preview, handleOwners, engine, services);
             }
             if (classified.powerShell) {
               const denial = powerShellScopeDenial(classified.powerShell, executionScope(context));
@@ -1796,6 +1798,7 @@ export async function createShellConfiguration(input: {
           if (!host || classified.hardDenied || directory.path !== cwd)
             return { hardAllowed: false, denialReason: 'preview_unavailable' };
           try {
+            const preview = previewFor(project ?? value.command, value.access, request);
             return {
               hardAllowed: true,
               safeRead: false,
@@ -1803,6 +1806,7 @@ export async function createShellConfiguration(input: {
                 project ? { ...value, command: project } : value,
                 request.kind === 'job',
                 policy?.mode === 'full',
+                policy?.mode === 'auto' && !!preview.serviceExecution,
               ),
               executionScope: value.executionScope,
               commandDigest: digestShellCommand(
@@ -1810,7 +1814,7 @@ export async function createShellConfiguration(input: {
                 value,
                 directory,
                 classified,
-                ...managedDigestArgs(previewFor(project ?? value.command, value.access)),
+                ...managedDigestArgs(preview),
               ),
             };
           } catch {

@@ -144,7 +144,15 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
         !Array.isArray(paths) ||
         !Array.isArray(reads) ||
         reads.length > 8 ||
-        !reads.every(valid) ||
+        !reads.every(
+          (p) =>
+            valid(p) ||
+            (typeof p === 'string' &&
+              p.length <= 4096 &&
+              /^\.kite-inputs\/[a-f0-9]{64}\/input-[\p{L}\p{N}_ .-]+\.(?:txt|md|csv|json)$/u.test(
+                p,
+              )),
+        ) ||
         !paths.every(valid) ||
         paths.some(absolute) !== next.outside ||
         paths.length > 8

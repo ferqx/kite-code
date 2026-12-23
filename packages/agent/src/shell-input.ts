@@ -56,11 +56,18 @@ export function backgroundService(cmd: string) {
 export function scriptOperands(command: string) {
   const match = /^kite run ([A-Za-z0-9_][\w-]*\.(?:c?js|py)) (.+)$/u.exec(command);
   if (!match || match[2]!.startsWith('--')) return;
-  const [input, output, ...more] = match[2]!.split(/(?:^| )> /u);
-  if (more.length) return;
-  const paths = input ? input.split(' ') : [];
-  if (![...paths, ...(output ? [output] : [])].every((p) => /^[\p{L}\p{N}_./:\\-]+$/u.test(p)))
-    return;
+  // This is a closed operand grammar, never evaluated by a shell.
+  const token = /(?:^| )(?:'([\p{L}\p{N}_./:\\ -]+)'|([\p{L}\p{N}_./:\\-]+)|>)/uy;
+  const args: string[] = [];
+  while (token.lastIndex < match[2]!.length) {
+    const part = token.exec(match[2]!);
+    if (!part || args.length >= 10) return;
+    args.push(part[1] ?? part[2] ?? '>');
+  }
+  const redirect = args.indexOf('>');
+  if (redirect >= 0 && (redirect !== args.length - 2 || args.at(-1) === '>')) return;
+  const output = redirect >= 0 ? args.at(-1) : undefined;
+  const paths = redirect >= 0 ? args.slice(0, redirect) : args;
   const access = parseAccess({
     ...(paths.length ? { read_paths: paths } : {}),
     ...(output ? { write_paths: [output] } : {}),
