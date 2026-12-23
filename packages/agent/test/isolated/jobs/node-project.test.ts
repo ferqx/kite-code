@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { WebSocket } from 'ws';
 import {
   createPrivateText,
   privateDirectory,
@@ -180,7 +181,10 @@ for (const [cmd, marker] of [
           join(root, 'index.html'),
           '<!doctype html><script type="module" src="/main.js"></script><div>vite-works</div>',
         );
-        createPrivateText(join(root, 'main.js'), "console.log('vite-module')");
+        createPrivateText(
+          join(root, 'main.js'),
+          "console.log('vite-module'); if(import.meta.hot)import.meta.hot.accept(()=>{})",
+        );
         createPrivateText(
           join(root, 'typed.ts'),
           "const message: string = 'typed-module';console.log(message)",
@@ -228,13 +232,45 @@ for (const [cmd, marker] of [
           const page = await document.text();
           expect(page).toContain(marker);
           console.info('Received isolated page', cmd);
+          const origin = new URL(url).origin;
+          const connect = (key: string, from: string) =>
+            new WebSocket(
+              url.replace('http:', 'ws:') + '?token=' + key,
+              cmd === 'vite' ? 'vite-hmr' : 'kite-pages',
+              {
+                origin: from,
+                handshakeTimeout: 3000,
+              },
+            );
+          const message = (socket: WebSocket) =>
+            new Promise<any>((resolve, reject) => {
+              const timer = setTimeout(() => reject(Error('framework_update_timeout')), 5000);
+              socket.once('error', (err) => {
+                clearTimeout(timer);
+                reject(err);
+              });
+              socket.once('message', (data) => {
+                clearTimeout(timer);
+                resolve(JSON.parse(String(data)));
+              });
+            });
           const update = performance.now();
           if (cmd === 'next dev') {
             expect(await (await fetch(url + 'about')).text()).toContain('next-typed');
-            writeFileSync(
-              join(root, 'pages', 'about.tsx'),
-              'export default function Page(){return <p>fresh-page</p>}',
-            );
+            const key = /[?]token=([a-f0-9]{32})/u.exec(page)?.[1];
+            expect(key).toBeDefined();
+            const socket = connect(key!, origin);
+            try {
+              expect(await message(socket)).toEqual({ type: 'connected' });
+              const event = message(socket);
+              writeFileSync(
+                join(root, 'pages', 'about.tsx'),
+                'export default function Page(){return <p>fresh-page</p>}',
+              );
+              expect(await event).toEqual({ type: 'full-reload', path: '*' });
+            } finally {
+              socket.terminate();
+            }
             expect(await (await fetch(url + 'about')).text()).toContain('fresh-page');
           } else {
             const typed = await (await fetch(url + 'typed.ts')).text();
@@ -242,7 +278,27 @@ for (const [cmd, marker] of [
             expect(typed).not.toContain(': string');
             expect(page).toContain(new URL(url).pathname + 'main.js');
             expect(await (await fetch(url + 'main.js')).text()).toContain('vite-module');
-            writeFileSync(join(root, 'main.js'), "console.log('fresh-module')");
+            const client = await (await fetch(url + '@vite/client')).text();
+            expect(client).toContain('vite-hmr');
+            const token = /const wsToken = ["']([\w-]+)["']/u.exec(client)?.[1];
+            expect(token).toBeDefined();
+            await expect(message(connect('invalid', origin))).rejects.toThrow();
+            await expect(message(connect(token!, 'http://example.org'))).rejects.toThrow();
+            const socket = connect(token!, origin);
+            try {
+              expect(await message(socket)).toEqual({ type: 'connected' });
+              const event = message(socket);
+              writeFileSync(
+                join(root, 'main.js'),
+                "console.log('fresh-module'); if(import.meta.hot)import.meta.hot.accept(()=>{})",
+              );
+              expect(await event).toMatchObject({
+                type: 'update',
+                updates: [{ type: 'js-update', path: '/main.js' }],
+              });
+            } finally {
+              socket.terminate();
+            }
             expect(await (await fetch(url + 'main.js')).text()).toContain('fresh-module');
           }
           console.info(

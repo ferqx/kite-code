@@ -313,9 +313,18 @@ ${source}
 })(module,module.exports,require).then(()=>{
 server??=module.exports instanceof http.Server?module.exports:http.createServer(module.exports);
 const send=value=>process.stdout.write(JSON.stringify(value)+'\\n');
-send({ready:true});
-lines.on('line',line=>{
+send({ready:true,token:module.exports.kiteToken});
+let parts='';
+lines.on('line',async line=>{
 const request=JSON.parse(line);
+if(typeof request.part==='string'){
+ parts+=request.part;
+ if(parts.length>131072)throw Error('source_limit');
+ const result=request.final?await module.exports.kiteUpdate(JSON.parse(Buffer.from(parts,'base64').toString('utf8'))):null;
+ if(request.final)parts='';
+ send({id:request.id,body:JSON.stringify(result)});
+ return;
+}
 const front=connect(()=>back),back=connect(()=>front);
 server.emit('connection',back);
 http.request({
@@ -348,6 +357,8 @@ http.request({
 
 type Request = { direct?: boolean; method: string; path: string; query: string };
 export interface NativeService {
+  token?: string;
+  update?(changes: string): Promise<unknown>;
   request(data: Request): Promise<string>;
   close(): Promise<void>;
 }
@@ -459,6 +470,7 @@ async function openService(
   const io = await transport(node, runner, signal, project);
   let stopped: Promise<void> | undefined;
   let seq = 0;
+  let token: string | undefined;
   let pending:
     | { id: number; resolve: (body: string) => void; reject: (e: Error) => void }
     | undefined;
@@ -509,6 +521,12 @@ async function openService(
             pending = undefined;
             return;
           }
+          if (
+            project &&
+            typeof response.token === 'string' &&
+            /^[A-Za-z0-9_-]{12,64}$/u.test(response.token)
+          )
+            token = response.token;
           pending.resolve('');
         } else {
           if (
@@ -554,6 +572,22 @@ async function openService(
     });
     return {
       close,
+      token,
+      async update(changes) {
+        const bytes = Buffer.from(changes).toString('base64');
+        if (!project || bytes.length > 131072) throw invalid();
+        let response = '';
+        for (let i = 0; i < bytes.length; i += 2800) {
+          const message = {
+            id: ++seq,
+            part: bytes.slice(i, i + 2800),
+            final: i + 2800 >= bytes.length,
+          };
+          response = await exchange(seq, () => io.send(message));
+          if (!message.final && response !== 'null') throw invalid();
+        }
+        return JSON.parse(response);
+      },
       request(data) {
         const message = { id: ++seq, ...data };
         if (Buffer.byteLength(JSON.stringify(message)) > 3072) throw invalid();

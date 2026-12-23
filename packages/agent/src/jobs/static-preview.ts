@@ -9,6 +9,7 @@ import { type ShellAccess, workingTextPath } from '../shell-access';
 import { scopedNodeScript, scriptGet, scriptOperands } from '../shell-input';
 import { createWorkspaceFiles } from '../tools/files';
 import { frameworkHandler } from './framework-service';
+import { frameworkUpdates, sourceUpdate } from './framework-updates';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
 import {
   type ActiveEndpoints,
@@ -392,23 +393,53 @@ export async function startPreview(
   const handler = plan.entry ?? (plan.native ? 'server.cjs' : 'server.js');
   let service: import('./native-script').NativeService | undefined;
   let loaded: string | undefined;
+  let failedSource: string | undefined;
+  let previous: NodeProject | undefined;
+  let framework: string | undefined;
+  let publish: ((updates: unknown) => void) | undefined;
   async function instance() {
-    const source = plan.framework
-      ? (await projectInputs(root, plan.protectedRoots, abort.signal, false)).digest
-      : await readSource(handler, abort.signal);
+    abort.signal.throwIfAborted();
+    const snapshot = plan.framework
+      ? await projectInputs(root, plan.protectedRoots, abort.signal, false)
+      : undefined;
+    const source = snapshot?.digest ?? (await readSource(handler, abort.signal));
     if (!engine?.openService) throw Error('script_engine_unavailable');
+    if (source === failedSource) throw Error('project_update_failed');
     if (service && source === loaded) return service;
+    // Polls must not re-run a failed initialization against unchanged input.
+    failedSource = source;
+    if (previous && snapshot && service?.update) {
+      const patch = sourceUpdate(previous, snapshot.files, framework === 'vite');
+      if (patch) {
+        const events = await service.update(patch).catch(async (error) => {
+          await service!.close();
+          service = undefined;
+          throw error;
+        });
+        failedSource = undefined;
+        previous = snapshot.files;
+        loaded = source;
+        publish?.(events);
+        return service;
+      }
+    }
     await service?.close();
     service = undefined;
     if (plan.framework) {
       const project = await projectInputs(root, plan.protectedRoots, abort.signal);
       if (project.digest !== source) throw Error('project_changed');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw Error('project_port_missing');
+      framework = resolveFramework(plan.framework, project.files);
       service = await engine.openService(
-        frameworkHandler(resolveFramework(plan.framework, project.files), prefix),
+        frameworkHandler(framework, prefix, address.port),
         abort.signal,
         project.files,
       );
     } else service = await engine.openService(source, abort.signal);
+    if (loaded !== undefined) publish?.(null);
+    failedSource = undefined;
+    previous = snapshot?.files;
     loaded = source;
     return service;
   }
@@ -522,6 +553,22 @@ export async function startPreview(
       if (!active) drain?.();
     }
   });
+  if (plan.framework)
+    publish = frameworkUpdates(
+      server,
+      prefix,
+      () => authority,
+      () => service?.token,
+      () => (framework === 'vite' ? 'vite-hmr' : 'kite-pages'),
+      () => {
+        const refresh = pending.then(async () => {
+          await instance();
+        });
+        pending = refresh.catch(() => {});
+        return refresh;
+      },
+      abort.signal,
+    );
   server.maxConnections = 16;
   server.setTimeout(plan.framework ? 210000 : plan.native ? 16000 : 10000, (s) => s.destroy());
   let ended!: () => void;
@@ -543,6 +590,7 @@ export async function startPreview(
           drain = resolve;
         });
       try {
+        await pending;
         await service?.close();
       } finally {
         await files.close();

@@ -21,6 +21,8 @@ const transform = String.raw`
    };
    require('node:module').syncBuiltinESMExports();
  }
+ const overlay=new Map();
+ const normalized=p=>require('node:path').resolve(p).split(require('node:path').sep).join('/');
  const transpile=(source,fileName,commonJS)=>{
    const ts=require('typescript');
    const result=ts.transpileModule(source,{fileName,reportDiagnostics:true,compilerOptions:{
@@ -31,7 +33,7 @@ const transform = String.raw`
    return result.outputText;
  };
 `;
-export function frameworkHandler(kind: string, prefix: string) {
+export function frameworkHandler(kind: string, prefix: string, port: number) {
   if (kind === 'vite')
     return `
  ${transform}
@@ -39,31 +41,56 @@ export function frameworkHandler(kind: string, prefix: string) {
  phase('vite');
  const server=await createServer({
    root:process.cwd(),base:${JSON.stringify(prefix)},configFile:false,envFile:false,resolve:{preserveSymlinks:true},logLevel:'silent',
-   server:{host:'127.0.0.1',ws:false,middlewareMode:true,hmr:false,watch:null,fs:{strict:true,allow:[process.cwd()]}},
-   plugins:[{name:'kite-typescript',enforce:'pre',configResolved(){phase('config')},configureServer(){phase('middleware')},transform(code,id){
+   server:{host:'127.0.0.1',ws:false,middlewareMode:true,hmr:{clientPort:${port}},watch:null,fs:{strict:true,allow:[process.cwd()]}},
+   plugins:[{name:'kite-typescript',enforce:'pre',configResolved(){phase('config')},configureServer(){phase('middleware')},load(id){return overlay.get(normalized(id.split('?')[0]))??null},transform(code,id){
      const path=id.split('?')[0];
-     if(path.endsWith('.ts')&&!path.includes('/node_modules/'))return {code:transpile(code,path,false),map:null};
+     if(['.ts','.tsx','.jsx'].some(ext=>path.endsWith(ext))&&!path.includes('/node_modules/'))return {code:transpile(code,path,false),map:null};
    }}],
    optimizeDeps:{noDiscovery:true,include:[]},esbuild:false
  });
  module.exports=async(req,res)=>{
    try{
+   // Serve the transformed client without an inline copy of its source map.
+   if(req.url==='/@vite/client'||req.url==='/@vite/env'){
+     const transformed=await server.transformRequest(req.url);
+     if(!transformed)throw Error('client_unavailable');
+     res.setHeader('Content-Type','text/javascript');
+     return res.end(transformed.code);
+   }
    req.url=${JSON.stringify(prefix)}+req.url.slice(1);
    server.middlewares(req,res,err=>{res.statusCode=err?500:404;res.end('vite_route_unavailable')});
    }catch(error){console.error(error);res.statusCode=500;res.end('vite_handler_failed')}
+ };
+ module.exports.kiteToken=server.config.webSocketToken;
+ module.exports.kiteUpdate=async changes=>{
+   const env=server.environments.client;
+   const messages=[];
+   const send=env.hot.send;
+   env.hot.send=payload=>messages.push(payload);
+   try{
+     for(const [name,text] of changes)overlay.set(normalized(name),text);
+     for(const [name] of changes){
+       const mods=env.moduleGraph.getModulesByFile(normalized(name));
+       if(!mods?.size)continue;
+       for(const mod of mods)await env.reloadModule(mod);
+     }
+     return messages;
+   }finally{env.hot.send=send}
  };
  `;
   if (kind !== 'next dev') throw Error('project_service_invalid');
   return `
  ${transform}
  for(const ext of ['.ts','.tsx','.jsx']){
-   require.extensions[ext]=(mod,filename)=>mod._compile(transpile(require('node:fs').readFileSync(filename,'utf8'),filename,true),filename);
+   require.extensions[ext]=(mod,filename)=>mod._compile(transpile(overlay.get(normalized(filename))??require('node:fs').readFileSync(filename,'utf8'),filename,true),filename);
  }
  const {renderToHTML}=require('next/dist/server/render');
  phase('next');
  const App=require('next/app').default;
  const Document=require('next/document').default;
  const path=require('node:path');
+ const token=require('node:crypto').randomBytes(16).toString('hex');
+ const live='<script>(()=>{const socket=new WebSocket("ws://"+location.host+"${prefix}?token='+token+'","kite-pages");socket.onmessage=event=>{if(JSON.parse(event.data).type==="full-reload")location.reload()}})()</script>';
  module.exports=async(req,res)=>{
  try{
  const url=new URL(req.url,'http://localhost');
@@ -78,8 +105,17 @@ export function frameworkHandler(kind: string, prefix: string) {
   App,Document,Component,ComponentMod:page,dev:true,experimental:{},buildManifest:{pages:{'/_app':[],[route]:[]},devFiles:[],polyfillFiles:[],lowPriorityFiles:[],rootMainFiles:[],ampDevFiles:[]},reactLoadableManifest:{},pageConfig:{unstable_runtimeJS:false},getServerSideProps:page.getServerSideProps,
   resolvedUrl:req.url,resolvedAsPath:req.url,assetPrefix:'',basePath:'',canonicalBase:'',runtimeConfig:{},nextConfigOutput:undefined
  },{buildId:'development',deploymentId:''},{isFallback:false,isDraftMode:false});
- res.setHeader('Content-Type','text/html');res.end(await result.toUnchunkedString(true));
+ res.setHeader('Content-Type','text/html');res.end((await result.toUnchunkedString(true)).replace('</body>',live+'</body>'));
  }catch(error){console.error(error);res.statusCode=500;res.end('next_handler_failed')}
+ };
+ module.exports.kiteToken=token;
+ module.exports.kiteUpdate=async changes=>{
+   for(const [name,text] of changes)overlay.set(normalized(name),text);
+   for(const key of Object.keys(require.cache)){
+     const rel=path.relative(process.cwd(),key);
+     if(!rel.startsWith('..')&&!rel.split(path.sep).includes('node_modules'))delete require.cache[key];
+   }
+   return [{type:'full-reload'}];
  };
  `;
 }
