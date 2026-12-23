@@ -1025,6 +1025,34 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("kite-files-{label}-{}-{nonce}", std::process::id()));
         fs::create_dir(&root).unwrap();
+        // Elevated runners default to the Administrators group. These private
+        // fixtures must satisfy the same principal check as user-owned roots.
+        let owner: Vec<u16> = format!("O:{}\0", current_sid().unwrap())
+            .encode_utf16()
+            .collect();
+        let path: Vec<u16> = root
+            .as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut sd = null_mut();
+        unsafe {
+            check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                owner.as_ptr(),
+                1,
+                &mut sd,
+                null_mut(),
+            ))
+            .unwrap();
+            let changed = check(windows_sys::Win32::Security::SetFileSecurityW(
+                path.as_ptr(),
+                OWNER_SECURITY_INFORMATION,
+                sd,
+            ));
+            free(sd.cast()).unwrap();
+            changed.unwrap();
+        }
         fs::canonicalize(root)
             .unwrap()
             .to_string_lossy()

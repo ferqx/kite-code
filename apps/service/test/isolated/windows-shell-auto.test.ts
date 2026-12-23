@@ -1,12 +1,5 @@
 import { expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
@@ -20,6 +13,7 @@ import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { discoverWindowsPowerShell } from '../../../../packages/agent/src/jobs/windows-powershell';
 import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
 import {
+  createPrivateText,
   privateDirectory,
   removeTemporaryDirectory,
   temporaryDirectory,
@@ -43,7 +37,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
       const stateRoot = join(root, 'sandbox');
       const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'auto' });
       try {
-        for (const path of [workspace, control, stateRoot]) mkdirSync(path);
+        for (const path of [workspace, control, stateRoot]) privateDirectory(path);
         privateDirectory(profile.profilePath);
         const git = realpathSync.native(Bun.which('git')!);
         const gitEnvironment = Object.fromEntries(
@@ -175,8 +169,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         const create = powerShell
           ? "Set-Content -LiteralPath 'notes.txt' -Value 'hello' -Encoding ASCII"
           : "printf 'hello\\n' > notes.txt";
-        mkdirSync(join(workspace, 'dist'));
-        writeFileSync(join(workspace, 'dist', 'index.html'), 'preview');
+        privateDirectory(join(workspace, 'dist'));
+        createPrivateText(join(workspace, 'dist', 'index.html'), 'preview');
         const commands = [
           ...reads,
           create,
@@ -445,7 +439,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     const stateRoot = join(root, 'sandbox');
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'request-approval' });
     try {
-      for (const path of [workspace, control, stateRoot]) mkdirSync(path);
+      for (const path of [workspace, control, stateRoot]) privateDirectory(path);
       privateDirectory(profile.profilePath);
       const script = 'approval fixture.ps1';
       const command = `& './${script}'`;

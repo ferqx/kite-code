@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  createPrivateText,
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
@@ -79,7 +80,7 @@ for (const powershell of [false, true])
           { result: { outcome: 'cancelled' } },
         ]);
         expect(existsSync(target)).toBeFalse();
-        writeFileSync(target, 'other');
+        createPrivateText(target, 'other');
         expect(planner(input, directory)).toBeNull();
         expect(await run(new AbortController().signal)).toMatchObject([
           { result: { outcome: 'failed', content: 'file_baseline_conflict' } },

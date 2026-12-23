@@ -69,6 +69,9 @@ jobs:
         run: bun packages/agent/src/mcp/build-assets.ts packages/agent/dist
       - name: Prepare isolated JavaScript runtime
         run: bun apps/service/src/trace-extensions/engine/build-assets.ts apps/service/dist
+      - name: Build Shell runtime and platform tools
+        working-directory: packages/agent
+        run: bun src/jobs/build-assets.ts dist
       - name: Native Auto sandbox and loopback lifecycle
         run: >-
           bun test --parallel=1 --max-concurrency=1 --timeout=90000

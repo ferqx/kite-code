@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { linkSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { linkSync, realpathSync, renameSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import {
+  createPrivateText,
+  privateDirectory,
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
@@ -62,9 +64,9 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
     const job = {} as JobDefinition;
     const busy = createServer();
     try {
-      mkdirSync(dir);
-      writeFileSync(join(dir, 'index.html'), 'hello');
-      writeFileSync(join(root, 'outside.js'), 'never');
+      privateDirectory(dir);
+      createPrivateText(join(dir, 'index.html'), 'hello');
+      createPrivateText(join(root, 'outside.js'), 'never');
       linkSync(join(root, 'outside.js'), join(dir, 'link.js'));
       const command = 'kite preview dist';
       expect(() => planPreview(root, command, [dir])).toThrow();
@@ -100,8 +102,8 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
       if (process.platform === 'win32') expect(() => renameSync(dir, join(root, 'old'))).toThrow();
       else {
         renameSync(dir, join(root, 'old'));
-        mkdirSync(dir);
-        writeFileSync(join(dir, 'index.html'), 'changed root');
+        privateDirectory(dir);
+        createPrivateText(join(dir, 'index.html'), 'changed root');
         expect((await fetch(url)).status).toBe(404);
       }
       controller.abort();

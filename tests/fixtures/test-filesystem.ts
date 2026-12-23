@@ -19,6 +19,11 @@ import {
 
 export { privateDirectory };
 
+export function createPrivateText(path: string, text: string) {
+  defaultWindowsPathSecurity()?.createFile(path);
+  writeFileSync(path, text, { mode: 0o600 });
+}
+
 const ownedTemporaryRoots = new Set<string>();
 
 /** A canonical, owned scratch root with real private permissions on the current OS. */
