@@ -2,6 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import {
+  buildNodeSqliteEngine,
+  nodeSqliteEngineDirectory,
+} from '../../../packages/agent/scripts/build-node-sqlite';
 import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 import {
   parseUnifiedPlatformArgs,
@@ -79,7 +83,13 @@ test.skipIf(!['darwin'].includes(process.platform))(
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-platform-test-')));
     try {
-      const candidate = await buildTerminalBundle({ destination: join(root, 'candidate') });
+      // Keep the candidate's measured identity checks independent of the
+      // hosted image's rolling Homebrew SQLite version.
+      await buildNodeSqliteEngine(root);
+      const candidate = await buildTerminalBundle({
+        destination: join(root, 'candidate'),
+        sqliteLibrary: join(root, nodeSqliteEngineDirectory, 'libsqlite3.dylib'),
+      });
       const report = await runUnifiedPlatformProbe(candidate.root);
       if (report.status !== 'passed') throw Error(JSON.stringify(report));
       expect(report.status).toBe('passed');

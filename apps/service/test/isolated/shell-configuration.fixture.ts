@@ -356,7 +356,9 @@ export async function fixture(
             configurationId: 'qualified-fixture-1',
             env: options.office
               ? {
-                  PATH: options.office.bin + ':/usr/bin:/bin',
+                  PATH:
+                    options.office.bin +
+                    ':/Applications/Xcode.app/Contents/Developer/usr/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin',
                   KITE_DOCUMENTS_HELPER: options.office.helper,
                   KITE_DOCUMENTS_BUN: process.execPath,
                   OFFICECLI_SKIP_UPDATE: '1',

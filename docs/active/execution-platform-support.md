@@ -455,3 +455,5 @@ Git replacement objects 在最小环境中固定禁用；common-dir replacement 
 Review handoff 对 tracked 内容使用 binary diff，对 untracked owned regular file 生成有界、SHA-256
 绑定、base64 binary-safe 的 `KITE_UNTRACKED_FILE_` 内容记录。symlink、特殊文件、硬链接、超限、
 owner/path/前后快照变化全部 fail closed；changed-files 只有文件名而没有内容的 handoff 不再成立。
+
+macOS 搬迁诊断夹具使用仓库已固定校验和的 SQLite 源码构建动态库，仍由候选构建器和加载器独立测量身份。实际发布候选和手动正式资格检查保留原有选择与验证。
