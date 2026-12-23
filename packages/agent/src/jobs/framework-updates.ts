@@ -59,14 +59,15 @@ export function frameworkUpdates(
   server.on('upgrade', (req, socket, head) => {
     const host = authority(),
       key = token();
+    const app = protocol() === 'next-app';
     if (
       signal.aborted ||
       !host ||
-      !key ||
+      (!app && !key) ||
       req.headers.host !== host ||
       req.headers.origin !== 'http://' + host ||
-      req.headers['sec-websocket-protocol'] !== protocol() ||
-      req.url !== prefix + '?token=' + key ||
+      req.headers['sec-websocket-protocol'] !== (app ? undefined : protocol()) ||
+      req.url !== (app ? prefix + '_next/webpack-hmr' : prefix + '?token=' + key) ||
       sockets.clients.size >= 8
     ) {
       socket.destroy();
@@ -74,7 +75,7 @@ export function frameworkUpdates(
     }
     sockets.handleUpgrade(req, socket, head, (client) => {
       client.on('error', () => client.terminate());
-      client.send('{"type":"connected"}');
+      if (!app) client.send('{"type":"connected"}');
       schedule();
     });
   });
@@ -128,7 +129,8 @@ export function frameworkUpdates(
       );
       for (const client of sockets.clients) {
         if (client.bufferedAmount > 65536) client.terminate();
-        else if (client.readyState === 1) client.send(body);
+        else if (client.readyState === 1)
+          client.send(protocol() === 'next-app' ? JSON.stringify({ action: 'reloadPage' }) : body);
       }
       if (!valid) return;
     }

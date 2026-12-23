@@ -13,6 +13,7 @@ export async function projectInputs(
   protectedRoots: readonly string[],
   signal: AbortSignal,
   dependencies = true,
+  nextDev = false,
 ) {
   verifyLaunchIdentities([root]);
   const protectedPaths = protectedRoots
@@ -34,6 +35,9 @@ export async function projectInputs(
   // index. Compare native identities from the same held Files owner.
   // Only decode a link as a package edge. Never open its path or follow
   // its target via the host filesystem. All content still goes through Files.
+  const platform = process.platform === 'win32' ? 'win32-x64-msvc' : 'darwin-' + process.arch;
+  const swc = 'node_modules/@next/swc-' + platform + '/next-swc.' + platform + '.node';
+  let compiler = false;
   const visiting = new Set<string>();
   const resolvedPackages = new Map<string, string>();
   async function packageLink(physical: string, logical: string, depth: number, volume: string) {
@@ -91,6 +95,15 @@ export async function projectInputs(
           await walk(physical, depth + 1, volume, path);
           continue;
         }
+        if (nextDev && (path === swc || path === 'node_modules/next/' + swc)) {
+          if (compiler || item.kind !== 'file' || result.size >= 12000)
+            throw Error('project_compiler_invalid');
+          const file = await files.readBytes(physical, { maxBytes: 192 * 1024 * 1024, signal });
+          if (file.baseline.device !== volume) throw Error('project_compiler_invalid');
+          result.set(path, file.bytes);
+          compiler = true;
+          continue;
+        }
         if (
           !/\.(?:[cm]?js|jsx|tsx?|css|html|json)$/iu.test(name) &&
           !(
@@ -132,6 +145,7 @@ export async function projectInputs(
   try {
     const identity = await files.inspectRootIdentity!();
     await walk('', 0, identity.device);
+    if (nextDev && !compiler) throw Error('project_compiler_missing');
     // Identical peer links must resolve to one module instance (React hooks).
     // Only collapse a link when the nearest installed ancestor is identical.
     const redundant = new Set<string>();

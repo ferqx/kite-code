@@ -184,6 +184,19 @@ impl<'a> StrictAppContainerAclLease<'a> {
         Self::grant(profile, roots.map(|p| (p, GENERIC_READ | GENERIC_EXECUTE)))
     }
 
+    // Only a fresh, empty cache created inside this invocation can be added.
+    // FILE_DELETE_CHILD permits webpack to rotate cache entries, not the root.
+    pub fn add_build_cache(&mut self, path: &str) -> Result<(), String> {
+        acl::grant_access(
+            path,
+            self.profile.sid(),
+            GENERIC_READ | GENERIC_EXECUTE | crate::job::GENERIC_WRITE | 0x40,
+        )
+        .map_err(|_| "cache_grant_failed".to_owned())?;
+        self.granted.push(path.to_owned());
+        Ok(())
+    }
+
     fn grant(
         profile: &'a TransientStrictAppContainerProfile,
         roots: [(&str, u32); 3],

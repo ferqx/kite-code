@@ -1,7 +1,7 @@
 // These adapters run only inside the isolated Node guest. The host owns the
 // listening socket. Never evaluate project code or load its plugins in Service.
 const transform = String.raw`
- const phase=phase=>process.stdout.write(JSON.stringify({phase})+'\n');
+ const phase=phase=>writeFrame(JSON.stringify({phase})+'\n');
  phase('boot');
  // On Windows, resolve by opening the requested object through libuv.
  // Walking its drive ancestors requires unrelated metadata permissions.
@@ -76,6 +76,20 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
      }
      return messages;
    }finally{env.hot.send=send}
+ };
+ `;
+  if (kind === 'next-app')
+    return `
+ ${transform}
+ process.env.NEXT_TELEMETRY_DISABLED='1';
+ process.env.WATCHPACK_POLLING='true';
+ const app=require('next')({dev:true,dir:process.cwd(),hostname:'127.0.0.1',port:${port}});
+ await app.prepare();
+ phase('next');
+ const handler=app.getRequestHandler();
+ module.exports=(req,res)=>{
+   req.url=${JSON.stringify(prefix.slice(0, -1))}+(req.url==='/'?'':req.url);
+   return handler(req,res);
  };
  `;
   if (kind !== 'next dev') throw Error('project_service_invalid');

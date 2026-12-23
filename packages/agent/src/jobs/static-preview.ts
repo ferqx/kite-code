@@ -27,6 +27,7 @@ export interface ScriptEngine {
     source: string,
     signal: AbortSignal,
     project?: NodeProject,
+    nextDev?: boolean,
   ): Promise<import('./native-script').NativeService>;
   evaluate(
     source: string,
@@ -425,7 +426,7 @@ export async function startPreview(
     if (service && source === loaded) return service;
     // Polls must not re-run a failed initialization against unchanged input.
     failedSource = source;
-    if (previous && snapshot && service?.update) {
+    if (framework !== 'next-app' && previous && snapshot && service?.update) {
       const patch = sourceUpdate(previous, snapshot.files, framework === 'vite');
       if (patch) {
         const events = await service.update(patch).catch(async (error) => {
@@ -442,16 +443,38 @@ export async function startPreview(
     }
     await service?.close();
     service = undefined;
-    if (plan.framework) {
-      const project = await projectInputs(root, plan.protectedRoots, abort.signal);
+    if (plan.framework && snapshot) {
+      const kind = resolveFramework(plan.framework, snapshot.files);
+      const nextDev =
+        kind === 'next dev' &&
+        [...snapshot.files.keys()].some((name) =>
+          /^(?:src\/)?app\/(?:.*\/)?(?:page|layout)\.[jt]sx?$/u.test(name),
+        );
+      const project = await projectInputs(root, plan.protectedRoots, abort.signal, true, nextDev);
       if (project.digest !== source) throw Error('project_changed');
       const address = server.address();
       if (!address || typeof address === 'string') throw Error('project_port_missing');
-      framework = resolveFramework(plan.framework, project.files);
+      framework = nextDev ? 'next-app' : kind;
+      if (nextDev) {
+        if ([...project.files.keys()].some((p) => /^next[.]config[.]/u.test(p)))
+          throw Error('project_config_unsupported');
+        project.files.set(
+          'next.config.mjs',
+          Buffer.from(
+            'export default ' +
+              JSON.stringify({
+                basePath: prefix.slice(0, -1),
+                devIndicators: false,
+                compress: false,
+              }),
+          ),
+        );
+      }
       service = await engine.openService(
         frameworkHandler(framework, prefix, address.port),
         abort.signal,
         project.files,
+        nextDev,
       );
     } else service = await engine.openService(source, abort.signal);
     if (loaded !== undefined) publish?.(null);
@@ -485,7 +508,9 @@ export async function startPreview(
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
+      framework === 'next-app'
+        ? "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'"
+        : "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
     );
     const reject = () => {
       res.statusCode = 404;
@@ -540,6 +565,7 @@ export async function startPreview(
               'text/css',
               'application/json',
               'text/javascript',
+              'text/x-component',
               'application/javascript',
             ].includes(type)
               ? type
@@ -576,7 +602,8 @@ export async function startPreview(
       prefix,
       () => authority,
       () => service?.token,
-      () => (framework === 'vite' ? 'vite-hmr' : 'kite-pages'),
+      () =>
+        framework === 'vite' ? 'vite-hmr' : framework === 'next-app' ? 'next-app' : 'kite-pages',
       () => {
         const refresh = pending.then(async () => {
           await instance();

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -142,6 +142,7 @@ function macNode(
   args: string[],
   project?: NodeProject,
   framework?: string,
+  nextDev = false,
 ) {
   // Homebrew distributes Node and its dynamic libraries as separate kegs.
   // Permit mapping only shared libraries, not arbitrary files in the prefix.
@@ -154,7 +155,7 @@ function macNode(
     confinedProfile(
       dir.canonical,
       dir.canonical,
-      framework ? [framework] : [],
+      framework ? [framework, dir.canonical] : [dir.canonical],
       [node.canonical],
       [],
     ) +
@@ -167,9 +168,12 @@ function macNode(
           '\n(allow file-map-executable (literal ' + JSON.stringify(join(dir.canonical, p)) + '))',
       )
       .join('') +
-    '\n(deny network*)\n(deny file-write* (subpath "' +
-    dir.canonical.replaceAll('\\', '\\\\').replaceAll('"', '\\"') +
-    '"))';
+    '\n(deny network*)' +
+    (nextDev
+      ? '\n(allow file-write* file-write-create file-write-unlink (subpath ' +
+        JSON.stringify(join(dir.canonical, '.next')) +
+        '))'
+      : '');
   return spawn(
     '/usr/bin/sandbox-exec',
     framework
@@ -178,7 +182,7 @@ function macNode(
           '-p',
           profile,
           node.canonical,
-          '--max-old-space-size=192',
+          nextDev ? '--max-old-space-size=512' : '--max-old-space-size=192',
           '--input-type=commonjs',
           ...args,
         ],
@@ -251,9 +255,9 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
   if (runner && runner.digest !== supervisor.digest) throw Error('script_runner_changed');
   return {
     native: true,
-    async openService(source, signal, project) {
+    async openService(source, signal, project, nextDev) {
       verifyLaunchIdentities(runner ? [runner, node] : [node]);
-      return openService(node, runner, source, signal, project);
+      return openService(node, runner, source, signal, project, undefined, nextDev);
     },
     digest: JSON.stringify([node, runner]),
     async evaluate(source, request, signal, inputs = {}, project, network) {
@@ -300,7 +304,7 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
 // Use Node's actual HTTP parser and ServerResponse implementation over a pair
 // of in-memory streams. The host owns the only listening socket and the URL.
 // Neither raw response headers nor request credentials cross that boundary.
-function serviceSource(source: string) {
+function serviceSource(source: string, nextDev: boolean) {
   return `
 const http = require('node:http');
 const {Duplex} = require('node:stream');
@@ -320,12 +324,14 @@ http.Server.prototype.listen=function(...args){
  process.nextTick(()=>this.emit('listening'));
  return this;
 };
+const writeFrame=process.stdout.write.bind(process.stdout);
+if(${nextDev})process.stdout.write=process.stderr.write.bind(process.stderr);
 console.log=console.error;
 (async function(module,exports,require){
 ${source}
 })(module,module.exports,require).then(()=>{
 server??=module.exports instanceof http.Server?module.exports:http.createServer(module.exports);
-const send=value=>process.stdout.write(JSON.stringify(value)+'\\n');
+const send=value=>writeFrame(JSON.stringify(value)+'\\n');
 send({ready:true,token:module.exports?.kiteToken});
 let parts='';
 lines.on('line',async line=>{
@@ -345,11 +351,14 @@ http.request({
  host:'127.0.0.1',createConnection:()=>front,headers:{connection:'close'}
 },res=>{
  let size=0;const chunks=[];
- res.on('data',data=>{if((size+=data.length)>65536)throw Error('too_large');chunks.push(data)});
+ res.on('data',data=>{if((size+=data.length)>${nextDev ? 12 * 1024 * 1024 : 65536})throw Error('too_large');chunks.push(data)});
  res.on('end',()=>{
  if(request.direct){
    const text=Buffer.concat(chunks).toString('utf8');
-   send({id:request.id,body:JSON.stringify({text,status:res.statusCode,type:res.headers['content-type']||'text/plain'})});
+   const body=JSON.stringify({text,status:res.statusCode,type:res.headers['content-type']||'text/plain'});
+   if(${nextDev} && body.length>32000){
+     for(let i=0;i<body.length;i+=32000)send({id:request.id,fragment:body.slice(i,i+32000),last:i+32000>=body.length});
+   }else send({id:request.id,body});
    return;
  }
  if(res.statusCode!==200)throw Error('unexpected_status');
@@ -361,7 +370,7 @@ http.request({
 });
 }).catch(error=>{
  const code=String(error?.code||'unknown');
- process.stdout.write(JSON.stringify({ready:false,code})+'\\n');
+ writeFrame(JSON.stringify({ready:false,code})+'\\n');
  process.stderr.write('framework_init_'+(/^[A-Z_]+$/.test(code)?code:'unknown')+'\\n');
  process.exitCode=1;process.stdin.destroy();
 });
@@ -381,6 +390,7 @@ async function transport(
   runner: LaunchIdentity | undefined,
   signal: AbortSignal,
   project?: NodeProject,
+  nextDev = false,
 ) {
   if (runner) {
     const owner = await ownedRunner(runner, false, !!project);
@@ -396,6 +406,7 @@ async function transport(
             digest: node.digest,
             source,
             service: true,
+            ...(nextDev ? { nextDev: true } : {}),
             modules: project?.size,
           }),
         );
@@ -437,6 +448,7 @@ async function transport(
   if (project)
     try {
       await materialize(dir.canonical, project, signal);
+      if (nextDev) mkdirSync(join(dir.canonical, '.next'), { mode: 0o700 });
     } catch (error) {
       await removeRuntimeTempAsync(dir);
       throw error;
@@ -449,6 +461,8 @@ async function transport(
       "const lines=require('node:readline').createInterface({input:process.stdin});lines.once('line',s=>eval(Buffer.from(s,'base64').toString()))",
     ],
     project,
+    undefined,
+    nextDev,
   );
   const end = new Promise<void>((resolve) => {
     child.once('close', () => resolve());
@@ -479,9 +493,10 @@ async function openService(
   signal: AbortSignal,
   project?: NodeProject,
   network?: ScriptNetwork,
+  nextDev = false,
 ): Promise<NativeService> {
   signal.throwIfAborted();
-  const io = await transport(node, runner, signal, project);
+  const io = await transport(node, runner, signal, project, nextDev);
   const controller = new AbortController();
   const broker = network
     ? scriptBroker(network, AbortSignal.any([signal, controller.signal]))
@@ -510,6 +525,8 @@ async function openService(
   let phase = 'sending';
   let markers = 0;
   const read = async () => {
+    const parts: string[] = [];
+    let buffered = 0;
     let buffer = Buffer.alloc(0);
     for await (const chunk of io.stdout) {
       buffer = Buffer.concat([buffer, chunk]);
@@ -529,7 +546,27 @@ async function openService(
           phase = response.phase;
           continue;
         }
-        if (buffer.length) throw invalid();
+        if (
+          nextDev &&
+          pending.id > 0 &&
+          response.id === pending.id &&
+          typeof response.fragment === 'string'
+        ) {
+          if (
+            !response.fragment.length ||
+            response.fragment.length > 32000 ||
+            typeof response.last !== 'boolean'
+          )
+            throw invalid();
+          buffered += Buffer.byteLength(response.fragment);
+          if (buffered > 16 * 1024 * 1024 || parts.length >= 525) throw invalid();
+          parts.push(response.fragment);
+          if (!response.last) continue;
+          response.body = parts.join('');
+          parts.length = 0;
+          buffered = 0;
+        }
+        if (buffer.length || parts.length) throw invalid();
         if (broker && pending.id === 1 && Object.hasOwn(response, 'fetch')) {
           const next = await broker(response.fetch);
           if (stopped) throw invalid();
@@ -557,7 +594,7 @@ async function openService(
           if (
             response.id !== pending.id ||
             typeof response.body !== 'string' ||
-            Buffer.byteLength(response.body) > 65536
+            Buffer.byteLength(response.body) > (nextDev ? 16 * 1024 * 1024 : 65536)
           )
             throw invalid();
           JSON.parse(response.body);
@@ -579,7 +616,7 @@ async function openService(
         );
         cancel();
       },
-      project && id === 0 ? 180000 : 15000,
+      project && id === 0 ? 180000 : nextDev ? 60000 : 15000,
     );
     try {
       return await new Promise<string>((resolve, reject) => {
@@ -592,7 +629,7 @@ async function openService(
   };
   try {
     await exchange(0, async () => {
-      await io.load(network ? networkGuest(network) : serviceSource(source));
+      await io.load(network ? networkGuest(network) : serviceSource(source, nextDev));
       if (phase === 'sending') phase = 'transferred';
     });
     return {

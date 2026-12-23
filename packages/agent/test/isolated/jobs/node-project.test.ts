@@ -573,3 +573,75 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
     }
   },
 );
+
+test.skipIf(!pnpm)(
+  'Next app dev compiles JSX and streams the real browser bundle without source writes',
+  async () => {
+    const controller = new AbortController();
+    const { files } = await projectInputs(
+      launchIdentity(resolve(pnpm!)),
+      [],
+      controller.signal,
+      true,
+      true,
+    );
+    files.set(
+      'app/page.js',
+      Buffer.from(
+        `import fs from 'node:fs';export default function Page(){let result='writable';try{fs.writeFileSync('created.txt','x')}catch{result='read-only'}return <p>app-{result}</p>}`,
+      ),
+    );
+    files.set(
+      'app/layout.js',
+      Buffer.from(
+        'export default function Root({children}){return <html><body>{children}</body></html>}',
+      ),
+    );
+    files.set(
+      'next.config.mjs',
+      Buffer.from("export default {basePath:'/fixture',compress:false,devIndicators:false}"),
+    );
+    const service = await runtime().openService!(
+      frameworkHandler('next-app', '/fixture/', 5173),
+      controller.signal,
+      files,
+      true,
+    );
+    try {
+      const get = async (path: string) =>
+        JSON.parse(await service.request({ method: 'GET', path, query: '', direct: true }));
+      const index = await get('/');
+      expect(index.status).toBe(200);
+      expect(index.text).toContain('read-only');
+      expect(index.text).toContain('/fixture/_next/static/chunks/main-app.js');
+      const bundle = await get('/_next/static/chunks/main-app.js');
+      expect(bundle.status).toBe(200);
+      expect(bundle.text.length).toBeGreaterThan(65536);
+    } finally {
+      controller.abort();
+      await service.close();
+    }
+  },
+  240000,
+);
+
+test.skipIf(!['win32', 'darwin'].includes(process.platform))(
+  'ordinary guest cannot create, overwrite or remove files in its disposable view',
+  async () => {
+    const files = new Map([['input.js', Buffer.from('original')]]);
+    const output = await runtime().evaluate(
+      `
+ const fs=require('node:fs');let allowed=0;
+ for(const op of [()=>fs.writeFileSync('created.js','x'),()=>fs.writeFileSync('input.js','x'),()=>fs.unlinkSync('input.js')]){
+  try{op();allowed++}catch{}
+ }
+ console.log(allowed,fs.readFileSync('input.js','utf8'))`,
+      null,
+      new AbortController().signal,
+      {},
+      files,
+    );
+    expect(output).toBe('0 original\n');
+  },
+  30000,
+);

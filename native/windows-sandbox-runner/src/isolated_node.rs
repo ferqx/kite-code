@@ -27,6 +27,8 @@ struct Request {
     service: bool,
     #[serde(default)]
     modules: usize,
+    #[serde(default, rename = "nextDev")]
+    next_dev: bool,
 }
 
 fn path(p: &Path) -> Result<&str, String> {
@@ -55,24 +57,37 @@ fn collect(mut pipe: File) -> std::thread::JoinHandle<Result<String, String>> {
     })
 }
 
-fn receive_modules(root: &Path, count: usize) -> Result<(), String> {
+fn receive_modules(root: &Path, count: usize, next_dev: bool) -> Result<(), String> {
     if count > 12000 {
         return Err("project_count_limit".into());
     }
     let mut input = std::io::stdin().lock();
+    let mut compiler = false;
     let mut remaining = 128 * 1024 * 1024usize;
     for _ in 0..count {
         let mut head = [0u8; 8];
         input.read_exact(&mut head).map_err(|_| "project_header")?;
         let len = u32::from_le_bytes(head[..4].try_into().unwrap()) as usize;
         let size = u32::from_le_bytes(head[4..].try_into().unwrap()) as usize;
-        if len == 0 || len > 4096 || size > 12 * 1024 * 1024 || size > remaining {
+        if len == 0 || len > 4096 {
             return Err("project_size_limit".into());
         }
-        remaining -= size;
+
         let mut name = vec![0; len];
         input.read_exact(&mut name).map_err(|_| "project_name")?;
         let name = std::str::from_utf8(&name).map_err(|_| "project_utf8")?;
+        const SWC: &str = "node_modules/@next/swc-win32-x64-msvc/next-swc.win32-x64-msvc.node";
+        if next_dev && (name == SWC || name.strip_prefix("node_modules/next/") == Some(SWC)) {
+            if compiler || size > 192 * 1024 * 1024 {
+                return Err("compiler_size_limit".into());
+            }
+            compiler = true;
+        } else {
+            if size > 12 * 1024 * 1024 || size > remaining {
+                return Err("project_size_limit".into());
+            }
+            remaining -= size;
+        }
         if name.split('/').count() > 33
             || !name.split('/').all(|p| {
                 let base = p.split('.').next().unwrap_or("").to_ascii_lowercase();
@@ -100,6 +115,9 @@ fn receive_modules(root: &Path, count: usize) -> Result<(), String> {
             return Err("project_incomplete".into());
         }
     }
+    if next_dev && !compiler {
+        return Err("compiler_missing".into());
+    }
     Ok(())
 }
 
@@ -123,7 +141,16 @@ fn execute(
         &profile,
         [path(&workspace)?, path(&runtime)?, path(&bin)?],
     )?;
-    receive_modules(if python { &bin } else { &workspace }, req.modules)?;
+    receive_modules(
+        if python { &bin } else { &workspace },
+        req.modules,
+        req.next_dev,
+    )?;
+    if req.next_dev {
+        let cache = workspace.join(".next");
+        fs::create_dir(&cache).map_err(|_| "cache_directory_failed")?;
+        lease.add_build_cache(path(&cache)?)?;
+    }
     let node = bin.join(if python { "python.exe" } else { "node.exe" });
     let source =
         pin_executable(req.node, &req.digest, "node").map_err(|_| "isolated_runtime_changed")?;
@@ -206,7 +233,8 @@ fn execute(
         } else {
             ""
         };
-        format!(r#""{exe}" --max-old-space-size=192 --input-type=commonjs {resolve} {mode}"#)
+        let heap = if req.next_dev { 512 } else { 192 };
+        format!(r#""{exe}" --max-old-space-size={heap} --input-type=commonjs {resolve} {mode}"#)
     };
     let child = restricted_token::spawn_with_job_identity(
         owner,
@@ -295,6 +323,7 @@ pub(super) fn run(python: bool) -> Result<(), String> {
         || !req.node.is_absolute()
         || req.node.file_name().and_then(|s| s.to_str())
             != Some(if python { "python.exe" } else { "node.exe" })
+        || req.next_dev && (!req.service || req.modules == 0)
         || python && (req.service || req.modules == 0)
     {
         return Err("isolated_request_invalid".into());
