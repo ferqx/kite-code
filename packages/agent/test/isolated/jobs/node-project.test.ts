@@ -20,7 +20,12 @@ import type { JobContext, JobDefinition, JobHandle } from '../../../src/extensio
 import { frameworkHandler, nextCompilerInputs } from '../../../src/jobs/framework-service';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { nativeScriptEngine } from '../../../src/jobs/native-script';
-import { projectInputs, sendProject } from '../../../src/jobs/node-project';
+import {
+  type NodeProject,
+  projectInputs,
+  projectMeasurements,
+  sendProject,
+} from '../../../src/jobs/node-project';
 import { pythonScriptEngine } from '../../../src/jobs/python-script';
 import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
 import { verifyWindowsBaseline } from '../../../src/jobs/windows-baseline';
@@ -274,10 +279,14 @@ for (const [cmd, marker] of [
         )?.access;
         expect(access).toEqual({ service: 'dev' });
         console.info('Starting isolated framework', cmd);
-        const start = performance.now();
+        let start = performance.now();
+        let captures = 0;
+        let current: NodeProject | undefined;
         const launch = engine.openService!;
         engine.openService = async (...args) => {
           const staged = performance.now();
+          current = args[2];
+          captures++;
           console.info('Framework capture ms', cmd, Math.round(staged - start), args[2]?.size);
           const instance = await launch(...args);
           console.info(
@@ -299,6 +308,18 @@ for (const [cmd, marker] of [
         if (first?.type !== 'output') throw Error('no service url');
         const url = first.content.trim();
         console.info('Framework ready ms', cmd, Math.round(performance.now() - start));
+        const stats = (phase: string) => {
+          const metrics = projectMeasurements(current!)!;
+          console.info(
+            'Project lifecycle',
+            JSON.stringify({ cmd, phase, ms: Math.round(performance.now() - start), ...metrics }),
+          );
+          return metrics;
+        };
+        const cold = stats('cold');
+        expect(cold.hits).toBe(0);
+        expect(cold.copiedFiles).toBeGreaterThan(0);
+        if (cmd === 'vite') expect(current!.has('node_modules/next/package.json')).toBeFalse();
         try {
           const [document, head] = await Promise.all([fetch(url), fetch(url, { method: 'HEAD' })]);
           expect(head.status).toBe(200);
@@ -386,6 +407,64 @@ for (const [cmd, marker] of [
           expect((await stream.next()).value).toMatchObject({ result: { outcome: 'cancelled' } });
         }
         await expect(fetch(url)).rejects.toThrow();
+        expect(captures).toBe(1);
+        // The previous module change was live. Restart twice with the same
+        // source and once after a same-length data edit inside a dependency.
+        const entry = join(root, cmd === 'vite' ? 'main.js' : 'pages/about.tsx');
+        const pkg = join(root, 'node_modules', 'react', 'package.json');
+        for (const phase of ['restart', 'source', 'dependency']) {
+          if (phase === 'source')
+            writeFileSync(
+              entry,
+              cmd === 'vite'
+                ? "console.log('restart-source')"
+                : 'export default function Page(){return <p>restart-source</p>}',
+            );
+          if (phase === 'dependency') {
+            const input = readFileSync(pkg, 'utf8');
+            const changed = input.replace('description', 'descriptioN');
+            expect(changed).not.toBe(input);
+            writeFileSync(pkg, changed);
+          }
+          const controller = new AbortController();
+          start = performance.now();
+          try {
+            const h = await startPreview(
+              {} as JobDefinition,
+              context(controller.signal),
+              planPreview(root, command, [], engine, access),
+              owners,
+              engine,
+            );
+            const events = owners.get(h)!.observe(h)[Symbol.asyncIterator]();
+            const ready = (await events.next()).value;
+            if (ready?.type !== 'output') throw Error('restart_missing_url');
+            const restarted = ready.content.trim();
+            const metrics = stats(phase);
+            expect(metrics.hits).toBeGreaterThan(0);
+            expect(metrics.readFiles).toBeLessThan(cold.readFiles);
+            if (phase === 'dependency') {
+              expect(
+                Buffer.from(current!.get('node_modules/react/package.json')!).toString(),
+              ).toContain('descriptioN');
+              expect(metrics.readFiles).toBeGreaterThan(0);
+            }
+            expect(
+              await (await fetch(restarted + (cmd === 'vite' ? 'main.js' : 'about'))).text(),
+            ).toContain(
+              phase === 'restart'
+                ? cmd === 'vite'
+                  ? 'fresh-module'
+                  : 'fresh-page'
+                : 'restart-source',
+            );
+            controller.abort();
+            expect((await events.next()).value).toMatchObject({ result: { outcome: 'cancelled' } });
+            await expect(fetch(restarted)).rejects.toThrow();
+          } finally {
+            controller.abort();
+          }
+        }
         if (cmd === 'vite') await compareCapture(root);
       } finally {
         removeTemporaryDirectory(root);
@@ -956,3 +1035,46 @@ test('project transport bounds compiler chunks and stops on cancellation', async
   ).rejects.toThrow();
   expect(writes).toBe(2);
 });
+
+test.skipIf(!['win32', 'darwin'].includes(process.platform))(
+  'bounded project image cannot transfer grants or caller mutations across captures',
+  async () => {
+    const root = temporaryDirectory('kite-dep-reuse-');
+    const signal = new AbortController().signal;
+    const packages = join(root, 'node_modules');
+    try {
+      for (const name of ['demo', 'transitive', 'unused']) {
+        const dir = join(packages, name);
+        privateDirectory(dir);
+        createPrivateText(join(dir, 'index.js'), "module.exports='original'");
+        createPrivateText(
+          join(dir, 'package.json'),
+          JSON.stringify(name === 'demo' ? { dependencies: { transitive: '*' } } : {}),
+        );
+      }
+      const entry = join(root, 'main.js');
+      createPrivateText(entry, "require('demo')");
+      const take = (authority = 'scope', blocked: string[] = []) =>
+        projectInputs(launchIdentity(root), blocked, signal, true, false, 'main.js', authority);
+      const first = await take();
+      const p = 'node_modules/transitive/index.js';
+      expect(first.files.has('node_modules/unused/index.js')).toBeFalse();
+      first.files.get(p)!.fill(0);
+      const second = await take();
+      expect(second.metrics?.hits).toBe(4);
+      expect(Buffer.from(second.files.get(p)!).toString()).toContain('original');
+      expect((await take('reduced')).metrics?.hits).toBe(0);
+      const protectedView = await take('reduced', [join(root, p)]);
+      expect(protectedView.files.has(p)).toBeFalse();
+      expect(protectedView.metrics?.hits).toBe(0);
+      const fresh = await take();
+      expect(fresh.metrics?.hits).toBe(0);
+      writeFileSync(entry, 'require(process.argv[2])');
+      expect((await take()).files.has('node_modules/unused/index.js')).toBeTrue();
+      linkSync(join(root, p), join(root, 'hardlink'));
+      await expect(take()).rejects.toThrow();
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+);

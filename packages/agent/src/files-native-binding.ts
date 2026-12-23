@@ -152,8 +152,13 @@ export function createNativeWorkspaceFileIo(
     ) => native(() => owner.openAt(parent, name, kind, strict)),
     ...(process.platform === 'win32' && typeof owner.readProjectSiblings === 'function'
       ? {
-          readProjectSiblings(directories: number[], names: string[], remaining: number) {
-            return native(() => owner.readProjectSiblings!(directories, names, remaining));
+          readProjectSiblings(
+            directories: number[],
+            names: string[],
+            remaining: number,
+            stamps?: string[],
+          ) {
+            return native(() => owner.readProjectSiblings!(directories, names, remaining, stamps));
           },
         }
       : {}),

@@ -2,9 +2,36 @@ import { createHash } from 'node:crypto';
 import { mkdir, readlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createProjectFiles } from '../tools/files';
+import { projectSnapshot } from '../tools/files/project-snapshot';
 import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
 
+import { dependencyDemand, includeTransitive } from './project-demand';
+
 export type NodeProject = Map<string, Uint8Array>;
+const measurements = new WeakMap<
+  NodeProject,
+  {
+    readBytes: number;
+    readFiles: number;
+    hits: number;
+    hitBytes: number;
+    copiedBytes: number;
+    copiedFiles: number;
+  }
+>();
+export function projectMeasurements(files: NodeProject) {
+  const data = measurements.get(files);
+  return data ? { ...data } : undefined;
+}
+function transferred(files: NodeProject) {
+  const metrics = measurements.get(files);
+  if (!metrics) return;
+  for (const [name, bytes] of files)
+    if (name.startsWith('node_modules/')) {
+      metrics.copiedFiles++;
+      metrics.copiedBytes += bytes.length;
+    }
+}
 const budget = 128 * 1024 * 1024;
 const segment =
   /^(?![.])(?!.*[. ]$)(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|credentials?|secrets?|id_rsa)(?:\.|$))[\p{L}\p{N}_@+.,()[\]$ -]{1,200}$/iu;
@@ -14,12 +41,18 @@ export async function projectInputs(
   signal: AbortSignal,
   dependencies = true,
   nextDev: boolean | 'available' = false,
+  entry?: string,
+  authority?: string,
 ) {
   verifyLaunchIdentities([root]);
   const protectedPaths = protectedRoots
     .map((p) => relative(root.canonical, p))
     .filter((p) => p && !isAbsolute(p) && p !== '..' && !p.startsWith('..' + sep))
     .map((p) => p.split(sep).join('/'));
+  const snapshot =
+    authority && dependencies
+      ? projectSnapshot([root, authority, protectedRoots, entry, nextDev])
+      : undefined;
   const files = createProjectFiles(
     {
       root: root.canonical,
@@ -29,6 +62,7 @@ export async function projectInputs(
       protectedPaths,
     },
     true,
+    snapshot,
   );
   const result: NodeProject = new Map();
   const digest = createHash('sha256');
@@ -48,6 +82,13 @@ export async function projectInputs(
   let reusedFiles = 0,
     reusedBytes = 0;
   const resolvedPackages = new Map<string, string>();
+  let hasModules = false;
+  let demand: Set<string> | undefined;
+  const pending = new Map<string, { depth: number; link: boolean }>();
+  function include(path: string, bytes: Uint8Array) {
+    if (demand && path.endsWith('/package.json') && !includeTransitive(bytes, demand))
+      demand = undefined;
+  }
   async function packageLink(physical: string, logical: string, depth: number, volume: string) {
     const name = logical.split('node_modules/').at(-1)!;
     if (!/^(?:@[\w.-]+\/)?[\w.-]+$/u.test(name)) throw Error('project_link_invalid');
@@ -89,6 +130,22 @@ export async function projectInputs(
         if (path.split('/').length > 33) throw Error('project_view_limit');
         const dep = path === 'node_modules' || path.startsWith('node_modules/');
         if (dep && !dependencies) continue;
+        if (entry && path === 'node_modules' && item.kind === 'directory') {
+          hasModules = true;
+          continue;
+        }
+        if (
+          entry &&
+          (dir === 'node_modules' || /^node_modules\/@[^/]+$/u.test(dir)) &&
+          (item.kind === 'directory' || item.kind === 'symlink') &&
+          !(item.kind === 'directory' && dir === 'node_modules' && name.startsWith('@'))
+        ) {
+          pending.set(path.slice('node_modules/'.length), {
+            depth: depth + 1,
+            link: item.kind === 'symlink',
+          });
+          continue;
+        }
         if (dep && item.kind === 'symlink') {
           await packageLink(physical, path, depth + 1, volume);
           continue;
@@ -134,6 +191,7 @@ export async function projectInputs(
             size += bytes.length;
             if (size > budget || result.size >= 12000) throw Error('project_view_limit');
             result.set(path, bytes);
+            include(path, bytes);
             reusedFiles++;
             reusedBytes += bytes.length;
           } else siblings.push(name);
@@ -159,6 +217,7 @@ export async function projectInputs(
             throw Error('project_package_conflict');
           size += file.bytes.length;
           result.set(path, file.bytes);
+          include(path, file.bytes);
           if (dir.startsWith('node_modules/.pnpm/'))
             captured.set(dir + '/' + siblings[i]!, file.bytes);
         }
@@ -168,6 +227,26 @@ export async function projectInputs(
   try {
     const identity = await files.inspectRootIdentity!();
     await walk('', 0, identity.device);
+    if (entry && hasModules) {
+      demand = dependencyDemand(result, entry);
+      await walk('node_modules', 1, identity.device);
+      // Entries come only from the pinned listing. A declaration cannot
+      // invent a path. New transitive names extend the same work queue.
+      const load = async (name: string) => {
+        const pkg = pending.get(name);
+        if (!pkg) return;
+        pending.delete(name);
+        const path = 'node_modules/' + name;
+        if (pkg.link) await packageLink(path, path, pkg.depth, identity.device);
+        else await walk(path, pkg.depth, identity.device);
+      };
+      if (demand)
+        for (const name of demand) {
+          await load(name);
+          if (!demand) break;
+        }
+      if (!demand) for (const name of pending.keys()) await load(name);
+    }
     if (nextDev === true && !compiler) throw Error('project_compiler_missing');
     // Identical peer links must resolve to one module instance (React hooks).
     // Only collapse a link when the nearest installed ancestor is identical.
@@ -195,10 +274,20 @@ export async function projectInputs(
           }
         }
       }
-    return { files: result, digest: digest.digest('hex'), compiler, reusedFiles, reusedBytes };
   } finally {
     await files.close();
   }
+  signal.throwIfAborted();
+  snapshot?.commit();
+  if (snapshot) measurements.set(result, { ...snapshot.metrics, copiedBytes: 0, copiedFiles: 0 });
+  return {
+    files: result,
+    digest: digest.digest('hex'),
+    compiler,
+    reusedFiles,
+    reusedBytes,
+    metrics: snapshot?.metrics,
+  };
 }
 
 export async function materialize(dir: string, project: NodeProject, signal: AbortSignal) {
@@ -214,6 +303,7 @@ export async function materialize(dir: string, project: NodeProject, signal: Abo
     }
     await writeFile(target, bytes, { flag: 'wx', mode: 0o600, signal });
   }
+  transferred(project);
 }
 
 // Pack bounded records into chunks to avoid one pipe round trip per module.
@@ -252,4 +342,5 @@ export async function sendProject(
     if (length >= 256 * 1024) await flush();
   }
   if (length) await flush();
+  transferred(project);
 }

@@ -69,6 +69,9 @@ pub struct DirectoryEntry {
 
 #[napi(object)]
 pub struct ProjectLeaf {
+    pub stamp: String,
+    pub length: u32,
+    pub reused: bool,
     pub bytes: Buffer,
     pub device: String,
     pub inode: String,
@@ -120,15 +123,16 @@ impl NativeFiles {
         directories: Vec<u32>,
         names: Vec<String>,
         remaining: u32,
+        stamps: Option<Vec<String>>,
     ) -> Result<Vec<ProjectLeaf>> {
         #[cfg(windows)]
         {
             self.owner
-                .read_project_siblings(&directories, &names, remaining as usize)
+                .read_project_siblings(&directories, &names, remaining as usize, stamps.as_deref())
         }
         #[cfg(not(windows))]
         {
-            let _ = (directories, names, remaining);
+            let _ = (directories, names, remaining, stamps);
             Err(fail("file_platform_unsupported"))
         }
     }

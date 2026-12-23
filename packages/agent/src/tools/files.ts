@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import ignore, { type Ignore } from 'ignore';
 import { Minimatch } from 'minimatch';
 import { AgentError, type SessionExecutionRoot } from '../storage/types';
+import type { ProjectSnapshot } from './files/project-snapshot';
 import { hasPdfHeader, unsupportedFileRead } from './files/read-scope';
 import { exactFileLineCounts, fileChangePreview } from './files-diff';
 import { createWorkspaceFileIo } from './files-io';
@@ -263,6 +264,7 @@ export function createWorkspaceFiles(options: {
 export function createProjectFiles(
   options: Parameters<typeof createWorkspaceFiles>[0],
   projectCapture = false,
+  snapshot?: ProjectSnapshot,
 ): WorkspaceFiles &
   NativeFileEditBatch & {
     readSiblings(
@@ -784,12 +786,17 @@ export function createProjectFiles(
       if (before.size > BigInt(limit)) fail('file_too_large');
       // A project file is already bounded by its strict pre-read stat.
       // Read directly into its final storage, including large SWC images.
-      const target = projectCapture ? Buffer.alloc(Number(before.size)) : undefined;
+      const dependency = strict && path.startsWith('node_modules/') ? snapshot : undefined;
+      const image = path.endsWith('.node') ? undefined : dependency;
+      const stamp = [before.dev, before.ino, before.size, before.mtimeNs, before.ctimeNs].join(':');
+      const cached = image?.reuse(path, stamp, Number(before.size));
+      const target =
+        cached?.bytes ?? (projectCapture ? Buffer.alloc(Number(before.size)) : undefined);
       const chunks: Buffer[] = [];
       const digest = createHash('sha256');
-      let count = 0;
+      let count = cached?.bytes.length ?? 0;
       const block = Buffer.alloc(target ? 1 : Math.min(65536, Math.max(4096, Number(before.size))));
-      for (;;) {
+      while (!cached) {
         const output =
           target && count < target.length ? target.subarray(count, count + 65536) : block;
         const size = io.read(fd, output);
@@ -814,11 +821,14 @@ export function createProjectFiles(
         BigInt(count) !== after.size
       )
         fail('file_changed');
+      const bytes = target ?? Buffer.concat(chunks, count);
+      const hash = cached?.hash ?? digest.digest('hex');
+      if (!cached) dependency?.record(path, image ? stamp : '', hash, bytes);
       return {
         path,
-        bytes: target ?? Buffer.concat(chunks, count),
+        bytes,
         baseline: {
-          hash: digest.digest('hex'),
+          hash,
           size: count,
           device: String(after.dev),
           inode: String(after.ino),
@@ -1167,21 +1177,26 @@ export function createProjectFiles(
                   chain,
                   names,
                   Math.min(remaining, 128 * 1024 * 1024),
+                  snapshot &&
+                    names.map((name, i) =>
+                      name.endsWith('.node') ? '' : snapshot.stamp(paths[start + i]!),
+                    ),
                 );
                 if (!batch.length || batch.length > names.length) fail('file_io_failed');
-                for (const { bytes, device, inode } of batch) {
-                  if (bytes.length > Math.min(remaining, 12 * 1024 * 1024)) fail('file_too_large');
-                  remaining -= bytes.length;
-                  snapshots.push({
-                    path: paths[snapshots.length]!,
-                    bytes,
-                    baseline: {
-                      hash: createHash('sha256').update(bytes).digest('hex'),
-                      size: bytes.length,
-                      device,
-                      inode,
-                    },
-                  });
+                for (const leaf of batch) {
+                  const path = paths[snapshots.length]!;
+                  const { device, inode, stamp = '' } = leaf;
+                  const length = leaf.length ?? leaf.bytes.length;
+                  if (length > Math.min(remaining, 12 * 1024 * 1024)) fail('file_too_large');
+                  const cached = leaf.reused ? snapshot?.reuse(path, stamp, length) : undefined;
+                  if (leaf.reused && !cached) fail('file_changed');
+                  const bytes = cached?.bytes ?? leaf.bytes;
+                  if (bytes.length !== length) fail('file_changed');
+                  const hash = cached?.hash ?? createHash('sha256').update(bytes).digest('hex');
+                  if (!cached)
+                    snapshot?.record(path, path.endsWith('.node') ? '' : stamp, hash, bytes);
+                  remaining -= length;
+                  snapshots.push({ path, bytes, baseline: { hash, size: length, device, inode } });
                 }
                 const pause = checkpoint();
                 if (pause) await pause;

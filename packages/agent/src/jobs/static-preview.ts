@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { type JobContext, type JobDefinition, type JobHandle, JobStartError } from '../extensions';
 import { previewMime, previewPlan, sandboxRoute } from '../files-native-binding';
-import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
+import { acceptedScopeLeaves, hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import { type ShellAccess, workingTextPath } from '../shell-access';
 import {
   frameworkCommand,
@@ -25,6 +25,7 @@ import {
   withExternalFile,
 } from './managed-access';
 import { type NodeProject, projectInputs } from './node-project';
+import { dependencyDemand } from './project-demand';
 
 export interface ScriptEngine {
   digest: string;
@@ -235,6 +236,13 @@ export async function startPreview(
   }: { endpoints?: ActiveEndpoints; resolveInput?: WorkingInputResolver } = {},
 ) {
   const scope = hostExecutionScope(context);
+  const dependencyAuthority = JSON.stringify([
+    context.sessionId,
+    acceptedScopeLeaves(context, 'shell.command'),
+    context.dispatchAuthorization?.acceptedGrant,
+    scope,
+    engine?.digest,
+  ]);
   if (plan.engineDigest && plan.engineDigest !== engine?.digest)
     throw new JobStartError(undefined, 'script_engine_changed');
   if ((!plan.script || plan.download || plan.network) && scope.network !== 'internet')
@@ -353,7 +361,15 @@ export async function startPreview(
         networkSignal.throwIfAborted();
       }
       if (plan.project) {
-        const snapshot = await projectInputs(root, plan.protectedRoots, context.signal);
+        const snapshot = await projectInputs(
+          root,
+          plan.protectedRoots,
+          context.signal,
+          true,
+          false,
+          plan.script,
+          dependencyAuthority,
+        );
         if (new TextDecoder().decode(snapshot.files.get(plan.script)) !== source)
           throw Error('script_changed');
         output = await engine!.evaluate(
@@ -429,6 +445,7 @@ export async function startPreview(
   let failedSource: string | undefined;
   let previous: NodeProject | undefined;
   let framework: string | undefined;
+  let imports: Set<string> | undefined;
   let publish: ((updates: unknown) => void) | undefined;
   async function instance() {
     abort.signal.throwIfAborted();
@@ -443,7 +460,13 @@ export async function startPreview(
     failedSource = source;
     if (previous && snapshot && service?.update) {
       const patch = sourceUpdate(previous, snapshot.files, framework);
-      if (patch) {
+      // A newly imported package may not exist in this guest. Rebuild the
+      // selected projection before any code can observe a partial update.
+      const needed =
+        patch && imports
+          ? dependencyDemand(snapshot.files, framework === 'vite' ? 'vite' : 'next dev')
+          : undefined;
+      if (patch && (!imports || (needed && [...needed].every((name) => imports!.has(name))))) {
         if (framework === 'next-app') publish?.([{ action: 'building' }]);
         const events = await service.update(patch).catch(async (error) => {
           await service!.close();
@@ -461,6 +484,7 @@ export async function startPreview(
     service = undefined;
     if (plan.framework && snapshot) {
       const kind = resolveFramework(plan.framework, snapshot.files);
+      imports = dependencyDemand(snapshot.files, kind);
       const appRouter =
         kind === 'next dev' &&
         [...snapshot.files.keys()].some((name) =>
@@ -475,6 +499,8 @@ export async function startPreview(
         abort.signal,
         true,
         appRouter ? true : pages ? 'available' : false,
+        kind,
+        dependencyAuthority,
       );
       const needsTypes = [...snapshot.files.keys()].some(
         (name) => /[.]tsx?$/u.test(name) || name === 'tsconfig.json',

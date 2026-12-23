@@ -705,6 +705,7 @@ impl Owner {
         directories: &[u32],
         names: &[String],
         mut remaining: usize,
+        stamps: Option<&[String]>,
     ) -> Result<Vec<crate::ProjectLeaf>> {
         if !self.protect_reads
             || directories.is_empty()
@@ -742,10 +743,11 @@ impl Owner {
             }
             let file = Object::File(ManuallyDrop::new(File::from_std(opened?)));
             let (id, stat) = self.register(file, path, false)?;
-            let result = self.read_project_leaf(id, stat, remaining);
+            let expected = stamps.and_then(|values| values.get(batch.len()));
+            let result = self.read_project_leaf(id, stat, remaining, expected);
             self.close_id(id)?;
             let leaf = result?;
-            remaining -= leaf.bytes.len();
+            remaining -= leaf.length as usize;
             batch.push(leaf);
             if start - remaining >= 1024 * 1024 {
                 break;
@@ -762,6 +764,7 @@ impl Owner {
         id: u32,
         stat: FileStat,
         remaining: usize,
+        expected: Option<&String>,
     ) -> Result<crate::ProjectLeaf> {
         if stat.kind != "file" || stat.owner != self.sid || stat.nlink != "1" {
             return Err(fail("file_owner_invalid"));
@@ -770,11 +773,16 @@ impl Owner {
         if len > remaining.min(12 * 1024 * 1024) {
             return Err(fail("file_too_large"));
         }
-        let mut data = vec![0; len];
-        let mut file = self.entry(id)?.object.file()?;
-        file.read_exact(&mut data).map_err(io_error)?;
-        if file.read(&mut [0]).map_err(io_error)? != 0 {
-            return Err(fail("file_changed"));
+        let stamp = format!("{}:{}:{}:{}:{}",stat.dev,stat.ino,len,stat.mtime_ns,stat.ctime_ns);
+        let reused = expected == Some(&stamp);
+        let mut data = Vec::new();
+        if !reused {
+            data.resize(len, 0);
+            let mut file = self.entry(id)?.object.file()?;
+            file.read_exact(&mut data).map_err(io_error)?;
+            if file.read(&mut [0]).map_err(io_error)? != 0 {
+                return Err(fail("file_changed"));
+            }
         }
         let after = self.verify(id)?;
         if after.nlink != "1"
@@ -786,6 +794,9 @@ impl Owner {
             return Err(fail("file_changed"));
         }
         Ok(crate::ProjectLeaf {
+            stamp,
+            length: len as u32,
+            reused,
             bytes: data.into(),
             device: stat.dev,
             inode: stat.ino,
