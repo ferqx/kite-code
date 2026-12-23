@@ -204,6 +204,7 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  const App=require('next/app').default;
  const Document=require('next/document').default;
  const path=require('node:path');
+ const pagesRoot=typeof kiteRoot==='string'?kiteRoot:process.cwd();
  const token=require('node:crypto').randomBytes(16).toString('hex');
  const live='<script>(()=>{const socket=new WebSocket("ws://"+location.host+"${prefix}?token='+token+'","kite-pages");socket.onmessage=event=>{if(JSON.parse(event.data).type==="full-reload")location.reload()}})()</script>';
  module.exports=async(req,res)=>{
@@ -214,7 +215,7 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  const stem=(route==='/'?'/index':route);
  const file=['./pages','./src/pages'].flatMap(root=>['.js','.tsx','.jsx','.ts'].flatMap(ext=>[root+stem+ext,root+stem+'/index'+ext])).find(f=>require('node:fs').existsSync(f));
  if(!file){res.statusCode=404;return res.end()}
- const page=file.endsWith('.js')?await import(require('node:url').pathToFileURL(path.resolve(file)).href):require(path.resolve(file));
+ const page=file.endsWith('.js')?await import(require('node:url').pathToFileURL(path.resolve(pagesRoot,file)).href):require(path.resolve(pagesRoot,file));
  const Component=page.default?.default||page.default;
  const result=await renderToHTML(req,res,route,Object.fromEntries(url.searchParams),{
   App,Document,Component,ComponentMod:page,dev:true,experimental:{},buildManifest:{pages:{'/_app':[],[route]:[]},devFiles:[],polyfillFiles:[],lowPriorityFiles:[],rootMainFiles:[],ampDevFiles:[]},reactLoadableManifest:{},pageConfig:{unstable_runtimeJS:false},getServerSideProps:page.getServerSideProps,
@@ -225,9 +226,9 @@ export function frameworkHandler(kind: string, prefix: string, port: number) {
  };
  module.exports.kiteToken=token;
  module.exports.kiteUpdate=async changes=>{
-   for(const [name,text] of changes)overlay.set(normalized(name),text);
+   for(const [name,text] of changes)overlay.set(normalized(path.resolve(pagesRoot,name)),text);
    for(const key of Object.keys(require.cache)){
-     const rel=path.relative(process.cwd(),key);
+     const rel=path.relative(pagesRoot,key);
      if(!rel.startsWith('..')&&!rel.split(path.sep).includes('node_modules'))delete require.cache[key];
    }
    return [{type:'full-reload'}];

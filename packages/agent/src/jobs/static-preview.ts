@@ -35,6 +35,7 @@ export interface ScriptEngine {
     signal: AbortSignal,
     project?: NodeProject,
     nextDev?: boolean,
+    pages?: { entry: string; authority: string },
   ): Promise<import('./native-script').NativeService>;
   evaluate(
     source: string,
@@ -530,6 +531,12 @@ export async function startPreview(
         abort.signal,
         project.files,
         nextDev,
+        framework === 'next dev' && pages
+          ? {
+              entry: [...snapshot.files.keys()].find((p) => /^(?:src\/)?pages\//u.test(p))!,
+              authority: JSON.stringify([root, plan.protectedRoots, dependencyAuthority, 'pages']),
+            }
+          : undefined,
       );
     } else service = await engine.openService(source, abort.signal);
     if (loaded !== undefined) publish?.(null);

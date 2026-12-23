@@ -259,8 +259,12 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
   if (runner && runner.digest !== supervisor.digest) throw Error('script_runner_changed');
   return {
     native: true,
-    async openService(source, signal, project, nextDev) {
+    async openService(source, signal, project, nextDev, pages) {
       verifyLaunchIdentities(runner ? [runner, node] : [node]);
+      if (pages && !nextDev && project && node.digest && vfsRuntimeHashes.has(node.digest)) {
+        const view = virtualProject(project, pages.entry, pages.authority, signal);
+        if (view) return openVirtualPages(node, runner, source, signal, view);
+      }
       return openService(node, runner, source, signal, project, undefined, nextDev);
     },
     digest: JSON.stringify([node, runner]),
@@ -400,6 +404,7 @@ async function transport(
   project?: NodeProject,
   nextDev = false,
   python?: { framework?: string },
+  vfs = false,
 ) {
   if (runner) {
     const owner = await ownedRunner(runner, !!python, !!project);
@@ -415,6 +420,7 @@ async function transport(
             digest: node.digest,
             source,
             service: true,
+            ...(vfs ? { vfs: true } : {}),
             ...(python ? { broker: true } : {}),
             ...(nextDev ? { nextDev: true } : {}),
             modules: project?.size,
@@ -469,6 +475,7 @@ async function transport(
     python
       ? ['-c', 'import json,sys;exec(json.loads(sys.stdin.readline()))']
       : [
+          ...(vfs ? ['--experimental-vfs'] : []),
           '-e',
           "const lines=require('node:readline').createInterface({input:process.stdin});lines.once('line',s=>eval(Buffer.from(s,'base64').toString()))",
         ],
@@ -521,6 +528,31 @@ export async function runPythonFetch(
   }
 }
 
+export async function openVirtualPages(
+  node: LaunchIdentity,
+  runner: LaunchIdentity | undefined,
+  source: string,
+  signal: AbortSignal,
+  view: NonNullable<ReturnType<typeof virtualProject>>,
+) {
+  if (!node.digest || !vfsRuntimeHashes.has(node.digest)) throw Error('script_engine_unavailable');
+  const wrapped =
+    view.bootstrap +
+    "\nrequire=require('node:module').createRequire(require('node:path').join(kiteRoot,'entry.cjs'));\n" +
+    source;
+  return openService(
+    node,
+    runner,
+    wrapped,
+    signal,
+    view.project,
+    undefined,
+    false,
+    undefined,
+    true,
+  );
+}
+
 async function openService(
   node: LaunchIdentity,
   runner: LaunchIdentity | undefined,
@@ -530,9 +562,10 @@ async function openService(
   network?: ScriptNetwork,
   nextDev = false,
   python?: { framework?: string },
+  vfs = false,
 ): Promise<NativeService> {
   signal.throwIfAborted();
-  const io = await transport(node, runner, signal, project, nextDev, python);
+  const io = await transport(node, runner, signal, project, nextDev, python, vfs);
   const framework = !!project && !network;
   const controller = new AbortController();
   const broker = network

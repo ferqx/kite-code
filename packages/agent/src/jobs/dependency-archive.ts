@@ -72,7 +72,32 @@ export function archiveDigest(bytes: Uint8Array) {
 // The mounted provider is a compatibility layer inside the OS sandbox.
 // Only the host creates the archive, and the guest opens it read-only.
 const archiveName = 'kite-dependencies.zip';
-let retained: { identity: string; bytes: Buffer; digest: string } | undefined;
+type Shard = { name: string; bytes: Buffer; digest: string };
+function seal(files: NodeProject, signal: AbortSignal) {
+  const shards: Shard[] = [];
+  let group: NodeProject = new Map(),
+    bound = 0;
+  function flush() {
+    const bytes = dependencyArchive(group, signal);
+    if (bytes.length > 12 * 1024 * 1024) return false;
+    shards.push({
+      name: shards.length ? 'kite-dependencies-' + shards.length + '.zip' : archiveName,
+      bytes,
+      digest: archiveDigest(bytes),
+    });
+    group = new Map();
+    bound = 0;
+    return true;
+  }
+  for (const [path, content] of files) {
+    const record = content.length + 2 * Buffer.byteLength(path) + 76;
+    if (group.size && bound + record > 12 * 1024 * 1024 && !flush()) return;
+    group.set(path, content);
+    bound += record;
+  }
+  return flush() ? shards : undefined;
+}
+let retained: { identity: string; shards: Shard[] } | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 export function virtualProject(
   project: NodeProject,
@@ -81,11 +106,15 @@ export function virtualProject(
   signal: AbortSignal,
 ) {
   if (!project.has(entry) || project.has(archiveName)) return;
+  const names = new Set<string>();
   const dependencies: NodeProject = new Map(),
     business: NodeProject = new Map();
   const hash = createHash('sha256').update(authority);
   let bytes = 0;
   for (const [path, content] of project) {
+    const normalized = path.normalize('NFC').toLowerCase();
+    if (names.has(normalized)) throw Error('project_view_invalid');
+    names.add(normalized);
     if (!path.startsWith('node_modules/')) {
       business.set(path, content);
       continue;
@@ -99,11 +128,16 @@ export function virtualProject(
   if (!dependencies.size) return;
   const identity = hash.digest('hex');
   const hit = retained?.identity === identity ? retained : undefined;
-  const archive = hit?.bytes ?? dependencyArchive(dependencies, signal);
-  if (archive.length > 12 * 1024 * 1024) return;
-  const digest = archiveDigest(archive);
-  if (hit && hit.digest !== digest) throw Error('project_snapshot_changed');
-  retained = { identity, digest, bytes: archive };
+  const shards = hit?.shards ?? seal(dependencies, signal);
+  if (!shards || shards.some((shard) => names.has(shard.name))) return;
+  let packed = 0;
+  for (const shard of shards) {
+    signal.throwIfAborted();
+    if (archiveDigest(shard.bytes) !== shard.digest) throw Error('project_snapshot_changed');
+    packed += shard.bytes.length;
+  }
+  if (packed + [...business.values()].reduce((n, b) => n + b.length, 0) > 128 * 1024 * 1024) return;
+  retained = { identity, shards };
   if (expiry) clearTimeout(expiry);
   expiry = setTimeout(() => {
     retained = undefined;
@@ -112,15 +146,18 @@ export function virtualProject(
   expiry.unref();
   const sources = Array.from(business.keys());
   if (Buffer.byteLength(JSON.stringify(sources)) > 256 * 1024) return;
-  business.set(archiveName, Buffer.from(archive));
-  const source = `
- (async()=>{
+  for (const shard of shards) business.set(shard.name, Buffer.from(shard.bytes));
+  const bootstrap = `
+ const kiteRoot=(()=>{
  const fs=require('node:fs'), path=require('node:path'), vfs=require('node:vfs'),zlib=require('node:zlib');
- const filename=path.resolve('${archiveName}');
- if(require('node:crypto').createHash('sha256').update(fs.readFileSync(filename)).digest('hex')!=='${digest}')throw Error('project_snapshot_changed');
+ const providers=${JSON.stringify(shards.map((s) => [s.name, s.digest]))}.map(([name,digest])=>{
+ const filename=path.resolve(name);
+ if(require('node:crypto').createHash('sha256').update(fs.readFileSync(filename)).digest('hex')!==digest)throw Error('project_snapshot_changed');
  const zip=zlib.ZipFile.openSync(filename);
  const provider=new vfs.ZipProvider(zip);
  if(!provider.readonly)throw Error('project_archive_writable');
+ return provider;
+ });
  const memory=new vfs.MemoryProvider(), files=vfs.create(memory);
  for(const name of ${JSON.stringify(sources)}){
    const target='/'+name;
@@ -128,17 +165,22 @@ export function virtualProject(
    files.writeFileSync(target,fs.readFileSync(path.resolve(name)));
  }
  memory.setReadOnly();
- const view=vfs.create(new vfs.ComposableProvider([memory,provider]));
- view.mount();
- await import(view.mountPointURL+'/'+${JSON.stringify(entry)});
- })().catch(error=>{console.error(error);process.exitCode=1});
+ const view=vfs.create(new vfs.ComposableProvider([memory,...providers]));
+ return view.mount();
+ })();
  `;
+  const source = `(async()=>{
+ ${bootstrap}
+ await import(require('node:url').pathToFileURL(require('node:path').join(kiteRoot,${JSON.stringify(entry)})).href);
+ })().catch(error=>{console.error(error);process.exitCode=1});`;
   return {
     project: business,
     source,
+    bootstrap,
     hit: !!hit,
     bytes,
     files: dependencies.size,
-    packed: archive.length,
+    packed,
+    archives: shards.length,
   };
 }

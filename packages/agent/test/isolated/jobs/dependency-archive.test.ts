@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { vfsRuntimeHashes, virtualProject } from '../../../src/jobs/dependency-archive';
+import { frameworkHandler } from '../../../src/jobs/framework-service';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
-import { runMac, runWindows } from '../../../src/jobs/native-script';
+import { openVirtualPages, runMac, runWindows } from '../../../src/jobs/native-script';
+import { projectInputs } from '../../../src/jobs/node-project';
 
 const binary = process.env.KITE_TEST_NODE_VFS;
 function sample() {
@@ -115,4 +117,73 @@ test.skipIf(!binary)(
     }
   },
   120000,
+);
+
+const installation = process.env.KITE_TEST_PNPM_PROJECT;
+test.skipIf(!installation || !binary)(
+  'VFS Pages renderer resolves real framework dependencies and updates TSX without a new guest',
+  async () => {
+    const node = launchIdentity(resolve(binary!), true);
+    const runner =
+      process.platform === 'win32'
+        ? launchIdentity(
+            resolve(
+              import.meta.dir,
+              '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
+            ),
+            true,
+          )
+        : undefined;
+    const signal = new AbortController().signal;
+    const root = launchIdentity(resolve(installation!));
+    const { files } = await projectInputs(root, [], signal, true, false, 'next dev', 'vfs-pages');
+    const entry = 'pages/index.js';
+    files.set(
+      entry,
+      Buffer.from("module.exports=()=>require('react').createElement('h1',null,'served')"),
+    );
+    files.set(
+      'pages/about.tsx',
+      Buffer.from('export default function Page(){return <p>before</p>}'),
+    );
+    for (const phase of ['cold', 'restart']) {
+      const start = performance.now();
+      const view = virtualProject(files, entry, 'vfs-pages', signal)!;
+      expect(view.hit).toBe(phase === 'restart');
+      expect(view.archives).toBeLessThan(view.files);
+      const service = await openVirtualPages(
+        node,
+        runner,
+        frameworkHandler('next dev', '/probe/', 1234),
+        signal,
+        view,
+      );
+      try {
+        console.info(
+          'VFS Pages',
+          phase,
+          JSON.stringify({
+            ms: Math.round(performance.now() - start),
+            files: view.files,
+            bytes: view.bytes,
+            archives: view.archives,
+            packed: view.packed,
+          }),
+        );
+        const get = async (path: string) =>
+          JSON.parse(await service.request({ method: 'GET', path, query: '', direct: true }));
+        expect((await get('/')).text).toContain('served');
+        expect((await get('/about')).text).toContain('before');
+        await service.update!(
+          JSON.stringify([
+            ['pages/about.tsx', 'export default function Page(){return <p>after</p>}'],
+          ]),
+        );
+        expect((await get('/about')).text).toContain('after');
+      } finally {
+        await service.close();
+      }
+    }
+  },
+  150000,
 );

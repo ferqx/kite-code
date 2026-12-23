@@ -441,4 +441,4 @@ Windows 10 22H2 x64 是最低桌面基线。Windows 11 专有优化必须提供�
 
 Windows 10 基线上的项目捕获使用原生同目录批读，沿用原有 NtCreateFile 和句柄元数据查询。只在同一次调用内摊分固定父目录链的验证开销，每个文件仍以自己的原始句柄核验。普通 Files 工具、外部授权、网络与进程能力不变。
 
-Node VFS 的 Windows 入口仅对已固定摘要的 26.15.1 x64 解释器、非服务的离线项目开放。Rust 先检查解释器与模式，再传入实验标志。AppContainer、Job、断网、只读 ACL 和清理证明保持不变。两代 Server 只探测 ProjFS 组件状态和动态库是否存在。MXC 不用于服务器或 Windows 10。
+Node VFS 的 Windows 入口仅对已固定摘要的 26.15.1 x64 解释器、普通离线项目及无 SWC 的 Pages 受限服务开放。Rust 先检查解释器与模式，再传入实验标志。AppContainer、Job、断网、只读 ACL 和清理证明保持不变。两代 Server 只探测 ProjFS 组件状态和动态库是否存在。MXC 不用于服务器或 Windows 10。

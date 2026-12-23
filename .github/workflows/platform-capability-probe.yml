@@ -196,6 +196,7 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
+          KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
         run: bun test packages/agent/test/isolated/jobs/dependency-archive.test.ts
       - name: Manual formal qualification against the original diagnostic packet
         if: always() && github.event_name == 'workflow_dispatch'

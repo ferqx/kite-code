@@ -367,7 +367,7 @@ pub(super) fn run(python: bool) -> Result<(), String> {
             != Some(if python { "python.exe" } else { "node.exe" })
         || req.vfs
             && (python
-                || req.service
+                || req.next_dev
                 || req.modules == 0
                 || req.digest != "b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e")
         || req.next_dev && (!req.service || req.modules == 0)
