@@ -174,6 +174,13 @@ jobs:
           KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
           KITE_TEST_NODE_PROJECT: ${{ runner.temp }}/kite-node-project
         run: bun test packages/agent/test/isolated/jobs/node-project.test.ts
+      - name: Check browser state through real framework updates
+        if: ${{ !cancelled() && steps.pnpm_inputs.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          KITE_TEST_BROWSER_ROOT: ${{ runner.temp }}/kite-pnpm-project
+        run: bun test packages/agent/test/isolated/jobs/node-project.test.ts -t 'browser keeps'
       - name: Manual formal qualification against the original diagnostic packet
         if: always() && github.event_name == 'workflow_dispatch'
         run: >-

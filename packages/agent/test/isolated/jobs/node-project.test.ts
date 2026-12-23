@@ -751,3 +751,88 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
   },
   30000,
 );
+
+const browserRoot = process.env.KITE_TEST_BROWSER_ROOT;
+test.skipIf(!browserRoot)(
+  'browser keeps React state across managed framework updates',
+  async () => {
+    const root = resolve(browserRoot!);
+    expect(root.endsWith('kite-pnpm-project')).toBeTrue();
+    for (const path of ['app', 'index.html', 'main.jsx', 'live.js', '.next'])
+      expect(readdirSync(root)).not.toContain(path);
+    privateDirectory(join(root, 'app'));
+    createPrivateText(
+      join(root, 'index.html'),
+      '<html><body><div id="root"></div><script type="module" src="/main.jsx"></script></body></html>',
+    );
+    createPrivateText(join(root, 'live.js'), "export const label='origin'");
+    createPrivateText(
+      join(root, 'main.jsx'),
+      `
+ import React from 'react';
+ import { createRoot } from 'react-dom/client';
+ import { label } from './live.js';
+ function Button({text}) {
+   const [count,setCount]=React.useState(0);
+   return <button onClick={()=>setCount(count+1)}>{text} {count}</button>;
+ }
+ const root=createRoot(document.getElementById('root'));
+ root.render(<Button text={label}/>);
+ if(import.meta.hot)import.meta.hot.accept('./live.js',m=>root.render(<Button text={m.label}/>));
+ `,
+    );
+    createPrivateText(
+      join(root, 'app/layout.js'),
+      'export default function Layout({children}){return <html><body>{children}</body></html>}',
+    );
+    createPrivateText(
+      join(root, 'app/page.js'),
+      `
+ 'use client';
+ import {useState,useEffect} from 'react';
+ export default function Page(){
+   const [count,setCount]=useState(0);
+   const [ready,setReady]=useState(false);
+   useEffect(()=>setReady(true),[]);
+   return <button disabled={!ready} onClick={()=>setCount(count+1)}>origin {count}</button>;
+ }
+ `,
+    );
+    for (const cmd of ['vite', 'next dev']) {
+      const engine = runtime(),
+        abort = new AbortController(),
+        owners = new WeakMap<JobHandle, JobDefinition>();
+      try {
+        const handle = await startPreview(
+          {} as JobDefinition,
+          context(abort.signal),
+          planPreview(root, cmd, [], engine, { service: 'dev' }),
+          owners,
+          engine,
+        );
+        const stream = owners.get(handle)!.observe(handle)[Symbol.asyncIterator]();
+        const first = (await stream.next()).value;
+        if (first?.type !== 'output') throw Error('no browser URL');
+        const url = first.content.trim();
+        const child = Bun.spawn(
+          [
+            'node',
+            resolve('tests/fixtures/unified-agent/framework-browser.mjs'),
+            url,
+            join(root, cmd === 'vite' ? 'live.js' : 'app/page.js'),
+            cmd,
+          ],
+          { stdout: 'inherit', stderr: 'inherit' },
+        );
+        expect(await child.exited).toBe(0);
+        abort.abort();
+        expect((await stream.next()).value).toMatchObject({ result: { outcome: 'cancelled' } });
+        await expect(fetch(url)).rejects.toThrow();
+        expect(readdirSync(root)).not.toContain('.next');
+      } finally {
+        abort.abort();
+      }
+    }
+  },
+  420000,
+);
