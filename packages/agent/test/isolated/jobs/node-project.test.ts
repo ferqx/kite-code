@@ -539,7 +539,17 @@ test.skipIf(!pnpm)(
     ] as const) {
       const engine = runtime();
       const service = await engine.openService!(
-        frameworkHandler(cmd, '/fixture/', 5173),
+        `let lastError='';
+        console.error=(...args)=>{lastError=args.map(String).join(' ').slice(-1024)};
+        ${frameworkHandler(cmd, '/fixture/', 5173)}
+        const run=module.exports;
+        module.exports=Object.assign((req,res)=>{
+          const finish=res.end;
+          res.end=function(body,...args){
+            return finish.call(this,res.statusCode>=500?lastError||body:body,...args);
+          };
+          return run(req,res);
+        },run);`,
         controller.signal,
         files,
       );
@@ -563,7 +573,7 @@ test.skipIf(!pnpm)(
                 query: '',
               }),
             );
-            expect(result.status).toBe(200);
+            expect(result.status, String(result.text).slice(-1024)).toBe(200);
             expect(result.text).toContain(member);
             expect(result.text).toContain('export');
           }

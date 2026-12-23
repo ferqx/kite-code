@@ -6,11 +6,40 @@ const transform = String.raw`
  // On Windows, resolve by opening the requested object through libuv.
  // Walking its drive ancestors requires unrelated metadata permissions.
  if(process.platform==='win32'){
-   const fs=require('node:fs');
-   for(const op of ['realpathSync','realpath']){
-     const native=fs[op].native;
-     fs[op]=Object.assign((...args)=>native(...args),{native});
+   const fs=require('node:fs'),path=require('node:path');
+   const root=process.cwd();
+   const native=fs.realpathSync.native;
+   // GetFinalPathNameByHandle can require access to ancestors outside the
+   // container. Recover only for existing components under our own view.
+   // The kernel still checks each subsequent open using the AppContainer SID.
+   function realpath(file,opts){
+     try{return native(file,opts)}catch(error){
+       if(!['EPERM','EACCES'].includes(error.code)||typeof file!=='string')throw error;
+       const absolute=path.resolve(file),rel=path.relative(root,absolute);
+       if(path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep)||rel.includes(':'))throw error;
+       let current=root;
+       for(const component of rel?rel.split(path.sep):[]){
+         if(!component||component.endsWith('.')||component.endsWith(' '))throw error;
+         current=path.join(current,component);
+         if(fs.lstatSync(current).isSymbolicLink())throw error;
+       }
+       const encoding=typeof opts==='string'?opts:opts?.encoding;
+       if(encoding==='buffer')return Buffer.from(current);
+       if(encoding&&encoding!=='utf8'&&encoding!=='utf-8')throw error;
+       return current;
+     }
    }
+   fs.realpathSync=Object.assign(realpath,{native:realpath});
+   function asyncRealpath(file,opts,callback){
+     if(typeof opts==='function'){callback=opts;opts=undefined}
+     queueMicrotask(()=>{
+       let result;
+       try{result=realpath(file,opts)}catch(error){callback(error);return}
+       callback(null,result);
+     });
+   }
+   fs.realpath=Object.assign(asyncRealpath,{native:asyncRealpath});
+   fs.promises.realpath=async(file,opts)=>realpath(file,opts);
    // Framework probes for the toolchain and mapped drives cannot spawn
    // children in the one-process Job. Fail them before opening IPC pipes.
    const cp=require('node:child_process');
@@ -47,7 +76,7 @@ for(const spec of ['react','react-dom','react-dom/client','react/jsx-runtime','r
  if(!name.endsWith('.js'))continue;
  input[name.slice(0,-3)]='virtual:kite:'+spec;
 }
-const result=await build({configFile:false,mode:'development',envFile:false,logLevel:'silent',publicDir:false,esbuild:false,
+const result=await build({resolve:{preserveSymlinks:true},configFile:false,mode:'development',envFile:false,logLevel:'silent',publicDir:false,esbuild:false,
   build:{write:false,modulePreload:false,reportCompressedSize:false,minify:false,target:'esnext',rollupOptions:{input,preserveEntrySignatures:'strict',output:{entryFileNames:'[name].js',chunkFileNames:'node_modules/.kite-vite/[hash].js'}}},
   plugins:[{name:'kite-deps',enforce:'pre',
     resolveId(id){if(id.startsWith('virtual:kite:'))return '\0'+id},
