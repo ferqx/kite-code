@@ -67,6 +67,13 @@ pub struct DirectoryEntry {
     pub kind: String,
 }
 
+#[napi(object)]
+pub struct ProjectLeaf {
+    pub bytes: Buffer,
+    pub device: String,
+    pub inode: String,
+}
+
 /// Live resources belong to this object; no native handle or fd crosses Node-API.
 #[napi]
 pub struct NativeFiles {
@@ -106,6 +113,24 @@ impl NativeFiles {
         strict: bool,
     ) -> Result<u32> {
         self.owner.open_at(parent, name, kind, strict)
+    }
+    #[napi]
+    pub fn read_project_siblings(
+        &mut self,
+        directories: Vec<u32>,
+        names: Vec<String>,
+        remaining: u32,
+    ) -> Result<Vec<ProjectLeaf>> {
+        #[cfg(windows)]
+        {
+            self.owner
+                .read_project_siblings(&directories, &names, remaining as usize)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (directories, names, remaining);
+            Err(fail("file_platform_unsupported"))
+        }
     }
     #[napi]
     pub fn read(&mut self, id: u32, length: u32) -> Result<Buffer> {

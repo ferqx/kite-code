@@ -24,6 +24,11 @@ export interface WorkspaceFileIo {
     kind: 'directory' | 'create-directory' | 'read' | 'temporary',
     strict?: boolean,
   ): number;
+  readProjectSiblings?(
+    directories: number[],
+    names: string[],
+    remaining: number,
+  ): { bytes: Uint8Array; device: string; inode: string }[];
   read(id: number, bytes: Uint8Array): number;
   write(id: number, bytes: Uint8Array): void;
   sync(id: number): void;

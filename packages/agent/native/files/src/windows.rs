@@ -672,6 +672,126 @@ impl Owner {
         }
         Ok(id)
     }
+    // One synchronous observation with no JS callbacks. No directory in
+    // the chain can be renamed or deleted while these handles are held.
+    fn project_chain(&mut self, directories: &[u32]) -> Result<Vec<String>> {
+        self.verify_root()?;
+        let mut changes = Vec::with_capacity(directories.len() + 1);
+        let mut previous = None;
+        for id in std::iter::once(self.root).chain(directories.iter().copied()) {
+            let stat = self.verify(id)?;
+            let entry = self.entry(id)?;
+            entry.object.dir()?;
+            if stat.owner != self.sid {
+                return Err(fail("file_owner_invalid"));
+            }
+            if let Some(parent) = previous {
+                let (prefix, _) = entry
+                    .path
+                    .rsplit_once('\\')
+                    .ok_or_else(|| fail("file_path_invalid"))?;
+                if !equal(prefix, self.entry(parent)?.path.trim_end_matches('\\')) {
+                    return Err(fail("file_path_invalid"));
+                }
+            }
+            previous = Some(id);
+            changes.push(stat.ctime_ns);
+        }
+        Ok(changes)
+    }
+
+    pub fn read_project_siblings(
+        &mut self,
+        directories: &[u32],
+        names: &[String],
+        mut remaining: usize,
+    ) -> Result<Vec<crate::ProjectLeaf>> {
+        if !self.protect_reads
+            || directories.is_empty()
+            || directories.len() > 33
+            || names.is_empty()
+            || names.len() > 32
+            || remaining > 128 * 1024 * 1024
+        {
+            return Err(fail("file_limit_invalid"));
+        }
+        let before = self.project_chain(directories)?;
+        let parent = *directories.last().unwrap();
+        let start = remaining;
+        let mut batch = Vec::with_capacity(names.len());
+        for name in names {
+            component(name)?;
+            let dir = self.entry(parent)?;
+            let path = child(&dir.path, name);
+            if self.protected(&path) {
+                return Err(fail("file_path_protected"));
+            }
+            let opened = native_open(
+                dir.object.raw(),
+                name,
+                0x120089,
+                Some(false),
+                null_mut(),
+                false,
+            );
+            if opened
+                .as_ref()
+                .is_err_and(|e| e.reason == "file_close_unknown")
+            {
+                self.uncertain = true;
+            }
+            let file = Object::File(ManuallyDrop::new(File::from_std(opened?)));
+            let (id, stat) = self.register(file, path, false)?;
+            let result = self.read_project_leaf(id, stat, remaining);
+            self.close_id(id)?;
+            let leaf = result?;
+            remaining -= leaf.bytes.len();
+            batch.push(leaf);
+            if start - remaining >= 1024 * 1024 {
+                break;
+            }
+        }
+        if self.project_chain(directories)? != before {
+            return Err(fail("file_changed"));
+        }
+        Ok(batch)
+    }
+
+    fn read_project_leaf(
+        &mut self,
+        id: u32,
+        stat: FileStat,
+        remaining: usize,
+    ) -> Result<crate::ProjectLeaf> {
+        if stat.kind != "file" || stat.owner != self.sid || stat.nlink != "1" {
+            return Err(fail("file_owner_invalid"));
+        }
+        let len: usize = stat.size.parse().map_err(|_| fail("file_too_large"))?;
+        if len > remaining.min(12 * 1024 * 1024) {
+            return Err(fail("file_too_large"));
+        }
+        let mut data = vec![0; len];
+        let mut file = self.entry(id)?.object.file()?;
+        file.read_exact(&mut data).map_err(io_error)?;
+        if file.read(&mut [0]).map_err(io_error)? != 0 {
+            return Err(fail("file_changed"));
+        }
+        let after = self.verify(id)?;
+        if after.nlink != "1"
+            || after.owner != stat.owner
+            || after.size != stat.size
+            || after.ctime_ns != stat.ctime_ns
+            || after.mtime_ns != stat.mtime_ns
+        {
+            return Err(fail("file_changed"));
+        }
+        Ok(crate::ProjectLeaf {
+            bytes: data.into(),
+            device: stat.dev,
+            inode: stat.ino,
+        })
+    }
+
     pub fn read(&mut self, id: u32, bytes: &mut [u8]) -> Result<u32> {
         if bytes.is_empty() || bytes.len() > 65536 {
             return Err(fail("file_io_invalid"));

@@ -27,6 +27,7 @@ interface NativeOwner {
   stat(id: number): NativeStat;
   verifyOwner(id: number): void;
   openAt(parent: number, name: string, kind: string, strict: boolean): number;
+  readProjectSiblings?: WorkspaceFileIo['readProjectSiblings'];
   read(id: number, length: number): Uint8Array;
   write(id: number, bytes: Uint8Array): void;
   sync(id: number): void;
@@ -149,6 +150,13 @@ export function createNativeWorkspaceFileIo(
       kind: 'directory' | 'create-directory' | 'read' | 'temporary',
       strict = false,
     ) => native(() => owner.openAt(parent, name, kind, strict)),
+    ...(process.platform === 'win32' && typeof owner.readProjectSiblings === 'function'
+      ? {
+          readProjectSiblings(directories: number[], names: string[], remaining: number) {
+            return native(() => owner.readProjectSiblings!(directories, names, remaining));
+          },
+        }
+      : {}),
     read(id: number, bytes: Uint8Array) {
       if (!(bytes instanceof Uint8Array) || bytes.length < 1 || bytes.length > 65536)
         throw new AgentError('file_io_invalid');

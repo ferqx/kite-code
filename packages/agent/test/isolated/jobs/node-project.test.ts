@@ -695,6 +695,12 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
         createPrivateText(join(root, 'lib', name), 'hello');
       const read = (names: string[], remaining = 10) =>
         files.readSiblings('lib', names, signal, remaining);
+      const multiple = Array.from({ length: 68 }, (_, i) => i + '.js');
+      for (const name of multiple) createPrivateText(join(root, 'lib', name), 'x');
+      expect((await read(multiple, 68)).map((item) => item.path)).toEqual(
+        multiple.map((name) => 'lib/' + name),
+      );
+      await expect(read(multiple, 67)).rejects.toThrow('file_too_large');
       const pair = await read(['entry.js', 'peer.js']);
       expect(pair.map((f) => f.path)).toEqual(['lib/entry.js', 'lib/peer.js']);
       expect(pair[0]).toEqual(await files.readBytes('lib/entry.js', { maxBytes: 10 }));

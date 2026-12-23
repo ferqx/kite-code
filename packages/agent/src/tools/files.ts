@@ -1157,6 +1157,39 @@ export function createProjectFiles(
           async (parent, _name, verifyParents) => {
             const snapshots: FileByteSnapshot[] = [];
             const checkpoint = queryCheckpoint(signal);
+            if (cursor && io.readProjectSiblings) {
+              const chain = pinned.map((entry) => entry.fd);
+              while (snapshots.length < leaves.length) {
+                signal.throwIfAborted();
+                const start = snapshots.length;
+                const names = leaves.slice(start, start + 32);
+                const batch = io.readProjectSiblings(
+                  chain,
+                  names,
+                  Math.min(remaining, 128 * 1024 * 1024),
+                );
+                if (!batch.length || batch.length > names.length) fail('file_io_failed');
+                for (const { bytes, device, inode } of batch) {
+                  if (bytes.length > Math.min(remaining, 12 * 1024 * 1024)) fail('file_too_large');
+                  remaining -= bytes.length;
+                  snapshots.push({
+                    path: paths[snapshots.length]!,
+                    bytes,
+                    baseline: {
+                      hash: createHash('sha256').update(bytes).digest('hex'),
+                      size: bytes.length,
+                      device,
+                      inode,
+                    },
+                  });
+                }
+                const pause = checkpoint();
+                if (pause) await pause;
+              }
+              signal.throwIfAborted();
+              verifyParents();
+              return snapshots;
+            }
             for (const [i, path] of paths.entries()) {
               signal.throwIfAborted();
               if (i) verifyParents();
