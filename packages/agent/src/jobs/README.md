@@ -273,3 +273,5 @@ Windows 的常驻服务停止时还要确认原进程句柄已发信号。临时
 [离线 Python](python-script.ts)复用原生受管管道。macOS 选择开发工具自带的 Python 框架，Windows 仅复制标准安装中的有限模块，使用 -I -S -B 和 UTF-8，拒绝服务模式与依赖项目混用。
 
 框架内的 TypeScript 转译在来宾进程中调用项目已安装的 TypeScript，不运行宿主插件或启动构建子进程。Vite 用于普通 TS 模块，Next.js 的 Pages SSR 支持 JS、JSX、TS 和 TSX 文件。
+
+解释器传输保留路径限制，Windows 标准库快照排除名称受保护的 secrets.py。管道提早关闭时先等待原启动器清理回执，不能把部分传输视为执行成功。

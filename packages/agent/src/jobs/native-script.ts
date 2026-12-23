@@ -98,12 +98,21 @@ export async function runWindows(
   }
   try {
     signal.throwIfAborted();
-    await sendFrame(child, frame);
-    if (project) await sendProject(project, (b) => sendFrame(child, b), signal);
+    try {
+      await sendFrame(child, frame);
+      if (project) await sendProject(project, (b) => sendFrame(child, b), signal);
+    } catch {
+      // A rejected module closes the input pipe before the host finishes.
+      // Let the original owner finish cleanup and collect its diagnostic.
+      stop();
+    }
     const exit = await child.exited;
     const [out, err] = await reads;
-    if (exit !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled')
-      throw Error('script_cleanup_unknown');
+    if (exit !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled') {
+      const diagnostic = err.status === 'fulfilled' ? err.value : '';
+      const code = /^kite-windows-runner: ([a-z_]+)/u.exec(diagnostic)?.[1] ?? 'no_receipt';
+      throw Error('script_cleanup_unknown', { cause: Error('runner exit ' + exit + ' ' + code) });
+    }
     let receipt: { stopped: unknown; exit: unknown; stdout: unknown; stderr: unknown };
     try {
       receipt = JSON.parse(out.value);

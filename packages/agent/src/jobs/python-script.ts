@@ -57,7 +57,9 @@ function pythonAssets() {
     const folder = join(base, dir);
     if (realpathSync.native(folder) !== folder) throw Error('script_runtime_changed');
     for (const name of readdirSync(folder).sort()) {
-      if (!pattern.test(name)) continue;
+      // This module is outside our selected subset and its filename is
+      // intentionally reserved by the project transfer protocol.
+      if (!pattern.test(name) || name.toLowerCase() === 'secrets.py') continue;
       const file = join(folder, name);
       const stat = lstatSync(file);
       bytes += stat.size;
