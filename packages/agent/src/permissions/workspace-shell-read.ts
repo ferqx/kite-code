@@ -28,7 +28,7 @@ function within(root: string, path: string) {
   return !isAbsolute(delta) && delta !== '..' && !delta.startsWith('..' + sep);
 }
 
-const sensitive =
+export const sensitive =
   /(?:^|[\\/])(?:\.env(?:\..*)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.git-credentials|id_(?:rsa|ed25519|ecdsa)|[^/\\]+\.(?:pem|key|p12|pfx)|\.git[\\/](?:config|credentials))(?:[\\/]|$)/i;
 
 // Unmatched or inaccessible operands keep ordinary Shell semantics through review.

@@ -108,7 +108,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         // The restricted Bash token must see the real owner without a Git trust exception.
         privateDirectory(join(workspace, '.git'));
         gitRun('init', '-q');
-        writeFileSync(join(workspace, 'input.txt'), 'search-needle\n');
+        createPrivateText(join(workspace, 'input.txt'), 'search-needle\n');
         writeFileSync(join(workspace, '.gitattributes'), '*.txt filter=side-effect\n');
         gitRun('-c', 'core.hooksPath=NUL', 'add', 'input.txt', '.gitattributes');
         gitRun(
@@ -254,7 +254,35 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           "console.log(Object.values(files).join(''))",
         );
         const preview = powerShell ? 'kite dev dist' : 'node server.js';
-        const generic = ['tar.exe -cf from-cli.tar input.txt', 'hostname.exe'];
+        const subdir = '原路径 sample';
+        const view = join(workspace, subdir);
+        privateDirectory(view);
+        const client = join(
+          import.meta.dir,
+          '../../../../native/process-sandbox/target/debug/resource-client.exe',
+        );
+        createPrivateText(join(view, 'reader.exe'), readFileSync(client));
+        createPrivateText(join(workspace, 'outside-view'), 'not admitted');
+        createPrivateText(join(view, 'route'), 'first.dat');
+        createPrivateText(join(view, 'first.dat'), 'one');
+        createPrivateText(join(view, 'second.dat'), 'two');
+        function acl() {
+          const result = Bun.spawnSync(
+            [
+              'powershell.exe',
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              '$ErrorActionPreference="Stop"; @(".","route","first.dat","second.dat","reader.exe") | ForEach-Object { (Get-Acl -LiteralPath $_).Sddl }',
+            ],
+            { cwd: view },
+          );
+          expect(result.exitCode).toBe(0);
+          return result.stdout.toString().trim();
+        }
+        const initialAcl = acl();
+        const local = './reader.exe';
+        const generic = ['tar.exe -cf from-cli.tar input.txt', 'hostname.exe', local, local];
         const cliCards = new Set<string>();
         const commands = [
           ...reads,
@@ -309,16 +337,22 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             });
             const command = commands[index++];
             if (command !== undefined) {
+              if (command === local && commands[index - 2] === local) {
+                expect(acl()).toBe(initialAcl);
+                writeFileSync(join(view, 'route'), 'second.dat');
+              }
               yield {
                 type: 'tool_call',
                 id: crypto.randomUUID(),
                 name: 'exec_command',
                 arguments: JSON.stringify(
-                  command === localGet
-                    ? { cmd: command, network: 'local' }
-                    : command === preview
-                      ? { cmd: command, background: true, wait_ms: 0 }
-                      : { cmd: command },
+                  command === local
+                    ? { cmd: command, workdir: subdir }
+                    : command === localGet
+                      ? { cmd: command, network: 'local' }
+                      : command === preview
+                        ? { cmd: command, background: true, wait_ms: 0 }
+                        : { cmd: command },
                 ),
               };
               yield { ...finish, reason: 'tool_calls' };
@@ -496,7 +530,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               answers: answers.size,
               extraCliApprovals: [...cliCards],
               consoleJobs: observations
-                .filter((e) => JSON.stringify(e.reference)?.includes('offline_console'))
+                .filter((e) => JSON.stringify(e.reference)?.includes('_console'))
                 .map((e) => [e.reference, e.result]),
               issued: index,
               jobs: observations.map((e) => [
@@ -547,6 +581,26 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             ),
           ).toBeTrue();
           expect(cliCards.size).toBe(0);
+          expect(acl()).toBe(initialAcl);
+          expect(readFileSync(join(view, 'route'), 'utf8')).toBe('second.dat');
+          expect(existsSync(join(view, 'missing.bin'))).toBeFalse();
+          for (const [n, label] of ['one', 'two'].entries()) {
+            const execution = jobs[reads.length + 4 + n]!;
+            expect(execution.reference).toMatchObject({ executor: 'original_console' });
+            expect(execution.result).toMatchObject({
+              details: { mappedFiles: 0, mappedBytes: 0, cleanupConfirmed: true },
+            });
+            const output = await store.listExecutionOutput({
+              executionId: execution.id,
+              afterSeq: '0',
+            });
+            expect(
+              output.items
+                .map((item) => item.content)
+                .join('')
+                .trim(),
+            ).toBe(view + '|' + label);
+          }
           expect(jobs[reads.length + 2]!.reference).toMatchObject({
             executor: 'offline_console',
             inputs: 1,

@@ -107,67 +107,189 @@ pub fn execute(
             .map(|name| directory::OutputSlot::create(&work.0, name))
             .transpose()?;
         let target = output.map(|name| work.0.join(name));
-        let env = BTreeMap::new();
-        let req = Invocation {
-            scope: expected,
+        capture(
+            &path,
+            &work.0,
+            backend::Access::Private(target.as_deref()),
+            expected,
             args,
-            cwd: Path::new("."),
-            env: &env,
-            writable: false,
-            network: Network::Offline,
-            children: Children::Deny,
-            timeout: Duration::from_secs(10),
             cancel,
-        };
-        let (tx, rx) = std::sync::mpsc::sync_channel(512);
-        let mut stages = Stages::default();
-        let (outcome, _, _) = Streams {
-            input: &[],
-            output: Some(tx),
-            output_limit: 1024 * 1024,
-        }
-        .run(
-            |pipes, stop| {
-                backend::launch(
-                    &path,
-                    None,
-                    target.as_deref(),
-                    &work.0,
-                    &env,
-                    &req,
-                    pipes,
-                    stop,
-                    &mut stages,
-                )
-            },
-            &mut false,
-        )?;
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        for (kind, bytes) in rx {
-            match kind {
-                Stream::Stdout => stdout.extend(bytes),
-                Stream::Stderr => stderr.extend(bytes),
-            }
-        }
-        let code = match outcome {
-            Outcome::Exit(c) => c,
-            Outcome::TimedOut => return Err("process_timeout".into()),
-            Outcome::Cancelled => return Err("process_cancelled".into()),
-        };
-        let output = if code == 0 {
-            slot.map(|s| s.collect(cancel)).transpose()?
-        } else {
-            None
-        };
-        Ok(Completion {
-            code,
-            stdout,
-            stderr,
-            output,
-            stages,
-        })
+            slot,
+        )
     })();
     work.close()?;
     result
+}
+
+fn capture(
+    path: &Path,
+    cwd: &Path,
+    access: backend::Access,
+    expected: &str,
+    args: &[String],
+    cancel: &AtomicBool,
+    slot: Option<directory::OutputSlot>,
+) -> Result<Completion> {
+    let env = BTreeMap::new();
+    let req = Invocation {
+        scope: expected,
+        args,
+        cwd: Path::new("."),
+        env: &env,
+        writable: false,
+        network: Network::Offline,
+        children: Children::Deny,
+        timeout: Duration::from_secs(10),
+        cancel,
+    };
+    let (tx, rx) = std::sync::mpsc::sync_channel(512);
+    let mut stages = Stages::default();
+    let (outcome, _, _) = Streams {
+        input: &[],
+        output: Some(tx),
+        output_limit: 1024 * 1024,
+    }
+    .run(
+        |pipes, stop| backend::launch(path, access, cwd, &env, &req, pipes, stop, &mut stages),
+        &mut false,
+    )?;
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    for (kind, bytes) in rx {
+        match kind {
+            Stream::Stdout => stdout.extend(bytes),
+            Stream::Stderr => stderr.extend(bytes),
+        }
+    }
+    let code = match outcome {
+        Outcome::Exit(c) => c,
+        Outcome::TimedOut => return Err("process_timeout".into()),
+        Outcome::Cancelled => return Err("process_cancelled".into()),
+    };
+    let output = if code == 0 {
+        slot.map(|s| s.collect(cancel)).transpose()?
+    } else {
+        None
+    };
+    Ok(Completion {
+        code,
+        stdout,
+        stderr,
+        output,
+        stages,
+    })
+}
+
+// Use the pinned original files for a host-admitted, flat read-only directory.
+// No recursive inheritance, guest-controlled enumeration or output publication.
+pub fn execute_original(
+    control: &Path,
+    root: &str,
+    cwd: &str,
+    name: &str,
+    expected: &str,
+    args: &[String],
+    entries: &[(String, String)],
+    cancel: &AtomicBool,
+) -> Result<Completion> {
+    baseline::require_windows_10_22h2_or_later()?;
+    let dir = Path::new(cwd);
+    if !dir.is_absolute()
+        || dir.parent() != Some(Path::new(root))
+        || !component(name)
+        || !name.to_ascii_lowercase().ends_with(".exe")
+        || entries.len() > 65
+        || args.len() > 32
+        || args.iter().any(|a| !component(a))
+    {
+        return Err("directory_scope_denied".into());
+    }
+    kite_windows_runner::direct_workspace::with_read_lease(
+        root,
+        &|| cancel.load(Ordering::Acquire),
+        || {
+            let _root = backend::pin(Path::new(root), true)?;
+            let mut files = Vec::new();
+            let mut found = false;
+            let mut admitted = false;
+            let exe = dir.join(name);
+            for (leaf, identity) in entries {
+                if cancel.load(Ordering::Acquire) {
+                    return Err("cancelled_before_spawn".into());
+                }
+                let is_dir = leaf.is_empty();
+                if !is_dir && !component(leaf) {
+                    return Err("invalid_entry".into());
+                }
+                let path = if is_dir {
+                    dir.to_owned()
+                } else {
+                    dir.join(leaf)
+                };
+                let pin = backend::pin(&path, is_dir)?;
+                let handle = edit_handle(&path, is_dir, identity)?;
+                if backend::identity(&pin)? != backend::identity(&handle)? {
+                    return Err("entry_changed".into());
+                }
+                let program = leaf == name;
+                if program {
+                    if pin.metadata().map_err(ioerr)?.len() > 32 * 1024 * 1024
+                        || sha256_reader(&pin).map_err(ioerr)? != expected
+                    {
+                        return Err("image_changed".into());
+                    }
+                    found = true;
+                }
+                admitted |= is_dir;
+                files.push((handle, program || is_dir));
+            }
+            if !found || !admitted {
+                return Err("scope_denied".into());
+            }
+            capture(
+                &exe,
+                dir,
+                backend::Access::Original(&files, control),
+                expected,
+                args,
+                cancel,
+                None,
+            )
+        },
+    )
+}
+fn edit_handle(path: &Path, dir: bool, expected: &str) -> Result<File> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            FileIdInfo, GetFileInformationByHandleEx, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO,
+            FILE_SHARE_WRITE,
+        },
+    };
+    let file = File::options()
+        .access_mode(0x00060080)
+        .share_mode(FILE_SHARE_READ.0 | if dir { FILE_SHARE_WRITE.0 } else { 0 })
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(path)
+        .map_err(ioerr)?;
+    let mut id = FILE_ID_INFO::default();
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileIdInfo,
+            std::ptr::addr_of_mut!(id).cast(),
+            std::mem::size_of_val(&id) as u32,
+        )
+    }
+    .map_err(|_| "entry_unknown")?;
+    if format!(
+        "{}:{}",
+        id.VolumeSerialNumber,
+        u128::from_le_bytes(id.FileId.Identifier)
+    ) != expected
+    {
+        return Err("entry_changed".into());
+    }
+    Ok(file)
 }

@@ -1259,12 +1259,7 @@ export async function createShellConfiguration(input: {
               const denial = powerShellScopeDenial(classified.powerShell, executionScope(context));
               if (denial) throw new AgentError(denial);
             }
-            const direct = directPlan(
-              parsed,
-              directory,
-              !!windows &&
-                acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto'),
-            );
+            const direct = directPlan(parsed, directory, context);
             const scope = executionScope(
               context,
               !!native && (!!direct || !!confinedBashCompatibility),

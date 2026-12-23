@@ -1,13 +1,14 @@
-import { lstatSync } from 'node:fs';
+import { lstatSync, opendirSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensions';
 import { consoleDigest, consoleExecution } from '../files-native-binding';
+import { launchIdentity } from '../jobs/launch-identity';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
 import { acceptedScopeLeaves } from './shell-dispatch-scope';
 import type { commandRequest } from './shell-invocation';
 import { createTextJob, textPlanner } from './text-sandbox';
-import { defaultShellScope } from './workspace-shell-read';
+import { defaultShellScope, sensitive } from './workspace-shell-read';
 
 type Directory = { path: string; dev: string; ino: string };
 type Command = NonNullable<ReturnType<typeof commandRequest>>;
@@ -29,6 +30,7 @@ export function operands(command: string) {
   for (const arg of args) {
     if (/^--?[a-zA-Z0-9]+$/.test(arg)) continue;
     if (
+      sensitive.test(arg) ||
       !/^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,95}\.[a-zA-Z0-9]{1,16}$/.test(arg) ||
       /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|credentials?|secrets?|id_rsa|id_ed25519)\./i.test(arg)
     )
@@ -38,7 +40,13 @@ export function operands(command: string) {
   if (files.length > 16 || new Set(files.map((n) => n.toLowerCase())).size !== files.length) return;
   return { name, args, files };
 }
-function consolePlan(value: Command, dir: Directory, protectedRoots: readonly string[]) {
+function consolePlan(
+  value: Command,
+  dir: Directory,
+  protectedRoots: readonly string[],
+  workspace: string,
+  control: string,
+) {
   if (
     value.gui ||
     value.access ||
@@ -46,11 +54,13 @@ function consolePlan(value: Command, dir: Directory, protectedRoots: readonly st
     value.background ||
     value.cancellation !== null ||
     value.timeoutMs !== null ||
-    !defaultShellScope(value.executionScope) ||
-    (value.workdir !== undefined && value.workdir !== '.')
+    !defaultShellScope(value.executionScope)
   )
     return;
-  const parsed = operands(value.command);
+  const local = dir.path !== workspace;
+  const parsed = operands(
+    local && value.command.startsWith('./') ? value.command.slice(2) : value.command,
+  );
   if (!parsed) return;
   const { name, args, files } = parsed;
   const protectedPaths: string[] = [];
@@ -65,6 +75,52 @@ function consolePlan(value: Command, dir: Directory, protectedRoots: readonly st
   }
   const stat = (leaf: string) =>
     lstatSync(join(dir.path, leaf), { throwIfNoEntry: false, bigint: true });
+  if (local) {
+    if (
+      !value.command.startsWith('./') ||
+      !value.workdir ||
+      !/^[^./\\:][^/\\:]*$/u.test(value.workdir) ||
+      sensitive.test(value.workdir) ||
+      join(workspace, value.workdir) !== dir.path ||
+      protectedPaths.length ||
+      lstatSync(dir.path).isSymbolicLink() ||
+      realpathSync.native(dir.path) !== dir.path
+    )
+      return;
+    const folder = opendirSync(dir.path);
+    const members: string[] = [];
+    try {
+      for (let entry = folder.readSync(); entry; entry = folder.readSync()) {
+        if (
+          members.length === 64 ||
+          !entry.isFile() ||
+          entry.name.startsWith('.') ||
+          sensitive.test(entry.name) ||
+          /^(?:credentials?|secrets?)(?:\.|$)/i.test(entry.name)
+        )
+          return;
+        const info = stat(entry.name);
+        if (!info?.isFile() || info.nlink !== 1n) return;
+        members.push(entry.name);
+      }
+    } finally {
+      folder.closeSync();
+    }
+    if (!members.includes(name) || Number(stat(name)?.size) > 32 * 1024 * 1024) return;
+    const image = launchIdentity(join(dir.path, name), true);
+    if (!image.digest || image.canonical !== join(dir.path, name)) return;
+    return {
+      name,
+      args,
+      digest: image.digest,
+      inputs: [] as never[],
+      output: undefined,
+      protectedPaths,
+      root: { dev: dir.dev, ino: dir.ino },
+      original: { control, cwd: dir.path, files: members.sort() },
+    };
+  }
+  if (value.workdir !== undefined && value.workdir !== '.') return;
   if (stat(name)) return;
   const digest = consoleDigest(name);
   if (!digest) return;
@@ -93,6 +149,7 @@ function consolePlan(value: Command, dir: Directory, protectedRoots: readonly st
     args,
     digest,
     inputs,
+    original: undefined,
     output,
     protectedPaths,
     root: { dev: dir.dev, ino: dir.ino },
@@ -105,9 +162,15 @@ export function directPlanner(
   ...options: Parameters<typeof textPlanner>
 ) {
   const literal = textPlanner(...options);
-  return (value: Command, dir: Directory, auto = false) => {
-    if (windows && auto && control && dir.path === options[0]) {
-      const plan = consolePlan(value, dir, [...options[2], control]);
+  return (value: Command, dir: Directory, mode: boolean | JobContext = false) => {
+    if (
+      windows &&
+      control &&
+      (typeof mode === 'boolean'
+        ? mode
+        : acceptedScopeLeaves(mode, 'shell.command').every((l) => l.mode === 'auto'))
+    ) {
+      const plan = consolePlan(value, dir, [...options[2], control], options[0], control);
       if (plan) return plan;
     }
     return literal(value, dir);
@@ -132,7 +195,7 @@ export function startDirectJob(
     throw new AgentError('shell_dispatch_scope_unavailable');
   const handle: JobHandle = {
     reference: {
-      executor: 'offline_console',
+      executor: plan.original ? 'original_console' : 'offline_console',
       inputs: plan.inputs.length,
       outputs: plan.output ? 1 : 0,
     },
@@ -172,8 +235,9 @@ async function execute(
   let closing = false;
   try {
     signal.throwIfAborted();
+    const base = plan.original?.cwd ?? cwd;
     const files = createWorkspaceFiles({
-      root: cwd,
+      root: base,
       expectedRootIdentity: plan.root,
       strictReads: true,
       protectReads: true,
@@ -204,6 +268,24 @@ async function execute(
       }
       if (plan.output && (await files.inspectIdentity(plan.output)).file)
         throw Error('file_baseline_conflict');
+      let view: Parameters<ReturnType<typeof consoleExecution>['start']>[6];
+      if (plan.original) {
+        const root = await files.inspectRootIdentity!();
+        const identities = [root.device + ':' + root.inode];
+        for (const leaf of plan.original.files) {
+          signal.throwIfAborted();
+          const { file } = await files.inspectIdentity(leaf);
+          if (!file) throw Error('operand_changed');
+          identities.push(file.device + ':' + file.inode);
+        }
+        view = {
+          control: plan.original.control,
+          root: cwd,
+          cwd: base,
+          files: ['', ...plan.original.files],
+          identities,
+        };
+      }
       const child = consoleExecution();
       const cancel = () => child.stop();
       signal.throwIfAborted();
@@ -217,6 +299,7 @@ async function execute(
           plan.inputs.map((i) => i.file),
           bytes,
           plan.output,
+          view,
         )
         .finally(() => signal.removeEventListener('abort', cancel));
       running = false;
@@ -252,6 +335,7 @@ async function execute(
             cleanupConfirmed: true,
             mappedBytes: size,
             mappedFiles: bytes.length,
+            inspectedEntries: plan.original?.files.length ?? plan.inputs.length,
             elapsedMs: performance.now() - started,
             profileMs: result.profileMs,
             grantMs: result.grantMs,
@@ -286,7 +370,11 @@ async function execute(
             : confirmed
               ? reason
               : 'console_request_failed',
-          details: { exitCode: null, cleanupConfirmed: !unknown },
+          details: {
+            exitCode: null,
+            cleanupConfirmed: !unknown,
+            reason: /^[a-z_]{1,70}$/.test(reason) ? reason : 'unconfirmed',
+          },
         },
       },
     ];

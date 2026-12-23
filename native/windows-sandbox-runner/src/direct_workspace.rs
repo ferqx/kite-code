@@ -1354,3 +1354,13 @@ mod tests {
         holder.join().expect("holder thread");
     }
 }
+
+/// Serialize temporary per-file grants for a workspace with the existing
+/// root ACL preparation lock. Never invoke the action after cancellation.
+pub fn with_read_lease<T>(
+    root: &str,
+    cancel: &dyn Fn() -> bool,
+    action: impl FnOnce() -> std::result::Result<T, String>,
+) -> std::result::Result<T, String> {
+    with_workspace_lock_cancellable(root, cancel, || Ok(action())).map_err(|e| e.to_string())?
+}

@@ -65,3 +65,5 @@ TUI 专项旅程和界面回归移出 Required 的独立分片与 Linux 默认�
 通用进程原生探针同时核对受限输出、消费者断开、大输入超时、资源身份和失败后的再次调用。默认 Shell 分开测试 macOS 原路径读取和 Windows PowerShell、Git Bash 下的实际 CLI 调用，保留原审批样例。
 
 Windows Auto Shell dispatch 在两代 Server、两种后端分别检查普通单程序执行的真实回执、产物和输出。额外审批立即失败，不自动代答。
+
+原目录用例复用通用进程步骤构建的 resource-client.exe。两次真实 Job 读取不同相对文件，要求 cwd 与指定目录一致、映射字节为零，检查前后 DACL 及缺失文件状态。

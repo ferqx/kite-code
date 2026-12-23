@@ -30,13 +30,26 @@ pub fn run(
     stop: &AtomicBool,
     stats: &mut Stages,
 ) -> Result<(Outcome, Duration, Duration)> {
-    launch(exe, Some(data), None, cwd, env, req, pipes, stop, stats)
+    launch(
+        exe,
+        Access::Snapshot(data),
+        cwd,
+        env,
+        req,
+        pipes,
+        stop,
+        stats,
+    )
 }
 
+pub(super) enum Access<'a> {
+    Snapshot(&'a Path),
+    Private(Option<&'a Path>),
+    Original(&'a [(File, bool)], &'a Path),
+}
 pub(super) fn launch(
     exe: &Path,
-    data: Option<&Path>,
-    output: Option<&Path>,
+    access: Access<'_>,
     cwd: &Path,
     env: &BTreeMap<String, String>,
     req: &Invocation,
@@ -52,21 +65,35 @@ pub(super) fn launch(
     )?)?;
     stats.profile = start.elapsed();
     let grant = Instant::now();
-    let mut lease = if let Some(data) = data {
-        StrictAppContainerAclLease::resources(
-            &profile,
-            path(exe.parent().unwrap())?,
-            path(data)?,
-            path(cwd)?,
-            req.writable,
-        )?
-    } else {
-        StrictAppContainerAclLease::private_operands(
-            &profile,
-            path(cwd)?,
-            output.map(path).transpose()?,
-        )?
-    };
+    let mut lease = None;
+    let mut direct = None;
+    match access {
+        Access::Snapshot(data) => {
+            lease = Some(StrictAppContainerAclLease::resources(
+                &profile,
+                path(exe.parent().unwrap())?,
+                path(data)?,
+                path(cwd)?,
+                req.writable,
+            )?)
+        }
+        Access::Private(output) => {
+            lease = Some(StrictAppContainerAclLease::private_operands(
+                &profile,
+                path(cwd)?,
+                output.map(path).transpose()?,
+            )?)
+        }
+        Access::Original(files, control) => {
+            direct = Some(kite_windows_runner::read_lease::ReadLease::create(
+                &profile,
+                files,
+                &name,
+                control,
+                path(cwd)?,
+            )?)
+        }
+    }
     stats.grant = grant.elapsed();
     let image = path(exe)?;
     let args = std::iter::once(image)
@@ -141,8 +168,14 @@ pub(super) fn launch(
     }
     stats.stop = cleanup.elapsed();
     let revoke = Instant::now();
-    lease.finish()?;
+    if let Some(mut l) = lease.take() {
+        l.finish()?;
+    }
+    if let Some(mut l) = direct.take() {
+        l.finish()?;
+    }
     drop(lease);
+    drop(direct);
     stats.revoke = revoke.elapsed();
     let remove = Instant::now();
     profile.finish()?;

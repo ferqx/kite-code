@@ -8,6 +8,24 @@ use std::{
 };
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 1 {
+        let current = env::current_dir().unwrap();
+        let leaf = fs::read_to_string("route").unwrap();
+        let data = fs::read_to_string(leaf).unwrap();
+        if fs::read("missing.bin").is_ok()
+            || fs::read("../outside-view").is_ok()
+            || fs::write("route", "changed").is_ok()
+            || fs::write("unexpected", "changed").is_ok()
+            || Command::new(env::current_exe().unwrap())
+                .arg("child")
+                .status()
+                .is_ok()
+        {
+            exit(42)
+        }
+        println!("{}|{}", current.display(), data);
+        return;
+    }
     let mode = args[1].as_str();
     if mode == "view" {
         if env::var_os("KITE_RESOURCE_ROOT").is_some()

@@ -127,6 +127,14 @@ impl TransientStrictAppContainerProfile {
         &self.plan.name
     }
 
+    pub(crate) fn recover_read_lease(name: &str) -> Result<Self, String> {
+        use windows::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
+        let plan = strict_profile_plan(name, StrictAppContainerNetwork::Off)?;
+        let sid =
+            unsafe { DeriveAppContainerSidFromAppContainerName(PCWSTR(wide(&plan.name).as_ptr())) }
+                .map_err(|_| "read_lease_identity_unknown")?;
+        Ok(Self { plan, sid })
+    }
     pub fn sid(&self) -> PSID {
         self.sid
     }

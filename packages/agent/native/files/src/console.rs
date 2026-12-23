@@ -25,7 +25,16 @@ pub struct ConsoleResult {
     pub grant_ms: f64,
     pub revoke_ms: f64,
 }
+#[napi(object)]
+pub struct Original {
+    pub control: String,
+    pub root: String,
+    pub cwd: String,
+    pub files: Vec<String>,
+    pub identities: Vec<String>,
+}
 pub struct Execution {
+    original: Option<Original>,
     name: String,
     digest: String,
     args: Vec<String>,
@@ -37,6 +46,31 @@ impl Task for Execution {
     type Output = system_image::Completion;
     type JsValue = ConsoleResult;
     fn compute(&mut self) -> Result<Self::Output> {
+        if let Some(view) = &self.original {
+            if view.files.len() != view.identities.len()
+                || !self.inputs.is_empty()
+                || self.output.is_some()
+            {
+                return Err(fail("invalid_view"));
+            }
+            let entries = view
+                .files
+                .iter()
+                .cloned()
+                .zip(view.identities.iter().cloned())
+                .collect::<Vec<_>>();
+            return system_image::execute_original(
+                std::path::Path::new(&view.control),
+                &view.root,
+                &view.cwd,
+                &self.name,
+                &self.digest,
+                &self.args,
+                &entries,
+                &self.stop,
+            )
+            .map_err(|e| fail(&e));
+        }
         system_image::execute(
             &self.name,
             &self.digest,
@@ -88,6 +122,7 @@ impl ConsoleExecution {
         names: Vec<String>,
         bytes: Vec<Buffer>,
         output: Option<String>,
+        original: Option<Original>,
     ) -> Result<AsyncTask<Execution>> {
         if self.started
             || names.len() != bytes.len()
@@ -98,6 +133,7 @@ impl ConsoleExecution {
         }
         self.started = true;
         Ok(AsyncTask::new(Execution {
+            original,
             name,
             digest,
             args,

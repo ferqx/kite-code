@@ -86,6 +86,13 @@ interface Binding {
       names: string[],
       bytes: Buffer[],
       output?: string,
+      original?: {
+        control: string;
+        root: string;
+        cwd: string;
+        files: string[];
+        identities: string[];
+      },
     ): Promise<{
       code: number;
       stdout: Buffer;

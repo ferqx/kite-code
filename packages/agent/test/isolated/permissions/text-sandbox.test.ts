@@ -105,6 +105,8 @@ test('literal console dispatch neither expands shell syntax nor grants implicit 
     'tool.exe file.txt | other.exe',
     'tool.exe ..\\outside.txt',
     'tool.exe .env',
+    'tool.exe private.pem',
+    'tool.exe test.key',
     'tool.exe aux.txt',
     'tool.exe file.txt:stream',
     'tool.exe A.txt a.txt',
