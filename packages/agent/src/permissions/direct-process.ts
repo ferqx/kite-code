@@ -304,8 +304,7 @@ async function execute(
         .finally(() => signal.removeEventListener('abort', cancel));
       running = false;
       signal.throwIfAborted();
-      if (plan.output && result.code === 0) {
-        if (!result.output?.length) throw Error('result_empty');
+      if (plan.output && result.output && result.code === 0) {
         publishing = true;
         await files.restore({
           path: plan.output,
@@ -356,6 +355,7 @@ async function execute(
       'cancelled_before_spawn',
       'process_timeout',
       'result_empty',
+      'unadmitted_result',
     ].includes(reason);
     const unknown =
       closing || (running && !confirmed) || (publishing && reason !== 'file_baseline_conflict');

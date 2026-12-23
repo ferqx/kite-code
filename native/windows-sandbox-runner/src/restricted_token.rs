@@ -372,6 +372,43 @@ pub(crate) fn verify_offline_container(
     facts
 }
 
+/// An elevated caller may default to a group owner. Change only the
+/// suspended child's default owner, never the host token or an existing ACL.
+pub(crate) fn require_output_owner(process: HANDLE) -> Result<(), String> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows::Win32::Security::{EqualSid, TokenOwner, TOKEN_OWNER};
+    let sid = primary_user_sid()?;
+    let user = PSID(sid.as_ptr().cast_mut().cast());
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(process, TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, &mut token) }
+        .map_err(|_| "output_token_unavailable")?;
+    let _guard = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let matches = || -> Result<bool, String> {
+        let current =
+            query_token_information(token, TokenOwner).map_err(|_| "output_owner_query")?;
+        if current.len() < size_of::<TOKEN_OWNER>() {
+            return Err("output_owner_invalid".into());
+        }
+        Ok(unsafe { EqualSid((*current.as_ptr().cast::<TOKEN_OWNER>()).Owner, user) }.is_ok())
+    };
+    if !matches()? {
+        let owner = TOKEN_OWNER { Owner: user };
+        unsafe {
+            SetTokenInformation(
+                token,
+                TokenOwner,
+                (&owner as *const TOKEN_OWNER).cast(),
+                size_of::<TOKEN_OWNER>() as u32,
+            )
+        }
+        .map_err(|_| "output_owner_set")?;
+        if !matches()? {
+            return Err("output_owner_invalid".into());
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn primary_user_sid() -> Result<Vec<u32>, String> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     let mut token = HANDLE::default();

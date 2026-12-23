@@ -533,3 +533,42 @@ fn ordinary_relative_paths_in_an_immutable_snapshot() {
     }
     resources.close().unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn system_process_keeps_missing_arguments_absent_and_only_returns_a_created_file() {
+    use kite_process_sandbox::system_image::{digest, execute};
+    let program = "tar.exe";
+    let id = digest(program).unwrap();
+    let stop = AtomicBool::new(false);
+    let run = |args: &[&str], data: &[(String, Vec<u8>)]| {
+        execute(
+            program,
+            &id,
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            data,
+            Some("archive.tar"),
+            &stop,
+        )
+    };
+    let absent = run(&["-tf", "archive.tar"], &[]).unwrap();
+    assert_ne!(absent.code, 0);
+    assert!(absent.output.is_none());
+    let created = run(
+        &["-cf", "archive.tar", "item.txt"],
+        &[("item.txt".into(), b"verified-content".to_vec())],
+    )
+    .unwrap();
+    assert_eq!(
+        created.code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    assert!(created
+        .output
+        .unwrap()
+        .windows(16)
+        .any(|w| w == b"verified-content"));
+    assert!(execute(program, "changed", &[], &[], None, &stop).is_err());
+}

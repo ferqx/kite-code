@@ -39,6 +39,11 @@ fn image(name: &str) -> Result<(PathBuf, File, String)> {
     {
         return Err("invalid_system_image".into());
     }
+    check_console(&mut file)?;
+    let digest = sha256_reader(&file).map_err(ioerr)?;
+    Ok((path, file, digest))
+}
+fn check_console(file: &mut File) -> Result<()> {
     // Only native console applications. No GUI launches, scripts or file associations.
     use std::io::{Seek, SeekFrom};
     let mut header = [0; 64];
@@ -51,8 +56,7 @@ fn image(name: &str) -> Result<(PathBuf, File, String)> {
         return Err("not_console_image".into());
     }
     file.rewind().map_err(ioerr)?;
-    let digest = sha256_reader(&file).map_err(ioerr)?;
-    Ok((path, file, digest))
+    Ok(())
 }
 pub fn digest(name: &str) -> Result<String> {
     image(name).map(|v| v.2)
@@ -103,19 +107,28 @@ pub fn execute(
             drop(file);
             pins.push(backend::pin(&target, false)?);
         }
-        let slot = output
-            .map(|name| directory::OutputSlot::create(&work.0, name))
-            .transpose()?;
-        let target = output.map(|name| work.0.join(name));
-        capture(
+        let result = capture(
             &path,
             &work.0,
-            backend::Access::Private(target.as_deref()),
+            backend::Access::Private(output.is_some()),
             expected,
             args,
             cancel,
-            slot,
-        )
+            output,
+        )?;
+        if result.code == 0 && output.is_some() {
+            for item in fs::read_dir(&work.0).map_err(ioerr)? {
+                let name = item
+                    .map_err(ioerr)?
+                    .file_name()
+                    .into_string()
+                    .map_err(|_| "unadmitted_result")?;
+                if !inputs.iter().any(|(leaf, _)| leaf == &name) && Some(name.as_str()) != output {
+                    return Err("unadmitted_result".into());
+                }
+            }
+        }
+        Ok(result)
     })();
     work.close()?;
     result
@@ -128,7 +141,7 @@ fn capture(
     expected: &str,
     args: &[String],
     cancel: &AtomicBool,
-    slot: Option<directory::OutputSlot>,
+    leaf: Option<&str>,
 ) -> Result<Completion> {
     let env = BTreeMap::new();
     let req = Invocation {
@@ -167,7 +180,16 @@ fn capture(
         Outcome::Cancelled => return Err("process_cancelled".into()),
     };
     let output = if code == 0 {
-        slot.map(|s| s.collect(cancel)).transpose()?
+        if let Some(name) = leaf {
+            let path = cwd.join(name);
+            if path.try_exists().map_err(ioerr)? {
+                Some(directory::OutputSlot::created(path)?.collect(cancel)?)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -226,13 +248,14 @@ pub fn execute_original(
                 } else {
                     dir.join(leaf)
                 };
-                let pin = backend::pin(&path, is_dir)?;
+                let mut pin = backend::pin(&path, is_dir)?;
                 let handle = edit_handle(&path, is_dir, identity)?;
                 if backend::identity(&pin)? != backend::identity(&handle)? {
                     return Err("entry_changed".into());
                 }
                 let program = leaf == name;
                 if program {
+                    check_console(&mut pin)?;
                     if pin.metadata().map_err(ioerr)?.len() > 32 * 1024 * 1024
                         || sha256_reader(&pin).map_err(ioerr)? != expected
                     {

@@ -452,6 +452,24 @@ pub fn grant_access(path: &str, sid: PSID, access: u32) -> Result<(), AclError> 
     )
 }
 
+/// Allow file creation, without granting directory creation or deletion.
+pub(crate) fn grant_private_output(path: &str, sid: PSID) -> Result<(), AclError> {
+    write_dacl_with_aces(
+        path,
+        sid,
+        &[
+            (crate::job::GENERIC_READ | 0x02, 0, ACCESS_ALLOWED_ACE_TYPE),
+            (
+                crate::job::GENERIC_READ | crate::job::GENERIC_WRITE,
+                FILE_ONLY_INHERIT,
+                ACCESS_ALLOWED_ACE_TYPE,
+            ),
+        ],
+        DACL_SECURITY_INFORMATION,
+        None,
+    )
+}
+
 /// Same inherited grant, with cancellation observed before/after each tree object.
 /// An interrupted persistent grant remains incomplete and must be replayed before execution.
 pub fn grant_access_cancellable(

@@ -44,7 +44,7 @@ pub fn run(
 
 pub(super) enum Access<'a> {
     Snapshot(&'a Path),
-    Private(Option<&'a Path>),
+    Private(bool),
     Original(&'a [(File, bool)], &'a Path),
 }
 pub(super) fn launch(
@@ -59,7 +59,7 @@ pub(super) fn launch(
 ) -> Result<(Outcome, Duration, Duration)> {
     let start = Instant::now();
     let name = format!("kitecode.{}", nonce()?);
-    let profile = TransientStrictAppContainerProfile::create(strict_profile_plan(
+    let mut profile = TransientStrictAppContainerProfile::create(strict_profile_plan(
         &name,
         StrictAppContainerNetwork::Off,
     )?)?;
@@ -78,10 +78,13 @@ pub(super) fn launch(
             )?)
         }
         Access::Private(output) => {
+            if output {
+                profile.require_user_owned_output();
+            }
             lease = Some(StrictAppContainerAclLease::private_operands(
                 &profile,
                 path(cwd)?,
-                output.map(path).transpose()?,
+                output,
             )?)
         }
         Access::Original(files, control) => {

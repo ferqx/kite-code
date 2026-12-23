@@ -74,6 +74,14 @@ pub(crate) struct OutputSlot {
     identity: (u64, u64),
 }
 impl OutputSlot {
+    #[cfg(windows)]
+    pub fn created(path: PathBuf) -> Result<Self> {
+        let file = backend::pin(&path, false)?;
+        Ok(Self {
+            identity: backend::identity(&file)?,
+            path,
+        })
+    }
     pub fn create(root: &Path, name: &str) -> Result<Self> {
         let path = root.join(name);
         #[cfg(windows)]

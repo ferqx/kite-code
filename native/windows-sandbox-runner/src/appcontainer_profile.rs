@@ -86,6 +86,7 @@ pub fn strict_profile_plan(
 pub struct TransientStrictAppContainerProfile {
     plan: StrictAppContainerProfilePlan,
     sid: PSID,
+    user_owned_output: bool,
 }
 
 impl TransientStrictAppContainerProfile {
@@ -120,7 +121,11 @@ impl TransientStrictAppContainerProfile {
             }
             return Err("strict_appcontainer_profile_create_failed: invalid SID".to_string());
         }
-        Ok(Self { plan, sid })
+        Ok(Self {
+            plan,
+            sid,
+            user_owned_output: false,
+        })
     }
 
     pub fn name(&self) -> &str {
@@ -133,7 +138,14 @@ impl TransientStrictAppContainerProfile {
         let sid =
             unsafe { DeriveAppContainerSidFromAppContainerName(PCWSTR(wide(&plan.name).as_ptr())) }
                 .map_err(|_| "read_lease_identity_unknown")?;
-        Ok(Self { plan, sid })
+        Ok(Self {
+            plan,
+            sid,
+            user_owned_output: false,
+        })
+    }
+    pub fn require_user_owned_output(&mut self) {
+        self.user_owned_output = true;
     }
     pub fn sid(&self) -> PSID {
         self.sid
@@ -145,6 +157,9 @@ impl TransientStrictAppContainerProfile {
     ) -> Result<(), String> {
         if self.network() != StrictAppContainerNetwork::Off {
             return Err("strict_profile_not_offline".into());
+        }
+        if self.user_owned_output {
+            crate::restricted_token::require_output_owner(process)?;
         }
         crate::restricted_token::verify_offline_container(process, self.sid)
             .map_err(|_| "strict_profile_token_mismatch".to_owned())
@@ -218,22 +233,22 @@ impl<'a> StrictAppContainerAclLease<'a> {
     }
 
     /// Never propagate a package SID onto a system binary or its parent.
-    /// Grant only the fresh private working directory and optional output file.
+    /// Pinned inputs deny writing or deletion. New files inherit access only
+    /// inside the job's private directory. The host selects publication separately.
     pub fn private_operands(
         profile: &'a TransientStrictAppContainerProfile,
         cwd: &str,
-        output: Option<&str>,
+        create: bool,
     ) -> Result<Self, String> {
-        match output {
-            Some(file) => Self::grant(
-                profile,
-                [
-                    (cwd, GENERIC_READ),
-                    (file, GENERIC_READ | crate::job::GENERIC_WRITE),
-                ],
-            ),
-            None => Self::grant(profile, [(cwd, GENERIC_READ)]),
+        if !create {
+            return Self::grant(profile, [(cwd, GENERIC_READ)]);
         }
+        let lease = Self {
+            profile,
+            granted: vec![cwd.into()],
+        };
+        crate::acl::grant_private_output(cwd, profile.sid()).map_err(|_| "output_access_failed")?;
+        Ok(lease)
     }
 
     /// A prepared image is executable. Data and disposable output directories
