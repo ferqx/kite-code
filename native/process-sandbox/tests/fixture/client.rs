@@ -19,6 +19,9 @@ fn main() {
         }
         return;
     }
+    if mode == "untouched" {
+        return;
+    }
     if mode == "publish" || mode == "failed-output" {
         fs::write("result.bin", b"ok").unwrap();
         if mode == "failed-output" {

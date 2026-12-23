@@ -10,6 +10,10 @@ pub fn process_loopback(address:String,port:u32)->napi::Result<u32>{
     kite_process_policy::loopback_endpoint(&address,port).map(u32::from).map_err(fail)
 }
 #[napi]
+pub fn process_tunnel_host(authority:String)->napi::Result<String>{
+    kite_process_policy::tunnel_host(&authority).map_err(fail)
+}
+#[napi]
 pub fn process_proxy_rule(port:u32)->napi::Result<String>{
     kite_process_policy::proxy_rule(port).map_err(fail)
 }

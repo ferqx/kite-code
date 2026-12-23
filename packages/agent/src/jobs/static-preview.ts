@@ -713,6 +713,10 @@ export async function startPreview(
       await files.readBytes('index.html', { maxBytes: 8 * 1024 * 1024, signal: abort.signal });
     if (plan.dynamic && !plan.native) await readSource(handler, context.signal);
     await bindPreview(server, plan.port, context.signal);
+    context.signal.throwIfAborted();
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error();
+    const port = processLoopback(address);
     if (plan.native) {
       context.signal.addEventListener('abort', onAbort, { once: true });
       await instance();
@@ -721,9 +725,6 @@ export async function startPreview(
       failed = true;
       onAbort();
     });
-    const address = server.address();
-    if (!address || typeof address === 'string') throw Error();
-    const port = processLoopback(address);
     authority = '127.0.0.1:' + port;
     context.signal.throwIfAborted();
     context.signal.addEventListener('abort', onAbort, { once: true });

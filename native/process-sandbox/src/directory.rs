@@ -67,37 +67,69 @@ impl ReadDirectory {
     }
 }
 
-pub(crate) fn collect(root: &Path, name: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
-    let mut file = backend::pin(&root.join(name), false)?;
-    #[cfg(target_os = "macos")]
-    let original = backend::stamp(&file)?;
-    let length = file.metadata().map_err(ioerr)?.len();
-    if length > 8 * 1024 * 1024 {
-        return Err("result_too_large".into());
+/// A host-created overwrite-only slot. Never rely on the child's default
+/// owner or publish a file created by replacement of the admitted object.
+pub(crate) struct OutputSlot {
+    path: PathBuf,
+    identity: (u64, u64),
+    marker: String,
+}
+impl OutputSlot {
+    pub fn create(root: &Path, name: &str) -> Result<Self> {
+        let path = root.join(name);
+        #[cfg(windows)]
+        let mut file = kite_windows_runner::private_dir::new_file(&path)?;
+        #[cfg(unix)]
+        let mut file = File::create_new(&path).map_err(ioerr)?;
+        let marker = nonce()?;
+        file.write_all(marker.as_bytes()).map_err(ioerr)?;
+        Ok(Self {
+            path,
+            identity: backend::identity(&file)?,
+            marker,
+        })
     }
-    let mut bytes = Vec::with_capacity(length as usize);
-    let mut buffer = [0u8; 65536];
-    loop {
-        if cancel.load(Ordering::Acquire) {
-            return Err("publication_cancelled".into());
-        }
-        let n = file.read(&mut buffer).map_err(ioerr)?;
-        if n == 0 {
-            break;
-        }
-        if bytes.len() + n > length as usize {
+    pub fn collect(self, cancel: &AtomicBool) -> Result<Vec<u8>> {
+        let mut file = backend::pin(&self.path, false)?;
+        if backend::identity(&file)? != self.identity {
             return Err("result_changed".into());
         }
-        bytes.extend_from_slice(&buffer[..n]);
+        #[cfg(target_os = "macos")]
+        let original = backend::stamp(&file)?;
+        let length = file.metadata().map_err(ioerr)?.len();
+        if length > 8 * 1024 * 1024 {
+            return Err("result_too_large".into());
+        }
+        let mut bytes = Vec::with_capacity(length as usize);
+        let mut buffer = [0u8; 65536];
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err("publication_cancelled".into());
+            }
+            let n = file.read(&mut buffer).map_err(ioerr)?;
+            if n == 0 {
+                break;
+            }
+            if bytes.len() + n > length as usize {
+                return Err("result_changed".into());
+            }
+            bytes.extend_from_slice(&buffer[..n]);
+        }
+        if bytes.len() != length as usize
+            || backend::identity(&file)? != backend::identity(&backend::pin(&self.path, false)?)?
+        {
+            return Err("result_changed".into());
+        }
+        #[cfg(target_os = "macos")]
+        if original != backend::stamp(&file)? {
+            return Err("result_changed".into());
+        }
+        if bytes
+            .windows(self.marker.len())
+            .any(|part| part == self.marker.as_bytes())
+        {
+            return Err("result_not_overwritten".into());
+        }
+        Ok(bytes)
     }
-    if bytes.len() != length as usize
-        || backend::identity(&file)? != backend::identity(&backend::pin(&root.join(name), false)?)?
-    {
-        return Err("result_changed".into());
-    }
-    #[cfg(target_os = "macos")]
-    if original != backend::stamp(&file)? {
-        return Err("result_changed".into());
-    }
-    Ok(bytes)
 }

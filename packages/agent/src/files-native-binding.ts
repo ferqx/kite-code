@@ -54,6 +54,9 @@ export function sandboxRoute(command: string, network: string, reads: string[], 
 export function processDirectories(roots: string[]) {
   return load().processDirectoryFilters(roots);
 }
+export function processTunnelHost(authority: string) {
+  return load().processTunnelHost(authority);
+}
 export function processProxyRule(port: number) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
     throw Error('invalid_loopback_endpoint');
@@ -66,6 +69,7 @@ export function processLoopback(address: { address: string; port: number }) {
 }
 interface Binding {
   processDirectoryFilters(roots: string[]): string;
+  processTunnelHost(authority: string): string;
   processProxyRule(port: number): string;
   processLoopback(address: string, port: number): number;
   sandboxRoute?(command: string, network: string, reads: string[], writes: string[]): string;

@@ -39,3 +39,30 @@ pub fn proxy_rule(port: u32) -> Result<String, &'static str> {
         r#"(allow network-outbound (remote ip "localhost:{endpoint}"))"#
     ))
 }
+
+/// Validate before DNS. Resolution and public-address checks stay with the
+/// host that opens the connection, never with the child process.
+pub fn tunnel_host(authority: &str) -> Result<String, &'static str> {
+    let host = authority.strip_suffix(":443").ok_or("egress_denied")?;
+    if host.len() > 253
+        || !host.contains('.')
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        return Err("egress_denied");
+    }
+    let host = host.to_ascii_lowercase();
+    match host.rsplit('.').next() {
+        Some("localhost" | "local" | "internal" | "home" | "test" | "invalid" | "onion") => {
+            Err("egress_denied")
+        }
+        _ => Ok(host),
+    }
+}

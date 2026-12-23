@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { createServer } from 'node:http';
 import { connect, type Socket } from 'node:net';
-import { processLoopback } from '../files-native-binding';
+import { processLoopback, processTunnelHost } from '../files-native-binding';
 import { publicAddress } from '../platform/public-address';
 
 // The host resolves once and connects to the selected numeric address. No
@@ -12,15 +12,7 @@ export async function resolveTunnel(
   resolve: (name: string) => Promise<{ address: string; family: number }[]> = (name) =>
     lookup(name, { all: true }),
 ) {
-  const match = /^([a-z0-9.-]{1,253}):443$/iu.exec(authority);
-  if (!match || match[0] !== authority) throw Error('egress_denied');
-  const host = match[1]!.toLowerCase();
-  if (
-    !host.includes('.') ||
-    /(?:^|\.)(?:localhost|local|internal|home|test|invalid|onion)$/u.test(host) ||
-    host.split('.').some((label) => !/^([a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])$/u.test(label))
-  )
-    throw Error('egress_denied');
+  const host = processTunnelHost(authority);
   const records = await resolve(host);
   if (!records.length || records.some((record) => !publicAddress(record.address, false)))
     throw Error('egress_denied');
@@ -77,6 +69,7 @@ export async function publicEgress(signal: AbortSignal) {
         client.pipe(upstream);
       });
     } catch {
+      if (closed || client.destroyed) return;
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     }
   });

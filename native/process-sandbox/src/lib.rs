@@ -465,6 +465,9 @@ impl Resources {
         if directory.is_none() {
             directories(&work.0, &cwd)?;
         }
+        let output = leaf
+            .map(|name| directory::OutputSlot::create(&cwd, name))
+            .transpose()?;
         self.poisoned = true;
         let mut stats = Stages::default();
         let check = Instant::now();
@@ -495,8 +498,8 @@ impl Resources {
             },
             &mut reusable,
         );
-        let published = if let (Ok((Outcome::Exit(0), _, _)), Some(name)) = (&result, leaf) {
-            directory::collect(&cwd, name, req.cancel).map(Some)
+        let published = if let (Ok((Outcome::Exit(0), _, _)), Some(slot)) = (&result, output) {
+            slot.collect(req.cancel).map(Some)
         } else {
             Ok(None)
         };

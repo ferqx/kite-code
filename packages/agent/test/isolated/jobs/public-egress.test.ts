@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
+import { connect } from 'node:net';
 import { ActiveEndpoints, resolveForGet } from '../../../src/jobs/managed-access';
-import { resolveTunnel } from '../../../src/jobs/public-egress';
+import { publicEgress, resolveTunnel } from '../../../src/jobs/public-egress';
 
 test('one resolution pins an eligible numeric address and rejects mixed public and private answers', async () => {
   const good = { address: '93.184.216.34', family: 4 };
@@ -42,6 +43,10 @@ test('tunnel fails before DNS for local names, invalid authorities and unsupport
     '[::1]:443',
     'example.org:443\n',
     'bad..name:443',
+    'a.LoCaL:443',
+    'a.Kite:443',
+    'bad-.example:443',
+    'a.' + 'b'.repeat(64) + ':443',
   ]) {
     const error = await resolveTunnel(name, async () => {
       calls++;
@@ -85,4 +90,38 @@ test('loopback ownership requires an active original service, exact prefix, sess
     expect(endpoints.match({ ...target, ...patch }, owner)).toBeUndefined();
   abort.abort();
   expect(endpoints.match(target, owner)).toBeUndefined();
+});
+
+test('proxy rejects another job credential and stops accepting after cancellation', async () => {
+  const first = new AbortController();
+  const other = new AbortController();
+  try {
+    const target = await publicEgress(first.signal);
+    const source = await publicEgress(other.signal);
+    const token = Buffer.from('job:' + new URL(source.url).password).toString('base64');
+    const probe = () =>
+      new Promise<string>((resolve, reject) => {
+        const socket = connect(target.port, '127.0.0.1');
+        socket.once('error', reject);
+        socket.setTimeout(2000, () => socket.destroy(Error('timeout')));
+        socket.once('connect', () => {
+          socket.write(
+            'CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n' +
+              'Proxy-Authorization: Basic ' +
+              token +
+              '\r\n\r\n',
+          );
+        });
+        socket.once('data', (data) => {
+          socket.destroy();
+          resolve(data.toString());
+        });
+      });
+    expect(await probe()).toContain('403 Forbidden');
+    first.abort();
+    await expect(probe()).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+  } finally {
+    first.abort();
+    other.abort();
+  }
 });

@@ -360,28 +360,31 @@ fn bounded_bidirectional_streams() {
 fn only_selected_successful_outputs_can_leave_the_job() {
     use kite_process_sandbox::Streams;
     let mut r = prepare("export", 3);
-    for mode in ["publish", "failed-output"] {
-        let (report, bytes) = r
-            .execute_output(
-                Invocation {
-                    scope: "export",
-                    cwd: Path::new("."),
-                    args: &[mode.into()],
-                    env: &BTreeMap::new(),
-                    children: Children::Deny,
-                    writable: true,
-                    network: Network::Offline,
-                    cancel: &AtomicBool::new(false),
-                    timeout: Duration::from_secs(10),
-                },
-                Streams {
-                    input: &[],
-                    output: None,
-                    output_limit: 1024,
-                },
-                "result.bin",
-            )
-            .unwrap();
+    for mode in ["untouched", "publish", "failed-output"] {
+        let result = r.execute_output(
+            Invocation {
+                scope: "export",
+                cwd: Path::new("."),
+                args: &[mode.into()],
+                env: &BTreeMap::new(),
+                children: Children::Deny,
+                writable: true,
+                network: Network::Offline,
+                cancel: &AtomicBool::new(false),
+                timeout: Duration::from_secs(10),
+            },
+            Streams {
+                input: &[],
+                output: None,
+                output_limit: 1024,
+            },
+            "result.bin",
+        );
+        if mode == "untouched" {
+            assert_eq!(result.unwrap_err(), "result_not_overwritten");
+            continue;
+        }
+        let (report, bytes) = result.unwrap();
         if mode == "publish" {
             assert_eq!(bytes.unwrap(), b"ok");
         } else {
