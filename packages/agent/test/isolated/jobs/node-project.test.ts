@@ -1,0 +1,166 @@
+import { expect, test } from 'bun:test';
+import { linkSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
+import type { JobContext, JobDefinition, JobHandle } from '../../../src/extensions';
+import { launchIdentity } from '../../../src/jobs/launch-identity';
+import { nativeScriptEngine } from '../../../src/jobs/native-script';
+import { projectInputs } from '../../../src/jobs/node-project';
+import { planPreview, startPreview } from '../../../src/jobs/static-preview';
+import { parseShellCommandInput } from '../../../src/shell-input';
+
+function context(signal: AbortSignal, network = 'internet'): JobContext {
+  return {
+    sessionId: 's',
+    executionId: 'e',
+    signal,
+    dispatchAuthorization: {
+      revision: '1',
+      snapshot: {
+        version: '1',
+        namespace: 'builtin.permissions',
+        data: {
+          mode: 'auto',
+          workspaceTrust: true,
+          capability: {
+            kind: 'job',
+            definitionId: 'shell.command',
+            definitionVersion: '1',
+            hardAllowed: true,
+            executionScope: { filesystem: 'workspace_write', network },
+          },
+        },
+      },
+    },
+  };
+}
+
+function runtime() {
+  const path = resolve(
+    import.meta.dir,
+    '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
+  );
+  return nativeScriptEngine({
+    path,
+    digest: process.platform === 'win32' ? launchIdentity(path, true).digest! : '',
+  });
+}
+test.skipIf(!['win32', 'darwin'].includes(process.platform))(
+  'offline project resolves ESM and a package without sharing host files',
+  async () => {
+    const root = temporaryDirectory('kite-esm-');
+    try {
+      const dir = join(root, 'node_modules', 'fixture');
+      privateDirectory(dir);
+      createPrivateText(join(dir, 'index.js'), "module.exports='installed'");
+      createPrivateText(
+        join(root, 'main.mjs'),
+        "import value from 'fixture'; import fs from 'node:fs'; console.log(value,fs.existsSync('.env'))",
+      );
+      createPrivateText(join(root, '.env'), 'not-for-guest');
+      const signal = new AbortController().signal;
+      const cmd = 'kite run main.mjs --project';
+      expect(parseShellCommandInput({ command: cmd }, 'execute', true)).toBeDefined();
+      expect(
+        parseShellCommandInput({ command: cmd, access: { network: 'internet' } }, 'execute', true),
+      ).toBeUndefined();
+      const engine = runtime(),
+        owners = new WeakMap<JobHandle, JobDefinition>();
+      const handle = await startPreview(
+        {} as JobDefinition,
+        context(signal, 'none'),
+        planPreview(root, cmd, [], engine),
+        owners,
+        engine,
+      );
+      const events = [];
+      for await (const event of owners.get(handle)!.observe(handle)) events.push(event);
+      expect(events[0]).toMatchObject({ content: 'installed false\n' });
+      expect(events.at(-1)).toMatchObject({ result: { outcome: 'succeeded' } });
+      linkSync(join(dir, 'index.js'), join(root, 'alias.js'));
+      await expect(projectInputs(launchIdentity(root), [], signal)).rejects.toThrow();
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  60000,
+);
+
+const installed = process.env.KITE_TEST_NODE_PROJECT;
+test.skipIf(!installed)(
+  'real Vite and Next.js requests, module delivery, source change and cancellation',
+  async () => {
+    const root = temporaryDirectory('kite-web-project-');
+    try {
+      const copy = (from: string, to: string) => {
+        privateDirectory(to);
+        for (const e of readdirSync(from, { withFileTypes: true })) {
+          if (e.name.startsWith('.')) continue;
+          const path = join(from, e.name),
+            target = join(to, e.name);
+          if (e.isDirectory()) copy(path, target);
+          else if (
+            e.isFile() &&
+            (/\.(?:[cm]?js|json|css|html)$/u.test(e.name) || /^rollup[.].+[.]node$/u.test(e.name))
+          )
+            createPrivateText(target, readFileSync(path));
+        }
+      };
+      copy(join(installed!, 'node_modules'), join(root, 'node_modules'));
+      createPrivateText(
+        join(root, 'index.html'),
+        '<!doctype html><script type="module" src="/main.js"></script><div>vite-works</div>',
+      );
+      createPrivateText(join(root, 'main.js'), "console.log('vite-module')");
+      privateDirectory(join(root, 'pages'));
+      createPrivateText(
+        join(root, 'pages', 'index.js'),
+        "const React=require('react');module.exports=()=>React.createElement('h1',null,'next-works')",
+      );
+      for (const [cmd, marker] of [
+        ['vite', 'vite-works'],
+        ['next dev', 'next-works'],
+      ] as const) {
+        const engine = runtime(),
+          owners = new WeakMap<JobHandle, JobDefinition>();
+        const abort = new AbortController();
+        const access = { service: 'dev' } as const;
+        expect(parseShellCommandInput({ command: cmd, access }, 'execute', true)).toBeDefined();
+        const handle = await startPreview(
+          {} as JobDefinition,
+          context(abort.signal),
+          planPreview(root, cmd, [], engine, access),
+          owners,
+          engine,
+        );
+        const stream = owners.get(handle)!.observe(handle)[Symbol.asyncIterator]();
+        const first = (await stream.next()).value;
+        if (first?.type !== 'output') throw Error('no service url');
+        const url = first.content.trim();
+        try {
+          const page = await (await fetch(url)).text();
+          expect(page).toContain(marker);
+          if (cmd === 'vite') {
+            expect(page).toContain(new URL(url).pathname + 'main.js');
+            expect(await (await fetch(url + 'main.js')).text()).toContain('vite-module');
+            writeFileSync(join(root, 'main.js'), "console.log('fresh-module')");
+            expect(await (await fetch(url + 'main.js')).text()).toContain('fresh-module');
+          }
+          expect((await fetch(url, { method: 'POST' })).status).toBe(404);
+        } finally {
+          abort.abort();
+          expect((await stream.next()).value).toMatchObject({ result: { outcome: 'cancelled' } });
+        }
+        await expect(fetch(url)).rejects.toThrow();
+      }
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  360000,
+);

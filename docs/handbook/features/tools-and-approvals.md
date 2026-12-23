@@ -205,6 +205,10 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 
 需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。声明 read_paths 或 write_paths 后，单文件命令 `node task.js` 和 `node task.cjs` 也使用相同的离线执行方式。使用 `kite dev dist --node` 配合 `access.service` 的 dev 值时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。也可在工作区根目录用 `{"cmd":"node server.js","access":{"service":"dev"},"wait_ms":0}` 启动独立的 Node HTTP 服务，处理返回网址下的 GET 和 HEAD 请求。宿主负责监听，脚本中的 listen 不会直接打开端口，需固定端口时在命令后加 --port 8080。Node 在请求间保留内存状态，入口源码变化后在下一次请求时重启。每次处理最长 15 秒，仅支持有限的文本响应，不转发任意请求头和响应头，无法访问工作区依赖包或直接联网。
 
+项目脚本可用 `kite run main.mjs --project`，入口支持工作区根目录下的 js、cjs、mjs。它在只读副本里使用已安装的普通文件依赖，只返回标准输出，不写回项目。目录链接、硬链接依赖和原生扩展不属于通用支持范围。副本限 128 MiB、12,000 个文件，不复制隐藏配置。
+
+已安装依赖时可使用 `{"cmd":"vite","access":{"service":"dev"},"wait_ms":0}` 或将命令改为 `next dev`。浏览器打开返回的地址。Vite 使用中间件提供 HTML、普通 JS 和 CSS，关闭配置插件和 WebSocket。Next.js 15 使用 Pages 渲染器处理 pages 下无需编译的 JavaScript 页面。当前不支持完整打包、App Router 或 HMR。源码变化后刷新请求会重建受限实例。
+
 在两个平台上都可以使用 `{"cmd":"kite get https://example.org/","access":{"network":"public"}}` 读取公网 HTTPS 文本，或使用 `{"cmd":"kite get http://127.0.0.1:8080/health","access":{"network":"local"}}` 读取本机服务。Auto 对本机请求先确认目标。只允许一次 GET，公网使用 443，本机只允许 1024 及以上端口，不带凭据或查询参数，不跟随重定向，最多返回 512 KiB UTF-8 文本。
 
 macOS 的 `access.write_paths` 可以申请在已有目录下额外创建最多八个指定绝对路径，不能用来覆盖已有目标。`access.network` 的 `local` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows 通用进程当前仅提供 `internet` 联网申请，不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。

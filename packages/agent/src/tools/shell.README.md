@@ -97,3 +97,5 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 kite run task.cjs 及带 read_paths 或 write_paths 的 node task.js、node task.cjs 使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。node server.js 搭配 access.service 的 dev 值通过宿主监听和管道处理 GET 与 HEAD，入口变化后按需重启常驻进程。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
 
 kite get 只接受 network 为 local 或 public 的对应 URL。kite run 的绝对路径通过单文件代理访问，不能与联网能力混用。输出按新建语义处理。
+
+显式项目命令 `kite run main.js --project`、`vite` 和 `next dev` 使用离线只读项目副本。后两者要求 access.service 为 dev，限定入口与限制见[用户手册](../../../../docs/handbook/features/tools-and-approvals.md)。

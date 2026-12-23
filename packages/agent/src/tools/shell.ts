@@ -520,7 +520,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           'Use background:true only for a long-running task or a persistent process. For short commands, omit it. Wait is independent of background.',
           'Use poll_command with the numeric session_id to check a command with terminal:false, verify service readiness, or read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
           'Use terminate_session with the same session_id to stop an active command. A poll continues the original command; a new exec_command starts separate work. Use execution_id as planning evidence. Commands follow parent cancellation.',
-          'For portable offline JavaScript use kite run task.js. Only console.log and declared files are available. No Node, modules or network. Use kite run task.cjs for a standalone Node program with built-in modules, declared files[name] and stdout. Use kite dev dist --node for a server.cjs HTTP JSON service under api/.',
+          'For portable offline JavaScript use kite run task.js. Only console.log and declared files are available. No Node, modules or network. Use kite run task.cjs for a standalone Node program with built-in modules, declared files[name] and stdout. Use kite run main.mjs --project for an offline read-only copy of project JS and installed dependencies with stdout only. Use kite dev dist --node for a server.cjs HTTP JSON service under api/.',
           worktreeGuidance,
           windowsGuidance,
           outputGuidance,

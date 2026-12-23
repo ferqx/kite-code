@@ -25,6 +25,8 @@ struct Request {
     source: String,
     #[serde(default)]
     service: bool,
+    #[serde(default)]
+    modules: usize,
 }
 
 fn path(p: &Path) -> Result<&str, String> {
@@ -53,6 +55,54 @@ fn collect(mut pipe: File) -> std::thread::JoinHandle<Result<String, String>> {
     })
 }
 
+fn receive_modules(root: &Path, count: usize) -> Result<(), String> {
+    if count > 12000 {
+        return Err("project_count_limit".into());
+    }
+    let mut input = std::io::stdin().lock();
+    let mut remaining = 128 * 1024 * 1024usize;
+    for _ in 0..count {
+        let mut head = [0u8; 8];
+        input.read_exact(&mut head).map_err(|_| "project_header")?;
+        let len = u32::from_le_bytes(head[..4].try_into().unwrap()) as usize;
+        let size = u32::from_le_bytes(head[4..].try_into().unwrap()) as usize;
+        if len == 0 || len > 4096 || size > 12 * 1024 * 1024 || size > remaining {
+            return Err("project_size_limit".into());
+        }
+        remaining -= size;
+        let mut name = vec![0; len];
+        input.read_exact(&mut name).map_err(|_| "project_name")?;
+        let name = std::str::from_utf8(&name).map_err(|_| "project_utf8")?;
+        if name.split('/').count() > 33
+            || !name.split('/').all(|p| {
+                let base = p.split('.').next().unwrap_or("").to_ascii_lowercase();
+                !p.is_empty()
+                    && !p.starts_with('.')
+                    && !p.ends_with(['.', ' '])
+                    && !matches!(
+                        base.as_str(),
+                        "con" | "prn" | "aux" | "nul" | "credentials" | "secret" | "secrets"
+                    )
+                    && !(base.len() == 4 && (base.starts_with("com") || base.starts_with("lpt")))
+                    && p.chars()
+                        .all(|c| c.is_alphanumeric() || "_@+.,()[]$ -".contains(c))
+            })
+        {
+            return Err("project_path_denied".into());
+        }
+        let target = root.join(name);
+        fs::create_dir_all(target.parent().ok_or("project_parent")?)
+            .map_err(|_| "project_directory")?;
+        let mut file = File::create_new(target).map_err(|_| "project_create")?;
+        let written = std::io::copy(&mut input.by_ref().take(size as u64), &mut file)
+            .map_err(|_| "project_copy")?;
+        if written != size as u64 {
+            return Err("project_incomplete".into());
+        }
+    }
+    Ok(())
+}
+
 fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, String> {
     let workspace = root.join("work");
     let runtime = root.join("temp");
@@ -68,6 +118,7 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
         &profile,
         [path(&workspace)?, path(&runtime)?, path(&bin)?],
     )?;
+    receive_modules(&workspace, req.modules)?;
     let node = bin.join("node.exe");
     let source =
         pin_executable(req.node, &req.digest, "node").map_err(|_| "isolated_runtime_changed")?;
@@ -143,7 +194,7 @@ fn execute(req: Request, root: &Path, name: &str) -> Result<serde_json::Value, S
     let child = restricted_token::spawn_with_job_identity(
         owner,
         exe,
-        &format!(r#""{exe}" --max-old-space-size=64 --input-type=commonjs {mode}"#),
+        &format!(r#""{exe}" --max-old-space-size=192 --input-type=commonjs {mode}"#),
         cwd,
         &env,
         handles.0,
@@ -235,6 +286,7 @@ pub(super) fn run() -> Result<(), String> {
     let root = std::env::temp_dir().join(&name);
     fs::create_dir(&root).map_err(|_| "isolated_temp_failed")?;
     let serving = req.service;
+    let project = req.modules > 0;
     let result = execute(req, &root, &name);
     // Only release the known disposable artifacts. A newly introduced
     // entry must prevent success, never trigger recursive deletion.
@@ -256,6 +308,10 @@ pub(super) fn run() -> Result<(), String> {
         Err("isolated_cleanup_failed".into())
     };
     remove(&root.join("bin").join("node.exe"), false)?;
+    if project && root.join("work").exists() {
+        // Only the disposable, read-only view is populated by the broker.
+        fs::remove_dir_all(root.join("work")).map_err(|_| "project_cleanup_failed")?;
+    }
     for part in ["bin", "work", "temp"] {
         remove(&root.join(part), true)?;
     }

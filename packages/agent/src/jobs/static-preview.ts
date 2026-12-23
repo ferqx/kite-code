@@ -8,8 +8,10 @@ import { hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import type { ShellAccess } from '../shell-access';
 import { scopedNodeScript } from '../shell-input';
 import { createWorkspaceFiles } from '../tools/files';
+import { frameworkHandler } from './framework-service';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
 import { externalBinding, getTarget, managedGet, withExternalFile } from './managed-access';
+import { type NodeProject, projectInputs } from './node-project';
 
 export interface ScriptEngine {
   digest: string;
@@ -17,12 +19,14 @@ export interface ScriptEngine {
   openService?(
     source: string,
     signal: AbortSignal,
+    project?: NodeProject,
   ): Promise<import('./native-script').NativeService>;
   evaluate(
     source: string,
     request: { method: string; path: string; query: string } | null,
     signal: AbortSignal,
     inputs?: Record<string, string>,
+    project?: NodeProject,
   ): Promise<string>;
 }
 export function planPreview(
@@ -32,9 +36,13 @@ export function planPreview(
   engine?: ScriptEngine,
   access?: ShellAccess,
 ) {
-  const script = scopedNodeScript(command, access)
-    ? command.slice(5)
-    : /^kite run ([A-Za-z0-9_][\w-]*\.c?js)$/u.exec(command)?.[1];
+  const framework = /^(vite|next dev)(?: --port ([0-9]{4,5}))?$/u.exec(command);
+  const project = /^kite run ([A-Za-z0-9_][\w-]*\.[cm]?js) --project$/u.exec(command)?.[1];
+  const script =
+    project ??
+    (scopedNodeScript(command, access)
+      ? command.slice(5)
+      : /^kite run ([A-Za-z0-9_][\w-]*\.c?js)$/u.exec(command)?.[1]);
   const inputs = access?.read_paths ?? [],
     outputs = access?.write_paths ?? [];
   const target = command.startsWith('kite get ') ? getTarget(command, access) : null;
@@ -49,16 +57,22 @@ export function planPreview(
   const direct = script
     ? null
     : /^node ([A-Za-z0-9_][\w-]*\.c?js)( --port [0-9]{4,5})?$/u.exec(command);
-  const dynamic = !!direct || command.startsWith('kite dev ');
+  const dynamic = !!framework || !!direct || command.startsWith('kite dev ');
   const native =
-    command.startsWith('node ') || !!script?.endsWith('.cjs') || command.includes(' --node');
+    !!project ||
+    !!framework ||
+    command.startsWith('node ') ||
+    !!script?.endsWith('.cjs') ||
+    command.includes(' --node');
   if (native && !engine?.native) throw Error('script_engine_unavailable');
   if ((dynamic || script) && !engine) throw Error('script_engine_unavailable');
-  const plan = direct
-    ? { directory: '', port: direct[2] ? Number(direct[2].slice(8)) : null }
-    : script || target
-      ? { directory: '', port: null }
-      : previewPlan(command.replace(/^kite dev /u, 'kite preview ').replace(' --node', ''));
+  const plan = framework
+    ? { directory: '', port: framework[2] ? Number(framework[2]) : null }
+    : direct
+      ? { directory: '', port: direct[2] ? Number(direct[2].slice(8)) : null }
+      : script || target
+        ? { directory: '', port: null }
+        : previewPlan(command.replace(/^kite dev /u, 'kite preview ').replace(' --node', ''));
   if (!plan) throw Error('preview_command_invalid');
   const directory = join(cwd, plan.directory);
   const root = launchIdentity(directory);
@@ -93,7 +107,10 @@ export function planPreview(
     root,
     sources,
     target,
-    entry: direct?.[1] ?? null,
+    entry: framework?.[1] ?? direct?.[1] ?? null,
+    framework: framework?.[1] ?? null,
+    project: !!project,
+    protectedRoots: project || framework ? [...protectedRoots] : [],
     externalOutput: outputs[0] ? externalBinding(outputs[0], true) : null,
     output: outputs[0] ?? null,
     port: plan.port ?? null,
@@ -233,7 +250,20 @@ export async function startPreview(
       const inputs: Record<string, string> = {};
       for (const { name } of plan.sources.slice(1))
         inputs[name] = await readSource(name, context.signal);
-      output = await engine!.evaluate(source, null, context.signal, inputs);
+      if (plan.project) {
+        const snapshot = await projectInputs(root, plan.protectedRoots, context.signal);
+        if (new TextDecoder().decode(snapshot.files.get(plan.script)) !== source)
+          throw Error('script_changed');
+        output = await engine!.evaluate(
+          'import(' +
+            JSON.stringify('./' + plan.script) +
+            ').catch(e=>{console.error(e);process.exitCode=1})',
+          null,
+          context.signal,
+          inputs,
+          snapshot.files,
+        );
+      } else output = await engine!.evaluate(source, null, context.signal, inputs);
       context.signal.throwIfAborted();
       if (plan.output) {
         writing = true;
@@ -285,12 +315,23 @@ export async function startPreview(
   const handler = plan.entry ?? (plan.native ? 'server.cjs' : 'server.js');
   let service: import('./native-script').NativeService | undefined;
   let loaded: string | undefined;
-  async function instance(source: string) {
+  async function instance() {
+    const source = plan.framework
+      ? (await projectInputs(root, plan.protectedRoots, abort.signal, false)).digest
+      : await readSource(handler, abort.signal);
     if (!engine?.openService) throw Error('script_engine_unavailable');
     if (service && source === loaded) return service;
     await service?.close();
     service = undefined;
-    service = await engine.openService(source, abort.signal);
+    if (plan.framework) {
+      const project = await projectInputs(root, plan.protectedRoots, abort.signal);
+      if (project.digest !== source) throw Error('project_changed');
+      service = await engine.openService(
+        frameworkHandler(plan.framework, prefix),
+        abort.signal,
+        project.files,
+      );
+    } else service = await engine.openService(source, abort.signal);
     loaded = source;
     return service;
   }
@@ -302,8 +343,7 @@ export async function startPreview(
     const result = pending.then(async () => {
       abort.signal.throwIfAborted();
       if (response.destroyed) throw Error('client_closed');
-      const source = await readSource(handler, abort.signal);
-      return (await instance(source)).request(request);
+      return (await instance()).request(request);
     });
     pending = result.then(
       () => {},
@@ -375,6 +415,7 @@ export async function startPreview(
               'text/css',
               'application/json',
               'text/javascript',
+              'application/javascript',
             ].includes(type)
               ? type
               : 'text/plain') + '; charset=utf-8',
@@ -405,7 +446,7 @@ export async function startPreview(
     }
   });
   server.maxConnections = 16;
-  server.setTimeout(plan.native ? 16000 : 10000, (s) => s.destroy());
+  server.setTimeout(plan.framework ? 150000 : plan.native ? 16000 : 10000, (s) => s.destroy());
   let ended!: () => void;
   const done = new Promise<void>((r) => {
     ended = r;
@@ -441,7 +482,7 @@ export async function startPreview(
     await bindPreview(server, plan.port, context.signal);
     if (plan.native) {
       context.signal.addEventListener('abort', onAbort, { once: true });
-      await instance(await readSource(handler, context.signal));
+      await instance();
     }
     server.on('error', () => {
       failed = true;

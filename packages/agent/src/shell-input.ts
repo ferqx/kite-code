@@ -127,7 +127,7 @@ export function parseShellCommandInput(
     return;
   const nodeService =
     access?.service === 'dev' &&
-    /^node [A-Za-z0-9_][\w-]*\.c?js(?: --port [0-9]{4,5})?$/u.test(input.command);
+    /^(?:vite|next dev|node [A-Za-z0-9_][\w-]*\.c?js)(?: --port [0-9]{4,5})?$/u.test(input.command);
   if (
     (access?.network === 'preview' || access?.service) &&
     (input.cancellation === 'detached' ||
@@ -145,6 +145,8 @@ export function parseShellCommandInput(
     !access?.service
   )
     return;
+  const project = /^kite run [A-Za-z0-9_][\w-]*\.[cm]?js --project$/u.test(input.command);
+  if (project && access) return;
   const nodeScript = scopedNodeScript(input.command, access);
   if (
     (nodeScript || input.command.startsWith('kite run ')) &&
@@ -157,7 +159,7 @@ export function parseShellCommandInput(
       input.workdir !== undefined ||
       input.cancellation === 'detached' ||
       timeoutMs !== undefined ||
-      (!nodeScript && !/^kite run [A-Za-z0-9_][\w-]*\.c?js$/u.test(input.command)))
+      (!project && !nodeScript && !/^kite run [A-Za-z0-9_][\w-]*\.c?js$/u.test(input.command)))
   )
     return;
   if (

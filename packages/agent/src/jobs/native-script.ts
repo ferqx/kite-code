@@ -13,6 +13,7 @@ import {
   removeRuntimeTempAsync,
   verifyLaunchIdentities,
 } from './launch-identity';
+import { materialize, type NodeProject, sendProject } from './node-project';
 import { confinedProfile } from './seatbelt';
 import type { ScriptEngine } from './static-preview';
 
@@ -64,14 +65,23 @@ async function runWindows(
   runner: LaunchIdentity,
   source: string,
   signal: AbortSignal,
+  project?: NodeProject,
 ) {
   const owner = await ownedRunner(runner);
-  const frame = frameFor({ node: node.canonical, digest: node.digest, source });
+  const frame = frameFor({
+    node: node.canonical,
+    digest: node.digest,
+    source,
+    modules: project?.size,
+  });
   const child = owner;
   const stop = () => {
     void child.endStdin().catch(() => {});
   };
-  const deadline = setTimeout(() => void child.stop({ graceMs: 0 }).catch(() => {}), 25000);
+  const deadline = setTimeout(
+    () => void child.stop({ graceMs: 0 }).catch(() => {}),
+    project ? 120000 : 25000,
+  );
   signal.addEventListener('abort', stop, { once: true });
   const reads = Promise.allSettled([collect(child.stdout, 900000), collect(child.stderr, 4096)]);
   async function closeChild() {
@@ -88,6 +98,7 @@ async function runWindows(
   try {
     signal.throwIfAborted();
     await sendFrame(child, frame);
+    if (project) await sendProject(project, (b) => sendFrame(child, b), signal);
     const exit = await child.exited;
     const [out, err] = await reads;
     if (exit !== 0 || out.status !== 'fulfilled' || err.status !== 'fulfilled')
@@ -111,7 +122,7 @@ async function runWindows(
   }
 }
 
-function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[]) {
+function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[], project?: NodeProject) {
   // Homebrew distributes Node and its dynamic libraries as separate kegs.
   // Permit mapping only shared libraries, not arbitrary files in the prefix.
   const linked = /^\/(?:opt\/homebrew|usr\/local)\/Cellar\/node(?:@\d+)?\//u.test(node.canonical)
@@ -122,12 +133,19 @@ function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[]) {
   const profile =
     confinedProfile(dir.canonical, dir.canonical, [], [node.canonical], []) +
     linked +
+    [...(project?.keys() ?? [])]
+      .filter((p) => p.endsWith('.node'))
+      .map(
+        (p) =>
+          '\n(allow file-map-executable (literal ' + JSON.stringify(join(dir.canonical, p)) + '))',
+      )
+      .join('') +
     '\n(deny network*)\n(deny file-write* (subpath "' +
     dir.canonical.replaceAll('\\', '\\\\').replaceAll('"', '\\"') +
     '"))';
   return spawn(
     '/usr/bin/sandbox-exec',
-    ['-p', profile, node.canonical, '--max-old-space-size=64', '--input-type=commonjs', ...args],
+    ['-p', profile, node.canonical, '--max-old-space-size=192', '--input-type=commonjs', ...args],
     {
       cwd: dir.canonical,
       env: {
@@ -140,9 +158,15 @@ function macNode(node: LaunchIdentity, dir: LaunchIdentity, args: string[]) {
     },
   );
 }
-async function runMac(node: LaunchIdentity, source: string, signal: AbortSignal) {
+async function runMac(
+  node: LaunchIdentity,
+  source: string,
+  signal: AbortSignal,
+  project?: NodeProject,
+) {
   const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-node-')));
   try {
+    if (project) await materialize(dir.canonical, project, signal);
     const child = macNode(node, dir, ['-']);
     const kill = () => {
       child.kill('SIGKILL');
@@ -190,12 +214,12 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
   if (runner && runner.digest !== supervisor.digest) throw Error('script_runner_changed');
   return {
     native: true,
-    async openService(source, signal) {
+    async openService(source, signal, project) {
       verifyLaunchIdentities(runner ? [runner, node] : [node]);
-      return openService(node, runner, source, signal);
+      return openService(node, runner, source, signal, project);
     },
     digest: JSON.stringify([node, runner]),
-    async evaluate(source, request, signal, inputs = {}) {
+    async evaluate(source, request, signal, inputs = {}, project) {
       signal.throwIfAborted();
       verifyLaunchIdentities(runner ? [runner, node] : [node]);
       if (request) {
@@ -213,8 +237,8 @@ export function nativeScriptEngine(supervisor: { path: string; digest: string })
         source;
 
       const output = await (runner
-        ? runWindows(node, runner, code, signal)
-        : runMac(node, code, signal));
+        ? runWindows(node, runner, code, signal, project)
+        : runMac(node, code, signal, project));
       signal.throwIfAborted();
       if (output.includes('\0') || Buffer.byteLength(output) > 65536)
         throw Error('script_output_limit');
@@ -286,18 +310,31 @@ export interface NativeService {
   close(): Promise<void>;
 }
 
-async function transport(node: LaunchIdentity, runner?: LaunchIdentity) {
+async function transport(
+  node: LaunchIdentity,
+  runner: LaunchIdentity | undefined,
+  signal: AbortSignal,
+  project?: NodeProject,
+) {
   if (runner) {
     const owner = await ownedRunner(runner);
     const diagnostics = collect(owner.stderr, 4096).catch(() => '');
     return {
       stdout: owner.stdout,
       stderr: undefined,
-      load: (source: string) =>
-        sendFrame(
+      load: async (source: string) => {
+        await sendFrame(
           owner,
-          frameFor({ node: node.canonical, digest: node.digest, source, service: true }),
-        ),
+          frameFor({
+            node: node.canonical,
+            digest: node.digest,
+            source,
+            service: true,
+            modules: project?.size,
+          }),
+        );
+        if (project) await sendProject(project, (b) => sendFrame(owner, b), signal);
+      },
       send: (value: unknown) => owner.writeStdin(frameFor(value)),
       async close() {
         const timer = setTimeout(() => void owner.stop({ graceMs: 0 }).catch(() => {}), 7000);
@@ -321,10 +358,22 @@ async function transport(node: LaunchIdentity, runner?: LaunchIdentity) {
     };
   }
   const dir = launchIdentity(mkdtempSync(join(realpathSync.native(tmpdir()), 'kite-http-')));
-  const child = macNode(node, dir, [
-    '-e',
-    "const lines=require('node:readline').createInterface({input:process.stdin});lines.once('line',s=>eval(Buffer.from(s,'base64').toString()))",
-  ]);
+  if (project)
+    try {
+      await materialize(dir.canonical, project, signal);
+    } catch (error) {
+      await removeRuntimeTempAsync(dir);
+      throw error;
+    }
+  const child = macNode(
+    node,
+    dir,
+    [
+      '-e',
+      "const lines=require('node:readline').createInterface({input:process.stdin});lines.once('line',s=>eval(Buffer.from(s,'base64').toString()))",
+    ],
+    project,
+  );
   const end = new Promise<void>((resolve) => {
     child.once('close', () => resolve());
     child.once('error', () => resolve());
@@ -352,9 +401,10 @@ async function openService(
   runner: LaunchIdentity | undefined,
   source: string,
   signal: AbortSignal,
+  project?: NodeProject,
 ): Promise<NativeService> {
   signal.throwIfAborted();
-  const io = await transport(node, runner);
+  const io = await transport(node, runner, signal, project);
   let stopped: Promise<void> | undefined;
   let seq = 0;
   let pending:
@@ -405,7 +455,7 @@ async function openService(
   const exchange = async (id: number, write: () => Promise<void>) => {
     if (pending || stopped) throw invalid();
     signal.throwIfAborted();
-    const timer = setTimeout(cancel, 15000);
+    const timer = setTimeout(cancel, project && id === 0 ? 120000 : 15000);
     try {
       return await new Promise<string>((resolve, reject) => {
         pending = { id, resolve, reject };

@@ -776,6 +776,8 @@ export async function createShellConfiguration(input: {
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
     const engineFor = (cmd: string) =>
+      /^(?:vite|next dev)(?: |$)/u.test(cmd) ||
+      cmd.endsWith(' --project') ||
       cmd.startsWith('node ') ||
       (cmd.startsWith('kite run ') && cmd.endsWith('.cjs')) ||
       (cmd.startsWith('kite dev ') && cmd.includes(' --node'))

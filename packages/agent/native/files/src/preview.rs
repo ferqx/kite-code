@@ -158,7 +158,21 @@ mod tests {
         }
         assert_eq!(route("kite run task.js", "internet", vec![]), "deny");
         assert_eq!(route("kite run con.js", "none", vec![]), "deny");
-        assert_eq!(route("vite", "preview", vec![]), "deny");
+        assert_eq!(route("vite", "preview", vec![]), "preview");
+        assert_eq!(route("next dev --port 3000", "preview", vec![]), "preview");
+        assert_eq!(route("vite --host 0.0.0.0", "preview", vec![]), "deny");
+        assert_eq!(
+            route("kite run main.mjs --project", "none", vec![]),
+            "script"
+        );
+        assert_eq!(
+            route("kite run main.cjs --project", "internet", vec![]),
+            "deny"
+        );
+        assert_eq!(
+            route("kite run ../main.cjs --project", "none", vec![]),
+            "deny"
+        );
         assert_eq!(
             route("node app.js", "public", vec![]),
             if cfg!(windows) { "deny" } else { "process" }
@@ -256,6 +270,39 @@ pub fn sandbox_route(
                         || command.starts_with("kite get http://localhost:"))))
         {
             "get"
+        } else {
+            "deny"
+        }
+    } else if command.starts_with("kite run ") && command.ends_with(" --project") {
+        let script = command
+            .strip_prefix("kite run ")
+            .and_then(|s| s.strip_suffix(" --project"))
+            .unwrap_or_default();
+        if network == "none"
+            && reads.is_empty()
+            && writes.is_empty()
+            && [".js", ".mjs", ".cjs"].iter().any(|ext| {
+                script
+                    .strip_suffix(ext)
+                    .is_some_and(|base| simple(&format!("{base}.txt"), false))
+            })
+        {
+            "script"
+        } else {
+            "deny"
+        }
+    } else if network == "preview"
+        && (command.starts_with("vite") || command.starts_with("next dev"))
+    {
+        let port = command
+            .strip_prefix("vite")
+            .or_else(|| command.strip_prefix("next dev"))
+            .unwrap_or_default();
+        if reads.is_empty()
+            && writes.is_empty()
+            && preview_plan(format!("kite preview dist{port}")).is_some()
+        {
+            "preview"
         } else {
             "deny"
         }
