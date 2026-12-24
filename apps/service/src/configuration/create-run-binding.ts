@@ -883,6 +883,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const documentBases = new Map<string, DocumentScope['bases']>();
       const makeShell = (workspaceRoot: string) =>
         createShellConfiguration({
+          automaticShellReview: defaultAutoReview === 'dangerous_shell',
           scriptEngine: sandboxJavaScript(),
           async resolveInput(context, name) {
             const runtime = processBindings.policyRuntime;

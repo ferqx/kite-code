@@ -2,6 +2,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 # Store 边界
 
+[0025](migrations/0025-shell-assessment.sql)为单次审批保存分级、范围、授权、禁止标记、原因和建议。核对同意原文后不另存引文。[授权来源](sqlite/shell-authority.ts)核对同一任务、会话链、内置提问执行及用户回执。问题和实际回答分开，未选选项不进入审批材料。审批期间有效输入改变会使旧决定失效。旧转人工记录可读，不能据此启动新进程。
+
 [0023](migrations/0023-shell-review.sql)增加仅供危险 Shell Job 使用的审核记录和旧写端隔离。首次领取先核真实任务与权限，派发同事务核对审核决定、任务输入及原尝试。同一宿主对并发准入只发出一次请求，重启遗留的 pending 不重新发起请求。[0024](migrations/0024-shell-review-stop.sql)把派发前取消及失败与未决审核的终止放在同一事务中。
 
 [0022](migrations/0022-retire-model-authorization.sql)在写事务内关闭旧审核命令及回执入口并更新恢复审计的 schema cookie。旧审核写 RPC 仅用于拒绝旧请求。历史读取、已派发操作的真实回执和取消清理仍可用。旧连接不能用旧凭据启动新 Tool 或 Job。见[模式测试](../../test/isolated/storage/trajectory-schema.test.ts)和[兼容性测试](../../test/isolated/execution/authorization-history-compatibility.test.ts)。

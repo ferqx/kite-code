@@ -10,7 +10,6 @@ import { canonicalJson } from '../../json';
 import { bodyReference } from '../../model-body';
 import type { AuthorizationCheckResult, DispatchInput, Store } from '../port';
 import { AgentError, type Json } from '../types';
-import { shellAuthority } from './authorization-check-context';
 import { verifyAutoAuthorizationDispatch } from './authorization-policy-evidence';
 import { decisionContext } from './authorization-review';
 import { executionBehaviorManifest } from './execution-behavior-manifest';
@@ -18,6 +17,7 @@ import { verifyHostControlReads } from './host-control-dispatch';
 import { verifyModelBody } from './model-body';
 import { verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';
+import { shellAuthority } from './shell-authority';
 
 type Row = Record<string, string | number | bigint | null>;
 const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');

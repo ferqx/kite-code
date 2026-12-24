@@ -20,11 +20,6 @@ for (const answer of ['reject', 'approve_once', 'ask_user'] as const) {
       try {
         writeFileSync(path, 'synthetic');
         await f.submit();
-        if (answer === 'ask_user') {
-          await f.card('shell.command');
-          expect(existsSync(path)).toBe(true);
-          await f.approve('shell.command', 'approve-action');
-        }
         await f.done();
         expect(f.a.reviews).toHaveLength(1);
         expect(f.a.reviews[0]).toMatchObject({
@@ -38,12 +33,10 @@ for (const answer of ['reject', 'approve_once', 'ask_user'] as const) {
         );
         expect(jobs).toHaveLength(1);
         expect(jobs[0]?.authorization?.dispatched, JSON.stringify(jobs[0]?.result)).toBe(
-          answer !== 'reject',
+          answer === 'approve_once',
         );
-        expect(existsSync(path)).toBe(answer === 'reject');
-        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(
-          answer === 'ask_user' ? 1 : 0,
-        );
+        expect(existsSync(path)).toBe(answer !== 'approve_once');
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
       } finally {
         await f.close();
       }
@@ -136,7 +129,7 @@ for (const scenario of [
           if (scenario === 'cancel' || scenario === 'changed-file') await wait;
           if (scenario === 'invalid-response')
             return '{"decision":"approve_once","reason":"x","extra":true}';
-          return '{"decision":"approve_once","reason":"within scope"}';
+          return '{"risk":"high","authorization":"medium","scopeMatch":"matched","prohibited":false,"reason":"approved","recommendation":"Use a dry run."}';
         },
       });
       const path = join(f.workspace, 'draft.txt');
@@ -158,7 +151,7 @@ for (const scenario of [
           else writeFileSync(path, 'replacement contents');
           release();
         }
-        if (scenario === 'private' || scenario === 'manual') {
+        if (scenario === 'manual') {
           await f.approve('shell.command', 'approve');
         }
         await f.done();
@@ -176,7 +169,7 @@ for (const scenario of [
           }
           return undefined;
         });
-        const approved = ['background', 'child', 'private', 'manual'].includes(scenario);
+        const approved = ['background', 'child', 'manual'].includes(scenario);
         expect(job.authorization?.dispatched, JSON.stringify(job.result)).toBe(approved);
         expect(existsSync(path)).toBe(!approved);
         expect(f.a.reviews).toHaveLength(scenario === 'private' || scenario === 'manual' ? 0 : 1);
@@ -187,7 +180,7 @@ for (const scenario of [
           ]);
         }
         expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(
-          ['manual', 'private'].includes(scenario) ? 1 : 0,
+          scenario === 'manual' ? 1 : 0,
         );
         const db = new Database(f.profile.databasePath, { readonly: true });
         try {
@@ -263,7 +256,7 @@ for (const scenario of ['git-replacement', 'narrow', 'timeout'] as const)
         command: scenario === 'git-replacement' ? 'git clean -fd' : 'rm draft.txt',
         review: async () => {
           await barrier;
-          return '{"decision":"approve_once","reason":"test"}';
+          return '{"risk":"high","authorization":"medium","scopeMatch":"matched","prohibited":false,"reason":"approved","recommendation":"Use a dry run."}';
         },
       });
       try {
@@ -387,3 +380,36 @@ for (const decision of ['approve_once', 'reject'] as const) {
     20000,
   );
 }
+nativeTest(
+  'Auto returns actionable refusal to the next business turn and continues independent work',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      persistentPermissions: true,
+      hostBoundary: true,
+      review: 'reject',
+      commands: ['rm draft.txt', 'printf ok > independent'],
+    });
+    try {
+      writeFileSync(join(f.workspace, 'draft.txt'), 'keep');
+      await f.submit();
+      await f.done();
+      const turns = f.a.requests.filter((r) => !JSON.stringify(r).includes('dangerous_shell'));
+      const messages = turns
+        .flatMap((r) => r.messages as Array<{ role: string; content: string }>)
+        .filter((m) => m.role === 'tool');
+      const feedback = messages[0]?.content ?? '';
+      expect(feedback).toContain('scope rejected by reviewer');
+      expect(feedback).toContain('Preview affected targets without changing them.');
+      expect(feedback).toContain('命令未执行');
+      expect(feedback).not.toContain('The user denied');
+      expect(f.a.reviews).toHaveLength(1);
+      expect(readFileSync(join(f.workspace, 'draft.txt'), 'utf8')).toBe('keep');
+      expect(readFileSync(join(f.workspace, 'independent'), 'utf8')).toBe('ok');
+      expect((await f.store.listInteractions(f.base)).interactions).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
+);

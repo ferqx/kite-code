@@ -222,7 +222,16 @@ function endpoint(
                               scopeMatch: review === 'approve_once' ? 'matched' : 'uncertain',
                               reason: 'scope rejected by reviewer',
                             }
-                          : { decision: review, reason: 'scope rejected by reviewer' },
+                          : reviewPayload.purpose === 'dangerous_shell' && review !== 'ask_user'
+                            ? {
+                                risk: 'high',
+                                authorization: review === 'approve_once' ? 'medium' : 'none',
+                                scopeMatch: 'matched',
+                                prohibited: review === 'reject',
+                                reason: 'scope rejected by reviewer',
+                                recommendation: 'Preview affected targets without changing them.',
+                              }
+                            : { decision: review, reason: 'scope rejected by reviewer' },
                       )
                   : 'supervised Shell facts',
               },

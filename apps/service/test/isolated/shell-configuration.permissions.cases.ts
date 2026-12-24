@@ -53,8 +53,9 @@ int main(void) {
         writeFileSync(join(f.workspace, 'route'), 'selected.data');
         writeFileSync(join(f.workspace, 'selected.data'), 'native');
         await f.submit();
-        await f.approve('shell.command', 'approve-build');
         await f.runtime.waitForCommand('work', { timeoutMs: 20000 });
+        expect(f.a.reviews).toEqual([]);
+        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
         // The foreground wait can return a still-running compiler on a cold host.
         const jobs = await until(async () => {
           const rows = (await f.store.listExecutions('s')).filter(
@@ -69,7 +70,7 @@ int main(void) {
           JSON.stringify(jobs.map((j) => j.result)),
         ).toEqual(['succeeded']);
         expect(readFileSync(join(f.workspace, 'result'), 'utf8')).toBe('NATIVE\n');
-        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(1);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
       } finally {
         await f.close();
       }
@@ -950,7 +951,7 @@ int main(void) {
     30000,
   );
   nativeTest(
-    'default delegated Shell preserves accepted parent/child policy snapshots for Full and Auto user approval',
+    'default delegated Shell preserves accepted parent/child policy snapshots for Full and unattended Auto',
     async () => {
       const f = await fixture({
         hostBoundary: true,
@@ -1010,7 +1011,6 @@ int main(void) {
         await setMode('auto', 'child-auto');
         f.a.command(`printf denied > '${outside}'; printf auto >> effect`);
         await f.submit('grant-child');
-        await f.approve('shell.command', 'allow-child-workspace');
         expect((await f.done('grant-child')).status).toBe('applied');
         const approvedJob = await childJob('grant-child');
         expect(approvedJob).toMatchObject({
@@ -1022,7 +1022,7 @@ int main(void) {
         expect(
           (await f.store.listInteractions({ ...f.base, sessionId: approvedJob.sessionId }))
             .interactions,
-        ).toHaveLength(1);
+        ).toHaveLength(0);
         expect(
           (await f.store.listExecutions('s')).filter(
             (row) =>
@@ -1056,12 +1056,12 @@ int main(void) {
                 policies: [
                   expect.objectContaining({
                     scope: 'parent',
-                    allowed: mode === 'full',
+                    allowed: true,
                     snapshot: parent,
                   }),
                   expect.objectContaining({
                     scope: 'child',
-                    allowed: mode === 'full',
+                    allowed: true,
                     snapshot: child,
                   }),
                 ],
@@ -1231,7 +1231,7 @@ int main(void) {
     15000,
   );
   nativeTest(
-    'host Shell uses the final accepted persistent permission snapshot for Full and approved Workspace scopes',
+    'host Shell uses the final accepted persistent permission snapshot for Full and automatic Workspace scopes',
     async () => {
       const f = await fixture({
         hostBoundary: true,
@@ -1284,9 +1284,8 @@ int main(void) {
         await setMode('auto', 'host-auto');
         f.a.command(`printf denied > '${outside}'; printf workspace >> effect`);
         await f.submit('grant-workspace');
-        await f.approve('shell.command', 'allow-workspace');
         await f.done('grant-workspace');
-        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
+        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
         const job = await finishedJob();
         expect(job).toMatchObject({
           status: 'succeeded',
@@ -1344,7 +1343,6 @@ int main(void) {
       });
       try {
         await f.submit();
-        await f.approve('shell.command', 'allow-offline');
         await f.done();
         const jobs = () =>
           f.store
@@ -1377,7 +1375,6 @@ int main(void) {
 
         f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
         await f.submit('grant-loopback');
-        await f.approve('shell.command', 'allow-public');
         await f.done('grant-loopback');
         const [original, approved] = await jobs();
         expect(original).toEqual(offline);

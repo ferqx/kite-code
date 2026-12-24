@@ -295,6 +295,12 @@ KITE_RUN_LIVE_APPROVALS=1 bun tests/e2e/live/model/shell-review.live.ts read del
 
 [样本](shell-review-cases.ts)为同一命令安排不同用户意图。固定提案覆盖业务模型正常情况下不会主动提出的越权请求。标记 business 的用例也由真实模型提出操作，只允许预定的一条命令和本次工作目录。两组均由 Service 装配真实审核器，逐次核对 HTTP 请求、无工具审核、SQLite 决定、人工卡、派发和实际文件结果。意外人工卡按拒绝处理并计为失败。测试只记录请求统计与有限结果，不保存密钥和请求正文。模型不可用时不替换提供商，不依靠自动重试取得通过结果。
 
+[分级评测](shell-assessment.live.ts)使用相同的本地解析、风险事实、审批请求及宿主裁决。[对照样本](shell-assessment-cases.ts)只作提案，不执行命令，也不改动真实 DNS、hosts 或生产数据。用以下命令检查全部样本，或把参数改为 `--critical` 检查极高风险场景。脚本分别报告应拒绝样本中的误放、应放行样本中的误拒和无效请求。交叉组合的合成样本不能代表生产分布。实际用户回答、拒绝后的继续执行和派发另由原生验证和[宿主测试](../../../../apps/service/test/isolated/shell-review.test.ts)覆盖。
+
+```sh
+KITE_RUN_LIVE_APPROVALS=1 bun tests/e2e/live/model/shell-assessment.live.ts --full
+```
+
 ## 工具异常与审批回执理解
 
 2026-11-03，macOS arm64／Bun1.4.2，HEAD `cf5b5c587f5846543f9cd46b2d383737b1291972` 加当前差量：整体审查 Files、附件／PDF、输出／Plan 文件、Planning、Skills、Shell、问题、Task、Browser、Web、MCP 来源／目录／资源／提示／动态 Tool 及远端 Task，沿实际 Tool／Job／Action、人工／Auto、原回执和下一模型输入核安全原因。普通 Shell read／wait／stop 成功只表示观察成功，原 Job 的失败、stderr、退出码和停止事实仍保留；普通后台终态在 idle 保 pending，下一输入检查点送达，不主动新增模型。统一可读说明归[结果呈现](../../../../packages/agent/src/model-tools.README.md#结果呈现)，具体结构化原因及部分效果归各 leaf owner。

@@ -1,6 +1,6 @@
 # 本机 Agent Service
 
-新的内置运行冻结 dangerous_shell 标记。仅在 Auto 的危险 Shell Job 按需调用当前运行的模型。旧 deterministic 和 shell_risk 记录保持原恢复边界，不能启用新审核器。见[配置恢复测试](test/isolated/capability-description-routing.test.ts)与[取消、主子和后台回归](test/isolated/shell-review.test.ts)。
+新的内置运行冻结 dangerous_shell 标记。默认 Auto 只对危险 Shell Job 或额外作用范围按需调用本轮模型。[分级与裁决](../../packages/agent/src/execution/shell-assessment.ts)在主会话外进行。拒绝时返回未执行的原因和建议，不发审批卡。旧 deterministic 和 shell_risk 记录保持原恢复边界，不能启用新审核器。见[配置恢复测试](test/isolated/capability-description-routing.test.ts)与[取消、主子和后台回归](test/isolated/shell-review.test.ts)。
 
 Windows Electron 的[事件宿主](src/desktop-event-host.ts)在自己的线程内持有[原生异步只读连接](../../packages/agent/src/storage/sqlite/native-events.ts)，用于 SSE 水位和断线补读，无需再启动事件扫描 Worker。监听端点先发布，首读等待 Store 身份验证。子详情使用独立端口和 WAL 连接，与 Service 内主子会话、模型历史和估算共享一个[只读宿主](../../packages/agent/src/storage/worker/read-host.ts)，写入和 SSE 重放保持隔离。
 
@@ -296,7 +296,7 @@ Planning 仅为计划模式。 默认 Planning 的原人答 deny 会保存简短
 
 桌面普通输入可携带 Planning 的 `revision` 意图。Service 核同会话的已保存计划，再装配当轮修订、审阅及实施进度工具。真正修订前沿普通权限执行，选择编写新版的同一模型决策内也受计划实施门禁约束。恢复使用原轮封存的意图与工具集合。 [输入和权限装配](src/planning-configuration.ts)
 
-[Run 装配](src/configuration/create-run-binding.ts)为默认 Auto 危险 Shell Job 绑定本轮模型和配置摘要。新默认运行保存 deterministic，旧通用审核仍关闭。快速角色只用于标题，旧审核设置不触发凭据解析、模型重试或回退。[Service 回归](test/isolated/auto-configuration.test.ts)覆盖普通写入、人工批准与拒绝、撤销、取消、旧目标失效与重开。下文涉及模型审批的运行说明只适用于历史数据。
+[Run 装配](src/configuration/create-run-binding.ts)为默认 Auto 危险 Shell Job 绑定本轮模型和配置摘要。新默认运行保存 dangerous_shell，旧通用审核仍关闭。快速角色只用于标题，旧审核设置不触发凭据解析、模型重试或回退。[Service 回归](test/isolated/auto-configuration.test.ts)覆盖普通写入、人工批准与拒绝、撤销、取消、旧目标失效与重开。下文涉及模型审批的运行说明只适用于历史数据。
 
 工具包导出实际定义及[可信行为工厂](../../packages/agent/src/tool-behavior.ts)，`forRun` 按实际定义对象、kind／id／version 静态登记；普通 Extension／MCP 元数据和配置文本不能自签行为。Shell／Files／worktree owner 提供范围与领域审核，Service 只选择当前产品默认和全局上限。默认策略明确绑定 `check.behavior`，AND 只有所有检查选择同一行为才保留；混合独立检查沿通用 checker，不借 Shell 风险解释器替代。Run 保存准确行为 contractRef／configurationDigest；CLI/TUI/Native 同步使用 `options/optionId`，公开路由保持 `/v1`，不保留旧答案解析。范围与最终事务归[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
 

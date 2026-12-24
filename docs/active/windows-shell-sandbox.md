@@ -8,7 +8,7 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 验证：`bun run check:pre-release-architecture`、`bun test packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts tests/isolated/unified-agent/unified-platform.test.ts`、`bun run typecheck`、`bun run check:docs`；Windows native必须在实际win32执行，macOS types/POSIX结果不替代。
 
-Auto 只对已识别的危险 Shell Job 判断任务授权。原装 Git Bash 的进程身份决定实际权限。Auto 的危险分类决定是否请求一次模型审核。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
+Auto 对已识别的危险 Shell Job 和额外作用范围执行[分级审批](authorization.md#新运行的宿主授权与危险-shell-审核)，不再把审核不确定或失败转给用户。原装 Git Bash 的进程身份决定实际权限。Auto 的危险分类决定是否请求一次模型审核。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
 
 ## 默认 Shell 与 macOS 的能力差距
 
@@ -18,7 +18,7 @@ Auto 只对已识别的危险 Shell Job 判断任务授权。原装 Git Bash 的
 
 此前提交 `1c69e51a3` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703459) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703426) 验证了当前 Auto。每台普通用户宿主的 6 条普通命令均未请求模型审批或人工确认。其中 2 条由只读工作进程完成，另外 4 条使用原装 Bash，覆盖日期输出、追加文本、原安装内的管道和 PowerShell 删除预演。预演在两台主机上各续读一次，核实同一会话只有一个 Job、输出包含目标文件名、退出码为零且文件保留。
 
-每台的 8 条危险命令各请求一次审核。真实 Service 通过回环地址调用测试提供方，审批响应由夹具预设，审批记录落入 SQLite。批准的删除只执行一次，拒绝的复合命令、cmd 和 PowerShell 删除、越界写入与追加均未派发。一次无效答复终止执行，只有一次明确请求本人判断，人工拒绝后文件保留。提升权限宿主不能启动原装 Bash。此组用例验证审批路径和实际副作用，不衡量线上模型的判断准确率。
+上述历史验证中，每台的 8 条危险命令各请求一次审核。真实 Service 通过回环地址调用测试提供方，审批响应由夹具预设，审批记录落入 SQLite。批准的删除只执行一次，拒绝的复合命令、cmd 和 PowerShell 删除、越界写入与追加均未派发。一次无效答复终止执行，只有一次明确请求本人判断，人工拒绝后文件保留。提升权限宿主不能启动原装 Bash。此组用例验证审批路径和实际副作用，不衡量线上模型的判断准确率。
 
 同一提交在两台主机上都通过网络防护失联停机、服务恢复、[动态目录](../../native/process-sandbox/tests/projection.rs)、诊断和临时服务清理。每台列出 12,103 个条目，按需映射 3 个文件。另行验证的两种受限控制台任务合计 40 条，均正常退出并确认清理，没有额外审批卡。两台作业均仅在独立的正式资格检查返回 `default_effectful_platform_not_qualified`。
 

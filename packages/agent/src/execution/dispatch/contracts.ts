@@ -72,6 +72,11 @@ export function authorizationDeniedContent(
   fileToolScopeUnavailable = false,
 ) {
   const fact = `Permission denied; this ${kind} was not executed. Reason: ${reason}`;
+  if (reason === 'shell_command_hard_denied')
+    return (
+      fact +
+      '\nA mandatory Shell rule blocks this operation. Preview the affected resources using a read-only check. Do not retry or bypass the restriction. Continue independent authorized steps.'
+    );
   if (fileToolScopeUnavailable)
     return `${fact}\nThis Files entry supports external writes only under effective Full access. This is a limitation of this tool entry, not a user rejection of the business task and not approval for another tool. Do not repeat this unsupported invocation. Only if the original task still authorizes the effect, no prior refusal or unknown outcome prohibits it, and another permitted tool supports the target, may a separate request use that tool under its existing approval rules. Preserve the original delivery target and once-only limits; protected resources and inherited restrictions still apply.`;
   return `${fact}\nContinue only work allowed by the current task and policy. Do not repeat the rejected invocation or expand permissions to bypass the restriction.`;

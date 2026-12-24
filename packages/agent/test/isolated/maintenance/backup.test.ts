@@ -491,7 +491,7 @@ test('built maintenance leaf creates and inspects a backup from a consumer outsi
       root: fileURLToPath(new URL('../../../src', import.meta.url)),
       outdir: packaged,
       target: 'bun',
-      packages: 'external',
+      packages: 'bundle',
     });
     if (!build.success) throw new AggregateError(build.logs, 'maintenance build failed');
     mkdirSync(join(packaged, 'storage', 'migrations'), { recursive: true });
@@ -520,6 +520,7 @@ test('built maintenance leaf creates and inspects a backup from a consumer outsi
       '0022-retire-model-authorization.sql',
       '0023-shell-review.sql',
       '0024-shell-review-stop.sql',
+      '0025-shell-assessment.sql',
       '0002-recovery-audit.sql',
       '0003-session-reconciliation.sql',
       '0004-pending-input-order.sql',

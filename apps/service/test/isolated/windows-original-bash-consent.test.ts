@@ -75,7 +75,20 @@ server.stop(true);
           `data: ${JSON.stringify({ id: 'windows-review', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           frame(
-            { content: JSON.stringify({ decision: reply, reason: 'Owned test decision' }) },
+            {
+              content: JSON.stringify(
+                reply === 'malformed'
+                  ? { decision: reply }
+                  : {
+                      risk: 'high',
+                      authorization: reply === 'approve_once' ? 'high' : 'none',
+                      scopeMatch: reply === 'ask_user' ? 'uncertain' : 'matched',
+                      prohibited: reply === 'reject',
+                      reason: 'Owned test decision',
+                      recommendation: 'Inspect targets first.',
+                    },
+              ),
+            },
             null,
           ) +
             frame({}, 'stop') +
@@ -343,7 +356,7 @@ server.stop(true);
               if (cards.has(item.id)) continue;
               cards.add(item.id);
               answered++;
-              expect(mode === 'accept_edits' || choice === 'unclear', id).toBeTrue();
+              expect(mode === 'accept_edits', id).toBeTrue();
               expect(item.definitionId).toBe('shell.command');
 
               const [choiceView, sessionOption] = readApprovalOptions(item.request);
@@ -476,7 +489,7 @@ server.stop(true);
             } else expect(text).toBe('');
             continue;
           }
-          expect(answered, id).toBe(Number(mode === 'accept_edits' || choice === 'unclear'));
+          expect(answered, id).toBe(Number(mode === 'accept_edits'));
           const job = (await store.listExecutions(sessionId)).find(
             (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
           );
@@ -590,7 +603,7 @@ server.stop(true);
         ).toEqual([]);
         expect(
           (await cold.listInteractions({ expectedStoreId, sessionId })).interactions,
-        ).toHaveLength(sessionId === 'full' ? 0 : sessionId === 'auto' ? 1 : 2);
+        ).toHaveLength(sessionId === 'accept_edits' ? 2 : 0);
         if (elevated) {
           expect(existsSync(join(cwd, `${sessionId}.txt`))).toBeFalse();
           continue;
@@ -604,7 +617,7 @@ server.stop(true);
         expect(readFileSync(join(cwd, name + '.txt'), 'utf8')).toBe('keep');
       expect(existsSync(join(cwd, 'query.txt'))).toBe(elevated);
       expect(reviews).toHaveLength(9);
-      expect({ ordinary, manual }).toEqual({ ordinary: 7, manual: 1 });
+      expect({ ordinary, manual }).toEqual({ ordinary: 7, manual: 0 });
       console.info('Installed Bash Auto', { elevated, reviews: reviews.length, ordinary, manual });
     } finally {
       await cold.close();

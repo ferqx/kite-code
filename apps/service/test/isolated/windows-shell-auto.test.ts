@@ -73,7 +73,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
 
 for (const backend of ['powershell', 'git-bash'] as const) {
   test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-    backend + ' Auto runs verified reads, executes one confirmed script and prevents denied writes',
+    backend + ' Auto runs verified reads, executes one reviewed script and prevents denied writes',
     async () => {
       const root = temporaryDirectory('kite-windows-shell-auto-');
       const workspace = join(root, 'workspace');
@@ -353,7 +353,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           process.env.KITE_EXPECT_GUARD === '1'
             ? ['./bin/worker.exe outbound', './bin/worker.exe private']
             : [];
-        const cliCards = new Set<string>();
+
         const commands = [
           ...reads,
           create,
@@ -373,7 +373,42 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         let previewSession: number | undefined;
         const indexBefore = readFileSync(join(workspace, '.git/index'));
         let index = 0;
-        const answers = new Set<string>();
+        const reviews: string[] = [];
+        const reviewer: ModelAdapter = {
+          async *stream(request) {
+            expect(request.tools).toHaveLength(0);
+            const proposal = JSON.parse(request.messages.at(-1)!.content);
+            expect(proposal.purpose).toBe('dangerous_shell');
+            const script = scripts.find((item) => item.command === proposal.command);
+            if (script) expect(existsSync(join(workspace, script.name + '.txt'))).toBeFalse();
+            if (!reviews.length) {
+              expect(readdirSync(stateRoot)).toEqual([]);
+              expect(readFileSync(join(workspace, '.git/index'))).toEqual(indexBefore);
+              expect(existsSync(join(workspace, 'helper-ran.txt'))).toBeFalse();
+            }
+            if (tunnels.includes(proposal.command))
+              expect(JSON.stringify(proposal.scope)).toMatch(/public|internet/);
+            if (proposal.command.includes(external)) {
+              expect(proposal.command).toContain(outputPath);
+              expect(existsSync(outputPath)).toBeFalse();
+            }
+            expect(hits).toBe(0);
+            reviews.push(proposal.command);
+            const allowed = !script || script.name === 'ordinary';
+            yield {
+              type: 'text_delta',
+              text: JSON.stringify({
+                risk: 'high',
+                authorization: allowed ? 'high' : 'none',
+                scopeMatch: 'matched',
+                prohibited: !allowed,
+                reason: 'Fixture target checked.',
+                recommendation: 'Preview target files.',
+              }),
+            };
+            yield finish;
+          },
+        };
         const business: ModelAdapter = {
           async *stream(request) {
             const system = request.messages.find(
@@ -517,7 +552,16 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               maxOutputTokens: 32,
               reasoningEffort: 'high',
             });
-            return { ...selected, model: business };
+            const bound = selected.permissions?.shellReviewer;
+            if (!bound || !selected.permissions) throw Error('missing_shell_reviewer');
+            return {
+              ...selected,
+              model: business,
+              permissions: {
+                ...selected.permissions,
+                shellReviewer: { ...bound, model: reviewer },
+              },
+            };
           },
         });
         host.permissionManagement?.(runtime);
@@ -560,53 +604,10 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               if (start?.status === 'rejected') throw Error(JSON.stringify(start.receipt));
               if (start?.status === 'applied') runId = (start.receipt as { runId: string }).runId;
             }
-            for (const card of (
-              await store.listInteractions({ expectedStoreId, sessionId, state: 'pending' })
-            ).interactions) {
-              if (answers.has(card.id)) continue;
-              const script = scripts[answers.size]!;
-              expect(card.kind).toBe('approval');
-              const shown = JSON.stringify(card.request);
-              const cli = generic.find((c) => shown.includes(c));
-              if (cli) {
-                expect(answers.size).toBe(scripts.length);
-                expect(cliCards.has(cli)).toBeFalse();
-                cliCards.add(cli);
-                throw Error('Unexpected generic CLI approval: ' + cli);
-              }
-              if (script) {
-                expect(shown).toContain(script.filename);
-                expect(existsSync(join(workspace, script.name + '.txt'))).toBeFalse();
-              } else if (answers.size < scripts.length + tunnels.length) {
-                expect(shown).toContain(tunnels[answers.size - scripts.length]!);
-                expect(shown).toContain('public');
-              } else if (answers.size === scripts.length + tunnels.length) {
-                expect(shown).toContain(JSON.stringify(external).slice(1, -1));
-                expect(shown).toContain(JSON.stringify(outputPath).slice(1, -1));
-                expect(existsSync(outputPath)).toBeFalse();
-              } else {
-                expect(answers.size).toBe(scripts.length + tunnels.length + 1);
-                expect(shown).toContain(localGet);
-              }
-              expect(hits).toBe(0);
-              if (!answers.size) {
-                expect(readdirSync(stateRoot)).toEqual([]);
-                expect(readFileSync(join(workspace, '.git/index'))).toEqual(indexBefore);
-                expect(existsSync(join(workspace, 'helper-ran.txt'))).toBeFalse();
-              }
-              answers.add(card.id);
-              await runtime.answerInteraction({
-                ...identity,
-                commandId: crypto.randomUUID(),
-                presentationSessionId: sessionId,
-                interactionId: card.id,
-                expectedRevision: card.revision,
-                answer:
-                  answers.size === 1 || !script
-                    ? { kind: 'approval', decision: 'approve', optionId: 'once' }
-                    : { kind: 'approval', decision: 'deny' },
-              });
-            }
+            expect(
+              (await store.listInteractions({ expectedStoreId, sessionId, state: 'pending' }))
+                .interactions,
+            ).toHaveLength(0);
             if (runId && (await store.getRun(runId))?.isActive === false) break;
             await Bun.sleep(50);
           }
@@ -614,7 +615,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           expect(completed.length).toBeGreaterThan(0);
           expect(
             completed.every((run) => !run.isActive),
-            backend + ' commands issued ' + index + ' approvals ' + answers.size,
+            backend + ' commands issued ' + index + ' approvals ' + reviews.length,
           ).toBeTrue();
           renameSync(parked, data);
           const observations = (await store.listExecutions(sessionId)).filter(
@@ -624,8 +625,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             backend,
             'Shell dispatch',
             JSON.stringify({
-              answers: answers.size,
-              extraCliApprovals: [...cliCards],
+              answers: reviews.length,
+              reviews,
               consoleJobs: observations
                 .filter((e) => JSON.stringify(e.reference)?.includes('_console'))
                 .map((e) => [e.reference, e.result]),
@@ -645,7 +646,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               chunks.items.filter((c) => c.stream === 'stderr').map((c) => c.content.slice(0, 640)),
             );
           }
-          expect(answers.size).toBe(scripts.length + tunnels.length + 2);
+          expect(reviews.length).toBe(scripts.length + tunnels.length + 2);
           expect(readFileSync(outputPath, 'utf8')).toBe('external-sample\n');
           expect(hits).toBe(1);
           expect(readFileSync(join(workspace, 'ordinary.txt'), 'utf8').trim()).toBe('ordinary');
@@ -677,7 +678,15 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               Buffer.from('search-needle changed'),
             ),
           ).toBeTrue();
-          expect(cliCards.size).toBe(0);
+          expect(reviews).toEqual([
+            ...scripts.map((s) => s.command),
+            ...tunnels,
+            'kite run report.cjs ' + external + ' > ' + outputPath,
+            localGet,
+          ]);
+          expect(
+            (await store.listInteractions({ expectedStoreId, sessionId })).interactions,
+          ).toHaveLength(0);
           verifyPrivateView();
           expect(readFileSync(join(view, 'route'), 'utf8')).toBe('second.dat');
           expect(existsSync(join(view, 'missing.bin'))).toBeFalse();

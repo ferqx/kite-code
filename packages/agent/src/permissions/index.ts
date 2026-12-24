@@ -355,7 +355,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.safeRead,
           description.commandDigest ?? null,
           ...(description.shellRisk
-            ? [description.shellRisk.fingerprint, description.shellRisk.reasons]
+            ? ['shell-assessment', description.shellRisk.fingerprint, description.shellRisk.reasons]
             : []),
           ...(description.desktopApplication ? [description.desktopApplication] : []),
           ...(description.browserSiteConsent ? ['builtin.browser.session'] : []),

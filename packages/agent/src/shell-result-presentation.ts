@@ -34,7 +34,24 @@ function appendCommandLookup(lines: string[], value: Json | undefined) {
   );
 }
 
+function automaticDenial(operation: ExecutionRecord, observed: Record<string, Json>) {
+  const details = object(object(operation.result)?.details);
+  if (
+    operation.status === 'failed' &&
+    operation.authorization?.dispatched === false &&
+    observed.status === 'failed' &&
+    isDeepStrictEqual(operation.result, observed.result) &&
+    details?.adapterAttempted === false &&
+    details.automaticShellDenial === true &&
+    typeof details.reason === 'string'
+  )
+    return details.reason;
+  return;
+}
+
 function shellFailureGuidance(operation: ExecutionRecord, observed: Record<string, Json>) {
+  const rejection = automaticDenial(operation, observed);
+  if (rejection) return rejection;
   if (
     operation.status !== 'failed' ||
     operation.authorization?.dispatched !== true ||
@@ -277,7 +294,9 @@ export function formatShellResult(
       operation.authorization?.dispatched === false &&
       originalResult?.content === 'approval_denied' &&
       originalDetails?.adapterAttempted === false;
-    if (
+    const refusal = automaticDenial(operation, observed);
+    if (refusal) lines.push(refusal);
+    else if (
       denied &&
       operation.authorization?.human?.state === 'answered' &&
       operation.authorization.human.decision === 'deny'

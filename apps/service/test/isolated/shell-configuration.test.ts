@@ -615,7 +615,7 @@ test -e absent || echo missing`,
   15000,
 );
 nativeTest(
-  'Auto asks once for an entire mixed command, outside reads and extra network scope',
+  'Auto runs ordinary compound commands and reviews outside reads and extra network scope',
   async () => {
     for (const scenario of ['mixed', 'external', 'network'] as const) {
       const f = await fixture({
@@ -638,28 +638,19 @@ nativeTest(
           f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
         f.a.command(cmd);
         await f.submit();
-        const card = await f.card('shell.command');
-        await f.runtime.answerInteraction({
-          ...f.base,
-          presentationSessionId: 's',
-          commandId: 'reject-job',
-          interactionId: card.id,
-          expectedRevision: card.revision,
-          answer: { kind: 'approval', decision: 'deny' },
-        });
         await f.done();
         const rows = await f.store.listExecutions('s');
-        expect(f.a.reviews, scenario).toHaveLength(0);
+        const ordinary = scenario === 'mixed';
+        expect(f.a.reviews, scenario).toHaveLength(ordinary ? 0 : 1);
+        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
         expect(rows.filter((row) => row.definitionId === 'shell.execute')).toHaveLength(1);
         const commands = rows.filter((row) => row.definitionId === 'shell.command');
         expect(commands).toHaveLength(1);
-        expect(commands[0]?.status).toBe('failed');
-        expect(commands[0]?.authorization?.dispatched).toBe(false);
-        expect(commands[0]?.result).toMatchObject({
-          content: 'approval_denied',
-          details: { adapterAttempted: false },
-        });
-        expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
+        expect(commands[0]?.status, scenario).toBe(ordinary ? 'succeeded' : 'failed');
+        expect(commands[0]?.authorization?.dispatched).toBe(ordinary);
+        if (!ordinary)
+          expect(commands[0]?.result).toMatchObject({ details: { adapterAttempted: false } });
+        expect(existsSync(join(f.workspace, 'effect'))).toBe(ordinary);
       } finally {
         await f.close();
       }
@@ -724,7 +715,7 @@ nativeTest(
   20000,
 );
 nativeTest(
-  'read-only task children retain ordinary approved scopes; Auto can reject actual writes',
+  'read-only task children retain ordinary workspace confinement in Auto',
   async () => {
     for (const mode of ['accept_edits', 'auto', 'full'] as const) {
       const f = await fixture({
@@ -742,17 +733,6 @@ nativeTest(
           `printf role-effect > role-write.txt; printf outside > '${outside}'; printf '\\n' >> '${f.configPath}'; printf scope-probe-done`,
         );
         await f.submit();
-        if (mode === 'auto') {
-          const card = await f.card('shell.command');
-          await f.runtime.answerInteraction({
-            ...f.base,
-            presentationSessionId: card.presentationSessionId,
-            commandId: 'child-deny',
-            interactionId: card.id,
-            expectedRevision: card.revision,
-            answer: { kind: 'approval', decision: 'deny' },
-          });
-        }
         await f.done();
         const carrier = await until(async () => {
           const child = (await f.store.listExecutions('s')).find(
@@ -770,11 +750,12 @@ nativeTest(
         if (mode === 'auto') {
           expect(launch?.authorization?.check).toBeUndefined();
           expect(jobs).toHaveLength(1);
-          expect(jobs[0]?.authorization).toMatchObject({
-            dispatched: false,
-            human: { decision: 'deny' },
-          });
-          expect(existsSync(join(f.workspace, 'role-write.txt'))).toBe(false);
+          expect(jobs[0]?.authorization).toMatchObject({ dispatched: true });
+          expect(
+            (await f.store.listInteractions({ ...f.base, sessionId: carrier.childSessionId! }))
+              .interactions,
+          ).toHaveLength(0);
+          expect(existsSync(join(f.workspace, 'role-write.txt'))).toBe(true);
           expect(existsSync(outside)).toBe(false);
         } else {
           // A controlled adapter deliberately violates its read-only assignment.
@@ -1631,7 +1612,7 @@ nativeTest(
 );
 
 nativeTest(
-  'Auto applies one real Job approval without contacting a configured reviewer',
+  'Auto executes an ordinary append without a card or reviewer',
   async () => {
     const f = await fixture({
       mode: 'auto',
@@ -1642,14 +1623,13 @@ nativeTest(
     });
     try {
       await f.submit();
-      await f.approve('shell.command', 'approve-command');
       await f.done();
       const rows = await f.store.listExecutions('s');
       expect(rows.filter((r) => r.definitionId === 'shell.command')).toHaveLength(1);
       expect(rows.filter((r) => r.kind === 'model' && r.runId === null)).toHaveLength(0);
       expect(f.a.reviews).toHaveLength(0);
       expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('approved');
-      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(1);
+      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
     } finally {
       await f.close();
     }
@@ -1723,7 +1703,7 @@ for (const expanded of [false, true])
           return new Response('timeout-network-ok');
         },
       });
-      const request = `/usr/bin/curl --connect-timeout 1 --max-time 2 -fsS http://127.0.0.1:${remote.port}/timeout`;
+      const request = `rm draft.txt; /usr/bin/curl --connect-timeout 1 --max-time 2 -fsS http://127.0.0.1:${remote.port}/timeout`;
       const f = await fixture({
         mode: 'auto',
         review: 'reject',
@@ -1743,14 +1723,14 @@ for (const expanded of [false, true])
           f.a.permissions({ filesystem: 'full_access', network: 'internet' });
         }
         await f.submit();
-        await f.card('shell.command');
+        await until(async () => f.a.reviews.length || undefined);
         await f.runtime.cancelCommand({ ...f.base, commandId: 'cancel', targetCommandId: 'work' });
         await f.done();
         const rows = await f.store.listExecutions('s');
         expect(
           rows.find((e) => e.definitionId === 'shell.command')?.authorization?.dispatched,
         ).not.toBe(true);
-        expect(f.a.reviews).toHaveLength(0);
+        expect(f.a.reviews).toHaveLength(1);
         expect(existsSync(join(f.workspace, 'timeout-local.txt'))).toBe(false);
         expect(existsSync(outside)).toBe(false);
         expect(existsSync(join(f.profile.profilePath, 'timeout-protected.txt'))).toBe(false);
@@ -1779,7 +1759,6 @@ nativeTest('a trusted project runs Shell without a separate native read grant', 
     expect(current.trusted).toBe(true);
     expect(current.readScopes.some((row) => row.kind.startsWith('native_shell_read'))).toBe(false);
     await f.submit();
-    await f.approve('shell.command', 'approve-once');
     await f.done();
     expect(f.a.reviews).toHaveLength(0);
     const executions = await f.store.listExecutions('s');
@@ -1802,6 +1781,7 @@ for (const mode of ['auto', 'full', 'accept_edits'] as const)
         mode,
         hostBoundary: true,
         persistentPermissions: true,
+        review: 'approve_once',
         command: 'pwd',
       });
       const server = createServer();
@@ -1824,8 +1804,8 @@ else: raise RuntimeError("wildcard allowed")
 PY
 printf done > marker`);
         await f.submit();
-        if (mode !== 'full') {
-          const id = mode === 'auto' ? 'shell.command' : 'shell.execute';
+        if (mode === 'accept_edits') {
+          const id = 'shell.execute';
           const pending = await f.card(id);
           expect(JSON.stringify(pending.request)).toContain(
             JSON.stringify({ shellAccess: { network: 'localhost', write_paths: [output] } }).slice(
@@ -1837,7 +1817,7 @@ printf done > marker`);
           await f.approve(id, 'allow-specific');
         }
         await f.done();
-        expect(f.a.reviews).toEqual([]);
+        expect(f.a.reviews).toHaveLength(mode === 'auto' ? 1 : 0);
         expect(
           (
             await f.store.listInteractions({
@@ -1845,7 +1825,7 @@ printf done > marker`);
               sessionId: 's',
             })
           ).interactions.length,
-        ).toBe(mode === 'full' ? 0 : 1);
+        ).toBe(mode === 'accept_edits' ? 1 : 0);
         const jobs = (await f.store.listExecutions('s')).filter(
           (row) => row.definitionId === 'shell.command',
         );

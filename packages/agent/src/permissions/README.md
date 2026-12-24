@@ -6,6 +6,8 @@
 
 [执行规划](shell.ts)在授权和启动时使用同一份文件选择与风险判断逻辑。仅凭字面参数推导出的文件集合不能抵消已识别的危险效果。Git 操作和可识别的删除在授权前排除不支持相应效果的副本执行路径。普通测试、构建、私有临时文件和排他新建仍走已有受限执行器。已核实的 macOS 单条只读命令可丢弃标准输出，权限仍取决于原命令和输入路径。[Git 只读规则](git-read.ts)只在路径分隔符之前接受清理预演参数。`-C .` 和 `-C ./` 不改变目录，其他工作树与配置覆盖不能套用当前目录的审核证据。
 
+[风险与授权](../execution/shell-assessment.ts)由独立无工具请求分级，宿主按[四级规则测试](../../test/isolated/permissions/shell-assessment.test.ts)决定是否仅放行本次执行。解析命令时区分 DNS 查询与配置写入、普通追加与修改 hosts 或启动配置。受限 Windows 脚本入口、指定外部目录和新增网络能力需核对具体作用范围。原装 Bash 当前用户能力本身不构成额外审核理由。普通受限操作不等待人答。手动模式、GUI 和独立权限上限保持原行为。
+
 [权限入口](index.ts)根据[本地分类](shell-hazards.ts)区分危险 Shell 与普通调用。风险摘要和审核请求使用宿主解析的实际工作目录。[切换工作树测试](../../../../apps/service/test/isolated/session-execution-root.test.ts)覆盖两个目录中的同名目标。仅默认 Auto 的实际 Shell Job 可在[准入](../execution/shell-review.ts)发起一次独立无工具审核。普通免审、独立人批和硬拒绝不调用审核模型。旧注入策略返回 check 时，[交互入口](../execution/interactions.ts)关闭该操作。[运行时](../runtime/authorization.ts)只准备业务确认。后文所有涉及审批模型执行与复用的历史说明不作为新的授权来源。见[权限回归](../../test/isolated/permissions/policy.test.ts)。
 
 Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。普通 Shell 派发不重读工作树 Worker 的解释器，工作树 Worker 启动前仍核验，文档启动器在实际使用 Electron 时核对摘要。PowerShell 装配可复用同次探测中已核对的文件身份和摘要，独立状态检查、外部解析与进程启动仍核验实际文件。命令分类复用绑定的 rg 路径。Windows Job 仅对已证明不调用 rg 的只读计划省略 rg 读取。受限 Git Bash 使用已绑定的源摘要匹配预热结果，启动前只核对实际使用的副本和 Runner。见[派发资产测试](../../test/isolated/permissions/shell-dispatch-assets.test.ts)。

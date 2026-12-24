@@ -579,6 +579,7 @@ console.log(JSON.stringify({storeId:meta.storeId,pending:pending.status,backupSt
           '0022-retire-model-authorization.sql',
           '0023-shell-review.sql',
           '0024-shell-review-stop.sql',
+          '0025-shell-assessment.sql',
         ],
       });
     } finally {

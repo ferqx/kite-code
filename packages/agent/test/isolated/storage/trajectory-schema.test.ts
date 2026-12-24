@@ -114,6 +114,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0022-retire-model-authorization',
       '0023-shell-review',
       '0024-shell-review-stop',
+      '0025-shell-assessment',
     ]);
     expect(
       db
@@ -204,6 +205,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0022-retire-model-authorization.sql',
       '0023-shell-review.sql',
       '0024-shell-review-stop.sql',
+      '0025-shell-assessment.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -231,6 +233,7 @@ test.each([
   '0022-retire-model-authorization',
   '0023-shell-review',
   '0024-shell-review-stop',
+  '0025-shell-assessment',
 ])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {
@@ -632,7 +635,9 @@ test('an already open legacy connection cannot create, dispatch or complete chec
     );
     for (const migration of supportedSchemas()
       .at(-1)!
-      .migrations.filter((m) => ['0023-shell-review', '0024-shell-review-stop'].includes(m.id)))
+      .migrations.filter((m) =>
+        ['0023-shell-review', '0024-shell-review-stop', '0025-shell-assessment'].includes(m.id),
+      ))
       writer.exec(migration.sql);
     expect(() => dispatch.run('{"authority":"host"}', 'shell')).toThrow('shell_policy_changed');
     const expected = {
@@ -649,7 +654,12 @@ test('an already open legacy connection cannot create, dispatch or complete chec
     expect(() => attempt()).toThrow('shell_review_unavailable');
     writer.run("UPDATE shell_review SET state='reject' WHERE execution_id='shell'");
     expect(() => attempt({ interactionId: 'manual' })).toThrow('shell_review_unavailable');
+    writer.run("UPDATE shell_review SET state='ask_user' WHERE execution_id='shell'");
+    expect(() => attempt({ interactionId: 'manual' })).toThrow('shell_review_unavailable');
     writer.run("UPDATE shell_review SET state='approve_once' WHERE execution_id='shell'");
+    expect(() => attempt()).toThrow('shell_review_unavailable');
+    writer.run("UPDATE shell_review SET assessment_json='{}' WHERE execution_id='shell'");
+    expect(() => attempt({ interactionId: 'manual' })).toThrow('shell_review_unavailable');
     for (const changed of [{ revision: 'changed' }, { shellReviewBinding: 'another' }])
       expect(() => attempt(changed)).toThrow('shell_review_unavailable');
     expect(old.query("SELECT state FROM execution WHERE id='shell'").get()).toEqual({

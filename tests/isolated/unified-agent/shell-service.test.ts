@@ -407,7 +407,14 @@ posixTest(
           reviews++;
           await pending;
           delta = {
-            content: JSON.stringify({ decision: 'approve_once', reason: 'late decision' }),
+            content: JSON.stringify({
+              risk: 'high',
+              authorization: 'high',
+              scopeMatch: 'matched',
+              prohibited: false,
+              reason: 'late decision',
+              recommendation: 'Check the existing effect.',
+            }),
           };
         } else if (++requests === 1) {
           delta = {

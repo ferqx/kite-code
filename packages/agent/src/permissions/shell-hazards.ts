@@ -13,6 +13,7 @@ const sensitive =
   /(?:^|[\\/=:])(?:\.env(?:\.[^/\\]*)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.git-credentials|id_(?:rsa|ed25519|ecdsa)|[^/\\]+\.(?:pem|key|p12|pfx)|\.git[\\/]credentials)(?:[\\/]|$)/i;
 const security =
   /(?:^|[\\/])(?:\.git[\\/](?:hooks|config)|\.github[\\/]workflows|\.ssh[\\/]authorized_keys|\.bashrc|\.zshrc|\.profile|sudoers|LaunchAgents|CurrentVersion[\\/]Run)(?:[\\/]|$)/i;
+const resolverFile = /(?:^|[\\/])(?:etc[\\/](?:hosts|resolv\.conf)|hosts\.ics)$/iu;
 const writers = new Set([
   'cp',
   'mv',
@@ -161,7 +162,18 @@ export function collectHazards(
       'data_loss',
       args.filter((a) => a.startsWith('of=')).map((a) => a.slice(3)),
     );
-  if (writers.has(program) && args.some((a) => security.test(a))) add('security_change');
+  if (
+    ((writers.has(program) || (program === 'sed' && args.some((a) => a.startsWith('-i')))) &&
+      args.some((a) => security.test(a) || resolverFile.test(a))) ||
+    (program === 'networksetup' &&
+      args.some((a) => /^-set(?:dnsservers|searchdomains)$/iu.test(a))) ||
+    (program === 'resolvectl' && args[0] === 'dns' && args.length > 2) ||
+    (program === 'nmcli' &&
+      args.some((a) => a === 'mod' || a === 'modify') &&
+      args.some((a) => /dns/iu.test(a))) ||
+    ['set-dnsclientserveraddress', 'set-dnsclient', 'set-dnsclientglobalsetting'].includes(program)
+  )
+    add('security_change');
   // Options have command-specific meanings. In particular, cp -a preserves
   // attributes but still replaces the destination, whereas tee -a appends.
   const overwrite = ['cp', 'mv', 'copy-item', 'install', 'tee', 'set-content', 'out-file'].includes(
@@ -277,8 +289,8 @@ export function collectHazards(
       'reg',
       'launchctl',
       'systemctl',
-      'netsh',
     ].includes(program) ||
+    (program === 'netsh' && args.some((a) => /^(?:set|add|delete|reset|import|exec)$/iu.test(a))) ||
     (program === 'chmod' && args.some((a) => /^(?:-R|[0-7]?777|[augo]*\+[ws])$/u.test(a)))
   )
     add('security_change');
@@ -304,6 +316,7 @@ export async function shellRiskFacts(
   git: string | undefined,
   signal: AbortSignal,
   nativeScope?: ShellRisk['nativeScope'],
+  externalWrite = false,
 ): Promise<ShellRisk | undefined> {
   if (!actions.length) return;
   const records: unknown[] = [];
@@ -318,11 +331,41 @@ export async function shellRiskFacts(
     if (action.unbound || action.targets.length > 32) {
       incomplete = true;
     }
-    const append = action.program === 'append';
-    let needed = !!action.unbound || (!append && action.program !== 'redirect');
+    const append = action.program === 'append' && action.reason === 'data_loss';
+    let needed =
+      action.reason !== 'data_loss' ||
+      !!action.unbound ||
+      (!append && action.program !== 'redirect');
     for (const target of action.targets.slice(0, 32)) {
       const path = resolve(cwd, target);
-      if (action.program === 'redirect' && !inside(path) && !nativeScope) continue;
+      if (!inside(path) && !nativeScope && !externalWrite && action.program === 'redirect')
+        continue;
+      if (
+        (externalWrite || nativeScope) &&
+        isAbsolute(target) &&
+        !/^[/\\]{2}/u.test(target) &&
+        (process.platform !== 'win32' || /^[a-z]:[\\/]/iu.test(target)) &&
+        !inside(path) &&
+        !target.includes('\0') &&
+        !/[?*]/u.test(target) &&
+        !target.split(/[\\/]/u).includes('..')
+      ) {
+        // A literal external destination is reviewable without reading its contents.
+        // Preserve the real path and identity in the final recheck.
+        const stat = await lstat(path, { bigint: true }).catch((error) => {
+          if (error.code !== 'ENOENT') incomplete = true;
+          return null;
+        });
+        const physical = await realpath(stat ? path : resolve(path, '..')).catch(() => null);
+        if (!physical || stat?.isSymbolicLink() || (stat && stat.nlink > 1n && !stat.isDirectory()))
+          incomplete = true;
+        objectVersions.push(
+          [path, physical, stat?.dev, stat?.ino, stat?.ctimeNs, stat?.size].join(':'),
+        );
+        records.push([target, stat ? (stat.isDirectory() ? 'directory' : 'file') : 'absent']);
+        needed = true;
+        continue;
+      }
       if (target.includes('\0') || !inside(path) || /[?*]/u.test(target)) {
         incomplete = true;
         needed = true;
@@ -407,6 +450,7 @@ export async function shellRiskFacts(
       // A path may keep the same Git status while the user replaces its contents.
       const changes = status.stdout.split('\0').filter(Boolean);
       if (changes.length > 128) incomplete = true;
+      const types: string[] = [];
       for (const change of changes.slice(0, 128)) {
         signal.throwIfAborted();
         const target = resolve(root, change.slice(3));
@@ -418,6 +462,17 @@ export async function shellRiskFacts(
           if (error.code !== 'ENOENT') throw error;
           return null;
         });
+        types.push(
+          !stat
+            ? 'absent'
+            : stat.isDirectory()
+              ? 'directory'
+              : stat.isFile()
+                ? 'file'
+                : stat.isSymbolicLink()
+                  ? 'symlink'
+                  : 'other',
+        );
         objectVersions.push(
           stat
             ? [target, stat.dev, stat.ino, stat.ctimeNs, stat.size].join(':')
@@ -432,6 +487,7 @@ export async function shellRiskFacts(
       records.push({
         head: head?.stdout.trim() ?? null,
         status: changes,
+        statusPathTypes: types,
         ...(reasons.has('remote_change')
           ? { remotes: remotes.map((s) => s.replace(/\/\/[^/@]*@/g, '//').split(/[?#]/u)[0]) }
           : {}),
@@ -446,6 +502,7 @@ export async function shellRiskFacts(
   return {
     cwd,
     reasons: [...reasons],
+    actions: actions.slice(0, 32).map((a) => ({ ...a, targets: a.targets.slice(0, 32) })),
     evidence: data.slice(0, 8192),
     incomplete: incomplete || data.length > 8192,
     ...(nativeScope ? { nativeScope } : {}),

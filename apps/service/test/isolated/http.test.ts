@@ -301,6 +301,7 @@ test('real HTTP exposes projected facts, distinguishes initialization writes and
         { id: '0022-retire-model-authorization' },
         { id: '0023-shell-review' },
         { id: '0024-shell-review-stop' },
+        { id: '0025-shell-assessment' },
       ]);
       expect(db.query('SELECT COUNT(*) AS count FROM command').get()).toEqual({ count: 0 });
     } finally {

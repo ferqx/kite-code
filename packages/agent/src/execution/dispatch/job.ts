@@ -18,7 +18,7 @@ import {
   type RequirementEvaluation,
 } from '../../storage/types';
 import { AuthorizationCheckUnavailableError } from '../authorization-check-feedback';
-import { isPublicAuthorizationDeniedError } from '../interactions';
+import { AuthorizationCheckRejectedError, isPublicAuthorizationDeniedError } from '../interactions';
 import { authorizationDeniedContent, type StandaloneScope } from './contracts';
 import type { UnifiedExecution } from './core';
 
@@ -403,7 +403,13 @@ export async function performJob(
             ? { code: error.code, authorizationCheck: error.check }
             : {}),
           ...(!attempted && !input.resumedChild && isPublicAuthorizationDeniedError(error)
-            ? { code: error.code, reason: error.reason }
+            ? {
+                code: error.code,
+                reason: error.reason,
+                ...(error instanceof AuthorizationCheckRejectedError
+                  ? { automaticShellDenial: true }
+                  : {}),
+              }
             : {}),
           stopConfirmation: confirmation
             ? (JSON.parse(JSON.stringify(confirmation)) as Json)

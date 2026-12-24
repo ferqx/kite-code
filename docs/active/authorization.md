@@ -25,11 +25,15 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 [macOS 隔离执行](../../packages/agent/src/jobs/README.md)区分只读、测试副本、Auto 脚本副本的受限差异写回和受控出站。人工许可与模型历史分开核对。GUI、浏览器、MCP 以及 Windows 原生进程各用自身范围，不继承副本或代理的隔离承诺。
 
-受信任工作区中的[原装 Git Bash](windows-shell-sandbox.md)按当前非提升用户的文件及网络权限运行。Auto 允许普通命令直接执行，只有命中危险效果的实际 Job 进入审核。已绑定的 Git 和 rg 只读查询不启动 Bash。原装进程的审核材料及单次确认卡显示真实权限。策略修订会使旧 Auto 待批卡失效，不影响已经派发的任务。
+受信任工作区中的[原装 Git Bash](windows-shell-sandbox.md)按当前非提升用户的文件及网络权限运行。Auto 允许普通命令直接执行，只有命中危险效果的实际 Job 进入审核。已绑定的 Git 和 rg 只读查询不启动 Bash。原装进程向审核器提供真实权限，工作区内修改模式的单次确认卡也显示该范围。策略修订会使旧 Auto 待批卡失效，不影响已经派发的任务。
 
 字面文件选择只描述副本可能需要的文件。包含删除的复合命令以及指定目标的 Git 清理、还原仍按[真实效果](execution-boundary.md)审核。清理预演和指向当前目录的 \`git -C .\` 沿用对应的查询或变更判据。跨目录或更换仓库配置时保留目标复核。见[真实模型验证](../../tests/e2e/live/model/README.md#危险-shell-自动审批)。
 
-[危险 Shell 审核](../../packages/agent/src/execution/shell-review.ts)仅在真实 Auto Job 准入时按本轮模型发起。允许仅绑定一次，明确拒绝和技术失败零派发，授权含糊由原卡确认。模型没有工具权限，不能扩大资源范围。[专用存储](../../packages/agent/src/storage/sqlite/shell-review.ts)复核当前任务输入、策略、尝试和唯一回执。工作目录以宿主解析的实际路径进入风险摘要并提供给审核模型，切换工作树后同名文件需独立判断。旧通用审核继续禁用。新运行使用 dangerous_shell 内部标记，恢复既有 deterministic 不会激活模型。审批期间文件身份、Git 变更项、权限和用户输入有变化时，旧决定不能继续派发。模型超时 30 秒停止，原因与用量仅记录在专用表。
+[危险 Shell 审核](../../packages/agent/src/execution/shell-review.ts)仅在默认 Auto 实际 Job 准入时按本轮模型发起。独立请求无工具，仅包含任务指令、同任务已核实的提问回答、受限的委派、实际命令与可选说明、方言、执行目录、能力范围和必要的目标事实。命令说明、问题本身和委派都不能授予权限。主会话不接收审批对话。只有未执行的拒绝结果会向调用方返回具体原因和安全的替代措施。
+
+[宿主裁决](../../packages/agent/src/execution/shell-assessment.ts)先排除禁止和越界，再按风险决定。Low 和 Medium 允许。High 要求任务授权至少 Medium，目标证据完整且范围匹配。Critical 还需 High 授权和来自用户指令、实际选项或自填答案的明确同意原文。语义由模型判断，宿主核实引文来源。用户澄清可以收窄授权。审批器不能发起问题、代替用户确认、扩大能力或授权重试。审核失败、材料无法安全提供、30 秒超时、旧式转人工答复均不派发。
+
+[专用存储](../../packages/agent/src/storage/sqlite/shell-review.ts)复核任务与回答、策略、输入、尝试和唯一回执。工作目录、目标文件身份、Git 状态与对象类型进入风险证据，切换工作树后重新判断。授权改变后不得使用原决定。新运行使用 dangerous_shell 内部标记，恢复既有 deterministic 不激活模型。旧通用审核继续禁用。
 
 2026-12-24 起，危险 Shell 的单次审核按[本次决定](../../.agents/notes/implemented/architecture/2026-12-24-rust-sandbox-shell-review.md)执行。新执行以[当前权限模式](../handbook/features/tools-and-approvals.md#权限模式)为准。下文涉及模型审核、模型授予的复用权限、重试或转交审核的条目仅用于解释旧记录。人工确认、独立限制、信任、资源占用、取消、最终事务和已派发操作的恢复仍生效。
 

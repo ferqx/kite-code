@@ -501,10 +501,19 @@ async function exerciseRootSwitch(
                         scopeMatch: 'matched',
                         reason: 'Prints the current directory and writes a fixed fixture marker.',
                       }
-                    : {
-                        decision: 'approve_once',
-                        reason: 'Fixture approves this exact operation.',
-                      },
+                    : review.purpose === 'dangerous_shell'
+                      ? {
+                          risk: 'high',
+                          authorization: 'high',
+                          scopeMatch: 'matched',
+                          prohibited: false,
+                          reason: 'Covered task.',
+                          recommendation: 'Check the target.',
+                        }
+                      : {
+                          decision: 'approve_once',
+                          reason: 'Fixture approves this exact operation.',
+                        },
                 )
               : 'Done.',
           };
@@ -768,36 +777,16 @@ async function exerciseRootSwitch(
       });
       // The other session is still in Auto. A sibling checkout is outside
       // its execution root and cannot inherit the first session's Full mode.
-      const pendingSiblingRead = async () =>
-        (await runtime!.listInteractions({ ...second, state: 'pending' })).interactions[0];
-      const waitUntil = Date.now() + 8000;
-      let approval = await pendingSiblingRead();
-      while (!approval && Date.now() < waitUntil) {
-        await Bun.sleep(25);
-        approval = await pendingSiblingRead();
-      }
-      expect(approval).toMatchObject({
-        definitionId: 'shell.command',
-        request: {
-          input: { command: 'cat where.txt', workdir: sibling },
-          policy: { mode: 'auto' },
-        },
-      });
-      const siblingJob = (await store.listExecutions('other')).find(
-        (e) => e.definitionId === 'shell.command',
-      );
-      expect(siblingJob?.authorization?.dispatched).toBe(false);
-      await runtime.answerInteraction({
-        ...second,
-        commandId: 'approve-sibling-read',
-        presentationSessionId: 'other',
-        interactionId: approval!.id,
-        expectedRevision: approval!.revision,
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-      });
       expect((await runtime.waitForCommand('observe-sibling', { timeoutMs: 10000 })).status).toBe(
         'applied',
       );
+      expect((await runtime.listInteractions(second)).interactions).toHaveLength(0);
+      expect(reviews.at(-1)).toMatchObject({
+        purpose: 'dangerous_shell',
+        command: 'cat where.txt',
+        workdir: sibling,
+        reasons: ['scope_change'],
+      });
       const siblingTools = (await store.listExecutions('other')).filter(
         ({ kind }) => kind === 'tool',
       );
@@ -808,6 +797,14 @@ async function exerciseRootSwitch(
       const siblingEnvironment = String(environments(13 + burst).at(-1)?.content);
       expect(siblingEnvironment).toContain(`<directory>${sibling}</directory>`);
       expect(siblingEnvironment).not.toContain(`<directory>${target}</directory>`);
+      // Reopen after deferred Shell output collection, not in the middle of
+      // an effect. Manual compaction must still reject any unknown outcome.
+      const drain = async () => {
+        const deadline = Date.now() + 10000;
+        while (runtime!.getLifecycleState().busy && Date.now() < deadline) await Bun.sleep(20);
+        expect(runtime!.getLifecycleState().busy).toBe(false);
+      };
+      await drain();
       await runtime.close();
       ({ runtime, store } = await reopen());
       expect((await store.getMetadata()).storeId).toBe(base.expectedStoreId);
@@ -832,6 +829,7 @@ async function exerciseRootSwitch(
           epoch: '0',
           effectiveRootUri: pathToFileURL(source).href,
         });
+      await drain();
       const session = await runtime.getSession('s');
       await runtime.submitCommand({
         ...base,

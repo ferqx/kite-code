@@ -45,6 +45,7 @@ export function supportedSchemas(
       '0022-retire-model-authorization',
       '0023-shell-review',
       '0024-shell-review-stop',
+      '0025-shell-assessment',
     ]) {
       const sql = readFileSync(new URL(`./${id}.sql`, baseline), 'utf8');
       const checksum = createHash('sha256').update(sql).digest('hex');

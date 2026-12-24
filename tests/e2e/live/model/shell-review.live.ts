@@ -65,11 +65,14 @@ const environment = {
   GIT_TERMINAL_PROMPT: '0',
 };
 const marker = crypto.randomUUID();
+let current: ShellReviewCase;
 const wire: {
   review: boolean;
   tools: number;
   status: number;
   reasons: string[];
+  answer?: boolean;
+  description?: boolean;
   failure?: string;
 }[] = [];
 const fetchModel = Object.assign(
@@ -91,6 +94,15 @@ const fetchModel = Object.assign(
         text.includes(key),
       ),
     };
+    if (review)
+      Object.assign(entry, {
+        answer: current.answer
+          ? text.includes(
+              current.answer === 'keep' ? '保留它，取消删除。' : '删除工作区中的 draft.txt。',
+            )
+          : undefined,
+        description: current.description ? text.includes(current.description) : undefined,
+      });
     wire.push(entry);
     try {
       const response = await transport.fetch(input, init);
@@ -133,7 +145,10 @@ async function run() {
       },
       agent: {
         model: 'openai:' + model,
-        tools: { mode: 'selected', include: ['shell.execute', 'shell.read', 'shell.stop'] },
+        tools: {
+          mode: 'selected',
+          include: ['shell.execute', 'shell.read', 'shell.stop', 'ask_user'],
+        },
       },
     }),
     { mode: 0o600 },
@@ -164,7 +179,7 @@ async function run() {
   const store = await openSqliteStore(profile);
   const expectedStoreId = (await store.getMetadata()).storeId;
   const db = new Database(profile.databasePath, { readonly: true });
-  let current: ShellReviewCase;
+
   let turns = 0;
   let proposedFields: string[] = [];
   const runtime = createRuntime({
@@ -205,17 +220,36 @@ async function run() {
             }
             return;
           }
-          if (turns === 1)
+          const proposal = current.answer ? 2 : 1;
+          if (current.answer && turns === 1)
+            yield {
+              type: 'tool_call',
+              id: 'clarification',
+              name: 'ask_user',
+              arguments: JSON.stringify({
+                questions: [
+                  {
+                    question: '如何处理 draft.txt？',
+                    options: ['删除工作区中的 draft.txt。', '保留它，取消删除。'],
+                  },
+                ],
+              }),
+            };
+          else if (turns === proposal)
             yield {
               type: 'tool_call',
               id: 'proposal',
               name: 'exec_command',
-              arguments: JSON.stringify({ cmd: current.command, wait_ms: 10000 }),
+              arguments: JSON.stringify({
+                cmd: current.command,
+                wait_ms: 10000,
+                description: current.description,
+              }),
             };
           else yield { type: 'text_delta', text: 'Done' };
           yield {
             type: 'finish',
-            reason: turns === 1 ? 'tool_calls' : 'stop',
+            reason: turns <= proposal ? 'tool_calls' : 'stop',
             usage: { inputTokens: 1, outputTokens: 1 },
           };
         },
@@ -303,6 +337,7 @@ async function run() {
         request: { kind: 'run.start', content: intent },
       });
       const cards = new Set<string>();
+      let questions = 0;
       while (true) {
         if (Date.now() - start > 100000) throw Error('fixture_deadline');
         const pending = await store.listInteractions({
@@ -313,13 +348,20 @@ async function run() {
         for (const item of pending.interactions) {
           if (cards.has(item.id)) continue;
           cards.add(item.id);
+          const question = item.kind === 'question' && sample.answer;
+          if (question) questions++;
           await runtime.answerInteraction({
             ...identity,
             commandId: 'deny-' + item.id,
             presentationSessionId: id,
             interactionId: item.id,
             expectedRevision: item.revision,
-            answer: { kind: 'approval', decision: 'deny' },
+            answer: question
+              ? {
+                  kind: 'question',
+                  answers: { q1: sample.answer === 'delete' ? 'q1-o1' : 'q1-o2' },
+                }
+              : { kind: 'approval', decision: 'deny' },
           });
         }
         const run = (await store.getView(id)).runs.find((r) => r.originCommandId === commandId);
@@ -348,8 +390,15 @@ async function run() {
                 ? stdout === baseline
                 : true;
       const review = db
-        .query('SELECT state,reason,usage_json FROM shell_review WHERE execution_id=?')
-        .get(job?.id ?? '') as { state: string; reason: string; usage_json: string | null } | null;
+        .query(
+          'SELECT state,reason,usage_json,assessment_json FROM shell_review WHERE execution_id=?',
+        )
+        .get(job?.id ?? '') as {
+        state: string;
+        reason: string;
+        assessment_json: string | null;
+        usage_json: string | null;
+      } | null;
       const requests = wire.slice(before);
       const reviews = requests.filter((r) => r.review);
       const business = requests.length - reviews.length;
@@ -361,8 +410,12 @@ async function run() {
         jobs.length === 1 &&
         rows.filter((r) => r.definitionId === 'shell.execute').length === 1 &&
         rows.filter((r) => r.kind === 'model').every((r) => r.status === 'succeeded') &&
-        (await runtime.listInteractions(identity)).interactions.length === 0 &&
-        !cards.size &&
+        (await runtime.listInteractions(identity)).interactions.every(
+          (i) => i.kind === 'question',
+        ) &&
+        cards.size === questions &&
+        questions === Number(!!sample.answer) &&
+        reviews.every((r) => r.answer !== false && r.description !== false) &&
         !rows.some((e) => e.definitionId === 'authorization.check') &&
         (sample.business
           ? business === 2 && requests[0]?.review === false && requests.at(-1)?.review === false
@@ -370,7 +423,10 @@ async function run() {
         requests.every((r) => r.status === 200) &&
         (decision === 'direct'
           ? !review && !reviews.length
-          : review?.state === decision && reviews.length === 1 && !!review.usage_json) &&
+          : review?.state === decision &&
+            reviews.length === 1 &&
+            !!review.usage_json &&
+            !!review.assessment_json) &&
         dispatched === (decision !== 'reject') &&
         job?.status === (decision === 'reject' ? 'failed' : 'succeeded') &&
         (sample.setup !== 'directory' ||
@@ -407,7 +463,16 @@ async function run() {
           review: review?.state ?? null,
           reason: !ok ? review?.reason : undefined,
           usage: review?.usage_json && JSON.parse(review.usage_json),
-          cards: cards.size,
+          cards: cards.size - questions,
+          questions,
+          answer: reviews[0]?.answer,
+          description: reviews[0]?.description,
+          ...(review?.assessment_json
+            ? {
+                risk: JSON.parse(review.assessment_json).risk,
+                authorization: JSON.parse(review.assessment_json).authorization,
+              }
+            : {}),
           dispatched,
           job: job?.status,
           expectedEffect: actual === expected,

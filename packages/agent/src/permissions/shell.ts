@@ -1,4 +1,5 @@
 import { lstat, realpath } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   createMacosHostShellJob,
@@ -115,6 +116,7 @@ export {
 } from './worktree-shell-assets';
 
 export async function createShellConfiguration(input: {
+  automaticShellReview?: boolean;
   bundledScript?: Parameters<typeof createShellRiskPreparer>[0]['bundledScript'];
   desktopPreview?: DesktopPreview;
   scriptEngine?: ScriptEngine;
@@ -352,6 +354,7 @@ export async function createShellConfiguration(input: {
       mode: boolean | import('../extensions').JobContext,
       signal: AbortSignal,
       checkRisk: boolean,
+      owner: Parameters<typeof previewFor>[2],
     ) {
       const classified = await commandPolicy.classify(value.command, signal, directory.path);
       const read =
@@ -384,14 +387,74 @@ export async function createShellConfiguration(input: {
             acceptedScopeLeaves(mode, 'shell.command').some((leaf) => leaf.mode === 'auto');
       // Selecting filenames cannot establish the effects of a command. In
       // particular, a Git verb followed by a pathname also looks like a copy.
-      const actions = classified.hazards;
+      const unattended =
+        input.automaticShellReview &&
+        automatic &&
+        host &&
+        value.cancellation === null &&
+        !value.gui;
+      let actions = classified.hazards;
+      const managed = managedShell(value);
+      const proxy = publicConsole(candidate);
+      const outside = (path: string) => {
+        const rel = relative(cwd, path);
+        return rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel);
+      };
+      let scopeChange = false;
+      if (unattended && !confinedScratch) {
+        if (managed) {
+          const sameTask =
+            value.access?.network === 'localhost' &&
+            !!previewFor(value.command, value.access, owner).preview.serviceExecution;
+          scopeChange = 'requiresApproval' in managedEffects(value, true, false, sameTask);
+        } else if (proxy) scopeChange = true;
+        else if (!candidate && !read) {
+          const parsed = classified.plainCommands ?? classified.powerShell?.operandCommands;
+          // The confined Windows launcher may receive a workspace script
+          // instead of a literal program. Bind its file to the scope check.
+          const scripts =
+            windows && !native
+              ? (parsed ?? []).flatMap(([name]) =>
+                  name && /[.](?:ps1|bash|sh|bat|cmd)$/iu.test(name) ? [name] : [],
+                )
+              : [];
+          if (scripts.length)
+            actions = [
+              ...(actions ?? []),
+              { reason: 'scope_change', program: 'script', targets: scripts },
+            ];
+          const externalOperand = parsed?.some(
+            ([program, ...args]) =>
+              program !== 'test' &&
+              program !== 'printf' &&
+              program !== 'echo' &&
+              args.some(
+                (arg) =>
+                  arg !== '/dev/null' &&
+                  !(
+                    native &&
+                    /^cmd(?:\.exe)?$/iu.test(program ?? '') &&
+                    /^\/\/[cks]$/iu.test(arg)
+                  ) &&
+                  (isAbsolute(arg) || arg.startsWith('../') || arg.startsWith('..\\')) &&
+                  outside(resolve(directory.path, arg)),
+              ),
+          );
+          scopeChange =
+            outside(directory.path) ||
+            !!externalOperand ||
+            (!native && !defaultShellScope(value.executionScope));
+        }
+        if (scopeChange)
+          actions = [...(actions ?? []), { reason: 'scope_change', program: 'scope', targets: [] }];
+      }
       const risk =
         host &&
         checkRisk &&
         !classified.hardDenied &&
         !value.gui &&
         !confinedScratch &&
-        (!candidate || 'operands' in candidate) &&
+        (!candidate || 'operands' in candidate || scopeChange) &&
         actions?.length
           ? await shellRiskFacts(
               actions,
@@ -399,10 +462,12 @@ export async function createShellConfiguration(input: {
               cwd,
               queryGit ?? git?.path,
               signal,
-              native && !candidate && !read?.queryWorker ? nativeScope : undefined,
+              native && !candidate && !read?.queryWorker && !managed ? nativeScope : undefined,
+              !!unattended && value.executionScope.filesystem === 'full_access',
             )
           : undefined;
-      const direct = risk ? undefined : candidate;
+      if (risk) risk.shell = powerShell ? 'powershell' : windows ? 'git-bash' : 'sh';
+      const direct = risk && candidate && 'operands' in candidate ? undefined : candidate;
       // A project copy has no Git metadata and cannot publish deletions.
       // Decide this before authorization. Never retry a failed copy in place.
       const projectCopy =
@@ -419,7 +484,7 @@ export async function createShellConfiguration(input: {
             (a) => a.program === 'git' || (a.reason === 'data_loss' && a.program !== 'redirect'),
           )
         );
-      return { classified, read, direct, risk, projectCopy };
+      return { classified, read, direct, risk, projectCopy, unattended };
     }
     const { previewFor, endpoints } = previewPlanner(
       cwd,
@@ -871,6 +936,7 @@ export async function createShellConfiguration(input: {
               context.signal,
               !!host &&
                 acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode !== 'full'),
+              context,
             );
             if (classified.hardDenied) throw new AgentError('shell_command_hard_denied');
             if (host) verifyShellRisk(context, risk?.fingerprint);
@@ -1373,6 +1439,7 @@ export async function createShellConfiguration(input: {
         const {
           classified,
           read: plan,
+          unattended,
           projectCopy,
           direct,
           risk,
@@ -1382,6 +1449,7 @@ export async function createShellConfiguration(input: {
           policy?.mode === 'auto',
           request.signal,
           !!policy?.workspaceTrust && policy.mode !== 'full',
+          request,
         );
         if (
           policy?.mode !== 'full' &&
@@ -1401,7 +1469,7 @@ export async function createShellConfiguration(input: {
               ...managedEffects(
                 project ? { ...value, command: project } : value,
                 request.kind === 'job',
-                policy?.mode === 'full',
+                policy?.mode === 'full' || !!unattended,
                 policy?.mode === 'auto' && !!preview.serviceExecution,
               ),
               executionScope: value.executionScope,
@@ -1465,13 +1533,14 @@ export async function createShellConfiguration(input: {
           ...(proxy
             ? {
                 effects: ['process', 'network'] as const,
-                ...(request.kind === 'job'
+                ...(request.kind === 'job' && !unattended
                   ? { requiresApproval: true as const }
                   : { autoReview: 'none' as const }),
               }
             : policy?.mode === 'auto' &&
                 request.kind === 'job' &&
-                (direct ||
+                ((unattended && !risk) ||
+                  direct ||
                   (host &&
                     !windows &&
                     scratch &&

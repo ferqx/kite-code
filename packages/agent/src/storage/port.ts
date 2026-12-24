@@ -211,13 +211,16 @@ export interface ShellReviewInput extends OwnedWrite {
   inputDigest: string;
   controlReads?: readonly PermissionControlRead[];
   result?: {
-    decision: 'approve_once' | 'reject' | 'ask_user' | 'failed';
+    decision: 'approve_once' | 'reject' | 'failed';
+    assessment?: Omit<import('../execution/shell-assessment').ShellAssessment, 'consent'>;
     reason: string;
     usage?: Json;
   };
 }
 export type ShellReviewRecord = {
   state: 'reserved' | 'pending' | 'approve_once' | 'reject' | 'ask_user' | 'failed';
+  description?: string;
+  recommendation?: string;
   reason?: string;
   context?: Json;
 };
