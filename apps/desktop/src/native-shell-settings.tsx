@@ -1,6 +1,7 @@
 import { Button as DesktopButton, useErrorFeedback } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useSandboxGuard } from './desktop/use-sandbox-guard';
 import type {
   NativeSettingsRequestPort,
   NativeShellPreference,
@@ -33,26 +34,7 @@ export function NativeShellSettings({
   const [facts, setFacts] = useState<NativeShellSettingsFacts>();
   const [needsRead, setNeedsRead] = useState(false);
   const reportError = useErrorFeedback();
-  const [enabled, setEnabled] = useState(false);
-  const [installing, setInstalling] = useState(false);
-  const [failed, setFailed] = useState(false);
-  async function enableGuard() {
-    setInstalling(true);
-    setFailed(false);
-    try {
-      const result = await bridge.request({
-        method: 'settings.general.sandbox.enable',
-        generation,
-      });
-      if (!result || !('kind' in result) || result.kind !== 'settings.general.sandbox')
-        setFailed(true);
-      else setEnabled(result.status === 'ready');
-    } catch {
-      setFailed(true);
-    } finally {
-      setInstalling(false);
-    }
-  }
+  const guard = useSandboxGuard(bridge, generation, true);
   const read = useCallback(
     async (preference?: NativeShellPreference) => {
       const result = await bridge.request(
@@ -179,15 +161,15 @@ export function NativeShellSettings({
       <div className="settings-row">
         <span>
           <strong>{settingsCopy('sandboxGuard')}</strong>
-          {failed && <small role="alert">{settingsCopy('sandboxGuardFailed')}</small>}
+          {guard?.failed && <small role="alert">{settingsCopy('sandboxGuardFailed')}</small>}
         </span>
         <DesktopButton
           type="button"
           variant="outline"
-          disabled={installing}
-          onClick={() => void enableGuard()}
+          disabled={!guard || guard.busy}
+          onClick={guard?.enable}
         >
-          {settingsCopy(enabled ? 'sandboxGuardEnabled' : 'sandboxGuardEnable')}
+          {settingsCopy(!guard ? 'sandboxGuardEnabled' : 'sandboxGuardEnable')}
         </DesktopButton>
       </div>
     </>

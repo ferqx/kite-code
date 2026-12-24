@@ -7,6 +7,10 @@ import { createRuntime, type RuntimeOptions } from '@kite-ai/agent';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
+import {
+  prepareWindowsSidecars,
+  privateDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { createPermissionManagement, effectiveMode } from '../../src/permission-management';
 
 async function expectCode(work: Promise<unknown>, code: string) {
@@ -24,6 +28,8 @@ async function fixture(child = false) {
     workspace = join(root, 'workspace');
   mkdirSync(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'new' });
+  if (process.platform === 'win32') privateDirectory(profile.profilePath);
+  prepareWindowsSidecars(profile);
   let store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   let childSessionId: string | undefined;
   const finish = {
@@ -132,6 +138,7 @@ async function fixture(child = false) {
     },
     async reopen() {
       await runtime.close();
+      prepareWindowsSidecars(profile);
       store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       runtime = createRuntime({ store, permissions });
       management = createPermissionManagement({ runtime, profile });

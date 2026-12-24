@@ -111,7 +111,6 @@ jobs:
           'owned=true' >> $env:GITHUB_OUTPUT
           ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
           if ($LASTEXITCODE -ne 0) { throw 'guard installation failed' }
-          'installed=true' >> $env:GITHUB_OUTPUT
           ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-dismiss
           if ($LASTEXITCODE -ne 0) { throw 'dismiss failed' }
           ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
@@ -120,14 +119,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'opt-in failed' }
           ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
           if ($LASTEXITCODE -ne 0) { throw 'no WFP lease' }
-          Stop-Service KiteSandboxGuard
-          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
-          if ($LASTEXITCODE -eq 0) { throw 'stopped service reported ready' }
-          $env:KITE_EXPECT_GUARD = '0'
-          bun test apps/service/test/isolated/permission-management.test.ts -t 'Windows unavailable sandbox'
-          if ($LASTEXITCODE -ne 0) { throw 'host did not pause Auto' }
-          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
-          if ($LASTEXITCODE -ne 0) { throw 'guard restart failed' }
+          try {
+            Stop-Service KiteSandboxGuard
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+            if ($LASTEXITCODE -eq 0) { throw 'stopped service reported ready' }
+            $env:KITE_EXPECT_GUARD = '0'
+            bun test apps/service/test/isolated/permission-management.test.ts -t 'Windows unavailable sandbox'
+            if ($LASTEXITCODE -ne 0) { throw 'host did not pause Auto' }
+            bun test apps/service/test/isolated/windows-shell-auto.test.ts -t 'Request Approval owns one Job'
+            if ($LASTEXITCODE -ne 0) { throw 'manual fallback approval failed' }
+          } finally {
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
+            if ($LASTEXITCODE -ne 0) { throw 'guard restart failed' }
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+            if ($LASTEXITCODE -ne 0) { throw 'service did not recover' }
+            'ready=true' >> $env:GITHUB_OUTPUT
+          }
           $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'KiteSandboxGuard', 'In')
           try {
             $pipe.Connect(2000)
@@ -148,7 +155,7 @@ jobs:
           apps/service/test/isolated/sandbox-javascript.test.ts
       - name: Windows Auto Shell dispatch
         env:
-          KITE_EXPECT_GUARD: ${{ steps.guard.outputs.installed == 'true' && '1' || '0' }}
+          KITE_EXPECT_GUARD: ${{ steps.guard.outputs.ready == 'true' && '1' || '0' }}
         if: runner.os == 'Windows' && !cancelled() && steps.shell_assets.outcome == 'success'
         run: >-
           bun test --parallel=1 --max-concurrency=1 --timeout=90000

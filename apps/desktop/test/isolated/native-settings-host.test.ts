@@ -687,3 +687,25 @@ test('the active Settings surface hands only a GitHub repository web link to the
     f.host.dispose();
   }
 });
+
+test('sandbox settings relay admits only fixed operations and status replies', async () => {
+  const { isNativeSettingsRequest, isNativeSettingsReply } = await import(
+    '../../src/native-settings-bridge'
+  );
+  for (const action of ['read', 'dismiss', 'enable']) {
+    const request = { method: 'settings.general.sandbox.' + action, generation: 1 };
+    expect(isNativeSettingsRequest(request)).toBe(true);
+    expect(isNativeSettingsRequest({ ...request, program: 'other.exe' })).toBe(false);
+  }
+  for (const status of ['ready', 'hidden', 'offer']) {
+    const value = { kind: 'settings.general.sandbox', status };
+    expect(isNativeSettingsReply({ ok: true, value })).toBe(true);
+    expect(isNativeSettingsReply({ ok: true, value: { ...value, command: 'other' } })).toBe(false);
+  }
+  expect(
+    isNativeSettingsReply({
+      ok: true,
+      value: { kind: 'settings.general.sandbox', status: 'elevated' },
+    }),
+  ).toBe(false);
+});

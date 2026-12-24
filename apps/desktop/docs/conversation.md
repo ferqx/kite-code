@@ -977,3 +977,5 @@ Electron 44.3 的[父子会话实窗](../test/isolated/native-child-stream-elect
 同轮[完整历史实窗](../test/isolated/native-history-electron.test.ts)核对 5051 条、超过 8 MiB 的历史，全选、失败后的原文保留、迟到回包、切走再切回及两次实际 SSE 断线和 410 重置后均恢复完整记录。权限切换实窗四种场景通过。历史隔离实窗在深浅色下逐帧核对新轮输入到已保存消息交接、旧工具行、晚到附件和历史重扫期间的读取限制。
 
 Windows [输入框提示](../src/desktop/use-sandbox-guard.ts)可关闭，权限菜单和[终端设置](../src/native-shell-settings.tsx)可主动启用。读取设置、重连与发消息都不请求提权。见[安装和拒绝](../../../docs/handbook/features/tools-and-approvals.md#windows-沙箱服务)。
+
+沙箱服务可用性变化时，当前会话通过原有权限读取入口确认实际模式。窗口回焦和前台状态检查同样处理设置或终端的启用与停服。重连会丢弃旧请求的回复并重新读取，收起提示不会修改会话模式。

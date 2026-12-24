@@ -437,6 +437,13 @@ export function createDefaultPermissionConfiguration(options: {
         definitionVersion: action.version,
         revision: `${extension.id}:${extension.version}:${action.version}`,
         ...capability,
+        // This action only registers a host collector after verifying the pending
+        // collection and original command. Its child still needs the Store proof.
+        ...(extension === files.extension &&
+        action.id === 'collect-outputs' &&
+        action.version === '1'
+          ? { effects: ['record_write'] as const, internalRecordOnly: true as const }
+          : {}),
         hardAllowed: true,
       });
     }

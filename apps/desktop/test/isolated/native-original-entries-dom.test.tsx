@@ -73,7 +73,10 @@ test('Environment keeps the Windows Shell choice through failed preparation and 
   const bridge = {
     async request(request: NativeRequest) {
       requests.push(request);
-      if (request.method === 'settings.general.sandbox.enable')
+      if (
+        request.method === 'settings.general.sandbox.enable' ||
+        request.method === 'settings.general.sandbox.read'
+      )
         return { kind: 'settings.general.sandbox', status: 'hidden' };
       if (request.method === 'settings.general.shell.read') {
         if (failInitialRead) {
@@ -486,9 +489,12 @@ test('sandbox offer waits for a click, survives reconnect and allows retry after
       return { kind: 'settings.general.sandbox', status };
     },
   } as NativeBridge;
+  const observed: string[] = [];
   let guard: ReturnType<typeof useSandboxGuard>;
   function Surface({ generation, windows }: { generation: number; windows: boolean }) {
-    guard = useSandboxGuard(bridge, generation, windows);
+    guard = useSandboxGuard(bridge, generation, windows, async () => {
+      observed.push(status);
+    });
     return null;
   }
   const render = (generation: number, windows = true) =>
@@ -513,6 +519,19 @@ test('sandbox offer waits for a click, survives reconnect and allows retry after
     expect(guard?.show).toBe(false);
     await act(async () => guard?.enable());
     expect(guard).toBeUndefined();
+    expect(calls).toBe(3);
+    expect(observed).toEqual(['ready']);
+    status = 'hidden';
+    await act(async () => {
+      window.dispatchEvent(new f.dom.window.Event('focus'));
+    });
+    expect(guard?.show).toBe(false);
+    status = 'ready';
+    await act(async () => {
+      window.dispatchEvent(new f.dom.window.Event('focus'));
+    });
+    expect(guard).toBeUndefined();
+    expect(observed).toEqual(['ready', 'hidden', 'ready']);
     expect(calls).toBe(3);
   } finally {
     await f.close();
