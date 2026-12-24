@@ -623,6 +623,42 @@ test('an already open legacy connection cannot create, dispatch or complete chec
     expect(old.query("SELECT state FROM execution WHERE id='sent'").get()).toEqual({
       state: 'succeeded',
     });
+
+    writer.exec(
+      'ALTER TABLE execution ADD COLUMN adapter_id TEXT; ALTER TABLE execution ADD COLUMN attempt INTEGER; ALTER TABLE execution ADD COLUMN cancel_requested INTEGER DEFAULT 0',
+    );
+    writer.run(
+      "INSERT INTO execution(id,kind,adapter_id,attempt,state,dispatched) VALUES('shell','job','shell.command',1,'planned',0)",
+    );
+    for (const migration of supportedSchemas()
+      .at(-1)!
+      .migrations.filter((m) => ['0023-shell-review', '0024-shell-review-stop'].includes(m.id)))
+      writer.exec(migration.sql);
+    expect(() => dispatch.run('{"authority":"host"}', 'shell')).toThrow('shell_policy_changed');
+    const expected = {
+      authority: 'host',
+      shellPolicy: 'classified',
+      revision: 'original',
+      shellReviewBinding: 'binding',
+    };
+    writer.run(
+      "INSERT INTO shell_review(execution_id,attempt,policy,binding,context_digest,state,started_at) VALUES ('shell',1,'original','binding','input','pending',1)",
+    );
+    const attempt = (changes = {}) =>
+      dispatch.run(JSON.stringify({ ...expected, ...changes }), 'shell');
+    expect(() => attempt()).toThrow('shell_review_unavailable');
+    writer.run("UPDATE shell_review SET state='reject' WHERE execution_id='shell'");
+    expect(() => attempt({ interactionId: 'manual' })).toThrow('shell_review_unavailable');
+    writer.run("UPDATE shell_review SET state='approve_once' WHERE execution_id='shell'");
+    for (const changed of [{ revision: 'changed' }, { shellReviewBinding: 'another' }])
+      expect(() => attempt(changed)).toThrow('shell_review_unavailable');
+    expect(old.query("SELECT state FROM execution WHERE id='shell'").get()).toEqual({
+      state: 'planned',
+    });
+    attempt();
+    expect(old.query("SELECT state FROM execution WHERE id='shell'").get()).toEqual({
+      state: 'dispatching',
+    });
   } finally {
     old.close();
     writer.close();
