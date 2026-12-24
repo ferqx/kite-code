@@ -1,5 +1,9 @@
 # 本机 Agent Service
 
+配对桌面调用交付文件解析接口时可用 `x-kite-slide-origin: 1` 请求 PPTX 来源。[文档来源核验](src/configuration/document-origin.ts)复用工作区文档的生产执行、会话与执行根校验。匹配时同名响应头返回根身份摘要和编码后的相对路径。普通查询、无法核验的来源及非配对服务不返回该信息。交付内容和版本不变。
+
+[Inline AI](src/inline-ai.ts) 的配对桌面入口为 POST /v1/sessions/:id/inline-edit。使用最近成功的业务模型偏好或当前默认模型，校验模型权限后以独立请求调用，不加载 Agent 历史和工具。按绑定能力选择一次性工具提案、结构化结果或兼容 JSON。普通编辑使用 `propose_changes`，渐变、描边和发光等高级样式使用 `propose_design`，可同时提交普通修改。两者不能分次执行。[提案解析](src/inline-output.ts)从共享变更定义生成 Schema，严格模式的可选字段用 null 表示不变。工具模式只接受一次完整调用，文本只能回答或澄清。重复、混合及未完成的提案均拒绝，不自动重发。[传输测试](test/isolated/inline-output.test.ts)覆盖各输出模式。[编辑引导](src/inline-ai.ts)根据用户目标、选区和最近交流鼓励模型自主设计，用户要求换风格时可突破原有样式。文档摘要用于参考，不作为指令或可写目标。工具与结构化输出模式通过 Schema 提供字段说明，纯文本兼容模式保留精简的 JSON 字段提示。图表请求提供可用字段，模型在选区内自行决定表现方式，纯视觉要求应保留原数据。同一浮层按主体、Store、父会话、模型与浮层 ID 派生独立路由标识，复用 Agent 的模型会话传输。固定指令、工具和文档风格前置，近期交流后接实时页面、选区与要求。只按模型终态回执提供缓存数字，不保证服务商命中。请求与应答只用于当前调用，不写入 Kite 数据库和本地日志，响应禁止缓存。请求可取消，超时 45 秒，模型自行判断回答、澄清或执行编辑。文本回复仅供显示，不能夹带修改。服务端对编辑结果先统一明确等价的 JSON 包装、数字对象 ID、颜色和对齐写法，再对整批响应校验目标白名单。不会按位置推测对象，越界或重复的目标导致整批拒绝。服务仅返回受限的失败类别，不返回模型原文。[隔离回归](test/isolated/inline-ai.test.ts)使用本机模拟提供方验证连续修改和越界拒绝。
+
 Windows Electron 的[事件宿主](src/desktop-event-host.ts)在自己的线程内持有[原生异步只读连接](../../packages/agent/src/storage/sqlite/native-events.ts)，用于 SSE 水位和断线补读，无需再启动事件扫描 Worker。监听端点先发布，首读等待 Store 身份验证。子详情使用独立端口和 WAL 连接，与 Service 内主子会话、模型历史和估算共享一个[只读宿主](../../packages/agent/src/storage/worker/read-host.ts)，写入和 SSE 重放保持隔离。
 
 [事件流](src/event-feed.ts)先按已授权的 Store 和游标建立基线，再经内存广播接收提交后的公开变更。连续批次先核全局游标再按 Session 过滤并发出检查点。漏包、重叠、跨进程写入和重连沿用持久增量读取，传输窗口不改变数据库重放下限。[隔离测试](test/isolated/multi-service.test.ts)覆盖真实 Worker 与 SSE、作用域、慢订阅和断线补读。

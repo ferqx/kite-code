@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { type BigIntStats, constants, statSync } from 'node:fs';
+import { type BigIntStats, constants, lstatSync, renameSync, statSync } from 'node:fs';
 import { open, rm } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import {
   filePreviewHeaderBytes,
   filePreviewHeaderType,
+  officeKindFromMediaType,
   pdfPreviewMediaType,
 } from '@kite-ai/trajectory';
+import { previewSnapshotType } from './file-preview-source';
 
 const localPreviewSourceLimit = 64 * 1024 * 1024;
 const localPreviewSnapshotLimit = 256 * 1024 * 1024;
@@ -15,7 +17,7 @@ type Identity = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctime
 const identity = (value: Identity) =>
   [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':');
 type Authorize = (consume: (path: string) => Promise<void>) => Promise<void>;
-/** A revocable read capability for the original and byte-for-byte copies. */
+/** Only the current PPTX canvas may advance the admitted file's baseline. */
 export class LocalFilePreview {
   readonly id = randomUUID();
   readonly name: string;
@@ -24,7 +26,8 @@ export class LocalFilePreview {
   readonly sourceIdentity: string;
   private released = false;
   private readonly path: string;
-  private readonly baseline: string;
+  private baseline: string;
+  private slideSession?: AbortSignal;
   private readonly authorize: Authorize;
   private readonly scope: () => void;
   private constructor(
@@ -47,6 +50,104 @@ export class LocalFilePreview {
   async verifyAccess() {
     await this.withOriginal(async () => {});
     this.check();
+  }
+  checkCanvas() {
+    if (!this.slideSession || this.slideSession.aborted) return this.check();
+    if (this.released) throw Error('local_preview_released');
+    this.scope();
+  }
+  async verifyCanvasAccess() {
+    if (!this.slideSession || this.slideSession.aborted) return this.verifyAccess();
+    // A changed file must not destroy the isolated editing snapshot. Recheck
+    // authorization here and enforce the full identity on every disk operation.
+    this.checkCanvas();
+    let authorized = false;
+    await this.authorize(async (path) => {
+      if (path !== this.path) throw Error('local_preview_changed');
+      authorized = true;
+    });
+    if (!authorized) throw Error('local_preview_unavailable');
+    this.checkCanvas();
+  }
+  get savesOriginalSlides() {
+    return /\.pptx$/i.test(this.name);
+  }
+  startSlideSession(signal: AbortSignal, sourceHash: string, checkSource?: () => void) {
+    this.check();
+    signal.throwIfAborted();
+    this.slideSession = signal;
+    let digest = sourceHash;
+    const live = () => {
+      signal.throwIfAborted();
+      if (this.slideSession !== signal) throw Error('local_preview_replaced');
+      this.checkCanvas();
+    };
+    const checkDestination = (path: string) => {
+      live();
+      if (!relative(this.path, path)) throw Error('invalid_path');
+    };
+    const saveOriginal = async (bytes: Buffer, current: () => void) => {
+      const check = () => {
+        live();
+        current();
+        checkSource?.();
+        const stat = lstatSync(this.path, { bigint: true, throwIfNoEntry: false });
+        if (!stat?.isFile() || stat.nlink !== 1n || identity(stat) !== this.baseline)
+          throw Error('local_preview_changed');
+        return stat;
+      };
+      const original = check();
+      const temp = join(dirname(this.path), '.kite-' + randomUUID() + '.tmp');
+      const staged = await open(temp, 'wx', 0o600);
+      let committed = false;
+      try {
+        let stagedIdentity: BigIntStats;
+        try {
+          await staged.writeFile(bytes);
+          if (process.platform !== 'win32') await staged.chmod(Number(original.mode & 0o777n));
+          await staged.sync();
+          stagedIdentity = await staged.stat({ bigint: true });
+        } finally {
+          await staged.close();
+        }
+        const type = await previewSnapshotType(temp, bytes.length, signal);
+        if (officeKindFromMediaType(type ?? '') !== 'powerpoint') throw Error('invalid_pptx');
+        await this.verifyCanvasAccess();
+        check();
+        const file = await open(this.path, constants.O_RDWR | constants.O_NOFOLLOW);
+        try {
+          if (
+            identity(await file.stat({ bigint: true })) !== this.baseline ||
+            original.size > 33554432n ||
+            createHash('sha256')
+              .update(await file.readFile())
+              .digest('hex') !== digest
+          )
+            throw Error('local_preview_changed');
+        } finally {
+          await file.close();
+        }
+        const ready = lstatSync(temp, { bigint: true });
+        if (
+          identity(ready) !== identity(stagedIdentity) ||
+          ready.nlink !== 1n ||
+          ready.size !== BigInt(bytes.length)
+        )
+          throw Error('local_preview_changed');
+        // No await between the last identity check and the same-directory replacement.
+        check();
+        renameSync(temp, this.path);
+        committed = true;
+        const saved = lstatSync(this.path, { bigint: true });
+        if (saved.dev !== ready.dev || saved.ino !== ready.ino)
+          throw Error('local_preview_changed');
+        this.baseline = identity(saved);
+        digest = createHash('sha256').update(bytes).digest('hex');
+      } finally {
+        if (!committed) await rm(temp, { force: true }).catch(() => {});
+      }
+    };
+    return { checkDestination, saveOriginal: this.savesOriginalSlides ? saveOriginal : undefined };
   }
   async withOriginal<T>(perform: (path: string) => Promise<T>): Promise<T> {
     this.check();

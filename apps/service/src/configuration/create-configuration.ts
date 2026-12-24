@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import {
   AgentError,
   ConfigurationPreparationCleanupError,
   prepareOutputDirectory,
   type RuntimeOptions,
 } from '@kite-ai/agent';
-import type { ModelConfiguration } from '@kite-ai/agent/config';
+import { type ModelConfiguration, resolveConfiguration } from '@kite-ai/agent/config';
 import { KnowledgeReadCleanupError } from '@kite-ai/agent/sources';
 import { reasoningEfforts } from '@kite-ai/ai';
 import type { ReasoningEffort } from '@kite-ai/ai/sdk';
@@ -12,6 +13,9 @@ import type { ProcessHostConfiguration } from '../bootstrap';
 import { createChildConfiguration, readSkillSelection } from '../child-configuration';
 import { createGoogleWorkspace } from '../google-workspace';
 import { createDefaultHostStatusSource } from '../host-status';
+import { editInline } from '../inline-ai';
+import { resolveModelTransport } from '../model-transport';
+import { readDesktopNetworkPolicy } from '../network-policy';
 import { parentAutoReviewContract } from '../permission-configuration';
 import { executionRootUnavailable } from '../session-execution-root';
 import { createDefaultSkillCatalogueSource } from '../skill-catalogue';
@@ -342,6 +346,61 @@ export function createConfiguration(
         : undefined,
     configurationManagement,
     webSearchTest: () => searchTest,
+    async inlineEditor(input, preference, signal, subjectId, onCache) {
+      const effective = resolveConfiguration({
+        defaults: configurationDefaults,
+        user: userConfiguration.read().value,
+        explicit: explicitConfiguration(explicit),
+      });
+      const id = preference ?? effective.modelId;
+      const selected = effective.models?.find((m) => m.enabled !== false && (!id || m.id === id));
+      if (!selected) throw Error('inline_model_unavailable');
+      const scope = {
+        sessionId: input.sessionId,
+        expectedStoreId: input.expectedStoreId,
+        subjectId,
+      };
+      const permission = await permissionConfiguration
+        .forModelOnly(selected.id, false, scope)
+        .authorize({
+          kind: 'model',
+          definitionId: selected.id,
+          definitionVersion: '1',
+          sessionId: input.sessionId,
+          runId: null,
+          executionId: crypto.randomUUID(),
+          signal,
+          input: { kind: 'inline-edit' },
+        });
+      if (!permission.allowed || permission.check) throw Error('inline_permission_denied');
+      // Isolate the view from its parent chat and other views, including across model switches.
+      const thread = createHash('sha256')
+        .update(
+          JSON.stringify([
+            'inline',
+            subjectId,
+            input.expectedStoreId,
+            input.sessionId,
+            selected.id,
+            input.threadId ?? crypto.randomUUID(),
+          ]),
+        )
+        .digest('hex');
+      const transport = await resolveModelTransport({
+        networkPolicy: await readDesktopNetworkPolicy(userConfiguration.path),
+      });
+      try {
+        const { model } = await processBindings.resolveModel(
+          selected,
+          transport,
+          thread,
+          effective.models,
+        );
+        return await editInline(model, selected.id, input, signal, thread, onCache);
+      } finally {
+        await transport.close();
+      }
+    },
     permissionManagement: permissionConfiguration.permissionManagement,
     permissions: permissionConfiguration.permissions,
     toolBehaviors: files.toolBehaviors,

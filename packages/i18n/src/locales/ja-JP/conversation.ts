@@ -284,7 +284,6 @@ export default {
   'filePickerNotLoadedQuitAndReopen':
     'ファイル選択が未読み込みです。アプリを完全に終了し、開き直してください。',
   'couldNotAddFileTryAgain': 'ファイルを追加できません。再試行してください。',
-  'loadingCacheUsage': 'キャッシュ使用量を読み込み中',
   'noCacheUsageData': 'キャッシュ使用量データなし',
   'cacheHitRateTokens': 'キャッシュヒット率 {0}%、{1} / {2} トークン',
   'chooseFiles': 'ファイルを選択',
@@ -295,9 +294,7 @@ export default {
   'messageReferences': 'このメッセージの参照',
   'remove': '{0} {1} を削除',
   'composerContextUsage': 'コンテキスト使用量 {0}',
-  'loadingContextUsage': 'コンテキスト使用量を読み込み中',
   'contextUsageUnknown': 'コンテキスト使用量不明',
-  'previousEstimatedContext': '前回のコンテキスト推定 {0}（更新待ち）、{1}',
   'lastActualContextUsage': '前回の実測入力使用率',
   'nextContextEstimateUsage': '次回リクエストのコンテキスト推定',
   'lastActualContextUnavailable': '前回の実測入力 {0}、次回推定は不明、{1}',

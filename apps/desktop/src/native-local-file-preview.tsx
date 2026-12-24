@@ -66,6 +66,8 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
     | 'selectionNavigationFailedRetry'
   >('');
   const [requestOpen, setRequestOpen] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [slideEditor, setSlideEditor] = useState<boolean>();
   const [hash, setHash] = useState<string>();
   useOfficeMarks(bridge, generation, preview.current, hash, requestOpen, marks, () =>
     setIssue('selectionNavigationFailedRetry'),
@@ -111,6 +113,7 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
       previewId,
       target.name,
       unavailable,
+      () => setRetry((value) => value + 1),
     );
     const bounds = () => {
       const rect = viewport.current!.getBoundingClientRect();
@@ -135,6 +138,8 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
     setImageZoom(false);
     setRequestOpen(false);
     setZoom('fit');
+    setPlaying(false);
+    setSlideEditor(undefined);
     setExcelInteraction(undefined);
     setIssue('');
     void bridge
@@ -234,6 +239,8 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
           value.handleId !== target.handleId
         )
           return;
+        if (value.presentation !== undefined) setPlaying(value.presentation);
+        if (value.slideEditor !== undefined) setSlideEditor(value.slideEditor);
         if (value.zoom !== undefined) setZoom(value.zoom);
         const edit = requestEdit.current;
         if (!edit) return;
@@ -259,7 +266,12 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
           );
         }
         const request = value.inlineRequest;
-        if (!request || request.context.sourceHash !== value.sourceHash) return;
+        if (
+          !request ||
+          request.context.selection?.kind === 'powerpoint' ||
+          request.context.sourceHash !== value.sourceHash
+        )
+          return;
         if (submitted.has(request.requestId)) {
           void settle(request.requestId);
           return;
@@ -386,13 +398,32 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
             ? result.applications
             : undefined;
         },
-        onAction: (action) =>
-          bridge.request({
+        onAction: async (action) => {
+          const previewId = preview.current;
+          if (action === 'save' && office === 'powerpoint' && status === 'ready' && previewId) {
+            const saved = await bridge.request({
+              method: 'outputs.preview.control',
+              previewId,
+              generation,
+              control: { kind: 'save-slide-copy' },
+            });
+            if (
+              preview.current !== previewId ||
+              (saved &&
+                'kind' in saved &&
+                saved.kind === 'outputs.preview.slideCopy' &&
+                'handled' in saved &&
+                saved.handled)
+            )
+              return;
+          }
+          return bridge.request({
             method: 'localPreview.action',
             generation,
             handleId: target.handleId,
             action,
-          }),
+          });
+        },
         onError,
       }
     : undefined;
@@ -403,7 +434,8 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
           name={target.name}
           source={target.uploaded ? uiText('uploadFile') : uiText('localFileOriginalPath')}
           pdf={office === 'pdf'}
-          powerpoint={false}
+          powerpoint={office === 'powerpoint' && !!onRequestEdit}
+          slideEditor={status === 'ready' && slideEditor !== false}
           excel={
             office === 'excel' && status === 'ready'
               ? {
@@ -416,8 +448,14 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
           }
           ready={status === 'ready' && !requestOpen}
           zoom={zoom}
-          presentation={false}
-          onPresentation={() => {}}
+          presentation={playing}
+          onPresentation={(mode) =>
+            void control({
+              kind: 'presentation',
+              value: !playing,
+              ...(mode === 'first' ? { first: true } : {}),
+            })
+          }
           actions={actions}
           onZoom={(value) => void control({ kind: 'zoom', value })}
         />

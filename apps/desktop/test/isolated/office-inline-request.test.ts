@@ -10,7 +10,7 @@ import {
   officeRequestSettleScript,
 } from '../../electron/office-request-input';
 
-function fixture() {
+function fixture(inline = false) {
   const dom = new JSDOM(officeRequestHtml, { runScripts: 'outside-only', pretendToBeVisual: true });
   const win = dom.window;
   const handlers = new Map<string, ((event: unknown) => void)[]>();
@@ -23,7 +23,7 @@ function fixture() {
     handlers.set(name, [...(handlers.get(name) ?? []), callback as (event: unknown) => void]);
     return add.call(this, name, callback as EventListener, options as boolean);
   };
-  win.eval(officeRequestInstallScript('请求修改 · 第 2 页'));
+  win.eval(officeRequestInstallScript('请求修改 · 第 2 页', inline));
   const input = win.document.querySelector('textarea')!;
   return {
     win,
@@ -38,6 +38,46 @@ function fixture() {
     close: () => win.close(),
   };
 }
+test('PPT keeps four local question/answer pairs and rejects late results after stopping', () => {
+  const f = fixture(true);
+  try {
+    const ask = (text: string) => {
+      f.input.value = text;
+      f.fire('input');
+      f.fire('keydown', { key: 'Enter' });
+    };
+    const doc = f.win.document;
+    Object.defineProperty(doc.body, 'scrollHeight', { get: () => 85 });
+    const claim = (id: number) => f.win.eval('globalThis.kiteOfficeRequest.claim(' + id + ')');
+    ask('改一下');
+    expect(doc.querySelector<HTMLButtonElement>('[data-send]')!.disabled).toBe(false);
+    expect(doc.querySelector('[data-send] [data-stop-icon]')).not.toBeNull();
+    f.fire('keydown', { key: 'Escape' });
+    expect(f.read()).toEqual({ height: 244, cancelled: false, stopped: 1 });
+    expect(claim(1)).toBe(false);
+    expect(f.input.value).toBe('改一下');
+    expect(doc.querySelector('[data-answer=stopped]')).not.toBeNull();
+    for (let id = 2; id < 7; id++) {
+      ask('第' + id + '轮<img>');
+      expect(f.read().height).toBe(244);
+      f.settle(id - 1, 'accepted');
+      expect(f.read().pending.serial).toBe(id);
+      expect(claim(id)).toBe(true);
+      expect(claim(id)).toBe(false);
+      f.settle(id, 'accepted');
+      expect(f.read().height).toBe(244);
+      expect(f.input.value).toBe('');
+      expect(f.read().cancelled).toBe(false);
+    }
+    expect(doc.querySelectorAll('[data-answer=accepted]')).toHaveLength(4);
+    expect(doc.querySelector('[data-prompt]')?.textContent).toBe('第3轮<img>');
+    expect(doc.querySelector('[role=log] img')).toBeNull();
+    f.fire('keydown', { key: 'Escape' });
+    expect(f.read().cancelled).toBe(true);
+  } finally {
+    f.close();
+  }
+});
 test('Office Enter accepts an empty selection comment or a long one without truncation', () => {
   for (const value of ['', '   ', '评'.repeat(20000)]) {
     const f = fixture();
@@ -48,6 +88,24 @@ test('Office Enter accepts an empty selection comment or a long one without trun
     expect(f.read().pending).toEqual({ serial: 1, prompt: value.trim() });
     f.close();
   }
+});
+test('Office punctuation advances a stuck IME caret without moving a selection or enabling submit', () => {
+  const f = fixture();
+  f.input.value = '前后';
+  f.input.setSelectionRange(1, 1);
+  f.fire('compositionstart');
+  f.fire('beforeinput', { inputType: 'insertCompositionText' });
+  f.input.value = '前，后';
+  f.input.setSelectionRange(1, 1);
+  f.fire('compositionend', { isTrusted: false, data: '，' });
+  expect(f.input.selectionStart).toBe(2);
+  f.fire('keydown', { key: 'Enter' });
+  expect(f.read().pending).toBeUndefined();
+  f.input.setSelectionRange(1, 2);
+  f.fire('beforeinput', { inputType: 'insertCompositionText' });
+  f.fire('compositionend', { data: '，' });
+  expect([f.input.selectionStart, f.input.selectionEnd]).toEqual([1, 2]);
+  f.close();
 });
 test('inline Office Enter captures one exact prompt; repeat, synthetic and IME Enter do not submit', () => {
   const f = fixture();
@@ -220,12 +278,12 @@ test('isolated Office chrome follows the client palette and platform font withou
   expect(officeRequestHtml).toContain('border-radius:22px');
   expect(officeRequestHtml).toContain('border-radius:50%');
   for (const rule of [
-    'button:hover:not(:disabled)',
-    'button:active:not(:disabled)',
-    'button:focus-visible',
-    'button:disabled',
+    ':enabled:hover',
+    ':enabled:active',
+    ':focus-visible',
+    ':disabled',
     'prefers-reduced-motion',
-    'forced-colors:active',
+    'forced-colors: active',
   ])
     expect(officeRequestHtml).toContain(rule);
   expect(officeRequestHtml).not.toContain('#4b8df8');

@@ -52,6 +52,10 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin')(
       ])
         mkdirSync(join(root, name));
       await buildOfficePreviews(root);
+      expect(
+        readFileSync(join(root, 'pptx-preview.js'), 'utf8').includes('kite:refresh-pptx'),
+      ).toBe(false);
+      await buildOfficePreviews(join(root, 'development'), true);
       if (process.platform === 'darwin') {
         buildMacContextMenuDriver(root);
         await prepareMenuDocuments(root);
@@ -145,7 +149,8 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin')(
       expect(receipt.viewsDestroyed).toBe(true);
       expect(receipt.normalSandbox).toBe(true);
       expect(receipt.resumedFromHidden).toBe(true);
-      expect(receipt.checks).toHaveLength(process.platform === 'darwin' ? 10 : 9);
+      expect(receipt.checks).toHaveLength(process.platform === 'darwin' ? 11 : 10);
+      expect(receipt.checks).toContain('pptx-edit-copy');
       if (process.platform === 'darwin')
         expect(receipt.checks).toContain('macos-office-inline-context-menus');
       expect(receipt.checks).toContain('pointer-entry-crosses-opaque-frame-once');

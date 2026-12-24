@@ -5,8 +5,8 @@ import type {
   OfficeSelection,
 } from '../src/output-files-bridge';
 import { installPageRail as sharedPageRail } from './document-page-rail';
+import { isolatedPreviewChromeCss as officeChromeCss } from './isolated-preview-chrome';
 import { nativeText } from './native-copy';
-import { officeChromeCss } from './office-request-input';
 
 export type { OfficePreviewControl } from '../src/output-files-bridge';
 export type OfficeInteraction = {
@@ -15,6 +15,7 @@ export type OfficeInteraction = {
   currentSlide?: number;
   slideCount?: number;
   presentation?: boolean;
+  slideEditor?: boolean;
   zoom?: number | 'fit';
   floatingRequest?: number;
   requestInvalidated?: number;
@@ -45,11 +46,25 @@ function installInteraction(
   kind: 'word' | 'powerpoint',
   chromeCss: string,
   pageRail: typeof sharedPageRail,
+  buttonHtml: string,
   editable = true,
   wordSources?: WeakMap<Element, WordTextSource>,
 ) {
   const scope = globalThis as typeof globalThis & {
     kiteOfficeInteraction?: ReturnType<typeof controller>;
+    kiteDeck?: {
+      originalPage: number;
+      current: number;
+      count: number;
+      presenting: boolean;
+      zoom: number | 'fit';
+      selectedId?: string;
+      anchor: DOMRect;
+      endInline?: () => void;
+      resize: (zoom: number | 'fit') => void;
+      present: (value: boolean, first?: boolean) => void;
+      page: (index: number) => Promise<void>;
+    };
   };
   if (scope.kiteOfficeInteraction) return;
   const MAX_NODES = 50000,
@@ -109,11 +124,17 @@ function installInteraction(
     page = 1;
   let highlighted: Element[] = [];
   let refreshThumbnails = () => {};
+  let slideGutter = 0;
+  let restoreSlidePosition: (() => void) | undefined;
   let refreshObject = () => {};
-  const button = document.createElement('button');
+  const template = new DOMParser()
+    .parseFromString(buttonHtml, 'text/html')
+    .querySelector('button')!;
+  const makeButton = () => document.importNode(template, true);
+  const button = makeButton();
   button.textContent = labels.request;
   button.title = 'Ctrl Shift X';
-  button.className = 'kite-office-chrome kite-office-request-trigger';
+  button.classList.add('kite-office-chrome', 'kite-office-request-trigger');
   button.style.cssText = 'display:none;position:fixed;z-index:2147483647';
   document.body.append(button);
   const menu = document.createElement('div');
@@ -121,7 +142,7 @@ function installInteraction(
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', labels.request);
   menu.style.cssText = 'display:none;position:fixed;z-index:2147483647';
-  const menuItem = document.createElement('button');
+  const menuItem = makeButton();
   menuItem.type = 'button';
   menuItem.setAttribute('role', 'menuitem');
   menuItem.textContent = labels.request;
@@ -131,10 +152,6 @@ function installInteraction(
   style.textContent =
     chromeCss +
     `
-.kite-office-context-menu{padding:4px;border:1px solid var(--office-border);border-radius:8px;background:var(--office-card);color:var(--office-foreground);box-shadow:0 2px 8px light-dark(rgb(0 0 0 / 10%),rgb(0 0 0 / 30%))}.kite-office-context-menu>button{display:block;border:0;border-radius:4px;padding:6px 12px;background:transparent;color:inherit;cursor:pointer}.kite-office-context-menu>button:hover,.kite-office-context-menu>button:focus-visible{background:var(--office-hover);outline:1px solid var(--office-border)}body .kite-office-context-menu,body .kite-office-context-menu>button{font:12px var(--office-font)!important}
-.kite-office-request-trigger{max-width:calc(100vw - 8px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid var(--office-border);border-radius:8px;padding:6px 10px;background:var(--office-card);color:var(--office-foreground);box-shadow:0 1px 6px light-dark(rgb(0 0 0 / 6%),rgb(0 0 0 / 28%));cursor:pointer;font-weight:500}
-.kite-office-request-trigger:hover{background:color-mix(in srgb,var(--office-foreground) 5%,var(--office-card))}.kite-office-request-trigger:active{background:color-mix(in srgb,var(--office-foreground) 9%,var(--office-card))}
-.kite-office-request-trigger:focus-visible,.kite-thumbnail-button:focus-visible{outline:1px solid var(--office-foreground);outline-offset:-2px}
 body{background:#fff!important}
 @media(prefers-color-scheme:dark){body{background:#1d1d1d!important}}
 body .kite-office-chrome.kite-office-request-trigger,body .kite-office-chrome.kite-thumbnail-rail,body .kite-thumbnail-rail .kite-thumbnail-button,body .kite-thumbnail-rail .kite-thumbnail-number,body .kite-office-chrome.kite-word-rail,body .kite-word-rail .kite-word-page-button,body .kite-word-rail .kite-word-number{font-family:var(--office-font)!important}
@@ -197,10 +214,12 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     const width = Math.min(innerWidth, document.documentElement.clientWidth || innerWidth);
     const height = Math.min(innerHeight, document.documentElement.clientHeight || innerHeight);
     element.style.boxSizing = 'border-box';
-    element.style.maxWidth = `${Math.max(0, width - 8) / scale}px`;
+    // The anchor and the counter-scaled action are both in viewport pixels.
+    element.style.zoom = String(1 / scale);
+    element.style.maxWidth = `${Math.max(0, width - 8)}px`;
     const bounds = element.getBoundingClientRect();
-    element.style.left = `${Math.max(4, Math.min(width - bounds.width - 4, Number.isFinite(x) ? x : 4)) / scale}px`;
-    element.style.top = `${Math.max(4, Math.min(height - bounds.height - 4, Number.isFinite(y) ? y : 4)) / scale}px`;
+    element.style.left = `${Math.max(4, Math.min(width - bounds.width - 4, Number.isFinite(x) ? x : 4))}px`;
+    element.style.top = `${Math.max(4, Math.min(height - bounds.height - 4, Number.isFinite(y) ? y : 4))}px`;
   }
   function show(rect: DOMRect) {
     if (!editable) return;
@@ -213,6 +232,11 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     button.style.display = selected ? 'block' : 'none';
     placePopup(button, rect.left, rect.bottom + 5);
   }
+  window.addEventListener('resize', () => {
+    if (button.style.display === 'none' || !selected) return;
+    const rect = wordRange?.getBoundingClientRect() ?? highlighted[0]?.getBoundingClientRect();
+    if (rect) show(rect);
+  });
   function currentSlide() {
     if (presentation) return page;
     let best = 0,
@@ -221,7 +245,10 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     slides.forEach((slide, i) => {
       const r = (slide.querySelector('.slide') ?? slide).getBoundingClientRect();
       const height = r.bottom - r.top;
-      const visible = Math.max(0, Math.min(innerHeight, r.bottom) - Math.max(0, r.top));
+      const visible = Math.max(
+        0,
+        Math.min(innerHeight - slideGutter, r.bottom) - Math.max(0, r.top),
+      );
       const fraction = height > 0 ? visible / height : 0;
       if (i + 1 === page) preferred = fraction;
       if (fraction > best) {
@@ -404,6 +431,20 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     if (!editable || pending || requestScopeSerial) return;
     // Validate the live selection before freezing the exact user-requested context.
     scope.kiteOfficeInteraction?.read(false);
+    const canvas = scope.kiteDeck;
+    if (canvas) {
+      const slide = canvas.current;
+      selected = { kind: 'powerpoint', slide };
+      if (canvas.selectedId && canvas.originalPage === slide) {
+        const source = Array.from(entries.keys()).find(
+          (el) =>
+            slides[slide - 1]!.contains(el) &&
+            entries.get(el)?.path.endsWith('#cNvPr[id=' + canvas.selectedId + ']'),
+        );
+        const item = source && valid(source);
+        if (item) selected = { kind: 'powerpoint', slide, objectPath: item.path, text: item.text };
+      }
+    }
     if (!selected && allowPage && kind === 'powerpoint' && slides.length) {
       selected = { kind: 'powerpoint', slide: currentSlide() };
       const rect = (
@@ -501,8 +542,40 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       requestSelection(true);
       return;
     }
+    if (scope.kiteDeck) {
+      if (command.kind === 'zoom') scope.kiteDeck.resize(command.value);
+      else if (command.kind === 'presentation')
+        void scope.kiteDeck.present(command.value, command.first);
+      else if (command.kind === 'slide') void scope.kiteDeck.page(command.value - 1);
+      return;
+    }
     if (command.kind === 'locate-selection') throw Error('preview_selection_replaced');
     if (command.kind === 'zoom') {
+      if (kind === 'powerpoint' && !presentation) {
+        const slide = slides[currentSlide() - 1]?.querySelector('.slide');
+        const before = slide?.getBoundingClientRect();
+        if (slide && before?.width && before.height) {
+          const x = Math.max(
+            0,
+            Math.min(1, (document.documentElement.clientWidth / 2 - before.left) / before.width),
+          );
+          const y = Math.max(
+            0,
+            Math.min(
+              1,
+              ((document.documentElement.clientHeight - slideGutter) / 2 - before.top) /
+                before.height,
+            ),
+          );
+          restoreSlidePosition = () => {
+            const after = slide.getBoundingClientRect();
+            window.scrollBy(
+              after.left - before.left + x * (after.width - before.width),
+              after.top - before.top + y * (after.height - before.height),
+            );
+          };
+        }
+      }
       zoom = command.value;
       document.documentElement.dataset.kiteOfficeFit = String(zoom === 'fit');
       document.documentElement.style.zoom = command.value === 'fit' ? '1' : String(command.value);
@@ -528,7 +601,8 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   }
   function locateRequest() {
     let rect: DOMRect | undefined;
-    if (requestScope?.valid()) rect = requestScope.element.getBoundingClientRect();
+    if (scope.kiteDeck && requestedSelection?.kind === 'powerpoint') rect = scope.kiteDeck.anchor;
+    else if (requestScope?.valid()) rect = requestScope.element.getBoundingClientRect();
     else if (
       requestedSelection?.kind === 'word' &&
       !('scope' in requestedSelection) &&
@@ -558,6 +632,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       },
       zoomScale() {
         if (requestScopeSerial) return;
+        if (scope.kiteDeck) return scope.kiteDeck.zoom === 'fit' ? 1 : scope.kiteDeck.zoom;
         if (zoom !== 'fit') return zoom;
         const page =
           kind === 'powerpoint'
@@ -567,6 +642,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       },
       releaseScope(value: number) {
         if (value !== requestScopeSerial) return;
+        scope.kiteDeck?.endInline?.();
         requestScopeSerial = 0;
         requestScope = undefined;
         invalidatedSerial = 0;
@@ -606,7 +682,9 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
             clear();
         }
         if (highlighted.some((el) => !valid(el))) clear();
-        const slide = kind === 'powerpoint' && slides.length ? currentSlide() : undefined;
+        const slide =
+          scope.kiteDeck?.current ??
+          (kind === 'powerpoint' && slides.length ? currentSlide() : undefined);
         if (selected?.kind === 'powerpoint' && selected.slide !== slide) clear();
         refreshThumbnails();
         refreshObject();
@@ -614,9 +692,16 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         const result: OfficeInteraction = {
           selection: selected,
           ...(invalidatedSerial ? { requestInvalidated: invalidatedSerial } : {}),
-          zoom,
-          ...(kind === 'powerpoint' ? { presentation } : {}),
-          ...(slide ? { currentSlide: slide, slideCount: slides.length } : {}),
+          zoom: scope.kiteDeck?.zoom ?? zoom,
+          ...(kind === 'powerpoint'
+            ? {
+                presentation: scope.kiteDeck?.presenting ?? presentation,
+                slideEditor: !!scope.kiteDeck,
+              }
+            : {}),
+          ...(slide
+            ? { currentSlide: slide, slideCount: scope.kiteDeck?.count ?? slides.length }
+            : {}),
           ...(request ? { floatingRequest: request, floatingSelection } : {}),
           ...(requestAnchor ? { requestAnchor: locateRequest() } : {}),
         };
@@ -651,7 +736,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     installPageRail(rail);
     const css = document.createElement('style');
     css.textContent =
-      'body.kite-word-pages{padding-left:112px!important}.kite-word-page-button{display:block;position:relative;width:100%;max-width:96px;height:128px;margin:0 auto 4px;padding:4px 2px 18px;border:1px solid var(--office-border);border-radius:8px;background:transparent;color:var(--office-muted);cursor:pointer;box-sizing:border-box}.kite-word-page-button:hover{background:var(--office-hover)}.kite-word-page-button:focus-visible{outline:1px solid var(--office-foreground);outline-offset:-2px}.kite-word-visual{position:relative;width:88px;height:104px;overflow:hidden;pointer-events:none}.kite-word-number{position:absolute;bottom:2px;left:0;right:0;text-align:center}body .kite-word-page-button,body .kite-word-number{font:11px var(--office-font)!important}';
+      'body.kite-word-pages{padding-left:112px!important}.kite-word-page-button{display:block;position:relative;width:100%;max-width:96px;height:128px;margin:0 auto 4px;padding:4px 2px 18px;border:1px solid var(--office-border);border-radius:8px;background:transparent;color:var(--office-muted);cursor:pointer;box-sizing:border-box}.kite-word-page-button:hover{background:var(--office-hover)}.kite-word-page-button:focus-visible{outline:1px solid var(--office-foreground);outline-offset:-2px}.kite-word-visual{position:relative;width:88px;height:104px;overflow:hidden;pointer-events:none}.kite-word-number{position:absolute;bottom:2px;left:0;right:0;text-align:center}body .kite-word-page-button,body .kite-word-number{font:13px var(--office-font)!important}';
     document.head.append(css);
     document.body.classList.add('kite-word-pages');
     type Page = {
@@ -889,9 +974,9 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       original.forEach((page, index) => {
         const body = page.querySelector(':scope > .page-body');
         if (!body) return;
-        const button = document.createElement('button');
+        const button = makeButton();
         button.type = 'button';
-        button.className = 'kite-word-page-button';
+        button.classList.add('kite-word-page-button');
         button.setAttribute('aria-label', labels.previewPage.replace('{n}', String(index + 1)));
         const number = document.createElement('span');
         number.className = 'kite-word-number';
@@ -1006,14 +1091,55 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     const rail = document.createElement('nav');
     rail.className = 'kite-office-chrome kite-thumbnail-rail';
     rail.setAttribute('aria-label', labels.slides);
+    rail.classList.add('kite-page-rail');
+    rail.tabIndex = 0;
     rail.style.cssText =
-      '--kite-thumb-scale:1;--kite-rail-width:104px;width:var(--kite-rail-width);min-width:var(--kite-rail-width);flex:0 0 var(--kite-rail-width);height:100vh;overflow-y:auto;overflow-x:hidden;padding:8px 4px;background:var(--office-background);box-sizing:border-box';
+      'display:flex;position:fixed;bottom:0;left:0;right:0;z-index:100;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;padding:4px 6px;box-sizing:border-box;background:var(--office-background);border-top:1px solid var(--office-border)';
     main.style.minWidth = '0';
     main.before(rail);
-    installPageRail(rail);
     const railStyle = document.createElement('style');
-    railStyle.textContent =
-      '.kite-thumbnail-button{display:block;position:relative;width:100%;height:calc(54px * var(--kite-thumb-scale) + 28px);margin:0;padding:4px 2px 18px;border:2px solid transparent;border-radius:8px;background:transparent;color:var(--office-muted);cursor:pointer;box-sizing:border-box}.kite-thumbnail-button:hover{background:var(--office-hover)}.kite-thumbnail-button:active{background:var(--office-pressed)}.kite-thumbnail-button[aria-current="true"]{border-color:var(--office-foreground);background:var(--office-selected);color:var(--office-foreground)}.kite-thumbnail-visual{position:relative;transform:scale(var(--kite-thumb-scale));transform-origin:left top;width:88px;height:54px;overflow:hidden;background:#eee;pointer-events:none}.kite-thumbnail-visual *{pointer-events:none!important}.kite-thumbnail-number{position:absolute;bottom:0;left:0;right:0;font:11px var(--office-font);text-align:center}body.kite-present .kite-thumbnail-rail{display:none!important}@media(max-width:480px){.kite-thumbnail-rail{--kite-rail-width:80px!important;--kite-thumb-scale:0.75!important}}@media(max-width:360px){.kite-thumbnail-rail{--kite-rail-width:64px!important;--kite-thumb-scale:0.55!important}}';
+    railStyle.textContent = `
+      html:has(body:not(.kite-present)>.kite-thumbnail-rail):not(:has(dialog.kite-deck[open])){overflow-x:scroll;overflow-anchor:none}
+      .kite-thumbnail-button{display:block;position:relative;flex:none;width:calc(88px * var(--kite-thumb-scale) + 8px);height:calc(54px * var(--kite-thumb-scale) + 24px);padding:2px 2px 18px;margin:0;border:2px solid transparent;border-radius:8px;background:transparent;color:var(--office-muted);cursor:pointer;box-sizing:border-box}
+      .kite-thumbnail-button:hover{background:var(--office-hover)}
+      .kite-thumbnail-button:active{background:var(--office-pressed)}
+      .kite-thumbnail-button[aria-current="true"]{border-color:var(--office-foreground);background:var(--office-selected);color:var(--office-foreground)}
+      .kite-thumbnail-visual{position:absolute;left:2px;top:2px;transform:scale(var(--kite-thumb-scale));transform-origin:left top;width:88px;height:54px;overflow:hidden;background:#eee;pointer-events:none}
+      .kite-thumbnail-visual *{pointer-events:none!important}
+      .kite-thumbnail-number{position:absolute;bottom:0;left:0;right:0;font:13px/16px var(--office-font);text-align:center}
+      body.kite-present .kite-thumbnail-rail{display:none!important}`;
+    const layoutRail = () => {
+      const scale = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+      const small = innerWidth < 600 || innerHeight < 440;
+      const height = small ? 78 : 98;
+      slideGutter = presentation ? 0 : height;
+      rail.style.setProperty('--kite-thumb-scale', small ? '0.64' : '1');
+      rail.style.zoom = String(1 / scale);
+      rail.style.height = height + 'px';
+      const gutter = (presentation ? 0 : height) / scale + 'px';
+      document.body.style.paddingBottom = gutter;
+      document.documentElement.style.scrollPaddingBottom = gutter;
+    };
+    window.addEventListener('resize', layoutRail);
+    layoutRail();
+    rail.addEventListener(
+      'wheel',
+      (event) => {
+        if (
+          event.ctrlKey ||
+          event.metaKey ||
+          event.deltaX ||
+          !event.deltaY ||
+          rail.scrollWidth <= rail.clientWidth
+        )
+          return;
+        event.preventDefault();
+        rail.scrollLeft +=
+          event.deltaY *
+          (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rail.clientWidth : 1);
+      },
+      { passive: false },
+    );
     document.head.append(railStyle);
     const buttons: HTMLButtonElement[] = [];
     const buttonPages = new Map<Element, number>();
@@ -1021,9 +1147,9 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     const complex = new Set<number>();
     let totalNodes = 0;
     slides.forEach((_slide, i) => {
-      const item = document.createElement('button');
+      const item = makeButton();
       item.type = 'button';
-      item.className = 'kite-thumbnail-button';
+      item.classList.add('kite-thumbnail-button');
       item.setAttribute('aria-label', labels.page.replace('{n}', String(i + 1)));
       const number = document.createElement('span');
       number.className = 'kite-thumbnail-number';
@@ -1060,18 +1186,25 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       },
       true,
     );
+    let lastPage = 0;
     refreshThumbnails = () => {
       const activePage = currentSlide();
+      const active = buttons[activePage - 1];
+      if (!presentation && active && lastPage !== activePage && rail.clientWidth) {
+        const left = active.offsetLeft;
+        if (left < rail.scrollLeft) rail.scrollLeft = left;
+        else if (left + active.offsetWidth > rail.scrollLeft + rail.clientWidth)
+          rail.scrollLeft = left + active.offsetWidth - rail.clientWidth;
+        lastPage = activePage;
+      }
       buttons.forEach((item, i) => {
         item.setAttribute('aria-current', String(i + 1 === activePage));
       });
       // No clones while presenting; otherwise render viewport plus one-page overscan,
       // capped independently from the document size and from zoom/viewport claims.
-      const first = Math.max(0, Math.floor(rail.scrollTop / (buttons[0]?.offsetHeight || 82)) - 1);
-      const count = Math.min(
-        12,
-        Math.max(3, Math.ceil((rail.clientHeight || 600) / (buttons[0]?.offsetHeight || 82)) + 2),
-      );
+      const stride = rail.clientWidth ? buttons[0]?.getBoundingClientRect().width || 96 : 96;
+      const first = Math.max(0, Math.floor(rail.scrollLeft / stride) - 1);
+      const count = Math.min(48, Math.max(3, Math.ceil((rail.clientWidth || 800) / stride) + 3));
       const last = Math.min(slides.length, first + count);
       for (const [i, entry] of loaded) {
         if (presentation || i < first || i >= last) {
@@ -1139,13 +1272,20 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       }
     };
     rail.addEventListener('scroll', refreshThumbnails);
-    window.addEventListener('resize', refreshThumbnails);
+    window.addEventListener('resize', () => {
+      if (restoreSlidePosition) {
+        restoreSlidePosition();
+        restoreSlidePosition = undefined;
+      } else lastPage = 0;
+      refreshThumbnails();
+    });
     refreshThumbnails();
     window.dispatchEvent(new Event('resize'));
   }
 }
-export const officeInteractionInstallScript = (kind: 'word' | 'powerpoint') =>
-  `(${installInteraction.toString()})(${JSON.stringify(officeLabels())},${JSON.stringify(kind)},${JSON.stringify(officeChromeCss)},${sharedPageRail.toString()})`;
+declare const KITE_OFFICE_BUTTON: string;
+export const officeInteractionInstallScript = (kind: 'word' | 'powerpoint', buttonHtml: string) =>
+  `(${installInteraction.toString()})(${JSON.stringify(officeLabels())},${JSON.stringify(kind)},${JSON.stringify(officeChromeCss)},${sharedPageRail.toString()},${JSON.stringify(buttonHtml)})`;
 export const officeInteractionReadScript =
   '(()=>{const result=globalThis.kiteOfficeInteraction?.read()??{selection:null};const mark=globalThis.kiteClickedMark;delete globalThis.kiteClickedMark;return mark?{...result,mark}:result})()';
 export const officeInteractionPeekScript =
@@ -1176,7 +1316,10 @@ export function officeInteractionControlScript(command: OfficePreviewControl) {
         )
       : command.kind === 'slide'
         ? !(Number.isInteger(command.value) && command.value >= 1 && command.value <= 1000)
-        : command.kind !== 'presentation' || typeof command.value !== 'boolean'
+        : command.kind !== 'presentation' ||
+          typeof command.value !== 'boolean' ||
+          (command.first !== undefined && typeof command.first !== 'boolean') ||
+          Object.keys(command).some((k) => !['kind', 'value', 'first'].includes(k))
   )
     throw Error('preview_control_invalid');
   return `globalThis.kiteOfficeInteraction?.control(${JSON.stringify(command)})`;
@@ -1192,5 +1335,13 @@ export function installRenderedOfficeInteraction(
   editable: boolean,
   wordSources?: WeakMap<Element, WordTextSource>,
 ) {
-  installInteraction(officeLabels(), kind, officeChromeCss, sharedPageRail, editable, wordSources);
+  installInteraction(
+    officeLabels(),
+    kind,
+    officeChromeCss,
+    sharedPageRail,
+    KITE_OFFICE_BUTTON,
+    editable,
+    wordSources,
+  );
 }

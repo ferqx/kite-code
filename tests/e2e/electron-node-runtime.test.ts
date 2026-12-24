@@ -25,6 +25,7 @@ import {
 import { buildDevelopmentService } from '../../scripts/development/desktop-reload';
 import { prepareDesktopSqliteEngine } from '../../scripts/development/desktop-sqlite';
 import { developmentElectronExecutable } from '../../scripts/development/node-runtime';
+import { verifyRuntimeDependencies } from '../../scripts/runtime-dependencies';
 import { simplePdf } from '../fixtures/pdf';
 import {
   privateDirectory,
@@ -333,7 +334,7 @@ test('a desktop development Service generation builds missing plugin exports and
     for (const workspace of workspaces) {
       mkdirSync(join(root, workspace), { recursive: true });
       const files = ['package.json', 'src'];
-      if (workspace !== 'packages/plugins') files.push('dist');
+
       if (workspace === 'packages/agent') files.push('assets');
       for (const file of files)
         cpSync(join(repository, workspace, file), join(root, workspace, file), {
@@ -346,16 +347,23 @@ test('a desktop development Service generation builds missing plugin exports and
       join(root, 'apps/service/src/main.ts'),
       `import {googleWorkspaceTargets} from '@kite-ai/plugins/google-workspace';
 if (googleWorkspaceTargets.drive.scope !== 'drive.readonly') throw Error('unexpected Workspace export');
+export async function startVerifiedContextProjection() { return async () => {}; }
 export function runServiceProcess() {}
 `,
     );
     writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module', workspaces }));
-    mkdirSync(join(root, 'dist/node-development'), { recursive: true });
-    copyFileSync(
-      join(entries, 'node-workspace-resolution.js'),
-      join(root, 'dist/node-development/node-workspace-resolution.js'),
+    mkdirSync(join(root, 'scripts/development'), { recursive: true });
+    // Resolve external packages from their installed owners while loading the fixture's generated JS.
+    writeFileSync(
+      join(root, 'scripts/development/node-workspace-resolution.ts'),
+      `import { registerDevelopmentWorkspaces as register } from ${JSON.stringify(join(repository, 'scripts/development/node-workspace-resolution.ts'))};
+export function registerDevelopmentWorkspaces(_, generations) { register(${JSON.stringify(repository)}, generations); }`,
     );
     const staleAgent = join(root, 'packages/agent/dist');
+    const native = 'native/files';
+    mkdirSync(join(staleAgent, native), { recursive: true });
+    writeFileSync(join(staleAgent, native, 'files.node'), 'stale');
+    writeFileSync(join(staleAgent, native, 'manifest.json'), '{}');
     const staleAssets = join(staleAgent, 'tools/git-worktree');
     const staleWorker = '/* valid old standalone build, with no startup gate */\n';
     const staleBunfig = '# old standalone build\n';
@@ -370,7 +378,14 @@ export function runServiceProcess() {}
     writeFileSync(join(staleAssets, 'empty-bunfig.toml'), staleBunfig);
     writeFileSync(join(staleAssets, 'manifest.json'), staleManifest);
     const guardian = 'platform/process/windows-startup-worktree-guardian.js';
-    if (process.platform === 'win32') writeFileSync(join(staleAgent, guardian), staleWorker);
+    const runner = 'platform/process/windows-shell';
+    if (process.platform === 'win32') {
+      mkdirSync(join(staleAgent, runner), { recursive: true });
+      writeFileSync(join(staleAgent, guardian), staleWorker);
+
+      writeFileSync(join(staleAgent, runner, 'kite-windows-runner.exe'), 'stale');
+      writeFileSync(join(staleAgent, runner, 'obsolete.dll'), 'stale');
+    }
 
     const output = join(root, 'output');
     const generation = await buildDevelopmentService(
@@ -382,6 +397,11 @@ export function runServiceProcess() {}
     expect(existsSync(join(root, 'packages/plugins/dist'))).toBe(false);
     expect(existsSync(join(code, 'plugins/google-workspace.js'))).toBe(true);
     const agent = join(code, 'agent');
+    const current = join(agent, native);
+    expect(sha256(readFileSync(join(agent, native, 'files.node')))).toBe(
+      JSON.parse(readFileSync(join(current, 'manifest.json'), 'utf8')).sha256,
+    );
+    expect(readFileSync(join(staleAgent, native, 'files.node'), 'utf8')).toBe('stale');
     const assets = join(agent, 'tools/git-worktree');
     const worker = readFileSync(join(assets, 'worker.js'), 'utf8');
     const bunfig = readFileSync(join(assets, 'empty-bunfig.toml'), 'utf8');
@@ -400,10 +420,155 @@ export function runServiceProcess() {}
     });
     expect(readdirSync(join(assets, 'empty-hooks'))).toEqual([]);
     expect(readFileSync(join(staleAssets, 'manifest.json'), 'utf8')).toBe(staleManifest);
-    if (process.platform === 'win32')
+    if (process.platform === 'win32') {
       expect(readFileSync(join(agent, guardian), 'utf8')).toContain('KITE_DESKTOP_WORKTREE_GATE');
+      expect(existsSync(join(agent, runner, 'obsolete.dll'))).toBe(false);
+      const manifest = JSON.parse(readFileSync(join(agent, runner, 'manifest.json'), 'utf8'));
+      for (const name of ['kite-windows-runner.exe', 'ktipc.dll']) {
+        const bytes = readFileSync(join(agent, runner, name));
+        expect(bytes.subarray(0, 2).toString()).toBe('MZ');
+        expect(sha256(bytes)).toBe(manifest.files[name]);
+      }
+    }
+    const verify = () =>
+      verifyRuntimeDependencies({
+        executable: developmentElectronExecutable(repository),
+        agent,
+        loader: join(output, 'services', generation.id, 'workspace-loader.js'),
+      });
+    writeFileSync(join(current, 'manifest.json'), '{}');
+    await expect(verify()).rejects.toThrow('file_native_identity_mismatch');
+    rmSync(join(current, 'files.node'));
+    await expect(verify()).rejects.toThrow('file_native_unavailable');
+    expect(readdirSync(join(output, 'services'))).toEqual([generation.id]);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+}, 120000);
+
+test.skipIf(process.platform !== 'win32')(
+  'development Windows Runner admits Git Bash scratch requests and confirms cleanup',
+  async () => {
+    const root = temporaryDirectory('kite-electron-runner-');
+    try {
+      const executable = developmentElectronExecutable(repository);
+      const generation = await buildDevelopmentService(repository, root, executable);
+      const output = await run(
+        executable,
+        [
+          '--input-type=module',
+          '--eval',
+          `
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { prepareOutputDirectory } from '@kite-ai/agent';
+import { createWindowsShellJob, ShellScratch, stageWindowsGitBash, windowsShellAssets } from '@kite-ai/agent/jobs/shell';
+const root = process.argv[1];
+const cwd = join(root, 'project'), controlBase = join(root, 'control'), stateRoot = join(root, 'sandbox');
+mkdirSync(cwd);
+mkdirSync(controlBase);
+const assets = await windowsShellAssets(stateRoot, 'git-bash');
+const runtime = await stageWindowsGitBash(stateRoot, assets.windows.confinedBashCompatibility);
+const scratch = new ShellScratch();
+const scratchPath = scratch.directory('fixture', cwd, controlBase).root.canonical;
+const results = [];
+try {
+  for (const filesystem of ['workspace_write', 'full_access']) {
+    const job = await createWindowsShellJob({
+      cwd: scratchPath, workspaceRoot: cwd, controlBase, stateRoot, scratch, supervisorPath: assets.runner,
+      shellExecutable: runtime.shell, fullShellExecutable: runtime.fullShell,
+      env: { ...process.env, OFFICECLI_SKIP_UPDATE: '1', OFFICECLI_NO_AUTO_RESIDENT: '1' },
+      executionScope: () => ({filesystem, network: filesystem === 'full_access' ? 'internet' : 'none'}),
+      outputCollection: {prepare: (context, identity) => prepareOutputDirectory({
+        async allocateShellOutput() { return async () => false; }
+      }, context, identity)},
+    });
+    const command = 'set -e; pwd; type officecli; test -n "$KITE_SCRATCH_DIR"; test -d "$KITE_OUTPUT_DIR"; officecli help pptx; officecli help pptx add chart; officecli create ' + filesystem + '.pptx';
+    const handle = await job.start({command}, {signal: AbortSignal.timeout(15000), executionId: randomUUID(), sessionId:'fixture'});
+    let output = '', result;
+    for await (const event of job.observe(handle)) {
+      if (event.type === 'output') output += event.content;
+      if (event.type === 'terminal') result = event.result;
+    }
+    await job.dispose(handle);
+    assert.equal(result.outcome, 'succeeded', JSON.stringify({result,output:output.slice(0,400)}));
+    assert.equal(result.details.processTreeStopped, true);
+    assert.equal(result.details.cleanupConfirmed, true);
+    assert.match(output, /pptx/i);
+    assert.match(output, /chart/i);
+    assert.equal(readFileSync(join(scratchPath, filesystem + '.pptx')).subarray(0, 4).toString('hex'), '504b0304');
+    results.push(filesystem);
+  }
+} finally { await scratch.dispose(); }
+console.log(JSON.stringify(results));
+`,
+          root,
+        ],
+        {
+          PATH: process.env.PATH ?? '',
+          HOME: root,
+          USERPROFILE: root,
+          SystemRoot: process.env.SystemRoot!,
+          TEMP: root,
+          TMP: root,
+        },
+        join(root, 'services', generation.id, 'workspace-loader.js'),
+      );
+      expect(JSON.parse(output)).toEqual(['workspace_write', 'full_access']);
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  60000,
+);
+
+test('a desktop development Service generation prepares a Shell output directory before dispatch', async () => {
+  const root = temporaryDirectory('kite-electron-output-');
+  try {
+    const executable = developmentElectronExecutable(repository);
+    const generation = await buildDevelopmentService(repository, root, executable);
+    const output = await run(
+      executable,
+      [
+        '--input-type=module',
+        '--eval',
+        `
+import { prepareOutputDirectory } from '@kite-ai/agent';
+import { bundledOfficeCliAsset } from '@kite-ai/agent/jobs/shell';
+import { execFileSync } from 'node:child_process';
+import { lstatSync, realpathSync } from 'node:fs';
+const path = realpathSync.native(process.argv[1]);
+const stat = lstatSync(path, { bigint: true });
+const identity = { path, canonical: path, device: String(stat.dev), inode: String(stat.ino),
+  mode: String(stat.mode), digest: null };
+let registered;
+const allocation = await prepareOutputDirectory({
+  async allocateShellOutput(_, __, out) { registered = out.canonical; return async () => false; }
+}, { signal: AbortSignal.timeout(5000) }, identity);
+const help = execFileSync(bundledOfficeCliAsset(), ['help', 'pptx'], {
+  cwd: path, encoding: 'utf8', windowsHide: true, timeout: 10000,
+  env: { ...process.env, ...allocation.env, TEMP: path, TMP: path, TMPDIR: path,
+    APPDATA: path, LOCALAPPDATA: path, DOTNET_CLI_HOME: path, DOTNET_EnableDiagnostics: '0',
+    OFFICECLI_SKIP_UPDATE: '1', OFFICECLI_NO_AUTO_RESIDENT: '1' },
+});
+console.log(JSON.stringify([registered, allocation.env.KITE_OUTPUT_DIR, help.includes('pptx')]));
+`,
+        root,
+      ],
+      {
+        PATH: process.env.PATH ?? '',
+        HOME: root,
+        ...(process.platform === 'win32'
+          ? { USERPROFILE: root, SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' }
+          : {}),
+      },
+      join(root, 'services', generation.id, 'workspace-loader.js'),
+    );
+    expect(JSON.parse(output)).toEqual([join(root, 'out'), join(root, 'out'), true]);
+  } finally {
+    removeTemporaryDirectory(root);
   }
 }, 50000);
 

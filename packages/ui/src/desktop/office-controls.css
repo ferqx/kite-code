@@ -1,0 +1,134 @@
+/* Static counterparts of the shared UI slots in isolated Office documents.
+   Keep all sizing independent of the document's fonts and zoom. */
+:where(.kite-deck, .request) :where([data-slot="button"], [data-slot="switch"], .ui-form-control),
+.deck-resume[data-slot="button"] {
+  box-sizing: border-box;
+  appearance: none;
+  font: 13px / 18px var(--office-font);
+  color: var(--office-foreground);
+  border: 0;
+  border-radius: 8px;
+}
+:where(.kite-deck, .request) :where([data-slot="button"], [data-slot="switch"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  gap: 4px;
+  font-weight: 500;
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+}
+:where(.kite-deck, .request) [data-slot="button"]:where([data-size="sm"]) {
+  height: 32px;
+  padding: 0 12px;
+}
+:where(.kite-deck, .request) [data-slot="button"]:where([data-size="icon-sm"], [data-size="icon"]) {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: none;
+}
+:where(.kite-deck, .request) [data-slot="button"] > svg {
+  flex: none;
+  pointer-events: none;
+  width: 13px;
+  height: 13px;
+}
+:where(.kite-deck, .request) [data-slot="button"]:where(:enabled:hover) {
+  background: var(--office-hover);
+}
+:where(.kite-deck, .request) [data-slot="button"]:where(:enabled:active) {
+  background: var(--office-pressed);
+}
+:where(.kite-deck, .request) [data-variant="outline"] {
+  border: 1px solid var(--office-border);
+}
+:where(.kite-deck, .request) [data-variant="default"] {
+  background: var(--office-primary);
+  color: var(--office-primary-foreground);
+}
+:where(.kite-deck, .request) [data-variant="default"]:enabled:hover {
+  background: var(--office-primary-hover);
+}
+:where(.kite-deck, .request)
+  :is([data-slot="button"], [data-slot="switch"], .ui-form-control):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:where(.kite-deck, .request) :is([data-slot="button"], [data-slot="switch"]):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+:where(.kite-deck, .request) .ui-form-control {
+  min-width: 0;
+  background: var(--office-composer);
+  padding: 4px 8px;
+  outline: none;
+}
+:where(.kite-deck, .request) .ui-form-control::placeholder {
+  color: var(--office-muted);
+}
+:where(.kite-deck, .request) .ui-form-control:focus-visible {
+  background: color-mix(in srgb, var(--office-foreground) 4%, var(--office-composer));
+}
+:where(.kite-deck, .request) .ui-form-control[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1px light-dark(#b42318, #ff9c99);
+}
+:where(.kite-deck, .request) textarea.ui-form-control {
+  width: 100%;
+  line-height: 20px;
+  padding: 8px 12px;
+  resize: none;
+  overflow: auto;
+}
+:where(.kite-deck) [data-slot="switch"] {
+  width: 29px;
+  height: 16px;
+  border-radius: 12px;
+  background: var(--office-muted);
+  justify-content: flex-start;
+  padding: 1px;
+}
+:where(.kite-deck) [data-slot="switch"][aria-checked="true"] {
+  background: var(--office-foreground);
+  justify-content: flex-end;
+}
+:where(.kite-deck) [data-slot="switch-thumb"] {
+  display: block;
+  width: 13px;
+  height: 13px;
+  background: var(--office-card);
+  border-radius: 50%;
+}
+:where(.kite-deck) [data-slot="dialog-content"] {
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  background: var(--office-card);
+  color: var(--office-foreground);
+  padding: 16px;
+  border: 1px solid var(--office-border);
+  border-radius: 16px;
+  box-shadow: 0 4px 20px #0002;
+  font: 13px / 20px var(--office-font);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+:where(.kite-deck) [data-slot="dialog-content"]::backdrop {
+  background: #0004;
+}
+:where(.kite-deck) [data-slot="dialog-content"] > [data-slot="button-group"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (forced-colors: active) {
+  :where(.kite-deck, .request) .ui-form-control:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

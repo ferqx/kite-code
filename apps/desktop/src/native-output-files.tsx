@@ -83,6 +83,7 @@ export function useNativeOutputFiles(input: {
   deferSourceRead?: boolean;
   available?: boolean;
   localPreviewAvailable?: boolean;
+  localPreviewRefreshing?: boolean;
   onError?: (message: string) => void;
   onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => Promise<void>;
   onRequestEdit?: (
@@ -786,6 +787,7 @@ export function useNativeOutputFiles(input: {
           bridge={input.bridge}
           generation={input.generation}
           target={source}
+          refreshing={input.localPreviewRefreshing}
           scope={
             input.available !== false &&
             input.localPreviewAvailable !== false &&

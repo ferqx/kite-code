@@ -1624,7 +1624,7 @@ export async function verifyColdSessionToolbarWidth(
           await page.waitForFunction(
             () =>
               !document.querySelector<HTMLButtonElement>('[data-model-trigger]')?.disabled &&
-              !document.querySelector('.composer-metrics[aria-busy="true"]'),
+              !!document.querySelector('.composer-context-usage[aria-description]'),
           );
           await page.evaluate(() => document.fonts.ready);
           await page.evaluate(() => {
@@ -1730,7 +1730,7 @@ export async function verifyColdSessionToolbarWidth(
           await page.waitForFunction(
             () =>
               document.querySelector('[data-model-trigger]')?.textContent?.includes('Model B') &&
-              !document.querySelector('.composer-metrics[aria-busy="true"]'),
+              !!document.querySelector('.composer-context-usage[aria-description]'),
           );
           await phase('settled');
           const settled = await read();

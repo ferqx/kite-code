@@ -73,6 +73,7 @@ export interface ProcessHostConfiguration {
   registryPython?: RegistryPythonPort;
   reserveManagedMcpPublication?: ReturnType<typeof createMcpLifecycle>['reserveManagedPublication'];
   configurationManagement?: (runtime?: AgentRuntime) => ConfigurationManagementPort;
+  inlineEditor?: import('./inline-ai').InlineEditor;
   webSearchTest?: (runtime: AgentRuntime) => ServiceOptions['webSearchTest'];
   permissionManagement?: (runtime?: AgentRuntime) => PermissionManagementPort;
   model?: RuntimeOptions['model'];

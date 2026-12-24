@@ -33,6 +33,8 @@ export interface ConversationCacheScope {
   revision: string;
   /** Supplied by the host after its current reads and observation are admitted. */
   readActive: boolean;
+  /** Keep the active gallery visible during same-session read recalibration only. */
+  retainGallery?: boolean;
   /** Current local folding may remain available while host reads recalibrate. */
   interactive?: boolean;
   /** This exact target can resume its verified local tree during host revalidation. */
@@ -149,6 +151,7 @@ const CacheEntry = memo(function CacheEntry({
   active,
   replaying,
   readActive,
+  retainGallery,
   localActive,
   interactive,
   hidingForPreview,
@@ -161,6 +164,7 @@ const CacheEntry = memo(function CacheEntry({
   active: boolean;
   replaying: boolean;
   readActive: boolean;
+  retainGallery: boolean;
   localActive: boolean;
   interactive: boolean;
   hidingForPreview: boolean;
@@ -224,8 +228,14 @@ const CacheEntry = memo(function CacheEntry({
   // with arbitrary descendants can still observe resume through the Context.
   const contextualResume = resumeContent ? 0 : resume;
   const activity = useMemo(
-    () => ({ readActive: readsPermitted, localActive, resume: contextualResume, retention }),
-    [readsPermitted, localActive, contextualResume, retention],
+    () => ({
+      readActive: readsPermitted,
+      retainGallery,
+      localActive,
+      resume: contextualResume,
+      retention,
+    }),
+    [readsPermitted, retainGallery, localActive, contextualResume, retention],
   );
   const content = useMemo(
     () => (children && resumeContent ? resumeContent(children, resume, replaying) : children),
@@ -523,6 +533,7 @@ export function ConversationCache({
             cost={entry.cost}
             onChanged={createEntryChanged(retireChanged, key, entry)}
             readActive={entry === activeTree && cache.readActive}
+            retainGallery={entry === activeTree && !loading && !!cache.retainGallery}
             localActive={
               entry === activeTree &&
               (resumeLocalTree || (!!cache.restoreInteractive && presented && !loading))

@@ -47,7 +47,11 @@ quality 仅缓存 `BUN_INSTALL_CACHE_DIR` 指定的下载目录，位于 runner 
 
 Desktop 服务热重载跟踪 `packages/agent/assets/skills/` 的 Markdown、脚本和资源清单。开发和生产构建均从当前 Office 资源清单校验并复制文件，修改 Office 文件需同步清单中的长度和 SHA-256。服务启动时核对用户的系统技能副本，见[技能目录](../handbook/features/extensions.md)。
 
-Desktop 开发启动和服务热重载均从当前源码重建配套 Service 使用的 Shell supervisor、独立 Git 工作进程及其资产清单。Windows 同步重建桌面首发使用的守护进程入口。Windows 的 Electron 开发构建和热重载还会在新进程中验证上下文 Worker 的统计和压缩计算。验证失败时拒绝该代 Service，检查报错中的 `context_worker_observation_failed` 或 `context_worker_compression_failed`。配套 Service 在同一份开发制品里使用这些新构建的资产。开发构建脚本自身的变更在下一次启动 `desktop:dev` 时加载。 [Desktop 开发构建](../../scripts/development/desktop-reload.ts)
+Desktop 开发启动和热重载都在独立目录编译当前工作区导出、Node 模块解析器和 Service。[构建入口](../../scripts/development/desktop-reload.ts)不复制工作区的旧 `dist`。渲染界面由 Vite 热更新。[Office 隔离预览](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)独立重建并刷新空闲预览，编辑中的 PPT 请先保存再重新打开。修改 Main、preload、开发宿主、工具链或锁文件后重启 `desktop:dev`。
+
+[开发缓存](../../scripts/development/runtime-cache.ts)按原生文件模块、Shell 与文档、工作进程、桌面辅助程序分别保存在 `.cache/desktop-dependencies`。输入包含平台、架构、Bun 版本、各组源码与构建配置。Windows Runner 还核对 Rust 版本，桌面辅助程序核对工具链和安装文件。缓存命中时核对文件清单、内容和可执行权限，再复制到本代目录。缺失或损坏的组重新构建，构建失败或验证失败时拒绝新版本，运行中的 Service 保持不变。SQLite 使用[独立缓存](../../scripts/development/desktop-sqlite.ts)，复用前核对引擎清单与动态库。
+
+[运行验证](../../scripts/runtime-dependencies.ts)使用本代 Electron Node 和临时用户目录，每次核对 Service 加载、SQLite 和原生文件读写、工具及工作进程文件。Windows 另验上下文计算。首次或相关输入变化时，还会执行受管 Shell、跨命令暂存、OfficeCLI 建稿及工作进程测试。Windows 使用 PowerShell，并在 Git Bash 可用时验证该后端。验证不调用外部模型，不打开用户项目。根 `bun run build` 和[生产候选](../active/release-control.md#当前发行与源身份)始终执行完整验证。[回归测试](../../tests/e2e/electron-node-runtime.test.ts)
 
 日常开发可使用 npm 调用同一 Bun 脚本：
 

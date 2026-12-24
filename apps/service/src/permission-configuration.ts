@@ -50,7 +50,7 @@ import {
   readLatestApprovedPlan,
   readPlanningPermissionState,
 } from './planning-configuration';
-import { resolveDecisionRoot } from './session-execution-root';
+import { resolveDecisionRoot, resolveSessionExecutionRoot } from './session-execution-root';
 import type { createTaskConfiguration } from './task-configuration';
 import type { createWebFetchConfiguration } from './web-fetch-configuration';
 import { webSearchTestActionId, webSearchTestExtensionId } from './web-search-test';
@@ -240,6 +240,7 @@ export function createDefaultPermissionConfiguration(options: {
     unavailableWorkspace?: 'model-only' | 'independent-tools',
   ): Promise<PermissionPolicySnapshot> {
     const policyRuntime = options.readRuntime();
+    const inlineScope = original && request.kind === 'model' && request.runId === null;
     if (!policyRuntime || !managed)
       return { mode: 'auto', workspaceTrust: false, revision: 'unbound-auto-untrusted-1', allowed };
     if (!original) {
@@ -265,7 +266,11 @@ export function createDefaultPermissionConfiguration(options: {
     // releasing the binding and keep the previous error precedence.
     const [modeRead, bindingRead, projectRead] = await Promise.allSettled([
       managed.readMode(original),
-      physical ? resolveDecisionRoot(policyRuntime, request) : undefined,
+      physical
+        ? inlineScope
+          ? resolveSessionExecutionRoot(policyRuntime, { sessionId: request.sessionId })
+          : resolveDecisionRoot(policyRuntime, request)
+        : undefined,
       physical || isWorktreeExit(request)
         ? managed.readTrust({
             workspaceOnly: true,
@@ -1459,14 +1464,18 @@ export function createDefaultPermissionConfiguration(options: {
       }),
     afterTurn,
     forRun,
-    forModelOnly(modelId: string, workspaceUnavailable = false): Permissions {
+    forModelOnly(
+      modelId: string,
+      workspaceUnavailable = false,
+      scope?: { sessionId: string; expectedStoreId: string; subjectId: string },
+    ): Permissions {
       return withInjectedCeiling(
         createPermissionPolicy({
           readPolicy: (request) =>
             currentPolicy(
               request,
               [{ kind: 'model', definitionId: modelId, definitionVersion: '1' }],
-              undefined,
+              scope,
               workspaceUnavailable ? 'model-only' : undefined,
             ),
           describeCapability: (request) =>

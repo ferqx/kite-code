@@ -104,9 +104,7 @@ function Harness({
       data-revision={modelRevision}
       data-binding={modelBindingDigest}
     >
-      {showSummary && (
-        <SessionSummaryOverview context={facts.metrics} contextPending={facts.pending} />
-      )}
+      {showSummary && <SessionSummaryOverview context={facts.metrics} />}
       <Composer
         draft=""
         model={modelId ? { provider: 'test', name: modelId } : undefined}
@@ -783,10 +781,8 @@ test('image evidence waits for a new completed model receipt while keeping the o
     expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
     imageAvailable = true;
     await render([first, image]);
-    expect(ring.getAttribute('aria-label')).toBe('上次估算约 68%（待更新）');
-    expect(ring.getAttribute('aria-description')).toContain(
-      '上次上下文估算 340 / 500 tokens（待更新）',
-    );
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
     expect(ring.getAttribute('aria-description')).toContain('缓存命中率 99%');
 
     const running: Message = { ...next, content: 'more', status: 'incomplete' };
@@ -795,9 +791,7 @@ test('image evidence waits for a new completed model receipt while keeping the o
     await act(async () => new Promise((resolve) => setTimeout(resolve, 650)));
     expect(reads).toEqual([first.id, first.id]);
     expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
-    expect(ring.getAttribute('aria-description')).toContain(
-      '上次上下文估算 340 / 500 tokens（待更新）',
-    );
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
 
     await render([first, image, nextTool, next]);
     expect(reads).toEqual([first.id, first.id, next.id]);
@@ -907,10 +901,8 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     expect(reads).toHaveLength(2);
     expect(closed).toEqual([]);
     expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
-    expect(ring.getAttribute('aria-label')).toBe('上次估算约 68%（待更新）');
-    expect(ring.getAttribute('aria-description')).toContain(
-      '上次上下文估算 340 / 500 tokens（待更新）',
-    );
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
     expect(meter()).toBe(initialMeter);
     expect(meter()?.getAttribute('value')).toBe('340');
     expect(breakdown()).toBe(initialBreakdown);
@@ -924,17 +916,13 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     await complete(originalRead, 10, 10, 1);
     expect(reads).toHaveLength(2);
     expect(closed).toEqual([]);
-    expect(ring.getAttribute('aria-description')).toContain(
-      '上次上下文估算 340 / 500 tokens（待更新）',
-    );
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
     expect(skillTokens()?.textContent).toBe('40');
     expect(promptTokens()?.textContent).toBe('22');
     await render([first, next, tool(8)]);
     expect(reads).toHaveLength(3);
     expect(reads[2]?.messageIds).toEqual([next.id]);
-    expect(ring.getAttribute('aria-description')).toContain(
-      '上次上下文估算 340 / 500 tokens（待更新）',
-    );
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
     await complete(reads[2]!, 420);
     expect(ring.getAttribute('aria-label')).toBe('上下文占用约 84%');
     expect(meter()).toBe(initialMeter);
@@ -1513,7 +1501,7 @@ test('exact estimate-ready event wakes a same active request even after all sche
   }
 });
 
-test('old active estimate stays labeled during capacity-only refresh and next assembly recovers', async () => {
+test('old active estimate stays stable during capacity-only refresh and next assembly recovers', async () => {
   const f = fixture();
   const pending = Promise.withResolvers<NativeContextUsagePage>();
   let attempts = 0;
@@ -1548,10 +1536,8 @@ test('old active estimate stays labeled during capacity-only refresh and next as
     expect(ring().getAttribute('aria-description')).toContain('上下文估算 80000 / 262144 tokens');
     expect(meter()?.getAttribute('value')).toBe('80000');
     await render(activeUsageObservation('1', 'succeeded'));
-    expect(ring().getAttribute('aria-label')).toContain('上次估算');
-    expect(ring().getAttribute('aria-description')).toContain(
-      '上次上下文估算 80000 / 262144 tokens（待更新）',
-    );
+    expect(ring().getAttribute('aria-label')).toContain('上下文占用约');
+    expect(ring().getAttribute('aria-description')).toContain('上下文估算 80000 / 262144 tokens');
     expect(meter()?.getAttribute('value')).toBe('80000');
     await act(async () =>
       pending.resolve({
@@ -1559,10 +1545,8 @@ test('old active estimate stays labeled during capacity-only refresh and next as
         context: { modelId: 'route', contextSelectionId: 'context-s', contextWindowTokens: 262144 },
       }),
     );
-    expect(ring().getAttribute('aria-label')).toContain('上次估算');
-    expect(ring().getAttribute('aria-description')).toContain(
-      '上次上下文估算 80000 / 262144 tokens（待更新）',
-    );
+    expect(ring().getAttribute('aria-label')).toContain('上下文占用约');
+    expect(ring().getAttribute('aria-description')).toContain('上下文估算 80000 / 262144 tokens');
     expect(ring().getAttribute('aria-description')).toContain('缓存命中率 94%');
     expect(meter()?.getAttribute('value')).toBe('80000');
     const next = activeUsageObservation('0');
@@ -1635,9 +1619,14 @@ for (const mode of ['same-route', 'changed-binding', 'changed-window'] as const)
     try {
       await render();
       expect(ring().getAttribute('aria-description')).toContain('229267 / 262144 tokens');
+      const total = () => f.host.querySelector('.summary-context-total')!.textContent;
+      const before = total();
       await render(active('summary-model'));
       expect(requests.at(-1)?.activeExecutionId).toBe('summary-model');
-      expect(ring().getAttribute('aria-label')).toContain('上次估算');
+      expect(ring().getAttribute('aria-label')).toBe('上下文占用约 87.5%');
+      expect(total()).toBe(before);
+      expect(meter()?.closest('[aria-busy="true"]')).toBeNull();
+      expect(f.host.textContent).not.toContain('待更新');
       await act(async () =>
         pending.resolve({
           ...page(requests[1]!, 's'),
@@ -1651,7 +1640,7 @@ for (const mode of ['same-route', 'changed-binding', 'changed-window'] as const)
       );
       if (mode === 'same-route') {
         expect(ring().getAttribute('aria-description')).toContain(
-          '上次上下文估算 229267 / 262144 tokens（待更新）',
+          '上下文估算 229267 / 262144 tokens',
         );
         expect(meter()?.getAttribute('value')).toBe('229267');
       } else {

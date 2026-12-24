@@ -131,11 +131,12 @@ test('retained tabs restore only exact admitted sources under the current activa
               bridge={bridge}
               visible={visible}
               scope={
-                target.sessionId === scope && selectionReady
+                target.sessionId === scope
                   ? { generation: 1, viewSelection, historyEpoch: 0 }
                   : undefined
               }
               target={target}
+              refreshing={!selectionReady}
             />
           ) : null
         }

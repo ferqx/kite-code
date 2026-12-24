@@ -1177,6 +1177,14 @@ export function useDesktopWorkspace(
       getNavigationActions().enterConversation(destination);
   }
   const referenceKey = selection ? imageScope(selection.storeId, selection.session.id) : undefined;
+  const previewScopeAvailable =
+    !!displayedSelection &&
+    historyState.phase !== 'unavailable' &&
+    !state?.backgroundUnavailable &&
+    !state?.callerUnavailable &&
+    !directory?.unavailable &&
+    !(state?.selection?.permissionUnavailable && !state.selection.viewLoading);
+  const refreshingPreview = previewScopeAvailable && !!displayedSelection.viewLoading;
   const outputFiles = useNativeOutputFiles({
     onEditReference: (id, anchor) => {
       if (referenceKey) browserNotes.editReference(referenceKey, id, anchor);
@@ -1193,10 +1201,8 @@ export function useDesktopWorkspace(
     viewSelection: selection?.viewSelection ?? selection?.viewGeneration,
     historyEpoch: state?.historyEpoch ?? 0,
     pendingReading,
-    localPreviewAvailable:
-      !!displayedSelection &&
-      !displayedSelection.permissionUnavailable &&
-      !displayedSelection.viewLoading,
+    localPreviewRefreshing: refreshingPreview,
+    localPreviewAvailable: previewScopeAvailable,
     display: state?.outputFilesDisplay,
     openingOutputs: historyState.window?.openingOutputs,
     readBaselineOutputs: canReadSavedOutputs && !deferOpeningMetadata,
@@ -1809,6 +1815,8 @@ export function useDesktopWorkspace(
     pauseParentHistoryMetadata,
     deferOpeningMetadata,
     displayedSelection,
+    previewScopeAvailable,
+    refreshingPreview,
     choiceIdentity,
     choiceKey,
     nextModelReady,

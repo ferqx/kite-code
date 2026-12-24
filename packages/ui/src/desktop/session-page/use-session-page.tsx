@@ -177,6 +177,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
         return;
       }
       if (rightSidebarOpen || tabsOpen) {
+        if (tabsOpen && props.beforeFileLeave?.() === false) return;
         detailClose.current?.();
         if (tabsOpen) {
           changeTabsOpen(false);
@@ -188,6 +189,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     window.addEventListener('keydown', cancel);
     return () => window.removeEventListener('keydown', cancel);
   }, [
+    props.beforeFileLeave,
     detailClose,
     tabsToggle,
     activeDock,
@@ -289,7 +291,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     </div>
   );
   const closeBrowserPanel = (reason?: 'last-tab') => {
-    if (!tabsOpen) return;
+    if (!tabsOpen || (reason !== 'last-tab' && props.beforeFileLeave?.() === false)) return;
     changeTabsOpen(false, reason !== 'last-tab');
     focusControlAfterCommit(tabsToggle);
   };

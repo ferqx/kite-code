@@ -16,6 +16,11 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { serveDevelopmentReload } from '../../../apps/desktop/electron/development';
 import {
+  desktopOfficeRoots,
+  officeChange,
+  rebuildOfficePreviews,
+} from '../../../scripts/development/desktop-office-reload';
+import {
   buildDevelopmentService,
   createDesktopReloadChannel,
   createDesktopReloadQueue,
@@ -26,6 +31,119 @@ import {
   startDesktopRenderer,
   startDevelopmentServiceWatcher,
 } from '../../../scripts/development/desktop-reload';
+import { materializeAssets } from '../../../scripts/development/runtime-cache';
+
+test('Office watcher publishes only complete changed bundles, retries after a failed save and ignores Main', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-office-watch-')));
+  const out = join(root, 'app');
+  const signal = new AbortController();
+  let renderer: Awaited<ReturnType<typeof startDesktopRenderer>> | undefined;
+  let watcher: Awaited<ReturnType<typeof startDevelopmentServiceWatcher>> | undefined;
+  let builds = 0;
+  const events: string[][] = [];
+  const errors: unknown[] = [];
+  const queue = createDesktopReloadQueue({
+    debounceMs: 25,
+    async reload() {
+      builds++;
+      events.push(await rebuildOfficePreviews(root, out, signal.signal));
+    },
+    failed: (error) => errors.push(error),
+  });
+  try {
+    for (const path of [...desktopOfficeRoots(root), out]) mkdirSync(path, { recursive: true });
+    const source = join(root, 'apps/desktop/electron/pptx-edit-dialog.ts');
+    const target = join(out, 'pptx-preview.js');
+    writeFileSync(join(root, 'apps/desktop/index.html'), '<!doctype html>');
+    writeFileSync(source, 'old');
+    for (const kind of ['pptx', 'docx', 'xlsx'])
+      writeFileSync(join(out, kind + '-preview.js'), 'old');
+    writeFileSync(
+      join(root, 'apps/desktop/scripts/build-office-previews.ts'),
+      `
+      import {join} from 'node:path';
+      const text=await Bun.file('apps/desktop/electron/pptx-edit-dialog.ts').text();
+      await Bun.write(join(process.argv[2],'pptx-preview.js'),text);
+      if(text==='broken')process.exit(1);
+      for(const kind of ['docx','xlsx'])await Bun.write(join(process.argv[2],kind+'-preview.js'),'old');
+    `,
+    );
+    renderer = await startDesktopRenderer(root);
+    watcher = await startDevelopmentServiceWatcher({
+      template: renderer.server.watcher,
+      roots: desktopOfficeRoots(root),
+      changed(_, file) {
+        if (officeChange(root, file) === 'bundle') queue.changed();
+      },
+      failed: (error) => errors.push(error),
+    });
+    const wait = async (done: () => boolean) => {
+      const end = Date.now() + 5000;
+      while (!done() && Date.now() < end) await Bun.sleep(20);
+      expect(done()).toBe(true);
+    };
+    for (const file of ['output-preview', 'pptx-delivery-source', 'inline-ai'])
+      expect(officeChange(root, join(root, 'apps/desktop/electron/' + file + '.ts'))).toBe('main');
+    expect(officeChange(root, join(root, 'apps/desktop/electron/inline-document.ts'))).toBe('both');
+    expect(officeChange(root, join(root, 'packages/ui/src/desktop/office-controls.tsx'))).toBe(
+      'bundle',
+    );
+    writeFileSync(source, 'broken');
+    await wait(() => errors.length > 0);
+    expect(readFileSync(target, 'utf8')).toBe('old');
+    writeFileSync(source, 'new');
+    await wait(() => events.some((e) => e.includes('pptx')));
+    expect(readFileSync(target, 'utf8')).toBe('new');
+    expect(events.flat()).toEqual(['pptx']);
+    expect(builds).toBeGreaterThanOrEqual(2);
+  } finally {
+    signal.abort();
+    await watcher?.close();
+    await queue.close();
+    await renderer?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 20000);
+
+test('runtime cache verifies independent copies and recovers from corruption and failed publication', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-development-cache-')));
+  const cache = join(root, 'cache');
+  const key = 'a'.repeat(64);
+  let builds = 0;
+  const generate = async (dir: string) => {
+    builds++;
+    writeFileSync(join(dir, 'worker.js'), 'current');
+  };
+  const get = (name: string, fingerprint = key) =>
+    materializeAssets(cache, fingerprint, join(root, name), generate);
+  try {
+    expect((await get('one')).hit).toBe(false);
+    writeFileSync(join(root, 'one/worker.js'), 'modified');
+    expect((await get('two')).hit).toBe(true);
+    expect(readFileSync(join(root, 'two/worker.js'), 'utf8')).toBe('current');
+    expect(builds).toBe(1);
+    const worker = join(cache, key, 'assets/worker.js');
+    writeFileSync(worker, 'corrupt');
+    expect((await get('three')).hit).toBe(false);
+    rmSync(worker);
+    expect((await get('four')).hit).toBe(false);
+    const changed = 'b'.repeat(64);
+    await expect(
+      materializeAssets(cache, changed, join(root, 'failed'), async (dir) => {
+        writeFileSync(join(dir, 'worker.js'), 'partial');
+        throw Error('build_interrupted');
+      }),
+    ).rejects.toThrow('build_interrupted');
+    expect((await get('five', changed)).hit).toBe(false);
+    expect((await get('six')).hit).toBe(true);
+    expect(builds).toBe(4);
+    await Promise.all(['first', 'second'].map((name) => get(name, 'c'.repeat(64))));
+    for (const name of ['first', 'second'])
+      expect(readFileSync(join(root, name, 'worker.js'), 'utf8')).toBe('current');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('runtime workspace exports are checked before publishing a development Service version', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-development-exports-')));
@@ -100,6 +218,19 @@ test('runtime workspace exports are checked before publishing a development Serv
     writeFileSync(installer, '# Updated instructions');
     expect(isDevelopmentServiceSourceEvent(root, 'change', installer)).toBe(true);
     expect(developmentSourceSha256(root)).not.toBe(beforeInstaller);
+    if (process.platform === 'win32') {
+      for (const crate of ['windows-sandbox-runner', 'windows-msys-compat']) {
+        const rust = join(root, 'native', crate, 'src/main.rs');
+        const before = developmentSourceSha256(root);
+        mkdirSync(dirname(rust), { recursive: true });
+        writeFileSync(rust, 'fn main() {}');
+        expect(isDevelopmentServiceSourceEvent(root, 'change', rust)).toBe(true);
+        expect(developmentSourceSha256(root)).not.toBe(before);
+        expect(
+          isDevelopmentServiceSource(root, join(root, 'native', crate, 'target/build.rs')),
+        ).toBe(false);
+      }
+    }
     for (const path of [
       'packages/agent/src/tools/files-tools.ts',
       'packages/agent/src/tools/git-worktree/empty-bunfig.toml',
@@ -584,7 +715,7 @@ test('development rebuild preserves the built Shell locator module URL including
     writeFileSync(
       join(source, 'main.ts'),
       `import {shellSupervisorAsset} from '@kite-ai/agent/jobs/shell';
-console.log(JSON.stringify([shellSupervisorAsset()()]));`,
+console.log(JSON.stringify([shellSupervisorAsset()]));`,
     );
     // These locators depend on their original built module location, like the real asset owner.
     writeFileSync(

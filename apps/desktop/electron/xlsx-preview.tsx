@@ -1,13 +1,14 @@
+import { OfficeButton } from '@kite-ai/ui/desktop/office-controls';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import type { Workbook, Worksheet } from 'exceljs';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { OfficePreviewControl, OfficeSelection } from '../src/output-files-bridge';
+import { isolatedPreviewChromeCss as officeChromeCss } from './isolated-preview-chrome';
 import { nativeText } from './native-copy';
 import type { OfficeInteraction } from './office-preview-interaction';
 import { startOfficePreview } from './office-preview-source';
-import { officeChromeCss } from './office-request-input';
 import {
   cellDisplay,
   cellStyle,
@@ -422,7 +423,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
     const top = frame.top + headerHeight;
     const bottom = frame.top + viewport.current.clientHeight;
     const buttonWidth = 84;
-    const buttonHeight = 30;
+    const buttonHeight = 32;
     const gap = 5;
     const cellRight = hit.x + hit.width;
     const cellBottom = hit.y + hit.height;
@@ -641,7 +642,9 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
       </div>
       <div className="xlsx-tabs" role="tablist" aria-label={nativeText('worksheets')}>
         {sheets.map((item) => (
-          <button
+          <OfficeButton
+            variant="ghost"
+            size="xs"
             key={item.id}
             type="button"
             role="tab"
@@ -665,7 +668,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
             }}
           >
             {item.name}
-          </button>
+          </OfficeButton>
         ))}
       </div>
       {status && (
@@ -674,7 +677,9 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
         </span>
       )}
       {trigger && !menu && (
-        <button
+        <OfficeButton
+          variant="ghost"
+          size="xs"
           type="button"
           className="kite-office-chrome kite-office-request-trigger"
           style={{
@@ -687,7 +692,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
           }}
         >
           {nativeText('requestChanges')}
-        </button>
+        </OfficeButton>
       )}
       {menu && (
         <div
@@ -700,7 +705,9 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
             top: Math.min(menu.y, innerHeight - 40),
           }}
         >
-          <button
+          <OfficeButton
+            variant="ghost"
+            size="xs"
             type="button"
             role="menuitem"
             onClick={(event) => {
@@ -709,7 +716,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
             }}
           >
             {nativeText('requestChanges')}
-          </button>
+          </OfficeButton>
         </div>
       )}
     </>
@@ -731,7 +738,7 @@ const css = [
   '.xlsx-header{background:#f3f4f6;border:solid #d6d9dc;border-width:0 1px 1px 0;justify-content:center;font-size:11px;font-weight:normal;color:#374151}',
   '.xlsx-highlight{position:absolute;inset:0;background:#64748b1c;border:solid #667085;pointer-events:none}',
   '.xlsx-tabs{display:flex;flex:none;overflow:auto;align-items:stretch;gap:2px;background:var(--office-background);border-top:1px solid var(--office-border);min-height:28px}',
-  '.xlsx-tabs button{font:12px var(--office-font);background:transparent;border:0;border-bottom:2px solid transparent;color:var(--office-foreground);padding:3px 12px;white-space:nowrap}',
+  '.xlsx-tabs button{font:13px var(--office-font);background:transparent;border:0;border-bottom:2px solid transparent;color:var(--office-foreground);padding:3px 12px;white-space:nowrap}',
   '.xlsx-tabs button[aria-selected="true"]{background:var(--office-card);color:light-dark(#126348,#8bdbc4);border-bottom-color:light-dark(#168363,#57cbb0);font-weight:600}',
   '.xlsx-status{position:fixed;z-index:9;left:48px;bottom:40px}',
 ].join('');
@@ -744,7 +751,7 @@ startOfficePreview('workbook.xlsx', async (element, bytes) => {
     throw Error('preview_xlsx_no_visible_sheet');
   const root = createRoot(element);
   flushSync(() =>
-    root.render(<Preview workbook={workbook} editable={element.dataset.editable === 'true'} />),
+    root.render(<Preview workbook={workbook} editable={element.dataset.requestEdit === 'true'} />),
   );
   if (!element.querySelector('.xlsx-viewport')) throw Error('preview_xlsx_render_failed');
 });

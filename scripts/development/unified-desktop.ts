@@ -19,6 +19,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { releaseErrorCode } from '../release/release-arguments';
+import { desktopOfficeRoots, officeChange, rebuildOfficePreviews } from './desktop-office-reload';
 import { confirmInTerminal } from './development-profile-permissions';
 import { selectDevelopmentServiceArtifact } from './development-service-artifact';
 import { initializeDesktopBuildEnvironment } from './windows-desktop-environment';
@@ -196,7 +197,10 @@ export async function runDevelopmentDesktop(
       `[desktop:dev] ${step} (${((performance.now() - since) / 1000).toFixed(2)}s).\n`,
     );
   const root = input.root ?? repositoryRoot;
-  const artifact = selectDevelopmentServiceArtifact(root, input.executable);
+  const artifact =
+    input.executable === undefined
+      ? undefined
+      : selectDevelopmentServiceArtifact(root, input.executable);
   const profile = {
     dataRoot,
     profile: 'development',
@@ -263,6 +267,8 @@ export async function runDevelopmentDesktop(
   process.on('SIGTERM', stop);
   let renderer: Awaited<ReturnType<typeof startDesktopRenderer>> | undefined;
   let reloadQueue: ReturnType<typeof createDesktopReloadQueue> | undefined;
+  let officeQueue: ReturnType<typeof createDesktopReloadQueue> | undefined;
+  let officeChanged = false;
   let channel: ReturnType<typeof createDesktopReloadChannel> | undefined;
   let sourceWatcher: Awaited<ReturnType<typeof startDevelopmentServiceWatcher>> | undefined;
   let watchError: Error | undefined;
@@ -288,9 +294,21 @@ export async function runDevelopmentDesktop(
     control = await startDesktopControl();
     sourceWatcher = await startDevelopmentServiceWatcher({
       template: renderer.server.watcher,
-      roots: developmentServiceSourceRoots(root),
+      roots: [...developmentServiceSourceRoots(root), ...desktopOfficeRoots(root)],
       signal: watchAbort.signal,
       changed(event, file) {
+        if (['add', 'change', 'unlink'].includes(event)) {
+          const change = officeChange(root, file);
+          if (change === 'bundle' || change === 'both') {
+            if (officeQueue) officeQueue.changed();
+            else officeChanged = true;
+          }
+          if (change === 'main' || change === 'both') {
+            process.stderr.write(
+              '[desktop:dev] Office host changed. Restart desktop:dev to load Main changes.\n',
+            );
+          }
+        }
         if (!isDevelopmentServiceSourceEvent(root, event, file)) return;
         sourceRevision++;
         if (reloadQueue) reloadQueue.changed();
@@ -321,12 +339,12 @@ export async function runDevelopmentDesktop(
         kind: 'development',
         serviceEntrypoint: join(outdir, 'services', service.id, 'main.js'),
         serviceSha256: service.sha256,
-        bunExecutable: nodeExecutable ?? artifact.executable,
-        bunSha256: nodeExecutable
-          ? createHash('sha256').update(readFileSync(nodeExecutable)).digest('hex')
-          : artifact.executableSha256,
+        bunExecutable: artifact?.executable ?? electron,
+        bunSha256:
+          artifact?.executableSha256 ??
+          createHash('sha256').update(readFileSync(electron)).digest('hex'),
         buildId: `development-${service.sha256}`,
-        apiMajor: artifact.apiMajor,
+        apiMajor: artifact?.apiMajor ?? 1,
         requiredCapabilities: ['file_recovery'],
         profile,
       },
@@ -418,6 +436,23 @@ export async function runDevelopmentDesktop(
       },
     });
     if (sourceChanged) reloadQueue.changed();
+    officeQueue = createDesktopReloadQueue({
+      async reload() {
+        const formats = await rebuildOfficePreviews(root, outdir, watchAbort.signal);
+        if (formats.length && !watchAbort.signal.aborted) {
+          renderer!.server.ws.send({ type: 'custom', event: 'kite:office-updated', data: formats });
+          process.stdout.write(
+            '[desktop:dev] Updated ' +
+              formats.join(', ') +
+              '. Reopen busy previews after saving.\n',
+          );
+        }
+      },
+      failed(error) {
+        process.stderr.write('[desktop:dev] Office preview update failed: ' + String(error) + '\n');
+      },
+    });
+    if (officeChanged) officeQueue.changed();
     process.stdout.write(
       `[desktop:dev] Service ready; UI hot update: ${renderer.configuration.rendererUrl}\n`,
     );
@@ -442,6 +477,8 @@ export async function runDevelopmentDesktop(
       try {
         await sourceWatcher?.close();
       } finally {
+        watchAbort.abort();
+        await officeQueue?.close();
         await reloadQueue?.close();
         await renderer?.close();
         await control?.close();

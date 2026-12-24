@@ -553,6 +553,7 @@ export async function assembleProcessService(
         runtime,
         replyPreviews,
         desktopPaired: !!desktopPair,
+        inlineEditor: desktopPair ? configuration.inlineEditor : undefined,
         outputPreviews: runtime
           ? createOutputPreviews(runtime, selected.profilePath, subjectId)
           : undefined,

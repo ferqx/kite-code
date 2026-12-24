@@ -59,7 +59,9 @@ import { imageDisplayDocument, imageDisplayReadingEdge } from './image-display-d
 import { createImageDisplayRegionResource } from './image-display-region-resource';
 import { renderImageDisplay } from './image-display-service';
 import { imageDisplayViewportScript } from './image-display-viewport';
+import { type InlineEditor, runInlineEdit } from './inline-ai';
 import { isolatedOfficeDocumentCss } from './isolated-preview-chrome';
+import type { LocalFilePreview } from './local-file-preview';
 import { localPdfRegionPixels } from './local-preview-submit';
 import { createMp4PreviewSource, mp4PreviewDocument, mp4PreviewResponse } from './mp4-preview';
 import { nativeContentBounds, watchNativeContentWindow } from './native-content-layout';
@@ -88,6 +90,8 @@ import { NativeOfficeRequestView } from './office-request-view';
 import { createPagedTextPreview, delimitedPreviewType } from './paged-text-preview';
 import { createPdfPageCache } from './pdf-page-cache';
 import { type PdfTextLayer, pdfPreviewHtml, pdfPreviewInstallScript } from './pdf-preview';
+import { showAudience } from './pptx-audience';
+import { slideCopyWriter } from './pptx-working-copy';
 import { escapePreviewText, markdownPreview, previewDocument } from './static-file-preview';
 import { createTiffFilePreview } from './tiff-file-preview';
 
@@ -163,6 +167,7 @@ export class NativeOutputPreview {
     checkTimer?: ReturnType<typeof setInterval>;
     window: NativeRootWindow;
     latestRequestId?: string;
+    editInline?: InlineEditor;
     request?: {
       id: string;
       view: NativeOfficeRequestView;
@@ -170,12 +175,26 @@ export class NativeOutputPreview {
       ready: boolean;
       serial: number;
       documentRequestSerial: number;
+      inlineAbort?: AbortController;
+      inlinePrepared?: boolean;
       retiring?: Promise<void>;
       requestId?: string;
       prompt?: string;
     };
   };
   async open(input: {
+    editInline?: InlineEditor;
+    localSlides?: LocalFilePreview;
+    deliverySlides?: (
+      hash: string,
+      signal: AbortSignal,
+      destination: string,
+    ) => Promise<
+      | (ReturnType<LocalFilePreview['startSlideSession']> & {
+          snapshot: { sourceHash: string; size: string };
+        })
+      | undefined
+    >;
     id: string;
     generation: number;
     target?: OutputFileTarget;
@@ -204,6 +223,7 @@ export class NativeOutputPreview {
       abort: new AbortController(),
       window: input.window,
       localHandleId: input.localHandleId,
+      editInline: input.editInline,
       localEditRequests: !!input.localHandleId && input.localEditRequests === true,
       pending: true,
       presentationRevision: 0,
@@ -251,6 +271,26 @@ export class NativeOutputPreview {
       const kind = officeKindFromMediaType(mediaType ?? '');
       active.officeKind = kind;
       const office = kind ? officePreviews[kind] : undefined;
+      const canRequestEdit = !!active.target || !!active.localEditRequests;
+      const canEditSlides = kind === 'powerpoint' && canRequestEdit;
+      let officeSource = source,
+        officeSize = Number(file.size);
+      let slides = canEditSlides
+        ? input.localSlides?.startSlideSession(active.abort.signal, active.sourceHash!)
+        : undefined;
+      if (canEditSlides && !slides && input.deliverySlides && /\.pptx$/i.test(file.name)) {
+        const destination = join(active.directory, 'workspace.pptx');
+        const delivery = await input
+          .deliverySlides(active.sourceHash!, active.abort.signal, destination)
+          .catch(() => undefined);
+        current();
+        slides = delivery;
+        if (delivery?.snapshot) {
+          officeSource = destination;
+          officeSize = Number(delivery.snapshot.size);
+          active.sourceHash = delivery.snapshot.sourceHash;
+        }
+      }
       let files: Resource[], entry: string;
       let hostedImageScript: string | undefined;
       let animatedGif = false;
@@ -263,10 +303,9 @@ export class NativeOutputPreview {
         | { mediaType: NativeImageDisplayMediaType; width: number; height: number }
         | undefined;
       if (office) {
-        if (BigInt(file.size) > BigInt(officePreviewSourceLimit))
-          throw Error('preview_office_source_budget');
+        if (officeSize > officePreviewSourceLimit) throw Error('preview_office_source_budget');
         const html = Buffer.from(
-          `<!doctype html><html lang="${nativeLocale()}" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-editable="${!!active.target || active.localEditRequests}"></div></body></html>`,
+          `<!doctype html><html lang="${nativeLocale()}" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-request-edit="${canRequestEdit}" data-editable="${canEditSlides}" data-save-original="${!!slides?.saveOriginal}"></div></body></html>`,
         );
         const path = join(active.directory, 'index.html');
         await writeFile(path, html, { flag: 'wx' });
@@ -280,9 +319,9 @@ export class NativeOutputPreview {
           },
           {
             path: office.source,
-            absolutePath: source,
+            absolutePath: officeSource,
             mimeType: 'application/octet-stream',
-            size: Number(file.size),
+            size: officeSize,
             sha256: active.sourceHash!,
           },
         ];
@@ -733,6 +772,42 @@ export class NativeOutputPreview {
           current();
           await world.evaluate(officePreviewZoomInstallScript());
           current();
+          if (canEditSlides) {
+            void showAudience(
+              (code) => world.evaluate(code),
+              active.abort.signal,
+              () => active.window.getBounds(),
+            ).catch(() => {});
+            const writeCopy = slideCopyWriter(
+              active.window,
+              file.name,
+              slides,
+              async () => {
+                await input.verifyAccess?.();
+              },
+              current,
+            );
+            const saveCopies = async () => {
+              while (!active.abort.signal.aborted) {
+                const data = await world.evaluate<string>('globalThis.kiteWaitForSlideCopy()');
+                current();
+                let status = 'failed';
+                try {
+                  status = await writeCopy(data);
+                } catch (error) {
+                  if ((error as NodeJS.ErrnoException).code === 'EEXIST') status = 'exists';
+                  if (error instanceof Error && error.message === 'local_preview_changed')
+                    status = 'changed';
+                }
+                current();
+                await world.evaluate(`globalThis.kiteSlideCopyResult(${JSON.stringify(status)})`);
+              }
+            };
+            void saveCopies().catch(() => {
+              if (this.active === active && !active.abort.signal.aborted)
+                this.close(active.id, 'interrupted');
+            });
+          }
         };
         return {
           kind: 'outputs.preview' as const,
@@ -1157,6 +1232,7 @@ export class NativeOutputPreview {
   ): Promise<void> {
     if (request.retiring) return request.retiring;
     request.ready = false;
+    request.inlineAbort?.abort();
     request.view.close();
     // Keep ownership while the exact controller serial is being released. A concurrent
     // read cannot create a new form in the acknowledgement gap.
@@ -1355,11 +1431,38 @@ export class NativeOutputPreview {
         active.latestRequestId = request.id;
         active.layout?.sync();
         const selection = request.context.selection!;
-        const label = officeSelectionLabel(selection);
+        let label = officeSelectionLabel(selection);
         try {
           if (active.frame)
             await this.runPreview(active, 'globalThis.kiteOfficeInputBlocked = true');
-          await view.open(active.nativeBounds ?? active.bounds, label);
+          if (selection.kind === 'powerpoint') {
+            const prepared = await this.runPreview(
+              active,
+              'globalThis.kitePrepareInline?.(...' +
+                JSON.stringify([selection.slide, selection.objectPath]) +
+                ')',
+            );
+            request.inlinePrepared = prepared === true;
+            const count = await this.runPreview<number>(
+              active,
+              'globalThis.kiteDeck?.selectionCount',
+            );
+            const cn = nativeLocale().startsWith('zh');
+            label +=
+              ' · ' +
+              (count
+                ? cn
+                  ? '已选 ' + count + ' 个对象'
+                  : count + ' selected'
+                : cn
+                  ? '当前页'
+                  : 'Current slide');
+          }
+          await view.open(
+            active.nativeBounds ?? active.bounds,
+            label,
+            active.officeKind === 'powerpoint',
+          );
           if (
             this.active !== active ||
             active.abort.signal.aborted ||
@@ -1390,6 +1493,33 @@ export class NativeOutputPreview {
         throw Error('preview_replaced');
       if (input.cancelled) {
         await this.retireRequest(active, request);
+      } else if (active.officeKind === 'powerpoint') {
+        const pending = input.pending;
+        if (input.stopped === request.serial) {
+          request.inlineAbort?.abort();
+          request.inlineAbort = undefined;
+        }
+        if (pending && !pending.draft && pending.serial > request.serial && pending.prompt.trim()) {
+          request.inlineAbort?.abort();
+          request.serial = pending.serial;
+          const controller = new AbortController();
+          request.inlineAbort = controller;
+          void runInlineEdit({
+            threadId: request.id,
+            serial: pending.serial,
+            view: request.view,
+            instruction: pending.prompt,
+            edit: request.inlinePrepared ? active.editInline : undefined,
+            signal: AbortSignal.any([active.abort.signal, controller.signal]),
+            current: () =>
+              this.active === active &&
+              active.request === request &&
+              !request.retiring &&
+              request.serial === pending.serial,
+            evaluate: (code) => this.runPreview(active, code),
+            cn: nativeLocale().startsWith('zh'),
+          });
+        }
       } else if (input.pending) {
         const pending = input.pending;
         if (
@@ -1507,7 +1637,11 @@ export class NativeOutputPreview {
     const active = this.active;
     return !!active && active.id === id && active.generation === generation && !active.target;
   }
-  async control(id: string, generation: number, command: OfficePreviewControl | ImageZoomControl) {
+  async control(
+    id: string,
+    generation: number,
+    command: OfficePreviewControl | ImageZoomControl | { kind: 'save-slide-copy' },
+  ) {
     const active = this.active;
     if (
       !active ||
@@ -1518,6 +1652,15 @@ export class NativeOutputPreview {
     )
       throw Error('preview_replaced');
     active.check?.();
+    if (command.kind === 'save-slide-copy') {
+      if (active.officeKind !== 'powerpoint' || active.request || Object.keys(command).length !== 1)
+        throw Error('preview_control_invalid');
+      const handled =
+        !!(active.target || active.localEditRequests) &&
+        (await this.runPreview(active, 'globalThis.kiteDeck?.saveAs()')) === true;
+      if (this.active !== active || active.abort.signal.aborted) throw Error('preview_replaced');
+      return { kind: 'outputs.preview.slideCopy' as const, handled };
+    }
     if (command.kind === 'image-zoom') {
       if ((!active.target && !active.localHandleId) || !active.hostedImage || !active.view)
         throw Error('preview_control_invalid');
@@ -1565,7 +1708,9 @@ export class NativeOutputPreview {
       command.kind !== 'zoom' &&
       !(
         active.localEditRequests &&
-        (command.kind === 'request-edit' || command.kind === 'locate-selection')
+        (command.kind === 'request-edit' ||
+          command.kind === 'locate-selection' ||
+          (active.officeKind === 'powerpoint' && command.kind === 'presentation'))
       )
     )
       throw Error('local_preview_readonly');

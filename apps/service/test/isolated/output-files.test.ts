@@ -26,7 +26,24 @@ import {
 import { prepareShellOutputCollection } from '../../../../packages/agent/src/jobs/output-collection';
 import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { startService } from '../../src';
+import { documentOrigin } from '../../src/configuration/document-origin';
 import { createOutputPreviews } from '../../src/output-previews';
+
+test(
+  'paired PPT delivery resolution exposes only the proven session-relative source on request',
+  () =>
+    verifyOutputFiles(
+      false,
+      {
+        name: '设计 演示.pptx',
+        bytes: Buffer.from('fixture'),
+        storedType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      },
+      false,
+      true,
+    ),
+  30000,
+);
 
 test(
   'real HTTP output stream and input preparation preserve exact source and edited work after ACK',
@@ -88,6 +105,7 @@ async function verifyOutputFiles(
     storedType: 'text/plain',
   },
   withGeneration = false,
+  slides = false,
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-office-http-')));
   const profile = { dataRoot: join(root, 'profile'), profile: 'test' },
@@ -111,7 +129,13 @@ async function verifyOutputFiles(
         context,
         { runtimeTemp, cleanup: () => removeRuntimeTempAsync(runtimeTemp) },
       );
-      const handle = { reference: {} };
+      const origin = slides
+        ? await documentOrigin(
+            `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input 'slides/${source.name}'`,
+            root,
+          )
+        : undefined;
+      const handle: JobHandle = { reference: origin ? { documentOrigin: origin } : {} };
       tasks.set(
         handle,
         new Promise((resolve, reject) => {
@@ -213,6 +237,7 @@ async function verifyOutputFiles(
   });
   const service = await startService({
     runtime,
+    desktopPaired: slides,
     outputPreviews: createOutputPreviews(runtime, paths.profilePath, 'owner'),
     profile: {
       dataRoot: profile.dataRoot,
@@ -300,6 +325,20 @@ async function verifyOutputFiles(
     }
     expect(page.items).toHaveLength(1);
     const target = page.items[0]!;
+    if (slides) {
+      const normal = await client.resolveOutputFile(target);
+      let proof: string | undefined;
+      const linked = await client.resolveOutputFile(target, {
+        slideOrigin: (value) => {
+          proof = value;
+        },
+      });
+      expect(normal).toEqual(linked);
+      expect(proof).toMatch(/^[a-f0-9]{64}\./);
+      expect(decodeURIComponent(proof!.slice(65))).toBe('slides/' + source.name);
+      expect(JSON.stringify(normal)).not.toContain('slides/');
+      return;
+    }
     const session = await store.getSession('s');
     const historyQuery = {
       storeId,

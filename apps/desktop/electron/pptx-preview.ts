@@ -9,6 +9,7 @@ import {
 } from '@aiden0z/pptx-renderer/browser';
 import { installRenderedOfficeInteraction } from './office-preview-interaction';
 import { fitOfficePages, startOfficePreview } from './office-preview-source';
+import { installShapeEditor } from './pptx-edit-dialog';
 
 const presentationNs = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 
@@ -81,5 +82,7 @@ startOfficePreview('presentation.pptx', async (root, bytes) => {
     anchorSlideObjects(handle.element, slide, errors);
   }
   fitOfficePages(root, pages);
-  installRenderedOfficeInteraction('powerpoint', root.dataset.editable === 'true');
+  installRenderedOfficeInteraction('powerpoint', root.dataset.requestEdit === 'true');
+  if (root.dataset.editable === 'true')
+    await installShapeEditor(root, bytes, parts, presentation, anchorSlideObjects);
 });

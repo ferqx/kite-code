@@ -171,8 +171,6 @@ export default {
   'lastActualContext': '上次實際輸入 {0}',
   'lastActualTotalTokens': '上次實際輸入 {0} / 總量 {1} tokens；下次估算未知',
   'lastActualInputTokens': '上次實際輸入 {0} tokens',
-  'previousContextEstimate': '上次估算{0}（待更新）',
-  'previousEstimatedTotalTokens': '上次估算 {0} / 總量 {1} tokens（待更新）',
   'contextTokenCounts': '{0} / {1} tokens',
   'contextBreakdownLocalEstimate': '各項為獨立本機估算，合計可能與實測基準總量不同。',
   'planReview': '計畫審核',

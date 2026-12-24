@@ -1640,9 +1640,18 @@ test('trajectory details keep as-of materials and exact replay cursor strings', 
 });
 
 test('file tabs deduplicate full Store Session file identity beyond eight tabs', async () => {
+  let allowLeave = true;
   let model!: SessionTabsModel;
   function Harness() {
-    model = useSessionTabs('outputs');
+    model = useSessionTabs(
+      'outputs',
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      () => allowLeave,
+    );
     return (
       <SessionTabs
         model={model}
@@ -1687,6 +1696,16 @@ test('file tabs deduplicate full Store Session file identity beyond eight tabs',
     expect(model.openFile({ ...target, fileId: 'ninth' }, 'report.docx')).toBe(true);
   });
   expect(model.tabs).toHaveLength(9);
+  allowLeave = false;
+  const editing = model.active;
+  await act(() => {
+    model.select(model.tabs[0]!.id);
+    model.closeTab(editing);
+    expect(model.openFile(target, 'report.docx')).toBe(false);
+  });
+  expect(model.active).toBe(editing);
+  expect(model.tabs).toHaveLength(9);
+  allowLeave = true;
   await act(() => {
     expect(model.openFile(target, 'report.docx')).toBe(true);
   });

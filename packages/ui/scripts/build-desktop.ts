@@ -76,6 +76,7 @@ const result = await Bun.build({
     join(source, 'index.ts'),
     join(source, 'messages.ts'),
     join(source, 'confirmation.ts'),
+    join(source, 'office-controls.tsx'),
     join(source, 'ImageGallery.tsx'),
     join(source, 'components/ui/dropdown-menu.tsx'),
     join(source, 'components/ui/select.tsx'),

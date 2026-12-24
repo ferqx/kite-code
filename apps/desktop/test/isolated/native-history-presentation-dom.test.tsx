@@ -123,6 +123,19 @@ test('message link retains its tab and re-admits the original source after sessi
       () => tab()?.textContent === 'missing.txt' && !!f.host.querySelector('.native-file-preview'),
     );
     expect(admission).toBe(1);
+    const preview = f.host.querySelector('.native-file-preview')!;
+    const message = f.host.querySelector('.agent-turn-final')!;
+    const viewport = f.host.querySelector('.conversation-viewport')!;
+    const text = message.textContent;
+    for (const loading of [true, false, true, false]) {
+      await f.refreshSelection(loading);
+      expect(f.host.querySelector('.native-file-preview') === preview).toBe(true);
+      expect(f.host.querySelector('.conversation-viewport') === viewport).toBe(true);
+      expect(f.host.querySelector('.agent-turn-final') === message).toBe(true);
+      expect(message.textContent).toBe(text);
+      expect(f.host.querySelector('.conversation-loading')).toBeNull();
+      expect(f.requests.filter((r) => r.method === 'localPreview.open')).toHaveLength(1);
+    }
     const tabId = tab()?.id.split('-trigger-')[1];
     expect(opens()[0]).not.toHaveProperty('expectedSourceIdentity');
     active = '';
@@ -147,6 +160,12 @@ test('message link retains its tab and re-admits the original source after sessi
       historyEpoch: 0,
     });
     expect(opens()[1]!.viewSelection).not.toBe(opens()[0]!.viewSelection);
+    const restored = f.host.querySelector('.native-file-preview')!;
+    await f.refreshSelection(true);
+    expect(restored.isConnected).toBe(true);
+    await f.refreshSelection(false);
+    expect(restored.isConnected).toBe(true);
+    expect(opens()).toHaveLength(2);
     expect(
       f.requests.some((r) => r.method === 'localPreview.open' && r.handleId === 'handle-2'),
     ).toBe(true);

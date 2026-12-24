@@ -3,6 +3,7 @@ import { AgentClient as AgentClientCore } from './client/core';
 
 export type AgentClient = Pick<
   AgentClientCore,
+  | 'editInline'
   | 'traceExtensions'
   | 'serverInfo'
   | 'lastAppliedCursor'

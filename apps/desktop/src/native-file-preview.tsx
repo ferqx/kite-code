@@ -99,7 +99,27 @@ function FilePreview(props: Props) {
               : undefined;
           },
           onAction: async (action) => {
-            if (action === 'save') return props.onSave(file);
+            if (action === 'save') {
+              const previewId = preview.current;
+              if (office === 'powerpoint' && status === 'ready' && previewId) {
+                const saved = await bridge.request({
+                  method: 'outputs.preview.control',
+                  previewId,
+                  generation: props.generation,
+                  control: { kind: 'save-slide-copy' },
+                });
+                if (
+                  preview.current !== previewId ||
+                  (saved &&
+                    'kind' in saved &&
+                    saved.kind === 'outputs.preview.slideCopy' &&
+                    'handled' in saved &&
+                    saved.handled)
+                )
+                  return;
+              }
+              return props.onSave(file);
+            }
             if (action === 'github') return;
             return bridge.request({
               method: 'outputs.openWith',
@@ -114,6 +134,7 @@ function FilePreview(props: Props) {
   // Only this attempt’s verified output can become a whole-file draft.
   const failedOfficeFile =
     office &&
+    office !== 'powerpoint' &&
     fileRead?.retry === retry &&
     typeof status === 'object' &&
     !status.sourceUnavailable &&
@@ -187,6 +208,7 @@ function FilePreview(props: Props) {
       previewId,
       file.name,
       unavailable,
+      () => setRetry((value) => value + 1),
     );
     let reading = false;
     const submitted = new Set<string>();
@@ -258,7 +280,11 @@ function FilePreview(props: Props) {
             setPresentation(result.interaction.presentation);
           if (result.interaction.zoom !== undefined) setZoom(result.interaction.zoom);
           const request = result.interaction.inlineRequest;
-          if (request && !submitted.has(request.requestId)) {
+          if (
+            request &&
+            request.context.selection?.kind !== 'powerpoint' &&
+            !submitted.has(request.requestId)
+          ) {
             submitted.add(request.requestId);
             if (
               result.interaction.previewId !== previewId ||
@@ -407,6 +433,7 @@ function FilePreview(props: Props) {
           source={localize('sourceRun', { 0: String(file.ownerRunId) })}
           pdf={office === 'pdf'}
           powerpoint={office === 'powerpoint'}
+          slideEditor={status === 'ready' && interaction?.slideEditor !== false}
           excel={
             office === 'excel'
               ? {
@@ -421,7 +448,13 @@ function FilePreview(props: Props) {
           zoom={zoom}
           presentation={presentation}
           onZoom={(value) => void control({ kind: 'zoom', value })}
-          onPresentation={() => void control({ kind: 'presentation', value: !presentation })}
+          onPresentation={(mode) =>
+            void control({
+              kind: 'presentation',
+              value: !presentation,
+              ...(mode === 'first' ? { first: true } : {}),
+            })
+          }
           onSave={() => props.onSave(file)}
           actions={actions}
         />

@@ -8,6 +8,7 @@ export * from './events';
 export * from './evidence';
 export * from './file-preview-format';
 export * from './identity';
+export * from './inline-ai';
 export * from './input-budget';
 export * from './integrity';
 export * from './presentation';

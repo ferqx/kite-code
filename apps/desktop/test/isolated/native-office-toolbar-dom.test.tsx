@@ -39,6 +39,31 @@ test('Office surfaces use application tokens without dark-only fallback colors',
   expect(css).not.toMatch(/var\([^)]*,\s*#/);
 });
 
+test('only an active slide editor shares its row with the file controls', () => {
+  for (const [powerpoint, presentation, editor, shared] of [
+    [true, false, true, true],
+    [true, true, true, false],
+    [true, false, false, false],
+    [false, false, true, false],
+  ] as const) {
+    const markup = renderToStaticMarkup(
+      <NativeOfficeToolbar
+        name="review.pptx"
+        source="file"
+        powerpoint={powerpoint}
+        slideEditor={editor}
+        presentation={presentation}
+        ready
+        zoom="fit"
+        onZoom={() => {}}
+        onPresentation={() => {}}
+      />,
+    );
+    expect(markup.includes('data-slide-editor="true"')).toBe(shared);
+    expect(markup.includes('data-align="end"')).toBe(powerpoint);
+  }
+});
+
 test('Office toolbar renders shared compact controls with neutral actions and accessible states', async () => {
   const dom = new JSDOM(
     renderToStaticMarkup(
@@ -287,6 +312,27 @@ test('Read-only Office keeps source selections, viewport movement and late-resul
     await act(async () => {
       await new Promise((r) => setTimeout(r, 250));
     });
+    // PPT uses the isolated editor and must not forward a stale request to chat.
+    expect(prompts).toEqual([]);
+    expect(edits).toHaveLength(0);
+    expect(document.querySelector('.native-office-toolbar[data-slide-editor]')).not.toBeNull();
+    inlineRequest = undefined;
+    const slideSelection = selection;
+    selection = {
+      kind: 'word',
+      start: { path: '/body/p[1]', offset: 0 },
+      end: { path: '/body/p[1]', offset: 5 },
+      text: 'Hello',
+    };
+    await render('title.docx');
+    inlineRequest = {
+      requestId: 'document-request',
+      prompt: '精简选中标题',
+      context: { sourceHash: 'a'.repeat(64), selection },
+    };
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 250));
+    });
     expect(prompts).toEqual(['精简选中标题']);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 250));
@@ -299,6 +345,8 @@ test('Read-only Office keeps source selections, viewport movement and late-resul
     expect(document.body.textContent).not.toContain('预览回执暂时不可用');
     expect(edits[0]).toEqual({ sourceHash: 'a'.repeat(64), selection });
     expect(edits[0]).not.toHaveProperty('editor');
+    selection = slideSelection;
+    await render();
     await act(async () =>
       (document.querySelector('[aria-label="另存为"]') as HTMLButtonElement).click(),
     );

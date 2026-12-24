@@ -239,6 +239,13 @@ export function useMessagePresentation(
     }
     return parsed.get(model);
   }
+  const messageReadAvailable =
+    !!selection &&
+    !selection.viewLoading &&
+    historyState.phase === 'complete' &&
+    !directory?.unavailable;
+  // ConversationActivity independently gates all reads while retaining the open image.
+  const imageSourceAvailable = messageReadAvailable || workspaceView.refreshingPreview;
   const renderNativeAttachments: NonNullable<SessionPageProps['renderMessageAttachments']> = (
     model,
   ) => {
@@ -312,12 +319,7 @@ export function useMessagePresentation(
         message={message}
         openFile={outputFiles.openUpload}
         localFileReferences={state.localFileReferences}
-        readAvailable={
-          !!currentMessage &&
-          !selection.viewLoading &&
-          historyState.phase === 'complete' &&
-          !directory?.unavailable
-        }
+        readAvailable={!!currentMessage && imageSourceAvailable}
       />
     );
   };
@@ -325,11 +327,6 @@ export function useMessagePresentation(
     selection && directory?.storeId === selection.storeId && !directory.unavailable
       ? directory.workspaces.find(({ id }) => id === selection.session.workspaceId)?.rootUri
       : undefined;
-  const messageReadAvailable =
-    !!selection &&
-    !selection.viewLoading &&
-    historyState.phase === 'complete' &&
-    !directory?.unavailable;
   const editBlockReason = useMemo(() => {
     if (!messageReadAvailable) return displayText('activity', 'chatHistoryUnavailableWaitForItTo');
     if (executionUnconfirmed)
@@ -1334,9 +1331,7 @@ export function useMessagePresentation(
             images={images}
             readAvailable={
               readOpen &&
-              !selection.viewLoading &&
-              historyState.phase === 'complete' &&
-              !directory?.unavailable &&
+              imageSourceAvailable &&
               toolFactsById.has(model.id) &&
               !toolMessages.pendingMessageIds.has(model.id)
             }
@@ -1386,6 +1381,7 @@ export function useMessagePresentation(
     selection?.session.workspaceId,
     selection?.permissionUnavailable,
     selection?.viewLoading,
+    workspaceView.refreshingPreview,
     directory?.unavailable,
     selection?.canReadModelOutput,
     selection?.canReadWebSearchEvidence,

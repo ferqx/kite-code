@@ -47,9 +47,9 @@ function Fixture() {
             setZoom(value);
             record(`zoom:${value}`);
           }}
-          onPresentation={() => {
+          onPresentation={(mode) => {
             setPresentation(!presentation);
-            record('presentation');
+            record(mode ?? 'presentation');
           }}
           onSave={() => record('save')}
         />

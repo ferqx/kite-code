@@ -70,14 +70,67 @@
   gap: 8px;
 }
 .native-preview-toolbar {
+  --ui-icon-size: 13px;
   align-self: center;
   width: max-content;
   max-width: calc(100% - 8px);
   margin: 6px auto;
   white-space: nowrap;
 }
+.native-preview-toolbar [data-slot="button"],
+.native-preview-toolbar [data-slot="select-trigger"] {
+  font-size: 13px;
+}
+.native-office-toolbar .native-slide-play {
+  height: 32px;
+}
+.native-office-toolbar .native-slide-actions {
+  gap: 0;
+  border-radius: 999px;
+  background: var(--field-background);
+}
+.native-slide-actions:has(.native-slide-play[aria-pressed="false"]:enabled):is(:hover, :has([aria-expanded="true"])) {
+  background: var(--field-focus-background);
+}
+.native-office-toolbar .native-slide-actions > :is(.native-slide-play[aria-pressed="false"], [data-slot="select-trigger"]) {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.native-office-toolbar .native-slide-actions [data-slot="select-trigger"] {
+  position: relative;
+  height: 32px;
+  width: 28px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.native-slide-actions [data-slot="select-trigger"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  height: 14px;
+  background: var(--border);
+  width: 1px;
+  pointer-events: none;
+}
+.native-office-toolbar .native-slide-play svg {
+  width: 13px;
+  height: 13px;
+}
+@container office-preview (max-width: 360px) {
+  .native-office-toolbar .native-slide-play {
+    width: 32px;
+    padding: 0;
+  }
+  .native-office-toolbar .native-slide-play span {
+    display: none;
+  }
+  .native-office-toolbar, .native-office-toolbar .native-preview-capsule {
+    gap: 4px;
+  }
+}
 /* Zoom paints its own single surface, matching the other file controls. */
-.native-preview-toolbar [data-slot="select-trigger"]:hover:not(:disabled) {
+.native-preview-toolbar [data-slot="select-trigger"]:not(.native-slide-actions *):hover:not(:disabled) {
   background: var(--field-focus-background);
 }
 .native-preview-toolbar [data-slot="select-trigger"]:focus-visible {
@@ -88,12 +141,63 @@
   align-self: flex-end;
   margin-inline: 4px 6px;
 }
+/* Only the editable PPT iframe reserves this 44px strip. Keep the interactive
+   surface limited to the actual controls so the editor receives left clicks. */
+.native-preview-toolbar[data-slide-editor] {
+  position: relative;
+  z-index: 1;
+  height: 32px;
+  margin-inline: auto 8px;
+  max-width: calc(100% - 56px);
+}
+.native-preview-toolbar[data-slide-editor] + .native-file-preview-viewport {
+  margin-top: -44px;
+}
+@container office-preview (max-width: 560px) {
+  .native-preview-toolbar[data-slide-editor],
+  .native-preview-toolbar[data-slide-editor] fieldset {
+    gap: 4px;
+  }
+  .native-preview-toolbar[data-slide-editor] .native-slide-play {
+    width: 32px;
+    padding: 0;
+  }
+  .native-preview-toolbar[data-slide-editor] .native-slide-play span {
+    display: none;
+  }
+  .native-preview-toolbar[data-slide-editor] .native-preview-capsule > [data-slot="select-trigger"] {
+    width: 76px;
+    padding-inline: 8px;
+  }
+}
+@container office-preview (max-width: 304px) {
+  .native-preview-toolbar[data-slide-editor] .native-preview-file-actions .native-preview-open-trigger {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
+  .native-preview-toolbar[data-slide-editor] .native-preview-open-trigger .pill-select-label {
+    display: none;
+  }
+}
+@container office-preview (max-width: 272px) {
+  .native-preview-toolbar[data-slide-editor] .native-preview-capsule > [data-slot="select-trigger"] {
+    width: 48px;
+    justify-content: center;
+    padding-inline: 2px;
+  }
+  .native-preview-toolbar[data-slide-editor] .native-preview-capsule > [data-slot="select-trigger"] svg {
+    display: none;
+  }
+}
 .native-office-status {
   padding: 4px 12px;
   font-size: 12px;
   flex-shrink: 0;
 }
 .native-excel-readonly {
+  --ui-icon-size: 13px;
   display: flex;
   align-items: center;
   flex: none;
@@ -111,7 +215,7 @@
   min-height: 0;
   height: 26px;
   padding: 0 5px;
-  font: 500 12px / 1 var(--font-mono);
+  font: 500 13px / 1 var(--font-mono);
 }
 .native-excel-value {
   display: flex;

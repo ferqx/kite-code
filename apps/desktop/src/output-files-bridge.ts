@@ -129,6 +129,7 @@ export type OfficePreviewInteraction = {
   inlineRequest?: OfficeInlineRequest;
   requestOpen?: boolean;
   presentation?: boolean;
+  slideEditor?: boolean;
   zoom?: number | 'fit';
 };
 export type LocalOfficePreviewInteraction = Omit<OfficePreviewInteraction, 'target'> & {
@@ -147,7 +148,7 @@ export type OfficePreviewControl =
   | { kind: 'locate-selection'; selectionSerial: number }
   | { kind: 'zoom'; value: number | 'fit' }
   | { kind: 'slide'; value: number }
-  | { kind: 'presentation'; value: boolean };
+  | { kind: 'presentation'; value: boolean; first?: boolean };
 /** Display lineage from the authenticated original carrier. Never a new output owner. */
 export type NativeOutputSource = {
   sessionId: string;
@@ -238,7 +239,7 @@ export type NativeOutputRequest =
       method: 'outputs.preview.control';
       generation: number;
       previewId: string;
-      control: OfficePreviewControl | ImageZoomControl;
+      control: OfficePreviewControl | ImageZoomControl | { kind: 'save-slide-copy' };
     }
   | {
       method: 'outputs.office.preview';
@@ -338,6 +339,7 @@ export type NativeOutputResult =
       pdf: { page: number; totalPages: number; mediaType: 'image/png'; data: string };
     }
   | { kind: 'outputs.preview.imageZoom'; zoom: ImageZoomState }
+  | { kind: 'outputs.preview.slideCopy'; handled: boolean }
   | { kind: 'outputs.info'; file: OutputFileSummary }
   | { kind: 'outputs.page'; page: OutputFilesPage }
   | { kind: 'outputs.saved'; cancelled: boolean }

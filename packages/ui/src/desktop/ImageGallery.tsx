@@ -20,7 +20,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useConversationReadActive } from '../conversation-activity';
+import { useConversationActivity } from '../conversation-activity';
 import { NativeButton } from './components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from './components/ui/dialog';
 import { Spinner } from './components/ui/spinner';
@@ -142,14 +142,14 @@ function sameGroup(before: readonly GroupImageIdentity[], images: readonly Image
 
 /** One controlled gallery belongs to one draft, user message or tool-result group. */
 export function ImageGallery(props: ImageGalleryProps) {
-  const readActive = useConversationReadActive();
+  const { readActive, retainGallery } = useConversationActivity();
   const gated = useReadGate();
   const previousScope = useRef(props.scopeKey);
   const previousGroup = useRef(groupIdentity(props.images));
   const groupChanged = !sameGroup(previousGroup.current, props.images);
   const scopeChanged = previousScope.current !== props.scopeKey;
   const index = props.images.findIndex((image) => image.id === props.selectedId);
-  const permitted = !props.disabled && readActive && !gated;
+  const permitted = !props.disabled && (readActive || !!retainGallery) && !gated;
   const visible = permitted && !scopeChanged && !groupChanged && index >= 0;
   const current = useRef({ scope: props.scopeKey, permitted });
   current.current = { scope: props.scopeKey, permitted };
@@ -174,6 +174,7 @@ export function ImageGallery(props: ImageGalleryProps) {
       key={props.scopeKey}
       {...props}
       index={index}
+      paused={!readActive}
       canRestoreFocus={() => current.current.permitted && current.current.scope === props.scopeKey}
     />
   );
@@ -182,9 +183,10 @@ export function ImageGallery(props: ImageGalleryProps) {
 function GalleryPresentation({
   images,
   index,
+  paused,
   onSelectedIdChange,
   canRestoreFocus,
-}: ImageGalleryProps & { index: number; canRestoreFocus: () => boolean }) {
+}: ImageGalleryProps & { index: number; paused: boolean; canRestoreFocus: () => boolean }) {
   const image = images[index]!;
   const load = image.source?.load;
   const src = image.source?.src;
@@ -197,8 +199,11 @@ function GalleryPresentation({
   const status =
     matching && loaded?.failed ? 'error' : matching && (loaded?.blob || url) ? 'ready' : 'loading';
 
+  // Keep an already displayed URL alive. Pending reads and navigation wait for readmission.
+  const waiting = paused && status === 'loading';
   // biome-ignore lint/correctness/useExhaustiveDependencies: Selection and retry must reset even for shared source primitives.
   useLayoutEffect(() => {
+    if (waiting) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
     setLoaded({ id: image.id, load, src });
@@ -228,7 +233,7 @@ function GalleryPresentation({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [image.id, load, src, retry, nativePresentation]);
+  }, [image.id, load, src, retry, nativePresentation, waiting]);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -248,7 +253,9 @@ function GalleryPresentation({
       sourceKey={retry}
       src={url}
       blob={matching ? loaded?.blob : undefined}
-      onRetry={() => setRetry((value) => value + 1)}
+      onRetry={() => {
+        if (!paused) setRetry((value) => value + 1);
+      }}
       canRestoreFocus={canRestoreFocus}
     />
   );

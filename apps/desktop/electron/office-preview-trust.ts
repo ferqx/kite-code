@@ -94,6 +94,10 @@ export function readOfficeDescription(
     if (kind !== 'powerpoint' || typeof item.presentation !== 'boolean') return fail();
     result.presentation = item.presentation;
   }
+  if (item.slideEditor !== undefined) {
+    if (kind !== 'powerpoint' || typeof item.slideEditor !== 'boolean') return fail();
+    result.slideEditor = item.slideEditor;
+  }
   if (item.zoom !== undefined) {
     if (
       !kind ||

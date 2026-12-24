@@ -1,4 +1,7 @@
+import { OfficeButton, OfficePdfPage } from '@kite-ai/ui/desktop/office-controls';
 import spinnerCss from '@kite-ai/ui/desktop/spinner.css' with { type: 'text' };
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { PdfSelection } from '../src/output-files-bridge';
 import { installPageRail } from './document-page-rail';
 import { isolatedOfficeDocumentCss } from './isolated-preview-chrome';
@@ -34,14 +37,14 @@ export function pdfPreviewHtml(pages: number) {
     ${isolatedOfficeDocumentCss}
     body{margin:0;background:var(--office-background);color:var(--office-foreground);font:13px var(--office-font)}
     nav{overflow-x:hidden;overflow-y:auto;box-sizing:border-box;padding:8px 4px;background:var(--office-background)}
-    nav button{position:relative;display:block;box-sizing:border-box;width:100%;max-width:96px;padding:4px;margin:0 0 8px;border:1px solid transparent;border-radius:6px;background:var(--office-card);color:inherit}
+    nav button{font:13px var(--office-font);cursor:pointer;position:relative;display:block;box-sizing:border-box;width:100%;max-width:96px;padding:4px;margin:0 0 8px;border:1px solid transparent;border-radius:6px;background:var(--office-card);color:inherit}
     nav button:hover{background:var(--office-hover)}
     nav button[aria-current=true]{border-color:var(--office-muted);background:var(--office-selected)}
     nav img{display:block;width:100%;height:110px;object-fit:contain}
     main{padding:16px;overflow:auto}.page{position:relative;width:fit-content;margin:auto}main img{display:block;max-width:none;background:white}.text{position:absolute;inset:0;overflow:hidden;line-height:1}.text span{position:absolute;white-space:pre;transform-origin:0 0;color:transparent;cursor:text}.text ::selection{background:#4094ff66}.region{position:absolute;pointer-events:none;border:1px solid #4285f4;background:#4285f422;box-sizing:border-box}
-    .request{position:fixed;z-index:5;border:1px solid var(--office-border);border-radius:8px;background:var(--office-card);color:var(--office-foreground);padding:6px 10px;box-shadow:0 2px 8px #0002;font:12px var(--office-font)}
+    .request{position:fixed;z-index:5}
     p{padding:12px}
-    </style><nav aria-label="${nativeText('pdfPreviewPages')}">${Array.from({ length: pages }, (_, i) => `<button type="button" data-page="${i + 1}" aria-label="${nativeText('previewPage', { n: i + 1 })}"><img loading="lazy" src="page-${i + 1}.png" alt=""><span>${i + 1}</span></button>`).join('')}</nav><main><p role="status"></p>${loader}<div class="page"><img alt="${nativeText('page', { n: 1 })}"><div class="text" title="${nativeText('selectTextOrArea')}" aria-label="${nativeText('pdfTextAndAreaSelection')}"></div><div class="region" hidden></div></div></main><button class="request" hidden type="button">${nativeText('requestChanges')}</button>`;
+    </style><nav aria-label="${nativeText('pdfPreviewPages')}">${Array.from({ length: pages }, (_, i) => renderToStaticMarkup(createElement(OfficePdfPage, { page: i + 1, label: nativeText('previewPage', { n: i + 1 }) }))).join('')}</nav><main><p role="status"></p>${loader}<div class="page"><img alt="${nativeText('page', { n: 1 })}"><div class="text" title="${nativeText('selectTextOrArea')}" aria-label="${nativeText('pdfTextAndAreaSelection')}"></div><div class="region" hidden></div></div></main>${renderToStaticMarkup(createElement(OfficeButton, { className: 'request kite-office-request-trigger', variant: 'ghost', size: 'xs', hidden: true }, nativeText('requestChanges')))}`;
 }
 const pdfLabels = () => ({
   page: nativeText('page'),
@@ -115,9 +118,10 @@ function installPdf(labels: ReturnType<typeof pdfLabels>, railInstaller: typeof 
       width: 0,
       height: 0,
     };
-    trigger.style.left = `${Math.max(4, Math.min(innerWidth - 90, x))}px`;
-    trigger.style.top = `${Math.max(4, Math.min(innerHeight - 32, y))}px`;
     trigger.hidden = request !== 0;
+    if (trigger.hidden) return;
+    trigger.style.left = `${Math.max(4, Math.min(document.documentElement.clientWidth - trigger.offsetWidth - 4, x))}px`;
+    trigger.style.top = `${Math.max(4, Math.min(document.documentElement.clientHeight - trigger.offsetHeight - 4, y))}px`;
   };
   const draw = () => {
     text.replaceChildren();

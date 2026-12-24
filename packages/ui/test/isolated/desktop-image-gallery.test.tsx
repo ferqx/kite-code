@@ -10,6 +10,7 @@ const dom = new JSDOM('<!doctype html><div id="root"></div><button id="outside">
   url: 'http://localhost',
   pretendToBeVisual: true,
 });
+Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
 Object.assign(dom.window.Range.prototype, {
   getBoundingClientRect: () => new dom.window.DOMRect(),
   getClientRects: () => [],

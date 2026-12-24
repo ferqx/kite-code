@@ -233,7 +233,39 @@ try {
             JSON.stringify({ overlap: [a, b], kind, width }),
           );
         }
+      if (kind === 'pptx') {
+        const group = page.locator('.native-slide-actions');
+        const play = group.locator('.native-slide-play');
+        const menu = group.locator('[data-slot="select-trigger"]');
+        const left = await play.boundingBox();
+        const right = await menu.boundingBox();
+        assert.ok(left && right && Math.abs(left.x + left.width - right.x) < 0.1);
+        const surface = () => group.evaluate((el) => getComputedStyle(el).backgroundColor);
+        await page.mouse.move(1, 100);
+        const idle = await surface();
+        await play.hover();
+        const hover = await surface();
+        assert.notEqual(hover, idle);
+        for (const dx of [-1, 0, 1, 14]) {
+          await page.mouse.move(right.x + dx, right.y + right.height / 2);
+          assert.equal(await surface(), hover);
+        }
+        for (const control of [play, menu]) {
+          assert.equal(
+            await control.evaluate((el) => getComputedStyle(el).backgroundColor),
+            'rgba(0, 0, 0, 0)',
+          );
+        }
+      }
       if (width === 240 && kind === 'pptx') {
+        await page.getByRole('combobox', { name: '演示…' }).click();
+        const current = page.getByRole('option', { name: /从当前页开始/ });
+        await current.waitFor();
+        assert.equal(await page.getByRole('option', { name: /演讲者备注/ }).count(), 0);
+        const option = await current.boundingBox();
+        assert.ok(option && option.x >= 0 && option.x + option.width <= width);
+        await current.click();
+        await page.getByRole('button', { name: '退出放映', exact: true }).click();
         await page.getByRole('button', { name: '放映', exact: true }).click();
         const stop = page.getByRole('button', { name: '退出放映', exact: true });
         await stop.waitFor();
@@ -275,7 +307,7 @@ try {
     }
     const events = JSON.parse((await page.locator('#events').textContent()) ?? '[]') as string[];
     assert.deepEqual(events, [
-      ...(kind === 'pptx' ? ['presentation', 'presentation'] : []),
+      ...(kind === 'pptx' ? ['current', 'presentation', 'presentation', 'presentation'] : []),
       'zoom:2',
       'save',
       ...(kind === 'pptx' ? ['presentation', 'presentation'] : []),

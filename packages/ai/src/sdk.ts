@@ -9,6 +9,7 @@ import {
   InvalidPromptError,
   jsonSchema,
   type LanguageModel,
+  Output,
   type ModelMessage as SdkMessage,
   stepCountIs,
   streamText,
@@ -548,9 +549,13 @@ export function createSdkModelAdapter(options: {
         ? deepSeekBindings.get(model)?.binding()
         : undefined;
     },
+    structuredMode(id) {
+      const model = models.get(id);
+      return model && typeof model === 'object' ? structuredModes.get(model) : undefined;
+    },
     nativeWebSearchCapability,
     describeRequest,
-    async *stream(request, { signal, session }) {
+    async *stream(request, { signal, session, promptCacheKey }) {
       signal.throwIfAborted();
       const model = models.get(request.modelId);
       if (!model) throw new Error('model_not_bound');
@@ -628,7 +633,11 @@ export function createSdkModelAdapter(options: {
           inputSchema: jsonSchema(definition.inputSchema),
           // Responses normalizes omitted strict into required properties. Preserve
           // optional arguments; the Agent still validates and authorizes each call.
-          ...(rawBinding === undefined ? {} : { strict: false }),
+          ...(definition.strict === true
+            ? { strict: true }
+            : rawBinding === undefined
+              ? {}
+              : { strict: false }),
         });
       }
       if (search)
@@ -683,12 +692,19 @@ export function createSdkModelAdapter(options: {
               })
             : model,
           ...settings,
+          ...(request.responseSchema
+            ? { output: Output.object({ schema: jsonSchema(request.responseSchema) }) }
+            : {}),
           ...(sessionId ? { headers: { 'session-id': sessionId } } : {}),
           ...(binding
             ? {
                 providerOptions: {
                   openai: {
                     store: false,
+                    ...(promptCacheKey && officialSearchBindings.has(model as object)
+                      ? { promptCacheKey }
+                      : {}),
+                    ...(request.tools.some((t) => t.strict) ? { parallelToolCalls: false } : {}),
                     include: ['reasoning.encrypted_content'],
                     ...(native?.required && !automaticSearch ? { maxToolCalls: 4 } : {}),
                     ...(reasoningEffort === undefined
@@ -1052,6 +1068,8 @@ export function createSdkModelAdapter(options: {
   };
 }
 
+const structuredModes = new WeakMap<object, 'strict-tool' | 'schema' | 'tool'>();
+
 /** Host-only binding. Secrets are retained by the Provider closure, never ModelRequest. */
 export function createCompatibleModelBinding(options: {
   baseURL: string;
@@ -1096,6 +1114,11 @@ export function createCompatibleModelBinding(options: {
   const omitAuthorization =
     !options.apiKey &&
     !Object.keys(options.headers ?? {}).some((key) => key.toLowerCase() === 'authorization');
+  const structuredChat =
+    options.name === 'openai' &&
+    protocol === 'chat-completions' &&
+    /^https:\/\/api\.openai\.com\/v1\/?$/.test(options.baseURL) &&
+    /^(gpt-4o-mini|gpt-4o-2024-(08|11)|gpt-4\.1|gpt-5|o[34])(-|\.|$)/.test(options.modelId);
   const official =
     options.name === 'openai' &&
     protocol === 'responses' &&
@@ -1195,6 +1218,7 @@ export function createCompatibleModelBinding(options: {
           },
         })
       : createOpenAICompatible({
+          supportsStructuredOutputs: structuredChat,
           baseURL: options.baseURL,
           name: options.name ?? 'compatible',
           apiKey: options.apiKey,
@@ -1259,6 +1283,10 @@ export function createCompatibleModelBinding(options: {
       ),
     );
   if (official) officialSearchBindings.add(model);
+  if (official) structuredModes.set(model, 'strict-tool');
+  else if (structuredChat) structuredModes.set(model, 'schema');
+  else if (protocol === 'responses' || options.name === 'deepseek')
+    structuredModes.set(model, 'tool');
   if (
     (official || (identity && options.baseURL === CODEX_BASE_URL)) &&
     supportsResponsesToolSearch(options.modelId)

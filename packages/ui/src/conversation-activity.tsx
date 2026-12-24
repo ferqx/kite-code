@@ -12,6 +12,7 @@ export type ConversationResourceRetention = {
 };
 type ConversationActivity = {
   readActive: boolean;
+  retainGallery?: boolean;
   /** Interact with the verified text already displayed by the admitted tree. */
   localActive?: boolean;
   resume: number;

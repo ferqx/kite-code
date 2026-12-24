@@ -1,5 +1,6 @@
 import {
   Button,
+  ButtonGroup,
   Select,
   SelectContent,
   SelectItem,
@@ -7,7 +8,8 @@ import {
   SelectValue,
   Textarea,
 } from '@kite-ai/ui/desktop';
-import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+import { displayText, useLanguage, useTranslation } from '@kite-ai/ui/desktop/messages';
+import { PreviewIcon } from '@kite-ai/ui/desktop/office-controls';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -21,13 +23,6 @@ import type { PreviewMenuOption } from './native-preview-menu-bridge';
 import type { OfficeExcelSelectionView, OfficeSelection } from './output-files-bridge';
 import './native-office-toolbar.css';
 
-const iconPaths = {
-  edit: 'm15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15v5Z',
-  save: 'M12 3v12m-4-4 4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3',
-  play: 'm8 4 12 8-12 8Z',
-  stop: 'M6 6h12v12H6z',
-  down: 'm6 9 6 6 6-6',
-};
 const officeZoomOptions = [
   {
     value: 'fit',
@@ -37,22 +32,6 @@ const officeZoomOptions = [
   },
   ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((zoom) => ({ value: String(zoom), label: `${zoom * 100}%` })),
 ];
-
-function PreviewIcon({ name }: { name: keyof typeof iconPaths }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.65"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={iconPaths[name]} />
-    </svg>
-  );
-}
 
 export function NativePreviewZoomSelect({
   label,
@@ -141,13 +120,14 @@ export function NativePreviewZoomSelect({
   );
 }
 
-/** Renderer chrome stays in normal flow, above (never layered over) the native document. */
+/** The slide editor reserves the right side of its header for the host's file actions. */
 export function NativePreviewToolbar(props: {
   name: string;
   title?: string;
   description?: string;
   reading?: ReactNode;
   align?: 'end';
+  slideEditor?: boolean;
   editLabel?: string;
   onEdit?: () => void;
   onSave?: () => void;
@@ -163,6 +143,7 @@ export function NativePreviewToolbar(props: {
       aria-label={uiText('previewToolbar', [props.name])}
       aria-description={props.description}
       data-align={props.align}
+      data-slide-editor={props.slideEditor || undefined}
       title={props.title}
     >
       {props.reading && (
@@ -259,12 +240,13 @@ export function NativeOfficeToolbar(props: {
   source: string;
   pdf?: boolean;
   powerpoint: boolean;
+  slideEditor?: boolean;
   excel?: ExcelContext;
   ready: boolean;
   zoom: number | 'fit';
   presentation: boolean;
   onZoom: (zoom: number | 'fit') => void;
-  onPresentation: () => void;
+  onPresentation: (mode?: 'first' | 'current') => void;
   onSave?: () => void;
   actions?: NativePreviewActions;
 }) {
@@ -291,6 +273,10 @@ export function NativeOfficeToolbar(props: {
     setExpandedSerial(null);
     expandButton.current?.focus();
   };
+  const lang = useLanguage();
+  const labels = lang.startsWith('zh')
+    ? ['演示', '从头开始', '从当前页开始']
+    : ['Present', 'From beginning', 'From current slide'];
   const playLabel = props.presentation ? uiText('endSlideshow') : uiText('present');
   const description = props.pdf
     ? uiText('readOnlyPdfPreview')
@@ -303,7 +289,8 @@ export function NativeOfficeToolbar(props: {
         title={`${props.source}。${description}`}
         onSave={props.onSave}
         actions={props.actions}
-        align={props.excel ? 'end' : undefined}
+        align={props.excel || props.powerpoint ? 'end' : undefined}
+        slideEditor={props.powerpoint && props.slideEditor && !props.presentation}
         reading={
           <>
             <NativePreviewZoomSelect
@@ -315,18 +302,47 @@ export function NativeOfficeToolbar(props: {
               options={officeZoomOptions}
             />
             {props.powerpoint && (
-              <Button
-                size="icon"
-                variant={props.presentation ? 'secondary' : 'outline'}
-                className="rounded-full"
-                disabled={!props.ready}
-                aria-label={playLabel}
-                title={playLabel}
-                aria-pressed={props.presentation}
-                onClick={props.onPresentation}
-              >
-                <PreviewIcon name={props.presentation ? 'stop' : 'play'} />
-              </Button>
+              <ButtonGroup className="native-slide-actions" aria-label={labels[0]}>
+                <Button
+                  size="sm"
+                  variant={props.presentation ? 'secondary' : 'plain'}
+                  className="rounded-full native-slide-play"
+                  disabled={!props.ready}
+                  aria-label={playLabel}
+                  title={props.presentation ? playLabel : playLabel + ' (Ctrl+Alt+↵)'}
+                  aria-pressed={props.presentation}
+                  onClick={() => props.onPresentation()}
+                >
+                  <PreviewIcon name={props.presentation ? 'stop' : 'play'} />
+                  <span>{props.presentation ? playLabel : labels[0]}</span>
+                </Button>
+                {!props.presentation && (
+                  <Select
+                    value=""
+                    disabled={!props.ready}
+                    onValueChange={(mode) => {
+                      if (mode === 'first' || mode === 'current') props.onPresentation(mode);
+                    }}
+                  >
+                    <SelectTrigger
+                      aria-label={labels[0] + '…'}
+                      className="rounded-full w-7 px-1 justify-center"
+                    >
+                      <span className="sr-only">{labels[0]}</span>
+                    </SelectTrigger>
+                    <SelectContent align="end" className="max-w-[calc(100vw-12px)]">
+                      {(['first', 'current'] as const).map((mode, i) => (
+                        <SelectItem key={mode} value={mode} className="text-[13px]">
+                          <span className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                            {labels[i + 1]}
+                            <kbd className="opacity-60">{['F5', 'Shift+F5'][i]}</kbd>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </ButtonGroup>
             )}
           </>
         }

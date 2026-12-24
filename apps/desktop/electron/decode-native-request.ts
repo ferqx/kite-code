@@ -208,7 +208,9 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   }
   if (method === 'outputs.preview.control') {
     const control = record(input.control);
-    if (control.kind === 'image-zoom') validateImageZoom(control as ImageZoomControl);
+    if (control.kind === 'save-slide-copy') {
+      if (Object.keys(control).length !== 1) throw Error('invalid_native_request');
+    } else if (control.kind === 'image-zoom') validateImageZoom(control as ImageZoomControl);
     else if (control.kind === 'reference-marks')
       officeReferenceScript(control as import('../src/output-files-bridge').OfficeReferenceControl);
     else

@@ -3,6 +3,7 @@ import type { Message } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ConversationActivityContext } from '../../../../packages/ui/src/conversation-activity';
 import { ConversationCache } from '../../../../packages/ui/src/desktop/ConversationCache';
 import { ConversationCacheCost } from '../../../../packages/ui/src/desktop/conversation-cache-cost';
 import type { NativeBridge, NativeRequest, NativeResult } from '../../src/native-bridge';
@@ -209,7 +210,7 @@ async function fixture(nativeHost = false) {
     until,
     measured: () => until(() => costs.size > 0 && [...costs].every((cost) => !!cost.snapshot())),
     peak: () => peak,
-    async renderGenerated(count: number, available = true) {
+    async renderGenerated(count: number, available = true, refreshing = false) {
       const rows = Array.from({ length: count }, (_, index) => ({
         id: `receipt-${index}`,
         role: 'tool' as const,
@@ -220,28 +221,32 @@ async function fixture(nativeHost = false) {
       await act(async () =>
         root.render(
           <NativeImageGalleryProvider>
-            <div className="conversation-viewport">
-              <GeneratedImageSwitcher
-                messages={rows}
-                render={({ id }) => (
-                  <NativeUserImages
-                    bridge={bridge}
-                    previews={previews}
-                    generation={1}
-                    viewSelection={1}
-                    historyEpoch={0}
-                    readAvailable={available}
-                    images={[
-                      {
-                        name: `${id}.png`,
-                        reference: { hash, size: String(bytes.length), mediaType: 'image/png' },
-                      },
-                    ]}
-                    message={{ id, sessionId: 'session', role: 'tool', content: '' } as Message}
-                  />
-                )}
-              />
-            </div>
+            <ConversationActivityContext
+              value={{ readActive: available && !refreshing, retainGallery: refreshing, resume: 0 }}
+            >
+              <div className="conversation-viewport">
+                <GeneratedImageSwitcher
+                  messages={rows}
+                  render={({ id }) => (
+                    <NativeUserImages
+                      bridge={bridge}
+                      previews={previews}
+                      generation={1}
+                      viewSelection={1}
+                      historyEpoch={0}
+                      readAvailable={available}
+                      images={[
+                        {
+                          name: `${id}.png`,
+                          reference: { hash, size: String(bytes.length), mediaType: 'image/png' },
+                        },
+                      ]}
+                      message={{ id, sessionId: 'session', role: 'tool', content: '' } as Message}
+                    />
+                  )}
+                />
+              </div>
+            </ConversationActivityContext>
           </NativeImageGalleryProvider>,
         ),
       );
@@ -261,6 +266,7 @@ async function fixture(nativeHost = false) {
         childHandle?: string;
         historyEpoch?: number;
         sourceRevision?: string;
+        refreshing?: boolean;
       } = {},
     ) {
       const sessionId = cacheIdentity ?? `session-${viewSelection}`;
@@ -336,7 +342,13 @@ async function fixture(nativeHost = false) {
                 identity={cacheIdentity}
                 loading={!available}
                 visible
-                cache={{ scope: 'window', revision: '0', readActive: available }}
+                cache={{
+                  scope: 'window',
+                  revision: '0',
+                  readActive: available && !options.refreshing,
+                  interactive: available,
+                  retainGallery: options.refreshing,
+                }}
               >
                 {content}
               </ConversationCache>
@@ -476,6 +488,48 @@ test('image metadata failures provide a retry without repeated reads and do not 
     await f.release();
     await f.until(() => !!f.host.querySelector('img'));
     expect(f.urls).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('same-session refresh keeps the original open and defers gallery navigation until reads resume', async () => {
+  const f = await fixture();
+  try {
+    const render = (refreshing: boolean) =>
+      f.render(1, true, 1, 'a', { imageCount: 2, tool: true, refreshing });
+    const opens = () => f.calls.filter((r) => r.method === 'input.image.open');
+    await render(false);
+    await f.intersect(true);
+    for (const index of [1, 2]) {
+      await f.until(() => opens().length === index);
+      await f.release();
+      await f.until(() => f.host.querySelectorAll('img').length === index);
+    }
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('.image-gallery-trigger')!.click(),
+    );
+    await f.until(() => opens().length === 3);
+    await f.release();
+    await f.until(() => f.blobs.length === 3);
+    const dialog = f.document.querySelector('.image-gallery-dialog')!;
+    for (const refreshing of [true, false, true]) {
+      await render(refreshing);
+      expect(dialog.isConnected).toBe(true);
+      expect(f.revoked).not.toContain(f.urls[2]!);
+      expect(opens()).toHaveLength(3);
+    }
+    await act(async () =>
+      f.document.querySelector<HTMLButtonElement>('[aria-label="下一张图片"]')!.click(),
+    );
+    expect(opens()).toHaveLength(3);
+    await render(false);
+    await f.until(() => opens().length === 4);
+    await f.release();
+    await f.until(() => f.blobs.length === 4);
+    expect(dialog.isConnected).toBe(true);
+    await f.render(1, false, 2, 'b');
+    expect(dialog.isConnected).toBe(false);
   } finally {
     await f.close();
   }
@@ -860,6 +914,12 @@ test('generated originals share one Native viewer but each selection uses its ow
     await f.release();
     await f.until(() => f.nativeStates.at(-1)?.image.status === 'ready');
     expect(f.nativeStates.at(-1)).toMatchObject({ sessionId, selectedId: '1' });
+    const presentations = f.nativeStates.length;
+    await f.renderGenerated(3, true, true);
+    await f.renderGenerated(3);
+    expect(f.nativeClosed).toHaveLength(0);
+    expect(f.nativeStates).toHaveLength(presentations);
+    expect(opens()).toHaveLength(4);
     expect(f.calls.filter((r) => r.method === 'input.image.read')).toHaveLength(2);
     await f.nativeAction({ sessionId, type: 'close' });
     expect(f.host.querySelector('[aria-pressed="true"]')?.getAttribute('aria-label')).toContain(

@@ -1,4 +1,4 @@
-/** Trusted document chrome shared by Word, PowerPoint and PDF; serialize into the isolated world. */
+/** Vertical navigation shared by Word and PDF; serialize into the isolated world. */
 export function installPageRail(rail: HTMLElement, presenting: () => boolean = () => false) {
   rail.classList.add('kite-page-rail');
   rail.tabIndex = 0;

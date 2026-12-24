@@ -276,7 +276,6 @@ export default {
   'filePickerNotLoadedQuitAndReopen':
     '파일 선택기가 로드되지 않았습니다. 앱을 완전히 종료하고 다시 여세요.',
   'couldNotAddFileTryAgain': '파일 추가 실패. 다시 시도하세요.',
-  'loadingCacheUsage': '캐시 사용량 불러오는 중',
   'noCacheUsageData': '캐시 사용량 데이터 없음',
   'cacheHitRateTokens': '캐시 적중률 {0}%, {1} / {2} 토큰',
   'chooseFiles': '파일 선택',
@@ -287,9 +286,7 @@ export default {
   'messageReferences': '이 메시지의 참조',
   'remove': '{0} {1} 제거',
   'composerContextUsage': '컨텍스트 사용량 {0}',
-  'loadingContextUsage': '컨텍스트 사용량 불러오는 중',
   'contextUsageUnknown': '컨텍스트 사용량 알 수 없음',
-  'previousEstimatedContext': '이전 컨텍스트 추정 {0} (업데이트 대기), {1}',
   'lastActualContextUsage': '이전 실제 입력 사용률',
   'nextContextEstimateUsage': '다음 요청 컨텍스트 추정',
   'lastActualContextUnavailable': '이전 실제 입력 {0}; 다음 추정 없음; {1}',

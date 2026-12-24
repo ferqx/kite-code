@@ -613,6 +613,7 @@ export function useSessionTabs(
   restoreKey?: string,
   browserPending = false,
   closeFile?: (target: SessionFileTarget) => void,
+  beforeFileLeave?: () => boolean,
 ): SessionTabsModel {
   const uiText = useTranslation('activity');
 
@@ -786,8 +787,17 @@ export function useSessionTabs(
       return { ...value, tabs: value.tabs.map((item) => (item === tab ? updated : item)) };
     });
   };
+  const canSelect = (id?: string) => {
+    const { selected, tabs } = latest.current;
+    return (
+      selected === id ||
+      !tabs.some((tab) => tab.id === selected && tab.kind === 'file') ||
+      beforeFileLeave?.() !== false
+    );
+  };
   const select = (id: string) => {
     if (!latest.current.tabs.some((tab) => tab.id === id && inTabStrip(tab))) return;
+    if (!canSelect(id)) return;
     intent.current++;
     update((value) => ({ ...value, selected: id }));
   };
@@ -809,6 +819,7 @@ export function useSessionTabs(
       return false;
     // Restore dismissed siblings too, so they remain accessible after a task
     // moves to a second page. Only the exact card target becomes selected.
+    if (!canSelect(id)) return false;
     const restored = current.tabs.map((tab) => {
       if (tab.kind !== 'browser' || !tab.background || tab.browser?.task?.turnId !== turnId)
         return tab;
@@ -836,6 +847,7 @@ export function useSessionTabs(
     )
       return;
     intent.current++;
+    if (!canSelect()) return;
     const tab = newBrowserTab(forMessageLinks);
     update((value) => ({ ...value, tabs: [...value.tabs, tab], selected: tab.id }));
     return tab.id;
@@ -847,7 +859,9 @@ export function useSessionTabs(
         tab.kind === 'browser' && !tab.background && tab.id.startsWith(messageBrowserTabPrefix),
     );
     if (!tab) return addBrowser(true);
-    select(tab.id);
+    if (!canSelect(tab.id)) return;
+    intent.current++;
+    update((value) => ({ ...value, selected: tab.id }));
     return tab.id;
   };
   const openChild = (target: SessionChildTarget, title: string, childAgentIdentity?: string) => {
@@ -857,6 +871,7 @@ export function useSessionTabs(
         (pending.current || latest.current.restoring || latest.current.restoreIssue))
     )
       return false;
+    if (!canSelect()) return false;
     const tabs = latest.current.tabs;
     const id = `child-${JSON.stringify([target.sessionId, target.executionId ?? null])}`;
     const existing = tabs.find((tab) => tab.id === id);
@@ -899,6 +914,12 @@ export function useSessionTabs(
           : target.fileId;
     const id = `file-${JSON.stringify([target.storeId, target.sessionId, fileKey])}`;
     const existing = latest.current.tabs.find((tab) => tab.id === id);
+    const replacing =
+      existing?.kind === 'file' &&
+      'handleId' in existing.target &&
+      'handleId' in target &&
+      existing.target.handleId !== target.handleId;
+    if (!canSelect(replacing ? undefined : id)) return false;
     intent.current++;
     const tab: SessionTab = {
       id,
@@ -906,13 +927,7 @@ export function useSessionTabs(
       target,
       title: title.trim().slice(0, 80) || uiText('files'),
     };
-    if (
-      existing?.kind === 'file' &&
-      'handleId' in existing.target &&
-      'handleId' in target &&
-      existing.target.handleId !== target.handleId
-    )
-      closeFile?.(existing.target);
+    if (replacing) closeFile?.(existing.target);
     update((value) => ({
       ...value,
       tabs: existing
@@ -926,6 +941,7 @@ export function useSessionTabs(
   };
   const openShell = (executionId: string, title: string) => {
     if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
+    if (!canSelect()) return false;
     const id = `shell-${executionId}`;
     const tab: SessionTab = {
       id,
@@ -946,6 +962,7 @@ export function useSessionTabs(
     title: string,
   ) => {
     if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
+    if (!canSelect()) return false;
     intent.current++;
     update((value) => ({
       ...value,
@@ -966,6 +983,7 @@ export function useSessionTabs(
     const active = strip.some((tab) => tab.id === selected) ? selected : (strip[0]?.id ?? '');
     const index = tabs.findIndex((tab) => tab.id === id);
     if (index < 0 || !inTabStrip(tabs[index]!)) return;
+    if (active === id && !canSelect()) return;
     const remaining = tabs.filter((tab) => tab.id !== id);
     const visible = remaining.filter(inTabStrip);
     const successor =

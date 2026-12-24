@@ -76,7 +76,7 @@ export async function documentOrigin(
 
 async function originalPath(
   runtime: Provenance,
-  scope: DocumentScope,
+  scope: Pick<DocumentScope, 'workspace' | 'expectedStoreId'>,
   sessionId: string,
   item: Version,
 ) {
@@ -130,6 +130,20 @@ async function originalPath(
   )
     throw Error('document_origin_unverified');
   return { path, root: proof?.root ?? (await rootKey(scope.workspace)) };
+}
+
+// The desktop independently checks its session root and the actual file. Never
+// expose the workspace path or infer provenance from a matching display name.
+export async function slideOriginHeader(
+  runtime: Provenance,
+  scope: Pick<DocumentScope, 'workspace' | 'expectedStoreId'>,
+  sessionId: string,
+  item: Version,
+) {
+  if (!/\.pptx$/i.test(item.name)) return;
+  const { path, root } = await originalPath(runtime, scope, sessionId, item);
+  const encoded = encodeURIComponent(path.split(sep).join('/'));
+  return encoded.length <= 4096 ? root + '.' + encoded : undefined;
 }
 
 export async function localDocument(

@@ -126,7 +126,7 @@ async function buildNativeApp(
   if (process.platform === 'win32') privateDirectory(outdir);
   else await mkdir(outdir, { recursive: true });
   const root = resolve(import.meta.dir, '..');
-  await buildOfficePreviews(outdir);
+  await buildOfficePreviews(outdir, !!development);
   const imageDisplayAsset = await buildImageDisplay(outdir);
   await writeFile(join(outdir, 'app-icon.ico'), await readFile(join(root, 'app-icon.ico')));
   if (process.platform === 'darwin') {
@@ -245,6 +245,7 @@ function windowsBuildCloseUnknown(error: unknown): boolean {
   return (
     error instanceof Error &&
     (error.message === 'windows_path_security_denied' ||
+      error.message === 'terminal_build_close_unconfirmed' ||
       /(?:close|release|acquire).*?(?:unknown|failed)/u.test(error.message) ||
       (error instanceof AggregateError && error.errors.some(windowsBuildCloseUnknown)) ||
       windowsBuildCloseUnknown(error.cause))
@@ -477,6 +478,17 @@ export async function buildNativeCandidate(input: {
       writeFileSync(join(root, 'native-manifest.json'), manifestBytes, { mode: 0o644, flag: 'wx' });
     for (const pin of resources.pins) pin.verify?.();
     succeeded = verifyNativeRuntimeBundle(root);
+    if (terminal.manifest.electronRuntime) {
+      const { verifyRuntimeDependencies } = await import('../../../scripts/runtime-dependencies');
+      await verifyRuntimeDependencies({
+        executable: join(root, entries.electron),
+        agent: join(
+          terminalOutput,
+          nodeAdapter === 'desktop' ? 'code' : 'node_modules',
+          '@kite-ai/agent',
+        ),
+      });
+    }
   } catch (error) {
     failed = true;
     failure = error;

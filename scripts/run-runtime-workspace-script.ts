@@ -1,7 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { buildNodeDevelopmentEntrypoints } from './development/node-runtime';
+import {
+  buildNodeDevelopmentEntrypoints,
+  developmentElectronExecutable,
+} from './development/node-runtime';
+import { verifyRuntimeDependencies } from './runtime-dependencies';
 import { UNIFIED_WORKSPACES } from './runtime-workspaces';
 
 const supportedScripts = new Set(['build', 'test', 'typecheck']);
@@ -41,7 +45,14 @@ export async function runWorkspaceScript(root: string, args: readonly string[]):
     if (exitCode !== 0) return exitCode;
   }
 
-  if (scriptName === 'build') await buildNodeDevelopmentEntrypoints(root);
+  if (scriptName === 'build') {
+    await buildNodeDevelopmentEntrypoints(root);
+    await verifyRuntimeDependencies({
+      executable: developmentElectronExecutable(root),
+      agent: join(root, 'packages/agent/dist'),
+      loader: join(root, 'dist/node-development/node-workspaces.js'),
+    });
+  }
   console.log(`\n[workspace] ${scriptName} passed for ${UNIFIED_WORKSPACES.length} workspaces`);
 
   return 0;

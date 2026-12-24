@@ -1,5 +1,9 @@
 # Client
 
+[resolveOutputFile](src/client/session-input.ts) 的可选 slideOrigin 回调仅供配对桌面请求 PPTX 来源提示。回调缺失时沿用普通交付查询，不改变返回对象。来源提示须由宿主结合执行根、会话和文件版本核实。
+
+[AgentClient.editInline](src/client/core.ts) 只向已连接的本机配对服务请求局部编辑。独立校验 Store、连接代际、取消信号与返回目标，不使用主会话 submit。成功时可从 x-kite-inline-cache 读取成对的缓存命中与输入 Token 数，缺失时不推算。返回值区分纯文字回答、澄清问题和选区变更数组。失败时解析标准 Problem 并保留错误码，让预览区区分无改动、结果无效、超时和模型不可用。
+
 [公开入口](src/index.ts)保留导出。[客户端实例](src/client/core.ts)持有连接上下文。按请求定位[目录与文件](src/client/directory-and-files.ts)、[输入](src/client/session-input.ts)、[历史](src/client/history.ts)、[会话管理](src/client/session-management.ts)或[权限与恢复](src/client/permissions-and-recovery.ts)。
 
 [createWorkspace](src/client/permissions-and-recovery.ts) 在用户主动添加项目时可携带 projectCommandId，首次仅信任项目。内部登记、恢复和后台工作应省略此字段。

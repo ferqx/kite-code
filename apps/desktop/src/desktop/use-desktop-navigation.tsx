@@ -19,6 +19,7 @@ import type { DirectorySessionDialog } from '../native-directory-session-dialog'
 import { useNativeSessionPermissionChoice } from '../native-full-permission-confirmation';
 import { nativeInputErrorText } from '../native-input';
 import { nativeInputFileIntent } from '../native-input-file-intent';
+import { confirmSlideLeave } from '../native-office-frame';
 import { rememberPlanMode } from '../native-plan-mode';
 import { isProjectlessWorkspace, projectlessDraftWorkspace } from '../native-projectless';
 import { nativeReadDeadline } from '../native-read-deadline';
@@ -1171,6 +1172,7 @@ export function useDesktopNavigation(
         clearOpenedSidebarUnread(sessionId);
       return;
     }
+    if (!confirmSlideLeave()) return;
     const currentWorktree =
       firstRef.current?.worktree &&
       firstRef.current.creation.sessionId === sessionId &&

@@ -11,6 +11,7 @@ import {
 import { NativeChildDetail } from '../native-child-detail';
 import { nativeChildReadingAvailable } from '../native-environment';
 import { NativeMessageText } from '../native-message-text';
+import { confirmSlideLeave } from '../native-office-frame';
 import { NativeExecutionResultRead } from '../native-result';
 import { NativeTrajectory } from '../native-trajectory';
 import { NativeWorkspaceChanges, NativeWorkspaceChangesPreview } from '../native-workspace-changes';
@@ -35,7 +36,6 @@ export function sessionPanelProps(
     preparing,
     state,
     settingsOpen,
-    cachedComposer,
     bridge,
     generation,
     agentBrowserRequest,
@@ -85,7 +85,6 @@ export function sessionPanelProps(
     summaryEnvironmentBranch,
     openSummaryFolder,
     displayedContextUsage,
-    contextUsageLoading,
     summaryChanges,
     summaryWorktrees,
     setWorktreeChoice,
@@ -371,6 +370,7 @@ export function sessionPanelProps(
       );
     },
     closeFile: outputFiles.closeFile,
+    beforeFileLeave: confirmSlideLeave,
     renderTurnOutputs: (turn) => (
       <>
         <VisualTurn turnId={turn.turnId} />
@@ -395,7 +395,6 @@ export function sessionPanelProps(
               }
               onOpenFolder={openSummaryFolder}
               context={displayedContextUsage}
-              contextPending={contextUsageLoading || (!displayedSelection && !cachedComposer)}
               {...summaryChanges}
               changeRows={summaryWorktrees?.map((row) => ({
                 ...row,

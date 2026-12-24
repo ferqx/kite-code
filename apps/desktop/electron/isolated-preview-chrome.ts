@@ -24,6 +24,12 @@ export const isolatedPreviewChromeCss = `${desktopFontsCss}
   font: 13px/1.4 var(--office-font);
   color: var(--office-foreground);
 }
+.kite-office-preview-document [data-slot="button"]{font-size:13px}
+.kite-office-preview-document [data-slot="button"] > .button-label{pointer-events:none}
+.kite-office-context-menu{padding:4px;border:1px solid var(--office-border);border-radius:8px;background:var(--office-card);color:var(--office-foreground);box-shadow:0 2px 8px light-dark(rgb(0 0 0 / 10%),rgb(0 0 0 / 30%))}.kite-office-context-menu>button{display:block;border:0;border-radius:4px;padding:6px 12px;background:transparent;color:inherit;cursor:pointer}.kite-office-context-menu>button:hover,.kite-office-context-menu>button:focus-visible{background:var(--office-hover);outline:1px solid var(--office-border)}body .kite-office-context-menu,body .kite-office-context-menu>button{font:13px var(--office-font)!important}
+.kite-office-request-trigger{max-width:calc(100vw - 8px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid var(--office-border);border-radius:8px;padding:6px 10px;background:var(--office-card);color:var(--office-foreground);box-shadow:0 1px 6px light-dark(rgb(0 0 0 / 6%),rgb(0 0 0 / 28%));cursor:pointer;font:500 13px/18px var(--office-font)}
+.kite-office-request-trigger:hover{background:color-mix(in srgb,var(--office-foreground) 5%,var(--office-card))}.kite-office-request-trigger:active{background:color-mix(in srgb,var(--office-foreground) 9%,var(--office-card))}
+.kite-office-request-trigger:focus-visible,.kite-thumbnail-button:focus-visible,.xlsx-tabs button:focus-visible,nav button[data-page]:focus-visible{outline:1px solid var(--office-foreground);outline-offset:-2px}
 @media (prefers-color-scheme: dark) {
   .kite-office-chrome, .kite-file-preview-chrome, .kite-office-preview-document {
     --office-hover: rgb(255 255 255 / 5%);

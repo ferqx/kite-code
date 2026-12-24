@@ -1,6 +1,15 @@
-import { createHash } from 'node:crypto';
-import { cpSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
+import { verifySqliteEngineAsset } from '@kite-ai/agent/sqlite-engine';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import {
   buildNodeSqliteEngine,
@@ -16,15 +25,27 @@ function hasDirectory(path: string): boolean {
 }
 
 function hasEngineFiles(directory: string): boolean {
-  return (
-    hasDirectory(directory) &&
-    nodeSqliteEngineFiles().every((name) => {
-      const stat = lstatSync(join(directory, name), { throwIfNoEntry: false });
-      if (!stat) return false;
-      if (!stat.isFile()) throw Error('sqlite_engine_asset_invalid');
-      return true;
-    })
-  );
+  if (
+    !(
+      hasDirectory(directory) &&
+      nodeSqliteEngineFiles().every((name) => {
+        const stat = lstatSync(join(directory, name), { throwIfNoEntry: false });
+        if (!stat) return false;
+        if (!stat.isFile()) throw Error('sqlite_engine_asset_invalid');
+        return true;
+      })
+    )
+  )
+    return false;
+  try {
+    const { manifestSha256 } = JSON.parse(
+      readFileSync(join(directory, 'engine-selection.json'), 'utf8'),
+    );
+    verifySqliteEngineAsset({ root: directory, manifestSha256 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Fill missing files in the new Service generation without writing to the workspace build. */
@@ -45,6 +66,8 @@ export async function prepareDesktopSqliteEngine(
     return;
   }
 
+  if (existsSync(cachedEngine) && !hasEngineFiles(cachedEngine))
+    renameSync(cachedEngine, join(cache, 'invalid-' + randomUUID()));
   process.stdout.write('[desktop:dev] Building the SQLite engine.\n');
   await buildNodeSqliteEngine(agentOutput);
   const staged = mkdtempSync(join(cache, 'desktop-node-'));
@@ -54,7 +77,7 @@ export async function prepareDesktopSqliteEngine(
       renameSync(staged, cachedEngine);
     } catch (error) {
       // Another startup may have published first. Our generation already owns its engine.
-      if (!hasDirectory(cachedEngine)) throw error;
+      if (!hasEngineFiles(cachedEngine)) throw error;
     }
   } finally {
     rmSync(staged, { recursive: true, force: true });

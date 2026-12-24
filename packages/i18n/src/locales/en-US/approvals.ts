@@ -182,8 +182,6 @@ export default {
   'lastActualContext': 'Last actual input {0}',
   'lastActualTotalTokens': 'Last actual input {0} / {1} tokens; next estimate unavailable',
   'lastActualInputTokens': 'Last actual input {0} tokens',
-  'previousContextEstimate': 'Previous estimate {0} (updating)',
-  'previousEstimatedTotalTokens': 'Previous estimate {0} / {1} total tokens (updating)',
   'contextTokenCounts': '{0} / {1} tokens',
   'contextBreakdownLocalEstimate':
     'Category values are independent local estimates; they need not add up to the measured total.',

@@ -5,6 +5,7 @@ import {
   AttachmentMedia,
   AttachmentTitle,
   Button,
+  ConversationActivityContext,
   GeneratedImageGalleryContext,
   ImageGallery,
   type ImageGalleryItem,
@@ -580,8 +581,9 @@ export function NativeUserImages(props: Props) {
   const generatedGroup = visibleImages?.length === 1 ? group : undefined;
   const registerOriginal = generatedGroup?.register;
   const revokeOriginal = generatedGroup?.revoke;
-  const readActive = useConversationReadActive();
+  const { readActive, retainGallery } = useContext(ConversationActivityContext);
   const readAvailable = props.readAvailable && readActive;
+  const galleryAvailable = props.readAvailable && (readActive || !!retainGallery);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Displayed thumbnails may survive a read recalibration. Full originals may not.
   const scopeKey = JSON.stringify([
@@ -670,9 +672,9 @@ export function NativeUserImages(props: Props) {
     [props.bridge, props.previews, scopeKey, originalScope, onOriginalScopeRejected],
   );
   useLayoutEffect(() => {
-    if (!registerOriginal || !readAvailable) return;
+    if (!registerOriginal || !galleryAvailable) return;
     return registerOriginal(props.message.id, galleryImages[0]!);
-  }, [registerOriginal, props.message.id, galleryImages, readAvailable]);
+  }, [registerOriginal, props.message.id, galleryImages, galleryAvailable]);
   return (
     <>
       <MessageAttachments
@@ -747,7 +749,7 @@ export function NativeUserImages(props: Props) {
           selectedId={selectedId}
           onSelectedIdChange={setSelectedId}
           scopeKey={scopeKey}
-          disabled={!readAvailable}
+          disabled={!galleryAvailable}
         />
       )}
     </>

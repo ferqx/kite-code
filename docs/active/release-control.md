@@ -24,6 +24,8 @@ Windows Beta 与本机共用安装包构建入口准备并校验固定的 Zstand
 
 ## 当前发行与源身份
 
+Electron Node 的 [Terminal 构建](../../scripts/release/terminal-bundle.ts)和 [Native 构建](../../apps/desktop/scripts/build-native.ts)在最终候选清单验证通过后，使用候选实际 Electron 和随包 Agent 执行[共用运行验证](../../scripts/runtime-dependencies.ts)。桌面专用内层目录随外层 Native 一起验证。生产不采信开发缓存里的通过记录。验证在隔离临时目录中检查 SQLite、原生文件、受管 Shell 及其停止与清理、跨命令暂存、PPTX 创建、PDF 和图片处理、网页提取、MCP Schema、Git Worker 协议拒绝、浏览器执行器就绪与守护程序语法。缺失依赖或执行失败阻止构建成功，原清单、签名、安装、`release:verify` 和 `release:smoke` 资格要求保持。
+
 桌面开发入口和新建 Terminal、Native 候选使用 Electron 自带的 Node。独立 Terminal 带完整 Electron，Native 的窗口、配套 Service、权限辅助进程和组合包的 CLI 复用外层 Electron。依赖准备、构建、测试以及仓库内的 `bun run release:*` 管理命令继续使用 Bun。已安装的 `kite maintenance` 和普通 CLI 由选中候选的 Electron Node 执行，安装运行无需另装 Bun 或 Node。 [Native 发行 owner](../../apps/desktop/docs/native-release.md) · [迁移取舍](../../.agents/notes/implemented/architecture/2026-11-29-electron-node-runtime.md)
 
 安装、CLI 登记、发布冒烟和回退只接收 Electron Node 候选。旧 Bun 清单保留供离线核验和受管卸载。切换边界调整前，macOS 本机已验证同 schema 的 Bun 与 Electron Node 安装切换和冷回退。固定 Bun 前驱资格用例在 `bun.lock` 校验处中止，这一历史失败在迁移前提交 `882feda01` 也可复现。 [当前准入决定](../../.agents/notes/implemented/architecture/2026-11-29-electron-node-release-boundary.md)

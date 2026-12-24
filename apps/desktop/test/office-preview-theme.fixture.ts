@@ -1,5 +1,18 @@
 import assert from 'node:assert/strict';
-import { nativeTheme, type WebFrameMain, webContents } from 'electron';
+import { nativeTheme, type WebContents, type WebFrameMain, webContents } from 'electron';
+
+export async function verifyOfficeScrollbar(frame: WebFrameMain | WebContents, selector: string) {
+  const actual = await frame.executeJavaScript(`(()=>{
+    if(matchMedia('(forced-colors:active)').matches)return null;
+    const el=document.querySelector(${JSON.stringify(selector)});
+    return [getComputedStyle(el).scrollbarWidth,
+      getComputedStyle(el,'::-webkit-scrollbar').width,
+      getComputedStyle(el,'::-webkit-scrollbar-button').display,
+      getComputedStyle(el,'::-webkit-scrollbar-track').backgroundColor];
+  })()`);
+  if (actual !== null)
+    assert.deepEqual(actual, ['auto', '8px', 'none', 'rgba(0, 0, 0, 0)'], selector);
+}
 
 /** Use Main's production theme mechanism on an already opened, visible iframe. */
 export async function verifyOfficePreviewTheme(

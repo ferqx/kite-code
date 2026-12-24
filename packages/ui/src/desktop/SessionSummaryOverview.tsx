@@ -160,13 +160,7 @@ function SummaryChangeRow({
   );
 }
 
-const ContextSummary = memo(function ContextSummary({
-  context,
-  contextPending,
-}: {
-  context?: ContextUsage;
-  contextPending?: boolean;
-}) {
+const ContextSummary = memo(function ContextSummary({ context }: { context?: ContextUsage }) {
   const uiText = useTranslation('activity');
   const usage = describeContextUsage(context);
   const { capacity, meterValue } = usage;
@@ -182,7 +176,7 @@ const ContextSummary = memo(function ContextSummary({
       breakdown.messages !==
       context?.totalInputTokens;
   return (
-    <section className="summary-overview-section" aria-busy={contextPending || undefined}>
+    <section className="summary-overview-section">
       <h3>
         {uiText(
           context?.forecastUnavailable
@@ -202,9 +196,7 @@ const ContextSummary = memo(function ContextSummary({
         {meterValue !== undefined && (
           <meter
             aria-label={uiText('contextUsage')}
-            aria-valuetext={
-              usage.forecastUnavailable || usage.previousEstimate ? usage.label : usage.percentage
-            }
+            aria-valuetext={usage.forecastUnavailable ? usage.label : usage.percentage}
             min={0}
             max={capacity}
             value={meterValue}
@@ -260,7 +252,6 @@ export function SessionSummaryOverview({
   environment,
   onOpenFolder,
   context,
-  contextPending,
   changes,
   changesError,
   changesPending,
@@ -270,7 +261,6 @@ export function SessionSummaryOverview({
   environment?: { location?: string; project?: string; path?: string; branch?: string };
   onOpenFolder?: () => void;
   context?: ContextUsage;
-  contextPending?: boolean;
   changes?: SummaryChanges;
   changesError?: boolean;
   changesPending?: boolean;
@@ -336,7 +326,7 @@ export function SessionSummaryOverview({
           </ul>
         </section>
       )}
-      <ContextSummary context={context} contextPending={contextPending} />
+      <ContextSummary context={context} />
       {(changeRows?.length || changes?.repository) && (
         <section className="summary-overview-section" aria-busy={changesPending || undefined}>
           <h3>{uiText('changes')}</h3>

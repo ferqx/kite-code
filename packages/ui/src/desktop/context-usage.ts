@@ -30,11 +30,7 @@ export function formatContextPercentage(fraction: number, locale = currentLangua
   return percentFormat(locale).format(fraction);
 }
 
-export function describeContextUsage(
-  usage?: ContextUsage,
-  loading?: boolean,
-  locale = currentLanguage(),
-) {
+export function describeContextUsage(usage?: ContextUsage, locale = currentLanguage()) {
   const forecastUnavailable = usage?.forecastUnavailable === true;
   const input = forecastUnavailable ? usage?.lastActualInput?.inputTokens : usage?.totalInputTokens;
   const modelWindow = usage?.contextWindowTokens;
@@ -51,8 +47,6 @@ export function describeContextUsage(
     used !== undefined && capacity !== undefined ? Math.min(used, capacity) : undefined;
   const fillPercentage =
     meterValue !== undefined && capacity !== undefined ? (meterValue / capacity) * 100 : undefined;
-  const previousEstimate =
-    !forecastUnavailable && usage?.previousEstimate === true && used !== undefined;
   const lastActual = usage?.lastActualInput?.inputTokens;
   const lastActualDescription =
     lastActual !== undefined &&
@@ -71,23 +65,15 @@ export function describeContextUsage(
     meterValue,
     fillPercentage,
     percentage,
-    previousEstimate,
     forecastUnavailable,
     lastActualDescription,
     label:
       (forecastUnavailable
         ? displayText('activity', 'lastActualContext', [percentage ?? usedLabel])
-        : previousEstimate
-          ? displayText('activity', 'previousContextEstimate', [percentage ?? usedLabel])
-          : percentage) ??
-      (loading ? displayText('activity', 'loading') : displayText('activity', 'unknown')),
+        : percentage) ?? displayText('activity', 'unknown'),
     details: displayText(
       'activity',
-      forecastUnavailable
-        ? 'lastActualTotalTokens'
-        : previousEstimate
-          ? 'previousEstimatedTotalTokens'
-          : 'contextTokenCounts',
+      forecastUnavailable ? 'lastActualTotalTokens' : 'contextTokenCounts',
       [usedLabel, capacityLabel],
     ),
     exactTokens: `${used ?? displayText('activity', 'unknown')} / ${capacity ?? displayText('activity', 'unknown')} tokens`,

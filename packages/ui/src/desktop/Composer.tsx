@@ -840,8 +840,8 @@ export function Composer(incoming: ComposerProps) {
       : undefined;
   const contextUsageLoading = props.contextUsageLoading ?? props.metricsLoading;
   const context = useMemo(
-    () => describeContextUsage(props.contextUsage, contextUsageLoading, locale),
-    [props.contextUsage, contextUsageLoading, locale],
+    () => describeContextUsage(props.contextUsage, locale),
+    [props.contextUsage, locale],
   );
   const cacheMetricsLoading = props.cacheMetricsLoading ?? props.metricsLoading;
   const canInspectUsage =
@@ -923,7 +923,7 @@ export function Composer(incoming: ComposerProps) {
   const cacheDescription =
     cacheHitPercentage === undefined
       ? cacheMetricsLoading
-        ? uiText('loadingCacheUsage')
+        ? '—'
         : uiText('noCacheUsageData')
       : uiText('cacheHitRateTokens', [
           cacheHitPercentage,
@@ -1336,10 +1336,7 @@ export function Composer(incoming: ComposerProps) {
           </div>
           <div className="composer-trailing">
             {(!props.hideContextWhenUnavailable || props.contextUsage !== undefined) && (
-              <div
-                className="composer-metrics"
-                aria-busy={contextUsageLoading || cacheMetricsLoading || undefined}
-              >
+              <div className="composer-metrics">
                 <TooltipProvider delayDuration={200}>
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -1350,13 +1347,11 @@ export function Composer(incoming: ComposerProps) {
                         role="img"
                         tabIndex={canInspectUsage ? 0 : undefined}
                         aria-label={
-                          context.forecastUnavailable || context.previousEstimate
+                          context.forecastUnavailable
                             ? context.label
                             : context.percentage !== undefined
                               ? uiText('composerContextUsage', [context.percentage])
-                              : contextUsageLoading
-                                ? uiText('loadingContextUsage')
-                                : uiText('contextUsageUnknown')
+                              : uiText('contextUsageUnknown')
                         }
                         aria-description={
                           !canInspectUsage
@@ -1365,9 +1360,7 @@ export function Composer(incoming: ComposerProps) {
                                 uiText(
                                   context.forecastUnavailable
                                     ? 'lastActualContextUnavailable'
-                                    : context.previousEstimate
-                                      ? 'previousEstimatedContext'
-                                      : 'estimatedContext',
+                                    : 'estimatedContext',
                                   [context.exactTokens, cacheDescription],
                                 ),
                                 context.lastActualDescription,
@@ -1427,14 +1420,16 @@ export function Composer(incoming: ComposerProps) {
                             <strong>
                               {cacheHitPercentage === undefined
                                 ? cacheMetricsLoading
-                                  ? uiText('loading')
+                                  ? '—'
                                   : uiText('noData')
                                 : `${cacheHitPercentage}%`}
                             </strong>
                           </div>
                           <div className="composer-context-detail">
                             {cacheHitPercentage === undefined
-                              ? cacheDescription
+                              ? cacheMetricsLoading
+                                ? null
+                                : cacheDescription
                               : uiText('totalHitsInputTokens', [
                                   formatTokenQuantity(props.cacheMetrics!.cacheHitTokens),
                                   formatTokenQuantity(cacheTokenTotal),

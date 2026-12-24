@@ -441,6 +441,7 @@ export interface SessionPageProps {
   renderShell?: SessionTabsProps['renderShell'];
   fileTabRequest?: SessionFileTabRequest;
   renderFile?: (props: SessionFilePageProps) => ReactNode;
+  beforeFileLeave?: () => boolean;
   closeFile?: (target: SessionFilePageProps['target']) => void;
   trajectoryTabRequest?: { requestId: number };
   renderTrajectory?: (props: SessionTrajectoryPageProps) => ReactNode;

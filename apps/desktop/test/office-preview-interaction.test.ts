@@ -8,6 +8,7 @@ import {
   officeInteractionReadScript,
   officeInteractionReleaseScript,
 } from '../electron/office-preview-interaction';
+import { officeButtonHtml } from '../scripts/office-button-markup';
 
 function fixture(
   kind: 'word' | 'powerpoint',
@@ -74,7 +75,7 @@ function fixture(
   win.HTMLElement.prototype.scrollIntoView = () => {};
   win.Range.prototype.getBoundingClientRect = () => ({ left: 10, bottom: 20 }) as DOMRect;
   beforeInstall?.(win);
-  win.eval(officeInteractionInstallScript(kind));
+  win.eval(officeInteractionInstallScript(kind, officeButtonHtml));
   const fire = (name: string, target: Element, extra = {}) =>
     callbacks.get(name)?.forEach((cb) => {
       cb({
@@ -228,8 +229,8 @@ test('real slide thumbnails navigate only from trusted clicks and contain no sel
   assert.match(rail.textContent!, /Real second page/);
   assert.equal(rail.querySelector('[data-path],[id],[onclick]'), null);
   assert.equal((rail.querySelector('.kite-thumbnail-visual') as HTMLElement).inert, true);
-  assert.equal(rail.style.minWidth, 'var(--kite-rail-width)');
-  assert.equal(rail.style.getPropertyValue('--kite-rail-width'), '104px');
+  assert.equal(rail.style.bottom, '0px');
+  assert.equal(rail.style.overflowX, 'auto');
   assert.equal(f.win.document.querySelector<HTMLElement>('.main')!.style.minWidth, '0px');
   const calls: Element[] = [];
   f.win.HTMLElement.prototype.scrollIntoView = function () {
@@ -264,7 +265,7 @@ test('thumbnail clones are viewport bounded, evicted on scroll and skip over-com
   const rail = f.win.document.querySelector<HTMLElement>('.kite-thumbnail-rail')!;
   assert.equal(rail.querySelectorAll('button').length, 40);
   assert.ok(rail.querySelectorAll('.kite-thumbnail-visual').length <= 12);
-  rail.scrollTop = 82 * 20;
+  rail.scrollLeft = 96 * 20;
   rail.dispatchEvent(new f.win.Event('scroll'));
   const visuals = [...rail.querySelectorAll('.kite-thumbnail-visual')];
   assert.ok(visuals.length <= 12);
@@ -752,10 +753,11 @@ test('Word native text request capsule remains visible under zoom while its quot
     range.selectNodeContents(p);
     f.win.getSelection()!.addRange(range);
     const button = doc.querySelector('.kite-office-request-trigger') as HTMLElement;
-    button.getBoundingClientRect = () => ({ width: 80 * zoom, height: 30 * zoom }) as DOMRect;
+    button.getBoundingClientRect = () => ({ width: 80, height: 30 }) as DOMRect;
     f.fire('pointerup', p);
-    assert.equal(parseFloat(button.style.left) * zoom, 385 - 80 * zoom - 4);
-    assert.equal(parseFloat(button.style.top) * zoom, 285 - 30 * zoom - 4);
+    assert.equal(Number(button.style.zoom) * zoom, 1);
+    assert.equal(parseFloat(button.style.left), 385 - 80 - 4);
+    assert.equal(parseFloat(button.style.top), 285 - 30 - 4);
     f.control({ kind: 'request-edit' });
     const result = f.read();
     assert.equal(result.floatingSelection.text, '原始文字');
@@ -764,7 +766,7 @@ test('Word native text request capsule remains visible under zoom while its quot
   }
 });
 
-test('PPT navigation counter-scales at interface size and compact gutter never follows hover', () => {
+test('PPT bottom navigation keeps its height under zoom and releases the gutter in presentation', () => {
   const f = fixture(
     'powerpoint',
     '<div class="main"><div class="slide-container"><div class="slide">One</div></div></div>',
@@ -774,18 +776,19 @@ test('PPT navigation counter-scales at interface size and compact gutter never f
     f.control({ kind: 'zoom', value });
     const scale = value === 'fit' ? 1 : value;
     assert.equal(Number(rail.style.zoom), 1 / scale);
-    assert.equal(parseFloat(f.win.document.body.style.paddingLeft), 112 / scale);
+    assert.equal(parseFloat(f.win.document.body.style.paddingBottom), 98 / scale);
+    assert.equal(f.win.document.body.style.paddingLeft, '');
   }
   Object.defineProperty(f.win, 'innerWidth', { configurable: true, value: 400 });
   f.fireWindow('resize');
-  assert.equal(rail.classList.contains('kite-rail-compact'), true);
+  assert.equal(rail.style.height, '78px');
   assert.equal(rail.tabIndex, 0);
-  assert.equal(f.win.document.body.style.paddingLeft, '40px');
+  assert.equal(f.win.document.body.style.paddingBottom, '78px');
   f.control({ kind: 'zoom', value: 2 });
   assert.equal(rail.style.zoom, '0.5');
-  assert.equal(f.win.document.body.style.paddingLeft, '20px');
+  assert.equal(f.win.document.body.style.paddingBottom, '39px');
   f.control({ kind: 'presentation', value: true });
-  assert.equal(f.win.document.body.style.paddingLeft, '0px');
+  assert.equal(f.win.document.body.style.paddingBottom, '0px');
   f.win.close();
 });
 

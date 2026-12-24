@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import {
   access,
   link,
@@ -12,6 +13,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import JSZip from 'jszip';
 import { savePreviewOriginal } from '../electron/file-preview-actions';
 import { LocalFilePreview } from '../electron/local-file-preview';
 
@@ -25,6 +27,77 @@ async function fixture(run: (root: string, path: string) => Promise<void>) {
     await rm(root, { recursive: true, force: true });
   }
 }
+test('two PPTX editors cannot overwrite a newer version and repeated saves advance the baseline', async () =>
+  fixture(async (root) => {
+    const path = join(root, 'deck.pptx');
+    const make = (title: string) =>
+      new JSZip()
+        .file('[Content_Types].xml', '<Types/>')
+        .file('_rels/.rels', '<Relationships/>')
+        .file('ppt/presentation.xml', title)
+        .generateAsync({ type: 'nodebuffer' });
+    const first = await make('one'),
+      second = await make('two'),
+      third = await make('three');
+    await writeFile(path, first);
+    const hash = createHash('sha256').update(first).digest('hex');
+    let revoked = false;
+    const openDeck = () =>
+      LocalFilePreview.create(
+        async (use) => {
+          if (revoked) throw Error('revoked');
+          await use(path);
+        },
+        () => {},
+      );
+    const owner = await openDeck(),
+      other = await openDeck();
+    const main = new AbortController();
+    const save = owner.startSlideSession(main.signal, hash).saveOriginal!;
+    const stale = other.startSlideSession(new AbortController().signal, hash).saveOriginal!;
+    revoked = true;
+    await expect(save(second, () => {})).rejects.toThrow('revoked');
+    revoked = false;
+    expect((await readFile(path)).equals(first)).toBe(true);
+    await save(second, () => {});
+    await expect(stale(third, () => {})).rejects.toThrow('local_preview_changed');
+    expect(await owner.read()).toEqual(second);
+    await save(third, () => {});
+    expect(await owner.read()).toEqual(third);
+    main.abort();
+    await expect(save(first, () => {})).rejects.toThrow();
+    expect((await readFile(path)).equals(third)).toBe(true);
+  }));
+test('PPTX canvas keeps its snapshot if the source changes and export never targets the source', async () =>
+  fixture(async (root) => {
+    const path = join(root, 'deck.pptx');
+    await writeFile(path, 'original');
+    let revoked = false;
+    const file = await LocalFilePreview.create(
+      async (consume) => {
+        if (revoked) throw Error('revoked');
+        await consume(path);
+      },
+      () => {},
+    );
+    const session = new AbortController();
+    const { checkDestination } = file.startSlideSession(
+      session.signal,
+      createHash('sha256').update('original').digest('hex'),
+    );
+    expect(() => checkDestination(path)).toThrow('invalid_path');
+    checkDestination(join(root, 'copy.pptx'));
+    revoked = true;
+    await expect(file.verifyCanvasAccess()).rejects.toThrow('revoked');
+    revoked = false;
+    await writeFile(path, 'external');
+    await file.verifyCanvasAccess();
+    expect(() => checkDestination(path)).toThrow('invalid_path');
+    expect(await readFile(path, 'utf8')).toBe('external');
+    session.abort();
+    expect(() => file.checkCanvas()).toThrow('local_preview_changed');
+    expect(() => checkDestination(join(root, 'copy.pptx'))).toThrow();
+  }));
 test('local handle reauthorizes reads, materializes only snapshot, and release revokes', async () =>
   fixture(async (root, path) => {
     let calls = 0;

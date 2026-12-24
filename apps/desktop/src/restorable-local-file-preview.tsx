@@ -1,5 +1,5 @@
 import type { SessionFileTarget } from '@kite-ai/ui/desktop';
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { NativeBridge } from './native-bridge';
 import { type FilePreviewState, NativeFilePreviewStatus } from './native-file-preview-status';
 import { NativeLocalFilePreview } from './native-local-file-preview';
@@ -14,6 +14,7 @@ type Props = {
   generation: number;
   target: Target;
   scope?: Scope;
+  refreshing?: boolean;
   visible: boolean;
   scopeUnavailable?: boolean;
   onError?: (message: string) => void;
@@ -57,7 +58,17 @@ function PresentedFile({ target, ...props }: Props) {
 /** Tab descriptions outlive an active selection; the Main-issued lease does not. */
 export function RestorableLocalFilePreview(props: Props) {
   const { target, scope } = props;
-  if (!scope)
+  // A same-selection refresh suspends new reads. Keep only the already mounted
+  // preview for this exact source and activation, including its editor state.
+  const identity =
+    scope &&
+    JSON.stringify([scope, target.storeId, target.sessionId, target.handleId, target.source]);
+  const admitted = useRef<string | undefined>(undefined);
+  const waiting = props.refreshing && admitted.current !== identity;
+  useLayoutEffect(() => {
+    admitted.current = waiting ? undefined : identity;
+  }, [identity, waiting]);
+  if (!scope || waiting)
     return (
       <WaitingFile target={target} state={props.scopeUnavailable ? sourceUnavailable : 'loading'} />
     );
@@ -69,28 +80,17 @@ export function RestorableLocalFilePreview(props: Props) {
       lease.historyEpoch === scope.historyEpoch)
   )
     return <PresentedFile {...props} />;
-  return (
-    <RestoredLease
-      key={JSON.stringify([
-        scope,
-        target.storeId,
-        target.sessionId,
-        target.handleId,
-        target.source,
-      ])}
-      {...props}
-      scope={scope}
-    />
-  );
+  return <RestoredLease key={identity} {...props} scope={scope} />;
 }
 
 function RestoredLease({ scope, target, bridge, visible, ...props }: Props & { scope: Scope }) {
-  const [started, setStarted] = useState(visible);
+  const canStart = visible && !props.refreshing;
+  const [started, setStarted] = useState(canStart);
   const [lease, setLease] = useState<Target>();
   const [unavailable, setUnavailable] = useState(false);
   useLayoutEffect(() => {
-    if (visible) setStarted(true);
-  }, [visible]);
+    if (canStart) setStarted(true);
+  }, [canStart]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: The immutable keyed source and activation own the lease; visibility only admits the first read.
   useLayoutEffect(() => {
     if (!started || !bridge || !target.source) return;
@@ -161,7 +161,7 @@ function RestoredLease({ scope, target, bridge, visible, ...props }: Props & { s
       live = false;
       if (handle) release(handle);
     };
-  }, [bridge, started, target]);
+  }, [bridge, started]);
   return lease ? (
     <PresentedFile
       {...props}

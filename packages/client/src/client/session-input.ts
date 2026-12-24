@@ -49,7 +49,7 @@ export async function renderOutputPdfPage(
 export async function resolveOutputFile(
   this: AgentClient,
   target: import('../generated/api').OutputFileTarget,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; slideOrigin?: (proof: string) => void } = {},
 ) {
   this.requireCapability('output_files');
   target = {
@@ -61,10 +61,20 @@ export async function resolveOutputFile(
   validateRequest('OutputFileResolveRequest', { expectedStoreId: target.storeId, target });
   if (target.storeId !== this.serverInfo!.storeId) throw new ClientError('store_identity_mismatch');
   const generation = this.connectionGeneration;
+  let origin: string | undefined;
   const result = await this.fetchJSON(
     `/v1/sessions/${encodeURIComponent(target.sessionId)}/output-files/resolve`,
     'OutputFileResolution',
-    { method: 'POST', body: { expectedStoreId: target.storeId, target }, signal: options.signal },
+    {
+      method: 'POST',
+      body: { expectedStoreId: target.storeId, target },
+      signal: options.signal,
+      slideOrigin: options.slideOrigin
+        ? (value) => {
+            origin = value;
+          }
+        : undefined,
+    },
   );
   if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
   if (
@@ -76,6 +86,7 @@ export async function resolveOutputFile(
     result.reference.mediaType !== result.summary.mediaType
   )
     throw new ClientError('output_file_scope_mismatch');
+  if (origin) options.slideOrigin?.(origin);
   return result;
 }
 

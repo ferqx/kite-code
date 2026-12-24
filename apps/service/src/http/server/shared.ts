@@ -24,6 +24,7 @@ export interface ServiceOptions {
   /** Trusted paired launch only. */
   replyPreviews?: ReturnType<typeof import('../../desktop-reply-preview').desktopReplyPreviews>;
   desktopPaired?: boolean;
+  inlineEditor?: import('../../inline-ai').InlineEditor;
   /** Trusted host cleanup after HTTP admission seals, before Runtime resources close. */
   beforeResourceClose?: () => Promise<void>;
   /** Trusted host release after confirmed Runtime/resource drain, before the listener closes. */

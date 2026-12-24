@@ -1,3 +1,4 @@
+import { type InlineRequest, inlineRequest, validateInlineResult } from '@kite-ai/trajectory';
 import { ClientError, decodeResponse, type Responses, validateRequest } from '../decode';
 import type {
   AnswerInteractionRequest,
@@ -36,6 +37,55 @@ import * as sessionInputOps from './session-input';
 import * as sessionManagementOps from './session-management';
 
 export class AgentClient {
+  async editInline(
+    input: InlineRequest,
+    signal: AbortSignal,
+    onCache?: (input: number, cached: number) => void,
+  ) {
+    const { hostname } = new URL(this.endpoint);
+    if (
+      !['127.0.0.1', '[::1]'].includes(hostname) ||
+      !this.connected ||
+      input.expectedStoreId !== this.serverInfo?.storeId
+    )
+      throw new ClientError('local_preview_service_required');
+    const body = inlineRequest.parse(input);
+    const generation = this.connectionGeneration;
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    try {
+      const response = await fetch(
+        this.endpoint + '/v1/sessions/' + encodeURIComponent(body.sessionId) + '/inline-edit',
+        {
+          method: 'POST',
+          signal: AbortSignal.any([signal, controller.signal, AbortSignal.timeout(50000)]),
+          redirect: 'error',
+          headers: {
+            authorization: 'Bearer ' + this.token,
+            'content-type': 'application/json',
+            accept: 'application/json',
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      const result = await this.responseJSON(response, 192 * 1024);
+      if (generation !== this.connectionGeneration) throw new ClientError('inline_edit_failed');
+      if (!response.ok) {
+        const problem = decodeResponse('Problem', result);
+        throw new ClientError(problem.code, problem.code, response.status);
+      }
+      const checked = validateInlineResult(body.context, result);
+      const receipt = /^(\d+)\/(\d+)$/.exec(response.headers.get('x-kite-inline-cache') ?? '');
+      if (receipt && !signal.aborted) {
+        const cached = Number(receipt[1]),
+          total = Number(receipt[2]);
+        if (Number.isSafeInteger(total) && total > 0 && cached <= total) onCache?.(total, cached);
+      }
+      return checked;
+    } finally {
+      this.controllers.delete(controller);
+    }
+  }
   readonly traceExtensions = new TraceExtensionClient({
     request: async (path, response, body, signal) => {
       this.requireCapability('trace_extensions');
@@ -182,6 +232,7 @@ export class AgentClient {
       token?: string;
       signal?: AbortSignal;
       committedChild?: true;
+      slideOrigin?: (proof: string) => void;
     } = {},
   ): Promise<Responses[K]> {
     const controller = new AbortController();
@@ -199,6 +250,9 @@ export class AgentClient {
             authorization: `Bearer ${options.token ?? this.token}`,
             accept: 'application/json',
             ...(shape === 'ConversationWindow' ? { 'x-kite-conversation-output-files': '1' } : {}),
+            ...(shape === 'OutputFileResolution' && options.slideOrigin
+              ? { 'x-kite-slide-origin': '1' }
+              : {}),
             ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
             ...(options.rawBody === undefined
               ? {}
@@ -249,7 +303,12 @@ export class AgentClient {
         const problem = decodeResponse('Problem', value);
         throw new ClientError(problem.code, problem.message, response.status, problem);
       }
-      return decodeResponse(shape, value);
+      const result = decodeResponse(shape, value);
+      if (shape === 'OutputFileResolution' && options.slideOrigin) {
+        const proof = response.headers.get('x-kite-slide-origin');
+        if (proof && proof.length <= 4161) options.slideOrigin(proof);
+      }
+      return result;
     } catch (error) {
       if (error instanceof ClientError || controller.signal.aborted) throw error;
       throw new ClientError(

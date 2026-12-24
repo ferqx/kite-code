@@ -5,6 +5,26 @@ import {
 } from './native-preview-layout-bridge';
 import { officePreviewWheelDelta, officePreviewWheelMessage } from './office-preview-zoom';
 
+const editedSlides = new Set<HTMLIFrameElement>();
+export function confirmSlideLeave() {
+  for (const frame of editedSlides) {
+    if (!frame.isConnected) {
+      editedSlides.delete(frame);
+      continue;
+    }
+    const view = frame.ownerDocument.defaultView;
+    if (
+      !view?.confirm(
+        frame.ownerDocument.documentElement.lang.startsWith('zh')
+          ? 'PPT 有未保存的修改。确定要放弃修改并离开吗？'
+          : 'Discard unsaved changes to this presentation and leave?',
+      )
+    )
+      return false;
+  }
+  return true;
+}
+
 /** Mounts the Main-admitted URL inside the existing React viewport. */
 export function createOfficePreviewFrame(
   host: HTMLElement,
@@ -13,11 +33,28 @@ export function createOfficePreviewFrame(
   previewId: string,
   title: string,
   onUnavailable: (reason: NonNullable<OfficePreviewFrameClosed['reason']>) => void,
+  refresh?: () => void,
 ) {
   let element: HTMLIFrameElement | undefined;
   let stopWaiting: (() => void) | undefined;
   const document = host.ownerDocument;
   const view = document.defaultView;
+  const update = (formats: string[]) => {
+    const frame = element;
+    if (!refresh || !frame?.isConnected || frame.inert) return;
+    for (const format of formats) {
+      const { port1, port2 } = new MessageChannel();
+      const timer = setTimeout(() => port1.close(), 1000);
+      port1.onmessage = (event) => {
+        clearTimeout(timer);
+        port1.close();
+        if (event.data === 'ready' && element === frame && frame.isConnected && !frame.inert)
+          refresh();
+      };
+      frame.contentWindow?.postMessage('kite:refresh-' + format, '*', [port2]);
+    }
+  };
+  if (import.meta.hot) import.meta.hot.on('kite:office-updated', update);
   const onFramePointerEnter = (event: MessageEvent) => {
     const frame = element;
     if (
@@ -25,10 +62,12 @@ export function createOfficePreviewFrame(
       frame.inert ||
       !event.isTrusted ||
       event.origin !== 'null' ||
-      event.source !== frame.contentWindow ||
-      event.data !== officePreviewPointerEnterMessage
+      event.source !== frame.contentWindow
     )
       return;
+    if (event.data === 'kite:slides-dirty') editedSlides.add(frame);
+    if (event.data === 'kite:slides-clean') editedSlides.delete(frame);
+    if (event.data !== officePreviewPointerEnterMessage) return;
     // Chromium can route directly into the opaque frame without a Root pointerout.
     // Notify the splitter's existing boundary handler, which only clears hover.
     document.dispatchEvent(new PointerEvent('pointerout', { relatedTarget: frame }));
@@ -45,6 +84,7 @@ export function createOfficePreviewFrame(
   const detach = () => {
     document.removeEventListener('wheel', onWheel, true);
     view?.removeEventListener('message', onFramePointerEnter);
+    if (element) editedSlides.delete(element);
     element?.remove();
     element = undefined;
     stopWaiting?.();
@@ -109,6 +149,7 @@ export function createOfficePreviewFrame(
       }
     },
     dispose() {
+      if (import.meta.hot) import.meta.hot.off('kite:office-updated', update);
       unwatch?.();
       detach();
     },

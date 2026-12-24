@@ -473,6 +473,10 @@ export function renderSessionPage(
           (!!selection && selected.current === selection.session.id),
         scope: JSON.stringify([conversationDomScope, reasoningAccessEpoch]),
         revision: JSON.stringify([state?.historyEpoch ?? 0, domMembership.current.revision]),
+        retainGallery:
+          !settingsOpen &&
+          workspaceView.previewScopeAvailable &&
+          (workspaceView.refreshingPreview || historyMetadataLoading),
         readActive:
           !settingsOpen &&
           !!selection &&

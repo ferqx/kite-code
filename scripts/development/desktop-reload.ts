@@ -1,28 +1,17 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import {
-  constants,
-  cpSync,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type { DevelopmentServiceReload } from '../../apps/desktop/electron/development';
 import { buildDesktopAssets } from '../../apps/service/scripts/build-desktop-assets';
 import { buildTraceEngineAssets } from '../../apps/service/src/trace-extensions/engine/build-assets';
-import { copySkillAssets } from '../../packages/agent/scripts/copy-skill-assets';
-import { buildShellSupervisor } from '../../packages/agent/src/jobs/build-shell-supervisor';
-import { buildWindowsStartupWorktreeGuardian } from '../../packages/agent/src/jobs/build-windows-startup-worktree-guardian';
-import { buildStorageAssets } from '../../packages/agent/src/storage/worker/build-assets';
-import { buildGitWorktreeAssets } from '../../packages/agent/src/tools/git-worktree/build-assets';
+import { verifyRuntimeDependencies } from '../runtime-dependencies';
 import { prepareDesktopSqliteEngine } from './desktop-sqlite';
+import { prepareDesktopHelpers, prepareDevelopmentAssets } from './runtime-cache';
 
 export {
   startDesktopRenderer,
@@ -164,11 +153,16 @@ const serviceWorkspaces = [
 const serviceSources = [
   ...serviceWorkspaces.map((workspace) => `${workspace}/src`),
   'packages/agent/assets/skills',
+  'packages/agent/native/files/src',
+  'apps/service/native',
+  ...(process.platform === 'win32'
+    ? ['native/windows-sandbox-runner/src', 'native/windows-msys-compat/src']
+    : []),
 ];
 export function developmentServiceSourceRoots(root: string): string[] {
   return serviceSources.map((source) => join(root, source));
 }
-const sourceFile = /\.(?:[cm]?[jt]sx?|json|sql|toml|rs)$/;
+const sourceFile = /\.(?:[cm]?[jt]sx?|json|sql|toml|rs|cc)$/;
 
 /** External workspace imports do not change the generated entry bytes. */
 export function developmentSourceSha256(root: string): string {
@@ -202,38 +196,14 @@ async function buildDevelopmentWorkspaceGeneration(
   loader: string,
 ) {
   const outputs: Record<string, string> = {};
+  let verification: Parameters<typeof verifyRuntimeDependencies>[0]['dev'];
   for (const workspace of serviceWorkspaces.slice(1)) {
     const packageRoot = join(root, workspace);
     const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as {
       name: string;
       exports: Record<string, string>;
     };
-    const dist = join(packageRoot, 'dist');
     const destination = join(directory, 'code', manifest.name);
-    const agent = manifest.name === '@kite-ai/agent';
-    const generatedAssets = agent
-      ? new Set([
-          join(dist, 'skills/office'),
-          // Never copy installer scripts left behind by a previous Agent build.
-          join(dist, 'skills/skill-installer'),
-          join(dist, 'tools/git-worktree'),
-          // buildStorageAssets emits the current workers and the reviewed migration list below.
-          join(dist, 'storage/migrations'),
-          join(dist, 'storage/worker/main.js'),
-          join(dist, 'storage/worker/agent-loop.js'),
-          join(dist, 'storage/worker/observer-preload.js'),
-          join(dist, 'platform/process/shell-supervisor.js'),
-          join(dist, 'platform/process/windows-startup-worktree-guardian.js'),
-        ])
-      : undefined;
-    // Plugins' Service exports are source-only; the checkout's dist may be absent or stale.
-    if (manifest.name !== '@kite-ai/plugins') {
-      cpSync(dist, destination, {
-        recursive: true,
-        mode: constants.COPYFILE_FICLONE,
-        ...(generatedAssets ? { filter: (source) => !generatedAssets.has(source) } : {}),
-      });
-    }
     const built = await Bun.build({
       entrypoints: Object.values(manifest.exports).map((entry) => join(packageRoot, entry)),
       root: join(packageRoot, 'src'),
@@ -244,25 +214,21 @@ async function buildDevelopmentWorkspaceGeneration(
       define: { __KITE_DEVELOPMENT_WORKSPACE_LOADER__: JSON.stringify(loader) },
     });
     if (!built.success) throw new AggregateError(built.logs, 'development_workspace_build_failed');
-    if (agent) {
-      copySkillAssets(join(packageRoot, 'assets/skills'), join(destination, 'skills'));
+    if (manifest.name === '@kite-ai/agent') {
+      const cache = join(root, '.cache/desktop-dependencies');
+      const keys = await prepareDevelopmentAssets(cache, destination);
       await prepareDesktopSqliteEngine(destination, join(root, '.cache/desktop-sqlite'));
-      await buildShellSupervisor(destination);
-      await buildStorageAssets(destination);
-      await buildGitWorktreeAssets(destination);
-      if (process.platform === 'win32') await buildWindowsStartupWorktreeGuardian(destination);
-      const launcher = await Bun.build({
-        entrypoints: [join(packageRoot, 'src/mcp/registry-local-launcher.ts')],
-        target: 'node',
-        outdir: join(destination, 'mcp'),
-        naming: '[name].js',
-      });
-      if (!launcher.success)
-        throw new AggregateError(launcher.logs, 'development_registry_launcher_build_failed');
+      verification = {
+        cache,
+        keys,
+        service: join(directory, 'main.js'),
+        browser: existsSync(join(root, 'apps/service/src/browser-configuration.ts')),
+      };
     }
     outputs[manifest.name] = destination;
   }
-  return outputs;
+  if (!verification) throw Error('development_agent_missing');
+  return { outputs, verification };
 }
 
 /** Check the built tools and external dependencies in a fresh process without starting Service. */
@@ -270,7 +236,6 @@ async function verifyDevelopmentService(
   entrypoint: string,
   root: string,
   shellModuleUrl: string | undefined,
-  electron?: string,
 ): Promise<void> {
   const checkShell = shellModuleUrl
     ? `
@@ -287,32 +252,7 @@ try {
 `
     : '';
   const loadService = `await import(${JSON.stringify(pathToFileURL(entrypoint).href)});`;
-  const checkContext =
-    process.platform === 'win32'
-      ? `
-const { startVerifiedContextProjection } = await import(${JSON.stringify(pathToFileURL(join(dirname(entrypoint), 'service.js')).href)});
-const closeProjection = await startVerifiedContextProjection();
-await closeProjection();
-`
-      : '';
-  const checkSqlite = `
-const { initializeDefaultSqliteEngine, SqliteEngineError } = await import('@kite-ai/agent/sqlite-engine');
-try {
-  initializeDefaultSqliteEngine();
-} catch (error) {
-  const code = error instanceof SqliteEngineError ? error.code : 'sqlite_engine_initialization_failed';
-  console.error('Electron Node could not load the SQLite engine (' + code + '). Check the development SQLite assets, then restart desktop:dev.');
-  process.exit(1);
-}
-`;
-  const command = electron
-    ? [
-        electron,
-        '--input-type=module',
-        '--eval',
-        loadService + checkContext + checkShell + checkSqlite,
-      ]
-    : [process.execPath, '--no-install', '--eval', checkShell + loadService];
+  const command = [process.execPath, '--no-install', '--eval', checkShell + loadService];
   const child = Bun.spawn(command, {
     cwd: root,
     env: {
@@ -320,7 +260,7 @@ try {
       HOME: homedir(),
       LANG: 'C.UTF-8',
       ...(process.platform === 'win32' ? { USERPROFILE: homedir() } : {}),
-      ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : { BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' }),
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
     },
     stdin: 'ignore',
     stdout: 'ignore',
@@ -372,6 +312,8 @@ export async function buildDevelopmentService(
       throw Error('development_service_source_changed');
     return { id, sourceSha256, sha256 };
   } catch (error) {
+    if (error instanceof AggregateError && error.message === 'terminal_build_close_unconfirmed')
+      throw error;
     try {
       rmSync(directory, { recursive: true, force: true });
     } catch (cleanup) {
@@ -387,11 +329,11 @@ async function buildDevelopmentServiceGeneration(
   electron: string | undefined,
 ) {
   const loader = join(directory, 'workspace-loader.js');
-  const generations: Record<string, string> = electron
-    ? {
-        ...(await buildDevelopmentWorkspaceGeneration(root, directory, pathToFileURL(loader).href)),
-        '@kite-ai/service': directory,
-      }
+  const generation = electron
+    ? await buildDevelopmentWorkspaceGeneration(root, directory, pathToFileURL(loader).href)
+    : undefined;
+  const generations: Record<string, string> = generation
+    ? { ...generation.outputs, '@kite-ai/service': directory }
     : {};
   const browserConfiguration = join(root, 'apps/service/src/browser-configuration.ts');
   const computerExecutor = join(root, 'apps/service/src/windows-computer-executor.ts');
@@ -487,8 +429,15 @@ async function buildDevelopmentServiceGeneration(
   }
   if (!result.success) throw new AggregateError(result.logs, 'development_service_build_failed');
   // Minimal watcher fixtures omit the actual Service workspace.
-  if (existsSync(join(root, 'apps/service/src/desktop-runtime.ts')))
-    buildDesktopAssets(directory, join(root, 'apps/service'));
+  if (existsSync(join(root, 'apps/service/src/desktop-runtime.ts'))) {
+    if (generation)
+      await prepareDesktopHelpers(
+        generation.verification.cache,
+        join(root, 'apps/service'),
+        directory,
+      );
+    else buildDesktopAssets(directory, join(root, 'apps/service'));
+  }
   if (process.platform === 'win32' && existsSync(computerExecutor))
     await buildTraceEngineAssets(join(directory, 'trace-extensions/engine/runtime'));
   if (electron) {
@@ -521,9 +470,15 @@ async function buildDevelopmentServiceGeneration(
           return `${key}: checkedFile(${JSON.stringify(file)}, ${JSON.stringify(sha256)}, 'development_service_worker_changed')`;
         })
       : [];
-    const resolver = pathToFileURL(
-      join(root, 'dist/node-development/node-workspace-resolution.js'),
-    ).href;
+    const resolution = await Bun.build({
+      entrypoints: [join(root, 'scripts/development/node-workspace-resolution.ts')],
+      outdir: directory,
+      target: 'node',
+      packages: 'external',
+    });
+    if (!resolution.success)
+      throw new AggregateError(resolution.logs, 'development_workspace_resolver_failed');
+    const resolver = pathToFileURL(join(directory, 'node-workspace-resolution.js')).href;
     const loaderSource = `
 import { registerDevelopmentWorkspaces } from ${JSON.stringify(resolver)};
 registerDevelopmentWorkspaces(${JSON.stringify(root)}, ${JSON.stringify(generations)});
@@ -548,7 +503,14 @@ if (import.meta.main) await runServiceProcess(workerOptions);
 `,
     );
   }
-  await verifyDevelopmentService(join(directory, 'main.js'), root, shellModuleUrl, electron);
+  if (electron && generation)
+    await verifyRuntimeDependencies({
+      executable: electron,
+      agent: generations['@kite-ai/agent']!,
+      loader,
+      dev: generation.verification,
+    });
+  else await verifyDevelopmentService(join(directory, 'main.js'), root, shellModuleUrl);
   return createHash('sha256')
     .update(readFileSync(join(directory, 'main.js')))
     .digest('hex');

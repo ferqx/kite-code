@@ -1,5 +1,9 @@
 # 模型边界
 
+## 单次结构化输出
+
+[SDK 绑定](src/sdk.ts)提供可选的结构化输出能力。官方 OpenAI Responses 使用严格工具并限制并行调用。匹配的官方 OpenAI Chat Completions 模型可用严格 JSON Schema。其他 Responses 和 DeepSeek 连接使用普通工具，未知 Chat Completions 连接沿用文本。调用方显式选择约束，普通会话不默认开启。模型参数仍须经调用方验证，SDK 不执行提案。调用方可为官方 OpenAI Responses 提供独立的 promptCacheKey 路由提示。见[模拟传输测试](../../apps/service/test/isolated/inline-output.test.ts)。
+
 ## 动态工具发现
 
 [协议转换](src/tool-discovery.ts)只使用当前请求已经声明的工具定义。搜索历史用于配对和定位名称，不能提供可执行定义或扩大权限。Chat Completions 和未确认支持原生工具搜索的 Responses 使用普通函数与精简搜索回执，模型直接调用追加的定义。

@@ -144,6 +144,7 @@ export function fixture(
   const listeners = new Set<(event: NativeEvent) => void>();
   let currentPermission: 'accept_edits' | 'auto' | 'full' = 'auto';
   let permissionRevision = 0;
+  let refreshing = false;
   const directory = () => ({
     storeId: 'store',
     sessions: [
@@ -189,7 +190,8 @@ export function fixture(
       ...((options.skillStop || options.recentTail) && selected === 'root'
         ? { canReadHistoryPreviews: true, historyCursor: '1' }
         : {}),
-      permissionUnavailable: connectionUnavailable || options.permissionUnavailable,
+      ...(refreshing && { viewLoading: true }),
+      permissionUnavailable: refreshing || connectionUnavailable || options.permissionUnavailable,
       ...(options.permissionDuringCatchup && !connectionUnavailable
         ? {
             permissionModeFacts: {
@@ -752,6 +754,15 @@ export function fixture(
     until,
     release,
     releasePlanText: () => act(async () => releasePlanText?.()),
+    async refreshSelection(value: boolean) {
+      const reads = requests.filter((request) => request.method === 'state').length;
+      await act(async () => {
+        refreshing = value;
+        revision++;
+        for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
+      });
+      await until(() => requests.filter((request) => request.method === 'state').length > reads);
+    },
     async setConnectionUnavailable(value: boolean) {
       await act(async () => {
         connectionUnavailable = value;

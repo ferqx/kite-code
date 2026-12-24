@@ -11,6 +11,8 @@
     "./desktop": "./src/desktop/index.ts",
     "./desktop/messages": "./src/desktop/messages.ts",
     "./desktop/confirmation": "./src/desktop/confirmation.ts",
+    "./desktop/office-controls": "./src/desktop/office-controls.tsx",
+    "./desktop/office-controls.css": "./src/desktop/office-controls.css",
     "./desktop/session-search": "./src/desktop/SessionSearch.tsx",
     "./desktop/dropdown-menu": "./src/desktop/components/ui/dropdown-menu.tsx",
     "./desktop/trajectory": "./src/desktop/trajectory.ts",

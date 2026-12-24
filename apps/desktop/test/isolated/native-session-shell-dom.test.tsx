@@ -539,11 +539,11 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
     expect(f.query('.composer-metrics')).toBe(metrics);
     expect(f.query('.composer-cache-rate')).toBeNull();
     expect(f.query('.composer-context-usage')).toBe(ring);
-    expect(metrics.getAttribute('aria-busy')).toBe('true');
+    expect(metrics.getAttribute('aria-busy')).toBeNull();
     expect(ring.getAttribute('aria-description')).toBe(
       '上下文估算 未知 / 未知 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
     );
-    expect(ring.getAttribute('aria-label')).toBe('正在读取上下文占用');
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
     expect(promptValue(editor)).toBe('Draft B');
     expect((editor as HTMLTextAreaElement).readOnly).toBe(false);
     expect(f.query<HTMLButtonElement>('[data-model-trigger]').disabled).toBe(false);
@@ -554,11 +554,11 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
     await f.ready('b');
     expect((editor as HTMLTextAreaElement).readOnly).toBe(false);
     expect(f.requests.filter((request) => request.method === 'toolMessages.usage')).toHaveLength(0);
-    expect(metrics.getAttribute('aria-busy')).toBe('true');
+    expect(metrics.getAttribute('aria-busy')).toBeNull();
     expect(ring.getAttribute('aria-description')).toBe(
       '上下文估算 未知 / 未知 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
     );
-    expect(ring.getAttribute('aria-label')).toBe('正在读取上下文占用');
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
     await f.release('context');
     await f.resume();
     await f.ready('b');
@@ -579,7 +579,7 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
         ]),
         JSON.stringify([
           '上下文估算 未知 / 未知 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
-          '正在读取上下文占用',
+          '上下文占用未知',
         ]),
         JSON.stringify([
           '上下文估算 12000 / 272000 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
@@ -609,7 +609,7 @@ test('failed cold forecast reads leave canonical session cache intact without bo
     failed = true;
     await f.click('b');
     await f.ready('b');
-    await f.until(() => !f.query('.composer-metrics[aria-busy="true"]'));
+    await f.until(() => ring.getAttribute('aria-description')?.includes('缓存命中率 30%') === true);
     expect(f.query('.composer-metrics').children).toHaveLength(1);
     expect(f.query('.composer-cache-rate')).toBeNull();
     expect(ring.getAttribute('aria-description')).toBe(

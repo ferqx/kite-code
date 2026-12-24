@@ -85,6 +85,7 @@ export function isModelImage(value: unknown): value is ModelImage {
 }
 
 export interface ModelTool {
+  readonly strict?: boolean;
   readonly id: string;
   readonly definitionVersion: string;
   readonly description?: string;
@@ -112,6 +113,7 @@ export type NativeWebSearchObservation =
     };
 
 export interface ModelRequest {
+  readonly responseSchema?: Readonly<Record<string, Json>>;
   /** Host-authorized setting, not a model-visible argument. Absence never declares search. */
   readonly nativeWebSearch?: { readonly dialect: 'openai-web-search'; readonly required?: boolean };
   readonly modelId: string;
@@ -149,11 +151,14 @@ export type ModelEvent =
 
 export interface ModelStreamOptions {
   readonly signal: AbortSignal;
+  /** Optional opaque host routing hint, never part of message content. */
+  readonly promptCacheKey?: string;
   /** The host's admitted execution scope, outside the model input. */
   readonly session?: { readonly storeId: string; readonly sessionId: string };
 }
 
 export interface ModelAdapter {
+  structuredMode?(modelId: string): 'strict-tool' | 'schema' | 'tool' | undefined;
   /** A one-way destination identifier for host-sealed private assistant history. */
   privateHistoryBinding?(modelId: string): Promise<string | undefined>;
   nativeWebSearchCapability?(modelId: string): NativeWebSearchCapability;

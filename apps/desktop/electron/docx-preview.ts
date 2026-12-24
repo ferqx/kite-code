@@ -203,5 +203,5 @@ startOfficePreview('document.docx', async (root, bytes) => {
     metadata.kiteWordPaginationGeneration = String(++generation);
     metadata.kiteWordPaginationState = 'settled';
   });
-  installRenderedOfficeInteraction('word', root.dataset.editable === 'true', wordSources);
+  installRenderedOfficeInteraction('word', root.dataset.requestEdit === 'true', wordSources);
 });

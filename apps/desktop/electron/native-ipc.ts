@@ -47,6 +47,7 @@ import { responseBytes } from './native-request-fields';
 import type { NativeRootWindow as BrowserWindow } from './native-root-window';
 import { canOpenOutputInApp } from './output-files';
 import type { NativeOutputPreview } from './output-preview';
+import { deliverySlideSource } from './pptx-delivery-source';
 import { saveStartupDiagnosticReport } from './startup-report';
 import { NativeUploadedFilePreview } from './uploaded-file-preview';
 
@@ -393,6 +394,7 @@ export function registerNativeIpc(options: {
     if (openingPreviews.get(request.generation) !== request) throw Error('preview_replaced');
   };
   const openPreview = async (
+    caller: NativeCaller,
     request: PreviewOpen,
     input: Parameters<NativeOutputPreview['open']>[0],
   ) => {
@@ -418,7 +420,29 @@ export function registerNativeIpc(options: {
     checkPreviewOpening(request);
     input.check();
     openingPreviews.delete(request.generation);
-    return preview.open(input);
+    return preview.open({
+      ...input,
+      editInline: async (context, instruction, signal, turns, threadId, onCache) => {
+        const scope = caller.messagePreviewScope(request.generation);
+        const changes = await caller.client.editInline(
+          {
+            expectedStoreId: scope.storeId,
+            sessionId: scope.sessionId,
+            context,
+            instruction,
+            turns,
+            threadId,
+          },
+          signal,
+          onCache,
+        );
+        const now = caller.messagePreviewScope(request.generation);
+        if (now.storeId !== scope.storeId || now.sessionId !== scope.sessionId)
+          throw Error('preview_replaced');
+        input.check();
+        return changes;
+      },
+    });
   };
 
   const presentLayout = (event: IpcMainInvokeEvent, payload: unknown): NativePreviewLayoutReply => {
@@ -518,7 +542,8 @@ export function registerNativeIpc(options: {
         caller.checkOutputGeneration(request.generation);
         const file = localFiles.get(request.handleId);
         if (!file) throw Error('local_preview_released');
-        file.check();
+        if (file instanceof LocalFilePreview) file.checkCanvas();
+        else file.check();
         value = null;
       } else if (request.method === 'localPreview.openApplications') {
         if (!options.fileApplications) throw Error('file_applications_unavailable');
@@ -637,17 +662,19 @@ export function registerNativeIpc(options: {
         const window = options.window();
         if (!file || !window) throw Error('local_preview_unavailable');
         file.check();
-        value = await openPreview(request, {
+        value = await openPreview(caller, request, {
           id: request.previewId,
           generation: request.generation,
           localHandleId: file.id,
+          localSlides: file instanceof LocalFilePreview ? file : undefined,
           localEditRequests: file instanceof LocalFilePreview || file.supportsEditRequests,
           bounds: request.bounds,
           window,
           check: () => {
             assertNativeSender(event, options.window(), options.rendererUrl);
             caller.checkOutputGeneration(request.generation);
-            file.check();
+            if (file instanceof LocalFilePreview) file.checkCanvas();
+            else file.check();
           },
           materialize: (path, signal) => file.materialize(path, signal),
           renderPdfPage: (page, signal) =>
@@ -657,7 +684,10 @@ export function registerNativeIpc(options: {
                   caller.renderLocalPreviewPdf(request.generation, bytes, hash, page, signal),
                 ),
           verifyAccess: () =>
-            file.verifyAccess().catch((error) => {
+            (file instanceof LocalFilePreview
+              ? file.verifyCanvasAccess()
+              : file.verifyAccess()
+            ).catch((error) => {
               file.release();
               throw error;
             }),
@@ -682,7 +712,7 @@ export function registerNativeIpc(options: {
                 check();
               })
             : undefined;
-        value = await openPreview(request, {
+        value = await openPreview(caller, request, {
           renderPdfPage: async (page, signal) => {
             check();
             const result = await caller.renderPreviewPdf(
@@ -698,6 +728,18 @@ export function registerNativeIpc(options: {
           generation: request.generation,
           target: request.target,
           bounds: request.bounds,
+          deliverySlides: edited
+            ? undefined
+            : (hash, signal, destination) =>
+                deliverySlideSource(
+                  caller,
+                  request.generation,
+                  request.target,
+                  hash,
+                  signal,
+                  check,
+                  destination,
+                ),
           ...(request.method === 'outputs.office.preview' && edited
             ? {
                 initialControls: [
@@ -757,7 +799,7 @@ export function registerNativeIpc(options: {
             throw Error('local_preview_readonly');
           file.check();
         } else {
-          await file.verifyAccess();
+          await file.verifyCanvasAccess();
         }
         const interaction = await preview.readLocalInteraction(
           request.previewId,

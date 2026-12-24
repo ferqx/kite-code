@@ -125,6 +125,7 @@ export function SessionPage(incoming: SessionPageProps) {
     props.browserRestoreKey,
     props.browserPending,
     props.closeFile,
+    props.beforeFileLeave,
   );
   return (
     <NativeScrollbars enabled={!props.workbench && !props.scheduledTasks}>

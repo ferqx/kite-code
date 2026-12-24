@@ -1213,6 +1213,21 @@ void app
       };
       const initial = await geometry('initial');
       const contents = doc()!;
+      const assertReadOnly = async (frame: Electron.WebFrameMain) => {
+        assert.equal(
+          await frame.executeJavaScript(
+            `[...document.querySelectorAll('button')].every(b=>b.dataset.slot==='button' && getComputedStyle(b).fontSize==='13px')`,
+          ),
+          true,
+        );
+        assert.equal(
+          await frame.executeJavaScript(
+            `!document.querySelector('[data-editable="true"], dialog.kite-deck')`,
+          ),
+          true,
+        );
+      };
+      await assertReadOnly(contents);
       previewWasVisible = window.isVisible() && !!contents;
       assert.equal(previewWasVisible, true);
       assert.equal(contents.origin, 'null');
@@ -1623,6 +1638,7 @@ void app
       checks.push('word-footnote-source-offsets');
       await capture('footnote-selection');
       const wordFrame = doc()!;
+      await assertReadOnly(wordFrame);
       await preview.control(currentId, currentGeneration, {
         kind: 'reference-marks',
         sourceHash: hash(notes),
@@ -1661,6 +1677,7 @@ void app
           : null;
       }, Boolean);
       assert.ok(pdf);
+      await assertReadOnly(pdf);
       await preview.control(currentId, currentGeneration, { kind: 'zoom', value: 2 });
       await verifyOfficePreviewTheme(
         pdf,

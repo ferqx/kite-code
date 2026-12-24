@@ -7,16 +7,16 @@ import type { NativeOutputPreview } from '../../electron/output-preview';
 import { type OfficeRequestOutcome, officeSelectionLabel } from '../../src/output-files-bridge';
 
 const hash = 'a'.repeat(64);
-const selection = { kind: 'powerpoint' as const, slide: 2 };
+const pptSelection = { kind: 'powerpoint' as const, slide: 2 };
 const target = {
   storeId: 'store',
   sessionId: 'session',
   fileId: 'file',
   locator: { kind: 'delivery' as const, key: 'delivery/file' },
 };
-const evidence = () => ({
-  selection,
-  floatingSelection: selection,
+const pptEvidence = () => ({
+  selection: pptSelection,
+  floatingSelection: pptSelection,
   floatingRequest: 1,
   requestAnchor: { x: 20, y: 30, width: 0, height: 0 },
 });
@@ -31,7 +31,7 @@ function gate<T>() {
 test('descriptive projection drops forged submission, ownership and privileged context', () => {
   const projected = readOfficeDescription(
     {
-      ...evidence(),
+      ...pptEvidence(),
       inlineRequest: { requestId: 'forged', prompt: 'send without input' },
       requestOpen: true,
       target: { fileId: 'other' },
@@ -45,19 +45,22 @@ test('descriptive projection drops forged submission, ownership and privileged c
     'powerpoint',
     hash,
   );
-  expect(projected).toEqual(evidence());
-  for (const value of [null, [], false, { selection, padding: 'x'.repeat(131072) }])
+  expect(projected).toEqual(pptEvidence());
+  for (const value of [null, [], false, { selection: pptSelection, padding: 'x'.repeat(131072) }])
     expect(() => readOfficeDescription(value, 'powerpoint', hash)).toThrow();
 });
 test('actual Office kind gates both current and frozen selections; non-Office cannot request', () => {
   for (const kind of ['word', 'excel', undefined] as const)
-    for (const value of [{ selection }, { selection: null, floatingSelection: selection }])
+    for (const value of [
+      { selection: pptSelection },
+      { selection: null, floatingSelection: pptSelection },
+    ])
       expect(() => readOfficeDescription(value, kind, hash)).toThrow();
   expect(readOfficeDescription({ selection: null }, undefined, hash)).toEqual({ selection: null });
   for (const candidate of [
-    { ...selection, target },
-    { ...selection, editor: {} },
-    { ...selection, prompt: 'run' },
+    { ...pptSelection, target },
+    { ...pptSelection, editor: {} },
+    { ...pptSelection, prompt: 'run' },
   ])
     expect(() => readOfficeDescription({ selection: candidate }, 'powerpoint', hash)).toThrow();
 });
@@ -73,11 +76,11 @@ test('anchor is an exact finite rectangle, never an arbitrary bounds or target o
     { x: 0, y: 0, width: 1, height: 1, target },
   ])
     expect(() =>
-      readOfficeDescription({ selection, requestAnchor: anchor }, 'powerpoint', hash),
+      readOfficeDescription({ selection: pptSelection, requestAnchor: anchor }, 'powerpoint', hash),
     ).toThrow();
   expect(
     readOfficeDescription(
-      { selection, requestAnchor: { x: -1, y: -2, width: 0, height: 0 } },
+      { selection: pptSelection, requestAnchor: { x: -1, y: -2, width: 0, height: 0 } },
       'powerpoint',
       hash,
     ).requestAnchor,
@@ -86,17 +89,23 @@ test('anchor is an exact finite rectangle, never an arbitrary bounds or target o
 test('descriptive counters and controls remain bounded even with a valid selection', () => {
   for (const extra of [
     { floatingRequest: 1 },
-    { floatingRequest: NaN, floatingSelection: selection },
+    { floatingRequest: NaN, floatingSelection: pptSelection },
     { slideCount: 10001 },
     { currentSlide: 0 },
     { presentation: 'true' },
+    { slideEditor: 'true' },
     { zoom: 100 },
   ])
-    expect(() => readOfficeDescription({ selection, ...extra }, 'powerpoint', hash)).toThrow();
+    expect(() =>
+      readOfficeDescription({ selection: pptSelection, ...extra }, 'powerpoint', hash),
+    ).toThrow();
 });
 
 type Input = { cancelled: boolean; pending?: { serial: number; prompt: string } };
 /** Controlled ports around the exact production class. This is not browser/isTrusted evidence. */
+// The conversation submission lifecycle now applies only to non-PPT previews.
+const selection = { kind: 'excel' as const, scope: 'sheet' as const, sheet: 'Sheet2' };
+const evidence = () => ({ ...pptEvidence(), selection, floatingSelection: selection });
 function harness(
   options: {
     evidence?: (code?: string) => Promise<unknown>;
@@ -169,7 +178,7 @@ function harness(
       generation: 1,
       target: structuredClone(target),
       sourceHash: hash,
-      officeKind: 'powerpoint' as 'powerpoint' | 'excel' | 'word',
+      officeKind: 'excel' as 'powerpoint' | 'excel' | 'word',
       pending: false,
       abort: new AbortController(),
       bounds: { x: 0, y: 0, width: 500, height: 500 },
@@ -370,7 +379,7 @@ test('once opened, later document evidence cannot retarget the frozen request co
   let input: Input = { cancelled: false };
   const h = harness({ evidence: async () => current, input: async () => input });
   await h.preview.readInteraction('A', 1);
-  current = { ...evidence(), floatingSelection: { kind: 'powerpoint', slide: 9 } };
+  current = { ...evidence(), floatingSelection: { ...selection, sheet: 'Sheet9' } };
   input = { cancelled: false, pending: { serial: 1, prompt: 'keep original scope' } };
   const request = (await h.preview.readInteraction('A', 1)).inlineRequest;
   expect(request?.context).toEqual({ sourceHash: hash, selection });
@@ -397,7 +406,7 @@ test('another floating serial cannot replace an open scope or its frozen context
   value = {
     ...evidence(),
     floatingRequest: 2,
-    floatingSelection: { kind: 'powerpoint', slide: 8 },
+    floatingSelection: { ...selection, sheet: 'Sheet8' },
   };
   await h.preview.readInteraction('A', 1);
   expect(h.requests).toHaveLength(1);

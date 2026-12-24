@@ -1,6 +1,9 @@
 import { AgentError } from '@kite-ai/agent';
+import { inlineRequest } from '@kite-ai/trajectory';
 import { createArtifactStream } from '../../artifact-stream';
+import { slideOriginHeader } from '../../configuration/document-origin';
 import { modelInputResponse, modelOutputResponse } from '../../model-input-response';
+import { resolveSessionExecutionRoot } from '../../session-execution-root';
 import { registerTraceExtensionRoutes } from '../../trace-extensions/http';
 import { webSearchTestActionId, webSearchTestExtensionId } from '../../web-search-test';
 import { HttpFailure, sessionExportQuery } from '../request-validation';
@@ -529,6 +532,57 @@ export function registerResources(serviceHost: ReturnType<typeof createServer>) 
       ),
     );
   });
+  if (options.desktopPaired && options.inlineEditor)
+    app.post('/v1/sessions/:id/inline-edit', async (context) => {
+      context.header('cache-control', 'no-store');
+      const input = await readBusinessBody(context.req.raw, inlineRequest, 160 * 1024);
+      if (input.sessionId !== context.req.param('id'))
+        throw new HttpFailure('output_file_scope_denied', 403);
+      const pref = await runtime.readLatestBusinessModelPreference({
+        expectedStoreId: input.expectedStoreId,
+        sessionId: input.sessionId,
+        subjectId,
+      });
+      const controller = new AbortController();
+      subscribers.add(controller);
+      const signal = AbortSignal.any([
+        controller.signal,
+        context.req.raw.signal,
+        AbortSignal.timeout(45000),
+      ]);
+      try {
+        const session = await runtime.getSession(input.sessionId);
+        if (!session || session.deletedAt !== null || session.parentSessionId !== null)
+          throw Error('inline_invalid_session');
+        const result = await options.inlineEditor!(
+          input,
+          pref?.modelId,
+          signal,
+          subjectId,
+          (total, cached) => context.header('x-kite-inline-cache', `${cached}/${total}`),
+        );
+        return context.json(result);
+      } catch (error) {
+        if (signal.aborted && signal.reason?.name === 'TimeoutError')
+          throw new HttpFailure('inline_timeout', 503);
+        const code = error instanceof Error ? error.message : '';
+        switch (code) {
+          case 'inline_permission_denied':
+          case 'inline_invalid_session':
+            throw new HttpFailure(code, 403);
+          case 'inline_invalid_result':
+          case 'inline_no_changes':
+          case 'inline_model_unavailable':
+          case 'inline_incomplete':
+          case 'inline_output_limit':
+            throw new HttpFailure(code, 503);
+          default:
+            throw new HttpFailure('inline_edit_failed', 503);
+        }
+      } finally {
+        subscribers.delete(controller);
+      }
+    });
   app.post('/v1/sessions/:id/preview/pdf-snapshot', async (context) => {
     const input = await readBusinessBody(context.req.raw, PdfSnapshotRequest, 90 * 1024 * 1024);
     if (input.sessionId !== context.req.param('id'))
@@ -589,6 +643,39 @@ export function registerResources(serviceHost: ReturnType<typeof createServer>) 
       subjectId,
       target,
     });
+    if (
+      options.desktopPaired &&
+      context.req.header('x-kite-slide-origin') === '1' &&
+      target.locator.kind === 'delivery' &&
+      record.fileId === target.fileId &&
+      record.reference.storeId === target.storeId &&
+      record.reference.sessionId === target.sessionId &&
+      record.reference.subjectId === subjectId &&
+      record.reference.scope.kind === 'session' &&
+      record.reference.scope.id === target.sessionId &&
+      /\.pptx$/i.test(record.name)
+    ) {
+      context.header('cache-control', 'no-store');
+      try {
+        const session = await runtime.getSession(target.sessionId);
+        if (session && session.parentSessionId === null && session.deletedAt === null) {
+          const { root, binding } = await resolveSessionExecutionRoot(runtime, {
+            sessionId: target.sessionId,
+          });
+          if (binding.workspaceId === session.workspaceId) {
+            const origin = await slideOriginHeader(
+              runtime,
+              { workspace: root, expectedStoreId },
+              target.sessionId,
+              record,
+            );
+            if (origin) context.header('x-kite-slide-origin', origin);
+          }
+        }
+      } catch {
+        // Historical artifacts remain readable when their source cannot be proven.
+      }
+    }
     return context.json(
       schemas.OutputFileResolution.parse({
         summary: {

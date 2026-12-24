@@ -932,7 +932,16 @@ const {version,sourceId}=initializeDefaultSqliteEngine();process.stdout.write(JS
     writeFileSync(join(root, 'terminal-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', {
       mode: 0o644,
     });
-    return desktop ? verifyEmbeddedRuntimeBundle(root) : verifyTerminalBundle(root);
+    if (desktop) return verifyEmbeddedRuntimeBundle(root);
+    const verified = verifyTerminalBundle(root);
+    if (electronRuntime) {
+      const { verifyRuntimeDependencies } = await import('../runtime-dependencies');
+      await verifyRuntimeDependencies({
+        executable,
+        agent: join(root, 'node_modules/@kite-ai/agent'),
+      });
+    }
+    return verified;
   } catch (cause) {
     if (
       !(

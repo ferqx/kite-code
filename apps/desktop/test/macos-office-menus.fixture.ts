@@ -121,6 +121,16 @@ export async function checkMacOfficeMenus(
       );
       assert.equal(probe(), '', `Unexpected AppKit menu in ${id} preview`);
     };
+    if (id === 'pptx') {
+      await frame.executeJavaScript("document.querySelector('dialog').focus()");
+      for (const type of ['keyDown', 'keyUp'])
+        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type,
+          key: 'Escape',
+          code: 'Escape',
+          windowsVirtualKeyCode: 27,
+        });
+    }
     if (id === 'docx') {
       const point = (await frame.executeJavaScript(`(() => {
         const range = document.createRange();
