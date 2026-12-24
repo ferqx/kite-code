@@ -83,6 +83,9 @@ jobs:
         with:
           bun-version: 1.4.4
       - name: Build the private MSYS compatibility layer
+        # The same PE export forwarders as the product build use rust-lld.
+        env:
+          RUSTFLAGS: "-C linker=rust-lld"
         run: cargo build --manifest-path native/windows-msys-compat/Cargo.toml --locked --release
       - name: Prepare isolated Git for Windows test inputs
         run: bun tests/fixtures/unified-agent/prepare-git-bash.ts
