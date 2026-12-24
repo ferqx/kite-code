@@ -37,14 +37,14 @@ fn main() {
     let mut definition = if msvc {
         String::new()
     } else {
-        String::from("LIBRARY ktipc\nEXPORTS\nRtlAddAccessAllowedAce\nNtCreateDirectoryObject\n")
+        String::from("LIBRARY ktipc\nEXPORTS\nRtlAddAccessAllowedAce\n")
     };
     for index in 0..dword(&bytes, export + 24) {
         let start = rva(dword(&bytes, names + index * 4));
         let end = start + bytes[start..].iter().position(|b| *b == 0).unwrap();
         let name = std::str::from_utf8(&bytes[start..end]).unwrap();
         assert!(name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
-        if !matches!(name, "RtlAddAccessAllowedAce" | "NtCreateDirectoryObject") {
+        if name != "RtlAddAccessAllowedAce" {
             if msvc {
                 definition.push_str("/EXPORT:");
             }

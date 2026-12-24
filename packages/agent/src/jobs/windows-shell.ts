@@ -167,7 +167,6 @@ export type WindowsShellBackend =
       kind: 'native-git-bash';
       fullShellExecutable: string;
       bashVersion?: string;
-      confinedBashCompatibility?: string;
     }
   | {
       kind: 'powershell';
@@ -185,7 +184,7 @@ export async function windowsShellAssets(
   shell: string;
   windows: WindowsShellBackend & { stateRoot: string };
 }> {
-  const { runner, root } = runnerAsset();
+  const { runner } = runnerAsset();
   const powerShellAssets = async (gitExecutable?: string) => {
     const powerShell = await discoverPreferredWindowsPowerShell();
     if (gitExecutable) {
@@ -219,7 +218,6 @@ export async function windowsShellAssets(
         kind: 'native-git-bash',
         stateRoot,
         fullShellExecutable: bash.fullShell,
-        confinedBashCompatibility: join(root, 'ktipc.dll'),
         // No process may run merely because Settings inspected this installation.
       },
     };

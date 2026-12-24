@@ -2,8 +2,6 @@
 
 默认 Shell 调度和独立原生试验分别验收，范围见[平台实测](../../docs/plans/2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)。
 
-[原生 Bash 验证](tests/git_bash.rs)使用清单摘要匹配的[独立程序目录](src/bash.rs)，进程只获得本次副本的执行权。测试真实解释器、管道、非零退出及清理，由[执行边界作业](../../.github/workflows/execution-boundary-conformance.yml)运行。
-
 Windows 受限控制台的私有输入按 Files 原生身份及内容复核，Bun stat 只与同源标识比较。PowerShell 使用固定程序启动。Git Bash 在严格 AppContainer 内初始化 MSYS 时访问全局对象目录失败，已知等价的字面文件表达式由[隔离工作进程](../windows-sandbox-runner/src/file_expression.rs)执行，支持复制、静默比较、输出和布尔、管道、顺序组合。没有可证明等价的执行方式时沿用原审批，失败不在宿主重试。
 
 本库是宿主内部的受限执行入口。授权方提供有效范围标识、允许执行的单个原生映像和完整只读资源集合。库不读取程序语义、安装清单或项目路径，不接收来宾的授权声明。适用策略见[执行边界](../../docs/active/execution-boundary.md)。Windows 默认 Shell 通过原生组件调用 system_image，Resources 的独立测试不能替代产品验证。

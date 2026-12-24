@@ -112,15 +112,12 @@ export function shellDispatchAssets(
   powerShellAssetCount: number,
   worktreeWorker: boolean,
   windows?: NonNullable<ShellConfigurationOptions['windows']>['kind'],
-  compatibility?: string,
 ) {
   return assets.filter((item, index) => {
     if (
       windows &&
       !worktreeWorker &&
-      (index === 0 ||
-        (windows === 'native-git-bash' &&
-          (index === 2 || index === 3 || (index === 4 && item.path === compatibility))))
+      (index === 0 || (windows === 'native-git-bash' && (index === 2 || index === 3)))
     )
       return false;
     if (
@@ -155,8 +152,6 @@ export async function inspectShellAssets(
     for (const dependency of powerShellAssets.slice(1)) paths.push([dependency.canonical, false]);
   } else if (options.windows?.kind === 'native-git-bash') {
     paths.push([join(dirname(options.shellExecutable), 'msys-2.0.dll'), true]);
-    if (options.windows.confinedBashCompatibility)
-      paths.push([options.windows.confinedBashCompatibility, true]);
   } else if (options.windows && options.windows.kind !== 'powershell')
     paths.push(
       [options.windows.fullShellExecutable, true],

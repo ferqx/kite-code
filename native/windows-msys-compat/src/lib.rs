@@ -6,7 +6,6 @@
 
 #![cfg(windows)]
 
-mod namespace;
 use std::{ffi::c_void, mem, ptr, sync::OnceLock};
 type Handle = *mut c_void;
 type AddAce = unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void) -> i32;

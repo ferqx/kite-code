@@ -80,11 +80,11 @@ Windows Runner 已排队的相邻同流输出可以合并到 32 KiB，不能跨�
 
 `start` 仅在原 runner READY 核验与 GO 写入确认后返回；此前不进入 Core running。失败准入通过 `JobStartError` 交回原 handle，Core 观察原终态并清理，未知清理仍保 handle、资源及 binding，不能丢失后仅保一个无法停止的空引用。已确认零派发的准备失败携带无 handle 的明确事实，Core 保存失败并释放资源。原协议与版本不变。
 
-Windows Git Shell 绑定从 PATH 中 Git 安装定位的原装 usr/bin/bash.exe。原装进程要求 full_access / internet 并拒绝提升权限的宿主。Auto 下，默认工作区范围的调用经实际 Job 授权后，按绑定安装和已核验兼容库准备私有运行时，复用预热副本以受限令牌派发。普通命令使用工作区写入范围，可核实的读取固定到副本中的程序并使用只读文件范围。沿用原 V7 READY/GO、进程监督、取消和结果语义。准备失败不转原装运行。发现选项不执行 Bash，也不准备副本。
+Windows Git Shell 从 PATH 选定的 Git 安装定位原装 `usr/bin/bash.exe`。配置和设置检查均不运行 Bash，不准备副本。Auto 下能由隔离执行器完成的操作仍走对应入口。需要 Bash 时使用整个本机安装，按当前用户的 `full_access / internet` 权限核对单次授权，拒绝继承提升的宿主权限。沿用 V7 READY/GO、进程监督、取消和结果语义。
 
 同一轮 Shell 配置只捕获原装 Bash、MSYS 和 Git 主程序身份，原装 Job 复用该捕获。新轮次不递归读取 Git 安装目录。Job 核对捕获所属的解释器与原配置摘要，原装命令派发前核对本次工作目录及 Runner 文件身份，Runner 核对并固定解释器 EXE。普通命令使用的其余工具由 Shell 实际运行并回报退出状态，启动前不逐项检查其余辅助程序或数据。按显式工作目录重建 Job 时沿用同一捕获，并在派发时复核新目录。桌面 Service 启动或主动刷新安装信息时捕获。 [捕获实现](windows-git-bash.ts) · [原装 Job 回归](../../test/isolated/jobs/windows-native-bash.test.ts)
 
-`createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获异步等待。文件校验在模块初始化时按系统可用逻辑处理器数的一半向下取整，至少两个读取名额；进程内共享该容量，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存启动所需的内容证明。仍需完整校验的兼容路径对相同安装身份或同一路径、清单与模式的副本采用[分批校验](git-tree-verification.ts)。只有批次开始前已加入的请求可共享本批读取，晚到者回绕补读，每个请求覆盖全部文件。单个取消不撤销其他请求，最后一个取消等待当前读取收尾。[并发回归](../../test/isolated/jobs/git-tree-verification.test.ts)Windows 桌面 Service 就绪后[后台预热](windows-git-bash-preparation.ts)，安装树异步枚举，预热并发为同一总容量的 75% 向下取整，其余名额可供前台校验使用。源文件读取和副本准备共用该并发设置，不限制实际命令数。已有同摘要副本只补齐缺失文件，完整核验后共享同一份清单与启动路径。提前到达的命令等待同一结果，单个取消仅结束该调用的等待。失败后本次绑定的命令保持失败，后续新绑定可重新准备。原地升级改变启动文件摘要时，新绑定共享一次重新准备，已绑定的命令不切换版本。关闭等待当前 profile 已登记的准备及其派生的升级预热收尾。[等待与取消回归](../../test/isolated/jobs/windows-git-bash-preparation.test.ts)受限派发从绑定的清单直接取得解释器路径和摘要。Service 不再逐命令读取解释器、依赖 DLL、Git、ripgrep 及受限副本工具。预热后这些辅助文件的变化可能在启动前不被发现。没有宿主绑定清单的兼容副本仍整树检查。校验失败不退回原装权限。
+`createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获异步等待。文件校验在模块初始化时按系统可用逻辑处理器数的一半向下取整，至少两个读取名额；进程内共享该容量，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存启动所需的内容证明。仍需完整校验的兼容路径对相同安装身份或同一路径、清单与模式的副本采用[分批校验](git-tree-verification.ts)。只有批次开始前已加入的请求可共享本批读取，晚到者回绕补读，每个请求覆盖全部文件。单个取消不撤销其他请求，最后一个取消等待当前读取收尾。[并发回归](../../test/isolated/jobs/git-tree-verification.test.ts)兼容夹具保留[共享准备和取消回归](../../test/isolated/jobs/windows-git-bash-preparation.test.ts)，不参与默认会话装配。
 
 Windows Shell 的派发计时从 Job 计划写入后开始。首次进入授权、策略调用开始与返回、可选审核开始与返回、最终派发写入开始分别记录累计毫秒数。未经过的阶段不填值，策略阶段总时间可能包含等待审核和授权重试。
 
@@ -126,9 +126,9 @@ Runner 按完整转义命令行的 UTF-8 字节数选择 Git Bash 启动方式�
 
 历史受限 Bash 夹具的[准备层](windows-git-bash.ts)从宿主 `PATH` 选中的 `git.exe` 定位安装，在该安装内识别 Bash、真实 Git 和配套 `libexec/git-core`。若 `PATH` 指向启动器，安装内须有唯一完整的程序树。Git Bash 启动时依次查找内置 rg、所选 Bash 目录、对应 Git `bin` 和继承路径。只读及工作区写入进程使用采用 [IPC 兼容层](../../../../native/windows-msys-compat/README.md)的副本，以满足受限令牌下的 MSYS 信号管道访问。完整文件范围使用原安装，其 MSYS 对象空间与受限副本分开。Windows Shell 构建携带 Runner、兼容 DLL 与内置 rg。未知关闭保 owner，冷读取不从 PID 重建或重跑。
 
-旧受限后端的 `stageWindowsGitBash` 是兼容夹具准备入口；当前普通 Git Bash 的 `windowsShellAssets` 不调用它。源文件读取所得的摘要用于核实同一安装，受限副本准备和完整内容校验使用上述预热并发额度。一个跨进程独占文件锁保护同一摘要目录内的副本和清单，竞争者最多等待 30 秒。准备保留已有文件，排他创建缺失文件，失败时等待已开始的读写结算后释放锁。此前已绑定到旧 Full 副本的低层调用继续核对原路径和摘要。 [准备并发与失败回归](../../test/isolated/jobs/windows-git-bash-race.test.ts)
+旧受限后端的 `stageWindowsGitBash` 是兼容夹具准备入口；当前普通 Git Bash 的 `windowsShellAssets` 不调用它。源文件读取所得的摘要用于核实同一安装，受限副本准备和完整内容校验使用准备层内的并发额度。一个跨进程独占文件锁保护同一摘要目录内的副本和清单，竞争者最多等待 30 秒。准备保留已有文件，排他创建缺失文件，失败时等待已开始的读写结算后释放锁。此前已绑定到旧 Full 副本的低层调用继续核对原路径和摘要。 [准备并发与失败回归](../../test/isolated/jobs/windows-git-bash-race.test.ts)
 
-`windowsShellAssets` 准备 Git Bash 后在有时限的 `read_only` 原生 Job 中读取已选副本的 `$BASH_VERSION`。只有成功结算并校验的版本才进入模型目录。版本未读到且原 Job 已确认关闭时，方言仍可用。模型目录在装配时读取 Windows 用户默认区域，双流由 Job 适配器按 UTF-8 解码。 [Windows 用户区域 API](https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-getuserdefaultlocalename)
+`windowsShellAssets` 发现 Git Bash 时只返回安装路径和当前用户进程类型。没有核实版本时不声明版本。模型目录在装配时读取 Windows 用户默认区域，双流由 Job 适配器按 UTF-8 解码。 [Windows 用户区域 API](https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-getuserdefaultlocalename)
 
 [原生测试](../../test/isolated/jobs/windows-shell.test.ts)与 [Service 集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)覆盖检索、Git／fork／管道、范围与审批、并发、取消／宿主死亡、准确关闭和冷零重放；事实及安装资格范围归 [Windows active](../../../../docs/active/windows-shell-sandbox.md)。
 

@@ -18,8 +18,6 @@ mod backend;
 
 #[cfg(target_os = "macos")]
 pub use backend::spawn_owned;
-#[cfg(windows)]
-mod bash;
 #[cfg(any(windows, feature = "native-test"))]
 mod streams;
 #[cfg(windows)]

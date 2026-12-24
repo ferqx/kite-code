@@ -10,7 +10,7 @@ Windows Electron 的[事件宿主](src/desktop-event-host.ts)在自己的线程�
 
 Windows 桌面 Service 启动时不创建备用 Runner。每条获准执行的 Shell 命令按需启动独立的 [Runner](../../packages/agent/src/jobs/windows-shell.ts)，由该命令负责回收。
 
-Windows 桌面 Service 就绪后在后台准备一份受限 Git Bash 副本。需要它的命令等待同一结果，PowerShell 不等待。重新选择解释器时沿用本代 Service 的 Office、文档工具及 PATH 位置，实际执行仍核验所需资产。旧记录中的 Git 安装树摘要仅保留为历史数据，恢复不会扫描本机 Git 目录重建或核对该摘要。恢复原步骤及派发前刷新沿用一致的历史字段，当前执行文件仍取自本次绑定。当前命令的授权和实际启动仍按[Shell 运行规则](../../packages/agent/src/jobs/README.md)执行。
+Windows 桌面 Service 直接定位已安装的 Git Bash。启动和关闭均无须准备或等待 Git 安装副本。重新选择解释器时沿用本代 Service 的 Office、文档工具及 PATH 位置，实际执行仍核验所需资产。旧记录中的 Git 安装树摘要仅保留为历史数据，恢复不会扫描本机 Git 目录重建或核对该摘要。恢复原步骤及派发前刷新沿用一致的历史字段，当前执行文件仍取自本次绑定。当前命令的授权和实际启动仍按[Shell 运行规则](../../packages/agent/src/jobs/README.md)执行。
 
 Windows 子 Agent 在同一 Run 初次装配与子会话绑定之间，如果工作区、根路径和目录身份一致，可复用已捕获的 Shell。父子会话的 epoch 独立计数，子会话仍独立装配工具与权限，实际启动仍逐次验明资产。每次权限决定并行读取模式、执行根与信任，等待所有读取结束，派发事务继续核对各自版本。见[运行绑定](src/configuration/create-run-binding.ts)和[权限配置](src/permission-configuration.ts)。
 

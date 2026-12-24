@@ -843,11 +843,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             ['shell.execute', 'shell.launch'].includes(request.definitionId)));
       if (
         hazardous &&
+        !nativeUserProcessJob &&
         policy.mode !== 'full' &&
         !(policy.mode === 'auto' && request.kind === 'tool')
       ) {
-        const review =
-          policy.mode === 'auto' && !nativeUserProcessJob && !description.requiresApproval;
+        const review = policy.mode === 'auto' && !description.requiresApproval;
         return {
           ...deny('approval_required'),
           ...(review ? { shellRisk: description.shellRisk } : {}),

@@ -166,6 +166,12 @@ jobs:
           packages/agent/test/isolated/jobs/static-preview.test.ts
           packages/agent/test/isolated/permissions/text-sandbox.test.ts
           apps/service/test/isolated/sandbox-javascript.test.ts
+      - name: Verify installed Git Bash, user authority and original dependencies
+        if: runner.os == 'Windows' && !cancelled() && steps.shell_assets.outcome == 'success'
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=120000
+          packages/agent/test/isolated/jobs/windows-native-bash.test.ts
+          apps/service/test/isolated/windows-original-bash-consent.test.ts
       - name: Windows Auto Shell dispatch
         env:
           KITE_EXPECT_GUARD: ${{ steps.guard.outputs.ready == 'true' && '1' || '0' }}

@@ -102,23 +102,7 @@ pub fn execute_private(
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled_before_spawn".into());
     }
-    let mut runtime = None;
-    let (path, _pinned, digest) = if interpreter && Path::new(name).ends_with("bash.exe") {
-        if args.len() != 4
-            || args[0] != "--noprofile"
-            || args[1] != "--norc"
-            || args[2] != "-c"
-            || args[3].contains('\0')
-            || args[3].len() > 7000
-        {
-            return Err("invalid_interpreter".into());
-        }
-        let image = PrivateDir::new()?;
-        let path = crate::bash::prepare(Path::new(name), expected, &image.0, cancel)?;
-        let file = backend::pin(&path, false)?;
-        runtime = Some(image);
-        (path, file, expected.to_owned())
-    } else if interpreter {
+    let (path, _pinned, digest) = if interpreter {
         baseline::require_windows_10_22h2_or_later()?;
         let expression = name == "file-expression";
         let path = if expression {
@@ -218,10 +202,6 @@ pub fn execute_private(
         Ok(result)
     })();
     work.close()?;
-    drop(_pinned);
-    if let Some(runtime) = runtime {
-        runtime.close()?;
-    }
     result
 }
 

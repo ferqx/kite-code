@@ -11,7 +11,12 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { readApprovalOptions } from '@kite-ai/client';
 import { discoverInstalledWindowsGitBash } from '../../../../packages/agent/src/jobs/windows-git-bash';
-import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { requireUnelevatedWindowsUser } from '../../../../packages/agent/src/jobs/windows-shell';
+import {
+  createPrivateText,
+  privateDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
@@ -21,7 +26,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   usage: { inputTokens: 1, outputTokens: 1 },
 };
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'Git Shell Auto binds sandboxed and native jobs to exact owner decisions',
+  'Git Shell binds the installed user process to one decision on the exact Job',
   async () => {
     const root = temporaryDirectory('kite-bash-consent-');
     const cwd = join(root, 'workspace'),
@@ -48,7 +53,7 @@ server.stop(true);
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
     privateDirectory(profile.profilePath);
     const cfg = join(profile.profilePath, 'config.jsonc');
-    writeFileSync(
+    createPrivateText(
       cfg,
       JSON.stringify({
         providers: {
@@ -58,11 +63,20 @@ server.stop(true);
             models: { unused: {} },
           },
         },
-        agent: { model: 'local:unused' },
-        tools: [{ id: 'shell.execute', definitionVersion: '1' }],
+        agent: {
+          model: 'local:unused',
+          tools: { mode: 'selected', include: ['shell.execute', 'shell.read', 'shell.stop'] },
+        },
       }),
     );
     const { shell } = discoverInstalledWindowsGitBash();
+    let elevated = false;
+    try {
+      requireUnelevatedWindowsUser();
+    } catch (error) {
+      expect(error).toMatchObject({ message: 'windows_native_shell_elevated' });
+      elevated = true;
+    }
     const host = createDefaultProcessConfiguration({
       profile,
       userConfigurationPath: cfg,
@@ -83,7 +97,7 @@ server.stop(true);
         },
         supervisorPath: resolve(
           import.meta.dir,
-          '../../../../native/windows-sandbox-runner/target/release/kite-windows-runner.exe',
+          '../../../../packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe',
         ),
         bunExecutable: process.execPath,
         shellExecutable: shell,
@@ -91,10 +105,6 @@ server.stop(true);
           kind: 'native-git-bash',
           stateRoot,
           fullShellExecutable: shell,
-          confinedBashCompatibility: resolve(
-            import.meta.dir,
-            '../../../../native/windows-msys-compat/target/release/ktipc.dll',
-          ),
         },
         host: {
           controlBase: control,
@@ -124,7 +134,7 @@ server.stop(true);
               cmd: command,
               wait_ms: service ? 1000 : 20000,
               ...(service ? { background: true } : {}),
-              ...(fullAccess ? { filesystem: 'full_access', network: 'none' } : {}),
+              ...(fullAccess ? { filesystem: 'full_access', network: 'internet' } : {}),
             }),
           };
           yield { ...finish, reason: 'tool_calls' };
@@ -204,7 +214,7 @@ server.stop(true);
             id = mode + '-' + i;
           businessNext = true;
           fullAccess = choice.startsWith('native');
-          service = choice === 'cancel';
+          service = choice === 'cancel' && !elevated;
           command = fullAccess
             ? `printf x >> ../${choice}.txt`
             : service
@@ -240,23 +250,22 @@ server.stop(true);
 
               expect(choiceView?.kind).toBe('once');
 
-              if (fullAccess || mode === 'accept_edits')
-                expect(structuredClone(item.request)).toMatchObject({
-                  input: { command },
-                  policy: {
-                    windowsNativeUserProcess: true,
-                    executionScope: { filesystem: 'full_access', network: 'internet' },
-                  },
-                  options: [
-                    {
-                      kind: 'once',
-                      presentation: {
-                        label: expect.stringContaining('当前 Windows 用户文件和网络（不限工作区）'),
-                        details: expect.arrayContaining([expect.stringContaining('不限于工作区')]),
-                      },
+              expect(structuredClone(item.request)).toMatchObject({
+                input: { command },
+                policy: {
+                  windowsNativeUserProcess: true,
+                  executionScope: { filesystem: 'full_access', network: 'internet' },
+                },
+                options: [
+                  {
+                    kind: 'once',
+                    presentation: {
+                      label: expect.stringContaining('当前 Windows 用户文件和网络（不限工作区）'),
+                      details: expect.arrayContaining([expect.stringContaining('不限于工作区')]),
                     },
-                  ],
-                });
+                  },
+                ],
+              });
               expect(actual()).toBe(before);
               await runtime.answerInteraction({
                 ...identity,
@@ -264,7 +273,7 @@ server.stop(true);
                 presentationSessionId: sessionId,
                 interactionId: item.id,
                 expectedRevision: item.revision,
-                answer: ['approved', 'outside', 'read', 'native'].includes(choice)
+                answer: ['approved', 'read', 'native'].includes(choice)
                   ? { kind: 'approval', decision: 'approve', optionId: 'once' }
                   : { kind: 'approval', decision: 'deny' },
               });
@@ -312,6 +321,15 @@ server.stop(true);
             ),
           ).toBeFalse();
           expect(answered).toBe(mode === 'full' ? 0 : 1);
+          if (elevated && (mode === 'full' || ['approved', 'read', 'native'].includes(choice))) {
+            const job = (await store.listExecutions(sessionId)).find(
+              (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
+            );
+            expect(job?.status, JSON.stringify(job?.result)).toBe('failed');
+            expect(actual()).toBe(before);
+            expect(existsSync(join(root, 'native.txt'))).toBeFalse();
+            continue;
+          }
           expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
           if (fullAccess) {
             const job = (await store.listExecutions(sessionId)).find(
@@ -341,10 +359,7 @@ server.stop(true);
             const job = (await store.listExecutions(sessionId)).find(
               (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
             );
-            expect(job?.result).toMatchObject({
-              outcome: 'failed',
-              details: { cleanupConfirmed: true, processTreeStopped: true },
-            });
+            expect(job?.authorization?.dispatched).toBe(false);
             expect(existsSync(join(root, 'outside.txt'))).toBe(false);
           }
           if (choice === 'read') {
@@ -388,7 +403,7 @@ server.stop(true);
           }
         }
       }
-      expect(existsSync(join(stateRoot, 'runtime'))).toBe(true);
+      expect(existsSync(join(stateRoot, 'runtime'))).toBe(false);
     } finally {
       await runtime.close();
       await store.close();
@@ -407,11 +422,15 @@ server.stop(true);
         ).toEqual([]);
         expect(
           (await cold.listInteractions({ expectedStoreId, sessionId })).interactions,
-        ).toHaveLength(sessionId === 'full' ? 0 : 2);
+        ).toHaveLength(sessionId === 'full' ? 0 : sessionId === 'auto' ? 8 : 2);
+        if (elevated) {
+          expect(existsSync(join(cwd, `${sessionId}.txt`))).toBeFalse();
+          continue;
+        }
         expect(readFileSync(join(cwd, `${sessionId}.txt`), 'utf8')).toBe('x');
       }
       expect(existsSync(join(cwd, 'deadline-late'))).toBe(false);
-      expect(readFileSync(join(root, 'native.txt'), 'utf8')).toBe('x');
+      if (!elevated) expect(readFileSync(join(root, 'native.txt'), 'utf8')).toBe('x');
     } finally {
       await cold.close();
       await coldStore.close();

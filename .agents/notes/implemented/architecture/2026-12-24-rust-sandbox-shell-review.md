@@ -10,6 +10,8 @@ Status: implemented
 
 按[确认的实施方案](../../../../docs/plans/2026-12-24-rust-sandbox-shell-review.md)局部替代[零模型审批](./2026-12-22-deterministic-authorization.md)。只在已注册的危险 Shell Job 上调用一次无工具模型，保留其他工具的确定性权限和必须本人作出的决定。使用同一 Run 的连接，单次决定绑定执行身份与权限修订。原生进程只获得已核定范围，审核不能授予额外能力。旧审核不能重新激活。
 
+Windows 默认装配恢复直接使用完整 Git for Windows，替代[按安装派生受限副本](2026-11-28-git-shell-auto-verified-reads.md)。历史上缺少辅助程序和数据曾导致命令找不到依赖。枚举部分模块也无法保证任意外部工具可用。配置只发现安装，实际 Bash Job 继续要求普通用户的完整文件及网络权限，非 Full 的人答不可复用。已能隔离执行的确定操作不启动 Bash。
+
 ## Alternatives considered
 
 全量审核增加延迟与上下文外发。仅按工作区写许可执行会放过危险的 Git 清理。把所有无法解析的脚本转人工会打断受限计算。扩大 Windows 继承 ACL 会把新增对象一并放行。选择由本地风险、受限执行能力和单次授权分别处理这些问题。

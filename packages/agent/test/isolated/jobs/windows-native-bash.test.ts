@@ -13,7 +13,10 @@ import {
   captureInstalledWindowsGitBashRuntime,
   discoverInstalledWindowsGitBash,
 } from '../../../src/jobs/windows-git-bash';
-import { createWindowsShellJob } from '../../../src/jobs/windows-shell';
+import {
+  createWindowsShellJob,
+  requireUnelevatedWindowsUser,
+} from '../../../src/jobs/windows-shell';
 import { createPermissionPolicy } from '../../../src/permissions';
 import { createShellConfiguration } from '../../../src/permissions/shell';
 
@@ -99,7 +102,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     const installed = await captureInstalledWindowsGitBashRuntime(shell);
     const supervisorPath = resolve(
       import.meta.dir,
-      '../../../../../native/windows-sandbox-runner/target/release/kite-windows-runner.exe',
+      '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
     );
     const opts = {
       kind: 'native-git-bash' as const,
@@ -205,6 +208,34 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         opened.mockRestore();
       }
     })();
+    // Hosted Windows runners may have an elevated token. Test the installation
+    // independently and require the actual Job owner to refuse that token.
+    const probe = Bun.spawnSync(
+      [
+        shell,
+        '--noprofile',
+        '--norc',
+        '-c',
+        'set -eo pipefail; test -s /etc/profile; /usr/bin/cygpath -w /usr/bin/bash.exe; /usr/bin/printf kite | /usr/bin/tr a-z A-Z; git --version',
+      ],
+      { cwd, env: opts.env },
+    );
+    expect(probe.exitCode, probe.stderr.toString()).toBe(0);
+    expect(probe.stdout.toString().toLowerCase()).toContain(shell.toLowerCase());
+    expect(probe.stdout.toString()).toContain('KITEgit version ');
+    try {
+      requireUnelevatedWindowsUser();
+    } catch (error) {
+      expect(error).toMatchObject({ message: 'windows_native_shell_elevated' });
+      await expect(
+        native.start({ command: 'printf forbidden > elevated.txt' }, context('elevated')),
+      ).rejects.toThrow('windows_native_shell_elevated');
+      expect(existsSync(join(cwd, 'elevated.txt'))).toBeFalse();
+      expect(existsSync(join(stateRoot, 'runtime'))).toBeFalse();
+      expect(readdirSync(control)).toEqual([]);
+      console.log('Verified installed Bash and refusal of elevated launch');
+      return;
+    }
     const dispatchReads = spyOn(fs, 'open');
     const first = await native
       .start(

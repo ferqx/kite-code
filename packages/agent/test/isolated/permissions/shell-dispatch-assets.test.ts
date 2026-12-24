@@ -160,9 +160,6 @@ test('only a worktree worker rechecks the desktop interpreter and extra assets r
   expect(shellDispatchAssets(assets, 'electron.exe', 0, false, 'native-git-bash')).toEqual([
     assets[4]!,
   ]);
-  expect(
-    shellDispatchAssets(assets, 'electron.exe', 0, false, 'native-git-bash', assets[4]!.path),
-  ).toEqual([]);
   expect(shellDispatchAssets(assets, 'electron.exe', 0, true, 'native-git-bash')).toEqual(assets);
 });
 

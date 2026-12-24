@@ -19,7 +19,6 @@ import {
   enableWindowsShellDiagnostics,
   recoverShellScratch,
   shellSupervisorAsset,
-  windowsGitBashPreparation,
   windowsShellAssets,
   withBundledRipgrep,
 } from '@kite-ai/agent/jobs/shell';
@@ -561,10 +560,6 @@ export async function assembleProcessService(
           await Promise.all([modelPool?.close(), loopScheduler?.close()]);
           await scratchRecovery;
           await startupWorktree?.close();
-          if (desktopPair && windowsDesktop) {
-            const stateRoot = join(selected.profilePath, 'windows-sandbox');
-            await windowsGitBashPreparation.drain(stateRoot);
-          }
           await registryRuntime?.close();
           await trace?.close();
           registryRuntime?.releasePreparedAssets();
@@ -754,12 +749,6 @@ export async function assembleProcessService(
     if (desktopShell && shell) void desktopShell.warm(shell).catch(() => {});
     if (desktopPair && windows)
       closeShellDiagnostics = enableWindowsShellDiagnostics(windows.stateRoot);
-    if (desktopPair && windows?.kind === 'native-git-bash' && windows.confinedBashCompatibility)
-      windowsGitBashPreparation.start(
-        windows.stateRoot,
-        windows.confinedBashCompatibility,
-        windows.fullShellExecutable,
-      );
     return service;
   } catch (error) {
     try {

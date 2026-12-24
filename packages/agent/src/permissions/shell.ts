@@ -20,7 +20,6 @@ import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
 import { creationParents } from '../jobs/shell-access';
 import { previewPlanner, type ScriptEngine, startPreview } from '../jobs/static-preview';
 import { captureWindowsGitBashRuntime, windowsGitProgram } from '../jobs/windows-git-bash';
-import { windowsGitBashPreparation } from '../jobs/windows-git-bash-preparation';
 import {
   isDiscoveredWindowsPowerShell,
   powerShellLaunchIdentities,
@@ -189,21 +188,6 @@ export async function createShellConfiguration(input: {
     if (!supervisor || !bun || !shell) throw new AgentError('shell_asset_unavailable');
     const nativeWorker = installed?.worker;
     const nativeScope = { filesystem: 'full_access', network: 'internet' } as const;
-    const confinedBashCompatibility =
-      windows?.kind === 'native-git-bash' ? windows.confinedBashCompatibility : undefined;
-    const waitForBash =
-      native && windows && confinedBashCompatibility
-        ? windowsGitBashPreparation.start(
-            windows.stateRoot,
-            confinedBashCompatibility,
-            shell.path,
-            {
-              native,
-              compatibilityDigest: assets.find(({ path }) => path === confinedBashCompatibility)!
-                .digest,
-            },
-          )
-        : undefined;
     const configuredStagedRuntime =
       windows && windows.kind !== 'native-git-bash' && windows.kind !== 'powershell'
         ? await captureWindowsGitBashRuntime(shell.path, windows.fullShellExecutable, input.signal)
@@ -578,13 +562,11 @@ export async function createShellConfiguration(input: {
       ...(options.graceMs !== undefined ? { graceMs: options.graceMs } : {}),
       ...(options.maxQueuedBytes !== undefined ? { maxQueuedBytes: options.maxQueuedBytes } : {}),
     };
-    type StagedBash = Awaited<ReturnType<NonNullable<typeof waitForBash>>>;
     const { desktopCli, usesDesktop, legacyDesktop, desktopDisabled, usesManagedScratch } =
       desktopChecks(options, !!scratch, jobOptions.trustedWorkerLaunch, input.desktopEnabled);
     const makeJob = async (
       directory = cwd,
       jobSignal?: AbortSignal,
-      staged?: StagedBash,
       omitDesktop = false,
       worktreeRoots?: readonly { path: string; dev: string; ino: string }[],
       slotProof?: string,
@@ -620,20 +602,12 @@ export async function createShellConfiguration(input: {
             {
               ...launchOptions,
               ...options.windows,
-              ...(staged
+              ...(native
                 ? {
-                    kind: 'bash' as const,
-                    confinedOnly: true,
-                    shellExecutable: staged.shell,
-                    fullShellExecutable: staged.fullShell,
-                    expectedStagedManifestDigest: staged.manifestDigest,
+                    expectedNativeRuntimeIdentity: native.identity,
+                    nativeWorktreePowerShell: nativeWorker,
                   }
-                : native
-                  ? {
-                      expectedNativeRuntimeIdentity: native.identity,
-                      nativeWorktreePowerShell: nativeWorker,
-                    }
-                  : {}),
+                : {}),
               cwd: directory,
               workspaceRoot: cwd,
               worktreeRoots,
@@ -644,9 +618,7 @@ export async function createShellConfiguration(input: {
               expectedGit: git,
               readOnlyLaunch: (context) => readOnlyWindowsJobs.get(context.executionId),
               executionScope: (context) => {
-                const scope = executionScope(context, !!staged);
-                if (staged && !defaultShellScope(scope))
-                  throw new AgentError('shell_dispatch_scope_unavailable');
+                const scope = executionScope(context);
                 return defaultShellScope(scope) && readOnlyWindowsJobs.has(context.executionId)
                   ? { filesystem: 'read_only', network: 'none' }
                   : scope;
@@ -655,8 +627,8 @@ export async function createShellConfiguration(input: {
             jobSignal && input.signal
               ? AbortSignal.any([input.signal, jobSignal])
               : (jobSignal ?? input.signal),
-            staged ? undefined : native,
-            staged?.runtime ?? configuredStagedRuntime,
+            native,
+            configuredStagedRuntime,
           )
         : host
           ? createMacosHostShellJob({
@@ -772,7 +744,6 @@ export async function createShellConfiguration(input: {
               powerShell ? commandPolicy.assets.length : 0,
               !!worker,
               windows?.kind,
-              confinedBashCompatibility,
             );
             await verifyShellDispatchAssets(
               launchAssets,
@@ -837,14 +808,7 @@ export async function createShellConfiguration(input: {
                     throw new JobStartError(undefined, 'worktree_permission_denied');
                   if (extra?.roots) {
                     const { roots, slotProof } = extra;
-                    selectedJob = await makeJob(
-                      cwd,
-                      context.signal,
-                      undefined,
-                      false,
-                      roots,
-                      slotProof,
-                    );
+                    selectedJob = await makeJob(cwd, context.signal, false, roots, slotProof);
                   } else if (extra) managedWrites.set(context.executionId, extra);
                 }
                 dispatched = true;
@@ -914,15 +878,12 @@ export async function createShellConfiguration(input: {
               if (denial) throw new AgentError(denial);
             }
             const proxy = publicConsole(direct);
-            const scope = executionScope(
-              context,
-              !!native && (!!direct || !!confinedBashCompatibility),
-            );
+            const scope = executionScope(context, !!native && !!direct);
             if (parsed.gui !== (scope.gui === true))
               throw new AgentError('macos_gui_shell_approval_required');
             const confinedNative =
               native &&
-              (direct || confinedBashCompatibility) &&
+              direct &&
               consoleScope(scope, proxy) &&
               acceptedScopeLeaves(context, 'shell.command').some(
                 (leaf) =>
@@ -940,7 +901,7 @@ export async function createShellConfiguration(input: {
             const confinedRead =
               verifiedRead?.officeCliDigest && !defaultShellScope(scope) ? undefined : verifiedRead;
             const search =
-              parsed.gui || read || confinedNative
+              parsed.gui || read || native
                 ? undefined
                 : ((windows ? undefined : confinedRead?.command) ??
                   readOnlySearchCommand(classified, searchShell, searchAsset.path));
@@ -979,38 +940,7 @@ export async function createShellConfiguration(input: {
             )
               return startDirectJob(job, context, cwd, direct, handleOwners);
             if (proxy) throw new AgentError('shell_dispatch_scope_unavailable');
-            let staged: StagedBash | undefined;
-            let launch = read;
-            if (native && confinedNative) {
-              if (!waitForBash) throw new AgentError('windows_shell_asset_unavailable');
-              staged = await waitForBash(context.signal);
-              native.verifyStagedSources(staged.sourceDigests);
-              const compatibility = assets.find(({ path }) => path === confinedBashCompatibility);
-              if (
-                !compatibility ||
-                staged.sourceDigests.get(compatibility.path) !== compatibility.digest
-              )
-                throw new AgentError('shell_asset_changed');
-              diagnostic?.mark('stageReady');
-              const stagedRuntime = staged.runtime;
-              const pinnedGit = read?.git && {
-                path: stagedRuntime.git,
-                digest: stagedRuntime.gitDigest,
-              };
-              if (pinnedGit && pinnedGit.digest !== read?.git?.digest)
-                throw new AgentError('shell_asset_changed');
-              if (read) {
-                launch = readPlan(
-                  command,
-                  classified,
-                  directory.path,
-                  parsed.executionScope,
-                  staged.shell,
-                  pinnedGit,
-                );
-                if (!launch) throw new AgentError('shell_asset_changed');
-              }
-            }
+            const launch = read;
             if (command.startsWith('computer_execute ') && (!parsed.gui || !desktopProof(context)))
               throw new AgentError('computer_target_unavailable');
             const desktopCommand = usesDesktop(command);
@@ -1066,7 +996,7 @@ export async function createShellConfiguration(input: {
               host &&
               !parsed.gui &&
               !launch &&
-              executionScope(context, !!staged).filesystem === 'workspace_write'
+              executionScope(context).filesystem === 'workspace_write'
                 ? directory.gitWrites
                 : undefined;
             let selectedJob =
@@ -1076,13 +1006,11 @@ export async function createShellConfiguration(input: {
               readOnly ||
               publication ||
               roots ||
-              staged ||
               parsed.workdir !== undefined ||
               omitDesktop
                 ? await makeJob(
                     directory.path,
                     context.signal,
-                    staged,
                     omitDesktop || scratchOnly || !!publication || readOnly,
                     roots,
                     undefined,
@@ -1107,8 +1035,7 @@ export async function createShellConfiguration(input: {
             try {
               const handle = await selectedJob.start(
                 {
-                  command:
-                    fixedDelivery ?? launch?.command ?? (staged ? command : (search ?? command)),
+                  command: fixedDelivery ?? launch?.command ?? search ?? command,
                 },
                 context,
               );
@@ -1242,12 +1169,6 @@ export async function createShellConfiguration(input: {
                 cwd: directory.path,
                 binding: { ...riskOptions.binding, cwd: directory },
               });
-        const confinedNative =
-          native &&
-          confinedBashCompatibility &&
-          host &&
-          kind === 'job' &&
-          defaultShellScope(value.executionScope);
         const reviewScope = value.gui
           ? ({
               ...value.executionScope,
@@ -1258,7 +1179,7 @@ export async function createShellConfiguration(input: {
                 systemLaunchedApplicationsMayOutliveJob: true,
               },
             } as const)
-          : native && !confinedNative
+          : native
             ? nativeScope
             : value.executionScope;
         const delivery = documents.review(
@@ -1505,7 +1426,7 @@ export async function createShellConfiguration(input: {
           return { hardAllowed: false, denialReason: 'shell_access_unavailable' };
         const nativeAutoConfined =
           native &&
-          (direct || confinedBashCompatibility) &&
+          direct &&
           host &&
           (proxy || request.kind === 'job') &&
           policy?.mode === 'auto' &&
@@ -1576,19 +1497,12 @@ export async function createShellConfiguration(input: {
             executionScope: host ? value.executionScope : null,
             configurationId: options.configurationId,
           }),
-          // Only the confined dispatching Job can carry a native Bash read proof.
+          // Only a direct operand or console plan avoids starting the installed user shell.
           ...(nativeAutoConfined
             ? { safeRead: !!verifiedRead, autoTimeoutScope: 'stop' as const }
             : native
               ? {
                   windowsNativeUserProcess: true as const,
-                  ...(verifiedRead &&
-                  request.kind === 'tool' &&
-                  policy?.mode === 'auto' &&
-                  confinedBashCompatibility &&
-                  value.cancellation !== 'detached'
-                    ? { readOnlyShellHandoff: true as const }
-                    : {}),
                   safeRead: false,
                   effects: ['process', 'external', 'network'] as const,
                   executionScope: nativeScope,

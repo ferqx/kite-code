@@ -203,7 +203,18 @@ test('native Windows process authority excludes a previously offered exact comma
       grantSatisfiesDefaultCheck: true,
       grantOffers: [candidate],
       executionScope: { filesystem: 'full_access', network: native ? 'internet' : 'none' },
-      ...(native ? { windowsNativeUserProcess: true as const } : {}),
+      ...(native
+        ? {
+            windowsNativeUserProcess: true as const,
+            shellRisk: {
+              cwd: 'C:/repo',
+              reasons: ['data_loss' as const],
+              evidence: 'fixture',
+              fingerprint: 'f'.repeat(64),
+              incomplete: false,
+            },
+          }
+        : {}),
     }),
   });
   const invocation: AuthorizationRequest = {
