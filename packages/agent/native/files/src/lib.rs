@@ -361,3 +361,10 @@ mod directory_tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(target_os = "macos")]
+#[napi]
+pub fn spawn_owned(executable: String, args: Vec<String>, cwd: String, env: Vec<String>, stdout: i32, stderr: i32) -> Result<i32> {
+    kite_process_sandbox::spawn_owned(&executable, &args, &cwd, &env, stdout, stderr)
+        .map_err(|reason| fail(&reason))
+}

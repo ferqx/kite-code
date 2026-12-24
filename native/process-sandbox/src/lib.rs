@@ -1,12 +1,13 @@
 //! Host-only process execution. A grant is supplied by an authorized owner,
 //! never parsed from a guest request or a shell command.
+use std::{collections::BTreeMap, path::Path, sync::atomic::AtomicBool, time::Duration};
+#[cfg(any(windows, feature = "native-test"))]
 use std::{
-    collections::BTreeMap,
     fs::{self, File},
     io::{self, Read, Write},
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    path::PathBuf,
+    sync::atomic::Ordering,
+    time::Instant,
 };
 #[cfg(target_os = "macos")]
 #[path = "mac.rs"]
@@ -15,11 +16,17 @@ mod backend;
 #[path = "windows.rs"]
 mod backend;
 
+#[cfg(target_os = "macos")]
+pub use backend::spawn_owned;
+#[cfg(any(windows, feature = "native-test"))]
 mod streams;
 #[cfg(windows)]
 pub mod system_image;
 #[cfg(windows)]
+mod tunnel;
+#[cfg(windows)]
 pub use kite_windows_runner::network_guard::status as guard_status;
+#[cfg(any(windows, feature = "native-test"))]
 pub use streams::{Chunk, Stream, Streams};
 pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -82,14 +89,17 @@ pub struct Receipt {
     pub spawn: Duration,
     pub cleanup: Duration,
 }
+#[cfg(any(windows, feature = "native-test"))]
 pub(crate) fn nonce() -> Result<String> {
     let mut bytes = [0u8; 16];
     getrandom::getrandom(&mut bytes).map_err(|_| "random_unavailable")?;
     Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
 }
+#[cfg(any(windows, feature = "native-test"))]
 fn ioerr(e: io::Error) -> String {
     format!("resource_io:{:?}", e.kind())
 }
+#[cfg(any(windows, feature = "native-test"))]
 fn component(s: &str) -> bool {
     !s.is_empty()
         && !s.ends_with(['.', ' '])
@@ -123,7 +133,9 @@ fn component(s: &str) -> bool {
                 | "LPT9"
         )
 }
+#[cfg(any(windows, feature = "native-test"))]
 struct PrivateDir(PathBuf);
+#[cfg(any(windows, feature = "native-test"))]
 impl PrivateDir {
     fn new() -> Result<Self> {
         let path = std::env::temp_dir()
@@ -149,6 +161,7 @@ impl PrivateDir {
         Ok(())
     }
 }
+#[cfg(any(windows, feature = "native-test"))]
 impl Drop for PrivateDir {
     fn drop(&mut self) {
         if !self.0.as_os_str().is_empty() {

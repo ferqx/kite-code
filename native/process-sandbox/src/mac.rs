@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(feature = "native-test")]
 use std::{
     os::unix::{
         fs::{MetadataExt, OpenOptionsExt},
@@ -6,6 +7,7 @@ use std::{
     },
     process::{Command, Stdio},
 };
+#[cfg(feature = "native-test")]
 pub fn pin(path: &Path, dir: bool) -> Result<File> {
     let file = File::options()
         .read(true)
@@ -24,6 +26,7 @@ pub fn pin(path: &Path, dir: bool) -> Result<File> {
     }
     Ok(file)
 }
+#[cfg(feature = "native-test")]
 fn literal(path: &Path) -> Result<String> {
     let name = path.to_str().ok_or("path_encoding")?;
     if name.chars().any(char::is_control) {
@@ -34,6 +37,7 @@ fn literal(path: &Path) -> Result<String> {
         name.replace('\\', "\\\\").replace('"', "\\\"")
     ))
 }
+#[cfg(feature = "native-test")]
 pub fn run(
     exe: &Path,
     data: &Path,
@@ -141,11 +145,109 @@ pub fn run(
     Ok((outcome?, spawn, cleanup.elapsed()))
 }
 
+#[cfg(feature = "native-test")]
 pub fn identity(file: &File) -> Result<(u64, u64)> {
     let meta = file.metadata().map_err(ioerr)?;
     Ok((meta.dev() as u64, meta.ino()))
 }
+#[cfg(feature = "native-test")]
 pub fn stamp(file: &File) -> Result<[i64; 4]> {
     let m = file.metadata().map_err(ioerr)?;
     Ok([m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()])
+}
+
+// The launchd guardian retains wait/reap ownership. Return the original root
+// directly, without a wrapper process or an intermediate process group.
+pub fn spawn_owned(
+    executable: &str,
+    args: &[String],
+    cwd: &str,
+    env: &[String],
+    stdout: i32,
+    stderr: i32,
+) -> Result<i32> {
+    use libc::*;
+    use std::{ffi::CString, ptr};
+    if !Path::new(executable).is_absolute()
+        || !Path::new(cwd).is_absolute()
+        || args.len() > 256
+        || stdout < 3
+        || stderr < 3
+        || stdout == stderr
+        || env
+            .iter()
+            .any(|v| v.split_once('=').is_none_or(|(key, _)| key.is_empty()))
+    {
+        return Err("darwin_owned_child_invalid_start".into());
+    }
+    let string = |value: &str| {
+        CString::new(value).map_err(|_| "darwin_owned_child_invalid_start".to_owned())
+    };
+    let cwd = string(cwd)?;
+    let argv = std::iter::once(executable)
+        .chain(args.iter().map(String::as_str))
+        .map(string)
+        .collect::<Result<Vec<_>>>()?;
+    let environment = env.iter().map(|s| string(s)).collect::<Result<Vec<_>>>()?;
+    let vector = |items: &[CString]| {
+        items
+            .iter()
+            .map(|s| s.as_ptr().cast_mut())
+            .chain(std::iter::once(ptr::null_mut()))
+            .collect::<Vec<_>>()
+    };
+    let words = vector(&argv);
+    let vars = vector(&environment);
+    let check = |code| {
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("darwin_owned_child_spawn:{code}"))
+        }
+    };
+    // Only dup'ed pipe writers and /dev/null survive CLOEXEC_DEFAULT.
+    const SETSID: i16 = 0x0400;
+    unsafe {
+        let mut attr = ptr::null_mut();
+        let mut actions = ptr::null_mut();
+        check(posix_spawnattr_init(&mut attr))?;
+        let result = (|| {
+            check(posix_spawnattr_setflags(
+                &mut attr,
+                SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT as i16,
+            ))?;
+            check(posix_spawn_file_actions_init(&mut actions))?;
+            let child = (|| {
+                check(posix_spawn_file_actions_addchdir_np(
+                    &mut actions,
+                    cwd.as_ptr(),
+                ))?;
+                check(posix_spawn_file_actions_addopen(
+                    &mut actions,
+                    0,
+                    c"/dev/null".as_ptr(),
+                    O_RDONLY,
+                    0,
+                ))?;
+                for (fd, target) in [(stdout, 1), (stderr, 2)] {
+                    check(posix_spawn_file_actions_adddup2(&mut actions, fd, target))?;
+                    check(posix_spawn_file_actions_addclose(&mut actions, fd))?;
+                }
+                let mut pid = 0;
+                check(posix_spawn(
+                    &mut pid,
+                    argv[0].as_ptr(),
+                    &actions,
+                    &attr,
+                    words.as_ptr(),
+                    vars.as_ptr(),
+                ))?;
+                Ok(pid)
+            })();
+            posix_spawn_file_actions_destroy(&mut actions);
+            child
+        })();
+        posix_spawnattr_destroy(&mut attr);
+        result
+    }
 }

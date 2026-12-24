@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertNoSymlinkPath } from './platform/profile-identity';
 import { AgentError } from './storage/types';
 import type { WorkspaceFileIo } from './tools/files-io';
@@ -84,7 +84,29 @@ export function consoleExecution() {
   if (!Execution) throw Error('console_unavailable');
   return new Execution();
 }
+export interface SpawnAsset {
+  path: string;
+  sha256: string;
+}
+let verifiedAsset: SpawnAsset | undefined;
+export function spawnAsset(): SpawnAsset {
+  if (!load().spawnOwned || !verifiedAsset) throw Error('darwin_owned_child_unavailable');
+  return verifiedAsset;
+}
+export function spawnOwned(asset?: SpawnAsset) {
+  const spawn = load(asset).spawnOwned;
+  if (!spawn) throw Error('darwin_owned_child_unavailable');
+  return spawn;
+}
 interface Binding {
+  spawnOwned?(
+    executable: string,
+    argv: readonly string[],
+    cwd: string,
+    env: string[],
+    stdout: number,
+    stderr: number,
+  ): number;
   guardStatus?(): Promise<number>;
   consoleDigest?(name: string): string | null;
   ConsoleExecution?: new () => {
@@ -98,6 +120,8 @@ interface Binding {
       output?: string,
       original?: {
         systemImage: boolean;
+        proxy?: string;
+        runnerDigest?: string;
         modules: { path: string; digest: string }[];
         control: string;
         root: string;
@@ -140,8 +164,15 @@ interface Binding {
   ) => NativeOwner;
 }
 let binding: Binding | undefined;
-function load(): Binding {
-  if (binding) return binding;
+function load(expected?: SpawnAsset): Binding {
+  if (binding) {
+    if (
+      expected &&
+      (verifiedAsset?.path !== expected.path || verifiedAsset?.sha256 !== expected.sha256)
+    )
+      throw new AgentError('file_native_identity_mismatch');
+    return binding;
+  }
   if (
     !['darwin', 'win32'].includes(process.platform) ||
     !['x64', 'arm64'].includes(process.arch) ||
@@ -150,8 +181,15 @@ function load(): Binding {
     throw new AgentError('file_platform_unsupported');
   try {
     // Root-level source and split package chunks share this one fixed relative asset location.
-    const asset = new URL('./native/files/files.node', import.meta.url);
-    const metadata = new URL('./native/files/manifest.json', import.meta.url);
+    const asset = expected
+      ? pathToFileURL(expected.path)
+      : new URL('./native/files/files.node', import.meta.url);
+    if (
+      expected &&
+      (fileURLToPath(asset) !== expected.path || !expected.path.endsWith('/files.node'))
+    )
+      throw new AgentError('file_native_identity_mismatch');
+    const metadata = new URL('manifest.json', asset);
     for (const selected of [asset, metadata]) {
       assertNoSymlinkPath(fileURLToPath(selected));
       const stat = lstatSync(selected);
@@ -160,6 +198,7 @@ function load(): Binding {
     }
     const manifest = JSON.parse(readFileSync(metadata, 'utf8'));
     if (
+      (expected && manifest.sha256 !== expected.sha256) ||
       manifest.abi !== filesNativeAbi ||
       manifest.platform !== process.platform ||
       manifest.arch !== process.arch ||
@@ -170,6 +209,7 @@ function load(): Binding {
     const value: Binding = createRequire(import.meta.url)(fileURLToPath(asset));
     if (value.backendVersion?.() !== filesNativeAbi || typeof value.NativeFiles !== 'function')
       throw new AgentError('file_native_identity_mismatch');
+    verifiedAsset = Object.freeze({ path: fileURLToPath(asset), sha256: manifest.sha256 });
     binding = value;
     return value;
   } catch (error) {

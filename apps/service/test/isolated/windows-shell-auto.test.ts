@@ -344,12 +344,17 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           projectCommand,
           'tar.exe -tf from-cli.tar',
         ];
+        const tunnels =
+          process.env.KITE_EXPECT_GUARD === '1'
+            ? ['./bin/worker.exe outbound', './bin/worker.exe private']
+            : [];
         const cliCards = new Set<string>();
         const commands = [
           ...reads,
           create,
           ...scripts.map((step) => step.command),
           ...generic,
+          ...tunnels,
           'node project.cjs',
           'kite run local.py',
           'kite run report.cjs ' + external + ' > ' + outputPath,
@@ -420,11 +425,13 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 arguments: JSON.stringify(
                   command === local
                     ? { cmd: command, workdir: subdir }
-                    : command === localGet
-                      ? { cmd: command, network: 'local' }
-                      : command === preview
-                        ? { cmd: command, background: true, wait_ms: 0 }
-                        : { cmd: command },
+                    : tunnels.includes(command)
+                      ? { cmd: command, network: 'public' }
+                      : command === localGet
+                        ? { cmd: command, network: 'local' }
+                        : command === preview
+                          ? { cmd: command, background: true, wait_ms: 0 }
+                          : { cmd: command },
                 ),
               };
               yield { ...finish, reason: 'tool_calls' };
@@ -565,12 +572,15 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               if (script) {
                 expect(shown).toContain(script.filename);
                 expect(existsSync(join(workspace, script.name + '.txt'))).toBeFalse();
-              } else if (answers.size === scripts.length) {
+              } else if (answers.size < scripts.length + tunnels.length) {
+                expect(shown).toContain(tunnels[answers.size - scripts.length]!);
+                expect(shown).toContain('public');
+              } else if (answers.size === scripts.length + tunnels.length) {
                 expect(shown).toContain(JSON.stringify(external).slice(1, -1));
                 expect(shown).toContain(JSON.stringify(outputPath).slice(1, -1));
                 expect(existsSync(outputPath)).toBeFalse();
               } else {
-                expect(answers.size).toBe(scripts.length + 1);
+                expect(answers.size).toBe(scripts.length + tunnels.length + 1);
                 expect(shown).toContain(localGet);
               }
               expect(hits).toBe(0);
@@ -630,7 +640,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               chunks.items.filter((c) => c.stream === 'stderr').map((c) => c.content.slice(0, 640)),
             );
           }
-          expect(answers.size).toBe(scripts.length + 2);
+          expect(answers.size).toBe(scripts.length + tunnels.length + 2);
           expect(readFileSync(outputPath, 'utf8')).toBe('external-sample\n');
           expect(hits).toBe(1);
           expect(readFileSync(join(workspace, 'ordinary.txt'), 'utf8').trim()).toBe('ordinary');
@@ -767,8 +777,26 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               .trim().length,
           ).toBeGreaterThan(0);
 
+          for (const [offset, cmd] of tunnels.entries()) {
+            const task = jobs[reads.length + 2 + generic.length + offset]!;
+            expect(task.reference).toMatchObject({ executor: 'original_console' });
+            expect(task.result).toMatchObject({
+              details: { networkGuard: true, cleanupConfirmed: true, mappedBytes: 0 },
+            });
+            const response = await store.listExecutionOutput({
+              executionId: task.id,
+              afterSeq: '0',
+            });
+            expect(
+              response.items
+                .map((item) => item.content)
+                .join('')
+                .trim(),
+              cmd,
+            ).toBe(offset === 0 ? 'CONNECT 200' : 'CONNECT 403');
+          }
           expect(jobs.map((execution) => execution.status)).toEqual([
-            ...Array(reads.length + 9 + generic.length).fill('succeeded'),
+            ...Array(reads.length + 9 + generic.length + tunnels.length).fill('succeeded'),
             'cancelled',
           ]);
           expect(

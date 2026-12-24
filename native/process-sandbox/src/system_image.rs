@@ -163,7 +163,7 @@ fn capture(
         env: &env,
         writable: false,
         network: Network::Offline,
-        children: if matches!(&access, backend::Access::Original(_, _, _, true)) {
+        children: if matches!(&access, backend::Access::Original(_, _, _, true, _)) {
             Children::Inherit
         } else {
             Children::Deny
@@ -239,6 +239,7 @@ pub fn execute_original(
     entries: &[(String, String)],
     system_image: bool,
     modules: &[(String, String)],
+    proxy: Option<(&str, &str)>,
     cancel: &AtomicBool,
 ) -> Result<Completion> {
     baseline::require_windows_10_22h2_or_later()?;
@@ -372,6 +373,7 @@ pub fn execute_original(
                     control,
                     dir == Path::new(root),
                     !system_image && dir == Path::new(root),
+                    proxy,
                 ),
                 expected,
                 args,

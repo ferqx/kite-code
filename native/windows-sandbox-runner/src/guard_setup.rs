@@ -1,11 +1,11 @@
 //! Fixed operations only. Neither the SCM image path nor its arguments come from the caller.
 use kite_windows_runner::network_guard::{
-    acquire, remember, service_pid, status, ENABLED, HIDDEN, NAME,
+    acquire, remember, service_pid, status, target, ENABLED, HIDDEN, NAME,
 };
 use std::{
     fs::{self, File, OpenOptions},
     os::windows::ffi::OsStrExt,
-    path::{Path, PathBuf},
+    path::Path,
     thread::sleep,
     time::Duration,
 };
@@ -13,7 +13,7 @@ use windows::{
     core::{w, PCWSTR},
     Win32::{
         Foundation::*,
-        System::{Com::CoTaskMemFree, Services::*, Threading::*},
+        System::{Services::*, Threading::*},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -27,14 +27,6 @@ impl Drop for Service {
 }
 fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
-}
-fn target() -> Option<PathBuf> {
-    unsafe {
-        let ptr = SHGetKnownFolderPath(&FOLDERID_ProgramFilesX64, KF_FLAG_DEFAULT, None).ok()?;
-        let path = ptr.to_string();
-        CoTaskMemFree(Some(ptr.0.cast()));
-        Some(PathBuf::from(path.ok()?).join("KiteSandboxGuard.exe"))
-    }
 }
 fn ready() -> bool {
     acquire().is_some()

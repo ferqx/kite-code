@@ -170,3 +170,14 @@ pub fn status() -> u32 {
         HIDDEN
     }
 }
+
+pub fn target() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+    unsafe {
+        let ptr = SHGetKnownFolderPath(&FOLDERID_ProgramFilesX64, KF_FLAG_DEFAULT, None).ok()?;
+        let path = ptr.to_string();
+        CoTaskMemFree(Some(ptr.0.cast()));
+        Some(PathBuf::from(path.ok()?).join("KiteSandboxGuard.exe"))
+    }
+}

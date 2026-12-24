@@ -47,7 +47,13 @@ pub(super) enum Access<'a> {
     #[cfg(feature = "native-test")]
     Snapshot(&'a Path),
     Private(Option<&'a Path>),
-    Original(&'a [(File, bool)], &'a Path, bool, bool),
+    Original(
+        &'a [(File, bool)],
+        &'a Path,
+        bool,
+        bool,
+        Option<(&'a str, &'a str)>,
+    ),
 }
 pub(super) fn launch(
     exe: &Path,
@@ -105,6 +111,7 @@ pub(super) fn launch(
     };
     let mut lease = None;
     let mut direct = None;
+    let mut proxy = None;
     match access {
         #[cfg(feature = "native-test")]
         Access::Snapshot(data) => {
@@ -123,7 +130,11 @@ pub(super) fn launch(
                 output.is_some(),
             )?)
         }
-        Access::Original(files, control, root, _) => {
+        Access::Original(files, control, root, children, tunnel) => {
+            if tunnel.is_some() && (!root || !children || guard.is_none()) {
+                return Err("proxy_scope_denied".into());
+            }
+            proxy = tunnel;
             direct = Some(kite_windows_runner::read_lease::ReadLease::create(
                 &profile,
                 files,
@@ -143,13 +154,8 @@ pub(super) fn launch(
         .map(quote_argument)
         .collect::<Vec<_>>()
         .join(" ");
-    let mut block = Vec::new();
     let mut env = env.clone();
     env.extend(kite_windows_runner::appcontainer_profile::offline_environment(path(cwd)?)?);
-    for (name, value) in env {
-        block.extend(format!("{name}={value}\0").encode_utf16());
-    }
-    block.push(0);
     let handles = [
         HANDLE(pipes.stdin.as_raw_handle()),
         HANDLE(pipes.stdout.as_raw_handle()),
@@ -178,15 +184,42 @@ pub(super) fn launch(
     if revoked() {
         return Err("windows_sandbox_required".into());
     }
+    let mut channel = None;
     let creating = Instant::now();
-    let child = Launch {
-        image,
-        command_line: &args,
-        cwd: path(cwd)?,
-        environment: &block,
-        streams: handles,
-    }
-    .start(raw, Identity::Container(&profile))?;
+    let started = (|| {
+        if let Some((url, digest)) = proxy {
+            let relay = crate::tunnel::open(raw, &profile, &env, url, digest, req.cancel)?;
+            env.insert("HTTPS_PROXY".into(), relay.url.clone());
+            channel = Some(relay);
+        }
+        if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) || revoked() {
+            return Err("cancelled_before_spawn".into());
+        }
+        let block = environment(&env);
+
+        Launch {
+            image,
+            command_line: &args,
+            cwd: path(cwd)?,
+            environment: &block,
+            streams: handles,
+        }
+        .start(raw, Identity::Container(&profile))
+    })();
+    let child = match started {
+        Ok(child) => child,
+        Err(error) => {
+            if proxy.is_some() {
+                if !job::terminate_job_and_confirm(raw, 5000).confirmed() {
+                    return Err("tree_stop_unknown".into());
+                }
+                if let Some(relay) = channel {
+                    relay.close()?;
+                }
+            }
+            return Err(error);
+        }
+    };
     stats.create = creating.elapsed();
     let spawn = start.elapsed();
     let running = Instant::now();
@@ -223,6 +256,9 @@ pub(super) fn launch(
     drop(owner);
     if !empty || !stopped {
         return Err("tree_stop_unknown".into());
+    }
+    if let Some(channel) = channel {
+        channel.close()?;
     }
     stats.stop = cleanup.elapsed();
     let revoke = Instant::now();
@@ -261,4 +297,13 @@ pub fn identity(file: &File) -> Result<(u64, u64)> {
         info.dwVolumeSerialNumber.into(),
         (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
     ))
+}
+
+pub(super) fn environment(env: &BTreeMap<String, String>) -> Vec<u16> {
+    let mut block = Vec::new();
+    for (name, value) in env {
+        block.extend(format!("{name}={value}\0").encode_utf16());
+    }
+    block.push(0);
+    block
 }

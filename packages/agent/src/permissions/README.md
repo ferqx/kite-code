@@ -256,6 +256,8 @@ Worktree create省略path时，可信Host默认根为homedir()下`.kite-code/wor
 
 受管 CJS 的单次 GET 同时记录进程和网络效果。宿主在确认脚本身份后发出请求，执行上限被收紧为离线时不发起连接。
 
+Windows 受限本地控制台申请 public 时由原 Job 取得批准，宿主和 Rust 绑定 Runner，拒绝将失效或收窄的网络许可转用其他执行路径。见[公网代理通道](../../../../docs/active/windows-shell-sandbox.md#公网代理通道)。
+
 [受管入口](shell-invocation.ts)选择项目语义，[预览计划](../jobs/static-preview.ts)直接按已解析的脚本与服务需求绑定解释器，不单独重解析命令。默认的 Windows Auto 单条 Node 文件入口可使用受限项目执行，原始指令和受管执行计划同时进入摘要，无法建立副本即停止。
 
 后台标志只参与生命周期。宿主仅对识别出的服务请求生成内部回环计划，npm run dev 必须匹配受限项目清单。受管脚本从命令中的操作数区分读取与新建，保留原摘要、保护路径和精确授权。

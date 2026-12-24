@@ -10,7 +10,17 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 Auto 不向模型请求批准。原生进程所需的真实人工确认不能用旧审核回执替代。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
 
-[AppContainer 原生探测](../../native/windows-sandbox-runner/src/appcontainer_profile.rs)仅用于测试。临时访问许可借用当前配置身份，撤销后核对目录权限，再显式检查配置删除结果。零网络能力进程须读取获准输入并写入回执，同时无法读取或新建工作区外的测试文件，不能连接宿主已验证可达的回环端口。等待有上限，进程树清空后才能回收。此探测不代表已验证公网或任意解释器，生产环境尚未启用该后端。
+## 默认 Shell 与 macOS 的能力差距
+
+Windows 10 22H2 x64 是最低目标。当前 Windows Auto 未达到 macOS Auto 的受限执行能力。以下缺陷尚未关闭，适用于使用默认 Service 的桌面和终端。判断等价时核对同一任务的实际权限、人工打断、进程隔离、写回、取消及恢复。获得人工批准后以当前用户身份运行不能证明受限执行等价。
+
+- **复合命令与写回。** 在可信工作区以默认离线范围复制并比较文件，或运行含管道和子 Shell 的字面命令组，macOS 可以只向副本提供选定输入，成功后排他发布一个新文件。Windows 的[通用规划](../../packages/agent/src/permissions/direct-process.ts)没有接入这一分支，单映像控制台不能代替整条命令的执行。已有只读组合和受管脚本的通过结果不覆盖这个缺陷。等价验证须覆盖两种 Windows Shell 的对应操作、短路和退出码、输入冲突、失败及取消不发布、未知结果不重放。
+- **获准目录的透明访问。** Windows 原目录只读租约能读取固定集合内运行时选择的文件，仍须遍历并逐对象修改和撤销 ACL，受预算限制。授权后新增对象不自动可读。尚不能在保持敏感项、树外硬链接和未选同级项不可读的同时，按目录策略访问大型动态树。不能用继承授权或提高上限关闭这一缺陷。macOS 的副本同样有预算，不能把不同规模的性能样本作为等价证明。
+- **通用受控联网。** macOS 的[受控出站](../../packages/agent/src/jobs/public-egress.ts)可供支持代理的程序访问公网 HTTPS。Windows 原生控制台无直接联网能力，防护服务仅增加阻断。下文单连接通道不覆盖任意命令和跨 Job 端点。受管 GET、受管开发服务和同一 Job 内回环不能证明通用公网代理或独立 Job 间的动态端点隔离。必须分别验证允许目标、其他目标拒绝、端口重用、失联撤权和独立文件身份，不能依靠共享容器身份或持久回环豁免。
+
+当前不支持的操作沿用既有授权或拒绝路径，受限派发失败不能自动切换更宽权限。上述缺陷与桌面 UAC 尚未实测、正式资格未通过分别记录。见[同提交证据及范围](../plans/2026-12-22-deterministic-authorization.md#283-统一受限执行和撤权)。
+
+[AppContainer 原生探测](../../native/windows-sandbox-runner/src/appcontainer_profile.rs)是测试入口。生产中的[受限控制台](../../native/process-sandbox/src/windows.rs)也使用独立 AppContainer。探测本身只验证获准输入、回执、越界拒绝、回环隔离与清理，不能证明通用联网或任意解释器可用。
 
 2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
@@ -488,6 +498,12 @@ original_console 支持两种只读范围。在一级工作子目录运行显式
 [一次性 Runner 验证](https://github.com/ferqx/kite-code/actions/runs/51493951142)显示，继承式目录授权还影响后续创建的对象和指向树外文件的硬链接。真实工作区仅按核验过的对象临时授权。诊断中的 directoryEntries 记录选定目录下的枚举项，inspectedEntries 只计文件，leasedObjects 计授权对象，resourceHandles 计启动时在资源层保留的句柄，不含进程及标准流句柄。
 
 断网容器内同一个 Job 可使用父子进程回环通信，不授予与宿主或其他 Job 的连接。受管服务仍走既有路径。普通程序没有 WFP 权限，Kite 不自动更改系统防火墙或回环豁免。[临时双端口验证](https://github.com/ferqx/kite-code/actions/runs/51514003586)仅说明受控宿主端点与容器内部服务可共存。不同 Job 不得为互联复用同一容器身份，以免合并文件授权。
+
+## 公网代理通道
+
+在工作区根目录显式启动本地只读控制台程序时，Auto 的 public 申请必须经 Job 审批。宿主绑定程序、所选文件与 Runner 摘要，派发时重新核授权交集。其他不能表达的窄范围不能自动改成 internet。默认离线路径不创建通道。
+
+[原生通道](../../native/process-sandbox/src/tunnel.rs)核实固定安装位置的映像与当前 Runner 摘要一致，使用同一 Job 和同一离线 AppContainer 启动非提权管道进程。它只在容器内监听一次随机回环连接，用标准输入输出传输字节。宿主只连接当前授权 Job 持有的[认证代理](../../packages/agent/src/jobs/public-egress.ts)，由代理核对目标、DNS 全集和公网 443 端口。没有入站宿主代理授权、持久回环豁免或跨任务文件身份共享。启动失败、取消和任务结束均沿原 Job 树终止与清理，不自动改走原装进程。单连接不能替代多连接的包管理器或开发服务。
 
 ## 可选网络防护服务
 

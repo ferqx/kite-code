@@ -22,6 +22,55 @@ import {
 
 export function registerPermissionsTests() {
   nativeTest(
+    'one authorized native Shell builds and runs an unknown CLI with late-bound input',
+    async () => {
+      const name = 'tool' + crypto.randomUUID().replaceAll('-', '');
+      const f = await fixture({
+        mode: 'auto',
+        hostBoundary: true,
+        persistentPermissions: true,
+        command:
+          '/usr/bin/clang source.c -o ' +
+          name +
+          ' && ./' +
+          name +
+          ' | /usr/bin/tr a-z A-Z > result && test -s result',
+      });
+      try {
+        writeFileSync(
+          join(f.workspace, 'source.c'),
+          `#include <stdio.h>
+int main(void) {
+  char file[40],text[40];
+  FILE *r=fopen("route","r");
+  if(!r || !fgets(file,sizeof(file),r))return 3;
+  FILE *data=fopen(file,"r");
+  if(!data || !fgets(text,sizeof(text),data))return 4;
+  puts(text);
+  return 0;
+}`,
+        );
+        writeFileSync(join(f.workspace, 'route'), 'selected.data');
+        writeFileSync(join(f.workspace, 'selected.data'), 'native');
+        await f.submit();
+        await f.approve('shell.command', 'approve-build');
+        await f.runtime.waitForCommand('work', { timeoutMs: 20000 });
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (e) => e.definitionId === 'shell.command',
+        );
+        expect(
+          jobs.map((j) => j.status),
+          JSON.stringify(jobs.map((j) => j.result)),
+        ).toEqual(['succeeded']);
+        expect(readFileSync(join(f.workspace, 'result'), 'utf8')).toBe('NATIVE\n');
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(1);
+      } finally {
+        await f.close();
+      }
+    },
+    30000,
+  );
+  nativeTest(
     'Auto preserves compound control flow and publishes at most one selected result',
     async () => {
       const f = await fixture({

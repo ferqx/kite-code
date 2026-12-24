@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { Readable } from 'node:stream';
+import type { SpawnAsset } from '../../files-native-binding';
 import {
   type LaunchIdentity,
   removeRuntimeTemp,
@@ -18,6 +19,7 @@ import { claimDarwinOwnedCoalition } from './darwin-owned-coalition';
 import { observeOwnedProcessIdentity, ownedProcessKernelState } from './owned-process-observation';
 
 interface Request {
+  spawnAsset: SpawnAsset;
   nonce: string;
   sessionId?: string;
   executionId?: string;
@@ -98,6 +100,7 @@ incoming.on('data', (chunk: string) => {
       if (!request) {
         if (
           frame.type !== 'start' ||
+          !frame.spawnAsset ||
           typeof frame.nonce !== 'string' ||
           typeof frame.executable !== 'string' ||
           !frame.executable.startsWith('/') ||
@@ -272,6 +275,7 @@ async function start(): Promise<void> {
       throw Error('confined_profile_changed');
     if (process.platform === 'darwin') {
       ownedChild = startDarwinOwnedChild({
+        asset: input.spawnAsset,
         executable: input.executable,
         argv: input.argv,
         cwd: input.cwd,

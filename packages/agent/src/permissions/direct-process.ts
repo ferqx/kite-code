@@ -4,6 +4,7 @@ import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensio
 import { consoleDigest, consoleExecution } from '../files-native-binding';
 import { launchIdentity } from '../jobs/launch-identity';
 import { privateName, restrictedProjectName } from '../jobs/project-commit';
+import { publicEgress } from '../jobs/public-egress';
 import { shellCompletion } from '../jobs/shell-completion';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
@@ -124,20 +125,22 @@ function consolePlan(
   protectedRoots: readonly string[],
   workspace: string,
   control: string,
+  runnerDigest: string,
 ) {
+  const proxy = value.access?.network === 'public' && Object.keys(value.access).length === 1;
   if (
     value.gui ||
-    value.access ||
+    (value.access && !proxy) ||
     value.permissions ||
     value.background ||
-    value.cancellation !== null ||
+    (value.cancellation !== null && !(proxy && value.cancellation === 'attached')) ||
     value.timeoutMs !== null ||
-    !defaultShellScope(value.executionScope)
+    !consoleScope(value.executionScope, proxy)
   )
     return;
   const local = value.command.startsWith('./');
   const rootLaunch = local && dir.path === workspace;
-  if (!local && dir.path !== workspace) return;
+  if ((proxy && !rootLaunch) || (!local && dir.path !== workspace)) return;
   const parsed = operands(
     local ? value.command.slice(2) : value.command,
     rootLaunch || (!local && value.command.includes('/')),
@@ -238,7 +241,14 @@ function consolePlan(
       output: undefined,
       protectedPaths,
       root: { dev: dir.dev, ino: dir.ino },
-      original: { control, cwd: dir.path, files: members.sort(), systemImage: !local, modules },
+      original: {
+        control,
+        cwd: dir.path,
+        files: members.sort(),
+        systemImage: !local,
+        modules,
+        ...(proxy ? { runnerDigest } : {}),
+      },
     };
   }
   if (value.command.includes('/') || (value.workdir !== undefined && value.workdir !== '.')) return;
@@ -278,7 +288,7 @@ function consolePlan(
 }
 
 export function directPlanner(
-  windows: boolean,
+  windows: string | undefined,
   control: string | undefined,
   ...options: Parameters<typeof textPlanner>
 ) {
@@ -296,7 +306,14 @@ export function directPlanner(
         : acceptedScopeLeaves(mode, 'shell.command').every((l) => l.mode === 'auto'))
     ) {
       if (windows) {
-        const plan = consolePlan(value, dir, [...options[2], control], options[0], control);
+        const plan = consolePlan(
+          value,
+          dir,
+          [...options[2], control],
+          options[0],
+          control,
+          windows,
+        );
         if (plan) return plan;
       } else if (
         process.platform === 'darwin' &&
@@ -315,6 +332,19 @@ export function directPlanner(
     }
     return literal(value, dir);
   };
+}
+export function publicConsole(plan: ReturnType<ReturnType<typeof directPlanner>>) {
+  return !!plan && 'original' in plan && !!plan.original?.runnerDigest;
+}
+export function consoleScope(scope: unknown, proxy: boolean) {
+  return proxy
+    ? !!scope &&
+        typeof scope === 'object' &&
+        'filesystem' in scope &&
+        scope.filesystem === 'workspace_write' &&
+        'network' in scope &&
+        scope.network === 'internet'
+    : defaultShellScope(scope);
 }
 type Plan = Exclude<
   NonNullable<ReturnType<ReturnType<typeof directPlanner>>>,
@@ -340,7 +370,10 @@ export async function startDirectJob(
   if (
     !leaves.length ||
     leaves.some(
-      (l) => l.mode !== 'auto' || l.nativeUserProcess || !defaultShellScope(l.executionScope),
+      (l) =>
+        l.mode !== 'auto' ||
+        l.nativeUserProcess ||
+        !consoleScope(l.executionScope, publicConsole(plan)),
     )
   )
     throw new AgentError('shell_dispatch_scope_unavailable');
@@ -360,6 +393,7 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
   let running = false;
   let publishing = false;
   let closing = false;
+  let proxy: Awaited<ReturnType<typeof publicEgress>> | undefined;
   try {
     signal.throwIfAborted();
     const base = 'original' in plan ? (plan.original?.cwd ?? cwd) : cwd;
@@ -426,7 +460,9 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
           paths.push(leaf);
           identities.push(file.device + ':' + file.inode);
         }
+        if (plan.original.runnerDigest) proxy = await publicEgress(signal);
         view = {
+          ...(proxy ? { proxy: proxy.url, runnerDigest: plan.original.runnerDigest } : {}),
           control: plan.original.control,
           systemImage: plan.original.systemImage,
           modules: plan.original.modules,
@@ -502,6 +538,7 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
       });
       return events;
     } finally {
+      proxy?.dispose();
       closing = true;
       await files.close();
       closing = false;

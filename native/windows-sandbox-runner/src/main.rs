@@ -1,5 +1,5 @@
-mod guard_setup;
 mod guard_service;
+mod guard_setup;
 mod isolated_node;
 mod project_store;
 use base64::Engine;
@@ -30,8 +30,32 @@ use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 use kite_windows_runner::baseline::require_windows_10_22h2_or_later;
 
+// An unprivileged peer in the calling Job's offline AppContainer. The guest
+// can only send bytes to the already selected host proxy, never choose a
+// host socket or ask the SCM service to connect on its behalf.
+fn proxy_channel() -> std::io::Result<()> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    use std::os::windows::io::AsHandle;
+    let mut out = File::from(std::io::stdout().as_handle().try_clone_to_owned()?);
+    out.write_all(&listener.local_addr()?.port().to_le_bytes())?;
+    out.flush()?;
+    let (mut client, _) = listener.accept()?;
+    // Hold the bound listener until the data stream closes.
+    let mut responses = client.try_clone()?;
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut responses);
+        let _ = responses.shutdown(std::net::Shutdown::Write);
+    });
+    let result = std::io::copy(&mut client, &mut out);
+    out.flush()?;
+    result.map(|_| ())
+}
+
 fn main() {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    if arguments == ["--proxy-channel"] {
+        std::process::exit(if proxy_channel().is_ok() { 0 } else { 1 })
+    }
     if arguments.len() == 1 && arguments[0].starts_with("--guard-") {
         std::process::exit(guard_setup::run(&arguments[0]))
     }

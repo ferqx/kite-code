@@ -38,6 +38,8 @@ pub struct ModuleIdentity {
 #[napi(object)]
 pub struct Original {
     pub system_image: bool,
+    pub proxy: Option<String>,
+    pub runner_digest: Option<String>,
     pub modules: Vec<ModuleIdentity>,
     pub control: String,
     pub root: String,
@@ -85,6 +87,11 @@ impl Task for Execution {
                     .iter()
                     .map(|m| (m.path.clone(), m.digest.clone()))
                     .collect::<Vec<_>>(),
+                match (&view.proxy,&view.runner_digest) {
+                    (None,None) => None,
+                    (Some(url),Some(hash)) => Some((url.as_str(),hash.as_str())),
+                    _ => return Err(fail("proxy_scope_denied")),
+                },
                 &self.stop,
             )
             .map_err(|e| fail(&e));

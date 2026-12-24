@@ -12,6 +12,7 @@ import type {
   ToolResult,
 } from '@kite-ai/agent/extensions';
 import { JobStartError } from '../extensions';
+import { spawnAsset } from '../files-native-binding';
 import { MACOS_SHELL_START_TIMEOUT_MS } from '../platform/process/darwin-launchd-supervisor';
 import { ownedProcessKernelState } from '../platform/process/owned-process-observation';
 import { runtimeEnvironment } from '../platform/runtime';
@@ -321,7 +322,7 @@ function shellJob(
     },
     resources: { slot: 'process' },
     async start(input: Json, context: JobContext): Promise<JobHandle> {
-      const { command, supervisor, bun, shell, workdir } = (() => {
+      const { command, supervisor, bun, shell, workdir, asset } = (() => {
         try {
           if (process.platform !== 'darwin') throw new Error('shell_platform_unsupported');
           context.signal.throwIfAborted();
@@ -349,7 +350,7 @@ function shellJob(
               : realpathSync(resolve(configuration.cwd, String(value.workdir)));
           if (!lstatSync(workdir).isDirectory() || (prepare && workdir !== configuration.cwd))
             throw new Error('invalid_shell_input');
-          return { command: value.command, supervisor, bun, shell, workdir };
+          return { command: value.command, supervisor, bun, shell, workdir, asset: spawnAsset() };
         } catch (error) {
           // This boundary has not prepared a temp, called a host resolver, or spawned a broker.
           const code = context.signal.aborted
@@ -907,6 +908,7 @@ function shellJob(
         proc.stdin!.write(
           `${JSON.stringify({
             type: 'start',
+            spawnAsset: asset,
             nonce,
             ...(configuration.supervision
               ? { sessionId: context.sessionId, executionId: context.executionId }

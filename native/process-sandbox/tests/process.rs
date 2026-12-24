@@ -466,6 +466,7 @@ fn original_view_serializes_grants_and_revokes_after_cancellation() {
             &entries,
             false,
             &[],
+            None,
             stop,
         )
     };
@@ -510,6 +511,7 @@ fn original_view_serializes_grants_and_revokes_after_cancellation() {
             &selection,
             false,
             &[],
+            None,
             &AtomicBool::new(false),
         )
     };

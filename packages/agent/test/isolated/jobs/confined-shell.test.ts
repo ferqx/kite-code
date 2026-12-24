@@ -15,6 +15,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JobDefinition, JobEvent } from '@kite-ai/agent/extensions';
+import { spawnAsset } from '../../../src/files-native-binding';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { confinedProfile } from '../../../src/jobs/seatbelt';
 import { createMacosConfinedShellJob } from '../../../src/jobs/shell';
@@ -80,7 +81,7 @@ macTest(
     let escaped: number | undefined;
     try {
       guardian.stdin.write(
-        `${JSON.stringify({ type: 'start', nonce: 'escape-counterexample', executable: '/usr/bin/sandbox-exec', argv: ['-p', profile, binary], cwd: f.workspace, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
+        `${JSON.stringify({ type: 'start', spawnAsset: spawnAsset(), nonce: 'escape-counterexample', executable: '/usr/bin/sandbox-exec', argv: ['-p', profile, binary], cwd: f.workspace, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
       );
       await guardian.exited;
       const frames = (await new Response(guardian.stdout).text())
@@ -148,7 +149,7 @@ macTest(
         stderr: 'pipe',
       });
       guardian.stdin.write(
-        `${JSON.stringify({ type: 'start', nonce: 'private-test', executable: drift === 'profile' ? '/usr/bin/sandbox-exec' : '/bin/sh', argv: drift === 'profile' ? ['-p', 'invalid profile', '/bin/sh', '-c', 'printf x > result'] : ['-c', 'printf x > result'], identities: [fact], profileDigest: drift === 'profile' ? '0'.repeat(64) : undefined, cwd: f.workspace, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
+        `${JSON.stringify({ type: 'start', spawnAsset: spawnAsset(), nonce: 'private-test', executable: drift === 'profile' ? '/usr/bin/sandbox-exec' : '/bin/sh', argv: drift === 'profile' ? ['-p', 'invalid profile', '/bin/sh', '-c', 'printf x > result'] : ['-c', 'printf x > result'], identities: [fact], profileDigest: drift === 'profile' ? '0'.repeat(64) : undefined, cwd: f.workspace, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
       );
       expect(await guardian.exited).toBe(125);
       expect(await new Response(guardian.stdout).text()).toContain('"outcome":"failed"');

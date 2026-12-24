@@ -225,7 +225,7 @@ Next.js 15 的 App Router 需要安装对应平台的 SWC。Pages 在具备编�
 
 脚本只需要处理一次网络响应时，可以使用 `{"cmd":"kite run report.cjs --get https://example.org/data","network":"public"}`。宿主按命令给出的地址读取一次文本，离线脚本用 `files.response` 取值。该入口不能混用文件授权。与直接读取相同，只有同一任务的在用受管服务地址可复用本机访问授权。
 
-受管脚本命令中的输出只能排他新建，不能覆盖已有目标。`network` 的 `local` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows 通用进程当前仅提供 `internet` 联网申请，不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。
+受管脚本命令中的输出只能排他新建，不能覆盖已有目标。`network` 的 `local` 仅允许连接本机服务，不允许监听端口。`public` 使用受控公网 HTTPS 代理。`internet` 是较宽的联网申请，仍受 Auto 出站限制。Windows Auto 在项目根目录显式运行受限本地控制台程序时，申请 `public` 需确认。支持带认证的 `HTTPS_PROXY` 的程序可通过一次 CONNECT 访问公网 443 端口。程序和子进程共享这一次连接。需要多次连接或不支持代理时可能失败，不自动改为更宽的 `internet` 访问。其他 Windows 通用联网申请不承诺本机或公网隔离。需要用户确认时，审批卡按宿主记录展示申请范围。
 
 Shell 等待结束后原 Job 继续运行，主 Agent 和子 Agent 都用原 `session_id` 观察进度。需要停止时使用 `terminate_session` 并核实原终态。
 

@@ -5,8 +5,10 @@ import { sandboxRoute } from '../files-native-binding';
 import { editableProjectPath } from '../jobs/project-commit';
 import { absoluteAccessPath } from '../shell-access';
 import { parseShellCommandInput, scopedNodeScript, scriptFetch, scriptGet } from '../shell-input';
+import * as winComputer from '../tools/windows-computer';
 import type { ShellConfigurationOptions } from './shell';
 import { acceptedScopeLeaves } from './shell-dispatch-scope';
+import { defaultShellScope } from './workspace-shell-read';
 
 export function shellCommandKind(request: AuthorizationRequest): 'tool' | 'job' | undefined {
   if (request.definitionVersion !== '1') return undefined;
@@ -240,4 +242,35 @@ export function automaticProject(
   )
     return;
   return 'kite run ' + match[1] + ' --project';
+}
+
+export function desktopChecks(
+  options: ShellConfigurationOptions,
+  scratch: boolean,
+  trustedWorkerLaunch: (command: string) => unknown,
+  desktopEnabled?: () => boolean,
+) {
+  const { host, windows } = options;
+  const desktopCli = options.env.KITE_AGENT_DESKTOP ?? host?.desktopCli;
+  const usesDesktop = (command: string) =>
+    command.startsWith('computer_execute ') ||
+    /\$(?:\{)?(?:env:)?KITE_AGENT_DESKTOP\b|%KITE_AGENT_DESKTOP%/i.test(command) ||
+    (!!desktopCli && command.includes(desktopCli));
+  const legacyDesktop = (command: string) =>
+    !!windows && (usesDesktop(command) || winComputer.invokesWindowsDesktop(command));
+  const desktopDisabled = () => !!desktopEnabled && !desktopEnabled();
+  // Eligibility only selects a tighter OS profile. Access to the workspace
+  // always requires a separate decision, even for indirect file operations.
+  const usesManagedScratch = (value: NonNullable<ReturnType<typeof commandRequest>>) =>
+    !!scratch &&
+    !!host &&
+    options.platform === 'darwin' &&
+    value.workdir === '$KITE_SCRATCH_DIR' &&
+    defaultShellScope(value.executionScope) &&
+    !value.gui &&
+    !usesDesktop(value.command) &&
+    !value.command.includes('KITE_WORKSPACE_DIR') &&
+    !trustedWorkerLaunch(value.command);
+
+  return { desktopCli, usesDesktop, legacyDesktop, desktopDisabled, usesManagedScratch };
 }

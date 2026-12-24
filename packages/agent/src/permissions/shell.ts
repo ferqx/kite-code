@@ -77,7 +77,13 @@ import {
 } from '../tools/git-worktree/startup-gate';
 import * as winComputer from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
-import { directPlanner, type FileSelection, startDirectJob } from './direct-process';
+import {
+  consoleScope,
+  directPlanner,
+  type FileSelection,
+  publicConsole,
+  startDirectJob,
+} from './direct-process';
 import { createDocumentDelivery } from './document-delivery';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { macosGitCandidates } from './macos-git';
@@ -106,6 +112,7 @@ import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence'
 import {
   automaticProject,
   commandRequest,
+  desktopChecks,
   isolatedProject,
   managedEffects,
   managedShell,
@@ -766,7 +773,7 @@ export async function createShellConfiguration(input: {
       return resolveDirectory(scratch.directory(session, cwd, parent).root.canonical);
     };
     const directPlan = directPlanner(
-      !!windows,
+      windows ? supervisor.digest : undefined,
       host?.controlBase,
       cwd,
       !!powerShell,
@@ -934,26 +941,8 @@ export async function createShellConfiguration(input: {
       ...(options.maxQueuedBytes !== undefined ? { maxQueuedBytes: options.maxQueuedBytes } : {}),
     };
     type StagedBash = Awaited<ReturnType<NonNullable<typeof waitForBash>>>;
-    const desktopCli = options.env.KITE_AGENT_DESKTOP ?? host?.desktopCli;
-    const usesDesktop = (command: string) =>
-      command.startsWith('computer_execute ') ||
-      /\$(?:\{)?(?:env:)?KITE_AGENT_DESKTOP\b|%KITE_AGENT_DESKTOP%/i.test(command) ||
-      (!!desktopCli && command.includes(desktopCli));
-    const legacyDesktop = (command: string) =>
-      !!windows && (usesDesktop(command) || winComputer.invokesWindowsDesktop(command));
-    const desktopDisabled = () => !!input.desktopEnabled && !input.desktopEnabled();
-    // Eligibility only selects a tighter OS profile. Access to the workspace
-    // always requires a separate decision, even for indirect file operations.
-    const usesManagedScratch = (value: NonNullable<ReturnType<typeof commandRequest>>) =>
-      !!scratch &&
-      !!host &&
-      options.platform === 'darwin' &&
-      value.workdir === '$KITE_SCRATCH_DIR' &&
-      defaultShellScope(value.executionScope) &&
-      !value.gui &&
-      !usesDesktop(value.command) &&
-      !value.command.includes('KITE_WORKSPACE_DIR') &&
-      !jobOptions.trustedWorkerLaunch(value.command);
+    const { desktopCli, usesDesktop, legacyDesktop, desktopDisabled, usesManagedScratch } =
+      desktopChecks(options, !!scratch, jobOptions.trustedWorkerLaunch, input.desktopEnabled);
     const makeJob = async (
       directory = cwd,
       jobSignal?: AbortSignal,
@@ -1276,6 +1265,7 @@ export async function createShellConfiguration(input: {
               ? null
               : (classified.plainCommands ?? classified.groupedCommands);
             const direct = directPlan(parsed, directory, context, words);
+            const proxy = publicConsole(direct);
             const scope = executionScope(
               context,
               !!native && (!!direct || !!confinedBashCompatibility),
@@ -1285,12 +1275,12 @@ export async function createShellConfiguration(input: {
             const confinedNative =
               native &&
               (direct || confinedBashCompatibility) &&
-              defaultShellScope(scope) &&
+              consoleScope(scope, proxy) &&
               acceptedScopeLeaves(context, 'shell.command').some(
                 (leaf) =>
                   leaf.mode === 'auto' &&
                   !leaf.nativeUserProcess &&
-                  defaultShellScope(leaf.executionScope),
+                  consoleScope(leaf.executionScope, proxy),
               );
             if (native && !confinedNative) hostExecutionScope(context, 'shell.command', true);
             const read = windows && defaultShellScope(scope) ? verifiedRead : undefined;
@@ -1319,7 +1309,8 @@ export async function createShellConfiguration(input: {
                 !isDeepStrictEqual(readWrites(), gitWrites)
               )
                 throw new AgentError('shell_workdir_changed');
-              if (unsupportedAccess(parsed)) throw new AgentError('shell_access_unavailable');
+              if (!proxy && unsupportedAccess(parsed))
+                throw new AgentError('shell_access_unavailable');
               const digest = digestShellCommand(
                 { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' },
                 parsed,
@@ -1335,10 +1326,11 @@ export async function createShellConfiguration(input: {
             if (
               direct &&
               !('operands' in direct) &&
-              defaultShellScope(scope) &&
+              consoleScope(scope, proxy) &&
               acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto')
             )
               return startDirectJob(job, context, cwd, direct, handleOwners);
+            if (proxy) throw new AgentError('shell_dispatch_scope_unavailable');
             let staged: StagedBash | undefined;
             let launch = read;
             if (native && confinedNative) {
@@ -1829,8 +1821,6 @@ export async function createShellConfiguration(input: {
             return { hardAllowed: false, denialReason: 'preview_root_unavailable' };
           }
         }
-        if (unsupportedAccess(value))
-          return { hardAllowed: false, denialReason: 'shell_access_unavailable' };
         const ps = classified.powerShell;
         const scope =
           policy?.mode === 'full'
@@ -1863,13 +1853,16 @@ export async function createShellConfiguration(input: {
           policy?.mode === 'auto',
           plan ? null : (classified.plainCommands ?? classified.groupedCommands),
         );
+        const proxy = publicConsole(direct);
+        if (!proxy && unsupportedAccess(value))
+          return { hardAllowed: false, denialReason: 'shell_access_unavailable' };
         const nativeAutoConfined =
           native &&
           (direct || confinedBashCompatibility) &&
           host &&
-          request.kind === 'job' &&
+          (proxy || request.kind === 'job') &&
           policy?.mode === 'auto' &&
-          defaultShellScope(value.executionScope);
+          consoleScope(value.executionScope, proxy);
         return {
           commandDigest: digestShellCommand(request, value, directory, classified, plan, {
             direct,
@@ -1885,19 +1878,26 @@ export async function createShellConfiguration(input: {
                   windows.kind === 'powershell' ? ('powershell' as const) : ('git-bash' as const),
               }
             : {}),
-          ...(policy?.mode === 'auto' &&
-          request.kind === 'job' &&
-          (direct ||
-            (host &&
-              !windows &&
-              scratch &&
-              (usesManagedScratch(value) ||
-                documents.publication(value) ||
-                (isolatedProject(value) &&
-                  !usesDesktop(value.command) &&
-                  !jobOptions.trustedWorkerLaunch(value.command)))))
-            ? { autoReview: 'none' as const }
-            : {}),
+          ...(proxy
+            ? {
+                effects: ['process', 'network'] as const,
+                ...(request.kind === 'job'
+                  ? { requiresApproval: true as const }
+                  : { autoReview: 'none' as const }),
+              }
+            : policy?.mode === 'auto' &&
+                request.kind === 'job' &&
+                (direct ||
+                  (host &&
+                    !windows &&
+                    scratch &&
+                    (usesManagedScratch(value) ||
+                      documents.publication(value) ||
+                      (isolatedProject(value) &&
+                        !usesDesktop(value.command) &&
+                        !jobOptions.trustedWorkerLaunch(value.command)))))
+              ? { autoReview: 'none' as const }
+              : {}),
           ...(verifiedRead ? { safeRead: true, effects: ['read'] as const } : {}),
           ...(ps && !ps.readOnly && !plan?.officeCli
             ? {
