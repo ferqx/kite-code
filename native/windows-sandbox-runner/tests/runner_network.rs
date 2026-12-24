@@ -11,7 +11,7 @@ use kite_windows_runner::{
 };
 use std::{
     fs,
-    io::pipe,
+    io::{pipe, Read, Write},
     net::{TcpListener, TcpStream},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
@@ -43,14 +43,23 @@ fn guest() {
     let connect =
         |which: &str| TcpStream::connect_timeout(&addr(which), Duration::from_millis(350)).is_ok();
     let mut code = 0;
-    if let Ok(listener) = TcpListener::bind(addr("SERVICE")) {
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        std::io::stderr()
+            .write_all(&endpoint.port().to_le_bytes())
+            .unwrap();
+        let mut ready = [0u8; 1];
+        std::io::stdin().read_exact(&mut ready).unwrap();
+        assert_eq!(ready, [1]);
         code |= 4;
         code |= connect("PROXY") as i32 | ((connect("OTHER") as i32) << 1);
         listener.set_nonblocking(true).unwrap();
-        if connect("SERVICE") {
+        if TcpStream::connect_timeout(&endpoint, Duration::from_millis(350)).is_ok() {
             code |= 8;
         }
         let peer = Command::new(std::env::current_exe().unwrap())
+            .env("SERVICE", endpoint.to_string())
             .args(["--exact", "peer", "--ignored", "--nocapture"])
             .status()
             .unwrap();
@@ -61,7 +70,13 @@ fn guest() {
     }
     std::process::exit(code)
 }
-fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener) -> i32 {
+fn sample(
+    profile: &Profile,
+    root: &Path,
+    good: &TcpListener,
+    bad: &TcpListener,
+    selected: Option<(&mut Rules, &Profile)>,
+) -> i32 {
     let text = |p: &Path| p.to_str().unwrap().to_owned();
     let bin = root.join("bin");
     let cwd = root.join("work");
@@ -79,15 +94,10 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
         "{} --exact guest --ignored --nocapture",
         quote_argument(&exe)
     );
-    let addr = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
     let mut env = offline_environment(&text(&cwd)).unwrap();
     for (key, endpoint) in [
         ("PROXY", good.local_addr().unwrap()),
         ("OTHER", bad.local_addr().unwrap()),
-        ("SERVICE", addr),
     ] {
         env.insert(key.into(), endpoint.to_string());
     }
@@ -96,9 +106,9 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
         block.extend(format!("{key}={value}\0").encode_utf16());
     }
     block.push(0);
-    let (stdin, _w) = pipe().unwrap();
+    let (stdin, mut writer) = pipe().unwrap();
     let (_r, stdout) = pipe().unwrap();
-    let (_r2, stderr) = pipe().unwrap();
+    let (mut reader, stderr) = pipe().unwrap();
     let handles = [
         HANDLE(stdin.as_raw_handle()),
         HANDLE(stdout.as_raw_handle()),
@@ -118,6 +128,26 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
     }
     .start(raw, Identity::Container(profile))
     .unwrap();
+    drop(stderr);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut port = [0; 2];
+        let _ = tx.send(
+            reader
+                .read_exact(&mut port)
+                .map(|_| u16::from_le_bytes(port)),
+        );
+    });
+    let port = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert!(port >= 1024);
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut live = selected.map(|(rules, other)| {
+        let filters = block_except(profile, good.local_addr().unwrap().port(), port);
+        assert!(rules.change(true));
+        rules.active = true;
+        (filters, rules, other)
+    });
+    writer.write_all(&[1]).unwrap();
     let start = Instant::now();
     let mut inbound = false;
     while unsafe { WaitForSingleObject(child.process_handle(), 10) } != WAIT_OBJECT_0 {
@@ -133,6 +163,14 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
         assert_eq!(listener.accept().is_ok(), result & bit != 0);
     }
     assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_err());
+    if let Some((filters, rules, other)) = live.take() {
+        let cross = sample(other, root, good, bad, None);
+        assert!(rules.change(false));
+        rules.active = false;
+        filters.verify_removed();
+        println!("cross while active={cross}");
+        assert_eq!(cross, 44);
+    }
     result | ((inbound as i32) << 4)
 }
 use windows::{
@@ -149,7 +187,7 @@ impl Engine {
                 0
             );
             let _observer = Engine(observer, vec![]);
-            assert_eq!(self.1.len(), 4);
+            assert!((4..=6).contains(&self.1.len()));
             assert_eq!(FwpmEngineClose0(self.0), 0);
             self.0 = HANDLE::default();
             for id in &self.1 {
@@ -176,7 +214,7 @@ impl Drop for Engine {
         }
     }
 }
-fn block_except(profile: &Profile, port: u16) -> Engine {
+fn block_except(profile: &Profile, port: u16, service: u16) -> Engine {
     let mut engine = HANDLE::default();
     let session = FWPM_SESSION0 {
         flags: FWPM_SESSION_FLAG_DYNAMIC,
@@ -243,12 +281,38 @@ fn block_except(profile: &Profile, port: u16) -> Engine {
         owner.1.push(id);
     };
     block(FWPM_LAYER_ALE_AUTH_CONNECT_V6, vec![package]);
+    let mut allowed = [port, service];
+    allowed.sort();
+    assert_ne!(allowed[0], allowed[1]);
+    let value = |n| FWP_VALUE0 {
+        r#type: FWP_UINT16,
+        Anonymous: FWP_VALUE0_0 { uint16: n },
+    };
+    for (lo, hi) in [
+        (0, allowed[0] - 1),
+        (allowed[0] + 1, allowed[1] - 1),
+        (allowed[1].saturating_add(1), u16::MAX),
+    ] {
+        if lo > hi || lo == allowed[1] {
+            continue;
+        }
+        let mut range = FWP_RANGE0 {
+            valueLow: value(lo),
+            valueHigh: value(hi),
+        };
+        let clause = FWPM_FILTER_CONDITION0 {
+            fieldKey: FWPM_CONDITION_IP_REMOTE_PORT,
+            matchType: FWP_MATCH_RANGE,
+            conditionValue: FWP_CONDITION_VALUE0 {
+                r#type: FWP_RANGE_TYPE,
+                Anonymous: FWP_CONDITION_VALUE0_0 {
+                    rangeValue: &mut range,
+                },
+            },
+        };
+        block(FWPM_LAYER_ALE_AUTH_CONNECT_V4, vec![package, clause]);
+    }
     for (field, kind, value) in [
-        (
-            FWPM_CONDITION_IP_REMOTE_PORT,
-            FWP_UINT16,
-            FWP_CONDITION_VALUE0_0 { uint16: port },
-        ),
         (
             FWPM_CONDITION_IP_PROTOCOL,
             FWP_UINT8,
@@ -268,20 +332,7 @@ fn block_except(profile: &Profile, port: u16) -> Engine {
                 Anonymous: value,
             },
         };
-        let outside = FWPM_FILTER_CONDITION0 {
-            fieldKey: FWPM_CONDITION_FLAGS,
-            matchType: FWP_MATCH_FLAGS_NONE_SET,
-            conditionValue: FWP_CONDITION_VALUE0 {
-                r#type: FWP_UINT32,
-                Anonymous: FWP_CONDITION_VALUE0_0 {
-                    uint32: FWP_CONDITION_FLAG_IS_APPCONTAINER_LOOPBACK,
-                },
-            },
-        };
-        block(
-            FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-            vec![package, clause, outside],
-        );
+        block(FWPM_LAYER_ALE_AUTH_CONNECT_V4, vec![package, clause]);
     }
     owner
 }
@@ -386,7 +437,7 @@ fn network_scope() {
         let _ = LocalFree(HLOCAL(ptr.0.cast()));
     }
     assert!(sid.starts_with("S-1-15-2-"));
-    let run = |p| sample(p, &root, &good, &bad);
+    let run = |p| sample(p, &root, &good, &bad, None);
     let before = run(&profile);
     println!("network bits proxy=1 other=2 bind=4 self=8 inbound=16 peer=32 before={before}");
     assert_eq!(before & 19, 0);
@@ -399,29 +450,13 @@ fn network_scope() {
         fs::remove_dir_all(root).unwrap();
         return;
     }
-    let filters = block_except(&profile, good.local_addr().unwrap().port());
-    let mut rules = Rules { sid, active: true };
-    let enabled = rules.change(true);
-    let result = if enabled {
-        Some((run(&profile), run(&other)))
-    } else {
-        None
-    };
-    assert!(rules.change(false), "cleanup unknown");
-    rules.active = false;
-    filters.verify_removed();
+    let mut rules = Rules { sid, active: false };
+    let current = sample(&profile, &root, &good, &bad, Some((&mut rules, &other)));
     let after = run(&profile);
-    println!("network trial current/cross={result:?} after={after} rules_removed=true");
-    assert_eq!(after & 19, 0);
-    let (current, cross) = result.expect("exemption absent");
-    assert_eq!(current & 19, 1, "only proxy reachable");
-    assert_eq!(
-        current & 44,
-        44,
-        "same task service must coexist with selected port"
-    );
-    assert_eq!(cross & 19, 0, "other task isolated");
-    assert_eq!(before & 32, 32, "offline same-task process");
+    println!("network trial current={current} after={after} rules_removed=true");
+    assert_eq!(before, 44);
+    assert_eq!(after, 44);
+    assert_eq!(current, 45);
     profile.finish().unwrap();
     other.finish().unwrap();
     fs::remove_dir_all(root).unwrap();
