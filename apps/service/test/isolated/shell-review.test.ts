@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixture, nativeTest, until } from './shell-configuration.fixture';
 
@@ -50,6 +50,37 @@ for (const answer of ['reject', 'approve_once', 'ask_user'] as const) {
     15000,
   );
 }
+nativeTest(
+  'Auto reviews replacement of existing targets before move, archive copy or descriptor truncation',
+  async () => {
+    const commands = ['mv source target', 'cp -a source target', 'printf ok 2> target'];
+    const f = await fixture({
+      mode: 'auto',
+      persistentPermissions: true,
+      hostBoundary: true,
+      review: 'reject',
+      commands,
+    });
+    try {
+      writeFileSync(join(f.workspace, 'source'), 'incoming');
+      writeFileSync(join(f.workspace, 'target'), 'retain');
+      await f.submit();
+      await f.done();
+      expect(f.a.reviews.map((review) => review.command)).toEqual(commands);
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'shell.command',
+      );
+      expect(jobs.map((row) => row.authorization?.dispatched)).toEqual([false, false, false]);
+      expect(readFileSync(join(f.workspace, 'target'), 'utf8')).toBe('retain');
+      expect(readFileSync(join(f.workspace, 'source'), 'utf8')).toBe('incoming');
+      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
+);
+
 nativeTest(
   'sensitive reads are reviewed without sending their contents',
   async () => {

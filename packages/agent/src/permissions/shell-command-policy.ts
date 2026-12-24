@@ -302,7 +302,8 @@ function scanTree(
     const { node } = item;
     const directories = isolated.has(node.type) ? new Set(item.directories) : item.directories;
     if (node.type === 'file_redirect' && node.lastNamedChild) {
-      const operator = node.firstChild?.text;
+      // With an explicit file descriptor the first child is the number.
+      const operator = node.children.find((part) => part && !part.isNamed)?.text;
       const target = literal(node.lastNamedChild);
       if (target && operator && ['>', '>|', '&>', '<', '>>'].includes(operator))
         collectHazards(hazards, [

@@ -161,13 +161,16 @@ export function collectHazards(
       args.filter((a) => a.startsWith('of=')).map((a) => a.slice(3)),
     );
   if (writers.has(program) && args.some((a) => security.test(a))) add('security_change');
-  const overwrite = ['cp', 'copy-item', 'install', 'tee', 'set-content', 'out-file'].includes(
+  // Options have command-specific meanings. In particular, cp -a preserves
+  // attributes but still replaces the destination, whereas tee -a appends.
+  const overwrite = ['cp', 'mv', 'copy-item', 'install', 'tee', 'set-content', 'out-file'].includes(
     program,
   );
-  if (
-    overwrite &&
-    !args.some((a) => /^(?:-n|--no-clobber|-NoClobber|-Append|-WhatIf|--append|-a)$/iu.test(a))
-  ) {
+  const preservesTarget =
+    (program === 'tee' && args.some((a) => a === '-a' || a === '--append')) ||
+    (['cp', 'mv'].includes(program) && args.some((a) => a === '-n' || a === '--no-clobber')) ||
+    (powershell && args.some((a) => /^-(?:NoClobber|Append|WhatIf)$/iu.test(a)));
+  if (overwrite && !preservesTarget) {
     const targetIndex = args.findIndex((a) =>
       /^-(?:LiteralPath|Path|FilePath|Destination)$/iu.test(a),
     );
@@ -181,7 +184,11 @@ export function collectHazards(
             : operands.slice(-1);
     if (destinations.length)
       actions.push({ program: 'redirect', reason: 'data_loss', targets: destinations });
-  } else if (writers.has(program) && args.some((a) => /^(?:--force|-f|-force)$/iu.test(a)))
+  } else if (
+    writers.has(program) &&
+    !preservesTarget &&
+    args.some((a) => /^(?:--force|-f|-force)$/iu.test(a))
+  )
     add('data_loss', operands.slice(-1));
   if (program === 'redirect' && args[0] && args[0] !== '/dev/null')
     add('data_loss', args.slice(0, 1));

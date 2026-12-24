@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
+import { discoverWindowsPowerShell } from '../../../src/jobs/windows-powershell';
 import { gitQuery } from '../../../src/permissions/git-read';
+import { createPowerShellCommandPolicy } from '../../../src/permissions/powershell-command-policy';
 import { createShellCommandPolicy } from '../../../src/permissions/shell-command-policy';
 import { collectHazards, type ShellAction } from '../../../src/permissions/shell-hazards';
 
@@ -18,6 +20,11 @@ test('only actual operations in a compound invocation mark dangerous effects', a
     'curl -fsS https://example.org',
     'git clean -n -- -f',
     'curl -H "Accept: application/json" https://example.org',
+    'cp -n source target',
+    'mv -n source target',
+    'tee -a target',
+    'printf ok 2>> target',
+    'printf ok 2>&1',
     'npm test',
     'bun run build',
   ]) {
@@ -25,6 +32,10 @@ test('only actual operations in a compound invocation mark dangerous effects', a
   }
   for (const [command, reason] of [
     ['git clean -fd', 'data_loss'],
+    ['mv source target', 'data_loss'],
+    ['cp -a source target', 'data_loss'],
+    ['printf ok 2> target', 'data_loss'],
+    ['cat 0< .env', 'sensitive_data'],
     ['git checkout -- input.txt', 'data_loss'],
     ['git restore --staged --worktree input.txt', 'data_loss'],
     ['find . -exec rm {} +', 'data_loss'],
@@ -54,6 +65,26 @@ test('only actual operations in a compound invocation mark dangerous effects', a
   ])
     expect(gitQuery(args)).toBeUndefined();
 });
+test.skipIf(process.platform !== 'win32')(
+  'the installed PowerShell parser distinguishes a preview, a quoted example and real effects',
+  async () => {
+    const policy = createPowerShellCommandPolicy(
+      await discoverWindowsPowerShell(),
+      process.cwd(),
+      'rg.exe',
+    );
+    const preview = await policy.assess("Remove-Item -LiteralPath 'draft file.txt' -WhatIf");
+    expect(preview.hazards).toBeUndefined();
+    const actual = await policy.assess(
+      "Write-Output 'git push'; Get-Content -LiteralPath '.env'; rm -LiteralPath 'draft file.txt' -Force",
+    );
+    expect(actual.hazards).toEqual([
+      { program: 'get-content', reason: 'sensitive_data', targets: ['.env'] },
+      { program: 'remove-item', reason: 'data_loss', targets: ['draft file.txt'] },
+    ]);
+  },
+  15000,
+);
 test('PowerShell preview and a real destructive cmdlet differ', () => {
   const actions: ShellAction[] = [];
   collectHazards(actions, ['Remove-Item', '-LiteralPath', 'example', '-WhatIf'], true);

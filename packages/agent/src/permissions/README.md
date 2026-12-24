@@ -2,7 +2,7 @@
 
 ## 当前执行
 
-[Rust 沙箱收尾与危险 Shell 按需自动审批](../../../../docs/plans/2026-12-24-rust-sandbox-shell-review.md)分阶段实施，平台验证范围见方案。
+[命令解析](shell-command-policy.ts)区分文本和实际调用，识别带文件描述符的截断与输入重定向。移动和复制先核对目标，已有文件可能被替换时按用户数据损失处理。选项按程序区分，cp -a 仍可能替换目标，tee -a 表示追加。复核入口见[分类回归](../../test/isolated/permissions/shell-hazards.test.ts)和[实际派发测试](../../../../apps/service/test/isolated/shell-review.test.ts)。
 
 [权限入口](index.ts)根据[本地分类](shell-hazards.ts)区分危险 Shell 与普通调用。仅默认 Auto 的实际 Shell Job 可在[准入](../execution/shell-review.ts)发起一次独立无工具审核。普通免审、独立人批和硬拒绝不调用审核模型。旧注入策略返回 check 时，[交互入口](../execution/interactions.ts)关闭该操作。[运行时](../runtime/authorization.ts)只准备业务确认。后文所有涉及审批模型执行与复用的历史说明不作为新的授权来源。见[权限回归](../../test/isolated/permissions/policy.test.ts)。
 
