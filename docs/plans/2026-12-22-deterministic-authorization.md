@@ -691,3 +691,5 @@ e2396e5e8 两代 Server 功能诊断通过，正式资格仍为 default_effectfu
 同提交 [macOS 15 作业](https://github.com/ferqx/kite-code/actions/runs/51440883614/job/158978036000)第二次重试获得 Runner。原路径在 1025 个资源中选择 2 个，耗时 306 毫秒。三平台 functional diagnosticPassed 均为 true，唯一失败步骤均为正式资格 default_effectful_platform_not_qualified。本次没有变更本机或 Runner 的防火墙、账户或回环豁免。
 
 显式目录阶段沿用 [Codex 的工作区根能力](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/spawn_prep.rs)和 [Anthropic 的宿主代理边界](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/sandbox-manager.ts)。在默认 Shell 选择读取目录时只向原生执行层传目录身份。由 Rust 在后台固定目录下的现有资源，程序自行选择未列在参数中的嵌套依赖。保留敏感项、链接、所有者和撤权检查，不通过继承授权未来新增对象。分别记录核验条目与正文复制，核对取消和回收。目录元数据仍需遍历，不能承诺常数成本。系统网络规则与用户机器隔离，现有应用不自动修改防火墙。
+
+网络验证授权仅限当前独立分支在一次性 Windows GitHub 托管 Runner 上的手动运行。参考 [Codex 防火墙](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/setup_provisioning/firewall.rs)，仅绑定随机测试容器 SID。用宿主环回受控端点代替外部网站，比较默认断网、选定端口、另一任务、服务监听、撤销后的实际通信。禁止修改产品默认策略或用户机器。若临时规则不能可靠隔离，则停止该路线并清除试验逻辑，保留失败证据。

@@ -66,6 +66,12 @@ jobs:
         name: Verify Windows version floor, AppContainer identity, descendants and cleanup
         working-directory: native/windows-sandbox-runner
         run: cargo test --locked
+      - if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && github.ref_name == 'codex/auto-native-process-20261223' && runner.environment == 'github-hosted'
+        name: Check disposable AppContainer loopback policy
+        env:
+          PROBE_RUNNER: ${{ runner.environment }}
+        working-directory: native/windows-sandbox-runner
+        run: cargo test --locked --test runner_network -- --ignored --exact network_scope --nocapture
       - name: Check the language-independent native process contract
         working-directory: native/process-sandbox
         run: cargo test --locked --features native-test --test process -- --nocapture
