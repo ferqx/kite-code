@@ -39,6 +39,13 @@ fn peer() {
 #[test]
 #[ignore]
 fn guest() {
+    let data = std::path::PathBuf::from(std::env::var("INPUT_DIR").unwrap());
+    let route = fs::read_to_string(data.join("route")).unwrap();
+    let chosen = fs::read_to_string(data.join(route)).unwrap();
+    assert_eq!(chosen, "selected");
+    assert!(fs::write(data.join("denied"), "write").is_err());
+    let newly_created = fs::read_to_string(data.join(".env")).is_ok();
+    let linked = fs::read_to_string(data.join("alias")).is_ok();
     let addr = |which: &str| std::env::var(which).unwrap().parse().unwrap();
     let connect =
         |which: &str| TcpStream::connect_timeout(&addr(which), Duration::from_millis(350)).is_ok();
@@ -58,13 +65,14 @@ fn guest() {
         }
         std::thread::sleep(Duration::from_millis(300));
     }
-    std::process::exit(code)
+    std::process::exit(code | ((newly_created as i32) << 6) | ((linked as i32) << 7))
 }
 fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener) -> i32 {
     let text = |p: &Path| p.to_str().unwrap().to_owned();
     let bin = root.join("bin");
     let cwd = root.join("work");
     let data = root.join("data");
+    let granting = Instant::now();
     let mut acl = StrictAppContainerAclLease::resources(
         profile,
         &text(&bin),
@@ -73,6 +81,8 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
         false,
     )
     .unwrap();
+    let grant = granting.elapsed();
+    fs::write(data.join(".env"), "synthetic").unwrap();
     let exe = text(&bin.join("client.exe"));
     let command = format!(
         "{} --exact guest --ignored --nocapture",
@@ -83,6 +93,7 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
         .local_addr()
         .unwrap();
     let mut env = offline_environment(&text(&cwd)).unwrap();
+    env.insert("INPUT_DIR".into(), text(&data));
     for (key, endpoint) in [
         ("PROXY", good.local_addr().unwrap()),
         ("OTHER", bad.local_addr().unwrap()),
@@ -126,8 +137,23 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
     let result = job::child_exit_code(child.process_handle()).unwrap() as i32;
     assert!(job::terminate_job_and_confirm(raw, 5000).confirmed());
     drop(child);
+    let revoking = Instant::now();
     acl.finish().unwrap();
-    assert!((0..48).contains(&result), "unexpected exit {result}");
+    let revoke = revoking.elapsed();
+    let remaining = kite_windows_runner::acl::has_ace_for_sid(
+        &text(&data.join("items/2050")),
+        profile.sid(),
+        kite_windows_runner::acl::ACCESS_ALLOWED_ACE_TYPE,
+    )
+    .unwrap();
+    println!("directory trial files=2304 grant={grant:?} revoke={revoke:?} late_file={} linked={} remaining={remaining}", result&64!=0,result&128!=0);
+    fs::remove_file(data.join(".env")).unwrap();
+    assert!(!remaining);
+    assert!(
+        (0..256).contains(&result) && result & 16 == 0,
+        "unexpected exit {result}"
+    );
+    let result = result & 63;
     for (listener, bit) in [(good, 1), (bad, 2)] {
         assert_eq!(listener.accept().is_ok(), result & bit != 0);
     }
@@ -327,6 +353,22 @@ fn network_scope() {
         s.set_nonblocking(true).unwrap();
         s
     };
+    let data = root.join("data");
+    fs::create_dir(data.join("items")).unwrap();
+    for n in 0..2304 {
+        fs::write(
+            data.join("items").join(n.to_string()),
+            if n == 2050 {
+                "selected"
+            } else {
+                "not selected"
+            },
+        )
+        .unwrap();
+    }
+    fs::write(data.join("route"), "items/2050").unwrap();
+    fs::write(root.join("outside"), "synthetic").unwrap();
+    fs::hard_link(root.join("outside"), data.join("alias")).unwrap();
     let good = listener();
     let bad = listener();
     let mut ptr = PWSTR::null();
