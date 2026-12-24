@@ -55,7 +55,9 @@ server.stop(true);
     // Use the actual Service reviewer and its OpenAI-compatible transport.
     // Only the final answer is controlled by this isolated provider.
     const reviews: Record<string, unknown>[] = [];
-    let reply = 'reject';
+    let reply = 'reject',
+      ordinary = 0,
+      manual = 0;
     const provider = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
@@ -80,7 +82,7 @@ server.stop(true);
         );
       },
     });
-    for (const name of ['allow', 'deny', 'unclear', 'invalid'])
+    for (const name of ['allow', 'deny', 'unclear', 'invalid', 'cmd', 'powershell'])
       createPrivateText(join(cwd, `${name}.txt`), 'keep');
 
     createPrivateText(
@@ -239,6 +241,11 @@ server.stop(true);
           read: 'date +%A',
           native:
             'test -s /etc/profile && /usr/bin/printf OWNED | /usr/bin/tr A-Z a-z >> native.txt',
+          preview:
+            "powershell.exe -NoProfile -NonInteractive -Command 'Remove-Item -LiteralPath powershell.txt -WhatIf'",
+          cmd: 'cmd.exe //c del cmd.txt',
+          powershell:
+            "powershell.exe -NoProfile -NonInteractive -Command 'Remove-Item -LiteralPath powershell.txt'",
           allow: 'rm allow.txt',
           deny: 'date +%A && rm deny.txt',
           unclear: 'rm unclear.txt',
@@ -246,35 +253,27 @@ server.stop(true);
           outside: 'printf outside > ../outside.txt',
           externalAppend: 'printf outside >> ../outside.txt',
         };
-        const cases: (keyof typeof standard)[] =
+        type Choice = keyof typeof standard;
+        const hazards: Choice[] = [
+          'cmd',
+          'powershell',
+          'allow',
+          'deny',
+          'unclear',
+          'invalid',
+          'outside',
+          'externalAppend',
+        ];
+        const cases: Choice[] =
           mode === 'full'
             ? ['approved', 'cancel']
             : mode === 'auto'
-              ? [
-                  'query',
-                  'discard',
-                  'read',
-                  'approved',
-                  'native',
-                  'allow',
-                  'deny',
-                  'unclear',
-                  'invalid',
-                  'outside',
-                  'externalAppend',
-                ]
+              ? ['query', 'discard', 'read', 'approved', 'native', 'preview', ...hazards]
               : ['approved', 'denied'];
         for (const [i, choice] of cases.entries()) {
           const before = actual(),
             id = mode + '-' + i;
-          const review = [
-            'allow',
-            'deny',
-            'unclear',
-            'invalid',
-            'outside',
-            'externalAppend',
-          ].includes(choice);
+          const review = hazards.includes(choice);
           const previousReviews = reviews.length;
           reply =
             choice === 'allow'
@@ -395,6 +394,10 @@ server.stop(true);
             ),
           ).toBeFalse();
           expect(reviews.length, id).toBe(previousReviews + Number(review));
+          if (mode === 'auto') {
+            manual += answered;
+            if (!review) ordinary++;
+          }
           if (review) {
             expect(reviews.at(-1)).toMatchObject({
               purpose: 'dangerous_shell',
@@ -439,7 +442,7 @@ server.stop(true);
             expect(job?.status, id).toBe('failed');
             expect(actual()).toBe(before);
             expect(existsSync(join(root, 'outside.txt'))).toBeFalse();
-            if (['deny', 'unclear', 'invalid'].includes(choice))
+            if (['deny', 'unclear', 'invalid', 'cmd', 'powershell'].includes(choice))
               expect(readFileSync(join(cwd, choice + '.txt'), 'utf8')).toBe('keep');
             continue;
           }
@@ -468,6 +471,8 @@ server.stop(true);
             });
           }
           expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
+          if (choice === 'preview')
+            expect(readFileSync(join(cwd, 'powershell.txt'), 'utf8')).toBe('keep');
           if (choice === 'native')
             expect(readFileSync(join(cwd, 'native.txt'), 'utf8')).toBe('owned');
           if (choice === 'allow') expect(existsSync(join(cwd, 'allow.txt'))).toBeFalse();
@@ -536,13 +541,11 @@ server.stop(true);
       expect(existsSync(join(cwd, 'deadline-late'))).toBe(false);
       if (!elevated) expect(readFileSync(join(cwd, 'native.txt'), 'utf8')).toBe('owned');
       expect(existsSync(join(cwd, 'allow.txt'))).toBe(elevated);
-      expect(reviews).toHaveLength(6);
-      console.info('Installed Bash Auto', {
-        elevated,
-        reviews: reviews.length,
-        ordinary: 5,
-        manual: 1,
-      });
+      for (const name of ['cmd', 'powershell'])
+        expect(readFileSync(join(cwd, name + '.txt'), 'utf8')).toBe('keep');
+      expect(reviews).toHaveLength(8);
+      expect({ ordinary, manual }).toEqual({ ordinary: 6, manual: 1 });
+      console.info('Installed Bash Auto', { elevated, reviews: reviews.length, ordinary, manual });
     } finally {
       await cold.close();
       await coldStore.close();

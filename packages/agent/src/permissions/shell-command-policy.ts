@@ -276,6 +276,54 @@ function dangerous(words: readonly string[], cwd: string): string | null {
   return critical(directory) ? 'shell_critical_system_git_destruction' : null;
 }
 
+type InstalledBashScan = { powerShell: Map<string, boolean> };
+
+// Recognize actual Windows interpreter entry points. A mention in a text
+// argument, a file name or an echo is never itself a command.
+function windowsInvocation(
+  argv: readonly string[],
+  hazards: ShellAction[],
+  scan: InstalledBashScan,
+  unbound: boolean,
+) {
+  const program = executable(argv[0] ?? '');
+  if (program === 'pwsh' || program === 'powershell') {
+    const index = argv.findIndex((word) => /^-(?:c|command|file|f)$/iu.test(word));
+    if (index < 0 || !/^-(?:c|command)$/iu.test(argv[index]!)) return;
+    const source = argv.slice(index + 1).join(' ');
+    if (source && source !== '-' && !source.includes(unknownArgument))
+      scan.powerShell.set(source, unbound || !!scan.powerShell.get(source));
+    return;
+  }
+  if (program !== 'cmd') return;
+  // MSYS callers also use //c to preserve the switch during path conversion.
+  const flag = argv.findIndex((word) => /^\/{1,2}[ck]$/iu.test(word));
+  if (flag < 0) return;
+  const args = argv.slice(flag + 1);
+  const tokens = args.length === 1 ? (args[0]!.match(/(?:"[^"]*"|[^\s"&|])+|[&|]+/gu) ?? []) : args;
+  let changedDirectory = false;
+  let words: string[] = [];
+  for (const token of [...tokens, '&']) {
+    if (!/^[&|]+$/u.test(token)) {
+      words.push(token.replace(/^"(.*)"$/u, '$1'));
+      continue;
+    }
+    if (!words.length) continue;
+    const verb = executable(words[0]!);
+    const deletes = ['del', 'erase', 'rd', 'rmdir'].includes(verb);
+    if (deletes)
+      words = [
+        verb === 'rd' ? 'rmdir' : verb,
+        ...words.slice(1).filter((w) => !/^\/{1,2}[fpqs]$/iu.test(w)),
+      ];
+    const start = hazards.length;
+    if (!(deletes && words.length === 2 && words[1] === '/?')) collectHazards(hazards, words);
+    if (changedDirectory) for (const action of hazards.slice(start)) action.unbound = true;
+    if (['cd', 'chdir', 'pushd', 'popd'].includes(verb)) changedDirectory = true;
+    words = [];
+  }
+}
+
 /** Keep possible literal directories; a failed or conditional cd can retain its caller's cwd. */
 function scanTree(
   root: Node,
@@ -283,7 +331,7 @@ function scanTree(
   parser: Parser,
   depth: number,
   hazards: ShellAction[],
-  installedBash: boolean,
+  installedBash?: InstalledBashScan,
 ): string | null {
   // Git Bash can interpret rooted paths in either namespace. Keep the
   // Windows cwd alongside the POSIX spelling, including across cd and env.
@@ -336,13 +384,13 @@ function scanTree(
         )
           collectHazards(hazards, words);
         collectHazards(hazards, inner);
-        if (
+        const unbound =
           effective !== cwd ||
           directories.size > initialCount ||
           !directories.has(cwd) ||
-          words.includes(unknownArgument)
-        )
-          for (const action of hazards.slice(start)) action.unbound = true;
+          words.includes(unknownArgument);
+        if (installedBash) windowsInvocation(inner, hazards, installedBash, unbound);
+        if (unbound) for (const action of hazards.slice(start)) action.unbound = true;
         for (const directory of directories) {
           const reason = scanDanger(words, directory, parser, depth, hazards, installedBash);
           if (reason !== null) return reason;
@@ -388,7 +436,7 @@ function scanDanger(
   parser: Parser,
   depth: number,
   hazards: ShellAction[],
-  installedBash: boolean,
+  installedBash?: InstalledBashScan,
 ): string | null {
   const direct = dangerous(words, cwd);
   if (direct !== null || depth >= 8) return direct;
@@ -416,7 +464,8 @@ export async function createShellCommandPolicy(input: {
   cwd: string;
   shellExecutable: string;
   powerShell?: WindowsPowerShell;
-  windowsRead?: { gitAvailable: boolean; installedBash?: boolean };
+  windowsRead?: { gitAvailable: boolean };
+  installedBash?: { powerShell?: WindowsPowerShell };
   signal?: AbortSignal;
 }): Promise<{
   assets: readonly { path: string; digest: string }[];
@@ -515,14 +564,23 @@ export async function createShellCommandPolicy(input: {
   type Syntax = Awaited<
     ReturnType<Awaited<ReturnType<typeof createShellCommandPolicy>>['classify']>
   >;
-  let last: { command: string; syntax: Syntax } | undefined;
+  const inspector = input.installedBash?.powerShell
+    ? createPowerShellCommandPolicy(
+        input.installedBash.powerShell,
+        input.cwd,
+        bundledRipgrepPath(),
+        input.windowsRead?.gitAvailable,
+      )
+    : undefined;
+  let last: { command: string; directory: string; syntax: Syntax } | undefined;
   return {
-    assets,
-    async classify(command, signal) {
+    assets: inspector ? [...assets, ...inspector.assets] : assets,
+    async classify(command, signal, directory = input.cwd) {
       signal?.throwIfAborted();
       // The runtime and grammar use the bytes bound during policy assembly.
       if (!supported) return { plainCommands: null, readOnlyCommands: null, hardDenied: null };
-      if (last?.command === command) return structuredClone(last.syntax);
+      if (last?.command === command && last.directory === directory)
+        return structuredClone(last.syntax);
       const parser = new Parser();
       try {
         parser.setLanguage(language);
@@ -555,14 +613,21 @@ export async function createShellCommandPolicy(input: {
           commands.sort((left, right) => left.startIndex - right.startIndex);
           const exact = commands.map((node) => invocation(node, false));
           const hazards: ShellAction[] = [];
-          const hardDenied = scanTree(
-            tree.rootNode,
-            cwd,
-            parser,
-            0,
-            hazards,
-            !!input.windowsRead?.installedBash,
-          );
+          const installedBash = input.installedBash
+            ? { powerShell: new Map<string, boolean>() }
+            : undefined;
+          let hardDenied = scanTree(tree.rootNode, cwd, parser, 0, hazards, installedBash);
+          // Inspect literal -Command input with the pinned PowerShell parser.
+          // Its read plans and grants cannot apply to the surrounding Bash.
+          if (!hardDenied && installedBash?.powerShell.size) {
+            if (!inspector) throw new AgentError('shell_parser_asset_unavailable');
+            for (const [source, unbound] of installedBash.powerShell) {
+              const nested = await inspector.assess(source, directory, signal);
+              if (nested.denial === 'shell_command_hard_denied') hardDenied = nested.denial;
+              for (const action of nested.hazards ?? [])
+                hazards.push(unbound ? { ...action, unbound: true } : action);
+            }
+          }
           const expression = plain && !grouped ? literalRead(tree.rootNode) : null;
           // This one host-owned variable is only a candidate for the packaged
           // OfficeCLI proof. It is never a general literal or process grant.
@@ -606,7 +671,8 @@ export async function createShellCommandPolicy(input: {
             ...(discardedSearch ? { discardedSearch } : {}),
             ...(officeCli ? { officeCli } : {}),
           };
-          if (command.length <= 8192) last = { command, syntax: structuredClone(syntax) };
+          if (command.length <= 8192)
+            last = { command, directory, syntax: structuredClone(syntax) };
           return syntax;
         } finally {
           tree.delete();

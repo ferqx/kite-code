@@ -25,6 +25,8 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 [macOS 隔离执行](../../packages/agent/src/jobs/README.md)区分只读、测试副本、Auto 脚本副本的受限差异写回和受控出站。人工许可与模型历史分开核对。GUI、浏览器、MCP 以及 Windows 原生进程各用自身范围，不继承副本或代理的隔离承诺。
 
+受信任工作区中的[原装 Git Bash](windows-shell-sandbox.md)按当前非提升用户的文件及网络权限运行。Auto 允许普通命令直接执行，只有命中危险效果的实际 Job 进入审核。已绑定的 Git 和 rg 只读查询不启动 Bash。原装进程的审核材料及单次确认卡显示真实权限。策略修订会使旧 Auto 待批卡失效，不影响已经派发的任务。
+
 [危险 Shell 审核](../../packages/agent/src/execution/shell-review.ts)仅在真实 Auto Job 准入时按本轮模型发起。允许仅绑定一次，明确拒绝和技术失败零派发，授权含糊由原卡确认。模型没有工具权限，不能扩大资源范围。[专用存储](../../packages/agent/src/storage/sqlite/shell-review.ts)复核当前任务输入、策略、尝试和唯一回执。工作目录以宿主解析的实际路径进入风险摘要并提供给审核模型，切换工作树后同名文件需独立判断。旧通用审核继续禁用。新运行使用 dangerous_shell 内部标记，恢复既有 deterministic 不会激活模型。审批期间文件身份、Git 变更项、权限和用户输入有变化时，旧决定不能继续派发。模型超时 30 秒停止，原因与用量仅记录在专用表。
 
 2026-12-24 起，危险 Shell 的单次审核按[本次决定](../../.agents/notes/implemented/architecture/2026-12-24-rust-sandbox-shell-review.md)执行。新执行以[当前权限模式](../handbook/features/tools-and-approvals.md#权限模式)为准。下文涉及模型审核、模型授予的复用权限、重试或转交审核的条目仅用于解释旧记录。人工确认、独立限制、信任、资源占用、取消、最终事务和已派发操作的恢复仍生效。
@@ -49,7 +51,7 @@ Shell 只读证明按固定 rg 的实际参数取值消费，执行 hooks、外�
 
 正式 Service/Client 经唯一 Agent 的原权限、人工/模型交互和最终 dispatch 事务执行。界面三策略为 `accept_edits` 请求批准、`auto` 自动审核、`full` 完全访问；正式类型、HTTP/IPC、持久控制和调用者均已退役 raw `ask`，旧输入/控制记录失败关闭，不映射为其他模式。正式 Shell 的范围请求与 `web_fetch` network 描述均经该链，固定危险拒绝先于所有模式；Scope 来自可信宿主描述与最终接纳快照，调用输入不能签发 grant。原审核拒绝原因由公共 Execution 的 `authorization.check`与 Tool `result.details.reason` 保存，TUI 结果读取和 Native 原回执可展示，私有适配器错误正文不进入该 reason。实际产品、owner 与验证归[手册](../handbook/features/tools-and-approvals.md)、[Service](../../apps/service/README.md#默认-shell-装配)与[Jobs owner](../../packages/agent/src/jobs/README.md)。
 
-新默认 Auto 将 Shell 执行事实、模型风险分类和权限决定分开：Shell owner 提供有限语法事实和受限直接入口快照；审核模型分别输出风险、任务授权、范围匹配及短理由；Shell 工具自身的可信解释器只派生 approve_once 或 reject。通用审核同样只批准或拒绝。授权不足或影响范围无法核实时，拒绝须指出原因和可行建议。新检查的旧式 ask_user 输出按拒绝结算，不创建人工卡，旧的转人工授权不能放行新请求。独立策略的强制确认和业务交互不受影响。原装 Git Bash 在可信 Auto 中按危险分类决定是否审核，实际权限始终绑定当前非提升用户的文件与网络。已绑定的 Git 和 rg 只读查询不启动 Bash。旧人工决定和历史回执保有原绑定，当前 Auto 的策略修订使其中尚未派发的旧卡失效。审核模型读取 Core 核实的任务、当前执行根与有界会话证据，不能通过风险分类扩张真实范围。Shell 网络仍仅 none／internet、文件仍仅 workspace_write／full_access，不产生按主机或路径的新范围。
+新默认 Auto 将 Shell 执行事实、模型风险分类和权限决定分开：Shell owner 提供有限语法事实和受限直接入口快照；审核模型分别输出风险、任务授权、范围匹配及短理由；Shell 工具自身的可信解释器只派生 approve_once 或 reject。通用审核同样只批准或拒绝。授权不足或影响范围无法核实时，拒绝须指出原因和可行建议。新检查的旧式 ask_user 输出按拒绝结算，不创建人工卡，旧的转人工授权不能放行新请求。独立策略的强制确认和业务交互不受影响。原装 Git Bash 保留实际 Job 的当前用户权限确认。已绑定的 Git 和 rg 只读查询不启动 Bash。旧人工决定和历史回执保有原绑定，当前 Auto 的策略修订使其中尚未派发的旧卡失效。审核模型读取 Core 核实的任务、当前执行根与有界会话证据，不能通过风险分类扩张真实范围。Shell 网络仍仅 none／internet、文件仍仅 workspace_write／full_access，不产生按主机或路径的新范围。
 
 Shell 审核将用户原始要求、经核验的同工作问答及后续更正，与主 Agent 给子 Agent 的委派或引导分开呈现。已接纳问答保留选项的实际含义或用户自由文本；待答、其他工作或无法核实的记录不进入当前任务授权材料。问答属于任务说明，不是某次工具执行批准。
 

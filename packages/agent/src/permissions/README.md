@@ -62,7 +62,7 @@ AND 与真实子 Agent 组合按本次返回的完整 `PermissionDecision` 对�
 
 Windows [Shell 权限装配](shell.ts)从实际 PowerShell AST 或 Bash 字面量命令、管道和 `&&` 组合识别可执行的只读调用。`rg` 复用同一有界 argv 语法，预处理、外部解压、未知参数和重定向退出免审路径。PowerShell 用固定 `rg` 别名和清理后的配置环境执行，Git Bash 固定读取程序并保留管道运算。有限 [Git 查询](git-read.ts)使用原生只读令牌和进程上限，详见 [Jobs owner](../jobs/README.md#默认-windows-git-bash)。判定参与命令派发摘要，工作目录、资产或范围漂移在启动前失败。显式指定工作目录时，重建 Windows Job 的资产校验同时响应本次 Job 与配置恢复的取消信号，在途读取收尾后才结束准备。
 
-Auto 的内置 Shell 在实际 Job 判断执行范围。核实的直接执行和有边界的受管任务可免确认。其余受支持的进程需要用户确认或由硬策略拒绝。
+Auto 的内置 Shell 在实际 Job 判断执行范围。已核实的直接执行、有边界的受管任务和可信工作区内原装 Git Bash 的普通命令可免确认。危险效果按当前任务授权审核，独立的人工确认与硬拒绝保持生效。
 
 宿主工作区只读规划器也验证系统的 `shasum -a 256` 与 `unzip -l`。前者只哈希字面量的普通文件，不接收 stdin 或校验清单；后者只列出一个字面量 ZIP，不允许归档通配符、提取、完整性测试或重定向。固定系统程序并清除环境选项，已核验路径不得指向受保护或工作区外文件。复合命令只有每段独立通过时才走同一只读规划，仍使用既有权限和沙箱。 Windows 受限 Git Bash 仅在已绑定的运行时具备相应程序时，将相同形态映射到固定的 SHA-256 和 ZIP 列表程序；PowerShell 对应仅开放字面量 `Get-FileHash -LiteralPath … -Algorithm SHA256` 和直接调用 System32 的 `tar.exe -tf <zip>`。不从任意 PATH 搜索同名程序，不启用解压。
 
@@ -247,6 +247,8 @@ Worktree create省略path时，可信Host默认根为homedir()下`.kite-code/wor
 ### 历史审核兼容
 
 新执行不构造通用审核请求或重试。保留[旧反馈解析](../execution/authorization-check-feedback.ts)与[回执兼容断言](../../test/isolated/execution/authorization-check-feedback.test.ts)。历史范围不能生成新授权。当前 MCP 决定见[真实传输测试](../../../../apps/service/test/isolated/mcp-configuration.test.ts)。
+
+[Bash 分类器](shell-command-policy.ts)按实际命令位置检查原装 Bash 中字面量的 cmd /c、cmd //c 和 PowerShell -Command。前者识别命令动词及参数，后者复用宿主绑定的 PowerShell 语法检查，只传回危险效果和硬拒绝。文本示例和 -WhatIf 预演不等同于删除。外层仍以原装 Bash 身份执行整条命令，不从内层继承只读资格。动态脚本的全部行为无法通过这项检查确定。[分类回归](../../test/isolated/permissions/shell-hazards.test.ts)
 
 原装 Git Bash 的进程标记保留在授权快照中。父工具仅提交，普通 Auto Job 在本地分类后可直接派发。可能覆盖已有数据、跨工作区重定向、删除、外发或持久安全变更走同一危险审核，审核上下文包含实际 `full_access / internet`。需要人答时保留原装进程的真实权限提示与单次选项。工作区内修改模式逐次确认。旧窄授权、只读分类和旧父快照不能换算成原装进程权限。隔离操作失败不会扩大权限重试。原有硬拒绝仍先行。旧式 detached 请求在非 Full 模式直接拒绝，普通 background 仍归所属运行取消。PowerShell 和固定 git.worktree worker 不采用此合同。
 

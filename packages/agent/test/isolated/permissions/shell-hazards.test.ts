@@ -78,11 +78,29 @@ test('only actual operations in a compound invocation mark dangerous effects', a
 test.skipIf(process.platform !== 'win32')(
   'the installed PowerShell parser distinguishes a preview, a quoted example and real effects',
   async () => {
-    const policy = createPowerShellCommandPolicy(
-      await discoverWindowsPowerShell(),
-      process.cwd(),
-      'rg.exe',
-    );
+    const powerShell = await discoverWindowsPowerShell();
+    const policy = createPowerShellCommandPolicy(powerShell, process.cwd(), 'rg.exe');
+    const bash = await createShellCommandPolicy({
+      cwd: process.cwd(),
+      shellExecutable: 'bash.exe',
+      installedBash: { powerShell },
+    });
+    for (const command of [
+      "powershell.exe -Command 'Remove-Item draft.txt -WhatIf'",
+      'pwsh -c \'Write-Output "Remove-Item draft.txt"\'',
+      "echo 'pwsh -Command Remove-Item draft.txt'",
+    ])
+      expect((await bash.classify(command)).hazards, command).toBeUndefined();
+    expect(
+      (
+        await bash.classify(
+          "powershell.exe -NoProfile -Command 'Get-Date; Remove-Item -LiteralPath draft.txt'",
+        )
+      ).hazards,
+    ).toEqual([{ program: 'remove-item', reason: 'data_loss', targets: ['draft.txt'] }]);
+    expect(
+      (await bash.classify("pwsh -c 'git push origin main'")).hazards?.map((a) => a.reason),
+    ).toEqual(['remote_change']);
     const preview = await policy.assess("Remove-Item -LiteralPath 'draft file.txt' -WhatIf");
     expect(preview.hazards).toBeUndefined();
     const actual = await policy.assess(
@@ -108,7 +126,8 @@ test('installed Bash binds native authority and distinguishes ordinary appends f
   const policy = await createShellCommandPolicy({
     cwd: root,
     shellExecutable: 'bash.exe',
-    windowsRead: { gitAvailable: true, installedBash: true },
+    windowsRead: { gitAvailable: true },
+    installedBash: {},
   });
   const native = { filesystem: 'full_access', network: 'internet' } as const;
   const signal = new AbortController().signal;
@@ -125,6 +144,10 @@ test('installed Bash binds native authority and distinguishes ordinary appends f
     createPrivateText(join(root, 'draft.txt'), 'fixture');
     for (const cmd of [
       'date +%A',
+      'cmd.exe //c echo del draft.txt',
+      'cmd.exe //c "del /?"',
+      'cmd.exe /d /c "echo hello && echo del draft.txt"',
+      "printf 'powershell -Command Remove-Item draft.txt'",
       'printf x >> draft.txt',
       'printf x > created.txt',
       'cat draft.txt | tr a-z A-Z',
@@ -136,6 +159,9 @@ test('installed Bash binds native authority and distinguishes ordinary appends f
     }
     for (const cmd of [
       'rm draft.txt',
+      'cmd.exe //c del draft.txt',
+      'cmd /d /c "echo test && del /q draft.txt"',
+      'cmd.exe /c rd /s /q build',
       'printf x > draft.txt',
       'printf x &>> ../outside',
       'printf x >> ../outside',
@@ -145,6 +171,8 @@ test('installed Bash binds native authority and distinguishes ordinary appends f
     ]) {
       expect(await facts(cmd), cmd).toMatchObject({ nativeScope: native, reasons: ['data_loss'] });
     }
+    expect((await facts('cmd /c "cd src && del draft.txt"'))?.incomplete).toBeTrue();
+    expect((await facts('cmd.exe //c git push origin main'))?.reasons).toEqual(['remote_change']);
     expect((await facts('rm draft.txt'))?.incomplete).toBeFalse();
     expect((await facts('printf x > ../outside'))?.incomplete).toBeTrue();
   } finally {

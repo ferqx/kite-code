@@ -215,7 +215,8 @@ export async function createShellConfiguration(input: {
       cwd,
       shellExecutable: shell.path,
       powerShell,
-      ...(options.windows ? { windowsRead: { gitAvailable: !!git, installedBash: !!native } } : {}),
+      ...(options.windows ? { windowsRead: { gitAvailable: !!git } } : {}),
+      ...(native ? { installedBash: { powerShell: nativeWorker } } : {}),
       signal: input.signal,
     });
     const searchAsset = await asset(bundledRipgrepPath(), true, input.signal);
