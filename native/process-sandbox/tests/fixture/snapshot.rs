@@ -251,27 +251,7 @@ impl Resources {
         )
     }
     pub fn execute_stream(&mut self, req: Invocation, streams: Streams) -> Result<Receipt> {
-        self.execute_with_data(req, streams, self.root.0.join("resources"))
-    }
-    /// For the opt-in provider comparison, grant only the disposable projection.
-    #[cfg(windows)]
-    pub fn compare_projection(&mut self, req: Invocation, data: &Path) -> Result<Receipt> {
-        self.execute_with_data(
-            req,
-            Streams {
-                input: &[],
-                output_limit: 1024 * 1024,
-                output: None,
-            },
-            data.to_owned(),
-        )
-    }
-    fn execute_with_data(
-        &mut self,
-        req: Invocation,
-        streams: Streams,
-        data: PathBuf,
-    ) -> Result<Receipt> {
+        let data = self.root.0.join("resources");
         #[cfg(windows)]
         kite_windows_runner::baseline::require_windows_10_22h2_or_later()?;
         let start = Instant::now();

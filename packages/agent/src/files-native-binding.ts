@@ -141,6 +141,9 @@ interface Binding {
       stdout: Buffer;
       stderr: Buffer;
       output?: Buffer;
+      projected: boolean;
+      mappedFiles: number;
+      mappedBytes: number;
       inspectedEntries: number;
       directoryEntries: number;
       leasedObjects: number;

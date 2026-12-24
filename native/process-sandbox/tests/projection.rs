@@ -1,325 +1,162 @@
-//! Optional native experiment, never linked into the product. Only the disposable
-//! view inherits a per-Job read grant. The source never receives an ACL grant.
+//! Exercise the production provider through a normal, unmodified console process.
 #![cfg(all(windows, feature = "native-test"))]
-use kite_process_sandbox::{Children, Invocation, Network, Outcome, Resources};
-use kite_windows_runner::{private_dir, resource_handle::inspect};
+use kite_process_sandbox::system_image::execute_original;
+use kite_windows_runner::{private_dir, resource_handle::checked_file, sha256_hex};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
     fs,
-    io::{Read, Write},
-    mem::size_of,
-    os::windows::ffi::OsStrExt,
-    path::{Path, PathBuf},
-    sync::{atomic::AtomicBool, Mutex},
+    io::Write,
+    os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use windows::{
-    core::{GUID, HRESULT, PCWSTR},
-    Win32::Storage::ProjectedFileSystem::*,
+    core::PCWSTR,
+    Win32::{
+        Foundation::HANDLE,
+        Storage::{
+            FileSystem::{FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO},
+            ProjectedFileSystem::{PrjGetOnDiskFileState, PRJ_FILE_STATE_HYDRATED_PLACEHOLDER},
+        },
+    },
 };
 
-const MISSING: HRESULT = HRESULT(0x80070002u32 as i32);
-const ERROR: HRESULT = HRESULT(0x80004005u32 as i32);
-const OK: HRESULT = HRESULT(0);
-struct Catalog {
-    source: PathBuf,
-    files: BTreeMap<String, ((u64, u64), i64)>,
-    positions: HashMap<u128, usize>,
-    cached: HashSet<String>,
-    bytes: usize,
-    reads: usize,
-    enumerated: usize,
+fn put(path: &Path, bytes: &[u8]) {
+    private_dir::new_file(path)
+        .unwrap()
+        .write_all(bytes)
+        .unwrap();
 }
-impl Catalog {
-    fn insert(&mut self, leaf: &str, data: &[u8]) -> Result<(), String> {
-        let path = self.source.join(leaf);
-        let mut file = private_dir::new_file(&path)?;
-        file.write_all(data).map_err(|e| e.to_string())?;
-        drop(file);
-        let item = inspect(&path, false, 8192)?;
-        self.files
-            .insert(leaf.into(), (item.identity, item.length as i64));
-        Ok(())
-    }
-    fn entry(&self, leaf: &str) -> Option<PRJ_FILE_BASIC_INFO> {
-        let (_, length) = self.files.get(leaf)?;
-        Some(PRJ_FILE_BASIC_INFO {
-            FileSize: *length,
-            FileAttributes: 128,
-            ..Default::default()
-        })
-    }
-}
-unsafe fn catalog<'a>(data: &'a PRJ_CALLBACK_DATA) -> Option<std::sync::MutexGuard<'a, Catalog>> {
-    data.InstanceContext
-        .cast::<Mutex<Catalog>>()
-        .as_ref()?
-        .lock()
-        .ok()
-}
-unsafe extern "system" fn reset(data: *const PRJ_CALLBACK_DATA, id: *const GUID) -> HRESULT {
-    let Some(mut view) = catalog(&*data) else {
-        return ERROR;
-    };
-    view.positions.remove(&(*id).to_u128());
-    OK
-}
-unsafe extern "system" fn list(
-    data: *const PRJ_CALLBACK_DATA,
-    id: *const GUID,
-    pattern: PCWSTR,
-    buffer: PRJ_DIR_ENTRY_BUFFER_HANDLE,
-) -> HRESULT {
-    let data = &*data;
-    let Some(mut view) = catalog(data) else {
-        return ERROR;
-    };
-    let key = (*id).to_u128();
-    if data.Flags.0 & PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN.0 != 0 {
-        view.positions.remove(&key);
-    }
-    let start = *view.positions.get(&key).unwrap_or(&0);
-    // This catalog only has fixed-width lower-case ASCII entries, in ordinal order.
-    let mut pos = start;
-    let mut written = 0;
-    for leaf in view.files.keys().skip(start) {
-        let wide: Vec<_> = leaf.encode_utf16().chain([0]).collect();
-        let name = PCWSTR(wide.as_ptr());
-        if pattern.is_null() || PrjFileNameMatch(name, pattern).as_bool() {
-            let Some(info) = view.entry(leaf) else {
-                return ERROR;
-            };
-            if let Err(e) = PrjFillDirEntryBuffer(name, Some(&info), buffer) {
-                if written == 0 || e.code() != HRESULT(0x8007007au32 as i32) {
-                    return e.code();
-                }
-                break;
-            }
-            written += 1;
+// Observe a real read, without opening the projected data ourselves. A delay
+// after process creation would race both directory enumeration and startup.
+fn routed(scratch: &Path) -> bool {
+    fs::read_dir(scratch).unwrap().flatten().any(|e| {
+        if !e.file_name().to_string_lossy().starts_with("kite-process-") {
+            return false;
         }
-        pos += 1;
-        if written == 1 && data.Flags.0 & PRJ_CB_DATA_FLAG_ENUM_RETURN_SINGLE_ENTRY.0 != 0 {
-            break;
-        }
-    }
-    view.positions.insert(key, pos);
-    view.enumerated += written;
-    OK
+        let path = e.path().join("live").join("route");
+        let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        unsafe { PrjGetOnDiskFileState(PCWSTR(name.as_ptr())) }
+            .is_ok_and(|v| v.0 & PRJ_FILE_STATE_HYDRATED_PLACEHOLDER.0 != 0)
+    })
 }
-unsafe extern "system" fn placeholder(data: *const PRJ_CALLBACK_DATA) -> HRESULT {
-    let data = &*data;
-    let Ok(leaf) = data.FilePathName.to_string() else {
-        return MISSING;
-    };
-    let Some(basic) = catalog(data).and_then(|v| v.entry(&leaf)) else {
-        return MISSING;
-    };
-    let mut info = PRJ_PLACEHOLDER_INFO {
-        FileBasicInfo: basic,
-        ..Default::default()
-    };
-    info.VersionInfo.ContentID[0] = 1;
-    if let Err(e) = PrjWritePlaceholderInfo(
-        data.NamespaceVirtualizationContext,
-        data.FilePathName,
-        &info,
-        size_of::<PRJ_PLACEHOLDER_INFO>() as u32,
-    ) {
-        return e.code();
-    }
-    let Some(mut view) = catalog(data) else {
-        return ERROR;
-    };
-    view.cached.insert(leaf);
-    OK
-}
-unsafe extern "system" fn hydrate(
-    data: *const PRJ_CALLBACK_DATA,
-    offset: u64,
-    length: u32,
-) -> HRESULT {
-    let data = &*data;
-    let Ok(leaf) = data.FilePathName.to_string() else {
-        return MISSING;
-    };
-    let Some(mut view) = catalog(data) else {
-        return ERROR;
-    };
-    let Some(&(identity, size)) = view.files.get(&leaf) else {
-        return MISSING;
-    };
-    let Ok(mut item) = inspect(&view.source.join(&leaf), false, 8192) else {
-        return MISSING;
-    };
-    if item.identity != identity || item.length != size as u64 {
-        return MISSING;
-    }
-    if offset != 0 || length == 0 {
-        return ERROR;
-    }
-    let mut bytes = Vec::new();
-    if item.file.read_to_end(&mut bytes).is_err() {
-        return ERROR;
-    }
-    if leaf == "route" && !view.files.contains_key("late") {
-        // Only after a real consumer opens the routing file. The addition is
-        // authorized, the replacement under the old name is not.
-        if view.insert("late", b"added").is_err() {
-            return ERROR;
-        }
-        let path = view.source.join("replaced");
-        if fs::rename(&path, view.source.join("parked")).is_err()
-            || fs::write(&path, b"wrong").is_err()
-        {
-            return ERROR;
-        }
-    }
-    drop(view);
-    let ctx = data.NamespaceVirtualizationContext;
-    let buffer = PrjAllocateAlignedBuffer(ctx, bytes.len());
-    if buffer.is_null() {
-        return ERROR;
-    }
-    std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.cast(), bytes.len());
-    let result = PrjWriteFileData(ctx, &data.DataStreamId, buffer, 0, bytes.len() as u32);
-    PrjFreeAlignedBuffer(buffer);
-    if let Ok(()) = result {
-        if let Some(mut view) = catalog(data) {
-            view.bytes += bytes.len();
-            view.reads += 1;
-        }
-        OK
-    } else {
-        ERROR
-    }
-}
-
-struct Mount(PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT);
-impl Drop for Mount {
-    fn drop(&mut self) {
-        unsafe { PrjStopVirtualizing(self.0) }
-    }
-}
-
 #[test]
 fn projected_private_view_in_appcontainer() {
     let mut entropy = [0; 16];
     getrandom::getrandom(&mut entropy).unwrap();
-    let id = u128::from_le_bytes(entropy);
-    let root = std::env::temp_dir()
+    let base = std::env::temp_dir()
         .canonicalize()
         .unwrap()
-        .join(format!("kite-view-{id:x}"));
-    let view = root.join("view");
-    let source = root.join("source");
-    for path in [&root, &view, &source] {
-        private_dir::create(path).unwrap();
+        .join(format!("kite-view-{:x}", u128::from_le_bytes(entropy)));
+    let root = base.join("workspace");
+    let live = root.join("live");
+    let control = base.join("control");
+    let temp = base.join("scratch");
+    for dir in [&base, &root, &live, &control, &temp] {
+        private_dir::create(dir).unwrap();
     }
-    let mut granted = Catalog {
-        source: source.clone(),
-        files: BTreeMap::new(),
-        positions: HashMap::new(),
-        cached: HashSet::new(),
-        bytes: 0,
-        reads: 0,
-        enumerated: 0,
-    };
-    for n in 0..2048 {
-        granted.insert(&format!("item{n:04}"), b"unread").unwrap();
+    // This integration-test executable has just this one test.
+    std::env::set_var("TMP", &temp);
+    std::env::set_var("TEMP", &temp);
+    let image = fs::read(env!("CARGO_BIN_EXE_resource-client")).unwrap();
+    let digest = sha256_hex(&image);
+    put(&root.join("reader.exe"), &image);
+    let route = "nested/运行时 data.txt";
+    put(&live.join("route"), route.as_bytes());
+    put(&live.join("replaced"), b"prior");
+    put(&live.join(".env"), b"private");
+    put(&live.join("secret.txt"), b"private");
+    put(&live.join("large.bin"), &vec![77u8; 2 * 1024 * 1024 + 13]);
+    put(&root.join("unselected"), b"outside");
+    fs::hard_link(root.join("unselected"), live.join("link")).unwrap();
+    for n in 0..12_100 {
+        put(&live.join(format!("item{n:05}")), b"unread");
     }
-    granted.insert("route", b"late").unwrap();
-    granted.insert("replaced", b"prior").unwrap();
-    fs::write(source.join(".env"), "private").unwrap();
-    fs::write(source.join("unselected"), "sibling").unwrap();
-    fs::hard_link(source.join("unselected"), source.join("link")).unwrap();
-    let catalog = Mutex::new(granted);
-    let wide: Vec<u16> = view.as_os_str().encode_wide().chain([0]).collect();
-    let path = PCWSTR(wide.as_ptr());
-    let callbacks = PRJ_CALLBACKS {
-        StartDirectoryEnumerationCallback: Some(reset),
-        EndDirectoryEnumerationCallback: Some(reset),
-        GetDirectoryEnumerationCallback: Some(list),
-        GetPlaceholderInfoCallback: Some(placeholder),
-        GetFileDataCallback: Some(hydrate),
-        ..Default::default()
-    };
-    let mut resources = Resources::prepare(
-        "projection",
-        "client.exe",
-        fs::read(env!("CARGO_BIN_EXE_resource-client")).unwrap(),
-        [],
-    )
-    .unwrap();
-    let start = Instant::now();
-    let mount = unsafe {
-        PrjMarkDirectoryAsPlaceholder(path, PCWSTR::null(), None, &GUID::from_u128(id)).unwrap();
-        Mount(
-            PrjStartVirtualizing(
-                path,
-                &callbacks,
-                Some(std::ptr::from_ref(&catalog).cast()),
-                None,
+    let entries = ["", "reader.exe", "live/"].map(|leaf| {
+        let f = checked_file(
+            &root.join(leaf.trim_end_matches('/')),
+            leaf != "reader.exe",
+            u64::MAX,
+        )
+        .unwrap();
+        let mut id = FILE_ID_INFO::default();
+        unsafe {
+            GetFileInformationByHandleEx(
+                HANDLE(f.as_raw_handle()),
+                FileIdInfo,
+                std::ptr::addr_of_mut!(id).cast(),
+                std::mem::size_of_val(&id) as u32,
             )
-            .unwrap(),
+        }
+        .unwrap();
+        (
+            leaf.to_owned(),
+            format!(
+                "{}:{}",
+                id.VolumeSerialNumber,
+                u128::from_le_bytes(id.FileId.Identifier)
+            ),
+        )
+    });
+    let run = |cancel: &AtomicBool| {
+        execute_original(
+            &control,
+            root.to_str().unwrap(),
+            root.to_str().unwrap(),
+            "reader.exe",
+            &digest,
+            &["live/".into()],
+            &entries,
+            false,
+            true,
+            &[],
+            None,
+            cancel,
         )
     };
-    let result = resources.compare_projection(
-        Invocation {
-            scope: "projection",
-            args: &["projection".into()],
-            env: &BTreeMap::new(),
-            cwd: Path::new("."),
-            writable: false,
-            network: Network::Offline,
-            children: Children::Deny,
-            timeout: Duration::from_secs(12),
-            cancel: &AtomicBool::new(false),
-        },
-        &view,
-    );
-    let elapsed = start.elapsed();
-    resources.close().unwrap();
-    // The Job has stopped and its grant has been revoked. Retire the catalogue
-    // first, then evict only the placeholders we created while ProjFS is live.
-    // Recursively listing a disconnected virtualization root fails with 369.
-    let cached = {
-        let mut state = catalog.lock().unwrap();
-        state.files.clear();
-        std::mem::take(&mut state.cached)
-    };
-    for leaf in cached {
-        let name: Vec<_> = leaf.encode_utf16().chain([0]).collect();
-        // These files are only the provider's private cache. Applying and
-        // revoking the view ACL can dirty a placeholder's metadata. Never
-        // apply these flags to the backing source or an unregistered name.
-        let flags = PRJ_UPDATE_ALLOW_DIRTY_METADATA
-            | PRJ_UPDATE_ALLOW_DIRTY_DATA
-            | PRJ_UPDATE_ALLOW_TOMBSTONE
-            | PRJ_UPDATE_ALLOW_READ_ONLY;
-        let mut cause = PRJ_UPDATE_FAILURE_CAUSE_NONE;
-        unsafe { PrjDeleteFile(mount.0, PCWSTR(name.as_ptr()), flags, Some(&mut cause)) }
-            .unwrap_or_else(|e| panic!("evict {leaf} ({cause:?}): {e}"));
+    for interrupt in [true, false] {
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        std::thread::scope(|threads| {
+            let guest = threads.spawn(|| run(&cancel));
+            while !guest.is_finished() && !routed(&temp) {
+                assert!(started.elapsed() < Duration::from_secs(18));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let running = !guest.is_finished();
+            if interrupt {
+                cancel.store(true, Ordering::Release);
+            } else if running {
+                fs::rename(live.join("replaced"), root.join("parked")).unwrap();
+                put(&live.join("replaced"), b"wrong");
+                fs::hard_link(root.join("unselected"), live.join("late-link")).unwrap();
+                private_dir::create(&live.join("nested")).unwrap();
+                put(&live.join(route), b"added");
+            }
+            let output = guest.join().unwrap();
+            if interrupt && running {
+                assert_eq!(output.err().as_deref(), Some("process_cancelled"));
+                return;
+            }
+            let done = output.unwrap();
+            println!("status={} stdout={} stderr={} elapsed={:?}, mapped={} files / {} bytes, {} leases, {} retained handles",done.code,String::from_utf8_lossy(&done.stdout),String::from_utf8_lossy(&done.stderr),started.elapsed(),done.mapped_files,done.mapped_bytes,done.leased_objects,done.resource_handles);
+            assert!(running && !interrupt);
+            assert_eq!(done.code, 0);
+            assert!(done.projected && done.directory_entries >= 12_100);
+            assert_eq!(done.leased_objects, 2);
+            assert_eq!(done.resource_handles, 4);
+            assert_eq!(done.mapped_files, 3);
+            assert_eq!(done.mapped_bytes, route.len() + 5 + 2 * 1024 * 1024 + 13);
+        });
+        for dir in [&control, &temp] {
+            assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+        }
     }
-    assert!(fs::read_dir(&view).unwrap().next().is_none());
-    drop(mount);
-    let observed = catalog.into_inner().unwrap();
-    println!(
-        "Projection enumeration {} files, hydrated {} files, {} bytes, elapsed {elapsed:?}",
-        observed.enumerated, observed.reads, observed.bytes
-    );
-    let receipt = result.unwrap();
-    println!(
-        "Projection Job {:?}, ACL grant {:?}, revoke {:?}",
-        receipt.outcome, receipt.stages.grant, receipt.stages.revoke
-    );
-    fs::remove_dir(&view).expect("remove empty projection root");
-    assert_eq!(fs::read(source.join("parked")).unwrap(), b"prior");
-    assert_eq!(fs::read(source.join("replaced")).unwrap(), b"wrong");
-    assert_eq!(fs::read(source.join("late")).unwrap(), b"added");
-    fs::remove_dir_all(source).unwrap();
-    fs::remove_dir(&root).unwrap();
-    assert!(!root.exists());
-    assert_eq!(receipt.outcome, Outcome::Exit(0));
-    assert!(observed.enumerated >= 2049);
-    assert_eq!((observed.reads, observed.bytes), (2, 9));
+    assert_eq!(fs::read(root.join("parked")).unwrap(), b"prior");
+    assert_eq!(fs::read(live.join("replaced")).unwrap(), b"wrong");
+    assert_eq!(fs::read(live.join(route)).unwrap(), b"added");
+    assert!(!live.join("another").exists());
+    private_dir::verify(&checked_file(&live, true, 0).unwrap(), true).unwrap();
+    private_dir::verify(&checked_file(&live.join("route"), false, 64).unwrap(), true).unwrap();
+    fs::remove_dir_all(&base).unwrap();
 }

@@ -603,8 +603,9 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
             exitCode: result.code,
             cleanupConfirmed: true,
             networkGuard: result.networkGuard,
-            mappedBytes: size,
-            mappedFiles: bytes.length,
+            mappedBytes: result.projected ? result.mappedBytes : size,
+            mappedFiles: result.projected ? result.mappedFiles : bytes.length,
+            ...(result.projected ? { directoryView: 'projected' } : {}),
             inspectedEntries: result.inspectedEntries,
             ...(plan.original
               ? {

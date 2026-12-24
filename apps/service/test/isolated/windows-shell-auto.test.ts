@@ -336,6 +336,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         }
         let beforeWorker: string | undefined;
         let afterWorker: string | undefined;
+        const projected = './bin/worker.exe assets/';
         const generic = [
           'tar.exe -cf from-cli.tar input.txt',
           'hostname.exe',
@@ -346,6 +347,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           powerShell
             ? 'Copy-Item -LiteralPath input.txt -Destination "比较 文本.txt"; Get-Content -LiteralPath "比较 文本.txt" | Write-Output'
             : 'cp input.txt "比较 文本.txt" && cat "比较 文本.txt" | cmp -s - input.txt && cat "比较 文本.txt"',
+          projected,
         ];
         const tunnels =
           process.env.KITE_EXPECT_GUARD === '1'
@@ -406,12 +408,12 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             });
             const command = commands[index++];
             if (command !== undefined) {
-              if (command === projectCommand) {
+              if (command === projectCommand || command === projected) {
                 renameSync(parked, data);
                 expect(readdirSync(version)).toHaveLength(2305);
                 beforeWorker = workspaceSecurity();
               }
-              if (commands[index - 2] === projectCommand) {
+              if ([projectCommand, projected].includes(commands[index - 2] ?? '')) {
                 afterWorker = workspaceSecurity();
                 expect(readdirSync(version)).toHaveLength(2305);
                 defaultWindowsPathSecurity()!.verifyFile(join(version, 'data-2303'));
@@ -792,6 +794,24 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           expect(readFileSync(join(workspace, '比较 文本.txt'))).toEqual(
             readFileSync(join(workspace, 'input.txt')),
           );
+          const dynamic = jobs[reads.length + 9]!;
+          expect(dynamic.result).toMatchObject({
+            details: {
+              cleanupConfirmed: true,
+              exitCode: 0,
+              networkGuard: true,
+              ...(existsSync(join(process.env.SystemRoot!, 'System32', 'ProjectedFSLib.dll'))
+                ? {
+                    directoryView: 'projected',
+                    mappedFiles: 2,
+                    mappedBytes: Buffer.byteLength(selected) + 8,
+                    leasedObjects: 2,
+                    resourceHandles: 5,
+                  }
+                : { mappedFiles: 0, mappedBytes: 0 }),
+            },
+          });
+          expect(existsSync(join(data, 'another'))).toBeFalse();
           for (const [offset, cmd] of tunnels.entries()) {
             const task = jobs[reads.length + 2 + generic.length + offset]!;
             expect(task.reference).toMatchObject({ executor: 'original_console' });

@@ -71,6 +71,9 @@ pub struct Completion {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub output: Option<Vec<u8>>,
+    pub projected: bool,
+    pub mapped_files: usize,
+    pub mapped_bytes: usize,
     pub inspected_entries: usize,
     pub directory_entries: usize,
     pub leased_objects: usize,
@@ -223,7 +226,9 @@ fn capture(
         env: &env,
         writable: false,
         network: Network::Offline,
-        children: if interpreter || matches!(&access, backend::Access::Original(_, _, _, true, _)) {
+        children: if interpreter
+            || matches!(&access, backend::Access::Original { children: true, .. })
+        {
             Children::Inherit
         } else {
             Children::Deny
@@ -275,6 +280,9 @@ fn capture(
         stderr,
         output,
         stages,
+        projected: false,
+        mapped_files: 0,
+        mapped_bytes: 0,
         inspected_entries: 0,
         directory_entries: 0,
         leased_objects: 0,
@@ -298,6 +306,7 @@ pub fn execute_original(
     args: &[String],
     entries: &[(String, String)],
     system_image: bool,
+    prefer_projection: bool,
     modules: &[(String, String)],
     proxy: Option<(&str, &str)>,
     cancel: &AtomicBool,
@@ -327,6 +336,17 @@ pub fn execute_original(
         &|| cancel.load(Ordering::Acquire),
         || {
             let _root = backend::pin(Path::new(root), true)?;
+            // Explicit module paths may depend on the original working directory.
+            // Keep those calls and exact-path consumers on the fixed lease.
+            let project = prefer_projection
+                && at_root
+                && !system_image
+                && proxy.is_none()
+                && modules.is_empty()
+                && entries.iter().any(|(leaf, _)| leaf.ends_with('/'))
+                && projection::available();
+            let mut selection = Vec::new();
+            let mut sources = Vec::new();
             let mut files = Vec::new();
             let system = if system_image {
                 let pinned = image(name)?;
@@ -388,6 +408,20 @@ pub fn execute_original(
                 } else {
                     dir.join(relative.replace('/', "\\"))
                 };
+                if project && !leaf.is_empty() && leaf != name {
+                    if !relative.split('/').all(directory_member) {
+                        return Err("directory_scope_denied".into());
+                    }
+                    let handle = backend::pin(&path, is_dir)?;
+                    verify_identity(&handle, identity)?;
+                    sources.push(handle);
+                    selection.push(
+                        path.strip_prefix(dir)
+                            .map_err(|_| "invalid_entry")?
+                            .to_owned(),
+                    );
+                    continue;
+                }
                 let mut handle = lease_file(&path, is_dir, 384 * 1024 * 1024)?;
                 verify_identity(&handle, identity)?;
                 let program = leaf == name;
@@ -427,31 +461,64 @@ pub fn execute_original(
             if !at_root {
                 pin_directory(dir, 0, Some(name), &mut files, &mut inspected, cancel)?;
             }
-            let mut result = capture(
+            let view = project
+                .then(|| projection::View::new(dir, selection, cancel))
+                .transpose()?;
+            let outcome = capture(
                 &exe,
                 dir,
-                backend::Access::Original(
-                    &files,
+                backend::Access::Original {
+                    files: &files,
                     control,
-                    dir == Path::new(root),
-                    !system_image && dir == Path::new(root),
-                    proxy,
-                ),
+                    root: at_root,
+                    children: !system_image && at_root,
+                    tunnel: proxy,
+                    view: view.as_ref(),
+                },
                 expected,
                 args,
                 cancel,
                 None,
                 false,
-            )?;
-            result.inspected_entries = inspected;
-            result.directory_entries = files.len() - entries.len() + usize::from(!at_root);
+            );
+            // Cleanup is part of the result, even on cancellation or failed launch.
+            let summary = view.map(projection::View::close).transpose()?;
+            let mut result = outcome?;
+            if let Some((seen, files_read, bytes)) = summary {
+                result.projected = true;
+                result.inspected_entries = inspected + seen;
+                result.directory_entries = seen;
+                result.mapped_files = files_read;
+                result.mapped_bytes = bytes;
+            } else {
+                result.inspected_entries = inspected;
+                result.directory_entries = files.len() - entries.len() + usize::from(!at_root);
+            }
             result.leased_objects = files.len();
-            // Root anchor, selected leases, pinned intermediate directories and optional system image.
             result.resource_handles =
-                1 + files.len() + parents.len() + usize::from(system.is_some());
+                1 + files.len() + parents.len() + sources.len() + usize::from(system.is_some());
             Ok(result)
         },
     )
+}
+pub(super) fn directory_member(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    component(name)
+        && !matches!(
+            lower.split('.').next().unwrap(),
+            "credentials"
+                | "credential"
+                | "secrets"
+                | "secret"
+                | "id_rsa"
+                | "id_dsa"
+                | "id_ecdsa"
+                | "id_ed25519"
+        )
+        && !matches!(
+            lower.rsplit('.').next().unwrap(),
+            "pem" | "key" | "p12" | "pfx" | "kdbx"
+        )
 }
 // Inspect metadata only inside an explicitly selected directory. Keep handles
 // open to prevent a renamed parent, reparse target or writable alias being used.
@@ -480,24 +547,7 @@ fn pin_directory(
             .file_name()
             .into_string()
             .map_err(|_| "invalid_entry")?;
-        let lower = name.to_ascii_lowercase();
-        if !component(&name)
-            || matches!(
-                lower.split('.').next().unwrap(),
-                "credentials"
-                    | "credential"
-                    | "secrets"
-                    | "secret"
-                    | "id_rsa"
-                    | "id_dsa"
-                    | "id_ecdsa"
-                    | "id_ed25519"
-            )
-            || matches!(
-                lower.rsplit('.').next().unwrap(),
-                "pem" | "key" | "p12" | "pfx" | "kdbx"
-            )
-        {
+        if !directory_member(&name) {
             return Err("directory_scope_denied".into());
         }
         if flat_program.is_some() && count >= 128 {

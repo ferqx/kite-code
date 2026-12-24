@@ -267,7 +267,7 @@ jobs:
           TMP: ${{ runner.temp }}
           KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
         run: bun test packages/agent/test/isolated/jobs/dependency-archive.test.ts
-      - name: Compare optional projected directory access inside the offline container
+      - name: Verify live directory access inside the guarded offline container
         if: runner.os == 'Windows' && !cancelled() && steps.guard.outputs.ready == 'true'
         working-directory: native/process-sandbox
         run: |

@@ -43,21 +43,22 @@ pub fn run(
     )
 }
 
-pub(super) enum Access<'a> {
+pub(super) enum Access<'a, 'stop> {
     #[cfg(feature = "native-test")]
     Snapshot(&'a Path),
     Private(Option<&'a Path>),
-    Original(
-        &'a [(File, bool)],
-        &'a Path,
-        bool,
-        bool,
-        Option<(&'a str, &'a str)>,
-    ),
+    Original {
+        files: &'a [(File, bool)],
+        control: &'a Path,
+        root: bool,
+        children: bool,
+        tunnel: Option<(&'a str, &'a str)>,
+        view: Option<&'a projection::View<'stop>>,
+    },
 }
 pub(super) fn launch(
     exe: &Path,
-    access: Access<'_>,
+    access: Access<'_, '_>,
     cwd: &Path,
     env: &BTreeMap<String, String>,
     req: &Invocation,
@@ -110,6 +111,8 @@ pub(super) fn launch(
         None
     };
     let mut lease = None;
+    let mut mount = None;
+    let mut working = cwd;
     let mut direct = None;
     let mut proxy = None;
     match access {
@@ -130,7 +133,14 @@ pub(super) fn launch(
                 output.is_some(),
             )?)
         }
-        Access::Original(files, control, root, children, tunnel) => {
+        Access::Original {
+            files,
+            control,
+            root,
+            children,
+            tunnel,
+            view,
+        } => {
             if tunnel.is_some() && (!root || !children || guard.is_none()) {
                 return Err("proxy_scope_denied".into());
             }
@@ -143,11 +153,20 @@ pub(super) fn launch(
                 path(cwd)?,
                 root,
                 req.cancel,
-            )?)
+            )?);
+            if let Some(view) = view {
+                working = view.path();
+                lease = Some(StrictAppContainerAclLease::private_operands(
+                    &profile,
+                    path(working)?,
+                    false,
+                )?);
+                mount = Some(view.start()?);
+            }
         }
     }
     stats.grant = grant.elapsed();
-    let cwd = volume.as_ref().map(|v| v.1.as_path()).unwrap_or(cwd);
+    let cwd = volume.as_ref().map(|v| v.1.as_path()).unwrap_or(working);
     let image = path(exe)?;
     let args = std::iter::once(image)
         .chain(req.args.iter().map(String::as_str))
@@ -272,12 +291,16 @@ pub(super) fn launch(
     }
     stats.stop = cleanup.elapsed();
     let revoke = Instant::now();
+    if let Some(mount) = &mount {
+        mount.retire()?;
+    }
     if let Some(mut l) = lease.take() {
         l.finish()?;
     }
     if let Some(mut l) = direct.take() {
         l.finish()?;
     }
+    drop(mount);
     drop(lease);
     drop(direct);
     if let Some(mut l) = volume_lease.take() {

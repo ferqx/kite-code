@@ -72,7 +72,7 @@ Auto 的内置 Shell 在实际 Job 判断执行范围。核实的直接执行和
 
 原装 Git Bash 配置复用同一次捕获的 Bash、MSYS 和 Git 摘要，并核对文件身份、大小和可执行性。启用 `git.worktree` 时同时探测工作树 worker 使用的 PowerShell，PowerShell 不可用时沿原工作树不可用结果处理。探测关闭结果未知时，装配按原错误结束。普通 Windows Job 沿用预热摘要，工作树 worker 仍单独复核所需资产。 [Windows Job](../jobs/README.md#默认-windows-git-bash)
 
-Windows Auto 对未能证明范围的命令要求人工决定。[单进程派发](direct-process.ts)只在可信 Auto Job 的默认离线范围选择已绑定的控制台程序。Job 重新计算目录、程序与文件范围摘要，任何变化都不能沿用旧许可。原目录只读与私有副本分别记录，只有私有目录中获准的新建结果可以交付。原装进程不能借受限后端或历史风险结论放行。
+Windows Auto 对未能证明范围的命令要求人工决定。[单进程派发](direct-process.ts)只在可信 Auto Job 的默认离线范围选择已绑定的控制台程序。Job 重新计算目录、程序与文件范围摘要，任何变化都不能沿用旧许可。原目录只读与私有副本分别记录，只有私有目录中获准的新建结果可以交付。原装进程不能借受限后端或历史风险结论放行。 本地控制台程序的显式目录参数由 Rust 在启动前选择固定租约或[只读目录视图](../../../../native/process-sandbox/src/projection.rs)。回执记录实际提供的文件与字节数，投影时标记 directoryView。
 
 2026-11-18 Full 修复在 Windows x64 的 PowerShell 5.1.26100.10066、PowerShell 7.6.9 上通过两种执行身份和三种模式的回归。权限、约束、派发范围、运行中模式及 Shell 准确批准复用用例共 51 项通过，7,673 个文件类型检查通过。隔离 Kite Native 开发制品使用受控本地模型，三条会话分别在 5.1、7 和 Git Bash 中执行含变量／条件及本地文件写入的命令，PowerShell 还包含函数与动态原生调用。三条 Run 均 completed，原 Tool 与 Job 均成功、零工具审批卡，3 个原生 Job 均确认清理和进程树停止；窗口保单个用户消息和最终回复，无页面错误。此范围不代替真实模型 PPT 复测或安装发布资格。
 

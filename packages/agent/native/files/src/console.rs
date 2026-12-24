@@ -21,6 +21,9 @@ pub struct ConsoleResult {
     pub stdout: Buffer,
     pub stderr: Buffer,
     pub output: Option<Buffer>,
+    pub projected: bool,
+    pub mapped_files: u32,
+    pub mapped_bytes: u32,
     pub inspected_entries: u32,
     pub directory_entries: u32,
     pub leased_objects: u32,
@@ -83,6 +86,7 @@ impl Task for Execution {
                 &self.args,
                 &entries,
                 view.system_image,
+                true,
                 &view
                     .modules
                     .iter()
@@ -115,6 +119,9 @@ impl Task for Execution {
             stdout: value.stdout.into(),
             stderr: value.stderr.into(),
             output: value.output.map(Buffer::from),
+            projected: value.projected,
+            mapped_files: value.mapped_files as u32,
+            mapped_bytes: value.mapped_bytes as u32,
             inspected_entries: value.inspected_entries as u32,
             directory_entries: value.directory_entries as u32,
             leased_objects: value.leased_objects as u32,
