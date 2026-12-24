@@ -8,7 +8,7 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 验证：`bun run check:pre-release-architecture`、`bun test packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts tests/isolated/unified-agent/unified-platform.test.ts`、`bun run typecheck`、`bun run check:docs`；Windows native必须在实际win32执行，macOS types/POSIX结果不替代。
 
-Auto 只对已识别的危险 Shell Job 判断任务授权。原生进程所需的真实人工确认不能用旧审核回执替代。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
+Auto 只对已识别的危险 Shell Job 判断任务授权。原装 Git Bash 的进程身份决定实际权限。Auto 的危险分类决定是否请求一次模型审核。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
 
 ## 默认 Shell 与 macOS 的能力差距
 
@@ -38,7 +38,7 @@ Windows 10 22H2 x64 是最低目标。当前 Windows Auto 未达到 macOS Auto �
 
 无资源等待、无审批且当前策略直接允许的内置只读 Shell 可在各自的 Tool 和 Job 授权后直接提交。提交事务仍核对权限版本，Job 独立判定运行范围，进程启动仍由 Windows Runner 执行。
 
-Windows Git Shell 的 Auto 隔离入口只执行已核定、无需启动 Bash 的操作。可证明的工作区 Git 和 rg 查询及无重定向的字面 echo 和 printf 复用已有的受限 PowerShell 工作进程，仅对已绑定的程序和字面参数生成调用，不传入用户的 Bash 源码。需要 Bash 解释器时，实际 Job 固定本机 Git for Windows 的原装 Bash。非 Full 下即使是 `date +%A` 也需本人单次确认实际文件和网络范围。危险分类保留原装进程提示，模型审批和旧窄授权均不能替代。拒绝、缺少授权或宿主已提升时不启动。下列旧审核和副本试验只记录当时的行为。
+Windows Git Shell 的 Auto 隔离入口只执行已核定、无需启动 Bash 的操作。可证明的工作区 Git 和 rg 查询及无重定向的字面 echo 和 printf 复用已有的受限 PowerShell 工作进程，仅对已绑定的程序和字面参数生成调用，不传入用户的 Bash 源码。需要 Bash 解释器时，实际 Job 固定本机 Git for Windows 的原装 Bash。受信任工作区的有效 Auto 模式允许普通命令直接运行，包括 `date +%A` 和工作区内普通文件追加。命中危险效果时只审核实际 Job，审核材料注明当前用户的完整文件及联网能力。模型拒绝或审核失败时零派发，授权不明时保留带真实范围的单次人答。工作区内修改模式仍逐次确认。旧窄授权不能换算成原装进程权限，宿主已提升时拒绝启动。原装用户进程由 Job Object 管理生命周期，无法强制限制到工作区或离线网络，分类器也不能穷举任意代码的效果。下列旧审核和副本试验只记录当时的行为。
 
 2026-12-07，Windows x64／Bun 1.4.4，以受控审核模型和真实 Service／SQLite／Shell 串行运行 [原装 Git Shell](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)与[受限 Git Bash 和 PowerShell](../../apps/service/test/isolated/windows-shell-auto.test.ts)，四例通过。原装完整范围在等待审核时零派发，批准后向隔离目录准确写入一次，确认清理。高风险、严重风险和超时均无人工卡及未授权效果。受限只读查询、工作区范围和请求批准模式按原回归观察。本轮未重建正式安装制品。
 

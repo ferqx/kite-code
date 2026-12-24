@@ -283,6 +283,7 @@ function scanTree(
   parser: Parser,
   depth: number,
   hazards: ShellAction[],
+  installedBash: boolean,
 ): string | null {
   // Git Bash can interpret rooted paths in either namespace. Keep the
   // Windows cwd alongside the POSIX spelling, including across cd and env.
@@ -305,9 +306,22 @@ function scanTree(
       // With an explicit file descriptor the first child is the number.
       const operator = node.children.find((part) => part && !part.isNamed)?.text;
       const target = literal(node.lastNamedChild);
-      if (target && operator && ['>', '>|', '&>', '<', '>>'].includes(operator))
+      // Native Bash can write beyond the workspace. Bind actual append targets
+      // too, but never treat a normal in-workspace append as truncation.
+      if (
+        installedBash &&
+        operator &&
+        ['>', '>|', '&>', '>>', '&>>'].includes(operator) &&
+        target !== '/dev/null'
+      ) {
+        if (!target || directories.size > initialCount)
+          hazards.push({ program: 'redirect', reason: 'data_loss', targets: [], unbound: true });
+        else if (operator.endsWith('>>'))
+          hazards.push({ program: 'append', reason: 'data_loss', targets: [target] });
+      }
+      if (target && operator && ['>', '>|', '&>', '<', '>>', '&>>'].includes(operator))
         collectHazards(hazards, [
-          operator === '<' ? 'input' : operator === '>>' ? 'append' : 'redirect',
+          operator === '<' ? 'input' : operator.endsWith('>>') ? 'append' : 'redirect',
           target,
         ]);
     }
@@ -330,7 +344,7 @@ function scanTree(
         )
           for (const action of hazards.slice(start)) action.unbound = true;
         for (const directory of directories) {
-          const reason = scanDanger(words, directory, parser, depth, hazards);
+          const reason = scanDanger(words, directory, parser, depth, hazards, installedBash);
           if (reason !== null) return reason;
         }
         // env/exec and external cd programs cannot change the parent Shell.
@@ -374,6 +388,7 @@ function scanDanger(
   parser: Parser,
   depth: number,
   hazards: ShellAction[],
+  installedBash: boolean,
 ): string | null {
   const direct = dangerous(words, cwd);
   if (direct !== null || depth >= 8) return direct;
@@ -390,7 +405,7 @@ function scanDanger(
   const nested = parser.parse(args[2]);
   if (!nested) throw new AgentError('shell_parser_failed');
   try {
-    return scanTree(nested.rootNode, cwd, parser, depth + 1, hazards);
+    return scanTree(nested.rootNode, cwd, parser, depth + 1, hazards, installedBash);
   } finally {
     nested.delete();
   }
@@ -401,7 +416,7 @@ export async function createShellCommandPolicy(input: {
   cwd: string;
   shellExecutable: string;
   powerShell?: WindowsPowerShell;
-  windowsRead?: { gitAvailable: boolean };
+  windowsRead?: { gitAvailable: boolean; installedBash?: boolean };
   signal?: AbortSignal;
 }): Promise<{
   assets: readonly { path: string; digest: string }[];
@@ -540,7 +555,14 @@ export async function createShellCommandPolicy(input: {
           commands.sort((left, right) => left.startIndex - right.startIndex);
           const exact = commands.map((node) => invocation(node, false));
           const hazards: ShellAction[] = [];
-          const hardDenied = scanTree(tree.rootNode, cwd, parser, 0, hazards);
+          const hardDenied = scanTree(
+            tree.rootNode,
+            cwd,
+            parser,
+            0,
+            hazards,
+            !!input.windowsRead?.installedBash,
+          );
           const expression = plain && !grouped ? literalRead(tree.rootNode) : null;
           // This one host-owned variable is only a candidate for the packaged
           // OfficeCLI proof. It is never a general literal or process grant.

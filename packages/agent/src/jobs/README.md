@@ -80,7 +80,7 @@ Windows Runner 已排队的相邻同流输出可以合并到 32 KiB，不能跨�
 
 `start` 仅在原 runner READY 核验与 GO 写入确认后返回；此前不进入 Core running。失败准入通过 `JobStartError` 交回原 handle，Core 观察原终态并清理，未知清理仍保 handle、资源及 binding，不能丢失后仅保一个无法停止的空引用。已确认零派发的准备失败携带无 handle 的明确事实，Core 保存失败并释放资源。原协议与版本不变。
 
-Windows Git Shell 从 PATH 选定的 Git 安装定位原装 `usr/bin/bash.exe`。配置和设置检查均不运行 Bash，不准备副本。Auto 下能由隔离执行器完成的操作仍走对应入口。需要 Bash 时使用整个本机安装，按当前用户的 `full_access / internet` 权限核对单次授权，拒绝继承提升的宿主权限。沿用 V7 READY/GO、进程监督、取消和结果语义。
+Windows Git Shell 从 PATH 选定的 Git 安装定位原装 `usr/bin/bash.exe`。配置和设置检查均不运行 Bash，不准备副本。Auto 下能由隔离执行器完成的操作仍走对应入口。需要 Bash 时使用整个本机安装，按当前用户的 `full_access / internet` 能力核对实际 Job 授权并拒绝继承提升的宿主权限。可信 Auto 的普通调用无需人答，危险调用由权限层先审核。沿用 V7 READY/GO、进程监督、取消和结果语义。
 
 同一轮 Shell 配置只捕获原装 Bash、MSYS 和 Git 主程序身份，原装 Job 复用该捕获。新轮次不递归读取 Git 安装目录。Job 核对捕获所属的解释器与原配置摘要，原装命令派发前核对本次工作目录及 Runner 文件身份，Runner 核对并固定解释器 EXE。普通命令使用的其余工具由 Shell 实际运行并回报退出状态，启动前不逐项检查其余辅助程序或数据。按显式工作目录重建 Job 时沿用同一捕获，并在派发时复核新目录。桌面 Service 启动或主动刷新安装信息时捕获。 [捕获实现](windows-git-bash.ts) · [原装 Job 回归](../../test/isolated/jobs/windows-native-bash.test.ts)
 

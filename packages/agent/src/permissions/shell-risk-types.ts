@@ -6,4 +6,6 @@ export type ShellRisk = {
   evidence: string;
   fingerprint: string;
   incomplete: boolean;
+  /** Present only when the installed Windows shell runs as the non-elevated user. */
+  nativeScope?: { filesystem: 'full_access'; network: 'internet' };
 };

@@ -1,9 +1,19 @@
 import { expect, test } from 'bun:test';
+import { join } from 'node:path';
+import {
+  createPrivateText,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { discoverWindowsPowerShell } from '../../../src/jobs/windows-powershell';
 import { gitQuery } from '../../../src/permissions/git-read';
 import { createPowerShellCommandPolicy } from '../../../src/permissions/powershell-command-policy';
 import { createShellCommandPolicy } from '../../../src/permissions/shell-command-policy';
-import { collectHazards, type ShellAction } from '../../../src/permissions/shell-hazards';
+import {
+  collectHazards,
+  type ShellAction,
+  shellRiskFacts,
+} from '../../../src/permissions/shell-hazards';
 
 test('only actual operations in a compound invocation mark dangerous effects', async () => {
   const policy = await createShellCommandPolicy({
@@ -91,4 +101,53 @@ test('PowerShell preview and a real destructive cmdlet differ', () => {
   expect(actions).toEqual([]);
   collectHazards(actions, ['Remove-Item', '-LiteralPath', 'example', '-Recurse', '-Force'], true);
   expect(actions).toEqual([{ program: 'remove-item', reason: 'data_loss', targets: ['example'] }]);
+});
+
+test('installed Bash binds native authority and distinguishes ordinary appends from real write risks', async () => {
+  const root = temporaryDirectory('kite-native-facts-');
+  const policy = await createShellCommandPolicy({
+    cwd: root,
+    shellExecutable: 'bash.exe',
+    windowsRead: { gitAvailable: true, installedBash: true },
+  });
+  const native = { filesystem: 'full_access', network: 'internet' } as const;
+  const signal = new AbortController().signal;
+  const facts = async (command: string) =>
+    shellRiskFacts(
+      (await policy.classify(command)).hazards ?? [],
+      root,
+      root,
+      undefined,
+      signal,
+      native,
+    );
+  try {
+    createPrivateText(join(root, 'draft.txt'), 'fixture');
+    for (const cmd of [
+      'date +%A',
+      'printf x >> draft.txt',
+      'printf x > created.txt',
+      'cat draft.txt | tr a-z A-Z',
+      'npm test',
+      'echo "rm draft.txt"',
+      'printf x >> /dev/null',
+    ]) {
+      expect(await facts(cmd), cmd).toBeUndefined();
+    }
+    for (const cmd of [
+      'rm draft.txt',
+      'printf x > draft.txt',
+      'printf x &>> ../outside',
+      'printf x >> ../outside',
+      'printf x > ../outside',
+      'printf x > "$OUT"',
+      'sh -c "rm draft.txt"',
+    ]) {
+      expect(await facts(cmd), cmd).toMatchObject({ nativeScope: native, reasons: ['data_loss'] });
+    }
+    expect((await facts('rm draft.txt'))?.incomplete).toBeFalse();
+    expect((await facts('printf x > ../outside'))?.incomplete).toBeTrue();
+  } finally {
+    removeTemporaryDirectory(root);
+  }
 });

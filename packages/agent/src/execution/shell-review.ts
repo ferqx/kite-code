@@ -145,7 +145,8 @@ async function reserveAndReview(
     context: existing.context,
     command: input.command,
     workdir: risk.cwd,
-    scope: input.permissions ?? input.access ?? 'workspace offline',
+    scope: risk.nativeScope ?? input.permissions ?? input.access ?? 'workspace offline',
+    ...(risk.nativeScope ? { windowsNativeUserProcess: true } : {}),
     reasons: risk.reasons,
     observations: risk.evidence,
   });

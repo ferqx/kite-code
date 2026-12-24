@@ -383,7 +383,13 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           ...(description.schedulesWindowsShellJob
             ? [`schedules-${description.schedulesWindowsShellJob}-job`]
             : []),
-          ...(description.windowsNativeUserProcess ? ['windows-native-user-process'] : []),
+          ...(description.windowsNativeUserProcess
+            ? [
+                policy.mode === 'auto'
+                  ? 'windows-native-user-auto-classified'
+                  : 'windows-native-user-process',
+              ]
+            : []),
           ...(description.macosGuiShell ? ['macos-gui-shell'] : []),
           ...(autoShell(policy, description)
             ? ['shell-review-with-session-and-prefix-consent']
@@ -843,7 +849,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             ['shell.execute', 'shell.launch'].includes(request.definitionId)));
       if (
         hazardous &&
-        !nativeUserProcessJob &&
         policy.mode !== 'full' &&
         !(policy.mode === 'auto' && request.kind === 'tool')
       ) {
@@ -855,9 +860,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             request: {
               mode: policy.mode,
               reason: 'approval_required',
+              ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
               effects: [...description.effects],
               ...(description.executionScope ? { executionScope: description.executionScope } : {}),
-              ...(request.input &&
+              ...(!nativeUserProcessJob &&
+              request.input &&
               typeof request.input === 'object' &&
               !Array.isArray(request.input) &&
               request.input.access
@@ -889,12 +896,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             (workspaceEdit || scopedWorkspace)))
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
-      // Trusted adapters can prove a direct operation. Anything else needs a
-      // human decision. No tool text, task context or prior model answer is authority.
+      // Only the registered adapter can mark an ordinary operation for Auto.
+      // The hazard, trust and independent approval checks take precedence.
       if (
         policy.mode === 'auto' &&
         !description.requiresApproval &&
-        !nativeUserProcessJob &&
         description.autoReview === 'none'
       )
         return { ...offerProof, allowed: true, revision: boundRevision };

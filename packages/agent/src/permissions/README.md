@@ -72,7 +72,7 @@ Auto 的内置 Shell 在实际 Job 判断执行范围。核实的直接执行和
 
 原装 Git Bash 配置复用同一次捕获的 Bash、MSYS 和 Git 摘要，并核对文件身份、大小和可执行性。启用 `git.worktree` 时同时探测工作树 worker 使用的 PowerShell，PowerShell 不可用时沿原工作树不可用结果处理。探测关闭结果未知时，装配按原错误结束。普通 Windows Job 沿用预热摘要，工作树 worker 仍单独复核所需资产。 [Windows Job](../jobs/README.md#默认-windows-git-bash)
 
-Windows Auto 对未能证明范围的命令要求人工决定。[单进程派发](direct-process.ts)只在可信 Auto Job 的默认离线范围选择已绑定的控制台程序。Job 重新计算目录、程序与文件范围摘要，任何变化都不能沿用旧许可。原目录只读与私有副本分别记录，只有私有目录中获准的新建结果可以交付。原装进程不能借受限后端或历史风险结论放行。 本地控制台程序的显式目录参数由 Rust 在启动前选择固定租约或[只读目录视图](../../../../native/process-sandbox/src/projection.rs)。回执记录实际提供的文件与字节数，投影时标记 directoryView。
+Windows Auto 按实际执行器绑定权限。[单进程派发](direct-process.ts)只在可信 Auto Job 的默认离线范围选择已绑定的控制台程序。Job 重新计算目录、程序与文件范围摘要，任何变化都不能沿用旧许可。原目录只读与私有副本分别记录，只有私有目录中获准的新建结果可以交付。原装进程不能借受限后端或历史风险结论放行。 本地控制台程序的显式目录参数由 Rust 在启动前选择固定租约或[只读目录视图](../../../../native/process-sandbox/src/projection.rs)。回执记录实际提供的文件与字节数，投影时标记 directoryView。
 
 2026-11-18 Full 修复在 Windows x64 的 PowerShell 5.1.26100.10066、PowerShell 7.6.9 上通过两种执行身份和三种模式的回归。权限、约束、派发范围、运行中模式及 Shell 准确批准复用用例共 51 项通过，7,673 个文件类型检查通过。隔离 Kite Native 开发制品使用受控本地模型，三条会话分别在 5.1、7 和 Git Bash 中执行含变量／条件及本地文件写入的命令，PowerShell 还包含函数与动态原生调用。三条 Run 均 completed，原 Tool 与 Job 均成功、零工具审批卡，3 个原生 Job 均确认清理和进程树停止；窗口保单个用户消息和最终回复，无页面错误。此范围不代替真实模型 PPT 复测或安装发布资格。
 
@@ -192,7 +192,7 @@ Planning 默认宿主调用 `createBusinessPermissionPolicy`，并由 Planning o
 
 当前回归沿[解析](../../test/isolated/permissions/shell-command-policy.test.ts)核 bundled rg 的安全查询、选项值、hooks 与解压器副作用；[Service Shell](../../../../apps/service/test/isolated/shell-configuration.test.ts)和[检索集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)核只读任务的复合查询进入继承的三模式、普通平台保护及新审核超时不派发。该组显式注入的自定义审核器仍按旧合同接收任务上下文并可拒绝实际写入，不作为当前默认审核合同的证据；后者由上文 risk 回归与[真实模型入口](../../../../tests/e2e/live/model/README.md#审批策略与原生-shell-执行)分别验证。[同名模型](../../../../apps/service/test/isolated/shell-model-identity.test.ts)核能力身份隔离；[指导输入](../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核角色的实际模型 Source 与冻结。下段2026-11-03早先回归中的角色命令硬拒结果属于替换前行为，不能证明当前角色禁写。[前台](../../test/isolated/tools/shell/foreground.test.ts)的期限与取消语义保持。受控模型及本机效果不扩为真实模型判断、客户端界面或其他平台原生资格。
 
-Windows Git Shell 的 Auto 直接执行仅限无需启动 Bash 的已验证操作。所有实际 Bash 进程使用本机完整安装，按当前非提升用户的实际文件和联网权限授权。命令的只读分类无法限制解释器的令牌。
+Windows Git Shell 的 Auto 优先使用受限操作。需要解释器时，绑定本机完整安装和当前非提升用户的实际文件与联网能力。受信任工作区的普通原装命令直接执行。命中风险时由实际 Job 发起一次危险审核。命令的只读分类无法限制解释器令牌。
 
 同日当前角色继承差量在上述 macOS／Bun 环境，以 `bun test --parallel=1 --max-concurrency=1` 逐个绝对路径执行 Service Shell、同名模型、指导输入、[默认角色](../../../../apps/service/test/isolated/default-task-roles.test.ts)及[Task 分类](../../test/isolated/permissions/task-request.test.ts)五份整文件，51项／830断言通过；Windows 专属检索整文件在本机保留1项 skip，不据此宣称 Windows 已复验。根 typecheck 的8个 workspace、边界和测试归属检查通过。指导测试中的冷读取只隔离 host Source 恢复分支，现有完整 child 角色封套恢复限制未在本轮修复。
 
@@ -248,7 +248,7 @@ Worktree create省略path时，可信Host默认根为homedir()下`.kite-code/wor
 
 新执行不构造通用审核请求或重试。保留[旧反馈解析](../execution/authorization-check-feedback.ts)与[回执兼容断言](../../test/isolated/execution/authorization-check-feedback.test.ts)。历史范围不能生成新授权。当前 MCP 决定见[真实传输测试](../../../../apps/service/test/isolated/mcp-configuration.test.ts)。
 
-仅 Windows 原版 Git Bash 的普通 Shell 使用当前非提升用户可访问的文件与网络。非 Full 模式的原装进程需实际 Job 作一次不可复用的人答，旧范围授权、只读分类和旧父快照均不能换算成原装进程权限。危险分类保留真实进程权限提示，模型不能代替本人确认。隔离操作失败不会扩大权限重试。原有硬拒绝仍先行。旧式 detached 请求在非 Full 模式直接拒绝，普通 background 仍归所属运行取消。PowerShell 和固定 git.worktree worker 不采用此合同。
+原装 Git Bash 的进程标记保留在授权快照中。父工具仅提交，普通 Auto Job 在本地分类后可直接派发。可能覆盖已有数据、跨工作区重定向、删除、外发或持久安全变更走同一危险审核，审核上下文包含实际 `full_access / internet`。需要人答时保留原装进程的真实权限提示与单次选项。工作区内修改模式逐次确认。旧窄授权、只读分类和旧父快照不能换算成原装进程权限。隔离操作失败不会扩大权限重试。原有硬拒绝仍先行。旧式 detached 请求在非 Full 模式直接拒绝，普通 background 仍归所属运行取消。PowerShell 和固定 git.worktree worker 不采用此合同。
 
 受管脚本在 Tool 和 Job 中绑定 Rust 路由、根目录、各输入文件身份、输出名称和解释器摘要。service 请求绑定目录和端口。受管路径不可退回原生 Shell。
 

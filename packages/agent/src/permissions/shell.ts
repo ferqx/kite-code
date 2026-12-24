@@ -215,7 +215,7 @@ export async function createShellConfiguration(input: {
       cwd,
       shellExecutable: shell.path,
       powerShell,
-      ...(options.windows ? { windowsRead: { gitAvailable: !!git } } : {}),
+      ...(options.windows ? { windowsRead: { gitAvailable: !!git, installedBash: !!native } } : {}),
       signal: input.signal,
     });
     const searchAsset = await asset(bundledRipgrepPath(), true, input.signal);
@@ -402,7 +402,14 @@ export async function createShellConfiguration(input: {
         !value.gui &&
         !confinedScratch &&
         relevant?.length
-          ? await shellRiskFacts(relevant, directory.path, cwd, queryGit ?? git?.path, signal)
+          ? await shellRiskFacts(
+              relevant,
+              directory.path,
+              cwd,
+              queryGit ?? git?.path,
+              signal,
+              native && !direct && !read?.queryWorker ? nativeScope : undefined,
+            )
           : undefined;
       return { classified, read, direct, risk };
     }
@@ -1508,6 +1515,11 @@ export async function createShellConfiguration(input: {
             : native
               ? {
                   windowsNativeUserProcess: true as const,
+                  // The native scope describes what the installed process can access.
+                  // Auto decides once on the classified Job, never on its parent Tool.
+                  ...(policy?.mode === 'auto' && request.kind === 'job' && !risk
+                    ? { autoReview: 'none' as const }
+                    : {}),
                   safeRead: false,
                   effects: ['process', 'external', 'network'] as const,
                   executionScope: nativeScope,

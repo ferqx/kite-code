@@ -49,7 +49,7 @@ Shell 只读证明按固定 rg 的实际参数取值消费，执行 hooks、外�
 
 正式 Service/Client 经唯一 Agent 的原权限、人工/模型交互和最终 dispatch 事务执行。界面三策略为 `accept_edits` 请求批准、`auto` 自动审核、`full` 完全访问；正式类型、HTTP/IPC、持久控制和调用者均已退役 raw `ask`，旧输入/控制记录失败关闭，不映射为其他模式。正式 Shell 的范围请求与 `web_fetch` network 描述均经该链，固定危险拒绝先于所有模式；Scope 来自可信宿主描述与最终接纳快照，调用输入不能签发 grant。原审核拒绝原因由公共 Execution 的 `authorization.check`与 Tool `result.details.reason` 保存，TUI 结果读取和 Native 原回执可展示，私有适配器错误正文不进入该 reason。实际产品、owner 与验证归[手册](../handbook/features/tools-and-approvals.md)、[Service](../../apps/service/README.md#默认-shell-装配)与[Jobs owner](../../packages/agent/src/jobs/README.md)。
 
-新默认 Auto 将 Shell 执行事实、模型风险分类和权限决定分开：Shell owner 提供有限语法事实和受限直接入口快照；审核模型分别输出风险、任务授权、范围匹配及短理由；Shell 工具自身的可信解释器只派生 approve_once 或 reject。通用审核同样只批准或拒绝。授权不足或影响范围无法核实时，拒绝须指出原因和可行建议。新检查的旧式 ask_user 输出按拒绝结算，不创建人工卡，旧的转人工授权不能放行新请求。独立策略的强制确认和业务交互不受影响。原装 Git Bash 保留实际 Job 的当前用户权限确认。已绑定的 Git 和 rg 只读查询不启动 Bash。旧人工决定和历史回执保有原绑定，当前 Auto 的策略修订使其中尚未派发的旧卡失效。审核模型读取 Core 核实的任务、当前执行根与有界会话证据，不能通过风险分类扩张真实范围。Shell 网络仍仅 none／internet、文件仍仅 workspace_write／full_access，不产生按主机或路径的新范围。
+新默认 Auto 将 Shell 执行事实、模型风险分类和权限决定分开：Shell owner 提供有限语法事实和受限直接入口快照；审核模型分别输出风险、任务授权、范围匹配及短理由；Shell 工具自身的可信解释器只派生 approve_once 或 reject。通用审核同样只批准或拒绝。授权不足或影响范围无法核实时，拒绝须指出原因和可行建议。新检查的旧式 ask_user 输出按拒绝结算，不创建人工卡，旧的转人工授权不能放行新请求。独立策略的强制确认和业务交互不受影响。原装 Git Bash 在可信 Auto 中按危险分类决定是否审核，实际权限始终绑定当前非提升用户的文件与网络。已绑定的 Git 和 rg 只读查询不启动 Bash。旧人工决定和历史回执保有原绑定，当前 Auto 的策略修订使其中尚未派发的旧卡失效。审核模型读取 Core 核实的任务、当前执行根与有界会话证据，不能通过风险分类扩张真实范围。Shell 网络仍仅 none／internet、文件仍仅 workspace_write／full_access，不产生按主机或路径的新范围。
 
 Shell 审核将用户原始要求、经核验的同工作问答及后续更正，与主 Agent 给子 Agent 的委派或引导分开呈现。已接纳问答保留选项的实际含义或用户自由文本；待答、其他工作或无法核实的记录不进入当前任务授权材料。问答属于任务说明，不是某次工具执行批准。
 

@@ -21,7 +21,7 @@ CLI/TUI/Service 与平台/execution/release workflow 已选择新完整 Terminal
 
 当前仅支持 Windows 和 macOS。Linux 的 Shell、MCP stdio、独立浏览器、原生构建及安装目标已移除。旧记录仅保留解码和终态判断，不能用于启动新进程。
 
-Windows 按任务选择只读或工作区受限令牌、离线 AppContainer，或单独授权的非提升用户进程，沿用原生 Job 监督。桌面 Service 自动优先完整 Git Bash，明确未发现时选择系统 Windows PowerShell 5.1。核验可用的本机 PowerShell 7 可在桌面设置中选择。安装及发布验证的实际范围见 [Windows active](windows-shell-sandbox.md)。上述 Workflow verifier／补偿保留历史证据。
+Windows 按任务选择只读或工作区受限令牌、离线 AppContainer，或按当前模式授权的非提升用户进程，沿用原生 Job 监督。桌面 Service 自动优先完整 Git Bash，明确未发现时选择系统 Windows PowerShell 5.1。核验可用的本机 PowerShell 7 可在桌面设置中选择。安装及发布验证的实际范围见 [Windows active](windows-shell-sandbox.md)。上述 Workflow verifier／补偿保留历史证据。
 
 新[平台 probe](../../scripts/release/unified-platform-probe.ts)实际运行 Source 外的完整 candidate，核 Files、准确 SQLite、实际 PID、两个独立 SH、原 Run 及 cleanup；macOS 另核真实默认 Shell 的原 execution/output hash、全树停止和 cold 同结果/零重放。diagnostic 通过只证明列明范围；资源与跨平台仍缺资格，formal verifier 继续拒 `default_effectful_platform_not_qualified`，productionQualified/effectfulQualified 保持 false。新三 OS workflow 保 actual producer、原 head/clean-source、固定 Bun/actions 与失败上传；用户已确认 Windows 验证留到重构完成后的 GitHub Actions，本机不再等待或安装这两个环境，也未 dispatch workflow。未在对应 OS 执行不取得其资格。
 

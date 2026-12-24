@@ -302,6 +302,7 @@ export async function shellRiskFacts(
   root: string,
   git: string | undefined,
   signal: AbortSignal,
+  nativeScope?: ShellRisk['nativeScope'],
 ): Promise<ShellRisk | undefined> {
   if (!actions.length) return;
   const records: unknown[] = [];
@@ -316,10 +317,11 @@ export async function shellRiskFacts(
     if (action.unbound || action.targets.length > 32) {
       incomplete = true;
     }
-    let needed = action.program !== 'redirect';
+    const append = action.program === 'append';
+    let needed = !!action.unbound || (!append && action.program !== 'redirect');
     for (const target of action.targets.slice(0, 32)) {
       const path = resolve(cwd, target);
-      if (action.program === 'redirect' && !inside(path)) continue;
+      if (action.program === 'redirect' && !inside(path) && !nativeScope) continue;
       if (target.includes('\0') || !inside(path) || /[?*]/u.test(target)) {
         incomplete = true;
         needed = true;
@@ -333,12 +335,21 @@ export async function shellRiskFacts(
         return null;
       });
       if (!stat) {
+        if (nativeScope && (append || action.program === 'redirect')) {
+          const parent = resolve(path, '..');
+          const actual = await realpath(parent).catch(() => null);
+          if (actual && !inside(actual)) {
+            needed = true;
+            incomplete = true;
+          }
+        }
         records.push([target, 'absent']);
         continue;
       }
+      const alias = stat.isSymbolicLink() || (await realpath(path).catch(() => null)) !== path;
+      if (append && !alias && stat.nlink === 1n) continue;
       needed = true;
-      if (stat.isSymbolicLink() || (await realpath(path).catch(() => null)) !== path)
-        incomplete = true;
+      if (alias || (stat.nlink > 1n && nativeScope)) incomplete = true;
       objectVersions.push([target, stat.dev, stat.ino, stat.ctimeNs, stat.size].join(':'));
       records.push([target, stat.isDirectory() ? 'directory' : 'file']);
     }
@@ -436,6 +447,16 @@ export async function shellRiskFacts(
     reasons: [...reasons],
     evidence: data.slice(0, 8192),
     incomplete: incomplete || data.length > 8192,
-    fingerprint: hash(JSON.stringify([cwd, data, [...reasons], incomplete, objectVersions])),
+    ...(nativeScope ? { nativeScope } : {}),
+    fingerprint: hash(
+      JSON.stringify([
+        cwd,
+        data,
+        [...reasons],
+        incomplete,
+        objectVersions,
+        ...(nativeScope ? [nativeScope] : []),
+      ]),
+    ),
   };
 }
