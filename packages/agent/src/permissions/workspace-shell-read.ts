@@ -536,6 +536,8 @@ function hasNode(node: LiteralRead): boolean {
 }
 type GitAsset = { path: string; digest: string };
 export type ReadLaunch = {
+  /** Only the host-built, argument-only Git or rg query can use this worker. */
+  queryWorker?: string;
   steps?: WindowsReadStep[];
   continuation?: boolean;
   command: string;
@@ -558,8 +560,36 @@ export function defaultShellScope(scope: unknown) {
   );
 }
 
+/** Compile a host-owned read step after the workspace and literal argv checks. */
+export function windowsQuery(
+  argv: readonly string[],
+  git: string | undefined,
+  rg: string | undefined,
+  discard = false,
+) {
+  const [program, ...args] = argv;
+  const search = program === 'rg' || program === 'rg.exe';
+  const query =
+    search && rg && readOnlyRipgrepPaths(args)
+      ? [rg, '--no-config', ...args]
+      : (program === 'git' || program === 'git.exe') && git && !discard
+        ? gitQuery(args)
+        : undefined;
+  if (!query) return;
+  if (!search) query.unshift(git!);
+  // The worker receives a fixed image and literal argv only. Avoid ambiguous
+  // Windows quoting, PowerShell's additional string delimiters and empty argv.
+  if (query.some((a) => !a || /["\u2018-\u201f\r\n\0]/u.test(a))) return;
+  const literals = query.map((a) => "'" + a.replaceAll("'", "''") + "'").join(' ');
+  return { command: '& ' + literals + (discard ? ' > $null' : '') + '\nexit $LASTEXITCODE' };
+}
+
 /** The proof, permission digest and launch all consume this same plan. */
-export function createReadPlanner(base: Omit<ReadContext, 'cwd'>, windowsGit?: GitAsset) {
+export function createReadPlanner(
+  base: Omit<ReadContext, 'cwd'>,
+  windowsGit?: GitAsset,
+  queryWorker?: string,
+) {
   return (
     source: string,
     classified: Classification,
@@ -603,6 +633,25 @@ export function createReadPlanner(base: Omit<ReadContext, 'cwd'>, windowsGit?: G
       };
     }
 
+    if (queryWorker && process.platform === 'win32') {
+      const tree = classified.discardedSearch
+        ? { argv: classified.discardedSearch }
+        : classified.readExpression;
+      const steps =
+        tree &&
+        windowsReadSteps(tree, (argv) => {
+          if (!workspaceShellRead(ctx, { argv })) return;
+          return windowsQuery(argv, git?.path, ctx.rgPath, !!classified.discardedSearch);
+        });
+      if (steps?.length)
+        return {
+          command: source,
+          queryWorker,
+          steps,
+          ...(steps.some((s) => s.git) ? { git } : {}),
+          usesRipgrep: steps.some((s) => s.usesRipgrep),
+        };
+    }
     if (classified.discardedSearch) {
       const search = workspaceShellRead(ctx, { argv: classified.discardedSearch });
       return search ? { command: search + ' >/dev/null', usesRipgrep: true } : undefined;

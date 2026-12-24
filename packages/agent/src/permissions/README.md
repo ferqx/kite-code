@@ -12,7 +12,7 @@ Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。
 
 [受限文本计划](text-sandbox.ts)交给[统一直接执行入口](direct-process.ts)，使用 [Rust 字面量编译](../../native/files/src/sandbox.rs)和 Files 的原生排他发布。只接受可信 Auto 默认离线工作区的单个根目录新文件。权限摘要绑定目标、内容、执行根对象和保护路径，派发重新核对。执行引用 workspace_text 代表无进程的文件操作，失败不转为解释器执行。旧原生模块缺少编译入口时沿用原策略。[双方言回归](../../test/isolated/permissions/text-sandbox.test.ts)
 
-Windows Git Bash 含 Git 的受支持只读列表由[工作区只读规划](workspace-shell-read.ts)拆为至多 16 段，逐段绑定工具，不提高 Git 的进程上限。PowerShell 只拆分受支持的独立顶层 Git 和查询语句。固定 JSON 字段查询由宿主识别，macOS 用固定程序核对文件身份并读取，Windows Git Bash 用受限 cat 读取后在宿主投影字段，不执行输入中的 JavaScript。
+原装 Git Shell 的只读 Git 和 rg 处理采用[完整的字面参数计划](workspace-shell-read.ts)。只允许已核验的查询，按每段固定可执行文件、参数、操作符和受限工作进程身份。任一段需要 Bash 时整条命令按原装权限处理。历史受限 Git Bash 含 Git 的受支持只读列表由[工作区只读规划](workspace-shell-read.ts)拆为至多 16 段，逐段绑定工具，不提高 Git 的进程上限。PowerShell 只拆分受支持的独立顶层 Git 和查询语句。固定 JSON 字段查询由宿主识别，macOS 用固定程序核对文件身份并读取，Windows Git Bash 用受限 cat 读取后在宿主投影字段，不执行输入中的 JavaScript。
 
 [能力映射](capabilities.ts)将 `builtin.visualize` 的 `visualize` 首版限定为会话内部记录写入。它不授予文件写入或网络访问，也不作为通用只读工具下放给子任务。[交互计划中的使用范围](../business/planning/README.md)由原登记身份和本轮约束共同决定。
 
@@ -220,7 +220,7 @@ Windows 桌面 PowerShell 使用[所选安装的 AST 解析器](powershell-comma
 
 [真实 pending approval SIGKILL 回归](../../test/isolated/recovery/live-approval-crash.test.ts)在审批卡和原 planned Tool 已耐久后杀死自有进程（核 SIGKILL/137），只读重开保持原卡/Run/执行和 cursor、模型 ledger 不增长。随后持久根模式由请求批准改为 Full，冷 Runtime 观察仍不准备 Provider；错误主体显式恢复被拒，准确原 Run 显式恢复才读取当前 applied control revision、同事务失效旧卡并派发原 Tool。外置 ledger 核原效果一次、已成功原 Model 不重放、重复同一恢复不增效果；原 request/source 不变、answer 仍 null，唯一失效回执保准确原revision/当前controls。该 fixture只验证这一实际进程丢失与模式变化边界，不替代其他平台或所有自动审核崩溃场景。
 
-`accept_edits` 的受限 PowerShell 与受限 Git Bash 在可信父 Tool 只调度同一附着 `shell.command`、且当前策略包含该 Job 时，将默认审批交给 Job。父 Tool 先通过自身能力与硬限制核验，Job 原批准及派发分别核当前策略和原回执。与其他权限合成时，各方继续核各自要求。Windows x64／Bun 1.4.4 源码 Service 回归使用本机真实受限进程及受控模型，覆盖同命令两轮各一张 Job 卡、首轮一次效果、次轮拒绝零派发，以及两个 Windows 后端的 Auto。 [默认策略](index.ts) · [可信分类](shell.ts) · [原生回归](../../../../apps/service/test/isolated/windows-shell-auto.test.ts)
+`accept_edits` 的受限 PowerShell 与旧兼容 Git Bash 在可信父 Tool 只调度同一附着 `shell.command`、且当前策略包含该 Job 时，将默认审批交给 Job。父 Tool 先通过自身能力与硬限制核验，Job 原批准及派发分别核当前策略和原回执。与其他权限合成时，各方继续核各自要求。Windows x64／Bun 1.4.4 源码 Service 回归使用本机真实受限进程及受控模型，覆盖同命令两轮各一张 Job 卡、首轮一次效果、次轮拒绝零派发，以及两个 Windows 后端的 Auto。 [默认策略](index.ts) · [可信分类](shell.ts) · [原生回归](../../../../apps/service/test/isolated/windows-shell-auto.test.ts)
 
 macOS 正式宿主的请求批准模式保留父 Tool 的精确人工批准，在可信 Shell 行为与 Store 双重核验后，仅对其准确附着的 Job 共用默认人工决定。Job 核自己的真实定义、当前模式和批准范围，最后仍检查此次父批准或未撤销的精确命令授权；不继承独立自定义审批。父 Tool 的期限和生命周期仍属于授权摘要。与受限 PowerShell 由实际 Job 拥有批准的既有选择不同，不改变 Windows、Auto 或 Full。实现与限制见 [Shell owner](../tools/shell.README.md)。
 

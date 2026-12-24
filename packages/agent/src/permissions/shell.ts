@@ -168,7 +168,9 @@ export async function createShellConfiguration(input: {
         ? await prepareNativeGitBash(
             serializableOptions.windows!,
             options.shellExecutable,
-            needsWorktree,
+            needsWorktree ||
+              selected.includes('shell.execute') ||
+              selected.includes('shell.launch'),
             input.signal,
           )
         : undefined;
@@ -298,6 +300,7 @@ export async function createShellConfiguration(input: {
         protectedPaths: riskOptions.protectedPaths,
       },
       git,
+      nativeWorker ? hashShellObject(powerShellLaunchIdentities(nativeWorker)) : undefined,
     );
     const documents = await createDocumentDelivery(riskOptions, { ...options, outputCollection });
     type BoundReadLaunch = ReadLaunch & Partial<OfficeCliReadLaunch>;
@@ -618,8 +621,9 @@ export async function createShellConfiguration(input: {
               expectedGit: git,
               readOnlyLaunch: (context) => readOnlyWindowsJobs.get(context.executionId),
               executionScope: (context) => {
-                const scope = executionScope(context);
-                return defaultShellScope(scope) && readOnlyWindowsJobs.has(context.executionId)
+                const read = readOnlyWindowsJobs.get(context.executionId);
+                const scope = executionScope(context, !!read?.queryWorker);
+                return defaultShellScope(scope) && read
                   ? { filesystem: 'read_only', network: 'none' }
                   : scope;
               },
@@ -878,12 +882,13 @@ export async function createShellConfiguration(input: {
               if (denial) throw new AgentError(denial);
             }
             const proxy = publicConsole(direct);
-            const scope = executionScope(context, !!native && !!direct);
+            const confined = !!direct || !!verifiedRead?.queryWorker;
+            const scope = executionScope(context, !!native && confined);
             if (parsed.gui !== (scope.gui === true))
               throw new AgentError('macos_gui_shell_approval_required');
             const confinedNative =
               native &&
-              direct &&
+              confined &&
               consoleScope(scope, proxy) &&
               acceptedScopeLeaves(context, 'shell.command').some(
                 (leaf) =>
@@ -1426,9 +1431,9 @@ export async function createShellConfiguration(input: {
           return { hardAllowed: false, denialReason: 'shell_access_unavailable' };
         const nativeAutoConfined =
           native &&
-          direct &&
+          (direct || plan?.queryWorker) &&
           host &&
-          (proxy || request.kind === 'job') &&
+          (proxy || request.kind === 'job' || !!plan?.queryWorker) &&
           policy?.mode === 'auto' &&
           consoleScope(value.executionScope, proxy);
         return {
@@ -1497,7 +1502,7 @@ export async function createShellConfiguration(input: {
             executionScope: host ? value.executionScope : null,
             configurationId: options.configurationId,
           }),
-          // Only a direct operand or console plan avoids starting the installed user shell.
+          // Direct operations and pinned native queries do not start the installed user shell.
           ...(nativeAutoConfined
             ? { safeRead: !!verifiedRead, autoTimeoutScope: 'stop' as const }
             : native

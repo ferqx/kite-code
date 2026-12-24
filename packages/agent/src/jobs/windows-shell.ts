@@ -336,6 +336,8 @@ export type WindowsShellOptions = WindowsShellBackend & {
   readOnlyLaunch?: (context: JobContext) =>
     | {
         continuation?: boolean;
+        queryWorker?: string;
+        command?: string;
         pinRipgrep?: 'command' | 'script';
         usesRipgrep?: boolean;
         officeCli?: BundledOfficeCliInvocation;
@@ -365,8 +367,8 @@ export async function createWindowsShellJob(
   );
   if (input.kind !== 'native-git-bash' || !input.trustedWorkerLaunch) return regular;
   const owners = new WeakMap<JobHandle, JobDefinition>();
-  // Only the typed, host-owned git.worktree phase uses the existing confined PowerShell
-  // worker. Never route a regular Shell command (including a failed one) to PowerShell.
+  // Only the typed worktree phase and host-built read-only Git/rg argv use this
+  // worker. A user script or failed Bash invocation is never sent to PowerShell.
   return {
     ...regular,
     async start(value, context) {
@@ -374,8 +376,16 @@ export async function createWindowsShellJob(
         value && typeof value === 'object' && !Array.isArray(value) ? value.command : undefined;
       const worker =
         typeof command === 'string' ? input.trustedWorkerLaunch?.(command, context) : undefined;
-      if (!worker) return regular.start(value, context);
-      if (!worker.powerShellCommand)
+      const read = input.readOnlyLaunch?.(context);
+      if (!worker && !read?.queryWorker) return regular.start(value, context);
+      if (
+        read?.queryWorker &&
+        (worker ||
+          read.command !== command ||
+          input.executionScope(context).filesystem !== 'read_only')
+      )
+        throw new JobStartError(undefined, 'shell_dispatch_scope_unavailable');
+      if (worker && !worker.powerShellCommand)
         throw new JobStartError(undefined, 'worktree_worker_unavailable');
       const selected = input.nativeWorktreePowerShell;
       if (!selected) throw new JobStartError(undefined, 'worktree_worker_unavailable');

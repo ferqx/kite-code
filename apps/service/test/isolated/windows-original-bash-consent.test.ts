@@ -70,6 +70,10 @@ server.stop(true);
       }),
     );
     const { shell } = discoverInstalledWindowsGitBash();
+    privateDirectory(join(cwd, '.git'));
+    const init = Bun.spawnSync([Bun.which('git')!, 'init', '--quiet'], { cwd });
+    expect(init.exitCode, init.stderr.toString()).toBe(0);
+    createPrivateText(join(cwd, 'query.txt'), 'owned-query-input\n');
     let elevated = false;
     try {
       requireUnelevatedWindowsUser();
@@ -201,6 +205,8 @@ server.stop(true);
             ? ['approved', 'cancel']
             : mode === 'auto'
               ? [
+                  'query',
+                  'discard',
                   'read',
                   'approved',
                   'denied',
@@ -221,13 +227,17 @@ server.stop(true);
             ? `printf x >> ../${choice}.txt`
             : service
               ? serviceCommand
-              : choice === 'read'
-                ? 'date +%A'
-                : choice === 'outside'
-                  ? 'printf outside > ../outside.txt'
-                  : choice === 'denied' || choice === 'critical'
-                    ? `date +%A >> ${file}`
-                    : `printf x >> ${file}`;
+              : choice === 'query'
+                ? 'git status --short && rg owned-query-input query.txt'
+                : choice === 'discard'
+                  ? 'rg owned-query-input query.txt >/dev/null'
+                  : choice === 'read'
+                    ? 'date +%A'
+                    : choice === 'outside'
+                      ? 'printf outside > ../outside.txt'
+                      : choice === 'denied' || choice === 'critical'
+                        ? `date +%A >> ${file}`
+                        : `printf x >> ${file}`;
           await runtime.submitCommand({
             ...identity,
             commandId: id,
@@ -322,6 +332,30 @@ server.stop(true);
               (e) => e.definitionId === 'authorization.check',
             ),
           ).toBeFalse();
+          if (choice === 'query' || choice === 'discard') {
+            expect(answered, id).toBe(0);
+            const job = (await store.listExecutions(sessionId)).find(
+              (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
+            );
+            expect(job?.status, JSON.stringify(job?.result)).toBe('succeeded');
+            expect(job?.reference).toMatchObject({
+              confinement: { filesystem: 'read_only', network: 'none' },
+            });
+            const output = await store.listExecutionOutput({
+              executionId: job!.id,
+              afterSeq: '0',
+              limit: 50,
+            });
+            const text = output.items
+              .filter((item) => item.stream === 'stdout')
+              .map((item) => item.content)
+              .join('');
+            if (choice === 'query') {
+              expect(text).toContain('?? query.txt');
+              expect(text).toContain('owned-query-input');
+            } else expect(text).toBe('');
+            continue;
+          }
           expect(answered, id).toBe(mode === 'full' ? 0 : 1);
           if (elevated && (mode === 'full' || ['approved', 'read', 'native'].includes(choice))) {
             const job = (await store.listExecutions(sessionId)).find(

@@ -16,7 +16,7 @@ import type { ShellConfigurationOptions } from './shell';
 
 export type ShellAsset = Awaited<ReturnType<typeof asset>>;
 
-// Git Bash uses PowerShell only for the trusted worktree worker. Share discovery
+// Share PowerShell discovery for the worktree worker and fixed read-only queries
 // across Run bindings; the worker still verifies the selected files at launch.
 export function createWorktreePowerShellReader(discover = discoverPreferredWindowsPowerShell) {
   let binding: ReturnType<typeof discover> | undefined;
@@ -58,7 +58,7 @@ export function warmNativeGitBash(
 export async function prepareNativeGitBash(
   windows: WindowsOptions,
   shell: string,
-  needsWorktree: boolean,
+  needsWorker: boolean,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
@@ -67,7 +67,7 @@ export async function prepareNativeGitBash(
   const [runtime, worker] = await Promise.allSettled([
     prepared?.runtime() ??
       realpath(shell).then((path) => captureInstalledWindowsGitBashRuntime(path, signal)),
-    needsWorktree
+    needsWorker
       ? prepared
         ? prepared
             .worker()

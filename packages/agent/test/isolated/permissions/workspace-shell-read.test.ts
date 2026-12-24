@@ -16,6 +16,7 @@ import { createShellCommandPolicy } from '../../../src/permissions/shell-command
 import { windowsReadSequence } from '../../../src/permissions/windows-read-pair';
 import {
   createReadPlanner,
+  windowsQuery,
   windowsReadSteps,
   workspaceShellRead,
 } from '../../../src/permissions/workspace-shell-read';
@@ -504,6 +505,31 @@ test('verified read pair orders output, short-circuits and stops on cancellation
     'dispose status',
     'cancelled',
   ]);
+});
+
+test('Windows installed Git and bundled rg receive only the approved literal arguments', () => {
+  const git = 'C:/Program Files/Git/mingw64/bin/git.exe',
+    rg = 'C:/Kite/rg.exe';
+  const status = windowsQuery(['git', 'status', '--short'], git, rg)?.command;
+  expect(status).toStartWith(
+    "& 'C:/Program Files/Git/mingw64/bin/git.exe' '--no-pager' '--no-optional-locks'",
+  );
+  expect(status).toContain("'core.fsmonitor=false'");
+  expect(status).toEndWith("'status' '--short'\nexit $LASTEXITCODE");
+  expect(windowsQuery(['rg', "it's $HOME", 'input.txt'], git, rg, true)?.command).toBe(
+    "& 'C:/Kite/rg.exe' '--no-config' 'it''s $HOME' 'input.txt' > $null\nexit $LASTEXITCODE",
+  );
+  for (const args of [
+    ['git', 'push'],
+    ['git', '-c', 'alias.a=foo'],
+    ['rg', '--pre', 'helper'],
+    ['rg', 'a\u2019b'],
+    ['date', '+%A'],
+    ['bash', 'script.sh'],
+  ])
+    expect(windowsQuery(args, git, rg)).toBeUndefined();
+  expect(windowsQuery(['git', 'status'], undefined, rg)).toBeUndefined();
+  expect(windowsQuery(['rg', 'x'], git, undefined)).toBeUndefined();
 });
 
 test('Windows list planning binds every read and rejects partial sequences', () => {

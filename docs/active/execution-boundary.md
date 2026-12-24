@@ -27,7 +27,7 @@ macOS Auto 的[字面参数副本](../../packages/agent/src/jobs/project-commit.
 
 原 Profile Skill verifier 的准确来源投影及历史 native 验证保留为旧机制证据；当前普通 Skill 只有知识读取，不执行验证或补偿代码。普通 Shell 没有该来源例外，显式 POSIX 与固定 confined 工厂分别保各自合同。
 
-Windows 的普通 Shell Job 支持受限 Git Bash、Windows PowerShell 5.1 和已核实的本机 PowerShell 7。权限及令牌范围见 [Windows active](windows-shell-sandbox.md)。各平台运行、资源指标及正式发行资格分别核验。
+Windows 的普通 Shell Job 使用原装 Git Bash、Windows PowerShell 5.1 和已核实的本机 PowerShell 7。原装进程需取得实际的当前用户权限。只读 Git 和 rg 可由受限任务按固定参数启动。显式数据目录可由离线容器通过按需视图提供。权限及令牌范围见 [Windows active](windows-shell-sandbox.md)。各平台运行、资源指标及正式发行资格分别核验。
 
 [执行边界作业](../../.github/workflows/execution-boundary-conformance.yml)在各支持主机执行负例并归档日志；[平台作业](../../.github/workflows/platform-capability-probe.yml)对源码树外运行的候选归档诊断，手动触发额外执行 formal 核验。发布候选在每次运行中保留完整 formal 门禁。当前宿主开放范围由上述实现和运行证据界定；下文保历史投影、威胁模型及仍适用的安全约束，未知/未完成范围继续拒绝。
 
