@@ -1,5 +1,6 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +8,18 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Execution } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
+
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import { fixtureReviewRequest } from '../../fixtures/authorization-review-request';
+import { testTerminalBundle } from '../../fixtures/formal-optional-capabilities/candidate';
+import {
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../fixtures/test-filesystem';
 
 const posixTest = ['darwin'].includes(process.platform) ? test : test.skip;
 const entrypoint = join(import.meta.dir, '../../fixtures/shell-service/entry.ts');
@@ -365,3 +378,212 @@ for (const exit of ['eof', 'sigkill'] as const)
     },
     20000,
   );
+
+posixTest(
+  'a late Shell approval cannot cross paired Service loss and recovery',
+  async () => {
+    const root = temporaryDirectory('kite-review-crash-');
+    const home = ownedUserConfiguration(join(root, 'home'));
+    const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
+    const workspace = join(root, 'workspace'),
+      draft = join(workspace, 'draft.txt');
+    privateDirectory(profile.profilePath);
+    mkdirSync(workspace);
+    writeFileSync(draft, 'synthetic');
+    let requests = 0,
+      reviews = 0;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(req) {
+        const { messages } = (await req.json()) as { messages: { content: string }[] };
+        let delta: unknown,
+          finish = 'stop';
+        if (fixtureReviewRequest(messages.at(-1)?.content)?.purpose === 'dangerous_shell') {
+          reviews++;
+          await pending;
+          delta = {
+            content: JSON.stringify({ decision: 'approve_once', reason: 'late decision' }),
+          };
+        } else if (++requests === 1) {
+          delta = {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'c1',
+                type: 'function',
+                function: {
+                  name: 'exec_command',
+                  arguments: JSON.stringify({ cmd: 'rm draft.txt', wait_ms: 5000 }),
+                },
+              },
+            ],
+          };
+          finish = 'tool_calls';
+        } else delta = { content: 'Original request stopped.' };
+        const frame = (delta: unknown, finishReason: string | null) =>
+          'data: ' +
+          JSON.stringify({
+            id: 'fixed',
+            object: 'chat.completion.chunk',
+            model: 'fixed',
+            choices: [{ index: 0, delta, finish_reason: finishReason }],
+          }) +
+          '\n\n';
+        return new Response(frame(delta, null) + frame({}, finish) + 'data: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    });
+    function records() {
+      const db = new Database(profile.databasePath, { readonly: true });
+      try {
+        return db.query('SELECT execution_id,state,reason FROM shell_review').all();
+      } finally {
+        db.close();
+      }
+    }
+    let service: Awaited<ReturnType<typeof launchPairedService>> | undefined;
+    try {
+      const bundle = await testTerminalBundle(root, join(root, 'candidate'));
+      const launch = (instanceId: string) =>
+        launchPairedService({
+          entrypoint: join(bundle.root, bundle.manifest.entries.service),
+          executable: join(bundle.root, bundle.manifest.entries.runtime),
+          profile,
+          spawnChild: home.spawnChild,
+          instanceId,
+          runtimeProtection: {
+            kind: 'terminal.candidate',
+            root: bundle.root,
+            manifestSha256: bundle.digest,
+          },
+          buildId: `terminal-${bundle.digest}`,
+          apiMajor: 1,
+          requiredCapabilities: [
+            'sessions',
+            'commands',
+            'history',
+            'permission_controls',
+            'run_resume',
+            'session_recovery',
+          ],
+        });
+      writeFileSync(
+        home.path,
+        JSON.stringify(
+          localModelConfiguration(`${server.url.href}v1`, {
+            id: 'fixed',
+            tools: ['shell.execute', 'shell.read', 'shell.stop'],
+          }),
+        ),
+        { mode: 0o600 },
+      );
+      service = await launch('first');
+      const client = service.client,
+        expectedStoreId = service.bootstrap.storeId!;
+      await client.createWorkspace({
+        expectedStoreId,
+        id: 'w',
+        name: 'owned',
+        rootUri: pathToFileURL(workspace).href,
+      });
+      await client.createSession({
+        expectedStoreId,
+        commandId: 'create',
+        sessionId: 's',
+        workspaceId: 'w',
+        title: 'Review',
+      });
+      const trust = await client.getWorkspaceTrust('w', { storeId: expectedStoreId });
+      await client.setWorkspaceTrust('w', {
+        expectedStoreId,
+        commandId: 'trust',
+        trusted: true,
+        canonicalIdentity: trust.canonicalIdentity,
+        externalReadScopeDigest: trust.externalReadScopeDigest,
+        ifRevision: trust.revision,
+      });
+      const mode = await client.getPermissionMode('s', { storeId: expectedStoreId });
+      await client.setPermissionMode('s', {
+        expectedStoreId,
+        commandId: 'mode',
+        mode: 'auto',
+        makeDefault: false,
+        ifRevision: mode.revision,
+        ifDefaultRevision: mode.defaultRevision,
+      });
+      await client.startRun('s', {
+        kind: 'run.start',
+        expectedStoreId,
+        commandId: 'remove',
+        content: 'Delete the test draft.',
+      });
+      await until(
+        () => reviews,
+        (count) => count > 0,
+        15000,
+      );
+      const snapshot = await client.getView('s');
+      const job = snapshot.executions.find((e) => e.definitionId === 'shell.command')!;
+      const parent = snapshot.executions.find((e) => e.definitionId === 'shell.execute')!;
+      expect(job.status).toBe('planned');
+      expect(job.authorization?.dispatched).toBe(false);
+      expect(records()).toEqual([{ execution_id: job.id, state: 'pending', reason: null }]);
+
+      // Only the test-owned paired process exits. The same provider remains
+      // live, so a second call after recovery would increase the same counter.
+      process.kill(service.pid, 'SIGKILL');
+      await service.exited;
+      service = undefined;
+      release();
+      service = await launch('second');
+      expect(service.bootstrap.storeId).toBe(expectedStoreId);
+      const runId = snapshot.runs[0]!.id;
+      await expect(
+        service.client.resumeRun('s', {
+          kind: 'run.resume',
+          commandId: 'resume',
+          expectedStoreId,
+          runId,
+        }),
+      ).rejects.toMatchObject({ code: 'run_resume_checkpoint_unavailable' });
+      const recovered = await service.client.recoverSession('s', {
+        kind: 'session.recover',
+        commandId: 'interrupt',
+        expectedStoreId,
+        decision: 'interrupt',
+      });
+      expect(recovered.receipt).toMatchObject({
+        kind: 'session_interrupted',
+        interruptedRunIds: [runId],
+        unknownExecutionIds: [parent.id],
+        cancelledExecutionIds: [job.id],
+      });
+      const after = await service.client.getExecution(job.id);
+      expect(after.status).toBe('cancelled');
+      expect(after.authorization?.dispatched).toBe(false);
+      expect(records()).toEqual([
+        { execution_id: job.id, state: 'failed', reason: 'shell_review_cancelled' },
+      ]);
+      expect(
+        (await service.client.getView('s')).executions.filter(
+          (e) => e.definitionId === 'shell.command',
+        ),
+      ).toHaveLength(1);
+      expect(reviews).toBe(1);
+      expect(requests).toBe(1);
+      expect(readFileSync(draft, 'utf8')).toBe('synthetic');
+    } finally {
+      release();
+      server.stop(true);
+      await service?.close();
+      removeTemporaryDirectory(root);
+    }
+  },
+  120000,
+);

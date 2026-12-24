@@ -158,16 +158,25 @@
 | --- | --- |
 | [基线二十条](../../packages/agent/test/isolated/permissions/shell-flat-input.test.ts) | macOS 同一组命令，12 条直行，5 条应审，2 条普通人工，1 条硬拒绝。新增直行是 npm test、bun run build 和 git clean -nd。五条应审包括三条数据损失、一条敏感读取、一条远端变更。此组只评估策略，不执行危险样本。 |
 | [实际派发](../../apps/service/test/isolated/shell-review.test.ts)与[工作树](../../apps/service/test/isolated/session-execution-root.test.ts) | 受控回答核对批准、拒绝、转人工、敏感信息、格式错误、30 秒超时、取消、权限收窄、同名替换、子任务和后台任务。目录切换后同名覆盖的两次审核各自使用真实目录。移动、复制和带编号的截断重定向被拒绝后，原文件保持不变。 |
+| [审核期间宿主退出](../../tests/isolated/unified-agent/shell-service.test.ts) | 以打包的 Service 发出一次审核请求，持久记录为 pending、Job 未派发时终止该宿主。迟到的允许答复不能启动命令。重开后无检查点的续跑被拒绝，按原流程中断，原 Job 取消，父工具保留结果未知，审核以失败结束。原文件未变，审核与命令均未重发。该场景已加入本机五项宿主中断恢复回归，独立于下列远端作业。 |
 | 真实审核 | 默认本地测试端点拒绝连接，确认未派发。改用已登录的测试连接和 gpt-6-luna，独立发送两次合成审核请求，均返回 HTTP 200。对相同的 rm draft.txt，只查看时拒绝、保留原件，明确删除时允许一次并验证文件消失。两次分别 331 和 326 个 token，含宿主执行的测试用时约 6 秒。未修改用户配置。 |
 | macOS 桌面 | 真实 Electron 与 Service 接入固定业务模型和审核答复。普通读取、拒绝、允许一次、转本人确认共四个 Job、三次审核和一张卡。逐段核对派发与文件效果，重开后原四个 Job 不重复请求或执行。 |
 | macOS 原生进程 | Rust 规则、进程树停止、回环、并发代理、半关闭、[私有项目写回](../../packages/agent/test/isolated/jobs/project-view.test.ts)和[实际项目命令](../../apps/service/test/isolated/shell-package.test.ts)已验证。项目测试、构建和格式化使用本地依赖，零审核、零卡。另一次显式授权公网的 Job 通过同一代理并发执行两次 npm view，得到 6.0.0 和 7.0.0，只有网络授权卡。 |
 
 固定样本不能换算成实际流量的审核率或常规任务人工打断率。没有证据把低于 1% 的目标写成达成值。命令分类不能穷举动态程序，未获授权的写回、受保护对象和危险范围仍按[执行边界](../active/execution-boundary.md)处理。审批复核不提供任意宿主 Shell 与外部并发写入之间的原子性。
 
-### Windows 与独立验证
+在 macOS arm64 上，2a5d80d0b 的权限、隔离、Service、桌面和存储回归共 56 个文件，481 项通过，12 项 Windows 专用用例跳过。工作树与父子权限另核对 8 项。[两套制品测试](../../.github/workflows/execution-boundary-conformance.yml)按作业定义分别在独立 Bun 进程运行，均通过。合并进同一测试进程会使后启动的候选无法选择自己的 SQLite 库，不能用混跑结果证明候选有效。文档、类型、源码行数、架构、运行包与依赖边界检查通过。
 
-Windows Server 2022 和 2025 的默认入口均已在[开发分支](https://github.com/ferqx/kite-code/actions/runs/51572323551)验证两种方言的受限任务、网络防护失联与恢复、实际进程启动及独立代理连接。PowerShell 使用原解释器。Git Bash 运行时在严格 AppContainer 中初始化 MSYS 失败，受支持的字面复制、比较、输出和控制流由同一隔离边界内的[原生工作进程](../../native/windows-sandbox-runner/src/file_expression.rs)执行。未证明等价的 Bash 程序不扩权，不在失败后切到宿主重跑。
+### 平台诊断与独立验证
 
-[投影目录对照](../../native/process-sandbox/tests/projection.rs)仅用于已启用 ProjFS 的测试机。它使用另一个路径，不能保证依赖原路径的程序看到运行中新增的合法对象。生产仍对有界的原目录集合逐项授权和撤销。未增大上限，未向源目录添加可继承权限。共享身份的跨 Job 网络访问和任意项目写回均未开放。
+[执行边界作业](https://github.com/ferqx/kite-code/actions/runs/51577949909)已在 macOS 15 和 Windows Server 2025 通过。macOS 第一次排队因运行器容量被取消，单独重跑后完成，包括实际打包宿主、受保护资产、普通相邻文件和冷读不重放。
 
-没有注册的 Windows 10 22H2 或 Windows 11 桌面运行器，无法核验真实桌面 UAC、普通用户安装和相应原路径动态目录对照。托管 Server 验证和正式发布资格分别判断。未合并、未发布，未放宽[原有资格条件](../active/release-control.md#平台与完成约束)。
+[macOS 15](https://github.com/ferqx/kite-code/actions/runs/51577936219/job/159412513491) 的原生进程库 6 项、Files 原生单元测试 10 项通过。权限边界组 204 项通过，跳过 1 项 Windows 解析器测试。迁移后的候选、框架隔离、浏览器状态和动态依赖装载通过。
+
+[Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51577936219/job/159412513874) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51577936219/job/159412513949) 使用同一提交 2a5d80d0b。两种方言在每台主机上各有 9 条控制台回执，共 36 条全部正常退出并确认清理，没有额外的 CLI 卡片。原有脚本和网络授权单独统计。实际断开防护服务能终止进程树，恢复后重新取得租约。两条并发子进程连接经代理访问获准公网目标成功，指向本机的连接被拒绝。两台均通过制品诊断。
+
+PowerShell 使用原解释器。Git Bash 运行时在严格 AppContainer 中初始化 MSYS 失败，受支持的字面复制、比较、输出和控制流由同一隔离边界内的[原生工作进程](../../native/windows-sandbox-runner/src/file_expression.rs)执行。未证明等价的 Bash 程序不扩权，不在失败后切到宿主重跑。
+
+[投影目录对照](../../native/process-sandbox/tests/projection.rs)仅用于已启用 ProjFS 的测试机。两台 Server 均在 2,048 个未读取项旁按路由读取了两个文件，共 9 字节。替换、敏感文件、未选项和写入被拒绝，原件不变，投影清理后测试根已删除。两次撤权实测约 3.8 和 4.2 毫秒，单次样本不代表性能保证。它使用另一个路径，不能保证依赖原路径的程序看到运行中新增的合法对象。生产仍对有界的原目录集合逐项授权和撤销。未增大上限，未向源目录添加可继承权限。共享身份的跨 Job 网络访问和任意项目写回均未开放。
+
+三台主机的[平台作业](https://github.com/ferqx/kite-code/actions/runs/51577936219)都通过了功能和诊断步骤。手动运行还会执行[正式资格判断](../../scripts/release/unified-platform-verify.ts)，对当前诊断包固定返回 default_effectful_platform_not_qualified。这是本次三个作业最终标为失败的唯一原因。没有注册的 Windows 10 22H2 或 Windows 11 桌面运行器，无法核验真实桌面 UAC、普通用户安装和相应原路径动态目录对照。未合并、未发布，未放宽[原有资格条件](../active/release-control.md#平台与完成约束)。
