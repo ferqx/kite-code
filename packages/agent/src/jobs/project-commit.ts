@@ -3,6 +3,7 @@ import { lstatSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { publishBuildDirectory } from '../files-native-binding';
 import type { FileSelection } from '../permissions/direct-process';
 import { acquireFileLock } from '../platform/locks';
 import {
@@ -17,6 +18,7 @@ import {
   removeRuntimeTempAsync,
   verifyLaunchIdentities,
 } from './launch-identity';
+import { materialize } from './node-project';
 
 const editable = /\.(?:txt|md|csv|json|css|html|ts|tsx|js|jsx|py)$/iu;
 export const restrictedProjectName =
@@ -130,9 +132,22 @@ export async function projectTree(
 
 type Change = { path: string; before?: FileByteSnapshot; after: FileByteSnapshot };
 const maxBytes = 4 * 1024 * 1024;
-function differences(before: ProjectTree, after: ProjectTree, selection?: FileSelection) {
+function differences(
+  before: ProjectTree,
+  after: ProjectTree,
+  selection?: FileSelection,
+  task?: string,
+) {
+  const added = [...after.directories.keys()].filter((path) => !before.directories.has(path));
+  const fresh = added.find((path) => ['build', 'dist', 'out'].includes(path));
   if (
-    before.directories.size !== after.directories.size ||
+    added.length &&
+    (task !== 'build' ||
+      !fresh ||
+      !added.every((path) => path === fresh || path.startsWith(fresh + '/')))
+  )
+    throw Error('project_removal_or_directory_change');
+  if (
     [...before.directories.keys()].some((key) => !after.directories.has(key)) ||
     [...before.files.keys()].some((path) => !after.files.has(path))
   )
@@ -141,6 +156,12 @@ function differences(before: ProjectTree, after: ProjectTree, selection?: FileSe
   for (const [path, value] of after.files) {
     const prior = before.files.get(path);
     if (prior?.baseline.hash === value.baseline.hash) continue;
+    if (
+      (task === 'build' && !/^(?:dist|build|out)\//u.test(path)) ||
+      (fresh && !path.startsWith(fresh + '/')) ||
+      (task === 'format' && !prior)
+    )
+      throw Error('unadmitted_result');
     if (selection) {
       if (prior || changes.length || !selection.absent.includes(path))
         throw Error('unadmitted_result');
@@ -157,7 +178,8 @@ function differences(before: ProjectTree, after: ProjectTree, selection?: FileSe
     new TextDecoder('utf8', { fatal: true }).decode(value.bytes);
     changes.push({ path, before: prior, after: value });
   }
-  return changes;
+  if (fresh && !changes.length) throw Error('unadmitted_result');
+  return { changes, fresh };
 }
 async function sync(path: string) {
   const fd = await open(path, 'r');
@@ -257,6 +279,7 @@ export async function commitProject(input: {
   protectedPaths: readonly string[];
   before: ProjectTree;
   selection?: FileSelection;
+  task?: string;
   signal: AbortSignal;
   executionId: string;
   consume: (files: number, bytes: number) => void;
@@ -265,7 +288,7 @@ export async function commitProject(input: {
   signal.throwIfAborted();
   verifyLaunchIdentities([root, view, control]);
   const after = await projectTree(view, undefined, [], signal, input.selection);
-  const changes = differences(before, after, input.selection);
+  const { changes, fresh } = differences(before, after, input.selection, input.task);
   if (!changes.length && !input.selection) return;
   const bytes = changes.reduce(
     (sum, c) => sum + c.after.bytes.length + (c.before?.bytes.length ?? 0),
@@ -287,7 +310,7 @@ export async function commitProject(input: {
     try {
       const active = join(control.canonical, 'project-journal-' + key);
       await reconcile(active, root, files, input.executionId, signal);
-      if (input.selection) {
+      if (input.selection || input.task === 'build') {
         for (const [name, source] of before.files) {
           const { baseline } = await files.readBytes(name, { maxBytes: fileLimit, signal });
           if (
@@ -298,6 +321,27 @@ export async function commitProject(input: {
             throw Error('operand_changed');
         }
         if (!changes.length) return;
+      }
+      if (fresh) {
+        if (input.protectedPaths.some((p) => p === fresh || p.startsWith(fresh + '/')))
+          throw Error('project_conflict');
+        // Recreate only checked bytes, never move a directory owned by the guest.
+        const stage = launchIdentity(await mkdtemp(join(control.canonical, 'project-build-')));
+        try {
+          await materialize(
+            stage.canonical,
+            new Map(changes.map((c) => [c.path, c.after.bytes])),
+            signal,
+          );
+          for (const change of changes) await sync(join(stage.canonical, change.path));
+          verifyLaunchIdentities([control, root, stage]);
+          signal.throwIfAborted();
+          const pinned = (entry: LaunchIdentity) => [entry.canonical, entry.device, entry.inode];
+          publishBuildDirectory(pinned(stage), pinned(root), fresh);
+        } finally {
+          await removeRuntimeTempAsync(stage);
+        }
+        return;
       }
       for (const change of changes) {
         const { parent, file } = await files.inspectIdentity(change.path);

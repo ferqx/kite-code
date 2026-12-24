@@ -104,16 +104,25 @@ pub fn execute_private(
     }
     let (path, _pinned, digest) = if interpreter {
         baseline::require_windows_10_22h2_or_later()?;
-        let path = PathBuf::from(name);
+        let expression = name == "file-expression";
+        let path = if expression {
+            if args.len() != 2 || args[0] != "--file-expression" {
+                return Err("invalid_expression".into());
+            }
+            kite_windows_runner::network_guard::target().ok_or("missing_worker")?
+        } else {
+            PathBuf::from(name)
+        };
         if !path.is_absolute()
-            || !matches!(
-                path.file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase()
-                    .as_str(),
-                "powershell.exe" | "pwsh.exe" | "bash.exe"
-            )
+            || (!expression
+                && !matches!(
+                    path.file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "powershell.exe" | "pwsh.exe"
+                ))
             || args.iter().any(|a| a.contains('\0'))
             || args.iter().map(String::len).sum::<usize>() > 7600
         {
@@ -175,7 +184,7 @@ pub fn execute_private(
             args,
             cancel,
             output,
-            interpreter,
+            interpreter && name != "file-expression",
         )?;
         result.inspected_entries = inputs.len();
         if result.code == 0 && output.is_some() {

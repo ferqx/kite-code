@@ -152,8 +152,9 @@ export async function readNativeSearchPermission(
 export function defaultAutoReviewContract(
   value: Json | undefined,
   digest: Json | undefined,
-): 'shell_risk' | 'deterministic' | undefined {
-  if (value === 'deterministic' && digest === undefined) return value;
+): 'shell_risk' | 'deterministic' | 'dangerous_shell' | undefined {
+  if ((value === 'dangerous_shell' || value === 'deterministic') && digest === undefined)
+    return value;
   if (value === null && digest === undefined) return undefined;
 
   if (value !== 'shell_risk' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))
@@ -164,7 +165,7 @@ export function defaultAutoReviewContract(
 /** Only the original Runtime parent binding selects the child's review contract. */
 export function parentAutoReviewContract(
   configuration: Json | undefined,
-): 'shell_risk' | 'deterministic' | null {
+): 'shell_risk' | 'deterministic' | 'dangerous_shell' | null {
   if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration))
     throw new AgentError('child_configuration_unavailable');
   let snapshot = configuration.snapshot;
@@ -586,7 +587,7 @@ export function createDefaultPermissionConfiguration(options: {
     shellReviewEquivalence?: boolean;
     shellReviewer?: Permissions['shellReviewer'];
     /** Frozen policy marker. Old shell_risk snapshots never reactivate a reviewer. */
-    defaultAutoReview?: 'shell_risk' | 'deterministic';
+    defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell';
     defaultAutoReviewDigest?: string;
     /** Actual host-owned objects, never extension names or model-provided metadata. */
     trustedExtensions?: readonly Extension[];
@@ -1160,7 +1161,7 @@ export function createDefaultPermissionConfiguration(options: {
       !input.revisionOnly
         ? { immediateShellReads: true as const }
         : {}),
-      ...(input.shellReviewer && defaultAutoReview === 'deterministic'
+      ...(input.shellReviewer && defaultAutoReview === 'dangerous_shell'
         ? { shellReviewer: input.shellReviewer }
         : {}),
       toolDispatchOrder: planningPermissions.toolDispatchOrder,

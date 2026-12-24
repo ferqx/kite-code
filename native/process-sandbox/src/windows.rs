@@ -163,7 +163,7 @@ pub(super) fn launch(
         env.insert("HOME".into(), path(cwd)?.to_owned());
         env.insert("PSModuleAnalysisCachePath".into(), "NUL".into());
         env.insert("POWERSHELL_TELEMETRY_OPTOUT".into(), "1".into());
-        env.insert("MSYS2_PATH_TYPE".into(), "inherit".into());
+
     }
     let handles = [
         HANDLE(pipes.stdin.as_raw_handle()),

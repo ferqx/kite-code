@@ -1,5 +1,7 @@
 # 本机 Agent Service
 
+新的内置运行冻结 dangerous_shell 标记。仅在 Auto 的危险 Shell Job 按需调用当前运行的模型。旧 deterministic 和 shell_risk 记录保持原恢复边界，不能启用新审核器。见[配置恢复测试](test/isolated/capability-description-routing.test.ts)与[取消、主子和后台回归](test/isolated/shell-review.test.ts)。
+
 Windows Electron 的[事件宿主](src/desktop-event-host.ts)在自己的线程内持有[原生异步只读连接](../../packages/agent/src/storage/sqlite/native-events.ts)，用于 SSE 水位和断线补读，无需再启动事件扫描 Worker。监听端点先发布，首读等待 Store 身份验证。子详情使用独立端口和 WAL 连接，与 Service 内主子会话、模型历史和估算共享一个[只读宿主](../../packages/agent/src/storage/worker/read-host.ts)，写入和 SSE 重放保持隔离。
 
 [事件流](src/event-feed.ts)先按已授权的 Store 和游标建立基线，再经内存广播接收提交后的公开变更。连续批次先核全局游标再按 Session 过滤并发出检查点。漏包、重叠、跨进程写入和重连沿用持久增量读取，传输窗口不改变数据库重放下限。[隔离测试](test/isolated/multi-service.test.ts)覆盖真实 Worker 与 SSE、作用域、慢订阅和断线补读。

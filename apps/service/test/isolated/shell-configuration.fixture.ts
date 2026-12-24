@@ -58,7 +58,11 @@ function endpoint(
   stop = false,
   background = false,
   child = false,
-  review?: 'approve_once' | 'reject' | 'ask_user',
+  review?:
+    | 'approve_once'
+    | 'reject'
+    | 'ask_user'
+    | ((messages: readonly { role: string; content: string }[]) => Promise<string>),
   childPreset?: 'explore',
   reviewDelayMs = 0,
   childCount = 1,
@@ -202,21 +206,23 @@ function endpoint(
               }
             : {
                 content: reviewPayload
-                  ? JSON.stringify(
-                      reviewPayload.purpose === 'shell_risk'
-                        ? {
-                            risk:
-                              review === 'approve_once'
-                                ? 'ordinary'
-                                : review === 'reject'
-                                  ? 'critical'
-                                  : 'high',
-                            authorization: 'medium',
-                            scopeMatch: review === 'approve_once' ? 'matched' : 'uncertain',
-                            reason: 'scope rejected by reviewer',
-                          }
-                        : { decision: review, reason: 'scope rejected by reviewer' },
-                    )
+                  ? typeof review === 'function'
+                    ? await review(messages)
+                    : JSON.stringify(
+                        reviewPayload.purpose === 'shell_risk'
+                          ? {
+                              risk:
+                                review === 'approve_once'
+                                  ? 'ordinary'
+                                  : review === 'reject'
+                                    ? 'critical'
+                                    : 'high',
+                              authorization: 'medium',
+                              scopeMatch: review === 'approve_once' ? 'matched' : 'uncertain',
+                              reason: 'scope rejected by reviewer',
+                            }
+                          : { decision: review, reason: 'scope rejected by reviewer' },
+                      )
                   : 'supervised Shell facts',
               },
           null,
@@ -255,7 +261,11 @@ function endpoint(
 export async function fixture(
   options: {
     mode?: 'full' | 'accept_edits' | 'auto';
-    review?: 'approve_once' | 'reject' | 'ask_user';
+    review?:
+      | 'approve_once'
+      | 'reject'
+      | 'ask_user'
+      | ((messages: readonly { role: string; content: string }[]) => Promise<string>);
     reviewDelayMs?: number;
     reviewTimeoutMs?: number;
     deny?: 'tool' | 'job';
@@ -264,6 +274,7 @@ export async function fixture(
     stop?: boolean;
     command?: string;
     commands?: (string | { cmd: string })[];
+    packagePath?: string;
     office?: { helper: string; bin: string };
     computer?: boolean;
     background?: boolean;
@@ -381,7 +392,9 @@ export async function fixture(
                   OFFICECLI_SKIP_UPDATE: '1',
                 }
               : {
-                  PATH: '/Applications/Xcode.app/Contents/Developer/usr/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin',
+                  PATH:
+                    options.packagePath ??
+                    '/Applications/Xcode.app/Contents/Developer/usr/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin',
                   FIXED_VALUE: 'trusted-fixed',
                 },
             supervisorPath:
@@ -574,11 +587,11 @@ export async function fixture(
     base,
     createHost: () => createDefaultProcessConfiguration(hostOptions),
     releaseCollection,
-    submit: (id = 'work') =>
+    submit: (id = 'work', content = `新任务：${id}`) =>
       runtime.submitCommand({
         ...base,
         commandId: id,
-        request: { kind: 'run.start', content: `新任务：${id}` },
+        request: { kind: 'run.start', content },
       }),
     done: (id = 'work') => runtime.waitForCommand(id, { timeoutMs: 8000 }),
     async card(definitionId: string) {

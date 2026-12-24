@@ -594,3 +594,62 @@ fn guard_disconnect_stops_tree() {
     });
     resources.close().unwrap();
 }
+
+#[cfg(unix)]
+#[allow(dead_code)]
+#[path = "../../windows-sandbox-runner/src/proxy_channel.rs"]
+mod proxy_channel;
+
+// Exercise the same transport on a portable duplex pipe. A closed request
+// half must not truncate a later response or leak it to another stream.
+#[cfg(unix)]
+#[test]
+fn proxy_streams_have_independent_lifetimes() {
+    use std::{
+        io::{Read, Write},
+        net::Shutdown,
+        os::unix::net::UnixStream,
+        thread,
+    };
+    let endpoint = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = endpoint.local_addr().unwrap().port();
+    let (mut channel, host) = UnixStream::pair().unwrap();
+    channel
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let worker =
+        thread::spawn(move || proxy_channel::serve_host(host.try_clone().unwrap(), host, port));
+    let mut receivers = Vec::new();
+    for id in 1u8..=4 {
+        channel.write_all(&[id, 0, 255, 255]).unwrap();
+        receivers.push(endpoint.accept().unwrap().0);
+        channel.write_all(&[id, 0, 1, 0, id, id, 0, 0, 0]).unwrap();
+    }
+    for (i, mut socket) in receivers.into_iter().enumerate().rev() {
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        socket.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, [i as u8 + 1]);
+        socket.write_all(&vec![bytes[0]; 17000]).unwrap();
+    }
+    let mut sizes = [0; 4];
+    let mut done = 0;
+    while done < 4 {
+        let mut header = [0; 4];
+        channel.read_exact(&mut header).unwrap();
+        let size = u16::from_le_bytes([header[2], header[3]]) as usize;
+        if size == 0 {
+            done += 1;
+            continue;
+        }
+        let mut body = vec![0; size];
+        channel.read_exact(&mut body).unwrap();
+        assert!(body.iter().all(|b| *b == header[0]));
+        sizes[header[0] as usize - 1] += size;
+    }
+    assert_eq!(sizes, [17000; 4]);
+    channel.shutdown(Shutdown::Both).unwrap();
+    assert!(worker.join().unwrap().is_err());
+}

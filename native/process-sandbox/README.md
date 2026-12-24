@@ -2,6 +2,8 @@
 
 [Rust 沙箱收尾与危险 Shell 按需自动审批](../../docs/plans/2026-12-24-rust-sandbox-shell-review.md)分阶段实施，平台验证范围见方案。
 
+Windows 受限控制台的私有输入按 Files 原生身份及内容复核，Bun stat 只与同源标识比较。PowerShell 使用固定程序启动。Git Bash 在严格 AppContainer 内初始化 MSYS 时访问全局对象目录失败，已知等价的字面文件表达式由[隔离工作进程](../windows-sandbox-runner/src/file_expression.rs)执行，支持复制、静默比较、输出和布尔、管道、顺序组合。没有可证明等价的执行方式时沿用原审批，失败不在宿主重试。
+
 本库是宿主内部的受限执行入口。授权方提供有效范围标识、允许执行的单个原生映像和完整只读资源集合。库不读取程序语义、安装清单或项目路径，不接收来宾的授权声明。适用策略见[执行边界](../../docs/active/execution-boundary.md)。Windows 默认 Shell 通过原生组件调用 system_image，Resources 的独立测试不能替代产品验证。
 
 仅 native-test 编译的对照夹具 Resources::prepare 接收调用方已验证的相对路径和字节，创建私有映像与只读资源树。总计最多 12001 个文件、384 MiB，映像最多 256 MiB。原始字节仅在对象生命周期内保留。每次调用必须由宿主重新核对授权和内容版本，不得将过期授权标识交给 execute。权限收窄或内容变化时关闭原对象。资源复用必须独占，重新打开并逐项比对；完整性或回收未知的对象不能再次运行。close 返回最终清理结果。

@@ -822,7 +822,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         return { ...controlProof, allowed: true, revision: boundRevision };
       if (
         policy.mode === 'accept_edits' &&
-        description.schedulesWindowsShellJob &&
+        (description.schedulesWindowsShellJob ||
+          (description.shellRisk &&
+            request.kind === 'tool' &&
+            request.definitionVersion === '1' &&
+            ['shell.execute', 'shell.launch'].includes(request.definitionId))) &&
         policy.allowed.some(
           ({ kind, definitionId, definitionVersion }) =>
             kind === 'job' && definitionId === 'shell.command' && definitionVersion === '1',

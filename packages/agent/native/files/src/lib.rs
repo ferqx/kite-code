@@ -1,5 +1,7 @@
 #[cfg(windows)]
 mod console;
+#[cfg(target_os = "macos")]
+mod build_output;
 mod preview;
 mod sandbox;
 

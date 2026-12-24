@@ -289,6 +289,7 @@ function scanTree(
   const origins = new Set([cwd]);
   if (windowsDirectory(cwd))
     origins.add(cwd.startsWith('//') ? posix.resolve(cwd) : '/' + cwd.replace(':', ''));
+  const initialCount = origins.size;
   const stack = [{ node: root, directories: origins }];
   const isolated = new Set([
     'subshell',
@@ -312,8 +313,16 @@ function scanTree(
     if (node.type === 'command') {
       const words = invocation(node, true);
       if (words) {
-        const { words: inner } = unwrap(words, cwd);
+        const { words: inner, cwd: effective } = unwrap(words, cwd);
+        const start = hazards.length;
         collectHazards(hazards, inner);
+        if (
+          effective !== cwd ||
+          directories.size > initialCount ||
+          !directories.has(cwd) ||
+          words.includes(unknownArgument)
+        )
+          for (const action of hazards.slice(start)) action.unbound = true;
         for (const directory of directories) {
           const reason = scanDanger(words, directory, parser, depth, hazards);
           if (reason !== null) return reason;

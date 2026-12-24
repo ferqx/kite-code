@@ -8,6 +8,7 @@ import { publicEgress } from '../jobs/public-egress';
 import { shellCompletion } from '../jobs/shell-completion';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
+import type { LiteralRead } from './shell-command-policy';
 import { acceptedScopeLeaves } from './shell-dispatch-scope';
 import { type commandRequest, isolatedProject } from './shell-invocation';
 import { textPlanner } from './text-sandbox';
@@ -290,6 +291,24 @@ function consolePlan(
   };
 }
 
+// MSYS requires a global object directory inaccessible to a strict AppContainer.
+// Only the closed set below has a native equivalent over the selected byte streams.
+export function literalFileExpression(node: LiteralRead): boolean {
+  if (!('argv' in node))
+    return literalFileExpression(node.left) && literalFileExpression(node.right);
+  const [program, ...args] = node.argv;
+  const leaf = (a: string) =>
+    /^[\p{L}\p{N}_][\p{L}\p{N}_. -]{0,115}$/u.test(a) && !a.endsWith(' ') && !a.endsWith('.');
+  if (program === 'true' || program === 'false') return !args.length;
+  if (program === 'cp') return args.length === 2 && args.every(leaf);
+  if (program === 'cat') return args.length <= 1 && args.every(leaf);
+  if (program === 'cmp')
+    return (
+      args.length === 3 && args[0] === '-s' && (args[1] === '-' || leaf(args[1]!)) && leaf(args[2]!)
+    );
+  return false;
+}
+
 export function directPlanner(
   windows: string | undefined,
   control: string | undefined,
@@ -301,7 +320,7 @@ export function directPlanner(
     dir: Directory,
     mode: boolean | JobContext = false,
     commands?: Parameters<typeof planOperands>[1],
-    interpreter?: { path: string; digest: string; powerShell: boolean },
+    interpreter?: { path: string; digest: string; powerShell: boolean; expression?: LiteralRead },
   ) => {
     if (
       control &&
@@ -321,6 +340,8 @@ export function directPlanner(
         if (plan) return plan;
         if (
           interpreter &&
+          (interpreter.powerShell ||
+            (interpreter.expression && literalFileExpression(interpreter.expression))) &&
           commands?.length &&
           !value.access &&
           !value.gui &&
@@ -340,13 +361,13 @@ export function directPlanner(
                   '-NoProfile',
                   '-NonInteractive',
                   '-Command',
-                  "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);\n" +
-                    value.command,
+                  "$ErrorActionPreference='Stop';\n" + value.command,
                 ]
-              : ['--noprofile', '--norc', '-c', value.command];
+              : ['--file-expression', JSON.stringify(interpreter.expression)];
+            if (Buffer.byteLength(args.join(' ')) > 7500) return;
             return {
-              name: interpreter.path,
-              digest: interpreter.digest,
+              name: interpreter.powerShell ? interpreter.path : 'file-expression',
+              digest: interpreter.powerShell ? interpreter.digest : windows,
               args,
               interpreter: true as const,
               inputs: selection.sources.map(({ name, dev, ino, change }) => ({
@@ -471,6 +492,7 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
         ];
       }
       const bytes: Buffer[] = [];
+      const identities: { device: string; inode: string }[] = [];
       let size = 0;
       for (const input of plan.inputs) {
         const pinned = await files.inspectIdentity(input.file);
@@ -490,6 +512,7 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
           throw Error('operand_changed');
         size += snapshot.bytes.length;
         if (size > limit) throw Error('operand_limit');
+        identities.push(snapshot.baseline);
         bytes.push(Buffer.from(snapshot.bytes));
       }
       if (plan.output && (await files.inspectIdentity(plan.output)).file)
@@ -543,8 +566,9 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
         for (const [index, input] of plan.inputs.entries()) {
           const actual = await files.readBytes(input.file, { maxBytes: limit, signal });
           if (
-            actual.baseline.device !== input.device ||
-            actual.baseline.inode !== input.inode ||
+            actual.baseline.device !== identities[index]!.device ||
+            actual.baseline.inode !== identities[index]!.inode ||
+            String(lstatSync(join(cwd, input.file), { bigint: true }).ctimeNs) !== input.change ||
             !Buffer.from(actual.bytes).equals(bytes[index]!)
           )
             throw Error('operand_changed');

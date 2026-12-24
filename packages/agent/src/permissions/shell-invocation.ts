@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { AuthorizationRequest, JobContext } from '../extensions';
 import { sandboxRoute } from '../files-native-binding';
 import { editableProjectPath } from '../jobs/project-commit';
@@ -173,7 +175,28 @@ export function managedEffects(value: Parsed, job: boolean, full: boolean, sameT
 // These select an isolated execution environment, never direct host access.
 // A test can change its private tree but nothing is published. Scripts use
 // the same OS boundary and only the bounded, validated diff can leave it.
+// Homebrew is covered by system runtime grants. For nvm, expose only
+// the selected tool directory and npm package from the host PATH.
+export function projectRuntimeRoots(path: string | undefined, workspace: string) {
+  const parent = join(homedir(), '.nvm/versions/node') + '/';
+  const bin = path
+    ?.split(':')
+    .find((p) => p.startsWith(parent) && /^v\d+\.\d+\.\d+\/bin$/u.test(p.slice(parent.length)));
+  if (!bin) return [];
+  return [bin, join(bin, '../lib/node_modules/npm')].filter(
+    (p) => !p.startsWith(workspace + '/') && existsSync(p) && realpathSync.native(p) === p,
+  );
+}
+
+export function packageTask(command: string) {
+  const match = /^(?:npm|bun|pnpm|yarn) (?:run (build|format|test|lint|typecheck)|(test))$/u.exec(
+    command,
+  );
+  return match?.[0] === command ? (match[1] ?? match[2]) : undefined;
+}
+
 export function projectTest(command: string) {
+  if (['test', 'lint', 'typecheck'].includes(packageTask(command) ?? '')) return true;
   return (
     /^(?:python3 -m (?:unittest(?: discover)?|pytest)|bun test)(?: [\w./-]+)*$/u.test(command) &&
     !command.includes('..') &&
@@ -197,7 +220,8 @@ function literalWrite(command: string) {
   return block ? completeBlock(command, block) : line?.[0] === command;
 }
 export function projectScript(command: string) {
-  if (literalWrite(command)) return true;
+  if (literalWrite(command) || ['build', 'format'].includes(packageTask(command) ?? ''))
+    return true;
   const script =
     /^(?:python3 (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.py|node (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.[cm]?js|bun run (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.[jt]s|(?:sh|bash) (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.sh)(?: [\w.-]+)*$/u.exec(
       command,

@@ -80,6 +80,7 @@ export function collectHazards(
       )
         ? 2
         : 1;
+    const start = actions.length;
     const verb = args[i];
     const tail = args.slice(i + 1);
     const flags = tail.slice(0, tail.includes('--') ? tail.indexOf('--') : tail.length);
@@ -89,8 +90,15 @@ export function collectHazards(
       (verb === 'clean' && !dry) ||
       (verb === 'reset' && has('--hard')) ||
       (verb === 'rm' && !dry) ||
-      (verb === 'restore' && !has('--staged')) ||
-      (verb === 'checkout' && (has('--') || has('-f') || has('--force') || has('.'))) ||
+      (verb === 'restore' &&
+        ((!has('--staged') && !has('-S')) || has('--worktree') || has('-W'))) ||
+      (verb === 'checkout' &&
+        (tail.includes('--') ||
+          has('-f') ||
+          has('--force') ||
+          has('.') ||
+          has('--ours') ||
+          has('--theirs'))) ||
       (verb === 'switch' && (has('-f') || has('--discard-changes'))) ||
       (verb === 'branch' && (has('-D') || has('--delete'))) ||
       (verb === 'stash' && ['drop', 'clear'].includes(tail[0] ?? '')) ||
@@ -109,6 +117,7 @@ export function collectHazards(
       (verb === 'remote' && ['set-url', 'add'].includes(tail[0] ?? ''))
     )
       add('security_change');
+    if (i > 0) for (const action of actions.slice(start)) action.unbound = true;
     return;
   }
   if (
@@ -262,7 +271,7 @@ export async function shellRiskFacts(
     return !isAbsolute(delta) && !/^(\.\.)([\\/]|$)/u.test(delta);
   };
   for (const action of actions) {
-    if (action.targets.length > 32) {
+    if (action.unbound || action.targets.length > 32) {
       incomplete = true;
     }
     let needed = action.program !== 'redirect';
@@ -296,10 +305,18 @@ export async function shellRiskFacts(
   if (!reasons.size) return;
   if (actions.some((a) => a.program === 'git')) {
     try {
-      if (!git || !inside(cwd)) throw Error();
+      if (!git || !inside(cwd) || (await realpath(cwd)) !== cwd) throw Error();
+      const repository = resolve(root, '.git');
+      if (
+        !(await lstat(repository)).isDirectory() ||
+        (await realpath(repository)) !== repository ||
+        !(await lstat(resolve(repository, 'config'))).isFile()
+      )
+        throw Error();
       const env = {
         PATH: process.env.SystemRoot ? process.env.SystemRoot + '\\System32' : '/usr/bin:/bin',
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        GIT_CEILING_DIRECTORIES: root,
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
         GIT_ALLOW_PROTOCOL: '',
@@ -315,6 +332,8 @@ export async function shellRiskFacts(
         '-c',
         'core.hooksPath=/dev/null',
       ];
+      const top = await inspectGit(git, [...safe, 'rev-parse', '--show-toplevel'], options);
+      if (resolve(top.stdout.trimEnd()) !== root) throw Error();
       const config = await inspectGit(
         git,
         [...safe, 'config', '--local', '--no-includes', '--list'],
@@ -348,6 +367,6 @@ export async function shellRiskFacts(
     reasons: [...reasons],
     evidence: data.slice(0, 8192),
     incomplete: incomplete || data.length > 8192,
-    fingerprint: hash(data),
+    fingerprint: hash(JSON.stringify([data, [...reasons], incomplete])),
   };
 }

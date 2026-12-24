@@ -51,6 +51,9 @@ export function previewMime(path: string) {
 export function sandboxRoute(command: string, network: string, reads: string[], writes: string[]) {
   return load().sandboxRoute?.(command, network, reads, writes) ?? 'deny';
 }
+export function publishBuildDirectory(stage: string[], workspace: string[], name: string) {
+  return load().publishBuildDirectory(stage, workspace, name);
+}
 export function processProfile(...args: Parameters<Binding['processProfile']>) {
   return load().processProfile(...args);
 }
@@ -148,6 +151,7 @@ interface Binding {
       revokeMs: number;
     }>;
   };
+  publishBuildDirectory(stage: string[], workspace: string[], name: string): void;
   processProfile(
     groups: string[][],
     fork: boolean,

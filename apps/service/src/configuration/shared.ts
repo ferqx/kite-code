@@ -46,7 +46,7 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot.defaultAutoReviewDigest,
   );
   if (
-    defaultAutoReview === 'deterministic' &&
+    (defaultAutoReview === 'deterministic' || defaultAutoReview === 'dangerous_shell') &&
     (snapshot.authorizationCheckPreset.kind !== 'disabled' ||
       Object.keys(snapshot.authorizationCheckPreset).length !== 1)
   )

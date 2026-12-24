@@ -366,7 +366,7 @@ async function scenario(kind: string) {
         string,
         import('@kite-ai/agent/extensions').Json
       >;
-      expect(snapshot.defaultAutoReview).toBe('deterministic');
+      expect(snapshot.defaultAutoReview).toBe('dangerous_shell');
       expect(snapshot.defaultAutoReviewDigest).toBe(undefined);
       const shellBehavior = resolvedBinding!.toolBehaviors!.find(
         (behavior) =>
@@ -412,7 +412,7 @@ async function scenario(kind: string) {
         const rebound = await host.resolveRecoveryRunConfiguration!(recovery);
         try {
           expect((rebound.snapshot as Record<string, unknown>).defaultAutoReview).toBe(
-            'deterministic',
+            'dangerous_shell',
           );
           expect(rebound.snapshot).toEqual(resolvedBinding!.snapshot);
           expect(rebound.toolBehaviors?.map((behavior) => behavior.configurationDigest)).toEqual(
@@ -442,6 +442,19 @@ async function scenario(kind: string) {
           } finally {
             await fresh.dispose?.();
           }
+        }
+        const previous = structuredClone(run);
+        (
+          (previous.configuration as Record<string, unknown>).snapshot as Record<string, unknown>
+        ).defaultAutoReview = 'deterministic';
+        const historical = await host.resolveRecoveryRunConfiguration!({
+          ...recovery,
+          run: previous,
+        });
+        try {
+          expect(historical.permissions?.shellReviewer).toBeUndefined();
+        } finally {
+          await historical.dispose?.();
         }
         const oldRun = structuredClone(run);
         delete (

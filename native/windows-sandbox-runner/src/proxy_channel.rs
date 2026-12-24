@@ -13,7 +13,28 @@ const OPEN: u16 = u16::MAX;
 const CHUNK: usize = 16384;
 const MAX_CONNECTIONS: usize = 16;
 const MAX_REQUESTS: u16 = 128;
-type Routes = Arc<Mutex<HashMap<u16, TcpStream>>>;
+struct Route {
+    socket: TcpStream,
+    read_ended: bool,
+    write_ended: bool,
+}
+type Routes = Arc<Mutex<HashMap<u16, Route>>>;
+
+fn finish(routes: &Routes, id: u16, read: bool) {
+    if let Ok(mut all) = routes.lock() {
+        if let Some(route) = all.get_mut(&id) {
+            if read {
+                route.read_ended = true;
+            } else {
+                route.write_ended = true;
+                let _ = route.socket.shutdown(Shutdown::Write);
+            }
+            if route.read_ended && route.write_ended {
+                all.remove(&id);
+            }
+        }
+    }
+}
 
 fn send<W: Write>(out: &Mutex<W>, id: u16, len: u16, bytes: &[u8]) -> io::Result<()> {
     let mut out = out.lock().map_err(|_| io::ErrorKind::BrokenPipe)?;
@@ -31,10 +52,8 @@ fn pump<W: Write>(mut socket: TcpStream, id: u16, routes: Routes, out: Arc<Mutex
         }
     }
     let _ = send(&out, id, 0, &[]);
-    if let Ok(mut all) = routes.lock() {
-        all.remove(&id);
-    }
-    let _ = socket.shutdown(Shutdown::Both);
+    // A request may close its write half before the response arrives.
+    finish(&routes, id, true);
 }
 
 fn frame(input: &mut impl Read, buf: &mut [u8; CHUNK]) -> io::Result<(u16, u16)> {
@@ -52,16 +71,19 @@ fn frame(input: &mut impl Read, buf: &mut [u8; CHUNK]) -> io::Result<(u16, u16)>
 }
 
 fn deliver(routes: &Routes, id: u16, bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() {
+        finish(routes, id, false);
+        return Ok(());
+    }
     let socket = routes
         .lock()
         .map_err(|_| io::ErrorKind::BrokenPipe)?
         .get(&id)
-        .map(TcpStream::try_clone)
+        .filter(|route| !route.write_ended)
+        .map(|route| route.socket.try_clone())
         .transpose()?;
     if let Some(mut socket) = socket {
-        if bytes.is_empty() {
-            let _ = socket.shutdown(Shutdown::Write);
-        } else if socket.write_all(bytes).is_err() {
+        if socket.write_all(bytes).is_err() {
             let _ = socket.shutdown(Shutdown::Both);
         }
     }
@@ -75,14 +97,21 @@ fn add(routes: &Routes, id: u16, stream: &TcpStream) -> io::Result<bool> {
     }
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     stream.set_read_timeout(Some(Duration::from_secs(31)))?;
-    all.insert(id, stream.try_clone()?);
+    all.insert(
+        id,
+        Route {
+            socket: stream.try_clone()?,
+            read_ended: false,
+            write_ended: false,
+        },
+    );
     Ok(true)
 }
 
 fn stop(routes: &Routes) {
     if let Ok(mut all) = routes.lock() {
         for (_, s) in all.drain() {
-            let _ = s.shutdown(Shutdown::Both);
+            let _ = s.socket.shutdown(Shutdown::Both);
         }
     }
 }

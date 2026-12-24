@@ -63,6 +63,11 @@ jobs:
         name: Record the native Windows product and build
         run: bun scripts/release/verify-windows-product.ts ${{ matrix.os }}
       - if: runner.os == 'Windows'
+        name: Observe optional projection support without installing features
+        run: |
+          Write-Host "ProjectedFSLib present: $(Test-Path $env:SystemRoot\System32\ProjectedFSLib.dll)"
+          Write-Host "PrjFlt state: $((Get-Service PrjFlt -ErrorAction SilentlyContinue).Status)"
+      - if: runner.os == 'Windows'
         name: Verify Windows version floor, AppContainer identity, descendants and cleanup
         working-directory: native/windows-sandbox-runner
         run: cargo test --locked
@@ -189,6 +194,8 @@ jobs:
           packages/agent/test/isolated/files/files.test.ts
           packages/agent/test/isolated/execution/owner-handoff.test.ts
           apps/service/test/isolated/shell-configuration.test.ts
+          apps/service/test/isolated/shell-review.test.ts
+          packages/agent/test/isolated/permissions/shell-hazards.test.ts
           packages/agent/test/isolated/permissions/policy.test.ts
           apps/service/test/isolated/permission-schema.test.ts
           packages/agent/test/isolated/storage/host-controls.test.ts

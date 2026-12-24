@@ -59,6 +59,10 @@ async function evaluate(
   return { decision: result.decision, reason: result.reason.trim(), usage };
 }
 
+// SQLite owns the durable reservation. Only concurrent callers in its live
+// owner can wait for the stream. An orphaned pending request is never retried.
+const activeReviews = new WeakMap<Store, Map<string, Promise<unknown>>>();
+
 export async function reviewShellJob(
   store: Store,
   reviewer: Reviewer,
@@ -103,7 +107,36 @@ export async function reviewShellJob(
     inputDigest,
     controlReads: decision.controlReads,
   };
-  const existing = await store.shellReview({ ...base, lookupOnly: final });
+  let active = activeReviews.get(store);
+  if (!active) {
+    active = new Map();
+    activeReviews.set(store, active);
+  }
+  const original = active.get(binding);
+  if (original || final) {
+    await original;
+    signal.throwIfAborted();
+    return { ...(await store.shellReview({ ...base, lookupOnly: true })), binding };
+  }
+  const pending = reserveAndReview(store, reviewer, request, base, risk, signal);
+  active.set(binding, pending);
+  try {
+    return await pending;
+  } finally {
+    active.delete(binding);
+  }
+}
+
+async function reserveAndReview(
+  store: Store,
+  reviewer: Reviewer,
+  request: AuthorizationRequest,
+  base: ShellReviewInput,
+  risk: NonNullable<PermissionDecision['shellRisk']>,
+  signal: AbortSignal,
+) {
+  const { binding } = base;
+  const existing = await store.shellReview(base);
   if (existing.state !== 'reserved') return { ...existing, binding };
   signal.throwIfAborted();
   const input = request.input as Record<string, Json>;

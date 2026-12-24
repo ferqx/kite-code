@@ -1,3 +1,4 @@
+mod file_expression;
 mod guard_service;
 mod guard_setup;
 mod isolated_node;
@@ -45,6 +46,11 @@ fn proxy_channel() -> std::io::Result<()> {
 
 fn main() {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    if let [mode, tree] = &arguments[..] {
+        if mode == "--file-expression" {
+            std::process::exit(file_expression::run(tree).unwrap_or(2));
+        }
+    }
     if arguments == ["--proxy-channel"] {
         std::process::exit(if proxy_channel().is_ok() { 0 } else { 1 })
     }

@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { type JobContext, JobStartError } from '../extensions';
 import type { FileSelection } from '../permissions/direct-process';
 import { acceptedScopeLeaves } from '../permissions/shell-dispatch-scope';
-import { projectScript, projectTest } from '../permissions/shell-invocation';
+import { packageTask, projectScript, projectTest } from '../permissions/shell-invocation';
 import type { ShellAccess } from '../shell-access';
 import { isSessionOutputName } from '../tools/session-output-path';
 import type { PreparedMacosShellLaunch } from './confined-preparation';
@@ -16,6 +16,7 @@ import {
   hasDesktopGrant,
 } from './desktop-application';
 import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
+import { materialize, projectInputs } from './node-project';
 import { commitProject, projectTree } from './project-commit';
 import { captureProtectedFiles } from './protected-files';
 import { captureReadOnlySource } from './read-only-source';
@@ -446,6 +447,21 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
             ...readonly.map((root) => root.canonical),
           ];
           const before = await projectTree(workspace, launch.cwd, excluded, signal, operands);
+          const task = packageTask(command);
+          // An adjacent private node_modules is visible through ordinary module
+          // resolution and never enters the set eligible for publication.
+          if (
+            !operands &&
+            (task || /^(?:node|bun) /u.test(command)) &&
+            existsSync(join(workspace.canonical, 'node_modules'))
+          ) {
+            const { files } = await projectInputs(workspace, excluded, signal);
+            await materialize(
+              temp,
+              new Map([...files].filter(([name]) => name.startsWith('node_modules/'))),
+              signal,
+            );
+          }
           if (writing || operands) {
             const view = launchIdentity(launch.cwd);
             launch.identities.push(view);
@@ -458,6 +474,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
                 control,
                 before,
                 selection: operands,
+                task,
                 view,
                 signal,
                 protectedPaths,

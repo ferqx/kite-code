@@ -136,7 +136,7 @@ export function verifyShellRisk(context: JobContext, fingerprint: string | undef
       cap &&
       typeof cap === 'object' &&
       !Array.isArray(cap) &&
-      cap.shellRiskFingerprint !== undefined &&
+      data.mode !== 'full' &&
       cap.shellRiskFingerprint !== fingerprint
     )
       throw new AgentError('shell_review_target_changed');

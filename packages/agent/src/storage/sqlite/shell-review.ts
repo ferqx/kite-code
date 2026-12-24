@@ -13,11 +13,14 @@ const object = (v: Json | undefined) =>
   v && typeof v === 'object' && !Array.isArray(v) ? v : null;
 function scope(db: SqliteOperations, job: Row, material = false) {
   const rows = db.rows(
-    "SELECT id,session_id,kind,request_digest,cancelled FROM command WHERE origin_store_id=? AND root_work_command_id=? AND (id=? OR (session_id=? AND kind='child.start') OR (kind='input.steer' AND status IN ('accepted','applied'))) ORDER BY session_id,seq LIMIT 66",
+    "SELECT id,session_id,kind,request_digest,cancelled FROM command WHERE origin_store_id=? AND root_work_command_id=? AND (id=? OR (session_id=? AND kind='child.start') OR (kind='input.steer' AND session_id IN (?,?) AND status IN ('accepted','applied'))) ORDER BY CASE WHEN session_id=? THEN 0 ELSE 1 END,seq LIMIT 66",
     job.origin_store_id!,
     job.root_work_command_id!,
     job.root_work_command_id!,
     job.session_id!,
+    job.session_id!,
+    job.root_session_id!,
+    job.root_session_id!,
   );
   if (!rows.length || rows.length > 65) throw new AgentError('shell_review_context_unavailable');
   const digest = hash(

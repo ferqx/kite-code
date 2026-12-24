@@ -84,6 +84,7 @@ import {
   managedEffects,
   managedShell,
   managedShellEnvironment,
+  projectRuntimeRoots,
   shellCommandKind,
   shellToolIds,
   unsupportedAccess,
@@ -356,10 +357,7 @@ export async function createShellConfiguration(input: {
       !!host,
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
-    const interpreter =
-      windows && windows.kind === 'bash'
-        ? await asset(windows.fullShellExecutable, true, input.signal)
-        : shell;
+    const interpreter = shell;
     async function planCommand(
       value: NonNullable<ReturnType<typeof commandRequest>>,
       directory: Awaited<ReturnType<typeof executionDirectory>>,
@@ -382,11 +380,28 @@ export async function createShellConfiguration(input: {
               classified.groupedCommands ??
               classified.powerShell?.operandCommands),
         windows && interpreter.digest
-          ? { path: interpreter.path, digest: interpreter.digest, powerShell: !!powerShell }
+          ? {
+              path: interpreter.path,
+              digest: interpreter.digest,
+              powerShell: !!powerShell,
+              expression: classified.readExpression,
+            }
           : undefined,
       );
       const confinedScratch = !!scratch && !windows && usesManagedScratch(value);
-      const isolated = !!direct || (!!scratch && !windows && isolatedProject(value));
+      const automatic =
+        typeof mode === 'boolean'
+          ? mode
+          : !!host &&
+            acceptedScopeLeaves(mode, 'shell.command').some((leaf) => leaf.mode === 'auto');
+      const isolated =
+        !!direct ||
+        (automatic &&
+          !!scratch &&
+          !windows &&
+          isolatedProject(value) &&
+          !usesDesktop(value.command) &&
+          !jobOptions.trustedWorkerLaunch(value.command));
       const relevant = classified.hazards?.filter(
         (a) =>
           !isolated ||
@@ -653,6 +668,14 @@ export async function createShellConfiguration(input: {
               scratchOnly,
               workspaceReadOnly,
               isolatedTest: testView === true,
+              ...(testView === true
+                ? {
+                    runtimeReadOnlyRoots: [
+                      ...(host.runtimeReadOnlyRoots ?? []),
+                      ...projectRuntimeRoots(env.PATH, cwd),
+                    ],
+                  }
+                : {}),
               operands: typeof testView === 'object' ? testView : undefined,
               publicNetworkOnly,
               access,
@@ -1422,7 +1445,7 @@ export async function createShellConfiguration(input: {
           directory,
           policy?.mode === 'auto',
           request.signal,
-          policy?.mode !== undefined && policy.mode !== 'full',
+          !!policy?.workspaceTrust && policy.mode !== 'full',
         );
         if (
           policy?.mode !== 'full' &&

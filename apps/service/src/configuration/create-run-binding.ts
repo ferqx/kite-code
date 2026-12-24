@@ -166,7 +166,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       optionalProviderTools?: readonly string[];
       readOnlyTask?: boolean;
       readOnlyTaskDescription?: string;
-      defaultAutoReview?: 'shell_risk' | 'deterministic' | null;
+      defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell' | null;
     },
     recovery?: ReturnType<typeof readServiceRecoverySnapshot>['recovery'] & {
       manifestTools?: Json;
@@ -192,7 +192,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const defaultAutoReview = recovery
         ? recovery.defaultAutoReview
         : builtinPolicy && selection?.defaultAutoReview !== null
-          ? ('deterministic' as const)
+          ? selection?.defaultAutoReview === 'shell_risk' ||
+            selection?.defaultAutoReview === 'deterministic'
+            ? ('deterministic' as const)
+            : ('dangerous_shell' as const)
           : undefined;
       const defaultAutoReviewDigest = recovery?.defaultAutoReviewDigest;
       const businessInputs = readBusinessRunInputs(command.request);
