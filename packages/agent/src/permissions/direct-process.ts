@@ -1,4 +1,4 @@
-import { lstatSync, opendirSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensions';
 import { consoleDigest, consoleExecution } from '../files-native-binding';
@@ -132,20 +132,6 @@ function consolePlan(
       members.push(leaf);
       return true;
     }
-    function enumerateCwd() {
-      const path = dir.path;
-      const start = members.length;
-      if (!lstatSync(path).isDirectory() || realpathSync.native(path) !== path) return false;
-      const folder = opendirSync(path);
-      try {
-        for (let entry = folder.readSync(); entry; entry = folder.readSync()) {
-          if (!entry.isFile() || entry.name.startsWith('.') || !add(entry.name)) return false;
-        }
-        return members.length > start;
-      } finally {
-        folder.closeSync();
-      }
-    }
     if (rootLaunch || systemRead) {
       for (const operand of [name, ...files]) {
         let parent = dir.path;
@@ -170,7 +156,7 @@ function consolePlan(
           members.push(leaf + '/');
         } else if (!add(leaf)) return;
       }
-    } else if (!enumerateCwd()) return;
+    } else if (!add(name)) return;
     const modules: { path: string; digest: string }[] = [];
     if (rootLaunch) {
       let total = 0;
@@ -443,8 +429,7 @@ async function execute(
             inspectedEntries: result.inspectedEntries,
             ...(plan.original
               ? {
-                  directoryEntries:
-                    result.directoryEntries + (base === cwd ? 0 : plan.original.files.length),
+                  directoryEntries: result.directoryEntries,
                   leasedObjects: result.leasedObjects,
                   resourceHandles: result.resourceHandles,
                 }

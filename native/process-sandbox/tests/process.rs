@@ -454,7 +454,7 @@ fn original_view_serializes_grants_and_revokes_after_cancellation() {
             ),
         )
     };
-    let entries = ["", "reader.exe", "route", "value.txt"].map(entry);
+    let entries = ["", "reader.exe"].map(entry);
     let run = |args: &[String], stop: &AtomicBool| {
         execute_original(
             &control,

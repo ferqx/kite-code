@@ -207,9 +207,17 @@ impl<'a> ReadLease<'a> {
             crate::resource_handle::checked_file(&journal, false, 256 * 1024)?
                 .read_to_end(&mut bytes)
                 .map_err(|_| ERROR)?;
-            let (prior, expected): (String, Vec<(u64, [u8; 16])>) =
+            let (prior, mut expected): (String, Vec<(u64, [u8; 16])>) =
                 serde_json::from_slice(&bytes).map_err(|_| ERROR)?;
-            if ids != expected {
+            // An older host enumerated the image among its siblings. Recovery
+            // removes only the old SID from each pinned object, independent of order.
+            if ids.first() != expected.first() {
+                return Err("read_lease_recovery_identity_changed".into());
+            }
+            let mut current = ids.clone();
+            current.sort_unstable();
+            expected.sort_unstable();
+            if current != expected {
                 return Err("read_lease_recovery_identity_changed".into());
             }
             let old = TransientStrictAppContainerProfile::recover_read_lease(&prior)?;
@@ -302,12 +310,14 @@ mod tests {
         let (name, old) = fresh();
         let root = std::env::temp_dir().join(&name);
         private_dir::create(&root).unwrap();
-        let target = root.join("sample");
-        drop(private_dir::new_file(&target).unwrap());
-        let files = vec![(
-            File::options().access_mode(0x60080).open(&target).unwrap(),
-            false,
-        )];
+        let targets = ["sample", "input", "image"].map(|name| root.join(name));
+        let mut files = targets.each_ref().map(|target| {
+            drop(private_dir::new_file(target).unwrap());
+            (
+                File::options().access_mode(0x60080).open(target).unwrap(),
+                false,
+            )
+        });
         let active = std::sync::atomic::AtomicBool::new(false);
         let first = ReadLease::create(&old, &files, &name, &root, "same", false, &active).unwrap();
         assert!(present(&files[0].0, &old).unwrap());
@@ -315,15 +325,23 @@ mod tests {
         let (name2, new) = fresh();
         assert!(ReadLease::create(&new, &[], &name2, &root, "same", false, &active).is_err());
         assert!(present(&files[0].0, &old).unwrap());
+        files.swap(0, 1);
+        assert!(ReadLease::create(&new, &files, &name2, &root, "same", false, &active).is_err());
+        files.swap(0, 1);
+        files.swap(1, 2);
         let mut next =
             ReadLease::create(&new, &files, &name2, &root, "same", false, &active).unwrap();
-        assert!(!present(&files[0].0, &old).unwrap());
+        for (file, _) in &files {
+            assert!(!present(file, &old).unwrap());
+        }
         assert!(present(&files[0].0, &new).unwrap());
         next.finish().unwrap();
         assert!(!present(&files[0].0, &new).unwrap());
         drop(next);
         drop(files);
-        std::fs::remove_file(target).unwrap();
+        for target in targets {
+            std::fs::remove_file(target).unwrap();
+        }
         std::fs::remove_dir(root).unwrap();
     }
 }

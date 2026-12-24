@@ -242,6 +242,7 @@ pub fn execute_original(
 ) -> Result<Completion> {
     baseline::require_windows_10_22h2_or_later()?;
     let dir = Path::new(cwd);
+    let at_root = dir == Path::new(root);
     if !dir.is_absolute()
         || (dir != Path::new(root) && dir.parent() != Some(Path::new(root)))
         || !relative_operand(name)
@@ -286,7 +287,7 @@ pub fn execute_original(
                 if files.len() >= 2048 {
                     return Err("directory_limit".into());
                 }
-                let at_root = dir == Path::new(root);
+
                 let is_dir = leaf.is_empty() || leaf.ends_with('/');
                 let relative = leaf.strip_suffix('/').unwrap_or(leaf);
                 if leaf.is_empty() {
@@ -300,7 +301,7 @@ pub fn execute_original(
                     let named = |p: &str| args.iter().any(|arg| arg == p);
                     let folder = relative.rsplit_once('/').map(|(p, _)| p);
                     if !admitted
-                        || (!at_root && (is_dir || folder.is_some()))
+                        || (!at_root && (is_dir || folder.is_some() || leaf != name))
                         || (at_root && leaf != name && !named(relative))
                         || !relative_operand(relative)
                     {
@@ -354,11 +355,14 @@ pub fn execute_original(
                 if !is_dir {
                     inspected += 1;
                 } else if !leaf.is_empty() {
-                    pin_directory(&path, 0, &mut files, &mut inspected, cancel)?;
+                    pin_directory(&path, 0, None, &mut files, &mut inspected, cancel)?;
                 }
             }
             if !found || !admitted || libraries != modules.len() {
                 return Err("scope_denied".into());
+            }
+            if !at_root {
+                pin_directory(dir, 0, Some(name), &mut files, &mut inspected, cancel)?;
             }
             let mut result = capture(
                 &exe,
@@ -375,7 +379,7 @@ pub fn execute_original(
                 None,
             )?;
             result.inspected_entries = inspected;
-            result.directory_entries = files.len() - entries.len();
+            result.directory_entries = files.len() - entries.len() + usize::from(!at_root);
             result.leased_objects = files.len();
             // Root anchor, selected leases, pinned intermediate directories and optional system image.
             result.resource_handles =
@@ -389,6 +393,7 @@ pub fn execute_original(
 fn pin_directory(
     path: &Path,
     depth: usize,
+    flat_program: Option<&str>,
     files: &mut Vec<(File, bool)>,
     inspected: &mut usize,
     cancel: &AtomicBool,
@@ -429,7 +434,17 @@ fn pin_directory(
         {
             return Err("directory_scope_denied".into());
         }
+        if flat_program.is_some() && names.len() >= 128 {
+            return Err("directory_limit".into());
+        }
         names.push(name);
+    }
+    if let Some(program) = flat_program {
+        let index = names
+            .iter()
+            .position(|n| n == program)
+            .ok_or("entry_changed")?;
+        names.swap_remove(index);
     }
     names.sort_unstable();
     for name in names {
@@ -441,6 +456,9 @@ fn pin_directory(
         }
         let child = path.join(name);
         let is_dir = fs::symlink_metadata(&child).map_err(ioerr)?.is_dir();
+        if is_dir && flat_program.is_some() {
+            return Err("directory_scope_denied".into());
+        }
         let pin = backend::pin(&child, is_dir)?;
         let handle = edit_handle(&child, is_dir, None)?;
         if backend::identity(&pin)? != backend::identity(&handle)? {
@@ -448,7 +466,7 @@ fn pin_directory(
         }
         files.push((handle, is_dir));
         if is_dir {
-            pin_directory(&child, depth + 1, files, inspected, cancel)?;
+            pin_directory(&child, depth + 1, None, files, inspected, cancel)?;
         } else {
             *inspected += 1;
         }
