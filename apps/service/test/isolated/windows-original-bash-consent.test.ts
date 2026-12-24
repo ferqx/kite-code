@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
+import { withBundledRipgrep } from '@kite-ai/agent/jobs/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -19,6 +20,7 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { minimalWindowsEnvironment } from '../../src/windows-shell-environment';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
@@ -114,6 +116,15 @@ server.stop(true);
       if (process.env.KITE_TEST_STANDARD_USER === '1') throw error;
       elevated = true;
     }
+    const environment = minimalWindowsEnvironment(
+      Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] =>
+            typeof entry[1] === 'string' &&
+            !['HOME', 'USERPROFILE', 'TEMP', 'TMP'].includes(entry[0].toUpperCase()),
+        ),
+      ),
+    );
     const host = createDefaultProcessConfiguration({
       profile,
       userConfigurationPath: cfg,
@@ -124,11 +135,11 @@ server.stop(true);
         platform: 'win32',
         configurationId: 'windows-original-consent',
         env: {
-          SystemRoot: process.env.SystemRoot!,
-          PATH: process.env.PATH!,
+          ...withBundledRipgrep(environment).env,
           HOME: root,
           USERPROFILE: root,
           TEMP: join(root, 'temp'),
+          TMP: join(root, 'temp'),
           GIT_CONFIG_NOSYSTEM: '1',
           GIT_CONFIG_GLOBAL: 'NUL',
         },
@@ -159,9 +170,12 @@ server.stop(true);
     let businessNext = false,
       command = '',
       fullAccess = false,
+      preview = false,
       service = false;
+    let previewSession: number | undefined;
+    const previewOutput: string[] = [];
     const business: ModelAdapter = {
-      async *stream(_request, { signal }) {
+      async *stream(request, { signal }) {
         if (businessNext) {
           businessNext = false;
           yield {
@@ -170,13 +184,33 @@ server.stop(true);
             name: 'exec_command',
             arguments: JSON.stringify({
               cmd: command,
-              wait_ms: service ? 1000 : 20000,
+              wait_ms: preview ? 0 : service ? 1000 : 20000,
               ...(service ? { background: true } : {}),
               ...(fullAccess ? { filesystem: 'full_access', network: 'internet' } : {}),
             }),
           };
           yield { ...finish, reason: 'tool_calls' };
         } else {
+          if (preview) {
+            // A command may outlive the first wait. Observe the original session
+            // until it exits. Never issue the command a second time.
+            const reply = [...request.messages].reverse().find((m) => m.role === 'tool');
+            const result = JSON.parse(String(reply?.content));
+            previewSession ??= result.session_id;
+            expect(typeof previewSession).toBe('number');
+            expect(result.session_id).toBe(previewSession);
+            previewOutput.push(result.output);
+            if (!result.terminal || result.has_more) {
+              yield {
+                type: 'tool_call',
+                id: crypto.randomUUID(),
+                name: 'poll_command',
+                arguments: JSON.stringify({ session_id: previewSession, wait_ms: 10000 }),
+              };
+              yield { ...finish, reason: 'tool_calls' };
+              return;
+            }
+          }
           if (service && !signal.aborted)
             await new Promise<void>((resolve) => {
               signal.addEventListener('abort', () => resolve(), { once: true });
@@ -285,6 +319,7 @@ server.stop(true);
                   : 'reject';
           businessNext = true;
           fullAccess = choice === 'native';
+          preview = choice === 'preview' && !elevated;
           service = choice === 'cancel' && !elevated;
           command = standard[choice];
           await runtime.submitCommand({
@@ -292,7 +327,8 @@ server.stop(true);
             commandId: id,
             request: { kind: 'run.start', content: 'Run the owned fixture.' },
           });
-          const deadline = Date.now() + 25000;
+          const started = Date.now();
+          const deadline = started + (preview ? 60000 : 25000);
           let cancelled = false,
             answered = 0,
             settled = false;
@@ -382,6 +418,8 @@ server.stop(true);
               (e) => e.rootWorkCommandId === id,
             );
             console.error('Unsettled Bash Job', id, {
+              command,
+              previewOutput,
               answered,
               cancelled,
               items: items.map((e) => [e.definitionId, e.status, e.result]),
@@ -455,7 +493,10 @@ server.stop(true);
             continue;
           }
           if (choice !== 'cancel') {
-            expect(job?.status, JSON.stringify(job?.result)).toBe('succeeded');
+            expect(
+              job?.status,
+              JSON.stringify({ choice, result: job?.result, previewOutput }),
+            ).toBe('succeeded');
             expect(job).toMatchObject({
               authorization: { dispatched: true },
               reference: {
@@ -471,8 +512,18 @@ server.stop(true);
             });
           }
           expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
-          if (choice === 'preview')
+          if (preview) {
+            expect(previewOutput.join('')).toContain('powershell.txt');
             expect(readFileSync(join(cwd, 'powershell.txt'), 'utf8')).toBe('keep');
+            const rows = (await store.listExecutions(sessionId)).filter(
+              (e) => e.rootWorkCommandId === id,
+            );
+            expect(rows.filter((e) => e.definitionId === 'shell.command')).toHaveLength(1);
+            console.info('Installed Bash preview', {
+              polls: rows.filter((e) => e.definitionId === 'shell.read').length,
+              elapsedMs: Date.now() - started,
+            });
+          }
           if (choice === 'native')
             expect(readFileSync(join(cwd, 'native.txt'), 'utf8')).toBe('owned');
           if (choice === 'allow') expect(existsSync(join(cwd, 'allow.txt'))).toBeFalse();
