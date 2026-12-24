@@ -20,6 +20,8 @@
 
 [桌面 Beta 候选](../../.github/workflows/desktop-beta-candidate.yml)为手动触发的内部出包入口，只在 `main` 按该次触发固定的提交构建 Windows x64 Setup 和 macOS arm64 DMG。包、SHA-256 和来源记录一起留在 Actions，不自动创建 Release。该入口不取正式签名凭据，也不授予安装或发布资格；正式 macOS 候选继续使用 [Developer ID 与公证入口](../../apps/desktop/docs/native-release.md#macos-dmg)。最终安装验收、签名检查与分发核对同一份安装包摘要。Windows Server 的构建和测试结果不作为 Windows 10 的安装证据。
 
+[macOS 签名候选](../../.github/workflows/macos-signed-candidate.yml)在 `main` 手动触发，通过独立的 GitHub 环境取得 Developer ID 和公证凭据。成功时向 Actions 上传已附票的 DMG、摘要及提交和公证记录。最终 Finder 安装验收和公开发行继续使用同一份已核验摘要的制品。
+
 Windows Beta 与本机共用安装包构建入口准备并校验固定的 Zstandard 源码归档。 [Windows 安装包构建](../../apps/desktop/docs/native-release.md)
 
 ## 当前发行与源身份

@@ -107,7 +107,11 @@ bun run release:native uninstall --prefix /absolute/install/native
 
 在 Apple Silicon Mac 上用 Bun 和 Xcode 工具链执行 `bun run release:macos-dmg`。命令构建桌面专用 Native 候选，再生成 `dist/macos-dmg/` 下带时间戳的 `KiteDesktop-arm64.dmg` 及 SHA-256 文件。用 `--directory <新目录>` 选择输出位置。也可用 `bun run release:build --product native --desktop-only true --directory <候选目录>` 单独构建，再用 `--native <候选目录>` 封装。该入口只接受带 Electron Node 运行时的桌面专用候选。历史 Bun DMG 可作为旧版安装介质供升级或回退验收。从源码构建时可用 `--electron <原始 Electron 分发目录>` 指定固定输入。
 
-Mac App Store 之外的分发可以使用钥匙串中的 Developer ID Application 证书及私钥和已有 `notarytool` profile。给同一构建命令传入 `--signing-identity <证书 SHA-1>` 和 `--notary-profile <钥匙串 profile 名称>`。签名制品从源码构建，Terminal 先签署暂存 Mach-O 再生成各级清单，Electron 在应用 resize 修正后签署并重新核对 Framework 摘要。构建最后签署 `.app` 和 DMG，取得 Apple 的 `Accepted` 后附加公证票据，校验票据和 Gatekeeper，再生成最终文件摘要。最终签名制品仍需实测 Finder 生命周期。公开发行门禁见[发布边界](../../../docs/active/release-control.md)。
+Mac App Store 之外的分发可以使用钥匙串中的 Developer ID Application 证书及私钥和已有 `notarytool` profile。给同一构建命令传入 `--signing-identity <证书 SHA-1>` 和 `--notary-profile <钥匙串 profile 名称>`。签名制品从源码构建，Terminal 先签署暂存 Mach-O 再生成各级清单，Electron 在应用 resize 修正后签署并重新核对 Framework 摘要。桌面图片解码器的私有 Sharp 和 libvips 副本也在生成 Native 清单前签署。构建最后签署 `.app` 和 DMG，取得 Apple 的 `Accepted` 后附加公证票据，校验票据和 Gatekeeper，再生成最终文件摘要。最终签名制品仍需实测 Finder 生命周期。公开发行门禁见[发布边界](../../../docs/active/release-control.md)。
+
+如果已选 Xcode 与另装的 Command Line Tools 使用不同版本的 macOS SDK，启动器链接失败时可用 `SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" bun run release:macos-dmg …`，将 SDK 显式设为已选 Xcode 对应的版本。
+
+[macOS Signed Candidate](../../../.github/workflows/macos-signed-candidate.yml) 从 `main` 手动触发，按触发提交在 Apple Silicon runner 上构建。GitHub 的 `macos-production` 环境限制为 `main`，提供 `MACOS_SIGNING_P12_BASE64`、`MACOS_SIGNING_P12_PASSWORD`、`APPLE_NOTARY_KEY_P8`、`APPLE_NOTARY_KEY_ID` 和 `APPLE_NOTARY_ISSUER_ID`。公证使用 App Store Connect 团队 API 密钥。更换证书时同步更新工作流中固定的证书指纹及对应环境凭据。作业验明签名、附票、Gatekeeper 和最终摘要后，将 DMG、SHA-256 和候选来源记录一同上传到 Actions。正式发行前对同一摘要的 DMG 完成 Finder 安装验收。
 
 映像的 Finder 窗口并排显示 `Kite.app` 和指向 `/Applications` 的快捷方式。应用包包含桌面 Main、renderer、Electron 和配套 Service。窗口和 Service 使用同一个 Electron 可执行文件。服务的工作区代码和第三方 JS 通过 `terminal/code` 下的私有模块映射加载，macOS arm64 原生绑定、SQLite、辅助程序、字体、CMap 和 WASM 随各自的消费方打包。 凭据模块通过显式 ESM 导出加载随包原生绑定；Native smoke 用包内 Electron 按 Service 的私有导入路径核对 `AsyncEntry`，不读取或修改钥匙串。构建从包内 Mach-O 的 arm64 部署目标计算 `LSMinimumSystemVersion`。启动器从 `Contents/Resources/native` 启动包内 Electron，Native 启动继续核对候选完整性和使用锁。由同一 macOS 用户安装和运行，运行时复用包内预先创建的使用锁文件。 从旧的 `Kite Desktop.app` 升级时先退出并将旧应用在 Finder 改名为 `Kite.app`，再拖入新版并选择替换，以免保留两份。应用标识和用户资料路径不变。
 

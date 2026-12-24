@@ -7,7 +7,7 @@ import { terminalBundledNotices } from '../../../scripts/release/terminal-depend
 import { buildNativeBundle } from './build-native-bundle';
 
 /** Fixed JS bundle and private native assets, with the existing desktop no-node_modules layout. */
-export async function buildImageDisplay(outdir: string) {
+export async function buildImageDisplay(outdir: string, macosSignCode?: (file: string) => void) {
   const root = resolve(import.meta.dir, '..');
   const repository = resolve(root, '../..');
   const target = join(outdir, 'image-display-codec');
@@ -47,6 +47,7 @@ export async function buildImageDisplay(outdir: string) {
     const output = join(target, destination);
     await mkdir(dirname(output), { recursive: true });
     await copyFile(dependency(source), output);
+    if (process.platform === 'darwin') macosSignCode?.(output);
   };
   await copy(native, nativeRelative);
   if (windows) {
