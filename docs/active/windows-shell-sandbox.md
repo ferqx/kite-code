@@ -487,4 +487,4 @@ original_console 支持两种只读范围。在一级工作子目录运行显式
 
 [一次性 Runner 验证](https://github.com/ferqx/kite-code/actions/runs/51493951142)显示，继承式目录授权还影响后续创建的对象和指向树外文件的硬链接。真实工作区仅按核验过的对象临时授权。诊断中的 directoryEntries 记录选定目录下的枚举项，inspectedEntries 只计文件，leasedObjects 计授权对象，resourceHandles 计启动时在资源层保留的句柄，不含进程及标准流句柄。
 
-断网容器内同一个 Job 可使用父子进程回环通信，不授予与宿主或其他 Job 的连接。受管服务仍走既有路径。普通程序没有 WFP 权限，Kite 不自动更改系统防火墙或回环豁免。
+断网容器内同一个 Job 可使用父子进程回环通信，不授予与宿主或其他 Job 的连接。受管服务仍走既有路径。普通程序没有 WFP 权限，Kite 不自动更改系统防火墙或回环豁免。[临时双端口验证](https://github.com/ferqx/kite-code/actions/runs/51514003586)仅说明受控宿主端点与容器内部服务可共存。不同 Job 不得为互联复用同一容器身份，以免合并文件授权。
