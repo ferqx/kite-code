@@ -1,6 +1,7 @@
 //! Short offline console calls. Fixed image and argv, with a read lease only for original-directory launches.
 use super::*;
-use kite_windows_runner::{baseline, private_dir, sha256_reader};
+use kite_windows_runner::{baseline, private_dir, resource_handle::lease_file, sha256_reader};
+const MAX_LEASE_OBJECTS: usize = 12_000;
 use std::{
     ffi::OsString,
     os::windows::{
@@ -284,7 +285,7 @@ pub fn execute_original(
                 if cancel.load(Ordering::Acquire) {
                     return Err("cancelled_before_spawn".into());
                 }
-                if files.len() >= 2048 {
+                if files.len() >= MAX_LEASE_OBJECTS {
                     return Err("directory_limit".into());
                 }
 
@@ -322,11 +323,8 @@ pub fn execute_original(
                 } else {
                     dir.join(relative.replace('/', "\\"))
                 };
-                let mut pin = backend::pin(&path, is_dir)?;
-                let handle = edit_handle(&path, is_dir, Some(identity))?;
-                if backend::identity(&pin)? != backend::identity(&handle)? {
-                    return Err("entry_changed".into());
-                }
+                let mut handle = lease_file(&path, is_dir, 384 * 1024 * 1024)?;
+                verify_identity(&handle, identity)?;
                 let program = leaf == name;
                 let library = modules.iter().find(|m| m.0 == *leaf);
                 let mut digest = expected;
@@ -342,9 +340,9 @@ pub fn execute_original(
                     digest = hash;
                 }
                 if program || library.is_some() {
-                    check_pe(&mut pin, library.is_some())?;
-                    if pin.metadata().map_err(ioerr)?.len() > 32 * 1024 * 1024
-                        || sha256_reader(&pin).map_err(ioerr)? != digest
+                    check_pe(&mut handle, library.is_some())?;
+                    if handle.metadata().map_err(ioerr)?.len() > 32 * 1024 * 1024
+                        || sha256_reader(&handle).map_err(ioerr)? != digest
                     {
                         return Err("image_changed".into());
                     }
@@ -406,7 +404,7 @@ fn pin_directory(
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled_before_spawn".into());
         }
-        if files.len() + names.len() >= 2048 {
+        if files.len() + names.len() >= MAX_LEASE_OBJECTS {
             return Err("directory_limit".into());
         }
         let name = item
@@ -451,7 +449,7 @@ fn pin_directory(
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled_before_spawn".into());
         }
-        if files.len() >= 2048 {
+        if files.len() >= MAX_LEASE_OBJECTS {
             return Err("directory_limit".into());
         }
         let child = path.join(name);
@@ -459,11 +457,7 @@ fn pin_directory(
         if is_dir && flat_program.is_some() {
             return Err("directory_scope_denied".into());
         }
-        let pin = backend::pin(&child, is_dir)?;
-        let handle = edit_handle(&child, is_dir, None)?;
-        if backend::identity(&pin)? != backend::identity(&handle)? {
-            return Err("entry_changed".into());
-        }
+        let handle = lease_file(&child, is_dir, 384 * 1024 * 1024)?;
         files.push((handle, is_dir));
         if is_dir {
             pin_directory(&child, depth + 1, None, files, inspected, cancel)?;
@@ -473,23 +467,11 @@ fn pin_directory(
     }
     Ok(())
 }
-fn edit_handle(path: &Path, dir: bool, expected: Option<&str>) -> Result<File> {
+fn verify_identity(file: &File, expected: &str) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::{
         Foundation::HANDLE,
-        Storage::FileSystem::{
-            FileIdInfo, GetFileInformationByHandleEx, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO,
-            FILE_SHARE_WRITE,
-        },
-    };
-    let file = File::options()
-        .access_mode(0x00060080)
-        .share_mode(FILE_SHARE_READ.0 | if dir { FILE_SHARE_WRITE.0 } else { 0 })
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_BACKUP_SEMANTICS.0)
-        .open(path)
-        .map_err(ioerr)?;
-    let Some(expected) = expected else {
-        return Ok(file);
+        Storage::FileSystem::{FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO},
     };
     let mut id = FILE_ID_INFO::default();
     unsafe {
@@ -509,7 +491,7 @@ fn edit_handle(path: &Path, dir: bool, expected: Option<&str>) -> Result<File> {
     {
         return Err("entry_changed".into());
     }
-    Ok(file)
+    Ok(())
 }
 
 fn collect(path: &Path, cancel: &AtomicBool) -> Result<Vec<u8>> {

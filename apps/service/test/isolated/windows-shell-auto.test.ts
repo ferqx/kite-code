@@ -395,16 +395,16 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             const command = commands[index++];
             if (command !== undefined) {
               if (command === projectCommand) {
-                // Scope this large sibling set to the original-directory dispatch.
-                for (let n = 256; n < 2304; n++)
-                  writeFileSync(join(nested, 'sibling-' + n), 'unselected', { flag: 'wx' });
-                expect(readdirSync(nested)).toHaveLength(2305);
+                // Populate the granted dependency tree only for this command.
+                for (let n = 144; n < 2304; n++)
+                  createPrivateText(join(version, 'data-' + n), 'unused');
+                expect(readdirSync(version)).toHaveLength(2305);
                 beforeWorker = workspaceSecurity();
               }
               if (commands[index - 2] === projectCommand) {
                 afterWorker = workspaceSecurity();
-                expect(readdirSync(nested)).toHaveLength(2305);
-                for (let n = 256; n < 2304; n++) unlinkSync(join(nested, 'sibling-' + n));
+                expect(readdirSync(version)).toHaveLength(2305);
+                for (let n = 144; n < 2304; n++) unlinkSync(join(version, 'data-' + n));
               }
               if (command === local && commands[index - 2] === local) {
                 verifyPrivateView();
@@ -676,10 +676,10 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             details: {
               mappedFiles: 0,
               mappedBytes: 0,
-              inspectedEntries: 149,
-              directoryEntries: 148,
-              leasedObjects: 153,
-              resourceHandles: 157,
+              inspectedEntries: 2309,
+              directoryEntries: 2308,
+              leasedObjects: 2313,
+              resourceHandles: 2317,
               cleanupConfirmed: true,
             },
           });

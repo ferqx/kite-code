@@ -166,6 +166,26 @@ fn present(file: &File, profile: &TransientStrictAppContainerProfile) -> Result<
     Ok(false)
 }
 
+type ObjectId = (u64, [u8; 16]);
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum RecordedObjects {
+    Digest(String),
+    Legacy(Vec<ObjectId>),
+}
+fn fingerprint(ids: &mut [ObjectId]) -> Result<String, String> {
+    // Fixed-width records keep the root first and the rest order independent.
+    if let Some((_, members)) = ids.split_first_mut() {
+        members.sort_unstable();
+    }
+    let mut bytes = Vec::with_capacity(ids.len() * 24);
+    for (volume, id) in ids {
+        bytes.extend_from_slice(&volume.to_le_bytes());
+        bytes.extend_from_slice(id);
+    }
+    crate::sha256_reader(bytes.as_slice()).map_err(|_| ERROR.to_string())
+}
+
 pub struct ReadLease<'a> {
     profile: &'a TransientStrictAppContainerProfile,
     active: Vec<&'a File>,
@@ -188,8 +208,11 @@ impl<'a> ReadLease<'a> {
         let _control = crate::resource_handle::checked_file(control, true, 0)?;
         let key = crate::sha256_hex(directory.to_lowercase().as_bytes());
         let journal = control.join(format!("read-{key}.pending"));
-        let mut ids = Vec::new();
+        let mut ids = Vec::with_capacity(files.len());
         for (file, _) in files {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err("cancelled_before_spawn".into());
+            }
             let mut info = FILE_ID_INFO::default();
             unsafe {
                 GetFileInformationByHandleEx(
@@ -202,22 +225,19 @@ impl<'a> ReadLease<'a> {
             .map_err(|_| ERROR)?;
             ids.push((info.VolumeSerialNumber, info.FileId.Identifier));
         }
+        let digest = fingerprint(&mut ids)?;
         if journal.try_exists().map_err(|_| ERROR)? {
             let mut bytes = Vec::new();
             crate::resource_handle::checked_file(&journal, false, 256 * 1024)?
                 .read_to_end(&mut bytes)
                 .map_err(|_| ERROR)?;
-            let (prior, mut expected): (String, Vec<(u64, [u8; 16])>) =
+            let (prior, expected): (String, RecordedObjects) =
                 serde_json::from_slice(&bytes).map_err(|_| ERROR)?;
-            // An older host enumerated the image among its siblings. Recovery
-            // removes only the old SID from each pinned object, independent of order.
-            if ids.first() != expected.first() {
-                return Err("read_lease_recovery_identity_changed".into());
-            }
-            let mut current = ids.clone();
-            current.sort_unstable();
-            expected.sort_unstable();
-            if current != expected {
+            let previous = match expected {
+                RecordedObjects::Digest(value) => value,
+                RecordedObjects::Legacy(mut items) => fingerprint(&mut items)?,
+            };
+            if digest != previous {
                 return Err("read_lease_recovery_identity_changed".into());
             }
             let old = TransientStrictAppContainerProfile::recover_read_lease(&prior)?;
@@ -234,7 +254,7 @@ impl<'a> ReadLease<'a> {
         }
         let mut pending = crate::private_dir::new_file(&journal)?;
         pending
-            .write_all(&serde_json::to_vec(&(name, ids)).map_err(|_| ERROR)?)
+            .write_all(&serde_json::to_vec(&(name, digest)).map_err(|_| ERROR)?)
             .and_then(|_| pending.sync_all())
             .map_err(|_| ERROR)?;
         drop(pending);
@@ -296,6 +316,21 @@ mod tests {
     };
     use std::os::windows::fs::OpenOptionsExt;
     #[test]
+    fn legacy_objects_bind_the_same_root_and_members() {
+        let mut ids = vec![(1u64, [0u8; 16]), (1, [1; 16]), (2, [2; 16])];
+        let bytes = serde_json::to_vec(&("prior", &ids)).unwrap();
+        let (_, RecordedObjects::Legacy(mut old)) =
+            serde_json::from_slice::<(String, RecordedObjects)>(&bytes).unwrap()
+        else {
+            panic!("legacy object list expected")
+        };
+        let previous = fingerprint(&mut old).unwrap();
+        ids.swap(1, 2);
+        assert_eq!(fingerprint(&mut ids).unwrap(), previous);
+        ids.swap(0, 2);
+        assert_ne!(fingerprint(&mut ids).unwrap(), previous);
+    }
+    #[test]
     fn clears_an_interrupted_lease_before_new_authority() {
         let fresh = || {
             let mut id = [0; 16];
@@ -322,6 +357,12 @@ mod tests {
         let first = ReadLease::create(&old, &files, &name, &root, "same", false, &active).unwrap();
         assert!(present(&files[0].0, &old).unwrap());
         std::mem::forget(first);
+        assert!(
+            std::fs::metadata(root.join(format!("read-{}.pending", crate::sha256_hex(b"same"))))
+                .unwrap()
+                .len()
+                < 256
+        );
         let (name2, new) = fresh();
         assert!(ReadLease::create(&new, &[], &name2, &root, "same", false, &active).is_err());
         assert!(present(&files[0].0, &old).unwrap());
