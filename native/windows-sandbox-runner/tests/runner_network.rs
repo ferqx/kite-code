@@ -31,6 +31,13 @@ use windows::{
 
 #[test]
 #[ignore]
+fn peer() {
+    let addr = std::env::var("SERVICE").unwrap().parse().unwrap();
+    let success = TcpStream::connect_timeout(&addr, Duration::from_millis(350)).is_ok();
+    std::process::exit(if success { 0 } else { 7 });
+}
+#[test]
+#[ignore]
 fn guest() {
     let addr = |which: &str| std::env::var(which).unwrap().parse().unwrap();
     let connect =
@@ -41,6 +48,13 @@ fn guest() {
         listener.set_nonblocking(true).unwrap();
         if connect("SERVICE") {
             code |= 8;
+        }
+        let peer = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "peer", "--ignored", "--nocapture"])
+            .status()
+            .unwrap();
+        if peer.success() {
+            code |= 32;
         }
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -92,7 +106,7 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
     for h in handles {
         unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) }.unwrap();
     }
-    let raw = job::create_job(1).unwrap();
+    let raw = job::create_job(2).unwrap();
     let _owner = unsafe { OwnedHandle::from_raw_handle(raw.0) };
     let child = Launch {
         image: &exe,
@@ -113,41 +127,134 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
     assert!(job::terminate_job_and_confirm(raw, 5000).confirmed());
     drop(child);
     acl.finish().unwrap();
-    assert!((0..16).contains(&result), "unexpected exit {result}");
+    assert!((0..48).contains(&result), "unexpected exit {result}");
     for (listener, bit) in [(good, 1), (bad, 2)] {
         assert_eq!(listener.accept().is_ok(), result & bit != 0);
     }
     assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_err());
     result | ((inbound as i32) << 4)
 }
+use windows::{
+    core::{GUID, PCWSTR},
+    Win32::{NetworkManagement::WindowsFilteringPlatform::*, Security::PSECURITY_DESCRIPTOR},
+};
+struct Engine(HANDLE);
+impl Drop for Engine {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = FwpmEngineClose0(self.0);
+        }
+    }
+}
+fn block_except(profile: &Profile, port: u16) -> Engine {
+    let mut engine = HANDLE::default();
+    let session = FWPM_SESSION0 {
+        flags: FWPM_SESSION_FLAG_DYNAMIC,
+        ..Default::default()
+    };
+    unsafe {
+        assert_eq!(
+            FwpmEngineOpen0(PCWSTR::null(), 10, None, Some(&session), &mut engine),
+            0
+        );
+    }
+    let owner = Engine(engine);
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).unwrap();
+    let mut title: Vec<_> = "Kite disposable SID scope\0".encode_utf16().collect();
+    let display = FWPM_DISPLAY_DATA0 {
+        name: PWSTR(title.as_mut_ptr()),
+        ..Default::default()
+    };
+    let sub = FWPM_SUBLAYER0 {
+        subLayerKey: GUID::from_u128(u128::from_le_bytes(bytes)),
+        displayData: display,
+        weight: 0x7000,
+        ..Default::default()
+    };
+    unsafe {
+        assert_eq!(
+            FwpmSubLayerAdd0(engine, &sub, PSECURITY_DESCRIPTOR::default()),
+            0
+        );
+    }
+    let package = FWPM_FILTER_CONDITION0 {
+        fieldKey: FWPM_CONDITION_ALE_PACKAGE_ID,
+        matchType: FWP_MATCH_EQUAL,
+        conditionValue: FWP_CONDITION_VALUE0 {
+            r#type: FWP_SID,
+            Anonymous: FWP_CONDITION_VALUE0_0 {
+                sid: profile.sid().0.cast(),
+            },
+        },
+    };
+    let block = |layer, mut conditions: Vec<FWPM_FILTER_CONDITION0>| {
+        let mut filter = FWPM_FILTER0 {
+            displayData: display,
+            layerKey: layer,
+            subLayerKey: sub.subLayerKey,
+            numFilterConditions: conditions.len() as u32,
+            filterCondition: conditions.as_mut_ptr(),
+            ..Default::default()
+        };
+        filter.action.r#type = FWP_ACTION_BLOCK;
+        unsafe {
+            assert_eq!(
+                FwpmFilterAdd0(engine, &filter, PSECURITY_DESCRIPTOR::default(), None),
+                0
+            );
+        }
+    };
+    block(FWPM_LAYER_ALE_AUTH_CONNECT_V6, vec![package]);
+    for (field, kind, value) in [
+        (
+            FWPM_CONDITION_IP_REMOTE_PORT,
+            FWP_UINT16,
+            FWP_CONDITION_VALUE0_0 { uint16: port },
+        ),
+        (
+            FWPM_CONDITION_IP_PROTOCOL,
+            FWP_UINT8,
+            FWP_CONDITION_VALUE0_0 { uint8: 6 },
+        ),
+        (
+            FWPM_CONDITION_IP_REMOTE_ADDRESS,
+            FWP_UINT32,
+            FWP_CONDITION_VALUE0_0 { uint32: 0x7f000001 },
+        ),
+    ] {
+        let clause = FWPM_FILTER_CONDITION0 {
+            fieldKey: field,
+            matchType: FWP_MATCH_NOT_EQUAL,
+            conditionValue: FWP_CONDITION_VALUE0 {
+                r#type: kind,
+                Anonymous: value,
+            },
+        };
+        block(FWPM_LAYER_ALE_AUTH_CONNECT_V4, vec![package, clause]);
+    }
+    owner
+}
 struct Rules {
     sid: String,
-    port: u16,
+
     active: bool,
 }
 impl Rules {
     fn change(&self, enable: bool) -> bool {
         let script = if enable {
             r#"
-$blocks=@("1-$($port-1)","$($port+1)-65535")
-New-NetFirewallRule -PolicyStore PersistentStore -Name $id -DisplayName $id -Package $sid -Action Block -Direction Outbound -Protocol TCP -RemotePort $blocks |Out-Null
-New-NetFirewallRule -Name "$id-udp" -DisplayName "$id-udp" -Package $sid -Action Block -Direction Outbound -Protocol UDP |Out-Null
-if (!(Get-NetFirewallRule -PolicyStore ActiveStore -Name $id)){throw "inactive"}
 & $tool LoopbackExempt -a "-p=$sid"
 if ($LASTEXITCODE -ne 0) {throw "exemption unavailable"}
 "#
         } else {
             r#"
 & $tool LoopbackExempt -d "-p=$sid"
-foreach($key in @($id,"$id-udp")){
-  Get-NetFirewallRule -Name $key -ErrorAction SilentlyContinue |Remove-NetFirewallRule
-  if(Get-NetFirewallRule -Name $key -ErrorAction SilentlyContinue){throw "rule remains"}
-}
 $list=& $tool LoopbackExempt -s
 if($LASTEXITCODE -ne 0 -or ($list -match [regex]::Escape($sid))){throw "cleanup unknown"}
 "#
         };
-        let prefix = r#"$ErrorActionPreference='Stop';$sid=$env:PROBE_SID;$port=[int]$env:PROBE_PORT;$id="kite-ci-$sid";$tool="$env:SystemRoot\System32\CheckNetIsolation.exe";"#;
+        let prefix = r#"$ErrorActionPreference='Stop';$sid=$env:PROBE_SID;$tool="$env:SystemRoot\System32\CheckNetIsolation.exe";"#;
         Command::new(
             Path::new(&std::env::var("SystemRoot").unwrap())
                 .join("System32/WindowsPowerShell/v1.0/powershell.exe"),
@@ -159,7 +266,6 @@ if($LASTEXITCODE -ne 0 -or ($list -match [regex]::Escape($sid))){throw "cleanup 
             &format!("{prefix}{script}"),
         ])
         .env("PROBE_SID", &self.sid)
-        .env("PROBE_PORT", self.port.to_string())
         .status()
         .is_ok_and(|s| s.success())
     }
@@ -232,7 +338,7 @@ fn network_scope() {
     assert!(sid.starts_with("S-1-15-2-"));
     let run = |p| sample(p, &root, &good, &bad);
     let before = run(&profile);
-    println!("network bits proxy=1 other=2 bind=4 self=8 inbound=16 before={before}");
+    println!("network bits proxy=1 other=2 bind=4 self=8 inbound=16 peer=32 before={before}");
     assert_eq!(before & 19, 0);
     let tool =
         Path::new(&std::env::var("SystemRoot").unwrap()).join("System32/CheckNetIsolation.exe");
@@ -243,11 +349,8 @@ fn network_scope() {
         fs::remove_dir_all(root).unwrap();
         return;
     }
-    let mut rules = Rules {
-        sid,
-        port: good.local_addr().unwrap().port(),
-        active: true,
-    };
+    let filters = block_except(&profile, good.local_addr().unwrap().port());
+    let mut rules = Rules { sid, active: true };
     let enabled = rules.change(true);
     let result = if enabled {
         Some((run(&profile), run(&other)))
@@ -256,9 +359,14 @@ fn network_scope() {
     };
     assert!(rules.change(false), "cleanup unknown");
     rules.active = false;
+    drop(filters);
     let after = run(&profile);
     println!("network trial current/cross={result:?} after={after} rules_removed=true");
     assert_eq!(after & 19, 0);
+    let (current, cross) = result.expect("exemption absent");
+    assert_eq!(current & 19, 1, "only proxy reachable");
+    assert_eq!(cross & 19, 0, "other task isolated");
+    assert_eq!(before & 32, 32, "offline same-task process");
     profile.finish().unwrap();
     other.finish().unwrap();
     fs::remove_dir_all(root).unwrap();
