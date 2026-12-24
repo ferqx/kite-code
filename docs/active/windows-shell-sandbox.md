@@ -12,7 +12,7 @@ Auto 只对已识别的危险 Shell Job 判断任务授权。原生进程所需�
 
 ## 默认 Shell 与 macOS 的能力差距
 
-[普通权限宿主验证](../../native/windows-sandbox-runner/tests/installed_shell.rs)只在托管测试机上显式运行，使用 Windows SAFER 降低测试进程权限，仍由产品核验实际令牌。安装路径与依赖、拒绝提升权限、一次授权、取消与恢复由[原装 Job](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)和[实际 Service](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)核对。
+[普通权限宿主验证](../../native/windows-sandbox-runner/tests/installed_shell.rs)只在托管测试机上显式运行，使用 Windows 受限用户令牌和中等完整性级别，启动前与实际派发时均要求系统报告未提升。安装路径与依赖、拒绝提升权限、一次授权、取消与恢复由[原装 Job](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)和[实际 Service](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)核对。
 
 [平台核验范围](../plans/2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)区分默认 Shell 派发、容器内目录视图与桌面系统验收。
 

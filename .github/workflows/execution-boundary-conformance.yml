@@ -39,6 +39,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Verify the hosted user test token is non-elevated
+        working-directory: native/windows-sandbox-runner
+        run: cargo test --locked --test installed_shell standard_token_is_unelevated -- --ignored
       - name: Read live directory inputs inside an offline Windows Job
         working-directory: native/process-sandbox
         run: cargo test --locked --features native-test --test projection -- --nocapture

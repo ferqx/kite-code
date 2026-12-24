@@ -14,13 +14,84 @@ use windows::{
         Foundation::{
             CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
         },
-        Security::{AppLocker::*, SAFER_LEVEL_HANDLE},
+        Security::{
+            CreateRestrictedToken, CreateWellKnownSid, GetTokenInformation, SetTokenInformation,
+            TokenElevation, TokenIntegrityLevel, WinMediumLabelSid, DISABLE_MAX_PRIVILEGE,
+            LUA_TOKEN, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, TOKEN_DUPLICATE,
+            TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+        },
         System::Threading::{
-            CreateProcessAsUserW, GetExitCodeProcess, WaitForSingleObject, PROCESS_INFORMATION,
-            STARTF_USESTDHANDLES, STARTUPINFOW,
+            CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
+            WaitForSingleObject, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
         },
     },
 };
+
+// Build only a less privileged child token for this disposable CI process.
+// SAFER alone can leave the host's elevation flag set on Windows Server.
+fn standard_user() -> HANDLE {
+    unsafe {
+        let mut current = HANDLE::default();
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_DUPLICATE,
+            &mut current,
+        )
+        .unwrap();
+        let mut user = HANDLE::default();
+        let restricted = CreateRestrictedToken(
+            current,
+            LUA_TOKEN | DISABLE_MAX_PRIVILEGE,
+            None,
+            None,
+            None,
+            &mut user,
+        );
+        CloseHandle(current).unwrap();
+        restricted.unwrap();
+        let mut bytes = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
+        let mut size = std::mem::size_of_val(&bytes) as u32;
+        let sid = PSID(bytes.as_mut_ptr().cast());
+        CreateWellKnownSid(WinMediumLabelSid, PSID::default(), sid, &mut size).unwrap();
+        let medium = TOKEN_MANDATORY_LABEL {
+            Label: SID_AND_ATTRIBUTES {
+                Sid: sid,
+                Attributes: 0x20,
+            },
+        };
+        SetTokenInformation(
+            user,
+            TokenIntegrityLevel,
+            std::ptr::from_ref(&medium).cast(),
+            size_of::<TOKEN_MANDATORY_LABEL>() as u32 + size,
+        )
+        .unwrap();
+        let mut elevated = TOKEN_ELEVATION::default();
+        let mut written = 0;
+        GetTokenInformation(
+            user,
+            TokenElevation,
+            Some(std::ptr::addr_of_mut!(elevated).cast()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut written,
+        )
+        .unwrap();
+        assert_eq!(
+            elevated.TokenIsElevated, 0,
+            "Windows still reports elevation"
+        );
+        user
+    }
+}
+
+#[test]
+#[ignore = "checks CI token before the installed runtime is built"]
+fn standard_token_is_unelevated() {
+    let token = standard_user();
+    unsafe {
+        CloseHandle(token).unwrap();
+    }
+}
 
 #[test]
 #[ignore = "requires installed test assets and an isolated hosted Windows runner"]
@@ -56,25 +127,7 @@ fn installed_shell_with_standard_user_rights() {
         for handle in [startup.hStdInput, startup.hStdOutput] {
             SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT).unwrap();
         }
-        let mut level = SAFER_LEVEL_HANDLE::default();
-        SaferCreateLevel(
-            SAFER_SCOPEID_USER,
-            SAFER_LEVELID_NORMALUSER,
-            SAFER_LEVEL_OPEN,
-            &mut level,
-            None,
-        )
-        .unwrap();
-        let mut user = HANDLE::default();
-        SaferComputeTokenFromLevel(
-            level,
-            HANDLE::default(),
-            &mut user,
-            Default::default(),
-            None,
-        )
-        .unwrap();
-        SaferCloseLevel(level).unwrap();
+        let user = standard_user();
         let child = CreateProcessAsUserW(
             user,
             PCWSTR(wide(bun).as_ptr()),
