@@ -358,7 +358,7 @@ export async function createShellConfiguration(input: {
         host && !value.gui
           ? readPlan(value.command, classified, directory.path, value.executionScope)
           : undefined;
-      const direct = directPlan(
+      const candidate = directPlan(
         value,
         directory,
         mode,
@@ -382,37 +382,44 @@ export async function createShellConfiguration(input: {
           ? mode
           : !!host &&
             acceptedScopeLeaves(mode, 'shell.command').some((leaf) => leaf.mode === 'auto');
-      const isolated =
-        !!direct ||
-        (automatic &&
-          !!scratch &&
-          !windows &&
-          isolatedProject(value) &&
-          !usesDesktop(value.command) &&
-          !jobOptions.trustedWorkerLaunch(value.command));
-      const relevant = classified.hazards?.filter(
-        (a) =>
-          !isolated ||
-          (a.program === 'redirect' && !direct) ||
-          (a.reason === 'sensitive_data' && !direct),
-      );
+      // Selecting filenames cannot establish the effects of a command. In
+      // particular, a Git verb followed by a pathname also looks like a copy.
+      const actions = classified.hazards;
       const risk =
         host &&
         checkRisk &&
         !classified.hardDenied &&
         !value.gui &&
         !confinedScratch &&
-        relevant?.length
+        (!candidate || 'operands' in candidate) &&
+        actions?.length
           ? await shellRiskFacts(
-              relevant,
+              actions,
               directory.path,
               cwd,
               queryGit ?? git?.path,
               signal,
-              native && !direct && !read?.queryWorker ? nativeScope : undefined,
+              native && !candidate && !read?.queryWorker ? nativeScope : undefined,
             )
           : undefined;
-      return { classified, read, direct, risk };
+      const direct = risk ? undefined : candidate;
+      // A project copy has no Git metadata and cannot publish deletions.
+      // Decide this before authorization. Never retry a failed copy in place.
+      const projectCopy =
+        automatic &&
+        !!scratch &&
+        !windows &&
+        !read &&
+        isolatedProject(value) &&
+        !usesDesktop(value.command) &&
+        !jobOptions.trustedWorkerLaunch(value.command) &&
+        !(
+          risk &&
+          actions?.some(
+            (a) => a.program === 'git' || (a.reason === 'data_loss' && a.program !== 'redirect'),
+          )
+        );
+      return { classified, read, direct, risk, projectCopy };
     }
     const { previewFor, endpoints } = previewPlanner(
       cwd,
@@ -854,6 +861,7 @@ export async function createShellConfiguration(input: {
             const {
               classified,
               read: verifiedRead,
+              projectCopy,
               direct,
               risk,
             } = await planCommand(
@@ -981,14 +989,7 @@ export async function createShellConfiguration(input: {
                 scope.network === 'internet' &&
                 (scope.filesystem === 'workspace_write' || !!parsed.access) &&
                 acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto'));
-            const testView =
-              direct && 'operands' in direct
-                ? direct.operands
-                : !!auto &&
-                  !verifiedRead &&
-                  isolatedProject(parsed) &&
-                  !usesDesktop(command) &&
-                  !jobOptions.trustedWorkerLaunch(command);
+            const testView = direct && 'operands' in direct ? direct.operands : projectCopy;
             const scratchOnly = !!auto && usesManagedScratch(parsed);
             const publication = auto ? documents.publication(parsed) : undefined;
             const readOnly =
@@ -1372,6 +1373,7 @@ export async function createShellConfiguration(input: {
         const {
           classified,
           read: plan,
+          projectCopy,
           direct,
           risk,
         } = await planCommand(
@@ -1473,11 +1475,7 @@ export async function createShellConfiguration(input: {
                   (host &&
                     !windows &&
                     scratch &&
-                    (usesManagedScratch(value) ||
-                      documents.publication(value) ||
-                      (isolatedProject(value) &&
-                        !usesDesktop(value.command) &&
-                        !jobOptions.trustedWorkerLaunch(value.command)))))
+                    (usesManagedScratch(value) || documents.publication(value) || projectCopy)))
               ? { autoReview: 'none' as const }
               : {}),
           ...(verifiedRead ? { safeRead: true, effects: ['read'] as const } : {}),

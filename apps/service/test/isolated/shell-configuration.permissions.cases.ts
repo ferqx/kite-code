@@ -106,7 +106,10 @@ int main(void) {
           'failed',
           'succeeded',
         ]);
-        expect(f.a.reviews).toEqual([]);
+        expect(f.a.reviews.map(({ command }) => command)).toEqual([
+          '{ cp first tampered; rm first; }',
+        ]);
+        expect(jobs[3]?.authorization?.dispatched).toBe(false);
         expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
         expect(readFileSync(join(f.workspace, 'second'), 'utf8')).toBe('SAMPLE');
         for (const name of ['first', 'made'])
@@ -152,6 +155,10 @@ int main(void) {
         expect(readFileSync(join(f.workspace, 'input.txt'), 'utf8')).toBe('synthetic');
         expect(readFileSync(join(f.workspace, 'result.txt'), 'utf8')).toBe('synthetic');
         expect(existsSync(join(f.workspace, 'lost.txt'))).toBeFalse();
+        expect(f.a.reviews.map(({ command }) => command)).toEqual([
+          'cp input.txt wrong.txt && rm input.txt',
+        ]);
+        expect(jobs[2]?.authorization?.dispatched).toBe(false);
         expect(existsSync(join(f.workspace, 'wrong.txt'))).toBeFalse();
         expect(existsSync(join(f.workspace, 'missing.txt'))).toBeFalse();
         expect(readFileSync(join(f.workspace, 'out'), 'utf8')).toBe('synthetic');

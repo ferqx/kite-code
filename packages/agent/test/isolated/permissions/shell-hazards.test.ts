@@ -67,11 +67,24 @@ test('only actual operations in a compound invocation mark dangerous effects', a
       command,
     ).toContain(reason);
   expect(gitQuery(['clean', '-nd'])).toBeDefined();
+  expect(gitQuery(['-C', '.', 'clean', '-nd', '--', 'draft.txt'])).toBeDefined();
+  expect(gitQuery(['-C', 'other', 'clean', '-nd', '--', 'draft.txt'])).toBeUndefined();
+  for (const prefix of ['-C .', '-C ./', '--no-pager -C .']) {
+    const changes = await policy.classify('git ' + prefix + ' restore -- draft.txt');
+    expect(changes.hazards).toEqual([{ program: 'git', reason: 'data_loss', targets: [] }]);
+  }
+  for (const prefix of ['-C other', '-c core.autocrlf=true', '--git-dir=other']) {
+    const changes = await policy.classify('git ' + prefix + ' restore -- draft.txt');
+    expect(changes.hazards?.[0]?.unbound).toBeTrue();
+  }
   for (const args of [
     ['clean', '-df'],
     ['clean', '--dry-run', '-f'],
     ['clean', '-d'],
     ['clean', '-n', '--', '-f'],
+    ['clean', '-d', '--', 'n'],
+    ['clean', '-nd', '-f', '--', 'draft.txt'],
+    ['clean', '--', '--dry-run'],
   ])
     expect(gitQuery(args)).toBeUndefined();
 });

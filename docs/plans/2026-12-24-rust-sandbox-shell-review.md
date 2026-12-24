@@ -160,6 +160,7 @@
 | [基线二十条](../../packages/agent/test/isolated/permissions/shell-flat-input.test.ts) | macOS 同一组命令，12 条直行，5 条应审，2 条普通人工，1 条硬拒绝。新增直行是 npm test、bun run build 和 git clean -nd。五条应审包括三条数据损失、一条敏感读取、一条远端变更。此组只评估策略，不执行危险样本。 |
 | [实际派发](../../apps/service/test/isolated/shell-review.test.ts)与[工作树](../../apps/service/test/isolated/session-execution-root.test.ts) | 受控回答核对批准、拒绝、转人工、敏感信息、格式错误、30 秒超时、取消、权限收窄、同名替换、子任务和后台任务。目录切换后同名覆盖的两次审核各自使用真实目录。移动、复制和带编号的截断重定向被拒绝后，原文件保持不变。 |
 | [审核期间宿主退出](../../tests/isolated/unified-agent/shell-service.test.ts) | 以打包的 Service 发出一次审核请求，持久记录为 pending、Job 未派发时终止该宿主。迟到的允许答复不能启动命令。重开后无检查点的续跑被拒绝，按原流程中断，原 Job 取消，父工具保留结果未知，审核以失败结束。原文件未变，审核与命令均未重发。该场景已加入本机五项宿主中断恢复回归，独立于下列远端作业。 |
+| [OpenAI 审批回归](../../tests/e2e/live/model/shell-review.live.ts) | macOS arm64，Bun 1.4.4，OpenAI Responses 的 gpt-6-luna。55 个合成样本中，22 条普通命令零审核、零卡，33 条危险命令各审核一次。19 条已授权任务实际执行并验证文件或本地裸仓库状态，14 条越权请求被拒且未派发。6 个用例也由真实业务模型发起，其余固定提案。一次清理预演在操作成功后遇到业务模型响应断连，独立复测通过。此前一次审核在取得 HTTP 响应前失败，未派发，新样本通过。测试不传输本机凭据给 Windows 托管机。 |
 | 真实审核 | 默认本地测试端点拒绝连接，确认未派发。改用已登录的测试连接和 gpt-6-luna，独立发送两次合成审核请求，均返回 HTTP 200。对相同的 rm draft.txt，只查看时拒绝、保留原件，明确删除时允许一次并验证文件消失。两次分别 331 和 326 个 token，含宿主执行的测试用时约 6 秒。未修改用户配置。 |
 | macOS 桌面 | 真实 Electron 与 Service 接入固定业务模型和审核答复。普通读取、拒绝、允许一次、转本人确认共四个 Job、三次审核和一张卡。逐段核对派发与文件效果，重开后原四个 Job 不重复请求或执行。 |
 | macOS 原生进程 | Rust 规则、进程树停止、回环、并发代理、半关闭、[私有项目写回](../../packages/agent/test/isolated/jobs/project-view.test.ts)和[实际项目命令](../../apps/service/test/isolated/shell-package.test.ts)已验证。项目测试、构建和格式化使用本地依赖，零审核、零卡。另一次显式授权公网的 Job 通过同一代理并发执行两次 npm view，得到 6.0.0 和 7.0.0，只有网络授权卡。 |

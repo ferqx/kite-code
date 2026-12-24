@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runtimeEnvironment } from '../platform/runtime';
 import { inspectWorktreeSource } from '../tools/git-worktree/execution-root';
-import { gitQuery } from './git-read';
+import { gitQuery, gitVerbOffset } from './git-read';
 import type { createShellCommandPolicy, LiteralRead } from './shell-command-policy';
 import {
   quote,
@@ -63,7 +63,7 @@ function gitRead(ctx: ReadContext, args: string[]) {
   if (!ctx.git) return;
   const query = gitQuery(args, false);
   if (!query) return;
-  const verb = args[0] === '--no-pager' ? args[1] : args[0];
+  const verb = args[gitVerbOffset(args)];
   const anchor = inspectWorktreeSource(ctx.cwd, ctx.root);
   if (
     anchor.kind === 'bare' ||
@@ -653,14 +653,14 @@ export function createReadPlanner(
     }
 
     if (queryWorker && process.platform === 'win32') {
-      const tree = classified.discardedSearch
-        ? { argv: classified.discardedSearch }
+      const tree = classified.discardedRead
+        ? { argv: classified.discardedRead }
         : classified.readExpression;
       const steps =
         tree &&
         windowsReadSteps(tree, (argv) => {
           if (!workspaceShellRead(ctx, { argv })) return;
-          return windowsQuery(argv, git?.path, ctx.rgPath, !!classified.discardedSearch);
+          return windowsQuery(argv, git?.path, ctx.rgPath, !!classified.discardedRead);
         });
       if (steps?.length)
         return {
@@ -671,9 +671,14 @@ export function createReadPlanner(
           usesRipgrep: steps.some((s) => s.usesRipgrep),
         };
     }
-    if (classified.discardedSearch) {
-      const search = workspaceShellRead(ctx, { argv: classified.discardedSearch });
-      return search ? { command: search + ' >/dev/null', usesRipgrep: true } : undefined;
+    if (classified.discardedRead) {
+      const command = workspaceShellRead(ctx, { argv: classified.discardedRead });
+      return command
+        ? {
+            command: command + ' >/dev/null',
+            ...(process.platform === 'win32' ? { usesRipgrep: true } : {}),
+          }
+        : undefined;
     }
     const expression = classified.readExpression;
     if (!expression) return;

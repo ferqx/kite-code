@@ -62,8 +62,20 @@ const revParseOptions = new Set([
   '--git-dir',
 ]);
 
+// These global switches leave the checkout and the inspected configuration
+// unchanged. Do not normalize arbitrary -C paths or overrides such as -c.
+export function gitVerbOffset(args: readonly string[]) {
+  let i = 0;
+  while (i < args.length) {
+    if (args[i] === '--no-pager') i++;
+    else if (args[i] === '-C' && (args[i + 1] === '.' || args[i + 1] === './')) i += 2;
+    else break;
+  }
+  return i;
+}
+
 export function gitQuery(args: readonly string[], nativeNoLazyFetch = true): string[] | undefined {
-  const offset = args[0] === '--no-pager' ? 1 : 0;
+  const offset = gitVerbOffset(args);
   const verb = args[offset];
   const rest = args.slice(offset + 1);
   if (rest.some((arg) => arg.includes('"'))) return;
@@ -82,14 +94,19 @@ export function gitQuery(args: readonly string[], nativeNoLazyFetch = true): str
       )
         return;
       break;
-    case 'clean':
+    case 'clean': {
+      const delimiter = rest.indexOf('--');
+      const options = delimiter < 0 ? rest : rest.slice(0, delimiter);
+      // A path named "n" must never supply the dry-run flag.
       if (
-        !rest.length ||
-        !rest.every((s) => s === '--dry-run' || s === '-d' || /^-[nd]+$/u.test(s)) ||
-        !rest.some((s) => s === '--dry-run' || s.includes('n'))
+        !options.every((s) => s === '--dry-run' || /^-[nd]+$/u.test(s)) ||
+        !options.some((s) => s === '--dry-run' || s.includes('n')) ||
+        (delimiter >= 0 &&
+          rest.slice(delimiter + 1).some((p) => !p || p.startsWith('-') || p.startsWith(':')))
       )
         return;
       break;
+    }
     case 'status':
       if (!paths(statusOptions, () => false)) return;
       break;

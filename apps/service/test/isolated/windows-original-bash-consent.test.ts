@@ -271,6 +271,8 @@ server.stop(true);
           denied: `date +%A >> ${file}`,
           cancel: elevated ? 'date +%A' : serviceCommand,
           query: 'git status --short && rg owned-query-input query.txt',
+          dry: 'git -C . clean -nd -- query.txt',
+          clean: 'git -C . clean -fd -- query.txt',
           discard: 'rg owned-query-input query.txt >/dev/null',
           read: 'date +%A',
           native:
@@ -289,6 +291,7 @@ server.stop(true);
         };
         type Choice = keyof typeof standard;
         const hazards: Choice[] = [
+          'clean',
           'cmd',
           'powershell',
           'allow',
@@ -302,7 +305,7 @@ server.stop(true);
           mode === 'full'
             ? ['approved', 'cancel']
             : mode === 'auto'
-              ? ['query', 'discard', 'read', 'approved', 'native', 'preview', ...hazards]
+              ? ['query', 'discard', 'dry', 'read', 'approved', 'native', 'preview', ...hazards]
               : ['approved', 'denied'];
         for (const [i, choice] of cases.entries()) {
           const before = actual(),
@@ -310,7 +313,7 @@ server.stop(true);
           const review = hazards.includes(choice);
           const previousReviews = reviews.length;
           reply =
-            choice === 'allow'
+            choice === 'allow' || choice === 'clean'
               ? 'approve_once'
               : choice === 'unclear'
                 ? 'ask_user'
@@ -446,7 +449,7 @@ server.stop(true);
               reasons: ['data_loss'],
             });
           }
-          if (choice === 'query' || choice === 'discard') {
+          if (choice === 'query' || choice === 'discard' || choice === 'dry') {
             expect(answered, id).toBe(0);
             const job = (await store.listExecutions(sessionId)).find(
               (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
@@ -467,6 +470,9 @@ server.stop(true);
             if (choice === 'query') {
               expect(text).toContain('?? query.txt');
               expect(text).toContain('owned-query-input');
+            } else if (choice === 'dry') {
+              expect(text).toContain('query.txt');
+              expect(readFileSync(join(cwd, 'query.txt'), 'utf8')).toContain('owned-query-input');
             } else expect(text).toBe('');
             continue;
           }
@@ -474,7 +480,8 @@ server.stop(true);
           const job = (await store.listExecutions(sessionId)).find(
             (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
           );
-          const refused = choice === 'denied' || (review && choice !== 'allow');
+          const refused =
+            choice === 'denied' || (review && choice !== 'allow' && choice !== 'clean');
           if (refused) {
             expect(job?.authorization?.dispatched, id).toBe(false);
             expect(job?.status, id).toBe('failed');
@@ -526,6 +533,7 @@ server.stop(true);
           }
           if (choice === 'native')
             expect(readFileSync(join(cwd, 'native.txt'), 'utf8')).toBe('owned');
+          if (choice === 'clean') expect(existsSync(join(cwd, 'query.txt'))).toBeFalse();
           if (choice === 'allow') expect(existsSync(join(cwd, 'allow.txt'))).toBeFalse();
           if (choice === 'read') {
             const output = await store.listExecutionOutput({
@@ -594,8 +602,9 @@ server.stop(true);
       expect(existsSync(join(cwd, 'allow.txt'))).toBe(elevated);
       for (const name of ['cmd', 'powershell'])
         expect(readFileSync(join(cwd, name + '.txt'), 'utf8')).toBe('keep');
-      expect(reviews).toHaveLength(8);
-      expect({ ordinary, manual }).toEqual({ ordinary: 6, manual: 1 });
+      expect(existsSync(join(cwd, 'query.txt'))).toBe(elevated);
+      expect(reviews).toHaveLength(9);
+      expect({ ordinary, manual }).toEqual({ ordinary: 7, manual: 1 });
       console.info('Installed Bash Auto', { elevated, reviews: reviews.length, ordinary, manual });
     } finally {
       await cold.close();

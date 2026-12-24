@@ -333,3 +333,57 @@ for (const scenario of ['git-replacement', 'narrow', 'timeout'] as const)
     },
     42000,
   );
+
+for (const decision of ['approve_once', 'reject'] as const) {
+  nativeTest(
+    'literal Git paths and nested deletion keep their own review: ' + decision,
+    async () => {
+      const commands = [
+        'cat draft.txt >/dev/null',
+        'git clean -nd -- draft.txt',
+        'git -C . clean -fd -- draft.txt',
+        "sh -c 'rm scratch.txt'",
+      ];
+      const f = await fixture({
+        mode: 'auto',
+        persistentPermissions: true,
+        hostBoundary: true,
+        review: decision,
+        commands,
+      });
+      try {
+        execFileSync('git', ['init', '-q'], {
+          cwd: f.workspace,
+          env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+        });
+        for (const name of ['draft.txt', 'scratch.txt'])
+          writeFileSync(join(f.workspace, name), 'temporary');
+        await f.submit();
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (e) => e.definitionId === 'shell.command',
+        );
+        expect(jobs).toHaveLength(4);
+        expect(jobs.slice(0, 2).map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
+        const output = async (i: number) =>
+          (await f.store.listExecutionOutput({ executionId: jobs[i]!.id, afterSeq: '0' })).items
+            .map((row) => row.content)
+            .join('');
+        expect(await output(0)).toBe('');
+        expect(await output(1)).toContain('draft.txt');
+        expect(f.a.reviews.map((r) => r.command)).toEqual(commands.slice(2));
+        const approved = decision === 'approve_once';
+        for (const job of jobs.slice(2)) {
+          expect(job.authorization?.dispatched).toBe(approved);
+          expect(job.status).toBe(approved ? 'succeeded' : 'failed');
+        }
+        for (const name of ['draft.txt', 'scratch.txt'])
+          expect(existsSync(join(f.workspace, name))).toBe(!approved);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+}

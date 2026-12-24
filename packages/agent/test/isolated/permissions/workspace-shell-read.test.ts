@@ -164,6 +164,31 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
           env: { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
         });
       expect(run(verified!)).toBe(run(report));
+      const read = createReadPlanner(ctx);
+      const discard = async (src: string) =>
+        read(src, await policy.classify(src), root, {
+          filesystem: 'workspace_write',
+          network: 'none',
+        });
+      for (const src of [
+        'cat a.txt >/dev/null',
+        'git -C . status --short 1> /dev/null',
+        'git clean -nd -- a.txt >/dev/null',
+      ]) {
+        const planned = await discard(src);
+        expect(planned?.command, src).toEndWith(' >/dev/null');
+        expect(run(planned!.command)).toBe('');
+      }
+      for (const src of [
+        'cat a.txt 2>/dev/null',
+        'cat .env >/dev/null',
+        'cat link >/dev/null',
+        'cat a.txt >/dev/null > b.txt',
+        'cat a.txt >/dev/null; rm b.txt',
+        'rm a.txt >/dev/null',
+        'git clean -fd -- a.txt >/dev/null',
+      ])
+        expect(await discard(src), src).toBeUndefined();
       expect(run((await plan("echo '第一行'\n\ncat a.txt | head -1"))!)).toBe('第一行\nmarker\n');
       const command = await plan("pwd && cat 'a b.txt' | head -1; grep absent a.txt || cat b.txt");
       expect(

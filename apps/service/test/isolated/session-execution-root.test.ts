@@ -766,6 +766,35 @@ async function exerciseRootSwitch(
         commandId: 'observe-sibling',
         request: { kind: 'run.start', content: confirmSibling },
       });
+      // The other session is still in Auto. A sibling checkout is outside
+      // its execution root and cannot inherit the first session's Full mode.
+      const pendingSiblingRead = async () =>
+        (await runtime!.listInteractions({ ...second, state: 'pending' })).interactions[0];
+      const waitUntil = Date.now() + 8000;
+      let approval = await pendingSiblingRead();
+      while (!approval && Date.now() < waitUntil) {
+        await Bun.sleep(25);
+        approval = await pendingSiblingRead();
+      }
+      expect(approval).toMatchObject({
+        definitionId: 'shell.command',
+        request: {
+          input: { command: 'cat where.txt', workdir: sibling },
+          policy: { mode: 'auto' },
+        },
+      });
+      const siblingJob = (await store.listExecutions('other')).find(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(siblingJob?.authorization?.dispatched).toBe(false);
+      await runtime.answerInteraction({
+        ...second,
+        commandId: 'approve-sibling-read',
+        presentationSessionId: 'other',
+        interactionId: approval!.id,
+        expectedRevision: approval!.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
       expect((await runtime.waitForCommand('observe-sibling', { timeoutMs: 10000 })).status).toBe(
         'applied',
       );

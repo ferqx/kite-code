@@ -483,7 +483,7 @@ export async function createShellCommandPolicy(input: {
     powerShell?: PowerShellClassification;
     /** Literal operands and operators alone do not confer permission. */
     readExpression?: LiteralRead;
-    discardedSearch?: readonly string[];
+    discardedRead?: readonly string[];
     officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
   }>;
 }> {
@@ -632,11 +632,9 @@ export async function createShellCommandPolicy(input: {
           // This one host-owned variable is only a candidate for the packaged
           // OfficeCLI proof. It is never a general literal or process grant.
           const sole = tree.rootNode.childCount === 1 ? tree.rootNode.firstChild : null;
-          // Recognize only a standalone Bash search with a literal null sink.
-          // Keep redirections out of the generic read-only command path.
-          const discardedSearch =
-            process.platform === 'win32' &&
-            input.windowsRead &&
+          // Only a single verified read may discard its stdout. The Windows
+          // query worker supports this form solely for the pinned search tool.
+          const discardedRead =
             !tree.rootNode.hasError &&
             sole?.type === 'redirected_statement' &&
             sole.childCount === 2 &&
@@ -644,7 +642,8 @@ export async function createShellCommandPolicy(input: {
             sole.lastChild?.type === 'file_redirect' &&
             /^1?>[ \t]*\/dev\/null$/u.test(sole.lastChild.text) &&
             commands.length === 1 &&
-            /^(rg|rg\.exe)$/u.test(exact[0]?.[0] ?? '')
+            (process.platform !== 'win32' ||
+              (input.windowsRead && /^(rg|rg\.exe)$/u.test(exact[0]?.[0] ?? '')))
               ? exact[0]
               : undefined;
           const officeCliConfiguredAlias =
@@ -668,7 +667,7 @@ export async function createShellCommandPolicy(input: {
             hardDenied,
             ...(hazards.length ? { hazards } : {}),
             ...(expression ? { readExpression: expression } : {}),
-            ...(discardedSearch ? { discardedSearch } : {}),
+            ...(discardedRead ? { discardedRead } : {}),
             ...(officeCli ? { officeCli } : {}),
           };
           if (command.length <= 8192)

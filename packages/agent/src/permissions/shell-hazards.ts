@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { gitQuery } from './git-read';
+import { gitQuery, gitVerbOffset } from './git-read';
 
 import type { Hazard, ShellAction, ShellRisk } from './shell-risk-types';
 
@@ -86,7 +86,8 @@ export function collectHazards(
     }
   }
   if (program === 'git') {
-    let i = 0;
+    const offset = gitVerbOffset(args);
+    let i = offset;
     while (args[i]?.startsWith('-'))
       i += ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env'].includes(
         args[i]!,
@@ -130,7 +131,7 @@ export function collectHazards(
       (verb === 'remote' && ['set-url', 'add'].includes(tail[0] ?? ''))
     )
       add('security_change');
-    if (i > 0 || (verb === 'clean' && flags.some((v) => /^-[a-zA-Z]*[xX]/u.test(v))))
+    if (i > offset || (verb === 'clean' && flags.some((v) => /^-[a-zA-Z]*[xX]/u.test(v))))
       for (const action of actions.slice(start)) action.unbound = true;
     return;
   }
