@@ -33,6 +33,26 @@ export function NativeShellSettings({
   const [facts, setFacts] = useState<NativeShellSettingsFacts>();
   const [needsRead, setNeedsRead] = useState(false);
   const reportError = useErrorFeedback();
+  const [enabled, setEnabled] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function enableGuard() {
+    setInstalling(true);
+    setFailed(false);
+    try {
+      const result = await bridge.request({
+        method: 'settings.general.sandbox.enable',
+        generation,
+      });
+      if (!result || !('kind' in result) || result.kind !== 'settings.general.sandbox')
+        setFailed(true);
+      else setEnabled(result.status === 'ready');
+    } catch {
+      setFailed(true);
+    } finally {
+      setInstalling(false);
+    }
+  }
   const read = useCallback(
     async (preference?: NativeShellPreference) => {
       const result = await bridge.request(
@@ -126,34 +146,50 @@ export function NativeShellSettings({
   }
   const selectedUnavailable = options?.find(({ value }) => value === facts?.preference)?.disabled;
   return (
-    <div className="settings-row" aria-busy={pending || (!facts && !needsRead) || undefined}>
-      <span>
-        <label htmlFor={id}>
-          <strong>{copy('shell')}</strong>
-        </label>
-        <small id={`${id}-hint`}>
-          {copy('shellHint')}
-          {selectedUnavailable && settingsCopy('selectedShellUnavailableChooseAnother')}
-        </small>
-        {!facts && needsRead && (
-          <small role="alert">{settingsCopy('cannotLoadTerminalSettingsReload')}</small>
+    <>
+      <div className="settings-row" aria-busy={pending || (!facts && !needsRead) || undefined}>
+        <span>
+          <label htmlFor={id}>
+            <strong>{copy('shell')}</strong>
+          </label>
+          <small id={`${id}-hint`}>
+            {copy('shellHint')}
+            {selectedUnavailable && settingsCopy('selectedShellUnavailableChooseAnother')}
+          </small>
+          {!facts && needsRead && (
+            <small role="alert">{settingsCopy('cannotLoadTerminalSettingsReload')}</small>
+          )}
+        </span>
+        {!facts && needsRead ? (
+          <DesktopButton type="button" variant="outline" onClick={refresh}>
+            {copy('reload')}
+          </DesktopButton>
+        ) : (
+          <NativeSettingsSelect
+            id={id}
+            aria-label={copy('shell')}
+            aria-describedby={`${id}-hint`}
+            disabled={!facts}
+            value={facts?.preference ?? 'loading'}
+            options={options ?? [{ value: 'loading', label: copy('loading') }]}
+            onValueChange={(value) => void save(value)}
+          />
         )}
-      </span>
-      {!facts && needsRead ? (
-        <DesktopButton type="button" variant="outline" onClick={refresh}>
-          {copy('reload')}
+      </div>
+      <div className="settings-row">
+        <span>
+          <strong>{settingsCopy('sandboxGuard')}</strong>
+          {failed && <small role="alert">{settingsCopy('sandboxGuardFailed')}</small>}
+        </span>
+        <DesktopButton
+          type="button"
+          variant="outline"
+          disabled={installing}
+          onClick={() => void enableGuard()}
+        >
+          {settingsCopy(enabled ? 'sandboxGuardEnabled' : 'sandboxGuardEnable')}
         </DesktopButton>
-      ) : (
-        <NativeSettingsSelect
-          id={id}
-          aria-label={copy('shell')}
-          aria-describedby={`${id}-hint`}
-          disabled={!facts}
-          value={facts?.preference ?? 'loading'}
-          options={options ?? [{ value: 'loading', label: copy('loading') }]}
-          onValueChange={(value) => void save(value)}
-        />
-      )}
-    </div>
+      </div>
+    </>
   );
 }

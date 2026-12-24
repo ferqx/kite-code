@@ -7,7 +7,7 @@ import { createRuntime, type RuntimeOptions } from '@kite-ai/agent';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
-import { createPermissionManagement } from '../../src/permission-management';
+import { createPermissionManagement, effectiveMode } from '../../src/permission-management';
 
 async function expectCode(work: Promise<unknown>, code: string) {
   let actual: unknown;
@@ -775,3 +775,12 @@ test.skipIf(process.platform === 'win32')(
     }
   },
 );
+
+test('unavailable guard suspends saved and default Auto without changing manual or Full', () => {
+  for (const state of ['offer', 'hidden'] as const) {
+    expect(effectiveMode('auto', state)).toBe('accept_edits');
+    expect(effectiveMode('full', state)).toBe('full');
+    expect(effectiveMode('accept_edits', state)).toBe('accept_edits');
+  }
+  expect(effectiveMode('auto', 'ready')).toBe('auto');
+});

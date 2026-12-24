@@ -1122,3 +1122,38 @@ test('only the registered image generator skips routine review after trust and h
     expect(result.check).toBeUndefined();
   }
 });
+
+test('manual fallback requires approval for workspace effects without granting Full', async () => {
+  const capability = {
+    kind: 'job',
+    definitionId: 'shell.command',
+    definitionVersion: '1',
+  } as const;
+  const permissions = createPermissionPolicy({
+    readPolicy: () => ({
+      mode: 'accept_edits',
+      manualApproval: true,
+      workspaceTrust: true,
+      revision: 'guard-off',
+      allowed: [capability],
+    }),
+    describeCapability: () => ({
+      ...capability,
+      revision: 'current',
+      hardAllowed: true,
+      safeRead: false,
+      effects: ['process'],
+      executionScope: { filesystem: 'workspace_write', network: 'none' },
+    }),
+  });
+  const decision = await permissions.authorize({
+    ...capability,
+    sessionId: 's',
+    runId: 'r',
+    executionId: 'e',
+    input: { command: 'tool' },
+    signal: new AbortController().signal,
+  });
+  expect(decision).toMatchObject({ allowed: false, reason: 'approval_required' });
+  expect(decision.approval?.options?.map((option) => option.kind)).toEqual(['once']);
+});

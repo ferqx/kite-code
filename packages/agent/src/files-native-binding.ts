@@ -67,6 +67,15 @@ export function processLoopback(address: { address: string; port: number }) {
     throw Error('invalid_loopback_endpoint');
   return load().processLoopback(address.address, address.port);
 }
+export async function windowsGuardStatus(): Promise<'ready' | 'hidden' | 'offer'> {
+  if (process.platform !== 'win32') return 'ready';
+  try {
+    const value = await load().guardStatus?.();
+    return value === 2 ? 'ready' : value === 0 ? 'offer' : 'hidden';
+  } catch {
+    return 'hidden';
+  }
+}
 export function consoleDigest(name: string) {
   return load().consoleDigest?.(name);
 }
@@ -76,6 +85,7 @@ export function consoleExecution() {
   return new Execution();
 }
 interface Binding {
+  guardStatus?(): Promise<number>;
   consoleDigest?(name: string): string | null;
   ConsoleExecution?: new () => {
     stop(): void;
@@ -103,6 +113,7 @@ interface Binding {
       inspectedEntries: number;
       directoryEntries: number;
       leasedObjects: number;
+      networkGuard: boolean;
       resourceHandles: number;
       profileMs: number;
       grantMs: number;

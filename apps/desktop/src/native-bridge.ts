@@ -1088,6 +1088,9 @@ export type NativeRequest =
       expectedStoreId: string;
       enabled: boolean;
     }
+  | { method: 'settings.general.sandbox.read'; generation: number }
+  | { method: 'settings.general.sandbox.dismiss'; generation: number }
+  | { method: 'settings.general.sandbox.enable'; generation: number }
   | { method: 'settings.general.shell.read'; generation: number }
   | { method: 'settings.general.fileApplications.read'; generation: number }
   | { method: 'settings.general.worktree.read'; generation: number }
@@ -1587,6 +1590,7 @@ export type NativeRequest =
       commandId: string;
     };
 export type NativeResult =
+  | { kind: 'settings.general.sandbox'; status: 'ready' | 'hidden' | 'offer' }
   | {
       kind: 'interaction.admission';
       commandId: string;

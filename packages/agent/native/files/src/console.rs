@@ -24,6 +24,7 @@ pub struct ConsoleResult {
     pub inspected_entries: u32,
     pub directory_entries: u32,
     pub leased_objects: u32,
+    pub network_guard: bool,
     pub resource_handles: u32,
     pub profile_ms: f64,
     pub grant_ms: f64,
@@ -108,6 +109,7 @@ impl Task for Execution {
             inspected_entries: value.inspected_entries as u32,
             directory_entries: value.directory_entries as u32,
             leased_objects: value.leased_objects as u32,
+            network_guard: s.network_guard,
             resource_handles: value.resource_handles as u32,
             profile_ms: s.profile.as_secs_f64() * 1000.,
             grant_ms: s.grant.as_secs_f64() * 1000.,
@@ -166,4 +168,20 @@ impl ConsoleExecution {
             stop: self.stop.clone(),
         }))
     }
+}
+
+pub struct GuardStatus;
+impl Task for GuardStatus {
+    type Output = u32;
+    type JsValue = u32;
+    fn compute(&mut self) -> Result<u32> {
+        Ok(kite_process_sandbox::guard_status())
+    }
+    fn resolve(&mut self, _: Env, value: u32) -> Result<u32> {
+        Ok(value)
+    }
+}
+#[napi]
+pub fn guard_status() -> AsyncTask<GuardStatus> {
+    AsyncTask::new(GuardStatus)
 }

@@ -1,3 +1,5 @@
+mod guard_setup;
+mod guard_service;
 mod isolated_node;
 mod project_store;
 use base64::Engine;
@@ -30,6 +32,9 @@ use kite_windows_runner::baseline::require_windows_10_22h2_or_later;
 
 fn main() {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    if arguments.len() == 1 && arguments[0].starts_with("--guard-") {
+        std::process::exit(guard_setup::run(&arguments[0]))
+    }
     let exit = if arguments == ["--appcontainer-node"] || arguments == ["--appcontainer-python"] {
         match require_windows_10_22h2_or_later()
             .and_then(|_| isolated_node::run(arguments[0] == "--appcontainer-python"))

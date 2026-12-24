@@ -18,6 +18,8 @@ mod backend;
 mod streams;
 #[cfg(windows)]
 pub mod system_image;
+#[cfg(windows)]
+pub use kite_windows_runner::network_guard::status as guard_status;
 pub use streams::{Chunk, Stream, Streams};
 pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,6 +59,7 @@ pub struct Counts {
 }
 #[derive(Default, Debug)]
 pub struct Stages {
+    pub network_guard: bool,
     pub verify: Duration,
     pub profile: Duration,
     pub grant: Duration,

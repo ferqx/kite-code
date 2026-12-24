@@ -679,6 +679,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               inspectedEntries: 2309,
               directoryEntries: 2308,
               leasedObjects: 2313,
+              ...(process.env.KITE_EXPECT_GUARD === '1' ? { networkGuard: true } : {}),
               resourceHandles: 2317,
               cleanupConfirmed: true,
             },

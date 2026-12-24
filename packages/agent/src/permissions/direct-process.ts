@@ -426,6 +426,7 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
           details: {
             exitCode: result.code,
             cleanupConfirmed: true,
+            networkGuard: result.networkGuard,
             mappedBytes: size,
             mappedFiles: bytes.length,
             inspectedEntries: result.inspectedEntries,

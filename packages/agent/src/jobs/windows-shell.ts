@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { release } from 'node:os';
@@ -184,24 +185,7 @@ export async function windowsShellAssets(
   shell: string;
   windows: WindowsShellBackend & { stateRoot: string };
 }> {
-  if (process.platform !== 'win32' || !import.meta.url.endsWith('.js'))
-    throw Error('windows_shell_asset_unavailable');
-  const module = dirname(fileURLToPath(import.meta.url));
-  const root = join(
-    basename(module) === 'jobs' ? dirname(module) : module,
-    'platform/process/windows-shell',
-  );
-  const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
-  if (
-    manifest.protocol !== protocol ||
-    manifest.runtime !== 'windows-restricted-token' ||
-    Object.keys(manifest.files).sort().join(',') !== 'kite-windows-runner.exe,ktipc.dll'
-  )
-    throw Error('windows_shell_asset_invalid');
-  verifyWindowsBaseline(manifest.minimumWindowsVersion, release());
-  const runner = join(root, 'kite-windows-runner.exe');
-  for (const [file, hash] of Object.entries(manifest.files))
-    if (digest(join(root, file)) !== hash) throw Error('windows_shell_asset_changed');
+  const { runner, root } = runnerAsset();
   const powerShellAssets = async (gitExecutable?: string) => {
     const powerShell = await discoverPreferredWindowsPowerShell();
     if (gitExecutable) {
@@ -1262,4 +1246,41 @@ export function enableWindowsShellDiagnostics(stateRoot: string) {
       throw error;
     }
   });
+}
+
+function runnerAsset() {
+  if (process.platform !== 'win32' || !import.meta.url.endsWith('.js'))
+    throw Error('windows_shell_asset_unavailable');
+  const module = dirname(fileURLToPath(import.meta.url));
+  const root = join(
+    basename(module) === 'jobs' ? dirname(module) : module,
+    'platform/process/windows-shell',
+  );
+  const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+  if (
+    manifest.protocol !== protocol ||
+    manifest.runtime !== 'windows-restricted-token' ||
+    Object.keys(manifest.files).sort().join(',') !== 'kite-windows-runner.exe,ktipc.dll'
+  )
+    throw Error('windows_shell_asset_invalid');
+  verifyWindowsBaseline(manifest.minimumWindowsVersion, release());
+  const runner = join(root, 'kite-windows-runner.exe');
+  for (const [file, hash] of Object.entries(manifest.files))
+    if (digest(join(root, file)) !== hash) throw Error('windows_shell_asset_changed');
+  return { runner, root };
+}
+
+export function windowsSandboxGuard(action: 'dismiss' | 'enable' | 'status' | 'remove') {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return Promise.resolve(1);
+  const result = new Promise<number>((resolve) => {
+    const { runner } = runnerAsset();
+    const child = spawn(runner, [`--guard-${action}`], {
+      cwd: dirname(runner),
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.once('error', () => resolve(1));
+    child.once('exit', (code) => resolve(code ?? 1));
+  }).catch(() => 1);
+  return result;
 }

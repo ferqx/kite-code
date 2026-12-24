@@ -1664,3 +1664,5 @@ Service 按当前工作区将包内 Skill 接入原[知识来源](src/skill-sour
 Windows 默认 Shell 在绑定前检查继承环境的大小。超过 128 项、64 KiB 或单值 16384 字符时，[环境选择](src/windows-shell-environment.ts)仅保留系统路径、运行时、语言、证书、代理和受管资产变量。保留项仍超限则由原校验拒绝。自定义宿主配置不自动裁剪，运行失败不重放。
 
 运行绑定为受管 Shell 输入提供当前附件解析。访问必须追溯到同一会话内的原始工具、活动 Run 及选中上下文。宿主验证文件身份后才向隔离进程提供文本，模型不直接授予文件权限。
+
+Windows [权限管理](src/permission-management.ts)在默认值、会话读取和切换 Auto 前核实当前用户的沙箱就绪状态。旧 Auto 在不可用时暂按请求批准处理，[授权](src/permission-configuration.ts)使用同次观测抑制普通工作区写入免审。显式 Full 不变。见[Windows 服务](../../docs/active/windows-shell-sandbox.md#可选网络防护服务)。

@@ -102,6 +102,36 @@ jobs:
       - if: runner.os == 'macOS'
         name: Verify the selected Node interpreter and its runtime linkage
         run: otool -L "$(node -p process.execPath)"
+      - name: Install and recover the network guard on disposable Windows hosts
+        id: guard
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && !cancelled() && steps.shell_assets.outcome == 'success'
+        shell: pwsh
+        run: |
+          if (Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) { throw 'unexpected existing service' }
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
+          if ($LASTEXITCODE -ne 0) { throw 'guard installation failed' }
+          'installed=true' >> $env:GITHUB_OUTPUT
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-dismiss
+          if ($LASTEXITCODE -ne 0) { throw 'dismiss failed' }
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+          if ($LASTEXITCODE -eq 0) { throw 'installation must not imply user opt-in' }
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-enable
+          if ($LASTEXITCODE -ne 0) { throw 'opt-in failed' }
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+          if ($LASTEXITCODE -ne 0) { throw 'no WFP lease' }
+          Stop-Service KiteSandboxGuard
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+          if ($LASTEXITCODE -eq 0) { throw 'stopped service reported ready' }
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
+          if ($LASTEXITCODE -ne 0) { throw 'guard restart failed' }
+          $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'KiteSandboxGuard', 'In')
+          try {
+            $pipe.Connect(2000)
+            $reader = [System.IO.BinaryReader]::new($pipe)
+            if ($reader.ReadBytes(16).Length -ne 16) { throw 'no lease identity' }
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+            if ($LASTEXITCODE -ne 0) { throw 'parallel lease unavailable' }
+          } finally { $pipe.Dispose() }
       - name: Native Auto sandbox and loopback lifecycle
         run: >-
           bun test --parallel=1 --max-concurrency=1 --timeout=90000
@@ -111,6 +141,8 @@ jobs:
           packages/agent/test/isolated/permissions/text-sandbox.test.ts
           apps/service/test/isolated/sandbox-javascript.test.ts
       - name: Windows Auto Shell dispatch
+        env:
+          KITE_EXPECT_GUARD: ${{ steps.guard.outputs.installed == 'true' && '1' || '0' }}
         if: runner.os == 'Windows' && !cancelled() && steps.shell_assets.outcome == 'success'
         run: >-
           bun test --parallel=1 --max-concurrency=1 --timeout=90000
@@ -205,6 +237,12 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.vfs_runtime.outputs.projfs == 'enabled' }}
         working-directory: native/windows-sandbox-runner
         run: cargo test --locked --features projfs-probe --test projected_files
+      - name: Remove the temporary Windows service
+        if: always() && steps.guard.outputs.installed == 'true'
+        shell: pwsh
+        run: |
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-delete
+          if ($LASTEXITCODE -ne 0 -or (Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) -or (Test-Path "$env:ProgramFiles/KiteSandboxGuard.exe")) { throw 'guard cleanup unknown' }
       - name: Manual formal qualification against the original diagnostic packet
         if: always() && github.event_name == 'workflow_dispatch'
         run: >-

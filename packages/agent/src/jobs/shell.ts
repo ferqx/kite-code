@@ -33,6 +33,7 @@ import {
   shellProcessEvidenceEnded,
 } from './shell-process-evidence';
 
+export { windowsGuardStatus } from '../files-native-binding';
 export type { MacosHostPaths } from './host-preparation';
 export {
   decodeLinuxShellProcessEvidence,
@@ -61,6 +62,7 @@ export { verifyWindowsPowerShell } from './windows-powershell';
 export {
   createWindowsShellJob,
   enableWindowsShellDiagnostics,
+  windowsSandboxGuard,
   windowsShellAssets,
 } from './windows-shell';
 

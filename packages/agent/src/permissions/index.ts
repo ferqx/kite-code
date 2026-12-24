@@ -39,6 +39,7 @@ export interface CapabilityIdentity {
   readonly definitionVersion: string;
 }
 export interface PermissionPolicySnapshot {
+  readonly manualApproval?: true;
   readonly mode: PermissionMode;
   readonly workspaceTrust: boolean;
   readonly revision: string;
@@ -336,6 +337,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
     .update(
       JSON.stringify({
         policy: [
+          ...(policy.manualApproval ? ['manual-approval'] : []),
           policy.revision,
           policy.mode,
           policy.workspaceTrust,
@@ -838,7 +840,9 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         !nativeUserProcessJob &&
         (safeRead ||
           description.internalRecordOnly === true ||
-          (policy.mode === 'accept_edits' && (workspaceEdit || scopedWorkspace)))
+          (policy.mode === 'accept_edits' &&
+            !policy.manualApproval &&
+            (workspaceEdit || scopedWorkspace)))
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
       // Trusted adapters can prove a direct operation. Anything else needs a

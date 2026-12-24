@@ -261,8 +261,11 @@ export function createDefaultPermissionConfiguration(options: {
     const physical = unavailableWorkspace === undefined;
     // Independent reads within this decision only. Drain every reader before
     // releasing the binding and keep the previous error precedence.
+    let manualApproval = false;
     const [modeRead, bindingRead, projectRead] = await Promise.allSettled([
-      managed.readMode(original),
+      managed.readMode(original, (available) => {
+        manualApproval = !available;
+      }),
       physical ? resolveDecisionRoot(policyRuntime, request) : undefined,
       physical || isWorktreeExit(request)
         ? managed.readTrust({
@@ -310,6 +313,7 @@ export function createDefaultPermissionConfiguration(options: {
     ] as const;
     return {
       mode: mode.mode,
+      ...(manualApproval && mode.mode === 'accept_edits' ? { manualApproval: true as const } : {}),
       workspaceTrust: trusted,
       controlReads,
       allowed,
@@ -350,6 +354,7 @@ export function createDefaultPermissionConfiguration(options: {
           ),
       ),
       mode: current.mode,
+      manualApproval: current.manualApproval,
       workspaceTrust: current.workspaceTrust && injected.workspaceTrust,
       revision: createHash('sha256')
         .update(JSON.stringify([current.revision, injected.revision]))
