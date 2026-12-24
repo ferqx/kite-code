@@ -29,14 +29,23 @@ fn main() {
     let mode = args[1].as_str();
     if mode == "assets" {
         // Inherit the Job pipes. Opening a new NUL device is a separate permission.
-        let status = Command::new(env::current_exe().unwrap())
+        use std::io::Read;
+        let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut worker = Command::new(env::current_exe().unwrap())
             .arg("read-selected")
             .args(&args[2..])
-            .status()
+            .arg(service.local_addr().unwrap().to_string())
+            .spawn()
             .unwrap();
+        let (mut peer, _) = service.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut reply = String::new();
+        peer.read_to_string(&mut reply).unwrap();
+        let status = worker.wait().unwrap();
         if !status.success() {
             exit(43)
         }
+        println!("{reply}");
         return;
     }
     if mode == "read-selected" {
@@ -74,12 +83,18 @@ fn main() {
         {
             exit(44)
         }
-        println!(
+        use std::io::Write;
+        let mut peer =
+            std::net::TcpStream::connect_timeout(&args[4].parse().unwrap(), Duration::from_secs(2))
+                .unwrap();
+        write!(
+            peer,
             "{}|{}|{}",
             env::current_dir().unwrap().display(),
             fs::read_to_string(selected).unwrap(),
             fs::read_to_string(dir.join(route)).unwrap()
-        );
+        )
+        .unwrap();
         return;
     }
     if mode == "streams" {

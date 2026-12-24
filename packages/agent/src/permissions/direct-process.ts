@@ -441,6 +441,14 @@ async function execute(
             mappedBytes: size,
             mappedFiles: bytes.length,
             inspectedEntries: result.inspectedEntries,
+            ...(plan.original
+              ? {
+                  directoryEntries:
+                    result.directoryEntries + (base === cwd ? 0 : plan.original.files.length),
+                  leasedObjects: result.leasedObjects,
+                  resourceHandles: result.resourceHandles,
+                }
+              : {}),
             elapsedMs: performance.now() - started,
             profileMs: result.profileMs,
             grantMs: result.grantMs,
@@ -459,6 +467,8 @@ async function execute(
     const confirmed = [
       'process_cancelled',
       'cancelled_before_spawn',
+      'directory_limit',
+      'directory_scope_denied',
       'process_timeout',
       'result_empty',
       'unadmitted_result',

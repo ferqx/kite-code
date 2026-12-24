@@ -71,6 +71,9 @@ pub struct Completion {
     pub stderr: Vec<u8>,
     pub output: Option<Vec<u8>>,
     pub inspected_entries: usize,
+    pub directory_entries: usize,
+    pub leased_objects: usize,
+    pub resource_handles: usize,
     pub stages: Stages,
 }
 pub fn execute(
@@ -212,6 +215,9 @@ fn capture(
         output,
         stages,
         inspected_entries: 0,
+        directory_entries: 0,
+        leased_objects: 0,
+        resource_handles: 0,
     })
 }
 
@@ -369,6 +375,11 @@ pub fn execute_original(
                 None,
             )?;
             result.inspected_entries = inspected;
+            result.directory_entries = files.len() - entries.len();
+            result.leased_objects = files.len();
+            // Root anchor, selected leases, pinned intermediate directories and optional system image.
+            result.resource_handles =
+                1 + files.len() + parents.len() + usize::from(system.is_some());
             Ok(result)
         },
     )

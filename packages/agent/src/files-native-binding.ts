@@ -101,6 +101,9 @@ interface Binding {
       stderr: Buffer;
       output?: Buffer;
       inspectedEntries: number;
+      directoryEntries: number;
+      leasedObjects: number;
+      resourceHandles: number;
       profileMs: number;
       grantMs: number;
       revokeMs: number;

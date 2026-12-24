@@ -1,6 +1,13 @@
 import { dlopen, ptr } from 'bun:ffi';
 import { expect, test } from 'bun:test';
-import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
@@ -387,8 +394,18 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             });
             const command = commands[index++];
             if (command !== undefined) {
-              if (command === projectCommand) beforeWorker = workspaceSecurity();
-              if (commands[index - 2] === projectCommand) afterWorker = workspaceSecurity();
+              if (command === projectCommand) {
+                // Scope this large sibling set to the original-directory dispatch.
+                for (let n = 256; n < 2304; n++)
+                  writeFileSync(join(nested, 'sibling-' + n), 'unselected', { flag: 'wx' });
+                expect(readdirSync(nested)).toHaveLength(2305);
+                beforeWorker = workspaceSecurity();
+              }
+              if (commands[index - 2] === projectCommand) {
+                afterWorker = workspaceSecurity();
+                expect(readdirSync(nested)).toHaveLength(2305);
+                for (let n = 256; n < 2304; n++) unlinkSync(join(nested, 'sibling-' + n));
+              }
               if (command === local && commands[index - 2] === local) {
                 verifyPrivateView();
                 writeFileSync(join(view, 'route'), 'second.dat');
@@ -660,6 +677,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               mappedFiles: 0,
               mappedBytes: 0,
               inspectedEntries: 149,
+              directoryEntries: 148,
+              leasedObjects: 153,
+              resourceHandles: 157,
               cleanupConfirmed: true,
             },
           });

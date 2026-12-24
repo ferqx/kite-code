@@ -237,6 +237,7 @@ impl<'a> ReadLease<'a> {
         };
         for (index, (file, executable)) in files.iter().enumerate() {
             if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                lease.finish()?;
                 return Err("cancelled_before_spawn".into());
             }
             if present(file, profile)? {
