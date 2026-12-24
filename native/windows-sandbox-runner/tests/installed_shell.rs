@@ -17,8 +17,9 @@ use windows::{
         Security::{
             CreateRestrictedToken, CreateWellKnownSid, GetTokenInformation, SetTokenInformation,
             TokenElevation, TokenIntegrityLevel, WinMediumLabelSid, DISABLE_MAX_PRIVILEGE,
-            LUA_TOKEN, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, TOKEN_DUPLICATE,
-            TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+            LUA_TOKEN, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT,
+            TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL,
+            TOKEN_QUERY,
         },
         System::Threading::{
             CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
@@ -34,7 +35,7 @@ fn standard_user() -> HANDLE {
         let mut current = HANDLE::default();
         OpenProcessToken(
             GetCurrentProcess(),
-            TOKEN_QUERY | TOKEN_DUPLICATE,
+            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY,
             &mut current,
         )
         .unwrap();
