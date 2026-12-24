@@ -70,6 +70,81 @@ fn guest() {
     }
     std::process::exit(code)
 }
+fn owner(port: u16, process: HANDLE) {
+    use windows::Win32::{
+        NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+        },
+        System::Threading::GetProcessId,
+    };
+    let mut table = vec![0u32; 65536];
+    let mut bytes = (table.len() * 4) as u32;
+    unsafe {
+        assert_eq!(
+            GetExtendedTcpTable(
+                Some(table.as_mut_ptr().cast()),
+                &mut bytes,
+                false,
+                2,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0
+            ),
+            0
+        );
+        let count = table[0] as usize;
+        assert!(count * std::mem::size_of::<MIB_TCPROW_OWNER_PID>() + 4 <= bytes as usize);
+        let rows =
+            std::slice::from_raw_parts(table[1..].as_ptr().cast::<MIB_TCPROW_OWNER_PID>(), count);
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|r| {
+                u16::from_be(r.dwLocalPort as u16) == port
+                    && (r.dwLocalAddr == 0 || r.dwLocalAddr.to_ne_bytes() == [127, 0, 0, 1])
+            })
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].dwOwningPid, GetProcessId(process));
+        assert_ne!(matches[0].dwLocalAddr, 0);
+    }
+}
+fn independent(profile: &Profile, exe: &str, cwd: &str, addr: std::net::SocketAddr) -> u32 {
+    let mut env = offline_environment(cwd).unwrap();
+    env.insert("SERVICE".into(), addr.to_string());
+    let mut block = Vec::new();
+    for (k, v) in env {
+        block.extend(format!("{k}={v}\0").encode_utf16());
+    }
+    block.push(0);
+    let (stdin, _w) = pipe().unwrap();
+    let (_r, out) = pipe().unwrap();
+    let (_e, err) = pipe().unwrap();
+    let streams = [
+        HANDLE(stdin.as_raw_handle()),
+        HANDLE(out.as_raw_handle()),
+        HANDLE(err.as_raw_handle()),
+    ];
+    for h in streams {
+        unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) }.unwrap();
+    }
+    let raw = job::create_job(1).unwrap();
+    let _owner = unsafe { OwnedHandle::from_raw_handle(raw.0) };
+    let child = Launch {
+        image: exe,
+        command_line: &format!("{} --exact peer --ignored --nocapture", quote_argument(exe)),
+        cwd,
+        environment: &block,
+        streams,
+    }
+    .start(raw, Identity::Container(profile))
+    .unwrap();
+    assert_eq!(
+        unsafe { WaitForSingleObject(child.process_handle(), 5000) },
+        WAIT_OBJECT_0
+    );
+    let code = job::child_exit_code(child.process_handle()).unwrap();
+    assert!(job::terminate_job_and_confirm(raw, 5000).confirmed());
+    code
+}
 fn sample(
     profile: &Profile,
     root: &Path,
@@ -142,9 +217,24 @@ fn sample(
     assert!(port >= 1024);
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let mut live = selected.map(|(rules, other)| {
+        owner(port,child.process_handle());
         let filters = block_except(profile, good.local_addr().unwrap().port(), port);
-        assert!(rules.change(true));
         rules.active = true;
+        assert!(rules.change(true));
+        let same=independent(profile,&exe,&text(&cwd),addr);
+        let other_root=std::env::temp_dir().join(other.name());
+        fs::create_dir(&other_root).unwrap();
+        for dir in ["bin","work","data"]{fs::create_dir(other_root.join(dir)).unwrap();}
+        let other_exe=other_root.join("bin/peer.exe");
+        fs::copy(std::env::current_exe().unwrap(),&other_exe).unwrap();
+        let mut lease=StrictAppContainerAclLease::resources(other,&text(&other_root.join("bin")),&text(&other_root.join("data")),&text(&other_root.join("work")),false).unwrap();
+        let foreign=independent(other,&text(&other_exe),&text(&other_root.join("work")),addr);
+        lease.finish().unwrap();
+        fs::remove_dir_all(other_root).unwrap();
+        owner(port,child.process_handle());
+        println!("live listener owner verified; independent Job shared SID exit={same}, distinct SID exit={foreign}");
+        assert_eq!(same,0);
+        assert_eq!(foreign,7);
         (filters, rules, other)
     });
     writer.write_all(&[1]).unwrap();
