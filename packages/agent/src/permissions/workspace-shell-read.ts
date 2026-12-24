@@ -399,6 +399,30 @@ function jsonQuery(ctx: ReadContext, args: string[]) {
     .join(' ');
 }
 
+// No option parsing or evaluation. Keep the same small literal grammar for
+// admission and execution, including exact placeholder arity.
+function literalOutput(name: string, args: readonly string[]) {
+  if (name === 'echo') {
+    if (args[0]?.startsWith('-') || args.some((a) => a.includes('\\'))) return;
+    return args.join(' ') + '\n';
+  }
+  const [format, ...values] = args;
+  if (
+    name !== 'printf' ||
+    !format ||
+    format.startsWith('-') ||
+    /[%\\]/u.test(format.replace(/%%|%s|\\[nt]/gu, ''))
+  )
+    return;
+  let pos = 0;
+  const text = format.replace(/%%|%s|\\[nt]/gu, (token) => {
+    if (token === '%s') return values[pos++] ?? '';
+    if (token === '%%') return '%';
+    return token === '\\n' ? '\n' : '\t';
+  });
+  return pos === values.length ? text : undefined;
+}
+
 function leaf(ctx: ReadContext, argv: readonly string[]) {
   const [raw, ...args] = argv;
   const name = process.platform === 'win32' ? raw?.replace(/^(git|rg)\.exe$/, '$1') : raw;
@@ -414,19 +438,7 @@ function leaf(ctx: ReadContext, argv: readonly string[]) {
         !local(ctx, args[1]!, false, true)
       )
         return;
-    } else if (name === 'echo') {
-      // Builtin and external echo differ on options and escape expansion.
-      if (args[0]?.startsWith('-') || args.some((a) => a.includes('\\'))) return;
-    } else {
-      const [format, ...values] = args;
-      if (
-        !format ||
-        format.startsWith('-') ||
-        /[%\\]/u.test(format.replace(/%%|%s|\\[nt]/gu, '')) ||
-        (format.match(/%%|%s/gu)?.filter((v) => v === '%s').length ?? 0) !== values.length
-      )
-        return;
-    }
+    } else if (literalOutput(name, args) === undefined) return;
     if (process.platform === 'win32') {
       if (
         name === 'test' ||
@@ -568,6 +580,13 @@ export function windowsQuery(
   discard = false,
 ) {
   const [program, ...args] = argv;
+  if (!discard && (program === 'printf' || program === 'echo')) {
+    const output = literalOutput(program, args);
+    if (output === undefined || /[\u2018-\u201f\0]/u.test(output)) return;
+    // The read-only worker already sets Console.OutputEncoding to UTF-8.
+    // Quote a single data argument. No user script is sent to PowerShell.
+    return { command: "[Console]::Write('" + output.replaceAll("'", "''") + "')" };
+  }
   const search = program === 'rg' || program === 'rg.exe';
   const query =
     search && rg && readOnlyRipgrepPaths(args)

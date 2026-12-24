@@ -36,7 +36,7 @@ Windows 10 22H2 x64 是最低目标。当前 Windows Auto 未达到 macOS Auto �
 
 无资源等待、无审批且当前策略直接允许的内置只读 Shell 可在各自的 Tool 和 Job 授权后直接提交。提交事务仍核对权限版本，Job 独立判定运行范围，进程启动仍由 Windows Runner 执行。
 
-Windows Git Shell 的 Auto 隔离入口只执行已核定、无需启动 Bash 的操作。可证明的工作区 Git 和 rg 查询复用已有的受限 PowerShell 工作进程，仅对已绑定的程序和字面参数生成调用，不传入用户的 Bash 源码。需要 Bash 解释器时，实际 Job 固定本机 Git for Windows 的原装 Bash。非 Full 下即使是 `date +%A` 也需本人单次确认实际文件和网络范围。危险分类保留原装进程提示，模型审批和旧窄授权均不能替代。拒绝、缺少授权或宿主已提升时不启动。下列旧审核和副本试验只记录当时的行为。
+Windows Git Shell 的 Auto 隔离入口只执行已核定、无需启动 Bash 的操作。可证明的工作区 Git 和 rg 查询及无重定向的字面 echo 和 printf 复用已有的受限 PowerShell 工作进程，仅对已绑定的程序和字面参数生成调用，不传入用户的 Bash 源码。需要 Bash 解释器时，实际 Job 固定本机 Git for Windows 的原装 Bash。非 Full 下即使是 `date +%A` 也需本人单次确认实际文件和网络范围。危险分类保留原装进程提示，模型审批和旧窄授权均不能替代。拒绝、缺少授权或宿主已提升时不启动。下列旧审核和副本试验只记录当时的行为。
 
 2026-12-07，Windows x64／Bun 1.4.4，以受控审核模型和真实 Service／SQLite／Shell 串行运行 [原装 Git Shell](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)与[受限 Git Bash 和 PowerShell](../../apps/service/test/isolated/windows-shell-auto.test.ts)，四例通过。原装完整范围在等待审核时零派发，批准后向隔离目录准确写入一次，确认清理。高风险、严重风险和超时均无人工卡及未授权效果。受限只读查询、工作区范围和请求批准模式按原回归观察。本轮未重建正式安装制品。
 

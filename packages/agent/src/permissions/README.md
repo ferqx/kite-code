@@ -12,7 +12,7 @@ Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。
 
 [受限文本计划](text-sandbox.ts)交给[统一直接执行入口](direct-process.ts)，使用 [Rust 字面量编译](../../native/files/src/sandbox.rs)和 Files 的原生排他发布。只接受可信 Auto 默认离线工作区的单个根目录新文件。权限摘要绑定目标、内容、执行根对象和保护路径，派发重新核对。执行引用 workspace_text 代表无进程的文件操作，失败不转为解释器执行。旧原生模块缺少编译入口时沿用原策略。[双方言回归](../../test/isolated/permissions/text-sandbox.test.ts)
 
-原装 Git Shell 的只读 Git 和 rg 处理采用[完整的字面参数计划](workspace-shell-read.ts)。只允许已核验的查询，按每段固定可执行文件、参数、操作符和受限工作进程身份。任一段需要 Bash 时整条命令按原装权限处理。历史受限 Git Bash 含 Git 的受支持只读列表由[工作区只读规划](workspace-shell-read.ts)拆为至多 16 段，逐段绑定工具，不提高 Git 的进程上限。PowerShell 只拆分受支持的独立顶层 Git 和查询语句。固定 JSON 字段查询由宿主识别，macOS 用固定程序核对文件身份并读取，Windows Git Bash 用受限 cat 读取后在宿主投影字段，不执行输入中的 JavaScript。
+原装 Git Shell 的只读 Git、rg 及字面输出处理采用[完整的字面参数计划](workspace-shell-read.ts)。只允许已核验的查询，按每段固定可执行文件、参数、操作符和受限工作进程身份。无重定向的 echo 和 printf 只接受下述已有字面量语法。将核实后的文本作为单一数据参数送往只读进程的 UTF-8 标准输出。任一段需要 Bash 时整条命令按原装权限处理。历史受限 Git Bash 含 Git 的受支持只读列表由[工作区只读规划](workspace-shell-read.ts)拆为至多 16 段，逐段绑定工具，不提高 Git 的进程上限。PowerShell 只拆分受支持的独立顶层 Git 和查询语句。固定 JSON 字段查询由宿主识别，macOS 用固定程序核对文件身份并读取，Windows Git Bash 用受限 cat 读取后在宿主投影字段，不执行输入中的 JavaScript。
 
 [能力映射](capabilities.ts)将 `builtin.visualize` 的 `visualize` 首版限定为会话内部记录写入。它不授予文件写入或网络访问，也不作为通用只读工具下放给子任务。[交互计划中的使用范围](../business/planning/README.md)由原登记身份和本轮约束共同决定。
 

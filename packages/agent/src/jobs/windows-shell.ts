@@ -367,7 +367,7 @@ export async function createWindowsShellJob(
   );
   if (input.kind !== 'native-git-bash' || !input.trustedWorkerLaunch) return regular;
   const owners = new WeakMap<JobHandle, JobDefinition>();
-  // Only the typed worktree phase and host-built read-only Git/rg argv use this
+  // Only the typed worktree phase and host-built read-only operations use this
   // worker. A user script or failed Bash invocation is never sent to PowerShell.
   return {
     ...regular,

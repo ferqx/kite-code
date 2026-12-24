@@ -532,6 +532,24 @@ test('Windows installed Git and bundled rg receive only the approved literal arg
   expect(windowsQuery(['rg', 'x'], git, undefined)).toBeUndefined();
 });
 
+test('read-only Windows output preserves the literal Bash subset and exact line endings', () => {
+  const output = (...argv: string[]) => windowsQuery(argv, undefined, undefined)?.command;
+  expect(output('printf', 'literal')).toBe("[Console]::Write('literal')");
+  expect(output('printf', '%s\\t%%\\n', '中文')).toBe("[Console]::Write('中文\t%\n')");
+  expect(output('printf', '%s', "it's $HOME")).toBe("[Console]::Write('it''s $HOME')");
+  expect(output('echo', 'one', 'two')).toBe("[Console]::Write('one two\n')");
+  for (const args of [
+    ['printf', '-v', 'a'],
+    ['printf', '%d', '1'],
+    ['printf', '%s'],
+    ['printf', 'extra', 'value'],
+    ['printf', '\\x41'],
+    ['echo', '-n', 'a'],
+    ['echo', '\u2019'],
+  ])
+    expect(output(...args)).toBeUndefined();
+});
+
 test('Windows list planning binds every read and rejects partial sequences', () => {
   const a = { argv: ['git', 'status'] },
     b = { argv: ['rg', 'needle'] };

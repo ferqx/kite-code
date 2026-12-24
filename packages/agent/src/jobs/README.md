@@ -172,7 +172,7 @@ Runner 以非交互、无 Profile 方式直接启动 PowerShell。脚本经所�
 
 Runner 从 PowerShell AST 识别独立命令，再按实际 Job 内的命令解析确认原生应用。原生应用的非零码进入原 Job 回执。固定内置 `rg` 的单条调用也显式传递 `$LASTEXITCODE`。未捕获的命令找不到和应用启动异常分别返回 127 和 126，并记录原错误类型及消息。复合脚本和动态调用可检查 `$LASTEXITCODE` 并显式决定退出状态。成品继续按原 Job 的成功终态归档。见 [Windows Job 回归](../../test/isolated/jobs/windows-shell.test.ts)和[文件交付](../business/output-collection.README.md)。
 
-默认 Windows Git Shell 仅对已核实的工作区只读 Git 和 rg 参数使用固定程序。受限 PowerShell 工作进程调用同一安装的 Git 或随包 rg，不解释 Bash 源码。查询范围与工作进程摘要进入授权，实际任务核对只读范围。其余 Bash 脚本仍按完整安装授权。历史受限 Git Bash 含 Git 或 JSON 提取的只读序列和受支持的 PowerShell Git 组合由 [分段适配器](../permissions/windows-read-pair.ts) 按单个逻辑 Job 顺序执行。每段确认退出并清理后再启动下一段，`&&` 遇到非零退出跳过依赖步骤，`;` 允许普通非零退出后继续。取消、派发未确认或清理未知时不追加执行。
+默认 Windows Git Shell 仅对已核实的工作区只读 Git 和 rg 参数使用固定程序。受限 PowerShell 工作进程调用同一安装的 Git 或随包 rg，也可直接写出核实的字面文本，不解释 Bash 源码。查询范围与工作进程摘要进入授权，实际任务核对只读范围。其余 Bash 脚本仍按完整安装授权。历史受限 Git Bash 含 Git 或 JSON 提取的只读序列和受支持的 PowerShell Git 组合由 [分段适配器](../permissions/windows-read-pair.ts) 按单个逻辑 Job 顺序执行。每段确认退出并清理后再启动下一段，`&&` 遇到非零退出跳过依赖步骤，`;` 允许普通非零退出后继续。取消、派发未确认或清理未知时不追加执行。
 
 Windows Git Bash 为固定查询或受管工作树准备 PowerShell 时，同一进程内的并发与后续 Run 共用首次成功的版本探测。探测失败可重试，启动工作树进程前仍核对原可执行文件和依赖。桌面端更换版本后可重新打开 Shell 设置或重启 Service。
 
