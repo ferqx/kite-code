@@ -102,9 +102,32 @@ impl Catalog<'_> {
     fn active(&self) -> bool {
         !self.closed && !self.cancel.load(Ordering::Acquire)
     }
-    // Reopen one component at a time. Each parent denies delete-sharing
-    // until its child is open. First observation binds identity and length,
-    // including names returned by enumeration before a later content read.
+    // The caller pins the parent while opening a child. Both direct lookups
+    // and directory scans record the same identity for a Windows name.
+    fn child(&mut self, path: &Path, dir: bool) -> Option<(VerifiedHandle, Item)> {
+        let name = path.file_name()?.to_str()?;
+        if !directory_member(name) {
+            return None;
+        }
+        let handle = inspect(path, dir, LIMIT).ok()?;
+        let attrs = handle.file.metadata().ok()?.file_attributes();
+        if attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT).0
+            != 0
+            || !canonical_name(&handle, name)
+        {
+            return None;
+        }
+        let item = Item {
+            id: handle.identity,
+            size: if dir { 0 } else { handle.length },
+            dir,
+        };
+        let key = PathBuf::from(path.to_str()?.to_ascii_lowercase());
+        if *self.seen.entry(key).or_insert(item) != item {
+            return None;
+        }
+        Some((handle, item))
+    }
     fn open(&mut self, relative: &str) -> Option<(VerifiedHandle, Item)> {
         if !self.active()
             || relative.is_empty()
@@ -126,62 +149,44 @@ impl Catalog<'_> {
         let mut names = relative.split('\\').peekable();
         while let Some(name) = names.next() {
             path.push(name);
-            let meta = path.symlink_metadata().ok()?;
-            let dir = meta.is_dir();
-            if (!dir && names.peek().is_some())
-                || meta.file_attributes()
-                    & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT)
-                        .0
-                    != 0
-            {
-                return None;
-            }
-            let handle = inspect(&path, dir, LIMIT).ok()?;
-            if !canonical_name(&handle, name) {
-                return None;
-            }
-            let item = Item {
-                id: handle.identity,
-                size: if dir { 0 } else { handle.length },
-                dir,
-            };
-            if *self.seen.entry(path.clone()).or_insert(item) != item {
-                return None;
-            }
             if names.peek().is_none() {
-                return Some((handle, item));
+                let dir = path.symlink_metadata().ok()?.is_dir();
+                return self.child(&path, dir);
             }
-            parents.push(handle);
+            parents.push(self.child(&path, true)?.0);
         }
         None
     }
     fn enumerate(&mut self, relative: &str, pattern: PCWSTR) -> Option<Page> {
         let parent = Path::new(relative);
         let mut items = Vec::new();
-        let mut add = |view: &mut Self, name: &str| {
-            let filename = wide(name);
-            if !pattern.is_null()
-                && !unsafe { (view.api.matches)(PCWSTR(filename.as_ptr()), pattern) }.as_bool()
-            {
-                return;
-            }
-            let full = parent.join(name);
-            if let Some((_, item)) = full.to_str().and_then(|s| view.open(s)) {
-                items.push((filename, item));
-            }
+        let api = self.api;
+        let matches = |name: &[u16]| {
+            pattern.is_null() || unsafe { (api.matches)(PCWSTR(name.as_ptr()), pattern) }.as_bool()
         };
         if self.selection.iter().any(|s| parent.starts_with(s)) {
             let (_pin, item) = self.open(relative)?;
             if !item.dir {
                 return None;
             }
+            // One pinned parent per scan. Open only the matching leaf and
+            // discard its handle as soon as ownership and identity are known.
             for entry in fs::read_dir(self.root.join(parent)).ok()? {
                 if !self.active() {
                     return None;
                 }
-                let name = entry.ok()?.file_name();
-                if let Some(leaf) = name.to_str() {
-                    add(self, leaf);
+                let entry = entry.ok()?;
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                let filename = wide(name);
+                if !matches(&filename) {
+                    continue;
+                }
+                let dir = entry.file_type().ok()?.is_dir();
+                if let Some((_, item)) = self.child(&entry.path(), dir) {
+                    items.push((filename, item));
                 }
             }
         } else {
@@ -199,7 +204,14 @@ impl Catalog<'_> {
                 })
                 .collect::<HashSet<_>>();
             for name in children {
-                add(self, &name);
+                let filename = wide(&name);
+                if !matches(&filename) {
+                    continue;
+                }
+                let full = parent.join(name);
+                if let Some((_, item)) = full.to_str().and_then(|s| self.open(s)) {
+                    items.push((filename, item));
+                }
             }
         }
         items.sort_unstable_by(|(a, _), (b, _)| unsafe {

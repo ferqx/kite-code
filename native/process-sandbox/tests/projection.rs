@@ -114,6 +114,14 @@ fn projected_private_view_in_appcontainer() {
             cancel,
         )
     };
+    let source_acl = || {
+        [live.clone(), live.join("route"), live.join("item00010")].map(|file| {
+            kite_windows_runner::acl::snapshot_dacl(file.to_str().unwrap())
+                .unwrap()
+                .descriptor
+        })
+    };
+    let before = source_acl();
     for interrupt in [true, false] {
         let cancel = AtomicBool::new(false);
         let started = Instant::now();
@@ -148,6 +156,7 @@ fn projected_private_view_in_appcontainer() {
             assert_eq!(done.mapped_files, 3);
             assert_eq!(done.mapped_bytes, route.len() + 5 + 2 * 1024 * 1024 + 13);
         });
+        assert_eq!(source_acl(), before);
         for dir in [&control, &temp] {
             assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
         }
@@ -157,6 +166,6 @@ fn projected_private_view_in_appcontainer() {
     assert_eq!(fs::read(live.join(route)).unwrap(), b"added");
     assert!(!live.join("another").exists());
     private_dir::verify(&checked_file(&live, true, 0).unwrap(), true).unwrap();
-    private_dir::verify(&checked_file(&live.join("route"), false, 64).unwrap(), true).unwrap();
+    assert_eq!(fs::read(live.join("route")).unwrap(), route.as_bytes());
     fs::remove_dir_all(&base).unwrap();
 }
