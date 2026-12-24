@@ -603,3 +603,36 @@ test('grouped literal arguments are solely eligible for isolated file selection'
   }
   expect((await policy.classify('{ rm -rf /; }')).hardDenied).toBe('shell_critical_system_removal');
 });
+
+test('Git Bash retains POSIX system paths and Windows volume roots under a drive cwd', async () => {
+  const policy = await createShellCommandPolicy({
+    cwd: 'D:/a/project',
+    shellExecutable: 'bash.exe',
+  });
+  for (const command of [
+    'rm -rf /',
+    '{ rm -rf /; }',
+    '(rm -f /etc/hosts)',
+    'cd /etc && rm -f hosts',
+    'env -C /etc rm -f hosts',
+    'rm -rf D:/',
+    'rm -rf ../../',
+  ]) {
+    expect((await policy.classify(command)).hardDenied, command).toBe(
+      'shell_critical_system_removal',
+    );
+  }
+  expect((await policy.classify('git -C / clean -fdx')).hardDenied).toBe(
+    'shell_critical_system_git_destruction',
+  );
+  const systemDrive = await createShellCommandPolicy({
+    cwd: 'C:/project',
+    shellExecutable: 'bash.exe',
+  });
+  expect((await systemDrive.classify('cd / && rm -rf Windows')).hardDenied).toBe(
+    'shell_critical_system_removal',
+  );
+  for (const command of ['rm -rf ./build', 'rm -rf /tmp/project', 'rm -rf D:/a/project/out']) {
+    expect((await policy.classify(command)).hardDenied, command).toBeNull();
+  }
+});

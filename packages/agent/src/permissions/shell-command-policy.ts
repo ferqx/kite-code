@@ -224,6 +224,7 @@ function pathAt(value: string, cwd: string): string {
 }
 function critical(value: string): boolean {
   const normalized = value.replace(/\\/gu, '/').toLowerCase().replace(/\/$/u, '') || '/';
+  if (/^[a-z]:$/u.test(normalized)) return true;
   return [
     '/',
     '/etc',
@@ -276,7 +277,12 @@ function dangerous(words: readonly string[], cwd: string): string | null {
 
 /** Keep possible literal directories; a failed or conditional cd can retain its caller's cwd. */
 function scanTree(root: Node, cwd: string, parser: Parser, depth: number): string | null {
-  const stack = [{ node: root, directories: new Set([cwd]) }];
+  // Git Bash can interpret rooted paths in either namespace. Keep the
+  // Windows cwd alongside the POSIX spelling, including across cd and env.
+  const origins = new Set([cwd]);
+  if (windowsDirectory(cwd))
+    origins.add(cwd.startsWith('//') ? posix.resolve(cwd) : '/' + cwd.replace(':', ''));
+  const stack = [{ node: root, directories: origins }];
   const isolated = new Set([
     'subshell',
     'command_substitution',

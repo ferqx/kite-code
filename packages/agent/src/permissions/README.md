@@ -198,7 +198,7 @@ Windows Git Shell 的原装进程以当前 Windows 用户身份执行并逐次�
 
 Shell 工厂通过本包既有 `@kite-ai/agent/jobs/shell` 与 `/shell` 公共入口装配，保留 Job 的独立构建和资产位置。这里用包内相对导入会使 Bun splitting 将 supervisor 定位函数提升到根共享 chunk，破坏基于 `import.meta.url` 的原相对路径；真实源码树外制品测试已证此失败。保留 public entry，而非增加资产回退或放宽校验。
 
-默认普通 Shell 不再自动添加路径保护，风险材料读取也不因 Profile/config/运行资产位置额外拒绝；仍仅捕获原 Workspace 内有限直接脚本并核资产身份，现有非常危险系统命令兜底保持。自定义可信 host 显式指定的 `protectedRoots` 和 `protectedFiles` 仍限制审核材料读取，受保护脚本不向审核模型提供正文。[脚本读取回归](../../test/isolated/permissions/shell-review-paths.test.ts)同时覆盖普通文件和工作区外文件。`protectedRoots` 只接受目录；可缺失或正常轮换的私有认证名称独立经 `protectedFiles` 交给同一 Jobs 边界，既不读取秘密正文，也不改变授权或恢复语义。macOS 核父目录身份并在 Seatbelt 持续拒绝准确名称。
+默认普通 Shell 不再自动添加路径保护，风险材料读取也不因 Profile/config/运行资产位置额外拒绝；仍仅捕获原 Workspace 内有限直接脚本并核资产身份，[关键系统操作拒绝](shell-command-policy.ts)在 Windows 盘符工作目录中也保留 Git Bash 的 POSIX 根和关键绝对路径，并核对盘符根目录。自定义可信 host 显式指定的 `protectedRoots` 和 `protectedFiles` 仍限制审核材料读取，受保护脚本不向审核模型提供正文。[脚本读取回归](../../test/isolated/permissions/shell-review-paths.test.ts)同时覆盖普通文件和工作区外文件。`protectedRoots` 只接受目录；可缺失或正常轮换的私有认证名称独立经 `protectedFiles` 交给同一 Jobs 边界，既不读取秘密正文，也不改变授权或恢复语义。macOS 核父目录身份并在 Seatbelt 持续拒绝准确名称。
 
 macOS 普通 Shell 将启动目录与写入范围独立传给 Seatbelt。受限写入仍以可信会话当前的工作区或已选工作树为根，并保留原任务专属临时目录；命令的工作目录不改变这个授权根。已核准的 Full、读取范围及网络范围保持不变。
 
