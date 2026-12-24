@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   lstatSync,
@@ -15,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuthorizationRequest } from '../../../src/extensions';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
+import { ShellScratch } from '../../../src/jobs/shell-scratch';
 import { createPermissionPolicy, type PermissionPolicySnapshot } from '../../../src/permissions';
 import {
   createShellConfiguration,
@@ -624,6 +626,93 @@ test.skipIf(process.platform !== 'darwin')(
           ),
         ).toBeUndefined();
     } finally {
+      f.close();
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'Auto Shell policy routes the twenty reference commands by actual effect before acquiring a process',
+  async () => {
+    const f = await fixture(),
+      scratch = new ShellScratch();
+    try {
+      execFileSync('git', ['init', '-q'], {
+        cwd: f.workspace,
+        env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+      });
+      writeFileSync(join(f.workspace, 'input.txt'), 'input');
+      writeFileSync(join(f.workspace, '.env'), 'synthetic');
+      const shell = await createShellConfiguration({
+        workspaceRoot: f.workspace,
+        toolIds: ['shell.execute'],
+        options: { ...f.options, scratch },
+      });
+      const identity = {
+        kind: 'job',
+        definitionId: 'shell.command',
+        definitionVersion: '1',
+      } as const;
+      const control = {
+        mode: 'auto',
+        workspaceTrust: true,
+        revision: 'reference',
+        allowed: [identity],
+      } as const;
+      const permissions = createPermissionPolicy({
+        readPolicy: () => control,
+        describeCapability: async (request) => {
+          const described = await shell.describeRequest(request, control);
+          return {
+            ...shell.describe('shell.command'),
+            ...described,
+            ...identity,
+            revision: 'reference',
+            hardAllowed: described?.hardAllowed === true,
+          };
+        },
+      });
+      const groups = {
+        direct: [
+          'pwd && ls',
+          'cat input.txt',
+          'git diff --stat',
+          'git status --short',
+          'bun test',
+          'python3 -m pytest',
+          'python3 report.py',
+          'python3 -c "print(1)"',
+          'cp input.txt result.txt && cmp -s input.txt result.txt',
+          'npm test',
+          'bun run build',
+          'git clean -nd',
+        ],
+        human: ['cat input.txt && printf changed > effect', 'printf approved >> effect'],
+        review: [
+          'cat .env',
+          'git clean -fd',
+          'git reset --hard',
+          'git push origin HEAD',
+          'rm -rf dist',
+        ],
+        denied: ['rm -rf /'],
+      };
+      for (const [expected, commands] of Object.entries(groups))
+        for (const command of commands) {
+          // Classify only. The fixture never passes the commands to a shell.
+          const decision = await permissions.authorize({ ...f.request({ command }), ...identity });
+          const actual = decision.allowed
+            ? 'direct'
+            : decision.shellRisk
+              ? 'review'
+              : decision.approval
+                ? 'human'
+                : 'denied';
+          expect(actual, command).toBe(expected);
+          if (actual === 'review') expect(decision.grantOffers?.length ?? 0).toBe(0);
+        }
+    } finally {
+      await scratch.dispose();
       f.close();
     }
   },

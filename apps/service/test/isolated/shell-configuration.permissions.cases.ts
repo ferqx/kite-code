@@ -55,9 +55,15 @@ int main(void) {
         await f.submit();
         await f.approve('shell.command', 'approve-build');
         await f.runtime.waitForCommand('work', { timeoutMs: 20000 });
-        const jobs = (await f.store.listExecutions('s')).filter(
-          (e) => e.definitionId === 'shell.command',
-        );
+        // The foreground wait can return a still-running compiler on a cold host.
+        const jobs = await until(async () => {
+          const rows = (await f.store.listExecutions('s')).filter(
+            (e) => e.definitionId === 'shell.command',
+          );
+          return rows.some((row) => ['planned', 'dispatching', 'running'].includes(row.status))
+            ? undefined
+            : rows;
+        });
         expect(
           jobs.map((j) => j.status),
           JSON.stringify(jobs.map((j) => j.result)),

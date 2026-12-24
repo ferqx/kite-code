@@ -7,7 +7,10 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { candidate, probe } from '../../fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
 
@@ -70,16 +73,17 @@ test.skipIf(!['darwin'].includes(process.platform))(
         const call = shell
           ? shellCalls === 1
             ? {
-                name: 'shell_execute',
+                name: 'exec_command',
                 input: {
-                  command: 'printf default-shell; printf default-stderr >&2',
+                  wait_ms: 5000,
+                  cmd: 'printf default-shell; printf default-stderr >&2',
                 },
               }
             : null
           : fileCalls === 1
             ? {
                 name: 'write_file',
-                input: { path: 'neighbor.txt', base: null, content: 'ordinary 😀\r\n' },
+                input: { path: 'neighbor.txt', content: 'ordinary 😀\r\n' },
               }
             : fileCalls === 2
               ? { name: 'read_file', input: { path: 'neighbor.txt' } }
@@ -115,24 +119,15 @@ test.skipIf(!['darwin'].includes(process.platform))(
       const closed = await probe(built, 'put', home);
       expect(closed.exit).not.toBe(0);
       expect(closed.stderr).toContain('native_smoke_gate_closed');
-      const config = (tools: { id: string; definitionVersion: string }[]) =>
-        JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              baseURL: `${provider.url.href}v1`,
-            },
-          ],
-          tools,
-        });
-      const configPath = userConfiguration.path;
-      writeFileSync(configPath, config([{ id: 'shell.execute', definitionVersion: '1' }]), {
-        mode: 0o600,
-      });
       const b = built.bundle;
+      const selectTools = (tools: string[]) => {
+        writeFileSync(
+          userConfiguration.path,
+          JSON.stringify(localModelConfiguration(`${provider.url.href}v1`, { id: 'fixed', tools })),
+          { mode: 0o600 },
+        );
+      };
+      selectTools(['shell.execute', 'shell.read', 'shell.stop']);
       service = await launchPairedService({
         spawnChild: userConfiguration.spawnChild,
         profile,
@@ -144,8 +139,8 @@ test.skipIf(!['darwin'].includes(process.platform))(
         runtimeProtection: { kind: 'terminal.candidate', root: b.root, manifestSha256: b.digest },
         requiredCapabilities: ['sessions', 'commands', 'history', 'permission_controls'],
       });
-      const client = service.client,
-        storeId = service.bootstrap.storeId!;
+      const client = service.client;
+      const storeId = service.bootstrap.storeId!;
       if (process.platform === 'darwin') {
         const facts = await client.getHostStatus();
         expect(facts.execution.shell).toMatchObject({
@@ -167,13 +162,26 @@ test.skipIf(!['darwin'].includes(process.platform))(
         name: 'owned',
         rootUri: pathToFileURL(root).href,
       });
-      await client.createSession({
-        expectedStoreId: storeId,
-        commandId: 'create',
-        sessionId: 's',
-        workspaceId: 'w',
-        title: 'optional',
-      });
+      // A session freezes its tool catalogue. Select a fresh one for each
+      // configuration without replacing the host, workspace or Store.
+      const createSession = async (sessionId: string) => {
+        await client.createSession({
+          expectedStoreId: storeId,
+          commandId: `create-${sessionId}`,
+          sessionId,
+          workspaceId: 'w',
+          title: 'optional',
+        });
+        const mode = await client.getPermissionMode(sessionId, { storeId });
+        await client.setPermissionMode(sessionId, {
+          expectedStoreId: storeId,
+          commandId: `full-${sessionId}`,
+          mode: 'full',
+          makeDefault: false,
+          ifRevision: mode.revision,
+          ifDefaultRevision: mode.defaultRevision,
+        });
+      };
       const trust = await client.getWorkspaceTrust('w', { storeId });
       await client.setWorkspaceTrust('w', {
         expectedStoreId: storeId,
@@ -183,15 +191,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
         externalReadScopeDigest: trust.externalReadScopeDigest,
         ifRevision: trust.revision,
       });
-      const mode = await client.getPermissionMode('s', { storeId });
-      await client.setPermissionMode('s', {
-        expectedStoreId: storeId,
-        commandId: 'full',
-        mode: 'full',
-        makeDefault: false,
-        ifRevision: mode.revision,
-        ifDefaultRevision: mode.defaultRevision,
-      });
+      await createSession('s');
       await client.startRun('s', {
         kind: 'run.start',
         expectedStoreId: storeId,
@@ -258,15 +258,9 @@ test.skipIf(!['darwin'].includes(process.platform))(
         ).toHaveLength(0);
       }
       expect(existsSync(join(root, 'neighbor.txt'))).toBe(false);
-      writeFileSync(
-        configPath,
-        config([
-          { id: 'files.read', definitionVersion: '5' },
-          { id: 'files.write', definitionVersion: '3' },
-        ]),
-        { mode: 0o600 },
-      );
-      await client.startRun('s', {
+      selectTools(['files.read', 'files.write']);
+      await createSession('ordinary');
+      await client.startRun('ordinary', {
         kind: 'run.start',
         expectedStoreId: storeId,
         commandId: 'ordinary',
@@ -277,6 +271,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
         run = id ? await client.getRun(id) : null;
       const ordinaryDeadline = Date.now() + 15000;
       while (!run || run.isActive) {
+        if (command.status === 'rejected') throw Error(JSON.stringify(command.receipt));
         if (Date.now() > ordinaryDeadline) throw Error('ordinary_deadline');
         await Bun.sleep(10);
         command = await client.getCommand('ordinary');
@@ -302,8 +297,9 @@ test.skipIf(!['darwin'].includes(process.platform))(
       expect(
         ordinaryMessages.slice(ordinaryInput + 1).filter((row) => row.role === 'tool'),
       ).toHaveLength(2);
-      writeFileSync(configPath, config([]), { mode: 0o600 });
-      await client.startRun('s', {
+      selectTools([]);
+      await createSession('chat');
+      await client.startRun('chat', {
         kind: 'run.start',
         expectedStoreId: storeId,
         commandId: 'chat',
@@ -314,6 +310,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
         chatId = runId(chatCommand.receipt),
         chat = chatId ? await client.getRun(chatId) : null;
       while (!chat || chat.isActive) {
+        if (chatCommand.status === 'rejected') throw Error(JSON.stringify(chatCommand.receipt));
         if (Date.now() > chatDeadline) throw Error('chat_deadline');
         await Bun.sleep(10);
         chatCommand = await client.getCommand('chat');

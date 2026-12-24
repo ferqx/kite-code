@@ -4,7 +4,7 @@
 use kite_process_sandbox::{Children, Invocation, Network, Outcome, Resources};
 use kite_windows_runner::{private_dir, resource_handle::inspect};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::{Read, Write},
     mem::size_of,
@@ -25,6 +25,7 @@ struct Catalog {
     source: PathBuf,
     files: BTreeMap<String, ((u64, u64), i64)>,
     positions: HashMap<u128, usize>,
+    cached: HashSet<String>,
     bytes: usize,
     reads: usize,
     enumerated: usize,
@@ -118,13 +119,19 @@ unsafe extern "system" fn placeholder(data: *const PRJ_CALLBACK_DATA) -> HRESULT
         ..Default::default()
     };
     info.VersionInfo.ContentID[0] = 1;
-    PrjWritePlaceholderInfo(
+    if let Err(e) = PrjWritePlaceholderInfo(
         data.NamespaceVirtualizationContext,
         data.FilePathName,
         &info,
         size_of::<PRJ_PLACEHOLDER_INFO>() as u32,
-    )
-    .map_or_else(|e| e.code(), |_| OK)
+    ) {
+        return e.code();
+    }
+    let Some(mut view) = catalog(data) else {
+        return ERROR;
+    };
+    view.cached.insert(leaf);
+    OK
 }
 unsafe extern "system" fn hydrate(
     data: *const PRJ_CALLBACK_DATA,
@@ -212,6 +219,7 @@ fn projected_private_view_in_appcontainer() {
         source: source.clone(),
         files: BTreeMap::new(),
         positions: HashMap::new(),
+        cached: HashSet::new(),
         bytes: 0,
         reads: 0,
         enumerated: 0,
@@ -269,20 +277,36 @@ fn projected_private_view_in_appcontainer() {
         },
         &view,
     );
-    drop(mount);
     let elapsed = start.elapsed();
     resources.close().unwrap();
+    // The Job has stopped and its grant has been revoked. Retire the catalogue
+    // first, then evict only the placeholders we created while ProjFS is live.
+    // Recursively listing a disconnected virtualization root fails with 369.
+    let cached = {
+        let mut state = catalog.lock().unwrap();
+        state.files.clear();
+        std::mem::take(&mut state.cached)
+    };
+    for leaf in cached {
+        let name: Vec<_> = leaf.encode_utf16().chain([0]).collect();
+        unsafe { PrjDeleteFile(mount.0, PCWSTR(name.as_ptr()), PRJ_UPDATE_NONE, None) }
+            .unwrap_or_else(|e| panic!("evict {leaf}: {e}"));
+    }
+    drop(mount);
     let observed = catalog.into_inner().unwrap();
     println!(
         "Projection enumeration {} files, hydrated {} files, {} bytes, elapsed {elapsed:?}",
         observed.enumerated, observed.reads, observed.bytes
     );
-    fs::remove_dir_all(root).unwrap();
     let receipt = result.unwrap();
     println!(
         "Projection Job {:?}, ACL grant {:?}, revoke {:?}",
         receipt.outcome, receipt.stages.grant, receipt.stages.revoke
     );
+    fs::remove_dir(&view).expect("remove empty projection root");
+    fs::remove_dir_all(source).unwrap();
+    fs::remove_dir(&root).unwrap();
+    assert!(!root.exists());
     assert_eq!(receipt.outcome, Outcome::Exit(0));
     assert!(observed.enumerated >= 2049);
     assert_eq!((observed.reads, observed.bytes), (2, 9));
