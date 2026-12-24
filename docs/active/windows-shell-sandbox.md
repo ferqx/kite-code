@@ -14,7 +14,13 @@ Auto 只对已识别的危险 Shell Job 判断任务授权。原装 Git Bash 的
 
 [普通权限宿主验证](../../native/windows-sandbox-runner/tests/installed_shell.rs)只在托管测试机上显式运行，使用 Windows 受限用户令牌和中等完整性级别，启动前与实际派发时均要求系统报告未提升。安装路径与依赖、拒绝提升权限、一次授权、取消与恢复由[原装 Job](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)和[实际 Service](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)核对。
 
-提交 `15b1cc516` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51607891386/job/159512522583) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51607891386/job/159512523001) 上分别跑了提升和普通权限两组。主机拒绝继承提升权限。普通权限下核实了原安装 `usr/bin/bash.exe`、`/etc/profile`、`cygpath`、`printf | tr`、Git、授权后实际写入、拒绝后零派发、取消时进程树和监听端口关闭、冷重开无重放。两组均检查实际 Service 和 SQLite，确认固定 Git 与 rg 查询无审批卡、无 Git 安装副本。独立目录下的制品诊断保留真实只读 Job、标准输出摘要和关闭证明。托管机使用同一用户的降权令牌，未覆盖 Windows 客户端的交互式 UAC。
+提交 `1c69e51a3` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703459) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703426) 验证了当前 Auto。每台普通用户宿主的 6 条普通命令均未请求模型审批或人工确认。其中 2 条由只读工作进程完成，另外 4 条使用原装 Bash，覆盖日期输出、追加文本、原安装内的管道和 PowerShell 删除预演。预演在两台主机上各续读一次，核实同一会话只有一个 Job、输出包含目标文件名、退出码为零且文件保留。
+
+每台的 8 条危险命令各请求一次审核。真实 Service 通过回环地址调用测试提供方，审批响应由夹具预设，审批记录落入 SQLite。批准的删除只执行一次，拒绝的复合命令、cmd 和 PowerShell 删除、越界写入与追加均未派发。一次无效答复终止执行，只有一次明确请求本人判断，人工拒绝后文件保留。提升权限宿主不能启动原装 Bash。此组用例验证审批路径和实际副作用，不衡量线上模型的判断准确率。
+
+同一提交在两台主机上都通过网络防护失联停机、服务恢复、[动态目录](../../native/process-sandbox/tests/projection.rs)、诊断和临时服务清理。每台列出 12,103 个条目，按需映射 3 个文件。另行验证的两种受限控制台任务合计 40 条，均正常退出并确认清理，没有额外审批卡。两台作业均仅在独立的正式资格检查返回 `default_effectful_platform_not_qualified`。
+
+此前提交 `15b1cc516` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51607891386/job/159512522583) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51607891386/job/159512523001) 上分别跑了提升和普通权限两组。主机拒绝继承提升权限。普通权限下核实了原安装 `usr/bin/bash.exe`、`/etc/profile`、`cygpath`、`printf | tr`、Git、授权后实际写入、拒绝后零派发、取消时进程树和监听端口关闭、冷重开无重放。两组均检查实际 Service 和 SQLite，确认固定 Git 与 rg 查询无审批卡、无 Git 安装副本。独立目录下的制品诊断保留真实只读 Job、标准输出摘要和关闭证明。托管机使用同一用户的降权令牌，未覆盖 Windows 客户端的交互式 UAC。
 
 [平台核验范围](../plans/2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)区分默认 Shell 派发、容器内目录视图与桌面系统验收。
 
