@@ -25,14 +25,12 @@ export async function runCLIProcess(
     cwd?: string;
   } = {},
 ): Promise<number> {
-  const argv = input.argv ?? process.argv.slice(2);
-  const interactive = process.platform === 'win32' && process.stdin.isTTY && process.stderr.isTTY;
-  if (argv[0] === 'sandbox') {
-    const action = argv[1];
+  const args = parseCLIArguments(input.argv ?? process.argv.slice(2));
+  if (args.kind === 'sandbox') {
+    const { action } = args;
     if (
-      argv.length !== 2 ||
-      (action !== 'status' && action !== 'enable' && action !== 'remove') ||
-      (action !== 'status' && !interactive)
+      process.platform !== 'win32' ||
+      (action !== 'status' && (!process.stdin.isTTY || !process.stderr.isTTY))
     ) {
       process.stderr.write(
         'kite sandbox status | enable | remove (interactive Windows terminal)\n',
@@ -52,7 +50,6 @@ export async function runCLIProcess(
     );
     return code;
   }
-  const args = parseCLIArguments(argv);
   if (args.kind === 'help') {
     if (process.platform === 'win32')
       process.stdout.write('kite sandbox status | enable | remove\n');

@@ -404,22 +404,25 @@ export function createPermissionManagement(options: {
       revision(input.ifDefaultRevision);
       if (!modes.has(input.mode) || typeof input.makeDefault !== 'boolean')
         throw new AgentError('invalid_permission_request');
-      if (
-        input.mode === 'auto' &&
-        (await windowsGuardStatus()) !== 'ready' &&
-        !(await (await runtime(input)).getHostMutation(input))
-      )
-        throw new AgentError('windows_sandbox_required');
       const { session: selected } = await session(input);
       if (selected.id !== selected.rootSessionId) throw new AgentError('group_root_required');
-      return write(input, 'permission.mode', `session:${input.sessionId}`, {
-        scope: 'session',
-        sessionId: input.sessionId,
-        mode: input.mode,
-        ifRevision: input.ifRevision,
-        makeDefault: input.makeDefault,
-        ifDefaultRevision: input.ifDefaultRevision,
-      });
+      return write(
+        input,
+        'permission.mode',
+        `session:${input.sessionId}`,
+        {
+          scope: 'session',
+          sessionId: input.sessionId,
+          mode: input.mode,
+          ifRevision: input.ifRevision,
+          makeDefault: input.makeDefault,
+          ifDefaultRevision: input.ifDefaultRevision,
+        },
+        async () => {
+          if (input.mode === 'auto' && (await windowsGuardStatus()) !== 'ready')
+            throw new AgentError('windows_sandbox_required');
+        },
+      );
     },
     async setTrust(input) {
       revision(input.ifRevision);

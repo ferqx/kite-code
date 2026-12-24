@@ -720,7 +720,7 @@ test('actual paired main work JSON waits through original Tool approval and comp
       for await (const chunk of stream) {
         value += decoder.decode(chunk, { stream: true });
         writeFileSync(path, value);
-        if (approve && !answered && value.includes('Answer approve (once)')) {
+        if (approve && !answered && value.includes('Answer approve (仅此次)')) {
           answered = true;
           child!.stdin.write('approve\n');
           child!.stdin.end();
@@ -813,7 +813,7 @@ test('actual paired main work JSON waits through original Tool approval and comp
     expect(result.run.originStoreId).toBe(f.storeId);
     expect(result.run.sessionId).toBe('s');
     expect(out).toContain('RECOVERED_ORIGINAL_DONE');
-    expect(err).toContain('Answer approve (once)');
+    expect(err).toContain('Answer approve (仅此次)');
     expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('ORIGINAL_EFFECT_ONCE');
     expect(f.calls()).toBe(3);
     expect(f.rows("SELECT count(*) AS n FROM command WHERE id='cli-complete'")).toEqual([{ n: 1 }]);

@@ -9,7 +9,7 @@ use std::{
 use windows::{
     core::w,
     Win32::{
-        Foundation::HANDLE,
+        Foundation::{ERROR_PIPE_BUSY, HANDLE},
         Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT},
         System::{Pipes::*, Services::*},
     },
@@ -37,22 +37,34 @@ pub fn service_pid() -> Option<u32> {
 }
 pub struct Lease {
     pub invocation: String,
-    _file: File,
+    file: File,
+    pid: u32,
 }
 pub fn acquire() -> Option<Lease> {
     let expected = service_pid()?;
-    let mut file = OpenOptions::new()
-        .read(true)
-        .security_qos_flags((SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION).0)
-        .open(r"\\.\pipe\KiteSandboxGuard")
-        .ok()?;
+    let start = Instant::now();
+    let mut file = loop {
+        match OpenOptions::new()
+            .read(true)
+            .security_qos_flags((SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION).0)
+            .open(r"\\.\pipe\KiteSandboxGuard")
+        {
+            Ok(file) => break file,
+            Err(error)
+                if error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32)
+                    && start.elapsed() < Duration::from_millis(500) =>
+            {
+                unsafe { WaitNamedPipeW(PIPE, 50).ok().ok()? };
+            }
+            Err(_) => return None,
+        }
+    };
     let handle = HANDLE(file.as_raw_handle());
     let mut pid = 0;
     unsafe { GetNamedPipeServerProcessId(handle, &mut pid).ok()? };
     if pid != expected || service_pid() != Some(pid) {
         return None;
     }
-    let start = Instant::now();
     let mut bytes = [0; 16];
     loop {
         let mut available = 0;
@@ -68,7 +80,8 @@ pub fn acquire() -> Option<Lease> {
     file.read_exact(&mut bytes).ok()?;
     Some(Lease {
         invocation: format!("kitecode.{:032x}", u128::from_le_bytes(bytes)),
-        _file: file,
+        file,
+        pid,
     })
 }
 
@@ -128,10 +141,30 @@ pub fn remember(value: u32) -> bool {
         result.is_ok()
     }
 }
+// Keep a dedicated, unused identity for liveness only. Recheck the current user,
+// SCM process and the open channel every time. Never pass this identity to a Job.
 pub fn status() -> u32 {
-    match choice() {
-        ENABLED if acquire().is_some() => ENABLED,
-        ENABLED | HIDDEN => HIDDEN,
-        _ => 0,
+    static HEALTH: std::sync::Mutex<Option<Lease>> = std::sync::Mutex::new(None);
+    let Ok(mut health) = HEALTH.lock() else {
+        return HIDDEN;
+    };
+    let selection = choice();
+    if selection != ENABLED {
+        *health = None;
+        return if selection == 0 { 0 } else { HIDDEN };
+    }
+    if let Some(proof) = health.as_ref() {
+        let handle = HANDLE(proof.file.as_raw_handle());
+        if service_pid() == Some(proof.pid)
+            && unsafe { PeekNamedPipe(handle, None, 0, None, None, None) }.is_ok()
+        {
+            return ENABLED;
+        }
+    }
+    *health = acquire();
+    if health.is_some() {
+        ENABLED
+    } else {
+        HIDDEN
     }
 }

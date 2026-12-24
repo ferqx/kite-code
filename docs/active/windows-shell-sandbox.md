@@ -494,3 +494,5 @@ original_console 支持两种只读范围。在一级工作子目录运行显式
 [安装入口](../../native/windows-sandbox-runner/src/guard_setup.rs)仅接受固定动作。当前用户的注册表选择区分未选择、已关闭与已启用。主动启用时才请求安装。宿主读取默认或会话权限时重查个人选择和真实租约，未就绪的 Auto 暂按请求批准处理，保留 Full。安装目标是系统 Program Files 中独占新建的 KiteSandboxGuard.exe，服务以 LocalSystem 运行，SCM 记录固定参数。状态读取要求匹配服务 PID 且取得真实 WFP 租约。旧 managed-network 状态不参与判断。
 
 [服务端](../../native/windows-sandbox-runner/src/guard_service.rs)拒绝远程管道，普通客户端只有读取权。服务生成随机身份并给对应离线 AppContainer 的 IPv4 和 IPv6 连接与接收添加非回环阻断，管道关闭后释放动态 WFP 会话。每个原生控制台 Job 独立持有[租约](../../native/windows-sandbox-runner/src/network_guard.rs)。服务停止时运行中的基础隔离仍独立生效，新控制台请求缺少租约会停止，服务不添加回环豁免，不接受命令、文件、端口或外部 SID。此路径没有开放通用出网或跨身份开发服务访问。服务选择不替代操作授权。
+
+服务健康检查独占一个未执行程序的随机身份。每次权限判断重新核对当前用户选择、SCM 中的进程和管道存活，服务代际变化后重新取证。实际控制台另取独立身份，不能复用健康检查或其他 Job 的文件租约。管道繁忙只在业务进程启动前有限等待，不重试业务命令。

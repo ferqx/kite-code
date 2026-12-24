@@ -61,9 +61,13 @@ pub(super) fn launch(
 ) -> Result<(Outcome, Duration, Duration)> {
     let start = Instant::now();
     use kite_windows_runner::network_guard;
-    let guard = (network_guard::choice() == network_guard::ENABLED).then(network_guard::acquire).flatten();
+    let guard = (network_guard::choice() == network_guard::ENABLED)
+        .then(network_guard::acquire)
+        .flatten();
     #[cfg(not(feature = "native-test"))]
-    if guard.is_none() { return Err("windows_sandbox_required".into()); }
+    if guard.is_none() {
+        return Err("windows_sandbox_required".into());
+    }
     stats.network_guard = guard.is_some();
     let name = match &guard {
         Some(lease) => lease.invocation.clone(),

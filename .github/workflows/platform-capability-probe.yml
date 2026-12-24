@@ -104,10 +104,11 @@ jobs:
         run: otool -L "$(node -p process.execPath)"
       - name: Install and recover the network guard on disposable Windows hosts
         id: guard
-        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && !cancelled() && steps.shell_assets.outcome == 'success'
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'workflow_dispatch' && !cancelled() && steps.shell_assets.outcome == 'success'
         shell: pwsh
         run: |
-          if (Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) { throw 'unexpected existing service' }
+          if ((Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) -or (Test-Path "$env:ProgramFiles/KiteSandboxGuard.exe") -or (Test-Path 'HKCU:/Software/Kite/SandboxGuard')) { throw 'unexpected guard state' }
+          'owned=true' >> $env:GITHUB_OUTPUT
           ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
           if ($LASTEXITCODE -ne 0) { throw 'guard installation failed' }
           'installed=true' >> $env:GITHUB_OUTPUT
@@ -122,6 +123,9 @@ jobs:
           Stop-Service KiteSandboxGuard
           ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
           if ($LASTEXITCODE -eq 0) { throw 'stopped service reported ready' }
+          $env:KITE_EXPECT_GUARD = '0'
+          bun test apps/service/test/isolated/permission-management.test.ts -t 'Windows unavailable sandbox'
+          if ($LASTEXITCODE -ne 0) { throw 'host did not pause Auto' }
           ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
           if ($LASTEXITCODE -ne 0) { throw 'guard restart failed' }
           $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'KiteSandboxGuard', 'In')
@@ -132,6 +136,8 @@ jobs:
             ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
             if ($LASTEXITCODE -ne 0) { throw 'parallel lease unavailable' }
           } finally { $pipe.Dispose() }
+          bun test apps/service/test/isolated/permission-management.test.ts -t 'actual SQLite mode CAS'
+          if ($LASTEXITCODE -ne 0) { throw 'Auto was not available after service recovery' }
       - name: Native Auto sandbox and loopback lifecycle
         run: >-
           bun test --parallel=1 --max-concurrency=1 --timeout=90000
@@ -238,11 +244,20 @@ jobs:
         working-directory: native/windows-sandbox-runner
         run: cargo test --locked --features projfs-probe --test projected_files
       - name: Remove the temporary Windows service
-        if: always() && steps.guard.outputs.installed == 'true'
+        if: always() && runner.os == 'Windows' && runner.environment == 'github-hosted' && steps.guard.outputs.owned == 'true'
         shell: pwsh
         run: |
-          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-delete
-          if ($LASTEXITCODE -ne 0 -or (Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) -or (Test-Path "$env:ProgramFiles/KiteSandboxGuard.exe")) { throw 'guard cleanup unknown' }
+          if (Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) {
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-delete
+            if ($LASTEXITCODE -ne 0) { throw 'guard uninstall failed' }
+          }
+          if (Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) { throw 'guard still registered' }
+          if (Test-Path "$env:ProgramFiles/KiteSandboxGuard.exe") {
+            if ((Get-FileHash "$env:ProgramFiles/KiteSandboxGuard.exe").Hash -ne (Get-FileHash packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe).Hash) { throw 'unknown service image' }
+            Remove-Item -LiteralPath "$env:ProgramFiles/KiteSandboxGuard.exe"
+            throw 'guard image required manual cleanup'
+          }
+          if (Test-Path 'HKCU:/Software/Kite/SandboxGuard') { Remove-Item -LiteralPath 'HKCU:/Software/Kite/SandboxGuard' }
       - name: Manual formal qualification against the original diagnostic packet
         if: always() && github.event_name == 'workflow_dispatch'
         run: >-

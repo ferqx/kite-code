@@ -784,3 +784,35 @@ test('unavailable guard suspends saved and default Auto without changing manual 
   }
   expect(effectiveMode('auto', 'ready')).toBe('auto');
 });
+
+test.skipIf(process.platform !== 'win32' || process.env.KITE_EXPECT_GUARD !== '0')(
+  'Windows unavailable sandbox pauses Auto at the host and preserves explicit Full',
+  async () => {
+    const f = await fixture();
+    const scope = { ...f.identity, sessionId: 's' };
+    try {
+      let ready: boolean | undefined;
+      const initial = await f.management.readMode(scope, (value) => {
+        ready = value;
+      });
+      expect(ready).toBe(false);
+      expect(initial).toMatchObject({ mode: 'accept_edits', defaultMode: 'accept_edits' });
+      const request = {
+        ...scope,
+        commandId: 'disabled-auto',
+        mode: 'auto' as const,
+        ifRevision: initial.revision,
+        ifDefaultRevision: initial.defaultRevision,
+        makeDefault: false,
+      };
+      await expectCode(f.management.setMode(request), 'windows_sandbox_required');
+      expect((await f.management.readMode(scope)).revision).toBe(initial.revision);
+      await f.management.setMode({ ...request, mode: 'full', commandId: 'explicit-full' });
+      await f.reopen();
+      expect((await f.management.readMode(scope)).mode).toBe('full');
+      expect((await f.management.readDefaultMode!(f.identity)).mode).toBe('accept_edits');
+    } finally {
+      await f.close();
+    }
+  },
+);
