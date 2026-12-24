@@ -252,6 +252,8 @@ pub fn execute_original(
         || (system_image && (dir != Path::new(root) || !component(name) || entries.len() < 2))
         || (!modules.is_empty() && (system_image || dir != Path::new(root)))
         || modules.len() > 16
+        || (proxy.is_some()
+            && (system_image || !at_root || !modules.is_empty() || entries.len() != 2))
         || entries.len() > 145
         || args.len() > 32
         || args

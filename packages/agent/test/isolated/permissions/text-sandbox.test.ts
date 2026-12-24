@@ -6,7 +6,11 @@ import {
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
 import type { JobDefinition, JobHandle } from '../../../src/extensions';
-import { startDirectJob } from '../../../src/permissions/direct-process';
+import {
+  directPlanner,
+  publicConsole,
+  startDirectJob,
+} from '../../../src/permissions/direct-process';
 import { textPlanner } from '../../../src/permissions/text-sandbox';
 import { parseShellCommandInput } from '../../../src/shell-input';
 
@@ -148,4 +152,49 @@ test('literal console dispatch neither expands shell syntax nor grants implicit 
     'tool.exe file.txt > out.bin',
   ])
     expect(operands(command)).toBeUndefined();
+});
+
+test('explicit public egress grants no data from argv and cannot escape the accepted Job scope', async () => {
+  const root = realpathSync.native(temporaryDirectory('kite-network-binding-'));
+  try {
+    const dir = { path: root, dev: '1', ino: '2' };
+    const program = 'app' + crypto.randomUUID() + '.exe';
+    writeFileSync(join(root, program), 'image');
+    writeFileSync(join(root, 'argument'), 'private data');
+    const planner = directPlanner('a'.repeat(64), root + '-control', root, false, [], true);
+    const command = './' + program + ' argument unknown';
+    for (const kind of ['execute', 'job'] as const) {
+      const input = parseShellCommandInput(
+        kind === 'job'
+          ? { command, access: { network: 'public' } }
+          : { command, network: 'public' },
+        kind,
+        true,
+      )!;
+      const plan = planner(input, dir, true);
+      expect(publicConsole(plan)).toBeTrue();
+      expect(plan).toMatchObject({
+        args: ['argument', 'unknown'],
+        original: { files: [program], modules: [], systemImage: false },
+      });
+      expect(publicConsole(planner(input, dir, false))).toBeFalse();
+      expect(
+        publicConsole(planner({ ...input, access: { network: 'localhost' } }, dir, true)),
+      ).toBeFalse();
+      expect(
+        publicConsole(
+          planner(
+            { ...input, executionScope: { filesystem: 'workspace_write', network: 'none' } },
+            dir,
+            true,
+          ),
+        ),
+      ).toBeFalse();
+      expect(
+        publicConsole(planner({ ...input, command: command + ' && other' }, dir, true)),
+      ).toBeFalse();
+    }
+  } finally {
+    removeTemporaryDirectory(root);
+  }
 });

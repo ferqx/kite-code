@@ -11,7 +11,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 async function fixture(maxQueuedBytes?: number) {
-  const root = mkdtempSync(join(tmpdir(), 'kite-shell-job-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-shell-job-')));
   roots.push(root);
   const result = await Bun.build({
     entrypoints: [join(import.meta.dir, '../../../src/platform/process/shell-supervisor.ts')],

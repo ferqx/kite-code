@@ -146,7 +146,10 @@ function consolePlan(
     rootLaunch || (!local && value.command.includes('/')),
   );
   if (!parsed) return;
-  const { name, args, files } = parsed;
+  const { name, args } = parsed;
+  // Public egress never implies permission to upload a same-named file.
+  // Bind only the image, even if an argument is an existing directory.
+  const files = proxy ? [] : parsed.files;
   const protectedPaths: string[] = [];
   for (const root of protectedRoots) {
     const rel = relative(dir.path, root);

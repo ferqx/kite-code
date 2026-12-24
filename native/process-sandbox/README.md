@@ -22,4 +22,4 @@ Windows execute_original 接收宿主绑定的工作区根或一级工作子目�
 
 macOS 默认 Shell 由 guardian 使用 [spawn_owned](src/mac.rs) 将已授权的映像、完整参数和环境交给 posix_spawn。launchd 监督、子进程观测、停止和回收仍由原 guardian 持有。仅 native-test 编译进程组对照路径。
 
-Windows 根目录受限程序的显式 public 请求通过[单连接通道](src/tunnel.rs)接入已有宿主 CONNECT 代理。运行器的通道进程只在当前离线容器内收发字节，与业务进程同属一个 Job，共用 16 个进程的预算。未授权时不创建套接字或代理环境变量。见[网络边界](../../docs/active/windows-shell-sandbox.md#公网代理通道)。
+Windows 根目录受限程序的显式 public 请求通过[单连接通道](src/tunnel.rs)接入已有宿主 CONNECT 代理。此时只允许固定的工作区根和程序映像，不接收附加文件、目录和模块授权。运行器的通道进程只在当前离线容器内收发字节，与业务进程同属一个 Job，共用 16 个进程的预算。未授权时不创建套接字或代理环境变量。见[网络边界](../../docs/active/windows-shell-sandbox.md#公网代理通道)。
